@@ -1,16 +1,19 @@
 ---
-/** "Your PC. Your screen. Your steps.": the sentence with its answer, then every answer, each with a link of its own. */
+/** "Your PC. Your screen. Your steps.": the sentence with its answer, then every answer in one table, each with a link of its
+ *  own. The room beside the table follows the row one points at. */
+import Box from '@/components/Box.astro'
 import Button from '@/components/Button.astro'
 import PageHead from '@/components/PageHead.astro'
 import { links } from '@/data/links.ts'
 import { checked, checkedOn } from '@/data/version.ts'
-import { cards, controls, devices, network, places, type Topic, windows } from '@/data/works.ts'
-import type { Lang } from '@/i18n/routes.ts'
+import { cards, controls, devices, network, places, windows } from '@/data/works.ts'
+import { type Lang, to } from '@/i18n/routes.ts'
 import Page from '@/layouts/Page.astro'
 import Choice from './Choice.astro'
 import Entry from './Entry.astro'
 import Plan from './Plan.astro'
-import Still from './Still.astro'
+import Rooms from './Rooms.astro'
+import Send from './Send.astro'
 import { words } from './words.ts'
 
 interface Props {
@@ -18,121 +21,170 @@ interface Props {
 }
 const { lang } = Astro.props
 const t = words[lang]
-/** The shorter groups at the end. */
-const rest: { id: string; words: (typeof t.groups)['pc']; topics: Topic[] }[] = [
-  { id: 'your-windows', words: t.groups.windows, topics: windows },
-  { id: 'your-network', words: t.groups.network, topics: network },
-  { id: 'your-hands', words: t.groups.hands, topics: controls },
-]
-const jumps = [
-  { id: 'your-pc', name: t.groups.pc.short },
-  ...places.map((place) => ({ id: place.id, name: place.name[lang] })),
-  ...rest.map((group) => ({ id: group.id, name: group.words.short })),
+/** What belongs to every PC and every screen, each with a little room of its own. */
+const rest = [
+  { id: 'your-windows', box: 'own-screen', words: t.windows, topics: windows },
+  { id: 'your-network', box: 'internet', words: t.network, topics: network },
+  { id: 'your-hands', box: 'dualsense', words: t.hands, topics: controls },
 ]
 ---
 
 <Page lang={lang} route="works" title={t.tab} description={t.description}>
-  <PageHead title={t.title} seed={5} low>
-    <div class="ask"><Choice lang={lang} address /></div>
-    <p class="lead below">{t.below}</p>
-  </PageHead>
-
-  <Plan lang={lang} />
-
-  <section class="wrap columns all" data-words data-copied={t.copied} data-there={t.there}>
-    <div>
-      <h2 class="headline">{t.all}</h2>
-      <p class="lead">{t.allLead}</p>
-    </div>
-    <nav aria-label={t.jump}>
-      <ul role="list">
-        {jumps.map((jump) => <li><a href={`#${jump.id}`}>{jump.name}</a></li>)}
-      </ul>
-    </nav>
-  </section>
-
-  <section class="wrap group" id="your-pc">
-    <div class="columns opening">
-      <div>
-        <h2 class="headline">{t.groups.pc.name}</h2>
-        <p class="lead">{t.groups.pc.text}</p>
+  <div class="works">
+    <PageHead title={t.title} seed={5} low>
+      <div class="ask">
+        <Choice lang={lang} address>
+          <p class="next">
+            <Button href={to('pc', lang)} kind="primary" size="large" lang={lang} data-start>{t.button}</Button>
+            <Button href={to('nightjar', lang)} kind="primary" size="large" lang={lang} data-start="whole" hidden>{t.nightjar}</Button>
+            <Send link="" lang={lang} />
+          </p>
+        </Choice>
       </div>
-      <Still name="desk" />
-    </div>
-    <div class="list">{cards.map((card) => <Entry topic={card} lang={lang} />)}</div>
-  </section>
+      <p class="lead below">{t.below}</p>
+    </PageHead>
 
-  <section class="wrap group" id="your-screen">
-    <Still name="house" />
-    <div class="columns heading">
-      <h2 class="headline">{t.groups.screen.name}</h2>
-      <p class="lead">{t.groups.screen.text}</p>
-    </div>
-    {
-      places.map((place) => (
-        <div class="place" id={place.id}>
-          <h3>{place.name[lang]}</h3>
-          <div class="list">
-            {devices.filter((device) => place.screens.includes(device.screen)).map((device) => (
-              <Entry topic={device} lang={lang} level={4} />
-            ))}
+    <Plan lang={lang} />
+
+    <section class="wrap table" data-table aria-labelledby="all-title">
+      <div class="rows">
+        <h2 class="headline" id="all-title">{t.all}</h2>
+        <p class="lead">{t.allLead}</p>
+        <section id="your-pc" aria-labelledby="pc-title">
+          <h3 class="subhead" id="pc-title">{t.pc}</h3>
+          {cards.map((card) => <Entry topic={card} lang={lang} room="desk" level={4} />)}
+        </section>
+        <div id="your-screen">
+          {
+            places.map((place) => (
+              <section id={place.id} aria-labelledby={`${place.id}-title`}>
+                <h3 class="subhead" id={`${place.id}-title`}>{place.name[lang]}</h3>
+                {devices.filter((device) => place.screens.includes(device.screen)).map((device) => (
+                  <Entry topic={device} lang={lang} room={device.screen} level={4} />
+                ))}
+              </section>
+            ))
+          }
+        </div>
+      </div>
+      <div class="beside" aria-hidden="true">
+        <div class="follows">
+          <Rooms screen="tv" all={['desk', 'tv', 'handheld', 'phone', 'laptop']} />
+          <div class="caption">
+            <p class="name" data-name>{devices[0]?.name[lang]}</p>
+            <p data-short>{devices[0]?.short[lang]}</p>
           </div>
         </div>
-      ))
-    }
-  </section>
+      </div>
+    </section>
 
-  {
-    rest.map((group) => (
-      <section class="wrap columns group side" id={group.id}>
-        <div class="about">
-          <h2 class="headline">{group.words.name}</h2>
-          <p>{group.words.text}</p>
-        </div>
-        <div class="list">
-          {group.topics.map((topic) => (
-            <Entry topic={topic} lang={lang} />
-          ))}
-        </div>
-      </section>
-    ))
-  }
+    <section class="wrap rest" aria-labelledby="rest-title">
+      <h2 class="headline" id="rest-title">{t.rest}</h2>
+      <div class="three">
+        {
+          rest.map((group) => (
+            <section id={group.id} data-about-box aria-labelledby={`${group.id}-title`}>
+              <Box name={group.box} />
+              <div>
+                <h3 class="subhead" id={`${group.id}-title`}>{group.words.name}</h3>
+                <p>{group.words.text}</p>
+                {group.topics.map((topic) => <Entry topic={topic} lang={lang} mark={false} level={4} />)}
+              </div>
+            </section>
+          ))
+        }
+      </div>
+    </section>
 
-  <section class="wrap columns missing">
-    <h2 class="headline">{t.missing}</h2>
-    <div>
-      <p class="lead">{t.missingText}</p>
-      <p class="ways"><Button href={links.hostIssues} size="large" lang={lang}>{t.ask}</Button></p>
-      <p class="fine">{t.checked.replace('{version}', checked.version).replace('{day}', checkedOn(lang))}</p>
-    </div>
-  </section>
+    <section class="wrap missing" aria-labelledby="missing-title">
+      <h2 class="headline" id="missing-title">{t.missing}</h2>
+      <div>
+        <p class="lead">{t.missingText}</p>
+        <p><Button href={links.hostIssues} size="large" lang={lang}>{t.ask}</Button></p>
+        <p class="fine">{t.checked.replace('{version}', checked.version).replace('{day}', checkedOn(lang))}</p>
+      </div>
+    </section>
+  </div>
 </Page>
 
 <script>
-  /** Opens the steps of the answer somebody was sent to. */
+  import { onChoice, write } from '@/lib/choice.ts'
+  import { rooms } from '@/scripts/rooms.ts'
+
+  /** Opens the answer somebody was sent to. */
   function arrive() {
-    const answer = location.hash.length > 1 ? document.getElementById(location.hash.slice(1)) : null
-    const steps = answer?.querySelector('details')
-    if (steps) steps.open = true
+    const steps = location.hash.length > 1 ? document.getElementById(location.hash.slice(1))?.querySelector(':scope > details') : null
+    if (steps instanceof HTMLDetailsElement) steps.open = true
   }
   addEventListener('hashchange', arrive)
   arrive()
+
+  // the room beside the table: that of the screen one has chosen, then that of the row one points at
+  const table = document.querySelector<HTMLElement>('[data-table]')
+  const box = table?.querySelector<HTMLElement>('[data-rooms]')
+  const light = box && rooms(box)
+  function follow(entry: HTMLElement) {
+    light?.(entry.dataset['room'] ?? '')
+    for (const part of ['name', 'short']) {
+      const [here, there] = [table?.querySelector(`[data-${part}]`), entry.querySelector(`[data-part="${part}"]`)]
+      if (here) here.textContent = there?.textContent ?? ''
+    }
+  }
+  for (const entry of table?.querySelectorAll<HTMLElement>('[data-room]') ?? []) {
+    entry.addEventListener('pointerenter', () => follow(entry))
+    entry.addEventListener('focusin', () => follow(entry))
+  }
+
+  /** What was chosen in the sentence. */
+  let mine: (HTMLElement | null)[] = []
+  // whoever scrolls with the pointer elsewhere sees the room of the rows in the middle of the window
+  const passing = new IntersectionObserver(
+    (groups) => {
+      const group = groups.find(({ isIntersecting }) => isIntersecting)?.target
+      const entry = mine.find((one) => one && group?.contains(one)) ?? group?.querySelector<HTMLElement>('[data-room]')
+      if (entry && !table?.querySelector('[data-room]:is(:hover, :focus-within)')) follow(entry)
+    },
+    { rootMargin: '-45% 0px -55%' },
+  )
+  for (const group of table?.querySelectorAll('.rows section') ?? []) passing.observe(group)
+
+  onChoice(({ card, screen }) => {
+    const [pc, device] = [document.getElementById(card), document.getElementById(screen)]
+    mine = [pc, device]
+    const whole = !!pc && 'whole' in pc.dataset
+    for (const button of document.querySelectorAll<HTMLElement>('[data-start]')) button.hidden = (button.dataset['start'] === 'whole') !== whole
+    const send = document.querySelector<HTMLElement>('.next [data-link]')
+    if (send) send.dataset['link'] = write('', { card, screen })
+    if (device) follow(device)
+  })
+
+  // a phone has its own way of sending something to somebody
+  const root = document.documentElement
+  if (typeof navigator.share === 'function' && matchMedia('(pointer: coarse)').matches) root.dataset['shares'] = ''
 
   document.addEventListener('click', async (event) => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-link]')
     const label = button?.querySelector<HTMLElement>('[data-says]')
     if (!button || !label || label.dataset['before'] !== undefined) return
     const link = button.dataset['link'] ?? ''
-    const words = document.querySelector<HTMLElement>('[data-words]')?.dataset ?? {}
+    const address = location.origin + location.pathname + link
+    if ('shares' in root.dataset) {
+      try {
+        return await navigator.share({ title: document.title, url: address })
+      } catch (error) {
+        if ((error as Error).name === 'AbortError') return
+        delete root.dataset['shares']
+      }
+    }
     label.dataset['before'] = label.textContent ?? ''
     try {
-      await navigator.clipboard.writeText(location.origin + location.pathname + link)
-      label.textContent = words['copied'] ?? ''
+      await navigator.clipboard.writeText(address)
+      label.textContent = button.dataset['copied'] ?? ''
     } catch {
       // no clipboard here: the address bar has the link then
       if (link.startsWith('#')) location.hash = link
       else history.replaceState(history.state, '', link)
-      label.textContent = words['there'] ?? ''
+      label.textContent = button.dataset['there'] ?? ''
     }
     setTimeout(() => {
       label.textContent = label.dataset['before'] ?? ''
@@ -142,8 +194,26 @@ const jumps = [
 </script>
 
 <style>
+  .works {
+    /* one second column on the whole page */
+    --second: 38%;
+    --between: clamp(32px, 4vw, 56px);
+  }
+
   .ask {
     margin-block-start: clamp(16px, 2.4vw, 32px);
+  }
+
+  .next {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-5);
+  }
+
+  /* its words stand under the button's edge where it has a line of its own */
+  .next > :global(.send) {
+    margin-inline-start: calc(-1 * var(--space-2));
   }
 
   .below {
@@ -152,12 +222,6 @@ const jumps = [
 
   :global(.js) .below {
     display: none;
-  }
-
-  /* One set of columns for the whole page: what something is called on the left, what is said about it on the right. */
-  .columns {
-    display: grid;
-    gap: var(--space-5);
   }
 
   .lead {
@@ -169,102 +233,88 @@ const jumps = [
     margin-block-start: var(--space-4);
   }
 
-  .all {
+  .table,
+  .rest,
+  .missing {
     padding-block-start: var(--section);
   }
 
-  nav ul {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 var(--space-4);
+  .rows section {
+    padding-block-start: var(--space-7);
   }
 
-  nav a {
-    display: flex;
-    align-items: center;
-    min-block-size: var(--control-height);
-    font-weight: var(--weight-medium);
-  }
-
-  .group {
-    padding-block-start: clamp(72px, 9vw, 136px);
-  }
-
-  .opening {
-    margin-block-end: var(--space-5);
-  }
-
-  .list > :global(.entry + .entry) {
-    border-block-start: 1px solid var(--line);
-  }
-
-  .list > :global(.entry:target),
-  .list > :global(.entry:target + .entry) {
-    border-color: transparent;
-  }
-
-  .heading {
-    gap: var(--space-4) var(--space-5);
-    margin-block-start: clamp(32px, 4vw, 56px);
-  }
-
-  .heading > .lead {
-    margin-block-start: 0;
-  }
-
-  .place {
-    padding-block-start: var(--stack);
-  }
-
-  h3 {
+  .rows h3 {
     margin-block-end: var(--space-2);
-    font-size: clamp(1.625rem, 1.4rem + 1vw, 2.25rem);
   }
 
-  .about p {
-    max-inline-size: 36ch;
-    margin-block-start: var(--space-4);
+  .beside {
+    display: none;
+  }
+
+  .three {
+    display: grid;
+    gap: var(--space-7) clamp(16px, 2.4vw, 32px);
+    margin-block-start: var(--stack);
+  }
+
+  .three > section {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-5) var(--between);
+    align-content: start;
+  }
+
+  .three h3 + p {
+    margin-block: var(--space-2) var(--space-4);
   }
 
   .missing {
-    padding-block: var(--section);
+    display: grid;
+    gap: var(--space-4);
+    padding-block-end: var(--section);
   }
 
-  .ways {
-    margin-block: var(--space-5);
+  .missing p + p {
+    margin-block-start: var(--space-5);
+  }
+
+  @media (40rem <= width < 60rem) {
+    .three > section {
+      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    }
   }
 
   @media (width >= 60rem) {
-    .columns,
-    .group:not(.side) .list > :global(.entry) {
-      grid-template-columns: repeat(12, minmax(0, 1fr));
+    .table,
+    .missing {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) var(--second);
+      column-gap: var(--between);
     }
 
-    .columns > :global(:first-child),
-    .group:not(.side) .list > :global(.entry > :first-child) {
-      grid-column: 1 / span 5;
+    .three {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 
-    .columns > :global(:last-child),
-    .group:not(.side) .list > :global(.entry > :last-child) {
-      grid-column: 6 / -1;
+    .beside {
+      display: block;
     }
 
-    .all,
-    .opening,
-    .heading {
-      align-items: end;
-    }
-
-    .about {
+    .follows {
       position: sticky;
       inset-block-start: calc(var(--head) + var(--space-5));
-      align-self: start;
     }
 
-    /* the first answer begins on the line of the heading beside it */
-    .side .list > :global(.entry:first-child:not(:target)) {
-      padding-block-start: var(--space-2);
+    .caption {
+      margin-block-start: var(--space-5);
+    }
+
+    .name {
+      margin-block-end: var(--space-1);
+      color: var(--ink);
+      font-size: var(--text-lg);
+      font-weight: var(--weight-semibold);
+      line-height: var(--leading-snug);
     }
   }
 </style>

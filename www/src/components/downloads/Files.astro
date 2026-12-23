@@ -2,7 +2,7 @@
 /** Further files of an app: what each one is for, and a link per processor. A file no release has is left out. */
 import Button from '@/components/Button.astro'
 import Command from '@/components/Command.astro'
-import { type FileKey, forApple, megabytes, pick, releases, version } from '@/data/releases.ts'
+import { type FileKey, megabytes, pick, releases, version } from '@/data/releases.ts'
 import type { Lang } from '@/i18n/routes.ts'
 import { downloadText } from './download-text.ts'
 
@@ -36,7 +36,7 @@ const shown = rows
           {files.map(({ key, label, found }) => (
             <span data-file={key} data-tag={found.release.tag}>
               <Button href={found.url} icon="down" lang={lang} data-part="link">{label}{' '}<span class="size" data-part="size">{megabytes(found.file.size)} MB</span></Button>
-              <small data-part="older" hidden={found.latest}>{version(found.release)}, {forApple(key) ? t.follows : t.last}</small>
+              <small data-part="older" hidden={found.latest}>{version(found.release)}, {t.last}</small>
             </span>
           ))}
         </div>

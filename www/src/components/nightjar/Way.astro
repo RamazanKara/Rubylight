@@ -2,6 +2,8 @@
 /** One way to install Nightjar: steps in their order, or a few to choose from. A file's name in a command is the newest
  *  one from the build; lib/releases.ts brings it up to date on the running site. */
 import Command from '@/components/Command.astro'
+import { type Visitor, visitors } from '@/components/downloads/here.ts'
+import Own from '@/components/downloads/Own.astro'
 import Steps from '@/components/Steps.astro'
 import { pick, releases } from '@/data/releases.ts'
 import type { Lang } from '@/i18n/routes.ts'
@@ -10,8 +12,11 @@ import type { Step, Way } from './platforms.ts'
 interface Props {
   way: Way
   lang: Lang
+  /** Those who read this on such a device: some steps are said differently to them. */
+  who?: readonly Visitor[]
 }
-const { way, lang } = Astro.props
+const { way, lang, who = [] } = Astro.props
+const others = visitors.filter((one) => !who.includes(one))
 const lines = ({ command, lines = [] }: Step) => [...(command ? [{ label: undefined, command }] : []), ...lines]
 const named = (command: string, of: Step['of']) => command.replace('{name}', (of && pick(releases, of)?.file.name) ?? '')
 ---
@@ -21,7 +26,7 @@ const named = (command: string, of: Step['of']) => command.replace('{name}', (of
     {
       way.steps.map((step) => (
         <li>
-          <h4>{step.title[lang]}</h4>
+          {step.own ? <><Own who={who}><h4>{step.own[lang]}</h4></Own><Own who={others}><h4>{step.title[lang]}</h4></Own></> : <h4>{step.title[lang]}</h4>}
           {step.text && <p set:html={step.text[lang]} />}
           {step.code && <p class="code">{step.code}</p>}
           {lines(step).map(({ label, command }) => (
@@ -37,6 +42,16 @@ const named = (command: string, of: Step['of']) => command.replace('{name}', (of
 </div>
 
 <style>
+  h4 {
+    padding-block-start: 7px;
+    font-size: var(--text-lg);
+  }
+
+  h4 + p,
+  .own + p {
+    margin-block-start: var(--space-2);
+  }
+
   li {
     --inset: 56px;
     padding-inline-start: var(--inset);

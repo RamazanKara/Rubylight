@@ -1,0 +1,52 @@
+---
+/** Copies the link to an answer or to the whole choice, or hands it to the phone's own way of sending things.
+ *  Works.astro has the script. */
+import Icon from '@/components/Icon.astro'
+import type { Lang } from '@/i18n/routes.ts'
+import { words } from './words.ts'
+
+interface Props {
+  /** The end of the address: an anchor or a query. */
+  link: string
+  /** What the link leads to, for those who hear the page. */
+  about?: string
+  lang: Lang
+}
+const { link, about, lang } = Astro.props
+const t = words[lang]
+---
+
+<button class="send" type="button" data-link={link} data-copied={t.copied} data-there={t.there}><Icon name="copy" size={18} class="copies" /><Icon name="share" size={18} class="shares" /><span class="copies" data-says aria-live="polite">{t.copy}</span><span class="shares">{t.send}</span>{about && <span class="hush">: {about}</span>}</button>
+
+<style>
+  .send {
+    display: none;
+    align-items: center;
+    gap: var(--space-1-5);
+    min-block-size: var(--control-height);
+    padding-inline: var(--space-2);
+    border-radius: var(--radius);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+    transition: background-color var(--duration-fast) var(--ease-standard);
+  }
+
+  :global(.js) .send {
+    display: inline-flex;
+  }
+
+  .send > :global(.shares),
+  :global([data-shares]) .send > :global(.copies) {
+    display: none;
+  }
+
+  :global([data-shares]) .send > :global(.shares) {
+    display: block;
+  }
+
+  @media (hover: hover) {
+    .send:hover {
+      background: var(--control);
+    }
+  }
+</style>

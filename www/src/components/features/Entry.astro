@@ -1,0 +1,154 @@
+---
+/** One feature of /features/: its name, what one gets, where it runs, and its little room if it has one. The whole of it leads
+ *  to the guide. `size` is how loud it speaks. */
+import Box from '@/components/Box.astro'
+import Icon from '@/components/Icon.astro'
+import { type Feature, systems } from '@/data/features.ts'
+import { checked } from '@/data/version.ts'
+import type { Lang } from '@/i18n/routes.ts'
+import { hasRoom } from './rooms.ts'
+import Runs from './Runs.astro'
+import { reaches, whole, words } from './text.ts'
+
+interface Props {
+  one: Feature
+  size: 'first' | 'next' | 'small'
+  /** On a phone two without a room lie under each other in the strip, and this one has the whole height. */
+  alone?: boolean
+  lang: Lang
+}
+const { one, size, alone, lang } = Astro.props
+const { id, on, guide, since } = one
+const name = whole(one.name[lang])
+const last = name.slice(name.lastIndexOf(' ') + 1)
+const room = hasRoom(id)
+---
+
+<article id={id} class:list={['entry', size, { room, alone }]} data-on={[...systems, 'moonlight' as const].filter((place) => reaches(on, place)).join(' ')} data-since={since} data-about-box={room ? '' : undefined}>
+  {room && <Box name={id} sharp={size !== 'small'} />}
+  <div class="words">
+    <h3><a href={`/docs/${guide}`} hreflang={lang === 'en' ? undefined : 'en'}>{name.slice(0, -last.length)}<span>{last}<Icon name="right" size={size === 'small' ? 16 : 20} /></span></a></h3>
+    <p>{whole(one.text[lang])}</p>
+    <p class="tag"><Runs one={one} lang={lang} />{since === checked.version && <span class="fresh">{words.fresh[lang].replace('{version}', since)}</span>}</p>
+  </div>
+</article>
+
+<style>
+  .entry {
+    position: relative;
+    min-inline-size: 0;
+    scroll-margin-block-start: calc(var(--bar) + var(--space-5));
+  }
+
+  /* what one points at, what the keyboard has reached and what a link has led to stands on a ground of its own */
+  .words {
+    --ground: transparent;
+
+    border-radius: var(--radius-xs);
+    background: var(--ground);
+    box-shadow: 0 0 0 0.875rem var(--ground);
+    transition:
+      background-color var(--duration-fast) var(--ease-standard),
+      box-shadow var(--duration-fast) var(--ease-standard);
+  }
+
+  .entry:is(:target, :active) .words {
+    --ground: color-mix(in srgb, var(--ink) 7%, transparent);
+  }
+
+  h3 {
+    font-size: var(--text);
+    line-height: var(--leading-snug);
+  }
+
+  a {
+    text-decoration: none;
+  }
+
+  /* the whole entry leads there, its room too */
+  a::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+
+  .entry a:focus-visible {
+    outline: none;
+  }
+
+  .entry a:focus-visible::after {
+    outline: var(--focus-width) solid var(--focus);
+    outline-offset: var(--space-2);
+    border-radius: var(--radius-xs);
+  }
+
+  a > span {
+    white-space: nowrap;
+  }
+
+  a :global(.icon) {
+    display: inline-block;
+    margin-inline-start: 0.35em;
+    color: var(--line-strong);
+    vertical-align: -0.16em;
+    transition:
+      color var(--duration-fast) var(--ease-standard),
+      translate var(--duration-fast) var(--ease-standard);
+  }
+
+  p {
+    margin-block-start: var(--space-1);
+    font-size: var(--text-sm);
+  }
+
+  .tag {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-3);
+    margin-block-start: var(--space-2);
+    color: var(--muted);
+    font-size: var(--text-xs);
+  }
+
+  .fresh {
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+
+  .next h3 {
+    font-size: var(--text-xl);
+    line-height: 1.2;
+  }
+
+  .next p:not(.tag) {
+    margin-block-start: var(--space-2);
+    font-size: var(--text-md);
+  }
+
+  .first h3 {
+    font-size: var(--text-2xl);
+    line-height: 1.12;
+  }
+
+  .first p:not(.tag) {
+    margin-block-start: var(--space-3);
+    font-size: var(--lead);
+  }
+
+  .first .tag,
+  .next .tag {
+    margin-block-start: var(--space-3);
+  }
+
+  @media (hover: hover) {
+    .entry:hover .words {
+      --ground: color-mix(in srgb, var(--ink) 7%, transparent);
+    }
+
+    .entry:hover a :global(.icon) {
+      color: var(--ink);
+      translate: 3px;
+    }
+  }
+</style>

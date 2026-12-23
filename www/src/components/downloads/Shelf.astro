@@ -3,7 +3,7 @@
  *  others wake up when they are pointed at. */
 import type { Lang } from '@/i18n/routes.ts'
 import { downloadText } from './download-text.ts'
-import Device, { type Kind } from './Device.astro'
+import Device, { type Kind } from '../Device.astro'
 
 interface Props {
   lang: Lang
@@ -23,7 +23,7 @@ const ids = Object.keys(kinds) as (keyof typeof kinds)[]
 
 <style>
   .shelf {
-    /* how much of a drawing's own size the devices have, and how high the hill reaches */
+    /* how large the devices are, and how high the hill reaches */
     --scale: clamp(0.62px, 0.0695vw, 1px);
     --rise: 96px;
     --curve: 96px;
@@ -73,49 +73,17 @@ const ids = Object.keys(kinds) as (keyof typeof kinds)[]
   }
 
   a :global(.device) {
-    inline-size: calc(var(--wide-by) * var(--scale));
-  }
-
-  .rubylight {
-    --wide-by: 92;
-  }
-
-  .android {
-    --wide-by: 56;
-  }
-
-  .tv {
-    --wide-by: 184;
-  }
-
-  .lg {
-    --wide-by: 172;
-  }
-
-  .windows {
-    --wide-by: 146;
-  }
-
-  .linux {
-    --wide-by: 152;
-  }
-
-  .mac {
-    --wide-by: 158;
-  }
-
-  .iphone {
-    --wide-by: 128;
+    --unit: calc(128 * var(--scale));
   }
 
   /* As soon as the visitor's device is known, only its own screen and the PC stay on. */
-  :global(html:is([data-visitor='windows'], [data-visitor='windows-arm'], [data-visitor='mac'], [data-visitor='linux'], [data-visitor='android'], [data-visitor='iphone'], [data-visitor='ipad'], [data-visitor='androidtv'], [data-visitor='firetv'], [data-visitor='lgtv'])) li:not(.rubylight) {
+  :global(html:is([data-visitor='windows'], [data-visitor='windows-arm'], [data-visitor='mac'], [data-visitor='linux'], [data-visitor='steam-deck'], [data-visitor='android'], [data-visitor='iphone'], [data-visitor='ipad'], [data-visitor='androidtv'], [data-visitor='firetv'], [data-visitor='lgtv'])) li:not(.rubylight) {
     --lit: 0.16;
   }
 
   :global(html:is([data-visitor='windows'], [data-visitor='windows-arm'])) li.windows,
   :global(html[data-visitor='mac']) li.mac,
-  :global(html[data-visitor='linux']) li.linux,
+  :global(html:is([data-visitor='linux'], [data-visitor='steam-deck'])) li.linux,
   :global(html[data-visitor='android']) li.android,
   :global(html:is([data-visitor='iphone'], [data-visitor='ipad'])) li.iphone,
   :global(html:is([data-visitor='androidtv'], [data-visitor='firetv'])) li.tv,

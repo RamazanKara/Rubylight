@@ -1,0 +1,93 @@
+---
+/** One of a few: a pill on the ground of the site's controls, and the chosen one is filled. Plain radio buttons, so what it
+ *  changes can listen with :has(), and it works without scripts. */
+interface Props {
+  name: string
+  legend: string
+  /** The words around it say it already, so the legend is only heard. */
+  quiet?: boolean
+  options: readonly { value: string; label: string }[]
+}
+const { name, legend, quiet, options } = Astro.props
+---
+
+<fieldset class="pick">
+  <legend class={quiet ? 'hush' : undefined}>{legend}</legend>
+  <div class="options">
+    {options.map(({ value, label }, i) => <label><input type="radio" name={name} value={value} checked={i === 0} /><span>{label}</span></label>)}
+  </div>
+</fieldset>
+
+<style>
+  .pick {
+    min-inline-size: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  legend {
+    padding: 0;
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+
+  legend:not(.hush) + .options {
+    margin-block-start: var(--space-2);
+  }
+
+  .options {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: var(--space-1);
+    padding: var(--space-1);
+    border-radius: var(--radius);
+    background: var(--control);
+  }
+
+  label {
+    position: relative;
+    display: grid;
+    cursor: pointer;
+  }
+
+  input {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  span {
+    display: grid;
+    place-items: center;
+    min-block-size: var(--control-height);
+    padding-inline: var(--space-3);
+    border-radius: 9px;
+    color: var(--ink-2);
+    font-weight: var(--weight-medium);
+    line-height: 1.25;
+    text-align: center;
+    transition: background-color var(--duration-fast) var(--ease-standard);
+  }
+
+  @media (hover: hover) {
+    label:hover :not(:checked) + span {
+      background: var(--control-hover);
+      color: var(--ink);
+    }
+  }
+
+  :checked + span {
+    background: var(--ink);
+    color: var(--bg);
+    font-weight: var(--weight-semibold);
+  }
+
+  :focus-visible + span {
+    outline: var(--focus-width) solid var(--focus);
+    outline-offset: var(--focus-offset);
+  }
+</style>

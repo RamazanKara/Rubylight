@@ -1,5 +1,5 @@
 ---
-/** Yes, with a few steps, no: a shape for each, so that nobody has to rely on the colour. The words stand beside it. */
+/** Yes, or this way: a shape for each, so that nobody has to rely on the colour. The words stand beside it. */
 import type { Result } from '@/lib/choice.ts'
 
 interface Props {
@@ -8,17 +8,10 @@ interface Props {
   strong?: boolean
 }
 const { result, strong = false } = Astro.props
-
-/** A piece of paper, and the line drawn on it. */
-const shapes = {
-  yes: ['M24 2a22 22 0 1 1 0 44 22 22 0 0 1 0-44Z', 'm14.500 25 6.500 6.500 13-14'],
-  steps: ['M7 31h9.500a2.500 2.500 0 0 0 2.500-2.500V21a2.500 2.500 0 0 1 2.500-2.500H28a2.500 2.500 0 0 0 2.500-2.500V8.500A2.500 2.500 0 0 1 33 6h10a3 3 0 0 1 3 3v31a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4v-4a5 5 0 0 1 5-5Z', 'M8.500 37.500H22a3 3 0 0 0 3-3V28a3 3 0 0 1 3-3h5.500a3 3 0 0 0 3-3v-9.500'],
-  no: ['M24 2a22 22 0 1 1 0 44 22 22 0 0 1 0-44Z', 'm16.500 16.500 15 15m0-15-15 15'],
-} as const
-const [paper, line] = shapes[result]
+const lines = { yes: 'm14.500 25 6.500 6.500 13-14', way: 'M14 24h20m-8.500-8.500 8.500 8.500-8.500 8.500' } as const
 ---
 
-<svg class:list={['mark', `is-${result}`, { strong }]} viewBox="0 0 48 48" aria-hidden="true"><path class="paper" d={paper}></path><path class="line" d={line}></path></svg>
+<svg class:list={['mark', `is-${result}`, { strong }]} viewBox="0 0 48 48" aria-hidden="true"><circle class="paper" cx="24" cy="24" r="22"></circle><path class="line" d={lines[result]}></path></svg>
 
 <style>
   .mark {
@@ -28,16 +21,16 @@ const [paper, line] = shapes[result]
     block-size: var(--mark-size, 44px);
   }
 
-  .is-steps {
-    --mark: var(--warn);
-  }
-
-  .is-no {
-    --mark: var(--danger);
+  .is-way {
+    --mark: var(--ink);
   }
 
   .paper {
     fill: color-mix(in srgb, var(--mark) 22%, var(--panel));
+  }
+
+  .is-way .paper {
+    fill: var(--control);
   }
 
   .line {

@@ -1,14 +1,26 @@
 ---
-/** For people who come from another program: replace it, or keep it and try Rubylight beside it. The picture shows both
- *  ways as four devices on red threads, tied to the old box or to the ruby. */
+/** For people who play with another program today. One says which, and reads what one gains: three little rooms for those
+ *  who come from Steam Link or Moonlight, and for those who have a program like Rubylight on their PC the two ways to try
+ *  this one: replace it, or keep it and use both. The picture shows them as four devices on red threads, tied to the old box
+ *  or to the ruby. */
+import Door from '@/components/features/Door.astro'
 import More from '@/components/More.astro'
-import type { Lang } from '@/i18n/routes.ts'
+import { type Lang, to } from '@/i18n/routes.ts'
+import Switch from './Switch.astro'
 import { switching } from './later.ts'
 
 interface Props {
   lang: Lang
 }
 const { lang } = Astro.props
+const key = (name: string) => name.toLowerCase().replace(' ', '-')
+const [steam, moonlight] = switching.gains
+const programs = switching.programs.map(key).join(' ')
+const all = [steam!.name, ...switching.programs, moonlight!.name]
+/** The words around {name}. */
+const around = (text: string) => text.split('{name}') as [string, string]
+const title = around(switching.title[lang])
+const lead = around(switching.lead[lang])
 
 /** Where each device's thread is tied, and how the thread hangs from the old box and from the ruby. */
 const devices = [
@@ -26,217 +38,271 @@ const hang = ([x, y]: readonly [number, number], [a, b]: readonly [number, numbe
 const threads = (['old', 'ruby'] as const).flatMap((host) => devices.map(({ name, at }, i) => ({ host, name, i, d: hang(ports[host], at, i) })))
 ---
 
-<section class="switching section" id="switching" aria-labelledby="switching-title">
-  <div class="wrap">
+<section class="switching section" id="switching" aria-labelledby="switching-title" data-switching>
+  <form class="wrap" autocomplete="off">
     <div class="top">
-      <h2 class="headline" id="switching-title">{switching.title[lang]}</h2>
-      <p class="lead">{switching.lead[lang]}</p>
-    </div>
-
-    <form class="ways" autocomplete="off">
-      <fieldset>
-        <legend class="hush">{switching.lead[lang]}</legend>
-        {switching.ways.map(({ id, name }, i) => <label><input type="radio" name="way" value={id} checked={i === 0} /><span>{name[lang]}</span></label>)}
-      </fieldset>
-      <div class="said">
-        {switching.ways.map(({ id, name, text }) => <div class={id}><h3 class="alone">{name[lang]}</h3><p>{text[lang]}</p></div>)}
+      <h2 class="headline" id="switching-title">{title[0]}{all.map((name) => <span data-of={key(name)}>{name}</span>)}{title[1]}</h2>
+      <Switch label={switching.today[lang]}>
+        {all.map((name, i) => <label><input type="radio" name="from" value={key(name)} checked={i === 0} /><span>{name}</span></label>)}
+      </Switch>
+      <div class="lead">
+        {switching.gains.map(({ name, lead }) => <p data-of={key(name)}>{lead[lang]}</p>)}
+        <p data-of={programs}>{lead[0]}{switching.programs.map((name) => <span data-of={key(name)}>{name}</span>)}{lead[1]}</p>
       </div>
-      <p class="more"><More href={`/docs/${switching.more.guide}/#${switching.more.anchor}`} text={switching.more.text[lang]} lang={lang} /></p>
-    </form>
-
-    <div class="picture">
-      {switching.ways.map(({ id, picture }) => <p class={`hush ${id}`}>{picture[lang]}</p>)}
-      <svg viewBox="0 0 480 378" aria-hidden="true">
-        <defs>
-          <radialGradient id="switch-glow"><stop offset="0" stop-color="#ff2a4c" stop-opacity=".62"></stop><stop offset=".45" stop-color="#ff2a4c" stop-opacity=".2"></stop><stop offset="1" stop-color="#ff2a4c" stop-opacity="0"></stop></radialGradient>
-          <linearGradient id="switch-sky" x2="0" y2="1"><stop stop-color="#9a4877"></stop><stop offset=".5" stop-color="#c85d7c"></stop><stop offset=".84" stop-color="#eaa36f"></stop><stop offset="1" stop-color="#f4cd84"></stop></linearGradient>
-          <g id="switch-game">
-            <path fill="url(#switch-sky)" d="M0 0H96V24H0Z"></path>
-            <circle cx="61" cy="18" r="5" fill="#fdedba"></circle>
-            <path fill="#94507a" d="M0 12 20 18 34 21 49 19 57 22 96 23V25H0Z"></path>
-            <path fill="#4f2c66" d="M0 20 13 18.600 21 17.700 31 21.500 40 19.600 51 21.700 56 20 65 23 70 25H0Z"></path>
-            <path fill="#a8724f" d="M0 24H70V54H0Z"></path>
-            <path fill="#3b3047" d="M66 24H69L96 52V54H0V42Z"></path>
-            <path fill="#7f5772" d="M68 24 80 16 96 5V52C84 42 72 30 68 24Z"></path>
-            <path fill="#2f2b42" d="M79 6 82 13H81L84 19H82.500L86 25H72L75.500 19H74L77 13H76Z"></path>
-            <path fill="none" stroke="#e2c6bf" stroke-width=".9" d="M66 24.300 0 43.500M69 24.300C72 30 84 42 96 52.500"></path>
-            <path fill="none" stroke="#e2c6bf" stroke-width=".8" stroke-dasharray="4 5" d="M66.500 26 40 47"></path>
-            <path fill="#d02a50" opacity=".34" d="M61 38H74L78 47H56Z"></path>
-            <path fill="#28121f" d="M60.500 33 62.500 28.500 64 27.500H71L72.500 28.500 74.500 33V38H60.500Z"></path>
-            <path fill="#6d2140" d="M62 32.500 63.600 29H71.400L73 32.500Z"></path>
-            <path fill="#ff5f7c" d="M61.300 33.600H73.700V35.200H61.300Z"></path>
-          </g>
-        </defs>
-
-        <ellipse class="cast" cx="118" cy="151" rx="78" ry="5"></ellipse>
-        <ellipse class="cast" cx="350" cy="151" rx="66" ry="5"></ellipse>
-        <path class="top" d="M26 144H454L468 152H12Z"></path>
-        <path class="front" d="M12 152H468V160H12Z"></path>
-
-        <g class="box">
-          <path class="top" d="M62 64 76 48H160L174 64Z"></path>
-          <path class="front" d="M62 64H174V148H62Z"></path>
-          <path class="tape" d="M112 48H124L126 64V84H110V64Z"></path>
-          <path class="side" d="M62 64H174V67H62Z"></path>
-        </g>
-
-        <g class="pc">
-          <path class="top" d="M306 28 322 14H400L388 28Z"></path>
-          <path class="side" d="M388 28 400 14V136L388 148Z"></path>
-          <path class="front" d="M306 28H388V148H306Z"></path>
-          <path class="inside" d="M315 38H379V108H315Z"></path>
-          <path class="deep" d="M315 38H379L371 46H323ZM315 38 323 46V100L315 108Z"></path>
-          <circle cx="347" cy="73" r="62" fill="url(#switch-glow)"></circle>
-          <g transform="translate(347 74) scale(1.42) translate(-16 -16)">
-            <path fill="#ce1e49" d="M16 0 32 16 16 32 0 16Z"></path>
-            <path fill="#fff" opacity=".22" d="M0 16 16 0V16Z"></path>
-            <path fill="#fff" opacity=".3" d="M16 0 12 16H5Z"></path>
-            <path fill="#fff" opacity=".12" d="M16 0 32 16H20Z"></path>
-            <path opacity=".15" d="M0 16H16V32Z"></path>
-            <path opacity=".3" d="M16 16H32L16 32Z"></path>
-          </g>
-          <path class="side" d="M315 118H352V122H315ZM315 128H340V132H315Z"></path>
-        </g>
-
-        <g class="devices">
-          <g>
-            <path class="front" d="M10 262H138V338H10Z"></path><path class="screen" d="M16 268H132V332H16Z"></path><svg class="game" x="16" y="268" width="116" height="64" viewBox="0 0 96 53"><use href="#switch-game"></use></svg><path class="sheen" d="M16 268H70L40 332H16Z"></path>
-            <path class="side" d="M66 338H82V346H66Z"></path><path class="top" d="M44 346H104L110 352H38Z"></path><path class="front" d="M38 352H110V356H38Z"></path>
-          </g>
-          <g>
-            <path class="front" d="M154 278H238V336H154Z"></path><path class="screen" d="M159 283H233V331H159Z"></path><svg class="game" x="159" y="283" width="74" height="48" viewBox="16 0 80 52"><use href="#switch-game"></use></svg><path class="sheen" d="M159 283H198L176 331H159Z"></path>
-            <path class="top" d="M154 336H238L250 351H142Z"></path><path class="front" d="M142 351H250V356H142Z"></path>
-          </g>
-          <g>
-            <path class="front" d="M258 312 266 306H352L360 312V346L350 356H268L258 346Z"></path><path class="screen" d="M279 311H339V351H279Z"></path><svg class="game" x="279" y="311" width="60" height="40" viewBox="18 0 78 52"><use href="#switch-game"></use></svg><path class="sheen" d="M279 311H308L290 351H279Z"></path>
-            <path class="side" d="m269 320 5 5-5 5-5-5ZM349 336l5 5-5 5-5-5Z"></path>
-          </g>
-          <g>
-            <path class="front" d="M396 288H434V356H396Z"></path><path class="screen" d="M400 293H430V351H400Z"></path><svg class="game" x="400" y="293" width="30" height="58" viewBox="54 0 27 52"><use href="#switch-game"></use></svg><path class="sheen" d="M400 293H416L404 351H400Z"></path>
-          </g>
-        </g>
-
-        <g class="threads">
-          {threads.map(({ host, name, i, d }) => <g class={`${host} ${name}`} data-i={i}><path class="cotton" pathLength="1" d={d}></path><path class="light" pathLength="1" d={d}></path></g>)}
-          {Object.values(ports).map(([x, y], i) => <circle class={i ? 'port ruby' : 'port old'} cx={x} cy={y} r="4.500"></circle>)}
-          {devices.map(({ at: [x, y] }) => <circle class="knot" cx={x} cy={y} r="4"></circle>)}
-        </g>
-      </svg>
-      <p class="name old" aria-hidden="true">{switching.old[lang]}</p>
-      <p class="name new" aria-hidden="true">Rubylight</p>
     </div>
 
-    <ul class="after" role="list">
-      {switching.after.map(({ title, text }) => <li><h3 class="subhead">{title[lang]}</h3><p>{text[lang]}</p></li>)}
-    </ul>
-  </div>
+    <div class="panels">
+      {
+        switching.gains.map(({ name, rooms, more }) => (
+          <div class="gain" data-of={key(name)}>
+            <ul role="list">
+              {rooms.map(({ room, text, of, about }) => <Door lang={lang} room={room} text={text[lang]} of={of && about ? { feature: of, about: about[lang] } : undefined} />)}
+            </ul>
+            <p class="more"><More href={to(more.route, lang)} text={more.text[lang]} lang={lang} /></p>
+          </div>
+        ))
+      }
+
+      <div class="both" data-of={programs}>
+        <div class="words">
+          <Switch label={switching.way[lang]}>
+            {switching.ways.map(({ id, name }, i) => <label><input type="radio" name="way" value={id} checked={i === 0} /><span>{name[lang]}</span></label>)}
+          </Switch>
+          <div class="said">
+            {
+              switching.ways.map(({ id, text }) => {
+                const [before, after] = around(text[lang])
+                return <p class={id}>{before}{switching.programs.map((name) => <span data-of={key(name)}>{name}</span>)}{after}</p>
+              })
+            }
+          </div>
+          <p><More href={`/docs/${switching.more.guide}/#${switching.more.anchor}`} text={switching.more.text[lang]} lang={lang} /></p>
+        </div>
+        <div class="picture">
+          {switching.ways.map(({ id, picture }) => <p class={`hush ${id}`}>{picture[lang]}</p>)}
+          <svg viewBox="0 0 480 378" aria-hidden="true">
+            <defs>
+              <radialGradient id="switch-glow"><stop offset="0" stop-color="#ff2a4c" stop-opacity=".62"></stop><stop offset=".45" stop-color="#ff2a4c" stop-opacity=".2"></stop><stop offset="1" stop-color="#ff2a4c" stop-opacity="0"></stop></radialGradient>
+              <linearGradient id="switch-sky" x2="0" y2="1"><stop stop-color="#9a4877"></stop><stop offset=".5" stop-color="#c85d7c"></stop><stop offset=".84" stop-color="#eaa36f"></stop><stop offset="1" stop-color="#f4cd84"></stop></linearGradient>
+              <g id="switch-game">
+                <path fill="url(#switch-sky)" d="M0 0H96V24H0Z"></path>
+                <circle cx="61" cy="18" r="5" fill="#fdedba"></circle>
+                <path fill="#94507a" d="M0 12 20 18 34 21 49 19 57 22 96 23V25H0Z"></path>
+                <path fill="#4f2c66" d="M0 20 13 18.600 21 17.700 31 21.500 40 19.600 51 21.700 56 20 65 23 70 25H0Z"></path>
+                <path fill="#a8724f" d="M0 24H70V54H0Z"></path>
+                <path fill="#3b3047" d="M66 24H69L96 52V54H0V42Z"></path>
+                <path fill="#7f5772" d="M68 24 80 16 96 5V52C84 42 72 30 68 24Z"></path>
+                <path fill="#2f2b42" d="M79 6 82 13H81L84 19H82.500L86 25H72L75.500 19H74L77 13H76Z"></path>
+                <path fill="none" stroke="#e2c6bf" stroke-width=".9" d="M66 24.300 0 43.500M69 24.300C72 30 84 42 96 52.500"></path>
+                <path fill="none" stroke="#e2c6bf" stroke-width=".8" stroke-dasharray="4 5" d="M66.500 26 40 47"></path>
+                <path fill="#d02a50" opacity=".34" d="M61 38H74L78 47H56Z"></path>
+                <path fill="#28121f" d="M60.500 33 62.500 28.500 64 27.500H71L72.500 28.500 74.500 33V38H60.500Z"></path>
+                <path fill="#6d2140" d="M62 32.500 63.600 29H71.400L73 32.500Z"></path>
+                <path fill="#ff5f7c" d="M61.300 33.600H73.700V35.200H61.300Z"></path>
+              </g>
+            </defs>
+
+            <ellipse class="cast" cx="118" cy="151" rx="78" ry="5"></ellipse>
+            <ellipse class="cast" cx="350" cy="151" rx="66" ry="5"></ellipse>
+            <path class="top" d="M26 144H454L468 152H12Z"></path>
+            <path class="front" d="M12 152H468V160H12Z"></path>
+
+            <g class="box">
+              <path class="top" d="M62 64 76 48H160L174 64Z"></path>
+              <path class="front" d="M62 64H174V148H62Z"></path>
+              <path class="tape" d="M112 48H124L126 64V84H110V64Z"></path>
+              <path class="side" d="M62 64H174V67H62Z"></path>
+            </g>
+
+            <g class="pc">
+              <path class="top" d="M306 28 322 14H400L388 28Z"></path>
+              <path class="side" d="M388 28 400 14V136L388 148Z"></path>
+              <path class="front" d="M306 28H388V148H306Z"></path>
+              <path class="inside" d="M315 38H379V108H315Z"></path>
+              <path class="deep" d="M315 38H379L371 46H323ZM315 38 323 46V100L315 108Z"></path>
+              <circle cx="347" cy="73" r="62" fill="url(#switch-glow)"></circle>
+              <g transform="translate(347 74) scale(1.42) translate(-16 -16)">
+                <path fill="#ce1e49" d="M16 0 32 16 16 32 0 16Z"></path>
+                <path fill="#fff" opacity=".22" d="M0 16 16 0V16Z"></path>
+                <path fill="#fff" opacity=".3" d="M16 0 12 16H5Z"></path>
+                <path fill="#fff" opacity=".12" d="M16 0 32 16H20Z"></path>
+                <path opacity=".15" d="M0 16H16V32Z"></path>
+                <path opacity=".3" d="M16 16H32L16 32Z"></path>
+              </g>
+              <path class="side" d="M315 118H352V122H315ZM315 128H340V132H315Z"></path>
+            </g>
+
+            <g class="devices">
+              <g>
+                <path class="front" d="M10 262H138V338H10Z"></path><path class="screen" d="M16 268H132V332H16Z"></path><svg class="game" x="16" y="268" width="116" height="64" viewBox="0 0 96 53"><use href="#switch-game"></use></svg><path class="sheen" d="M16 268H70L40 332H16Z"></path>
+                <path class="side" d="M66 338H82V346H66Z"></path><path class="top" d="M44 346H104L110 352H38Z"></path><path class="front" d="M38 352H110V356H38Z"></path>
+              </g>
+              <g>
+                <path class="front" d="M154 278H238V336H154Z"></path><path class="screen" d="M159 283H233V331H159Z"></path><svg class="game" x="159" y="283" width="74" height="48" viewBox="16 0 80 52"><use href="#switch-game"></use></svg><path class="sheen" d="M159 283H198L176 331H159Z"></path>
+                <path class="top" d="M154 336H238L250 351H142Z"></path><path class="front" d="M142 351H250V356H142Z"></path>
+              </g>
+              <g>
+                <path class="front" d="M258 312 266 306H352L360 312V346L350 356H268L258 346Z"></path><path class="screen" d="M279 311H339V351H279Z"></path><svg class="game" x="279" y="311" width="60" height="40" viewBox="18 0 78 52"><use href="#switch-game"></use></svg><path class="sheen" d="M279 311H308L290 351H279Z"></path>
+                <path class="side" d="m269 320 5 5-5 5-5-5ZM349 336l5 5-5 5-5-5Z"></path>
+              </g>
+              <g>
+                <path class="front" d="M396 288H434V356H396Z"></path><path class="screen" d="M400 293H430V351H400Z"></path><svg class="game" x="400" y="293" width="30" height="58" viewBox="54 0 27 52"><use href="#switch-game"></use></svg><path class="sheen" d="M400 293H416L404 351H400Z"></path>
+              </g>
+            </g>
+
+            <g class="threads">
+              {threads.map(({ host, name, i, d }) => <g class={`${host} ${name}`} data-i={i}><path class="cotton" pathLength="1" d={d}></path><path class="light" pathLength="1" d={d}></path></g>)}
+              {Object.values(ports).map(([x, y], i) => <circle class={i ? 'port ruby' : 'port old'} cx={x} cy={y} r="4.500"></circle>)}
+              {devices.map(({ at: [x, y] }) => <circle class="knot" cx={x} cy={y} r="4"></circle>)}
+            </g>
+          </svg>
+          <p class="name old" aria-hidden="true">{switching.programs.map((name) => <span data-of={key(name)}>{name}</span>)}</p>
+          <p class="name new" aria-hidden="true">Rubylight</p>
+        </div>
+      </div>
+    </div>
+  </form>
 </section>
+
+<script>
+  // the sentences that lead here speak of Sunshine, Apollo and Vibepollo
+  const choose = () => {
+    const sunshine = document.querySelector<HTMLInputElement>('[data-switching] [value="sunshine"]')
+    if (sunshine) sunshine.checked = true
+  }
+  for (const link of document.querySelectorAll('a[href$="#switching"]')) link.addEventListener('click', choose)
+  if (location.hash === '#switching') choose()
+</script>
 
 <style>
   .switching {
     /* white paper, by night in the moonlight */
     --lit: #ffffff;
-    --face: #eceaf1;
-    --shade: #cfcbd9;
+    --face: #f1eef4;
+    --shade: #d3cddb;
     --glass: #25222e;
     --shine: rgb(255 255 255 / 9%);
-    background: var(--bg);
   }
 
   :global(:root[data-theme='dark']) .switching {
-    --lit: #a7a1be;
-    --face: #87809f;
-    --shade: #5b5571;
+    --lit: #bdb5d2;
+    --face: #9b92b4;
+    --shade: #6d6486;
     --glass: #14121b;
     --shine: rgb(255 255 255 / 5%);
   }
 
   @media (prefers-color-scheme: dark) {
     :global(:root[data-theme='system']) .switching {
-      --lit: #a7a1be;
-      --face: #87809f;
-      --shade: #5b5571;
+      --lit: #bdb5d2;
+      --face: #9b92b4;
+      --shade: #6d6486;
       --glass: #14121b;
       --shine: rgb(255 255 255 / 5%);
     }
   }
 
-  .wrap {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-    gap: var(--stack) clamp(40px, 6vw, 96px);
-    align-items: start;
-  }
-
   .top {
     display: grid;
-    gap: var(--space-4);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 38.1%);
+    row-gap: var(--space-5);
+    margin-block-end: var(--space-7);
   }
 
-  .ways {
-    grid-column: 1;
+  .top > :global(.switch) {
+    margin-inline-end: var(--space-5);
   }
 
-  fieldset {
-    display: inline-flex;
-    padding: 4px;
-    border-radius: 16px;
-    background: var(--control);
-  }
-
-  label {
-    position: relative;
+  .lead {
     display: grid;
-    cursor: pointer;
+    grid-area: 1 / 2 / span 2;
+    align-self: end;
   }
 
-  input {
-    position: absolute;
-    inset: 0;
-    margin: 0;
-    opacity: 0;
-    cursor: pointer;
+  .lead > p {
+    grid-area: 1 / 1;
   }
 
-  label span {
+  /* ---- only what belongs to one's own program ---- */
+
+  .switching:has([value='steam-link']:checked) [data-of]:not([data-of~='steam-link']),
+  .switching:has([value='sunshine']:checked) [data-of]:not([data-of~='sunshine']),
+  .switching:has([value='apollo']:checked) [data-of]:not([data-of~='apollo']),
+  .switching:has([value='vibepollo']:checked) [data-of]:not([data-of~='vibepollo']),
+  .switching:has([value='moonlight']:checked) [data-of]:not([data-of~='moonlight']) {
+    display: none;
+  }
+
+  @supports not selector(:has(a)) {
+    :is(h2, .both) span[data-of] ~ span[data-of] {
+      display: none;
+    }
+  }
+
+  .panels {
+    /* as high as the rooms, whatever is chosen, so that nothing below it moves */
+    --room: calc((min(var(--wide), 100vw - 2 * var(--gutter)) - 2 * var(--space-5)) / 3 * 5 / 6);
     display: grid;
-    place-items: center;
-    min-block-size: var(--control-height);
-    padding-inline: clamp(14px, 1.6vw, 22px);
-    border-radius: 12px;
-    font-weight: var(--weight-semibold);
-    text-align: center;
-    transition: background-color var(--duration-base) var(--ease-standard);
+    grid-template-columns: minmax(0, 1fr);
+    min-block-size: calc(var(--room) + 11.5rem);
   }
 
-  input:checked + span {
-    background: var(--ink);
-    color: var(--bg);
+  .panels > div {
+    animation: come 0.36s var(--ease-standard);
   }
 
-  input:focus-visible + span {
-    outline: var(--focus-width) solid var(--focus);
-    outline-offset: var(--focus-offset);
+  @keyframes come {
+    from {
+      opacity: 0;
+      translate: 0 8px;
+    }
+  }
+
+  /* ---- three rooms ---- */
+
+  ul {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-5);
+  }
+
+  ul > :global(li) {
+    box-shadow: var(--sheet-high);
+  }
+
+  .more {
+    margin-block-start: var(--space-5);
+  }
+
+  /* ---- replace it, or keep both ---- */
+
+  .both {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 38.1%);
+    align-items: center;
+  }
+
+  .words {
+    display: grid;
+    gap: var(--space-5);
+    justify-items: start;
+    padding-inline-end: var(--space-7);
   }
 
   /* both answers take the same room, so nothing jumps */
   .said {
     display: grid;
-    margin-block-start: var(--space-5);
   }
 
-  .said > div {
+  .said > p {
     grid-area: 1 / 1;
-    max-inline-size: 32rem;
-    font-size: var(--lead);
-    line-height: 1.5;
+    color: var(--ink);
+    font-size: var(--subhead);
+    line-height: 1.36;
+    letter-spacing: -0.01em;
     transition:
       opacity var(--duration-base) var(--ease-standard),
       visibility var(--duration-base);
-  }
-
-  .alone {
-    display: none;
   }
 
   .switching:has([value='replace']:checked) .said .beside,
@@ -250,18 +316,11 @@ const threads = (['old', 'ruby'] as const).flatMap((host) => devices.map(({ name
     display: none;
   }
 
-  .more {
-    margin-block-start: var(--space-3);
-  }
-
   .picture {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-    align-self: center;
     position: relative;
     inline-size: 100%;
-    max-inline-size: 620px;
-    justify-self: end;
+    max-inline-size: 38rem;
+    padding-block-start: var(--space-4);
   }
 
   .picture > svg {
@@ -271,8 +330,8 @@ const threads = (['old', 'ruby'] as const).flatMap((host) => devices.map(({ name
 
   .name {
     position: absolute;
-    inset-block-end: calc(100% + 2px);
-    translate: -50% 0;
+    inset-block-end: 100%;
+    translate: -50% var(--space-3);
     color: var(--ink);
     font-weight: var(--weight-semibold);
     white-space: nowrap;
@@ -280,7 +339,7 @@ const threads = (['old', 'ruby'] as const).flatMap((host) => devices.map(({ name
 
   .name.old {
     inset-inline-start: 24.6%;
-    inset-block-end: calc(100% - 36px);
+    inset-block-end: calc(100% - 8.5%);
     transition: color var(--duration-slow) var(--ease-standard);
   }
 
@@ -288,7 +347,6 @@ const threads = (['old', 'ruby'] as const).flatMap((host) => devices.map(({ name
     inset-inline-start: 73.300%;
   }
 
-  .top,
   svg .top {
     fill: var(--lit);
   }
@@ -417,36 +475,59 @@ const threads = (['old', 'ruby'] as const).flatMap((host) => devices.map(({ name
     transition: opacity var(--duration-base) var(--ease-standard);
   }
 
-  .after {
-    grid-column: 1 / -1;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
-    gap: var(--space-6) clamp(40px, 6vw, 96px);
-    padding-block-start: var(--space-6);
-    border-block-start: 1px solid var(--line);
-  }
-
-  .after p {
-    max-inline-size: 56ch;
-    margin-block-start: var(--space-2);
-  }
-
   @media (max-width: 899px) {
-    .wrap {
+    .top,
+    .both {
       grid-template-columns: minmax(0, 1fr);
-      gap: var(--space-6);
+    }
+
+    .panels {
+      min-block-size: 0;
+    }
+
+    .top {
+      row-gap: var(--space-4);
+      margin-block-end: var(--space-6);
+    }
+
+    .top > :global(.switch) {
+      grid-row: 3;
+      margin-inline-end: 0;
+    }
+
+    .lead {
+      grid-area: auto;
     }
 
     .picture {
-      grid-column: 1;
-      grid-row: auto;
       justify-self: center;
-      margin-block-start: var(--space-5);
+      margin-block-start: var(--space-7);
     }
 
-    fieldset {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
+    .words {
+      padding-inline-end: 0;
+    }
+  }
+
+  /* the rooms in a row to swipe through, as on the wall */
+  @media (max-width: 759px) {
+    ul {
+      grid-template-columns: none;
+      grid-auto-flow: column;
+      grid-auto-columns: min(78vw, 24rem);
+      gap: var(--space-3);
+      margin-inline: calc(-1 * var(--gutter));
+      padding-inline: var(--gutter);
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      scroll-padding-inline: var(--gutter);
+      overscroll-behavior-x: contain;
+      scrollbar-width: none;
+    }
+
+    ul > :global(li) {
+      scroll-snap-align: start;
+      box-shadow: none;
     }
   }
 </style>

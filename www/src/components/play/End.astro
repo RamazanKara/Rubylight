@@ -1,0 +1,181 @@
+---
+/** The end of /play/: the road stops at the torn edge of a sheet of paper, and on that the same race runs on the screens at
+ *  home. */
+import Button from '@/components/Button.astro'
+import Torn from '@/components/Torn.astro'
+import Icon from '@/components/Icon.astro'
+import Rooms from '@/components/works/Rooms.astro'
+import { links } from '@/data/links.ts'
+import { type Lang, to } from '@/i18n/routes.ts'
+import { shared } from '@/i18n/shared.ts'
+import { end } from './text.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const first = end.places[0]
+/** The answer on /works/ for a screen, with the steps for it. */
+const steps = (asks: string) => `${to('works', lang)}?screen=${asks}#plan`
+---
+
+<section class="end" data-end aria-labelledby="end-title">
+  <span class="rip"><Torn seed={5} /></span>
+  <div class="wrap">
+    <div class="view"><Rooms screen={first.screen} /></div>
+    <div class="words">
+      <h2 class="headline" id="end-title">{end.title[lang]}</h2>
+      <p class="lead">{end.lead[lang]}</p>
+      <fieldset>
+        <legend class="hush">{end.choose[lang]}</legend>
+        {end.places.map(({ screen, asks, name, text }) => (
+          <label><input type="radio" name="place" value={screen} data-steps={steps(asks)} checked={screen === first.screen} autocomplete="off" /><span class="name">{name[lang]}</span><span class="text">{text[lang]}</span></label>
+        ))}
+      </fieldset>
+      <p class="next">
+        <Button href={to('pc', lang)} kind="primary" size="large" lang={lang}>{end.get[lang]}</Button>
+        <a class="steps" href={steps(first.asks)}>{end.steps[lang]}<Icon name="right" size={18} /></a>
+      </p>
+    </div>
+    <p class="fine">{end.game[lang]} <a href={`${links.host}/tree/main/www/src/engine`} rel="noopener">{end.source[lang]}<span class="hush"> ({shared[lang].leaves})</span></a></p>
+  </div>
+</section>
+
+<script>
+  import { rooms } from '@/scripts/rooms.ts'
+
+  const end = document.querySelector<HTMLElement>('[data-end]')
+  const box = end?.querySelector<HTMLElement>('[data-rooms]')
+  if (end && box) {
+    const light = rooms(box)
+    const way = end.querySelector<HTMLAnchorElement>('.steps')
+    const show = ({ value, dataset }: HTMLInputElement) => {
+      light(value)
+      if (way) way.href = dataset['steps'] ?? way.href
+    }
+    for (const place of end.querySelectorAll<HTMLInputElement>('[name=place]')) {
+      place.addEventListener('change', () => show(place))
+      // with the mouse, pointing is enough
+      place.parentElement?.addEventListener('pointerenter', ({ pointerType }) => {
+        if (pointerType !== 'mouse' || place.checked) return
+        place.checked = true
+        show(place)
+      })
+    }
+  }
+</script>
+
+<style>
+  .end {
+    position: relative;
+    z-index: 1;
+    background: var(--bg);
+  }
+
+  /* the paper's upper edge: a tear that hangs up instead of down */
+  .rip {
+    --paper: var(--bg);
+    --tear: clamp(32px, 4.4vw, 72px);
+    position: absolute;
+    inset: 0 0 auto;
+    block-size: 0;
+    scale: 1 -1;
+  }
+
+  .wrap {
+    display: grid;
+    gap: var(--space-6);
+    padding-block: clamp(48px, 7vw, 104px) var(--section);
+  }
+
+  .words {
+    display: grid;
+    align-content: center;
+    gap: var(--space-5);
+  }
+
+  .lead {
+    max-inline-size: 44ch;
+    text-wrap: pretty;
+  }
+
+  fieldset {
+    display: grid;
+    margin-inline: calc(-1 * var(--space-4));
+  }
+
+  label {
+    position: relative;
+    display: grid;
+    align-content: center;
+    min-block-size: 56px;
+    padding: var(--space-2) var(--space-4);
+    border-radius: var(--radius-lg);
+    cursor: pointer;
+    transition:
+      background-color var(--duration-base) var(--ease-standard),
+      box-shadow var(--duration-base) var(--ease-standard);
+  }
+
+  /* the chosen place is a sheet on top of the others */
+  label:has(:checked) {
+    background: var(--panel);
+    box-shadow: var(--sheet);
+  }
+
+  label:has(:focus-visible) {
+    outline: var(--focus-width) solid var(--focus);
+    outline-offset: var(--focus-offset);
+  }
+
+  input {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .name {
+    color: var(--ink);
+    font-size: var(--text-md);
+    font-weight: var(--weight-semibold);
+  }
+
+  .text {
+    font-size: var(--text-sm);
+    line-height: var(--leading-snug);
+  }
+
+  .next {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-5);
+  }
+
+  .steps {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-block-size: var(--control-height);
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+
+  .fine {
+    max-inline-size: 60ch;
+  }
+
+  @media (width >= 60rem) {
+    .wrap {
+      grid-template-columns: minmax(0, 1fr) 38%;
+      gap: var(--space-6) clamp(32px, 4vw, 56px);
+      align-items: center;
+    }
+
+    .fine {
+      grid-column: 1 / -1;
+    }
+  }
+</style>

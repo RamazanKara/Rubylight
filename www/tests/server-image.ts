@@ -189,6 +189,7 @@ test('every kind of file has its type', async () => {
     ico: 'image/x-icon',
     js: 'text/javascript; charset=utf-8',
     json: 'application/json; charset=utf-8',
+    md: 'text/markdown; charset=utf-8',
     png: 'image/png',
     svg: 'image/svg+xml; charset=utf-8',
     txt: 'text/plain; charset=utf-8',
@@ -232,7 +233,12 @@ test('typed addresses lead where they should, and keep what stands behind the qu
   await leads('/GitHub/', 302, 'https://github.com/RamazanKara/Rubylight')
   for (const path of ['/apk', '/apk/', '/APK']) await leads(path, 302, 'https://github.com/RamazanKara/nightjar/releases/latest/download/nightjar.apk')
   assert.equal((await ask('/pc/?a=b')).status, 200)
-  assert.equal((await ask('/health')).body.toString(), 'ok\n')
+  const health = await ask('/health')
+  assert.equal(health.body.toString(), 'ok\n')
+  assert.equal(health.headers['access-control-allow-origin'], '*')
+  const markdown = await ask('/docs/getting-started.md')
+  assert.match(String(markdown.headers['content-type']), /^text\/markdown; charset=utf-8/)
+  assert.equal(markdown.headers['link'], '<https://rubylight.de/docs/getting-started/>; rel="canonical"')
 })
 
 test('a wrong address is a real 404 with the page for it, and nothing outside the site can be read', async () => {

@@ -2,19 +2,17 @@
 /** The paper house in still pictures, one for each text of the journey, by night and by day (scene/stills.mjs takes them).
  *  The first one is what everybody sees until the live picture is there. The others are loaded where that one doesn't come,
  *  or isn't there yet (scripts/home/stills.ts). Where each one lies in the window is in stills.css. */
-import type { ImageMetadata } from 'astro'
 import plain from '@/assets/stills/hero-plain.webp'
 import { plans } from '@/engine/places.ts'
+import { flying, still as get } from './pictures.ts'
 import './stills.css'
 
-const files = import.meta.glob<ImageMetadata>('../../assets/stills/*.avif', { eager: true, import: 'default' })
-const get = (name: string) => {
-  const file = files[`../../assets/stills/${name}.avif`]
-  if (!file) throw new Error(`src/assets/stills/${name}.avif is missing: scene/stills.mjs makes it`)
-  return file
-}
 const both = (name: string) => [get(`${name}-less`), get(name)].map((file) => `${file.src} ${file.width}w`).join(', ')
-const others = (['house', 'living', 'bed', 'kitchen', 'cabin', 'train'] as const).map((name) => ({ name, stop: plans.findIndex(({ place }) => place === name) }))
+const others = (['house', 'living', 'bed', 'kitchen', 'cabin', 'train'] as const).map((name) => {
+  // the friend is seen from another place in a tall window
+  const names = name === 'cabin' ? ['cabin-wide', 'cabin-tall'] : [name]
+  return { names, stop: plans.findIndex(({ place }) => place === name) }
+})
 ---
 
 <div class="stills" aria-hidden="true">
@@ -26,12 +24,20 @@ const others = (['house', 'living', 'bed', 'kitchen', 'cabin', 'train'] as const
           <source type="image/avif" srcset={both(`hero-wide-${light}`)} sizes="min(151vw, 239vh)" />
           <img class={`still hero-wide hero-tall now by-${light}`} data-still="0" data-light={light} src={plain.src} width={get(`hero-wide-${light}`).width} height={get(`hero-wide-${light}`).height} alt="" loading={light === 'day' ? 'lazy' : 'eager'} fetchpriority={light === 'day' ? undefined : 'high'} decoding="async" />
         </picture>
-        {others.map(({ name, stop }) => <img class={`still ${name} by-${light}`} data-still={stop} data-light={light} src={get(`${name}-${light}`).src} width={get(`${name}-${light}`).width} height={get(`${name}-${light}`).height} alt="" loading="lazy" decoding="async" />)}
+        {others.map(({ names, stop }) => {
+          const [file, tall] = names.map((name) => get(`${name}-${light}`))
+          return (
+            <picture>
+              {tall && <source media="(max-width: 559px), (max-aspect-ratio: 1/1)" srcset={tall.src} />}
+              <img class:list={['still', ...names, `by-${light}`]} data-still={stop} data-light={light} src={file?.src} width={file?.width} height={file?.height} alt="" loading="lazy" decoding="async" />
+            </picture>
+          )
+        })}
       </>
     ))
   }
 </div>
-<img class="flying" data-flying src={get('one').src} width={get('one').width} height={get('one').height} alt="" loading="lazy" decoding="async" />
+{flying.map(({ from, name }, i) => <img class:list={['flying', { now: i === 0 }]} data-flying={from} src={get(name).src} width={get(name).width} height={get(name).height} alt="" loading="lazy" decoding="async" />)}
 
 <style>
   .stills {
@@ -56,7 +62,7 @@ const others = (['house', 'living', 'bed', 'kitchen', 'cabin', 'train'] as const
     }
   }
 
-  /* in the dark part below the journey: one picture on its way, where engine/trip.ts has it */
+  /* in the dark part below the journey: one picture on its way, where engine/trip.ts has it, and as far as the words are */
   .flying {
     position: absolute;
     left: 71.5%;
@@ -69,7 +75,7 @@ const others = (['house', 'living', 'bed', 'kitchen', 'cabin', 'train'] as const
     transition: opacity 500ms var(--ease-standard), display 500ms allow-discrete;
   }
 
-  :global(:root:not(.live) .stage.dark) .flying {
+  :global(:root:not(.live) .stage.dark) .flying:global(.now) {
     display: block;
     opacity: 1;
 

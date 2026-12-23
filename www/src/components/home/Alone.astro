@@ -1,0 +1,51 @@
+---
+/** For a page without scripts: a room's still picture behind its words, or above them in a tall window. It lies there just
+ *  as on the stage (stills.css). */
+import type { ImageMetadata } from 'astro'
+
+interface Props {
+  names: string[]
+  files: ImageMetadata[]
+}
+const { names, files } = Astro.props
+const [file, tall] = files
+---
+
+<div class="alone" aria-hidden="true">
+  <picture>
+    {tall && <source media="(max-width: 559px), (max-aspect-ratio: 1/1)" srcset={tall.src} />}
+    <img class:list={['still', 'now', ...names]} src={file?.src} width={file?.width} height={file?.height} alt="" loading="lazy" decoding="async" />
+  </picture>
+</div>
+
+<style>
+  .alone {
+    position: absolute;
+    inset: 0;
+    container-type: size;
+    overflow: clip;
+  }
+
+  .alone img:global(.now) {
+    display: block;
+  }
+
+  .alone::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, var(--land), transparent 62%);
+    opacity: 0.62;
+  }
+
+  @media (max-width: 559px), (max-aspect-ratio: 1/1) {
+    .alone {
+      inset-block-end: auto;
+      block-size: var(--show);
+    }
+
+    .alone::after {
+      display: none;
+    }
+  }
+</style>

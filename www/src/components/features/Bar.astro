@@ -1,0 +1,626 @@
+---
+/** The bar of /features/, below the site's own bar all the way: the names of the areas, which show where one is, and beside them
+ *  the search, the device one plays on, and what is new. On a phone only the names stay; a magnifier brings the search back. */
+import Icon from '@/components/Icon.astro'
+import { areas, systems } from '@/data/features.ts'
+import { checked } from '@/data/version.ts'
+import type { Lang } from '@/i18n/routes.ts'
+import { choices, words } from './text.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const places = [...systems, 'moonlight'] as const
+---
+
+<div class="bar" data-bar>
+  <div class="wrap">
+    <div class="names">
+      <nav aria-label={words.areas[lang]}>
+        <ul role="list" data-names>{areas.map(({ id, name }) => <li><a href={`#${id}`}>{name[lang]}</a></li>)}</ul>
+      </nav>
+      <button type="button" class="lens" aria-label={words.find[lang]} data-lens hidden><Icon name="search" /></button>
+    </div>
+    <form role="search" aria-label={words.tools[lang]} autocomplete="off" hidden data-form>
+      <div class="field">
+        <Icon name="search" size={18} />
+        <input type="search" enterkeyhint="search" aria-label={words.find[lang]} placeholder={words.search[lang]} data-hint={words.hint[lang]} data-find />
+        <button type="button" class="clear" aria-label={words.clear[lang]} data-clear hidden><Icon name="cross" size={18} /></button>
+      </div>
+      <label class="place"><span class="hush">{words.device[lang]}</span><select data-place><option value="">{words.everywhere[lang]}</option>{places.map((place) => <option value={place}>{choices[place][lang]}</option>)}</select><Icon name="chevron" size={18} /></label>
+      <button type="button" class="fresh" aria-pressed="false" value={checked.version} data-fresh>{words.fresh[lang].replace('{version}', checked.version)}</button>
+    </form>
+  </div>
+</div>
+<div class="wrap answer">
+  <p aria-live="polite" data-count data-text={words.count[lang]} data-none={words.none[lang]}></p>
+  <button type="button" class="button" data-reset hidden>{words.all[lang]}</button>
+</div>
+
+<script>
+  import { asks, plain } from './find.ts'
+
+  const root = document.querySelector<HTMLElement>('[data-features]')
+  const get = <T extends HTMLElement>(name: string) => root?.querySelector<T>(`[data-${name}]`)
+  const [bar, form, names, lens, find, clear, place, fresh, count, reset] = [
+    get('bar'), get('form'), get('names'), get('lens'), get<HTMLInputElement>('find'), get('clear'), get<HTMLSelectElement>('place'), get<HTMLButtonElement>('fresh'), get('count'), get('reset'),
+  ]
+  if (root && bar && form && names && lens && find && clear && place && fresh && count && reset) {
+    const areas = [...root.querySelectorAll<HTMLElement>('[data-area]')]
+    const links = [...names.querySelectorAll('a')]
+    const entries = [...root.querySelectorAll<HTMLElement>('.entry')].map((entry) => ({
+      entry,
+      text: plain(`${entry.textContent} ${entry.closest('[data-area]')?.querySelector('h2')?.textContent}`),
+      on: (entry.dataset['on'] ?? '').split(' '),
+      since: entry.dataset['since'],
+    }))
+    form.hidden = lens.hidden = false
+
+    /* ---- Where one is ---- */
+
+    const row = names.closest<HTMLElement>('.names')
+    /** What stays at the top: the whole bar, or on a phone the names or the search. */
+    const stays = () => [row, form, bar].find((one) => one && getComputedStyle(one).position === 'sticky') ?? bar
+    const top = () => parseFloat(getComputedStyle(stays()).insetBlockStart || '0') + stays().offsetHeight
+    let here: HTMLAnchorElement | undefined
+    const mark = () => {
+      const line = Math.max(top() + 80, innerHeight * 0.4)
+      const seen = areas.filter((area) => !area.hidden)
+      const area = seen.findLast((one) => one.getBoundingClientRect().top < line) ?? seen[0]
+      const link = links[area ? areas.indexOf(area) : 0]
+      if (!link || link === here) return
+      here?.removeAttribute('aria-current')
+      link.setAttribute('aria-current', 'true')
+      here = link
+      follow()
+    }
+    /** The marked name comes into the middle of the row. Only the row moves: scrollIntoView would take the page along. */
+    const follow = () => {
+      if (!here) return
+      names.scrollTo({ left: here.offsetLeft - (names.clientWidth - here.offsetWidth) / 2, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+      names.style.setProperty('--x', `${here.offsetLeft}px`)
+      names.style.setProperty('--w', `${here.offsetWidth}px`)
+      names.classList.add('marked')
+      edges()
+    }
+    /** The row fades out where it goes on. */
+    const edges = () => {
+      names.classList.toggle('before', names.scrollLeft > 4)
+      names.classList.toggle('after', names.scrollWidth - names.clientWidth - names.scrollLeft > 4)
+    }
+    names.addEventListener('scroll', edges, { passive: true })
+
+    let waiting = 0
+    const look = () => (waiting ||= requestAnimationFrame(() => {
+      waiting = 0
+      mark()
+    }))
+    addEventListener('scroll', look, { passive: true })
+    addEventListener('resize', () => {
+      look()
+      follow()
+    })
+    document.fonts?.ready.then(follow)
+    mark()
+    follow()
+
+    /* ---- The answers ---- */
+
+    /** Where somebody was before asking. */
+    let before: number | undefined
+    const asked = () => Boolean(find.value.trim() || place.value || fresh.getAttribute('aria-pressed') === 'true')
+
+    const answer = () => {
+      const fits = asks(find.value)
+      const version = fresh.getAttribute('aria-pressed') === 'true' ? fresh.value : ''
+      let shown = 0
+      for (const { entry, text, on, since } of entries) {
+        entry.hidden = !(fits(text) && (!place.value || on.includes(place.value)) && (!version || since === version))
+        if (!entry.hidden) shown++
+      }
+      const any = asked()
+      root.classList.toggle('asked', any)
+      areas.forEach((area, i) => {
+        // the looks of the areas are for walking through them; the answers stand in one plain list
+        if (any) area.removeAttribute('data-look')
+        else area.dataset['look'] = area.id
+        area.hidden = any && !area.querySelector('.entry:not([hidden])')
+        const item = links[i]?.parentElement
+        if (item) item.hidden = area.hidden
+      })
+      clear.hidden = !find.value
+      reset.hidden = !any
+      count.textContent = !any ? '' : shown ? (count.dataset['text'] ?? '').replace('{n}', String(shown)).replace('{all}', String(entries.length)) : (count.dataset['none'] ?? '')
+      return any
+    }
+
+    /** Where what stays has just come to its place below the site's bar. */
+    const start = () => root.getBoundingClientRect().top + scrollY + (stays() === form ? (row?.offsetHeight ?? 0) : 0) - (document.querySelector<HTMLElement>('[data-head]')?.offsetHeight ?? 0)
+    /** The first answer stands right below it. On a phone the site's bar goes away while one goes down, so the last bit goes up. */
+    const bring = () => {
+      const to = start()
+      for (const rest of [8, 0]) {
+        scrollTo({ top: to + rest, behavior: 'instant' })
+        dispatchEvent(new Event('scroll'))
+      }
+    }
+
+    const ask = () => {
+      const was = root.classList.contains('asked')
+      if (!was) before = scrollY
+      const any = answer()
+      if (any) bring()
+      else if (was) back()
+      mark()
+      follow()
+      // what somebody has chosen can be sent as a link. What they type stays with them
+      const { searchParams } = new URL(location.href)
+      const set = (name: string, value: string) => (value ? searchParams.set(name, value) : searchParams.delete(name))
+      set('device', place.value)
+      set('new', fresh.getAttribute('aria-pressed') === 'true' ? fresh.value : '')
+      history.replaceState(history.state, '', `${location.pathname}${searchParams.size ? `?${searchParams}` : ''}`)
+    }
+    const back = () => {
+      if (before !== undefined) scrollTo({ top: before, behavior: 'instant' })
+      before = undefined
+      dispatchEvent(new Event('scroll'))
+    }
+
+    find.addEventListener('input', ask)
+    place.addEventListener('change', ask)
+    fresh.addEventListener('click', () => {
+      fresh.setAttribute('aria-pressed', String(fresh.getAttribute('aria-pressed') !== 'true'))
+      ask()
+    })
+    clear.addEventListener('click', () => {
+      find.value = ''
+      find.focus()
+      ask()
+    })
+    reset.addEventListener('click', () => {
+      find.value = place.value = ''
+      fresh.setAttribute('aria-pressed', 'false')
+      ask()
+      root.classList.remove('finding')
+      find.blur()
+    })
+    form.addEventListener('submit', (event) => {
+      event.preventDefault()
+      // the keyboard goes on with the first answer; that of a phone goes away and leaves them all
+      if (matchMedia('(hover: hover)').matches) entries.find(({ entry }) => asked() && !entry.hidden)?.entry.querySelector('a')?.focus()
+      else find.blur()
+    })
+
+    /* ---- Finding ---- */
+
+    // a short word while it is small, and what one can look for once it is open
+    const { placeholder } = find
+    find.addEventListener('focus', () => {
+      root.classList.add('finding')
+      find.placeholder = find.dataset['hint'] ?? ''
+    })
+    find.addEventListener('blur', () => (find.placeholder = placeholder))
+    form.addEventListener('focusout', ({ relatedTarget }) => {
+      if (!find.value && !form.contains(relatedTarget as Node | null)) root.classList.remove('finding')
+    })
+    lens.addEventListener('click', () => {
+      root.classList.add('finding')
+      // at the top of the page the keyboard would cover the field
+      if (scrollY < start()) bring()
+      find.focus({ preventScroll: true })
+    })
+    find.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      if (find.value) {
+        find.value = ''
+        ask()
+      } else find.blur()
+    })
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || (event.target as HTMLElement).closest('input, textarea, select')) return
+      event.preventDefault()
+      root.classList.add('finding')
+      find.focus({ preventScroll: true })
+    })
+
+    // an address can bring a choice along
+    const { searchParams } = new URL(location.href)
+    const device = searchParams.get('device')
+    if (device && [...place.options].some(({ value }) => value === device)) place.value = device
+    if (searchParams.get('new') === fresh.value) fresh.setAttribute('aria-pressed', 'true')
+    if (asked()) {
+      answer()
+      // it can also name an entry, if that is among the answers
+      const named = document.getElementById(location.hash.slice(1))
+      if (named?.getClientRects().length) named.scrollIntoView({ block: 'start', behavior: 'instant' })
+      else bring()
+    }
+  }
+</script>
+
+<style>
+  .bar {
+    --pad: 8px;
+
+    position: sticky;
+    inset-block-start: var(--head);
+    z-index: var(--z-sticky);
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(18px) saturate(1.3);
+    border-block-end: 1px solid var(--line);
+  }
+
+  .bar .wrap {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    block-size: var(--bar);
+  }
+
+  .names {
+    display: flex;
+    flex: 1 1 0;
+    min-inline-size: 0;
+    margin-inline-start: calc(-1 * var(--pad));
+  }
+
+  nav {
+    flex: 1;
+    min-inline-size: 0;
+  }
+
+  ul {
+    position: relative;
+    display: flex;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  ul:global(.before),
+  ul:global(.after) {
+    --left: 0px;
+    --right: 0px;
+    mask-image: linear-gradient(90deg, transparent, #000 var(--left), #000 calc(100% - var(--right)), transparent);
+  }
+
+  ul:global(.before) {
+    --left: 36px;
+  }
+
+  ul:global(.after) {
+    --right: 36px;
+  }
+
+  /* the mark glides from name to name */
+  ul::before {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    z-index: -1;
+    inline-size: var(--w, 0);
+    translate: var(--x, 0);
+    border-radius: var(--radius);
+    background: var(--control);
+    transition:
+      translate var(--duration-slow) var(--ease-standard),
+      inline-size var(--duration-slow) var(--ease-standard);
+  }
+
+  ul:not(:global(.marked))::before {
+    display: none;
+  }
+
+  li {
+    flex: none;
+  }
+
+  nav a {
+    display: grid;
+    place-items: center;
+    min-block-size: var(--control-height);
+    padding-inline: var(--pad);
+    border-radius: var(--radius);
+    color: var(--ink-2);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  nav a:focus-visible {
+    outline-offset: calc(-1 * var(--focus-width));
+  }
+
+  nav a[aria-current] {
+    color: var(--ink);
+  }
+
+  form {
+    display: flex;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+  }
+
+  .field {
+    position: relative;
+    display: flex;
+    inline-size: 6.75rem;
+    border-radius: var(--radius);
+    background: var(--control);
+    color: var(--ink);
+    transition: inline-size var(--duration-slow) var(--ease-standard);
+  }
+
+  /* the magnifier lies on the field, so that pressing it is pressing the field */
+  .field > :global(.icon) {
+    position: absolute;
+    inset-block-start: calc(50% - 9px);
+    inset-inline-start: var(--space-3);
+    pointer-events: none;
+  }
+
+  /* as wide as what is asked, also after one has left it */
+  .field:is(:focus-within, :has(input:not(:placeholder-shown))) {
+    inline-size: 17rem;
+  }
+
+  .field:focus-within {
+    outline: var(--focus-width) solid var(--focus);
+    outline-offset: var(--focus-offset);
+  }
+
+  .field input {
+    flex: 1;
+    min-inline-size: 0;
+    min-block-size: var(--control-height);
+    padding: 0 0 0 calc(var(--space-3) + 18px + var(--space-2));
+    border: 0;
+    background: none;
+    outline: none;
+    appearance: none;
+    text-overflow: ellipsis;
+  }
+
+  /* its own cross is drawn in the colour of the words */
+  .field input::-webkit-search-cancel-button {
+    display: none;
+  }
+
+  .field input::placeholder {
+    color: var(--muted);
+    opacity: 1;
+  }
+
+  .clear {
+    display: grid;
+    place-items: center;
+    inline-size: var(--control-height);
+    block-size: var(--control-height);
+    margin-inline-start: calc(-1 * var(--space-2));
+    border-radius: var(--radius);
+    color: var(--ink);
+  }
+
+  .place {
+    position: relative;
+    display: grid;
+    align-items: center;
+  }
+
+  .place select {
+    field-sizing: content;
+    max-inline-size: 13rem;
+    min-block-size: var(--control-height);
+    padding-inline: var(--space-3) calc(var(--space-3) + 24px);
+    border: 0;
+    border-radius: var(--radius);
+    background: var(--control);
+    color: var(--ink);
+    font-weight: var(--weight-medium);
+    text-overflow: ellipsis;
+    appearance: none;
+    cursor: pointer;
+  }
+
+  .place :global(.icon) {
+    position: absolute;
+    inset-inline-end: var(--space-3);
+    color: var(--ink);
+    pointer-events: none;
+  }
+
+  .fresh {
+    min-block-size: var(--control-height);
+    padding-inline: var(--space-3);
+    border-radius: var(--radius);
+    background: var(--control);
+    color: var(--ink);
+    font-weight: var(--weight-medium);
+    white-space: nowrap;
+    transition: background-color var(--duration-fast) var(--ease-standard);
+  }
+
+  .fresh[aria-pressed='true'] {
+    background: var(--ink);
+    color: var(--bg);
+  }
+
+  .lens {
+    display: none;
+    place-items: center;
+    flex: none;
+    inline-size: var(--control-height);
+    block-size: var(--control-height);
+    border-radius: var(--radius);
+    color: var(--ink);
+  }
+
+  .answer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    white-space: nowrap;
+  }
+
+  .answer p {
+    color: var(--ink);
+    font-size: var(--text-xl);
+    font-weight: var(--weight-bold);
+    letter-spacing: var(--tracking-tight);
+  }
+
+  .answer:has(p:not(:empty)) {
+    padding-block: var(--space-6) 0;
+  }
+
+  /* here the names need the room, and the search is a magnifier until one presses it */
+  @media (min-width: 56.25em) and (max-width: 86.1875em) {
+    .bar {
+      --pad: 7px;
+    }
+
+    .field:not(:focus-within, :has(input:not(:placeholder-shown))) {
+      inline-size: 2.625rem;
+    }
+
+    .field:not(:focus-within) input::placeholder {
+      opacity: 0;
+    }
+  }
+
+  /* on a phone the names have the bar for themselves, and the search lies below it */
+  @media (max-width: 56.1875em) {
+    .bar,
+    .bar > .wrap {
+      display: contents;
+    }
+
+    .names {
+      position: sticky;
+      inset-block-start: var(--head);
+      z-index: var(--z-sticky);
+      gap: var(--space-2);
+      margin: 0;
+      padding: 0 calc(var(--gutter) - var(--space-3)) 0 calc(var(--gutter) - var(--pad));
+      block-size: var(--bar);
+      align-items: center;
+      border-block-end: 1px solid var(--line);
+      background: color-mix(in srgb, var(--bg) 92%, transparent);
+      backdrop-filter: blur(18px) saturate(1.3);
+      transition: inset-block-start var(--duration-slow) var(--ease-standard);
+    }
+
+    .lens {
+      display: grid;
+    }
+
+    form {
+      padding: var(--space-3) var(--gutter);
+      background: var(--bg);
+    }
+
+    .field,
+    .field:focus-within {
+      flex: 1;
+      inline-size: auto;
+    }
+
+    .field input {
+      font-size: var(--text); /* smaller words make an iPhone zoom in */
+    }
+
+    .answer:has(p:not(:empty)) {
+      padding-block: var(--space-3) 0;
+    }
+
+    .answer p {
+      font-size: var(--text-md);
+    }
+
+    /* whoever searches has the field right at the top, with the answers under it */
+    :global(.finding) .names {
+      position: static;
+    }
+
+    :global(.finding) form {
+      position: sticky;
+      inset-block-start: var(--head);
+      z-index: var(--z-sticky);
+      border-block-end: 1px solid var(--line);
+      transition: inset-block-start var(--duration-slow) var(--ease-standard);
+    }
+  }
+
+  /* without scripts the site's bar doesn't stay */
+  :global(html:not(.js)) :is(.bar, .names) {
+    inset-block-start: 0;
+  }
+
+  /* there the site's bar goes away while one scrolls down (Header.astro) */
+  @media (max-width: 56.1875em), (max-height: 540px) {
+    :global(.site-head.away ~ main) :is(.bar, .names),
+    :global(.site-head.away ~ main .finding) form {
+      inset-block-start: 0;
+    }
+  }
+
+  @media (max-width: 37.4375em) {
+    form {
+      flex-wrap: wrap;
+    }
+
+    .field,
+    .field:focus-within {
+      flex-basis: 100%;
+    }
+
+    .place {
+      flex: 1;
+    }
+
+    .place select {
+      inline-size: 100%;
+      max-inline-size: none;
+    }
+
+    /* the keyboard leaves little room for the answers: while there is a word, a filter stays if it is in use */
+    :global(.finding) .field:has(input:not(:placeholder-shown)) ~ :is(.place:has(option[value='']:checked), .fresh[aria-pressed='false']) {
+      display: none;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .field,
+    .place select,
+    .fresh {
+      border: 1px solid;
+    }
+  }
+
+  @media (hover: hover) {
+    nav a:hover {
+      color: var(--ink);
+    }
+
+    .fresh:hover:not([aria-pressed='true']),
+    .field:hover,
+    .place select:hover,
+    .clear:hover,
+    .lens:hover {
+      background: var(--control-hover);
+    }
+  }
+
+  @media print {
+    .names,
+    form,
+    .answer .button {
+      display: none;
+    }
+  }
+</style>

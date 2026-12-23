@@ -5,7 +5,7 @@ import type { Lang } from './routes.ts'
 interface Shared {
   skip: string
   menu: string
-  nav: { features: string; works: string; nightjar: string; docs: string; source: string; get: string; main: string }
+  nav: { features: string; pc: string; works: string; nightjar: string; docs: string; source: string; get: string; main: string }
   theme: { label: string; day: string }
   /** `home` is for pages that have no counterpart: the link leads to the start then. */
   language: { label: string; home: string; other: string }
@@ -45,7 +45,7 @@ export const shared: Record<Lang, Shared> = {
   en: {
     skip: 'Skip to content',
     menu: 'Menu',
-    nav: { features: 'Features', works: 'Devices', nightjar: 'Nightjar', docs: 'Help', source: 'GitHub', get: 'Download', main: 'Main' },
+    nav: { features: 'Features', pc: 'Your PC', works: 'Devices', nightjar: 'Nightjar', docs: 'Help', source: 'GitHub', get: 'Download', main: 'Main' },
     theme: { label: 'Time of day', day: 'Day' },
     language: { label: 'Diese Seite auf Deutsch', home: 'Startseite auf Deutsch', other: 'Deutsch' },
     leaves: 'leads to another site',
@@ -84,7 +84,7 @@ export const shared: Record<Lang, Shared> = {
   de: {
     skip: 'Zum Inhalt springen',
     menu: 'Menü',
-    nav: { features: 'Funktionen', works: 'Geräte', nightjar: 'Nightjar', docs: 'Hilfe', source: 'GitHub', get: 'Herunterladen', main: 'Hauptmenü' },
+    nav: { features: 'Funktionen', pc: 'Dein PC', works: 'Geräte', nightjar: 'Nightjar', docs: 'Hilfe', source: 'GitHub', get: 'Herunterladen', main: 'Hauptmenü' },
     theme: { label: 'Tageszeit', day: 'Tag' },
     language: { label: 'This page in English', home: 'Start page in English', other: 'English' },
     leaves: 'führt zu einer anderen Seite',

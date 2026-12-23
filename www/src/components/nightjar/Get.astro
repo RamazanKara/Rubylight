@@ -2,6 +2,8 @@
 /** Where Nightjar runs and how it gets there, device by device. Every device has its own address, such as
  *  /nightjar/#fire-tv. Without JavaScript all of them stand below each other; chooser.ts shows one at a time. */
 import Button from '@/components/Button.astro'
+import { downloadText } from '@/components/downloads/download-text.ts'
+import { appStore } from '@/components/downloads/here.ts'
 import Fold from '@/components/Fold.astro'
 import More from '@/components/More.astro'
 import { links } from '@/data/links.ts'
@@ -17,6 +19,7 @@ interface Props {
 }
 const { lang } = Astro.props
 const t = words[lang].get
+const moonlight = downloadText[lang].here.on.iphone
 ---
 
 <section class="get" id="get" aria-labelledby="get-title">
@@ -28,7 +31,7 @@ const t = words[lang].get
 
     <div class="chooser" data-chooser>
       <ul class="devices" role="list" aria-label={t.list}>
-        {platforms.map(({ id, name }) => <li><a href={`#${id}`} data-device={id}>{name[lang]}</a></li>)}
+        {platforms.map(({ id, name, short = name }) => <li><a href={`#${id}`} data-device={id}>{short[lang]}</a></li>)}
       </ul>
 
       <div class="panels">
@@ -44,23 +47,28 @@ const t = words[lang].get
                 </div>
 
                 <div class="main">
-                  {(main || p.play) && (
+                  {(main || p.play || p.store) && (
                     <div class="take">
-                      {main && <File file={main.key} label={main.label[lang]} lang={lang} words={t} main />}
-                      {main && !pick(releases, main.key) && <p class="none">{t.none}</p>}
+                      {main && <File file={main.key} label={main.label[lang]} lang={lang} words={t} button="primary" />}
                       {p.play && <Button lang={lang} href={links.play} size="large">{t.buy}</Button>}
-                      {p.apple && <p class="fine">{t.later}</p>}
+                      {p.store && <Button lang={lang} href={appStore[lang]} kind="primary" size="large">{moonlight.get}</Button>}
+                      {p.store && <p class="small">{moonlight.line}</p>}
                     </div>
                   )}
 
                   <div>
                     {way.title && <h4 class="way">{way.title[lang]}</h4>}
-                    <Way way={way} lang={lang} />
+                    <Way way={way} lang={lang} who={p.who} />
                   </div>
 
                   {(ways.length > 0 || files.length > 0) && (
                     <div class="folds">
-                      {ways.map((other) => <Fold title={other.title[lang]}><Way way={other} lang={lang} /></Fold>)}
+                      {ways.map((other) => (
+                        <Fold title={other.title[lang]}>
+                          {other.file && <div class="take"><File file={other.file.key} label={other.file.label[lang]} lang={lang} words={t} button="plain" />{!pick(releases, other.file.key) && <p class="none">{t.none}</p>}</div>}
+                          <Way way={other} lang={lang} />
+                        </Fold>
+                      ))}
                       {files.length > 0 && <Fold title={t.more}>{files.map(({ key, label }) => <File file={key} label={label[lang]} lang={lang} words={t} />)}</Fold>}
                     </div>
                   )}
@@ -108,29 +116,38 @@ const t = words[lang].get
     gap: var(--space-6);
   }
 
+  /* The switch of the site (downloads/Pick.astro), with as many lines as it takes. */
   .devices {
     list-style: none;
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-1);
+    padding: var(--space-1);
+    border-radius: var(--radius);
+    background: var(--control);
+  }
+
+  .devices li {
+    display: grid;
   }
 
   .devices a {
     display: flex;
     align-items: center;
+    justify-content: center;
     min-block-size: var(--control-height);
-    padding: var(--space-2) var(--space-4);
-    border-radius: var(--radius);
-    background: var(--panel);
-    box-shadow: var(--sheet);
+    padding: var(--space-2) var(--space-3);
+    border-radius: 9px;
+    color: var(--ink-2);
     font-weight: var(--weight-medium);
     line-height: 1.25;
+    text-align: center;
     text-decoration: none;
+    transition: background-color var(--duration-fast) var(--ease-standard);
   }
 
   .devices a[aria-selected='true'] {
     background: var(--ink);
-    box-shadow: none;
     color: var(--bg);
     font-weight: var(--weight-semibold);
   }
@@ -177,8 +194,8 @@ const t = words[lang].get
     gap: var(--space-3) var(--space-4);
   }
 
-  .take .fine {
-    flex-basis: 100%;
+  .folds .take {
+    margin-block: var(--space-2) var(--space-6);
   }
 
   /* Gone as soon as a version has the file */
@@ -241,9 +258,15 @@ const t = words[lang].get
     }
   }
 
+  @media (min-width: 640px) and (max-width: 999px) {
+    .devices {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+  }
+
   @media (min-width: 1000px) {
     .chooser {
-      grid-template-columns: 300px minmax(0, 1fr);
+      grid-template-columns: 260px minmax(0, 1fr);
       gap: clamp(48px, 6vw, 88px);
       align-items: start;
     }
@@ -251,14 +274,14 @@ const t = words[lang].get
     .devices {
       position: sticky;
       inset-block-start: calc(var(--head) + var(--space-5));
-      display: grid;
-      gap: 2px;
+      grid-template-columns: minmax(0, 1fr);
     }
 
     .devices a {
-      background: transparent;
-      box-shadow: none;
+      justify-content: start;
+      padding-inline: var(--space-4);
       font-size: var(--text-md);
+      text-align: start;
     }
 
     .device {
@@ -273,7 +296,8 @@ const t = words[lang].get
 
   @media (hover: hover) {
     .devices a:not([aria-selected='true']):hover {
-      background: var(--control);
+      background: var(--control-hover);
+      color: var(--ink);
     }
   }
 </style>

@@ -1,11 +1,16 @@
 ---
-/** Where a page stands, above its title. */
+/** Where a page stands, above its title, and the same for search engines (schema.org). */
 import Bird from '@/components/Bird.astro'
 import Gem from '@/components/Gem.astro'
 import type { Product } from '@/docs/places.ts'
 
 interface Props {
   way: readonly { text: string; href: string; mark?: Product }[]
+}
+const list = {
+  '@context': 'https://schema.org',
+  '@type': 'BreadcrumbList',
+  itemListElement: Astro.props.way.map(({ text, href }, i) => ({ '@type': 'ListItem', position: i + 1, name: text, item: new URL(href, Astro.site).href })),
 }
 ---
 
@@ -23,6 +28,7 @@ interface Props {
     ))
   }
 </nav>
+<script is:inline type="application/ld+json" set:html={JSON.stringify(list).replaceAll('<', String.raw`\u003c`)} />
 
 <style>
   .trail {

@@ -1,8 +1,6 @@
 ---
-/** Step 1: what Windows may say about a file it hasn't seen often, with the name to look for marked. */
-import type { PcText } from './pc-text.ts'
-import { signer } from './pc-text.ts'
-import Scene from './Scene.astro'
+/** What Windows says about a file it hasn't seen often, with the name to look for marked. */
+import { signer, type PcText } from './pc-text.ts'
 
 interface Props {
   t: PcText['open']
@@ -11,21 +9,20 @@ interface Props {
 const { t, file } = Astro.props
 ---
 
-<Scene label={t.picture} hour={1}>
-  <div class="screen">
-    <p class="title">{t.dialog.title}</p>
-    <p>{t.dialog.text}</p>
-    <dl>
-      <div><dt>{t.dialog.app}</dt><dd data-part="name">{file}</dd></div>
-      <div class="who"><dt>{t.dialog.publisher}</dt><dd><span class="marked">{signer}</span></dd></div>
-    </dl>
-    <p class="note"><svg viewBox="0 0 46 40" width="46" height="40" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M42 34C26 36 12 26 9 7M2 15 9 6l9 6"></path></svg><span>{t.note}</span></p>
-    <p class="buttons"><span>{t.dialog.run}</span><span>{t.dialog.dont}</span></p>
-  </div>
-</Scene>
+<div class="screen" role="img" aria-label={t.window}>
+  <p class="title">{t.dialog.title}</p>
+  <p>{t.dialog.text}</p>
+  <dl>
+    <div><dt>{t.dialog.app}</dt><dd data-part="name">{file}</dd></div>
+    <div class="who"><dt>{t.dialog.publisher}</dt><dd><span class="marked">{signer}</span></dd></div>
+  </dl>
+  <p class="note"><svg viewBox="0 0 46 40" width="46" height="40" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M42 34C26 36 12 26 9 7M2 15 9 6l9 6"></path></svg><span>{t.note}</span></p>
+  <p class="buttons"><span>{t.dialog.run}</span><span>{t.dialog.dont}</span></p>
+</div>
 
 <style>
   .screen {
+    max-inline-size: 520px;
     padding: clamp(20px, 3vw, 34px) clamp(18px, 3vw, 36px) clamp(18px, 2.4vw, 26px);
     border-radius: 4px;
     background: linear-gradient(150deg, #1c66b8, #124f96 70%);

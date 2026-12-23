@@ -4,10 +4,10 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { type Link, type Step, type Topic, cards, devices, onThePc, places, sentence, topics, verdicts } from '../src/data/works.ts'
+import { type Answer, type Link, type Step, type Topic, cards, devices, getsRubylight, onThePc, places, sentence, topics } from '../src/data/works.ts'
 import type { Text } from '../src/data/text.ts'
 import { checked } from '../src/data/version.ts'
-import { type Half, guessScreen, read, recognise, together, write } from '../src/lib/choice.ts'
+import { type Half, guessScreen, plan, read, recognise, stages, together, write } from '../src/lib/choice.ts'
 
 const langs = ['en', 'de'] as const
 const steps = (topic: Topic): Step[] => [...topic.steps, ...(topic.notes ?? [])]
@@ -19,10 +19,12 @@ function texts(topic: Topic): [string, Text][] {
   const parts: [string, Text | undefined][] = [
     ['name', own.name],
     ['verdict', own.verdict],
+    ['get', own.get],
     ['short', own.short],
     ['inline', own.inline],
     ['option', own.option],
     ...steps(topic).map((step, i): [string, Text] => [`step ${i + 1}`, step]),
+    ...steps(topic).map((step, i): [string, Text | undefined] => [`what step ${i + 1} is about`, step.about]),
     ...links(topic).map((link): [string, Text] => [`link ${link.href.en}`, link.text]),
   ]
   return parts.flatMap(([where, text]) => (text ? [[`${topic.id}, ${where}`, text] as [string, Text]] : []))
@@ -102,21 +104,58 @@ test('links stay in their language, and say so when they can’t', () => {
   }
 })
 
-test('a no always says what works instead', () => {
-  for (const topic of topics.filter(({ result }) => result === 'no')) assert.ok(topic.steps.length > 0, topic.id)
+test('the answer is yes; where it is a way to go, it says which and shows every step of it', () => {
+  const ways = topics.filter(({ result }) => result === 'way')
+  assert.deepEqual(ways.map(({ id }) => id), ['mac-linux', 'unknown'])
+  for (const { id, verdict, steps } of ways) assert.ok(verdict && steps.length > 1, id)
+  for (const { id, result, verdict } of topics) {
+    if (!verdict) continue
+    assert.equal(/^Yes, /.test(verdict.en), result === 'yes', `${id}: ${verdict.en}`)
+    assert.equal(/^Ja, /.test(verdict.de), result === 'yes', `${id}: ${verdict.de}`)
+  }
+})
+
+test('the table says what one gets, in a few words that begin with it', () => {
+  // a condition is for the steps, a limit for the guides
+  const doubt = /(?<!\p{L})(?:no|not|only|but|however|unless|needs?|requires?|if|nein|nicht|nur|aber|allerdings|braucht|benötigt|wenn|kein\p{L}*)(?!\p{L})/iu
+  for (const { id, get } of topics) {
+    for (const lang of langs) {
+      assert.ok(get[lang].length <= 42, `${id}: ${get[lang]} has ${get[lang].length} characters`)
+      assert.doesNotMatch(get[lang], /[*.?]$|\*/, `${id}: ${get[lang]}`)
+      assert.doesNotMatch(get[lang], doubt, `${id}: ${get[lang]}`)
+    }
+  }
 })
 
 test('what an answer promises, its steps turn on', () => {
-  const promises: [promise: RegExp, step: string][] = [
-    [/HDR|Dolby Vision/, 'For HDR, '],
-    [/surround|7\.1/, 'For surround sound, '],
-    [/One press wakes the PC/, 'To wake the PC with one press, '],
+  const promises: [promise: RegExp, about: string][] = [
+    [/HDR|Dolby Vision/, 'HDR'],
+    [/surround|7\.1/, 'surround sound'],
+    [/One press wakes the PC/, 'wake the PC with one press'],
+    [/gyro/, 'gyro and trackpads'],
   ]
   const whole = devices.filter(({ steps }) => onThePc.every((step) => steps.includes(step)))
   assert.ok(whole.length > 10)
-  for (const { id, short, steps } of whole) {
-    for (const [promise, start] of promises) if (promise.test(short.en)) assert.ok(steps.some(({ en, last }) => last && en.startsWith(start)), `${id}: ${start}`)
+  for (const { id, get, short, steps } of whole) {
+    for (const [promise, about] of promises) if (promise.test(`${get.en} ${short.en}`)) assert.ok(steps.some((step) => step.at === 'more' && step.about?.en === about), `${id}: ${about}`)
   }
+  for (const topic of topics) for (const step of topic.steps) assert.equal(step.at === 'more', !!step.about, `${topic.id}: ${step.en}`)
+})
+
+test('a card and a screen make one plan: first the PC, then the device, then the game', () => {
+  const tasks = (answer: Answer) => answer.steps.map((step) => ({ step, at: step.at ?? 'device', rubylight: getsRubylight(step) }))
+  for (const card of cards.filter(({ whole }) => !whole)) {
+    for (const screen of devices) {
+      const both = `${card.id}, ${screen.id}`
+      const parts = plan(tasks(card), tasks(screen))
+      const all = stages.flatMap((stage) => parts[stage])
+      assert.equal(all.filter(({ rubylight }) => rubylight).length, 1, `${both}: one place to get Rubylight`)
+      assert.equal(all.length, [...tasks(card), ...tasks(screen)].length - (card.steps.some(getsRubylight) ? 1 : 0), `${both}: no other step is lost`)
+      for (const stage of ['pc', 'device', 'play'] as const) assert.ok(parts[stage].length > 0, `${both}: ${stage}`)
+      for (const stage of stages) assert.ok(parts[stage].every(({ at }) => at === stage), `${both}: ${stage}`)
+    }
+  }
+  assert.deepEqual(cards.filter(({ whole }) => whole).map(({ id }) => id), ['mac-linux'])
 })
 
 test('every screen lights up a room, and every place has its screens', () => {
@@ -137,23 +176,22 @@ test('a card and a screen give one answer', () => {
     for (const card of cards) {
       for (const device of devices) {
         const { result, text } = together(half(card), half(device), lang)
-        const both = [card.result, device.result]
-        assert.equal(result, both.includes('no') ? 'no' : both.includes('steps') ? 'steps' : 'yes', `${card.id}, ${device.id}`)
-        assert.match(text, lang === 'en' ? /^(?:Yes|No|Find)\b.*[^.]$/ : /^(?:Ja|Nein|Finde)\b.*[^.]$/, `${card.id}, ${device.id}: ${text}`)
+        assert.equal(result, card.result === 'yes' && device.result === 'yes' ? 'yes' : 'way', `${card.id}, ${device.id}`)
+        if (result === 'yes') assert.match(text, lang === 'en' ? /^Yes, .*[^.]$/ : /^Ja, .*[^.]$/, `${card.id}, ${device.id}: ${text}`)
+        else assert.equal(text, card.verdict?.[lang], `${card.id}, ${device.id}`)
       }
     }
   }
   const yes: Half = { id: 'nvidia', result: 'yes' }
-  const no: Half = { id: 'rx-6400', result: 'no' }
+  const chip: Half = { id: 'rx-6400', result: 'yes', verdict: 'Yes, with the graphics chip in your processor' }
+  const stick: Half = { id: 'fire-tv-vega', result: 'yes', verdict: 'Yes, with a Google TV stick in the same TV' }
+  const linux: Half = { id: 'mac-linux', result: 'way', verdict: 'On Linux, Sunshine does this job' }
   assert.deepEqual(together(yes, { id: 'x', result: 'yes' }, 'en'), { result: 'yes', text: 'Yes, that works' })
-  assert.deepEqual(together(yes, { id: 'x', result: 'yes', verdict: 'Yes, with Moonlight' }, 'en'), { result: 'yes', text: 'Yes, with Moonlight' })
-  assert.deepEqual(together(yes, { id: 'x', result: 'steps' }, 'en'), { result: 'steps', text: 'Yes, step by step' })
-  const chip: Half = { id: 'intel', result: 'steps', verdict: 'Yes, with Quick Sync' }
-  assert.deepEqual(together(chip, { id: 'x', result: 'steps' }, 'en'), { result: 'steps', text: 'Yes, with Quick Sync' })
-  assert.deepEqual(together(chip, { id: 'x', result: 'yes', verdict: 'Yes, with Moonlight' }, 'en'), { result: 'steps', text: 'Yes, with Moonlight' })
-  assert.equal(together(no, { id: 'x', result: 'no', verdict: 'Nein, aber ein anderer Stick kann es' }, 'de').text, 'Nein, aber es gibt einen anderen Weg')
-  assert.equal(together(yes, { id: 'x', result: 'no', verdict: 'Nein, aber ein anderer Stick kann es' }, 'de').text, 'Nein, aber ein anderer Stick kann es')
-  assert.notEqual(verdicts.yes.en, verdicts.no.en)
+  assert.deepEqual(together(yes, { id: 'x', result: 'yes' }, 'de'), { result: 'yes', text: 'Ja, das geht' })
+  assert.deepEqual(together(yes, stick, 'en'), { result: 'yes', text: stick.verdict })
+  // a stream begins at the PC, so its words come first
+  assert.deepEqual(together(chip, stick, 'en'), { result: 'yes', text: chip.verdict })
+  assert.deepEqual(together(linux, stick, 'en'), { result: 'way', text: linux.verdict })
 })
 
 test('the address keeps the choice', () => {

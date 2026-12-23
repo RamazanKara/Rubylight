@@ -1,37 +1,45 @@
 ---
 /** /pc/: the page a phone sends to the PC. One button, what the PC then does for every device in the house, and the way to
  *  the first game with what people will really see. On a phone the button sends the link on; on a Mac or a Linux computer
- *  the page leads to Nightjar for it.
+ *  the page leads to Nightjar for it: here.ts says who gets what.
  *  What somebody chose elsewhere arrives in the address only: ?card=nvidia&screen=fire-tv (ids from data/works.ts). */
-import { Image } from 'astro:assets'
 import Button from '@/components/Button.astro'
 import Data from '@/components/Data.astro'
 import Wall from '@/components/features/Wall.astro'
 import Fold from '@/components/Fold.astro'
-import Icon from '@/components/Icon.astro'
+import Look from '@/components/look/Look.astro'
+import More from '@/components/More.astro'
+import Shot from '@/components/nightjar/Shot.astro'
 import Todo from '@/components/works/Todo.astro'
 import { feature } from '@/data/features.ts'
-import { links } from '@/data/links.ts'
 import { checksums, pick, releases, source, version } from '@/data/releases.ts'
-import { shotOf } from '@/data/shots.ts'
 import { cards, devices, onThePc } from '@/data/works.ts'
 import { type Lang, to } from '@/i18n/routes.ts'
 import Page from '@/layouts/Page.astro'
 import AccountArt from './AccountArt.astro'
 import Dark from './Dark.astro'
-import Device from './Device.astro'
+import Device from '../Device.astro'
+import { downloadText } from './download-text.ts'
+import End from './End.astro'
 import Facts from './Facts.astro'
+import FileArt from './FileArt.astro'
+import { apple, hands, others, pcs, visitors } from './here.ts'
+import HereButton from './HereButton.astro'
 import OpenArt from './OpenArt.astro'
 import Orb from './Orb.astro'
+import Own from './Own.astro'
 import PairPin from './PairPin.astro'
 import PairScan from './PairScan.astro'
+import Pick from './Pick.astro'
 import PlayArt from './PlayArt.astro'
 import Qr from './Qr.astro'
+import Send from './Send.astro'
 import SetupArt from './SetupArt.astro'
 import Sky from './Sky.astro'
 import Top from './Top.astro'
 import { hill } from './paper.ts'
 import { glance, pcText, signer, wall } from './pc-text.ts'
+import Visitor from './Visitor.astro'
 
 interface Props {
   lang: Lang
@@ -42,61 +50,66 @@ const setup = pick(releases, 'setup')
 if (!setup) throw new Error('no release has the setup file')
 const site = Astro.site ?? new URL('https://rubylight.de')
 const nightjar = new URL(to('nightjar', lang), site)
-const help = (anchor: string) => `${to('docs', lang)}troubleshooting/#${anchor}`
-const v = version(setup.release)
-const settings = shotOf('console-home')
-const { night, day } = settings.files[lang]
+/** Everybody but those whose app comes from Apple's store: on an iPhone it is Moonlight. */
+const rest = visitors.filter((one) => !apple.includes(one))
+const { iphone } = downloadText[lang].here.on
 ---
 
 <Page lang={lang} route="pc" title={t.title} description={t.description}>
   <Data slot="head" lang={lang} about={['rubylight']} />
+  <Visitor slot="head" />
   <div class="pc" data-file="setup" data-tag={setup.release.tag}>
     <Top title={t.heading} lead={t.lead} label={t.picture}>
       <div class="here">
-        <div class="on-windows">
+        <Own who={pcs}>
           <Button href={setup.url} kind="primary" size="large" icon="down" lang={lang} data-part="link">{t.windows.get}</Button>
           <div class="facts-line"><Facts file="setup" found={setup} lang={lang} /></div>
-          <p class="fit">{t.windows.signed} <b>{signer}</b></p>
-          <p class="fit" data-fit>{t.windows.needs} <a href={to('works', lang)}>{t.windows.works}</a></p>
+          <p class="fit">{t.windows.free} {t.windows.signed} <b>{signer}</b>.</p>
           {cards.map((card) => <p class="fit" data-card={card.id} hidden><b>{card.name[lang]}:</b> {card.short[lang]} <a href={to('works', lang, card.id)}>{t.device.more}</a></p>)}
-        </div>
-        <ol class="on-phone" role="list">
-          <li>
-            <h2>{t.phone.one}</h2>
-            <p class="act sends">
-              <button class="button primary large" type="button" data-send data-text={t.phone.share} data-copied={t.phone.copied}><Icon name="share" /><Icon name="copy" class="copies" /><span data-send-label data-copy-label={t.phone.copy}>{t.phone.send}</span></button>
-            </p>
-            <p><span class="sends">{t.phone.or}</span><span class="reads">{t.phone.there}</span><br /><b class="address">rubylight.de/pc</b></p>
-          </li>
-          <li>
-            <h2>{t.phone.two}</h2>
-            <p class="act"><Button href={to('nightjar', lang)} size="large" lang={lang}>{t.phone.get}</Button></p>
-            <p class="small"><span class="for-ios">{t.phone.ios}</span><span class="for-others">{t.phone.already}</span></p>
-          </li>
-        </ol>
-        <div class="on-other">
-          <p><b><span class="only-arm">{t.other.arm}</span><span class="not-arm">{t.other.needs}</span></b> {t.other.there} <span class="only-mac">{t.other.mac}</span><span class="only-linux">{t.other.linux}</span><span class="only-arm">{t.other.here}</span></p>
-          <p class="act">
-            <span class="only-mac"><Button href={to('download', lang, 'mac')} kind="primary" size="large" lang={lang}>{t.other.getMac}</Button></span>
-            <span class="only-linux"><Button href={to('download', lang, 'linux')} kind="primary" size="large" lang={lang}>{t.other.getLinux}</Button></span>
-            <span class="only-arm"><Button href={to('download', lang, 'windows')} kind="primary" size="large" lang={lang}>{t.other.getArm}</Button></span>
-            <span class="only-chromebook"><Button href={to('download', lang)} kind="primary" size="large" lang={lang}>{t.other.getAny}</Button></span>
-          </p>
-          <p class="fit"><a href={setup.url} data-part="link">{t.other.file}</a></p>
-        </div>
+        </Own>
+        <Own who={hands}>
+          <ol class="on-phone" role="list">
+            <li>
+              <h2>{t.phone.one}</h2>
+              <div class="act sends"><Send t={t.phone} /></div>
+              <p><span class="sends">{t.phone.or}</span><span class="reads">{t.phone.there}</span><br /><b class="address">rubylight.de/pc</b></p>
+            </li>
+            <li>
+              <Own who={apple}><h2>{t.phone.twoApple}</h2></Own>
+              <Own who={rest}><h2>{t.phone.two}</h2></Own>
+              <div class="act"><HereButton lang={lang} kind="plain" /></div>
+              <div class="small">
+                <Own who={apple}><p>{iphone.line}</p></Own>
+                <Own who={rest}><p>{t.phone.already}</p></Own>
+                <More href={to('nightjar', lang, 'here')} text={t.phone.next} lang={lang} />
+              </div>
+            </li>
+          </ol>
+        </Own>
+        <Own who={others}>
+          <div class="on-other">
+            <Own who={['windows-arm']}><p><b>{t.other.arm}</b> {t.other.there} {t.other.here}</p></Own>
+            <Own who={['mac']}><p><b>{t.other.needs}</b> {t.other.there} {t.other.mac}</p></Own>
+            <Own who={['linux']}><p><b>{t.other.needs}</b> {t.other.there} {t.other.linux}</p></Own>
+            <Own who={['steam-deck']}><p><b>{t.other.needs}</b> {t.other.there} {t.other.deck}</p></Own>
+            <Own who={['chromebook']}><p><b>{t.other.needs}</b> {t.other.there}</p></Own>
+            <div class="act"><HereButton lang={lang} /></div>
+            <p class="small"><a href={setup.url} data-part="link">{t.other.file}</a></p>
+          </div>
+        </Own>
       </div>
     </Top>
+
+    <ul class="wrap fits" role="list">
+      {t.fits.map(({ title, text, link }: { title: string; text: string; link?: string }) => <li><h2>{title}</h2><p>{text}{link && <>{' '}<a href={to('works', lang)}>{link}</a></>}</p></li>)}
+    </ul>
 
     <Wall lang={lang} id="features" title={wall.title[lang]} lead={wall.lead[lang]} list={wall.features} />
 
     <section class="glance section" aria-labelledby="glance-title">
       <div class="wrap">
         <h2 class="headline" id="glance-title">{glance.title[lang]}</h2>
-        <div class="page">
-          {[{ time: 'by-night', file: night }, { time: 'by-day', file: day ?? night }].map(({ time, file }) => (
-            <Image class={time} src={file} alt={settings.alt[lang]} widths={[640, 960, 1280, 1600, 2160].filter((w) => w < file.width).concat(file.width)} sizes="(max-width: 899px) 92vw, min(92vw, 1240px)" loading="lazy" />
-          ))}
-        </div>
+        <div class="page"><Shot name="console-home" lang={lang} sizes="(max-width: 899px) 92vw, min(92vw, 1240px)" large /></div>
         <ul class="points" role="list">
           {glance.features.map(feature).map(({ id, name, text }) => <li><h3><a href={to('features', lang, id)}>{name[lang]}</a></h3><p>{text[lang]}</p></li>)}
         </ul>
@@ -114,9 +127,26 @@ const { night, day } = settings.files[lang]
           <span class="number" aria-hidden="true">1</span>
           <h3 class="subhead">{t.open.title}</h3>
           {t.open.text.map((text) => <p set:html={text} />)}
-          <p class="small quiet">{t.open.small}</p>
         </div>
-        <OpenArt t={t.open} file={setup.file.name} />
+        <div>
+          <FileArt t={t.open} file={setup.file.name} />
+          <div class="folds">
+            <Fold title={t.open.asks}>
+              {t.open.answer.map((text) => <p set:html={text} />)}
+              <OpenArt t={t.open} file={setup.file.name} />
+              <p class="small quiet">{t.open.small}</p>
+            </Fold>
+            <Fold title={t.files.title}>
+              <dl class="print">
+                <div><dt>{t.files.file}</dt><dd><a href={setup.url} data-part="link"><code data-part="name">{setup.file.name}</code></a></dd></div>
+                <div><dt>{t.files.signer}</dt><dd>{signer}</dd></div>
+                <div><dt>{t.files.check}</dt><dd><a href={checksums('rubylight', setup.release)} data-part="checksums">SHA256SUMS</a></dd></div>
+                <div><dt>{t.files.source}</dt><dd><a href={source('rubylight', setup.release)} rel="noopener" data-part="source">GitHub</a>, {t.files.licence}</dd></div>
+              </dl>
+              <p><a href={to('download', lang)}>{t.files.other}</a></p>
+            </Fold>
+          </div>
+        </div>
       </section>
 
       <section class="step" id="setup">
@@ -126,11 +156,10 @@ const { night, day } = settings.files[lang]
           {t.setup.text.map((text) => <p set:html={text} />)}
           <p class="small quiet">{t.setup.small}</p>
         </div>
-        <div class="with-list">
-          <SetupArt t={t.setup} version={v} />
+        <div>
+          <SetupArt t={t.setup} version={version(setup.release)} />
           <dl class="asks" aria-label={t.setup.asks}>
             {t.setup.questions.map((question) => <div><dt lang="en">{question.says}</dt><dd>{question.means}</dd></div>)}
-            <div><dt>{t.setup.old}</dt><dd>{t.setup.oldText}</dd></div>
           </dl>
         </div>
       </section>
@@ -141,12 +170,12 @@ const { night, day } = settings.files[lang]
           <p>{t.change.text}</p>
         </div>
         <div class="choices">
-          {([t.change.replace, t.change.keep]).map((way) => (
+          {[t.change.replace, t.change.keep].map((way) => (
             <div class="choice">
-              <p class="push" lang="en">{way.button}</p>
               <h4>{way.title}</h4>
               <p set:html={way.text} />
               <p class="small quiet">{way.small}</p>
+              <p class="small">{t.change.says} <b lang="en">{way.button}</b></p>
             </div>
           ))}
         </div>
@@ -169,11 +198,21 @@ const { night, day } = settings.files[lang]
       <div class="wrap">
         <div class="words">
           <span class="number" aria-hidden="true">4</span>
-          <h3 class="headline">{t.device.title}</h3>
-          <p><span class="by-camera">{t.device.camera}</span><span class="by-hand">{t.device.open}</span></p>
-          <p><a class="address" href={to('nightjar', lang)}>rubylight.de/nightjar</a></p>
-          <p data-any>{t.device.moonlight}</p>
-          <p class="act" data-any><Button href={to('download', lang, 'nightjar')} lang={lang}>{t.device.files}</Button></p>
+          <Own who={apple}><h3 class="subhead">{t.device.titleApple}</h3></Own>
+          <Own who={rest}><h3 class="subhead">{t.device.title}</h3></Own>
+          <Own who={hands}>
+            <p>{t.device.own}</p>
+            <div class="act"><HereButton lang={lang} /></div>
+            <p>{t.device.open}<br /><a class="address" href={to('nightjar', lang)}>rubylight.de/nightjar</a></p>
+          </Own>
+          <Own who={[...pcs, ...others]}>
+            <p>{t.device.camera}</p>
+            <p><a class="address" href={to('nightjar', lang)}>rubylight.de/nightjar</a></p>
+          </Own>
+          <div data-any>
+            <p>{t.device.moonlight}</p>
+            <p><More href={to('nightjar', lang, 'get')} text={t.device.all} lang={lang} /></p>
+          </div>
           {devices.map((device) => (
             <div class="chosen sheet" data-screen={device.id} hidden>
               <h4>{device.name[lang]}</h4>
@@ -193,14 +232,21 @@ const { night, day } = settings.files[lang]
     </section>
 
     <div class="wrap way">
-      <section class="pairing" id="pair">
-        <div class="pairing-head">
+      <section class="step" id="pair">
+        <div class="words">
           <span class="number" aria-hidden="true">5</span>
-          <h3 class="headline">{t.pair.title}</h3>
+          <h3 class="subhead">{t.pair.title}</h3>
           {t.pair.text.map((text) => <p>{text}</p>)}
+          <Pick name="pair" legend={t.pair.ways} quiet options={[{ value: 'scan', label: t.pair.scan.title }, { value: 'pin', label: t.pair.pin.title }]} />
+          <div class="either">
+            <div class="with-scan"><p class="small quiet">{t.pair.scan.for}</p><p set:html={t.pair.scan.text} /></div>
+            <div class="with-pin"><p class="small quiet">{t.pair.pin.for}</p><p set:html={t.pair.pin.text} /></div>
+          </div>
         </div>
-        <div class="one"><PairScan t={t.pair} /><h4>{t.pair.scan.title}</h4><p class="small quiet">{t.pair.scan.for}</p><p set:html={t.pair.scan.text} /></div>
-        <div class="one"><PairPin t={t.pair} /><h4>{t.pair.pin.title}</h4><p class="small quiet">{t.pair.pin.for}</p><p set:html={t.pair.pin.text} /></div>
+        <div class="either">
+          <div class="with-scan"><PairScan t={t.pair} /></div>
+          <div class="with-pin"><PairPin t={t.pair} /></div>
+        </div>
       </section>
 
       <section class="step" id="play">
@@ -214,88 +260,46 @@ const { night, day } = settings.files[lang]
       </section>
     </div>
 
-    <section class="wrap section" id="monitors"><Dark t={t.dark} /></section>
+    <section class="wrap monitors" id="monitors"><Dark t={t.dark} /></section>
 
-    <section class="wrap section last" id="help">
-      <Fold title={t.help.title}>
-        <div class="folds">
-          {t.help.items.map((item) => (
-            <Fold title={item.title}>
-              <p set:html={item.text} />
-              <p class="whole"><a href={item.anchor ? help(item.anchor) : `${to('docs', lang)}getting-started/#${item.guide}`} hreflang="en">{t.help.more}</a></p>
-            </Fold>
-          ))}
-        </div>
-        <p class="asks-help"><a href={to('docs', lang)}>{t.help.all}</a><a href={links.hostIssues} rel="noopener">{t.help.ask}<Icon name="out" size={16} /></a></p>
-      </Fold>
-      <Fold title={t.files.title}>
-        <dl class="print">
-          <div><dt>{t.files.file}</dt><dd><a href={setup.url} data-part="link"><code data-part="name">{setup.file.name}</code></a></dd></div>
-          <div><dt>{t.files.signer}</dt><dd>{signer}</dd></div>
-          <div><dt>{t.files.check}</dt><dd><a href={checksums('rubylight', setup.release)} data-part="checksums">SHA256SUMS</a></dd></div>
-          <div><dt>{t.files.source}</dt><dd><a href={source('rubylight', setup.release)} rel="noopener" data-part="source">GitHub</a>, {t.files.licence}</dd></div>
-        </dl>
-        <p>{t.files.price} <a href={to('download', lang)}>{t.files.other}</a></p>
-      </Fold>
-    </section>
+    <End t={t} lang={lang} setup={setup} />
   </div>
+  <Look lang={lang} />
 </Page>
 
 <script>
-  import { type Choice, write } from '@/lib/choice.ts'
   import { refresh } from '@/lib/releases.ts'
-  import { onArm, visitor } from '@/lib/visitor.ts'
 
-  const page = document.documentElement
-  page.dataset['visitor'] = visitor()
-  if (visitor() === 'windows') void onArm().then((arm) => arm && (page.dataset['visitor'] = 'windows-arm'))
   void refresh()
 
   // What was chosen on another page or on another device: only known answers are shown, nothing is written into the page.
-  const chosen: Partial<Choice> = {}
-  for (const kind of ['card', 'screen'] as const) {
+  for (const kind of ['card', 'screen']) {
     const id = new URLSearchParams(location.search).get(kind)
     const answer = id ? document.querySelector<HTMLElement>(`[data-${kind}="${CSS.escape(id)}"]`) : null
-    if (!id || !answer) continue
-    chosen[kind] = id
+    if (!answer) continue
     answer.hidden = false
-    for (const general of document.querySelectorAll<HTMLElement>(kind === 'card' ? '[data-fit]' : '[data-any]')) general.hidden = true
+    if (kind === 'screen') for (const general of document.querySelectorAll<HTMLElement>('[data-any]')) general.hidden = true
   }
 
-  const send = document.querySelector<HTMLButtonElement>('[data-send]')
-  const label = send?.querySelector<HTMLElement>('[data-send-label]')
-  if (send && label) {
-    const address = `${location.origin}${location.pathname}${write('', chosen)}`
-    const shares = typeof navigator.share === 'function'
-    if (!shares) {
-      label.textContent = label.dataset['copyLabel'] ?? ''
-      send.dataset['send'] = 'copy'
+  // Moonlight pairs with four digits, and a television has no camera
+  if (/^(?:ip|mac|linux|steam|.*tv)/.test(document.documentElement.dataset['visitor'] ?? '')) document.querySelector<HTMLInputElement>('[name="pair"][value="pin"]')?.click()
+
+  // a drawing that moves does it once, when one gets there
+  const seen = new IntersectionObserver((entries) => {
+    for (const { isIntersecting, target } of entries) if (isIntersecting) {
+      target.classList.add('seen')
+      seen.unobserve(target)
     }
-    send.addEventListener('click', async () => {
-      try {
-        if (shares) await navigator.share({ text: send.dataset['text'] ?? '', url: address })
-        else {
-          await navigator.clipboard.writeText(address)
-          label.textContent = send.dataset['copied'] ?? ''
-        }
-      } catch {
-        // closed without sending, or not allowed here: the address stands below as text
-      }
-    })
-  }
+  }, { threshold: 0.6 })
+  for (const drawing of document.querySelectorAll('[data-once]')) seen.observe(drawing)
 </script>
 
 <style>
   /* ---- the top ---- */
 
   .here {
-    display: grid;
     margin-block-start: var(--space-6);
     max-inline-size: 540px;
-  }
-
-  .here > * {
-    grid-area: 1 / 1;
   }
 
   .facts-line {
@@ -319,11 +323,16 @@ const { night, day } = settings.files[lang]
 
   .on-phone {
     counter-reset: part;
+    display: grid;
     gap: var(--space-6);
   }
 
   .on-phone h2 {
     font-size: var(--text-lg);
+  }
+
+  .on-phone h2::before {
+    content: counter(part) '. ';
   }
 
   .on-phone li {
@@ -333,82 +342,53 @@ const { night, day } = settings.files[lang]
     color: var(--ink);
   }
 
-  .on-phone h2::before {
-    content: counter(part) '. ';
-  }
-
-  .on-phone .act {
+  .act {
     display: grid;
     justify-items: start;
   }
 
-  [data-send='copy'] > :global(.icon:not(.copies)),
-  [data-send=''] > :global(.copies) {
-    display: none;
-  }
-
   .on-other {
     display: grid;
-    align-content: start;
     gap: var(--space-4);
     max-inline-size: 46ch;
     color: var(--ink);
   }
 
-  /* Which of the three stands there: a first guess by the kind of pointer, so that nothing jumps, then the browser's
-     own word for the device. */
-  .on-phone,
-  .on-other,
-  .only-mac,
-  .only-linux,
-  .only-chromebook,
-  .only-arm,
-  .for-ios,
-  .by-hand {
+  /* Without scripts a television gets the address to type, like everybody else who can't share. */
+  :global(html:is(:not(.js), [data-visitor$='tv'])) .sends,
+  :global(html.js:not([data-visitor$='tv'])) .reads {
     display: none;
   }
 
+  /* ... and a touch screen the way for a phone */
   @media (hover: none) and (pointer: coarse) {
-    :global(html:not([data-visitor])) :is(.on-windows, .hanging, .by-camera) {
+    :global(html:not([data-visitor])) .here > :global(.own[data-own~='unknown']) {
       display: none;
     }
 
-    :global(html:not([data-visitor])) .by-hand {
-      display: inline;
-    }
-
-    :global(html:not([data-visitor])) .on-phone {
-      display: grid;
+    :global(html:not([data-visitor])) .here > :global(.own[data-own~='android']) {
+      display: contents;
     }
   }
 
-  :global(html:is([data-visitor='android'], [data-visitor='iphone'], [data-visitor='ipad'], [data-visitor$='tv'], [data-visitor='mac'], [data-visitor='linux'], [data-visitor='chromebook'], [data-visitor='windows-arm'])) .on-windows,
-  :global(html[data-visitor='windows-arm']) .not-arm {
-    display: none;
-  }
+  /* ---- what it runs on ---- */
 
-  :global(html:is([data-visitor='android'], [data-visitor='iphone'], [data-visitor='ipad'], [data-visitor$='tv'])) .on-phone,
-  :global(html:is([data-visitor='mac'], [data-visitor='linux'], [data-visitor='chromebook'], [data-visitor='windows-arm'])) .on-other {
+  .fits {
     display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-5) clamp(24px, 4vw, 64px);
+    padding-block-start: clamp(36px, 4vw, 60px);
   }
 
-  :global(html[data-visitor='mac']) .only-mac,
-  :global(html[data-visitor='linux']) .only-linux,
-  :global(html[data-visitor='chromebook']) .only-chromebook,
-  :global(html[data-visitor='windows-arm']) .only-arm,
-  :global(html:is([data-visitor='iphone'], [data-visitor='ipad'])) .for-ios,
-  :global(html:is([data-visitor='android'], [data-visitor='iphone'])) .by-hand {
-    display: inline;
+  .fits h2 {
+    font-size: var(--text-md);
+    line-height: var(--leading-snug);
+    text-wrap: balance;
   }
 
-  :global(html:is([data-visitor='android'], [data-visitor='iphone'])) :is(.hanging, .by-camera) {
-    display: none;
-  }
-
-  :global(html:is([data-visitor='iphone'], [data-visitor='ipad'])) .for-others,
-  :global(html:is(:not(.js), [data-visitor$='tv'])) .on-phone .sends,
-  :global(html.js:not([data-visitor$='tv'])) .on-phone .reads {
-    display: none;
+  .fits p {
+    margin-block-start: var(--space-1);
+    font-size: var(--text-sm);
   }
 
   /* ---- the settings page ---- */
@@ -428,20 +408,32 @@ const { night, day } = settings.files[lang]
     overflow: clip;
   }
 
-  .page img {
-    inline-size: 100%;
-    block-size: auto;
-  }
-
   .points {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--space-5) clamp(24px, 4vw, 64px);
   }
 
+  .points li {
+    position: relative;
+  }
+
   .points h3 {
     font-size: var(--text-lg);
     line-height: var(--leading-snug);
+  }
+
+  /* the whole point leads there */
+  .points h3 a::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+
+  @media (hover: hover) {
+    .points li:hover h3 a {
+      text-decoration-color: currentColor;
+    }
   }
 
   .points p {
@@ -464,10 +456,6 @@ const { night, day } = settings.files[lang]
     padding-block: clamp(56px, 7vw, 104px);
   }
 
-  .way:last-of-type {
-    padding-block-end: 0;
-  }
-
   .step {
     display: grid;
     grid-template-columns: minmax(0, 4.5fr) minmax(0, 7.5fr);
@@ -475,8 +463,10 @@ const { night, day } = settings.files[lang]
     align-items: start;
   }
 
-  .words > * + * {
-    margin-block-start: var(--space-4);
+  .words {
+    display: grid;
+    align-content: start;
+    gap: var(--space-4);
   }
 
   .step > .words {
@@ -496,25 +486,23 @@ const { night, day } = settings.files[lang]
     font-size: var(--text-lg);
     font-weight: var(--weight-bold);
     font-variant-numeric: tabular-nums;
-  }
-
-  .number + :is(h3) {
-    margin-block-start: var(--space-5);
+    margin-block-end: var(--space-1);
   }
 
   .quiet {
     color: var(--muted);
   }
 
-  .with-list {
-    display: grid;
-    gap: clamp(28px, 3vw, 44px);
+  .folds {
+    margin-block-start: var(--space-5);
+    border-block-start: 1px solid var(--line);
   }
 
   .asks {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: var(--space-5) clamp(24px, 4vw, 56px);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-5) clamp(20px, 2.4vw, 36px);
+    margin-block-start: clamp(28px, 3vw, 44px);
   }
 
   dt {
@@ -564,35 +552,21 @@ const { night, day } = settings.files[lang]
     font-size: var(--text-lg);
   }
 
-  .push {
-    display: inline-block;
-    margin-block-end: var(--space-3);
-    padding: 7px 18px;
-    border-radius: 6px;
-    background: var(--panel-raised);
-    box-shadow: 0 0 0 1px var(--line-strong);
+  .choice .small.quiet + .small {
     color: var(--ink);
-    font-size: 14px;
-    line-height: 1.4;
   }
 
   /* ---- the other device ---- */
 
   .over {
     --hills: 46%;
-    --x: min(92%, 50% + 530px);
-    --y: 24%;
+    --x: 50%;
+    --y: 22%;
 
     position: relative;
     isolation: isolate;
     overflow: clip;
     scroll-margin-block-start: var(--head);
-  }
-
-  @media (max-width: 899px) {
-    .over {
-      --x: 95%;
-    }
   }
 
   .floor,
@@ -623,7 +597,7 @@ const { night, day } = settings.files[lang]
 
   .over .wrap {
     display: grid;
-    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    grid-template-columns: minmax(0, 4.5fr) minmax(0, 7.5fr);
     grid-template-rows: auto auto;
     column-gap: clamp(32px, 6vw, 96px);
   }
@@ -637,7 +611,7 @@ const { night, day } = settings.files[lang]
   }
 
   .over .address {
-    font-size: var(--subhead);
+    font-size: var(--text-xl);
   }
 
   .hanging {
@@ -694,16 +668,12 @@ const { night, day } = settings.files[lang]
     gap: clamp(16px, 2.6vw, 40px);
   }
 
+  .row :global(.device) {
+    --unit: clamp(84px, 14vw, 188px);
+  }
+
   .row :global(.phone) {
-    inline-size: 13%;
-  }
-
-  .row :global(.lgtv) {
-    inline-size: 50%;
-  }
-
-  .row :global(.handheld) {
-    inline-size: 30%;
+    --unit: clamp(66px, 11vw, 148px);
   }
 
   .chosen {
@@ -713,7 +683,7 @@ const { night, day } = settings.files[lang]
   }
 
   .words > .chosen {
-    margin-block-start: var(--space-6);
+    margin-block-start: var(--space-3);
   }
 
   .chosen h4 {
@@ -731,7 +701,9 @@ const { night, day } = settings.files[lang]
   /* a link that stands alone is as high as a finger */
   a.address,
   .chosen > p > a,
-  .print dd > a {
+  .print dd > a,
+  .print + p > a,
+  .on-other > .small > a {
     padding-block: 13px;
   }
 
@@ -742,60 +714,38 @@ const { night, day } = settings.files[lang]
 
   /* ---- pairing ---- */
 
-  .pairing {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: var(--stack) clamp(24px, 3vw, 40px);
+  /* Both ways lie in one place, so that nothing moves when one changes over. A browser too old for :has() shows them below
+     each other. */
+  @supports selector(:has(*)) {
+    .either {
+      display: grid;
+    }
+
+    .either > * {
+      grid-area: 1 / 1;
+      transition:
+        opacity var(--duration-base) var(--ease-standard),
+        visibility var(--duration-base);
+    }
+
+    #pair:has(:global([value='scan']:checked)) .with-pin,
+    #pair:has(:global([value='pin']:checked)) .with-scan {
+      visibility: hidden;
+      opacity: 0;
+    }
   }
 
-  .pairing-head {
-    grid-column: 1 / -1;
+  .either p + p {
+    margin-block-start: var(--space-2);
   }
 
-  .pairing-head > * + * {
-    margin-block-start: var(--space-4);
+  /* ---- the monitors ---- */
+
+  .monitors {
+    padding-block-start: clamp(24px, 3vw, 48px);
   }
 
-  .one h4 {
-    margin-block-start: var(--space-5);
-    font-size: var(--text-lg);
-  }
-
-  .one p {
-    margin-block-start: var(--space-1);
-    max-inline-size: 52ch;
-  }
-
-  .one p + p {
-    margin-block-start: var(--space-3);
-  }
-
-  /* ---- help and the file ---- */
-
-  .last > :global(.fold:first-child) {
-    border-block-start: 1px solid var(--line);
-  }
-
-  .asks-help {
-    display: flex;
-    flex-wrap: wrap;
-    column-gap: var(--space-6);
-  }
-
-  .asks-help a {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    min-block-size: var(--control-height);
-  }
-
-  /* links on a line of their own, tall enough for a thumb */
-  .fit a:only-child,
-  .whole a {
-    display: inline-block;
-    padding-block: 12px;
-    margin-block: -8px;
-  }
+  /* ---- the file ---- */
 
   .print > div {
     display: grid;
@@ -812,7 +762,7 @@ const { night, day } = settings.files[lang]
   @media (max-width: 900px) {
     .step,
     .change,
-    .pairing,
+    .fits,
     .points {
       grid-template-columns: minmax(0, 1fr);
     }
@@ -827,6 +777,10 @@ const { night, day } = settings.files[lang]
       padding-inline: clamp(22px, 4.4vw, 60px);
     }
 
+    .over .wrap {
+      grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+      column-gap: var(--space-5);
+    }
   }
 
   @media (max-width: 620px) {
@@ -853,21 +807,22 @@ const { night, day } = settings.files[lang]
 
     .stand {
       grid-area: auto;
+      margin-block-start: 56px;
     }
 
     /* the moon hangs past the code, beside the number; without the code it has the corner to itself */
     .over {
+      --x: 87%;
       --y: 476px;
     }
 
     :global(html:is([data-visitor='android'], [data-visitor='iphone'])) .over {
-      --x: 87%;
       --y: 160px;
     }
+  }
 
-    .hanging + .stand,
-    .stand {
-      margin-block-start: 56px;
-    }
+  /* those who hold it need no code to get there */
+  :global(html:is([data-visitor='android'], [data-visitor='iphone'], [data-visitor='ipad'], [data-visitor$='tv'])) .hanging {
+    display: none;
   }
 </style>

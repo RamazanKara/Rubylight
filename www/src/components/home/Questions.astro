@@ -1,6 +1,8 @@
 ---
-/** What people ask before they install, each with its answer behind one press. */
-import Fold from '@/components/Fold.astro'
+/** What people ask before they install. One question is open at a time, and beside the list a little room lights up for it;
+ *  while all are closed, somebody waits there. On a phone the room is a part of the answer. */
+import Box from '@/components/Box.astro'
+import Icon from '@/components/Icon.astro'
 import More from '@/components/More.astro'
 import { type Lang, to } from '@/i18n/routes.ts'
 import { type Way, questions } from './later.ts'
@@ -15,47 +17,267 @@ const address = ({ guide, route, anchor }: Way) => (guide ? `/docs/${guide}/${an
 <section class="questions section" id="questions" aria-labelledby="questions-title">
   <div class="wrap">
     <h2 class="headline" id="questions-title">{questions.title[lang]}</h2>
-    <div class="list">
+    <div class="list" data-questions>
       {
-        questions.list.map(({ ask, say, more }) => (
-          <Fold title={ask[lang]}>
-            <p>{say[lang]}</p>
-            {more && <p><More href={address(more)} text={more.text[lang]} lang={lang} /></p>}
-          </Fold>
+        questions.list.map(({ ask, say, room, more }, i) => (
+          <details name="question" open={i === 0}>
+            <summary><span>{ask[lang]}</span><Icon name="chevron" /></summary>
+            <div class="inside">
+              <div class="answer">
+                <p>{say[lang]}</p>
+                {more && <p><More href={address(more)} text={more.text[lang]} lang={lang} /></p>}
+              </div>
+              <div class="scene"><div class="stay"><Box name={room} sharp /></div></div>
+            </div>
+          </details>
         ))
       }
+      <div class="scene waiting"><div class="stay"><Box name="assistant" sharp /></div></div>
     </div>
   </div>
 </section>
 
-<style>
-  .questions {
-    background: var(--bg);
+<script>
+  import { light } from '../box.ts'
+
+  /** What was pressed stays under the finger while the answer above it folds up, and comes out from under the page's bar. */
+  function hold(one: HTMLElement) {
+    const before = one.getBoundingClientRect().top
+    const goal = Math.max(before, 72)
+    const began = performance.now()
+    const stop = new AbortController()
+    for (const own of ['wheel', 'touchmove', 'keydown']) addEventListener(own, () => stop.abort(), { passive: true, signal: stop.signal })
+    const follow = () => {
+      if (stop.signal.aborted) return
+      const time = Math.min(1, (performance.now() - began) / 700)
+      const moved = one.getBoundingClientRect().top - before - (goal - before) * Math.min(1, time * 2)
+      if (Math.abs(moved) >= 1) scrollBy({ top: moved, behavior: 'instant' })
+      if (time < 1) requestAnimationFrame(follow)
+      else stop.abort()
+    }
+    requestAnimationFrame(follow)
   }
 
+  for (const list of document.querySelectorAll('[data-questions]')) {
+    const all = [...list.querySelectorAll('details')]
+    for (const one of all) {
+      one.querySelector('summary')?.addEventListener('click', () => hold(one))
+      one.addEventListener('toggle', () => {
+        const box = one.querySelector<HTMLElement>('[data-box]')
+        if (one.open && box?.classList.contains('lit')) void light(box)
+        // where a browser doesn't know that only one of them is open
+        if (one.open) for (const other of all) if (other !== one) other.open = false
+      })
+    }
+  }
+</script>
+
+<style>
   .wrap {
     display: grid;
-    grid-template-columns: minmax(0, 19rem) minmax(0, 1fr);
-    gap: var(--space-6) clamp(40px, 7vw, 112px);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 38.1%);
+    row-gap: var(--stack);
   }
 
   h2 {
-    align-self: start;
-    position: sticky;
-    inset-block-start: calc(var(--head) + var(--space-5));
+    grid-column: 1 / -1;
   }
 
   .list {
+    --aside: var(--space-8);
+    position: relative;
+    margin-inline: calc(-1 * var(--space-5)) var(--aside);
+    overflow-anchor: none; /* the script does it better */
+  }
+
+  details {
+    interpolate-size: allow-keywords;
+    border-radius: var(--radius-lg);
+    transition:
+      background-color var(--duration-base) var(--ease-standard),
+      box-shadow var(--duration-base) var(--ease-standard);
+  }
+
+  /* a sheet lies on the open one */
+  details[open] {
+    background: var(--panel);
+    box-shadow: var(--sheet);
+  }
+
+  summary {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    min-block-size: 64px;
+    padding: var(--space-3) var(--space-5);
+    border-radius: inherit;
+    color: var(--ink);
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-snug);
+    text-wrap: balance;
+    list-style: none;
+    cursor: pointer;
+    transition: background-color var(--duration-fast) var(--ease-standard);
+  }
+
+  summary::-webkit-details-marker {
+    display: none;
+  }
+
+  /* a line between two that are closed */
+  summary::before {
+    content: '';
+    position: absolute;
+    inset: 0 var(--space-5) auto;
     border-block-start: 1px solid var(--line);
+  }
+
+  details:first-child summary::before,
+  details[open] summary::before,
+  details[open] + details summary::before {
+    opacity: 0;
+  }
+
+  summary :global(.icon) {
+    flex: none;
+    transition:
+      rotate var(--duration-base) var(--ease-standard),
+      translate var(--duration-fast) var(--ease-standard);
+  }
+
+  details[open] summary :global(.icon) {
+    rotate: 180deg;
+  }
+
+  @media (hover: hover) {
+    details:not([open]) summary:hover {
+      background: var(--control);
+    }
+
+    details:not([open]):hover summary::before,
+    details:not([open]):hover + details summary::before {
+      opacity: 0;
+    }
+
+    summary:hover :global(.icon) {
+      translate: 0 2px;
+    }
+
+    details[open] summary:hover :global(.icon) {
+      translate: 0 -2px;
+    }
+  }
+
+  details::details-content {
+    block-size: 0;
+    overflow: clip;
+    transition:
+      block-size var(--duration-slow) var(--ease-standard),
+      content-visibility var(--duration-slow) allow-discrete;
+  }
+
+  details[open]::details-content {
+    block-size: auto;
+  }
+
+  /* the answer folds out from below the question */
+  .answer {
+    max-inline-size: calc(var(--prose) + 2 * var(--space-5));
+    padding: 0 var(--space-5) var(--space-4);
+    transform: perspective(900px) rotateX(-64deg);
+    transform-origin: 50% 0;
+    transition: transform var(--duration-slow) var(--ease-standard);
+  }
+
+  details[open] .answer {
+    transform: none;
+  }
+
+  .answer > * + * {
+    margin-block-start: var(--space-2);
+  }
+
+  /* ---- the room ---- */
+
+  .scene {
+    --sharp: block;
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: calc(100% + var(--aside));
+    /* as wide as the second column: the list is the first one, less the space between them */
+    inline-size: calc((100% + var(--aside) - var(--space-5)) * 0.6155);
+    transition: opacity var(--duration-base) var(--ease-standard);
+
+    @starting-style {
+      opacity: 0;
+    }
+  }
+
+  .stay {
+    position: sticky;
+    inset-block-start: calc(var(--head) + var(--space-6));
+    box-shadow: var(--sheet-high);
+  }
+
+  details[open] ~ .waiting {
+    display: none;
   }
 
   @media (max-width: 899px) {
     .wrap {
       grid-template-columns: minmax(0, 1fr);
+      row-gap: var(--space-5);
     }
 
-    h2 {
+    .list {
+      --aside: 0px;
+      margin-inline: calc(-1 * var(--space-4));
+    }
+
+    summary {
+      padding-inline: var(--space-4);
+    }
+
+    summary::before {
+      inset-inline: var(--space-4);
+    }
+
+    .answer {
+      padding-inline: var(--space-4);
+    }
+
+    .inside {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 42%;
+      align-items: start;
+    }
+
+    .scene {
       position: static;
+      inline-size: auto;
+      padding: 0 var(--space-4) var(--space-4) var(--space-2);
+    }
+
+    .stay {
+      position: static;
+      box-shadow: none;
+    }
+
+    .waiting {
+      display: none;
+    }
+  }
+
+  @media (max-width: 639px) {
+    .inside {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .scene {
+      padding-inline-start: var(--space-4);
     }
   }
 </style>

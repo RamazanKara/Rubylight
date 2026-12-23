@@ -1,36 +1,45 @@
 ---
 /** A little room of folded paper with one thing in it. It is a film of twelve pictures side by side (scene/boxes.py): dark
  *  first, then the light goes on and the thing moves. That happens once when it comes into view, and again whenever one
- *  points at it. The words beside it say everything it shows, so it is only decoration. */
+ *  points at it. The words beside it say everything it shows, so it is only decoration. Where a room is shown large it has
+ *  a `sharp` picture of its last moment as well (src/assets/rooms), which takes over when the film is through. */
+import type { ImageMetadata } from 'astro'
 
 interface Props {
   name: string
+  sharp?: boolean
+  /** What one sees, for a room that has no words beside it. */
+  alt?: string
 }
-const { name } = Astro.props
+const { name, sharp = false, alt = '' } = Astro.props
+/** What reads best in the middle of its film goes back there and rests: an hourglass stands upright. */
+const rests = ['suspend'].includes(name)
 const sheets = import.meta.glob<string>('../assets/boxes/*.avif', { eager: true, query: '?url', import: 'default' })
 const sheet = (time: 'night' | 'day') => {
   const file = sheets[`../assets/boxes/${name}-${time}.avif`]
   if (!file) throw new Error(`There is no src/assets/boxes/${name}-${time}.avif. scene/boxes.py makes it.`)
   return file
 }
+const large = import.meta.glob<ImageMetadata>('../assets/rooms/*.avif', { eager: true, import: 'default' })
+const last = (time: 'night' | 'day') => {
+  const file = large[`../assets/rooms/${name}-${time}.avif`]
+  if (!file) throw new Error(`There is no src/assets/rooms/${name}-${time}.avif: the last picture of the film, 1008 x 840.`)
+  return { time, file }
+}
+const stills = sharp ? [last('night'), last('day')] : []
 ---
 
-<div class="box" data-box>
+<div class:list={['box', { rests }]} data-box>
   <img class="by-night" src={sheet('night')} width="6048" height="420" alt="" loading="lazy" decoding="async" />
   <img class="by-day" src={sheet('day')} width="6048" height="420" alt="" loading="lazy" decoding="async" />
+  {stills.map(({ time, file }) => <img class={`sharp by-${time}`} src={file.src} width={file.width} height={file.height} alt={alt} loading="lazy" decoding="async" />)}
 </div>
 
 <script>
-  /** Lets the film run, from the dark. */
-  async function light(box: HTMLElement) {
-    const picture = [...box.querySelectorAll('img')].find((image) => image.offsetWidth > 0)
-    await picture?.decode().catch(() => undefined)
-    box.classList.remove('lit')
-    // the dark picture has to be there once, or nothing would seem to happen
-    requestAnimationFrame(() => requestAnimationFrame(() => box.classList.add('lit')))
-  }
+  import { fetchFilms, light, still } from './box.ts'
 
   const boxes = [...document.querySelectorAll<HTMLElement>('[data-box]')]
+  fetchFilms(boxes)
   // those that come into view together light up one after the other, as in a house in the evening
   let last = 0
   const seen = new IntersectionObserver((entries) => {
@@ -41,9 +50,6 @@ const sheet = (time: 'night' | 'day') => {
       setTimeout(() => light(target as HTMLElement), last - performance.now())
     }
   }, { threshold: 0.55 })
-  const calm = matchMedia('(prefers-reduced-motion: reduce)')
-  /** Nothing moves on this computer, or somebody has paused the page. */
-  const still = () => calm.matches || document.documentElement.classList.contains('held')
   for (const box of boxes) {
     seen.observe(box)
     const about = box.closest<HTMLElement>('[data-about-box]') ?? box
@@ -71,7 +77,7 @@ const sheet = (time: 'night' | 'day') => {
     }
   }
 
-  .box img {
+  .box img:not(.sharp) {
     --end: calc(-100% * 11 / 12) 0;
     position: absolute;
     inset-block-start: 0;
@@ -81,17 +87,70 @@ const sheet = (time: 'night' | 'day') => {
     max-inline-size: none;
   }
 
-  .box:global(.lit) img {
+  .box.rests img:not(.sharp) {
+    --end: calc(-100% * 2 / 12) 0;
+  }
+
+  .box:global(.lit) img:not(.sharp) {
     translate: var(--end);
     transition: translate 0.92s steps(11, end);
   }
 
+  .box.rests:global(.lit) img:not(.sharp) {
+    transition: none;
+    animation: there-and-back 3.4s;
+  }
+
+  @keyframes there-and-back {
+    0% {
+      translate: 0;
+      animation-timing-function: steps(11, end);
+    }
+
+    27% {
+      translate: calc(-100% * 11 / 12) 0;
+      animation-timing-function: step-end;
+    }
+
+    76% {
+      translate: calc(-100% * 11 / 12) 0;
+      animation-timing-function: steps(9, end);
+    }
+  }
+
+  /* on a plain screen the film has enough points for a small room; a large one sets --sharp */
+  .sharp {
+    display: var(--sharp, none);
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    opacity: 0;
+  }
+
+  .box:global(.rested) .sharp {
+    opacity: 1;
+    transition: opacity 0.35s;
+  }
+
+  @media (min-resolution: 1.5dppx) {
+    .sharp {
+      display: block;
+    }
+  }
+
   :global(:root.held) .box img {
     transition: none;
+    animation: none;
+  }
+
+  /* it is fetched when one comes near its room, not with the page (box.ts) */
+  :global(:root.js) .box:not(:global(.near)) img {
+    display: none;
   }
 
   /* without scripts the light is on */
-  :global(:root:not(.js)) .box img {
+  :global(:root:not(.js)) .box img:not(.sharp) {
     translate: var(--end);
   }
 </style>

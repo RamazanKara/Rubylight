@@ -1,0 +1,266 @@
+---
+/** The end of /pc/: the house once more, from the other side of the night, and both ways on. The screens in it are there to
+ *  be picked: every room leads to Nightjar for what stands in it, and the others go darker while one points at it. */
+import Button from '@/components/Button.astro'
+import More from '@/components/More.astro'
+import type { Found } from '@/data/releases.ts'
+import { type Lang, to } from '@/i18n/routes.ts'
+import { hands, others, pcs } from './here.ts'
+import HereButton from './HereButton.astro'
+import House from './House.astro'
+import Own from './Own.astro'
+import { hill } from './paper.ts'
+import type { PcText } from './pc-text.ts'
+import Send from './Send.astro'
+
+interface Props {
+  t: PcText
+  lang: Lang
+  setup: Found
+}
+const { t, lang, setup } = Astro.props
+const rooms = [
+  { room: 'living', device: 'android-tv' },
+  { room: 'bed', device: 'android' },
+  { room: 'kitchen', device: 'windows' },
+] as const
+---
+
+<section class="end" id="start" aria-labelledby="start-title">
+  <div class="stage">
+    <House label={t.end.picture} flip />
+    <nav class="rooms" aria-label={t.end.title}>
+      {rooms.map(({ room, device }) => <a class={room} href={to('nightjar', lang, device)}><span>{t.end.rooms[room]}</span></a>)}
+    </nav>
+  </div>
+  <div class="wrap">
+    <div class="words">
+      <h2 class="headline" id="start-title">{t.end.title}</h2>
+      <p class="lead">{t.end.lead}</p>
+      <div class="ways">
+        <Own who={pcs}>
+          <Button href={setup.url} kind="primary" size="large" icon="down" lang={lang} data-part="link">{t.windows.get}</Button>
+          <Button href={to('nightjar', lang, 'get')} size="large" lang={lang}>{t.end.nightjar}</Button>
+        </Own>
+        <Own who={hands}><Send t={t.phone} /><HereButton lang={lang} kind="plain" /></Own>
+        <Own who={others}><HereButton lang={lang} /><Send t={t.phone} kind="plain" /></Own>
+      </div>
+      <p><More href={`${to('docs', lang)}troubleshooting/`} text={t.end.help} lang={lang} /></p>
+    </div>
+  </div>
+  <svg class="edge" viewBox="0 0 1440 60" preserveAspectRatio="none" aria-hidden="true"><path d={hill(1440, 44, 34, 6.2, 60)}></path></svg>
+  <svg class="floor" viewBox="0 0 1440 160" preserveAspectRatio="none" aria-hidden="true"><path d={hill(1440, 84, 56, 3.3, 160)}></path></svg>
+</section>
+
+<style>
+  .end {
+    /* the sky's upper edge in the pictures */
+    --above: color-mix(in srgb, #a9c8e5 calc(100% * var(--day)), #0f0d18);
+
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    align-items: center;
+    min-block-size: clamp(620px, 56vw, max(620px, min(100svh, 1500px)));
+    margin-block-start: var(--section);
+    padding-block: clamp(80px, 8vw, 130px) clamp(110px, 10vw, 170px);
+    background: var(--above);
+    overflow: clip;
+  }
+
+  .stage {
+    display: contents;
+  }
+
+  .wrap {
+    display: grid;
+    grid-template-columns: 1fr minmax(0, 46ch);
+    pointer-events: none;
+  }
+
+  .words {
+    grid-column: 2;
+    display: grid;
+    justify-items: start;
+    gap: var(--space-5);
+    pointer-events: auto;
+  }
+
+  .lead {
+    color: var(--ink);
+  }
+
+  .ways {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+  }
+
+  /* ---- the rooms, where they are in the picture ---- */
+
+  .rooms {
+    position: absolute;
+    inset: 0 auto auto 0;
+    block-size: 100%;
+    aspect-ratio: 16 / 9;
+    pointer-events: none; /* it lies over the words' buttons; the rooms themselves can be pressed */
+  }
+
+  .rooms a {
+    position: absolute;
+    display: grid;
+    place-content: start;
+    inset: var(--top) auto auto var(--left);
+    inline-size: var(--width);
+    block-size: var(--height);
+    padding: 2.4% 0 0 2.4%;
+    color: var(--ink);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+    text-decoration: none;
+    pointer-events: auto;
+    transition: background-color var(--duration-base) var(--ease-standard);
+  }
+
+  .rooms {
+    --left: 16%;
+    --width: 19%;
+  }
+
+  .living {
+    --top: 33.1%;
+    --height: 18.8%;
+  }
+
+  .bed {
+    --top: 53.1%;
+    --height: 17.8%;
+  }
+
+  .kitchen {
+    --top: 72%;
+    --height: 18%;
+  }
+
+  .rooms span {
+    padding: 3px 11px 4px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    line-height: 1.35;
+    white-space: nowrap;
+    transition: background-color var(--duration-fast) var(--ease-standard);
+  }
+
+  .rooms a:is(:hover, :focus-visible) span {
+    background: var(--ink);
+    color: var(--bg);
+  }
+
+  .rooms:has(a:is(:hover, :focus-visible)) a:not(:hover, :focus-visible) {
+    background: rgb(13 10 28 / calc(62% - 30% * var(--day)));
+  }
+
+  .rooms a:focus-visible {
+    outline-offset: -4px;
+  }
+
+  .edge,
+  .floor {
+    position: absolute;
+    inset-inline: 0;
+    inline-size: 100%;
+    max-inline-size: none;
+    overflow: visible;
+    fill: var(--bg);
+    pointer-events: none;
+  }
+
+  .edge {
+    inset-block-start: -1px;
+    block-size: clamp(28px, 4vw, 60px);
+    scale: 1 -1;
+    filter: drop-shadow(0 -4px 6px rgb(0 0 0 / 18%));
+  }
+
+  .floor {
+    inset-block-end: -1px;
+    block-size: clamp(56px, 6.4vw, 110px);
+    filter: drop-shadow(0 -3px 5px rgb(0 0 0 / 14%));
+  }
+
+  /* in the picture of the whole valley, the house stands a little left of the window's middle */
+  @media (min-aspect-ratio: 14/5) and (min-width: 1101px) {
+    .rooms {
+      inset-inline-start: 50%;
+      translate: -43.98% 0;
+    }
+  }
+
+  /* the words first, then the house */
+  @media (max-width: 1100px) {
+    .end {
+      min-block-size: 0;
+      padding-block: calc(clamp(28px, 4vw, 60px) + var(--space-7)) 0;
+    }
+
+    .stage {
+      position: relative;
+      display: block;
+      order: 1;
+    }
+
+    .wrap {
+      display: block;
+    }
+
+    .rooms {
+      inset: var(--space-4) 0 0;
+      block-size: auto;
+      aspect-ratio: auto;
+    }
+  }
+
+  /* the house gets small before the picture changes */
+  @media (max-width: 900px) {
+    .rooms a {
+      font-size: 13px;
+    }
+
+    .rooms span {
+      padding: 2px 8px 3px;
+      border-radius: 6px;
+    }
+  }
+
+  /* the upright picture */
+  @media (max-width: 639px) {
+    .rooms {
+      --left: 32.1%;
+      --width: 35.8%;
+    }
+
+    .rooms a {
+      padding: 6px 0 0 6px;
+    }
+
+    .living {
+      --top: 35%;
+      --height: 17.9%;
+    }
+
+    .bed {
+      --top: 54%;
+      --height: 17%;
+    }
+
+    .kitchen {
+      --top: 72.1%;
+      --height: 17.2%;
+    }
+
+    .ways {
+      display: grid;
+      justify-self: stretch;
+    }
+  }
+</style>

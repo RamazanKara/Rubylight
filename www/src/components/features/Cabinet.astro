@@ -1,0 +1,342 @@
+---
+/** All the little rooms at once, on the hills at the top of /features/. When the page opens, the lights go on in one after the
+ *  other. Pointing at a room plays its film and says what it is, and pressing it opens the room at its place on the page. */
+import { getImage } from 'astro:assets'
+import { features } from '@/data/features.ts'
+import type { Lang } from '@/i18n/routes.ts'
+import { film, hasRoom } from './rooms.ts'
+import { words } from './text.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+
+/** The order in which they fill the wall. Seven are four times as large; where these stand is in the styles. */
+const large = ['hdr', 'dualsense', 'power', 'internet', 'library', 'clips', 'continue-here']
+const small = ['own-screen', 'surround', 'microphone', 'files', 'curtain', 'pin-lock', 'invite', 'gyro', 'suspend', 'control-center', 'assistant', 'monitors-back', 'steam-accounts', 'magnifier', 'backup', 'workstation', 'touch-controls', 'split-screen', 'frame-warp', 'stream-doctor']
+const all = [...large, ...small]
+const missing = features.filter(({ id }) => hasRoom(id) && !all.includes(id))
+if (missing.length) throw new Error(`These rooms have no place in the cabinet: ${missing.map(({ id }) => id).join(', ')}`)
+
+/** The last picture of the film, where the light is on, cut out in the sizes it is shown in. */
+const cuts = {
+  big: { widths: [210, 340, 420], sizes: '(min-width: 1800px) 286px, (min-width: 1100px) 212px, (min-width: 700px) 24vw, 29vw' },
+  small: { widths: [112, 168, 224], sizes: '(min-width: 1800px) 140px, (min-width: 1100px) 104px, (min-width: 700px) 12vw, 14vw' },
+}
+async function still(id: string, time: 'night' | 'day', { widths, sizes }: (typeof cuts)['big']) {
+  const made = await Promise.all(widths.map((width) => getImage({ src: film(id, time), width, height: Math.round(width / 1.2), fit: 'cover', position: 'right', format: 'avif', quality: 58 })))
+  const [width = 0] = widths
+  return { src: made[0]?.src, srcset: made.map(({ src }, i) => `${src} ${widths[i]}w`).join(', '), sizes, width, height: Math.round(width / 1.2) }
+}
+const rooms = await Promise.all(
+  all.map(async (id) => {
+    const big = large.includes(id)
+    const size = big ? cuts.big : cuts.small
+    return { id, big, name: features.find((one) => one.id === id)?.name[lang], night: await still(id, 'night', size), day: await still(id, 'day', size) }
+  }),
+)
+---
+
+<nav class="cabinet" aria-label={words.rooms[lang]} data-cabinet>
+  {
+    rooms.map(({ id, big, name, night, day }) => (
+      <a href={`#${id}`} class:list={{ big }} data-room={id}>
+        <img class="by-night" {...night} alt="" loading="lazy" decoding="async" />
+        <img class="by-day" {...day} alt="" loading="lazy" decoding="async" />
+        <span class="hush">{name}</span>
+      </a>
+    ))
+  }
+  <span class="label" aria-hidden="true" data-label></span>
+</nav>
+
+<script>
+  import { theme } from '@/lib/theme.ts'
+  import { light, still } from '../box.ts'
+  import { roomOf } from './stage.ts'
+
+  const cabinet = document.querySelector<HTMLElement>('[data-cabinet]')
+  const label = cabinet?.querySelector<HTMLElement>('[data-label]')
+  if (cabinet && label) {
+    const rooms = [...cabinet.querySelectorAll<HTMLAnchorElement>('[data-room]')]
+
+    /** The film is the one of the room further down, so it is only fetched once. */
+    const play = (room: HTMLElement) => {
+      const id = room.dataset['room'] ?? ''
+      const src = document.getElementById(id)?.querySelector<HTMLImageElement>(`[data-box] .by-${theme() === 'dark' ? 'night' : 'day'}`)?.src
+      if (!src || still()) return
+      let film = room.querySelector<HTMLElement>('.film')
+      if (!film) {
+        film = document.createElement('span')
+        film.className = 'film'
+        film.append(new Image())
+        room.append(film)
+      }
+      const picture = film.querySelector('img')
+      if (!picture) return
+      picture.alt = ''
+      if (picture.src !== src) picture.src = src
+      light(film)
+    }
+
+    /** The name hangs below the room one looks at, and never beyond the wall. */
+    const say = (room: HTMLElement) => {
+      label.textContent = room.textContent?.trim() ?? ''
+      const middle = room.offsetLeft + room.offsetWidth / 2 - label.offsetWidth / 2
+      const x = Math.min(Math.max(0, middle), cabinet.clientWidth - label.offsetWidth)
+      label.style.translate = `${x}px ${room.offsetTop + room.offsetHeight + 8}px`
+      cabinet.classList.add('saying')
+    }
+    const hush = () => cabinet.classList.remove('saying')
+
+    for (const room of rooms) {
+      room.addEventListener('pointerenter', ({ pointerType }) => {
+        if (pointerType !== 'mouse') return
+        say(room)
+        play(room)
+      })
+      room.addEventListener('focus', () => {
+        if (!room.matches(':focus-visible')) return
+        say(room)
+        play(room)
+      })
+      room.addEventListener('blur', hush)
+    }
+    cabinet.addEventListener('pointerleave', hush)
+
+    // one stop for the keyboard; the arrows go from room to room
+    const stop = (room: HTMLElement | undefined) => rooms.forEach((one) => (one.tabIndex = one === room ? 0 : -1))
+    stop(rooms[0])
+    cabinet.addEventListener('focusin', ({ target }) => stop((target as HTMLElement).closest<HTMLElement>('[data-room]') ?? rooms[0]))
+    const ways: Record<string, readonly [x: number, y: number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
+    cabinet.addEventListener('keydown', (event) => {
+      const way = ways[event.key]
+      const from = document.activeElement?.getBoundingClientRect()
+      if (!way || !from) return
+      event.preventDefault()
+      // what begins behind the edge one leaves, and of these the one that is most nearly straight ahead
+      const next = rooms
+        .map((room) => {
+          const to = room.getBoundingClientRect()
+          const ahead = way[0] ? (way[0] > 0 ? to.left - from.right : from.left - to.right) : way[1] > 0 ? to.top - from.bottom : from.top - to.bottom
+          const aside = way[0] ? to.top + to.height / 2 - from.top - from.height / 2 : to.left + to.width / 2 - from.left - from.width / 2
+          return { room, far: ahead > 0 ? ahead + Math.abs(aside) : Infinity }
+        })
+        .reduce((a, b) => (b.far < a.far ? b : a))
+      if (next.far < Infinity) next.room.focus({ preventScroll: true })
+    })
+
+    // the room grows out of the wall to its place on the page
+    cabinet.addEventListener('click', (event) => {
+      const room = (event.target as HTMLElement).closest<HTMLAnchorElement>('[data-room]')
+      const entry = document.getElementById(room?.dataset['room'] ?? '')
+      if (!room || !entry || event.button || event.metaKey || event.ctrlKey || event.shiftKey || !('startViewTransition' in document) || still()) return
+      event.preventDefault()
+      hush()
+      room.style.viewTransitionName = 'room'
+      const { classList } = document.documentElement
+      classList.add('growing')
+      let place: HTMLElement | undefined
+      const move = document.startViewTransition(() => {
+        room.style.viewTransitionName = ''
+        location.hash = entry.id
+        place = roomOf(entry)
+        if (place) place.style.viewTransitionName = 'room'
+      })
+      const done = () => {
+        if (place) place.style.viewTransitionName = ''
+        classList.remove('growing')
+      }
+      move.finished.then(done, done)
+    })
+  }
+</script>
+
+<style>
+  .cabinet {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    grid-auto-flow: dense;
+    gap: var(--gap);
+    --gap: 8px;
+    margin-block-start: var(--space-6);
+  }
+
+  a {
+    position: relative;
+    aspect-ratio: 6 / 5;
+    overflow: clip;
+    background: #34335a;
+    transition: filter var(--duration-base) var(--ease-standard);
+  }
+
+  :global(:root[data-theme='light']) a {
+    background: #dcd9d6;
+  }
+
+  .big {
+    grid-area: var(--row) / var(--column) / span 2 / span 2;
+  }
+
+  /* the lights go on here and there, not in a row */
+  a:nth-child(5n + 1) { --a: 3; }
+  a:nth-child(5n + 2) { --a: 1; }
+  a:nth-child(5n + 3) { --a: 4; }
+  a:nth-child(5n + 4) { --a: 2; }
+  a:nth-child(6n + 2) { --b: 4; }
+  a:nth-child(6n + 3) { --b: 2; }
+  a:nth-child(6n + 4) { --b: 5; }
+  a:nth-child(6n + 5) { --b: 1; }
+  a:nth-child(6n) { --b: 3; }
+
+  @keyframes room-light {
+    from {
+      filter: brightness(0.32) saturate(0.7);
+    }
+
+    60% {
+      filter: brightness(1.15);
+    }
+
+    to {
+      filter: none;
+    }
+  }
+
+  .big:nth-child(1) { --row: 1; --column: 1; }
+  .big:nth-child(2) { --row: 2; --column: 3; }
+  .big:nth-child(3) { --row: 1; --column: 5; }
+  .big:nth-child(4) { --row: 2; --column: 7; }
+  .big:nth-child(5) { --row: 3; --column: 5; }
+  .big:nth-child(6) { --row: 1; --column: 10; }
+  .big:nth-child(7) { --row: 3; --column: 9; }
+
+  img {
+    inline-size: 100%;
+    block-size: 100%;
+    object-fit: cover;
+    animation: room-light 0.5s steps(4) both;
+    animation-delay: calc(0.15s + var(--a, 0) * 0.33s + var(--b, 0) * 0.055s);
+  }
+
+  /* while one looks into a room, the others are quiet: darker by night, paler by day */
+  .cabinet:global(.saying) a:not(:hover, :focus-visible) {
+    filter: brightness(calc(0.55 + 0.45 * var(--day))) saturate(0.8) opacity(calc(1 - 0.45 * var(--day)));
+  }
+
+  a :global(.film) {
+    position: absolute;
+    inset: 0;
+    overflow: clip;
+    background: inherit;
+    visibility: hidden;
+  }
+
+  a :global(.film img) {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    block-size: 100%;
+    inline-size: 1200%;
+    max-inline-size: none;
+    animation: none;
+  }
+
+  a :global(.film.lit),
+  a:hover :global(.film) {
+    visibility: visible;
+  }
+
+  a :global(.film.lit img) {
+    translate: calc(-100% * 11 / 12) 0;
+    transition: translate 0.92s steps(11, end);
+  }
+
+  a:focus-visible {
+    z-index: 1;
+    border-radius: 0;
+  }
+
+  .label {
+    position: absolute;
+    inset: 0 auto auto 0;
+    z-index: 2;
+    max-inline-size: 100%;
+    padding: var(--space-1-5) var(--space-3);
+    border-radius: var(--radius-sm);
+    background: var(--ink);
+    color: var(--bg);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+    line-height: 1.3;
+    white-space: nowrap;
+    pointer-events: none;
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity var(--duration-fast) var(--ease-standard);
+  }
+
+  .cabinet:global(.saying) .label {
+    visibility: visible;
+    opacity: 1;
+    transition:
+      opacity var(--duration-fast) var(--ease-standard),
+      translate var(--duration-base) var(--ease-standard);
+  }
+
+  @media (max-width: 68.6875em) {
+    .cabinet {
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+    }
+
+    .big:nth-child(4) { --row: 3; --column: 5; }
+    .big:nth-child(5) { --row: 4; --column: 1; }
+    .big:nth-child(6) { --row: 3; --column: 7; }
+    .big:nth-child(7) { --row: 5; --column: 4; }
+  }
+
+  @media (max-width: 43.6875em) {
+    .cabinet {
+      --gap: 6px;
+
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      margin-block-start: var(--space-5);
+    }
+
+    /* high enough for a finger on the smallest phones */
+    a {
+      aspect-ratio: 12 / 11;
+    }
+
+    .big:nth-child(6) { --row: 5; --column: 3; }
+    .big:nth-child(7) { --row: 6; --column: 5; }
+  }
+
+  :global(::view-transition-group(room)) {
+    animation-duration: 420ms;
+    animation-timing-function: var(--ease-standard);
+  }
+
+  /* the page around it only fades, whatever it does on its way to another page (layouts/Page.astro) */
+  :global(:root.growing:not(.turning)::view-transition-group(root)) {
+    background: none;
+  }
+
+  :global(:root.growing:not(.turning)::view-transition-old(root)),
+  :global(:root.growing:not(.turning)::view-transition-new(root)) {
+    mask: none;
+    animation: room-around 240ms both;
+  }
+
+  :global(:root.growing:not(.turning)::view-transition-old(root)) {
+    animation-direction: reverse;
+  }
+
+  @keyframes room-around {
+    from {
+      opacity: 0;
+    }
+  }
+</style>

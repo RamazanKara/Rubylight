@@ -17,12 +17,12 @@ const often = [
 <dialog class="search" id="search" aria-label="Search the guides" closedby="any" data-search-box>
   <div class="ask">
     <Icon name="search" size={22} />
-    <input type="text" role="searchbox" name="q" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" placeholder="Search the guides" aria-label="Search the guides" aria-describedby="search-keys" />
+    <input type="text" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="search-list" name="q" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" placeholder="Search the guides" aria-label="Search the guides" aria-describedby="search-keys" />
     <button type="button" data-search-close><span class="hush">Close</span><kbd aria-hidden="true">Esc</kbd><Icon name="cross" size={22} /></button>
   </div>
   <div class="found" data-found>
     <p class="hint">Often needed</p>
-    <ul role="list">
+    <ul role="list" id="search-list">
       {
         often.map(([text, href, place]) => (
           <li>
@@ -136,6 +136,7 @@ const often = [
     border-radius: var(--radius-xs);
     background: var(--sunken);
     color: var(--ink-2);
+    font-family: inherit;
     font-size: var(--text-xs);
     line-height: 1.5;
   }
@@ -155,6 +156,11 @@ const often = [
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
+  }
+
+  .search ul {
+    padding: 0;
+    list-style: none;
   }
 
   .search .hint {
@@ -177,6 +183,11 @@ const often = [
     display: block;
     color: var(--ink);
     font-size: var(--text);
+  }
+
+  .search .hint strong {
+    display: inline;
+    font-size: inherit;
   }
 
   .search .place {
@@ -215,8 +226,13 @@ const often = [
     font-weight: var(--weight-medium);
   }
 
-  .search .found a:focus-visible {
+  /* the line that Enter opens. There is never a second one: with a mouse it is the one below it */
+  .search .found a[aria-selected='true'] {
+    position: relative;
     background: var(--control);
+  }
+
+  .search .found a:focus-visible {
     outline-offset: -2px;
   }
 
@@ -236,12 +252,28 @@ const often = [
   }
 
   @media (hover: hover) {
-    .search .found a:hover {
-      background: var(--sunken);
-    }
-
     .search .ask button:hover {
       background: var(--sunken);
+    }
+  }
+
+  @media (pointer: fine) {
+    .search .found a[aria-selected='true'] strong {
+      padding-inline-end: var(--space-7);
+    }
+
+    .search .found a[aria-selected='true']::after {
+      content: '\21b5';
+      content: '\21b5' / '';
+      position: absolute;
+      inset-block-start: var(--space-3);
+      inset-inline-end: var(--space-4);
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    .search .parts a[aria-selected='true']::after {
+      inset-block-start: var(--space-2);
     }
   }
 

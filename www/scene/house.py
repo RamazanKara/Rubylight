@@ -158,7 +158,7 @@ def bed():
     person(bx, 0.98, z + 0.5, lean=0.14, reach=0.468, hands=0.54, apart=0.168, thumbs=(0.121, 0.488, 0.587), fingers=((0.168, 0.54, 0.578), (0.1, 0.562, 0.574)),
            style="bun", feet=0.0, knees=0.4, aim=(bx, 4.2, z + 2.6))
     handheld(bx, 1.472, z + 1.06, tilt=0.36)
-    cat(bx - 0.44, 2.3, z + 0.55, -2.75, 1.0, look=-0.3)
+    cat(bx + 0.18, 2.36, z + 0.66, 2.86, 1.0)  # on the feet, looking over the handheld
 
 
 def kitchen():
@@ -186,7 +186,7 @@ def kitchen():
     for i in range(3):
         cone("jar", (-1.84 + i * 0.17, 3.16, z + 0.92), 0.055, 0.055, 0.15 + 0.03 * (i % 2), white(), 8)
     cone("pot", (0.92, 3.05, z + 0.92), 0.13, 0.14, 0.16, white(), 10)
-    limb("pot handle", (0.79, 3.05, z + 1.04), (0.62, 3.01, z + 1.05), 0.014, 0.016, dark(), 5)
+    limb("pot handle", (0.8, 3.05, z + 1.04), (0.62, 3.01, z + 1.05), 0.014, 0.016, white(), 5)
     plant(-2.05, 3.1, z + 0.92, 0.62, 9)
     # shelf with plates
     box("plate shelf", (-2.28, 3.12, z + 1.6), (-1.24, 3.32, z + 1.64), white())
@@ -215,8 +215,8 @@ def kitchen():
     limb("cord", (tx, ty + 0.1, z + 2.06), (tx, ty + 0.1, TOP["kitchen"]), 0.006, 0.006, white(), 4)
     pleated("pendant", (tx, ty + 0.1, z + 1.8), 0.33, 0.1, 0.27, white(), 16)
     at("kitchen", "in kitchen")
-    person(tx, 0.72, z + 0.46, lean=0.02, reach=0.67, hands=0.322, apart=0.085, style="tail", wear="shirt")
-    cat(tx - 0.58, ty + 0.2, z + 0.742, -1.0, 1.0, look=-0.2)
+    person(tx, 0.72, z + 0.46, lean=0.02, reach=0.67, hands=0.322, apart=0.085, style="tail", wear="shirt", types=True)
+    cat(tx - 0.36, ty + 0.21, z + 0.742, -1.0, 1.0, look=-0.2)
 
 
 def study():

@@ -7,15 +7,16 @@
 
 import { readFileSync } from 'node:fs'
 import { beside, fit, hung } from '../src/engine/lens.ts'
-import { last, plans, usual } from '../src/engine/places.ts'
+import { last, plans, seen as viewed, usual } from '../src/engine/places.ts'
 
 const { views } = JSON.parse(readFileSync(new URL('../public/world/stage.json', import.meta.url), 'utf8'))
 
-/** Windows of all shapes. On tall ones the journey's picture has 56 % of the height, the morning's has all of it. */
-const high = 0.56
+/** Windows of all shapes. On tall ones the journey's picture has the part of the height that Journey.astro says (--show),
+ *  the morning's has all of it. */
+const show = ([w, h]) => (w < 700 ? h * 0.56 : Math.min(h * 0.68, h - 320))
 const windows = {
   wide: [[1440, 900], [1280, 720], [1920, 1080], [1024, 768], [1366, 650], [2560, 1080], [3440, 1440], [900, 880], [844, 390]],
-  tall: [[390, 664], [390, 844], [360, 640], [412, 915], [320, 568], [768, 1024], [820, 1180], [1000, 1300]],
+  tall: [[390, 664], [390, 844], [360, 640], [412, 915], [320, 568], [700, 700], [768, 954], [820, 1180], [744, 1133], [1000, 1300]],
 }
 
 /** left, right, bottom, top of what a window shows, one metre in front of the eye */
@@ -27,8 +28,8 @@ const join = (all) => [0, 1, 2, 3].map((side) => (side % 2 ? Math.max : Math.min
 
 const place = (name) => plans.findIndex((plan) => plan.place === name)
 const journey = (name, stop, shapes, width) => {
-  const { place: where, wide, tall, moon, tallMoon } = plans[stop]
-  return { name, stop, view: views[where], area: { wide, tall }, usual, hook: { wide: moon, tall: tallMoon ?? moon }, shapes, width, lights: ['night', 'day'] }
+  const { wide, tall, moon, tallMoon } = plans[stop]
+  return { name, stop, view: viewed(views, plans[stop], !shapes.includes('wide')), area: { wide, tall }, usual, hook: { wide: moon, tall: tallMoon ?? moon }, shapes, width, lights: ['night', 'day'] }
 }
 
 /** Every still picture. `width` is how many pixels wide it gets; the first look of the page has a smaller one, too. */
@@ -39,12 +40,13 @@ export const frames = [
   journey('living', place('living'), ['wide', 'tall'], 2000),
   journey('bed', place('bed'), ['wide', 'tall'], 2000),
   journey('kitchen', place('kitchen'), ['wide', 'tall'], 2000),
-  journey('cabin', place('cabin'), ['wide', 'tall'], 2000),
+  journey('cabin-wide', place('cabin'), ['wide'], 2000),
+  journey('cabin-tall', place('cabin'), ['tall'], 1500),
   journey('train', place('train'), ['wide', 'tall'], 2000),
   { name: 'morning', view: views.house, area: { wide: last.wide.area, tall: last.tall.area }, usual: { wide: last.wide.usual, tall: last.tall.usual }, hook: { wide: last.wide.moon, tall: last.tall.moon }, shapes: ['wide', 'tall'], width: 2000, lights: ['day'] },
 ].map((frame) => {
   const { view, area, shapes, hook } = frame
-  const region = join(shapes.flatMap((shape) => windows[shape].map(([w, h]) => seen(view, area[shape], [w, shape === 'tall' && frame.stop !== undefined ? h * high : h]))))
+  const region = join(shapes.flatMap((shape) => windows[shape].map(([w, h]) => seen(view, area[shape], [w, shape === 'tall' && frame.stop !== undefined ? show([w, h]) : h]))))
   const [left, right] = region
   // the moon and the shade beside the words are where a usual window has them
   const [shape] = shapes

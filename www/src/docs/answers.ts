@@ -30,16 +30,24 @@ const works = topics.map(({ id, name, verdict, short, steps, notes = [] }): Answ
   return { address: to('works', 'en', id), title: name.en, place: shared.en.nav.works, html: plain(lines('p', [verdict?.en, short.en, also[id]]) + lines('li', todo)) }
 })
 
+/** What a step on /pc/ says, whatever its parts are called there: everything but the words of its pictures. */
+const beside = new Set(['title', 'picture', 'window', 'form', 'screen', 'note', 'tag', 'code', 'app', 'publisher', 'run', 'dont', 'label'])
+function sentences(step: unknown): string[] {
+  if (typeof step === 'string') return [step]
+  return step && typeof step === 'object' ? Object.entries(step).flatMap(([key, inner]) => (beside.has(key) ? [] : sentences(inner))) : []
+}
+
 const { title: place, open, setup, change, account, device, pair, play, dark } = pcText.en
 const pc = [
-  { id: 'open', title: open.title, label: open.dialog.title, texts: [open.dialog.title, ...open.text, open.dialog.text, open.small] },
-  { id: 'setup', title: setup.title, texts: [...setup.text, setup.small, ...setup.questions.flatMap(({ says, means }) => [says, means]), setup.old, setup.oldText] },
-  { id: 'switching', title: change.title, texts: [change.text, ...[change.replace, change.keep].flatMap(({ button, text, small }) => [button, text, small])] },
-  { id: 'account', title: account.title, texts: [...account.text, account.small] },
-  { id: 'device', title: device.title, texts: [device.open, 'rubylight.de/nightjar', device.moonlight] },
-  { id: 'pair', title: pair.title, texts: [...pair.text, ...[pair.scan, pair.pin].flatMap((way) => [way.title, way.for, way.text])] },
-  { id: 'play', title: play.title, texts: [...play.text, play.small] },
-  { id: 'monitors', title: dark.title, texts: [dark.text, dark.path.join(' → ')] },
-].map(({ id, texts, ...step }): Answer => ({ address: to('pc', 'en', id), place, html: lines('p', texts), ...step }))
+  // the question people type is the headline of the window they see
+  { id: 'open', step: open, label: open.dialog.title },
+  { id: 'setup', step: setup },
+  { id: 'switching', step: change },
+  { id: 'account', step: account },
+  { id: 'device', step: device },
+  { id: 'pair', step: pair },
+  { id: 'play', step: play },
+  { id: 'monitors', step: dark },
+].map(({ id, step, label = '' }): Answer => ({ address: to('pc', 'en', id), title: step.title, place, html: lines('p', [label, ...sentences(step)]), label }))
 
 export const answers: readonly Answer[] = [...works, ...pc]

@@ -1,0 +1,70 @@
+---
+/** One of the app's real screens. It follows the page's time of day and language; where the app only has a night look, as on
+ *  TVs, that one stays. With `large` a press shows it as large as the window (look/Look.astro); without scripts the
+ *  browser opens the picture itself. */
+import { Image } from 'astro:assets'
+import { look } from '@/components/look/text.ts'
+import { shotOf } from '@/data/shots.ts'
+import type { Lang } from '@/i18n/routes.ts'
+
+interface Props {
+  /** Its name in data/shots.ts */
+  name: string
+  lang: Lang
+  sizes: string
+  soon?: boolean | undefined
+  large?: boolean | undefined
+}
+const { name, lang, sizes, soon = false, large = false } = Astro.props
+const found = shotOf(name)
+const { night, day } = found.files[lang]
+const widths = [480, 768, 1080, 1440, 1920, 2560]
+const pictures = day ? [{ time: 'by-night', image: night }, { time: 'by-day', image: day }] : [{ time: '', image: night }]
+const Way = large ? 'a' : Fragment
+---
+
+{
+  pictures.map(({ time, image }) => (
+    <Way {...(large ? { class: `print ${time}`, href: image.src, 'data-print': '' } : {})}>
+      <Image class={large ? undefined : time} src={image} alt={found.alt[lang]} widths={widths.filter((w) => w < image.width).concat(image.width)} sizes={sizes} loading={soon && !time ? 'eager' : 'lazy'} />
+      {large && <span class="nearer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4H20v5.5M20 4l-7 7M9.5 20H4v-5.5M4 20l7-7"></path></svg><span class="hush">{look.open[lang]}</span></span>}
+    </Way>
+  ))
+}
+
+<style>
+  .print {
+    display: block;
+    position: relative;
+    cursor: zoom-in;
+  }
+
+  .print:focus-visible {
+    outline-offset: -4px;
+  }
+
+  /* On a touch screen it says that a tap helps; a mouse finds it when it points at the picture. */
+  .nearer {
+    position: absolute;
+    inset-block-start: 6px;
+    inset-inline-end: 6px;
+    display: grid;
+    place-items: center;
+    inline-size: 32px;
+    block-size: 32px;
+    border-radius: 50%;
+    background: rgb(20 17 28 / 82%);
+    color: #f6f5f8;
+  }
+
+  @media (hover: hover) {
+    .nearer {
+      opacity: 0;
+      transition: opacity var(--duration-fast) var(--ease-standard);
+    }
+
+    .print:is(:hover, :focus-visible) .nearer {
+      opacity: 1;
+    }
+  }
+</style>

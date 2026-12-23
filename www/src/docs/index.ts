@@ -12,6 +12,7 @@ import { highlights, linkPeople, type Notes, openNotes, type Release, undated } 
 import { outdated, prose, type Topic, topics } from './overview.ts'
 import { openPictures, type Pictures } from './pictures.ts'
 import { descriptions, type Product, products, sections } from './places.ts'
+import { plain } from './plain.ts'
 import { describe } from './private.ts'
 import { openRepository } from './repository.ts'
 
@@ -93,6 +94,9 @@ export function textOf(guide: Guide): Promise<Text> {
   return text
 }
 
+/** The same text as Markdown. */
+export const markdownOf = (guide: Guide): string => plain(guide, repository.text(guide.file), open().resolve)
+
 const versions = new Map<string, { from: string; text: Promise<ReleaseText> }>()
 
 /** The notes of one version. */
@@ -113,7 +117,10 @@ export async function overview(product: Product): Promise<{ topics: Topic[]; res
   const document = documentOf(index)
   const found = topics(document, index, open().resolve)
   const known: ReadonlySet<string> = new Set(sections.map(({ id }) => id))
-  const rest = prose(structuredClone(document), found.filter(({ id }) => !known.has(id)))
+  const rest = prose(
+    structuredClone(document),
+    found.filter(({ id }) => !known.has(id)),
+  )
   return { topics: found.filter(({ id }) => known.has(id)), rest: await finish(rest, index) }
 }
 
@@ -143,11 +150,13 @@ export function check(): Promise<void> {
 
     for (const warning of warnings) warn(warning)
     for (const file of missing) warn(`${file} has a place in src/docs/places.ts and doesn’t exist.`)
-    for (const line of outdated(Object.values(products).map(({ index }) => documentOf(index)))) warn(`No documentation index has the line “${line}” any more, so its clearer words in src/docs/overview.ts are shown nowhere.`)
+    for (const line of outdated(Object.values(products).map(({ index }) => documentOf(index))))
+      warn(`No documentation index has the line “${line}” any more, so its clearer words in src/docs/overview.ts are shown nowhere.`)
     for (const page of byFile.values()) {
       const text = await textOf(page)
       if (!text.title) problems.push(`${page.file} has no title`)
-      if (page.section && (text.description.length < 50 || text.description.startsWith('Status:'))) warn(`${page.file} begins with too little for a search result. Say what it is about in “descriptions” in src/docs/places.ts.`)
+      if (page.section && (text.description.length < 50 || text.description.startsWith('Status:')))
+        warn(`${page.file} begins with too little for a search result. Say what it is about in “descriptions” in src/docs/places.ts.`)
       take(page.file, text)
     }
     for (const product of ['rubylight', 'nightjar'] as const) {

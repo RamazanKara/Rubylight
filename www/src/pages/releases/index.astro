@@ -39,7 +39,7 @@ function span(list: readonly Release[]): string {
   if (!last || !start || last.date === start.date) return last ? dayOf(last) : ''
   const from = dayOf(start)
   const to = dayOf(last)
-  return `${from.slice(-4) === to.slice(-4) ? from.slice(0, -5) : from} to ${to}`
+  return `${from.slice(-4) === to.slice(-4) ? from.slice(0, -5).replace(/,$/, '') : from} to ${to}`
 }
 
 const groups = await Promise.all(

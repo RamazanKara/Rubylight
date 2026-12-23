@@ -13,7 +13,10 @@ export class Stills {
   private readonly texts: { stop: string; words: HTMLElement }[]
   private readonly stage: HTMLElement
   private readonly tunnel: HTMLElement | null
-  private readonly flying: HTMLImageElement | null
+  /** One picture on its way, and the steps it goes with. */
+  private readonly flying: HTMLImageElement[]
+  private readonly steps: HTMLElement[]
+  private readonly bead: HTMLElement | null
   private readonly tall: MediaQueryList
   private readonly listen = () => this.follow()
   private now: HTMLImageElement | null
@@ -29,7 +32,9 @@ export class Stills {
       words: section.querySelector<HTMLElement>('[data-words]') ?? section,
     }))
     this.tunnel = root.querySelector('[data-tunnel]')
-    this.flying = stage.querySelector('[data-flying]')
+    this.flying = [...stage.querySelectorAll<HTMLImageElement>('[data-flying]')]
+    this.steps = [...root.querySelectorAll<HTMLElement>('[data-line] [data-at]')]
+    this.bead = root.querySelector('[data-bead]')
   }
 
   begin() {
@@ -50,8 +55,14 @@ export class Stills {
   follow() {
     if (!this.on) return
     // the line one reads at: the middle of the window, or of the part below the picture
-    const line = innerHeight * (this.tall.matches ? 0.74 : 0.5)
-    this.stage.classList.toggle('dark', !!this.tunnel && this.tunnel.getBoundingClientRect().top < innerHeight * (this.tall.matches ? 0.36 : 0.5))
+    const picture = this.stage.offsetHeight
+    const line = this.tall.matches ? picture + (innerHeight - picture) * 0.42 : innerHeight * 0.5
+    this.stage.classList.toggle('dark', !!this.tunnel && this.tunnel.getBoundingClientRect().top < (this.tall.matches ? picture - innerHeight * 0.2 : innerHeight * 0.5))
+    // the bead stands at the present: the last step above it is the one that happens
+    const now = (this.bead?.getBoundingClientRect().bottom ?? 0) + 4
+    const at = Number(this.steps.findLast((step) => step.getBoundingClientRect().top < now)?.dataset['at'] ?? 0)
+    const flies = this.flying.findLast((img) => Number(img.dataset['flying']) <= at) ?? this.flying[0]
+    for (const img of this.flying) img.classList.toggle('now', img === flies)
     let best = { stop: '0', far: Infinity }
     for (const { stop, words } of this.texts) {
       const { top, bottom } = words.getBoundingClientRect()
@@ -68,7 +79,7 @@ export class Stills {
     this.now = next
     next.loading = 'eager'
     // whoever goes on comes to the dark part
-    if (this.flying) this.flying.loading = 'eager'
+    for (const img of this.flying) img.loading = 'eager'
     void next.decode().catch(() => undefined).then(() => {
       // where a picture didn't come, the last one stays
       if (this.now !== next || !next.naturalWidth) return

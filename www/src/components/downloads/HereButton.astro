@@ -1,0 +1,15 @@
+---
+/** One button that gets this very device its app. All answers are in the page, and one is seen (here.ts). */
+import type { Lang } from '@/i18n/routes.ts'
+import { heres } from './here.ts'
+import HereLink from './HereLink.astro'
+import Own from './Own.astro'
+
+interface Props {
+  lang: Lang
+  kind?: 'primary' | 'plain'
+}
+const { lang, kind } = Astro.props
+---
+
+{heres.map((here) => <Own who={here.who}><HereLink here={here} lang={lang} kind={kind} /></Own>)}

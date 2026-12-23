@@ -6,9 +6,12 @@ import More from '@/components/More.astro'
 import Torn from '@/components/Torn.astro'
 import { idle, work } from '@/data/idle.ts'
 import home from '@/assets/idle.webp?url'
+import { plans } from '@/engine/places.ts'
 import { type Lang, to } from '@/i18n/routes.ts'
 import Actions from './Actions.astro'
+import Alone from './Alone.astro'
 import One from './One.astro'
+import { still } from './pictures.ts'
 import Stills from './Stills.astro'
 import { hero, one, places, rooms, stage, stops } from './text.ts'
 
@@ -17,6 +20,12 @@ interface Props {
 }
 const { lang } = Astro.props
 const parts = { ...idle, laptop: work }
+/** Without scripts there is no stage: each text gets the still picture of its room. */
+const alone = (stop: number) => {
+  const { place } = plans[stop] ?? { place: 'house' }
+  const names = place === 'cabin' ? ['cabin-wide', 'cabin-tall'] : [place]
+  return { names, files: names.map((name) => still(`${name}-night`)) }
+}
 ---
 
 <div class="journey" data-journey>
@@ -31,6 +40,7 @@ const parts = { ...idle, laptop: work }
           <p class="switching"><a href="#switching">{hero.switching[lang]}</a></p>
         </div>
       </div>
+      <button type="button" class="sit" data-sit hidden><span class="disc"><Icon name="wheel" size={26} /></span><span><b>{stage.drive[lang]}</b><span class="small">{stage.note[lang]}</span></span></button>
     </div>
     <Torn />
   </section>
@@ -41,8 +51,8 @@ const parts = { ...idle, laptop: work }
       <p class="ms" aria-hidden="true"><span data-clock>0.0</span> ms</p>
       <p class="told" aria-live="polite" data-told data-lost={one.tells.lost[lang]} data-helped={one.tells.helped[lang]} data-whole={one.tells.whole[lang]}></p>
     </div>
+    <div class="disc aim" data-aim aria-hidden="true"><Icon name="wheel" size={30} /></div>
     <div class="desk" data-desk hidden>
-      <p class="note">{stage.note[lang]}</p>
       <p class="help"><span class="keys">{stage.keys[lang]}</span><span class="touch">{stage.touch[lang]}</span></p>
       <button type="button" class="round" data-pause aria-label={stage.pause[lang]} data-go={stage.go[lang]} data-stop-label={stage.pause[lang]}><Icon name="pause" size={22} class="when-moving" /><Icon name="play" size={22} class="when-still" /></button>
       <button type="button" class="button" data-drive><Icon name="wheel" size={22} /><span class="off">{stage.drive[lang]}</span><span class="on">{stage.done[lang]}</span></button>
@@ -52,6 +62,7 @@ const parts = { ...idle, laptop: work }
 
   <div class="way">
     <section class="stop rooms" id="rooms" data-stop="1" aria-labelledby="rooms-title">
+      <noscript><Alone {...alone(1)} /></noscript>
       <div class="wrap">
         <div class="words" data-words>
           <div class="small below">
@@ -59,10 +70,14 @@ const parts = { ...idle, laptop: work }
             <ul class="facts" role="list">{hero.facts[lang].map((fact) => <li><Icon name="check" size={18} />{fact}</li>)}</ul>
             <p class="switching"><a href="#switching">{hero.switching[lang]}</a></p>
           </div>
-          <h2 class="headline" id="rooms-title">{rooms.title[lang]}</h2>
-          <p class="sentence">{rooms.sentence.map(({ text, leads, lights }) => (leads ? <a href={`#${leads}`} data-lights={lights}>{text[lang]}</a> : text[lang]))}</p>
-          <p class="systems">{rooms.systems[lang]}</p>
-          <p><More href={to('works', lang)} text={rooms.more[lang]} lang={lang} /></p>
+          <div class="half">
+            <h2 class="headline" id="rooms-title">{rooms.title[lang]}</h2>
+            <p class="sentence">{rooms.sentence.map(({ text, leads, lights }) => (leads ? <a href={`#${leads}`} data-lights={lights}>{text[lang]}</a> : text[lang]))}</p>
+          </div>
+          <div class="half">
+            <p class="systems">{rooms.systems[lang]}</p>
+            <p><More href={to('works', lang)} text={rooms.more[lang]} lang={lang} /></p>
+          </div>
         </div>
       </div>
     </section>
@@ -70,17 +85,18 @@ const parts = { ...idle, laptop: work }
     {
       stops.map((stop, i) => (
         <section class="stop" id={stop.id} data-stop={stop.stop} aria-labelledby={`${stop.id}-title`}>
+          <noscript><Alone {...alone(stop.stop)} /></noscript>
           <div class="wrap">
             <div class="words" data-words>
-              {i === 0 && (
-                <div class="opening">
-                  <p class="line">{places.title[lang]}</p>
-                </div>
-              )}
-              <h2 class="headline" id={`${stop.id}-title`}>{stop.title[lang]}</h2>
-              <p class="lead">{stop.text[lang]}</p>
-              <ul class="points" role="list">{stop.points.map((point) => <li>{point[lang]}</li>)}</ul>
-              <p><More href={stop.more.guide ? `/docs/${stop.more.guide}/` : to(stop.more.route ?? 'docs', lang)} text={stop.more.text[lang]} lang={lang} /></p>
+              <div class="half">
+                {i === 0 && <p class="line">{places.title[lang]}</p>}
+                <h2 class="headline" id={`${stop.id}-title`}>{stop.title[lang]}</h2>
+                <p class="lead">{stop.text[lang]}</p>
+              </div>
+              <div class="half">
+                <ul class="points" role="list">{stop.points.map((point) => <li>{point[lang]}</li>)}</ul>
+                <p><More href={to(stop.more.route, lang, stop.more.at)} text={stop.more.text[lang]} lang={lang} /></p>
+              </div>
             </div>
           </div>
         </section>
@@ -184,6 +200,8 @@ const parts = { ...idle, laptop: work }
     display: grid;
     align-items: center;
     min-block-size: 150svh;
+    /* a link to a room ends where its words stand in the middle of what the bar leaves free */
+    scroll-margin-block-start: calc(-25svh - var(--head) / 2 - var(--space-4));
   }
 
   .tunnel {
@@ -210,7 +228,8 @@ const parts = { ...idle, laptop: work }
     display: none;
   }
 
-  .words > * + * {
+  .words > * + *,
+  .half > * + * {
     margin-block-start: var(--space-4);
   }
 
@@ -271,8 +290,8 @@ const parts = { ...idle, laptop: work }
     font-weight: var(--weight-semibold);
   }
 
-  .opening {
-    margin-block-end: var(--space-6);
+  .line + .headline {
+    margin-block-start: var(--space-6);
   }
 
   /* what one gets there */
@@ -327,6 +346,68 @@ const parts = { ...idle, laptop: work }
     padding-block: 11px;
   }
 
+  /* the invitation to the game on the television, in the picture's free corner */
+  .sit {
+    position: absolute;
+    inset-block-end: max(var(--space-5), env(safe-area-inset-bottom));
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    pointer-events: auto;
+    text-align: start;
+    transition: opacity var(--duration-slow) var(--ease-standard);
+  }
+
+  .sit b,
+  .sit .small {
+    display: block;
+    line-height: 1.35;
+  }
+
+  .sit .small {
+    margin: 0;
+    font-size: var(--text-xs);
+  }
+
+  .disc {
+    display: grid;
+    place-items: center;
+    flex: none;
+    inline-size: 52px;
+    block-size: 52px;
+    border-radius: 50%;
+    background: var(--ink);
+    color: var(--bg);
+    transition: rotate var(--duration-slow) var(--ease-standard);
+  }
+
+  @media (hover: hover) {
+    .sit:hover .disc {
+      rotate: 40deg;
+    }
+  }
+
+  /* pointing at the game itself: the same wheel at the pointer */
+  .aim {
+    position: absolute;
+    inset: 0 auto auto 0;
+    z-index: 1;
+    inline-size: 60px;
+    block-size: 60px;
+    margin: -30px;
+    opacity: 0;
+    scale: 0.7;
+    pointer-events: none;
+    transition:
+      opacity var(--duration-base) var(--ease-standard),
+      scale var(--duration-base) var(--ease-standard);
+  }
+
+  .stage:global(.aimed) .aim {
+    opacity: 1;
+    scale: 1;
+  }
+
   /* the little desk at the foot of the picture */
   .desk {
     position: absolute;
@@ -341,7 +422,6 @@ const parts = { ...idle, laptop: work }
     backdrop-filter: blur(14px);
   }
 
-  .desk .note,
   .desk .help {
     max-inline-size: 19rem;
     margin-inline: var(--space-3);
@@ -353,6 +433,11 @@ const parts = { ...idle, laptop: work }
   .desk .help,
   .desk .on {
     display: none;
+  }
+
+  .desk [data-drive] {
+    background: var(--ink);
+    color: var(--bg);
   }
 
   .round {
@@ -377,6 +462,10 @@ const parts = { ...idle, laptop: work }
   @media (hover: hover) {
     .round:hover {
       background: var(--control);
+    }
+
+    .desk [data-drive]:hover {
+      background: color-mix(in srgb, var(--ink) 86%, var(--bg));
     }
   }
 
@@ -412,14 +501,17 @@ const parts = { ...idle, laptop: work }
     opacity: 1;
   }
 
-  /* once inside the house one knows what it is; on a small phone held sideways it is like that from the start */
-  .journey:global(.inside) .note,
-  .journey:global(.following) .note,
+  /* below the picture's end only the next section is left to look at */
+  .journey:global(.over) :is(.clock, .desk) {
+    opacity: 0;
+    visibility: hidden;
+  }
+
   .journey:global(.following) .desk .button {
     display: none;
   }
 
-  .journey:global(.driving) .words {
+  .journey:global(.driving) :is(.words, .sit) {
     opacity: 0;
     pointer-events: none;
   }
@@ -429,9 +521,26 @@ const parts = { ...idle, laptop: work }
     display: block;
   }
 
-  .journey:global(.driving) .off,
-  .journey:global(.driving) .note {
+  .journey:global(.driving) .off {
     display: none;
+  }
+
+  /* where the invitation stands beside the house, the desk doesn't repeat it; inside, the wheel alone says enough */
+  .journey:global(:not(.inside, .driving)) [data-drive] {
+    display: none;
+  }
+
+  .journey:global(.inside:not(.driving, .sofa)) [data-drive] {
+    padding-inline: 11px;
+  }
+
+  .journey:global(.inside:not(.driving, .sofa)) [data-drive] .off {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .journey:global(.driving) .stage {
@@ -453,31 +562,33 @@ const parts = { ...idle, laptop: work }
     }
   }
 
-  /* where the first text has little room, the small print comes with the second one; the desk is small in the house, so that
-     it doesn't cover what is shown */
+  /* where there is no room for the invitation below the words, it stands on the desk; buttons for a finger are taller */
+  @media (max-width: 899px), (max-height: 799px), (max-aspect-ratio: 1/1), (max-width: 1100px) and (max-height: 860px), (pointer: coarse) and (max-height: 899px) {
+    .sit {
+      display: none;
+    }
+
+    .journey:global(:not(.inside, .driving, .following)) [data-drive] {
+      display: inline-flex;
+    }
+  }
+
+  /* a low window: the headline keeps its distance from the bar */
+  @media (max-height: 760px) and (min-width: 900px) {
+    .hero .words > .display {
+      font-size: min(var(--display), 10svh);
+    }
+  }
+
+  /* where the first text has little room, the small print comes with the second one */
   @media (max-width: 899px), (max-height: 640px), (max-aspect-ratio: 1/1), (max-width: 1100px) and (max-height: 860px) {
-    .hero .beside,
-    .desk .note {
+    .hero .beside {
       display: none;
     }
 
     .below {
       display: grid;
       margin-block-end: var(--space-7);
-    }
-
-    .journey:global(.inside:not(.driving)) [data-drive] .off {
-      position: absolute;
-      inline-size: 1px;
-      block-size: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-    }
-
-    .journey:global(.inside:not(.driving)) [data-drive] {
-      padding-inline: 11px;
-      background: transparent;
     }
   }
 
@@ -498,9 +609,19 @@ const parts = { ...idle, laptop: work }
     .below {
       margin-block-end: var(--space-6);
     }
+
+    /* it speaks of the game, which is on the other side here */
+    .below .fine {
+      display: none;
+    }
   }
 
   @media (max-width: 699px) and (max-height: 540px) and (min-aspect-ratio: 7/5) {
+    .words,
+    .rooms .words {
+      inline-size: 40%;
+    }
+
     .hero .words {
       inline-size: 50%;
     }
@@ -508,6 +629,11 @@ const parts = { ...idle, laptop: work }
 
   /* tall windows: words first, then the house; from there on the house stays at the top */
   @media (max-width: 559px), (max-aspect-ratio: 1/1) {
+    .journey {
+      /* how much of the window is the picture's */
+      --show: 56svh;
+    }
+
     .hero {
       z-index: 3;
       min-block-size: 0;
@@ -540,7 +666,10 @@ const parts = { ...idle, laptop: work }
 
     .stage {
       grid-area: 2 / 1;
-      block-size: 56svh;
+      display: grid;
+      align-items: end;
+      justify-items: end;
+      block-size: var(--show);
       z-index: 2;
       overflow: visible;
     }
@@ -553,18 +682,25 @@ const parts = { ...idle, laptop: work }
     }
 
     .way {
-      padding-block-start: 56svh;
+      padding-block-start: var(--show);
       background: var(--land);
     }
 
     .stop {
       align-items: start;
       min-block-size: 0;
-      padding-block: var(--space-6) 46svh;
+      /* less than what is left under the picture: before one text is gone, the next one shows */
+      padding-block: var(--space-6) 28svh;
+      /* a link to a room ends below the picture, not behind it */
+      scroll-margin-block-start: calc(var(--show) - var(--head) - var(--space-4));
+    }
+
+    .stop:has(+ .tunnel) {
+      padding-block-end: 6svh;
     }
 
     .tunnel {
-      block-size: 60svh;
+      block-size: 30svh;
       background: linear-gradient(var(--land), #0b0a0e 80%);
     }
 
@@ -583,8 +719,11 @@ const parts = { ...idle, laptop: work }
       line-height: 1.25;
     }
 
+    /* on the first screen as well, where only the picture's upper part is seen */
     .desk {
-      inset: auto var(--space-3) var(--space-3) auto;
+      position: sticky;
+      inset: auto auto max(var(--space-3), env(safe-area-inset-bottom)) auto;
+      margin: 0 var(--space-3) var(--space-3);
       max-inline-size: calc(100% - 2 * var(--space-3));
     }
 
@@ -602,21 +741,194 @@ const parts = { ...idle, laptop: work }
     }
   }
 
-  /* without scripts there is only the first picture. It stays at the top, and the words follow without room for the others */
+  /* a window as low as this is mostly a page made much larger: the picture scrolls away, and the words get all of it */
+  @media (max-width: 559px) and (max-height: 340px) {
+    .stage {
+      position: relative;
+    }
+
+    .stop {
+      padding-block-end: var(--space-7);
+      scroll-margin-block-start: 0;
+    }
+  }
+
+  /* half a monitor, or a tablet held upright: a larger picture, and each text stays below it like a caption, in two halves,
+     until the next one comes */
+  @media (min-width: 700px) and (max-aspect-ratio: 1/1) {
+    .journey {
+      --show: min(68svh, 100svh - 20rem);
+    }
+
+    .stop {
+      min-block-size: 84svh;
+      padding-block: 0;
+      scroll-margin-block-start: calc(var(--show) - var(--head) - 20svh);
+    }
+
+    .stop .wrap {
+      position: sticky;
+      inset-block-start: var(--show);
+    }
+
+    .stop .words {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: var(--space-7);
+      align-items: start;
+      align-content: center;
+      max-inline-size: none;
+      min-block-size: calc(100svh - var(--show));
+      padding-block: var(--space-5) var(--space-4);
+    }
+
+    .stop .words > * + * {
+      margin-block-start: 0;
+    }
+
+    .line + .headline {
+      margin-block-start: var(--space-3);
+    }
+
+    .half > * + * {
+      margin-block-start: var(--space-3);
+    }
+
+    .sentence {
+      font-size: 1.25rem;
+    }
+
+    /* the whole house: what one gets there stands on the right, too */
+    .rooms .words {
+      grid-template-rows: auto 1fr;
+    }
+
+    .rooms .half {
+      grid-column: 1;
+      grid-row: 1 / 3;
+    }
+
+    .rooms .half ~ .half {
+      grid-column: 2;
+      grid-row: 2;
+    }
+
+    .below {
+      grid-area: 1 / 2;
+      margin-block-end: var(--space-4);
+    }
+
+    .below :is(.fine, .switching),
+    .rooms .systems {
+      display: none;
+    }
+  }
+
+  /* and with a little more room, what one gets stands beside the first words */
+  @media (min-width: 860px) and (max-aspect-ratio: 1/1) {
+    .hero .words {
+      display: grid;
+      grid-template-columns: minmax(0, 32rem) auto;
+      justify-content: space-between;
+      column-gap: var(--space-6);
+      max-inline-size: none;
+    }
+
+    .hero .words > :global(*) {
+      grid-column: 1;
+    }
+
+    .hero .words > .display {
+      grid-column: 1 / -1;
+      font-size: min(var(--display), 7.2cqi);
+    }
+
+    .hero .words > .beside {
+      display: grid;
+      grid-area: 2 / 2 / 4 / 3;
+      align-self: start;
+    }
+
+    .hero .facts {
+      grid-template-columns: auto;
+    }
+
+    .below {
+      display: none;
+    }
+
+    .rooms .systems {
+      display: block;
+    }
+  }
+
+  /* without scripts nothing stays on the stage: the first picture stands at the top, and every text brings its own */
   :global(:root:not(.js)) .stage {
     position: relative;
   }
 
   :global(:root:not(.js)) .stop {
-    min-block-size: 0;
+    position: relative;
+    min-block-size: 100svh;
     padding-block: var(--space-8);
   }
 
+  :global(:root:not(.js)) .stop .wrap {
+    position: relative;
+    inset: auto;
+  }
+
   :global(:root:not(.js)) .tunnel {
-    block-size: 40svh;
+    block-size: 0;
   }
 
   :global(:root:not(.js)) .below .fine {
     display: none;
+  }
+
+  @media (max-width: 559px), (max-aspect-ratio: 1/1) {
+    :global(:root:not(.js)) .way {
+      padding-block-start: 0;
+    }
+
+    :global(:root:not(.js)) .stop {
+      min-block-size: 0;
+      padding-block: calc(var(--show) + var(--space-6)) var(--space-6);
+    }
+  }
+
+  /* on paper: the first picture, and then one text after the other */
+  @media print {
+    .stage {
+      position: relative;
+      block-size: 11cm;
+    }
+
+    .desk,
+    .clock,
+    .sit,
+    .tunnel {
+      display: none !important;
+    }
+
+    /* an upright sheet has the picture above the texts */
+    .way {
+      padding-block-start: 11cm;
+    }
+
+    .stop {
+      min-block-size: 0;
+      padding-block: 7mm;
+      break-inside: avoid;
+    }
+
+    .stop .wrap {
+      position: static;
+    }
+
+    .stop .words {
+      min-block-size: 0;
+      padding-block: 0;
+    }
   }
 </style>

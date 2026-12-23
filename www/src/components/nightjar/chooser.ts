@@ -1,18 +1,21 @@
 /** The device chooser on /nightjar/: turns the list of links into tabs and shows one device at a time. The address says
  *  which one, as in /nightjar/#fire-tv; without it, the device this browser runs on comes first. */
 
-import { type Visitor, visitor } from '@/lib/visitor.ts'
+import type { Visitor } from '@/components/downloads/here.ts'
 
 const likely: Partial<Record<Visitor, string>> = {
-  windows: 'windows', mac: 'mac', linux: 'linux', android: 'android', chromebook: 'android', iphone: 'iphone', ipad: 'iphone', androidtv: 'android-tv', firetv: 'fire-tv', lgtv: 'lg',
+  windows: 'windows',
+  'windows-arm': 'windows',
+  mac: 'mac',
+  linux: 'linux',
+  'steam-deck': 'steam-deck',
+  iphone: 'iphone',
+  ipad: 'iphone',
+  androidtv: 'android-tv',
+  firetv: 'fire-tv',
+  lgtv: 'lg',
 }
-
-/** The Steam Deck's browser says Linux; only its screen gives it away. */
-function guess(): string {
-  const who = visitor()
-  const [long, short] = [Math.max(screen.width, screen.height), Math.min(screen.width, screen.height)].map((side) => Math.round(side * devicePixelRatio))
-  return who === 'linux' && long === 1280 && short === 800 ? 'steam-deck' : (likely[who] ?? 'android')
-}
+const guess = () => likely[document.documentElement.dataset['visitor'] as Visitor] ?? 'android'
 
 for (const chooser of document.querySelectorAll<HTMLElement>('[data-chooser]')) {
   const list = chooser.querySelector<HTMLElement>('ul')

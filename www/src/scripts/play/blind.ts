@@ -61,3 +61,10 @@ export class Blind {
     return { felt: levels[this.at - 1] ?? null, missed: levels[this.at] ?? null }
   }
 }
+
+/** What the page says to a result, the line below it, and what a friend gets to read (components/play/text.ts). */
+export function told({ felt, missed }: Blind['result'], words: Record<string, string>): { found: string; limit: string; message: string } {
+  const fill = (key: string) => (words[key] ?? '').replace('{felt}', String(felt)).replace('{missed}', String(missed))
+  if (felt === null) return { found: fill('none'), limit: '', message: fill('messageNone') }
+  return { found: fill('result'), limit: fill(missed === null ? 'all' : 'limit'), message: fill('message') }
+}

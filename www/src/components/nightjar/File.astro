@@ -9,18 +9,17 @@ interface Props {
   file: FileKey
   label: string
   lang: Lang
-  /** The device's main file: a ruby button. Otherwise a line in a list. */
-  main?: boolean
-  words: { version: string; older: string }
+  /** The device's main file is a ruby button, the first of another way a plain one. Otherwise it's a line in a list. */
+  button?: 'primary' | 'plain'
+  words: { version: string }
 }
-const { file, label, lang, main = false, words } = Astro.props
+const { file, label, lang, button, words } = Astro.props
 const found = pick(releases, file)
 ---
 
-<div class:list={['file', { main }]} data-file={file} data-tag={found?.release.tag} hidden={!found}>
-  {main ? <Button lang={lang} href={found?.url ?? '#get'} kind="primary" size="large" icon="down" data-part="link">{label}</Button> : <a href={found?.url ?? '#get'} data-part="link" rel="noopener">{label}</a>}
+<div class:list={['file', { main: button }]} data-file={file} data-tag={found?.release.tag} hidden={!found}>
+  {button ? <Button lang={lang} href={found?.url ?? '#get'} kind={button} size="large" icon="down" data-part="link">{label}</Button> : <a href={found?.url ?? '#get'} data-part="link" rel="noopener">{label}</a>}
   <span class="small">{words.version} <span data-part="version">{found && version(found.release)}</span>, <span data-part="size">{found && `${megabytes(found.file.size)} MB`}</span></span>
-  <span class="small older" data-part="older" hidden={found?.latest ?? true}>{words.older}</span>
 </div>
 
 <style>
@@ -43,10 +42,5 @@ const found = pick(releases, file)
 
   .small {
     font-variant-numeric: tabular-nums;
-  }
-
-  .older {
-    flex-basis: 100%;
-    color: var(--warn);
   }
 </style>

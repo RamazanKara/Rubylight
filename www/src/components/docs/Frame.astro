@@ -64,7 +64,9 @@ const contents = headings.filter(({ depth }) => depth === 2).length > 1
 
 <script>
   import { wireGuide } from '@/docs/browser/guide.ts'
+  import { stay } from '@/lib/stay.ts'
   wireGuide()
+  stay()
 </script>
 
 <style>
@@ -348,6 +350,7 @@ const contents = headings.filter(({ depth }) => depth === 2).length > 1
     .sheet {
       margin: 0;
       box-shadow: none;
+      break-inside: auto;
     }
   }
 </style>

@@ -1,6 +1,6 @@
 ---
 /** One device on /download/: its name, what it needs and its picture on the left, how the app gets there on the right. */
-import Device, { type Kind } from './Device.astro'
+import Device, { type Kind } from '../Device.astro'
 
 interface Props {
   id: string
@@ -48,43 +48,7 @@ const { id, name, needs, kind } = Astro.props
   }
 
   .who :global(.device) {
-    inline-size: calc(var(--wide-by) * 1px);
-  }
-
-  .who :global(.pc) {
-    --wide-by: 128;
-  }
-
-  .who :global(.phone) {
-    --wide-by: 84;
-  }
-
-  .who :global(.tv) {
-    --wide-by: 268;
-  }
-
-  .who :global(.lgtv) {
-    --wide-by: 250;
-  }
-
-  .who :global(.desktop) {
-    --wide-by: 212;
-  }
-
-  .who :global(.handheld) {
-    --wide-by: 226;
-  }
-
-  .who :global(.mac) {
-    --wide-by: 236;
-  }
-
-  .who :global(.ipad) {
-    --wide-by: 190;
-  }
-
-  .who :global(.appletv) {
-    --wide-by: 268;
+    --unit: 184px;
   }
 
   .way {
@@ -129,7 +93,7 @@ const { id, name, needs, kind } = Astro.props
     }
 
     .who :global(.device) {
-      inline-size: calc(var(--wide-by) * clamp(0.42px, 0.115vw, 0.8px));
+      --unit: clamp(80px, 21vw, 147px);
     }
   }
 </style>

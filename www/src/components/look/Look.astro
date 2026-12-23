@@ -1,0 +1,108 @@
+---
+/** One of the page's pictures as large as the window; look.ts opens it when somebody presses a picture. One is enough for a
+ *  page. On a phone held upright a wide picture lies on its side and is almost twice as large; two fingers, or two quick
+ *  taps, bring it nearer. */
+import Icon from '@/components/Icon.astro'
+import type { Lang } from '@/i18n/routes.ts'
+import { look } from './text.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+---
+
+<dialog class="look" aria-label={look.title[lang]} data-look>
+  <div class="place" data-place-for><div class="layer"><img data-whole alt="" /></div></div>
+  <button class="shut" type="button" aria-label={look.close[lang]}><Icon name="cross" size={24} /></button>
+</dialog>
+
+<script>
+  import './look.ts'
+</script>
+
+<style>
+  .look {
+    inline-size: 100vw;
+    max-inline-size: none;
+    block-size: 100dvh;
+    max-block-size: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    background: none;
+    overscroll-behavior: contain;
+  }
+
+  .look::backdrop {
+    background: rgb(9 7 14 / 90%);
+    opacity: 1;
+    transition: opacity var(--duration-base) var(--ease-standard);
+
+    @starting-style {
+      opacity: 0;
+    }
+  }
+
+  .look:global(.leaving)::backdrop {
+    opacity: 0;
+  }
+
+  .place {
+    position: absolute;
+    inset: clamp(8px, 3vmin, 40px);
+    container-type: size;
+    touch-action: none;
+    cursor: zoom-out;
+  }
+
+  .layer {
+    display: grid;
+    grid-template: 100% / 100%; /* in the middle, even while its box lies across a narrow window */
+    place-items: center;
+    block-size: 100%;
+  }
+
+  img {
+    inline-size: min(100cqw, 100cqh * var(--ratio, 1.6));
+    max-inline-size: none;
+    block-size: auto;
+    border-radius: 8px;
+    background: center / 100% 100% no-repeat;
+    user-select: none;
+    -webkit-user-drag: none;
+  }
+
+  .shut {
+    position: absolute;
+    inset-block-start: max(12px, env(safe-area-inset-top));
+    inset-inline-end: max(12px, env(safe-area-inset-right));
+    display: grid;
+    place-items: center;
+    inline-size: 48px;
+    block-size: 48px;
+    border-radius: 50%;
+    background: rgb(38 34 48 / 88%);
+    color: #f6f5f8;
+    transition: background-color var(--duration-fast) var(--ease-standard);
+  }
+
+  @media (hover: hover) {
+    .shut:hover {
+      background: rgb(66 60 82);
+    }
+  }
+
+  .shut:focus-visible {
+    border-radius: 50%;
+    outline-color: #f6f5f8;
+  }
+
+  @media (pointer: coarse) and (max-aspect-ratio: 3/4) {
+    .place:global(.wide) img {
+      inline-size: min(100cqh, 100cqw * var(--ratio));
+      rotate: 90deg;
+    }
+  }
+</style>

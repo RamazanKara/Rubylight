@@ -1,0 +1,36 @@
+---
+/** The button that gets one kind of device its app: the file itself, or the App Store on an iPhone. Where a line is to be
+ *  copied or a code to be typed, it leads there. */
+import Button from '@/components/Button.astro'
+import { pick, releases } from '@/data/releases.ts'
+import { type Lang, to } from '@/i18n/routes.ts'
+import { downloadText } from './download-text.ts'
+import { type Here, appStore } from './here.ts'
+import HereWords from './HereWords.astro'
+
+interface Props {
+  here: Here
+  lang: Lang
+  kind?: 'primary' | 'plain'
+}
+const { here, lang, kind = 'primary' } = Astro.props
+const { words, file, store, line, code, more } = here
+const t = downloadText[lang].here.on[words]
+const found = file && pick(releases, file)
+const goal = found ? found.url : store ? appStore[lang] : line || code ? to('nightjar', lang, 'here') : more(lang)
+---
+
+<span class="here-link" data-file={found && file} data-tag={found && found.release.tag}><Button href={goal} kind={kind} size="large" icon={found ? 'down' : undefined} lang={lang} data-part={found && 'link'} data-then={found || store ? true : undefined}><HereWords text={t.get} phone={t.getPhone} /></Button></span>
+
+<style>
+  .here-link {
+    display: contents;
+  }
+
+  /* the longest of them stays on one line on the narrowest phones */
+  @media (max-width: 379px) {
+    .here-link :global(.icon) {
+      display: none;
+    }
+  }
+</style>

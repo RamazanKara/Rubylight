@@ -21,11 +21,21 @@ const otherLang: Lang = lang === 'en' ? 'de' : 'en'
 // a page without a counterpart, like a guide, leads to the start in the other language
 const alone = !other && routes[route].en === routes[route].de
 const translated = other ?? (alone ? to('home', otherLang) : to(route, otherLang))
+/** The guides are in English only. */
+const english = (one: Route) => (lang === 'de' && routes[one].de === routes[one].en ? 'en' : undefined)
 const items = [
   { route: 'features', text: t.nav.features },
+  { route: 'pc', text: t.nav.pc },
   { route: 'nightjar', text: t.nav.nightjar },
   { route: 'works', text: t.nav.works },
   { route: 'docs', text: t.nav.docs },
+] as const
+// the menu has room for both programs by their full names
+const menu = [
+  { route: 'pc', text: t.footer.links.pc },
+  { route: 'nightjar', text: t.footer.links.nightjar },
+  ...items.filter(({ route }) => route !== 'nightjar' && route !== 'pc'),
+  { route: 'play', text: t.footer.links.play },
 ] as const
 ---
 
@@ -33,11 +43,11 @@ const items = [
   <div class="wrap bar">
     <a class="brand" href={to('home', lang)} aria-current={route === 'home' ? 'page' : undefined}><Gem size={28} />Rubylight</a>
     <nav class="links" aria-label={t.nav.main}>
-      {items.map((item) => <a href={to(item.route, lang)} aria-current={route === item.route ? 'page' : undefined}>{item.route === 'nightjar' && <Bird size={20} />}{item.text}</a>)}
+      {items.map((item) => <a href={to(item.route, lang)} hreflang={english(item.route)} class={item.route} aria-current={route === item.route ? 'page' : undefined}>{item.route === 'nightjar' && <Bird size={20} />}{item.text}</a>)}
       <a href={links.host} rel="noopener">{t.nav.source}<Icon name="out" size={14} /><span class="hush"> ({t.leaves})</span></a>
     </nav>
     <div class="tools">
-      <a class="lang" href={translated} hreflang={otherLang} lang={otherLang} data-same={!alone}>{otherLang.toUpperCase()}<span class="hush">: {alone ? t.language.home : t.language.label}</span></a>
+      <a class="lang" href={translated} hreflang={otherLang} lang={otherLang} data-same={alone ? undefined : ''}>{otherLang.toUpperCase()}<span class="hush">: {alone ? t.language.home : t.language.label}</span></a>
       <ThemeSwitch lang={lang} />
       <Button href={to('download', lang)} lang={lang} class="get">{t.nav.get}</Button>
       <button class="more" type="button" popovertarget="menu" aria-label={t.menu}><Icon name="menu" size={24} /></button>
@@ -45,11 +55,11 @@ const items = [
   </div>
   <div class="menu" id="menu" popover>
     <nav aria-label={t.menu}>
-      {items.map((item) => <a href={to(item.route, lang)} aria-current={route === item.route ? 'page' : undefined}>{item.text}</a>)}
-      <a href={to('play', lang)} aria-current={route === 'play' ? 'page' : undefined}>{t.footer.links.play}</a>
+      <a class="files" href={to('download', lang)} aria-current={route === 'download' ? 'page' : undefined}>{t.nav.get}</a>
+      {menu.map((item) => <a href={to(item.route, lang)} hreflang={english(item.route)} aria-current={route === item.route ? 'page' : undefined}>{item.text}</a>)}
       <a href={to('releases', lang)}>{t.footer.links.releases}</a>
       <a href={links.host} rel="noopener">{t.nav.source}<Icon name="out" size={16} /><span class="hush"> ({t.leaves})</span></a>
-      <a href={translated} hreflang={otherLang} lang={otherLang} data-same={!alone}>{t.language.other}</a>
+      <a href={translated} hreflang={otherLang} lang={otherLang} data-same={alone ? undefined : ''}>{t.language.other}</a>
     </nav>
   </div>
 </header>
@@ -71,11 +81,22 @@ const items = [
       head.classList.toggle('away', way > 0 && scrollY > 200)
       last = scrollY
     }, { passive: true })
-    // the other language opens at the same place, with the same choice
+    /** The section one reads just now. Its name is the same in both languages. */
+    const here = () => {
+      // what a filter hides has no place
+      const all = [...document.querySelectorAll<HTMLElement>('main section[id]')].filter((section) => section.getClientRects().length)
+      const now = scrollY < innerHeight / 2 ? undefined : all.findLast((section) => section.getBoundingClientRect().top < innerHeight / 2)
+      return now ? `#${now.id}` : location.hash
+    }
+    // the other language opens at the same place, with the same choice, and the start page remembers it (layouts/Page.astro)
     for (const kind of ['click', 'auxclick']) {
       head.addEventListener(kind, (event) => {
-        const link = (event.target as HTMLElement).closest<HTMLAnchorElement>('a[data-same]')
-        if (link) [link.search, link.hash] = [location.search, location.hash]
+        const link = (event.target as HTMLElement).closest<HTMLAnchorElement>('a[hreflang]')
+        if (!link) return
+        if ('same' in link.dataset) [link.search, link.hash] = [location.search, here()]
+        try {
+          localStorage.setItem('lang', link.hreflang)
+        } catch {}
       }, true)
     }
   }
@@ -99,9 +120,9 @@ const items = [
     inset-inline: 0;
     z-index: var(--z-dock);
     color: var(--ink-2);
-    view-transition-name: head;
     transition:
       background-color var(--duration-base) var(--ease-standard),
+      opacity var(--duration-slow) var(--ease-standard),
       translate var(--duration-slow) var(--ease-standard);
   }
 
@@ -135,6 +156,11 @@ const items = [
     block-size: 24px;
     inline-size: 1px;
     pointer-events: none;
+  }
+
+  /* whoever has taken the wheel on the front page sees only the game, until the mouse or the keyboard comes up here */
+  :global(html.at-the-wheel) .site-head:not(:hover, :focus-within) {
+    opacity: 0;
   }
 
   .bar {
@@ -292,13 +318,21 @@ const items = [
     background: var(--control);
   }
 
-  @media (max-width: 899px), (max-height: 540px) {
+  /* a narrower bar leaves out what the start and the menu lead to as well */
+  @media (max-width: 64em) {
+    .links .pc {
+      display: none;
+    }
+  }
+
+  @media (max-width: 56.1875em), (max-height: 540px) {
     .site-head:global(.away):not(:focus-within):not(:has(:is(.open, :popover-open))) {
       translate: 0 -100%;
     }
   }
 
-  @media (max-width: 899px) {
+  /* in em, because the bar needs more room when somebody has set larger letters */
+  @media (max-width: 56.1875em) {
     .links {
       display: none;
     }
@@ -308,18 +342,44 @@ const items = [
     }
   }
 
-  @media (max-width: 520px) {
-    .lang {
-      display: none;
+  /* a window lower than the list has the entries side by side */
+  @media (max-height: 600px) and (min-width: 32.5em) {
+    .menu nav {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
     }
+  }
 
+  @media (max-width: 32.5em) {
     .bar {
       gap: var(--space-2);
     }
   }
 
-  /* the smallest phones: the ruby alone; the link keeps its name */
-  @media (max-width: 420px) {
+  /* on the very smallest it stands in the menu alone */
+  @media (max-width: 21.1875em) {
+    .lang {
+      display: none;
+    }
+  }
+
+  /* where larger letters leave no room for it, the files are in the menu */
+  .menu .files {
+    display: none;
+  }
+
+  @media (max-width: 16em) {
+    .tools :global(.get) {
+      display: none;
+    }
+
+    .menu .files {
+      display: flex;
+    }
+  }
+
+  /* phones: the ruby alone, and beside it the moon of the pages below; the link keeps its name */
+  @media (max-width: 30em) {
     .brand {
       gap: 0;
       min-inline-size: var(--control-height);

@@ -1,0 +1,420 @@
+---
+/** The Control Center, drawn in the app's own measures: one --dp is what the app calls a dp. At the right edge of a wide
+ *  picture it is what a handheld shows; in an upright one it is the sheet that rises on a phone. Its names, tiles and
+ *  icons come from the app (app.ts); menu.ts opens it and turns its pages. */
+import type { Lang } from '@/i18n/routes.ts'
+import { type Word, areas, icons, say } from './app.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const said = ([, en, de]: Word) => (lang === 'de' ? de : en)
+const state = (on: boolean) => said(on ? say.on : say.off)
+/** A long word is a little smaller before it breaks, as in the app. */
+const fit = (name: string) => {
+  const longest = Math.max(...name.split(/[\s-]/).map((part) => part.length))
+  return longest > 14 ? 'smaller' : longest > 12 ? 'small' : undefined
+}
+---
+
+<div class="menu in-the-dark" id="control-center" data-menu role="group" aria-label={said(say.title)}>
+  <header>
+    <p><b>Racing Game</b>1080p · 120 FPS · 4 ms · HEVC</p>
+    <span class="caps" aria-hidden="true"><kbd>LT</kbd><kbd>RT</kbd></span>
+  </header>
+
+  <div class="areas" role="tablist">
+    {areas.map(({ id, name }, i) => <button type="button" role="tab" id={`cc-${id}`} aria-controls={`cc-${id}-page`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1} data-tab={id}>{said(name)}</button>)}
+  </div>
+
+  <div class="pages">
+    {
+      areas.map(({ id, tiles, slider, note, rows = [] }, i) => (
+        <div class="page" role="tabpanel" id={`cc-${id}-page`} aria-labelledby={`cc-${id}`} data-page={id} hidden={i > 0}>
+          {tiles.length > 0 && (
+            <div class="tiles">
+              {tiles.map(({ icon, name, on, key }) => {
+                const Tag = on === undefined ? 'div' : 'button'
+                return (
+                  <Tag class="tile" {...(on === undefined ? {} : { type: 'button', 'aria-pressed': on ? 'true' : 'false', 'data-switch': true })}>
+                    <svg viewBox="0 0 24 24" class:list={{ solid: icon === 'stop' }} aria-hidden="true"><path d={icons[icon]} /></svg>
+                    <span class:list={['name', fit(said(name))]}>{said(name)}{on !== undefined && <span class="state" data-state data-on={state(true)} data-off={state(false)}>{state(on)}</span>}</span>
+                    {key && <kbd aria-hidden="true">{key}</kbd>}
+                  </Tag>
+                )
+              })}
+            </div>
+          )}
+          {slider && (
+            <div class="tile slide">
+              <span class="name">{said(slider.name)}</span>
+              <span class="value">{slider.value[lang]}</span>
+              <svg viewBox="0 0 320 20" aria-hidden="true"><path class="rail" d="M6 10H314" /><path class="fill" d={`M6 10H${10 + 300 * slider.at}`} /><circle cx={10 + 300 * slider.at} cy="10" r="8.5" /></svg>
+            </div>
+          )}
+          {note && <div class="note"><b>{said(note.title)}</b><p>{said(note.text)}</p></div>}
+          {rows.map(({ name, key }) => (
+            <div class="row">
+              <span class="name">{said(name)}</span>
+              {key && <kbd aria-hidden="true">{key}</kbd>}
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+            </div>
+          ))}
+        </div>
+      ))
+    }
+  </div>
+
+  <footer>
+    <button type="button" class="return" data-return>{said(say.back)}</button>
+    <span class="way"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons.stream_leave} /></svg>{said(say.leave)}</span>
+    <span class="way quit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons.power} /></svg>{said(say.quit)}</span>
+  </footer>
+</div>
+
+<style>
+  /* The numbers are the app's: client/app/src/main/res/values/stream_overlays.xml and design_tokens.xml */
+  .menu {
+    --radius-tile: calc(14 * var(--dp));
+    --gap: calc(8 * var(--dp));
+
+    position: absolute;
+    inset-block: calc(12 * var(--dp));
+    inset-inline-end: calc(12 * var(--dp));
+    display: grid;
+    grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr);
+    gap: var(--gap);
+    inline-size: calc(352 * var(--dp));
+    padding: calc(12 * var(--dp));
+    border-radius: calc(28 * var(--dp));
+    background: var(--panel);
+    box-shadow:
+      inset 0 0 0 1px var(--line),
+      var(--media-shadow);
+    color: var(--ink);
+    font-size: calc(16 * var(--dp));
+    line-height: 1.15;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-block-size: calc(46 * var(--dp));
+    padding-inline: calc(5 * var(--dp)) calc(4 * var(--dp));
+  }
+
+  header p {
+    color: var(--ink-2);
+    font-size: calc(14 * var(--dp));
+  }
+
+  header b {
+    display: block;
+    margin-block-end: calc(2 * var(--dp));
+    font-size: calc(22 * var(--dp));
+    font-weight: var(--weight-bold);
+    letter-spacing: var(--tracking-tight);
+  }
+
+  .caps {
+    display: flex;
+    gap: var(--gap);
+  }
+
+  kbd {
+    display: grid;
+    place-items: center;
+    min-inline-size: calc(21 * var(--dp));
+    block-size: calc(18 * var(--dp));
+    padding-inline: calc(5 * var(--dp));
+    border-radius: calc(6 * var(--dp));
+    background: var(--control-hover);
+    color: var(--ink);
+    font-family: var(--font);
+    font-size: calc(11 * var(--dp));
+    font-weight: var(--weight-semibold);
+  }
+
+  .caps kbd {
+    block-size: calc(22 * var(--dp));
+    min-inline-size: calc(26 * var(--dp));
+    background: var(--control);
+    font-size: calc(13 * var(--dp));
+  }
+
+  .areas {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: calc(2 * var(--dp));
+    padding: calc(4 * var(--dp));
+    border-radius: var(--radius-tile);
+    background: color-mix(in srgb, var(--bg), var(--panel));
+  }
+
+  .areas button {
+    min-block-size: calc(48 * var(--dp));
+    border-radius: calc(10 * var(--dp));
+    color: var(--ink-2);
+    font-size: calc(15 * var(--dp));
+    font-weight: var(--weight-medium);
+    transition: background-color var(--duration-fast) var(--ease-standard);
+  }
+
+  .areas [aria-selected='true'] {
+    background: var(--control-hover);
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+
+  /* What doesn't fit goes on below the buttons, as in the app. */
+  .pages {
+    position: relative;
+    display: grid;
+    overflow: hidden;
+    margin: calc(-7 * var(--dp));
+    margin-block-end: 0;
+    padding: calc(7 * var(--dp));
+    padding-block-end: 0;
+    mask: linear-gradient(var(--mask-solid) calc(100% - 16 * var(--dp)), transparent);
+  }
+
+  .page {
+    grid-area: 1 / 1;
+    display: grid;
+    align-content: start;
+    gap: var(--gap);
+  }
+
+  .page:not([hidden]) {
+    animation: turn var(--duration-base) var(--ease-enter);
+  }
+
+  @keyframes turn {
+    from {
+      opacity: 0;
+      translate: calc(14 * var(--dp)) 0;
+    }
+  }
+
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--gap);
+  }
+
+  .tile {
+    position: relative;
+    display: grid;
+    grid-template-columns: calc(22 * var(--dp)) minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: calc(12 * var(--dp));
+    min-block-size: calc(50 * var(--dp));
+    padding: calc(5 * var(--dp)) calc(10 * var(--dp)) calc(5 * var(--dp)) calc(14 * var(--dp));
+    border-radius: var(--radius-tile);
+    background: var(--control);
+    text-align: start;
+    font-weight: var(--weight-semibold);
+  }
+
+  /* a last one alone has the row to itself */
+  .tile:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  .tile kbd {
+    margin-inline-start: calc(-6 * var(--dp));
+  }
+
+  .small {
+    font-size: calc(14.5 * var(--dp));
+  }
+
+  .smaller {
+    font-size: calc(12.5 * var(--dp));
+  }
+
+  .menu svg {
+    inline-size: calc(20 * var(--dp));
+    block-size: calc(20 * var(--dp));
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .menu .solid {
+    fill: currentColor;
+    stroke: none;
+  }
+
+  .state {
+    display: block;
+    margin-block-start: calc(1 * var(--dp));
+    color: var(--ink-2);
+    font-size: calc(13 * var(--dp));
+    font-weight: var(--weight-regular);
+  }
+
+  .tile[aria-pressed='true'] {
+    background: color-mix(in srgb, var(--accent) 21%, var(--panel));
+  }
+
+  .tile[aria-pressed='true'] :is(svg, .state) {
+    color: var(--media-accent-text);
+  }
+
+  .slide {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: calc(8 * var(--dp));
+    min-block-size: calc(74 * var(--dp));
+    padding: calc(10 * var(--dp)) calc(14 * var(--dp));
+  }
+
+  .value {
+    color: var(--ink-2);
+    font-size: calc(14 * var(--dp));
+    font-weight: var(--weight-regular);
+  }
+
+  .slide svg {
+    grid-column: 1 / -1;
+    inline-size: 100%;
+    stroke-width: 7;
+    stroke: var(--line-strong);
+    overflow: visible;
+  }
+
+  .slide .rail {
+    opacity: 0.4;
+  }
+
+  .slide .fill,
+  .slide circle {
+    stroke: var(--accent);
+  }
+
+  .slide circle {
+    fill: var(--ink);
+    stroke-width: 3;
+  }
+
+  .note {
+    display: grid;
+    gap: var(--gap);
+    margin-block-start: calc(6 * var(--dp));
+    padding-inline: calc(5 * var(--dp));
+    color: var(--ink-2);
+    font-size: calc(14 * var(--dp));
+  }
+
+  .note b {
+    font-size: calc(16 * var(--dp));
+  }
+
+  .row {
+    display: flex;
+    align-items: center;
+    gap: calc(10 * var(--dp));
+    min-block-size: calc(46 * var(--dp));
+    padding-inline: calc(5 * var(--dp));
+    border-radius: var(--radius-tile);
+    font-size: calc(17 * var(--dp));
+    font-weight: var(--weight-semibold);
+  }
+
+  .row .name {
+    margin-inline-end: auto;
+  }
+
+  footer {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--gap);
+  }
+
+  .return,
+  .way {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: calc(10 * var(--dp));
+    min-block-size: calc(48 * var(--dp));
+    border-radius: var(--radius-tile);
+    background: var(--control);
+    font-weight: var(--weight-semibold);
+  }
+
+  .return {
+    grid-column: 1 / -1;
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+
+  .quit {
+    background: color-mix(in srgb, var(--media-danger) 17%, var(--panel));
+    background: oklch(from var(--media-danger) 27% 0.055 h);
+    color: var(--media-danger);
+  }
+
+  /* The app's own frame around what a controller stands on is the answer to the pointer here. */
+  .menu :is(.tile, .row, .way, .return, .areas button) {
+    outline: calc(3 * var(--dp)) solid transparent;
+    outline-offset: calc(3 * var(--dp));
+    transition:
+      background-color var(--duration-fast) var(--ease-standard),
+      outline-color var(--duration-fast) var(--ease-standard);
+  }
+
+  .menu :is(.areas button, .row) {
+    outline-offset: 0;
+  }
+
+  .menu :focus-visible {
+    outline-color: var(--ink) !important;
+    border-radius: var(--radius-tile);
+  }
+
+  @media (hover: hover) {
+    .menu :is(.tile, .row, .way, .return):hover {
+      outline-color: var(--ink);
+    }
+
+    .areas button:not([aria-selected='true']):hover {
+      background: var(--control);
+      color: var(--ink);
+    }
+  }
+
+  /* On an upright phone it rises from below, without the caps of a controller. */
+  @media (max-width: 599px) {
+    .menu {
+      inset: auto calc(12 * var(--dp)) calc(20 * var(--dp));
+      grid-template-rows: auto auto calc(212 * var(--dp)) auto;
+      gap: calc(12 * var(--dp));
+      inline-size: auto;
+      padding: calc(18 * var(--dp)) calc(16 * var(--dp)) calc(16 * var(--dp));
+    }
+
+    kbd {
+      display: none;
+    }
+
+    .areas button {
+      min-block-size: max(44px, calc(48 * var(--dp)));
+    }
+
+    .tile {
+      min-block-size: calc(70 * var(--dp));
+    }
+
+    .return,
+    .way {
+      min-block-size: max(44px, calc(48 * var(--dp)));
+    }
+  }
+</style>

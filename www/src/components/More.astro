@@ -16,7 +16,7 @@ const away = /^https?:/.test(href)
 const last = text.slice(text.lastIndexOf(' ') + 1)
 ---
 
-<a class="arrow" href={href} rel={away ? 'noopener' : undefined}>{text.slice(0, -last.length)}<span>{last}{(away || !bare) && <Icon name={away ? 'out' : 'right'} size={away ? 16 : 18} />}</span>{away && <span class="hush"> ({shared[lang].leaves})</span>}</a>
+<a class="arrow" href={href} rel={away ? 'noopener' : undefined} hreflang={lang === 'de' && href.startsWith('/docs/') ? 'en' : undefined}>{text.slice(0, -last.length)}<span>{last}{(away || !bare) && <Icon name={away ? 'out' : 'right'} size={away ? 16 : 18} />}</span>{away && <span class="hush"> ({shared[lang].leaves})</span>}</a>
 
 <style>
   .arrow {

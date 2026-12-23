@@ -7,6 +7,7 @@ import Trail from '@/components/docs/Trail.astro'
 import { check, library, textOf } from '@/docs/index.ts'
 import { type Guide, neighbours, shelves } from '@/docs/library.ts'
 import { sourceOf } from '@/docs/links.ts'
+import { plainAddress } from '@/docs/plain.ts'
 import { products, sections } from '@/docs/places.ts'
 import Page from '@/layouts/Page.astro'
 
@@ -28,6 +29,7 @@ const source = { text: 'This guide on GitHub', href: sourceOf(guide.file) }
 ---
 
 <Page lang="en" route="docs" title={text.title.includes(name) ? text.title : `${text.title} · ${name}`} description={text.description} path={guide.address} other={null} skip="text">
+  <link slot="head" rel="alternate" type="text/markdown" href={plainAddress(guide)} />
   <Frame title={text.title} headings={text.headings} seed={section?.hills ?? 14.5} shelf="Guides">
     <Trail slot="crumbs" way={[{ text: name, href: home, mark: guide.product }, ...(section ? [{ text: section.title, href: `${home}#${section.id}` }] : [])]} />
     <Shelf slot="shelf" name={`${name} guides`} product={guide.product} homes={homes} groups={groups} here={guide.address} />

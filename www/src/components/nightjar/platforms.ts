@@ -4,6 +4,7 @@
  *  the screen. */
 
 import { links } from '../../data/links.ts'
+import type { Visitor } from '../downloads/here.ts'
 import type { names } from '@/data/releases.ts'
 import type { Text } from '@/data/text.ts'
 
@@ -11,6 +12,8 @@ export type FileKey = keyof typeof names
 
 export interface Step {
   title: Text
+  /** The title for those who read this on such a device. */
+  own?: Text
   text?: Text
   /** Something to copy. '{name}', once at most, stands for the name of the file `of`. */
   command?: string
@@ -23,6 +26,8 @@ export interface Step {
 
 export interface Way {
   title?: Text
+  /** The file it begins with, when it isn't the device's main one. */
+  file?: { key: FileKey; label: Text }
   steps: Step[]
   /** One of these is enough, so they have no numbers. */
   either?: true
@@ -31,6 +36,8 @@ export interface Way {
 export interface Platform {
   id: string
   name: Text
+  /** Its word on the switch, where the name is long. */
+  short?: Text
   /** It stands behind "For". */
   needs: Text
   /** What suits most people, then other ways, folded below their titles. */
@@ -39,11 +46,13 @@ export interface Platform {
   main?: { key: FileKey; label: Text }
   files?: { key: FileKey; label: Text }[]
   play?: true
+  /** Moonlight from the App Store comes first: with it, everybody plays right away. */
+  store?: true
+  /** What a browser on such a device says it is. */
+  who?: Visitor[]
   updates: Text
   /** Good to know. */
   note?: Text
-  /** Its files come some hours after the others. */
-  apple?: true
   /** Place in Nightjar's guides, below /docs/nightjar/. */
   guide?: string
 }
@@ -62,6 +71,14 @@ const pairPin: Step = {
     de: 'Nightjar findet ihn in deinem Heimnetz und zeigt eine PIN. Gib sie am PC ein.',
   },
 }
+const moonlightPc: Step = { title: { en: 'Choose your PC', de: 'Wähl deinen PC' }, text: { en: 'Moonlight shows a PIN.', de: 'Moonlight zeigt eine PIN.' } }
+const moonlightPin: Step = {
+  title: { en: 'Type the PIN at the PC', de: 'Gib die PIN am PC ein' },
+  text: {
+    en: 'It goes on Rubylight’s settings page, under <b>Devices</b>. Choose <b>Approve</b> and play.',
+    de: 'Sie kommt auf die Einstellungsseite von Rubylight, unter <b>Geräte</b>. Klick auf <b>Zulassen</b> und spiel los.',
+  },
+}
 const downloader = '3815143'
 const remote: Text = {
   en: 'The remote is for the menus, a controller for the games.',
@@ -73,12 +90,14 @@ export const platforms: Platform[] = [
   {
     id: 'android',
     name: { en: 'Android phone, tablet or handheld', de: 'Handy, Tablet oder Handheld mit Android' },
+    short: { en: 'Android', de: 'Android' },
     needs: { en: 'Android 7.1 and newer', de: 'Android ab Version 7.1' },
     ways: [
       {
         steps: [
           {
             title: { en: 'Open this page on the device and get nightjar.apk', de: 'Öffne diese Seite auf dem Gerät und lade nightjar.apk' },
+            own: { en: 'Get nightjar.apk with the button above', de: 'Lade nightjar.apk mit dem Knopf hier oben' },
             text: { en: 'It’s free. One file fits every device.', de: 'Die Datei kostet nichts und passt für jedes Gerät.' },
           },
           {
@@ -96,16 +115,14 @@ export const platforms: Platform[] = [
         steps: [
           {
             title: { en: 'Buy it once in the store', de: 'Kauf es einmal im Store' },
-            text: {
-              en: 'You pay once, and Google Play keeps Nightjar up to date.',
-              de: 'Du zahlst einmal, und Google Play hält Nightjar von allein aktuell.',
-            },
+            text: { en: 'You pay once, and Google Play keeps Nightjar up to date.', de: 'Du zahlst einmal, und Google Play hält Nightjar von allein aktuell.' },
           },
         ],
       },
     ],
     main: { key: 'android', label: { en: 'Download nightjar.apk', de: 'nightjar.apk herunterladen' } },
     play: true,
+    who: ['android', 'chromebook'],
     updates: {
       en: 'The downloaded copy tells you about a new version and asks before it installs it. With Obtainium, add github.com/RamazanKara/nightjar.',
       de: 'Die heruntergeladene App meldet eine neue Version und fragt, bevor sie sie installiert. Für Obtainium trägst du github.com/RamazanKara/nightjar ein.',
@@ -119,16 +136,27 @@ export const platforms: Platform[] = [
   {
     id: 'iphone',
     name: { en: 'iPhone or iPad', de: 'iPhone oder iPad' },
+    short: { en: 'iPhone, iPad', de: 'iPhone, iPad' },
     needs: { en: 'iOS and iPadOS 16 and newer', de: 'iOS und iPadOS ab Version 16' },
+    store: true,
     ways: [
       {
         steps: [
           {
+            title: { en: 'Open Moonlight and allow Local Network', de: 'Öffne Moonlight und erlaube „Lokales Netzwerk“' },
+            text: { en: 'Your PC shows up on its own.', de: 'Dein PC taucht von selbst auf.' },
+          },
+          moonlightPc,
+          moonlightPin,
+        ],
+      },
+      {
+        title: { en: 'Nightjar as a file', de: 'Nightjar als Datei' },
+        file: { key: 'ios', label: { en: 'Download the .ipa', de: '.ipa herunterladen' } },
+        steps: [
+          {
             title: { en: 'Choose a tool that installs apps from a file', de: 'Such dir ein Programm aus, das Apps aus einer Datei installiert' },
-            text: {
-              en: 'AltStore, SideStore, Sideloadly and Xcode can all do that. In a hurry? Moonlight from the App Store works with Rubylight, too.',
-              de: 'AltStore, SideStore, Sideloadly und Xcode können das alle. Du hast es eilig? Moonlight aus dem App Store funktioniert auch mit Rubylight.',
-            },
+            text: { en: 'AltStore, SideStore, Sideloadly and Xcode can all do that.', de: 'AltStore, SideStore, Sideloadly und Xcode können das alle.' },
           },
           {
             title: { en: 'Install the .ipa with that tool', de: 'Installiere die .ipa mit diesem Programm' },
@@ -139,22 +167,25 @@ export const platforms: Platform[] = [
           },
           {
             title: { en: 'Allow Local Network', de: 'Erlaube „Lokales Netzwerk“' },
-            text: { en: 'Nightjar asks for it at the first start, and then finds your PC automatically.', de: 'Nightjar fragt beim ersten Start danach und findet deinen PC dann von selbst.' },
+            text: {
+              en: 'Nightjar asks for it at the first start, and then finds your PC automatically.',
+              de: 'Nightjar fragt beim ersten Start danach und findet deinen PC dann von selbst.',
+            },
           },
         ],
       },
     ],
-    main: { key: 'ios', label: { en: 'Download the .ipa', de: '.ipa herunterladen' } },
+    who: ['iphone', 'ipad'],
     updates: {
-      en: 'Nightjar tells you about a new version. You install it like the first one.',
-      de: 'Nightjar meldet eine neue Version. Du installierst sie wie die erste.',
+      en: 'Moonlight updates through the App Store. Nightjar tells you about a new version, and you install it like the first one.',
+      de: 'Moonlight aktualisiert der App Store. Nightjar meldet eine neue Version, und du installierst sie wie die erste.',
     },
-    apple: true,
     guide: 'ios/',
   },
   {
     id: 'android-tv',
     name: { en: 'Android TV or Google TV', de: 'Android TV oder Google TV' },
+    short: { en: 'Android TV, Google TV', de: 'Android TV, Google TV' },
     needs: { en: 'Android 7.1 and newer', de: 'Android ab Version 7.1' },
     ways: [
       {
@@ -203,17 +234,17 @@ export const platforms: Platform[] = [
       {
         steps: [
           {
-            title: { en: 'Check for Fire OS', de: 'Schau nach, ob Fire OS läuft' },
+            title: { en: 'Look up your system', de: 'Schau nach, welches System du hast' },
             text: {
-              en: 'Look under <b>Settings → My Fire TV → About</b>. The newest sticks with Vega OS only take apps from Amazon’s store.',
-              de: 'Es steht unter <b>Einstellungen → Mein Fire TV → Info</b>. Die neuesten Sticks mit Vega OS nehmen nur Apps aus Amazons Store an.',
+              en: 'Nightjar runs on Fire OS 6 and newer. <b>Settings → My Fire TV → About</b> shows you yours.',
+              de: 'Nightjar läuft ab Fire OS 6. Dein System steht unter <b>Einstellungen → Mein Fire TV → Info</b>.',
             },
           },
           {
             title: { en: 'Get the Downloader app by AFTVnews', de: 'Hol dir die App Downloader von AFTVnews' },
             text: {
               en: 'It’s free in Amazon’s store. Allow it to install apps under <b>Settings → My Fire TV → Developer options → Install unknown apps</b>. No <b>Developer options</b>? Open <b>About</b> and press the first entry seven times. On TVs with Fire TV built in, <b>My Fire TV</b> is called <b>Device & Software</b>.',
-              de: 'Es gibt sie kostenlos in Amazons Store. Erlaube ihr unter <b>Einstellungen → Mein Fire TV → Entwickleroptionen → Unbekannte Apps installieren</b>, Apps zu installieren. Keine <b>Entwickleroptionen</b> da? Öffne <b>Info</b> und drücke siebenmal auf den ersten Eintrag. Bei Fernsehern mit eingebautem Fire TV heißt <b>Mein Fire TV</b> stattdessen <b>Gerät und Software</b>.',
+              de: 'Es gibt sie kostenlos in Amazons Store. Erlaube ihr unter <b>Einstellungen → Mein Fire TV → Entwickleroptionen → Unbekannte Apps installieren</b>, Apps zu installieren. Keine <b>Entwickleroptionen</b> da? Öffne <b>Info</b> und drück siebenmal auf den ersten Eintrag. Bei Fernsehern mit eingebautem Fire TV heißt <b>Mein Fire TV</b> stattdessen <b>Gerät und Software</b>.',
             },
           },
           {
@@ -238,23 +269,6 @@ export const platforms: Platform[] = [
     needs: { en: 'LG TVs from 2018 or later, with webOS 4 or newer', de: 'LG-Fernseher ab 2018, mit webOS 4 oder neuer' },
     ways: [
       {
-        title: { en: 'With Homebrew Channel on the TV', de: 'Mit Homebrew Channel auf dem Fernseher' },
-        steps: [
-          {
-            title: { en: 'Open Settings, then Repositories', de: 'Öffne „Settings“ und dann „Repositories“' },
-            text: { en: 'Add the address for your TV, and only that one.', de: 'Füge die Adresse für deinen Fernseher hinzu, und nur die.' },
-            lines: [
-              { label: { en: 'TVs from 2020 or later', de: 'Fernseher ab 2020' }, command: 'https://ramazankara.github.io/nightjar/webos/repo.json' },
-              { label: { en: 'TVs from 2018 and 2019', de: 'Fernseher von 2018 und 2019' }, command: 'https://ramazankara.github.io/nightjar/webos44/repo.json' },
-            ],
-          },
-          {
-            title: { en: 'Install Nightjar from the list', de: 'Installiere Nightjar aus der Liste' },
-            text: { en: 'New versions show up there too.', de: 'Neue Versionen erscheinen auch dort.' },
-          },
-        ],
-      },
-      {
         title: { en: 'With a computer and LG’s Developer Mode', de: 'Mit einem Computer und LGs Entwicklermodus' },
         steps: [
           {
@@ -268,12 +282,32 @@ export const platforms: Platform[] = [
             title: { en: 'Install the .ipk with webOS Dev Manager', de: 'Installiere die .ipk mit webOS Dev Manager' },
             text: {
               en: 'Add the TV with its address and the passphrase the app shows, then choose <b>Apps → Install</b>. For webOS 26, use Dev Manager 1.99.20 or newer.',
-              de: 'Füge den Fernseher mit seiner Adresse und der angezeigten Passphrase hinzu und wähle dann <b>Apps → Install</b>. Für webOS 26 nimmst du Dev Manager 1.99.20 oder neuer.',
+              de: 'Füge den Fernseher mit seiner Adresse und der angezeigten Passphrase hinzu und wähl dann <b>Apps → Install</b>. Für webOS 26 nimmst du Dev Manager 1.99.20 oder neuer.',
             },
           },
           {
-            title: { en: 'Extend Developer Mode', de: 'Verlängere den Entwicklermodus' },
-            text: { en: 'It runs for 50 hours at a time, and Dev Manager can renew them for you.', de: 'Er läuft jeweils 50 Stunden, und Dev Manager kann sie für dich erneuern.' },
+            title: { en: 'Keep Developer Mode on', de: 'Lass den Entwicklermodus an' },
+            text: {
+              en: 'It runs for 50 hours. One click on <b>Renew session</b> in Dev Manager starts them over.',
+              de: 'Er läuft 50 Stunden. Ein Klick auf <b>Renew session</b> in Dev Manager, und sie beginnen von vorn.',
+            },
+          },
+        ],
+      },
+      {
+        title: { en: 'With Homebrew Channel on the TV', de: 'Mit Homebrew Channel auf dem Fernseher' },
+        steps: [
+          {
+            title: { en: 'Open Settings, then Repositories', de: 'Öffne „Settings“ und dann „Repositories“' },
+            text: { en: 'Add the address that fits your TV.', de: 'Füge die Adresse hinzu, die zu deinem Fernseher passt.' },
+            lines: [
+              { label: { en: 'TVs from 2020 or later', de: 'Fernseher ab 2020' }, command: 'https://ramazankara.github.io/nightjar/webos/repo.json' },
+              { label: { en: 'TVs from 2018 and 2019', de: 'Fernseher von 2018 und 2019' }, command: 'https://ramazankara.github.io/nightjar/webos44/repo.json' },
+            ],
+          },
+          {
+            title: { en: 'Install Nightjar from the list', de: 'Installiere Nightjar aus der Liste' },
+            text: { en: 'New versions show up there too.', de: 'Neue Versionen erscheinen auch dort.' },
           },
         ],
       },
@@ -282,22 +316,38 @@ export const platforms: Platform[] = [
       { key: 'webos', label: { en: '.ipk for TVs from 2020 or later', de: '.ipk für Fernseher ab 2020' } },
       { key: 'webos44', label: { en: '.ipk for 2018 and 2019', de: '.ipk für 2018 und 2019' } },
     ],
-    updates: { en: 'Homebrew Channel lists each new version. With Dev Manager, you install the new file like the first one.', de: 'Homebrew Channel zeigt jede neue Version an. Mit Dev Manager installierst du die neue Datei wie die erste.' },
+    updates: {
+      en: 'With Dev Manager, you install the new file like the first one. Homebrew Channel lists each new version.',
+      de: 'Mit Dev Manager installierst du die neue Datei wie die erste. Homebrew Channel zeigt jede neue Version an.',
+    },
     guide: 'webos/',
   },
   {
     id: 'apple-tv',
     name: { en: 'Apple TV', de: 'Apple TV' },
     needs: { en: 'Apple TV 4K with tvOS 17 and newer', de: 'Apple TV 4K ab tvOS 17' },
+    store: true,
     ways: [
       {
         steps: [
           {
-            title: { en: 'Get a tool that installs apps from a file', de: 'Hol dir ein Programm, das Apps aus einer Datei installiert' },
+            title: { en: 'Open the App Store on the Apple TV', de: 'Öffne den App Store auf dem Apple TV' },
             text: {
-              en: 'Sideloadly, for example, on your computer. In a hurry? Moonlight from the App Store works with Rubylight, too.',
-              de: 'Zum Beispiel Sideloadly, auf deinem Computer. Du hast es eilig? Moonlight aus dem App Store funktioniert auch mit Rubylight.',
+              en: 'Get Moonlight there, start it and allow <b>Local Network</b>. Your PC shows up on its own.',
+              de: 'Hol dir dort Moonlight, starte es und erlaube <b>Lokales Netzwerk</b>. Dein PC taucht von selbst auf.',
             },
+          },
+          moonlightPc,
+          moonlightPin,
+        ],
+      },
+      {
+        title: { en: 'Nightjar as a file', de: 'Nightjar als Datei' },
+        file: { key: 'tvos', label: { en: 'Download the .ipa', de: '.ipa herunterladen' } },
+        steps: [
+          {
+            title: { en: 'Get a tool that installs apps from a file', de: 'Hol dir ein Programm, das Apps aus einer Datei installiert' },
+            text: { en: 'Sideloadly, for example, on your computer.', de: 'Zum Beispiel Sideloadly, auf deinem Computer.' },
           },
           {
             title: { en: 'Sign the .ipa for your Apple TV', de: 'Signiere die .ipa für dein Apple TV' },
@@ -310,12 +360,10 @@ export const platforms: Platform[] = [
         ],
       },
     ],
-    main: { key: 'tvos', label: { en: 'Download the .ipa', de: '.ipa herunterladen' } },
     updates: {
-      en: 'Nightjar tells you about a new version. You sign and install it like the first one.',
-      de: 'Nightjar meldet eine neue Version. Du signierst und installierst sie wie die erste.',
+      en: 'Moonlight updates through the App Store. Nightjar tells you about a new version, and you sign and install it like the first one.',
+      de: 'Moonlight aktualisiert der App Store. Nightjar meldet eine neue Version, und du signierst und installierst sie wie die erste.',
     },
-    apple: true,
     guide: 'tvos/',
   },
   {
@@ -329,15 +377,12 @@ export const platforms: Platform[] = [
             title: { en: 'Switch to Desktop Mode', de: 'Wechsle in den Desktopmodus' },
             text: { en: 'Steam button, <b>Power</b>, <b>Switch to Desktop</b>.', de: 'Steam-Taste, <b>Ein/Aus</b>, <b>Zum Desktop wechseln</b>.' },
           },
-          {
-            title: { en: 'Open Konsole and paste this line', de: 'Öffne Konsole und füge diese Zeile ein' },
-            command: flatpak,
-          },
+          { title: { en: 'Open Konsole and paste this line', de: 'Öffne Konsole und füge diese Zeile ein' }, command: flatpak },
           {
             title: { en: 'Add Nightjar to Steam', de: 'Füge Nightjar zu Steam hinzu' },
             text: {
               en: 'In Steam, choose <b>Games → Add a Non-Steam Game to My Library</b>, check the box next to Nightjar and choose <b>Add Selected Programs</b>.',
-              de: 'Klick in Steam unten links auf <b>Spiel hinzufügen → Steam-fremdes Spiel hinzufügen</b>, setz bei Nightjar einen Haken und wähl <b>Ausgewählte Programme hinzufügen</b>.',
+              de: 'Wähl in Steam <b>Spiele → Steam-fremdes Spiel meiner Bibliothek hinzufügen</b>, setz bei Nightjar einen Haken und wähl <b>Ausgewählte Programme hinzufügen</b>.',
             },
           },
           {
@@ -353,11 +398,11 @@ export const platforms: Platform[] = [
         title: { en: 'In the Quick Access menu, with Decky Loader', de: 'Im Schnellzugriff, mit Decky Loader' },
         steps: [
           {
-            title: { en: 'Turn on Developer mode in Decky', de: 'Schalte in Decky den Entwicklermodus ein' },
+            title: { en: 'Turn on Developer mode in Decky', de: 'Schalte in Decky den „Developer mode“ ein' },
             text: { en: 'It’s under <b>General</b>.', de: 'Er steht unter <b>General</b>.' },
           },
           {
-            title: { en: 'Install the panel from this address', de: 'Installiere die Erweiterung von dieser Adresse' },
+            title: { en: 'Install the plugin from this address', de: 'Installiere das Plugin von dieser Adresse' },
             text: {
               en: 'Under <b>Developer → Install Plugin from URL</b>. After that your PCs, their games and the stream settings are in the Quick Access menu. To update it, install the same address again.',
               de: 'Unter <b>Developer → Install Plugin from URL</b>. Danach stehen deine PCs, ihre Spiele und die Stream-Einstellungen im Schnellzugriff. Zum Aktualisieren installierst du dieselbe Adresse noch einmal.',
@@ -422,8 +467,8 @@ export const platforms: Platform[] = [
           {
             title: { en: 'Allow it once', de: 'Erlaube es einmal' },
             text: {
-              en: 'macOS asks about apps that Apple hasn’t notarized. On macOS 15 and newer, close the window with <b>Done</b>, open <b>System Settings → Privacy & Security</b> and choose <b>Open Anyway</b>. On macOS 13 and 14, Control-click the app and choose <b>Open</b>.',
-              de: 'Bei Apps, die Apple nicht beglaubigt hat, fragt macOS nach. Ab macOS 15 schließt du das Fenster mit <b>Fertig</b>, öffnest <b>Systemeinstellungen → Datenschutz & Sicherheit</b> und wählst <b>Dennoch öffnen</b>. Unter macOS 13 und 14 klickst du die App bei gedrückter Control-Taste an und wählst <b>Öffnen</b>.',
+              en: 'The first time, macOS asks for your OK. On macOS 15 and newer, close the window with <b>Done</b>, open <b>System Settings → Privacy & Security</b> and choose <b>Open Anyway</b>. On macOS 13 and 14, Control-click the app and choose <b>Open</b>.',
+              de: 'Beim ersten Start fragt macOS einmal nach. Ab macOS 15 schließt du das Fenster mit <b>Fertig</b>, öffnest <b>Systemeinstellungen → Datenschutz & Sicherheit</b> und wählst <b>Dennoch öffnen</b>. Unter macOS 13 und 14 klickst du die App bei gedrückter Control-Taste an und wählst <b>Öffnen</b>.',
             },
           },
           pairPin,
@@ -435,7 +480,6 @@ export const platforms: Platform[] = [
       en: '<b>Update now</b> in Nightjar, or <code>brew upgrade --cask nightjar</code>.',
       de: '<b>Jetzt aktualisieren</b> in Nightjar oder <code>brew upgrade --cask nightjar</code>.',
     },
-    apple: true,
     guide: 'desktop/#macos',
   },
   {
@@ -450,7 +494,10 @@ export const platforms: Platform[] = [
         steps: [
           {
             title: { en: 'Install the Flatpak', de: 'Installiere das Flatpak' },
-            text: { en: 'One line in a terminal. The first time, a part of it comes from Flathub.', de: 'Eine Zeile im Terminal. Beim ersten Mal kommt ein Teil davon von Flathub.' },
+            text: {
+              en: 'One line in a terminal. The first time, a part of it comes from Flathub.',
+              de: 'Eine Zeile im Terminal. Beim ersten Mal kommt ein Teil davon von Flathub.',
+            },
             command: flatpak,
           },
           {

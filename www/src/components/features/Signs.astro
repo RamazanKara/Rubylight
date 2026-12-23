@@ -1,0 +1,13 @@
+---
+/** The signs of the tag that says where a feature runs (Runs.astro): a phone, a TV, a computer, a browser. */
+import type { Sign } from './text.ts'
+
+const drawn: Record<Sign, string> = {
+  phone: 'M8.4 3.4h7.2q1.4 0 1.4 1.4v14.4q0 1.4-1.4 1.4H8.4Q7 20.6 7 19.2V4.8q0-1.4 1.4-1.4ZM11 17.6h2',
+  tv: 'M3 5h18v11.5H3ZM7.5 20 9 16.5M16.5 20 15 16.5',
+  computer: 'M5.5 5h13v10h-13ZM2.6 18.5h18.8L18.5 15h-13Z',
+  browser: 'M3.2 5h17.6v14H3.2ZM3.2 9.2h17.6M6 7.1h.01M8.6 7.1h.01',
+}
+---
+
+<svg class="hush" aria-hidden="true">{Object.entries(drawn).map(([name, d]) => <symbol id={`sign-${name}`} viewBox={name === 'phone' ? '6 0 12 24' : '0 0 24 24'} fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d={d}></path></symbol>)}</svg>

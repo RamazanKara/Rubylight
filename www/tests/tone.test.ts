@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import * as download from '../src/components/downloads/download-text.ts'
 import * as pc from '../src/components/downloads/pc-text.ts'
+import * as room from '../src/components/features/room-text.ts'
 import * as list from '../src/components/features/text.ts'
 import * as later from '../src/components/home/later.ts'
 import * as home from '../src/components/home/text.ts'
@@ -13,9 +14,10 @@ import * as nightjar from '../src/components/nightjar/text.ts'
 import * as play from '../src/components/play/text.ts'
 import * as words from '../src/components/works/words.ts'
 import * as features from '../src/data/features.ts'
+import * as rooms from '../src/data/rooms.ts'
 import * as works from '../src/data/works.ts'
 
-const pages = { home, later, pc, download, nightjar, platforms, list, features, play, works, words }
+const pages = { home, later, pc, download, nightjar, platforms, list, features, rooms, room, play, works, words }
 
 const doubt = {
   en: /\b(?:can’t|cannot|won’t|isn’t (?:possible|available|supported|in)|not (?:possible|available|supported|every|all)|unsupported|doesn’t (?:work|run|support|have)|unless|by default|(?<!when you )needs?|requires?|required|missing|lacks?|unfortunately|sadly|limitations?|limited to|at most|may not|might not|has to|have to|sorry|warning|careful|depends on|only (?:works?|runs?|on|with|in|if|when))\b/i,
@@ -24,7 +26,6 @@ const doubt = {
 
 /** Where such a word is right, by its place or by the words themselves. */
 const fine: [at: RegExp, why: string][] = [
-  [/^pc\.pcText\.help\./, 'help for the first evening names the problem it solves'],
   [/^pc\.pcText\.open\.(?:dialog|picture)/, 'the words of Windows'],
   [/^nightjar\.words\.pad\./, 'what this browser does with this controller'],
   [/^play\.head\.(?:trouble|scriptless)/, 'why there is no game to see'],

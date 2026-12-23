@@ -1,0 +1,16 @@
+---
+/** Notes in <html data-visitor="android"> what the page is read on, before anything is drawn: so the right button stands
+ *  there from the start, and none changes under a finger. The guess is lib/visitor.ts, written into the page as it is. A
+ *  Steam Deck says Linux about itself, and its screen gives it away. Goes into a page's slot "head". */
+import { visitor } from '@/lib/visitor.ts'
+
+const early = `(()=>{const w=(${visitor})(navigator),s=[screen.width,screen.height].map(x=>Math.round(x*devicePixelRatio)).sort((a,b)=>b-a);document.documentElement.dataset.visitor=w==='linux'&&s[0]===1280&&s[1]===800?'steam-deck':w})()`
+---
+
+<script is:inline set:html={early} />
+<script>
+  import { onArm } from '@/lib/visitor.ts'
+
+  const page = document.documentElement
+  if (page.dataset['visitor'] === 'windows') void onArm().then((arm) => arm && (page.dataset['visitor'] = 'windows-arm'))
+</script>

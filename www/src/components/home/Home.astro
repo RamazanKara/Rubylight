@@ -1,5 +1,6 @@
 ---
-/** The home page: the house at night, a flat black part about how it works, everything else it can do, and the morning. */
+/** The home page: the house at night, a black part about how it works, and then the way to the morning: seven sheets of
+ *  paper with everything else one gets, each a step lighter than the one before it. */
 import Data from '@/components/Data.astro'
 import Wall from '@/components/features/Wall.astro'
 import type { Lang } from '@/i18n/routes.ts'
@@ -11,6 +12,7 @@ import Maker from './Maker.astro'
 import Morning from './Morning.astro'
 import Questions from './Questions.astro'
 import Setup from './Setup.astro'
+import Sheet from './Sheet.astro'
 import Switching from './Switching.astro'
 import Voices from './Voices.astro'
 import { wall } from './later.ts'
@@ -25,35 +27,53 @@ const { lang } = Astro.props
 <Page lang={lang} route="home" start="night" morning title={meta.title[lang]} description={meta.description[lang]}>
   <Data slot="head" lang={lang} about={['site', 'rubylight', 'nightjar']} />
   <Journey lang={lang} />
-  <Apps lang={lang} />
-  <Wall lang={lang} id="features" title={wall.title[lang]} lead={wall.lead[lang]} list={wall.features} />
-  <Voices lang={lang} />
-  <Switching lang={lang} />
-  <Setup lang={lang} />
-  <Maker lang={lang} />
-  <Questions lang={lang} />
-  <div class="edge"><Torn seed={12} /></div>
-  <Morning lang={lang} />
-  <div class="edge under in-the-light"><Torn seed={9} /></div>
+  <div class="leaves" data-leaves>
+    <Sheet step={1}><Setup lang={lang} /></Sheet>
+    <Sheet step={2}><Apps lang={lang} /></Sheet>
+    <Sheet step={3}><Wall lang={lang} cabinet id="features" title={wall.title[lang]} lead={wall.lead[lang]} list={wall.features} /></Sheet>
+    <Sheet step={4}><Voices lang={lang} /></Sheet>
+    <Sheet step={5}><Switching lang={lang} /></Sheet>
+    <Sheet step={6}><Maker lang={lang} /></Sheet>
+    <Sheet step={7}><Questions lang={lang} /></Sheet>
+    <Morning lang={lang} />
+  </div>
+  <div class="edge in-the-light"><Torn seed={9} /></div>
 </Page>
 
 <script>
   import '@/scripts/home.ts'
+
+  // the paper's grain is fetched when one comes near the first sheet
+  const leaves = document.querySelector('[data-leaves]')
+  const near = new IntersectionObserver(([one]) => {
+    if (!one?.isIntersecting) return
+    near.disconnect()
+    leaves?.classList.add('near')
+  }, { rootMargin: '150% 0px' })
+  if (leaves) near.observe(leaves)
 </script>
 
 <style>
-  /* the page's own paper, torn above and below the morning */
+  /* the sheets lie over each other, and all of them under the black part's edge */
+  .leaves {
+    --grain: none;
+    position: relative;
+    z-index: 0;
+  }
+
+  .leaves:global(.near),
+  :global(html:not(.js)) .leaves {
+    --grain: url('@/assets/paper.webp');
+  }
+
   .edge {
+    --day: 1; /* it is morning there */
     --paper: var(--bg);
     --tear: clamp(28px, 4.500vw, 76px);
     position: relative;
+    inset-block-start: 1px; /* over the line that the footer begins with */
     z-index: 2;
     clip-path: inset(0 0 -100px); /* the sheet has no shadow at its other end */
-  }
-
-  .under {
-    --day: 1; /* it is morning there */
-    inset-block-start: 1px; /* over the line that the footer begins with */
     scale: 1 -1;
   }
 </style>

@@ -1,28 +1,29 @@
 ---
-/** The room of the paper house in which the chosen screen stands, by night and by day. When the answer is no, its
- *  screen stays dark. The stills in ./rooms come from the scene itself; only the one that is seen gets loaded. */
+/** The room of the paper house in which a screen stands, by night and by day. src/scripts/rooms.ts turns to another one.
+ *  The stills in ./rooms come from the scene itself; only the one that is seen gets loaded. */
 import type { ImageMetadata } from 'astro'
 import type { Device } from '@/data/works.ts'
 
+type Room = Device['screen'] | 'desk'
 interface Props {
-  screen: Device['screen']
+  /** The room one sees first. */
+  screen: Room
+  /** Those it can turn to: the rooms with a screen to play on, and `desk` for the PC with the games. */
+  all?: readonly Room[]
 }
-const { screen } = Astro.props
-const files = import.meta.glob<ImageMetadata>('./rooms/*.avif', { eager: true, import: 'default' })
-const screens = ['tv', 'handheld', 'phone', 'laptop'] as const
-const stills = screens.flatMap((name) =>
-  [true, false].flatMap((lit) =>
-    (['night', 'day'] as const).map((time) => {
-      const still = files[`./rooms/${name}-${time}${lit ? '' : '-off'}.avif`]
-      if (!still) throw new Error(`Rooms: a still of ${name} is missing`)
-      return { name, time, lit, still }
-    }),
-  ),
+const { screen, all = ['tv', 'handheld', 'phone', 'laptop'] } = Astro.props
+const files = import.meta.glob<ImageMetadata>('./rooms/{tv,handheld,phone,laptop,desk}-{night,day}.avif', { eager: true, import: 'default' })
+const stills = all.flatMap((name) =>
+  (['night', 'day'] as const).map((time) => {
+    const still = files[`./rooms/${name}-${time}.avif`]
+    if (!still) throw new Error(`Rooms: a still of ${name} is missing`)
+    return { name, time, still }
+  }),
 )
 ---
 
 <div class="rooms" data-rooms>
-  {stills.map(({ name, time, lit, still }) => <img class={`by-${time}`} data-screen={name} data-lit={lit ? '' : undefined} src={still.src} width={still.width} height={still.height} alt="" loading="lazy" decoding="async" hidden={name !== screen || !lit} />)}
+  {stills.map(({ name, time, still }) => <img class={`by-${time}`} data-screen={name} data-lit src={still.src} width={still.width} height={still.height} alt="" loading="lazy" decoding="async" hidden={name !== screen} />)}
 </div>
 
 <style>

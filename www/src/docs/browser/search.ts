@@ -1,6 +1,7 @@
 /** Asks the search index and shows what it finds. Pagefind loads only the parts of the index a word needs, all from
  *  this site, and nothing that is typed leaves the browser. */
 
+import { english } from './german.ts'
 import { meaning, near, rank, share } from './rank.ts'
 
 interface Part {
@@ -94,7 +95,8 @@ function result(page: Page, asked: readonly string[]): HTMLElement {
 }
 
 /** The best pages for a question, and how many there are in all. */
-export async function answer(question: string, index = load()): Promise<{ pages: Page[]; all: number }> {
+export async function answer(typed: string, index = load()): Promise<{ pages: Page[]; all: number }> {
+  const question = english(typed) ?? typed
   const asked = meaning(question)
   const { results } = (await (await index).search(asked.join(' '))) ?? { results: [] }
   const looked = await Promise.all(results.slice(0, considered).map(async ({ score, data }) => ({ score, page: await data() })))
@@ -112,6 +114,15 @@ export async function answer(question: string, index = load()): Promise<{ pages:
   return { pages: order.slice(0, shown).flatMap((at) => candidates[at]?.page ?? []), all: results.length }
 }
 
+/** What the box says to a question in German: the guides are in English, and these are their words for it. */
+function told(words: string): HTMLElement | undefined {
+  const question = english(words)
+  if (!question) return undefined
+  const line = make('p', 'hint', 'Die Anleitungen sind auf Englisch. Gesucht wird nach: ', make('strong', '', meaning(question).join(', ')))
+  line.lang = 'de'
+  return line
+}
+
 /** Called each time the box opens; wires it once. */
 export function start(box: HTMLDialogElement): void {
   if (box.dataset['ready']) return
@@ -121,37 +132,76 @@ export function start(box: HTMLDialogElement): void {
   const status = box.querySelector<HTMLElement>('[data-search-status]')
   if (!input || !found || !status) return
   const atFirst = [...found.childNodes]
+  if (navigator.languages.some((one) => one.startsWith('de'))) {
+    const line = make('p', 'hint', 'Du kannst auch auf Deutsch suchen: „ruckelt“, „kein Ton“, „unterwegs“.')
+    line.lang = 'de'
+    atFirst.push(line)
+  }
   let latest = 0
+  /** What the lines in the box are the answer to. */
+  let answered: string | undefined
+  /** The line that opens with Enter. The arrow keys move this mark and nothing else: the cursor stays in the field, so every
+   *  other key goes on writing there. */
+  let marked: HTMLAnchorElement | undefined
 
   const say = (text: string) => {
     status.textContent = text
+  }
+  const lines = () => [...found.querySelectorAll<HTMLAnchorElement>('a')]
+
+  function mark(line: HTMLAnchorElement | undefined): void {
+    marked?.setAttribute('aria-selected', 'false')
+    marked = line
+    marked?.setAttribute('aria-selected', 'true')
+    if (marked) input?.setAttribute('aria-activedescendant', marked.id)
+    else input?.removeAttribute('aria-activedescendant')
+  }
+
+  /** Puts something into the box. A screen reader hears its links as the lines of one list that belongs to the field. */
+  function show(...content: Node[]): void {
+    found?.replaceChildren(...content)
+    if (found) found.scrollTop = 0
+    const list = found?.querySelector('ul')
+    for (const plain of found?.querySelectorAll('ul, li') ?? []) plain.setAttribute('role', 'none')
+    list?.setAttribute('role', 'listbox')
+    list?.setAttribute('aria-label', 'Guides')
+    if (list) list.id = 'search-list'
+    input?.setAttribute('aria-expanded', String(Boolean(list)))
+    for (const [i, line] of lines().entries()) {
+      line.id = `search-line-${i}`
+      line.tabIndex = -1
+      line.setAttribute('role', 'option')
+      line.setAttribute('aria-selected', 'false')
+    }
+    mark(undefined)
   }
 
   async function ask(): Promise<void> {
     const words = input?.value.trim() ?? ''
     const mine = ++latest
     if (words.length < 2) {
-      found?.replaceChildren(...atFirst)
+      show(...atFirst)
+      answered = words
       say('')
       return
     }
     try {
       const { pages, all } = await answer(words)
-      if (mine !== latest || !found) return
-      found.scrollTop = 0
+      if (mine !== latest) return
+      answered = words
+      const note = told(words)
       if (pages.length === 0) {
-        found.replaceChildren(make('p', 'hint', `Nothing found for “${words}”. Fewer or other words may help.`))
+        show(...(note ? [note] : []), make('p', 'hint', `Nothing found for “${words}”. Fewer or other words may help.`))
         say('Nothing found')
         return
       }
-      const asked = meaning(words)
-      const list = make('ul', 'results', ...pages.map((page) => result(page, asked)))
-      list.setAttribute('role', 'list')
-      found.replaceChildren(list)
+      const asked = meaning(english(words) ?? words)
+      show(...(note ? [note] : []), make('ul', 'results', ...pages.map((page) => result(page, asked))))
+      mark(lines()[0])
       say(`${all} ${all === 1 ? 'page' : 'pages'} found${all > pages.length ? `, the best ${pages.length} are listed` : ''}`)
     } catch {
-      if (mine !== latest || !found) return
-      found.replaceChildren(make('p', 'hint', 'The search can’t start in this browser. The list of all guides is on the page behind this box.'))
+      if (mine !== latest) return
+      show(make('p', 'hint', 'The search can’t start in this browser. The list of all guides is on the page behind this box.'))
       say('The search can’t start in this browser')
     }
   }
@@ -162,30 +212,55 @@ export function start(box: HTMLDialogElement): void {
     pause = window.setTimeout(ask, 120)
   })
 
+  /** Moves the mark, round and round, and keeps it in sight. */
+  function move(by: 1 | -1): void {
+    const all = lines()
+    const at = marked ? all.indexOf(marked) + by : by === 1 ? 0 : all.length - 1
+    mark(all[(at + all.length) % all.length])
+    if (!marked || !found) return
+    const [line, view] = [marked.getBoundingClientRect(), found.getBoundingClientRect()]
+    if (marked === all[0]) found.scrollTop = 0
+    else if (line.top < view.top + 12) found.scrollTop += line.top - view.top - 12
+    else if (line.bottom > view.bottom - 12) found.scrollTop += line.bottom - view.bottom + 12
+  }
+
   box.addEventListener('keydown', (event) => {
-    const links = [...found.querySelectorAll<HTMLAnchorElement>('a')]
-    const at = links.indexOf(document.activeElement as HTMLAnchorElement)
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (event.isComposing) return
+    const { key, ctrlKey, metaKey, shiftKey, altKey } = event
+    if ((key === 'ArrowDown' || key === 'ArrowUp') && !altKey) {
       event.preventDefault()
-      const next = at + (event.key === 'ArrowDown' ? 1 : -1)
-      if (next < 0) input.focus()
-      else links[Math.min(next, links.length - 1)]?.focus()
-    } else if (event.key === 'Enter' && document.activeElement === input) {
-      event.preventDefault()
-      // The answer to the last letters may still be on its way.
-      clearTimeout(pause)
-      void ask().then(() => found.querySelector('a')?.click())
-    } else if (event.key.length === 1 && at >= 0 && !event.ctrlKey && !event.metaKey && !event.altKey) {
       input.focus()
-    }
+      move(key === 'ArrowDown' ? 1 : -1)
+    } else if (key === 'Enter' && document.activeElement === input) {
+      event.preventDefault()
+      clearTimeout(pause)
+      // the answer to the last letters may still be on its way
+      const ready = answered === input.value.trim() ? Promise.resolve() : ask()
+      void ready.then(() => marked?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey, metaKey, shiftKey })))
+    } else if (key.length === 1 && key !== ' ' && !ctrlKey && !metaKey && !altKey) input.focus()
   })
 
+  // with the mouse, the line below it is the one that is marked; a list that moves under a resting mouse changes nothing
+  found.addEventListener('pointermove', ({ pointerType, movementX, movementY, target }) => {
+    const line = (target as HTMLElement).closest('a')
+    if (pointerType === 'mouse' && (movementX || movementY) && line && line !== marked) mark(line)
+  })
+  // a click between the lines leaves the cursor where it is
+  box.addEventListener('mousedown', (event) => {
+    if (!(event.target as HTMLElement).closest('a, button, input')) event.preventDefault()
+  })
   // A result on the page that is already open only scrolls; the box has to go then.
   found.addEventListener('click', (event) => {
     const target = (event.target as HTMLElement).closest('a')
-    if (target && !event.ctrlKey && !event.metaKey && !event.shiftKey) box.close()
+    if (!target) return
+    if (event.ctrlKey || event.metaKey || event.shiftKey) input.focus()
+    else box.close()
   })
 
+  show(...atFirst)
   if (input.value.trim()) void ask()
-  else void load().catch(() => undefined)
+  else {
+    answered = ''
+    void load().catch(() => undefined)
+  }
 }

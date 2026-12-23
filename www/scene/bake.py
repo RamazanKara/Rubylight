@@ -59,7 +59,7 @@ def crew(part):
 
 
 def triangles():
-    """Every triangle of the still world: corners, their numbers, owner, material, room and part."""
+    """Every triangle of the still world: corners, their numbers, owner, material, room, part and joint."""
     out = []
     for obj in bpy.data.objects:
         if obj.type != "MESH" or obj.get("role") != "still":
@@ -69,7 +69,7 @@ def triangles():
         at = [obj.matrix_world @ v.co for v in mesh.vertices]
         for tri in mesh.loop_triangles:
             material = mesh.materials[tri.material_index]
-            out.append((tuple(at[i] for i in tri.vertices), tuple(tri.vertices), obj.name, material.name, obj["room"], PARTS.index(obj["part"])))
+            out.append((tuple(at[i] for i in tri.vertices), tuple(tri.vertices), obj.name, material.name, obj["room"], PARTS.index(obj["part"]), obj.get("joint", 0)))
     return out
 
 
@@ -215,6 +215,10 @@ def prepare(work):
                 near = None  # the back of a sheet
         else:
             near, back = found[id(tri)]
+            if tri[6] and not near:  # what can turn may show its other side
+                near, back = min((e - tri[0][0]).length for e in eyes[tri[5]]), False
+        if back and tri[2].startswith("pine"):
+            near = None  # between the teeth of a tree's skirt one would look into the dark inside it
         (skin if near else hidden).append((tri, near, back))
     print(f"{len(tris)} triangles, {len(skin)} can be seen, {more} of them only through a gap, {time.time() - began:.1f} s")
     hidden += copies
@@ -228,13 +232,14 @@ def prepare(work):
             build_mesh(which, who, [p for p in part if crew(p[0][5]) == who], keep)
     unfold([bpy.data.objects[f"skin {who}"] for who in ("things", "people", "sleeper")])
     print(f"unfolded, {time.time() - began:.1f} s")
+    bpy.context.scene["joints"] = json.dumps([{**j, "at": [round(x, 5) for x in j["at"]], "faces": round(j["faces"], 4)} for j in paper.Kit.joints])
     bpy.ops.wm.save_as_mainfile(filepath=str(work / "world.blend"))
 
 
 def build_mesh(which, who, part, keep):
     mesh = bpy.data.meshes.new(f"{which} {who}")
-    index, order, points, polys, mats, rooms, weights, groups = {}, {}, [], [], [], [], [], []
-    for (corners, ids, owner, material, room, belongs), near, back in part:
+    index, order, points, polys, mats, rooms, weights, groups, joints = {}, {}, [], [], [], [], [], [], []
+    for (corners, ids, owner, material, room, belongs, joint), near, back in part:
         face = []
         for corner, i in zip(corners, ids):
             key = (owner, i)
@@ -250,11 +255,13 @@ def build_mesh(which, who, part, keep):
         rooms.append(room)
         weights.append(near or 99.0)
         groups.append(belongs)
+        joints.append(joint)
     mesh.from_pydata(points, [], polys)
     mesh.polygons.foreach_set("material_index", mats)
     mesh.attributes.new("room", "INT", "FACE").data.foreach_set("value", rooms)
     mesh.attributes.new("near", "FLOAT", "FACE").data.foreach_set("value", weights)
     mesh.attributes.new("part", "INT", "FACE").data.foreach_set("value", groups)
+    mesh.attributes.new("joint", "INT", "FACE").data.foreach_set("value", joints)
     obj = bpy.data.objects.new(mesh.name, mesh)
     bpy.context.scene.collection.objects.link(obj)
 
@@ -400,10 +407,10 @@ def lights(run):
     shine = scene.world.node_tree.nodes["Background"]
     colour = (1, 0, 0) if run == "night" else (1, 1, 1)
     shine.inputs[0].default_value = (*colour, 1)
-    shine.inputs[1].default_value = {"night": 0.35, "morning": 0.8}.get(run, 0.0)
+    shine.inputs[1].default_value = {"night": 0.35, "morning": 0.55}.get(run, 0.0)
     suns = {
         "night": (("rim", 1.1, 0.03, (0.34, -0.42, -0.60)), ("front", 0.75, 0.6, (0.45, 0.72, -0.55))),
-        "morning": (("sun", 3.0, 0.05, (-0.86, 0.42, -0.30)),),
+        "morning": (("sun", 3.2, 0.05, (-0.86, 0.42, -0.30)),),
     }
     for name, power, angle, way in suns.get(run, ()):
         data = bpy.data.lights.new(name, "SUN")
@@ -709,16 +716,23 @@ def export(work, out):
         picture(np.clip(masks.get(name, empty) / scales.get(name, 1), 0, 1)[::-1] ** (1 / 2.2), file)
 
     index, rows, faces, groups = {}, [], [], []
+    # each part counts its joints from 1; the number shares a byte with the room's
+    joints = json.loads(bpy.context.scene["joints"])
+    count = {name: 0 for name in PARTS}
+    for joint in joints:
+        count[joint["part"]] += 1
+        joint["number"] = count[joint["part"]]
     for who in ("things", "people", "sleeper"):
         skin = bpy.data.objects[f"skin {who}"].data
         skin.calc_loop_triangles()
         uv = skin.uv_layers["light"].uv
-        room, belongs = skin.attributes["room"].data, skin.attributes["part"].data
+        room, belongs, turns = (skin.attributes[name].data for name in ("room", "part", "joint"))
         tones = {m.name: m.get("hex", "#ffffff") for m in skin.materials}
         for tri in skin.loop_triangles:
             groups.append(belongs[tri.polygon_index].value)
             hexa = tones[skin.materials[tri.material_index].name]
-            info = (*(int(hexa[i : i + 2], 16) for i in (1, 3, 5)), room[tri.polygon_index].value)
+            joint = turns[tri.polygon_index].value
+            info = (*(int(hexa[i : i + 2], 16) for i in (1, 3, 5)), room[tri.polygon_index].value + 8 * (joints[joint - 1]["number"] if joint else 0))
             for v, l in zip(tri.vertices, tri.loops):
                 u = uv[l].vector
                 key = (who, v, round(u.x * 65535), round((1 - u.y) * 65535), info)  # from the top, as images are stored
@@ -744,7 +758,8 @@ def export(work, out):
         rank = np.empty_like(order)
         rank[order] = np.arange(len(order))
         used, flat, p = used[order], rank[flat], p[order]
-        parts.append({"name": name, "vertices": len(used), "triangles": len(flat), "low": [round(x, 5) for x in a.tolist()], "high": [round(x, 5) for x in b.tolist()], "at": len(blob)})
+        parts.append({"name": name, "vertices": len(used), "triangles": len(flat), "low": [round(x, 5) for x in a.tolist()], "high": [round(x, 5) for x in b.tolist()], "at": len(blob),
+                      "joints": [{k: j[k] for k in ("name", "at", "faces")} for j in joints if j["part"] == name]})
         blob += planes(np.round((p - a) / (b - a) * 65535))
         blob += planes([rows[i][3:5] for i in used])
         blob += np.array([rows[i][5] for i in used], dtype=np.uint8).T.tobytes()

@@ -1,0 +1,93 @@
+---
+/** The keys that open the Control Center on the visitor's own device, to press. Every kind of device is in the page; the
+ *  styles show the one lib/visitor.ts has found. */
+import type { Lang } from '@/i18n/routes.ts'
+import { type Opening, words } from '../text.ts'
+
+interface Props {
+  lang: Lang
+}
+const t = words[Astro.props.lang].center
+const own = (t.openings as Opening[]).filter(({ who }) => who)
+---
+
+{
+  own.map(({ who, ways }) => (
+    <div class="mine" data-who={who}>
+      <p class="small">{t.mine}</p>
+      <p class="ways">{ways.map((keys, i) => <>{i > 0 && <span class="or">{t.or}</span>}<button type="button" class="combo" data-combo aria-controls="control-center" aria-expanded="false">{keys.map((key) => <kbd>{key}</kbd>)}</button></>)}</p>
+    </div>
+  ))
+}
+
+<style>
+  .mine {
+    display: none;
+  }
+
+  .ways {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+    margin-block-start: var(--space-2);
+  }
+
+  .or {
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+
+  :global(html.js:is([data-visitor='windows'], [data-visitor='windows-arm'], [data-visitor='linux'], [data-visitor='steam-deck'], [data-visitor='chromebook'], [data-visitor='samsungtv'], [data-visitor='unknown'])) [data-who='computer'],
+  :global(html.js[data-visitor='mac']) [data-who='mac'],
+  :global(html.js:is([data-visitor='android'], [data-visitor='androidtv'], [data-visitor='firetv'])) [data-who='android'],
+  :global(html.js:is([data-visitor='iphone'], [data-visitor='ipad'])) [data-who='apple'],
+  :global(html.js[data-visitor='lgtv']) [data-who='lg'] {
+    display: block;
+  }
+
+  /* Pressed as they are on the device: all together, and they stay down as long as the menu is open. */
+  .combo {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: var(--space-1-5);
+    padding-block: 2px;
+    border-radius: 12px;
+  }
+
+  .combo:active kbd,
+  .combo:global(.down) kbd {
+    translate: 0 2px;
+    background: var(--ink);
+    color: var(--bg);
+  }
+
+  @media (hover: hover) {
+    .combo:not(:global(.down)):hover kbd {
+      background: var(--control-hover);
+    }
+  }
+</style>
+
+<style is:global>
+  /* A key, here and in the list of all devices */
+  .center kbd:not(.menu *) {
+    display: inline-grid;
+    place-items: center;
+    min-inline-size: 44px;
+    min-block-size: 40px;
+    padding-inline: var(--space-3);
+    border-radius: 10px;
+    background: var(--panel);
+    box-shadow:
+      inset 0 -2px 0 var(--line),
+      var(--sheet);
+    color: var(--ink);
+    font-family: var(--font);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+    transition:
+      translate var(--duration-fast) var(--ease-standard),
+      background-color var(--duration-fast) var(--ease-standard);
+  }
+</style>

@@ -12,7 +12,7 @@ from mathutils import Matrix, Vector
 from paper import box, dark, from_bmesh, group, paper, poly, sheet, srgb, tube
 from things import rounded
 
-GAME = Path(__file__).resolve().parent.parent / "src/components/downloads/game.webp"
+GAME = Path(__file__).resolve().parent / "game.webp"
 FLOOR = 0.026
 # the only colours there are
 EVENING, RUBY, MOON, MORNING, PAGE = COLOURS = ("#ff9a5c", "#ff2a4c", "#f8c878", "#ffe2b8", "#dfe8ff")

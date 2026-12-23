@@ -12,7 +12,7 @@ import { promisify } from 'node:util'
 import { brotliCompress, constants, gzip } from 'node:zlib'
 import { elements, list, policy } from './site.mjs'
 
-const text = /\.(html|css|js|json|xml|txt|svg|webmanifest|bin)$/
+const text = /\.(html|css|js|json|xml|txt|md|svg|webmanifest|bin)$/
 
 const forms = {
   br: (data) => promisify(brotliCompress)(data, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_LGWIN]: 24, [constants.BROTLI_PARAM_SIZE_HINT]: data.length } }),

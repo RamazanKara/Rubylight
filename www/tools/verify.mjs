@@ -2,7 +2,7 @@
  *  - every link and every file a page needs exists, and every #anchor stands on the page it leads to,
  *  - nothing is loaded from another server, and nothing needs what the security policy forbids,
  *  - the sitemap names every page that search engines may show, and no other,
- *  - no page shows an address or a serial number from somebody's home,
+ *  - no page or other text shows an address or a serial number from somebody's home,
  *  - the titles and descriptions of the site's own pages fit into a search result,
  *  - the web server knows every kind of file, and iPhones every AVIF,
  *  - no page is heavier than the budget. */
@@ -113,9 +113,6 @@ export async function verify(build) {
       if (!head[part]) tell(file, `has no ${part}`)
       else if (head[part].length > most && !/^\/(docs|releases)\//.test(address)) tell(file, `its ${part} is ${head[part].length} characters long, a search result shows about ${most}`)
     }
-    for (const { what, value } of findPrivate(await read(file))) {
-      if (what !== 'e-mail address') tell(file, `shows a ${what}, ${value.slice(0, 2)}…; if it is made up, add it to the list in src/docs/private.ts`)
-    }
     for (const { name, attributes, text } of parts) {
       for (const attribute of loading[name] ?? []) for (const target of attributes[attribute] ? addresses(attribute, attributes[attribute]) : []) follow(file, target, address, true)
       if ((name === 'a' || name === 'area') && attributes.href !== undefined) follow(file, attributes.href, address)
@@ -135,6 +132,11 @@ export async function verify(build) {
   for (const file of files) {
     const kind = extname(file).slice(1)
     const base = `/${file}`
+    if (/^(html|js|json|md|svg|txt|webmanifest|xml)$/.test(kind)) {
+      for (const { what, value } of findPrivate(await read(file))) {
+        if (what !== 'e-mail address') tell(file, `shows a ${what}, ${value.slice(0, 2)}…; if it is made up, add it to the list in src/docs/private.ts`)
+      }
+    }
     if (!kinds.has(kind)) tell(file, `the web server has no type for .${kind}, add one to deploy/nginx.conf`)
     if (kind === 'avif' && !plain(await readFile(join(build, file)))) tell(file, 'some iPhones leave this kind of AVIF blank; save it with 8 bits and 4:2:0')
     if (kind === 'css') for (const target of inStyles(await read(file))) follow(file, target, base, true)

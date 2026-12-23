@@ -1,0 +1,24 @@
+---
+/** The words for this device, or shorter ones for a phone, where there are any. An iPad is no iPhone. */
+interface Props {
+  text: string
+  phone?: string
+  /** 'iPhone' stands in the words, and on an iPad 'iPad' does. */
+  pad?: boolean
+}
+const { text, phone, pad } = Astro.props
+const [before, after] = text.split('iPhone')
+---
+
+{pad && after !== undefined ? <>{before}<span class="is-phone">iPhone</span><span class="is-pad">iPad</span>{after}</> : phone ? <><span class="on-phone-only">{phone}</span><span class="on-larger">{text}</span></> : text}
+
+<style is:global>
+  .is-pad,
+  html[data-visitor='ipad'] .is-phone {
+    display: none;
+  }
+
+  html[data-visitor='ipad'] .is-pad {
+    display: inline;
+  }
+</style>

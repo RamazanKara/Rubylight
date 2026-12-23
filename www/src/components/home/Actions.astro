@@ -1,6 +1,6 @@
 ---
-/** The two ways to start. On a phone or tablet the program for the PC can't be used, so its place takes a link one can
- *  send to the PC. */
+/** The two ways to start. A phone or tablet can't use the program for the PC, so there the first step sends the PC a link,
+ *  and the second gets the file for the device in one's hand. The order is the one everything else on the page has. */
 import Button from '@/components/Button.astro'
 import Icon from '@/components/Icon.astro'
 import { type Lang, to } from '@/i18n/routes.ts'
@@ -10,12 +10,19 @@ interface Props {
   lang: Lang
 }
 const { lang } = Astro.props
+const { hand } = hero
 ---
 
 <div class="actions">
-  <Button href={to('pc', lang)} kind="primary" size="large" icon="down" lang={lang} class="for-pc">{hero.pc[lang]}</Button>
-  <Button href={to('nightjar', lang)} size="large" lang={lang} class="for-screen">{hero.nightjar[lang]}</Button>
-  <a class="button large to-pc" href={to('pc', lang)} data-share={hero.shared[lang]}><Icon name="share" /><span>{hero.share[lang]}</span></a>
+  <Button href={to('pc', lang)} kind="primary" size="large" icon="down" lang={lang}>{hero.pc[lang]}</Button>
+  <Button href={to('nightjar', lang)} size="large" lang={lang}>{hero.nightjar[lang]}</Button>
+</div>
+<div class="hand">
+  <ol role="list">
+    <li><span>{hand.pc[lang]}</span><a class="button large primary" href={to('pc', lang)} data-share={hero.shared[lang]}><Icon name="share" /><span>{hand.send[lang]}</span></a></li>
+    <li><span>{hand.here[lang]}</span><Button href={to('download', lang)} size="large" lang={lang}>{hero.nightjar[lang]}</Button></li>
+  </ol>
+  <p>{hand.free[lang]}</p>
 </div>
 
 <style>
@@ -26,18 +33,50 @@ const { lang } = Astro.props
     margin-block: var(--space-6) var(--space-5);
   }
 
-  .actions :global(.button) {
+  .actions :global(.button),
+  .hand :global(.button) {
     white-space: nowrap;
   }
 
-  .to-pc {
-    display: none;
+  @media (max-width: 339px) {
+    .actions :global(.button) {
+      max-inline-size: 100%;
+      white-space: normal;
+    }
   }
 
-  @media (max-width: 359px) {
-    .actions :global(.button) {
-      padding-inline: var(--space-3);
+  .hand {
+    display: none;
+    margin-block: var(--space-5) 0;
+    max-inline-size: 26rem;
+    font-size: var(--text-sm);
+  }
+
+  /* side by side, and below each other for whoever has set larger letters */
+  ol {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.200rem), 1fr));
+    gap: var(--space-3);
+  }
+
+  li {
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  .hand :global(.button) {
+    padding-inline: var(--space-2);
+  }
+
+  /* the smallest phones have room for the words alone */
+  @media (max-width: 349px) {
+    .hand .button :global(.icon) {
+      display: none;
     }
+  }
+
+  .hand p {
+    margin-block-start: var(--space-3);
   }
 
   @media (max-width: 899px), (max-height: 540px) {
@@ -47,22 +86,12 @@ const { lang } = Astro.props
   }
 
   @media (pointer: coarse) {
-    .for-pc {
+    .actions {
       display: none;
     }
 
-    .to-pc {
-      display: inline-flex;
-    }
-
-    .for-screen {
-      background: var(--accent);
-      color: var(--accent-ink);
-    }
-
-    .actions :global(.button) {
-      flex: 1 0 auto;
-      padding-inline: var(--space-3);
+    .hand {
+      display: block;
     }
   }
 </style>

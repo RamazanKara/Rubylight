@@ -1,0 +1,111 @@
+---
+/** One sheet of paper of the front page after the black part. The sheets lie on top of each other like those of the sky over
+ *  the house, and each one is a step lighter and warmer than the one before it: by night they lead from the dark to the
+ *  dawn, by day from the morning's blue to its cream. Whatever is on a sheet takes its colours from here. */
+import Torn from '@/components/Torn.astro'
+
+interface Props {
+  /** 1 comes right after the black part, 7 right before the morning. */
+  step: 1 | 2 | 3 | 4 | 5 | 6 | 7
+}
+const { step } = Astro.props
+---
+
+<div class="leaf" data-leaf={step}>
+  {step === 1 && <div class="black" aria-hidden="true"><Torn seed={4} /></div>}
+  <slot />
+  <Torn seed={step * 5 + 2} />
+</div>
+
+<style is:global>
+  /* a sheet's colours: for what is on it, and for the page's bar while it lies over it (scripts/home/bar.ts) */
+  [data-leaf] {
+    --bg: color-mix(in srgb, var(--noon) calc(var(--day) * 100%), var(--night));
+    --ink-2: color-mix(in srgb, var(--ink) 84%, var(--bg));
+    --muted: color-mix(in srgb, var(--ink) 74%, var(--bg));
+    --line: color-mix(in srgb, var(--ink) 15%, transparent);
+    --line-strong: color-mix(in srgb, var(--ink) 48%, transparent);
+    --panel: color-mix(in srgb, #fff calc(6% + 58% * var(--day)), var(--bg));
+    --control: color-mix(in srgb, #fff calc(11% + 47% * var(--day)), var(--bg));
+    --control-hover: color-mix(in srgb, #fff calc(19% + 65% * var(--day)), var(--bg));
+  }
+
+  [data-leaf='1'] {
+    --step: 1;
+    --night: #120f1d;
+    --noon: #dbe6f4;
+  }
+
+  [data-leaf='2'] {
+    --step: 2;
+    --night: #1a152c;
+    --noon: #dfe2f3;
+  }
+
+  [data-leaf='3'] {
+    --step: 3;
+    --night: #241c3b;
+    --noon: #e8e1f0;
+  }
+
+  [data-leaf='4'] {
+    --step: 4;
+    --night: #32264b;
+    --noon: #f0dfe8;
+  }
+
+  [data-leaf='5'] {
+    --step: 5;
+    --night: #432f58;
+    --noon: #f6dee0;
+  }
+
+  [data-leaf='6'] {
+    --step: 6;
+    --night: #553c60;
+    --noon: #fae4da;
+  }
+
+  [data-leaf='7'] {
+    --step: 7;
+    --night: #69495f;
+    --noon: #fdeedd;
+  }
+</style>
+
+<style>
+  .leaf {
+    --paper: var(--bg);
+    --tear: clamp(28px, 4.500vw, 76px);
+    position: relative;
+    z-index: calc(8 - var(--step));
+    color: var(--ink-2);
+    /* the paper's grain (Home.astro), faint */
+    background:
+      linear-gradient(color-mix(in srgb, var(--bg) 80%, transparent) 0 0),
+      var(--grain) 0 0 / 220px,
+      var(--bg);
+    background-blend-mode: normal, soft-light;
+  }
+
+  /* from what is on one sheet to what is on the next it is --section, with the tear in between */
+  .leaf > :global(.section) {
+    padding-block: calc(var(--section) * 0.62) calc(var(--section) * 0.38);
+    background: none;
+  }
+
+  /* by day the black part has a torn edge of its own (One.astro); by night this is it */
+  .black {
+    --paper: #0b0a0e;
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 1;
+    opacity: calc(1 - var(--day));
+  }
+
+  @media (max-width: 559px), (max-aspect-ratio: 1/1) {
+    .black {
+      display: none; /* the picture's own sheet ends here */
+    }
+  }
+</style>

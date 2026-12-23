@@ -1,0 +1,252 @@
+---
+/** One little room, opened large: its film, what one gets, and where to go on. The walls (Wall.astro) open it with room.ts,
+ *  which brings everything from the room that was pressed. One is enough for all walls of a page. */
+import Icon from '@/components/Icon.astro'
+import type { Lang } from '@/i18n/routes.ts'
+import { room } from './room-text.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+---
+
+<dialog class="opened-room" aria-labelledby="room-name" data-room>
+  <div class="card" data-card>
+    <button class="film" type="button" aria-label={room.again[lang]} data-film></button>
+    <div class="words" data-words>
+      <p class="fine" data-where></p>
+      <h2 class="headline" id="room-name" tabindex="-1" data-name></h2>
+      <div data-about></div>
+    </div>
+    <div class="ways">
+      <button class="way" type="button" data-step="-1"><Icon name="right" class="back" /><span class="hush">{room.back[lang]}: </span><span data-neighbor></span></button>
+      <button class="way" type="button" data-step="1"><span class="hush">{room.on[lang]}: </span><span data-neighbor></span><Icon name="right" /></button>
+    </div>
+    <button class="shut" type="button" aria-label={room.close[lang]} data-shut><Icon name="cross" size={24} /></button>
+  </div>
+</dialog>
+
+<script>
+  import './room.ts'
+</script>
+
+<style is:global>
+  /* the room comes out of its wall with a card at its side, both cut from the same sheet */
+  .opened-room {
+    --card: color-mix(in srgb, #dcdbd9 calc(var(--day) * 100%), #4a4d7d);
+    --bg: var(--card);
+    --ink-2: color-mix(in srgb, var(--ink) 88%, var(--card));
+    --muted: color-mix(in srgb, var(--ink) 80%, var(--card));
+    --line: color-mix(in srgb, var(--ink) 18%, transparent);
+    --line-strong: color-mix(in srgb, var(--ink) 48%, transparent);
+    --control: color-mix(in srgb, #fff calc(12% + 38% * var(--day)), var(--card));
+    --control-hover: color-mix(in srgb, #fff calc(20% + 60% * var(--day)), var(--card));
+    inline-size: min(74rem, 100vw - 2 * var(--gutter));
+    max-inline-size: none;
+    max-block-size: min(100dvh - 2 * var(--space-4), 54rem);
+    margin: auto;
+    padding: 0;
+    overflow: visible;
+    border: 0;
+    background: none;
+    color: var(--ink-2);
+  }
+
+  .opened-room::backdrop {
+    background: rgb(9 7 14 / 78%);
+    transition: opacity 0.26s var(--ease-standard);
+
+    @starting-style {
+      opacity: 0;
+    }
+  }
+
+  .opened-room.leaving::backdrop {
+    opacity: 0;
+  }
+
+  .opened-room > .card {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1.24fr) minmax(0, 1fr);
+    grid-template-rows: 1fr auto;
+    column-gap: clamp(20px, 2.6vw, 48px);
+    max-block-size: inherit;
+    overflow: auto;
+    border-radius: 3px;
+    background:
+      linear-gradient(color-mix(in srgb, var(--card) 80%, transparent) 0 0),
+      url('@/assets/paper.webp') 0 0 / 220px,
+      var(--card);
+    background-blend-mode: normal, soft-light;
+    box-shadow: var(--sheet-high);
+    overscroll-behavior: contain;
+  }
+
+  .opened-room .film {
+    --sharp: block;
+    align-self: start;
+    display: block;
+    cursor: pointer;
+  }
+
+  .opened-room .words {
+    align-self: center;
+    display: grid;
+    gap: var(--space-4);
+    padding: var(--space-6) var(--space-7) var(--space-4) 0;
+  }
+
+  @media (max-width: 1199px) {
+    .opened-room .words {
+      padding: var(--space-5) var(--space-6) var(--space-3) 0;
+    }
+  }
+
+  .opened-room .words > [data-about] > * + * {
+    margin-block-start: var(--space-4);
+  }
+
+  .opened-room h2 {
+    font-size: var(--text-2xl);
+    line-height: 1.12;
+  }
+
+  .opened-room h2:focus {
+    outline: none;
+  }
+
+  /* on the board below both, where the wall has the rooms' names */
+  .opened-room .ways {
+    grid-column: 1 / -1;
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-4);
+  }
+
+  .opened-room .way {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-block-size: var(--control-height);
+    padding-inline: var(--space-3);
+    border-radius: calc(var(--control-height) / 2);
+    color: var(--ink);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+    text-align: start;
+    transition: background-color var(--duration-fast) var(--ease-standard);
+  }
+
+  .opened-room .way .icon {
+    transition: translate var(--duration-fast) var(--ease-standard);
+  }
+
+  .opened-room .way .icon.back {
+    rotate: 180deg;
+  }
+
+  .opened-room .shut {
+    position: absolute;
+    inset-block-start: var(--space-3);
+    inset-inline-end: var(--space-3);
+    display: grid;
+    place-items: center;
+    inline-size: 44px;
+    block-size: 44px;
+    border-radius: 50%;
+    background: var(--control);
+    color: var(--ink);
+    transition: background-color var(--duration-fast) var(--ease-standard);
+  }
+
+  .opened-room .shut:focus-visible,
+  .opened-room .way:focus-visible {
+    border-radius: calc(var(--control-height) / 2);
+  }
+
+  @media (hover: hover) {
+    .opened-room .way:hover {
+      background: var(--control);
+    }
+
+    .opened-room .way:hover .icon {
+      translate: 2px;
+    }
+
+    .opened-room .way:hover .icon.back {
+      translate: -2px;
+    }
+
+    .opened-room .shut:hover {
+      background: var(--control-hover);
+    }
+  }
+
+  @media (max-height: 540px) {
+    .opened-room h2 {
+      font-size: var(--text-xl);
+    }
+
+    .opened-room .lead {
+      font-size: var(--text-md);
+      line-height: var(--leading);
+    }
+
+    .opened-room .words {
+      gap: var(--space-2);
+      padding-block: var(--space-4) var(--space-2);
+    }
+  }
+
+  /* on a phone it fills the window: the film above, the words below, and the ways under one's thumb */
+  @media (max-width: 899px) and (max-aspect-ratio: 1/1) {
+    .opened-room {
+      inline-size: 100vw;
+      block-size: 100dvh;
+      max-block-size: none;
+    }
+
+    .opened-room > .card {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto 1fr auto;
+      block-size: 100%;
+      border-radius: 0;
+    }
+
+    .opened-room .words {
+      align-self: start;
+      padding: var(--space-5) var(--gutter);
+    }
+
+    .opened-room .ways {
+      position: sticky;
+      inset-block-end: 0;
+      grid-column: auto;
+      display: grid;
+      grid-template-columns: fit-content(50%) 1fr;
+      padding: var(--space-2) var(--space-2) max(var(--space-2), env(safe-area-inset-bottom));
+      border-block-start: 1px solid var(--line);
+      background: var(--card);
+    }
+
+    .opened-room .way {
+      min-block-size: 48px;
+    }
+
+    .opened-room .way:last-child {
+      justify-self: end;
+      text-align: end;
+    }
+
+    .opened-room .shut {
+      position: fixed;
+      inset-block-start: max(12px, env(safe-area-inset-top));
+      inset-inline-end: 12px;
+      inline-size: 48px;
+      block-size: 48px;
+    }
+  }
+</style>

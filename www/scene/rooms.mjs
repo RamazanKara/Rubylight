@@ -1,5 +1,5 @@
-/** Takes the pictures of single rooms for /works/ and /nightjar/ from the paper house: by night and by day, with the
- *  screen on and off.
+/** Takes the pictures of single rooms for /works/, /pc/ and /nightjar/ from the paper house: by night and by day, and those
+ *  for /nightjar/ with the screen off as well.
  *
  *    SITE=http://127.0.0.1:4321 node scene/rooms.mjs             all of them, about a minute
  *    SITE=… node scene/rooms.mjs tv desk                         only some
@@ -10,8 +10,8 @@ import { mkdirSync } from 'node:fs'
 import { at, close, empty, save } from './camera.mjs'
 
 /** place: a view of the stage; area: where that view's box lies in the picture (left, right, bottom, top); screens: which
- *  ones play; there: who is in the room; moon: where it hangs, from the lower left, 0 to 1; glow: how much more light a
- *  screen gives; always: there is no picture with the screen off */
+ *  ones play; there: who is in the room; moon: where it hangs, from the lower left, 0 to 1, and how large it is; glow: how
+ *  much more light a screen gives; always: there is no picture with the screen off */
 const four = [1280, 960]
 /** From outside one doesn't see the small screens, so what they light is brighter than it would be. */
 const glow = { handheld: 3.2, laptop: 9 }
@@ -19,14 +19,14 @@ const rooms = {
   tv: { place: 'living', screens: ['tv'], there: ['in living'], area: [0.2, 0.9, 0.1, 0.86], size: four },
   // the Nightjar page shows this one without its left quarter, so the hands stay on the right of that
   handheld: { place: 'bed', screens: ['handheld'], there: ['in bed'], area: [0.3, 0.98, 0.06, 0.8], size: four },
-  phone: { place: 'train', screens: ['train'], there: [], area: [0.26, 0.64, 0.1, 0.68], moon: [0.2, 0.7], size: four },
-  laptop: { place: 'cabin', screens: ['cabin'], there: [], area: [0.3, 0.88, 0.08, 0.94], moon: [0.2, 0.86], size: four },
+  phone: { place: 'train', screens: ['train'], there: [], area: [0.26, 0.64, 0.1, 0.68], always: true, moon: [0.2, 0.7], size: four },
+  laptop: { place: 'cabin', screens: ['cabin'], there: [], area: [0.3, 0.88, 0.08, 0.94], always: true, moon: [0.2, 0.86], size: four },
   desk: { place: 'study', screens: ['monitor'], there: ['in study'], area: [0.14, 0.94, 0.08, 0.92], always: true, size: four },
   // the top of /pc/: the PC in the attic, and the same game in every room; beside its words, and above them on a phone
   pc: { place: 'house', screens: ['monitor', 'tv', 'handheld', 'laptop'], there: ['in study', 'in living', 'in bed', 'in kitchen'], area: [0.585, 0.905, 0.05, 0.93], always: true, moon: [0.938, 0.77], glow, size: [2400, 1350] },
+  // for a very wide window: the house stands beside the words in its middle, and the valley goes on to both sides
+  'pc-wide': { place: 'house', screens: ['monitor', 'tv', 'handheld', 'laptop'], there: ['in study', 'in living', 'in bed', 'in kitchen'], area: [0.51, 0.636, 0.05, 0.93], always: true, moon: [0.656, 0.77, 0.0071], glow, size: [5400, 1200] },
   'pc-tall': { place: 'house', screens: ['monitor', 'tv', 'handheld', 'laptop'], there: ['in study', 'in living', 'in bed', 'in kitchen'], area: [0.14, 0.86, 0.06, 0.9], always: true, moon: [0.88, 0.8], glow, size: [1080, 1200] },
-  // as on the home page: the game is on the TV, so nobody sits at the PC and its monitor is dark
-  house: { place: 'house', screens: ['tv'], there: ['in living'], area: [0.36, 0.64, 0.04, 0.94], always: true, moon: [0.16, 0.8], size: [1920, 840] },
 }
 const only = process.argv.slice(2)
 const folder = at('../src/components/works/rooms/')
@@ -45,7 +45,7 @@ try {
     const { file } = world.stage
     const names = Object.keys(file.screens)
     for (let i = 0; i < 400 && !(world.ready() && game.ready()); i++) await new Promise((done) => setTimeout(done, 16))
-    window.take = ({ place, screens, there, area, size, moon = [0.3, 0.84], glow = {} }, day, on) => {
+    window.take = ({ place, screens, there, area, size, moon: [x, y, large = 0.018] = [0.3, 0.84], glow = {} }, day, on) => {
       // drawn at twice the size: smoother edges
       ;[canvas.width, canvas.height] = size.map((n) => n * 2)
       const aspect = canvas.height / canvas.width
@@ -58,7 +58,7 @@ try {
         shows: Object.fromEntries(names.map((name) => [name, { play: lit.includes(name) ? 1 : 0, idle: 0 }])),
         there: Object.fromEntries(there.map((guest) => [guest, 1])),
         screens: light,
-        moon: hung(lens, aspect, [...moon, 0.018]),
+        moon: hung(lens, aspect, [x, y, large]),
       }
       const pictures = { game: game.texture, wide: game.width, home: game.texture, parts: {}, sheen: [0.02, 0.012, 0.01] }
       for (let i = 0; i < 3; i++) {

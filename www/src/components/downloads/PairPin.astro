@@ -10,7 +10,7 @@ const { t } = Astro.props
 const digits = ['5', '0', '8', '2']
 ---
 
-<Scene label={t.pin.picture} hour={6}>
+<Scene label={t.pin.picture} hour={5}>
   <div class="pin">
     <div class="tv">
       <div class="view"><span>{t.screen.pin}</span><b>{digits.map((digit) => <i>{digit}</i>)}</b></div>
@@ -109,5 +109,16 @@ const digits = ['5', '0', '8', '2']
     background: var(--ink);
     color: var(--bg);
     font-weight: var(--weight-semibold);
+  }
+
+  @media (max-width: 380px) {
+    .field {
+      gap: 0.4em;
+      padding-inline: 6px;
+    }
+
+    .go {
+      padding-inline: 14px;
+    }
   }
 </style>

@@ -4,7 +4,7 @@
  *  on phones and with screen readers like any other list. Every change is told to the page: onChoice() in
  *  src/lib/choice.ts. What is put between the tags comes after the answer, and links in it take the choice along. */
 import Icon from '@/components/Icon.astro'
-import { type Answer, cards, devices, places, sentence } from '@/data/works.ts'
+import { type Answer, cards, devices, places, sentence, unbroken } from '@/data/works.ts'
 import type { Lang } from '@/i18n/routes.ts'
 import { together } from '@/lib/choice.ts'
 import Mark from './Mark.astro'
@@ -22,19 +22,18 @@ const [before, between, after] = sentence[lang]
 const first = { card: cards[0] as Answer, screen: devices[0] as Answer }
 const half = (one: Answer) => ({ id: one.id, result: one.result, verdict: one.verdict?.[lang] })
 const answer = together(half(first.card), half(first.screen), lang)
-/** Words of the sentence stay whole: no line ends in the middle of „LG-Fernseher“, and none begins with the full stop,
- *  which therefore belongs to the last choice. */
+/** No line begins with the arrow or the full stop, which therefore belongs to the last choice. */
 const joiner = '\u2060'
-const said = (one: Answer) => one.inline[lang].replaceAll('-', `-${joiner}`)
+const said = (one: Answer) => unbroken(one.inline[lang])
 const [stop, end] = after.startsWith(' ') ? ['', after] : [after, '']
-const groups = places.map((place) => ({ name: place.name[lang], devices: devices.filter((device) => place.screens.includes(device.screen)) }))
+const groups = places.map((place) => ({ id: place.id, name: place.name[lang], devices: devices.filter((device) => place.screens.includes(device.screen)) }))
 ---
 
 <div class="choice" data-choice data-address={address ? '' : undefined}>
-  <p class="sentence">{before}<span class="pick"><span class="said" aria-hidden="true"><span data-said="card">{said(first.card)}</span>{joiner}<Icon name="chevron" /></span><select data-half="card" aria-label={t.card} autocomplete="off">{cards.map((one) => <option value={one.id} selected={one === first.card} data-inline={said(one)} data-result={one.result} data-verdict={one.verdict?.[lang]}>{(one.option ?? one.name)[lang]}</option>)}</select></span>{between}<span class="pick"><span class="said" aria-hidden="true"><span data-said="screen">{said(first.screen)}</span>{joiner}<Icon name="chevron" />{stop && <span class="stop">{joiner}{stop}</span>}</span><select data-half="screen" aria-label={t.screen} autocomplete="off">{groups.map((group) => <optgroup label={group.name}>{group.devices.map((one) => <option value={one.id} selected={one === first.screen} data-inline={said(one)} data-result={one.result} data-verdict={one.verdict?.[lang]} data-lights={one.screen}>{(one.option ?? one.name)[lang]}</option>)}</optgroup>)}</select></span>{end}</p>
+  <p class="sentence">{before}<span class="pick"><span class="said" aria-hidden="true"><span data-said="card">{said(first.card)}</span>{joiner}<Icon name="chevron" /></span><select data-half="card" aria-label={t.card} autocomplete="off">{cards.map((one) => <option value={one.id} selected={one === first.card} data-inline={said(one)} data-result={one.result} data-verdict={one.verdict?.[lang]}>{(one.option ?? one.name)[lang]}</option>)}</select></span>{between}<span class="pick"><span class="said" aria-hidden="true"><span data-said="screen">{said(first.screen)}</span>{joiner}<Icon name="chevron" />{stop && <span class="stop">{joiner}{stop}</span>}</span><select data-half="screen" aria-label={t.screen} autocomplete="off">{groups.map((group) => <optgroup label={group.name} data-place={group.id}>{group.devices.map((one) => <option value={one.id} selected={one === first.screen} data-inline={said(one)} data-result={one.result} data-verdict={one.verdict?.[lang]} data-lights={one.screen}>{(one.option ?? one.name)[lang]}</option>)}</optgroup>)}</select></span>{end}</p>
   <p class="noticed" data-noticed hidden>{t.guess}<b data-card-name></b>. {t.stays}<span data-second hidden> {t.second}</span></p>
   <div class="answer">
-    <p class="outcome" data-outcome data-result={answer.result}><Mark result="yes" strong /><Mark result="steps" strong /><Mark result="no" strong /><span data-text aria-live="polite">{answer.text}.</span></p>
+    <p class="outcome" data-outcome data-result={answer.result}><Mark result="yes" strong /><Mark result="way" strong /><span data-text aria-live="polite">{answer.text}.</span></p>
     <slot />
   </div>
 </div>
@@ -66,7 +65,15 @@ const groups = places.map((place) => ({ name: place.name[lang], devices: devices
       tell({ card: card.value, screen: screen.value, lights: screen.dataset['lights'] ?? '', result, known })
     }
 
-    const screen = known.screen ?? guessScreen()
+    /** Whoever comes for the TV, by /works/#on-the-tv, gets the first one, unless it is a TV they are reading this on. */
+    function meant(): string | undefined {
+      const own = guessScreen()
+      const place = [...lists.screen.querySelectorAll('optgroup')].find((group) => location.hash === `#${group.dataset['place']}`)
+      const there = [...(place?.querySelectorAll('option') ?? [])].map((option) => option.value)
+      return own && (!there.length || there.includes(own)) ? own : there[0]
+    }
+
+    const screen = known.screen ?? meant()
     if (known.card) lists.card.value = known.card
     if (screen) lists.screen.value = screen
     show()
@@ -113,6 +120,13 @@ const groups = places.map((place) => ({ name: place.name[lang], devices: devices
     line-height: 1.42;
     letter-spacing: -0.015em;
     text-wrap: balance;
+  }
+
+  /* a short device leaves the second line empty, and nothing below jumps */
+  @media (min-width: 1101px) {
+    .sentence {
+      min-block-size: 2lh;
+    }
   }
 
   .pick {
@@ -200,8 +214,7 @@ const groups = places.map((place) => ({ name: place.name[lang], devices: devices
   }
 
   .outcome[data-result='yes'] > :global(.is-yes),
-  .outcome[data-result='steps'] > :global(.is-steps),
-  .outcome[data-result='no'] > :global(.is-no) {
+  .outcome[data-result='way'] > :global(.is-way) {
     display: block;
   }
 

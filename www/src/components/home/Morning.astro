@@ -33,6 +33,8 @@ const setup = pick(releases, 'setup')
 
 <style>
   .end {
+    position: relative;
+    z-index: 0; /* below the last sheet's edge */
     display: grid;
     min-block-size: 145svh;
     background: var(--sky-low);
@@ -58,19 +60,21 @@ const setup = pick(releases, 'setup')
     inset-block-start: 0;
     z-index: 1;
     display: grid;
-    align-items: center;
+    align-items: start;
     block-size: 100svh;
-    padding-block-start: var(--head);
+    padding-block-start: 46svh; /* right below the sky's last tear, which hangs there in every wide window (engine/sky.ts) */
     pointer-events: none;
   }
 
-  /* the words come with the light (scripts/home/dawn.ts); without the script it is day */
+  /* the words come as soon as the sky behind them is light enough (scripts/home/dawn.ts); without the script it is day */
   .words {
     --control: rgb(255 255 255 / 72%);
     --control-hover: rgb(255 255 255 / 92%);
     pointer-events: auto;
     inline-size: clamp(22rem, 46%, 34rem);
-    opacity: calc((var(--light, 1) - 0.55) / 0.4);
+    opacity: calc((var(--light, 1) - 0.74) * 1000);
+    /* they come slowly, and are gone at once when one goes back into the night */
+    transition: opacity calc(0.1s + 0.3s * clamp(0, (var(--light, 1) - 0.74) * 1000, 1)) var(--ease-standard);
   }
 
   .words > * + * {
@@ -87,13 +91,36 @@ const setup = pick(releases, 'setup')
     }
   }
 
+  /* a phone held sideways: all of it has to fit below the tear */
+  @media (max-height: 540px) {
+    .words {
+      inline-size: 58%;
+    }
+
+    .words > * + *,
+    .words :global(.hand) {
+      margin-block-start: var(--space-2);
+    }
+
+    .words :global(.hand p) {
+      display: none;
+    }
+
+    .lead {
+      max-inline-size: none;
+    }
+  }
+
   @media (max-width: 559px), (max-aspect-ratio: 1/1) {
     .wrap {
-      align-items: start;
-      padding-block-start: calc(var(--space-6) + var(--space-3)); /* clear of the torn edge */
+      padding-block-start: calc(var(--space-6) + var(--space-3)); /* clear of the torn edge, and in the sky's first sheet */
     }
 
     .words {
+      /* on the blue of the first sheet */
+      --ink-2: color-mix(in srgb, var(--ink) 90%, #a6c8ee);
+      --muted: color-mix(in srgb, var(--ink) 86%, #a6c8ee);
+      color: var(--ink-2);
       inline-size: 100%;
       max-inline-size: 34rem;
     }

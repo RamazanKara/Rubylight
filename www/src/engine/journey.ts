@@ -1,6 +1,7 @@
 /** The journey through the paper world: a row of stops, and what is between them. The page says where on the way the
  *  visitor is; the picture follows smoothly, never faster than the bird can fly, and takes the short way if somebody jumps. */
 
+import type { Hills } from './far.ts'
 import { type Air, Flight, type Start, arrived, arriving, folded, gone, leaving, natural, waiting } from './flight.ts'
 import { type Area, type Hook, type Lens, type View, doors, fit, hung, travel } from './lens.ts'
 import { type Vec3, clamp, follow, mix, scale, step } from './math.ts'
@@ -70,9 +71,12 @@ export class Journey {
   private readonly flight = new Flight()
   private before: Lens = still
   private speed: Lens = still
-  private moon: Hook = [0.3, 0.8, 0.017]
+  /** Where the moon hangs now, and how far it has been pulled down, as a share of the window's height. */
+  moon: Hook = [0.3, 0.8, 0.017]
+  tug = 0
   private light: Levels = {}
   private there: Levels = {}
+  private hills: Hills = { much: 0, lit: 0, train: 0, middle: yonder.middle }
   private work = 0
   private flying = false
   /** The screen the bird is on its way to. */
@@ -276,6 +280,16 @@ export class Journey {
       sheets.push({ ...far, wide: far.wide * light.cabin })
     }
 
+    // around that window stands a friend's house, where the PC's own screen plays as well, or the train
+    const { hills } = this
+    const goes = leap ? b : (a as Stop)
+    const far = goes.outside && goes.on.includes('cabin')
+    const train = goes.on.includes('monitor') ? 0 : 1
+    if (far && (hills.much < 0.03 || !dt)) hills.train = train
+    const much = far && hills.train === train ? 1 : 0
+    hills.much = dt ? follow(hills.much, much, 3.4, dt) : much
+    hills.lit = flies ? 0 : (light.cabin ?? 0)
+
     const rooms: Moment['screens'] = {}
     const room = (s: Screen) => this.file.rooms[this.panels[s].room] as Room
     const outside = mix(leap ? 0 : a?.outside ? 1 : 0, b.outside ? 1 : 0, h)
@@ -298,7 +312,8 @@ export class Journey {
       lens, shows, sheets, veil, time, day, there: people, screens: rooms, ride: this.ride,
       ruby: 1 + (hands ? 0.9 * Math.sin(Math.PI * clamp(h / 0.45)) : 0),
       turn: 0.35 + 0.5 * Math.sin(time * 0.25),
-      moon: hung(lens, this.aspect, moon),
+      ...(hills.much > 0.01 && { hills }),
+      moon: hung(lens, this.aspect, [moon[0], moon[1] - this.tug, moon[2]]),
     }
   }
 

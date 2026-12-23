@@ -40,11 +40,25 @@ const { title } = Astro.props
   .fold > summary svg {
     flex: none;
     color: var(--muted);
-    transition: rotate var(--duration-base) var(--ease-standard);
+    transition:
+      rotate var(--duration-base) var(--ease-standard),
+      translate var(--duration-base) var(--ease-standard),
+      color var(--duration-fast) var(--ease-standard);
   }
 
   .fold[open] > summary svg {
     rotate: 180deg;
+  }
+
+  @media (hover: hover) {
+    .fold > summary:hover svg {
+      color: var(--ink);
+      translate: 0 3px;
+    }
+
+    .fold[open] > summary:hover svg {
+      translate: 0 -3px;
+    }
   }
 
   .fold::details-content {

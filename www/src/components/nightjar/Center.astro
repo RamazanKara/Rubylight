@@ -1,8 +1,19 @@
 ---
-/** The Control Center over the running game, its eight sections, and how it opens on each device. */
+/** The Control Center over the running game. The little racing game of this site drives in a handheld, the menu slides over
+ *  it, and each of its eight areas opens the page it has in the app. On a phone there's no drawn device: there the phone
+ *  itself is one. Without scripts the menu is open and the game stands still. */
+import { Image } from 'astro:assets'
+import wide from '@/assets/play-wide.webp'
+import Fold from '@/components/Fold.astro'
+import { stage } from '@/components/home/text.ts'
+import Icon from '@/components/Icon.astro'
+import { shotOf } from '@/data/shots.ts'
 import type { Lang } from '@/i18n/routes.ts'
+import { areas } from './center/app.ts'
+import Keys from './center/Keys.astro'
+import Menu from './center/Menu.astro'
 import Frame from './Frame.astro'
-import { words } from './text.ts'
+import { type Opening, words } from './text.ts'
 
 interface Props {
   lang: Lang
@@ -11,101 +22,242 @@ const { lang } = Astro.props
 const t = words[lang].center
 ---
 
-<section class="center" aria-labelledby="center-title">
-  <div class="stage">
-    <figure>
-      <Frame shot="handheld-center" lang={lang} sizes="(min-width: 1000px) 50vw, 66vw" />
-      <figcaption class="fine">{words[lang].pictures.game}</figcaption>
-    </figure>
+<section class="center" id="center" aria-labelledby="center-title" data-center>
+  <div class="wrap">
     <div class="text">
       <h2 class="headline" id="center-title">{t.title.map((line) => <span>{line} </span>)}</h2>
-      <p class="lead">{t.lead}</p>
-      <p>{t.ways}</p>
+      <div>
+        <p class="lead">{t.lead}</p>
+        <div class="press"><Keys lang={lang} /></div>
+      </div>
     </div>
   </div>
 
+  <div class="wrap stage">
+    <Frame device="handheld">
+      <div class="game" data-game role="img" aria-label={shotOf('handheld-center').alt[lang]}>
+        <Image src={wide} alt="" widths={[960, 1440, 2160]} sizes="(min-width: 1000px) 90vw, (min-width: 600px) 130vw, 170vw" loading="lazy" />
+        <canvas data-canvas aria-hidden="true"></canvas>
+      </div>
+      <div class="press below in-the-dark"><Keys lang={lang} /></div>
+      <Menu lang={lang} />
+      <button type="button" class="hold" data-hold hidden aria-label={stage.pause[lang]} data-go={stage.go[lang]} data-pause={stage.pause[lang]}><Icon name="pause" size={18} class="moving" /><Icon name="play" size={18} class="still" /></button>
+    </Frame>
+  </div>
+
   <div class="wrap">
-    <ul class="sections" role="list">
-      {t.sections.map(([name, line]) => <li><b>{name}</b> <span>{line}</span></li>)}
+    <ul class="areas" role="list">
+      {areas.map(({ id, name: [, en, de] }, i) => <li class:list={{ now: i === 0 }} data-area={id}><button type="button" aria-controls={`cc-${id}-page`}><b>{lang === 'de' ? de : en}</b> <span>{t.sections[i]}</span></button></li>)}
     </ul>
-    <div class="open">
-      <h3 class="subhead">{t.open}</h3>
-      <dl>
-        {
-          t.openings.map(({ on, ways, hold }) => (
-            <div>
-              <dt>{on}</dt>
-              <dd>
-                {ways.map((keys, i) => (
-                  <>
-                    {i > 0 && <span class="or"> {t.or} </span>}
-                    <span class="keys">{keys.map((key, k) => <>{k > 0 && <span class="plus">+</span>}<kbd>{key}</kbd></>)}</span>
-                  </>
-                ))}
-                {hold && <span class="or"> {t.hold}</span>}
-              </dd>
-            </div>
-          ))
-        }
-      </dl>
-      <p class="fine">{t.guide}</p>
+    <div class="after">
+      <p>{t.ways}</p>
+      <div class="every">
+        <Fold title={t.every}>
+          <dl>
+            {
+              t.openings.map(({ on, ways, hold }: Opening) => (
+                <div>
+                  <dt>{on}</dt>
+                  <dd>
+                    {ways.map((keys, i) => <>{i > 0 && <span class="or"> {t.or} </span>}<span class="combo">{keys.map((key) => <kbd>{key}</kbd>)}</span></>)}
+                    {hold && <span class="or"> {t.hold}</span>}
+                  </dd>
+                </div>
+              ))
+            }
+          </dl>
+          <p>{t.guide}</p>
+        </Fold>
+      </div>
     </div>
   </div>
 </section>
 
+<script>
+  import './center/center.ts'
+</script>
+
 <style>
   .center {
-    overflow: clip;
     padding-block-end: var(--section);
   }
 
-  .stage {
+  .text {
     display: grid;
-    gap: var(--space-6);
-    padding-inline: var(--gutter);
-  }
-
-  figcaption {
-    margin-block-start: var(--space-4);
-    color: var(--ink-2);
+    gap: var(--space-5) var(--space-7);
   }
 
   h2 span {
     display: block;
   }
 
-  .text > * + * {
-    margin-block-start: var(--space-5);
-  }
-
   .lead {
     color: var(--ink);
   }
 
-  .sections {
+  .press {
+    margin-block-start: var(--space-5);
+  }
+
+  .below {
+    display: none;
+  }
+
+  .combo {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: var(--space-1-5);
+  }
+
+  .or {
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+
+  /* ---- the picture ---- */
+
+  .stage {
+    margin-block: var(--stack) clamp(24px, 3vw, 40px);
+  }
+
+  .stage :global(.glass) {
+    --dp: calc(100cqi / 853);
+
+    container-type: inline-size;
+    aspect-ratio: 853 / 480;
+  }
+
+  .game,
+  .game :global(img),
+  canvas {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+  }
+
+  .game :global(img) {
+    object-fit: cover;
+  }
+
+  canvas {
+    opacity: 0;
+    transition: opacity 0.5s var(--ease-standard);
+  }
+
+  .stage :global(.live) canvas {
+    opacity: 1;
+  }
+
+  /* The picture gets a little darker below the open menu, as in the app. */
+  .game::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--media-black);
+    opacity: 0.35;
+    transition: opacity var(--duration-slow) var(--ease-standard);
+  }
+
+  .stage :global(.menu) {
+    --dp: calc(100cqi / 853);
+
+    transition:
+      translate 420ms var(--ease-enter),
+      visibility 0s;
+  }
+
+  :global(html.js) .stage :global(.menu:not(.open)) {
+    visibility: hidden;
+    translate: calc(100% + 24 * var(--dp)) 0;
+    transition:
+      translate var(--duration-slow) var(--ease-exit),
+      visibility 0s var(--duration-slow);
+  }
+
+  :global(html.js) .stage :global(.glass:not(:has(.menu.open))) .game::after {
+    opacity: 0;
+  }
+
+  .hold {
+    position: absolute;
+    inset: auto auto var(--space-3) var(--space-3);
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: var(--space-5) clamp(20px, 4vw, 32px);
-    margin-block-start: clamp(56px, 8vw, 112px);
+    place-items: center;
+    inline-size: 44px;
+    block-size: 44px;
+    border-radius: 50%;
+    background: var(--media-scrim);
+    color: var(--media-ink);
   }
 
-  .sections li {
+  .hold[hidden],
+  .hold:not(.on) :global(.still),
+  .hold.on :global(.moving) {
+    display: none;
+  }
+
+  @media (hover: hover) {
+    .hold:hover {
+      background: var(--media-panel);
+    }
+  }
+
+  /* ---- the eight areas ---- */
+
+  .areas {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-2);
+    margin-inline: calc(-1 * var(--space-4));
+  }
+
+  /* A button puts its words in the middle of its height; as a column they begin at the top, all in one line. */
+  .areas button {
+    display: flex;
+    flex-direction: column;
+    justify-content: start;
+    align-items: start;
+    inline-size: 100%;
+    block-size: 100%;
+    padding: var(--space-4);
+    border-radius: var(--radius-lg);
+    text-align: start;
     line-height: var(--leading-snug);
-    text-wrap: balance;
+    transition: background-color var(--duration-fast) var(--ease-standard);
   }
 
-  .sections b {
+  .areas b {
     display: block;
     margin-block-end: var(--space-1);
-    font-size: var(--subhead);
+    font-size: var(--text-lg);
     font-weight: var(--weight-bold);
     letter-spacing: var(--tracking-tight);
   }
 
-  .open {
+  :global(html.js) .areas .now button {
+    background: var(--panel);
+    box-shadow: var(--sheet);
+  }
+
+  @media (hover: hover) {
+    :global(html.js) .areas li:not(.now) button:hover {
+      background: var(--control);
+    }
+  }
+
+  .after {
     display: grid;
     gap: var(--space-5) var(--space-7);
-    margin-block-start: clamp(56px, 8vw, 112px);
+    margin-block-start: var(--space-6);
+  }
+
+  .after > p {
+    max-inline-size: 46ch;
+  }
+
+  .every :global(.fold) {
+    border-block-start: 1px solid var(--line);
   }
 
   dl > div {
@@ -131,71 +283,119 @@ const t = words[lang].center
     gap: var(--space-2);
   }
 
-  .keys {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-1-5);
-  }
-
-  .plus,
-  .or {
-    color: var(--muted);
-    font-size: var(--text-sm);
-  }
-
-  kbd {
-    display: inline-grid;
-    place-items: center;
-    min-inline-size: 36px;
-    min-block-size: 34px;
-    padding-inline: var(--space-3);
-    border-radius: var(--radius-sm);
-    background: var(--panel);
-    box-shadow: var(--sheet);
-    color: var(--ink);
-    font-family: var(--font);
-    font-size: var(--text-sm);
-    font-weight: var(--weight-semibold);
-  }
-
-  .open > .fine {
-    max-inline-size: 60ch;
-  }
-
-  @media (min-width: 620px) {
+  @media (min-width: 560px) {
     dl > div {
-      grid-template-columns: 11rem 1fr;
+      grid-template-columns: 9rem 1fr;
     }
   }
 
-  @media (min-width: 1000px) {
-    /* The picture runs off the page on the left; the menu in it sits on its right side. */
+  @media (min-width: 900px) {
+    .text,
+    .after {
+      grid-template-columns: 1fr minmax(0, 46ch);
+      align-items: end;
+    }
+
+    .after {
+      align-items: start;
+    }
+  }
+
+  /* No drawn device where the visitor holds one: the game takes the whole width of the window. */
+  @media (max-width: 999px) {
     .stage {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 25rem);
-      gap: clamp(40px, 5vw, 80px);
-      align-items: center;
-      padding-inline: 0 max(var(--gutter), calc((100vw - var(--wide)) / 2));
+      padding-inline: 0;
     }
 
-    figure {
-      margin-inline-start: -7vw;
+    .stage :global(.frame .body) {
+      padding: 0;
+      border-radius: 0;
+      background: none;
+      box-shadow: none;
     }
 
-    figcaption {
-      padding-inline-start: calc(7vw + max(var(--gutter), (100vw - var(--wide)) / 2));
+    .stage :global(.frame .body::before),
+    .stage :global(.frame .body::after) {
+      display: none;
     }
 
-    .sections {
-      grid-template-columns: repeat(4, 1fr);
+    .stage :global(.frame .glass) {
+      --dp: min(1px, calc((100svh - var(--head)) / 480));
+
+      aspect-ratio: auto;
+      block-size: calc(480 * var(--dp));
+      border-radius: 0;
+      box-shadow: none;
     }
 
-    .open {
-      grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+    .stage :global(.menu) {
+      --dp: min(1px, calc((100svh - var(--head)) / 480));
     }
 
-    .open > .fine {
-      grid-column: 2;
+    .hold {
+      inset-inline-start: var(--gutter);
+    }
+  }
+
+  @media (max-width: 899px) {
+    .areas {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  /* Upright, the game is at the top, and the menu rises from below over the keys that have called it. */
+  @media (max-width: 599px) {
+    .text .press {
+      display: none;
+    }
+
+    .stage :global(.frame .glass) {
+      --dp: calc(100vw / 412);
+
+      block-size: calc(66vw + 532 * var(--dp));
+      background: var(--media-black);
+    }
+
+    .stage :global(.menu) {
+      --dp: calc(100cqi / 412);
+    }
+
+    :global(html.js) .stage :global(.menu:not(.open)) {
+      translate: 0 calc(100% + 40 * var(--dp));
+    }
+
+    .game {
+      block-size: 78vw;
+      mask: linear-gradient(var(--mask-solid) 74%, transparent);
+    }
+
+    .below {
+      position: absolute;
+      inset: 78vw 0 auto;
+      display: block;
+      margin: var(--space-6) 0 0;
+      padding-inline: var(--gutter);
+    }
+
+    .hold {
+      inset: var(--space-3) var(--space-3) auto auto;
+    }
+
+    /* The eight names are in the menu itself, so only the line about the open one stands below it. */
+    :global(html.js) .areas {
+      grid-template-columns: minmax(0, 1fr);
+      margin: 0;
+    }
+
+    :global(html.js) .areas li:not(.now) {
+      display: none;
+    }
+
+    :global(html.js) .areas .now button {
+      padding: 0;
+      background: none;
+      box-shadow: none;
+      pointer-events: none;
     }
   }
 </style>

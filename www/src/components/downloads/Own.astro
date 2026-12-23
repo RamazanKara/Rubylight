@@ -1,0 +1,50 @@
+---
+/** What only some readers see: those who read the page on one of these devices. Visitor.astro says which one it is, before
+ *  anything is drawn. Without scripts, what's for 'unknown' stands there. */
+import type { Visitor } from './here.ts'
+
+interface Props {
+  who: readonly Visitor[]
+}
+---
+
+<div class="own" data-own={Astro.props.who.join(' ')}><slot /></div>
+
+<style is:global>
+  .own {
+    display: none;
+  }
+
+  html:not([data-visitor]) .own[data-own~='unknown'],
+  html[data-visitor='unknown'] .own[data-own~='unknown'],
+  html[data-visitor='windows'] .own[data-own~='windows'],
+  html[data-visitor='windows-arm'] .own[data-own~='windows-arm'],
+  html[data-visitor='mac'] .own[data-own~='mac'],
+  html[data-visitor='linux'] .own[data-own~='linux'],
+  html[data-visitor='steam-deck'] .own[data-own~='steam-deck'],
+  html[data-visitor='chromebook'] .own[data-own~='chromebook'],
+  html[data-visitor='android'] .own[data-own~='android'],
+  html[data-visitor='iphone'] .own[data-own~='iphone'],
+  html[data-visitor='ipad'] .own[data-own~='ipad'],
+  html[data-visitor='androidtv'] .own[data-own~='androidtv'],
+  html[data-visitor='firetv'] .own[data-own~='firetv'],
+  html[data-visitor='lgtv'] .own[data-own~='lgtv'],
+  html[data-visitor='samsungtv'] .own[data-own~='samsungtv'] {
+    display: contents;
+  }
+
+  /* A phone calls itself a phone; what is larger is "this device". Decided by the width, as a browser doesn't say it. */
+  .on-phone-only {
+    display: none;
+  }
+
+  @media (max-width: 599px) {
+    .on-phone-only {
+      display: inline;
+    }
+
+    .on-phone-only + .on-larger {
+      display: none;
+    }
+  }
+</style>

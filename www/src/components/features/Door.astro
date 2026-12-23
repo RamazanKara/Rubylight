@@ -1,0 +1,106 @@
+---
+/** One little room with its name and a line about it. All of it can be pressed, and room.ts opens it large (Room.astro);
+ *  what stands beside it then waits here, hidden. Without scripts the name leads to the list of features. */
+import Box from '@/components/Box.astro'
+import Icon from '@/components/Icon.astro'
+import More from '@/components/More.astro'
+import { feature } from '@/data/features.ts'
+import { roomOf } from '@/data/rooms.ts'
+import { type Lang, to } from '@/i18n/routes.ts'
+import { room as labels } from './room-text.ts'
+import { where } from './text.ts'
+
+interface Props {
+  lang: Lang
+  /** Whose pictures and words it has (data/rooms.ts). */
+  room: string
+  /** The feature it speaks of, where that is another one than the room's own; its words come along. */
+  of?: { feature: string; about: string }
+  /** A line of its own instead of the feature's. */
+  text?: string
+  /** With the address #room-<name>, once on a page. */
+  known?: boolean
+}
+const { lang, room, of, text, known = false } = Astro.props
+const about = feature(of?.feature ?? room)
+const { text: words, next } = roomOf(room)
+---
+
+<li class="door" id={known ? `room-${room}` : undefined} data-about-box data-room-of={room}>
+  <Box name={room} sharp />
+  <div class="about">
+    <h3><a href={to('features', lang, about.id)}>{about.name[lang]}</a></h3>
+    <p>{text ?? about.text[lang]}</p>
+    <Icon name="right" size={18} />
+  </div>
+  <div hidden data-more data-where={where(about, lang)}>
+    <p class="lead">{of?.about ?? words[lang]}</p>
+    <p>{next && !of ? <More href={to(next.route, lang, next.anchor)} text={next.text[lang]} lang={lang} /> : <More href={`/docs/${about.guide}`} text={labels.guide[lang]} lang={lang} />}</p>
+  </div>
+</li>
+
+<style>
+  .door {
+    --card: color-mix(in srgb, #dcdbd9 calc(var(--day) * 100%), #4a4d7d); /* the cut edge of the rooms */
+    position: relative;
+    display: grid;
+    grid-template-rows: auto 1fr;
+    scroll-margin-block-start: 20vh;
+  }
+
+  /* the board below the room, from the same sheet */
+  .about {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: start;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-3) var(--space-4) var(--space-4);
+    background: var(--card);
+    transition: background-color var(--duration-fast) var(--ease-standard);
+  }
+
+  h3 {
+    font-size: var(--text-lg);
+    line-height: var(--leading-snug);
+  }
+
+  h3 a {
+    text-decoration: none;
+  }
+
+  h3 a::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+
+  h3 a:focus-visible {
+    outline: none;
+  }
+
+  h3 a:focus-visible::after {
+    outline: var(--focus-width) solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  .about p {
+    grid-area: 2 / 1 / auto / span 2;
+    font-size: var(--text-sm);
+  }
+
+  .about :global(.icon) {
+    grid-area: 1 / 2;
+    margin-block-start: 0.22em;
+    transition: translate var(--duration-fast) var(--ease-standard);
+  }
+
+  @media (hover: hover) {
+    .door:hover .about {
+      background: color-mix(in srgb, #fff calc(10% + 40% * var(--day)), var(--card));
+    }
+
+    .door:hover .about :global(.icon) {
+      translate: 2px;
+    }
+  }
+</style>

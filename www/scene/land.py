@@ -63,8 +63,8 @@ def mound(name, x0, y0, rx, ry, tops, seed=0):
     with group() as made:
         for i, (z1, z0) in enumerate(zip(tops, (*tops[1:], tops[-1] - 0.3))):
             pts = []
-            for k in range(48):
-                a = math.tau * k / 48
+            for k in range(120):  # so fine that no edge stands out as a strip of light of its own
+                a = math.tau * k / 120
                 wob = 1 + 0.045 * math.sin(3 * a + seed) + 0.03 * math.sin(7 * a + seed)
                 pts.append((x0 + math.cos(a) * (rx + i * 0.55) * wob, y0 + math.sin(a) * (ry + i * 0.4) * wob))
             slab(name, pts, z0 - 0.06, z1, white())
@@ -86,7 +86,7 @@ def lawn():
     for _ in range(44):
         a, k = r.uniform(0, math.tau), r.uniform(0.4, 0.95)
         x, y = math.cos(a) * 7.6 * k, 2.2 + math.sin(a) * 5.4 * k
-        if not (-2.9 < x < 2.9 and -0.5 < y < 4.2):
+        if not (-2.9 < x < 2.9 and -0.5 < y < 4.2) and not (0 < x < 1.2 and y < 0):  # neither in the house nor on the stones
             grass(x, y, -0.14, r)
     for x, y, tall in ((-5.6, 3.4, 3.6), (-4.3, 5.2, 4.6), (-6.7, 1.6, 2.6), (4.2, 4.9, 4.2), (5.4, 3.0, 5.0), (6.7, 1.9, 3.3), (4.6, 1.4, 2.1), (-3.6, 1.2, 1.5)):
         pine(x, y, -0.16, tall)
@@ -182,7 +182,7 @@ def cabin():
     limb("stool seat", (x, y + 1.08, z + 0.42), (x, y + 1.08, z + 0.465), 0.2, 0.21, white(), 10)
     for a in (0.8, 2.35, 3.93, 5.5):
         limb("stool leg", (x + math.cos(a) * 0.2, y + 1.08 + math.sin(a) * 0.2, z + 0.01), (x + math.cos(a) * 0.12, y + 1.08 + math.sin(a) * 0.12, z + 0.42), 0.014, 0.02, white(), 5)
-    person(x, y + 1.1, z + 0.46, lean=0.02, reach=0.62, hands=0.33, apart=0.09, style="curls", wear="shirt")
+    person(x, y + 1.1, z + 0.46, lean=0.02, reach=0.62, hands=0.33, apart=0.09, style="curls", wear="shirt", types=True)
     plant(x - 1.6, y + 2.2, z + 0.01, 0.8, 8)
     box("cabin chest", (x + 1.3, y + 1.5, z + 0.01), (x + 1.8, y + 2.3, z + 0.42), white(), 0.02)
     books(x + 1.35, x + 1.72, y + 2.2, z + 0.42, 0.2, 0.13)
@@ -228,8 +228,8 @@ def train():
     person(x, y + 0.42, z + 0.5, lean=0.03, reach=0.5, hands=0.59, apart=0.092, thumbs=(0.046, 0.504, 0.612), style="bun", knees=0.4, feet=-0.3, aim=(x, y + 1.7, z + 1.5))
     phone(x, y + 0.925, z + 1.11, "train", tilt=0.24)
     # the cat travels along
-    cat(x - 0.86, back - 0.22, z + 0.757, 0.2, 0.95, look=-0.35)
-    mug(x - 0.44, back - 0.2, z + 0.755)
+    cat(x - 0.36, back - 0.22, z + 0.757, 0.1, 0.95, look=-0.3)
+    mug(x - 0.02, back - 0.24, z + 0.755)
     # racks with luggage
     for by in (back - 0.3, back - 0.05):
         limb("rack", (x - half + 0.06, by, z + 1.98), (x + half - 0.06, by, z + 1.98), 0.012, 0.012, white(), 5)

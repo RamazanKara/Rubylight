@@ -1,0 +1,115 @@
+---
+/** The paper house of /pc/, cut open: the PC glows in the attic, and somebody plays in every room. It is as high as its
+ *  section, so all of it is seen, and stands at the right. In a wide window the land goes on beside the picture as its mirror
+ *  image, and a very wide one, twice as wide as a TV, gets a picture of the whole valley with the house beside the words. With
+ *  `flip` everything is the other way round: the house stands at the left, and the moon has crossed the sky.
+ *  scene/rooms.mjs takes the pictures. */
+import type { ImageMetadata } from 'astro'
+
+interface Props {
+  /** What the picture shows. */
+  label: string
+  flip?: boolean
+  /** It is the first thing one sees. */
+  soon?: boolean
+}
+const { label, flip = false, soon = false } = Astro.props
+const files = import.meta.glob<ImageMetadata>('../works/rooms/pc{,-tall,-wide}-*.avif', { eager: true, import: 'default' })
+const get = (name: string) => {
+  const file = files[`../works/rooms/${name}.avif`]
+  if (!file) throw new Error(`src/components/works/rooms/${name}.avif is missing: scene/rooms.mjs makes it`)
+  return file
+}
+const pictures = ['night', 'day'].map((time) => ({ time, wide: get(`pc-${time}`), valley: get(`pc-wide-${time}`), tall: get(`pc-tall-${time}`) }))
+---
+
+<div class:list={['house', { flip }]} role="img" aria-label={label}>
+  {
+    pictures.map(({ time, wide, valley, tall }) => (
+      <picture class={`by-${time}`}>
+        <source media="(min-aspect-ratio: 14/5) and (min-width: 1101px)" srcset={valley.src} width={valley.width} height={valley.height} />
+        <source media="(min-width: 640px)" srcset={wide.src} width={wide.width} height={wide.height} />
+        <img src={tall.src} width={tall.width} height={tall.height} alt="" loading="lazy" fetchpriority={soon ? 'high' : undefined} decoding="async" />
+      </picture>
+    ))
+  }
+  {pictures.map(({ time, wide }) => <img class={`more by-${time}`} src={wide.src} width={wide.width} height={wide.height} alt="" loading="lazy" decoding="async" />)}
+</div>
+
+<style>
+  .house {
+    container-type: size;
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+  }
+
+  .flip {
+    scale: -1 1;
+  }
+
+  picture,
+  .more {
+    --wide: calc(100cqh * 16 / 9);
+
+    position: absolute;
+    inset: 0 0 auto auto;
+    inline-size: var(--wide);
+    max-inline-size: none;
+    block-size: 100%;
+  }
+
+  picture img {
+    inline-size: 100%;
+    block-size: 100%;
+  }
+
+  .more {
+    inset-inline-end: calc(var(--wide) - 1px);
+    scale: -1 1;
+  }
+
+  /* the middle of the valley is the middle of the window */
+  @media (min-aspect-ratio: 14/5) and (min-width: 1101px) {
+    picture {
+      inset-inline: 50% auto;
+      inline-size: max(100cqw, 100cqh * 4.5);
+      translate: -50% 0;
+    }
+
+    picture img {
+      object-fit: cover;
+      object-position: 50% 100%;
+    }
+
+    .more {
+      display: none;
+    }
+  }
+
+  /* The words come first, then the house at its own height. */
+  @media (max-width: 1100px) {
+    .house {
+      container-type: normal;
+      position: relative;
+      order: 1;
+      inset: auto;
+      margin-block-start: var(--space-4);
+      mask-image: linear-gradient(transparent, #000 18%);
+    }
+
+    picture {
+      position: static;
+      inline-size: 100%;
+    }
+
+    picture,
+    picture img {
+      block-size: auto;
+    }
+
+    .more {
+      display: none;
+    }
+  }
+</style>

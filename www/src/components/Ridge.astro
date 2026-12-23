@@ -32,6 +32,33 @@ const layers = [ridge(150, 120, 0), ridge(205, 105, 1), ridge(262, 90, 2), ridge
   <span class="grain"></span>
 </div>
 
+<script>
+  import { flip } from '@/lib/theme.ts'
+
+  // the moon hangs on a thread like a lamp: whoever pulls it turns night into day, just like the switch in the bar. It is
+  // behind the words, so the place decides and not what the browser finds there
+  for (const moon of document.querySelectorAll<HTMLElement>('.ridge .moon')) {
+    const sky = moon.closest('.ridge')?.parentElement
+    if (!sky) continue
+    const near = ({ clientX: x, clientY: y, target }: MouseEvent) => {
+      const { left, right, top, bottom } = moon.getBoundingClientRect()
+      return x > left - 8 && x < right + 8 && y > top - 8 && y < bottom + 8 && !(target as Element).closest('a, button, input, select, textarea, label, summary')
+    }
+    const reach = (on: boolean) => {
+      moon.classList.toggle('near', on)
+      sky.style.cursor = on ? 'pointer' : ''
+    }
+    sky.addEventListener('pointermove', (event) => reach(near(event)))
+    sky.addEventListener('pointerleave', () => reach(false))
+    sky.addEventListener('click', (event) => {
+      if (!near(event)) return
+      moon.classList.add('pulled')
+      moon.addEventListener('animationend', () => moon.classList.remove('pulled'), { once: true })
+      flip()
+    })
+  }
+</script>
+
 <style>
   .ridge {
     /* the words stand on the first sheet, unless it ends above them (--first) */
@@ -83,12 +110,30 @@ const layers = [ridge(150, 120, 0), ridge(205, 105, 1), ridge(262, 90, 2), ridge
     inset-inline-end: max(12%, calc(50% - 460px));
     inline-size: clamp(48px, 5vw, 72px);
     aspect-ratio: 1;
-    view-transition-name: moon;
+    transform-origin: 41% -90%;
+    transition: rotate var(--duration-slow) var(--ease-standard);
   }
 
-  /* From page to page the moon glides to its new height. */
-  :global(::view-transition-group(moon)) {
-    animation-duration: var(--duration-slow);
+  .moon.near {
+    rotate: 5deg;
+  }
+
+  .moon.pulled {
+    animation: pulled 1000ms ease-in-out;
+  }
+
+  @keyframes pulled {
+    18% {
+      translate: 0 18px;
+    }
+
+    42% {
+      translate: 0 -8px;
+    }
+
+    68% {
+      translate: 0 3px;
+    }
   }
 
   /* where the words need the width, it hangs above them */
@@ -98,27 +143,29 @@ const layers = [ridge(150, 120, 0), ridge(205, 105, 1), ridge(262, 90, 2), ridge
     }
   }
 
-  /* and on a phone beside the ruby in the bar */
+  /* and on a phone beside the ruby in the bar, its thread in the gap before the language */
   @media (max-width: 760px) {
     .moon {
-      inset: calc(var(--head) - 14px) auto auto 38%;
+      inset: calc(var(--head) - 14px) auto auto 33%;
       inline-size: 34px;
     }
   }
 
-  @media (max-width: 420px) {
+  /* where the bar shows the ruby alone */
+  @media (max-width: 30em) {
     .moon {
-      inset-inline-start: 27%;
+      inset-inline-start: 54px;
     }
   }
 
+  /* its thread comes out of the dark, as in the house's sky, and never reaches the bar's entries */
   .moon::before {
     content: '';
     position: absolute;
     inset: auto auto 96% 41%;
     inline-size: 1px;
-    block-size: 100vh;
-    background: color-mix(in srgb, var(--orb) 32%, transparent);
+    block-size: 90%;
+    background: linear-gradient(transparent, color-mix(in srgb, var(--orb) 40%, transparent));
   }
 
   .grain {

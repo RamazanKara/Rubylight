@@ -1,10 +1,14 @@
 ---
-/** The apps' real screens, one large picture at a time in a row that can be swiped, scrolled or picked by name.
- *  The pictures come from tools/shots. */
+/** The apps' real screens as a pile of paper prints: the chosen one lies on top, and the others look out from under it on
+ *  both sides, so there is no hole beside a narrow one. A narrow window has them in a row to swipe through: whole ones on a
+ *  tablet or a phone held sideways, and on an upright phone cut so that one can read them. A press shows the whole picture
+ *  as large as the window (look/Look.astro). The pictures come from tools/shots. */
 import { Image } from 'astro:assets'
+import Look from '@/components/look/Look.astro'
 import More from '@/components/More.astro'
 import { shotOf } from '@/data/shots.ts'
 import { type Lang, to } from '@/i18n/routes.ts'
+import Switch from './Switch.astro'
 import { apps } from './later.ts'
 
 interface Props {
@@ -17,6 +21,11 @@ const pictures = apps.pictures.map(({ id, name, text }) => {
   const files = day ? [{ time: 'by-night', file: night }, { time: 'by-day', file: day }] : [{ time: '', file: night }]
   return { id, name: name[lang], text: text[lang], alt: shot.alt[lang], upright: night.height > night.width, files }
 })
+/** How far each one lies from the chosen one, the short way round. */
+const place = (i: number) => (i > pictures.length / 2 ? i - pictures.length : i)
+/** One that only looks out does with fewer points, until it comes to the top. */
+const narrow = '(max-width: 559px) 620px, (max-width: 899px) 1000px'
+const sizes = { top: `${narrow}, 1067px`, below: `${narrow}, (min-resolution: 1.5dppx) 640px, 900px`, upright: '(max-width: 899px) 86vw, 300px' }
 ---
 
 <section class="apps section" id="apps" aria-labelledby="apps-title" data-apps>
@@ -24,17 +33,21 @@ const pictures = apps.pictures.map(({ id, name, text }) => {
     <div class="words">
       <h2 class="headline" id="apps-title">{apps.title[lang]}</h2>
       <p class="lead">{apps.lead[lang]}</p>
+      <div class="names">
+        <Switch label={apps.list[lang]}>
+          {pictures.map(({ id, name }, i) => <a href={`#see-${id}`} aria-current={i === 0 ? 'true' : undefined} data-name>{name}</a>)}
+        </Switch>
+      </div>
     </div>
-    <ul class="names" role="list" data-names>
-      {pictures.map(({ id, name }, i) => <li><a href={`#see-${id}`} aria-current={i === 0 ? 'true' : undefined}>{name}</a></li>)}
-    </ul>
   </div>
-  <div class="row" role="region" aria-label={apps.list[lang]} tabindex="0" data-row>
+  <div class="pile" data-pile data-top={sizes.top}>
     {
-      pictures.map(({ id, name, text, alt, upright, files }) => (
-        <figure id={`see-${id}`} class:list={{ upright }}>
+      pictures.map(({ id, name, text, alt, upright, files }, i) => (
+        <figure id={`see-${id}`} data-place={place(i)} class:list={{ upright }}>
           {files.map(({ time, file }) => (
-            <Image class={time} src={file} {alt} widths={[640, 960, 1280, 1600, 2160].filter((w) => w < file.width).concat(file.width)} sizes={upright ? '(max-width: 899px) 40vw, 290px' : '(max-width: 899px) 86vw, 1067px'} loading="lazy" />
+            <a class:list={['print', time]} href={file.src} data-print>
+              <Image src={file} {alt} widths={[640, 960, 1280, 1600].filter((w) => w < file.width).concat(file.width)} sizes={upright ? sizes.upright : i ? sizes.below : sizes.top} loading="lazy" />
+            </a>
           ))}
           <figcaption><b>{name}</b> {text}</figcaption>
         </figure>
@@ -47,86 +60,95 @@ const pictures = apps.pictures.map(({ id, name, text }) => {
       <p><More href={to('nightjar', lang)} text={apps.more[lang]} lang={lang} /></p>
     </div>
   </div>
+  <Look lang={lang} />
 </section>
 
 <script>
-  // The name of the picture in view is marked, and a name brings its picture without moving the page.
   for (const box of document.querySelectorAll<HTMLElement>('[data-apps]')) {
-    const row = box.querySelector<HTMLElement>('[data-row]')
-    const names = [...box.querySelectorAll<HTMLAnchorElement>('[data-names] a')]
-    const pictures = names.map((name) => box.querySelector<HTMLElement>(name.hash))
-    if (!row) continue
-    const start = (picture: HTMLElement) => picture.offsetLeft - row.offsetLeft - parseFloat(getComputedStyle(row).paddingInlineStart)
-    let going = 0
-    const mark = () => {
-      going = 0
-      const last = row.scrollLeft >= row.scrollWidth - row.clientWidth - 2
-      let near = 0
+    const pile = box.querySelector<HTMLElement>('[data-pile]')
+    const names = [...box.querySelectorAll<HTMLAnchorElement>('[data-name]')]
+    const pictures = [...box.querySelectorAll<HTMLElement>('[data-place]')]
+    if (!pile) continue
+    /** On a narrow window the pile is a row. */
+    const row = matchMedia('(max-width: 899px), (max-aspect-ratio: 1/1)')
+    const calm = matchMedia('(prefers-reduced-motion: reduce)')
+    let now = 0
+
+    /** Puts one on top; the others lie around it, the short way round. */
+    const mark = (next: number) => {
+      now = (next + pictures.length) % pictures.length
+      names.forEach((name, i) => (i === now ? name.setAttribute('aria-current', 'true') : name.removeAttribute('aria-current')))
       pictures.forEach((picture, i) => {
-        const best = pictures[near]
-        if (picture && best && Math.abs(start(picture) - row.scrollLeft) < Math.abs(start(best) - row.scrollLeft)) near = i
+        const far = (i - now + pictures.length) % pictures.length
+        const place = far > pictures.length / 2 ? far - pictures.length : far
+        picture.dataset['place'] = String(place)
+        for (const print of picture.querySelectorAll<HTMLElement>('[data-print]')) print.tabIndex = row.matches || !place ? 0 : -1
+        if (!place && !picture.classList.contains('upright')) for (const image of picture.querySelectorAll('img')) image.sizes = pile.dataset['top'] ?? ''
       })
-      if (last) near = names.length - 1
-      names.forEach((name, i) => (i === near ? name.setAttribute('aria-current', 'true') : name.removeAttribute('aria-current')))
     }
-    row.addEventListener('scroll', () => (going ||= requestAnimationFrame(mark)), { passive: true })
+    const start = (picture: HTMLElement) => picture.offsetLeft - pile.offsetLeft - parseFloat(getComputedStyle(pile).paddingInlineStart)
+    const choose = (next: number) => {
+      mark(next)
+      const picture = pictures[now]
+      if (row.matches && picture) pile.scrollTo({ left: start(picture), behavior: calm.matches ? 'instant' : 'smooth' })
+    }
+    mark(0)
+    row.addEventListener('change', () => mark(now))
+
     names.forEach((name, i) => name.addEventListener('click', (event) => {
-      const picture = pictures[i]
-      if (!picture) return
       event.preventDefault()
-      row.scrollTo({ left: start(picture), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+      choose(i)
     }))
+    let going = 0
+    pile.addEventListener('scroll', () => {
+      going ||= requestAnimationFrame(() => {
+        going = 0
+        const last = pile.scrollLeft >= pile.scrollWidth - pile.clientWidth - 2
+        const near = pictures.map((picture) => Math.abs(start(picture) - pile.scrollLeft))
+        mark(last ? pictures.length - 1 : near.indexOf(Math.min(...near)))
+      })
+    }, { passive: true })
+
+    // one that looks out comes to the top; the one on top comes up large (look.ts)
+    pictures.forEach((picture, i) => picture.addEventListener('click', (event) => {
+      if (row.matches || i === now || event.ctrlKey || event.metaKey || event.shiftKey) return
+      event.preventDefault()
+      choose(i)
+    }))
+    // on a tablet the pile can be swiped as well
+    let from = 0
+    pile.addEventListener('pointerdown', ({ clientX }) => (from = clientX))
+    pile.addEventListener('pointerup', ({ clientX, pointerType }) => {
+      if (!row.matches && pointerType !== 'mouse' && Math.abs(clientX - from) > 40) choose(now + (clientX < from ? 1 : -1))
+    })
   }
 </script>
 
 <style>
   .apps {
-    --high: min(62svh, 600px);
     /* the first picture stands under the heading */
     --edge-of-page: max(var(--gutter), calc((100% - var(--wide)) / 2));
-    background: var(--bg);
   }
 
   .words {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 30rem);
-    gap: var(--space-4) var(--space-7);
-    align-items: end;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 38.1%);
+    row-gap: var(--space-5);
+    margin-block-end: var(--space-5);
+  }
+
+  .lead {
+    grid-area: 1 / 2 / span 2;
+    align-self: end;
   }
 
   .names {
+    padding-inline-end: var(--space-5);
+  }
+
+  .pile {
     display: flex;
-    gap: var(--space-1);
-    margin-block: var(--space-6) var(--space-4);
-    margin-inline-start: calc(-1 * var(--space-3));
-  }
-
-  .names a {
-    display: grid;
-    place-items: center;
-    min-block-size: var(--control-height);
-    padding-inline: var(--space-3);
-    border-radius: var(--radius);
-    color: var(--ink-2);
-    font-weight: var(--weight-medium);
-    text-decoration: none;
-    white-space: nowrap;
-  }
-
-  .names a[aria-current] {
-    background: var(--control);
-    color: var(--ink);
-  }
-
-  @media (hover: hover) {
-    .names a:hover {
-      color: var(--ink);
-    }
-  }
-
-  .row {
-    display: flex;
-    gap: clamp(16px, 2.4vw, 32px);
+    gap: var(--space-4);
     overflow-x: auto;
     padding: 6px var(--edge-of-page) var(--space-3);
     scroll-padding-inline-start: var(--edge-of-page);
@@ -135,24 +157,25 @@ const pictures = apps.pictures.map(({ id, name, text }) => {
     scrollbar-width: none;
   }
 
-  .row:focus-visible {
-    outline-offset: -4px;
-  }
-
   figure {
     flex: none;
     scroll-snap-align: start;
     scroll-margin-block-start: calc(var(--head) + var(--space-4));
-    inline-size: min-content;
+    inline-size: min(80vw, 30rem);
   }
 
-  figure img {
-    inline-size: auto;
-    max-inline-size: none;
-    block-size: var(--high);
-    border-radius: 14px;
+  .print {
+    display: block;
+    overflow: hidden;
+    border: clamp(6px, 0.700vw, 12px) solid color-mix(in srgb, #fff calc(72% + 28% * var(--day)), var(--sky-low));
+    border-radius: 6px;
     background: var(--panel);
-    box-shadow: 0 0 0 1px var(--line);
+    box-shadow: var(--sheet-high);
+    cursor: zoom-in;
+  }
+
+  .print img {
+    inline-size: 100%;
   }
 
   figcaption {
@@ -160,62 +183,216 @@ const pictures = apps.pictures.map(({ id, name, text }) => {
     margin-block-start: var(--space-4);
   }
 
-  figure.upright {
-    display: grid;
-    grid-template-columns: auto 17rem;
-    gap: var(--space-5);
-    align-items: end;
-  }
-
   figcaption b {
     display: block;
   }
 
+  /* only what one looks at has words below it */
+  :global(html.js) figure:not([data-place='0']) figcaption {
+    opacity: 0;
+  }
+
+  :global(html.js) figcaption {
+    transition: opacity var(--duration-base) var(--ease-standard);
+  }
+
   .end {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 38.1%);
     align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2) var(--space-6);
     margin-block-start: var(--space-4);
   }
 
-  @media (max-width: 899px) {
-    .words {
+  @media (max-width: 899px), (max-aspect-ratio: 1/1) {
+    .words,
+    .end {
       grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-3);
+    }
+
+    .lead {
+      grid-area: auto;
     }
 
     .names {
       display: none;
     }
+  }
 
-    .row {
-      margin-block-start: var(--space-6);
+  /* on an upright phone they are cut to the part that matters, so large that one can read it, and never through a word */
+  @media (max-width: 699px) and (min-height: 541px), (max-width: 699px) and (max-aspect-ratio: 1/1) {
+    .print img {
+      aspect-ratio: 4 / 5;
+      object-fit: cover;
     }
 
-    figure:not(.upright) {
-      inline-size: 86vw;
+    #see-tv-home img {
+      object-position: 0 50%;
+      scale: 1.25;
+      transform-origin: 0 0;
     }
 
-    figure:not(.upright) img {
-      inline-size: 100%;
-      block-size: auto;
+    #see-handheld-center img {
+      object-position: 100% 50%;
     }
 
-    figure.upright {
-      grid-template-columns: 38vw minmax(0, 1fr);
-      gap: var(--space-4);
-      inline-size: 86vw;
-      align-items: start;
+    #see-phone-home img {
+      object-position: 50% 62%;
     }
 
-    figure.upright img {
-      inline-size: 100%;
-      block-size: auto;
+    #see-desktop-home img {
+      object-position: 0 50%;
+      scale: 1.2;
+      transform-origin: 0 100%;
     }
 
-    figure.upright figcaption {
+    #see-console-home img {
+      object-position: 43% 50%;
+      scale: 1.25;
+      transform-origin: 0 10%;
+    }
+  }
+
+  /* a tablet, and a phone held sideways, show them whole and equally high */
+  @media (min-width: 700px) and (max-width: 899px), (min-width: 700px) and (max-aspect-ratio: 1/1), (max-width: 899px) and (max-height: 540px) and (min-aspect-ratio: 1/1) {
+    figure {
+      inline-size: auto;
+      min-inline-size: 15rem;
+    }
+
+    .print {
+      inline-size: max-content;
+    }
+
+    .print img {
+      inline-size: auto;
+      max-inline-size: none;
+      block-size: min(50vw, 32rem, 66svh);
+    }
+
+    figcaption {
+      contain: inline-size;
+    }
+  }
+
+  @media (min-width: 900px) and (min-aspect-ratio: 1/1) {
+    :global(html.js) .pile {
+      --high: min(60svh, 40rem);
+      --rim: clamp(6px, 0.700vw, 12px);
+      display: grid;
+      grid-template: var(--high) auto / minmax(0, 1fr);
+      justify-items: center;
+      gap: var(--space-5) 0;
+      container-type: inline-size;
+      overflow: clip visible; /* the outer ones reach over the window's sides, the shadows below the pile */
+      padding: 0;
+    }
+
+    :global(html.js) figure {
+      display: contents;
+    }
+
+    :global(html.js) .print {
+      /* the outer edges of the pile stay where they are, whatever lies on top */
+      --out: min(50cqi - var(--gutter) * 0.8, 104rem); /* on a very wide window the pile stays one pile */
+      position: relative;
+      z-index: 3;
+      grid-area: 1 / 1;
+      inline-size: max-content;
+      transition:
+        translate 0.52s cubic-bezier(0.3, 0.9, 0.3, 1),
+        scale 0.52s cubic-bezier(0.3, 0.9, 0.3, 1),
+        rotate 0.52s cubic-bezier(0.3, 0.9, 0.3, 1);
+    }
+
+    :global(html.js) .print img {
+      inline-size: auto;
+      max-inline-size: none;
+      block-size: calc(var(--high) - 2 * var(--rim));
+    }
+
+    /* what lies below is in the shade */
+    :global(html.js) .print::after {
+      content: '';
+      position: absolute;
+      inset: calc(-1 * var(--rim, 0px));
+      background: var(--bg);
+      opacity: 0;
+      transition: opacity 0.4s var(--ease-standard);
+    }
+
+    :global(html.js) figure:not([data-place='0']) .print {
+      cursor: pointer;
+    }
+
+    :global(html.js) figure:not([data-place='0']) .print::after {
+      opacity: 0.42;
+    }
+
+    :global(html.js) [data-place='-1'] .print {
+      z-index: 2;
+      translate: calc(-1 * var(--out) + 50% * 0.82) 1%;
+      scale: 0.82;
+      rotate: -2.2deg;
+    }
+
+    :global(html.js) [data-place='1'] .print {
+      z-index: 2;
+      translate: calc(var(--out) - 50% * 0.82) -1%;
+      scale: 0.82;
+      rotate: 1.8deg;
+    }
+
+    :global(html.js) [data-place='-2'] .print {
+      z-index: 1;
+      translate: calc(-1 * var(--out) - 4rem + 50% * 0.68) -3%;
+      scale: 0.68;
+      rotate: 3deg;
+    }
+
+    :global(html.js) [data-place='2'] .print {
+      z-index: 1;
+      translate: calc(var(--out) + 4rem - 50% * 0.68) 2%;
+      scale: 0.68;
+      rotate: -3.4deg;
+    }
+
+    :global(html.js) [data-place='-2'] .print::after,
+    :global(html.js) [data-place='2'] .print::after {
+      opacity: 0.6;
+    }
+
+    @media (hover: hover) {
+      :global(html.js) figure:not([data-place='0']) .print:hover::after {
+        opacity: 0.12;
+      }
+    }
+
+    :global(html.js) figcaption {
+      grid-area: 2 / 1;
+      justify-self: start;
       margin-block-start: 0;
+      margin-inline-start: max(var(--gutter), calc((100cqi - var(--wide)) / 2));
+      max-inline-size: 57ch;
+    }
+
+    :global(html.js) figure:not([data-place='0']) figcaption {
+      visibility: hidden;
+    }
+
+    /* without scripts they stand in a row, all of one height */
+    :global(html:not(.js)) figure {
+      inline-size: auto;
+    }
+
+    :global(html:not(.js)) .print img {
+      inline-size: auto;
+      max-inline-size: none;
+      block-size: 26rem;
+    }
+
+    :global(html:not(.js)) figcaption {
+      contain: inline-size;
     }
   }
 </style>

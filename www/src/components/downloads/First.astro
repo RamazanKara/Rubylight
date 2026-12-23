@@ -1,18 +1,22 @@
 ---
-/** The first choice on /download/: Rubylight for the PC on one side, Nightjar for the visitor's own device on the other.
- *  Every answer is in the page; the script only says which one is shown. What the browser runs on is never sent. */
+/** The first choice on /download/: Rubylight for the PC on one side, and on the other what plays on the visitor's own
+ *  device, the same as on /nightjar/ and /pc/ (here.ts). What the browser runs on is never sent. */
 import Button from '@/components/Button.astro'
+import Command from '@/components/Command.astro'
 import { type FileKey, pick, releases } from '@/data/releases.ts'
 import { type Lang, to } from '@/i18n/routes.ts'
 import Code from './Code.astro'
-import { downloadText, downloader } from './download-text.ts'
+import { downloadText, type HereKind } from './download-text.ts'
 import Facts from './Facts.astro'
+import { hands, heres, others, pcs } from './here.ts'
+import HereLink from './HereLink.astro'
+import Own from './Own.astro'
 
 interface Props {
   lang: Lang
 }
 const { lang } = Astro.props
-const { pc, play } = downloadText[lang]
+const { pc, play, here } = downloadText[lang]
 const file = (key: FileKey) => {
   const found = pick(releases, key)
   if (!found) throw new Error(`no release has ${key}`)
@@ -20,92 +24,67 @@ const file = (key: FileKey) => {
 }
 const setup = file('setup')
 const windows = file('windows')
-const here = to('pc', lang)
+const steps = to('pc', lang)
+/** Those who sit at a Windows PC, and those nothing is known about, get the PC's side first and choose on the other. */
+const open = [...pcs, 'chromebook'] as const
+/** Where the rest about each kind of device stands on this page. */
+const places: Partial<Record<HereKind, string>> = { android: '#android', iphone: '#iphone', mac: '#mac', linux: '#linux', deck: '#linux', tv: '#tv', lg: '#lg' }
+const answers = heres.flatMap((one) => {
+  const words = play.on[one.words]
+  const who = one.who.filter((visitor) => !open.some((other) => other === visitor))
+  return words && who.length > 0 ? [{ one, who, words, line: words.text ?? here.on[one.words].line, found: one.file && pick(releases, one.file) }] : []
+})
 ---
 
 <div class="first">
   <section class="half" aria-labelledby="first-pc">
     <h2 id="first-pc">{pc.title}</h2>
-    <div class="answer" data-for="windows unknown" data-on data-file="setup" data-tag={setup.release.tag}>
-      <p><Button href={setup.url} kind="primary" size="large" icon="down" lang={lang} data-part="link">{pc.get}</Button></p>
-      <Facts file="setup" found={setup} lang={lang} />
-      <p><a href={here}>{pc.steps}</a></p>
-    </div>
-    <div class="answer" data-for="mac linux chromebook android iphone ipad androidtv firetv lgtv samsungtv">
-      <p>{pc.elsewhere}</p>
-      <p><a class="address" href={here}>rubylight.de/pc</a></p>
-    </div>
-    <div class="answer" data-for="windows-arm">
-      <p>{pc.arm}</p>
-      <p><a class="address" href={here}>rubylight.de/pc</a></p>
-    </div>
+    <Own who={pcs}>
+      <div class="answer" data-file="setup" data-tag={setup.release.tag}>
+        <p><Button href={setup.url} kind="primary" size="large" icon="down" lang={lang} data-part="link">{pc.get}</Button></p>
+        <Facts file="setup" found={setup} lang={lang} />
+        <p><a href={steps}>{pc.steps}</a></p>
+      </div>
+    </Own>
+    <Own who={[...hands, ...others]}>
+      <div class="answer">
+        <Own who={['windows-arm']}><p>{pc.arm}</p></Own>
+        <Own who={[...hands, ...others].filter((who) => who !== 'windows-arm')}><p>{pc.elsewhere}</p></Own>
+        <p><a class="address" href={steps}>rubylight.de/pc</a></p>
+      </div>
+    </Own>
   </section>
 
-  <section class="half play" aria-labelledby="first-play">
-    <h2 id="first-play">
-      <span class="answer" data-for="windows chromebook unknown" data-on>{play.title}</span>
-      <span class="answer" data-for="windows-arm">{play.arm.title}</span>
-      <span class="answer" data-for="mac">{play.mac.title}</span>
-      <span class="answer" data-for="linux">{play.linux.title}</span>
-      <span class="answer" data-for="android">{play.android.title}</span>
-      <span class="answer" data-for="iphone ipad">{play.ios.title}</span>
-      <span class="answer" data-for="androidtv firetv">{play.downloader.title}</span>
-      <span class="answer" data-for="lgtv">{play.lg.title}</span>
-      <span class="answer" data-for="samsungtv">{play.samsung.title}</span>
-    </h2>
-    <div class="answer" data-for="windows chromebook unknown" data-on>
-      <p><Button href="#nightjar" size="large" lang={lang}>{play.choose}</Button></p>
-      <p>{play.text}</p>
-      <p class="answer inline" data-for="windows" data-file="windows" data-tag={windows.release.tag}>{play.windows} <a href={windows.url} data-part="link">{play.windowsGet}</a></p>
-    </div>
-    {([
-      ['windows-arm', 'windowsArm', play.arm, undefined],
-      ['mac', 'mac', play.mac, '#mac'],
-      ['android', 'android', play.android, '#android'],
-    ] as const).map(([who, key, words, more]) => (
-      <div class="answer" data-for={who} data-file={key} data-tag={file(key).release.tag}>
-        <p><Button href={file(key).url} kind="primary" size="large" icon="down" lang={lang} data-part="link">{words.get}</Button></p>
-        <Facts file={key} found={file(key)} lang={lang} />
-        <p>{words.text} {more && 'more' in words && <a href={more}>{words.more}</a>}</p>
+  <section class="half play">
+    <Own who={open}>
+      <h2>{play.title}</h2>
+      <div class="answer">
+        <p><Button href="#nightjar" size="large" lang={lang}>{play.choose}</Button></p>
+        <p>{play.text}</p>
+        <Own who={['windows']}><p data-file="windows" data-tag={windows.release.tag}>{play.windows} <a href={windows.url} data-part="link">{play.windowsGet}</a></p></Own>
       </div>
-    ))}
-    {([
-      ['linux', play.linux, '#linux'],
-      ['iphone ipad', play.ios, '#iphone'],
-      ['lgtv', play.lg, '#lg'],
-      ['samsungtv', play.samsung, to('works', lang, 'samsung')],
-    ] as const).map(([who, words, href]) => (
-      <div class="answer" data-for={who}>
-        <p><Button href={href} kind="primary" size="large" lang={lang}>{words.get}</Button></p>
-        <p>{words.text}</p>
-      </div>
-    ))}
-    <div class="answer" data-for="androidtv firetv">
-      <p>{play.downloader.text}</p>
-      <Code code={downloader} />
-      <p><a href="#tv">{play.downloader.get}</a></p>
-    </div>
+    </Own>
+    {
+      answers.map(({ one, who, words, line, found }) => (
+        <Own who={who}>
+          <h2>{words.title}</h2>
+          <div class="answer">
+            {one.code && <p>{line}</p>}
+            {one.line ? <Command text={one.line} lang={lang} /> : one.code ? <Code code={one.code} /> : <div class="act"><HereLink here={one} lang={lang} /></div>}
+            {found && one.file && <div data-file={one.file} data-tag={found.release.tag}><Facts file={one.file} found={found} lang={lang} /></div>}
+            {!one.code && line && <p>{line}</p>}
+            {words.more && <p><a href={places[one.words]}>{words.more}</a></p>}
+          </div>
+        </Own>
+      ))
+    }
   </section>
 </div>
-
-<script>
-  import { onArm, visitor } from '@/lib/visitor.ts'
-
-  function greet(who: string): void {
-    document.documentElement.dataset['visitor'] = who
-    for (const answer of document.querySelectorAll<HTMLElement>('.first [data-for]')) answer.toggleAttribute('data-on', (answer.dataset['for'] ?? '').split(' ').includes(who))
-  }
-
-  const who = visitor()
-  greet(who)
-  if (who === 'windows' && (await onArm())) greet('windows-arm')
-</script>
 
 <style>
   .first {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    column-gap: clamp(32px, 6vw, 96px);
+    grid-template-columns: var(--second) minmax(0, 1fr);
     margin-block-start: clamp(32px, 4vw, 56px);
     color: var(--ink);
   }
@@ -116,6 +95,7 @@ const here = to('pc', lang)
     align-content: start;
     gap: var(--space-4);
     min-block-size: 210px;
+    min-inline-size: 0;
   }
 
   h2 {
@@ -123,36 +103,19 @@ const here = to('pc', lang)
   }
 
   .answer {
-    display: none;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
     align-content: start;
     gap: var(--space-3);
-  }
-
-  .answer[data-on] {
-    display: grid;
-  }
-
-  .answer.inline[data-on] {
-    display: block;
-  }
-
-  h2 .answer[data-on] {
-    display: inline;
   }
 
   .answer p {
     max-inline-size: 46ch;
   }
 
-  /* Until the script has looked at the device, the place stays empty: nobody shall hit a button that is about to change. */
-  :global(html.js:not([data-visitor])) .answer {
-    animation: wait 1.2s step-end;
-  }
-
-  @keyframes wait {
-    from {
-      visibility: hidden;
-    }
+  .act {
+    display: grid;
+    justify-items: start;
   }
 
   /* as high as a finger */
@@ -166,18 +129,8 @@ const here = to('pc', lang)
     letter-spacing: var(--tracking-tight);
   }
 
-  /* On a phone or a tablet, its own app comes first: a guess by the finger, then the browser's own word. */
-  @media (hover: none) and (pointer: coarse) {
-    .play {
-      order: -1;
-    }
-  }
-
-  :global(html:is([data-visitor='android'], [data-visitor='iphone'], [data-visitor='ipad'])) .play {
-    order: -1;
-  }
-
-  @media (max-width: 760px) {
+  /* Below each other, what's for a phone or a tablet comes first: by the browser's own word, or a guess by the finger. */
+  @media (max-width: 900px) {
     .first {
       grid-template-columns: minmax(0, 1fr);
       row-gap: var(--space-6);
@@ -187,8 +140,14 @@ const here = to('pc', lang)
       min-block-size: 0;
     }
 
-    .play {
-      min-block-size: 176px;
+    :global(html:is([data-visitor='android'], [data-visitor='iphone'], [data-visitor='ipad'], [data-visitor$='tv'])) .play {
+      order: -1;
+    }
+  }
+
+  @media (max-width: 900px) and (hover: none) and (pointer: coarse) {
+    :global(html:not([data-visitor])) .play {
+      order: -1;
     }
   }
 </style>

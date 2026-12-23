@@ -1,0 +1,953 @@
+---
+/** One area of /features/. It opens like a room: the name, one sentence, and its strongest features (`best` in data/features.ts)
+ *  told large, with their little rooms. All the others follow in a dense list. On wide windows every area has a look of its own
+ *  (data-look), so that nothing repeats nine times; on phones the strongest lie side by side and the others are folded away. */
+import Box from '@/components/Box.astro'
+import Icon from '@/components/Icon.astro'
+import { type areas, feature, features } from '@/data/features.ts'
+import type { Lang } from '@/i18n/routes.ts'
+import type { ComponentProps } from 'astro/types'
+import Entry from './Entry.astro'
+import Land from './Land.astro'
+import { hasRoom } from './rooms.ts'
+import { words } from './text.ts'
+
+interface Props {
+  area: (typeof areas)[number]
+  lang: Lang
+}
+const { area, lang } = Astro.props
+const { id, name, lead } = area
+const best = area.best.map((one) => feature(one))
+const others = features.filter((one) => one.area === id && !best.includes(one))
+const notes = best.slice(1).filter((one) => !hasRoom(one.id))
+/** On a phone the notes lie in twos. The last of an odd number, and a first one, have the height for themselves. */
+const alone = [hasRoom(best[0]?.id ?? '') ? undefined : best[0], notes.length % 2 ? notes.at(-1) : undefined]
+/** One large room for all of them: the entries pass by it, or they stand around it. */
+const stages: Partial<Record<typeof id, 'passing' | 'around'>> = { picture: 'passing', controls: 'passing', playing: 'around' }
+const stage = stages[id]
+/** The areas that lie in the paper world: the number of its tears and hills, and which of its sheets the words stand on. */
+const lands: Partial<Record<typeof id, ComponentProps<typeof Land>>> = { sound: { seed: 2, sheet: 'high' }, playing: { seed: 6, sheet: 'mid' }, away: { seed: 4, sheet: 'top', moon: true } }
+const land = lands[id]
+---
+
+<section class="area" id={id} data-area data-look={id} aria-labelledby={`${id}-title`}>
+  <div class:list={['scene', { banded: land }]} data-sheet={land?.sheet}>
+    {land && <Land {...land} />}
+    <div class="about">
+      <h2 class="headline" id={`${id}-title`}>{name[lang]}</h2>
+      <p class="lead">{lead[lang]}</p>
+    </div>
+    <div class="strong">
+      {
+        stage && (
+          <div class="stage" data-stage={stage} aria-hidden="true">
+            {best.filter((one) => hasRoom(one.id)).map((one, i) => <div class:list={['film', { on: !i }]} data-film={one.id}><Box name={one.id} sharp /></div>)}
+          </div>
+        )
+      }
+      <div class="best">{best.map((one, i) => <Entry one={one} size={i ? 'next' : 'first'} alone={alone.includes(one)} lang={lang} />)}</div>
+    </div>
+    {(stage || id === 'sound') && <svg class="thread" data-thread aria-hidden="true"><path></path><circle r="3.5"></circle></svg>}
+  </div>
+  {
+    others.length > 0 && (
+      <>
+        <button type="button" class="button all" aria-expanded="false" aria-controls={`${id}-others`} data-all-of hidden><span class="more">{words.allHere[lang].replace('{n}', String(best.length + others.length))}</span><span class="less">{words.fewer[lang]}</span><Icon name="chevron" /></button>
+        <div class="others" id={`${id}-others`}>{others.map((one) => <Entry one={one} size="small" lang={lang} />)}</div>
+      </>
+    )
+  }
+</section>
+
+<script>
+  import { wireStages } from './stage.ts'
+
+  wireStages()
+  // on phones the others wait behind a button
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-all-of]')) {
+    button.hidden = false
+    button.addEventListener('click', () => {
+      const open = button.closest('[data-area]')?.classList.toggle('open')
+      button.setAttribute('aria-expanded', String(Boolean(open)))
+    })
+  }
+</script>
+
+<style is:global>
+  .area {
+    /* two columns: the second one begins where it does on every page */
+    --mid: clamp(32px, 4.45vw, 64px);
+    --side: max(var(--gutter), (100% - var(--wide)) / 2);
+    --two: [a] minmax(0, 1.4915fr) [a-end] var(--mid) [b] minmax(0, 1fr) [b-end];
+    --air: calc(var(--section) / 2);
+    --board: 14px;
+    --board-front: color-mix(in srgb, #dcd9d6 calc(100% * var(--day)), #34335a);
+    --board-edge: color-mix(in srgb, #ffffff calc(100% * var(--day)), #6d6a9c);
+
+    position: relative;
+    scroll-margin-block-start: calc(var(--bar) - var(--air) / 2);
+  }
+
+  .area > * {
+    margin-inline: var(--side);
+  }
+
+  .area .scene {
+    position: relative;
+    isolation: isolate;
+    margin: 0;
+    padding: var(--air) var(--side) 0;
+  }
+
+  /* the words keep clear of the tears above them and of the hills below. How far these reach depends on the sheet (Land.astro) */
+  .area .scene.banded {
+    --over: 1.8;
+    --under: 0;
+
+    padding-block: calc(var(--strip) * var(--over) + var(--air) * 0.7 + clamp(40px, 2.7vw, 52px)) calc(var(--strip) * (var(--under) + 0.7) + var(--hills) * 1.05 + var(--space-7));
+  }
+
+  .area .scene[data-sheet='mid'] {
+    --over: 3.5;
+  }
+
+  /* whoever jumps there sees the last tear, and more of the room */
+  .area:has(> [data-sheet='mid']) {
+    scroll-margin-block-start: calc(var(--bar) - var(--air) / 2 - clamp(24px, 4.1vw, 72px));
+  }
+
+  .area .scene[data-sheet='high'] {
+    --under: 1.8;
+  }
+
+  .area .scene[data-sheet='top'] {
+    --under: 3.4;
+  }
+
+  /* where no others follow, it ends itself */
+  .area .scene:last-child:not(.banded) {
+    padding-block-end: var(--air);
+  }
+
+  .area > .others {
+    padding-block-end: var(--air);
+  }
+
+  .area .about {
+    display: grid;
+    gap: var(--space-3);
+    justify-items: start;
+    margin-block-end: var(--stack);
+  }
+
+  .area .about .lead {
+    max-inline-size: 40rem;
+  }
+
+  .area .stage {
+    position: relative;
+    display: none;
+    aspect-ratio: 6 / 5;
+    align-self: start;
+  }
+
+  .stage .film {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+  }
+
+  .stage .film.on {
+    visibility: visible;
+  }
+
+  .area .thread {
+    position: absolute;
+    inset: 0;
+    display: none;
+    inline-size: 100%;
+    block-size: 100%;
+    overflow: visible;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity var(--duration-base) var(--ease-standard);
+  }
+
+  .area .thread.there {
+    opacity: 1;
+  }
+
+  .thread path {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 1.6;
+    stroke-linecap: round;
+  }
+
+  .thread circle {
+    fill: var(--accent);
+  }
+
+  .area .best {
+    display: grid;
+    gap: var(--space-7) var(--mid);
+  }
+
+  /* what is shown large rests in a sharp picture on every screen (Box.astro) */
+  .area .stage,
+  .area .best .first {
+    --sharp: block;
+  }
+
+  .area .others {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: var(--space-6);
+    margin-block-start: var(--stack);
+  }
+
+  .others .entry {
+    padding-block: var(--space-4) var(--space-5);
+    border-block-start: 1px solid var(--line);
+  }
+
+  /* two of them have a room as well */
+  .others .entry.room {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 7.5rem;
+    gap: var(--space-5);
+    align-items: start;
+  }
+
+  .others .room .box {
+    order: 1;
+  }
+
+  .area .all {
+    display: none;
+  }
+
+  /* what lies in the paper world: its lines are drawn in ink, and quiet words are as dark as the others */
+  .banded .strong,
+  .banded .about {
+    --line: color-mix(in srgb, var(--ink) 18%, transparent);
+    --muted: var(--ink-2);
+    --line-strong: var(--ink-2);
+  }
+
+  /* ---- Smaller windows ---- */
+  @media (max-width: 68.6875em) {
+    .area .best {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--space-6) var(--space-5);
+    }
+
+    /* what has no room stands beside one, two under each other */
+    .best .room {
+      grid-row: span 2;
+      display: grid;
+      align-content: start;
+      gap: var(--space-4);
+      margin-block-end: var(--space-4);
+    }
+
+    .best .first {
+      grid-column: 1 / -1;
+    }
+
+    .best .first.room {
+      grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+      gap: var(--space-6);
+      align-items: center;
+    }
+
+    .best .entry:not(.room, .first) {
+      padding-block-start: var(--space-4);
+      border-block-start: 1px solid var(--line);
+    }
+
+    .area .others {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: var(--space-5);
+    }
+  }
+
+  /* On a phone the strongest lie side by side, a finger's push apart */
+  @media (max-width: 43.6875em) {
+    .area .scene.banded {
+      padding-block: calc(var(--strip) * var(--over) + var(--air) * 0.7 + 16px) calc(var(--strip) * (var(--under) + 0.7) + var(--hills) * 1.05 + var(--space-5));
+    }
+
+    .area .about {
+      margin-block-end: var(--space-5);
+    }
+
+    .area .best {
+      display: grid;
+      grid-auto-flow: column;
+      grid-template: repeat(2, auto) / none;
+      justify-content: start;
+      gap: var(--space-3) var(--space-4);
+      margin: -8px calc(-1 * var(--gutter)) -20px;
+      padding: 8px var(--gutter) 20px; /* the shadows of the notes */
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+      scroll-padding-inline: var(--gutter);
+      scroll-snap-type: x mandatory;
+      scrollbar-width: none;
+    }
+
+    .area .best .entry {
+      inline-size: min(76vw, 21rem);
+      scroll-margin-block-start: calc(var(--bar) + 8.5rem); /* with the area's name above it */
+      scroll-snap-align: start;
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: var(--space-4);
+      margin: 0;
+      padding: 0;
+      border: 0;
+    }
+
+    .area .best .entry:is(.room, .alone) {
+      grid-row: 1 / span 2;
+    }
+
+    .area .best .alone:not(.first) {
+      inline-size: min(62vw, 17rem);
+    }
+
+    /* the row opens with a picture */
+    .area .best .first.alone {
+      grid-column: auto;
+      inline-size: min(62vw, 17rem);
+    }
+
+    .area .best .first.alone ~ .room {
+      order: -1;
+    }
+
+    /* one without a room is a note on paper */
+    .area .best .entry:not(.room) .words {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: var(--space-5);
+      border-radius: var(--radius-lg);
+      background: linear-gradient(var(--ground), var(--ground)) var(--panel);
+      box-shadow: var(--sheet);
+    }
+
+    .area .best h3 {
+      font-size: 1.375rem;
+      line-height: 1.2;
+    }
+
+    .area .best .first h3 {
+      font-size: var(--text-xl);
+    }
+
+    .area .best p:not(.tag) {
+      margin-block-start: var(--space-2);
+      font-size: var(--text);
+    }
+
+    .area .others {
+      grid-template-columns: minmax(0, 1fr);
+      margin-block-start: var(--space-4);
+    }
+  }
+
+  /* on a phone, held upright or sideways, a button brings the others */
+  @media (max-width: 43.6875em), (max-width: 68.6875em) and (max-height: 540px) {
+    .js .area .all {
+      display: flex;
+      inline-size: calc(100% - 2 * var(--gutter));
+      margin-block-start: var(--space-5);
+    }
+
+    .area .all .icon {
+      transition: rotate var(--duration-base) var(--ease-standard);
+    }
+
+    .js :not(.asked) > .area:not(.open, :has(.others :target)) .others,
+    .area:not(.open) .all .less,
+    .area.open .all .more {
+      display: none;
+    }
+
+    .area.open .all .icon {
+      rotate: 180deg;
+    }
+  }
+
+  /* ---- Wide windows: every area in its own way ---- */
+  @media (min-width: 68.75em) {
+    .area {
+      --free: calc(100svh - var(--head) - var(--bar));
+      --room: min(35rem, (var(--free) - 48px) * 1.2);
+      --room-with-words: min(35rem, (var(--free) - 11rem) * 1.2);
+    }
+
+    .strong,
+    [data-look='controls'] {
+      display: grid;
+      grid-template-columns: var(--two);
+    }
+
+    .area .best {
+      grid-column: a / b-end;
+    }
+
+    :is([data-look='picture'], [data-look='controls'], [data-look='playing']) .stage {
+      display: block;
+    }
+
+    :is([data-look='picture'], [data-look='controls'], [data-look='playing']) .best .box {
+      display: none;
+    }
+
+    .area .thread {
+      display: block;
+    }
+
+    /* Picture: the room stays, the entries pass by on its right */
+    [data-look='picture'] .stage {
+      grid-area: 1 / a;
+      position: sticky;
+      inset-block-start: calc(var(--head) + var(--bar) + (var(--free) - var(--room) / 1.2) / 2);
+      inline-size: var(--room);
+    }
+
+    [data-look='picture'] .best {
+      grid-area: 1 / b;
+      gap: clamp(56px, 12svh, 130px);
+      padding-block: 6svh 8svh;
+    }
+
+    [data-look='picture'] .best .entry {
+      padding-block-start: var(--space-5);
+      border-block-start: 1px solid var(--line);
+      scroll-margin-block-start: calc(var(--bar) + 28svh); /* beside the room */
+    }
+
+    /* Sound: two rooms on one floor, and a string between them as between two cups */
+    [data-look='sound'] .best {
+      grid-template-columns: subgrid;
+      column-gap: 0;
+    }
+
+    [data-look='sound'] .best .entry {
+      grid-column: a / a-end;
+    }
+
+    [data-look='sound'] .best .entry:nth-child(even) {
+      grid-column: b / b-end;
+    }
+
+    [data-look='sound'] .best .room {
+      display: grid;
+      grid-template-rows: subgrid;
+      grid-row: span 2;
+      row-gap: var(--space-5);
+    }
+
+    [data-look='sound'] .best .box {
+      align-self: end;
+    }
+
+    [data-look='sound'] .best .words {
+      align-self: start;
+    }
+
+    [data-look='sound'] .best :is(.box, .words) {
+      inline-size: 100%;
+      max-inline-size: var(--room-with-words);
+    }
+
+    [data-look='sound'] .best .entry:not(.room) {
+      padding-block-start: var(--space-5);
+      border-block-start: 1px solid var(--line);
+    }
+
+    /* Controls: the room stays on the right, beside everything there is */
+    [data-look='controls'] {
+      align-content: start;
+      padding: var(--air) var(--side) 0;
+    }
+
+    [data-look='controls'] :is(.scene, .strong) {
+      display: contents;
+    }
+
+    [data-look='controls'] :is(.about, .others) {
+      grid-column: a / a-end;
+      margin-inline: 0;
+    }
+
+    [data-look='controls'] .stage {
+      grid-area: 1 / b / span 3 / b-end;
+      position: sticky;
+      inset-block-start: calc(var(--head) + var(--bar) + 40px);
+      margin-block-end: var(--air);
+    }
+
+    [data-look='controls'] .best {
+      grid-column: a / a-end;
+      gap: 0;
+    }
+
+    [data-look='controls'] .best .entry {
+      padding-block: var(--space-5) var(--space-6);
+      border-block-start: 1px solid var(--line);
+      scroll-margin-block-start: calc(var(--bar) + 7rem);
+    }
+
+    [data-look='controls'] .best .words {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+      column-gap: var(--space-6);
+      align-items: baseline;
+    }
+
+    [data-look='controls'] .best .words p {
+      grid-column: 2;
+    }
+
+    [data-look='controls'] .best .words p:not(.tag) {
+      margin-block-start: 0;
+    }
+
+    [data-look='controls'] .others {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    /* Your games: a shelf. The library stands on it with its words beside it, and two small rooms stand under these */
+    [data-look='games'] .best {
+      /* how high a small room is: two stand beside each other in the second column */
+      --small: calc((0.4014 * (min(var(--wide), 100vw - 2 * var(--gutter)) - var(--mid)) - var(--space-5)) / 2.4);
+
+      grid-template-columns: subgrid;
+      grid-template-rows: [shelf] auto [board] auto;
+      gap: 0;
+    }
+
+    /* the board: a strip of paper seen from the front, with the light on its upper edge */
+    [data-look='games'] .best::before {
+      content: '';
+      grid-area: shelf / a / board / b-end;
+      align-self: end;
+      block-size: var(--board);
+      margin: 0 calc(-1 * var(--space-5)) calc(-1 * var(--board));
+      border-radius: 2px;
+      background: linear-gradient(var(--board-edge), var(--board-edge)) 0 0 / 100% 3px no-repeat, var(--board-front);
+      box-shadow: var(--sheet);
+    }
+
+    [data-look='games'] .best .entry:nth-child(1) {
+      grid-area: shelf / a / board / b-end;
+      display: grid;
+      grid-template-columns: var(--two);
+    }
+
+    [data-look='games'] .best .entry:nth-child(1) .box {
+      grid-column: a;
+      align-self: end;
+      inline-size: min(100%, 35rem);
+    }
+
+    [data-look='games'] .best .entry:nth-child(1) .words {
+      grid-column: b;
+      align-self: start;
+      margin-block-end: calc(var(--space-6) + var(--small)); /* the small rooms stand below */
+    }
+
+    /* their floor is the board, so they begin their own height above it */
+    [data-look='games'] .best .entry:is(:nth-child(2), :nth-child(3)) {
+      grid-area: board / b / auto / b-end;
+      align-self: start;
+      inline-size: calc((100% - var(--space-5)) / 2);
+      margin-block-start: calc(-1 * var(--small));
+    }
+
+    [data-look='games'] .best .entry:nth-child(3) {
+      justify-self: end;
+    }
+
+    [data-look='games'] .best .entry:nth-child(n + 2) .words {
+      margin-block-start: calc(var(--board) + var(--space-5));
+    }
+
+    [data-look='games'] .best .entry:nth-child(4) {
+      grid-area: board / a / auto / a-end;
+      max-inline-size: 35rem;
+    }
+
+    /* Together: from side to side */
+    [data-look='together'] .best {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      column-gap: var(--space-6);
+      row-gap: var(--stack);
+    }
+
+    [data-look='together'] .best .entry.room {
+      grid-column: 1 / -1;
+      display: grid;
+      grid-template-columns: var(--two);
+      align-items: center;
+    }
+
+    [data-look='together'] .best .entry.room .box {
+      grid-area: 1 / a;
+      inline-size: min(100%, 35rem);
+    }
+
+    [data-look='together'] .best .entry.room .words {
+      grid-area: 1 / b;
+    }
+
+    [data-look='together'] .best .entry.room:nth-child(2) .box {
+      grid-area: 1 / b;
+    }
+
+    [data-look='together'] .best .entry.room:nth-child(2) .words {
+      grid-area: 1 / a;
+      max-inline-size: 30rem;
+    }
+
+    [data-look='together'] .best .entry:not(.room) {
+      padding-block-start: var(--space-5);
+      border-block-start: 1px solid var(--line);
+    }
+
+    /* While you play: the room is in the middle, and everything is within reach around it */
+    [data-look='playing'] .about {
+      justify-items: center;
+      text-align: center;
+    }
+
+    [data-look='playing'] .strong {
+      grid-template-columns: minmax(0, 1fr) min(var(--room), 45%) minmax(0, 1fr);
+      grid-template-rows: 1fr 1fr auto;
+      gap: var(--space-6) clamp(32px, 4vw, 56px);
+    }
+
+    [data-look='playing'] .stage {
+      grid-area: 1 / 2 / 3;
+    }
+
+    [data-look='playing'] .best {
+      display: contents;
+    }
+
+    [data-look='playing'] .best .entry {
+      --high: calc(min(var(--room), 0.45 * min(var(--wide), 100vw - 2 * var(--gutter))) / 1.2);
+      --arrive: calc(var(--bar) + 1.5rem);
+
+      scroll-margin-block-start: var(--arrive);
+      padding-block-start: var(--space-4);
+      border-block-start: 1px solid var(--line);
+    }
+
+    /* whoever arrives at one that stands lower sees the whole room, too */
+    [data-look='playing'] .best .entry:is(:nth-child(3), :nth-child(5)) {
+      scroll-margin-block-start: calc(var(--arrive) + (var(--high) + var(--space-6)) / 2);
+    }
+
+    [data-look='playing'] .best .entry:nth-child(1) {
+      grid-area: 3 / 2;
+      scroll-margin-block-start: min(var(--arrive) + var(--high) + var(--space-6), 100svh - var(--head) - 11rem);
+      padding: 0;
+      border: 0;
+      text-align: center;
+    }
+
+    [data-look='playing'] .best .entry:nth-child(1) .tag {
+      justify-content: center;
+    }
+
+    [data-look='playing'] .best .entry:nth-child(2) {
+      grid-area: 1 / 1;
+    }
+
+    [data-look='playing'] .best .entry:nth-child(3) {
+      grid-area: 2 / 1;
+    }
+
+    [data-look='playing'] .best .entry:nth-child(4) {
+      grid-area: 1 / 3;
+    }
+
+    [data-look='playing'] .best .entry:nth-child(5) {
+      grid-area: 2 / 3;
+    }
+
+    /* Away from home: the house in its case stands beside the name and the first words */
+    [data-look='away'] .scene {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    [data-look='away'] :is(.about, .strong) {
+      grid-area: 1 / 1;
+    }
+
+    /* the moon hangs between them */
+    [data-look='away'] .land .moon {
+      inset-inline: 53% auto;
+      inset-block-start: 100px;
+    }
+
+    [data-look='away'] .about {
+      z-index: 1;
+      align-self: start;
+      justify-self: start;
+    }
+
+    [data-look='away'] .best {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: var(--stack) var(--space-6);
+    }
+
+    [data-look='away'] .best .room {
+      grid-column: 1 / -1;
+      display: grid;
+      grid-template-columns: var(--two);
+      align-items: end;
+    }
+
+    [data-look='away'] .best .box {
+      grid-area: 1 / b;
+    }
+
+    [data-look='away'] .best .room .words {
+      grid-area: 1 / a;
+      max-inline-size: 32rem;
+      margin-block-start: 11rem; /* the name of the area is above */
+    }
+
+    [data-look='away'] .best .entry:not(.room) {
+      padding-block-start: var(--space-5);
+      border-block-start: 1px solid var(--line);
+    }
+
+    /* More than games: one large room, and two small ones with their words beside them */
+    [data-look='work'] .best {
+      grid-template-columns: subgrid;
+      gap: var(--space-6) 0;
+      align-items: start;
+    }
+
+    [data-look='work'] .best .entry {
+      grid-column: b / b-end;
+    }
+
+    [data-look='work'] .best .entry:nth-child(1) {
+      grid-area: 1 / a / span 3 / a-end;
+      display: grid;
+      gap: var(--space-5);
+      max-inline-size: var(--room-with-words);
+    }
+
+    [data-look='work'] .best .room:nth-child(n + 2) {
+      display: grid;
+      grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr);
+      column-gap: var(--space-5);
+      align-items: center;
+    }
+
+    /* In your hands: words on the left, and two small rooms on the right */
+    [data-look='yours'] .best {
+      grid-template-columns: subgrid;
+      grid-template-rows: repeat(3, auto);
+      gap: var(--space-6) 0;
+    }
+
+    [data-look='yours'] .best .entry:not(.room) {
+      grid-column: a / a-end;
+      max-inline-size: 35rem;
+    }
+
+    [data-look='yours'] .best .room {
+      grid-area: 1 / b / span 3 / b-end;
+      justify-self: start;
+      align-self: start;
+      inline-size: calc((100% - var(--space-5)) / 2);
+    }
+
+    [data-look='yours'] .best .room:nth-child(3) {
+      justify-self: end;
+    }
+
+    [data-look='yours'] .best .room .words {
+      margin-block-start: var(--space-4);
+    }
+
+    [data-look='yours'] .best .entry:nth-child(n + 4) {
+      padding-block-start: var(--space-5);
+      border-block-start: 1px solid var(--line);
+    }
+
+    /* small rooms have smaller words */
+    :is([data-look='games'], [data-look='yours'], [data-look='work']) .best .room:not(.first) h3,
+    [data-look='playing'] .best .entry:not(.first) h3 {
+      font-size: var(--text-lg);
+    }
+
+    :is([data-look='games'], [data-look='yours'], [data-look='work']) .best .room:not(.first) p:not(.tag),
+    [data-look='playing'] .best .entry:not(.first) p:not(.tag) {
+      font-size: var(--text-sm);
+    }
+  }
+
+  /* ---- Answers to a search: one plain list, whatever place an entry has otherwise ---- */
+  .asked .area {
+    display: grid;
+    grid-template-columns: minmax(0, 14rem) repeat(2, minmax(0, 1fr));
+    column-gap: var(--space-6);
+    padding: var(--space-6) var(--side) 0;
+  }
+
+  .asked .area:last-of-type {
+    padding-block-end: var(--section);
+  }
+
+  .asked .area[hidden],
+  .asked .area :is(.land, .thread, .all, .lead) {
+    display: none;
+  }
+
+  .asked .area :is(.scene, .strong, .best, .others) {
+    display: contents;
+  }
+
+  .asked .area .about {
+    grid-row: 1 / span 30;
+    align-self: start;
+    margin: 0;
+    padding-block-start: var(--space-4);
+  }
+
+  .asked .area .about .headline {
+    font-size: var(--text-lg);
+    letter-spacing: var(--tracking-tight);
+    line-height: var(--leading-snug);
+  }
+
+  .asked .area :is(.best, .others) .entry:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-area: auto;
+    gap: var(--space-4);
+    align-items: start;
+    margin: 0;
+    padding-block: var(--space-4) var(--space-5);
+    border-block-start: 1px solid var(--line);
+  }
+
+  .asked .area :is(.best, .others) .entry.room {
+    grid-template-columns: minmax(0, 1fr) 7.5rem;
+  }
+
+  .asked .area .entry .box {
+    order: 1;
+  }
+
+  .asked .area :is(.best, .others) .entry:nth-child(n) .words {
+    display: block;
+    align-self: start;
+    margin: 0;
+    padding: 0;
+    border-radius: var(--radius-xs);
+    background: var(--ground);
+    box-shadow: 0 0 0 0.875rem var(--ground);
+  }
+
+  .asked .area .entry h3 {
+    font-size: var(--text-lg);
+    line-height: var(--leading-snug);
+  }
+
+  .asked .area .entry p:not(.tag) {
+    margin-block-start: var(--space-1);
+    font-size: var(--text-sm);
+  }
+
+  @media (max-width: 68.6875em) {
+    .asked .area {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .asked .area .about {
+      grid-row: auto;
+      padding-block: 0 var(--space-3);
+    }
+  }
+
+  @media (max-width: 43.6875em) {
+    .asked .area {
+      padding-block-start: var(--space-4);
+    }
+
+    .asked .area .about {
+      padding-block-end: var(--space-2);
+    }
+
+    .asked .area :is(.best, .others) .entry:not([hidden]) {
+      inline-size: auto;
+    }
+
+    .asked .area :is(.best, .others) .entry.room {
+      grid-template-columns: minmax(0, 1fr) 6rem;
+    }
+  }
+
+  /* ---- On paper it is a list, without the films ---- */
+  @media print {
+    .area :is(.land, .thread, .stage, .box, .all) {
+      display: none !important;
+    }
+
+    .area .scene:nth-child(n) {
+      display: block;
+      padding-block: var(--space-6) 0;
+    }
+
+    .area .about {
+      margin-block-end: var(--space-4);
+      break-inside: avoid;
+      break-after: avoid;
+      text-align: start;
+    }
+
+    .area .strong {
+      display: block;
+    }
+
+    .area :is(.best, .others) {
+      display: grid;
+      grid-template: none / repeat(2, minmax(0, 1fr));
+      gap: 0 var(--space-6);
+      margin-block-start: 0;
+      padding-block: 0;
+    }
+
+    .area :is(.best, .others) .entry:nth-child(n):nth-child(n) {
+      grid-area: auto;
+      display: block;
+      inline-size: auto;
+      margin: 0;
+      padding-block: var(--space-3);
+      border-block-start: 1px solid;
+      break-inside: avoid;
+      text-align: start;
+    }
+
+    .area .entry:nth-child(n) .words {
+      margin: 0;
+    }
+  }
+</style>

@@ -1,8 +1,9 @@
 /** /play/: puts the game into the picture, and wires the wheel, the delay, the blind test and Frame Warp to it. */
 
+import { ready } from '@/data/one.ts'
 import { clamp, follow } from '@/engine/math.ts'
 import { Hands, controller } from './hands.ts'
-import { Blind, type Side } from './play/blind.ts'
+import { Blind, type Side, told } from './play/blind.ts'
 import { Table } from './play/table.ts'
 import { Trace } from './play/trace.ts'
 
@@ -20,8 +21,9 @@ function prepare(root: HTMLElement) {
   const pause = find<HTMLButtonElement>('pause')
   const trouble = find('trouble')
   const form = find<HTMLFormElement>('panel')
+  /** The words and the modes stand below the picture. */
   const tall = matchMedia('(max-width: 899px), (max-aspect-ratio: 1/1), (max-height: 500px)')
-  /** A phone held sideways, where the words lie on the picture until somebody plays. */
+  /** A phone held sideways: the picture fills the window, the words are on its left and the modes on its right. */
   const low = matchMedia('(max-height: 500px) and (orientation: landscape) and (min-width: 560px)')
   const slider = form.elements.namedItem('delay') as HTMLInputElement
   let table: Table | null = null
@@ -33,7 +35,12 @@ function prepare(root: HTMLElement) {
 
   // the light the page is in doesn't reach the evening in the game: its bar stays dark over it
   const head = document.querySelector<HTMLElement>('[data-head]')
-  new IntersectionObserver(([entry]) => head?.classList.toggle('in-the-dark', entry?.isIntersecting ?? false), { rootMargin: '0px 0px -95% 0px' }).observe(root)
+  let above = true
+  new IntersectionObserver(([entry]) => {
+    above = entry?.isIntersecting ?? false
+    head?.classList.toggle('in-the-dark', above)
+    arrange()
+  }, { rootMargin: '0px 0px -95% 0px' }).observe(root)
 
   // ---- the game itself
 
@@ -86,15 +93,24 @@ function prepare(root: HTMLElement) {
     void open()
   })
 
-  /** Makes room for the words on a wide window, and tells the game what the chosen experiment needs. */
+  /** How much of the window's width is taken at its left and at its right. The road runs in the middle of the rest. */
+  function taken(busy: boolean): [left: number, right: number] {
+    const edge = (what: string, side: 'left' | 'right') => (root.querySelector(what)?.getBoundingClientRect()[side] ?? 0) / innerWidth
+    if (low.matches) return busy ? [0, mode === 'drive' ? 0 : 1 - edge('.panel', 'left')] : [edge('.words', 'right'), 0]
+    if (tall.matches) return [0, 0]
+    // whoever drives has the road nearly in the middle; the modes are only in the corner then
+    return [edge('.side', 'right') * (busy && mode !== 'warp' ? 0.45 : 1), 0]
+  }
+
+  /** Makes room for the game, and tells it what the chosen experiment needs. */
   function arrange() {
-    const busy = driving || mode === 'warp'
+    // on a small window the picture and an experiment have it to themselves
+    const busy = driving || mode === 'warp' || (tall.matches && mode !== 'drive')
     root.classList.toggle('busy', busy)
-    document.documentElement.classList.toggle('at-the-wheel', busy)
+    document.documentElement.classList.toggle('at-the-wheel', busy && above)
     if (!table) return
-    const beside = low.matches && !busy ? '.words' : tall.matches ? null : '.side'
-    const free = beside ? (root.querySelector(beside)?.getBoundingClientRect().right ?? 0) / innerWidth : 0
-    table.set.shift = clamp(free * 0.86, 0, 0.5)
+    const [left, right] = taken(busy)
+    table.set.shift = clamp((left - right) * 0.86, -0.5, 0.5)
     const seam = (table.set.shift + 1) / 2
     root.style.setProperty('--seam', `${(seam * 100).toFixed(1)}%`)
     const warp = root.dataset['warp']
@@ -139,7 +155,7 @@ function prepare(root: HTMLElement) {
   /** On a phone the game and its sheet fill the window, so the page moves to them. */
   function settle() {
     if (!tall.matches) return
-    root.scrollIntoView({ block: 'start', behavior: 'instant' })
+    if (Math.abs(root.getBoundingClientRect().top) > 1) root.scrollIntoView({ block: 'start', behavior: 'instant' })
     root.scrollTop = 0 // when it fills the screen, it is what scrolls
   }
 
@@ -152,11 +168,29 @@ function prepare(root: HTMLElement) {
     arrange()
     // the picture does nothing any more, and a question of the blind test is gone: the focus goes to where one can start
     const at = document.activeElement
-    if (at === picture || !at?.getClientRects().length) start.focus({ preventScroll: !tall.matches })
+    if (at === picture || !at?.getClientRects().length) (start.getClientRects().length ? start : find('test')).focus({ preventScroll: !tall.matches })
     // on a tall window everything has just moved down, and what has the focus should stay in sight
     else if (tall.matches && at.getBoundingClientRect().bottom > innerHeight) at.scrollIntoView({ block: 'center', behavior: 'instant' })
   }
-  start.addEventListener('click', () => (driving ? stop() : void go()))
+  /** What the red button does, and holding the picture. */
+  const begin = async () => void (await (mode === 'blind' ? test() : go()))
+  start.addEventListener('click', () => (driving ? stop() : void begin()))
+
+  // whoever holds the picture and moves it aside drives at once. Upright a finger scrolls the page: the browser takes it then
+  let touched: { id: number; x: number } | null = null
+  picture.addEventListener('pointerdown', ({ pointerId, clientX, isPrimary }) => {
+    if (isPrimary && !driving && mode !== 'warp' && box.dataset['blind'] !== 'after') touched = { id: pointerId, x: clientX }
+  })
+  picture.addEventListener('pointermove', async ({ pointerId, pointerType, clientX, clientY }) => {
+    if (touched?.id !== pointerId || Math.abs(clientX - touched.x) < 8) return
+    const { x } = touched
+    touched = { id: pointerId, x: NaN } // still down, but nothing more to wait for
+    await begin()
+    // the hands only know a finger they have seen coming down
+    if (driving && touched?.id === pointerId) picture.dispatchEvent(new PointerEvent('pointerdown', { pointerId, pointerType, clientX: x, clientY }))
+    touched = null
+  })
+  for (const name of ['pointerup', 'pointercancel'] as const) picture.addEventListener(name, () => (touched = null))
 
   // ---- the numbers
 
@@ -199,10 +233,7 @@ function prepare(root: HTMLElement) {
     // here the arrow keys look around, so the keyboard has to get to the picture
     picture.tabIndex = next === 'warp' ? 0 : -1
     arrange()
-    if (next !== 'warp' || !tall.matches) return
-    settle()
-    // in a very low window that has moved the tabs below the edge
-    radio?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+    if (next !== 'drive') settle()
   }
 
   function tellDelay() {
@@ -215,6 +246,7 @@ function prepare(root: HTMLElement) {
     slider.style.setProperty('--share', `${(ms / Number(slider.max)) * 100}%`)
   }
 
+  root.style.setProperty('--ours', (ready / Number(slider.max)).toFixed(4))
   form.addEventListener('submit', (event) => event.preventDefault())
   form.addEventListener('input', (event) => {
     const { name, value } = event.target as HTMLInputElement
@@ -287,6 +319,8 @@ function prepare(root: HTMLElement) {
   const box = root.querySelector<HTMLElement>('[data-blind]') as HTMLElement
   let blind: Blind | null = null
   let current: Side = 'a'
+  /** What a friend gets to read. */
+  let message = ''
 
   function quit() {
     blind = null
@@ -305,7 +339,7 @@ function prepare(root: HTMLElement) {
     arrange()
   }
 
-  async function test() {
+  async function test(): Promise<void> {
     if (!(await go()) || mode !== 'blind') return
     blind = new Blind()
     current = 'a'
@@ -330,13 +364,13 @@ function prepare(root: HTMLElement) {
 
   function finish() {
     if (!blind) return
-    const { felt, missed } = blind.result
-    const fill = (key: string) => (words.blind[key] ?? '').replace('{felt}', String(felt)).replace('{missed}', String(missed))
+    const { felt } = blind.result
+    const { found, limit, message: said } = told(blind.result, words.blind)
     ask()
     for (const mark of box.querySelectorAll<HTMLElement>('[data-level]')) mark.classList.toggle('felt', felt !== null && Number(mark.dataset['level']) >= felt)
-    find('found').textContent = fill(felt === null ? 'none' : 'result')
-    find('limit').textContent = felt === null ? '' : fill(missed === null ? 'all' : 'limit')
-    find('tell').hidden = felt === null
+    find('found').textContent = found
+    find('limit').textContent = limit
+    message = said
     box.dataset['blind'] = 'after'
     arrange()
     // the buttons for the answers are gone, and this way a screen reader says the result
@@ -355,8 +389,8 @@ function prepare(root: HTMLElement) {
 
   const tell = find<HTMLButtonElement>('tell')
   tell.addEventListener('click', async () => {
-    const text = (words.blind['message'] ?? '').replace('{felt}', String(blind?.result.felt))
-    const url = location.origin + location.pathname
+    const text = message
+    const url = `${location.origin}${location.pathname}#blind`
     const label = tell.querySelector('span')
     try {
       if (navigator.share) return await navigator.share({ text, url })
@@ -386,10 +420,11 @@ function prepare(root: HTMLElement) {
     clearInterval(waiting)
     let before = false
     waiting = window.setInterval(() => {
+      if (document.hidden) return
       const pad = controller()
       if (!pad) return clearInterval(waiting)
       const pressed = pad.buttons[0]?.pressed || (pad.buttons[7]?.value ?? 0) > 0.5
-      if (pressed && !before && !driving && !document.hidden && mode !== 'warp') void go()
+      if (pressed && !before && !driving && mode !== 'warp') void begin()
       before = pressed
     }, 100)
   })
@@ -399,6 +434,9 @@ function prepare(root: HTMLElement) {
   start.hidden = false
   form.hidden = false
   tellDelay()
+  // a link on another page can lead to one of the experiments
+  const asked = location.hash.slice(1)
+  if (asked === 'blind' || asked === 'warp') choose(asked)
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) hold(true)
   if (import.meta.env.DEV) Object.assign(window, { play: { get table() { return table }, get blind() { return blind } } })
   const saving = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData

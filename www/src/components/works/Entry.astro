@@ -1,221 +1,158 @@
 ---
-/** One answer: its mark, what it says, and what to do. Its id is its address, so it can be sent to somebody. */
+/** One answer as a line of the table: its mark, its name, what one gets. It opens, and there is what to do. Its id is its
+ *  address, so it can be sent to somebody. */
 import Icon from '@/components/Icon.astro'
-import { type Topic, verdicts } from '@/data/works.ts'
+import { type Answer, type Device, type Topic, unbroken, yes } from '@/data/works.ts'
 import type { Lang } from '@/i18n/routes.ts'
 import Go from './Go.astro'
 import Mark from './Mark.astro'
+import Send from './Send.astro'
 import Todo from './Todo.astro'
 import Words from './Words.astro'
 import { words } from './words.ts'
 
 interface Props {
-  topic: Topic
+  topic: Topic & Partial<Pick<Answer, 'whole'> & Pick<Device, 'screen'>>
   lang: Lang
+  /** The room of the paper house that belongs to it. */
+  room?: Device['screen'] | 'desk'
+  /** Whether the question is if it works at all. The rest of a setup simply does. */
+  mark?: boolean
   /** Level of its heading. */
   level?: 3 | 4
 }
-const { topic, lang, level = 3 } = Astro.props
+const { topic, lang, room, mark = true, level = 3 } = Astro.props
 const t = words[lang]
 const Name = `h${level}` as const
 const name = topic.name[lang]
-const day = new Intl.DateTimeFormat(lang === 'de' ? 'de-DE' : 'en-US', { dateStyle: 'long', timeZone: 'UTC' })
-const sources = topic.sources
-  .map((source) => source.replace(/ \(read [^)]*\)$/, '').replace(/\d{4}-\d\d-\d\d/, (date) => day.format(new Date(date))))
-  .map((source) => (lang === 'de' ? source.replace(/“([^”]*)”/g, '„$1“') : source))
-  .join(' · ')
 ---
 
-<article class="entry" id={topic.id} data-result={topic.result}>
-  <div class="head">
-    <Mark result={topic.result} />
-    <div>
+<article class:list={['entry', { mark }]} id={topic.id} data-room={room} data-whole={topic.whole ? '' : undefined}>
+  <details>
+    <summary>
+      {mark && <Mark result={topic.result} />}
       <Name class="name" data-part="name">{name}</Name>
-      <p class="verdict" data-part="verdict">{(topic.verdict ?? verdicts[topic.result])[lang]}</p>
+      {mark && <span class="hush" data-part="verdict">{(topic.verdict ?? yes)[lang]}</span>}
+      <span class="get">{unbroken(topic.get[lang])}</span>
+      <Icon name="chevron" />
+    </summary>
+    <div class="inside">
+      {topic.verdict && <p class="verdict">{topic.verdict[lang]}</p>}
+      <p class="short" data-part="short"><Words text={topic.short[lang]} /></p>
+      {topic.steps.length > 0 && <Todo steps={topic.steps} lang={lang} />}
+      {topic.notes && (
+        <div class="aside">
+          {topic.steps.length > 0 && <p class="label">{t.notes}</p>}
+          <Todo steps={topic.notes} lang={lang} notes />
+        </div>
+      )}
+      <p class="links">
+        {topic.links?.map((link) => <Go link={link} lang={lang} />)}
+        <Send link={`#${topic.id}`} about={name} lang={lang} />
+      </p>
     </div>
-  </div>
-  <div class="body">
-    <p class="short" data-part="short"><Words text={topic.short[lang]} /></p>
-    {
-      topic.steps.length > 0 ? (
-        <details>
-          <summary>
-            <span>{topic.result === 'no' ? t.instead : t.step}</span>
-            <span class="hush">: {name}</span>
-            <Icon name="chevron" />
-          </summary>
-          <div class="inside">
-            <Todo steps={topic.steps} lang={lang} />
-            {topic.notes && (
-              <div class="aside">
-                <p class="label">{t.notes}</p>
-                <Todo steps={topic.notes} lang={lang} notes />
-              </div>
-            )}
-            {topic.links && (
-              <p class="links">
-                {topic.links.map((link) => (
-                  <Go link={link} lang={lang} />
-                ))}
-              </p>
-            )}
-            <p class="fine">{t.sources}{sources}</p>
-          </div>
-        </details>
-      ) : (
-        <>
-          {topic.notes && <Todo steps={topic.notes} lang={lang} notes />}
-          {topic.links && (
-            <p class="links">
-              {topic.links.map((link) => (
-                <Go link={link} lang={lang} />
-              ))}
-            </p>
-          )}
-        </>
-      )
-    }
-    <button class="copy" type="button" data-link={`#${topic.id}`}><Icon name="copy" size={18} /><span data-says>{t.copy}</span><span class="hush">: {name}</span></button>
-  </div>
+  </details>
 </article>
 
 <style>
   .entry {
-    position: relative;
-    display: grid;
-    gap: var(--space-4) var(--space-5);
-    padding-block: var(--space-6);
+    container-type: inline-size;
   }
 
-  /* somebody was sent to this answer: it lies on a sheet of its own */
-  .entry:target {
-    --out: clamp(12px, 2.6vw, 36px);
+  .entry + :global(.entry) {
+    border-block-start: 1px solid var(--line);
+  }
+
+  details {
+    --out: clamp(10px, 1.4vw, 20px);
     margin-inline: calc(-1 * var(--out));
-    padding-inline: var(--out);
-    border-radius: var(--radius-xl);
-    background: var(--panel);
-    box-shadow: var(--sheet);
-  }
-
-  .head {
-    display: flex;
-    gap: var(--space-4);
-  }
-
-  .name {
-    font-size: var(--text-xl);
-    line-height: 1.2;
-  }
-
-  .verdict {
-    margin-block-start: var(--space-1);
-    color: var(--ink-2);
-    font-size: var(--text-md);
-  }
-
-  .body {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: var(--space-4);
-    align-content: start;
-  }
-
-  .body > * {
-    grid-column: 1 / -1;
-  }
-
-  .body > p:not(.links),
-  .body > :global(.notes p) {
-    max-inline-size: 40rem;
-    text-wrap: balance;
-  }
-
-  .body > :global(.notes) {
-    grid-column: 1 / -1;
-    margin-block-start: var(--space-2);
-  }
-
-  .short {
-    color: var(--ink);
-    font-size: var(--text-md);
-  }
-
-  /* the link to the answer stands at the end of the line that opens the steps */
-  .body > details,
-  .body > .links,
-  .copy {
-    grid-row-start: 5;
-    margin-block-start: var(--space-2);
-  }
-
-  .copy {
-    display: none;
-    place-self: start end;
-    align-items: center;
-    gap: var(--space-1-5);
-    min-block-size: var(--control-height);
-    color: var(--muted);
-    font-size: var(--text-sm);
-  }
-
-  :global(.js) .copy {
-    display: inline-flex;
-  }
-
-  .links {
-    display: flex;
-    flex-wrap: wrap;
-    column-gap: var(--space-5);
-  }
-
-  .body > .links {
-    grid-column: 1;
-  }
-
-  .body > .copy {
-    grid-column: 2;
-  }
-
-  /* too narrow for both on one line */
-  @media (width < 22rem) {
-    .body > .copy {
-      grid-area: 6 / 1 / auto / -1;
-      justify-self: start;
-      margin-block-start: 0;
-    }
-
-    .body > .links {
-      grid-column: 1 / -1;
-    }
+    border-radius: var(--radius-lg);
+    interpolate-size: allow-keywords;
+    transition: background-color var(--duration-fast) var(--ease-standard);
   }
 
   summary {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    gap: var(--space-1);
-    inline-size: fit-content;
-    min-block-size: var(--control-height);
-    color: var(--ink);
-    font-weight: var(--weight-semibold);
+    gap: 0 var(--space-4);
+    min-block-size: 48px;
+    padding: var(--space-2) var(--out);
+    border-radius: var(--radius-lg);
+    line-height: 1.35;
     list-style: none;
     cursor: pointer;
+  }
+
+  .mark summary {
+    grid-template-columns: auto minmax(0, 1fr) auto;
   }
 
   summary::-webkit-details-marker {
     display: none;
   }
 
-  summary :global(.icon) {
+  summary > :global(.mark) {
+    --mark-size: 26px;
+    grid-row: 1 / span 2;
+  }
+
+  summary > :global(.icon) {
+    grid-area: 1 / -2 / span 2;
     color: var(--muted);
     transition: rotate var(--duration-base) var(--ease-standard);
   }
 
-  [open] > summary :global(.icon) {
+  [open] > summary > :global(.icon) {
     rotate: 180deg;
   }
 
-  details {
-    interpolate-size: allow-keywords;
+  .name {
+    font-size: var(--text-md);
+    font-weight: var(--weight-semibold);
+    line-height: 1.35;
+    letter-spacing: 0;
+  }
+
+  .get {
+    grid-row: 2;
+    font-size: var(--text-sm);
+    text-wrap: balance;
+  }
+
+  .mark .get {
+    grid-column: 2;
+  }
+
+  /* wide enough for a table: what one gets begins on the same line in every row */
+  @container (width >= 34rem) {
+    .mark summary {
+      grid-template-columns: auto minmax(0, 5fr) minmax(0, 6fr) auto;
+    }
+
+    .mark .get {
+      grid-area: 1 / 3;
+      color: var(--ink);
+      font-size: var(--text);
+    }
+
+    summary > :global(.mark) {
+      grid-row: 1;
+    }
+
+    summary > :global(.icon) {
+      grid-area: 1 / 4;
+    }
+
+    .mark .inside {
+      padding-inline-start: calc(var(--out) + 26px + var(--space-4));
+    }
+  }
+
+  /* An open one is a sheet of its own on the table. */
+  details[open] {
+    background: var(--panel);
+    box-shadow: var(--sheet);
   }
 
   details::details-content {
@@ -230,38 +167,48 @@ const sources = topic.sources
     block-size: auto;
   }
 
-  /* nobody has to open anything to read, print or search the page without scripts */
-  :global(html:not(.js)) details::details-content {
-    block-size: auto;
-    content-visibility: visible;
-  }
-
   .inside {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-5);
-    padding-block: var(--space-4) var(--space-2);
+    padding: var(--space-2) var(--out) var(--space-5);
   }
 
-  .aside {
-    padding-block-start: var(--space-5);
-    border-block-start: 1px solid var(--line);
-  }
-
+  .verdict,
   .label {
-    margin-block-end: var(--space-3);
     color: var(--ink);
     font-weight: var(--weight-semibold);
   }
 
-  .fine {
-    max-inline-size: 72ch;
-    overflow-wrap: anywhere;
+  .verdict {
+    margin-block-end: calc(var(--space-2) - var(--space-5));
+  }
+
+  .short {
+    max-inline-size: 60ch;
+    color: var(--ink);
+  }
+
+  .aside {
+    display: grid;
+    gap: var(--space-3);
+  }
+
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: var(--space-5);
+    margin-block-start: calc(-1 * var(--space-2));
+  }
+
+  .links > :global(.send) {
+    margin-inline-start: auto;
   }
 
   @media (hover: hover) {
-    .copy:hover {
-      color: var(--ink);
+    details:not([open]):hover {
+      background: var(--sunken);
     }
   }
 </style>

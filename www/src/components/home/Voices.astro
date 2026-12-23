@@ -1,5 +1,8 @@
 ---
-/** What players wrote in public, word for word and in the language they wrote it in. */
+/** What players wrote in public: three letters folded over the red thread, which the paper bird carries, and short notes
+ *  that lie below them. On a phone all of them hang on one thread, and one goes along it. The words are the players' own;
+ *  a German page says them in German and shows the original below. */
+import Bird from '@/components/Bird.astro'
 import More from '@/components/More.astro'
 import { links } from '@/data/links.ts'
 import type { Lang } from '@/i18n/routes.ts'
@@ -9,65 +12,474 @@ interface Props {
   lang: Lang
 }
 const { lang } = Astro.props
+const all = [...voices.letters.map((one) => ({ ...one, note: false })), ...voices.notes.map((one) => ({ ...one, note: true }))]
+const [open, close] = lang === 'de' ? ['„', '“'] : ['“', '”']
+/** The thread from the window's side to the bird, a little slack: the letters hang where it goes (--at below). */
+const thread = 'M0 10Q720 78 1440 0'
+/** On a phone each letter brings its own piece. */
+const piece = 'M0 5Q50 15 100 5'
 ---
 
 <section class="voices section" id="voices" aria-labelledby="voices-title">
-  <div class="wrap">
+  <div class="wrap top">
     <h2 class="headline" id="voices-title">{voices.title[lang]}</h2>
-    <ul role="list">
+    <p class="lead">{voices.lead[lang]}</p>
+  </div>
+  <div class="line" role="group" aria-labelledby="voices-title" data-line>
+    <svg class="thread" viewBox="0 0 1440 80" preserveAspectRatio="none" aria-hidden="true"><path d={thread}></path><path class="light" d={thread}></path></svg>
+    <div class="bird"><Bird size={84} /></div>
+    <ul class="wrap" role="list">
       {
-        voices.list.map(({ words, who }) => (
-          <li>
+        all.map(({ words, de, who, note }) => (
+          <li class={note ? 'note' : 'letter'}>
+            <svg class="piece" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"><path d={piece}></path><path class="light" d={piece}></path></svg>
             <figure>
-              <blockquote lang={lang === 'en' ? undefined : 'en'}>“{words}”</blockquote>
-              <figcaption>{who}</figcaption>
+              <div class="paper">
+                <blockquote>{open}{lang === 'de' ? de : words}{close}</blockquote>
+                {lang === 'de' && <blockquote class="own" lang="en">“{words}”</blockquote>}
+                <figcaption>{who}</figcaption>
+              </div>
             </figure>
           </li>
         ))
       }
     </ul>
+  </div>
+  <div class="wrap">
     <p><More href={`${links.host}#what-players-are-saying`} text={voices.more[lang]} lang={lang} /></p>
   </div>
 </section>
 
+<script>
+  // a breath of wind goes through the letters when they come into view
+  const seen = new IntersectionObserver((entries) => {
+    for (const { isIntersecting, target } of entries) {
+      if (!isIntersecting) continue
+      seen.unobserve(target)
+      target.classList.add('wind')
+    }
+  }, { threshold: 0.4 })
+  // on a narrow window the letters are a row, and the arrow keys have to move it as well
+  const row = matchMedia('(max-width: 899px)')
+  for (const line of document.querySelectorAll<HTMLElement>('.voices [data-line]')) {
+    seen.observe(line)
+    const reach = () => (line.tabIndex = row.matches ? 0 : -1)
+    reach()
+    row.addEventListener('change', reach)
+  }
+</script>
+
 <style>
   .voices {
-    background: var(--bg);
-    padding-block-start: 0;
+    /* white paper: by night in the light of the moon */
+    --sheet-of: color-mix(in srgb, #fffdf9 calc(var(--day) * 100%), #cdc7df);
+    --written: #1b1727;
+  }
+
+  .top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 38.1%);
+    row-gap: var(--space-3);
+    align-items: end;
+    margin-block-end: calc(var(--stack) * 0.9);
+  }
+
+  .line {
+    position: relative;
+  }
+
+  .thread,
+  .piece {
+    position: absolute;
+    inline-size: 100%;
+    fill: none;
+    stroke: #a51a3d;
+    stroke-width: 3;
+    pointer-events: none;
+    filter: drop-shadow(0 3px 2px rgb(0 0 0 / 22%));
+  }
+
+  .thread path,
+  .piece path {
+    vector-effect: non-scaling-stroke;
+  }
+
+  .light {
+    stroke: #e0476a;
+    stroke-width: 1;
+  }
+
+  /* it ends where the bird holds it */
+  .thread {
+    --bird: 4.1rem;
+    inset: 0 auto auto 0;
+    inline-size: calc(100% - var(--bird));
+    block-size: 5rem;
+    overflow: visible;
+  }
+
+  .piece {
+    display: none;
+  }
+
+  .bird {
+    position: absolute;
+    inset-block-start: -3.4rem;
+    inset-inline-end: 0.75rem;
+    z-index: 1;
+    rotate: -9deg;
+    filter: drop-shadow(0 8px 6px rgb(0 0 0 / 24%));
+  }
+
+  .bird :global(svg) {
+    inline-size: 5.25rem;
+    block-size: auto;
   }
 
   ul {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: var(--space-6) clamp(24px, 4vw, 56px);
-    margin-block: var(--stack) var(--space-5);
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: var(--space-6) var(--space-2);
+    perspective: 1100px;
+  }
+
+  li {
+    position: relative;
+  }
+
+  figure {
+    transform-origin: 50% 0;
+    filter: drop-shadow(0 1px 1px rgb(0 0 0 / 14%)) drop-shadow(0 14px 14px rgb(0 0 0 / calc(34% - 20% * var(--day))));
+  }
+
+  .paper {
+    position: relative;
+    color: color-mix(in srgb, var(--written) 85%, var(--sheet-of));
+    background:
+      linear-gradient(color-mix(in srgb, var(--sheet-of) 62%, transparent) 0 0),
+      var(--grain) 0 0 / 180px,
+      var(--sheet-of);
+    background-blend-mode: normal, soft-light;
   }
 
   blockquote {
-    color: var(--ink);
-    font-size: var(--subhead);
-    line-height: 1.35;
+    color: var(--written);
+    font-weight: var(--weight-medium);
     letter-spacing: -0.01em;
     text-wrap: pretty;
   }
 
-  /* the first mark hangs in the margin */
-  blockquote {
-    text-indent: -0.42em;
+  .own {
+    margin-block-start: var(--space-3);
+    color: inherit;
+    font-size: var(--text-sm);
+    font-weight: var(--weight-regular);
+    letter-spacing: 0;
+    line-height: 1.45;
   }
 
   figcaption {
-    margin-block-start: var(--space-3);
+    margin-block-start: var(--space-4);
     font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+  }
+
+  /* ---- a letter: folded in three, its upper edge over the thread, one corner turned up ---- */
+
+  .letter {
+    --corner: 26px;
+    grid-column: span 4;
+    justify-self: center;
+    inline-size: min(100%, 22rem);
+    margin-block-start: var(--at);
+  }
+
+  .letter:nth-child(1) {
+    --at: 1.5rem;
+    --turn: 2.7deg;
+  }
+
+  .letter:nth-child(2) {
+    --at: 2.18rem;
+    --turn: -0.4deg;
+    inline-size: min(100%, 19.5rem);
+  }
+
+  .letter:nth-child(3) {
+    --at: 1.02rem;
+    --turn: -3.4deg;
+    inline-size: min(100%, 21rem);
+  }
+
+  .letter figure {
+    rotate: var(--turn);
+  }
+
+  .letter .paper {
+    padding: calc(1.5rem + var(--space-6)) var(--space-6) var(--space-6);
+    /* opened again, it still keeps its folds: one comes forward, the other goes back */
+    clip-path: polygon(0 0, 100% 0, calc(100% - 5px) 37%, 100% 70%, calc(100% - 3px) calc(100% - var(--corner)), calc(100% - var(--corner)) 100%, 4px 100%, 0 70%, 5px 37%);
+    /* and each third of it catches the light in its own way */
+    background:
+      linear-gradient(rgb(30 20 60 / 0%) calc(37% - 1px), rgb(30 20 60 / 14%) calc(37% - 1px), rgb(255 255 255 / 55%) 37%, rgb(255 255 255 / 0%) calc(37% + 2px)),
+      linear-gradient(rgb(255 255 255 / 0%) calc(70% - 2px), rgb(255 255 255 / 60%) calc(70% - 1px), rgb(30 20 60 / 14%) 70%, rgb(30 20 60 / 0%) calc(70% + 2px)),
+      linear-gradient(rgb(40 30 80 / 0%) 12%, rgb(40 30 80 / 13%) 37%, rgb(255 255 255 / 16%) 37%, rgb(40 30 80 / 2%) 70%, rgb(40 30 80 / 13%) 70%, rgb(40 30 80 / 3%) 100%),
+      linear-gradient(color-mix(in srgb, var(--sheet-of) 62%, transparent) 0 0),
+      var(--grain) 0 0 / 180px,
+      var(--sheet-of);
+    background-blend-mode: normal, normal, normal, normal, soft-light;
+  }
+
+  .letter .paper::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto;
+    block-size: 1.5rem;
+    background: linear-gradient(rgb(255 255 255 / 40%), rgb(40 30 80 / 5%) 90%), var(--sheet-of);
+    box-shadow: 0 2px 3px rgb(20 10 40 / 26%);
+    clip-path: polygon(0 0, 100% 0, 99.200% 94%, 71% 100%, 38% 95%, 0.6% 100%);
+  }
+
+  .letter .paper::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0 auto;
+    inline-size: var(--corner);
+    block-size: var(--corner);
+    background: linear-gradient(135deg, color-mix(in srgb, var(--sheet-of) 82%, #4a3f78), color-mix(in srgb, var(--sheet-of) 96%, #4a3f78) 50%);
+    clip-path: polygon(0 0, 100% 0, 0 100%);
+  }
+
+  .letter blockquote:not(.own) {
+    font-size: clamp(1.1875rem, 1.05rem + 0.45vw, 1.4375rem);
+    line-height: 1.36;
+  }
+
+  /* ---- a note: torn off, and it lies there ---- */
+
+  .note {
+    grid-column: span 3;
+    justify-self: center;
+  }
+
+  .note figure {
+    rotate: var(--turn);
+    transition: translate var(--duration-base) var(--ease-standard);
+  }
+
+  .note:nth-child(4) {
+    --turn: -3deg;
+  }
+
+  .note:nth-child(5) {
+    --turn: 2.2deg;
+    margin-block-start: var(--space-5);
+  }
+
+  .note:nth-child(6) {
+    --turn: -1.4deg;
+    margin-block-start: var(--space-2);
+  }
+
+  .note:nth-child(7) {
+    --turn: 3.4deg;
+    margin-block-start: var(--space-6);
+  }
+
+  .note .paper {
+    max-inline-size: 17rem;
+    padding: var(--space-5) var(--space-5) var(--space-4);
+    clip-path: polygon(0.6% 5%, 9% 1.500%, 21% 4%, 34% 0.5%, 48% 3%, 63% 0%, 77% 3.500%, 90% 1%, 99% 4%, 100% 28%, 98.500% 52%, 100% 77%, 98% 97%, 84% 99%, 70% 96%, 55% 100%, 41% 97%, 26% 99.500%, 12% 96.500%, 1% 99%, 0% 74%, 1.600% 49%, 0.2% 27%);
+  }
+
+  .note blockquote:not(.own) {
+    font-size: var(--text-md);
+    line-height: 1.36;
+  }
+
+  .note figcaption {
+    margin-block-start: var(--space-2);
+  }
+
+  .note .own {
+    margin-block-start: var(--space-1);
+  }
+
+  /* ---- the wind ---- */
+
+  @keyframes swing {
+    22% {
+      transform: rotateX(-13deg);
+    }
+
+    45% {
+      transform: rotateX(9deg);
+    }
+
+    66% {
+      transform: rotateX(-5deg);
+    }
+
+    84% {
+      transform: rotateX(2deg);
+    }
+  }
+
+  .wind .letter figure {
+    animation: swing 1.9s ease-in-out;
+  }
+
+  .wind .letter:nth-child(2) figure {
+    animation-delay: 0.14s;
+  }
+
+  .wind .letter:nth-child(3) figure {
+    animation-delay: 0.28s;
+  }
+
+  @media (hover: hover) {
+    .letter:hover figure {
+      animation: swing-again 1.9s ease-in-out;
+    }
+
+    .note:hover figure {
+      translate: 0 -5px;
+    }
+  }
+
+  @keyframes swing-again {
+    22% {
+      transform: rotateX(-13deg);
+    }
+
+    45% {
+      transform: rotateX(9deg);
+    }
+
+    66% {
+      transform: rotateX(-5deg);
+    }
+
+    84% {
+      transform: rotateX(2deg);
+    }
+  }
+
+  :global(:root.held) figure {
+    animation: none;
+  }
+
+  /* room for the bird */
+  @media (max-width: 1199px) {
+    .letter:nth-child(3) {
+      justify-self: start;
+      inline-size: min(100%, 17rem);
+    }
   }
 
   @media (max-width: 899px) {
-    ul {
-      grid-template-columns: minmax(0, 36rem);
+    .top {
+      grid-template-columns: minmax(0, 1fr);
     }
 
-    blockquote {
-      font-size: var(--text-lg);
+    /* one thread for all of them, to go along; at its end is the bird */
+    .line {
+      --before: calc(var(--gutter) - var(--space-3)); /* the first one begins below the heading */
+      display: flex;
+      align-items: start;
+      overflow-x: auto;
+      padding-block: 6px var(--space-6);
+      scroll-snap-type: x mandatory;
+      overscroll-behavior-x: contain;
+      scrollbar-width: none;
+    }
+
+    .thread {
+      display: none;
+    }
+
+    .bird {
+      position: static;
+      order: 1;
+      flex: none;
+      margin-inline-end: var(--gutter);
+      translate: 0 -8px;
+    }
+
+    .bird :global(svg) {
+      inline-size: 4rem;
+    }
+
+    ul {
+      grid-template-columns: none;
+      grid-template-rows: auto 1fr;
+      grid-auto-flow: column;
+      gap: 0;
+      flex: none;
+      inline-size: max-content;
+      max-inline-size: none;
+      padding-inline: var(--before) 0;
+    }
+
+    li,
+    .letter:nth-child(n),
+    .note:nth-child(n) {
+      --at: 9px;
+      --turn: 1.1deg;
+      grid-column: auto;
+      inline-size: min(82vw, 23rem);
+      margin: 0;
+      padding: var(--at) var(--space-3) 0;
+      scroll-snap-align: center;
+    }
+
+    .letter {
+      grid-row: span 2;
+    }
+
+    .letter:nth-child(even),
+    .note:nth-child(even) {
+      --turn: -1.3deg;
+    }
+
+    .note:nth-child(n) {
+      justify-self: stretch;
+      inline-size: min(70vw, 19rem);
+    }
+
+    .note .paper {
+      max-inline-size: none;
+    }
+
+    .piece {
+      display: block;
+      inset: 0 0 auto;
+      block-size: 20px;
+    }
+
+    li:first-child .piece {
+      inset-inline-start: calc(-1 * var(--before));
+      inline-size: calc(100% + var(--before));
+      max-inline-size: none;
+    }
+
+    /* two notes hang below each other */
+    .note:nth-child(odd) {
+      padding-block-start: 1.75rem;
+    }
+
+    .note:nth-child(odd) .piece {
+      display: none;
+    }
+
+    .note:nth-child(odd)::before {
+      content: '';
+      position: absolute;
+      inset-block-start: -8px;
+      inset-inline-start: 50%;
+      inline-size: 6px;
+      block-size: calc(1.75rem + 16px);
+      background: url('@/assets/thread.svg') 0 0 / 6px 18px;
     }
   }
 </style>

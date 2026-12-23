@@ -1,11 +1,11 @@
 ---
-/** The answer to the sentence at the top, in full: what is said about the PC and about the screen, and all the steps of
- *  both in one list. It is made of the page's own answers, so nothing is said twice in two ways. */
-import Button from '@/components/Button.astro'
+/** The answer to the sentence at the top, in full: the steps for the PC and the screen as one short plan, the room it all ends
+ *  up in, and what one gets. It is made of the page's own answers, so nothing is said twice in two ways. */
 import Icon from '@/components/Icon.astro'
-import { type Answer, cards, devices } from '@/data/works.ts'
-import { type Lang, to } from '@/i18n/routes.ts'
-import Mark from './Mark.astro'
+import Steps from '@/components/Steps.astro'
+import { type Answer, cards, devices, getsRubylight } from '@/data/works.ts'
+import type { Lang } from '@/i18n/routes.ts'
+import { plan } from '@/lib/choice.ts'
 import Rooms from './Rooms.astro'
 import Todo from './Todo.astro'
 import Words from './Words.astro'
@@ -18,104 +18,91 @@ const { lang } = Astro.props
 const t = words[lang]
 const card = cards[0] as (typeof cards)[0]
 const screen = devices[0] as (typeof devices)[0]
-const halves: [string, string, Answer][] = [
+const tasks = (answer: Answer) => answer.steps.map((step) => ({ step, at: step.at ?? 'device', rubylight: getsRubylight(step) }) as const)
+const first = plan(tasks(card), tasks(screen))
+const parts = [
+  { stage: 'pc', title: t.stages.pc },
+  { stage: 'device', title: t.stages.device[screen.screen] },
+  { stage: 'play', title: t.stages.play },
+] as const
+const names = (list: typeof first.more) => [...new Set(list.map(({ step }) => step.about?.[lang]))].join(', ')
+const halves: ['card' | 'screen', string, Answer][] = [
   ['card', t.yourPc, card],
   ['screen', t.yourScreen, screen],
 ]
 ---
 
-<section class="wrap plan" id="plan" data-plan aria-label={t.steps}>
+<section class="wrap plan" id="plan" data-plan aria-labelledby="plan-title">
   <div class="room"><Rooms screen={screen.screen} /></div>
+  <div class="way">
+    <h2 class="headline" id="plan-title">{t.steps}</h2>
+    <Steps>
+      {
+        parts.map(({ stage, title }) => (
+          <li data-stage={stage}>
+            <h3 {...(stage === 'device' && Object.fromEntries(Object.entries(t.stages.device).map(([name, words]) => [`data-${name}`, words])))}>{title}</h3>
+            <Todo steps={first[stage].map(({ step }) => step)} lang={lang} notes />
+          </li>
+        ))
+      }
+    </Steps>
+    <div class="whole" data-whole hidden><Steps /></div>
+    <details data-stage="more">
+      <summary><span>{t.more}<span data-names>{names(first.more)}</span></span><Icon name="chevron" /></summary>
+      <Todo steps={first.more.map(({ step }) => step)} lang={lang} notes />
+    </details>
+  </div>
   <div class="halves">
     {
       halves.map(([name, title, answer]) => (
-        <div class="half" data-of={name} data-result={answer.result}>
-          <Mark result="yes" />
-          <Mark result="steps" />
-          <Mark result="no" />
-          <div>
-            <p class="which">{title}</p>
-            <h2 data-part="name">{answer.name[lang]}</h2>
-            <p data-part="short"><Words text={answer.short[lang]} /></p>
-          </div>
+        <div data-of={name}>
+          <p class="which">{title}</p>
+          <h3 data-part="name">{answer.name[lang]}</h3>
+          <p data-part="short"><Words text={answer.short[lang]} /></p>
         </div>
       ))
     }
   </div>
-  <div class="title">
-    <h2 class="headline" data-title data-steps={t.steps} data-instead={t.instead}>{t.steps}</h2>
-    <p class="buttons">
-      <Button href={to('pc', lang)} kind="primary" size="large" lang={lang} data-start>{t.button}</Button>
-      <button class="button quiet" type="button" data-link=""><Icon name="copy" size={18} /><span data-says>{t.copy}</span></button>
-    </p>
-  </div>
-  <div class="todo" data-todo><Todo steps={[...card.steps, ...screen.steps.slice(1)]} lang={lang} /></div>
 </section>
 
 <script>
-  import { type Chosen, onChoice, write } from '@/lib/choice.ts'
-  import { onTheme, theme } from '@/lib/theme.ts'
+  import { type Stage, onChoice, plan as together, stages, write } from '@/lib/choice.ts'
+  import { rooms } from '@/scripts/rooms.ts'
 
   const plan = document.querySelector<HTMLElement>('[data-plan]')
-  const list = plan?.querySelector('[data-todo] > ol')
-  const rooms = plan?.querySelector<HTMLElement>('[data-rooms]')
+  const find = (what: string) => plan?.querySelector<HTMLElement>(what)
+  const box = find('[data-rooms]')
+  const light = box && rooms(box)
 
-  /** Copies the words of an answer further down the page. */
-  function say(half: 'card' | 'screen', answer: HTMLElement) {
-    const place = plan?.querySelector<HTMLElement>(`[data-of="${half}"]`)
-    if (!place) return
-    place.dataset['result'] = answer.dataset['result'] ?? ''
-    for (const part of place.querySelectorAll<HTMLElement>('[data-part]')) {
-      const text = answer.querySelector(`[data-part="${part.dataset['part']}"]`)?.textContent ?? ''
-      part.textContent = text
-      part.hidden = !text
-    }
-  }
+  /** The steps of an answer further down the page, to put into the plan. */
+  const steps = (answer: HTMLElement) => [...answer.querySelectorAll<HTMLElement>('details ol > li')].map((step) => ({ step: step.cloneNode(true) as HTMLElement, at: step.dataset['at'] as Stage, rubylight: 'rubylight' in step.dataset }))
 
-  /** The steps of both answers in one order. Only one of them says how to get Rubylight. */
-  function steps(card: HTMLElement, screen: HTMLElement, result: Chosen['result']): Element[] {
-    const of = (answer: HTMLElement) => [...answer.querySelectorAll('details ol > li')].map((step) => step.cloneNode(true) as Element)
-    if (result === 'no') return of(card.dataset['result'] === 'no' ? card : screen)
-    const first = of(card)
-    const has = first.some((step) => step.matches('[data-rubylight]'))
-    const all = [...first, ...of(screen).filter((step) => !(has && step.matches('[data-rubylight]')))]
-    return [...all.filter((step) => !step.matches('[data-last]')), ...all.filter((step) => step.matches('[data-last]'))]
-  }
-
-  /** The room to show, and whether its screen is on. */
-  let room = { screen: '', lit: true }
-  /** Swaps the picture once the next one is there. */
-  async function light() {
-    const mine = room
-    const stills = [...(rooms?.querySelectorAll('img') ?? [])]
-    const next = stills.filter((still) => still.dataset['screen'] === mine.screen && 'lit' in still.dataset === mine.lit)
-    // the server is asked for both pictures of the room, so it can't tell from them what the answer is
-    const time = theme() === 'dark' ? 'by-night' : 'by-day'
-    for (const still of stills) if (still.dataset['screen'] === mine.screen && still.classList.contains(time)) still.loading = 'eager'
-    if (next.every((still) => !still.hidden)) return
-    await next.find((still) => still.classList.contains(time))?.decode().catch(() => undefined)
-    if (mine !== room) return
-    if (rooms) rooms.dataset['moved'] = ''
-    for (const still of stills) still.hidden = !next.includes(still)
-  }
-  onTheme(() => void light())
-
-  onChoice(({ card: cardId, screen: screenId, lights, result, known }) => {
+  onChoice(({ card: cardId, screen: screenId, lights, known }) => {
     const [card, screen] = [document.getElementById(cardId), document.getElementById(screenId)]
     if (!plan || !card || !screen) return
-    say('card', card)
-    say('screen', screen)
-    const title = plan.querySelector<HTMLElement>('[data-title]')
-    if (title) title.textContent = title.dataset[result === 'no' ? 'instead' : 'steps'] ?? ''
-    const start = plan.querySelector<HTMLElement>('[data-start]')
-    if (start) start.hidden = result === 'no'
-    list?.replaceChildren(...steps(card, screen, result))
-    const copy = plan.querySelector<HTMLElement>('[data-link]')
-    if (copy) copy.dataset['link'] = write('', { card: cardId, screen: screenId })
+    for (const [half, answer] of [['card', card], ['screen', screen]] as const) {
+      for (const part of plan.querySelectorAll<HTMLElement>(`[data-of="${half}"] [data-part]`)) part.textContent = answer.querySelector(`[data-part="${part.dataset['part']}"]`)?.textContent ?? ''
+    }
+
+    const whole = 'whole' in card.dataset
+    const list = whole ? together([], []) : together(steps(card), steps(screen))
+    for (const stage of stages) {
+      const place = find(`[data-stage="${stage}"]`)
+      if (!place) continue
+      place.hidden = !list[stage].length
+      place.querySelector('ul')?.replaceChildren(...list[stage].map(({ step }) => step))
+    }
+    const title = find('[data-stage="device"] > h3')
+    if (title) title.textContent = title.dataset[lights] ?? ''
+    const names = find('[data-names]')
+    if (names) names.textContent = [...new Set(list.more.map(({ step }) => step.dataset['about']))].join(', ')
+    const alone = find('[data-whole]')
+    if (alone) alone.hidden = !whole
+    alone?.firstElementChild?.replaceChildren(...(whole ? steps(card).map(({ step }) => step) : []))
+
     // the page for the PC goes on with what was chosen here
-    for (const link of plan.querySelectorAll<HTMLAnchorElement>('[data-start], [data-rubylight] a')) link.search = write('', known)
-    room = { screen: lights, lit: result !== 'no' }
-    void light()
+    for (const link of plan.querySelectorAll<HTMLAnchorElement>('[data-rubylight] a')) link.search = write('', known)
+    light?.(lights)
   })
 </script>
 
@@ -135,26 +122,73 @@ const halves: [string, string, Answer][] = [
     margin-block-start: calc(-1 * clamp(56px, 8vw, 120px));
   }
 
+  .way > :global(.steps) {
+    margin-block-start: var(--space-6);
+  }
+
+  .way h3 {
+    font-size: var(--text-lg);
+  }
+
+  .way :global(.steps > li > .notes) {
+    gap: var(--space-3);
+    margin-block-start: var(--space-2);
+  }
+
+  /* what comes after the first game lies folded below the steps */
+  details {
+    margin-block-start: var(--space-4);
+    interpolate-size: allow-keywords;
+  }
+
+  summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-block-size: var(--control-height);
+    padding-inline-start: 56px;
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-snug);
+    text-wrap: balance;
+    list-style: none;
+    cursor: pointer;
+  }
+
+  summary::-webkit-details-marker {
+    display: none;
+  }
+
+  summary > :global(.icon) {
+    color: var(--muted);
+    transition: rotate var(--duration-base) var(--ease-standard);
+  }
+
+  [open] > summary > :global(.icon) {
+    rotate: 180deg;
+  }
+
+  details > :global(.notes) {
+    padding-inline-start: 56px;
+    padding-block: var(--space-2);
+  }
+
+  details::details-content {
+    block-size: 0;
+    overflow-y: clip;
+    transition:
+      block-size var(--duration-slow) var(--ease-standard),
+      content-visibility var(--duration-slow) allow-discrete;
+  }
+
+  details[open]::details-content {
+    block-size: auto;
+  }
+
   .halves {
     display: grid;
-    gap: var(--space-6);
-    align-content: center;
-  }
-
-  .half {
-    display: flex;
-    gap: var(--space-4);
-  }
-
-  .half > :global(.mark) {
-    display: none;
-    --mark-size: 36px;
-  }
-
-  .half[data-result='yes'] > :global(.is-yes),
-  .half[data-result='steps'] > :global(.is-steps),
-  .half[data-result='no'] > :global(.is-no) {
-    display: block;
+    gap: var(--space-5) var(--space-6);
   }
 
   .which {
@@ -162,58 +196,35 @@ const halves: [string, string, Answer][] = [
     font-size: var(--text-sm);
   }
 
-  .half h2 {
-    font-size: var(--text-xl);
-    line-height: 1.2;
+  .halves h3 {
+    font-size: var(--text-lg);
+    line-height: 1.25;
   }
 
-  .half p:not(.which) {
+  .halves h3 + p {
     margin-block-start: var(--space-2);
   }
 
-  .title,
-  .todo {
-    margin-block-start: var(--space-6);
-  }
-
-  .buttons {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2) var(--space-5);
-    margin-block-start: var(--space-5);
-  }
-
-  /* its words begin where the heading does when it stands alone */
-  .buttons > .quiet {
-    margin-inline-start: calc(-1 * var(--space-2));
+  @media (width >= 40rem) {
+    .halves {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
 
   @media (width >= 60rem) {
     .plan {
-      grid-template-columns: repeat(12, minmax(0, 1fr));
-      column-gap: var(--space-5);
+      grid-template: auto 1fr / minmax(0, 1fr) var(--second);
+      column-gap: var(--between);
     }
 
-    .room {
-      grid-column: 1 / span 7;
+    .way {
+      grid-area: 1 / 2 / span 2;
+      padding-block-start: var(--space-5);
     }
 
     .halves {
-      grid-column: 8 / -1;
-      padding-inline-start: var(--space-5);
-    }
-
-    .title {
-      grid-column: 1 / span 5;
-    }
-
-    .todo {
-      grid-column: 6 / -1;
-    }
-
-    .title,
-    .todo {
-      margin-block-start: clamp(48px, 6vw, 88px);
+      grid-row: 2;
+      align-content: start;
     }
   }
 </style>

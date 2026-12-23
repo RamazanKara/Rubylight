@@ -1,9 +1,13 @@
 ---
-/** Continue here: the living room and the bedroom of the paper house. One press, and the game moves from one screen to
- *  the other. Without JavaScript it has already moved. The rooms are pictures of the site's 3D house. */
+/** Continue here: the living room and the bedroom of the paper house. One press, and Nightjar's bird unfolds from the one
+ *  screen, flies over and folds itself into the other. Nobody is left on the sofa then but the cat, and it takes the best
+ *  place. Without JavaScript the game has already moved.
+ *  The rooms are pictures of the site's 3D house (scene/rooms.mjs). rooms/sofa-*.avif are its "tv" without anybody, with
+ *  the cat from the same view set down in the middle. */
 import type { ImageMetadata } from 'astro'
 import { Image } from 'astro:assets'
 import type { Lang } from '@/i18n/routes.ts'
+import Folds from './Folds.astro'
 import { words } from './text.ts'
 
 interface Props {
@@ -12,46 +16,46 @@ interface Props {
 const { lang } = Astro.props
 const t = words[lang].move
 
-const pictures = import.meta.glob<ImageMetadata>('../works/rooms/{tv,handheld}-*.avif', { eager: true, import: 'default' })
+const pictures = import.meta.glob<ImageMetadata>(['../works/rooms/{tv,handheld}-*.avif', './rooms/sofa-*.avif'], { eager: true, import: 'default' })
+const get = (path: string) => {
+  const file = pictures[path]
+  if (!file) throw new Error(`${path} is missing`)
+  return file
+}
 const times = ['night', 'day'] as const
-const room = (name: string, time: (typeof times)[number], off = '') => pictures[`../works/rooms/${name}-${time}${off}.avif`]
-const rooms = [
-  { name: 'tv', alt: t.sofa, on: false },
-  { name: 'handheld', alt: t.bed, on: true },
-] as const
 // Both are cut from pictures a little wider than what shows of them.
 const sizes = '(min-width: 1240px) 740px, (min-width: 560px) 60vw, 122vw'
+const widths = [640, 960, 1280]
 ---
 
-<section class="move" aria-labelledby="move-title">
+<section class="move" id="move" aria-labelledby="move-title">
   <div class="wrap">
     <div class="text">
       <h2 class="headline" id="move-title">{t.title.map((line) => <span>{line} </span>)}</h2>
       <p class="lead">{t.lead}</p>
     </div>
-    <div class="rooms" data-move>
-      {
-        rooms.map(({ name, alt, on }) => (
-          <figure class:list={['room', name, { on }]} data-room={name}>
-            {times.map((time) => {
-              const lit = room(name, time)
-              const dark = room(name, time, '-off')
-              return (
-                lit &&
-                dark && (
-                  <div class={`time by-${time}`}>
-                    <Image src={dark} alt={alt} widths={[640, 960, 1280]} sizes={sizes} loading="lazy" />
-                    <Image class="lit" src={lit} alt="" widths={[640, 960, 1280]} sizes={sizes} loading="lazy" />
-                  </div>
-                )
-              )
-            })}
-            <button type="button" class="button" data-take={name} hidden>{name === 'tv' ? t.back : t.here}</button>
-          </figure>
-        ))
-      }
+    <div class="rooms" data-move data-at="handheld">
+      <figure class="room tv">
+        {times.map((time) => (
+          <div class={`time by-${time}`}>
+            <Image src={get(`../works/rooms/tv-${time}-off.avif`)} alt={t.sofa} widths={widths} sizes={sizes} loading="lazy" />
+            <Image class="cat" src={get(`./rooms/sofa-${time}.avif`)} alt="" widths={widths} sizes={sizes} loading="lazy" />
+            <Image class="lit" src={get(`../works/rooms/tv-${time}.avif`)} alt="" widths={widths} sizes={sizes} loading="lazy" />
+          </div>
+        ))}
+        <button type="button" class="button" data-take="tv" hidden>{t.back}</button>
+      </figure>
+      <figure class="room handheld">
+        {times.map((time) => (
+          <div class={`time by-${time}`}>
+            <Image src={get(`../works/rooms/handheld-${time}-off.avif`)} alt={t.bed} widths={widths} sizes={sizes} loading="lazy" />
+            <Image class="lit" src={get(`../works/rooms/handheld-${time}.avif`)} alt="" widths={widths} sizes={sizes} loading="lazy" />
+          </div>
+        ))}
+        <button type="button" class="button" data-take="handheld" hidden>{t.here}</button>
+      </figure>
+      <svg class="bird" viewBox="0 0 64 64" aria-hidden="true" data-bird><Folds /></svg>
     </div>
-    <p class="fine">{t.tag}</p>
   </div>
 </section>
 
@@ -74,9 +78,10 @@ const sizes = '(min-width: 1240px) 740px, (min-width: 560px) 60vw, 122vw'
   }
 
   .rooms {
+    position: relative;
     display: grid;
     gap: var(--space-4);
-    margin-block: var(--stack) var(--space-5);
+    margin-block-start: var(--stack);
   }
 
   .room {
@@ -97,15 +102,25 @@ const sizes = '(min-width: 1240px) 740px, (min-width: 560px) 60vw, 122vw'
     object-fit: cover;
   }
 
-  .time :global(.lit) {
+  .time :global(:is(.lit, .cat)) {
     position: absolute;
     inset: 0;
     opacity: 0;
-    transition: opacity 0.7s var(--ease-standard);
+    transition: opacity 0.6s var(--ease-standard);
   }
 
-  .on .time :global(.lit) {
+  /* A screen goes dark when the bird leaves it, and lights up when the bird is there: move.ts says how long it flies. The one
+     from the sofa takes a little longer to bed. */
+  [data-at='tv'] .tv :global(.lit),
+  [data-at='handheld'] .handheld :global(.lit) {
     opacity: 1;
+    transition-delay: calc(var(--flight, 0) * 1ms);
+  }
+
+  [data-at='handheld'] .tv :global(.cat) {
+    opacity: 1;
+    transition-duration: 0.8s;
+    transition-delay: calc(var(--flight, 0) * 0.55ms);
   }
 
   .room .button {
@@ -119,6 +134,44 @@ const sizes = '(min-width: 1240px) 740px, (min-width: 560px) 60vw, 122vw'
     box-shadow: var(--media-shadow);
   }
 
+  /* beside the cat */
+  .tv .button {
+    inset-inline-start: clamp(16px, 2.4vw, 32px);
+    translate: none;
+  }
+
+  .room .button:not([hidden]) {
+    animation: come var(--duration-slow) calc(var(--flight, 0) * 1ms) var(--ease-enter) backwards;
+  }
+
+  @keyframes come {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @media (hover: hover) {
+    .room .button:hover {
+      background: color-mix(in srgb, var(--media-ink) 86%, var(--media-bg));
+    }
+  }
+
+  .bird {
+    position: absolute;
+    inset: 0 auto auto 0;
+    z-index: 1;
+    inline-size: clamp(120px, 17vw, 230px);
+    aspect-ratio: 1;
+    overflow: visible;
+    visibility: hidden;
+    pointer-events: none;
+    filter: drop-shadow(0 14px 14px rgb(10 4 24 / 38%));
+  }
+
+  .bird :global(path) {
+    transform-box: view-box;
+  }
+
   /* Close to the hands: the bed on the left says nothing, and the game gets larger. */
   .handheld {
     aspect-ratio: 0.94;
@@ -126,10 +179,6 @@ const sizes = '(min-width: 1240px) 740px, (min-width: 560px) 60vw, 122vw'
 
   .handheld .time :global(img) {
     object-position: 100% 50%;
-  }
-
-  .fine {
-    max-inline-size: 90ch;
   }
 
   @media (min-width: 560px) {
@@ -145,7 +194,7 @@ const sizes = '(min-width: 1240px) 740px, (min-width: 560px) 60vw, 122vw'
 
   @media (min-width: 800px) {
     .text {
-      grid-template-columns: 1fr minmax(0, 46ch);
+      grid-template-columns: 1fr minmax(0, min(50%, 46ch));
       align-items: end;
     }
   }

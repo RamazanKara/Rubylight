@@ -1,0 +1,249 @@
+---
+/** The first evening, before any guide: the six steps of /pc/ hang here as paper tags, three for the PC and below them three
+ *  for the device. The long guide comes second. */
+import Button from '@/components/Button.astro'
+import More from '@/components/More.astro'
+import { pcText } from '@/components/downloads/pc-text.ts'
+import Sky from '@/components/downloads/Sky.astro'
+import { guide } from '@/docs/index.ts'
+import { to } from '@/i18n/routes.ts'
+
+const steps = (['open', 'setup', 'account', 'device', 'pair', 'play'] as const).map((id) => ({ id, title: pcText.en[id].title }))
+---
+
+<section class="first wrap" aria-labelledby="first">
+  <div class="stage">
+    <Sky seed={11} />
+    <div class="words">
+      <h2 class="headline" id="first">Play for the first time</h2>
+      <p class="lead">Six steps with pictures, from the download to your first game: three at the PC, then three with the device you play on.</p>
+      <p class="go">
+        <Button href={to('pc', 'en', 'open')} kind="primary" size="large" lang="en">Show me the steps</Button>
+        <More href={guide('docs/getting-started.md')} text="The full guide" lang="en" />
+      </p>
+    </div>
+    <ol class="tags">
+      {steps.map(({ id, title }) => <li><a href={to('pc', 'en', id)}><span>{title}</span></a></li>)}
+    </ol>
+  </div>
+</section>
+
+<style>
+  .first {
+    padding-block-start: clamp(24px, 3vw, 48px);
+  }
+
+  .stage {
+    --hills: 46%;
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: clamp(32px, 5vw, 72px);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--sheet-high);
+    overflow: clip;
+  }
+
+  .words {
+    align-self: center;
+    padding: clamp(28px, 5vw, 72px) 0 clamp(28px, 5vw, 72px) clamp(28px, 5vw, 72px);
+  }
+
+  .lead {
+    max-inline-size: 34ch;
+    margin-block-start: var(--space-4);
+    color: var(--ink);
+  }
+
+  .go {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-5);
+    margin-block-start: var(--space-6);
+  }
+
+  /* a paper mobile: three threads from the upper edge, two tags on each */
+  .tags {
+    --thread: clamp(40px, 4.6vw, 64px);
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--thread) clamp(12px, 1.6vw, 24px);
+    align-content: start;
+    padding: calc(var(--thread) + 12px) clamp(20px, 3vw, 44px) clamp(56px, 6vw, 88px) 0;
+    counter-reset: step;
+  }
+
+  .tags li {
+    position: relative;
+    display: grid;
+    transform-origin: 50% calc(-1 * var(--thread));
+  }
+
+  .tags li:nth-child(3n + 2) {
+    inset-block-start: 30px;
+  }
+
+  .tags li:nth-child(3n) {
+    inset-block-start: -10px;
+  }
+
+  /* the thread */
+  .tags li::before {
+    content: '';
+    position: absolute;
+    inset: auto auto calc(100% - 14px) 50%;
+    inline-size: 1px;
+    block-size: 200px;
+    background: color-mix(in srgb, var(--ink) 34%, transparent);
+  }
+
+  .tags li:nth-child(n + 4)::before {
+    block-size: calc(var(--thread) + 14px);
+  }
+
+  .tags a {
+    position: relative;
+    display: grid;
+    grid-template-rows: auto 1fr;
+    gap: var(--space-2);
+    min-block-size: 116px;
+    padding: var(--space-5) var(--space-3) var(--space-4);
+    border-radius: var(--radius-lg);
+    /* white paper by day; by night the moon lights it, as it lights the hills behind it (Sky.astro) */
+    background: color-mix(in oklab, #8b8fcb calc(32% * (1 - var(--day))), var(--panel-raised));
+    color: var(--ink);
+    box-shadow: var(--sheet-high);
+    line-height: 1.3;
+    text-align: center;
+    text-decoration: none;
+    text-wrap: balance;
+    counter-increment: step;
+  }
+
+  /* its number, and the hole for the thread */
+  .tags a::before {
+    content: counter(step);
+    font-size: var(--text-xl);
+    font-weight: var(--weight-bold);
+    line-height: 1.1;
+  }
+
+  .tags a::after {
+    content: '';
+    position: absolute;
+    inset: 9px auto auto calc(50% - 4px);
+    inline-size: 9px;
+    block-size: 9px;
+    border-radius: 50%;
+    background: var(--sky-low);
+    box-shadow: inset 0 1px 2px rgb(0 0 0 / 40%);
+  }
+
+  .tags span {
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
+  }
+
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .tags li:hover {
+      animation: swing 1.6s var(--ease-standard);
+    }
+  }
+
+  @keyframes swing {
+    20% {
+      rotate: 2.6deg;
+    }
+
+    45% {
+      rotate: -1.8deg;
+    }
+
+    70% {
+      rotate: 0.9deg;
+    }
+  }
+
+  @media (hover: hover) {
+    .tags a:hover span {
+      text-decoration: underline;
+      text-decoration-thickness: 1px;
+      text-underline-offset: 0.22em;
+    }
+  }
+
+  @media (max-width: 899px) {
+    .stage {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+    }
+
+    .words {
+      padding: clamp(28px, 5vw, 48px) clamp(20px, 5vw, 48px) 0;
+    }
+
+    .lead {
+      max-inline-size: 48ch;
+    }
+
+    .tags {
+      padding: calc(var(--thread) + var(--space-3)) clamp(20px, 5vw, 48px) 72px;
+    }
+
+    .tags li::before {
+      block-size: calc(var(--thread) + 14px);
+    }
+  }
+
+  /* on a phone the tags lie on top of each other, as a list */
+  @media (max-width: 559px) {
+    .first {
+      padding-inline: var(--space-2);
+    }
+
+    .tags {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2px;
+      padding: var(--space-6) var(--space-3) var(--space-7);
+    }
+
+    .tags li:nth-child(n) {
+      inset-block-start: 0;
+    }
+
+    .tags li::before,
+    .tags a::after {
+      display: none;
+    }
+
+    .tags a {
+      grid-template: auto / 2rem 1fr;
+      align-items: center;
+      min-block-size: 56px;
+      padding: var(--space-2) var(--space-4);
+      border-radius: var(--radius-xs);
+      box-shadow: var(--sheet);
+      text-align: start;
+    }
+
+    .tags li:first-child a {
+      border-start-start-radius: var(--radius-lg);
+      border-start-end-radius: var(--radius-lg);
+    }
+
+    .tags li:last-child a {
+      border-end-start-radius: var(--radius-lg);
+      border-end-end-radius: var(--radius-lg);
+    }
+
+    .tags a::before {
+      font-size: var(--text-lg);
+    }
+
+    .tags span {
+      font-size: var(--text);
+    }
+  }
+</style>

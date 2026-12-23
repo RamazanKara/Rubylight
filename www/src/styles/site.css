@@ -1,6 +1,6 @@
 /* What this site adds to the shared design tokens (rust/web/src/styles/tokens.css, imported in base.css).
-   Colours, radii, durations and the small type sizes come from there; never write them again here, except in
-   .in-the-dark and .in-the-light in base.css: tests/tokens.test.ts compares those. */
+   Colours, radii and durations come from there; never write them again here, except in .in-the-dark and .in-the-light in
+   base.css and for the small type sizes below: tests/tokens.test.ts compares those. */
 
 @font-face {
   font-family: 'Figtree';
@@ -11,6 +11,16 @@
 }
 
 :root {
+  /* The shared sizes as shares of the size somebody has chosen in their browser: 1rem is 16px until then. */
+  --text-xs: 0.8125rem;
+  --text-sm: 0.9375rem;
+  --text: 1rem;
+  --text-md: 1.0625rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.625rem;
+  --text-2xl: 2rem;
+  --text-hero: 3rem;
+
   /* Headlines grow with the window; everything from --text-xl down keeps the shared sizes. */
   --display: clamp(2.5rem, 1.35rem + 4.7vw, 5.25rem);
   --headline: clamp(2rem, 1.45rem + 2.3vw, 3.5rem);
@@ -38,6 +48,36 @@
   --orb: #ffffff; /* the paper moon, and its part below the fold */
   --orb-fold: #ebe9ef;
   --day: 1;
+}
+
+/* On a large monitor the column, the type and the space around it grow together, as the pictures do. */
+@media (min-width: 1800px) and (min-height: 900px) {
+  :root {
+    font-size: 112.5%;
+    --text-xs: 0.78rem;
+    --text-sm: 0.9rem;
+    --text-md: 1.05rem;
+    --text-lg: 1.23rem;
+    --text-xl: 1.615rem;
+    --space-6: 36px;
+    --space-7: 54px;
+    --wide: 1460px;
+    --head: 80px;
+  }
+}
+
+@media (min-width: 2300px) and (min-height: 1150px) {
+  :root {
+    font-size: 131.25%;
+    --space-5: 30px;
+    --space-6: 42px;
+    --space-7: 62px;
+    --space-8: 84px;
+    --control-height: 54px;
+    --wide: 1760px;
+    --section: 208px;
+    --head: 92px;
+  }
 }
 
 /* a phone or a handheld held sideways: wide, but with little room above the edge */

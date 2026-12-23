@@ -1,0 +1,87 @@
+---
+/** The end of /features/: the PC sits up in bed, and one can begin. */
+import Box from '@/components/Box.astro'
+import Button from '@/components/Button.astro'
+import More from '@/components/More.astro'
+import { type Lang, to } from '@/i18n/routes.ts'
+import Land from './Land.astro'
+import { words } from './text.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+---
+
+<section class="end" aria-labelledby="end-title">
+  <Land seed={11} sheet="low" />
+  <div class="wrap">
+    <div class="room" data-about-box><Box name="power" sharp /></div>
+    <div class="words">
+      <h2 class="headline" id="end-title">{words.end[lang]}</h2>
+      <p class="lead">{words.endLead[lang]}</p>
+      <p class="ways"><Button href={to('pc', lang)} kind="primary" size="large" icon="down" lang={lang}>{words.getPc[lang]}</Button><Button href={to('nightjar', lang, 'get')} size="large" icon="down" lang={lang}>{words.getNightjar[lang]}</Button></p>
+      <p class="house"><More href={to('home', lang)} text={words.house[lang]} lang={lang} /></p>
+    </div>
+  </div>
+</section>
+
+<style>
+  .end {
+    position: relative;
+    isolation: isolate;
+    padding-block: calc(var(--section) * 0.35 + clamp(96px, 12.5vw, 220px)) calc(var(--hills) * 1.05 + var(--stack));
+  }
+
+  .wrap {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4915fr) minmax(0, 1fr);
+    gap: var(--space-6) clamp(32px, 4.45vw, 64px);
+    align-items: center;
+  }
+
+  .room {
+    inline-size: min(100%, 35rem, (100svh - var(--head) - var(--space-6)) * 1.2);
+  }
+
+  .lead {
+    margin-block: var(--space-4) var(--space-5);
+    color: var(--ink);
+  }
+
+  .ways {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+  }
+
+  .house {
+    margin-block-start: var(--space-4);
+  }
+
+  @media (max-width: 43.6875em) {
+    .end {
+      padding-block: calc(var(--section) * 0.35 + 76px) calc(var(--hills) * 1.05 + var(--space-5));
+    }
+
+    .wrap {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .room {
+      inline-size: min(76vw, 21rem);
+    }
+  }
+
+  @media (max-width: 34.9375em) {
+    .ways :global(.button) {
+      flex: 1 1 100%;
+    }
+  }
+
+  @media print {
+    .end {
+      display: none;
+    }
+  }
+</style>

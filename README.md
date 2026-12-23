@@ -19,11 +19,12 @@
   <a href="#play-on-any-screen">Play</a> ·
   <a href="#workstations">Work</a> ·
   <a href="client/README.md">Get Nightjar</a> ·
+  <a href="https://rubylight.de/">Website</a> ·
   <a href="docs/README.md">Guides</a> ·
   <a href="rust/RELEASE_NOTES.md">Release notes</a>
 </p>
 <p align="center">
-  <a href="https://ramazankara.github.io/Rubylight/"><img src="docs/media/readme/showcase.webp" width="960" alt="Rubylight’s Home while Redline streams to a phone at 120 fps, next to the page of another game in Nightjar on a phone."></a><br>
+  <a href="https://rubylight.de/"><img src="docs/media/readme/showcase.webp" width="960" alt="Rubylight’s Home while Redline streams to a phone at 120 fps, next to the page of another game in Nightjar on a phone."></a><br>
   <sub>Rubylight on the PC, Nightjar on the phone. The pictures on this page show a demo library and simulated readings.</sub>
 </p>
 
@@ -86,7 +87,7 @@ Use the version number on the [latest download page](https://github.com/RamazanK
   <a href="client/README.md"><img src="client/docs/assets/readme/showcase.webp" width="920" alt="Nightjar on a computer and a phone, each with the game that is running."></a>
 </p>
 
-[Download Nightjar](https://github.com/RamazanKara/nightjar/releases/latest) · [Google Play](https://play.google.com/store/apps/details?id=com.butterpollo.client) · [Guide](client/README.md) · [Video tour](client/docs/assets/readme/nightjar-tour.mp4) · [Website](https://ramazankara.github.io/nightjar/)
+[Download Nightjar](https://github.com/RamazanKara/nightjar/releases/latest) · [Google Play](https://play.google.com/store/apps/details?id=com.butterpollo.client) · [Guide](client/README.md) · [Video tour](client/docs/assets/readme/nightjar-tour.mp4) · [Website](https://rubylight.de/nightjar/)
 
 Easy to miss, and mostly off until you turn it on:
 
@@ -103,7 +104,7 @@ Rubylight speaks the Moonlight protocol. [Extras](docs/native-api.md) switch on 
 
 | Client | Platforms | What you get |
 | --- | --- | --- |
-| [Nightjar](https://github.com/RamazanKara/nightjar) ([website](https://ramazankara.github.io/nightjar/)) | Android 7.1+, Android TV, Fire TV, Windows, Linux, Steam Deck, macOS, iOS, iPadOS, Apple TV, webOS | Everything on this page, as far as the device allows |
+| [Nightjar](https://github.com/RamazanKara/nightjar) ([website](https://rubylight.de/nightjar/)) | Android 7.1+, Android TV, Fire TV, Windows, Linux, Steam Deck, macOS, iOS, iPadOS, Apple TV, webOS | Everything on this page, as far as the device allows |
 | [Moonlight](https://moonlight-stream.org) | Windows, macOS, Linux, Android, iOS, Apple TV, Xbox &amp; community ports | H.264, HEVC and AV1 in SDR or HDR, plus the Couch Menu (`L3 + R3`) |
 | [Artemis](https://github.com/ClassicOldSong/moonlight-android) | Android | Virtual displays matched to the device |
 | [Nonary’s Moonlight](https://github.com/Nonary/moonlight-qt) | Desktop (Moonlight-Qt fork) | PyroWave 4:4:4 &amp; DualSense controller speakers |
@@ -318,7 +319,7 @@ The [hardware matrix](docs/hardware-matrix.md) records what has been tested on e
 | What the host sends over the network | [Privacy](docs/privacy.md) |
 | Integrations | [HTTP API](docs/api.md) · [Native API](docs/native-api.md) · [Webhooks](docs/webhooks.md) |
 
-[Documentation index](docs/README.md) · [Rubylight website](https://ramazankara.github.io/Rubylight/)
+[Documentation index](docs/README.md) · [rubylight.de](https://rubylight.de/)
 
 ## What players are saying
 

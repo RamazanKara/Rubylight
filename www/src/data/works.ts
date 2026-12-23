@@ -3,7 +3,7 @@
  *  Write only what a guide says, and name the guide. What somebody has to know is part of the claim or a step. */
 
 import { type Route, to } from '../i18n/routes.ts'
-import type { Result } from '../lib/choice.ts'
+import type { Result, Stage } from '../lib/choice.ts'
 import { links as out } from './links.ts'
 import type { Text } from './text.ts'
 
@@ -19,8 +19,10 @@ export interface Step extends Text {
   copy?: string
   /** Something to type by hand on the device. */
   code?: Text
-  /** Comes after everything else, also after the steps of the other half of the choice. */
-  last?: true
+  /** Where it is done. Without it, on the device one plays on. */
+  at?: Stage
+  /** What a step for later is about, in a word or two. The plan names them all in one line. */
+  about?: Text
 }
 
 export interface Topic {
@@ -28,10 +30,12 @@ export interface Topic {
   id: string
   /** Heading on /works/. */
   name: Text
-  /** yes: it works. steps: it works, step by step. no: it doesn't, and the steps lead to what does. */
+  /** yes: it works, however many steps it takes. way: the answer is a way to go, and `verdict` says which. */
   result: Result
-  /** The words beside the mark where the usual ones (`verdicts`) would say too little. */
+  /** The words beside the mark where a plain yes would say too little. */
   verdict?: Text
+  /** What one gets, at a glance. */
+  get: Text
   /** What one gets, in a sentence or two. Without stars for cards and screens: /pc/ shows it as it stands here. */
   short: Text
   /** What to do, in order. */
@@ -48,6 +52,8 @@ export interface Answer extends Topic {
   inline: Text
   /** The entry in the sentence's list, where the heading isn't the best word for it. */
   option?: Text
+  /** Its steps are the whole way: those for the other half of the choice don't come on top. */
+  whole?: true
 }
 
 export interface Device extends Answer {
@@ -57,6 +63,10 @@ export interface Device extends Answer {
 
 const t = (en: string, de: string): Text => ({ en, de })
 const step = (en: string, de: string, more: Omit<Step, keyof Text> = {}): Step => ({ en, de, ...more })
+const pc = (en: string, de: string, more: Omit<Step, keyof Text | 'at'> = {}): Step => ({ en, de, at: 'pc', ...more })
+const play = (en: string, de: string): Step => ({ en, de, at: 'play' })
+/** What an answer promises and one turns on once it runs. */
+const later = (about: Text, en: string, de: string): Step => ({ en, de, at: 'more', about })
 const page = (route: Route, en: string, de: string, anchor = ''): Link => ({ text: t(en, de), href: t(to(route, 'en', anchor), to(route, 'de', anchor)) })
 const answer = (id: string, en: string, de: string): Link => page('works', en, de, id)
 const site = (href: string, en: string, de: string, hrefDe = href): Link => ({ text: t(en, de), href: t(href, hrefDe) })
@@ -64,16 +74,9 @@ const site = (href: string, en: string, de: string, hrefDe = href): Link => ({ t
 const guide = (path: string, en: string, de: string): Link => site(`/docs/${path}`, en, `${de} (Englisch)`)
 
 /** The sentence around the two choices. */
-export const sentence = {
-  en: ['My PC has ', ' and I want to play on ', '.'],
-  de: ['Mein PC hat ', ' und ich will auf ', ' spielen.'],
-} as const
+export const sentence = { en: ['My PC has ', ' and I want to play on ', '.'], de: ['Mein PC hat ', ' und ich will auf ', ' spielen.'] } as const
 
-export const verdicts: Record<Result, Text> = {
-  yes: t('Yes', 'Ja'),
-  steps: t('Yes, step by step', 'Ja, Schritt für Schritt'),
-  no: t('No, but there’s another way', 'Nein, aber es gibt einen anderen Weg'),
-}
+export const yes = t('Yes', 'Ja')
 
 const rubylight = page('pc', 'Get Rubylight', 'Rubylight holen')
 const downloads = page('download', 'All downloads', 'Alle Downloads')
@@ -82,53 +85,68 @@ const fireTv = answer('fire-tv', 'The steps for Fire TV', 'Die Schritte für Fir
 const displays = guide('picture-and-smoothness/#displays', 'More about displays', 'Mehr zu Bildschirmen')
 const remote = guide('nightjar/controls/#tv-and-fire-tv-remotes', 'What the remote can do', 'Was die Fernbedienung kann')
 const touch = guide('nightjar/controls/#on-screen-controls', 'Buttons on the screen', 'Tasten auf dem Bildschirm')
-const play = site(out.play, 'Nightjar on Google Play', 'Nightjar bei Google Play')
+const googlePlay = site(out.play, 'Nightjar on Google Play', 'Nightjar bei Google Play')
 const apk = site(`${out.clientReleases}/latest/download/nightjar.apk`, 'nightjar.apk, free from GitHub', 'nightjar.apk, kostenlos von GitHub')
-const moonlight = site('https://apps.apple.com/us/app/moonlight-game-streaming/id1000551566', 'Moonlight in the App Store', 'Moonlight im App Store', 'https://apps.apple.com/de/app/moonlight-game-streaming/id1000551566')
+const moonlight = site(
+  'https://apps.apple.com/us/app/moonlight-game-streaming/id1000551566',
+  'Moonlight in the App Store',
+  'Moonlight im App Store',
+  'https://apps.apple.com/de/app/moonlight-game-streaming/id1000551566',
+)
 
 /** What every answer about a screen begins with. The plan leaves out the first where the answer about the card says it,
  *  and /pc/ has chapters of its own for both. */
 export const onThePc = [
-  step('Install Rubylight on the Windows PC with your games.', 'Installiere Rubylight auf dem Windows-PC mit deinen Spielen.', { link: rubylight }),
-  step('On that PC, open Rubylight and choose a username and a password for its settings page.', 'Öffne dort Rubylight und leg einen Benutzernamen und ein Passwort für die Einstellungsseite fest.'),
+  pc('Install Rubylight on the Windows PC with your games.', 'Installiere Rubylight auf dem Windows-PC mit deinen Spielen.', { link: rubylight }),
+  pc('Open it there and choose a username and a password.', 'Öffne es dort und wähl einen Benutzernamen und ein Passwort.'),
 ]
-const setup = step('Install Rubylight on the PC with your games. Setup checks your card.', 'Installiere Rubylight auf dem PC mit deinen Spielen. Das Setup prüft deine Karte.', { link: rubylight })
+/** The step that says where to get Rubylight. */
+export const getsRubylight = ({ link }: Step) => link?.href.en === rubylight.href.en
+const setup = pc(
+  'Install Rubylight on the PC with your games. Setup checks your card.',
+  'Installiere Rubylight auf dem PC mit deinen Spielen. Das Setup prüft deine Karte.',
+  { link: rubylight },
+)
 const pairWith = (app: string) =>
-  step(
-    `Open ${app} on the same network as your PC and choose the PC. Type the PIN ${app} shows into Rubylight under *Devices* and press *Approve*.`,
-    `Öffne ${app} im selben Netzwerk wie dein PC und wähl ihn aus. Tipp die PIN, die ${app} zeigt, in Rubylight unter *Geräte* ein und drück *Zulassen*.`,
+  play(
+    `Open ${app} on the same network as your PC and choose the PC. Type the PIN it shows into Rubylight under *Devices* and press *Approve*.`,
+    `Öffne ${app} im selben Netzwerk wie dein PC und wähl ihn aus. Tippe die PIN, die ${app} zeigt, in Rubylight unter *Geräte* ein und drück *Zulassen*.`,
   )
 const pair = pairWith('Nightjar')
 const pairMoonlight = pairWith('Moonlight')
-const controllerTo = (en: string, de: string) => step(`Connect a controller to ${en} and play.`, `Verbinde einen Controller mit ${de} und spiel los.`)
+const controllerTo = (en: string, de: string) => play(`Connect a controller to ${en} and play.`, `Verbinde einen Controller mit ${de} und spiel los.`)
 const controller = controllerTo('the TV', 'dem Fernseher')
 const android = step(
-  'Install Nightjar: free as nightjar.apk from GitHub, or from Google Play, where you pay once and updates install automatically. It runs on Android 7.1 and newer.',
-  'Installiere Nightjar: kostenlos als nightjar.apk von GitHub oder aus Google Play, wo du einmal zahlst und Updates von allein kommen. Es läuft ab Android 7.1.',
+  'Install Nightjar: free as nightjar.apk from GitHub, or from Google Play, where you pay once and updates install automatically.',
+  'Installiere Nightjar: kostenlos als nightjar.apk von GitHub oder aus Google Play, wo du einmal zahlst und Updates von allein kommen.',
   { link: apk },
 )
+const fromAndroid7 = step('Nightjar runs on Android 7.1 and newer.', 'Nightjar läuft ab Android 7.1.')
 
-/* What an answer promises and one turns on once: HDR, surround sound and waking the PC. */
-const hdr = step(
+const hdr = later(
+  t('HDR', 'HDR'),
   'For HDR, set *Settings → Recommended → HDR* in Nightjar to *Auto (recommended)* and turn HDR on in the game.',
   'Für HDR stell in Nightjar *Einstellungen → Empfohlen → HDR* auf *Auto (empfohlen)* und schalte HDR im Spiel ein.',
-  { last: true },
 )
-const hdrOnComputer = step(
+const hdrOnComputer = later(
+  t('HDR', 'HDR'),
   'For HDR, first turn it on in the display settings of the computer you play on. Then set *Settings → Recommended → HDR* in Nightjar to *Auto (recommended)* and turn HDR on in the game.',
   'Für HDR schalte es zuerst in den Anzeigeeinstellungen des Rechners ein, auf dem du spielst. Stell dann in Nightjar *Einstellungen → Empfohlen → HDR* auf *Auto (empfohlen)* und schalte HDR im Spiel ein.',
-  { last: true },
 )
-const hdrInMoonlight = step('For HDR, turn it on in Moonlight’s settings and in the game.', 'Für HDR schalte es in den Einstellungen von Moonlight und im Spiel ein.', { last: true })
-const surround = step(
+const hdrInMoonlight = later(
+  t('HDR', 'HDR'),
+  'For HDR, turn it on in Moonlight’s settings and in the game.',
+  'Für HDR schalte es in den Einstellungen von Moonlight und im Spiel ein.',
+)
+const surround = later(
+  t('surround sound', 'Surround-Ton'),
   'For surround sound, choose 5.1 or more in Nightjar under *Settings → Audio → Audio channels*.',
   'Für Surround-Ton wähl in Nightjar unter *Einstellungen → Audio → Audiokanäle* 5.1 oder mehr.',
-  { last: true },
 )
-const wake = step(
+const wake = later(
+  t('wake the PC with one press', 'PC per Knopfdruck wecken'),
   'To wake the PC with one press, choose *Turn on* in Rubylight under *Settings → Essentials → Wake this PC from a device*.',
   'Damit ein Knopfdruck den PC weckt, drück in Rubylight unter *Einstellungen → Grundlagen → Diesen PC von einem Gerät aus aufwecken* auf *Einschalten*.',
-  { last: true },
 )
 
 const [comingEn, comingDe] = [
@@ -138,12 +156,12 @@ const [comingEn, comingDe] = [
 const fromMoonlight = step(comingEn, comingDe)
 /** The number that leads the app Downloader to the newest nightjar.apk. */
 const downloader = t('3815143', '3815143')
-const flatpak = 'flatpak install --user --from https://ramazankara.github.io/nightjar/flatpak/nightjar.flatpakref'
-/** The PC draws the menu into the picture, so it comes with every app. */
-const withMoonlight = t(
-  'With the free Moonlight app, you play in HDR. On a controller, hold L3 and R3, and Rubylight’s own menu opens over the game.',
-  'Mit der kostenlosen App Moonlight spielst du in HDR. Halte am Controller L3 und R3 gedrückt, und über dem Spiel öffnet sich das Menü von Rubylight.',
+const byDownloader = step(
+  'Install the app Downloader by AFTVnews from Google Play and enter this number in it. Let it install apps when the TV asks, and you get Nightjar for free.',
+  'Installiere aus Google Play die App Downloader von AFTVnews und gib darin diese Zahl ein. Erlaub ihr, Apps zu installieren, wenn der Fernseher fragt, und du bekommst Nightjar kostenlos.',
+  { code: downloader },
 )
+const flatpak = 'flatpak install --user --from https://ramazankara.github.io/nightjar/flatpak/nightjar.flatpakref'
 
 const matrix = 'docs/hardware-matrix.md, “1. GPU generations”'
 const needs = 'docs/getting-started.md, “Before you start”'
@@ -167,7 +185,7 @@ const fullRate = 'client/docs/settings.md, “Video”'
 const anyApp = 'README.md, “Works with the client you already have”'
 const menu = 'docs/controllers.md, “The couch menu”'
 const vega = 'aftvnews.com, “These are the Fire TVs that don’t support Sideloading or Downloader due to Vega OS replacing Fire OS”, 2026-10-05 (read 22 December 2026)'
-const store = 'apps.apple.com, Moonlight Game Streaming (read 22 December 2026)'
+const store = 'apps.apple.com, Moonlight Game Streaming (read 23 December 2026)'
 
 /* ---- The PC with the games ---- */
 
@@ -177,37 +195,49 @@ export const cards: Answer[] = [
     inline: t('an AMD Radeon card', 'eine Radeon von AMD'),
     name: t('AMD Radeon', 'AMD Radeon'),
     result: 'yes',
+    get: t('Up to 8K, HDR and AV1', 'Bis zu 8K, HDR und AV1'),
     short: t(
-      'RX 6600 or higher: up to 8K and HDR with HEVC. RX 5000: up to 4K and HDR. RX 7000, RX 9000, 780M and 890M can also do AV1. All of them do H.264, too.',
-      'Ab der RX 6600: bis zu 8K und HDR mit HEVC. RX 5000: bis zu 4K und HDR. RX 7000, RX 9000, 780M und 890M können auch AV1. H.264 können sie alle.',
+      'RX 6600 or higher: up to 8K and HDR. RX 5000: up to 4K and HDR. RX 7000, RX 9000, 780M and 890M can do AV1 as well.',
+      'Ab der RX 6600 bis zu 8K und HDR, mit einer RX 5000 bis zu 4K und HDR. RX 7000, RX 9000, 780M und 890M können auch AV1.',
     ),
     steps: [
-      step('Install AMD Software: Adrenalin Edition, the full driver package.', 'Installiere AMD Software: Adrenalin Edition, das vollständige Treiberpaket.', { link: site('https://www.amd.com/en/support/download/drivers.html', 'AMD’s drivers', 'Treiber von AMD', 'https://www.amd.com/de/support/download/drivers.html') }),
+      pc('Install AMD Software: Adrenalin Edition, the full driver package.', 'Installiere AMD Software: Adrenalin Edition, das vollständige Treiberpaket.', {
+        link: site('https://www.amd.com/en/support/download/drivers.html', 'AMD’s drivers', 'Treiber von AMD', 'https://www.amd.com/de/support/download/drivers.html'),
+      }),
       setup,
     ],
     notes: [
-      step('Radeon graphics built into a processor can stream, too: Ryzen 6000, Ryzen 7020 and desktop Ryzen 7000 with HEVC and H.264.', 'Auch die Radeon im Prozessor streamt: mit HEVC und H.264 in Ryzen 6000, Ryzen 7020 und Desktop-Ryzen 7000.'),
-      step('Older Radeon cards stream with H.264, some with HEVC as well.', 'Ältere Radeon-Karten streamen mit H.264, manche auch mit HEVC.'),
+      step(
+        'Radeon graphics built into a processor can stream, too: Ryzen 6000, Ryzen 7020 and desktop Ryzen 7000 with HEVC and H.264.',
+        'Auch die Radeon im Prozessor streamt: mit HEVC und H.264 in Ryzen 6000, Ryzen 7020 und Desktop-Ryzen 7000.',
+      ),
+      step('Older Radeon cards stream as well, with H.264 or HEVC.', 'Auch ältere Radeon-Karten streamen, mit H.264 oder HEVC.'),
     ],
-    links: [answer('rx-6400', 'RX 6300, 6400 and 6500', 'RX 6300, 6400 und 6500'), guide('hardware-matrix/#1-gpu-generations', 'Every Radeon generation', 'Alle Radeon-Generationen')],
+    links: [
+      answer('rx-6400', 'RX 6300, 6400 and 6500', 'RX 6300, 6400 und 6500'),
+      guide('hardware-matrix/#1-gpu-generations', 'Every Radeon generation', 'Alle Radeon-Generationen'),
+    ],
     sources: [matrix, chosen, needs, refused, engines],
   },
   {
     id: 'rx-6400',
     inline: t('a Radeon RX 6300, 6400 or 6500', 'eine Radeon RX 6300, 6400 oder 6500'),
     name: t('Radeon RX 6300, 6400 and 6500', 'Radeon RX 6300, 6400 und 6500'),
-    result: 'steps',
-    verdict: t('Yes, with a second graphics chip', 'Ja, mit einem zweiten Grafikchip'),
-    short: t('Let the graphics chip in your processor do the streaming.', 'Lass den Grafikchip im Prozessor streamen.'),
+    result: 'yes',
+    verdict: t('Yes, with the graphics chip in your processor', 'Ja, mit dem Grafikchip im Prozessor'),
+    get: t('Streams through your processor’s chip', 'Streamt über den Chip im Prozessor'),
+    short: t('The card runs the game, and the graphics chip in your processor streams it.', 'Die Karte berechnet das Spiel, und der Grafikchip im Prozessor streamt es.'),
     steps: [
-      step('Look in the Task Manager: with a second chip, it lists GPU 0 and GPU 1.', 'Sieh im Task-Manager nach: Mit einem zweiten Chip stehen dort GPU 0 und GPU 1.', { link: answer('unknown', 'How to look it up', 'So siehst du nach') }),
-      step(
-        'Install its driver, then Rubylight, and choose the chip under *Settings → Picture → Encoder → Graphics card*. After that, follow the steps for your device further down.',
-        'Installiere seinen Treiber, dann Rubylight, und wähl den Chip unter *Einstellungen → Bild → Encoder → Grafikkarte*. Danach folgst du weiter unten den Schritten für dein Gerät.',
+      pc('Look in the Task Manager: with a second chip, it lists GPU 0 and GPU 1.', 'Sieh im Task-Manager nach: Mit einem zweiten Chip stehen dort GPU 0 und GPU 1.', {
+        link: answer('unknown', 'How to look it up', 'So siehst du nach'),
+      }),
+      pc(
+        'Install the driver for that chip, then Rubylight, and choose the chip under *Settings → Picture → Encoder → Graphics card*.',
+        'Installiere den Treiber für diesen Chip, dann Rubylight, und wähl den Chip unter *Einstellungen → Bild → Encoder → Grafikkarte*.',
         { link: rubylight },
       ),
-      step('Or use another card: a Radeon RX 6600 or higher streams on its own.', 'Oder nimm eine andere Karte: Eine Radeon ab der RX 6600 streamt selbst.'),
     ],
+    notes: [step('A Radeon RX 6600 or higher streams on its own.', 'Eine Radeon ab der RX 6600 streamt selbst.')],
     sources: [matrix, refused, choosing, engines],
   },
   {
@@ -215,17 +245,20 @@ export const cards: Answer[] = [
     inline: t('an NVIDIA GeForce card', 'eine GeForce von NVIDIA'),
     name: t('NVIDIA GeForce', 'NVIDIA GeForce'),
     result: 'yes',
+    get: t('Up to 8K, HDR, AV1 and RTX HDR', 'Bis zu 8K, HDR, AV1 und RTX HDR'),
     short: t(
-      'GTX 1050 or higher: up to 8K and HDR with HEVC, and H.264 as well. RTX 40 and 50 can also do AV1, and on any RTX card, RTX HDR brings HDR to games that have none.',
-      'Ab der GTX 1050: bis zu 8K und HDR mit HEVC, dazu H.264. RTX 40 und 50 können auch AV1, und RTX HDR bringt auf jeder RTX-Karte HDR in Spiele, die keins haben.',
+      'GTX 1050 or higher: up to 8K and HDR. RTX 40 and 50 can do AV1 as well, and on any RTX card, RTX HDR brings HDR to games that have none.',
+      'Ab der GTX 1050 bis zu 8K und HDR. RTX 40 und 50 können auch AV1, und RTX HDR bringt auf jeder RTX-Karte HDR in Spiele, die keins haben.',
     ),
     steps: [
-      step('Install NVIDIA’s current graphics driver.', 'Installiere den aktuellen Grafiktreiber von NVIDIA.', { link: site('https://www.nvidia.com/en-us/drivers/', 'NVIDIA’s drivers', 'Treiber von NVIDIA', 'https://www.nvidia.com/de-de/drivers/') }),
+      pc('Install NVIDIA’s current graphics driver.', 'Installiere den aktuellen Grafiktreiber von NVIDIA.', {
+        link: site('https://www.nvidia.com/en-us/drivers/', 'NVIDIA’s drivers', 'Treiber von NVIDIA', 'https://www.nvidia.com/de-de/drivers/'),
+      }),
       setup,
-      step(
+      later(
+        t('RTX HDR', 'RTX HDR'),
         'For RTX HDR, press *Download* in Rubylight under *Settings → Picture → Integrations → NVIDIA components*. Then turn it on under *Settings → Picture → RTX HDR*, together with HDR in the app.',
         'Für RTX HDR drück in Rubylight unter *Einstellungen → Bild → Integrationen → NVIDIA-Komponenten* auf *Herunterladen*. Schalte es dann unter *Einstellungen → Bild → RTX HDR* ein, zusammen mit HDR in der App.',
-        { last: true },
       ),
     ],
     notes: [
@@ -235,23 +268,39 @@ export const cards: Answer[] = [
         'Mit einer GeForce MX bis MX450 oder einer GT 1030 lass den Grafikchip im Prozessor streamen: Wähl ihn unter *Einstellungen → Bild → Encoder → Grafikkarte*.',
       ),
     ],
-    links: [site('https://developer.nvidia.com/video-encode-decode-support-matrix', 'What NVENC can do on each card, at NVIDIA', 'Was NVENC auf jeder Karte kann, bei NVIDIA (Englisch)')],
+    links: [
+      site(
+        'https://developer.nvidia.com/video-encode-decode-support-matrix',
+        'What NVENC can do on each card, at NVIDIA',
+        'Was NVENC auf jeder Karte kann, bei NVIDIA (Englisch)',
+      ),
+    ],
     sources: [requirements, matrix, chosen, 'docs/configuration.md, “Graphics card and capture method”, “RTX HDR and RTX Video enhancement”', refused, encoders],
   },
   {
     id: 'intel',
     inline: t('Intel graphics', 'Intel-Grafik'),
     name: t('Intel graphics', 'Intel-Grafik'),
-    result: 'steps',
-    verdict: t('Yes, with Quick Sync', 'Ja, mit Quick Sync'),
+    result: 'yes',
+    get: t('Up to HDR10 and AV1, with Quick Sync', 'Bis zu HDR10 und AV1, mit Quick Sync'),
     short: t(
       'Rubylight streams with Quick Sync, Intel’s video chip, and finds out what yours can do: H.264, HEVC or AV1, and HDR10.',
       'Rubylight streamt mit Quick Sync, dem Videochip von Intel, und findet selbst heraus, was deiner kann: H.264, HEVC oder AV1, dazu HDR10.',
     ),
     steps: [
-      step('Install Intel’s current graphics driver.', 'Installiere den aktuellen Grafiktreiber von Intel.', { link: site('https://www.intel.com/content/www/us/en/download-center/home.html', 'Intel’s drivers', 'Treiber von Intel') }),
-      step('Install Rubylight on the PC with your games. It chooses Quick Sync for you.', 'Installiere Rubylight auf dem PC mit deinen Spielen. Es wählt Quick Sync von selbst.', { link: rubylight }),
-      step('For your first game, choose H.264 as the video codec and leave HDR off. Once it runs, try HEVC, AV1 and HDR.', 'Wähl für dein erstes Spiel den Videocodec H.264 und lass HDR aus. Läuft es, probier HEVC, AV1 und HDR.', { last: true }),
+      pc('Install Intel’s current graphics driver.', 'Installiere den aktuellen Grafiktreiber von Intel.', {
+        link: site('https://www.intel.com/content/www/us/en/download-center/home.html', 'Intel’s drivers', 'Treiber von Intel'),
+      }),
+      pc(
+        'Install Rubylight on the PC with your games. It chooses Quick Sync for you.',
+        'Installiere Rubylight auf dem PC mit deinen Spielen. Es wählt Quick Sync von selbst.',
+        { link: rubylight },
+      ),
+      later(
+        t('HEVC and AV1', 'HEVC und AV1'),
+        'Start with H.264 as the video codec, then turn it up to HEVC, AV1 and HDR.',
+        'Fang mit H.264 als Videocodec an und dreh dann auf: HEVC, AV1 und HDR.',
+      ),
     ],
     notes: [step('*Help → Graphics card check* in Rubylight shows what your graphics can do.', '*Hilfe → Grafikkartentest* in Rubylight zeigt, was deine Grafik kann.')],
     links: [guide('quick-sync/', 'Quick Sync in detail', 'Quick Sync im Detail')],
@@ -263,13 +312,21 @@ export const cards: Answer[] = [
     name: t('Two graphics cards in one PC', 'Zwei Grafikkarten in einem PC'),
     option: t('Two graphics cards, like many laptops', 'Zwei Grafikkarten, wie viele Laptops'),
     result: 'yes',
-    short: t('Rubylight picks the card for you, AMD or NVIDIA before Intel. You can switch at any time.', 'Rubylight wählt die Karte von selbst, AMD oder NVIDIA vor Intel. Wechseln kannst du jederzeit.'),
+    get: t('Rubylight picks one, you can switch', 'Rubylight wählt aus, du kannst wechseln'),
+    short: t(
+      'Rubylight picks the card for you, AMD or NVIDIA before Intel. You can switch at any time.',
+      'Rubylight wählt die Karte von selbst, AMD oder NVIDIA vor Intel. Wechseln kannst du jederzeit.',
+    ),
     steps: [
-      step('On the PC with your games, install the drivers of both cards, then Rubylight.', 'Installiere auf dem PC mit deinen Spielen die Treiber beider Karten und dann Rubylight.', { link: rubylight }),
-      step(
+      pc(
+        'On the PC with your games, install the drivers of both cards, then Rubylight.',
+        'Installiere auf dem PC mit deinen Spielen die Treiber beider Karten und dann Rubylight.',
+        { link: rubylight },
+      ),
+      later(
+        t('switch cards', 'Karte wechseln'),
         'To switch, choose the other card in Rubylight under *Settings → Picture → Encoder → Graphics card*. With a GeForce MX up to MX450 or a GT 1030, do this before your first game, so that the chip in your processor streams.',
         'Zum Wechseln wähl in Rubylight die andere Karte unter *Einstellungen → Bild → Encoder → Grafikkarte*. Mit einer GeForce MX bis MX450 oder einer GT 1030 mach das vor deinem ersten Spiel, damit der Chip im Prozessor streamt.',
-        { last: true },
       ),
     ],
     links: [answer('radeon', 'AMD Radeon', 'AMD Radeon'), answer('nvidia', 'NVIDIA GeForce', 'NVIDIA GeForce')],
@@ -278,46 +335,72 @@ export const cards: Answer[] = [
   {
     id: 'mac-linux',
     inline: t('macOS or Linux on it', 'macOS oder Linux'),
-    name: t('Your games are on a Mac or Linux PC', 'Deine Spiele liegen auf einem Mac oder Linux-PC'),
+    name: t('Mac or Linux PC', 'Mac oder Linux-PC'),
     option: t('macOS or Linux instead of Windows', 'macOS oder Linux statt Windows'),
-    result: 'no',
-    verdict: t('No, but on Linux, Sunshine does it', 'Nein, aber unter Linux macht es Sunshine'),
+    result: 'way',
+    verdict: t('On Linux, Sunshine does this job', 'Unter Linux übernimmt das Sunshine'),
+    get: t('Linux games with Sunshine and Nightjar', 'Linux-Spiele mit Sunshine und Nightjar'),
     short: t(
       'On Linux, the free program Sunshine sends your games to Nightjar. On a Mac, you play the games from a Windows PC.',
       'Unter Linux schickt das kostenlose Programm Sunshine deine Spiele an Nightjar. Auf einem Mac spielst du die Spiele eines Windows-PCs.',
     ),
     steps: [
-      step('Games on Linux: install Sunshine there, and Nightjar on the device you play on.', 'Spiele unter Linux: Installiere dort Sunshine, und Nightjar auf dem Gerät, auf dem du spielst.', { link: site('https://github.com/LizardByte/Sunshine', 'Sunshine', 'Sunshine') }),
-      step('Games on Windows 10 or 11 (x64): install Rubylight there, and Nightjar on the Mac or Linux computer.', 'Spiele unter Windows 10 oder 11 (x64): Installiere dort Rubylight, und Nightjar auf dem Mac oder Linux-Rechner.', { link: rubylight }),
+      step(
+        'Games on Linux: install Sunshine there, and Nightjar on the device you play on.',
+        'Spiele unter Linux: Installiere dort Sunshine, und Nightjar auf dem Gerät, auf dem du spielst.',
+        { link: site('https://github.com/LizardByte/Sunshine', 'Sunshine', 'Sunshine') },
+      ),
+      step(
+        'Games on Windows 10 or 11 (x64): install Rubylight there, and Nightjar on the Mac or Linux computer.',
+        'Spiele unter Windows 10 oder 11 (x64): Installiere dort Rubylight, und Nightjar auf dem Mac oder Linux-Rechner.',
+        { link: rubylight },
+      ),
     ],
+    whole: true,
     links: [answer('mac', 'The steps for a Mac', 'Die Schritte für den Mac'), answer('linux', 'The steps for Linux', 'Die Schritte für Linux')],
     sources: [requirements, 'client/docs/faq.md, “Does it work without Rubylight?”', apps, 'docs.lizardbyte.dev, Sunshine (read 22 December 2026)'],
   },
   {
     id: 'unknown',
     inline: t('some graphics card', 'irgendeine Grafikkarte'),
-    name: t('Find out which graphics card you have', 'Finde heraus, welche Grafikkarte du hast'),
+    name: t('Which card do you have?', 'Welche Karte hast du?'),
     option: t('I don’t know', 'Weiß ich nicht'),
-    result: 'steps',
-    verdict: t('Found in two steps', 'In zwei Schritten gefunden'),
-    short: t('Windows tells you the name of your card. Look it up here and see what it can do.', 'Windows verrät dir den Namen. Dann siehst du hier nach, was deine Karte kann.'),
+    result: 'way',
+    verdict: t('Find your card in two steps', 'Finde deine Karte in zwei Schritten'),
+    get: t('Windows tells you its name', 'Windows verrät dir den Namen'),
+    short: t(
+      'Windows tells you the name of your card. Look it up here and see what it can do.',
+      'Windows verrät dir den Namen. Dann siehst du hier nach, was deine Karte kann.',
+    ),
     steps: [
-      step(
+      pc(
         'Right-click the Start button and choose *Task Manager*. If it opens as a small window, click *More details* in it.',
         'Klick mit der rechten Maustaste auf die Start-Schaltfläche und wähl *Task-Manager*. Öffnet er sich als kleines Fenster, klick darin auf *Mehr Details*.',
       ),
-      step(
+      pc(
         'Open *Performance* and choose *GPU* at the bottom of the list. The name is at the top right. Now choose your card in the sentence at the top of this page.',
         'Öffne *Leistung* und wähl unten in der Liste *GPU*. Der Name steht oben rechts. Wähl deine Karte dann oben auf dieser Seite im Satz aus.',
       ),
     ],
     notes: [step('GPU 0 and GPU 1 in the list? Then your PC has two graphics cards.', 'GPU 0 und GPU 1 in der Liste? Dann hat dein PC zwei Grafikkarten.')],
-    links: [answer('radeon', 'AMD Radeon', 'AMD Radeon'), answer('nvidia', 'NVIDIA GeForce', 'NVIDIA GeForce'), answer('intel', 'Intel graphics', 'Intel-Grafik'), answer('two-cards', 'Two graphics cards', 'Zwei Grafikkarten')],
+    links: [
+      answer('radeon', 'AMD Radeon', 'AMD Radeon'),
+      answer('nvidia', 'NVIDIA GeForce', 'NVIDIA GeForce'),
+      answer('intel', 'Intel graphics', 'Intel-Grafik'),
+      answer('two-cards', 'Two graphics cards', 'Zwei Grafikkarten'),
+    ],
     sources: ['microsoft.com, “How to Check Your GPU” (read 22 December 2026)', 'pcwelt.de, “Task-Manager zeigt Detailinfos zur GPU” (read 23 December 2026)'],
   },
 ]
 
 /* ---- The screen you play on ---- */
+
+/** The PC draws the menu into the picture, so it comes with every app. */
+const withMoonlight = (en: string, de: string) =>
+  t(
+    `With the free Moonlight app, you play ${en}. On a controller, hold L3 and R3, and Rubylight’s own menu opens over the game.`,
+    `Mit der kostenlosen App Moonlight spielst du ${de}. Halte am Controller L3 und R3 gedrückt, und über dem Spiel öffnet sich das Menü von Rubylight.`,
+  )
 
 export const devices: Device[] = [
   {
@@ -326,24 +409,20 @@ export const devices: Device[] = [
     inline: t('my Google TV or Android TV', 'meinem Google TV oder Android TV'),
     name: t('Google TV and Android TV', 'Google TV und Android TV'),
     result: 'yes',
+    get: t('Up to 4K, Dolby Vision, surround sound', 'Bis zu 4K, Dolby Vision, Surround-Ton'),
     short: t(
       'With Nightjar you play in up to 4K and Dolby Vision, with surround sound. One press wakes the PC and starts the game.',
       'Mit Nightjar spielst du in bis zu 4K und Dolby Vision, mit Surround-Ton. Ein Knopfdruck weckt den PC und startet das Spiel.',
     ),
-    steps: [
-      ...onThePc,
+    steps: [...onThePc, byDownloader, pair, controller, hdr, surround, wake],
+    notes: [
       step(
-        'On the TV, install the Downloader app by AFTVnews from Google Play and enter this number in it. Allow it to install apps when the TV asks, and you get Nightjar for free. It runs on Android 7.1 and newer.',
-        'Installiere auf dem Fernseher aus Google Play die App Downloader von AFTVnews und gib darin diese Zahl ein. Erlaub ihr, Apps zu installieren, wenn der Fernseher fragt, und du bekommst Nightjar kostenlos. Es läuft ab Android 7.1.',
-        { code: downloader },
+        'Many TVs also have Nightjar on Google Play. You pay once there, and updates install automatically.',
+        'Viele Fernseher bieten Nightjar auch bei Google Play an. Dort zahlst du einmal, und Updates kommen von allein.',
+        { link: googlePlay },
       ),
-      pair,
-      controller,
-      hdr,
-      surround,
-      wake,
+      fromAndroid7,
     ],
-    notes: [step('Many TVs also have Nightjar on Google Play. You pay once there, and updates install automatically.', 'Viele Fernseher bieten Nightjar auch bei Google Play an. Dort zahlst du einmal, und Updates kommen von allein.', { link: play })],
     links: [remote],
     sources: [apps, does, formats, turningOn, hdrGuide, waking, pairing],
   },
@@ -353,27 +432,41 @@ export const devices: Device[] = [
     inline: t('my Fire TV', 'meinem Fire TV'),
     name: t('Fire TV with Fire OS', 'Fire TV mit Fire OS'),
     option: t('Fire TV', 'Fire TV'),
-    result: 'steps',
-    short: t('With Nightjar you play in up to 4K and HDR. It runs on every Fire TV with Fire OS 6 or newer.', 'Mit Nightjar spielst du in bis zu 4K und HDR. Es läuft auf jedem Fire TV ab Fire OS 6.'),
+    result: 'yes',
+    get: t('Up to 4K and HDR', 'Bis zu 4K und HDR'),
+    short: t(
+      'With Nightjar you play in up to 4K and HDR. It runs on every Fire TV with Fire OS 6 or newer.',
+      'Mit Nightjar spielst du in bis zu 4K und HDR. Es läuft auf jedem Fire TV ab Fire OS 6.',
+    ),
     steps: [
       ...onThePc,
       step(
-        'On the Fire TV, open *Settings → My Fire TV → About*, or *Device & Software → About* on a TV with Fire TV built in. It says Fire OS there. Press the first entry seven times, and *Developer options* appears one level up.',
-        'Öffne auf dem Fire TV *Einstellungen → Mein Fire TV → Info*, auf Fernsehern mit eingebautem Fire TV *Gerät und Software → Info*. Dort steht Fire OS. Drück siebenmal auf den ersten Eintrag, dann erscheint eine Ebene höher *Entwickleroptionen*.',
-        { link: answer('fire-tv-vega', 'It says something else', 'Da steht etwas anderes') },
+        'Open *Settings → My Fire TV → About*, or *Device & Software → About* on a TV with Fire TV built in. It says Fire OS there. Press the first entry seven times, and *Developer options* appears one level up.',
+        'Öffne *Einstellungen → Mein Fire TV → Info*, auf Fernsehern mit eingebautem Fire TV *Gerät und Software → Info*. Dort steht Fire OS. Drück siebenmal auf den ersten Eintrag, dann erscheint eine Ebene höher *Entwickleroptionen*.',
+        { link: answer('fire-tv-vega', 'It says Vega OS', 'Da steht Vega OS') },
       ),
-      step('Install the free Downloader app by AFTVnews from Amazon’s store.', 'Installiere aus Amazons Store die kostenlose App Downloader von AFTVnews.'),
+      step('Install the free app Downloader by AFTVnews from Amazon’s store.', 'Installiere aus Amazons Store die kostenlose App Downloader von AFTVnews.'),
       step(
-        'Allow it to install apps: open *Developer options → Install unknown apps* and turn on *Downloader*.',
-        'Erlaub ihr, Apps zu installieren: Öffne *Entwickleroptionen → Unbekannte Apps installieren* und schalte *Downloader* ein.',
+        'Open *Developer options → Install unknown apps* and turn on *Downloader*.',
+        'Öffne *Entwickleroptionen → Unbekannte Apps installieren* und schalte *Downloader* ein.',
       ),
-      step('Open Downloader, enter this number and install Nightjar.', 'Öffne Downloader, gib diese Zahl ein und installiere Nightjar.', { code: downloader }),
+      step('Enter this number in Downloader and install Nightjar.', 'Gib diese Zahl in Downloader ein und installiere Nightjar.', { code: downloader }),
       pair,
       controllerTo('the Fire TV', 'dem Fire TV'),
       hdr,
     ],
     links: [remote],
-    sources: [apps, does, turningOn, hdrGuide, 'client/docs/devices.md, “HEVC low-latency compatibility”', vega, 'aftvnews.com, “How to enable Apps from Unknown Sources on an Amazon Fire TV or Fire TV Stick” (read 22 December 2026)', 'aftvnews.com, “How to find Developer Options on an Amazon Fire TV Stick, Fire TV Cube, or Fire TV Smart TV” (read 22 December 2026)', pairing],
+    sources: [
+      apps,
+      does,
+      turningOn,
+      hdrGuide,
+      'client/docs/devices.md, “HEVC low-latency compatibility”',
+      vega,
+      'aftvnews.com, “How to enable Apps from Unknown Sources on an Amazon Fire TV or Fire TV Stick” (read 22 December 2026)',
+      'aftvnews.com, “How to find Developer Options on an Amazon Fire TV Stick, Fire TV Cube, or Fire TV Smart TV” (read 22 December 2026)',
+      pairing,
+    ],
   },
   {
     id: 'fire-tv-vega',
@@ -381,30 +474,59 @@ export const devices: Device[] = [
     inline: t('my Fire TV with Vega OS', 'meinem Fire TV mit Vega OS'),
     name: t('Fire TV with Vega OS', 'Fire TV mit Vega OS'),
     option: t('Fire TV with Vega OS (some new sticks)', 'Fire TV mit Vega OS (manche neuen Sticks)'),
-    result: 'no',
-    verdict: t('No, but another stick can', 'Nein, aber ein anderer Stick kann es'),
-    short: t('A stick with Google TV or Fire OS brings Nightjar to the same TV, in up to 4K and HDR.', 'Ein Stick mit Google TV oder Fire OS bringt Nightjar auf denselben Fernseher, in bis zu 4K und HDR.'),
+    result: 'yes',
+    verdict: t('Yes, with a Google TV stick in the same TV', 'Ja, mit einem Google-TV-Stick am selben Fernseher'),
+    get: t('Up to 4K and HDR, with a Google TV stick', 'Bis zu 4K und HDR, mit Google-TV-Stick'),
+    short: t(
+      'A stick with Google TV brings Nightjar to the same TV, in up to 4K and HDR.',
+      'Ein Stick mit Google TV bringt Nightjar auf denselben Fernseher, in bis zu 4K und HDR.',
+    ),
     steps: [
-      step('Use a stick or box with Google TV.', 'Nimm einen Stick oder eine Box mit Google TV.', { link: googleTv }),
-      step('Or a Fire TV with Fire OS: the Stick 4K Plus, the Stick 4K Max or the Cube.', 'Oder einen Fire TV mit Fire OS: Stick 4K Plus, Stick 4K Max oder Cube.', { link: fireTv }),
+      ...onThePc,
+      step('Plug a stick or box with Google TV into the same TV.', 'Steck einen Stick oder eine Box mit Google TV an denselben Fernseher.'),
+      byDownloader,
+      pair,
+      controller,
+      hdr,
     ],
-    links: [site('https://www.aftvnews.com/these-are-the-fire-tvs-that-dont-support-sideloading-or-downloader-due-to-vega-os-replacing-fire-os/', 'All Fire TVs with Vega OS, at AFTVnews', 'Alle Fire TV mit Vega OS, bei AFTVnews (Englisch)')],
-    sources: [vega, apps],
+    notes: [
+      step(
+        'A Fire TV with Fire OS brings Nightjar along, too: the Stick 4K Plus, the Stick 4K Max or the Cube.',
+        'Auch ein Fire TV mit Fire OS bringt Nightjar mit: Stick 4K Plus, Stick 4K Max oder Cube.',
+        { link: fireTv },
+      ),
+    ],
+    links: [
+      site(
+        'https://www.aftvnews.com/these-are-the-fire-tvs-that-dont-support-sideloading-or-downloader-due-to-vega-os-replacing-fire-os/',
+        'All Fire TVs with Vega OS, at AFTVnews',
+        'Alle Fire TV mit Vega OS, bei AFTVnews (Englisch)',
+      ),
+    ],
+    sources: [vega, apps, does, turningOn, hdrGuide, pairing],
   },
   {
     id: 'lg',
     screen: 'tv',
     inline: t('my LG TV', 'meinem LG-Fernseher'),
     name: t('LG TV', 'LG-Fernseher'),
-    result: 'steps',
-    short: t('Nightjar runs right on LG TVs from 2018 or later, and in up to 4K and HDR on those from 2020 or later. One press wakes the PC.', 'Nightjar läuft direkt auf LG-Fernsehern ab 2018, ab 2020 in bis zu 4K und HDR. Ein Knopfdruck weckt den PC.'),
+    result: 'yes',
+    get: t('Up to 4K and HDR', 'Bis zu 4K und HDR'),
+    short: t(
+      'Nightjar runs right on LG TVs from 2018 or later, and in up to 4K and HDR on those from 2020 or later. One press wakes the PC.',
+      'Nightjar läuft direkt auf LG-Fernsehern ab 2018, ab 2020 in bis zu 4K und HDR. Ein Knopfdruck weckt den PC.',
+    ),
     steps: [
       ...onThePc,
       step(
-        'On the TV, install the Developer Mode app from LG’s store and sign in with an LG developer account. Turn on *Dev Mode Status*, let the TV restart and turn on *Key Server*.',
-        'Installiere auf dem Fernseher aus LGs Store die App Developer Mode und melde dich mit einem LG-Entwicklerkonto an. Schalte *Dev Mode Status* ein, lass den Fernseher neu starten und schalte *Key Server* ein.',
+        'Install the app Developer Mode from LG’s store and sign in with an LG developer account. Turn on *Dev Mode Status*, let the TV restart and turn on *Key Server*.',
+        'Installiere aus LGs Store die App Developer Mode und melde dich mit einem LG-Entwicklerkonto an. Schalte *Dev Mode Status* ein, lass den Fernseher neu starten und schalte *Key Server* ein.',
       ),
-      step('Install webOS Dev Manager on a computer and add the TV, with its IP address and the passphrase from Developer Mode.', 'Installiere webOS Dev Manager auf einem Computer und füge den Fernseher hinzu, mit seiner IP-Adresse und der Passphrase aus Developer Mode.', { link: site('https://github.com/webosbrew/dev-manager-desktop/releases', 'webOS Dev Manager', 'webOS Dev Manager') }),
+      step(
+        'On a computer, install webOS Dev Manager and add the TV with its IP address and the passphrase from Developer Mode.',
+        'Installiere webOS Dev Manager auf einem Computer und füge den Fernseher hinzu, mit seiner IP-Adresse und der Passphrase aus Developer Mode.',
+        { link: site('https://github.com/webosbrew/dev-manager-desktop/releases', 'webOS Dev Manager', 'webOS Dev Manager') },
+      ),
       step(
         'Download Nightjar for LG and choose the file in Dev Manager under *Apps → Install*: *_arm.ipk* for TVs from 2020 or later, *_arm-webos44.ipk* for 2018 and 2019.',
         'Lade Nightjar für LG herunter und wähl die Datei im Dev Manager unter *Apps → Install*: *_arm.ipk* für Fernseher ab 2020, *_arm-webos44.ipk* für 2018 und 2019.',
@@ -412,41 +534,74 @@ export const devices: Device[] = [
       ),
       pair,
       controller,
-      step('Let Dev Manager extend LG’s developer mode. It runs for 50 hours at a time.', 'Lass LGs Entwicklermodus vom Dev Manager verlängern. Er läuft immer 50 Stunden lang.', { last: true }),
+      later(
+        t('extend LG’s developer mode', 'LGs Entwicklermodus verlängern'),
+        'Let Dev Manager extend LG’s developer mode. It runs for 50 hours at a time.',
+        'Lass LGs Entwicklermodus vom Dev Manager verlängern. Er läuft immer 50 Stunden lang.',
+      ),
       hdr,
       wake,
     ],
     notes: [
-      step('On TVs from 2018 and 2019, begin with H.264, 1080p and 60 fps in Nightjar.', 'Auf Fernsehern von 2018 und 2019 beginn in Nightjar mit H.264, 1080p und 60 fps.'),
-      step('With Homebrew Channel, you install and update Nightjar right on the TV.', 'Mit Homebrew Channel installierst und aktualisierst du Nightjar direkt auf dem Fernseher.', {
-        link: guide('nightjar/webos/#install-with-homebrew-channel-automatic-updates', 'The address for your TV', 'Die Adresse für deinen Fernseher'),
-      }),
+      step(
+        'On TVs from 2018 and 2019, begin with H.264, 1080p and 60 fps in Nightjar.',
+        'Auf Fernsehern von 2018 und 2019 beginn in Nightjar mit H.264, 1080p und 60 fps.',
+      ),
+      step(
+        'With Homebrew Channel, you install and update Nightjar right on the TV.',
+        'Mit Homebrew Channel installierst und aktualisierst du Nightjar direkt auf dem Fernseher.',
+        { link: guide('nightjar/webos/#install-with-homebrew-channel-automatic-updates', 'The address for your TV', 'Die Adresse für deinen Fernseher') },
+      ),
     ],
     links: [guide('nightjar/webos/', 'The whole guide for LG TVs', 'Die ganze Anleitung für LG-Fernseher')],
-    sources: ['client/docs/webos.md, “What it does”, “Install with Homebrew Channel (automatic updates)”, “Install with webOS Dev Manager”', turningOn, hdrGuide, waking, pairing],
+    sources: [
+      'client/docs/webos.md, “What it does”, “Install with Homebrew Channel (automatic updates)”, “Install with webOS Dev Manager”',
+      turningOn,
+      hdrGuide,
+      waking,
+      pairing,
+    ],
   },
   {
     id: 'samsung',
     screen: 'tv',
     inline: t('my Samsung TV', 'meinem Samsung-Fernseher'),
     name: t('Samsung TV', 'Samsung-Fernseher'),
-    result: 'steps',
+    result: 'yes',
     verdict: t('Yes, in the TV’s browser', 'Ja, im Browser des Fernsehers'),
-    short: t('Your games run right in the TV’s browser, without an app. Pick one with the remote and play with a controller.', 'Deine Spiele laufen direkt im Browser des Fernsehers, ganz ohne App. Such mit der Fernbedienung eins aus und spiel mit dem Controller.'),
+    get: t('In the TV’s browser, without an app', 'Im Browser des Fernsehers, ohne App'),
+    short: t(
+      'Your games run right in the TV’s browser, without an app. Pick one with the remote and play with a controller.',
+      'Deine Spiele laufen direkt im Browser des Fernsehers, ganz ohne App. Such mit der Fernbedienung eins aus und spiel mit dem Controller.',
+    ),
     steps: [
       ...onThePc,
-      step('In Rubylight, open *Advanced → Stream in the browser* and press *Turn on*. Rubylight restarts.', 'Öffne in Rubylight *Erweitert → Im Browser streamen* und drück *Einschalten*. Rubylight startet neu.'),
-      step('Open this address in the TV’s browser. YOUR-PC stands for the address Rubylight shows on *Home* under *PC details*.', 'Öffne diese Adresse im Browser des Fernsehers. DEIN-PC steht für die Adresse, die Rubylight auf *Start* unter *PC-Details* zeigt.', { code: t('https://YOUR-PC:47991/play', 'https://DEIN-PC:47991/play') }),
-      step('The browser asks once whether you trust the page. It comes from your own PC, so allow it.', 'Der Browser fragt einmal, ob du der Seite vertraust. Sie kommt von deinem eigenen PC, also lass sie zu.'),
+      pc(
+        'In Rubylight, open *Advanced → Stream in the browser* and press *Turn on*. Rubylight restarts.',
+        'Öffne in Rubylight *Erweitert → Im Browser streamen* und drück *Einschalten*. Rubylight startet neu.',
+      ),
       step(
+        'Open this address in the TV’s browser. YOUR-PC stands for the address Rubylight shows on *Home* under *PC details*.',
+        'Öffne diese Adresse im Browser des Fernsehers. DEIN-PC steht für die Adresse, die Rubylight auf *Start* unter *PC-Details* zeigt.',
+        { code: t('https://YOUR-PC:47991/play', 'https://DEIN-PC:47991/play') },
+      ),
+      step(
+        'The browser asks once whether you trust the page. It comes from your own PC, so allow it.',
+        'Der Browser fragt einmal, ob du der Seite vertraust. Sie kommt von deinem eigenen PC, also lass sie zu.',
+      ),
+      play(
         'The TV shows a PIN. Type it in at the PC under *Devices*, open the TV’s *Settings* there, set *This device can* to *Play games* and press *Save*.',
-        'Der Fernseher zeigt eine PIN. Tipp sie am PC unter *Geräte* ein, öffne dort die *Einstellungen* des Fernsehers, stell *Dieses Gerät darf* auf *Spielen* und drück *Speichern*.',
+        'Der Fernseher zeigt eine PIN. Tippe sie am PC unter *Geräte* ein, öffne dort die *Einstellungen* des Fernsehers, stell *Dieses Gerät darf* auf *Spielen* und drück *Speichern*.',
       ),
       controller,
     ],
     notes: [
       step('Hold Back on the remote for a second, and the menu opens.', 'Halte auf der Fernbedienung Zurück eine Sekunde lang gedrückt, und das Menü öffnet sich.'),
-      step('A stick with Google TV brings the whole app to this TV, in 4K and HDR.', 'Ein Stick mit Google TV bringt die ganze App auf diesen Fernseher, in 4K und HDR.', { link: googleTv }),
+      step(
+        'A stick with Google TV brings the whole app to this TV, in 4K and HDR.',
+        'Ein Stick mit Google TV bringt die ganze App auf diesen Fernseher, in 4K und HDR.',
+        { link: googleTv },
+      ),
     ],
     links: [guide('webrtc/#play-in-a-tv-browser', 'Playing in a TV’s browser', 'Spielen im Browser des Fernsehers')],
     sources: ['docs/webrtc.md, “Turn it on”, “Play in a TV browser”', 'docs/everyday-use.md, “Devices and permissions”', 'docs/getting-started.md, “Open the console”'],
@@ -458,16 +613,20 @@ export const devices: Device[] = [
     name: t('Apple TV', 'Apple TV'),
     result: 'yes',
     verdict: t('Yes, with Moonlight', 'Ja, mit Moonlight'),
-    short: withMoonlight,
+    get: t('Up to 4K and HDR, with Moonlight', 'Bis zu 4K und HDR, mit Moonlight'),
+    short: withMoonlight('in up to 4K and HDR', 'in bis zu 4K und HDR'),
     steps: [
       ...onThePc,
-      step('On the Apple TV, install Moonlight Game Streaming from the App Store.', 'Installiere auf dem Apple TV Moonlight Game Streaming aus dem App Store.', { link: moonlight }),
+      step('Install Moonlight Game Streaming from the App Store.', 'Installiere Moonlight Game Streaming aus dem App Store.', { link: moonlight }),
       pairMoonlight,
       controllerTo('the Apple TV', 'dem Apple TV'),
       hdrInMoonlight,
     ],
     notes: [
-      step('Nightjar runs on the Apple TV 4K, too, with tvOS 17 or newer. You sign and install the file yourself.', 'Auch Nightjar läuft auf dem Apple TV 4K, ab tvOS 17. Du signierst und installierst die Datei selbst.'),
+      step(
+        'Nightjar runs on the Apple TV 4K, too, with tvOS 17 or newer. The guide shows how to install it.',
+        'Auch Nightjar läuft auf dem Apple TV 4K, ab tvOS 17. Die Anleitung zeigt, wie du es installierst.',
+      ),
     ],
     links: [guide('nightjar/tvos/', 'Nightjar on Apple TV', 'Nightjar auf dem Apple TV')],
     sources: [anyApp, menu, hdrGuide, 'client/docs/tvos.md', store, pairing],
@@ -477,72 +636,114 @@ export const devices: Device[] = [
     screen: 'tv',
     inline: t('another TV', 'einem anderen Fernseher'),
     name: t('Another TV', 'Ein anderer Fernseher'),
-    result: 'steps',
+    result: 'yes',
     verdict: t('Yes, with a stick or box', 'Ja, mit einem Stick oder einer Box'),
-    short: t('A stick or box with Google TV brings Nightjar to any TV with HDMI, in up to 4K and HDR.', 'Ein Stick oder eine Box mit Google TV bringt Nightjar auf jeden Fernseher mit HDMI, in bis zu 4K und HDR.'),
+    get: t('Up to 4K and HDR, with a stick or box', 'Bis zu 4K und HDR, mit Stick oder Box'),
+    short: t(
+      'A stick or box with Google TV brings Nightjar to any TV with HDMI, in up to 4K and HDR.',
+      'Ein Stick oder eine Box mit Google TV bringt Nightjar auf jeden Fernseher mit HDMI, in bis zu 4K und HDR.',
+    ),
     steps: [
-      step('Look at the TV’s home screen. If it says Google TV or Android TV, Nightjar runs right on it.', 'Sieh auf die Startseite des Fernsehers. Steht dort Google TV oder Android TV, läuft Nightjar direkt darauf.', { link: googleTv }),
-      step('If it says Fire TV, go this way.', 'Steht dort Fire TV, geht es hier entlang.', { link: fireTv }),
-      step('On any other TV, plug in a stick or box with Google TV.', 'An jeden anderen Fernseher steckst du einen Stick oder eine Box mit Google TV.', { link: googleTv }),
+      ...onThePc,
+      step('Plug a stick or box with Google TV into the TV.', 'Steck einen Stick oder eine Box mit Google TV an den Fernseher.'),
+      byDownloader,
+      pair,
+      controller,
+      hdr,
     ],
-    notes: [step('You can play your PC games on an Xbox, too, with the Moonlight app.', 'Auch auf einer Xbox spielst du deine PC-Spiele, mit der App Moonlight.')],
+    notes: [
+      step(
+        'Does the TV’s home screen say Google TV or Android TV? Then Nightjar runs right on it.',
+        'Steht auf der Startseite des Fernsehers Google TV oder Android TV? Dann läuft Nightjar direkt darauf.',
+        { link: googleTv },
+      ),
+      step('Does it say Fire TV? Then go this way.', 'Steht dort Fire TV? Dann geht es hier entlang.', { link: fireTv }),
+      step('You can play your PC games on an Xbox, too, with the Moonlight app.', 'Auch auf einer Xbox spielst du deine PC-Spiele, mit der App Moonlight.'),
+    ],
     links: [answer('samsung', 'In the TV’s browser', 'Im Browser des Fernsehers')],
-    sources: [apps, does, anyApp, 'docs/webrtc.md, “Play in a TV browser”'],
+    sources: [apps, does, anyApp, turningOn, hdrGuide, pairing, 'docs/webrtc.md, “Play in a TV browser”'],
   },
   {
     id: 'steam-deck',
     screen: 'handheld',
     inline: t('my Steam Deck or Linux handheld', 'meinem Steam Deck oder Linux-Handheld'),
-    name: t('Steam Deck and other Linux handhelds', 'Steam Deck und andere Linux-Handhelds'),
-    result: 'steps',
+    name: t('Steam Deck and Linux handhelds', 'Steam Deck und Linux-Handhelds'),
+    result: 'yes',
+    get: t('In Game Mode, with gyro and trackpads', 'Im Spielmodus, mit Gyro und Trackpads'),
     short: t(
-      'Nightjar sits in your library in Game Mode. With Windows 11 23H2 or newer on the PC, the picture fits your screen exactly.',
-      'Nightjar liegt im Spielmodus in deiner Bibliothek. Mit Windows 11 ab 23H2 auf dem PC passt das Bild genau auf deinen Bildschirm.',
+      'Nightjar sits in your library in Game Mode, and Steam on the PC sees a real Steam Deck, with gyro, trackpads and back buttons.',
+      'Nightjar liegt im Spielmodus in deiner Bibliothek, und Steam am PC sieht ein echtes Steam Deck, mit Gyro, Trackpads und Rücktasten.',
     ),
     steps: [
       ...onThePc,
-      step('On the Steam Deck, press the Steam button and choose *Power → Switch to Desktop*.', 'Drück am Steam Deck die Steam-Taste und wähl *Ein/Aus → Zum Desktop wechseln*.'),
-      step('Open this page in the browser there, copy this command and run it in Konsole.', 'Öffne dort diese Seite im Browser, kopier diesen Befehl und führ ihn in Konsole aus.', { copy: flatpak }),
+      step('Press the Steam button and choose *Power → Switch to Desktop*.', 'Drück die Steam-Taste und wähl *Ein/Aus → Zum Desktop wechseln*.'),
+      step(
+        'Open this page in the browser there, copy this command and run it in Konsole.',
+        'Öffne dort diese Seite im Browser, kopier diesen Befehl und führ ihn in Konsole aus.',
+        { copy: flatpak },
+      ),
       step(
         'In Steam, choose *Games → Add a Non-Steam Game to My Library*, check the box next to Nightjar and choose *Add Selected Programs*. Then go back to Game Mode. Nightjar is in your library there, under *Non-Steam*.',
         'Wähl in Steam *Spiele → Steam-fremdes Spiel meiner Bibliothek hinzufügen*, hak Nightjar an und wähl *Ausgewählte Programme hinzufügen*. Dann geh zurück in den Spielmodus. Dort steht Nightjar in deiner Bibliothek bei den Steam-fremden Spielen.',
       ),
       pair,
+      later(
+        t('gyro and trackpads', 'Gyro und Trackpads'),
+        'For gyro, trackpads and back buttons, check *Install USB audio and haptics support* in Rubylight’s setup and leave Steam open on the PC.',
+        'Für Gyro, Trackpads und Rücktasten setz im Setup von Rubylight das Häkchen bei *Install USB audio and haptics support* und lass Steam am PC offen.',
+      ),
     ],
     notes: [
       step(
-        'Check *Install USB audio and haptics support* in Rubylight’s setup and leave Steam open on the PC. Steam then sees a real Steam Deck, with gyro, trackpads and back buttons.',
-        'Setz im Setup von Rubylight das Häkchen bei *Install USB audio and haptics support* und lass Steam am PC offen. Dann sieht Steam ein echtes Steam Deck, mit Gyro, Trackpads und Rücktasten.',
+        'With Windows 11 23H2 or newer on the PC, the picture fits your screen exactly.',
+        'Mit Windows 11 ab 23H2 auf dem PC passt das Bild genau auf deinen Bildschirm.',
       ),
     ],
     links: [guide('nightjar/steam-deck/', 'The whole guide for the Steam Deck', 'Die ganze Anleitung für das Steam Deck')],
-    sources: ['client/docs/steam-deck.md, “Install”, “Add a Non-Steam Game”, “Game Mode controls”', 'docs/configuration.md, “Steam Deck”', onDisplays, 'help.steampowered.com, Steam Deck Desktop FAQ (read 22 December 2026)', pairing],
+    sources: [
+      'client/docs/steam-deck.md, “Install”, “Add a Non-Steam Game”, “Game Mode controls”',
+      'docs/configuration.md, “Steam Deck”',
+      onDisplays,
+      'help.steampowered.com, Steam Deck Desktop FAQ (read 22 December 2026)',
+      pairing,
+    ],
   },
   {
     id: 'windows-handheld',
     screen: 'handheld',
     inline: t('my Windows handheld', 'meinem Windows-Handheld'),
-    name: t('Handheld with Windows', 'Handheld mit Windows'),
+    name: t('Windows handheld', 'Windows-Handheld'),
     result: 'yes',
-    short: t('One press wakes the PC and starts your game, and you control all of Nightjar with the built-in buttons and sticks.', 'Ein Knopfdruck weckt den PC und startet dein Spiel, und ganz Nightjar bedienst du mit den eingebauten Tasten und Sticks.'),
-    steps: [...onThePc, step('On the handheld, download Nightjar for Windows 10 and 11 and run the setup.', 'Lade auf dem Handheld Nightjar für Windows 10 und 11 herunter und starte das Setup.', { link: downloads }), pair, wake],
+    get: t('Full refresh rate, built-in controls', 'Volle Bildwiederholrate, eingebaute Tasten'),
+    short: t(
+      'You play at your screen’s full refresh rate, with the built-in buttons and sticks. One press wakes the PC and starts the game.',
+      'Du spielst mit der vollen Bildwiederholrate deines Bildschirms und den eingebauten Tasten und Sticks. Ein Knopfdruck weckt den PC und startet das Spiel.',
+    ),
+    steps: [
+      ...onThePc,
+      step('Download Nightjar for Windows 10 and 11 and run the setup.', 'Lade Nightjar für Windows 10 und 11 herunter und starte das Setup.', { link: downloads }),
+      pair,
+      wake,
+    ],
     notes: [step('Start and Back together open the Control Center over the game.', 'Start und Back zusammen öffnen das Kontrollzentrum über dem Spiel.')],
     links: [guide('nightjar/desktop/#installing', 'Nightjar for Windows', 'Nightjar für Windows')],
-    sources: [desktop, 'client/docs/features.md, “Library”, “Interface”', 'client/docs/quick-start.md, “During a stream”', waking, pairing],
+    sources: [desktop, 'client/docs/features.md, “Library”, “Interface”', 'client/docs/quick-start.md, “During a stream”', fullRate, waking, pairing],
   },
   {
     id: 'android-handheld',
     screen: 'handheld',
     inline: t('my Android handheld', 'meinem Android-Handheld'),
-    name: t('Handheld with Android', 'Handheld mit Android'),
+    name: t('Android handheld', 'Android-Handheld'),
     result: 'yes',
+    get: t('Picks up the game from your TV', 'Holt das Spiel vom Fernseher herüber'),
     short: t(
       'On a Retroid Pocket or another Android handheld, you play with the built-in buttons and sticks. “Continue here” brings over the game that is running on the TV.',
       'Auf einem Retroid Pocket oder einem anderen Android-Handheld spielst du mit den eingebauten Tasten und Sticks. „Hier fortsetzen“ holt das Spiel vom Fernseher herüber.',
     ),
     steps: [...onThePc, android, pair],
-    links: [play, guide('nightjar/launchers/', 'PC games in ES-DE, Daijisho and Beacon', 'PC-Spiele in ES-DE, Daijisho und Beacon')],
-    sources: [apps, 'docs/play-together.md, “Your own devices”', 'client/docs/FRONTENDS.md', pairing],
+    notes: [fromAndroid7],
+    links: [googlePlay, guide('nightjar/launchers/', 'PC games in ES-DE, Daijisho and Beacon', 'PC-Spiele in ES-DE, Daijisho und Beacon')],
+    sources: [apps, 'client/docs/settings.md, “Video”', 'docs/play-together.md, “Your own devices”', 'client/docs/FRONTENDS.md', pairing],
   },
   {
     id: 'android',
@@ -550,6 +751,7 @@ export const devices: Device[] = [
     inline: t('my Android phone or tablet', 'meinem Android-Handy oder -Tablet'),
     name: t('Android phone and tablet', 'Android-Handy und -Tablet'),
     result: 'yes',
+    get: t('HDR up to Dolby Vision, touch controls', 'HDR bis Dolby Vision, Bildschirmtasten'),
     short: t(
       'Scan the code on your PC and play: in HDR up to Dolby Vision, with a controller or with buttons right on the screen.',
       'Code am PC scannen und spielen: in HDR bis Dolby Vision, mit Controller oder mit Tasten direkt auf dem Bildschirm.',
@@ -557,16 +759,33 @@ export const devices: Device[] = [
     steps: [
       ...onThePc,
       android,
-      step(
+      play(
         'In Rubylight, open *Devices → Pair a device*. Then open Nightjar on the same network as your PC, choose *Add PC → Scan QR code* and scan the code.',
         'Öffne in Rubylight *Geräte → Gerät koppeln*. Öffne dann Nightjar im selben Netzwerk wie dein PC, wähl *PC hinzufügen → QR-Code scannen* und scann den Code.',
       ),
-      step('Connect a controller, or turn on *Settings → Touch & keyboard → On-screen controls* in Nightjar.', 'Verbinde einen Controller, oder schalte in Nightjar *Einstellungen → Touch & Tastatur → Bildschirmtasten* ein.'),
+      play(
+        'Connect a controller, or turn on *Settings → Touch & keyboard → On-screen controls* in Nightjar.',
+        'Verbinde einen Controller, oder schalte in Nightjar *Einstellungen → Touch & Tastatur → Bildschirmtasten* ein.',
+      ),
       hdr,
     ],
-    notes: [step('With a monitor or TV connected, choose *Picture → Video output* in the Control Center. The game moves there, and the phone becomes the touchpad.', 'Ist ein Monitor oder Fernseher angeschlossen, wähl im Kontrollzentrum *Bild → Videoausgabe*. Das Spiel zieht dorthin um, und das Handy wird zum Touchpad.')],
-    links: [play, touch],
-    sources: [apps, formats, turningOn, hdrGuide, 'docs/getting-started.md, “Open the console”', 'client/docs/pairing.md, “Pair with a QR code”', 'client/docs/controls.md, “On-screen controls”, “Tablet zoom and external displays”'],
+    notes: [
+      step(
+        'With a monitor or TV connected, choose *Picture → Video output* in the Control Center. The game moves there, and the phone becomes the touchpad.',
+        'Ist ein Monitor oder Fernseher angeschlossen, wähl im Kontrollzentrum *Bild → Videoausgabe*. Das Spiel zieht dorthin um, und das Handy wird zum Touchpad.',
+      ),
+      fromAndroid7,
+    ],
+    links: [googlePlay, touch],
+    sources: [
+      apps,
+      formats,
+      turningOn,
+      hdrGuide,
+      'docs/getting-started.md, “Open the console”',
+      'client/docs/pairing.md, “Pair with a QR code”',
+      'client/docs/controls.md, “On-screen controls”, “Tablet zoom and external displays”',
+    ],
   },
   {
     id: 'iphone',
@@ -575,16 +794,20 @@ export const devices: Device[] = [
     name: t('iPhone and iPad', 'iPhone und iPad'),
     result: 'yes',
     verdict: t('Yes, with Moonlight', 'Ja, mit Moonlight'),
-    short: withMoonlight,
+    get: t('Up to 120 fps and HDR, with Moonlight', 'Bis zu 120 fps und HDR, mit Moonlight'),
+    short: withMoonlight('at up to 120 fps and in HDR', 'mit bis zu 120 fps und in HDR'),
     steps: [
       ...onThePc,
       step('Install Moonlight Game Streaming from the App Store.', 'Installiere Moonlight Game Streaming aus dem App Store.', { link: moonlight }),
       pairMoonlight,
-      step('Connect a controller and play.', 'Verbinde einen Controller und spiel los.'),
+      play('Connect a controller and play.', 'Verbinde einen Controller und spiel los.'),
       hdrInMoonlight,
     ],
     notes: [
-      step('Nightjar runs here, too, on iOS and iPadOS 16 or newer. You sign and install the file yourself.', 'Auch Nightjar läuft hier, ab iOS und iPadOS 16. Du signierst und installierst die Datei selbst.'),
+      step(
+        'Nightjar runs here, too, on iOS and iPadOS 16 or newer. The guide shows how to install it.',
+        'Auch Nightjar läuft hier, ab iOS und iPadOS 16. Die Anleitung zeigt, wie du es installierst.',
+      ),
     ],
     links: [guide('nightjar/ios/', 'Nightjar on iPhone and iPad', 'Nightjar auf iPhone und iPad')],
     sources: [anyApp, menu, hdrGuide, 'client/docs/ios.md, “Install (.ipa sideloading)”', store, pairing],
@@ -595,6 +818,7 @@ export const devices: Device[] = [
     inline: t('another Windows computer', 'einem anderen Windows-Rechner'),
     name: t('Another Windows computer', 'Ein anderer Windows-Rechner'),
     result: 'yes',
+    get: t('HDR up to Dolby Vision, sound up to 7.1.4', 'HDR bis Dolby Vision, Ton bis 7.1.4'),
     short: t(
       'Play in a window or full screen, at your screen’s full refresh rate, with HDR up to Dolby Vision and sound up to 7.1.4.',
       'Spiel im Fenster oder auf dem ganzen Bildschirm, mit seiner vollen Bildwiederholrate, HDR bis Dolby Vision und Ton bis 7.1.4.',
@@ -602,8 +826,8 @@ export const devices: Device[] = [
     steps: [
       ...onThePc,
       step(
-        'On the other computer, download Nightjar for Windows 10 and 11 and run the setup. For an ARM chip, use the file with *arm64* in its name.',
-        'Lade auf dem anderen Rechner Nightjar für Windows 10 und 11 herunter und starte das Setup. Für einen ARM-Chip nimm die Datei mit *arm64* im Namen.',
+        'Download Nightjar for Windows 10 and 11 and run the setup. For an ARM chip, use the file with *arm64* in its name.',
+        'Lade Nightjar für Windows 10 und 11 herunter und starte das Setup. Für einen ARM-Chip nimm die Datei mit *arm64* im Namen.',
         { link: downloads },
       ),
       pair,
@@ -619,23 +843,41 @@ export const devices: Device[] = [
     screen: 'laptop',
     inline: t('my Mac', 'meinem Mac'),
     name: t('Mac', 'Mac'),
-    result: 'steps',
+    result: 'yes',
+    get: t('Full refresh rate, ProMotion included', 'Volle Bildwiederholrate, mit ProMotion'),
     short: t(
       'Play at your screen’s full refresh rate, ProMotion included. Nightjar runs on Apple and Intel chips, with macOS 13 or newer.',
       'Spiel mit der vollen Bildwiederholrate deines Bildschirms, auch mit ProMotion. Nightjar läuft auf Apple- und Intel-Chips, ab macOS 13.',
     ),
     steps: [
       ...onThePc,
-      step('Install Nightjar with Homebrew, or drag it from the DMG file to Applications.', 'Installiere Nightjar mit Homebrew, oder zieh es aus der DMG-Datei in den Ordner Programme.', { copy: 'brew install --cask ramazankara/tap/nightjar', link: downloads }),
+      step(
+        'Install Nightjar with Homebrew, or drag it from the DMG file to Applications.',
+        'Installiere Nightjar mit Homebrew, oder zieh es aus der DMG-Datei in den Ordner Programme.',
+        { copy: 'brew install --cask ramazankara/tap/nightjar', link: downloads },
+      ),
       step(
         'Open Nightjar, close the notice with *Done* and choose *System Settings → Privacy & Security → Open Anyway*. Then allow the local network.',
         'Öffne Nightjar, schließ den Hinweis mit *Fertig* und wähl *Systemeinstellungen → Datenschutz & Sicherheit → Dennoch öffnen*. Erlaub danach das lokale Netzwerk.',
       ),
       pair,
     ],
-    notes: [step('On macOS 13 and 14, Control-click the app and choose *Open*.', 'Unter macOS 13 und 14 klickst du die App mit gedrückter Control-Taste an und wählst *Öffnen*.'), fromMoonlight],
+    notes: [
+      step(
+        'On macOS 13 and 14, Control-click the app and choose *Open*.',
+        'Unter macOS 13 und 14 klickst du die App mit gedrückter Control-Taste an und wählst *Öffnen*.',
+      ),
+      fromMoonlight,
+    ],
     links: [guide('nightjar/desktop/#macos', 'Nightjar for macOS', 'Nightjar für macOS')],
-    sources: ['client/README.md, “Install”, “Picture and latency”, “Requirements”', desktop, fullRate, 'support.apple.com/102445 (read 22 December 2026)', moving, pairing],
+    sources: [
+      'client/README.md, “Install”, “Picture and latency”, “Requirements”',
+      desktop,
+      fullRate,
+      'support.apple.com/102445 (read 22 December 2026)',
+      moving,
+      pairing,
+    ],
   },
   {
     id: 'linux',
@@ -643,22 +885,39 @@ export const devices: Device[] = [
     inline: t('my Linux computer', 'meinem Linux-Rechner'),
     name: t('Linux computer', 'Linux-Rechner'),
     result: 'yes',
+    get: t('Window or full screen, HDR on KDE Plasma', 'Fenster oder Vollbild, HDR in KDE Plasma'),
     short: t(
       'Play in a window or full screen, in HDR on desktops such as KDE Plasma. Nightjar runs on Ubuntu 22.04, Debian 12, Fedora 36 and newer.',
       'Spiel im Fenster oder auf dem ganzen Bildschirm, auf Desktops wie KDE Plasma auch in HDR. Nightjar läuft ab Ubuntu 22.04, Debian 12 und Fedora 36.',
     ),
     steps: [
       ...onThePc,
-      step('With Flatpak, run this command. Or download .deb for Ubuntu and Debian, .rpm for Fedora, or the AppImage.', 'Mit Flatpak genügt dieser Befehl. Oder lade .deb für Ubuntu und Debian, .rpm für Fedora oder das AppImage herunter.', { copy: flatpak, link: downloads }),
+      step(
+        'With Flatpak, run this command. Or download .deb for Ubuntu and Debian, .rpm for Fedora, or the AppImage.',
+        'Mit Flatpak genügt dieser Befehl. Oder lade .deb für Ubuntu und Debian, .rpm für Fedora oder das AppImage herunter.',
+        { copy: flatpak, link: downloads },
+      ),
       pair,
       hdrOnComputer,
     ],
     notes: [
       step(`${comingEn} With Flatpak, choose the file *Moonlight.conf* there.`, `${comingDe} Mit Flatpak wählst du dort die Datei *Moonlight.conf* aus.`),
-      step('With Flatpak and Intel graphics, this lets the hardware do the decoding.', 'Mit Flatpak und Intel-Grafik übernimmt damit die Hardware das Dekodieren.', { copy: 'flatpak install --user flathub org.freedesktop.Platform.VAAPI.Intel//25.08' }),
+      step('With Flatpak and Intel graphics, this lets the hardware do the decoding.', 'Mit Flatpak und Intel-Grafik übernimmt damit die Hardware das Dekodieren.', {
+        copy: 'flatpak install --user flathub org.freedesktop.Platform.VAAPI.Intel//25.08',
+      }),
     ],
     links: [guide('nightjar/desktop/#installing', 'All packages and commands', 'Alle Pakete und Befehle')],
-    sources: [apps, desktop, 'docs/getting-started.md, “Install commands and updates”', formats, turningOn, hdrGuide, moving, "client/docs/steam-deck.md, “What the Flatpak can't do”", pairing],
+    sources: [
+      apps,
+      desktop,
+      'docs/getting-started.md, “Install commands and updates”',
+      formats,
+      turningOn,
+      hdrGuide,
+      moving,
+      "client/docs/steam-deck.md, “What the Flatpak can't do”",
+      pairing,
+    ],
   },
 ]
 
@@ -676,12 +935,18 @@ export const windows: Topic[] = [
     id: 'windows-11',
     name: t('Windows 11, version 23H2 or newer', 'Windows 11 ab Version 23H2'),
     result: 'yes',
+    get: t('A screen that fits your device exactly', 'Ein Bildschirm genau passend zum Gerät'),
     short: t(
       'Each device gets its own screen on the PC, in exactly its resolution. The monitors go dark while you play and come back as they were.',
       'Jedes Gerät bekommt am PC einen eigenen Bildschirm, genau in seiner Auflösung. Die Monitore bleiben dunkel, solange du spielst, und sind danach wieder da wie vorher.',
     ),
     steps: [],
-    notes: [step('To keep them on, choose *Settings → Essentials → Monitors while streaming → Stay on* in Rubylight.', 'Sollen sie anbleiben, wähl in Rubylight *Einstellungen → Grundlagen → Monitore beim Streamen → An lassen*.')],
+    notes: [
+      step(
+        'To keep them on, choose *Settings → Essentials → Monitors while streaming → Stay on* in Rubylight.',
+        'Sollen sie anbleiben, wähl in Rubylight *Einstellungen → Grundlagen → Monitore beim Streamen → An lassen*.',
+      ),
+    ],
     links: [displays],
     sources: [requirements, 'docs/getting-started.md, “Open the console”', onDisplays],
   },
@@ -689,31 +954,36 @@ export const windows: Topic[] = [
     id: 'windows-10',
     name: t('Windows 10, and Windows 11 before 23H2', 'Windows 10 und Windows 11 vor 23H2'),
     result: 'yes',
-    verdict: t('Yes, with your monitor’s picture', 'Ja, mit dem Bild deines Monitors'),
+    get: t('Your monitor’s picture on your device', 'Das Bild deines Monitors auf deinem Gerät'),
     short: t(
-      'Rubylight streams your PC’s monitor, so leave it on. A monitor that offers your device’s resolution switches to it for the stream and back afterwards.',
-      'Rubylight streamt den Monitor am PC, also lass ihn an. Beherrscht er die Auflösung deines Geräts, wechselt er für den Stream dorthin und danach zurück.',
+      'Rubylight streams your PC’s monitor. If the monitor offers your device’s resolution, it switches to it while you play and back afterwards.',
+      'Rubylight streamt den Monitor am PC. Beherrscht er die Auflösung deines Geräts, wechselt er zum Spielen dorthin und danach zurück.',
     ),
     steps: [],
-    notes: [
-      step('Windows 11 23H2 and newer adds a screen in exactly your device’s resolution.', 'Windows 11 bringt ab 23H2 einen Bildschirm genau in der Auflösung deines Geräts dazu.'),
-      step('Windows shows your version under *Settings → System → About*.', 'Windows zeigt deine Version unter *Einstellungen → System → Info*.'),
-    ],
+    notes: [step('Windows shows your version under *Settings → System → About*.', 'Windows zeigt deine Version unter *Einstellungen → System → Info*.')],
     links: [displays],
-    sources: [requirements, 'docs/hardware-matrix.md, “2. Windows”', onDisplays, 'support.microsoft.com, “Which version of Windows operating system am I running?” (read 22 December 2026)'],
+    sources: [
+      requirements,
+      'docs/hardware-matrix.md, “2. Windows”',
+      onDisplays,
+      'support.microsoft.com, “Which version of Windows operating system am I running?” (read 22 December 2026)',
+    ],
   },
   {
     id: 'hdr-greyed-out',
-    name: t('Turn on HDR in Elden Ring', 'HDR in Elden Ring einschalten'),
-    result: 'steps',
-    verdict: t('Yes, with an HDR display connected to the PC', 'Ja, mit einem HDR-Bildschirm am PC'),
+    name: t('HDR in Elden Ring', 'HDR in Elden Ring'),
+    result: 'yes',
+    get: t('Also Sekiro, Armored Core VI and Atomfall', 'Auch Sekiro, Armored Core VI und Atomfall'),
     short: t(
       'An HDR monitor, TV or dummy plug connected to the PC brings HDR to Elden Ring, Sekiro, Armored Core VI, Atomfall and the Resident Evil 2 and 3 remakes.',
       'Ein Monitor, Fernseher oder Dummy-Stecker mit HDR am PC bringt HDR in Elden Ring, Sekiro, Armored Core VI, Atomfall und die Remakes von Resident Evil 2 und 3.',
     ),
     steps: [
       step('Connect the HDR display to the graphics card and turn it on.', 'Schließ den HDR-Bildschirm an die Grafikkarte an und schalte ihn ein.'),
-      step('In Rubylight, open the game under *Games* and press *Play it on* with your display’s name.', 'Öffne in Rubylight unter *Spiele* das Spiel und drück den Knopf *Auf … spielen* mit dem Namen deines Bildschirms.'),
+      step(
+        'In Rubylight, open the game under *Games* and press *Play it on* with your display’s name.',
+        'Öffne in Rubylight unter *Spiele* das Spiel und drück den Knopf *Auf … spielen* mit dem Namen deines Bildschirms.',
+      ),
       step(
         'In Nightjar, turn on HDR under *Settings → Recommended*. Start the stream and choose fullscreen in the game. Now its grayed-out HDR switch works.',
         'Schalte in Nightjar HDR unter *Einstellungen → Empfohlen* ein. Starte den Stream und wähl im Spiel Vollbild. Jetzt geht der ausgegraute HDR-Schalter.',
@@ -724,7 +994,10 @@ export const windows: Topic[] = [
         'When Rubylight spots pale HDR, Nightjar offers *Read as HDR10* right in the Control Center, and one press brings full colors to this stream.',
         'Erkennt Rubylight blasses HDR, bietet Nightjar gleich im Kontrollzentrum *Als HDR10 lesen* an. Ein Druck darauf bringt kräftige Farben in diesen Stream.',
       ),
-      step('To keep them for the game, press *Read as HDR10* on its page in Rubylight while HDR is on in the game.', 'Damit sie für das Spiel bleiben, drück auf seiner Seite in Rubylight *Als HDR10 lesen*, solange HDR im Spiel an ist.'),
+      step(
+        'To keep them for the game, press *Read as HDR10* on its page in Rubylight while HDR is on in the game.',
+        'Damit sie für das Spiel bleiben, drück auf seiner Seite in Rubylight *Als HDR10 lesen*, solange HDR im Spiel an ist.',
+      ),
     ],
     links: [guide('configuration/#codecs-full-chroma-and-hdr', 'More about HDR', 'Mehr zu HDR')],
     sources: ['docs/configuration.md, “Codecs, full chroma and HDR”', 'client/docs/stream-health.md, “Colors of HDR games”', turningOn],
@@ -732,23 +1005,41 @@ export const windows: Topic[] = [
   {
     id: 'workstation-mode',
     name: t('Working on the PC while someone plays on it', 'Am PC arbeiten, während jemand darauf spielt'),
-    result: 'steps',
-    verdict: t('Yes, with Windows Pro, Education or Enterprise', 'Ja, mit Windows Pro, Education oder Enterprise'),
+    result: 'yes',
+    verdict: t('Yes, on your own Windows desktop', 'Ja, in einem eigenen Windows-Desktop'),
+    get: t('Your own Windows desktop on the laptop', 'Dein eigener Windows-Desktop am Laptop'),
     short: t(
       'While someone plays at the PC, you work on it from your laptop, on your own Windows desktop.',
       'Während jemand am PC spielt, arbeitest du vom Laptop aus auf demselben PC, in einem eigenen Windows-Desktop.',
     ),
     steps: [
       step('On the laptop, install Nightjar and pair it with the PC.', 'Installiere auf dem Laptop Nightjar und kopple ihn mit dem PC.', { link: downloads }),
-      step('At the PC, open *Workstations* in Rubylight, choose *Set up* and go through the *PC checks*.', 'Öffne am PC in Rubylight *Arbeitsstationen*, wähl *Einrichten* und geh die *PC-Prüfungen* durch.'),
+      step(
+        'At the PC, open *Workstations* in Rubylight, choose *Set up* and go through the *PC checks*.',
+        'Öffne am PC in Rubylight *Arbeitsstationen*, wähl *Einrichten* und geh die *PC-Prüfungen* durch.',
+      ),
       step('Sign out of Windows at the PC and sign in again with your password.', 'Melde dich am PC von Windows ab und mit deinem Passwort wieder an.'),
-      step('Open *Workstations* again, add your programs and choose *Enable & verify Workstation Mode*.', 'Öffne wieder *Arbeitsstationen*, füge deine Programme hinzu und wähl *Arbeitsstationsmodus aktivieren und prüfen*.'),
-      step('Under *Device access*, choose *Edit access* for your laptop, select what it may do and choose *Save access*.', 'Wähl unter *Gerätezugriff* bei deinem Laptop *Zugriff bearbeiten*, hak an, was er darf, und wähl *Zugriff speichern*.'),
+      step(
+        'Open *Workstations* again, add your programs and choose *Enable & verify Workstation Mode*.',
+        'Öffne wieder *Arbeitsstationen*, füge deine Programme hinzu und wähl *Arbeitsstationsmodus aktivieren und prüfen*.',
+      ),
+      step(
+        'Under *Device access*, choose *Edit access* for your laptop, select what it may do and choose *Save access*.',
+        'Wähl unter *Gerätezugriff* bei deinem Laptop *Zugriff bearbeiten*, hak an, was er darf, und wähl *Zugriff speichern*.',
+      ),
       step('On the laptop, open the PC in Nightjar and choose *Work*.', 'Öffne auf dem Laptop den PC in Nightjar und wähl *Arbeit*.'),
     ],
-    notes: [step('Your programs open in the Windows account that is signed in at the PC.', 'Deine Programme öffnen sich im Windows-Konto, das am PC angemeldet ist.')],
+    notes: [
+      step('It works with Windows Pro, Education and Enterprise on the PC.', 'Es läuft mit Windows Pro, Education und Enterprise auf dem PC.'),
+      step('Your programs open in the Windows account that is signed in at the PC.', 'Deine Programme öffnen sich im Windows-Konto, das am PC angemeldet ist.'),
+    ],
     links: [guide('workstation-mode/', 'The whole guide', 'Die ganze Anleitung')],
-    sources: ['docs/workstation-mode.md, “Prerequisites”, “Guided setup in the console”, “Manage access and sessions”', 'docs/everyday-use.md, “Workstations”', 'client/README.md, “Work: a Windows desktop of your own”', 'client/docs/console.md, “Games and Work”'],
+    sources: [
+      'docs/workstation-mode.md, “Prerequisites”, “Guided setup in the console”, “Manage access and sessions”',
+      'docs/everyday-use.md, “Workstations”',
+      'client/README.md, “Work: a Windows desktop of your own”',
+      'client/docs/console.md, “Games and Work”',
+    ],
   },
 ]
 
@@ -757,7 +1048,11 @@ export const network: Topic[] = [
     id: 'cable',
     name: t('The PC on a cable', 'Der PC am Kabel'),
     result: 'yes',
-    short: t('A network cable on the PC steadies the stream, especially at 4K and 120 fps. Your device can stay on Wi-Fi.', 'Ein Netzwerkkabel am PC macht den Stream ruhiger, vor allem bei 4K und 120 fps. Dein Gerät kann im WLAN bleiben.'),
+    get: t('A steady stream, even at 4K and 120 fps', 'Ein ruhiges Bild, auch bei 4K und 120 fps'),
+    short: t(
+      'A network cable on the PC steadies the stream, especially at 4K and 120 fps. Your device can stay on Wi-Fi.',
+      'Ein Netzwerkkabel am PC macht den Stream ruhiger, vor allem bei 4K und 120 fps. Dein Gerät kann im WLAN bleiben.',
+    ),
     steps: [],
     sources: [requirements, 'client/docs/quick-start.md', 'client/docs/webos.md, “Troubleshooting”'],
   },
@@ -766,32 +1061,54 @@ export const network: Topic[] = [
     name: t('Everything on Wi-Fi', 'Alles im WLAN'),
     result: 'yes',
     verdict: t('Yes, on 5 or 6 GHz', 'Ja, mit 5 oder 6 GHz'),
-    short: t('For a great picture, play close to the router, on 5 or 6 GHz. Rubylight adapts the stream to your connection.', 'Ein tolles Bild bekommst du nah am Router, mit 5 oder 6 GHz. Rubylight passt den Stream von selbst an die Verbindung an.'),
+    get: t('A stream that adapts to your connection', 'Ein Stream, der sich deinem WLAN anpasst'),
+    short: t(
+      'For a great picture, play close to the router, on 5 or 6 GHz. Rubylight adapts the stream to your connection.',
+      'Ein tolles Bild bekommst du nah am Router, mit 5 oder 6 GHz. Rubylight passt den Stream von selbst an die Verbindung an.',
+    ),
     steps: [],
     notes: [
-      step('At 1080p and 60 fps, Nightjar starts with 20 Mbps. Turn it up from there.', 'Bei 1080p und 60 fps beginnt Nightjar mit 20 Mbit/s. Von da an kannst du aufdrehen.'),
-      step('*Why did my stream stutter?* in the Control Center names the cause and offers a fix.', '*Warum hat der Stream geruckelt?* im Kontrollzentrum nennt die Ursache und bietet eine Lösung an.'),
+      step(
+        'At 1080p and 60 fps, Nightjar starts with 20 Mbps. Turn it up from there.',
+        'Bei 1080p und 60 fps beginnt Nightjar mit 20 Mbit/s. Von da an kannst du aufdrehen.',
+      ),
+      step(
+        '*Why did my stream stutter?* in the Control Center names the cause and offers a fix.',
+        '*Warum hat der Stream geruckelt?* im Kontrollzentrum nennt die Ursache und bietet eine Lösung an.',
+      ),
     ],
     links: [guide('picture-and-smoothness/#an-unsteady-network', 'How the stream stays steady', 'So bleibt der Stream ruhig')],
-    sources: ['client/docs/stream-health.md, “What it names”, “Wi-Fi facts”', 'client/docs/PARITY-MATRIX.md, “PyroWave, 1080p60, 400 Mbps, 75 s per engine”', 'docs/picture-and-smoothness.md, “An unsteady network”'],
+    sources: [
+      'client/docs/stream-health.md, “What it names”, “Wi-Fi facts”',
+      'client/docs/PARITY-MATRIX.md, “PyroWave, 1080p60, 400 Mbps, 75 s per engine”',
+      'docs/picture-and-smoothness.md, “An unsteady network”',
+    ],
   },
   {
     id: 'away',
     name: t('Away from home', 'Unterwegs'),
-    result: 'steps',
+    result: 'yes',
     verdict: t('Yes, over the internet', 'Ja, über das Internet'),
+    get: t('Your games come along, encrypted', 'Deine Spiele kommen mit, verschlüsselt'),
     short: t(
       'Your PC stays at home, and your games come along: over Tailscale, or with Nightjar straight to the PC, encrypted and without an open port.',
       'Dein PC bleibt zu Hause, deine Spiele kommen mit: über Tailscale, oder mit Nightjar direkt zum PC, verschlüsselt und ohne offenen Port.',
     ),
     steps: [
       step('Pair the device at home and play there once.', 'Kopple das Gerät zu Hause und spiel dort einmal.'),
-      step('Install Tailscale on the PC and on the device, and sign in to the same account on both.', 'Installiere Tailscale auf dem PC und auf dem Gerät und melde dich auf beiden mit demselben Konto an.', { link: site('https://tailscale.com/download', 'Tailscale', 'Tailscale') }),
+      step(
+        'Install Tailscale on the PC and on the device, and sign in to the same account on both.',
+        'Installiere Tailscale auf dem PC und auf dem Gerät und melde dich auf beiden mit demselben Konto an.',
+        { link: site('https://tailscale.com/download', 'Tailscale', 'Tailscale') },
+      ),
       step(
         'In the app on your device, add the PC once more, this time with the address Tailscale shows for it.',
-        'Füg den PC in der App auf deinem Gerät noch einmal hinzu, diesmal mit der Adresse, die Tailscale für ihn anzeigt.',
+        'Füge den PC in der App auf deinem Gerät noch einmal hinzu, diesmal mit der Adresse, die Tailscale für ihn anzeigt.',
       ),
-      step('Leave the PC on when you go. Once you’re away, turn on Tailscale on the device and start your game.', 'Lass den PC an, wenn du gehst. Unterwegs schaltest du auf dem Gerät Tailscale ein und startest dein Spiel.'),
+      step(
+        'Leave the PC on when you go. Once you’re away, turn on Tailscale on the device and start your game.',
+        'Lass den PC an, wenn du gehst. Unterwegs schaltest du auf dem Gerät Tailscale ein und startest dein Spiel.',
+      ),
     ],
     notes: [
       step(
@@ -800,7 +1117,11 @@ export const network: Topic[] = [
       ),
     ],
     links: [guide('play-anywhere/', 'Every way to play away from home', 'Alle Wege, unterwegs zu spielen')],
-    sources: ['docs/play-anywhere.md, “Tailscale or another VPN”, “Play over the internet”', 'client/docs/pairing.md, “Find the PC”', 'client/docs/faq.md, “Can I stream outside my home network?”'],
+    sources: [
+      'docs/play-anywhere.md, “Tailscale or another VPN”, “Play over the internet”',
+      'client/docs/pairing.md, “Find the PC”',
+      'client/docs/faq.md, “Can I stream outside my home network?”',
+    ],
   },
 ]
 
@@ -809,6 +1130,7 @@ export const controls: Topic[] = [
     id: 'controller',
     name: t('Controller', 'Controller'),
     result: 'yes',
+    get: t('DualSense, Switch Pro and Xbox', 'DualSense, Switch Pro und Xbox'),
     short: t(
       'Connect it to the device you play on. The game sees the matching one: a DualSense with adaptive triggers, a Switch Pro Controller or an Xbox controller.',
       'Verbinde ihn mit dem Gerät, auf dem du spielst. Das Spiel sieht den passenden: einen DualSense mit adaptiven Triggern, einen Switch Pro Controller oder einen Xbox-Controller.',
@@ -821,6 +1143,7 @@ export const controls: Topic[] = [
     id: 'touch',
     name: t('Fingers on the screen', 'Finger auf dem Bildschirm'),
     result: 'yes',
+    get: t('Buttons and sticks where you want them', 'Tasten und Sticks, wo du sie haben willst'),
     short: t(
       'Nightjar puts buttons and sticks over the picture, wherever you like them. On Android, turn them on under *Settings → Touch & keyboard → On-screen controls*.',
       'Nightjar legt Tasten und Sticks über das Bild, genau dort, wo du sie haben willst. Unter Android schaltest du sie unter *Einstellungen → Touch & Tastatur → Bildschirmtasten* ein.',
@@ -833,7 +1156,11 @@ export const controls: Topic[] = [
     id: 'keyboard',
     name: t('Mouse and keyboard', 'Maus und Tastatur'),
     result: 'yes',
-    short: t('Connect them to the device you play on, and they work as if they were plugged into the PC.', 'Schließ sie an das Gerät an, auf dem du spielst. Im Spiel reagieren sie, als steckten sie direkt am PC.'),
+    get: t('Right in the game, just like at the PC', 'Direkt im Spiel, genau wie am PC'),
+    short: t(
+      'Connect them to the device you play on, and they work as if they were plugged into the PC.',
+      'Schließ sie an das Gerät an, auf dem du spielst. Im Spiel reagieren sie, als steckten sie direkt am PC.',
+    ),
     steps: [],
     links: [guide('controllers/#keyboard-mouse-touch-and-pen', 'More about mouse and keyboard', 'Mehr zu Maus und Tastatur')],
     sources: ['docs/controllers.md, “Keyboard, mouse, touch and pen”', 'docs/virtual-mouse.md, “Setup”'],
@@ -843,6 +1170,7 @@ export const controls: Topic[] = [
     name: t('The TV’s remote', 'Die Fernbedienung'),
     result: 'yes',
     verdict: t('Yes, for everything around the game', 'Ja, für alles rund ums Spiel'),
+    get: t('Pick a game, wake the PC, set the picture', 'Spiel wählen, PC wecken, Bild einstellen'),
     short: t(
       'It controls all of Nightjar: choose a game, wake the PC, change the picture. In the game, the arrows and OK work as the arrow keys and Enter.',
       'Damit bedienst du ganz Nightjar: Spiel aussuchen, PC wecken, Bild einstellen. Im Spiel sind Pfeile und OK die Pfeiltasten und die Eingabetaste.',
@@ -859,3 +1187,6 @@ export const topics: Topic[] = [...cards, ...devices, ...windows, ...network, ..
 
 /** A text without the stars around words from a screen. */
 export const plain = (text: string) => text.replaceAll('*', '')
+
+/** A text in which no line ends in the middle of „Google-TV-Stick“. */
+export const unbroken = (text: string) => text.replaceAll('-', '-\u2060')

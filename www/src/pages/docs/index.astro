@@ -3,6 +3,7 @@
 import '@/styles/docs.css'
 import Icon from '@/components/Icon.astro'
 import PageHead from '@/components/PageHead.astro'
+import First from '@/components/docs/First.astro'
 import SearchBox from '@/components/docs/SearchBox.astro'
 import SearchButton from '@/components/docs/SearchButton.astro'
 import Tasks from '@/components/docs/Tasks.astro'
@@ -14,15 +15,6 @@ await check()
 
 /** The guides most people need, in both apps. */
 const wishes = [
-  {
-    text: 'Play for the first time',
-    href: guide('docs/getting-started.md'),
-    ways: [
-      ['Install Rubylight on your PC', guide('docs/getting-started.md', 'install-or-run-portable')],
-      ['Set up Nightjar on your device', guide('client/docs/quick-start.md')],
-      ['Pair the two', guide('client/docs/pairing.md')],
-    ],
-  },
   {
     text: 'Play away from home',
     href: guide('docs/play-anywhere.md'),
@@ -60,6 +52,15 @@ const wishes = [
     ],
   },
   {
+    text: 'Find your way around',
+    href: guide('docs/everyday-use.md'),
+    ways: [
+      ['Games, covers and apps', guide('docs/everyday-use.md', 'games-and-apps')],
+      ['Leave a game running and come back', guide('docs/everyday-use.md', 'start-leave-and-end-a-game')],
+      ['Files, the clipboard and USB devices', guide('client/docs/sharing.md')],
+    ],
+  },
+  {
     text: 'Look up a setting',
     href: guide('docs/configuration.md'),
     ways: [
@@ -77,6 +78,8 @@ const troubles = (await overview('rubylight')).topics.find(({ id }) => id === 't
   <PageHead title="What do you want to do?" lead="Guides for Rubylight on your PC and Nightjar on your screens." seed={14} low>
     <SearchButton look="large" />
   </PageHead>
+
+  <First />
 
   <section class="wishes wrap" aria-label="Most needed">
     <ul role="list">
@@ -140,7 +143,7 @@ const troubles = (await overview('rubylight')).topics.find(({ id }) => id === 't
 
 <style>
   .wishes {
-    padding-block: clamp(24px, 3vw, 48px) 0;
+    padding-block: clamp(56px, 7vw, 104px) 0;
   }
 
   .wishes > ul {

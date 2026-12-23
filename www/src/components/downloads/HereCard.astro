@@ -1,0 +1,201 @@
+---
+/** The way to play on this very device, on a slip of paper with a line to tear along: on the left the button, on the right
+ *  what one does after it. Once the button is pressed anywhere on the page, the page comes here, because that's when one
+ *  wants to know how it goes on. */
+import Command from '@/components/Command.astro'
+import Steps from '@/components/Steps.astro'
+import { pick, releases } from '@/data/releases.ts'
+import { type Lang, to } from '@/i18n/routes.ts'
+import Code from './Code.astro'
+import { downloadText } from './download-text.ts'
+import Facts from './Facts.astro'
+import { heres } from './here.ts'
+import HereLink from './HereLink.astro'
+import HereWords from './HereWords.astro'
+import Own from './Own.astro'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const t = downloadText[lang].here
+const answers = heres.map((here) => ({ here, words: t.on[here.words], found: here.file && pick(releases, here.file), more: here.more(lang) }))
+---
+
+<div class="slip" id="here" data-slip>
+  <div class="paper">
+    <div class="get">
+      {
+        answers.map(({ here, words, found, more }) => (
+          <Own who={here.who}>
+            <h2><HereWords text={words.title} phone={words.phone} pad={here.store} /></h2>
+            {here.line ? <Command text={here.line} lang={lang} /> : here.code ? <Code code={here.code} /> : <HereLink here={here} lang={lang} />}
+            {found && here.file && <div class="facts-of" data-file={here.file} data-tag={found.release.tag}><Facts file={here.file} found={found} lang={lang} /></div>}
+            {words.line && <p>{words.line}</p>}
+            <p class="small ways">{words.link && <span>{words.more} <a href={more} rel={/^http/.test(more) ? 'noopener' : undefined}>{words.link}</a></span>}{here.words !== 'any' && <a href={to('nightjar', lang, 'get')}>{t.all}</a>}</p>
+          </Own>
+        ))
+      }
+    </div>
+
+    <div class="next">
+      <p class="small then" aria-live="polite"><span class="plain">{t.then}</span><span class="coming">{t.coming}</span></p>
+      {answers.map(({ here, words }) => <Own who={here.who}><Steps>{words.steps.map(({ title, text }) => <li><h3>{title}</h3><p set:html={text} /></li>)}</Steps></Own>)}
+    </div>
+  </div>
+</div>
+
+<script>
+  import { goOn } from './here-next.ts'
+
+  goOn()
+</script>
+
+<style>
+  .slip {
+    --pad: clamp(16px, 4vw + 1px, 56px); /* so narrow that the longest button fits on one line at 360 */
+    --gap: clamp(32px, 6vw, 88px);
+
+    margin-inline: calc(-1 * min(var(--pad), var(--gutter) - 12px));
+    scroll-margin-block-start: calc(var(--head) + var(--space-5));
+    filter: drop-shadow(0 1px 1px rgb(24 22 29 / 6%)) drop-shadow(0 16px 22px rgb(24 18 40 / calc(34% - 20% * var(--day))));
+  }
+
+  .paper {
+    display: grid;
+    gap: var(--gap);
+    padding: var(--pad);
+    border-radius: var(--radius-xl);
+    background: var(--panel);
+  }
+
+  .get {
+    display: grid;
+    align-content: center;
+    justify-items: start;
+    gap: var(--space-4);
+    color: var(--ink-2);
+    min-inline-size: 0;
+  }
+
+  h2 {
+    margin-block-end: var(--space-1);
+    font-size: var(--text-2xl);
+    line-height: var(--leading-tight);
+    letter-spacing: var(--tracking-display);
+  }
+
+  .get :global(.command) {
+    justify-self: stretch;
+  }
+
+  .facts-of {
+    color: var(--ink);
+    font-size: var(--text-sm);
+  }
+
+  .get p {
+    max-inline-size: 46ch;
+  }
+
+  .ways {
+    display: grid;
+    justify-items: start;
+  }
+
+  .ways > a {
+    display: inline-block;
+    padding-block: 12px;
+    font-weight: var(--weight-medium);
+  }
+
+  .then {
+    margin-block-end: var(--space-4);
+    color: var(--muted);
+  }
+
+  .coming {
+    display: none;
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+  }
+
+  .slip:global(.got) .plain {
+    display: none;
+  }
+
+  .slip:global(.got) .coming {
+    display: inline;
+  }
+
+  .next :global(.steps > li::before) {
+    background: var(--sunken);
+    box-shadow: none;
+  }
+
+  .next h3 {
+    padding-block-start: 7px;
+    font-size: var(--text-lg);
+    line-height: var(--leading-snug);
+  }
+
+  .next li p {
+    margin-block-start: var(--space-1);
+  }
+
+  /* the first step says "now me" */
+  .slip:global(.got) :global(.steps > li:first-child::before) {
+    background: var(--ink);
+    color: var(--bg);
+    animation: nudge 0.6s 0.5s var(--ease-spring);
+  }
+
+  @keyframes nudge {
+    50% {
+      scale: 1.22;
+    }
+  }
+
+  /* Paper that one can tear along a line: a hole punched at each end, small ones between them. */
+  @media (max-width: 899px) {
+    .paper {
+      --hole: radial-gradient(circle, #0000 9px, #000 9.5px);
+    }
+
+    .next {
+      position: relative;
+    }
+
+    .next::before {
+      content: '';
+      position: absolute;
+      inset: calc(var(--gap) / -2) calc(8px - var(--pad)) auto;
+      border-block-start: 2px dotted var(--line-strong);
+      opacity: 0.6;
+    }
+  }
+
+  @media (min-width: 900px) {
+    .paper {
+      --cut: calc(100% - 46ch - var(--pad) - var(--gap) / 2);
+
+      grid-template-columns: 1fr minmax(0, 46ch);
+      mask:
+        radial-gradient(circle 13px at var(--cut) 0, #0000 12.5px, #000 13px),
+        radial-gradient(circle 13px at var(--cut) 100%, #0000 12.5px, #000 13px);
+      mask-composite: intersect;
+    }
+
+    .next {
+      position: relative;
+    }
+
+    .next::before {
+      content: '';
+      position: absolute;
+      inset: calc(24px - var(--pad)) auto calc(24px - var(--pad)) calc(var(--gap) / -2 - 1px);
+      border-inline-start: 2px dotted var(--line-strong);
+      opacity: 0.6;
+    }
+  }
+</style>

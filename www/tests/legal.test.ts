@@ -109,7 +109,7 @@ test('everybody who sent a change is in the cast, and everybody who tested is th
 })
 
 /** What the site keeps in a visitor's browser. A new line here needs a sentence on both privacy pages first. */
-const kept = { theme: 'localStorage', scene: 'sessionStorage' } as const
+const kept = { theme: 'localStorage', lang: 'localStorage', scene: 'sessionStorage' } as const
 
 test('the site keeps nothing in the browser that the privacy pages don’t name', () => {
   const source = readdirSync(new URL('src', www), { recursive: true, encoding: 'utf8' }).filter((file) => /\.(astro|ts)$/.test(file))

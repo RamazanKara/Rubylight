@@ -22,10 +22,12 @@ function measure(box: HTMLElement) {
   const part = (name: string) => box.querySelector<HTMLElement>(`[data-${name}]`)
   const [long, short] = pixels(screen.width, screen.height, devicePixelRatio)
   const upright = matchMedia('(orientation: portrait)').matches && screen.width < screen.height
-  const ratio = upright ? short / long : long / short
+  // Whoever plays on a phone turns it, so it lies on its side here, too.
+  const phone = upright && screen.width < 600
+  const ratio = upright && !phone ? short / long : long / short
   const view = part('view')
   view?.style.setProperty('--ratio', String(ratio))
-  view?.classList.toggle('long', ratio > 2)
+  view?.classList.toggle('long', ratio > 2 && !phone)
   view?.classList.toggle('tall', ratio < 1)
 
   const size = part('size')

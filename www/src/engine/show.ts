@@ -7,6 +7,7 @@ import { type GL, load, picture } from './gl.ts'
 import { Journey, type Stop } from './journey.ts'
 import { clamp, follow } from './math.ts'
 import { spot } from './lens.ts'
+import { Life, type Pointer } from './life.ts'
 import { inside } from './mood.ts'
 import type { Pictures } from './screens.ts'
 import { Share, onDensity } from './share.ts'
@@ -40,6 +41,10 @@ export class Show {
   readonly journey: Journey
   readonly trip: Trip
   readonly drive = new Drive()
+  private readonly life: Life
+  /** Where in the window something moves, for as long as the cats care. */
+  private pointer: Pointer | null = null
+  private seenAt = 0
   /** Called with every picture drawn. */
   after: (() => void) | null = null
   /** What the visitor does while they have the wheel. */
@@ -62,6 +67,8 @@ export class Show {
   private readonly file: StageFile
   /** The journey's last picture. */
   private now: Moment | null = null
+  /** When somebody last pulled the moon. */
+  private pulled = -9
   private frame = 0
   private last = 0
   private time = 0
@@ -88,6 +95,7 @@ export class Show {
     home.close()
     this.journey = new Journey(files.stage, this.world.screens.panels, options.stops(files.stage, 0.6))
     this.trip = new Trip(options.trip())
+    this.life = new Life(files.stage.parts)
     this.ruler = new ResizeObserver(() => this.measure())
     this.ruler.observe(options.canvas)
     const signal = this.ears.signal
@@ -111,12 +119,18 @@ export class Show {
       show.close()
       return null
     }
-    for (let i = 0; i < 150; i++) show.drive.step(1 / 60, null)
-    options.before(show)
-    show.journey.cut()
-    show.trip.cut()
-    show.stopped = false
-    show.draw(1 / 60)
+    try {
+      for (let i = 0; i < 150; i++) show.drive.step(1 / 60, null)
+      options.before(show)
+      show.journey.cut()
+      show.trip.cut()
+      show.stopped = false
+      show.draw(1 / 60)
+    } catch (error) {
+      // a driver that fails at the first picture must not go on behind the stills
+      show.close()
+      throw error
+    }
     options.ready()
     show.wake()
     return show
@@ -175,6 +189,26 @@ export class Show {
       })
       return all.every(([, , away]) => away > 0) && Math.abs(sides.reduce((sum, side) => sum + side, 0)) === sides.length
     })
+  }
+
+  /** Whether the moon hangs at this place of the canvas, or close enough for a finger. */
+  hangs(x: number, y: number): boolean {
+    if (!this.now || this.now.dark || this.light !== null) return false
+    const { clientWidth, clientHeight } = this.options.canvas
+    const [mx, my, radius] = this.journey.moon
+    return Math.hypot((x - mx) * clientWidth, (y - my) * clientHeight) < Math.max(radius * 1.3 * clientWidth, 22)
+  }
+
+  /** Somebody pulls the moon down: it springs back on its thread. */
+  pull() {
+    this.pulled = this.time
+    this.wake()
+  }
+
+  /** Something moves at this place of the canvas, x and y from 0 to 1, from the lower left. The cats look at it. */
+  lure(x: number, y: number) {
+    this.pointer = [x, y]
+    this.seenAt = this.time
   }
 
   /** The morning comes, or the night: smoothly, or at once. */
@@ -238,12 +272,17 @@ export class Show {
       this.world.draw(morning(this.file, this.options.last(), this.size[1] / this.size[0], this.sun, this.time), this.pictures, dt || 1)
       return
     }
+    const since = this.time - this.pulled
+    this.journey.tug = since < 2 ? 0.05 * Math.exp(-3.4 * since) * Math.sin(9.5 * since) : 0
     const flow = this.trip.flow
     if (flow > 0 || !dt) this.game.draw(this.drive, dt * flow, this.hands?.brake ?? 0)
     const [from, to, much] = this.veil
     // nothing gets lighter in the tunnel, not even behind the words
     const now = this.journey.moment(this.time, dt, this.day, [from, to, much < 0 ? much * (1 - inside(this.tunnel)) : much])
     now.tunnel = this.tunnel
+    if (this.time - this.seenAt > 3) this.pointer = null
+    if (flow > 0) this.life.step(dt * flow, now.lens, this.size[1] / this.size[0], this.pointer, this.drive)
+    now.poses = this.life.poses
     if (this.trip.active) {
       const ridden = this.journey.riding
       now.dark = this.trip.scene(this.size[1] / this.size[0], ridden ? { panel: this.world.screens.panels.train, lens: now.lens } : null)

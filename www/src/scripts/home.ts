@@ -3,7 +3,7 @@
 
 import type { Show } from '@/engine/show.ts'
 import type { Screen } from '@/engine/stage.ts'
-import { onTheme, theme } from '@/lib/theme.ts'
+import { flip, onTheme, theme } from '@/lib/theme.ts'
 import { bar } from './home/bar.ts'
 import { Stills } from './home/stills.ts'
 
@@ -51,9 +51,8 @@ function prepare(root: HTMLElement, canvas: HTMLCanvasElement, stage: HTMLElemen
     seat?.stop()
     document.documentElement.classList.remove('live')
     canvas.classList.remove('playing')
-    root.classList.remove('driving', 'following', 'measuring', 'inside')
-    const desk = root.querySelector<HTMLElement>('[data-desk]')
-    if (desk) desk.hidden = true
+    root.classList.remove('driving', 'following', 'measuring', 'inside', 'sofa')
+    for (const part of root.querySelectorAll<HTMLElement>('[data-desk], [data-sit], [data-lose]')) part.hidden = true
     stills.begin()
   }
 
@@ -128,29 +127,59 @@ function prepare(root: HTMLElement, canvas: HTMLCanvasElement, stage: HTMLElemen
     if (calm.matches) hold(true)
 
     const drive = find<HTMLButtonElement>('drive')
+    const sit = find<HTMLButtonElement>('sit')
+    if (sit) sit.hidden = false
+    sit?.addEventListener('click', () => {
+      drive?.click()
+      // that button is gone from view now, the one to get up with isn't
+      drive?.focus({ preventScroll: true })
+    })
     let held = false
     seat = drive && wheel(drive, stage, show, () => {
       held = show.pause
       hold(false)
       root.classList.add('driving')
+      document.documentElement.classList.add('at-the-wheel')
       show.veil = [0, 1, 0]
     }, () => {
       root.classList.remove('driving')
+      document.documentElement.classList.remove('at-the-wheel')
+      // in a large window one sat down with the other button, and this one goes
+      if (sit?.checkVisibility() && document.activeElement === drive) sit.focus({ preventScroll: true })
       show.veil = veil()
       // what stood still before does so again
       hold(held || show.pause)
       way.follow(true)
     })
-    // pressing the game itself does the same as the button
-    const onGame = ({ clientX, clientY }: MouseEvent) => {
+    // pressing the game itself does the same as the button, and pulling the moon the same as the switch for day and night
+    const on = (what: 'plays' | 'hangs', { clientX, clientY }: MouseEvent) => {
       const { left, bottom, width, height } = canvas.getBoundingClientRect()
-      return !root.classList.contains('driving') && show.plays((clientX - left) / width, (bottom - clientY) / height)
+      return !root.classList.contains('driving') && show[what]((clientX - left) / width, (bottom - clientY) / height)
     }
+    const aim = find('aim')
     canvas.addEventListener('pointermove', (event) => {
-      canvas.style.cursor = onGame(event) ? 'pointer' : ''
+      const game = on('plays', event)
+      canvas.style.cursor = game || on('hangs', event) ? 'pointer' : ''
+      stage.classList.toggle('aimed', game && event.pointerType === 'mouse')
+      const { left, top } = stage.getBoundingClientRect()
+      if (game && aim) aim.style.translate = `${event.clientX - left}px ${event.clientY - top}px`
     })
+    canvas.addEventListener('pointerleave', () => stage.classList.remove('aimed'))
+    // the cats look at whatever moves, over the words as well
+    for (const event of ['pointermove', 'pointerdown'] as const) {
+      root.addEventListener(event, ({ clientX, clientY }) => {
+        const { left, bottom, width, height } = canvas.getBoundingClientRect()
+        show.lure((clientX - left) / width, (bottom - clientY) / height)
+      })
+    }
     canvas.addEventListener('click', (event) => {
-      if (onGame(event)) drive?.click()
+      if (on('hangs', event)) {
+        show.pull()
+        return flip()
+      }
+      if (!on('plays', event)) return
+      stage.classList.remove('aimed')
+      drive?.click()
     })
     // the words can't be seen from behind the wheel: whoever goes on to them gets up
     root.addEventListener('focusin', ({ target }) => {
@@ -189,6 +218,7 @@ function prepare(root: HTMLElement, canvas: HTMLCanvasElement, stage: HTMLElemen
       root.classList.toggle('following', now > -0.8)
       desk?.classList.toggle('in-the-dark', now > -0.8 || show.tunnel > 0.6)
       root.classList.toggle('inside', cramped.matches || show.journey.at > 1.6)
+      root.classList.toggle('sofa', Math.abs(show.journey.at - 2) < 0.4)
       root.classList.toggle('measuring', now > -0.12)
       const text = form.format(Math.max(0, Math.min(now, 16.7)))
       if (clock && text !== shown) clock.textContent = shown = text

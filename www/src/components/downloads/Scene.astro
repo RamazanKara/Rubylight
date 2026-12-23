@@ -7,74 +7,86 @@ import Sky from './Sky.astro'
 interface Props {
   /** What is to be seen. */
   label: string
-  /** Which step it belongs to. From one step to the next, the moon wanders on above the drawing. */
+  /** Which step it belongs to. From the first step to the last, the moon comes up at the left, passes over the drawing
+   *  and goes down at the right. */
   hour: 1 | 2 | 3 | 4 | 5 | 6
 }
 const { label, hour } = Astro.props
 ---
 
-<div class="scene" role="img" aria-label={label}>
-  <Sky seed={hour} />
-  <div class={`thing h${hour}`}>
-    <Orb />
-    <slot />
-  </div>
+<div class={`scene h${hour}`} role="img" aria-label={label}>
+  <Sky seed={hour}><Orb /></Sky>
+  <div class="thing"><slot /></div>
 </div>
 
 <style>
   .scene {
+    --orb-size: clamp(34px, 3.6vw, 56px);
+
     position: relative;
     isolation: isolate;
     display: grid;
     place-items: center;
     min-block-size: clamp(340px, 38vw, 540px);
-    padding: clamp(52px, 5vw, 64px) clamp(16px, 4.4vw, 56px);
+    padding: clamp(56px, 5vw, 72px) clamp(16px, 4.4vw, 56px);
     border-radius: var(--radius-xl);
     box-shadow: var(--sheet);
     overflow: clip;
+    /* a drawing keeps its colours in a contrast theme, too */
+    forced-color-adjust: none;
   }
 
   .thing {
-    --orb-size: clamp(30px, 3vw, 40px);
-    --y: calc(var(--orb-size) / -2 - 10px);
-
     position: relative;
     isolation: isolate;
     inline-size: min(100%, var(--thing));
   }
 
-  .thing > :global(.orb) {
-    z-index: -1;
-  }
-
-  /* how wide the drawing is, and above which part of it the moon hangs */
+  /* how wide the drawing is, and where the moon hangs */
   .h1 {
-    --thing: 520px;
-    --x: 7%;
+    --thing: 560px;
+    --x: 8%;
+    --y: 50%;
   }
 
   .h2 {
     --thing: 500px;
-    --x: 20%;
+    --x: 13%;
+    --y: 19%;
   }
 
   .h3 {
-    --thing: 460px;
-    --x: 36%;
+    --thing: 440px;
+    --x: 40%;
+    --y: 8%;
   }
 
   .h4 {
     --thing: 640px;
     --x: 50%;
+    --y: 10%;
   }
 
   .h5 {
-    --thing: 390px;
-    --x: 62%;
+    --thing: 410px;
+    --x: 84%;
+    --y: 17%;
   }
 
   .h6 {
-    --thing: 430px;
-    --x: 90%;
+    --thing: 460px;
+    --x: 92%;
+    --y: 46%;
+  }
+
+  /* where the drawing takes the whole width, the moon stays above it */
+  @media (max-width: 620px) {
+    .scene {
+      --y: 30px;
+    }
+
+    .h2 {
+      --x: 24%;
+    }
   }
 </style>

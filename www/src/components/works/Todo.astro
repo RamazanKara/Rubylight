@@ -1,9 +1,9 @@
 ---
-/** The things to do for an answer, numbered; or, as notes, the things worth knowing. */
+/** The things to do for an answer, numbered; or, as notes, without numbers. */
 import Command from '@/components/Command.astro'
 import Steps from '@/components/Steps.astro'
-import type { Step } from '@/data/works.ts'
-import { type Lang, to } from '@/i18n/routes.ts'
+import { type Step, getsRubylight, unbroken } from '@/data/works.ts'
+import type { Lang } from '@/i18n/routes.ts'
 import Go from './Go.astro'
 import Words from './Words.astro'
 
@@ -19,7 +19,7 @@ const List = notes ? 'ul' : Steps
 <List {...(notes ? { class: 'notes', role: 'list' } : {})}>
   {
     steps.map((step) => (
-      <li data-rubylight={step.link?.href.en === to('pc', 'en') ? '' : undefined} data-last={step.last ? '' : undefined}>
+      <li data-at={step.at ?? 'device'} data-about={step.about && unbroken(step.about[lang])} data-rubylight={getsRubylight(step) ? '' : undefined}>
         <p>
           <Words text={step[lang]} />
         </p>

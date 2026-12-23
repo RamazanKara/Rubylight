@@ -2,8 +2,10 @@
 /** The way of one picture, along a thread with a knot for every millisecond. Scrolling lets the time pass; each step
  *  stands where it happens. The picture itself is on the stage beside it (engine/trip.ts). */
 import Icon from '@/components/Icon.astro'
+import More from '@/components/More.astro'
 import Torn from '@/components/Torn.astro'
-import type { Lang } from '@/i18n/routes.ts'
+import { type Lang, to } from '@/i18n/routes.ts'
+import { flying, still } from './pictures.ts'
 import { one } from './text.ts'
 
 interface Props {
@@ -27,9 +29,10 @@ const rows = one.moments.map(({ at }, i) => {
       <div class="bead" data-bead aria-hidden="true"></div>
       <ol role="list">
         {
-          one.moments.map(({ at, title, text, method, lose }) => (
+          one.moments.map(({ at, title, text, aside, method, lose, feel }) => (
             <li data-at={at}>
-              {!lose && <p class="time">{one.said(at)[lang]}</p>}
+              <noscript>{flying.filter(({ from }) => from === at).map(({ name }) => <img class="alone" src={still(name).src} width={still(name).width} height={still(name).height} alt="" loading="lazy" decoding="async" />)}</noscript>
+              {!aside && <p class="time">{one.said(at)[lang]}</p>}
               <h3 class="subhead">{title[lang]}</h3>
               <p>{text[lang]}</p>
               {method && (
@@ -39,6 +42,7 @@ const rows = one.moments.map(({ at }, i) => {
                 </details>
               )}
               {lose && <button type="button" class="button" data-lose hidden><Icon name="cross" size={18} />{one.lose[lang]}</button>}
+              {feel && <p><More href={to('play', lang, 'blind')} text={one.feel[lang]} lang={lang} /></p>}
             </li>
           ))
         }
@@ -55,7 +59,7 @@ const rows = one.moments.map(({ at }, i) => {
     --ms: 140px;
     --now: 38svh;
     position: relative;
-    padding-block-end: 30svh;
+    padding-block-end: 16svh;
   }
 
   /* the dark is a sheet as well: by day it ends with a tear */
@@ -172,12 +176,44 @@ const rows = one.moments.map(({ at }, i) => {
     min-block-size: calc(100svh - var(--now) - 12svh);
   }
 
+  /* without scripts no time passes: the pictures of the first four steps stand beside them */
+  :global(:root:not(.js)) .one :is(.lead, .bead) {
+    display: none;
+  }
+
+  :global(:root:not(.js)) .one {
+    /* as dark as in the pictures */
+    background: #0b0a0e;
+  }
+
+  :global(:root:not(.js)) .opening {
+    padding-block: 14svh 10svh;
+  }
+
+  :global(:root:not(.js)) li {
+    position: relative;
+  }
+
+  :global(:root:not(.js)) li:has(.alone) {
+    min-block-size: clamp(18rem, 34vw, 34rem);
+  }
+
+  .alone {
+    position: absolute;
+    inset-block-start: -4rem;
+    inset-inline-start: 108%;
+    inline-size: min(50vw, 44rem);
+    max-inline-size: none;
+    mix-blend-mode: lighten;
+  }
+
   @media (max-width: 559px), (max-aspect-ratio: 1/1) {
     .one {
       --ms: 128px;
-      --now: calc(56svh + 44px);
+      --now: calc(var(--show) + 44px);
       background: var(--bg);
       padding-block-end: 0;
+      scroll-margin-block-start: calc(var(--show) - var(--head) - var(--space-4));
     }
 
     /* here the picture's own sheet ends below it */
@@ -206,6 +242,85 @@ const rows = one.moments.map(({ at }, i) => {
     .line::before,
     .line::after {
       mask-image: linear-gradient(#000 calc(100% - 12svh), transparent);
+    }
+  }
+
+  @media (max-width: 559px) and (max-height: 340px) {
+    .one {
+      --now: 45svh;
+    }
+  }
+
+  /* there is no room beside the words: above them */
+  @media (max-width: 559px), (max-aspect-ratio: 1/1) {
+    .alone {
+      position: static;
+      inline-size: min(100%, 30rem);
+      margin-block: var(--space-6) var(--space-4);
+    }
+
+    :global(:root:not(.js)) li:has(.alone) {
+      min-block-size: 0;
+    }
+  }
+
+  /* half a monitor, or a tablet held upright: what happens on the left, and how on the right */
+  @media (min-width: 700px) and (max-aspect-ratio: 1/1) {
+    .opening {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: var(--space-7);
+      padding-block-end: 18svh;
+    }
+
+    .opening > * + * {
+      margin-block-start: 0;
+    }
+
+    li {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: auto 1fr;
+      align-content: start;
+      column-gap: var(--space-7);
+      inline-size: 100%;
+    }
+
+    li > * {
+      grid-column: 1;
+    }
+
+    li > :global(:is(p:not(.time), details)) {
+      grid-column: 2;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .bead {
+      background: CanvasText;
+      forced-color-adjust: none;
+    }
+  }
+
+  @media print {
+    .one {
+      --ink: #15131a;
+      --ink-2: #45414f;
+      background: none;
+    }
+
+    .one .opening {
+      padding-block: 7mm;
+    }
+
+    .one :is(.lead, .bead, .button),
+    .one .line::before,
+    .one .line::after {
+      display: none;
+    }
+
+    .one li[data-at] {
+      min-block-size: 0;
     }
   }
 </style>

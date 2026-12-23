@@ -10,7 +10,7 @@
 html {
   background: var(--bg);
   color: var(--ink-2);
-  font: var(--weight-regular) var(--text) / var(--leading) var(--font);
+  font: var(--weight-regular) 100% / var(--leading) var(--font);
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   scroll-padding-top: calc(var(--head) + var(--space-4));
@@ -294,11 +294,61 @@ samp {
   }
 }
 
+/* On paper there are words and drawings; the sky stays on the screen (lib/theme.ts makes it day and opens what is closed) */
 @media print {
   .site-head,
   .site-foot,
-  .skip {
-    display: none;
+  .skip,
+  .ridge,
+  .orb,
+  .hill {
+    display: none !important;
+  }
+
+  .section {
+    padding-block: 28px;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    break-after: avoid;
+  }
+
+  figure,
+  pre,
+  tr,
+  li,
+  .sheet,
+  .button {
+    break-inside: avoid;
+  }
+
+  /* fills aren't printed: the words of a red button must not be white */
+  .button {
+    border: 1px solid;
+    background: none;
+    color: var(--ink) !important;
+  }
+}
+
+/* Contrast themes take fills and shadows away: then a line shows what can be pressed or typed into, and what is a sheet of its own. */
+@media (forced-colors: active) {
+  .button,
+  button,
+  input:not([type='radio'], [type='checkbox'], [type='range']),
+  select,
+  textarea,
+  kbd,
+  .sheet {
+    border: 1px solid ButtonBorder;
+  }
+
+  /* and the words' plates must not cut into the line above */
+  .display,
+  .headline {
+    line-height: 1.22;
   }
 }
 

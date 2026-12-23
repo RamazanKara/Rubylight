@@ -1,6 +1,7 @@
 ---
 /** Version, date and size of a file in one line. It stands inside an element with data-file, so that lib/releases.ts
- *  can keep it fresh. */
+ *  can keep it fresh. The files for Apple devices are built apart from the others and may come later: there the version
+ *  and the date say all there is to say. */
 import { type FileKey, type Found, forApple, megabytes, version } from '@/data/releases.ts'
 import type { Lang } from '@/i18n/routes.ts'
 import { day } from '@/lib/releases.ts'
@@ -15,7 +16,7 @@ const { file, found, lang } = Astro.props
 const t = downloadText[lang].labels
 ---
 
-<p class="facts"><span>{t.version} <span data-part="version">{version(found.release)}</span><span data-part="older" hidden={found.latest}>, {forApple(file) || file === 'setup' ? t.follows : t.last}</span></span><time datetime={found.release.date} data-part="date">{day(found.release.date, lang)}</time><span data-part="size">{megabytes(found.file.size)} MB</span></p>
+<p class="facts"><span>{t.version} <span data-part="version">{version(found.release)}</span>{!forApple(file) && <span data-part="older" hidden={found.latest}>, {t.last}</span>}</span><time datetime={found.release.date} data-part="date">{day(found.release.date, lang)}</time><span data-part="size">{megabytes(found.file.size)} MB</span></p>
 
 <style>
   /* a dot that ends up at the start of a line lies outside and is cut off */

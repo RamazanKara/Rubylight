@@ -39,7 +39,7 @@ void main(){
     deep+=in_;
   }
   c*=1.+(texture(fibre,d*5.3).r-.5)*.10+(texture(fibre,d*1.1).r-.5)*.07;
-  // pinholes: behind the night hangs something warm
+  // pinholes: behind the night hangs something warm. None lies behind the page's bar
   if(day<.99){
     vec2 q=d*46.; vec2 cell=floor(q); vec2 r=vec2(hash(cell),hash(cell+7.3)); float big=hash(cell+3.1);
     if(big>.80&&d.y>.05){
@@ -47,7 +47,7 @@ void main(){
       float size=max(.00022+.00042*pow((big-.80)*5.,3.),pixel*.62);
       float s=length(e*vec2(1.,1.28))+size*.16*sin(atan(e.y,e.x)*3.+r.y*9.);
       float lit=smoothstep(size+pixel*.6,size-pixel*.5,s)*(.74+.26*sin(time*(.35+r.x*.5)+r.y*40.));
-      c=mix(c,hole,lit*(.30+.62*(big-.80)*5.)*smoothstep(.05,.085,d.y)*(1.-day));
+      c=mix(c,hole,lit*(.30+.62*(big-.80)*5.)*smoothstep(.05,.085,d.y)*smoothstep(.90,.82,p.y)*(1.-day));
     }
   }
   if(moon.z>0.){

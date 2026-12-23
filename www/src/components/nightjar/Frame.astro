@@ -1,35 +1,29 @@
 ---
-/** One of the app's real screens in a quiet frame. It follows the page's time of day and language; where the app only has
- *  a night look, as on TVs, that one stays. */
-import { Image } from 'astro:assets'
-import { shotOf } from '@/data/shots.ts'
+/** A device in a quiet frame. On its screen is one of the app's real pictures (Screen of data/shots.ts), or whatever stands
+ *  in the slot. */
+import Shot from './Shot.astro'
 import type { Lang } from '@/i18n/routes.ts'
 
-interface Props {
-  /** Name in data/shots.ts. It starts with the device, which decides the frame. */
-  shot: string
-  lang: Lang
-  /** How wide the picture is on screen, for choosing the right file. */
-  sizes: string
-  /** Near the top of the page: loads at once. */
-  soon?: boolean
-}
-const { shot, lang, sizes, soon = false } = Astro.props
-const found = shotOf(shot)
-const { night, day } = found.files[lang]
-const widths = [480, 768, 1080, 1440, 1920, 2560]
-const pictures = day ? [{ time: 'by-night', image: night }, { time: 'by-day', image: day }] : [{ time: '', image: night }]
+type Props =
+  | {
+      /** Name in data/shots.ts. It starts with the device, which decides the frame. */
+      shot: string
+      lang: Lang
+      /** How wide the picture is on screen, for choosing the right file. */
+      sizes: string
+      /** Near the top of the page: loads at once, when it is the same picture by day and by night. */
+      soon?: boolean
+      /** A press shows it as large as the window. */
+      large?: boolean
+      device?: undefined
+    }
+  | { device: 'tv' | 'phone' | 'handheld' | 'desktop'; shot?: undefined }
+const { props } = Astro
 ---
 
-<div class={`frame ${shot.slice(0, shot.indexOf('-'))}`}>
+<div class={`frame ${props.device ?? props.shot.slice(0, props.shot.indexOf('-'))}`}>
   <div class="body">
-    <div class="glass">
-      {
-        pictures.map(({ time, image }) => (
-          <Image class={time} src={image} alt={found.alt[lang]} widths={widths.filter((w) => w < image.width).concat(image.width)} sizes={sizes} loading={soon && time !== 'by-day' ? 'eager' : 'lazy'} />
-        ))
-      }
-    </div>
+    <div class="glass">{props.device ? <slot /> : <Shot name={props.shot} lang={props.lang} sizes={props.sizes} soon={props.soon} large={props.large} />}</div>
   </div>
 </div>
 
@@ -107,7 +101,7 @@ const pictures = day ? [{ time: 'by-night', image: night }, { time: 'by-day', im
   .desktop::after {
     content: '';
     display: block;
-    block-size: max(10px, 1.7vw);
+    block-size: max(10px, 3.4cqi);
     border-radius: 2px 2px 40px 40px / 2px 2px 14px 14px;
     background: linear-gradient(var(--media-line-strong), var(--media-panel-raised) 34%);
     box-shadow: var(--sheet-high);
@@ -122,14 +116,25 @@ const pictures = day ? [{ time: 'by-night', image: night }, { time: 'by-day', im
     border-radius: 10.6cqi;
   }
 
-  /* A handheld: sticks and buttons left and right of the picture */
+  /* A handheld: sticks and buttons left and right of the picture, with the light of a lamp above them */
   .handheld .body {
+    --edge: rgb(222 160 122 / 62%);
+    --cap: #453c4c, #2b2532;
+    --well: #131018;
+    --button: radial-gradient(circle closest-side, #554a5e, #3a3243 78%, #17131b 84% 92%, transparent);
+
     padding: 3.2cqi 14.5cqi;
     border-radius: 7cqi 7cqi 11cqi 11cqi / 7cqi 7cqi 15cqi 15cqi;
+    background: radial-gradient(120% 90% at 50% -20%, #4a404f, #2c2633 52%, #1f1a25);
+    box-shadow:
+      inset 0 0.12cqi 0 0 var(--edge),
+      inset 0 -0.5cqi 1.2cqi rgb(8 5 12 / 60%),
+      var(--sheet-high);
   }
 
   .handheld .glass {
     border-radius: 0.9cqi;
+    box-shadow: 0 0 0 0.35cqi #100d14;
   }
 
   .handheld .body::before,
@@ -138,22 +143,29 @@ const pictures = day ? [{ time: 'by-night', image: night }, { time: 'by-day', im
     position: absolute;
     inset-block: 0;
     inline-size: 14.5cqi;
-    background:
-      radial-gradient(circle at 50% 27%, var(--media-line-strong) 0 2.5cqi, var(--media-bg) 2.6cqi 3.7cqi, transparent 3.8cqi),
-      radial-gradient(circle at 50% 55%, var(--media-line) 0 3cqi, transparent 3.1cqi);
+    background-repeat: no-repeat;
   }
 
+  /* a stick in its well, and the cross below it */
   .handheld .body::before {
     inset-inline-start: 0;
+    background-image:
+      radial-gradient(circle at 50% 24%, var(--cap) 2.5cqi, transparent 2.6cqi),
+      radial-gradient(circle at 50% 27%, var(--well) 3.6cqi, var(--edge) 3.65cqi 3.78cqi, transparent 3.84cqi),
+      linear-gradient(#4b4152, #2f2836),
+      linear-gradient(90deg, #453c4c, #2f2836);
+    background-position: 0 0, 0 0, 50% 57.5%, 50% 56.5%;
+    background-size: 100% 100%, 100% 100%, 1.9cqi 5.6cqi, 5.6cqi 1.9cqi;
   }
 
+  /* four buttons, and the other stick */
   .handheld .body::after {
     inset-inline-end: 0;
-    background:
-      radial-gradient(circle at 50% 21%, var(--media-line-strong) 0 1.15cqi, transparent 1.2cqi),
-      radial-gradient(circle at 50% 35%, var(--media-line-strong) 0 1.15cqi, transparent 1.2cqi),
-      radial-gradient(circle at 26% 28%, var(--media-line-strong) 0 1.15cqi, transparent 1.2cqi),
-      radial-gradient(circle at 74% 28%, var(--media-line-strong) 0 1.15cqi, transparent 1.2cqi),
-      radial-gradient(circle at 50% 58%, var(--media-line-strong) 0 2.5cqi, var(--media-bg) 2.6cqi 3.7cqi, transparent 3.8cqi);
+    background-image:
+      var(--button), var(--button), var(--button), var(--button),
+      radial-gradient(circle at 50% 55%, var(--cap) 2.5cqi, transparent 2.6cqi),
+      radial-gradient(circle at 50% 58%, var(--well) 3.6cqi, var(--edge) 3.65cqi 3.78cqi, transparent 3.84cqi);
+    background-position: 50% 18%, 50% 34%, 20% 26%, 80% 26%, 0 0, 0 0;
+    background-size: 3.4cqi 3.4cqi, 3.4cqi 3.4cqi, 3.4cqi 3.4cqi, 3.4cqi 3.4cqi, 100% 100%, 100% 100%;
   }
 </style>

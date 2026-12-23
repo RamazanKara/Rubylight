@@ -1,6 +1,6 @@
 ---
 /** Step 6: the same game on the television and in the hand, because it goes on wherever you go on. */
-import Device from './Device.astro'
+import Device from '../Device.astro'
 import type { PcText } from './pc-text.ts'
 import Scene from './Scene.astro'
 
@@ -10,7 +10,7 @@ interface Props {
 const { t } = Astro.props
 ---
 
-<Scene label={t.picture} hour={4}>
+<Scene label={t.picture} hour={6}>
   <div class="both"><Device kind="lgtv" /><Device kind="handheld" /></div>
 </Scene>
 

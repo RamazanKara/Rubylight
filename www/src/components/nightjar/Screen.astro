@@ -19,7 +19,7 @@ const examples = [
 ] as const
 ---
 
-<section class="screen" aria-labelledby="screen-title">
+<section class="screen" id="screen" aria-labelledby="screen-title">
   <div class="wrap">
     <div class="text">
       <h2 class="headline" id="screen-title">{t.title}</h2>
@@ -152,7 +152,7 @@ const examples = [
     font-size: clamp(1.25rem, 6.6cqi, 3rem);
   }
 
-  /* A phone held upright */
+  /* A tablet held upright */
   .view:global(.tall) .mine {
     grid-template-columns: 1fr;
     align-content: start;
@@ -191,9 +191,14 @@ const examples = [
     inset: 0;
   }
 
+  /* the words in the page's second column, the screen beside them */
   @media (min-width: 1000px) {
     .screen .wrap {
-      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+      grid-template-columns: 1fr minmax(0, 46ch);
+    }
+
+    .window {
+      order: -1;
     }
   }
 </style>

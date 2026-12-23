@@ -1,5 +1,8 @@
 ---
-/** A friend joins by link: a paper plane carries it over the three steps. */
+/** A friend joins by link: a paper plane carries it from the house across the valley to the friend's desk, once, when one gets
+ *  there. Without scripts, and for those who don't want things to move, it has arrived already. */
+import day from '@/assets/stills/cabin-wide-day.avif'
+import night from '@/assets/stills/cabin-wide-night.avif'
 import type { Lang } from '@/i18n/routes.ts'
 import { words } from './text.ts'
 
@@ -8,25 +11,34 @@ interface Props {
 }
 const { lang } = Astro.props
 const t = words[lang].friend
+/** In the picture's own units, 900 by 647: out of the attic's window, a loop over the snow, and down to the desk. */
+const way = 'M549 266C500 214 424 222 416 268S482 338 520 300 492 236 566 246 640 338 604 392 540 440 527 466'
 ---
 
-<section class="friend" aria-labelledby="friend-title">
+<section class="friend" id="friend" aria-labelledby="friend-title">
   <div class="wrap">
     <div class="text">
       <h2 class="headline" id="friend-title">{t.title}</h2>
       <p class="lead">{t.lead}</p>
     </div>
+    <div class="view">
+      <div class="all">
+        <img class="by-night" src={night.src} width={night.width} height={night.height} alt="" loading="lazy" decoding="async" />
+        <img class="by-day" src={day.src} width={day.width} height={day.height} alt="" loading="lazy" decoding="async" />
+        <svg class="flight" viewBox="0 0 900 647" aria-hidden="true" data-flight>
+          <mask id="friend-flown" maskUnits="userSpaceOnUse" x="0" y="0" width="900" height="647"><path class="flown" d={way} pathLength="1" data-flown /></mask>
+          <g mask="url(#friend-flown)"><path class="line" d={way} data-way /></g>
+          <g transform="translate(527 466) rotate(8) scale(0.62)" data-plane>
+            <path class="p0" d="M0 0 92 -34 26 18Z" />
+            <path class="p1" d="M92 -34 26 18 40 46Z" />
+            <path class="p2" d="M92 -34 40 46 62 26Z" />
+            <path class="p3" d="M92 -34 0 0 22 10Z" />
+            <path class="p4" d="M26 18 40 46 38 24Z" />
+          </g>
+        </svg>
+      </div>
+    </div>
     <div class="way">
-      <svg class="flight" viewBox="0 0 1240 230" aria-hidden="true">
-        <path class="line" d="M24 206C170 120 268 60 420 74S560 176 640 176 700 96 612 92 520 214 760 190 1010 76 1096 58" />
-        <g transform="translate(1112 52) rotate(-14)">
-          <path class="p0" d="M0 0 92 -34 26 18Z" />
-          <path class="p1" d="M92 -34 26 18 40 46Z" />
-          <path class="p2" d="M92 -34 40 46 62 26Z" />
-          <path class="p3" d="M92 -34 0 0 22 10Z" />
-          <path class="p4" d="M26 18 40 46 38 24Z" />
-        </g>
-      </svg>
       <ol role="list">
         {t.steps.map(([title, line]) => <li><h3 class="subhead">{title}</h3><p>{line}</p></li>)}
       </ol>
@@ -34,6 +46,49 @@ const t = words[lang].friend
     <p class="fine">{t.tag}</p>
   </div>
 </section>
+
+<script>
+  const calm = matchMedia('(prefers-reduced-motion: reduce)')
+  const long = 3400
+  const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (2 - 2 * t) ** 2 / 2)
+
+  for (const sky of document.querySelectorAll<SVGSVGElement>('[data-flight]')) {
+    const way = sky.querySelector<SVGPathElement>('[data-way]')
+    const flown = sky.querySelector<SVGPathElement>('[data-flown]')
+    const plane = sky.querySelector<SVGGElement>('[data-plane]')
+    if (!way || !flown || !plane || calm.matches) continue
+    const far = way.getTotalLength()
+
+    /** Where it is after this share of its way: along the line, larger the nearer it comes, and flat when it lies on the desk. */
+    const put = (t: number) => {
+      const here = way.getPointAtLength(t * far)
+      const [from, to] = [way.getPointAtLength(t * far - 3), way.getPointAtLength(t * far + 3)]
+      const heading = (Math.atan2(to.y - from.y, to.x - from.x) * 180) / Math.PI + 20
+      const landing = Math.max(0, (t - 0.84) / 0.16) ** 2
+      // the short way round to how it lies there
+      const turn = ((((8 - heading) % 360) + 540) % 360) - 180
+      plane.setAttribute('transform', `translate(${here.x} ${here.y}) rotate(${heading + turn * landing}) scale(${0.08 + 0.54 * t ** 1.4})`)
+      flown.style.strokeDashoffset = String(1 - t)
+    }
+    put(0)
+
+    new IntersectionObserver(
+      (entries, eye) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return
+        eye.disconnect()
+        let start = 0
+        const fly = (now: number) => {
+          start ||= now
+          const t = Math.min(1, (now - start) / long)
+          put(ease(t))
+          if (t < 1) requestAnimationFrame(fly)
+        }
+        requestAnimationFrame(fly)
+      },
+      { threshold: 0.6 },
+    ).observe(sky)
+  }
+</script>
 
 <style>
   .friend {
@@ -50,22 +105,49 @@ const t = words[lang].friend
   }
 
   .way {
-    margin-block: var(--space-6) var(--space-6);
+    margin-block: var(--space-6);
+  }
+
+  .view {
+    position: relative;
+    margin-block-start: var(--space-7);
+    border-radius: var(--radius-xl);
+    background: var(--sunken);
+    box-shadow: var(--sheet-high);
+    overflow: clip;
+  }
+
+  .all {
+    position: relative;
+  }
+
+  img,
+  .flight {
+    display: block;
+    inline-size: 100%;
+    block-size: auto;
   }
 
   .flight {
-    display: none;
-    inline-size: 100%;
-    block-size: auto;
-    overflow: visible;
+    position: absolute;
+    inset: 0;
   }
 
   .line {
     fill: none;
-    stroke: var(--line-strong);
+    stroke: color-mix(in srgb, #fff calc(100% - 100% * var(--day)), #6d4a55);
     stroke-width: 2;
     stroke-linecap: round;
-    stroke-dasharray: 1 11;
+    stroke-dasharray: 1 6;
+    vector-effect: non-scaling-stroke;
+  }
+
+  /* what of the line can be seen: the part that lies behind the plane */
+  .flown {
+    fill: none;
+    stroke: #fff;
+    stroke-width: 24;
+    stroke-dasharray: 1;
   }
 
   .p0 { fill: #fe6884; }
@@ -89,18 +171,23 @@ const t = words[lang].friend
 
   @media (min-width: 800px) {
     .text {
-      grid-template-columns: 1fr minmax(0, 46ch);
+      grid-template-columns: 1fr minmax(0, min(50%, 46ch));
       align-items: end;
     }
 
-    .flight {
-      display: block;
+    /* the middle of the picture: the house at the window, and the desk */
+    .view {
+      block-size: clamp(22rem, 66svh, 40rem);
+    }
+
+    .all {
+      inset-block-start: 62%;
+      translate: 0 -62%;
     }
 
     ol {
       grid-template-columns: 5fr 5fr 4fr;
       gap: var(--space-7);
-      margin-block-start: var(--space-5);
     }
   }
 </style>

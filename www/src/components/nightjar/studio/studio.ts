@@ -82,7 +82,14 @@ function studio(root: HTMLElement) {
       tell: one(`[data-tell="${which}"]`),
     }
   })
-  const land = { ground: one('[data-ground]'), slope: one('[data-slope]'), ball: one('[data-ball]'), drop: one('[data-drop]'), inner: one('[data-grip="inner"]'), outer: one('[data-grip="outer"]') }
+  const land = {
+    ground: one('[data-ground]'),
+    slope: one('[data-slope]'),
+    ball: one('[data-ball]'),
+    drop: one('[data-drop]'),
+    inner: one('[data-grip="inner"]'),
+    outer: one('[data-grip="outer"]'),
+  }
   const slits = [0, 1].map((i) => ({ box: one(`[data-slit="${i}"]`), number: one(`[data-trigger="${i}"]`), name: one(`[data-trigger-name="${i}"]`) }))
   const output = one('[data-pressed]')
   const triedLine = one('[data-tried]')
@@ -143,7 +150,10 @@ function studio(root: HTMLElement) {
       const s = sides[i]
       if (!s) continue
       const least = s.reach.least
-      const lines = [s.rest.tilt === undefined ? '' : fill(say.rests, { n: percent(s.rest.tilt) }), least === undefined ? say.circle : fill(say.reaches, { n: percent(Math.min(1, least)) })]
+      const lines = [
+        s.rest.tilt === undefined ? '' : fill(say.rests, { n: percent(s.rest.tilt) }),
+        least === undefined ? say.circle : fill(say.reaches, { n: percent(Math.min(1, least)) }),
+      ]
       write(dial.tell, lines.filter(Boolean).join(' '))
     }
     const rests = Math.max(...sides.map((s) => s.rest.tilt ?? 0))
@@ -258,6 +268,7 @@ function studio(root: HTMLElement) {
   /** Which controller is on show: the one that was last used. */
   function change(pad: Gamepad | undefined, lost = false) {
     real = pad?.index
+    root.classList.toggle('own', !!pad)
     known = !pad || pad.mapping === 'standard'
     family = pad && familyOf(pad.id)
     const { name } = nameOf(pad?.id ?? '')
@@ -371,6 +382,9 @@ function studio(root: HTMLElement) {
     return best
   }
 
+  /** What was tried before the last touch. */
+  let earlier = new Set<number>()
+
   function touched() {
     if (example) {
       example = false
@@ -382,10 +396,14 @@ function studio(root: HTMLElement) {
 
   if (pad && art) {
     set(pad, { tabindex: 0, role: 'application' })
+    // the frame around it is for those whose last word was a key
+    window.addEventListener('keydown', () => pad.classList.add('keyed'), true)
+    window.addEventListener('pointerdown', () => pad.classList.remove('keyed'), true)
     pad.addEventListener('pointerdown', (event) => {
       const part = event.button ? undefined : under(event)
       if (!part) return
       touched()
+      earlier = new Set(tried)
       paper.take(event.pointerId, part, spot(art, event), performance.now())
       pad.setPointerCapture(event.pointerId)
       // With a mouse there's a keyboard, too, and it plays from now on.
@@ -395,6 +413,8 @@ function studio(root: HTMLElement) {
     pad.addEventListener('pointermove', (event) => {
       if (pad.hasPointerCapture(event.pointerId)) paper.move(event.pointerId, spot(art, event))
     })
+    // a finger that scrolls past has tried nothing
+    pad.addEventListener('pointercancel', () => (tried = earlier))
     pad.addEventListener('lostpointercapture', (event) => paper.drop(event.pointerId, performance.now()))
     pad.addEventListener('keydown', (event) => {
       if (event.ctrlKey || event.altKey || event.metaKey) return

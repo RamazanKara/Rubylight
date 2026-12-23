@@ -1,7 +1,6 @@
 ---
-/** The top of /pc/: the words beside the paper house. The PC glows in the attic, and somebody plays in every room.
- *  scene/rooms.mjs takes the pictures. */
-import type { ImageMetadata } from 'astro'
+/** The top of /pc/: the words beside the paper house. */
+import House from './House.astro'
 import { hill } from './paper.ts'
 
 interface Props {
@@ -11,26 +10,10 @@ interface Props {
   label: string
 }
 const { title, lead, label } = Astro.props
-const files = import.meta.glob<ImageMetadata>('../works/rooms/pc{,-tall}-*.avif', { eager: true, import: 'default' })
-const get = (name: string) => {
-  const file = files[`../works/rooms/${name}.avif`]
-  if (!file) throw new Error(`src/components/works/rooms/${name}.avif is missing: scene/rooms.mjs makes it`)
-  return file
-}
-const pictures = ['night', 'day'].map((time) => ({ time, wide: get(`pc-${time}`), tall: get(`pc-tall-${time}`) }))
 ---
 
-<section class="top">
-  <div class="house" role="img" aria-label={label}>
-    {
-      pictures.map(({ time, wide, tall }) => (
-        <picture class={`by-${time}`}>
-          <source media="(min-width: 640px)" srcset={wide.src} width={wide.width} height={wide.height} />
-          <img src={tall.src} width={tall.width} height={tall.height} alt="" loading="lazy" fetchpriority="high" decoding="async" />
-        </picture>
-      ))
-    }
-  </div>
+<section class="top" id="top">
+  <House {label} soon />
   <div class="wrap">
     <h1 class="display">{title}</h1>
     <p class="lead">{lead}</p>
@@ -48,29 +31,11 @@ const pictures = ['night', 'day'].map((time) => ({ time, wide: get(`pc-${time}`)
     isolation: isolate;
     display: grid;
     align-items: center;
-    min-block-size: clamp(620px, 58vw, max(620px, min(100svh, 1200px)));
+    /* as high as the window at most, so the whole house stands in it */
+    min-block-size: clamp(620px, 58vw, max(620px, min(100svh, 1600px)));
     padding-block: calc(var(--head) + var(--space-6)) clamp(96px, 9vw, 150px);
     background: var(--above);
     overflow: clip;
-  }
-
-  .house {
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-  }
-
-  picture {
-    display: block;
-    block-size: 100%;
-  }
-
-  /* the house stands on the right; in a very wide window its lowest room goes first, never the attic with the PC */
-  img {
-    inline-size: 100%;
-    block-size: 100%;
-    object-fit: cover;
-    object-position: 100% 12%;
   }
 
   h1 {
@@ -100,18 +65,6 @@ const pictures = ['night', 'day'].map((time) => ({ time, wide: get(`pc-${time}`)
     .top {
       min-block-size: 0;
       padding-block: calc(var(--head) + var(--space-6)) 0;
-    }
-
-    .house {
-      position: static;
-      order: 1;
-      margin-block-start: var(--space-4);
-      mask-image: linear-gradient(transparent, #000 18%);
-    }
-
-    picture,
-    img {
-      block-size: auto;
     }
 
     h1 {

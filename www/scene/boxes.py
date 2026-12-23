@@ -8,6 +8,7 @@ from where the visitor stands, and the light in the room itself. Night and day a
     python boxes.py trace <work> [name,name] [samples]          path-trace the pictures that are missing or out of date
     python boxes.py look  <work> <out.png> [name,name] [frame,frame]   a sheet to judge them, night above day
     python boxes.py print <work> [name,name]                    write the sheets the page loads (src/assets/boxes)
+    python boxes.py still <work> [name,name] [samples]          the sharp pictures of the opened rooms (src/assets/rooms)
 """
 
 import hashlib
@@ -143,13 +144,13 @@ def mark(name, samples):
     return hashlib.sha256(f"{source(getattr(things, name))}{COLOURS}{around}{SIZE}{samples}{W}{H}{D}{CARD}{FRAMES}".encode()).hexdigest()[:16]
 
 
-def read(path):
+def read(path, alpha=False):
     """The linear light in an EXR file, top row first."""
     image = bpy.data.images.load(str(path))
     image.colorspace_settings.name = "Non-Color"
     flat = np.empty(image.size[0] * image.size[1] * 4, dtype=np.float32)
     image.pixels.foreach_get(flat)
-    out = flat.reshape(image.size[1], image.size[0], 4)[::-1, :, :3].copy()
+    out = flat.reshape(image.size[1], image.size[0], 4)[::-1, :, : 4 if alpha else 3].copy()
     bpy.data.images.remove(image)
     return out
 
@@ -228,10 +229,11 @@ MOODS = {
 }
 
 
-def picture(parts, frame, mood):
+def picture(parts, frame, mood, glow=None):
     """One finished picture, 8 bits."""
     share = MOODS[mood]
-    light = parts["sky"][frame] * share["sky"] + parts["front"][frame] * share["front"] + parts["own"][frame] * (share["own"] * GLOW[frame])
+    own = share["own"] * (GLOW[frame] if glow is None else glow)
+    light = parts["sky"][frame] * share["sky"] + parts["front"][frame] * share["front"] + parts["own"][frame] * own
     return (film(light.astype(np.float64) * 1.1) * 255 + 0.5).astype(np.uint8)
 
 
@@ -265,6 +267,26 @@ def write(work, names):
     print(f"{total // 1024} KB in all")
 
 
+# where a film doesn't rest in its last picture: Box.astro has the same names in `rests`
+RESTS = {"suspend": 2}
+# how wide the sharp pictures are; the workshop is shown larger than the others
+WIDE = {"workshop": 1512}
+
+
+def still(work, names, samples):
+    """The picture a film rests in, sharp and with the light on."""
+    out = OUT.with_name("rooms")
+    out.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        wide = WIDE.get(name, 1008)
+        parts = shoot(name, RESTS.get(name, FRAMES - 1), samples, (wide, wide * 5 // 6), work / name)
+        parts = {run: part[None].astype(np.float32) for run, part in parts.items()}
+        for mood in MOODS:
+            path = out / f"{name.replace('_', '-')}-{mood}.avif"
+            Image.fromarray(picture(parts, 0, mood, 1.0)).save(path, quality=int(os.environ.get("QUALITY", "60")), speed=3, subsampling="4:2:0")
+            print(f"{path.name}: {path.stat().st_size // 1024} KB")
+
+
 def main():
     job, *rest = sys.argv[1:]
     work = Path(rest.pop(0)).expanduser() if job != "try" else None
@@ -284,6 +306,8 @@ def main():
         look(out, names, frames, draft)
     elif job == "trace":
         trace(work, names, int(rest[-1]) if rest and rest[-1].isdigit() else 160)
+    elif job == "still":
+        still(work, names, int(rest[-1]) if rest and rest[-1].isdigit() else 128)
     elif job == "look":
         look(out, names, frames, lambda name: load(work, name))
     elif job == "print":

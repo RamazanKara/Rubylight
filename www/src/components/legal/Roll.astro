@@ -1,7 +1,8 @@
 ---
-/** Lets the page run by itself like the end of a film. Any key, click or turn of the wheel stops it. Only there with
- *  scripts, and not for people who asked their device for less movement. */
+/** Lets the page run by itself like the end of a film, up to its last question. Any key, click or turn of the wheel stops it.
+ *  Only there with scripts, and not for people who asked their device for less movement. */
 import Icon from '@/components/Icon.astro'
+import Torn from '@/components/Torn.astro'
 
 interface Props {
   start: string
@@ -11,7 +12,10 @@ const { start, stop } = Astro.props
 ---
 
 <div class="roll">
-  <button class="button" type="button" id="roll" hidden data-stop={stop}><Icon name="play" /><Icon name="pause" /><span>{start}</span></button>
+  <div class="reel">
+    <span class="rip"><Torn seed={8} /></span>
+    <button class="button" type="button" id="roll" hidden data-stop={stop}><Icon name="play" /><Icon name="pause" /><span>{start}</span></button>
+  </div>
 </div>
 
 <style is:global>
@@ -20,22 +24,51 @@ const { start, stop } = Astro.props
     margin-block-start: var(--space-5);
   }
 
+  .reel > .rip,
   #roll > .icon:nth-child(2),
-  #roll.rolling > .icon:nth-child(1) {
+  .reel.rolling #roll > .icon:nth-child(1) {
     display: none;
   }
 
-  #roll.rolling > .icon:nth-child(2) {
+  .reel.rolling #roll > .icon:nth-child(2) {
     display: block;
   }
 
-  #roll.rolling {
+  /* While they roll, the button has a strip of paper of its own at the window's lower edge. The names come up from behind it,
+     so it never lies on one of them. */
+  .reel.rolling {
     position: fixed;
-    /* at the right edge, where the fewest names pass */
-    inset: auto max(var(--gutter), calc(50% - var(--wide) / 2)) calc(var(--space-5) + env(safe-area-inset-bottom)) auto;
-    z-index: var(--z-skip);
+    inset: auto 0 0;
+    z-index: var(--z-dock);
+    padding: var(--space-1) max(var(--gutter), calc(50% - var(--wide) / 2)) calc(var(--space-5) + env(safe-area-inset-bottom));
+    background: var(--bg);
+    animation: reel var(--duration-slow) var(--ease-standard);
+  }
+
+  /* it stands in the head of the page, which is a layer of its own: over everything that follows, as long as they roll */
+  .page-head:has(.reel.rolling) {
+    z-index: var(--z-dock);
+  }
+
+  .reel.rolling > .rip {
+    --paper: var(--bg);
+    --tear: clamp(28px, 3vw, 44px);
+    position: absolute;
+    inset: 0 0 auto;
+    display: block;
+    scale: 1 -1;
+  }
+
+  .reel.rolling #roll {
+    position: relative;
     background: var(--ink);
     color: var(--bg);
+  }
+
+  @keyframes reel {
+    from {
+      translate: 0 100%;
+    }
   }
 </style>
 
@@ -47,19 +80,23 @@ const { start, stop } = Astro.props
   const kinds = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const
 
   const button = document.querySelector<HTMLButtonElement>('#roll')
+  const reel = button?.parentElement
   const words = button?.querySelector('span')
+  /** Where the credits end: "New game?" in the middle of the window. */
+  const last = document.querySelector('.again')
   const calm = matchMedia('(prefers-reduced-motion: reduce)')
 
-  if (button && words) {
+  if (button && reel && words) {
     const start = words.textContent ?? ''
     let frame = 0
-    let last = 0
+    let before = 0
     let place = 0
 
     const halt = () => {
       cancelAnimationFrame(frame)
       frame = 0
-      button.classList.remove('rolling')
+      reel.classList.remove('rolling')
+      document.documentElement.classList.remove('at-the-wheel')
       words.textContent = start
       for (const kind of kinds) removeEventListener(kind, interrupt)
     }
@@ -71,18 +108,22 @@ const { start, stop } = Astro.props
     }
 
     const move = (now: number) => {
-      place += (pace * Math.min(now - last, 100)) / 1000
-      last = now
+      place += (pace * Math.min(now - before, 100)) / 1000
+      before = now
       scrollTo({ top: place, behavior: 'instant' })
-      if (place >= document.documentElement.scrollHeight - innerHeight) halt()
+      const { top = 0, height = 0 } = last?.getBoundingClientRect() ?? {}
+      const over = last ? top + height / 2 <= innerHeight / 2 : false
+      if (over || place >= document.documentElement.scrollHeight - innerHeight) halt()
       else frame = requestAnimationFrame(move)
     }
 
     button.addEventListener('click', () => {
       if (frame) return halt()
       place = scrollY
-      last = performance.now()
-      button.classList.add('rolling')
+      before = performance.now()
+      reel.classList.add('rolling')
+      // the page's bar goes with everything else that isn't a name (Header.astro)
+      document.documentElement.classList.add('at-the-wheel')
       words.textContent = button.dataset['stop'] ?? start
       frame = requestAnimationFrame(move)
       for (const kind of kinds) addEventListener(kind, interrupt, { passive: true })

@@ -1,30 +1,233 @@
 ---
-/** One's own card and screen in one sentence, with the answer. */
+/** "Does it work for me?" comes first: one's own card and screen in a sentence, and the answer with what one gets. Beside it
+ *  one looks through a hole in the paper into the room with that screen. The full steps are on /works/, where the choice
+ *  goes along. */
+import Button from '@/components/Button.astro'
 import More from '@/components/More.astro'
 import Choice from '@/components/works/Choice.astro'
+import Rooms from '@/components/works/Rooms.astro'
+import { cards, devices } from '@/data/works.ts'
 import { type Lang, to } from '@/i18n/routes.ts'
+import { hole } from './hole.ts'
 import { setup } from './later.ts'
 
 interface Props {
   lang: Lang
 }
 const { lang } = Astro.props
+const first = devices[0]
+if (!first) throw new Error('Setup: there is no device')
+/** What the answer says one gets. Where it begins with another way at the PC, that has the word. */
+const gains = [...devices, ...cards.filter(({ result }) => result === 'way')]
+const torn = hole(3, { right: 106 })
 ---
 
-<section class="setup section" id="setup" aria-labelledby="setup-title">
+<section class="section setup" id="setup" aria-labelledby="setup-title">
   <div class="wrap">
-    <h2 class="headline" id="setup-title">{setup.title[lang]}</h2>
-    <Choice lang={lang}><p><More href={to('works', lang)} text={setup.more[lang]} lang={lang} /></p></Choice>
-    <noscript><p><More href={to('works', lang)} text={setup.more[lang]} lang={lang} /></p></noscript>
+    <div class="words">
+      <h2 class="headline" id="setup-title">{setup.title[lang]}</h2>
+      <Choice lang={lang}>
+        <div class="gains" data-gains>{gains.map(({ id, short }) => <p class="lead" data-gain={id} hidden={id !== first.id}>{short[lang]}</p>)}</div>
+        <div class="next">
+          <Button href={to('works', lang, 'plan')} size="large" lang={lang} class="steps">{setup.steps[lang]}</Button>
+          <span class="all"><More href={to('works', lang)} text={setup.more[lang]} lang={lang} /></span>
+        </div>
+      </Choice>
+    </div>
+  </div>
+  <div class="view">
+    <div class="through">
+      <Rooms screen={first.screen} />
+      <svg class="shade" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path fill-rule="evenodd" d={`M-40 -40H160V160H-40Z${torn}`}></path></svg>
+    </div>
+    <svg class="rim" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><clipPath id="setup-hole" clipPathUnits="objectBoundingBox"><path transform="scale(0.01)" d={torn}></path></clipPath><path d={torn}></path></svg>
   </div>
 </section>
 
+<script>
+  import { onChoice } from '@/lib/choice.ts'
+  import { rooms } from '@/scripts/rooms.ts'
+
+  const gains = [...document.querySelectorAll<HTMLElement>('#setup [data-gain]')]
+  const box = document.querySelector<HTMLElement>('#setup [data-rooms]')
+  const turn = box && rooms(box)
+
+  // one looks through a hole: what is behind it moves the other way
+  const setup = document.getElementById('setup')
+  const calm = matchMedia('(prefers-reduced-motion: reduce)')
+  setup?.addEventListener('pointermove', ({ pointerType, clientX, clientY }) => {
+    if (pointerType !== 'mouse' || calm.matches || document.documentElement.classList.contains('held')) return
+    setup.style.setProperty('--look-x', (0.5 - clientX / innerWidth).toFixed(3))
+    setup.style.setProperty('--look-y', (0.5 - clientY / innerHeight).toFixed(3))
+  })
+
+  onChoice(({ card, screen, lights }) => {
+    const shown = gains.some(({ dataset }) => dataset['gain'] === card) ? card : screen
+    for (const gain of gains) gain.hidden = gain.dataset['gain'] !== shown
+    turn?.(lights)
+  })
+</script>
+
 <style>
+  /* the words hang from the top: a longer answer grows downward and moves nothing above it */
   .setup {
-    background: var(--bg);
+    position: relative;
+    display: grid;
+    align-items: start;
+    min-block-size: min(47rem, 100svh);
+    padding-block-start: 4.5rem;
   }
 
-  .headline {
-    margin-block-end: var(--space-6);
+  .words {
+    display: grid;
+    gap: var(--space-6);
+    inline-size: 57%;
+  }
+
+  .words :global(.answer) {
+    display: grid;
+    gap: var(--space-4);
+    justify-items: start;
+  }
+
+  .gains {
+    /* two lines are always there, so that nothing below jumps when the choice changes */
+    min-block-size: 3lh;
+    max-inline-size: 35rem;
+    font-size: var(--lead);
+    line-height: 1.5;
+  }
+
+  .next {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-5);
+    margin-block-start: var(--space-2);
+  }
+
+  .steps {
+    --control: var(--ink);
+    --control-hover: color-mix(in srgb, var(--ink) 88%, var(--bg));
+    color: var(--bg);
+  }
+
+  /* without scripts there is no choice, only the list of all of them */
+  :global(html:not(.js)) :is(.gains, .steps) {
+    display: none;
+  }
+
+  /* a hole in the paper, open to the window's edge; behind it is the room */
+  .view {
+    position: absolute;
+    --from: calc(50% + min(var(--wide), 100% - 2 * var(--gutter)) * 0.1194); /* where every second column begins */
+    inset-block: calc(var(--section) * 0.42) calc(var(--section) * 0.12);
+    inset-inline: var(--from) 0;
+    max-block-size: calc((100vw - var(--from)) * 1.02);
+    margin-block: auto;
+    overflow: clip;
+    pointer-events: none;
+  }
+
+  .through {
+    position: absolute;
+    inset: 0;
+    overflow: clip; /* Firefox measures the hole on everything inside, and the room reaches beyond its place */
+    clip-path: url('#setup-hole');
+  }
+
+  .through :global(.rooms) {
+    position: absolute;
+    inset: -14px;
+    aspect-ratio: auto;
+    border-radius: 0;
+    box-shadow: none;
+    translate: calc(var(--look-x, 0) * 26px) calc(var(--look-y, 0) * 18px);
+    transition: translate var(--duration-slow) var(--ease-standard);
+  }
+
+  /* the screen is what counts, wherever it is in the picture */
+  .through :global([data-screen='tv']) {
+    object-position: 62% 50%;
+  }
+
+  .through :global([data-screen='handheld']) {
+    object-position: 84% 50%;
+  }
+
+  .through :global([data-screen='phone']) {
+    object-position: 88% 50%;
+  }
+
+  .through :global([data-screen='laptop']) {
+    object-position: 80% 50%;
+  }
+
+  .shade,
+  .rim {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    overflow: visible;
+  }
+
+  /* only the shadow of the paper is seen, the paper itself is outside the hole */
+  .shade {
+    fill: var(--bg);
+    filter: drop-shadow(3px 7px 9px rgb(0 0 0 / calc(62% - 30% * var(--day))));
+  }
+
+  .rim > path {
+    fill: none;
+    stroke: color-mix(in srgb, #fffaf4 calc(100% * var(--day)), rgb(190 178 240 / 55%));
+    stroke-width: 2.4;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+  }
+
+  /* on a tall window the room stands between the sentence and its answer, so that one sees both change */
+  @media (max-width: 559px), (max-aspect-ratio: 1/1) {
+    .setup {
+      min-block-size: 0;
+      gap: var(--space-5);
+      padding-block-start: 0;
+    }
+
+    .setup > .wrap,
+    .words,
+    .words :global(.choice) {
+      display: contents;
+    }
+
+    .setup .headline,
+    .setup :global(:is(.sentence, .noticed, .answer)) {
+      margin-inline: var(--gutter);
+    }
+
+    .setup :global(.sentence) {
+      order: 1;
+    }
+
+    .setup :global(.noticed) {
+      order: 2;
+    }
+
+    .view {
+      order: 3;
+      position: relative;
+      inset: auto;
+      block-size: 62vw;
+      max-block-size: 46svh;
+      margin: 0 0 0 calc(var(--gutter) * 0.6);
+    }
+
+    .setup :global(.answer) {
+      order: 4;
+    }
+
+    .gains {
+      min-block-size: 0;
+    }
   }
 </style>

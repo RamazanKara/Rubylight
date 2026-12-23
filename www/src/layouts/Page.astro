@@ -37,9 +37,13 @@ const image = card ?? { src: `/og/${lang}.jpg`, alt: lang === 'de' ? 'Ein Papier
 const full = title.includes('Rubylight') ? title : `${title} · Rubylight`
 // before anything is drawn: the chosen light
 const early = "(()=>{const r=document.documentElement;r.classList.add('js');let t;try{t=localStorage.getItem('theme')}catch{}if(t==='light'||t==='dark')r.dataset.theme=t})()"
+// whoever comes to the start page from somewhere else and reads German gets the German one. A choice made here comes first
+const german = "(()=>{let l;try{l=localStorage.getItem('lang')}catch{}if(/^de\\b/i.test(l||navigator.language)&&!document.referrer.startsWith(location.origin+'/')&&performance.getEntriesByType('navigation')[0]?.type!=='back_forward')location.replace('/de/'+location.search+location.hash)})()"
 // a script that got lost on the way is fetched once more. Safari remembers that it failed, so there the page itself is
 // loaded again, once, as soon as the script can be had
 const again = "addEventListener('error',({target:s})=>{if(s.type==='module'&&s.src)setTimeout(()=>import(s.src).catch(()=>fetch(s.src,{cache:'reload'})).then(a=>{if(a.ok&&performance.getEntriesByType('navigation')[0].type!=='reload')location.reload()}).catch(()=>{}),2000)},true)"
+// from page to page the old one is torn away (below). Whoever wants less motion gets the next page at once
+const tears = '@view-transition{navigation:auto}@media (prefers-reduced-motion:reduce){@view-transition{navigation:none}}'
 ---
 
 <!doctype html>
@@ -60,8 +64,13 @@ const again = "addEventListener('error',({target:s})=>{if(s.type==='module'&&s.s
         </>
       )
     }
+    {/* Google Search Console asks for this again from time to time: without it the site drops out of there */}
+    {path === '/' && <meta name="google-site-verification" content="00vueqYxa2w7JxZItgjV-9vLzrYc9vRUJQQnZVk5e8I" />}
     <meta name="theme-color" content={start === 'night' ? '#0b0a0e' : '#f5f4f7'} />
+    {route === 'home' && lang === 'en' && <script is:inline set:html={german} />}
     <script is:inline set:html={`${early};${again}`} />
+    {/* the browser asks for this before it has read the style sheets: from there it would come too late half of the time */}
+    <style is:inline set:html={tears} />
     <link rel="preload" href={font} as="font" type="font/woff2" crossorigin />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
@@ -92,13 +101,70 @@ const again = "addEventListener('error',({target:s})=>{if(s.type==='module'&&s.s
 </html>
 
 <style is:global>
-  @view-transition {
-    navigation: auto;
+  /* from page to page a tear runs up the window: above it is the old page, below it the new one, and between them one sees
+     the inside of the paper */
+  :root:not(.turning)::view-transition-group(root) {
+    background: #b9b2d6;
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    @view-transition {
-      navigation: none;
+  :root[data-theme='light']:not(.turning)::view-transition-group(root) {
+    background: #fff;
+  }
+
+  :root:not(.turning)::view-transition-old(root),
+  :root:not(.turning)::view-transition-new(root) {
+    mix-blend-mode: normal;
+    mask-size:
+      100% 60px,
+      100% 200%;
+    mask-repeat: no-repeat;
+  }
+
+  :root:not(.turning)::view-transition-old(root) {
+    mask-image: url('@/assets/tear-above.svg'), linear-gradient(#000, #000);
+    animation: tear-above 460ms cubic-bezier(0.5, 0.05, 0.2, 1) both;
+  }
+
+  :root:not(.turning)::view-transition-new(root) {
+    mask-image: url('@/assets/tear-below.svg'), linear-gradient(#000, #000);
+    animation: tear-below 460ms cubic-bezier(0.5, 0.05, 0.2, 1) both;
+  }
+
+  @keyframes tear-above {
+    from {
+      mask-position:
+        0 calc(100% + 60px),
+        0 calc(100% + 1px);
     }
+
+    to {
+      mask-position:
+        0 -60px,
+        0 calc(200% - 59px);
+    }
+  }
+
+  @keyframes tear-below {
+    from {
+      mask-position:
+        0 calc(100% + 60px),
+        0 calc(59px - 100%);
+    }
+
+    to {
+      mask-position:
+        0 -60px,
+        0 -1px;
+    }
+  }
+
+  /* day and night (lib/theme.ts): the words fade over as fast as the light on the stage changes, and nobody has to wait */
+  .turning::view-transition {
+    pointer-events: none;
+  }
+
+  .turning::view-transition-old(*),
+  .turning::view-transition-new(*) {
+    animation-duration: 900ms;
   }
 </style>

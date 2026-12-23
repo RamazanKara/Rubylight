@@ -1,0 +1,53 @@
+---
+/** Brings the page to the PC: a phone opens its own way to share, a browser without one copies the address. What somebody
+ *  chose on another page goes along (lib/choice.ts). */
+import Icon from '@/components/Icon.astro'
+import type { PcText } from './pc-text.ts'
+
+interface Props {
+  t: PcText['phone']
+  kind?: 'primary' | 'plain'
+}
+const { t, kind = 'primary' } = Astro.props
+---
+
+<button class:list={['button', 'large', kind]} type="button" data-send data-text={t.share} data-copied={t.copied}><Icon name="share" /><Icon name="copy" class="copies" /><span data-send-label data-copy-label={t.copy}>{t.send}</span></button>
+
+<script>
+  import { write } from '@/lib/choice.ts'
+
+  const asked = new URLSearchParams(location.search)
+  const chosen = Object.fromEntries(['card', 'screen'].flatMap((kind) => {
+    const id = asked.get(kind)
+    return id && document.querySelector(`[data-${kind}="${CSS.escape(id)}"]`) ? [[kind, id]] : []
+  }))
+  const url = `${location.origin}${location.pathname}${write('', chosen)}`
+  const shares = typeof navigator.share === 'function'
+
+  for (const send of document.querySelectorAll<HTMLButtonElement>('[data-send]')) {
+    const label = send.querySelector<HTMLElement>('[data-send-label]')
+    if (!label) continue
+    if (!shares) {
+      label.textContent = label.dataset['copyLabel'] ?? ''
+      send.dataset['send'] = 'copy'
+    }
+    send.addEventListener('click', async () => {
+      try {
+        if (shares) await navigator.share({ text: send.dataset['text'] ?? '', url })
+        else {
+          await navigator.clipboard.writeText(url)
+          label.textContent = send.dataset['copied'] ?? ''
+        }
+      } catch {
+        // closed without sending, or not allowed here: the address stands beside it as text
+      }
+    })
+  }
+</script>
+
+<style>
+  [data-send='copy'] > :global(.icon:not(.copies)),
+  [data-send=''] > :global(.copies) {
+    display: none;
+  }
+</style>

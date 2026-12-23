@@ -3,6 +3,7 @@
 
 import { type GL, type Program, buffer, filter, indices, load, program, sampler, set, whole } from './gl.ts'
 import type { Lens, View } from './lens.ts'
+import { type Joint, type Life, turns } from './life.ts'
 import { film } from './light.ts'
 import { type Vec3, scale } from './math.ts'
 
@@ -10,7 +11,7 @@ export type Room = 'outside' | 'study' | 'living' | 'bed' | 'kitchen' | 'cabin' 
 export type Screen = 'tv' | 'monitor' | 'handheld' | 'laptop' | 'cabin' | 'train'
 export type Place = 'hero' | 'house' | 'living' | 'bed' | 'kitchen' | 'study' | 'cabin' | 'train'
 export type Guest = 'in study' | 'in living' | 'in bed' | 'in kitchen' | 'in the morning'
-type PartName = 'home' | 'land' | 'cabin' | 'train' | Guest
+export type PartName = 'home' | 'land' | 'cabin' | 'train' | Guest
 
 interface PartFile {
   name: PartName
@@ -19,6 +20,8 @@ interface PartFile {
   low: Vec3
   high: Vec3
   at: number
+  /** What can turn in it (life.ts). */
+  joints: Joint[]
 }
 
 export interface StageFile {
@@ -53,11 +56,12 @@ interface Part extends PartFile {
 
 const vertex = `
 layout(location=0) in vec3 pos; layout(location=1) in vec2 spot; layout(location=2) in vec4 paint;
-uniform mat4 view; uniform vec3 low, high, shift, areas; uniform vec4 screens[7]; uniform sampler2D glow;
+uniform mat4 view, joints[${turns}]; uniform vec3 low, high, shift, areas; uniform vec4 screens[7]; uniform sampler2D glow;
 out vec2 uv; out vec3 at; out vec3 own; flat out vec3 colour, left, right, below;
 void main(){
-  own=mix(low,high,pos); at=own+shift; uv=spot; colour=pow(paint.rgb,vec3(2.2));
-  vec4 screen=screens[int(paint.a*255.+.5)]; vec3 part[3];
+  int code=int(paint.a*255.+.5); // the room, and what it turns with
+  own=mix(low,high,pos); at=(joints[code>>3]*vec4(own,1.)).xyz+shift; uv=spot; colour=pow(paint.rgb,vec3(2.2));
+  vec4 screen=screens[code&7]; vec3 part[3];
   for(int i=0;i<3;i++){ vec3 c=texelFetch(glow,ivec2(i,0),0).rgb; part[i]=(screen.rgb+c*c*screen.a)*areas[i]; }
   left=part[0]; right=part[1]; below=part[2];
   gl_Position=view*vec4(at,1.);
@@ -229,6 +233,10 @@ export async function fetchStage(folder: string): Promise<Files> {
   return { stage, bytes, lights }
 }
 
+/** Everything as it was folded. */
+const rest = new Float32Array(turns * 16)
+for (let i = 0; i < rest.length; i++) rest[i] = i % 16 % 5 ? 0 : 1
+
 /** How far away the haze begins and how quickly it thickens. The house stays clear from everywhere. */
 const airs: Partial<Record<PartName, readonly [number, number]>> = { land: [32, 0.0085], cabin: [30, 0.002], train: [90, 0.001] }
 
@@ -273,8 +281,9 @@ export class Stage {
     return this.solid.ready() && this.fading.ready()
   }
 
-  /** `ride`: how far everything outside has gone past the train, which itself stands still. `there`: who is in, from 0 to 1. */
-  draw(view: Float32Array, lens: Lens, light: Light, glow: WebGLTexture, ride: number, there: Partial<Record<Guest, number>>, veil: readonly number[]) {
+  /** `ride`: how far everything outside has gone past the train, which itself stands still. `there`: who is in, from 0 to 1.
+   *  `poses`: how things are turned, if not as they were folded. */
+  draw(view: Float32Array, lens: Lens, light: Light, glow: WebGLTexture, ride: number, there: Partial<Record<Guest, number>>, poses: Life['poses'], veil: readonly number[]) {
     const { gl, file } = this
     ;[...this.textures, glow].forEach((texture, slot) => {
       gl.activeTexture(gl.TEXTURE0 + slot)
@@ -295,6 +304,7 @@ export class Stage {
       gl.uniform4fv(p.at['screens'] ?? null, light.screens)
       for (const part of parts) {
         set(gl, p, { low: part.low, high: part.high, air: airs[part.name] ?? [0, 0], here: there[part.name as Guest] ?? 1 })
+        gl.uniformMatrix4fv(p.at['joints'] ?? null, false, poses[part.name] ?? rest)
         gl.bindVertexArray(part.array)
         for (const x of this.places(part, lens, ride)) {
           set(gl, p, { shift: [x, 0, 0] })

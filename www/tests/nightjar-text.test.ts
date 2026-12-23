@@ -16,7 +16,9 @@ function texts(value: unknown, at = ''): [at: string, text: string][] {
 /** The same for the installation steps, where every text stands beside its other language. */
 function steps(lang: Lang): [at: string, text: string][] {
   const other = lang === 'en' ? 'de' : 'en'
-  return platforms.flatMap((platform) => texts(platform, platform.id).filter(([at]) => at.endsWith(`.${lang}`) || (at.includes('.ways.') && !at.endsWith(`.${other}`) && !/\.(command|code|of)$/.test(at))))
+  return platforms.flatMap((platform) =>
+    texts(platform, platform.id).filter(([at]) => at.endsWith(`.${lang}`) || (at.includes('.ways.') && !at.endsWith(`.${other}`) && !/\.(command|code|of)$/.test(at))),
+  )
 }
 const all = (lang: Lang) => [...texts(words[lang]), ...steps(lang)]
 const places = (list: [string, string][], ending = '') => list.map(([at]) => at.slice(0, at.length - ending.length))
@@ -57,11 +59,14 @@ test('no words the website stays away from', () => {
 test('every device can be reached and has steps', () => {
   const ids = platforms.map(({ id }) => id)
   assert.equal(new Set(ids).size, ids.length)
-  for (const { id, ways, main, play, files } of platforms) {
+  for (const { id, ways, main, play, store, files } of platforms) {
     assert.match(id, /^[a-z]+(-[a-z]+)*$/)
     for (const { steps } of ways) assert.ok(steps.length, id)
     // A file, a shop, or something to type: there's always a way to get it.
-    assert.ok(main ?? play ?? files ?? ways[0].steps.some(({ command, code }) => command ?? code), id)
+    assert.ok(main ?? play ?? store ?? files ?? ways[0].steps.some(({ command, code }) => command ?? code), id)
+    // On an iPhone and an Apple TV one plays right away with Moonlight, and Nightjar's own file is the second way.
+    assert.equal(store, id === 'iphone' || id === 'apple-tv' || undefined, id)
+    if (store) assert.ok(!main && !ways[0].file && ways[1]?.file, id)
     for (const { command, lines = [], of } of ways.flatMap(({ steps }) => steps)) {
       // lib/releases.ts fills in the first {name} of a command, no more.
       for (const line of [...(command ? [command] : []), ...lines.map((one) => one.command)]) assert.equal(line.split('{name}').length - 1, of ? 1 : 0, `${id}: ${line}`)

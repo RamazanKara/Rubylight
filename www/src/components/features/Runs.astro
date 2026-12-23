@@ -1,0 +1,37 @@
+---
+/** Where a feature runs, as a small tag: a drawn sign for each kind of screen, or the names of those that have it (text.ts).
+ *  The words for it are in the tip, and for screen readers. The signs themselves are drawn once per page (Signs.astro). */
+import type { Feature } from '@/data/features.ts'
+import type { Lang } from '@/i18n/routes.ts'
+import { tag, where } from './text.ts'
+
+interface Props {
+  one: Pick<Feature, 'on' | 'pc'>
+  lang: Lang
+}
+const { one, lang } = Astro.props
+const words = where(one, lang)
+---
+
+<span class="runs" title={words}>{tag(one, lang).map((part) => (typeof part === 'string' ? <svg class={part} aria-hidden="true"><use href={`#sign-${part}`} /></svg> : <span aria-hidden="true">{part.says}</span>))}<span class="hush">{words}</span></span>
+
+<style>
+  .runs {
+    position: relative; /* the tip belongs to it, not to the link that covers the whole entry */
+    z-index: 1;
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px var(--space-2);
+  }
+
+  svg {
+    inline-size: 1.25rem;
+    block-size: 1.25rem;
+  }
+
+  /* the narrow one begins where the words begin */
+  .phone {
+    inline-size: 0.625rem;
+  }
+</style>

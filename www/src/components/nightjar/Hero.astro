@@ -2,8 +2,10 @@
 /** The top of /nightjar/: one sentence, the way to the app, and Nightjar's folded bird. Where there is room for it, it hangs on
  *  its threads in front of the moon, elsewhere it sits on the television of the next scene. */
 import Button from '@/components/Button.astro'
+import HereButton from '@/components/downloads/HereButton.astro'
 import PageHead from '@/components/PageHead.astro'
 import type { Lang } from '@/i18n/routes.ts'
+import Folds from './Folds.astro'
 import { words } from './text.ts'
 
 interface Props {
@@ -11,35 +13,19 @@ interface Props {
 }
 const { lang } = Astro.props
 const t = words[lang].head
-// The folds of the app's icon (client/site/assets/nightjar.svg), its two upper faces first.
-const folds = [
-  ['M1 3 39 24 48 16 54 18 63 25 52 24 46 41 36 45 4 61 24 39Z', 7],
-  ['M1 3 39 24 25 23Z', 9],
-  ['M1 3 25 23 24 39Z', 6],
-  ['M25 23 46 41 24 39Z', 2],
-  ['M25 23 39 24 46 41Z', 8],
-  ['M24 39 46 41 36 45Z', 1],
-  ['M24 39 36 45 4 61Z', 7],
-  ['M4 61 24 39 25 45Z', 2],
-  ['M39 24 48 16 52 24Z', 8],
-  ['M48 16 54 18 52 24Z', 10],
-  ['M52 24 54 18 63 25Z', 5],
-  ['M39 24 52 24 46 41Z', 0],
-  ['M39 24 52 24 46 30Z', 4],
-] as const
 ---
 
 <div class="hero">
   <PageHead title={t.title} lead={t.lead} seed={3}>
-    <p class="ways">
-      <Button lang={lang} href="#get" kind="primary" size="large">{t.get}</Button>
+    <div class="ways">
+      <HereButton lang={lang} />
       <Button lang={lang} href="#studio" size="large">{t.pad}</Button>
-    </p>
+    </div>
   </PageHead>
   <svg class="bird" viewBox="0 0 64 64" aria-hidden="true">
     <defs><linearGradient id="bird-thread" gradientUnits="userSpaceOnUse" x2="0" y1="-22" y2="0"><stop stop-opacity="0" /><stop offset="1" /></linearGradient></defs>
     <path class="threads" stroke="url(#bird-thread)" d="M27 23V-30M50 17V-30" />
-    {folds.map(([d, light]) => <path class={`b${light}`} d={d} />)}
+    <Folds />
   </svg>
 </div>
 
@@ -100,17 +86,6 @@ const folds = [
     block-size: clamp(40px, 7vw, 104px);
     background: linear-gradient(transparent, color-mix(in srgb, var(--orb) 40%, transparent));
   }
-
-  .b0 { fill: #800e2c; }
-  .b1 { fill: #920e32; }
-  .b2 { fill: #a70e30; }
-  .b4 { fill: #c61843; }
-  .b5 { fill: #cd133d; }
-  .b6 { fill: #dc2047; }
-  .b7 { fill: #ee2851; }
-  .b8 { fill: #f33556; }
-  .b9 { fill: #f64260; }
-  .b10 { fill: #fe6884; }
 
   /* Where the words need the whole width, it sits on the television's corner, which leaves it some room. */
   @media (max-width: 1099px) {

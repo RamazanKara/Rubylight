@@ -5,8 +5,8 @@ in the PC, the moon and, at the end of the page, the morning. Only glass, device
 
 Coordinates are metres. X runs to the right, Y away from the viewer, Z up. The house is cut open at y = 0,
 so a room is seen from the front and everybody in it faces away from the viewer, towards a screen that
-faces the viewer. Each object carries three custom properties the exporter reads: `room` (whose screen
-lights it), `role` ("still" for the baked world, or the name of a screen or the ruby) and `part`.
+faces the viewer. Each object carries four custom properties the exporter reads: `room` (whose screen
+lights it), `role` ("still" for the baked world, or the name of a screen or the ruby), `part` and `joint`.
 """
 
 import math
@@ -73,6 +73,8 @@ class Kit:
     room = 0
     role = "still"
     part = "home"  # see place.PARTS
+    joint = 0  # the number of the joint in `joints`, from 1; 0 stands still
+    joints = []
 
 
 def put(name, mesh, material, edge=None):
@@ -84,6 +86,7 @@ def put(name, mesh, material, edge=None):
     obj["room"] = Kit.room
     obj["role"] = Kit.role
     obj["part"] = Kit.part
+    obj["joint"] = Kit.joint
     bpy.context.scene.collection.objects.link(obj)
     return obj
 
@@ -331,7 +334,25 @@ class group:
         self.objects = [o for o in bpy.data.objects if o not in self.before]
 
 
+class moving:
+    """What is folded inside this block can turn about the point `at` while the page shows it (src/engine/life.ts).
+    `faces` is the way it looks at rest: 0 is away from the viewer, more is further to the left."""
+
+    def __init__(self, name, at, faces=0.0):
+        self.joint = {"name": name, "part": Kit.part, "at": Vector(at), "faces": faces}
+
+    def __enter__(self):
+        self.before, Kit.joint = Kit.joint, len(Kit.joints) + 1
+        Kit.joints.append(self.joint)
+        return self.joint
+
+    def __exit__(self, *_):
+        Kit.joint = self.before
+
+
 def clear():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     _materials.clear()
+    Kit.joint = 0
+    Kit.joints.clear()
     RNG.seed(7)

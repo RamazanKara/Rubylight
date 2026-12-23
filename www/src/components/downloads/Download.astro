@@ -18,7 +18,9 @@ import Entry from './Entry.astro'
 import Facts from './Facts.astro'
 import Files from './Files.astro'
 import First from './First.astro'
+import { appStore } from './here.ts'
 import Shelf from './Shelf.astro'
+import Visitor from './Visitor.astro'
 
 interface Props {
   lang: Lang
@@ -35,12 +37,13 @@ const get = (key: FileKey): Found => {
 /** Its box is on the page from the start, but only seen once a release has the file. */
 const appletv = pick(releases, 'tvos')
 const steps = (id: string) => to('nightjar', lang, id)
-const list = (key: FileKey) => ({ key, found: get(key), app: key === 'setup' ? 'Rubylight' : 'Nightjar', where: key === 'mac' ? ' (Mac, iPhone, iPad)' : '' })
+const list = (key: FileKey) => ({ key, found: get(key), app: key === 'setup' ? 'Rubylight' : 'Nightjar', where: key === 'mac' ? ' (Mac, iPhone, iPad, Apple TV)' : '' })
 /** The Apple files have a list of their own while they come from another release than the rest or follow later. */
 const lists = [list('setup'), list('android'), list('mac')]
 ---
 
 <Page lang={lang} route="download" title={t.title} description={t.description}>
+  <Visitor slot="head" />
   <div class="download">
     <PageHead title={t.heading} lead={t.lead} seed={4}>
       <First lang={lang} />
@@ -106,23 +109,26 @@ const lists = [list('setup'), list('android'), list('mac')]
               <dt>{t.labels.install}</dt>
               <dd>
                 <p set:html={t.lg.install} />
+                <Files lang={lang} rows={[
+                  { title: t.lg.from2020, text: t.lg.webos5, files: [{ key: 'webos', label: '.ipk' }] },
+                  { title: t.lg.from2018, text: 'webOS 4', files: [{ key: 'webos44', label: '.ipk' }] },
+                ]} />
+              </dd>
+            </div>
+            <div>
+              <dt>Homebrew Channel</dt>
+              <dd>
+                <p set:html={t.lg.channel} />
                 {[t.lg.from2020, t.lg.from2018].map((years, i) => (
-                  <div class="full">
+                  <div>
                     <p class="over-line">{years}</p>
                     <Command text={lgLists[i] ?? ''} lang={lang} />
                   </div>
                 ))}
-                <p>{t.lg.without}</p>
               </dd>
             </div>
             <div><dt>{t.labels.updates}</dt><dd><p>{t.lg.updates}</p></dd></div>
           </dl>
-          <Fold title={t.lg.others}>
-            <Files lang={lang} rows={[
-              { title: t.lg.from2020, text: t.lg.webos5, files: [{ key: 'webos', label: '.ipk' }] },
-              { title: t.lg.from2018, text: 'webOS 4', files: [{ key: 'webos44', label: '.ipk' }] },
-            ]} />
-          </Fold>
         </Entry>
 
         <Entry id="windows" name={t.windows.name} needs={t.windows.needs} kind="desktop">
@@ -145,7 +151,7 @@ const lists = [list('setup'), list('android'), list('mac')]
         <Entry id="linux" name={t.linux.name} needs={t.linux.needs} kind="handheld">
           <p slot="who"><a href={steps('steam-deck')}>{t.labels.steps}</a></p>
           <dl>
-            <div><dt>{t.labels.install}</dt><dd><p>{t.linux.install}</p><div class="full"><Command text={flatpak} lang={lang} /></div><p>{t.linux.deck}</p></dd></div>
+            <div><dt>{t.labels.install}</dt><dd><p>{t.linux.install}</p><Command text={flatpak} lang={lang} /><p>{t.linux.deck}</p></dd></div>
             <div><dt>{t.labels.updates}</dt><dd><p>{t.linux.updates}</p></dd></div>
           </dl>
           <Fold title={t.linux.others}>
@@ -178,7 +184,7 @@ const lists = [list('setup'), list('android'), list('mac')]
 
         <Entry id="iphone" name={t.iphone.name} needs={t.iphone.needs} kind="ipad">
           <dl>
-            <div><dt>{t.labels.easy}</dt><dd><p>{t.iphone.easy} <a href={links.moonlight} rel="noopener">{t.iphone.easyLink}<Icon name="out" size={16} /></a></p></dd></div>
+            <div><dt>{t.labels.easy}</dt><dd><p>{t.iphone.easy}</p><div class="get"><Button href={appStore[lang]} lang={lang}>{t.here.on.iphone.get}</Button></div></dd></div>
             <div>
               <dt>{t.labels.self}</dt>
               <dd>
@@ -196,7 +202,7 @@ const lists = [list('setup'), list('android'), list('mac')]
         <div data-file="tvos" data-tag={appletv?.release.tag} hidden={!appletv}>
           <Entry id="appletv" name={t.appletv.name} needs={t.appletv.needs} kind="appletv">
             <dl>
-              <div><dt>{t.labels.easy}</dt><dd><p>{t.appletv.easy} <a href={links.moonlight} rel="noopener">{t.iphone.easyLink}<Icon name="out" size={16} /></a></p></dd></div>
+              <div><dt>{t.labels.easy}</dt><dd><p>{t.appletv.easy}</p><div class="get"><Button href={appStore[lang]} lang={lang}>{t.here.on.iphone.get}</Button></div></dd></div>
               <div>
                 <dt>{t.labels.self}</dt>
                 <dd>
@@ -212,7 +218,7 @@ const lists = [list('setup'), list('android'), list('mac')]
           </Entry>
         </div>
 
-        <Entry id="samsung" name={t.samsung.name}>
+        <Entry id="samsung" name={t.samsung.name} kind="lgtv">
           <p class="only">{t.samsung.text} <a href={to('works', lang, 'samsung')}>{t.samsung.link}</a></p>
         </Entry>
       </section>
@@ -282,6 +288,12 @@ const lists = [list('setup'), list('android'), list('mac')]
 </script>
 
 <style>
+  /* Every second column of the page begins where the words about a file do (Entry.astro, and dl below). */
+  .download {
+    --between: clamp(32px, 6vw, 96px);
+    --second: calc((100% - var(--between)) * 0.375 + var(--between) + 8.5rem + var(--space-5));
+  }
+
   .download :global(.page-head) {
     padding-block-end: 0;
     overflow: clip;
@@ -292,6 +304,11 @@ const lists = [list('setup'), list('android'), list('mac')]
   }
 
   /* ---- the apps ---- */
+
+  /* the shadow of a device may reach beyond the page's edge, but doesn't widen it */
+  .apps {
+    overflow-x: clip;
+  }
 
   .app {
     padding-block-start: clamp(56px, 7vw, 104px);
@@ -405,9 +422,13 @@ const lists = [list('setup'), list('android'), list('mac')]
 
   .ways {
     display: grid;
-    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-    gap: var(--space-7) clamp(32px, 6vw, 96px);
+    grid-template-columns: var(--second) minmax(0, 1fr);
+    row-gap: var(--space-7);
     margin-block-start: var(--stack);
+  }
+
+  .ways > div:first-child {
+    padding-inline-end: var(--between);
   }
 
   .ways > div {
@@ -436,8 +457,8 @@ const lists = [list('setup'), list('android'), list('mac')]
 
   .code {
     display: grid;
-    grid-template-columns: minmax(0, 6fr) minmax(0, 6fr);
-    gap: var(--stack) clamp(32px, 6vw, 96px);
+    grid-template-columns: var(--second) minmax(0, 1fr);
+    row-gap: var(--stack);
     padding-block: var(--section);
   }
 
@@ -469,10 +490,8 @@ const lists = [list('setup'), list('android'), list('mac')]
     letter-spacing: var(--tracking-tight);
   }
 
-  @media (min-width: 721px) {
-    .full {
-      margin-inline-start: calc(-8.5rem - var(--space-5));
-    }
+  .code > div {
+    padding-inline-end: var(--between);
   }
 
   @media (max-width: 900px) {
@@ -480,12 +499,16 @@ const lists = [list('setup'), list('android'), list('mac')]
     .code {
       grid-template-columns: minmax(0, 1fr);
     }
+
+    .ways > div:first-child,
+    .code > div {
+      padding: 0;
+    }
   }
 
   @media (max-width: 720px) {
     dl > div {
       grid-template-columns: minmax(0, 1fr);
     }
-
   }
 </style>

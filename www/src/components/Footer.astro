@@ -1,8 +1,11 @@
 ---
-/** The foot of every page: the way on, the people behind it, the small print. */
+/** The foot of every page: the way on, the people behind it, the small print, and a last look across the valley. */
 import Bird from '@/components/Bird.astro'
 import Gem from '@/components/Gem.astro'
 import Icon from '@/components/Icon.astro'
+import Torn from '@/components/Torn.astro'
+import Valley from '@/components/foot/Valley.astro'
+import Out from '@/components/legal/Out.astro'
 import { links } from '@/data/links.ts'
 import { type Lang, to } from '@/i18n/routes.ts'
 import { shared } from '@/i18n/shared.ts'
@@ -15,95 +18,113 @@ interface Props {
 const { lang, class: className } = Astro.props
 const t = shared[lang].footer
 const l = t.links
+const up = { en: 'Back to top', de: 'Nach oben' }[lang]
 const columns = [
   { title: t.start, items: [[l.features, to('features', lang)], [l.pc, to('pc', lang)], [l.nightjar, to('nightjar', lang)], [l.works, to('works', lang)], [l.files, to('download', lang)], [l.play, to('play', lang)]] },
   { title: t.help, items: [[l.docs, to('docs', lang)], [l.nightjarDocs, '/docs/nightjar/'], [l.releases, to('releases', lang)], [l.issues, `${links.hostIssues}/new/choose`], [l.security, links.security]] },
-  { title: t.project, items: [[l.source, links.host], [l.contributors, links.contributors], [l.donate, links.sponsors], [l.credits, to('credits', lang)]] },
+  // the credits name everyone and lead on to GitHub's own list
+  { title: t.project, items: [[l.source, links.host], [l.contributors, to('credits', lang)], [l.donate, links.sponsors]] },
   { title: t.small, items: [[l.privacy, to('privacy', lang)], [l.legal, to('legal', lang)], [l.signing, '/docs/code-signing-policy/']] },
 ] as const
 ---
 
 <footer class:list={['site-foot', className]}>
-  <div class="wrap">
-    <div class="columns">
-      {
-        columns.map((column) => (
-          <nav aria-label={column.title}>
-            <h2>{column.title}</h2>
-            <ul role="list">
-              {column.items.map(([text, href]) => (
-                <li>
-                  <a href={href} rel={href.startsWith('http') ? 'noopener' : undefined}>{text}{href.startsWith('http') && <><Icon name="out" size={14} /><span class="hush"> ({shared[lang].leaves})</span></>}</a>
-                </li>
-              ))}
-            </ul>
-          </nav>
-        ))
-      }
+  <div class="paper">
+    <div class="wrap">
+      <div class="columns">
+        {
+          columns.map((column) => (
+            <nav aria-label={column.title}>
+              <h2>{column.title}</h2>
+              <ul role="list">
+                {column.items.map(([text, href]) => (
+                  <li>{href.startsWith('http') ? <Out lang={lang} href={href}>{text}</Out> : <a href={href}>{text}</a>}</li>
+                ))}
+              </ul>
+            </nav>
+          ))
+        }
+      </div>
+      <div class="end">
+        <p class="marks"><Gem size={22} /><Bird size={24} /><a href="#top" data-up>{up}<Icon name="right" size={16} /></a></p>
+        <p class="history">{t.history} <a href={to('credits', lang)}>{l.credits}</a></p>
+        <p>{t.independent} <a href={links.licence} rel="noopener">{t.licence}</a></p>
+      </div>
     </div>
-    <div class="end">
-      <p class="marks"><Gem size={22} /><Bird size={24} /><a href={links.licence} rel="noopener">{t.licence}</a></p>
-      <p>{t.history} <a href={to('credits', lang)}>{l.credits}</a></p>
-      <p>{t.independent}</p>
-    </div>
+    <Torn seed={5} />
   </div>
+  <Valley morning={className === 'in-the-light'} />
 </footer>
 
 <style>
   .site-foot {
     position: relative;
     z-index: 1;
-    padding-block: clamp(48px, 7vw, 96px) clamp(32px, 5vw, 56px);
-    background: var(--bg);
-    border-block-start: 1px solid var(--line);
     font-size: var(--text-sm);
+  }
+
+  /* the end of the home page, where it is morning by night as well */
+  .in-the-light {
+    --day: 1;
+  }
+
+  /* the page's paper ends here, and behind it lies the valley */
+  .paper {
+    --paper: var(--bg);
+    --tear: clamp(28px, 3.2vw, 60px);
+    position: relative;
+    z-index: 1;
+    padding-block: clamp(8px, 3vw, 44px) clamp(12px, 2.4vw, 32px);
+    background: var(--bg);
   }
 
   .columns {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
-    gap: var(--space-6) var(--space-5);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-4);
   }
 
   h2 {
-    margin-block-end: var(--space-2);
+    margin-block-end: var(--space-1);
     color: var(--muted);
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
     letter-spacing: 0;
   }
 
-  li a {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
+  li {
+    inline-size: fit-content;
+  }
+
+  /* the whole line can be pressed, not only the words */
+  li :global(a) {
+    display: block;
     min-block-size: 36px;
+    padding-block: 3px;
+    align-content: center;
+    line-height: var(--leading-snug);
     font-weight: var(--weight-medium);
     text-decoration: none;
   }
 
-  li :global(.icon) {
-    color: var(--muted);
-  }
-
   @media (pointer: coarse) {
-    li a {
+    li :global(a) {
       min-block-size: var(--control-height);
     }
   }
 
   @media (hover: hover) {
-    li a:hover {
+    li :global(a):hover,
+    .marks a:hover {
       text-decoration: underline;
     }
   }
 
   .end {
     display: grid;
-    grid-template-columns: auto 1.4fr 1fr;
-    gap: var(--space-4) var(--space-7);
-    margin-block-start: var(--space-7);
-    padding-block-start: var(--space-5);
+    gap: var(--space-2) var(--space-5);
+    margin-block-start: var(--space-3);
+    padding-block-start: var(--space-2);
     border-block-start: 1px solid var(--line);
     color: var(--muted);
     font-size: var(--text-xs);
@@ -116,15 +137,63 @@ const columns = [
     gap: var(--space-2);
   }
 
-  /* taller than its line, for a thumb */
   .marks a {
-    margin: -12px 0 -12px var(--space-2);
-    padding-block: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-block-size: var(--control-height);
+    margin-inline-start: auto;
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
+    text-decoration: none;
   }
 
-  @media (max-width: 860px) {
+  .marks a > :global(.icon) {
+    rotate: -90deg;
+    color: var(--muted);
+  }
+
+  /* a link in the small print stays in one piece */
+  .end p:not(.marks) a {
+    white-space: nowrap;
+  }
+
+  /* the small print stands on the lines of the four columns */
+  @media (min-width: 860px) {
+    .columns,
     .end {
-      grid-template-columns: 1fr;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      column-gap: var(--space-5);
+    }
+
+    .end {
+      margin-block-start: var(--space-6);
+      padding-block-start: var(--space-5);
+    }
+
+    .history {
+      grid-column: span 2;
+    }
+
+    .marks {
+      margin-block-start: calc(-1 * var(--space-3));
+    }
+
+    .marks a {
+      margin-inline-start: var(--space-2);
     }
   }
 </style>
+
+<script>
+  /** To the top at once, however long the page was: the way back through everything would only be a blur. */
+  document.querySelector('[data-up]')?.addEventListener('click', (event) => {
+    event.preventDefault()
+    const jump = () => {
+      scrollTo({ top: 0, behavior: 'instant' })
+      document.querySelector<HTMLElement>('.site-head .brand')?.focus({ preventScroll: true })
+    }
+    if ('startViewTransition' in document && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(jump)
+    else jump()
+  })
+</script>

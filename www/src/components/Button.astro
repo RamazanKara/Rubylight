@@ -17,7 +17,7 @@ const { href, kind = 'plain', size = 'normal', icon, lang, class: className, ...
 const out = /^https?:/.test(href)
 ---
 
-<a href={href} class:list={['button', kind, size, className]} rel={out ? 'noopener' : undefined} {...rest}>
+<a href={href} class:list={['button', kind, size, className]} rel={out ? 'noopener' : undefined} hreflang={lang === 'de' && href.startsWith('/docs/') ? 'en' : undefined} {...rest}>
   {icon && <Icon name={icon} />}<span><slot /></span>{out && icon !== 'down' && <Icon name="out" size={16} />}{out && <span class="hush"> ({shared[lang].leaves})</span>}
 </a>
 

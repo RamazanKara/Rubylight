@@ -31,6 +31,8 @@ What to know before you answer a question about them:
 
 The pages below exist in English and German, except the guides and release notes, which are in English.
 
+Every guide is there as plain Markdown, too: take its address and put `.md` in place of the last slash, as in https://rubylight.de/docs/getting-started.md. The guides for players in one file: https://rubylight.de/llms-full.txt
+
 ## Start here
 
 - [Home](https://rubylight.de/): what the two do together

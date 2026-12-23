@@ -3,6 +3,7 @@
  *  paper house of the front page answers. Plain radio buttons, so it works without scripts. */
 import type { ImageMetadata } from 'astro'
 import type { PcText } from './pc-text.ts'
+import Pick from './Pick.astro'
 
 interface Props {
   t: PcText['dark']
@@ -24,15 +25,7 @@ const both = (name: string) => [still(`${name}-less`), still(name)].map((file) =
       <h2 class="headline">{t.title}</h2>
       <p class="lead">{t.text}</p>
     </div>
-    <form class="choice">
-      <fieldset>
-        <legend>{t.setting}</legend>
-        <div class="options">
-          <label><input type="radio" name="monitors" value="off" checked /><span>{t.off}</span></label>
-          <label><input type="radio" name="monitors" value="on" /><span>{t.on}</span></label>
-        </div>
-      </fieldset>
-    </form>
+    <div class="choice"><Pick name="monitors" legend={t.setting} options={[{ value: 'off', label: t.off }, { value: 'on', label: t.on }]} /></div>
   </div>
 
   <div class="picture" role="img" aria-label={t.picture}>
@@ -132,63 +125,12 @@ const both = (name: string) => [still(`${name}-less`), still(name)].map((file) =
     transition: opacity var(--duration-slow) var(--ease-standard);
   }
 
-  .dark:has(input[value='on']:checked) .desktop {
+  .dark:has(:global([value='on']:checked)) .desktop {
     opacity: 1;
   }
 
-  legend {
-    padding: 0;
-    margin-block-end: var(--space-3);
-    color: var(--ink);
-    font-size: var(--text-lg);
-    font-weight: var(--weight-bold);
-  }
-
-  .options {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 4px;
+  .choice {
     max-inline-size: 420px;
-    padding: 5px;
-    border-radius: 17px;
-    background: var(--sunken);
-  }
-
-  .options label {
-    position: relative;
-    display: grid;
-  }
-
-  .options input {
-    position: absolute;
-    inset: 0;
-    inline-size: 100%;
-    block-size: 100%;
-    margin: 0;
-    opacity: 0;
-    cursor: pointer;
-  }
-
-  .options span {
-    display: grid;
-    place-items: center;
-    min-block-size: 48px;
-    padding-inline: var(--space-3);
-    border-radius: var(--radius);
-    color: var(--ink-2);
-    font-weight: var(--weight-semibold);
-    transition: background-color var(--duration-fast) var(--ease-standard);
-  }
-
-  .options input:checked + span {
-    background: var(--panel-raised);
-    color: var(--ink);
-    box-shadow: 0 0 0 2px var(--ink);
-  }
-
-  .options input:focus-visible + span {
-    outline: var(--focus-width) solid var(--focus);
-    outline-offset: 4px;
   }
 
   .path {

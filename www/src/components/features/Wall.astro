@@ -1,10 +1,13 @@
 ---
 /** A wall of little rooms, each with one feature in it. A page chooses the features and says a line about them; what they
- *  are called and what they do stands in data/features.ts. */
-import Box from '@/components/Box.astro'
+ *  are called and what they do stands in data/features.ts. A press opens a room large, with more words (data/rooms.ts).
+ *  `cabinet` puts the rooms on top of each other like the compartments of a cabinet, each with its name below it; without
+ *  it they stand apart, with a line about each. On a phone both are a row to swipe through. */
 import More from '@/components/More.astro'
-import { feature, features } from '@/data/features.ts'
+import { features } from '@/data/features.ts'
 import { type Lang, to } from '@/i18n/routes.ts'
+import Door from './Door.astro'
+import Room from './Room.astro'
 import { words } from './text.ts'
 
 interface Props {
@@ -15,36 +18,27 @@ interface Props {
   lead: string
   /** By their id. */
   list: readonly string[]
+  cabinet?: boolean
 }
-const { lang, id, title, lead, list } = Astro.props
+const { lang, id, title, lead, list, cabinet = false } = Astro.props
 const count = (text: string) => text.replace('{n}', String(features.length))
 ---
 
-<section class="wall section" id={id} aria-labelledby={`${id}-title`}>
+<section class:list={['wall', 'section', cabinet ? 'cabinet' : 'apart']} id={id} aria-labelledby={`${id}-title`}>
   <div class="wrap">
     <div class="top">
       <h2 class="headline" id={`${id}-title`}>{title}</h2>
       <p class="lead">{count(lead)}</p>
     </div>
-    <ul role="list">
-      {
-        list.map((name) => {
-          const about = feature(name)
-          return (
-            <li data-about-box>
-              <Box name={name} />
-              <div class="about">
-                <h3><a href={to('features', lang, name)}>{about.name[lang]}</a></h3>
-                <p>{about.text[lang]}</p>
-              </div>
-            </li>
-          )
-        })
-      }
-    </ul>
+  </div>
+  <div class="wrap row">
+    <ul role="list">{list.map((room) => <Door lang={lang} room={room} known />)}</ul>
+  </div>
+  <div class="wrap">
     <p class="more"><More href={to('features', lang)} text={count(words.whole[lang])} lang={lang} /></p>
   </div>
 </section>
+<Room lang={lang} />
 
 <style>
   .wall {
@@ -53,50 +47,32 @@ const count = (text: string) => text.replace('{n}', String(features.length))
 
   .top {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 24rem);
-    gap: var(--space-4) var(--space-7);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 38.1%);
+    row-gap: var(--space-4);
     align-items: end;
     margin-block-end: var(--stack);
+  }
+
+  /* the page around it has its second column there */
+  .apart .top {
+    grid-template-columns: minmax(0, 1fr) minmax(0, min(50%, 46ch));
+  }
+
+  .top h2 {
+    padding-inline-end: var(--space-7);
   }
 
   ul {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .apart ul {
     gap: clamp(32px, 4vw, 56px) clamp(16px, 2vw, 28px);
   }
 
-  li {
-    position: relative;
-    display: grid;
-    grid-template-rows: auto 1fr;
-    gap: var(--space-4);
-  }
-
-  h3 {
-    font-size: var(--text-lg);
-    line-height: var(--leading-snug);
-  }
-
-  h3 a {
-    text-decoration-color: transparent;
-  }
-
-  /* the whole room leads there */
-  h3 a::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-  }
-
-  @media (hover: hover) {
-    li:hover h3 a {
-      text-decoration-color: currentColor;
-    }
-  }
-
-  .about p {
-    margin-block-start: var(--space-2);
-    font-size: var(--text-sm);
+  .cabinet ul {
+    box-shadow: var(--sheet-high);
   }
 
   .more {
@@ -109,30 +85,88 @@ const count = (text: string) => text.replace('{n}', String(features.length))
     }
   }
 
-  @media (max-width: 759px) {
-    .top {
-      grid-template-columns: minmax(0, 1fr);
+  @media (min-width: 760px) {
+    /* the rooms share their walls, and each name stands on the board below its room */
+    .cabinet ul :global(.about) {
+      align-items: center;
+      align-content: center;
+      min-block-size: 3.25rem;
+      padding-block: var(--space-2) var(--space-3);
     }
 
-    ul {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+    .cabinet ul :global(h3) {
+      font-size: var(--text);
+      letter-spacing: 0;
+    }
+
+    .cabinet ul :global(.about .icon) {
+      margin-block-start: 0;
+    }
+
+    .cabinet ul :global(.about p) {
+      display: none;
+    }
+
+    /* the words stand on the page's own paper */
+    .apart ul :global(.door .about),
+    .apart ul :global(.door:hover .about) {
+      padding: var(--space-4) 0 0;
+      background: none;
     }
   }
 
-  /* on a phone the words stand beside the room */
-  @media (max-width: 559px) {
-    ul {
+  /* two and two, each with its words beside it: eight of them would leave a gap in rows of three */
+  @media (min-width: 760px) and (max-width: 1099px) {
+    .apart ul {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--space-6);
+    }
+
+    .apart ul :global(.door) {
+      grid-template: auto / minmax(0, 6fr) minmax(0, 7fr);
+      column-gap: var(--space-4);
+      align-items: start;
+    }
+
+    .apart ul :global(.door .about),
+    .apart ul :global(.door:hover .about) {
+      padding: 0;
+    }
+  }
+
+  /* on a phone the rooms are large and stand in a row; the next one looks in from the side */
+  @media (max-width: 759px) {
+    .top,
+    .apart .top {
       grid-template-columns: minmax(0, 1fr);
-      gap: var(--space-5);
     }
 
-    li {
-      grid-template: auto / minmax(0, 43%) minmax(0, 1fr);
-      align-items: center;
+    .top h2 {
+      padding-inline-end: 0;
     }
 
-    h3 {
-      font-size: var(--text);
+    .row {
+      padding-inline: 0;
+    }
+
+    ul,
+    .apart ul,
+    .cabinet ul {
+      grid-template-columns: none;
+      grid-auto-flow: column;
+      grid-auto-columns: min(78vw, 24rem);
+      gap: var(--space-3);
+      padding-inline: var(--gutter);
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      scroll-padding-inline: var(--gutter);
+      overscroll-behavior-x: contain;
+      scrollbar-width: none;
+      box-shadow: none;
+    }
+
+    ul > :global(li) {
+      scroll-snap-align: start;
     }
   }
 </style>

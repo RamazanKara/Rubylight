@@ -32,3 +32,10 @@ for (const [theme, day] of [[':root', 1], [":root[data-theme='dark']", 0], [":ro
     assert.deepEqual(['--sky-top', '--sky-high', '--sky-mid', '--sky-low'].map((name) => own.get(name)), painted)
   })
 }
+
+test('the small type sizes are the shared ones, for whoever has not chosen larger letters', () => {
+  const [own, shared] = [values(site, ':root'), values(tokens, ':root')]
+  for (const [name, value] of shared) {
+    if (name.startsWith('--text')) assert.equal(`${Number(own.get(name)?.replace('rem', '')) * 16}px`, value, `${name} in src/styles/site.css`)
+  }
+})

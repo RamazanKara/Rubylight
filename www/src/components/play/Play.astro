@@ -1,24 +1,25 @@
 ---
-/** /play/: a game one can drive, with a delay to add, a blind test and Frame Warp. Without its script the page shows a
- *  still picture and the words. scripts/play.ts does the rest. */
+/** /play/: a game one can drive, with Frame Warp, a delay to add and a blind test. Without its script the page shows a still
+ *  picture and the words. scripts/play.ts does the rest. */
 import type { ImageMetadata } from 'astro'
 import { getImage } from 'astro:assets'
 import tall from '@/assets/play-tall.webp'
 import wide from '@/assets/play-wide.webp'
 import Icon from '@/components/Icon.astro'
+import Torn from '@/components/Torn.astro'
 import { stage } from '@/components/home/text.ts'
-import { links } from '@/data/links.ts'
+import { ready, said } from '@/data/one.ts'
 import { guide } from '@/docs/index.ts'
 import { type Lang, to } from '@/i18n/routes.ts'
 import Page from '@/layouts/Page.astro'
 import { levels } from '@/scripts/play/blind.ts'
-import { head, meta, more, panel, score } from './text.ts'
+import End from './End.astro'
+import { head, meta, panel, score } from './text.ts'
 
 interface Props {
   lang: Lang
 }
 const { lang } = Astro.props
-const goes = { one: to('home', lang, 'one-picture'), warp: guide('docs/frame-warp.md'), source: `${links.host}/tree/main/www/src/engine` }
 const sides = ['a', 'b'] as const
 /** The still pictures show the game's first moment (Table.open), so it takes over without a jump. */
 const drawn = async (src: ImageMetadata, widths: number[], quality: number) =>
@@ -28,12 +29,16 @@ const still = { wide: await drawn(wide, [1350, 2000, 2700], 62), tall: await dra
 const say = {
   trouble: { never: head.trouble.never[lang], now: head.trouble.now[lang] },
   delay: { none: panel.delay.none[lang], one: panel.delay.one[lang], some: panel.delay.some[lang], unit: panel.delay.unit[lang] },
-  blind: Object.fromEntries((['question', 'right', 'again', 'wrong', 'result', 'limit', 'all', 'none', 'message', 'copied'] as const).map((key) => [key, panel.blind[key][lang]])),
+  blind: Object.fromEntries((['question', 'right', 'again', 'wrong', 'result', 'limit', 'all', 'none', 'message', 'messageNone', 'copied'] as const).map((key) => [key, panel.blind[key][lang]])),
 }
+/** Where the front page follows one picture on its way and says how that was measured. */
+const measured = to('home', lang, 'one-picture')
 ---
 
 <Page lang={lang} route="play" start="night" title={meta.title[lang]} description={meta.description[lang]}>
   <section class="play in-the-dark" data-play data-mode="drive" data-warp="half" data-words={JSON.stringify(say)} aria-labelledby="play-title">
+    {/* links to one of the experiments lead to the top, where the game and its controls are */}
+    <span id="warp" class="spot"></span><span id="blind" class="spot"></span>
     <div class="picture" data-picture tabindex="-1" role="img" aria-label={head.picture[lang]}>
       <picture>
         <source media="(max-aspect-ratio: 1/1), (max-width: 559px), (max-width: 899px) and (min-height: 501px)" type="image/avif" srcset={still.tall} sizes="74vh" />
@@ -43,6 +48,7 @@ const say = {
       <canvas data-canvas aria-hidden="true"></canvas>
       <p class="half without" aria-hidden="true">{panel.warp.without[lang]}</p>
       <p class="half with" aria-hidden="true">{panel.warp.with[lang]}</p>
+      <span class="edge"><Torn seed={2} /></span>
     </div>
 
     <div class="side">
@@ -58,7 +64,7 @@ const say = {
       </dl>
 
       <div class="go">
-        <button type="button" class="button primary large" data-start hidden><Icon name="wheel" size={22} /><span class="off">{head.start[lang]}</span><span class="on">{head.stop[lang]}</span></button>
+        <button type="button" class="button primary large" data-start hidden><Icon name="wheel" size={22} /><span class="off">{head.start[lang]}</span><span class="try">{panel.blind.start[lang]}</span><span class="on">{head.stop[lang]}</span><kbd class="keys on">Esc</kbd></button>
         <button type="button" class="round" data-full hidden aria-label={head.full[lang]} data-back={head.small[lang]}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="out" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"></path><path class="in" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"></path></svg>
         </button>
@@ -69,20 +75,22 @@ const say = {
         <noscript><p class="small">{head.scriptless[lang]}</p></noscript>
       </div>
 
+      {/* What one can do stands above the row with the modes, so the row stays where it is from mode to mode. */}
       <form class="panel" data-panel autocomplete="off" hidden>
-        <fieldset class="tabs">
+        <fieldset class="tabs modes">
           <legend class="hush">{panel.title[lang]}</legend>
           {panel.modes.map(({ id, name }, i) => <label><input type="radio" name="mode" value={id} checked={i === 0} /><span>{name[lang]}</span></label>)}
         </fieldset>
 
-        <div class="tab drive">
+        <div class="tab drive keys">
           <p>{panel.drive[lang]}</p>
-          <dl class="controls keys">{panel.controls.map(({ does, keys, pad }) => <div><dt>{does[lang]}</dt><dd>{keys[lang].map((key) => <kbd>{key}</kbd>)}<span>{pad[lang]}</span></dd></div>)}</dl>
+          <dl class="controls">{panel.controls.map(({ does, keys, pad }) => <div><dt>{does[lang]}</dt><dd>{keys[lang].map((key) => <kbd>{key}</kbd>)}<span>{pad[lang]}</span></dd></div>)}</dl>
         </div>
 
         <div class="tab delay warp">
           <div class="only-warp">
             <p>{panel.warp.intro[lang]} <span class="keys">{panel.warp.keys[lang]}</span><span class="touch">{panel.warp.touch[lang]}</span></p>
+            <p class="does">{panel.warp.does[lang]} <a href={guide('docs/frame-warp.md')}>{panel.warp.how[lang]}</a></p>
             <fieldset class="tabs">
               <legend class="hush">{panel.warp.choose[lang]}</legend>
               {panel.warp.ways.map(({ id, name }) => <label><input type="radio" name="warp" value={id} checked={id === 'half'} /><span>{name[lang]}</span></label>)}
@@ -93,6 +101,7 @@ const say = {
             <output for="delay" data-ms>80 ms</output>
             <input type="range" id="delay" name="delay" min="0" max="200" step="5" value="80" />
           </div>
+          <p class="small ours only-delay"><a href={measured}>{panel.delay.ours[lang]}</a></p>
           <p class="small only-delay" data-late aria-live="polite"></p>
           <div class="trace only-delay" aria-hidden="true">
             <canvas data-trace></canvas>
@@ -103,7 +112,7 @@ const say = {
         <div class="tab blind" data-blind="before">
           <div class="before">
             <p>{panel.blind.intro[lang]}</p>
-            <button type="button" class="button" data-test>{panel.blind.start[lang]}</button>
+            <button type="button" class="button primary" data-test>{panel.blind.start[lang]}</button>
           </div>
           <div class="during">
             <p class="question" data-question></p>
@@ -117,30 +126,22 @@ const say = {
             <p class="small"><span data-verdict role="status"></span><span class="keys tip">{panel.blind.keys[lang]}</span></p>
           </div>
           <div class="after">
-            <p class="found" data-found tabindex="-1" aria-describedby="limit"></p>
+            <p class="found" data-found tabindex="-1" aria-describedby="limit point"></p>
             <p data-limit id="limit"></p>
-            <p class="small">{panel.blind.luck[lang]}</p>
-            <div class="picks"><button type="button" class="button" data-test>{panel.blind.redo[lang]}</button><button type="button" class="button" data-tell><Icon name="share" size={18} /><span>{panel.blind.share[lang]}</span></button></div>
+            <p class="point" id="point">{panel.blind.point[lang]} <a href={measured}>{panel.blind.measured[lang]}</a></p>
+            <div class="picks">
+              <a class="button primary" href={to('pc', lang)}>{panel.blind.get[lang]}</a>
+              <button type="button" class="button" data-test>{panel.blind.redo[lang]}</button>
+              <button type="button" class="button" data-tell><Icon name="share" size={18} /><span>{panel.blind.share[lang]}</span></button>
+            </div>
           </div>
-          <ol class="scale" role="list" aria-label={panel.blind.scale[lang]}>{levels.map((ms) => <li data-level={ms}><span>{ms}</span></li>)}</ol>
+          <ol class="scale" role="list" aria-label={panel.blind.scale[lang]}>{levels.map((ms) => <li data-level={ms}><span>{ms}</span></li>)}<li class="ours" aria-hidden="true"><span>{said(ready)[lang].replace(' ms', '')}</span></li></ol>
         </div>
       </form>
     </div>
   </section>
 
-  <section class="section more">
-    <div class="wrap">
-      {
-        more.map(({ title, text, link }) => (
-          <div>
-            <h2 class="subhead">{title[lang]}</h2>
-            <p>{text[lang]}</p>
-            <p class="link"><a href={goes[link.to]} rel={link.to === 'source' ? 'noopener' : undefined}>{link.text[lang]}<Icon name={link.to === 'source' ? 'out' : 'right'} size={18} /></a></p>
-          </div>
-        ))
-      }
-    </div>
-  </section>
+  <End lang={lang} />
 </Page>
 
 <script>
@@ -153,6 +154,10 @@ const say = {
     /* the edge of the words, and where straight ahead is: in the middle of what they leave (scripts/play.ts, arrange) */
     --words: calc(max(0px, (100vw - var(--wide) - 2 * var(--gutter)) / 2) + 2 * var(--gutter) + var(--bar));
     --ahead: calc(50% + 0.43 * var(--words));
+    /* a sheet of dark paper on the picture */
+    --card: rgb(19 18 23 / 94%);
+    /* how much of the road the torn edge below it takes at most (End.astro) */
+    --torn: calc(clamp(32px, 4.4vw, 72px) * 0.8);
     position: relative;
     isolation: isolate;
     display: grid;
@@ -165,22 +170,53 @@ const say = {
     overflow: auto;
   }
 
+  .spot {
+    position: absolute;
+  }
+
   .picture {
     position: absolute;
     inset: 0;
     z-index: -1;
+    /* sideways a finger drives, upright it scrolls the page */
+    touch-action: pan-y pinch-zoom;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  .play:global(.driving) .picture {
+    touch-action: none;
   }
 
   .picture:focus {
     outline: none;
   }
 
+  /* darker where words are: for the bar and the numbers always, for the introduction as long as it is there */
+  .picture::before,
   .picture::after {
     content: '';
     position: absolute;
     inset: 0;
-    background: linear-gradient(rgb(11 10 14 / 55%), transparent 16%), linear-gradient(90deg, rgb(11 10 14 / 78%), rgb(11 10 14 / 46%) 30%, transparent 54%);
+    z-index: 1;
     pointer-events: none;
+  }
+
+  .picture::before {
+    background: linear-gradient(90deg, rgb(26 9 32 / 84%), rgb(26 9 32 / 78%) calc(var(--words) * 0.5), rgb(26 9 32 / 64%) calc(var(--words) * 0.85), rgb(26 9 32 / 38%) calc(var(--words) * 1.08), rgb(26 9 32 / 14%) calc(var(--words) * 1.28), transparent calc(var(--words) * 1.5));
+    transition: opacity var(--duration-slow) var(--ease-standard);
+  }
+
+  .play:global(.busy) .picture::before {
+    opacity: 0;
+  }
+
+  .picture::after {
+    background: linear-gradient(rgb(11 10 14 / 55%), transparent 16%);
+  }
+
+  .play:global(.driving) .picture::after {
+    background: linear-gradient(rgb(26 9 32 / 74%), rgb(26 9 32 / 60%) 9rem, rgb(26 9 32 / 34%) 16rem, transparent 25rem);
   }
 
   /* here the picture is a stop on the keyboard's way. While somebody drives it isn't, and shows no mark */
@@ -194,6 +230,12 @@ const say = {
     inset: 0;
     inline-size: 100%;
     block-size: 100%;
+    opacity: 0;
+    transition: opacity 500ms var(--ease-standard);
+  }
+
+  .play:global(.ready) canvas[data-canvas] {
+    opacity: 1;
   }
 
   /* as high as the game, with the horizon's middle at 68 % of its width */
@@ -208,20 +250,23 @@ const say = {
     translate: -68% 0;
   }
 
-  canvas[data-canvas] {
-    opacity: 0;
-    transition: opacity 500ms var(--ease-standard);
-  }
-
-  .play:global(.ready) canvas[data-canvas] {
-    opacity: 1;
+  /* on a tall window the picture ends at the sheet with the words, and that has a torn edge too */
+  .edge {
+    --paper: var(--bg);
+    --tear: clamp(24px, 4.4vw, 40px);
+    position: absolute;
+    inset: auto 0 0;
+    z-index: 1;
+    display: none;
+    block-size: 0;
+    scale: 1 -1;
   }
 
   /* which half is which */
   .half {
     position: absolute;
     inset-block-start: calc(var(--head) + var(--space-4));
-    z-index: 1;
+    z-index: 2;
     display: none;
     padding: var(--space-1) var(--space-3);
     border-radius: var(--radius-pill);
@@ -244,14 +289,29 @@ const say = {
   }
 
   .side {
+    position: relative; /* WebKit doesn't always paint it above the picture otherwise */
+    z-index: 1;
     display: flex;
     flex-direction: column;
     gap: var(--space-5);
     box-sizing: content-box;
     inline-size: var(--bar);
     min-block-size: 0;
-    padding: calc(var(--head) + clamp(16px, 4vh, 56px)) var(--gutter) clamp(20px, 4vh, 40px);
+    padding: calc(var(--head) + clamp(16px, 4vh, 56px)) var(--gutter) calc(var(--torn) + clamp(8px, 2vh, 20px));
     margin-inline-start: max(0px, (100vw - var(--wide) - 2 * var(--gutter)) / 2);
+    /* between the words and the buttons one touches the picture */
+    pointer-events: none;
+  }
+
+  .go > *,
+  .panel {
+    pointer-events: auto;
+  }
+
+  @media (pointer: fine) {
+    .words > * {
+      pointer-events: auto;
+    }
   }
 
   .words > * + * {
@@ -260,6 +320,10 @@ const say = {
 
   .words .display {
     font-size: clamp(2.5rem, 1.2rem + 3.4vw, 4.25rem);
+  }
+
+  .words .lead {
+    color: var(--ink);
   }
 
   .go {
@@ -274,42 +338,45 @@ const say = {
     flex-basis: 100%;
   }
 
+  .hint {
+    color: var(--ink);
+  }
+
   /* it stands where the hint was. Without words it takes no room, but screen readers have to know the place beforehand */
   .trouble:empty {
     position: absolute;
   }
 
+  /* one red button, and it says what it starts */
+  .on,
+  .try,
+  .before [data-test],
+  .play:global(.driving) .off,
+  .play[data-mode='blind'] .off,
   .trouble:not(:empty) ~ .hint,
   .play:global(.broken) .round,
-  .on,
+  .play:global(.busy) :is(.words, .hint),
   .touch,
-  .play:global(.driving) .off,
-  .play:global(.busy) .words,
   [data-verdict]:not(:empty) + .tip {
     display: none;
   }
 
-  .play:global(.driving) .on {
+  .play:global(.driving) .on,
+  .play[data-mode='blind']:not(:global(.driving)) .try {
     display: inline;
   }
 
-  @media (pointer: coarse) {
-    .keys {
-      display: none;
-    }
-
-    .touch {
-      display: inline;
-    }
-
-    p.touch {
-      display: block;
-    }
+  .go kbd {
+    inline-size: auto;
+    block-size: auto;
+    padding: 2px 6px;
+    color: var(--ink-2);
+    font-size: var(--text-xs);
   }
 
   /* while one drives, the way out is no longer the most important thing here */
-  .play:global(.driving) .button.primary {
-    background: rgb(37 35 42 / 82%);
+  .play:global(.driving) [data-start] {
+    background: var(--card);
     color: var(--ink);
   }
 
@@ -319,8 +386,16 @@ const say = {
     inline-size: 56px;
     block-size: 56px;
     border-radius: 14px;
-    background: rgb(37 35 42 / 82%);
+    background: var(--card);
     color: var(--ink);
+    transition: background-color var(--duration-fast) var(--ease-standard);
+  }
+
+  @media (hover: hover) {
+    .round:hover,
+    .play:global(.driving) [data-start]:hover {
+      background: var(--control-hover);
+    }
   }
 
   .round .in,
@@ -352,7 +427,7 @@ const say = {
     grid-template-columns: auto 1fr;
     gap: var(--space-2) var(--space-5);
     margin: 0;
-    color: var(--ink-2);
+    color: var(--ink);
     font-size: var(--text-sm);
   }
 
@@ -388,21 +463,29 @@ const say = {
     line-height: 0.9;
   }
 
-  /* the sheet with the experiments */
+  /* The sheet with the experiments: the row of modes is its foot and stands still, what one can do is above it. */
   .panel {
+    display: flex;
+    flex-direction: column-reverse;
     margin-block-start: auto;
-    padding: var(--space-3);
+    padding: var(--space-2);
     border-radius: var(--radius-lg);
-    background: rgb(19 18 23 / 88%);
-    backdrop-filter: blur(18px);
+    background: var(--card);
   }
 
   .tabs {
     display: flex;
+    flex-wrap: wrap;
     gap: 2px;
     padding: 4px;
     border-radius: calc(var(--radius) + 2px);
     background: rgb(255 255 255 / 7%);
+  }
+
+  /* the row of modes lies on the sheet itself */
+  .modes {
+    padding: 0;
+    background: none;
   }
 
   .tabs label {
@@ -420,7 +503,7 @@ const say = {
     cursor: pointer;
   }
 
-  .tabs span {
+  .tabs label span {
     display: grid;
     place-items: center;
     min-block-size: var(--control-height);
@@ -430,7 +513,16 @@ const say = {
     font-weight: var(--weight-semibold);
     text-align: center;
     white-space: nowrap;
-    transition: background-color var(--duration-base) var(--ease-standard);
+    transition:
+      background-color var(--duration-base) var(--ease-standard),
+      color var(--duration-base) var(--ease-standard);
+  }
+
+  @media (hover: hover) {
+    .tabs input:hover + span {
+      background: rgb(255 255 255 / 9%);
+      color: var(--ink);
+    }
   }
 
   .tabs input:checked + span {
@@ -445,11 +537,15 @@ const say = {
 
   .tab {
     display: none;
-    min-block-size: 11.5rem;
-    padding: var(--space-4) var(--space-2) var(--space-2);
+    padding: var(--space-3) var(--space-3) var(--space-4);
+    transition: opacity var(--duration-base) var(--ease-standard);
+
+    @starting-style {
+      opacity: 0;
+    }
   }
 
-  .play[data-mode='drive'] .drive,
+  .play[data-mode='drive']:not(:global(.driving)) .drive,
   .play[data-mode='delay'] .delay,
   .play[data-mode='warp'] .warp,
   .play[data-mode='blind'] .blind {
@@ -508,6 +604,7 @@ const say = {
   }
 
   .slider {
+    position: relative;
     display: grid;
     grid-template-columns: 1fr auto;
     align-items: baseline;
@@ -561,6 +658,44 @@ const say = {
     box-shadow: 0 2px 6px rgb(0 0 0 / 45%);
   }
 
+  /* how long a picture takes with Rubylight, on the same scale: a mark in the color of the ruby (--ours: scripts/play.ts) */
+  .play[data-mode='delay'] .slider::after,
+  .ours a::before {
+    content: '';
+    inline-size: 4px;
+    block-size: 18px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+
+  .slider::after {
+    position: absolute;
+    inset-block-end: calc(var(--control-height) / 2 - 9px);
+    inset-inline-start: calc(11px + (100% - 26px) * var(--ours, 0));
+    pointer-events: none;
+  }
+
+  .ours a {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-block-size: var(--control-height);
+    margin-block: calc(-1 * var(--space-3));
+    color: var(--ink);
+    text-decoration-color: var(--line-strong);
+    text-underline-offset: 0.22em;
+  }
+
+  .ours a::before {
+    flex: none;
+  }
+
+  @media (hover: hover) {
+    .ours a:hover {
+      text-decoration-color: currentColor;
+    }
+  }
+
   [data-late] {
     min-block-size: 3em;
   }
@@ -612,8 +747,20 @@ const say = {
     line-height: 1.3;
   }
 
+  /* the result gets the focus, so that it is read out, but there is nothing to press here */
   .found {
     font-size: var(--text-xl);
+    line-height: 1.2;
+    outline: none;
+  }
+
+  .found + p {
+    margin-block-start: calc(-1 * var(--space-2));
+  }
+
+  /* what the test was for */
+  .point {
+    color: var(--ink);
   }
 
   .choice {
@@ -681,22 +828,34 @@ const say = {
     background: var(--ink);
   }
 
-  .more .wrap {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
-    gap: var(--space-7) clamp(32px, 5vw, 72px);
-  }
-
-  .more h2 + p {
-    margin-block: var(--space-3);
-  }
-
-  .link a {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-block-size: var(--control-height);
+  .scale .ours {
+    color: var(--ink);
     font-weight: var(--weight-semibold);
+  }
+
+  .scale .ours::before {
+    background: var(--accent);
+  }
+
+  [data-blind='during'] .scale .ours {
+    display: none;
+  }
+
+  /* fingers have the picture itself, and read about that beside the button */
+  @media (pointer: coarse) {
+    .keys,
+    .play:global(.driving) .keys,
+    .play[data-mode='drive']:not(:global(.driving)) .drive {
+      display: none;
+    }
+
+    .touch {
+      display: inline;
+    }
+
+    p.touch {
+      display: block;
+    }
   }
 
   /* a very wide window has more at its sides than the still picture */
@@ -711,11 +870,15 @@ const say = {
     }
   }
 
-  /* low windows: the experiments come before the title */
+  /* low windows: the experiments matter more than a large title */
   @media (min-height: 501px) and (max-height: 760px) and (min-width: 900px) {
     .side {
       gap: var(--space-4);
-      padding-block-start: calc(var(--head) + var(--space-3));
+      padding-block-start: calc(var(--head) + var(--space-2));
+    }
+
+    .words > * + * {
+      margin-block-start: var(--space-2);
     }
 
     .words .display {
@@ -725,22 +888,35 @@ const say = {
     .words .lead {
       font-size: var(--text);
     }
+
+    /* what one can do with a mode needs the room */
+    .play:not([data-mode='drive']) :is(.lead, .hint) {
+      display: none;
+    }
   }
 
-  /* tall windows: the picture on top, everything else under it */
+  /* Tall windows: the picture on top, the words and the modes on a sheet under it, and all of it fits into the window. As soon
+     as somebody plays, the words make room, and the row of modes stays where it is. */
   @media (max-width: 899px), (max-aspect-ratio: 1/1), (max-height: 500px) {
     .play {
-      display: block;
-      min-block-size: 0;
+      grid-template-rows: minmax(30svh, 1fr) auto;
     }
 
     .picture {
       position: relative;
-      block-size: 46svh;
     }
 
-    .picture::after {
+    .picture::before {
+      display: none;
+    }
+
+    .picture::after,
+    .play:global(.driving) .picture::after {
       background: linear-gradient(rgb(11 10 14 / 55%), transparent 34%);
+    }
+
+    .edge {
+      display: block;
     }
 
     .still {
@@ -756,12 +932,12 @@ const say = {
       inline-size: 100%;
       max-inline-size: 40rem;
       margin-inline: auto;
-      padding: var(--space-5) var(--gutter) var(--space-7);
+      padding-block: var(--space-2) max(calc(var(--torn) + var(--space-1)), env(safe-area-inset-bottom));
       gap: var(--space-4);
     }
 
     .words > * + * {
-      margin-block-start: var(--space-3);
+      margin-block-start: var(--space-2);
     }
 
     .panel {
@@ -771,32 +947,13 @@ const say = {
 
     .half {
       inset-block-start: auto;
-      inset-block-end: var(--space-3);
+      inset-block-end: clamp(28px, 5vw, 44px);
     }
 
-    /* While somebody plays, everything fits into the window: the picture, and the experiments below it. */
+    /* While somebody plays, nothing scrolls: the experiments take what they need, the picture has the rest. */
     .play:global(.busy) {
-      display: grid;
-      grid-template-rows: minmax(38svh, 1fr) auto;
       block-size: 100svh;
-      min-block-size: 560px;
-    }
-
-    .play:global(.busy) .picture {
-      block-size: auto;
-      touch-action: none;
-    }
-
-    .play:global(.busy) .side {
-      padding-block: var(--space-2) max(var(--space-2), env(safe-area-inset-bottom));
-    }
-
-    .play:global(.busy) .tab:not(.drive) {
-      min-block-size: 14.25rem;
-    }
-
-    .play:global(.busy) .drive {
-      min-block-size: 0;
+      min-block-size: 520px;
     }
 
     .play:global(.busy) .go {
@@ -819,8 +976,13 @@ const say = {
       inline-size: var(--control-height);
     }
 
-    .play:global(.busy) .hint {
+    /* the button is with the words about the test */
+    .play[data-mode='blind']:not(:global(.driving)) [data-start] {
       display: none;
+    }
+
+    .before [data-test] {
+      display: inline-flex;
     }
 
     .play:global(.busy) .trouble:not(:empty) {
@@ -835,7 +997,7 @@ const say = {
 
     .score {
       position: absolute;
-      inset: max(var(--space-3), env(safe-area-inset-top)) auto auto var(--gutter);
+      inset: max(var(--space-3), env(safe-area-inset-top)) auto auto max(var(--gutter), env(safe-area-inset-left));
       gap: var(--space-2);
     }
 
@@ -868,27 +1030,40 @@ const say = {
     }
   }
 
-  /* a phone held sideways: first the picture fills the window, with the words on it and the experiments below the edge; once
-     somebody plays, the picture stands beside the experiments. A window that is even narrower belongs to a page zoomed far
-     in, and has no room for both side by side */
+  /* A phone held sideways: the picture always fills the window. The words lie on its left, the modes in the corner at the
+     right, and what one can do with them opens above. A window that is even narrower belongs to a page zoomed far in, and has
+     no room for both side by side. */
   @media (max-height: 500px) and (orientation: landscape) and (min-width: 560px) {
-    .play:not(:global(.busy)) .picture {
-      position: absolute;
-      inset: 0 0 auto;
-      block-size: 100svh;
+    .play {
+      --column: 20.5rem;
+      --left: max(var(--gutter), env(safe-area-inset-left));
+      --right: max(var(--gutter), env(safe-area-inset-right));
+      --words: calc(100vw - var(--right) - var(--column) - var(--space-4));
+      grid-template-rows: minmax(0, 1fr);
+      block-size: calc(100svh + var(--torn));
+      min-block-size: 0;
     }
 
-    .play:not(:global(.busy)) .picture::after {
-      background: linear-gradient(rgb(11 10 14 / 55%), transparent 24%), linear-gradient(90deg, rgb(11 10 14 / 84%), rgb(11 10 14 / 64%) 36%, transparent 62%);
+    .picture {
+      position: absolute;
+    }
+
+    .picture::before {
+      display: block;
+    }
+
+    .picture::after,
+    .play:global(.driving) .picture::after {
+      background: linear-gradient(rgb(11 10 14 / 55%), transparent 24%);
+    }
+
+    .edge {
+      display: none;
     }
 
     /* the wide still again, and what lies straight ahead beside the words */
-    .play:not(:global(.busy)) {
-      --words: calc(var(--gutter) + 0.42 * (100vw - 2 * var(--gutter)));
-    }
-
     @media (max-aspect-ratio: 12/5) {
-      .play:not(:global(.busy)) .still {
+      .still {
         inset-inline: var(--ahead) auto;
         inline-size: auto;
         aspect-ratio: 5 / 2;
@@ -897,52 +1072,144 @@ const say = {
     }
 
     @media (min-aspect-ratio: 12/5) {
-      .play:not(:global(.busy)) .still {
+      .still {
         object-position: 68% 50%;
       }
     }
 
-    .play:not(:global(.busy)) .side {
+    .side {
       display: grid;
-      grid-template-rows: calc(100svh - var(--head)) auto;
-      gap: var(--space-5);
+      grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) var(--column);
+      gap: 0 var(--space-4);
+      block-size: 100svh;
       max-inline-size: none;
-      padding-block-start: var(--head);
+      padding: var(--head) var(--right) var(--space-3) var(--left);
     }
 
-    .play:not(:global(.busy)) :is(.words, .go) {
+    .words {
       grid-area: 1 / 1;
-      align-self: start;
     }
 
-    .play:not(:global(.busy)) .words {
-      max-inline-size: 42%;
-    }
-
-    .play:not(:global(.busy)) .go {
+    .go {
+      grid-area: 2 / 1;
       align-self: end;
-      padding-block-end: var(--space-3);
+      gap: var(--space-2) var(--space-3);
     }
 
-    /* the buttons stay in one row, what is said below them is as wide as the other words */
-    .play:not(:global(.busy)) :is(.hint, .trouble) {
-      padding-inline-end: 58%;
-    }
-
-    .play:not(:global(.busy)) .panel {
-      inline-size: 100%;
-      max-inline-size: 40rem;
-      margin-inline: auto;
+    .panel {
+      grid-area: 1 / 2 / span 2;
+      align-self: end;
+      max-block-size: 100%;
+      margin: 0;
+      overflow-y: auto;
     }
 
     .words .display {
       font-size: var(--display);
     }
 
-    /* the very smallest ones */
-    @media (max-height: 350px) {
+    .half {
+      inset-block-end: calc(var(--torn) + var(--space-3));
+    }
+
+    .play:global(.busy) {
+      block-size: calc(100svh + var(--torn));
+      min-block-size: 0;
+    }
+
+    .play:global(.busy) .side {
+      padding-block-start: calc(var(--control-height) + 2 * var(--space-3));
+    }
+
+    .play:global(.busy) .go {
+      grid-area: auto;
+      inset-inline-end: var(--right);
+    }
+
+    /* everything a little closer, so that the test fits above its row */
+    .tab {
+      padding: var(--space-2) var(--space-2) var(--space-3);
+    }
+
+    .play[data-mode] .tab,
+    .only-warp,
+    .choice,
+    [data-blind='during'] .during,
+    [data-blind='after'] .after {
+      gap: var(--space-2);
+    }
+
+    .question {
+      font-size: var(--text);
+    }
+
+    .found {
+      font-size: var(--text-lg);
+    }
+
+    .after p,
+    .before p,
+    .only-warp > p {
+      font-size: var(--text-sm);
+    }
+
+    .does {
+      display: none;
+    }
+
+    .ours a {
+      font-size: var(--text-xs);
+    }
+
+    [data-late] {
+      min-block-size: 0;
+    }
+
+    /* the words before one drives, the two lines while one does */
+    .play:not(:global(.driving)) .trace,
+    .play:global(.driving) [data-late] {
+      display: none;
+    }
+
+    /* the German words are longer */
+    .tabs:lang(de) label span {
+      padding-inline: var(--space-1);
+      font-size: var(--text-xs);
+    }
+
+    /* the very smallest ones: what doesn't fit above the row runs behind it */
+    @media (max-height: 350px), (max-width: 759px) {
+      .half {
+        inset-block: calc(var(--space-3) + var(--space-2)) auto;
+      }
+
+      .modes {
+        position: sticky;
+        inset-block-end: 0;
+        z-index: 1;
+        background: rgb(19 18 23);
+        box-shadow: 0 var(--space-2) rgb(19 18 23);
+      }
+
       .words .lead {
         display: none;
+      }
+
+      .go .button {
+        min-block-size: var(--control-height);
+        padding: 0 var(--space-4);
+        font-size: var(--text-sm);
+      }
+
+      .round {
+        inline-size: var(--control-height);
+        block-size: var(--control-height);
+      }
+    }
+
+    @media (max-width: 699px) {
+      .go {
+        gap: var(--space-2) var(--space-1);
       }
     }
 
@@ -952,62 +1219,15 @@ const say = {
       }
     }
 
-    @media (max-height: 350px), (max-width: 639px) {
+    @media (max-width: 639px) {
       .play:global(.busy) [data-full] {
         display: none;
       }
     }
-
-    .play:global(.busy) {
-      --sheet: calc(20rem + env(safe-area-inset-left));
-      grid-template: 100svh / var(--sheet) minmax(0, 1fr);
-      min-block-size: 0;
-    }
-
-    .play:global(.busy) .picture {
-      grid-area: 1 / 2;
-    }
-
-    .play:global(.busy) .side {
-      grid-area: 1 / 1;
-      overflow-y: auto;
-      padding: 0 0 0 env(safe-area-inset-left);
-    }
-
-    .play:global(.busy) .panel {
-      flex: 1 0 auto;
-      margin: 0;
-      padding: var(--space-2);
-      border-radius: 0;
-    }
-
-    /* the German words are longer */
-    .tabs:lang(de) span {
-      padding-inline: var(--space-1);
-      font-size: var(--text-xs);
-    }
-
-    .play:global(.busy) .tab.tab {
-      min-block-size: 0;
-      padding-block: var(--space-3) 0;
-      gap: var(--space-2);
-    }
-
-    .play:global(.busy) [data-late] {
-      min-block-size: 0;
-    }
-
-    .play:global(.busy) .trouble:not(:empty) {
-      max-inline-size: calc(100vw - var(--sheet) - 2 * var(--space-3));
-    }
-
-    .score {
-      inset-inline-start: calc(var(--sheet, 0px) + var(--space-4));
-    }
   }
 
   @media (max-width: 380px) {
-    .tabs span {
+    .tabs label span {
       padding-inline: var(--space-1);
       font-size: var(--text-xs);
     }
@@ -1015,7 +1235,7 @@ const say = {
 
   /* the German words are longer */
   @media (max-width: 400px) {
-    .tabs:lang(de) span {
+    .tabs:lang(de) label span {
       padding-inline: 2px;
     }
   }
@@ -1024,11 +1244,14 @@ const say = {
      colors, the two lines keep theirs, on the dark ground they are made for. */
   @media (forced-colors: active) {
     input[type='range'],
+    .slider::after,
+    .ours a::before,
     .scale li::before {
       --ink: CanvasText;
       --muted: GrayText;
       --line-strong: GrayText;
       --focus: CanvasText;
+      --accent: Highlight;
 
       forced-color-adjust: none;
     }

@@ -1,0 +1,86 @@
+---
+/** One of the devices the apps run on, folded from paper (scene/devices.py), by night and by day. With --lit at 1 its
+ *  screen shines, at 0 it is dark. Decorative: the words beside it name the device.
+ *
+ *  Its width is that of the thing itself: the shadow and the light of its screen reach beyond it and take no room. Several
+ *  of them side by side keep their sizes to each other if they get the same --unit. */
+import type { ImageMetadata } from 'astro'
+
+export type Kind = 'pc' | 'phone' | 'tv' | 'lgtv' | 'desktop' | 'handheld' | 'mac' | 'ipad' | 'appletv'
+
+interface Props {
+  kind: Kind
+}
+const { kind } = Astro.props
+const files = import.meta.glob<ImageMetadata>('../assets/devices/*.avif', { eager: true, import: 'default' })
+const pictures = (['night', 'day'] as const).map((light) => {
+  const file = files[`../assets/devices/${kind}-${light}.avif`]
+  if (!file) throw new Error(`src/assets/devices/${kind}-${light}.avif is missing: scene/devices.py makes it`)
+  return { light, file }
+})
+---
+
+<span class:list={['device', kind]} aria-hidden="true">{pictures.map(({ light, file }) => <img class={`by-${light}`} src={file.src} width={file.width} height={file.height} alt="" loading="lazy" decoding="async" />)}</span>
+
+<style>
+  .device {
+    display: block;
+    inline-size: calc(var(--wide) * var(--unit, 130px));
+  }
+
+  /* around the thing the picture has 0.3 units of room on the left and right, 0.16 below and 0.02 above it */
+  img {
+    inline-size: calc(100% * (var(--wide) + 0.6) / var(--wide));
+    max-inline-size: none;
+    margin: calc(-2% / var(--wide)) 0 calc(-16% / var(--wide)) calc(-30% / var(--wide));
+    pointer-events: none;
+    transition:
+      filter var(--duration-slow) var(--ease-standard),
+      opacity var(--duration-slow) var(--ease-standard);
+  }
+
+  .by-night {
+    filter: brightness(calc(0.3 + 0.7 * var(--lit, 1)));
+  }
+
+  .by-day {
+    opacity: calc(0.4 + 0.6 * var(--lit, 1));
+  }
+
+  /* how wide they are, in units (tests/devices.test.ts compares it with the pictures) */
+  .pc {
+    --wide: 0.75;
+  }
+
+  .phone {
+    --wide: 0.905;
+  }
+
+  .tv {
+    --wide: 1.455;
+  }
+
+  .lgtv {
+    --wide: 1.385;
+  }
+
+  .desktop {
+    --wide: 1.115;
+  }
+
+  .handheld {
+    --wide: 1;
+  }
+
+  .mac {
+    --wide: 1.29;
+  }
+
+  .ipad {
+    --wide: 0.91;
+  }
+
+  .appletv {
+    --wide: 1.385;
+  }
+</style>

@@ -5,7 +5,13 @@
 import type { Lang } from '../i18n/routes.ts'
 import { type Visitor, visitor } from './visitor.ts'
 
-export type Result = 'yes' | 'steps' | 'no'
+/** yes: it works, however many steps it takes. way: the answer is a way to go, and its words say which. */
+export type Result = 'yes' | 'way'
+
+/** Where a step is done: at the PC with the games, on the device one plays on, or with both of them at hand. `more` is what
+ *  one can turn on once it runs. */
+export const stages = ['pc', 'device', 'play', 'more'] as const
+export type Stage = (typeof stages)[number]
 
 export interface Choice {
   /** The id of an answer in `cards` (src/data/works.ts). */
@@ -31,21 +37,25 @@ export interface Half {
   verdict?: string | undefined
 }
 
-const words = {
-  works: { en: 'Yes, that works', de: 'Ja, das geht' },
-  steps: { en: 'Yes, step by step', de: 'Ja, Schritt für Schritt' },
-  no: { en: 'No, but there’s another way', de: 'Nein, aber es gibt einen anderen Weg' },
-  look: { en: 'Find your card in two steps', de: 'Finde deine Karte in zwei Schritten' },
-} as const
+const works = { en: 'Yes, that works', de: 'Ja, das geht' } as const
 
-/** The answer to a card and a screen together, in one line. A no comes first, and it names the way that does work. */
+/** The answer to a card and a screen together, in one line. The PC has the first word: a stream begins there. */
 export function together(card: Half, screen: Half, lang: Lang): { result: Result; text: string } {
-  const no = [card, screen].find((half) => half.result === 'no')
-  if (no) return { result: 'no', text: no.verdict ?? words.no[lang] }
-  if (card.id === 'unknown') return { result: 'steps', text: words.look[lang] }
-  const result = card.result === 'steps' || screen.result === 'steps' ? 'steps' : 'yes'
-  // what the screen plays with says more than the chip in the PC
-  return { result, text: screen.verdict ?? card.verdict ?? words[result === 'yes' ? 'works' : 'steps'][lang] }
+  return { result: [card.result, screen.result].includes('way') ? 'way' : 'yes', text: card.verdict ?? screen.verdict ?? works[lang] }
+}
+
+/** One thing to do, as far as its place in the plan needs it: a step in the data or an <li> on the page. */
+export interface Task {
+  at: Stage
+  /** It says how to get Rubylight. */
+  rubylight: boolean
+}
+
+/** The steps of a card and of a screen in one plan, by where they are done. Only one of them says how to get Rubylight. */
+export function plan<Item extends Task>(card: readonly Item[], screen: readonly Item[]): Record<Stage, Item[]> {
+  const all = [...card, ...screen.filter((step) => !(step.rubylight && card.some((other) => other.rubylight)))]
+  const at = (stage: Stage) => all.filter((step) => step.at === stage)
+  return { pc: at('pc'), device: at('device'), play: at('play'), more: at('more') }
 }
 
 /** What an address asks for: ?card=nvidia&screen=fire-tv, or the anchor of an answer. */

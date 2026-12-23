@@ -1,13 +1,18 @@
-/** /play/: the delay, the blind test, Frame Warp's turned picture, and the autopilot that drives until somebody takes over. */
+/** /play/: the delay, the blind test and what it says, Frame Warp's turned picture, the view that keeps the car in a narrow
+ *  picture, and the autopilot that drives until somebody takes over. */
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { end, panel } from '../src/components/play/text.ts'
+import { ready, said } from '../src/data/one.ts'
+import { devices } from '../src/data/works.ts'
 import { Delay } from '../src/engine/delay.ts'
 import { Drive, edge } from '../src/engine/drive.ts'
 import type { Camera } from '../src/engine/game.ts'
 import { type Vec3, dice, dot } from '../src/engine/math.ts'
 import { turn, within } from '../src/engine/warp.ts'
-import { Blind, type Side, levels } from '../src/scripts/play/blind.ts'
+import { aim, place as car, room } from '../src/scripts/play/aim.ts'
+import { Blind, type Side, levels, told } from '../src/scripts/play/blind.ts'
 
 const other = (side: Side): Side => (side === 'a' ? 'b' : 'a')
 
@@ -70,6 +75,84 @@ test('guessing rarely gets anybody to 50 ms', () => {
     if ((blind.result.felt ?? 999) <= 50) lucky++
   }
   assert.ok(lucky / 4000 < 0.1, `${lucky} of 4000`)
+})
+
+/** Every way the test can end: so many delays found, and then not the next one. */
+function endings(): Blind[] {
+  return Array.from({ length: levels.length + 1 }, (_, found) => {
+    const blind = new Blind(dice(found + 1))
+    while (!blind.done) blind.answer(blind.level && levels.indexOf(blind.level as (typeof levels)[number]) < found ? blind.late : other(blind.late))
+    return blind
+  })
+}
+
+test('the page has the right words for every result, in both languages', () => {
+  const results = endings().map(({ result }) => result)
+  assert.deepEqual(results.map(({ felt }) => felt), [null, ...levels])
+  for (const lang of ['en', 'de'] as const) {
+    const { result, none, limit, all, message, messageNone } = panel.blind
+    const words = Object.fromEntries(Object.entries({ result, none, limit, all, message, messageNone }).map(([key, text]) => [key, text[lang]]))
+    const said = results.map((result) => ({ result, words: told(result, words) }))
+    for (const { result: { felt, missed }, words: { found, limit, message } } of said) {
+      for (const text of [found, limit, message]) assert.doesNotMatch(text, /[{}]|null|undefined/, `${lang} ${felt}: ${text}`)
+      // what one noticed stands in the first line and in the invitation, and the line between names the delay that was too small
+      const number = (ms: number | null) => new RegExp(`(^|\\D)${ms}\u00a0ms`)
+      assert.match(found, number(felt ?? missed))
+      assert.match(message, number(felt ?? missed))
+      if (felt !== null && missed !== null) assert.match(limit, number(missed))
+      assert.equal(limit === '', felt === null)
+    }
+    assert.equal(new Set(said.map(({ words }) => words.found)).size, results.length)
+  }
+})
+
+test('the measured time in the game is the one the whole website has', () => {
+  // it stays the smallest number in the test: the point of it would be gone otherwise
+  assert.ok(ready < Math.min(...levels))
+  for (const lang of ['en', 'de'] as const) for (const text of [panel.blind.point[lang], panel.delay.ours[lang]]) assert.ok(text.replaceAll('\u00a0', ' ').includes(said(ready)[lang]), text)
+})
+
+test('the places below the road have their steps on /works/', () => {
+  for (const { asks, screen } of end.places) assert.equal(devices.find(({ id }) => id === asks)?.screen, screen, asks)
+})
+
+test('the picture keeps the car in it, however narrow it is and however fast one changes the lane', () => {
+  for (const reach of [0.4, 0.55, 0.8, 1.2, 1.9]) {
+    // half of the car's back, with the mirrors
+    const half = 1.05 / 5.2 / reach
+    for (let s = 0; s < 9000; s += 137) {
+      for (let x = -4.95; x <= 4.95; x += 0.55) {
+        for (const late of [-1, 0, 1]) {
+          const camera = x * 0.86 + late * 2.2
+          for (const shift of [-0.3, 0, 0.45]) {
+            const at = car({ s, x }, camera, reach) + aim({ s, x }, camera, reach, shift)
+            assert.ok(Math.abs(at) + half <= 0.95, `${at.toFixed(2)} at ${s} m, ${x.toFixed(2)} m aside, reach ${reach}`)
+          }
+        }
+      }
+    }
+  }
+})
+
+test('where the car has room, the road stays where the page wants it', () => {
+  for (const reach of [1.1, 1.5, 2]) {
+    for (let x = -4.95; x <= 4.95; x += 0.55) {
+      const at = car({ s: 400, x }, x * 0.86, reach)
+      for (const shift of [0, 0.1]) if (Math.abs(at + shift) < room(reach) * 0.6) assert.equal(aim({ s: 400, x }, x * 0.86, reach, shift), shift)
+    }
+    assert.equal(aim({ s: 400, x: 0 }, 0, reach, 0.1), 0.1)
+  }
+})
+
+test('the view never jumps, wherever the car goes', () => {
+  for (const reach of [0.4, 0.6, 1.4]) {
+    let before = aim({ s: 100, x: -4.95 }, -4.2, reach, 0)
+    for (let x = -4.95; x <= 4.95; x += 0.01) {
+      const now = aim({ s: 100, x }, x * 0.86, reach, 0)
+      assert.ok(Math.abs(now - before) < 0.02, `${before} to ${now} at ${x.toFixed(2)}`)
+      before = now
+    }
+  }
 })
 
 /** A camera that looks `yaw` to the right and a little down. */

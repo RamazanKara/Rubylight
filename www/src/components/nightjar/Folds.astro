@@ -1,0 +1,19 @@
+---
+/** The faces of the bird, to stand in an <svg viewBox="0 0 64 64">. */
+import { folds } from './bird.ts'
+---
+
+{folds.map(([d, light]) => <path class={`b${light}`} d={d} />)}
+
+<style>
+  .b0 { fill: #800e2c; }
+  .b1 { fill: #920e32; }
+  .b2 { fill: #a70e30; }
+  .b4 { fill: #c61843; }
+  .b5 { fill: #cd133d; }
+  .b6 { fill: #dc2047; }
+  .b7 { fill: #ee2851; }
+  .b8 { fill: #f33556; }
+  .b9 { fill: #f64260; }
+  .b10 { fill: #fe6884; }
+</style>

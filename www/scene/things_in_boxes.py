@@ -1111,6 +1111,126 @@ def pin_lock(t):
     spin([boat], (x, near, 0), math.radians(-18), "Z")
 
 
+def bird(middle, size, t):
+    """The red bird, seen from its side: its near wing still lies on the table at first, and its neck has no head yet."""
+    red = [paper(shade, f"bird {shade}") for shade in ("#d8294a", "#c4213c", "#b11a38")]
+    with group() as made:
+        # the body is a boat of four folds, the tail and the neck are pointed and folded along their back
+        keel, chest, stern, top = (0.0, 0, 0.0), (0.19, 0, 0.12), (-0.19, 0, 0.12), 0.165
+        for k, side in enumerate((-1, 1)):
+            hip = (0.0, side * 0.07, top)
+            poly("body", [keel, chest, hip, stern], [(0, 1, 2), (0, 2, 3)], red[k])
+            poly("tail", [(-0.04, side * 0.006, 0.04), (-0.53, 0, 0.3), (-0.13, side * 0.044, 0.15)], [(0, 1, 2)], red[2 - k])
+            poly("neck", [(0.06, side * 0.006, 0.05), (0.345, 0, 0.5), (0.12, side * 0.044, 0.18)], [(0, 1, 2)], red[k])
+        # the head: the neck's own tip, folded forward and down
+        nod, joint = math.radians(mix(57, -24, t)), Vector((0.3, 0, 0.43))
+        ahead, up = Vector((math.cos(nod), 0, math.sin(nod))), Vector((-math.sin(nod), 0, math.cos(nod)))
+        for k, side in enumerate((-1, 1)):
+            crown = joint + up * 0.044 + Vector((0, side * 0.022, 0))
+            poly("head", [joint - up * 0.026 - ahead * 0.02, joint + ahead * 0.17, crown, joint - ahead * 0.05 + up * 0.02], [(0, 1, 2), (0, 2, 3)], red[2 * k])
+        # the wings are swept back, and each has a fold along its middle
+        for k, (side, angle) in enumerate(((1, 72), (-1, mix(-17, 47, t)))):
+            a = math.radians(angle)
+            out, off = Vector((0, side * math.cos(a), math.sin(a))), Vector((0, side * math.sin(a), -math.cos(a)))
+            root = Vector((0, side * 0.04, top - 0.04))
+            points = [root + Vector((x, 0, 0)) + out * (0.58 * z) + off * fold for x, z, fold in ((0.15, 0, 0), (-0.135, 0, 0), (-0.2, 0.52, 0), (-0.25, 1.0, 0), (0.035, 0.62, 0), (0.0, 0.36, 0.022))]
+            poly("wing", points, [(0, 1, 5), (1, 2, 5), (2, 3, 5), (3, 4, 5), (4, 0, 5)], red[k])
+    place = Matrix.Translation(middle) @ Matrix.Rotation(math.radians(-27), 4, "Z") @ Matrix.Scale(size, 4)
+    for obj in made.objects:
+        obj.data.transform(place)
+    return made.objects
+
+
+def spool(x, y, z, r, high, turns=9):
+    """Red thread, wound round a spool of card."""
+    cone("spool foot", (x, y, z), r * 1.12, r * 1.12, 0.012, white(), 14)
+    way = [(x, y, z + 0.0125 + (high - 0.025) * k / (turns * 2)) for k in range(turns * 2 + 1)]
+    tube("winding", way, [r * (0.86 if k % 2 else 0.8) for k in range(len(way))], 14, paper("#c4213c", "thread"))
+    cone("spool top", (x, y, z + high - 0.012), r * 1.12, r * 1.12, 0.012, white(), 14)
+    cone("spool hole", (x, y, z + high), r * 0.42, r * 0.42, 0.003, dark(), 10)
+
+
+def scissors(x, z, y, size, gap):
+    """A pair of scissors that hangs on the wall by one of its handles, `gap` degrees open."""
+    with group() as made:
+        for k, side in enumerate((-1, 1)):
+            near = y - 0.012 * k
+            with group() as half:
+                blade = [(-0.03, 0.0), (0.03, 0.02), (0.026, -0.2), (0.0, -0.52), (-0.024, -0.42)]
+                raised("blade", [(a * side, b) for a, b in blade], near - 0.01, near, 0.006, white())
+                strip("arm", [(0.0, 0.0), (-0.035 * side, 0.12), (-0.075 * side, 0.2)], 0.034, near - 0.01, near, white(), edge())
+                hoop("handle", (-0.105 * side, near - 0.005, 0.3), 0.088, 0.02, 0.03, white(), 14, 0.0)
+            spin(half.objects, (0, near, 0), math.radians(-gap / 2 * side))
+        limb("screw", (0, y - 0.032, 0), (0, y + 0.002, 0), 0.016, 0.018, dark(), 8)
+    place = Matrix.Translation((x, 0, z)) @ Matrix.Scale(size, 4)
+    for obj in made.objects:
+        obj.data.transform(place)
+    return made.objects
+
+
+def workshop(t):
+    """The bench where all of this is folded: the lamp goes on, and the red bird gets its last fold."""
+    top, near, far = FLOOR + 0.27, 0.2, 0.7
+    # the bench, with a shelf and rolls of paper below it
+    box("bench", (-0.53, near, top - 0.03), (0.53, far, top), white(), core=edge())
+    for side in (-1, 1):
+        for y in (near + 0.03, far - 0.06):
+            box("leg", (side * 0.49 - 0.018, y, FLOOR), (side * 0.49 + 0.018, y + 0.036, top - 0.0305), white(), core=edge())
+    box("shelf", (-0.47, near + 0.07, FLOOR + 0.05), (0.47, far - 0.03, FLOOR + 0.064), white(), core=edge())
+    for k, (x, z, r) in enumerate(((0.2, 0.0, 0.04), (0.29, 0.0, 0.044), (0.385, 0.0, 0.041), (0.245, 0.07, 0.04), (0.34, 0.072, 0.042))):
+        roll = [(x, near + 0.1 + 0.008 * (k % 3), FLOOR + 0.068 + r + z), (x, far - 0.06, FLOOR + 0.068 + r + z)]
+        tube("roll", roll, [r, r], 14, white())
+        limb("roll end", (x, roll[0][1] - 0.001, roll[0][2]), (x, roll[0][1] + 0.002, roll[0][2]), r * 0.62, r * 0.62, dark(), 14)
+    # a sheet hangs over the edge, and what was cut out of it is missing: a moon, a house, a star
+    left, right, low = -0.42, -0.02, top - 0.205
+    moon = [(math.cos(a) * 0.05, math.sin(a) * 0.05) for a in (math.radians(60 + 240 * k / 12) for k in range(13))] + [(0.028 + math.cos(a) * 0.044, math.sin(a) * 0.044) for a in (math.radians(280 - 200 * k / 9) for k in range(10))]
+    house = [(-0.05, -0.05), (0.05, -0.05), (0.05, 0.012), (0.068, 0.012), (0, 0.068), (-0.068, 0.012), (-0.05, 0.012)]
+    star = [p for k in range(5) for p in (circle(0, 0, 0.03, 5, math.pi / 2)[k], circle(0, 0, 0.012, 5, math.pi * 0.7)[k])]
+    mid = (low + top) / 2 - 0.004
+    holes = [[(left + 0.105 + a, mid + b) for a, b in moon], [(left + 0.26 + a, mid - 0.004 + b) for a, b in house], [(left + 0.36 + a, mid + 0.045 + b) for a, b in star]]
+    hem = [(left, low + 0.012), (left + 0.13, low), (left + 0.27, low + 0.01), (right, low - 0.004), (right, top + 0.006), (left, top + 0.006)]
+    pierced("cut sheet", hem, holes, near - 0.008, near - 0.004, white(), edge())
+    flat("cut sheet", [(left, near - 0.006, top + 0.004), (right, near - 0.006, top + 0.004), (right - 0.02, near + 0.2, top + 0.004), (left + 0.015, near + 0.21, top + 0.004)], white(), 0.003)
+    # on the wall: the scissors, a ruler and a shelf with thread
+    back = 0.85
+    for side in (-1, 1):
+        limb("hook", (0.3 + side * 0.085, back - 0.07, 0.86), (0.3 + side * 0.085, back + 0.01, 0.855), 0.008, 0.008, white(), 6)
+    scissors(0.3, 0.72, back - 0.045, 0.52, 34)
+    box("ruler", (0.455, back - 0.012, 0.44), (0.505, back - 0.002, 0.9), white(), core=edge())
+    for k in range(15):
+        z = 0.46 + 0.03 * k
+        box("mark", (0.505 - (0.026 if k % 5 == 0 else 0.015), back - 0.014, z), (0.503, back - 0.0125, z + 0.004), dark())
+    board = 0.72
+    box("board", (-0.53, back - 0.15, board - 0.022), (-0.02, back, board), white(), core=edge())
+    for x in (-0.44, -0.11):
+        sheet("bracket", [(x - 0.008, board - 0.09), (x + 0.008, board - 0.09), (x + 0.008, board - 0.0225), (x - 0.008, board - 0.0225)], back - 0.09, back, white())
+    for x, r, high in ((-0.46, 0.045, 0.12), (-0.345, 0.052, 0.095), (-0.225, 0.045, 0.13), (-0.1, 0.05, 0.1)):
+        spool(x, back - 0.075, board + 0.0005, r, high, 7)
+    # on the bench: the spool in use, whose thread leads over the edge and out of the box
+    spool(-0.43, 0.42, top + 0.0005, 0.06, 0.12, 8)
+    # and the ruby, on a cushion of folded card
+    gem, r = Vector((0.425, 0.4, top + 0.115)), 0.068
+    skin("stand", [[(gem.x + math.cos(a) * q, gem.y + math.sin(a) * q, top + h) for a in (math.tau * k / 8 for k in range(8))] for q, h in ((0.085, 0.001), (0.055, 0.03), (0.075, 0.05), (0.03, 0.042))], white(), caps=True)
+    tips, front = [gem + Vector((0, 0, r * 1.2)), gem - Vector((0, 0, r * 1.2))], [gem + Vector(p) * r for p in ((-1, 0, 0), (0, -0.8, 0), (1, 0, 0), (0, 0.8, 0))]
+    for tip, shine in zip(tips, ((0.85, 0.34, 0.2, 0.2), (0.45, 0.14, 0.1, 0.1))):
+        for k, glow in enumerate(shine):
+            poly("ruby", [tip, front[k], front[(k + 1) % 4]], [(0, 1, 2)], paper("#e0204c", f"ruby {glow}", glow=glow))
+    lamp(gem + Vector((0.02, 0.1, -0.02)), RUBY, 1.6, 0.03)
+    # the lamp stands behind the bird and leans over it
+    foot = Vector((-0.27, 0.6, top))
+    cone("lamp foot", foot, 0.065, 0.05, 0.018, white(), 10)
+    knee, neck = foot + Vector((-0.07, 0, 0.2)), foot + Vector((0.06, -0.06, 0.4))
+    limb("lamp arm", foot + Vector((0, 0, 0.012)), knee, 0.009, 0.009, white(), 6)
+    limb("lamp arm", knee, neck, 0.009, 0.009, white(), 6)
+    way = Vector((0.5, -0.12, -0.8)).normalized()
+    shade = limb("lamp shade", neck - way * 0.03, neck + way * 0.12, 0.035, 0.1, white(), 10, caps=False)
+    limb("bulb", neck + way * 0.05, neck + way * 0.1, 0.026, 0.036, paper(MORNING, "bulb", glow=5.0), 8)
+    beam(neck + way * 0.11, Vector((0.04, 0.38, top)), MORNING, 26, 84, 0.03)
+    lamp(neck + way * 0.13, EVENING, 1.6, 0.03)
+    bird((0.05, 0.37, top + 0.001), 0.66, t)
+    thread(soft([(-0.385, 0.4, top + 0.07), (-0.345, 0.34, top + 0.012), (-0.2, 0.31, top + 0.006), (-0.1, 0.26, top + 0.006), (0.05, 0.19, top + 0.006), (0.09, 0.182, top - 0.03), (0.12, 0.17, 0.16), (0.2, 0.12, FLOOR), (0.38, 0.09, FLOOR), (0.47, 0.03, FLOOR), (0.48, -0.006, FLOOR + 0.002), (0.483, -0.0075, -0.02)]))
+
+
 ALL = [name for name, value in list(globals().items()) if inspect.isfunction(value) and value.__module__ == __name__ and list(inspect.signature(value).parameters) == ["t"]]
 
 if __name__ == "__main__":

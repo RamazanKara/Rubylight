@@ -1,5 +1,7 @@
 ---
-/** Home: the television on the front hill, a phone leaning on it, the last game filling both. */
+/** Home: the television on the front hill, a phone leaning on it, the last game filling both. Then the way to play on the
+ *  device one is holding, so nobody has to look for it. */
+import HereCard from '@/components/downloads/HereCard.astro'
 import type { Lang } from '@/i18n/routes.ts'
 import Frame from './Frame.astro'
 import { words } from './text.ts'
@@ -14,8 +16,8 @@ const t = words[lang].home
 <section class="home" aria-labelledby="home-title">
   <div class="wrap">
     <figure>
-      <Frame shot="tv-home" lang={lang} sizes="(min-width: 1240px) 1120px, 92vw" soon />
-      <div class="phone"><Frame shot="phone-home" lang={lang} sizes="(min-width: 1240px) 190px, (min-width: 700px) 16vw, 42vw" soon /></div>
+      <Frame shot="tv-home" lang={lang} sizes="(min-width: 1240px) 1120px, 92vw" soon large />
+      <div class="phone"><Frame shot="phone-home" lang={lang} sizes="(min-width: 1240px) 190px, (min-width: 700px) 16vw, 42vw" large /></div>
       <figcaption class="fine">{words[lang].pictures.home}</figcaption>
     </figure>
     <div class="text">
@@ -25,6 +27,7 @@ const t = words[lang].home
         <p>{t.more}</p>
       </div>
     </div>
+    <div class="now"><HereCard lang={lang} /></div>
   </div>
 </section>
 
@@ -59,10 +62,14 @@ const t = words[lang].home
     color: var(--ink-2);
   }
 
+  .now {
+    margin-block-start: clamp(48px, 7vw, 104px);
+  }
+
   .text {
     display: grid;
     gap: var(--space-5) var(--space-7);
-    padding-block: clamp(48px, 7vw, 104px) var(--section);
+    padding-block: var(--section);
   }
 
   h2 {
@@ -94,7 +101,7 @@ const t = words[lang].home
 
   @media (min-width: 900px) {
     .text {
-      grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+      grid-template-columns: 1fr minmax(0, 46ch);
     }
   }
 </style>

@@ -11,6 +11,9 @@ import sharp from 'sharp'
 import { at, browser, close, empty, report, save, site, toBuffer } from './camera.mjs'
 import { frames, stylesheet } from './frames.mjs'
 
+/** One picture on its way: what is shown of it, and at which millisecond (src/components/home/pictures.ts says when). */
+const flying = [{ name: 'one-monitor', ms: 0 }, { name: 'one-pieces', ms: 4.3 }, { name: 'one-opening', ms: 6 }, { name: 'one-handheld', ms: 8 }]
+
 const only = process.argv.slice(2)
 const wanted = (name) => !only.length || only.includes(name)
 const folder = at('../src/assets/stills/')
@@ -31,12 +34,12 @@ async function stills() {
     // it draws when it is told to, and otherwise not
     show.stopped = true
     cancelAnimationFrame(show.frame)
-    window.take = ({ stop, region: [left, right, bottom, top], moon, shade, veil }, day, width) => {
+    window.take = ({ stop, view: { eye, pitch }, region: [left, right, bottom, top], moon, shade, veil }, day, width) => {
       const aspect = (top - bottom) / (right - left)
       canvas.style.width = `${width}px`
       canvas.style.height = `${Math.round(width * aspect)}px`
       show.measure()
-      const lens = { span: right - left, x: (left + right) / 2, y: (bottom + top) / 2 }
+      const lens = { eye, pitch, span: right - left, x: (left + right) / 2, y: (bottom + top) / 2 }
       const dressed = (now) => ({ ...now, lens: { ...now.lens, ...lens }, moon, veil: veil ? [...shade, day ? -0.7 : 0.46] : [0, 1, 0] })
       // the live picture's first moment (Show.open)
       Object.assign(show, { drive: new Drive(), time: 0, day, light: null, sun: day })
@@ -58,13 +61,15 @@ async function stills() {
       }
       return canvas.toDataURL('image/png')
     }
-    /** One picture on its way, in pieces, in the middle of nothing (engine/trip.ts). */
-    window.fly = (width, height) => {
+    /** The one picture at this millisecond, in the middle of nothing (engine/trip.ts). */
+    window.fly = (ms, width, height) => {
       canvas.style.width = `${width}px`
       canvas.style.height = `${height}px`
       show.measure()
       Object.assign(show, { light: null })
-      Object.assign(show.trip, { now: 4.3, layout: { ...show.trip.layout, monitor: [0.5, 0.5, 0.66], handheld: [0.5, 0.5, 0.66], ring: [0.34, 0.25] } })
+      // the screens' sizes in a wide window, and both in the middle
+      const { monitor: [, , wide], handheld: [, , small] } = trips.wide
+      Object.assign(show.trip, { now: ms, layout: { ...show.trip.layout, monitor: [0.5, 0.5, 0.66], handheld: [0.5, 0.5, (0.66 * small) / wide], ring: [0.34, 0.25] } })
       show.draw(1 / 60)
       show.trip.now = -1
       return canvas.toDataURL('image/png')
@@ -80,7 +85,7 @@ async function stills() {
       if (frame.name === 'hero-wide' && light === 'night') await sharp(picture, { limitInputPixels: false }).resize({ width: 1440 }).webp({ quality: 78, effort: 6 }).toFile(`${folder}hero-plain.webp`)
     }
   }
-  if (wanted('one')) await save(await page.evaluate(() => window.fly(3200, 2880)), `${folder}one.avif`, 1600)
+  if (wanted('one')) for (const { name, ms } of flying) await save(await page.evaluate((ms) => window.fly(ms, 3200, 2880), ms), `${folder}${name}.avif`, 1600)
   await page.close()
 }
 
@@ -88,7 +93,8 @@ async function stills() {
 async function og() {
   mkdirSync(at('../public/og/'), { recursive: true })
   for (const [lang, path] of [['en', '/'], ['de', '/de/']]) {
-    const page = await browser.newPage({ viewport: { width: 1200, height: 630 }, deviceScaleFactor: 1 })
+    // a German browser is sent from / to /de/
+    const page = await browser.newPage({ viewport: { width: 1200, height: 630 }, deviceScaleFactor: 1, locale: lang === 'en' ? 'en-US' : 'de-DE' })
     await page.goto(site + path)
     await page.waitForSelector('.playing', { timeout: 60_000 })
     await page.addStyleTag({ content: `

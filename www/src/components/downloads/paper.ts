@@ -1,13 +1,4 @@
-/** Shapes the drawings of /pc/ and /download/ share: hills and the octagons that stand for round things. */
-
-/** An octagon around x, y, the way the paper house draws round things. */
-export function round(x: number, y: number, r: number): string {
-  const corner = (i: number) => {
-    const turn = ((i + 0.5) * Math.PI) / 4
-    return `${(x + r * Math.cos(turn)).toFixed(1)} ${(y + r * Math.sin(turn)).toFixed(1)}`
-  }
-  return `M${Array.from({ length: 8 }, (_, i) => corner(i)).join('L')}Z`
-}
+/** The hills of the drawings on /pc/ and /download/. */
 
 /** A soft ridge across `wide` units, closed at `floor`. Every seed gives another one. It goes on a little on both sides, where
  *  its picture has to let it (overflow: visible): a shadow gets pale where its paper ends. */

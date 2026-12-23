@@ -28,6 +28,25 @@ function choose(next: Theme) {
   tell()
 }
 
+let latest: ViewTransition | undefined
+
+/** Words and picture change together: the page as it was fades out while the light on the stage comes up. */
+function turn(next: Theme) {
+  if (!('startViewTransition' in document) || matchMedia('(prefers-reduced-motion: reduce)').matches) return choose(next)
+  root.classList.add('turning')
+  const mine = (latest = document.startViewTransition(() => choose(next)))
+  // a second press ends the first turn, which must not end the second
+  const done = () => {
+    if (mine === latest) root.classList.remove('turning')
+  }
+  mine.finished.then(done, done)
+  // a page that is left at once skips it
+  mine.ready.catch(() => undefined)
+}
+
+/** Day instead of night, or night instead of day. */
+export const flip = () => turn(theme() === 'dark' ? 'light' : 'dark')
+
 /** Takes over what was chosen on another page. */
 function again() {
   try {
@@ -38,13 +57,29 @@ function again() {
   }
 }
 
+/** On paper it is always day, and everything that is folded up is open: a closed answer can't be opened there. */
+function wirePrint() {
+  let was: string | undefined
+  let opened: HTMLDetailsElement[] = []
+  addEventListener('beforeprint', () => {
+    was = root.dataset['theme']
+    root.dataset['theme'] = 'light'
+    opened = [...document.querySelectorAll<HTMLDetailsElement>('main details:not([open])')]
+    for (const part of opened) part.open = true
+  })
+  addEventListener('afterprint', () => {
+    if (was) root.dataset['theme'] = was
+    for (const part of opened) part.open = false
+  })
+}
+
 export function onTheme(call: () => void) {
   document.addEventListener('themechange', call)
 }
 
 export function wireThemeSwitch() {
   for (const button of document.querySelectorAll<HTMLButtonElement>('[data-theme-switch]')) {
-    button.addEventListener('click', () => choose(theme() === 'dark' ? 'light' : 'dark'))
+    button.addEventListener('click', flip)
   }
   system.addEventListener('change', tell)
   // the Back button brings a page as it was left, and a second tab may be open
@@ -54,5 +89,6 @@ export function wireThemeSwitch() {
   addEventListener('storage', (event) => {
     if (event.key === 'theme') again()
   })
+  wirePrint()
   tell()
 }

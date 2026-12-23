@@ -1,446 +1,56 @@
 ---
-/** /features/: the whole list, by area. One can search it and see what there is for the device one plays on. */
-import Box from '@/components/Box.astro'
-import Button from '@/components/Button.astro'
-import Icon from '@/components/Icon.astro'
+/** /features/: everything the two programs can do, as a house of nine areas. One walks through them, or searches the whole list. */
 import PageHead from '@/components/PageHead.astro'
-import { type Area, areas, features, systems } from '@/data/features.ts'
-import { checked } from '@/data/version.ts'
-import { type Lang, to } from '@/i18n/routes.ts'
+import { areas, features } from '@/data/features.ts'
+import type { Lang } from '@/i18n/routes.ts'
 import Page from '@/layouts/Page.astro'
-import { choices, reaches, where, words } from './text.ts'
+import Area from './Area.astro'
+import Bar from './Bar.astro'
+import Cabinet from './Cabinet.astro'
+import End from './End.astro'
+import Signs from './Signs.astro'
+import { words } from './text.ts'
 
 interface Props {
   lang: Lang
 }
 const { lang } = Astro.props
-const count = String(features.length)
-/** The little room beside each area's name. */
-const rooms: Record<Area, string> = {
-  picture: 'own-screen',
-  sound: 'surround',
-  controls: 'dualsense',
-  games: 'library',
-  playing: 'control-center',
-  together: 'invite',
-  away: 'internet',
-  work: 'files',
-  yours: 'steam-accounts',
-}
-const places = [...systems, 'moonlight'] as const
 const card = { src: `/og/features-${lang}.jpg`, alt: words.card[lang] }
 ---
 
 <Page lang={lang} route="features" title={words.tab[lang]} description={words.description[lang]} card={card}>
-  <PageHead title={words.title[lang]} lead={words.lead[lang].replace('{n}', count)} seed={9} low />
-
-  <div class="list" data-features>
-    <div class="tools" data-tools>
-      <div class="wrap">
-        <form role="search" autocomplete="off" hidden data-form>
-          <label class="find"><span class="hush">{words.find[lang]}</span><Icon name="search" /><input type="search" placeholder={words.hint[lang]} data-find /></label>
-          <label class="device"><span>{words.device[lang]}</span><select data-place><option value="">{words.everywhere[lang]}</option>{places.map((place) => <option value={place}>{choices[place][lang]}</option>)}</select></label>
-          <p class="count" aria-live="polite" data-count data-text={words.count[lang]}></p>
-        </form>
-        <nav aria-label={words.areas[lang]}>
-          <ul role="list">{areas.map(({ id, name }) => <li><a href={`#${id}`}>{name[lang]}</a></li>)}</ul>
-        </nav>
-      </div>
-    </div>
-
-    {
-      areas.map((area) => (
-        <section class="wrap area" id={area.id} aria-labelledby={`${area.id}-title`} data-area>
-          <div class="about" data-about-box>
-            <Box name={rooms[area.id]} />
-            <h2 class="headline" id={`${area.id}-title`}>{area.name[lang]}</h2>
-            <p class="lead">{area.lead[lang]}</p>
-          </div>
-          <div class="entries">
-            {features.filter((one) => one.area === area.id).map(({ id, name, text, on, guide, since }) => (
-              <article id={id} data-on={places.filter((place) => reaches(on, place)).join(' ')}>
-                <h3><a href={`/docs/${guide}`} hreflang={lang === 'en' ? undefined : 'en'}>{name[lang]}</a></h3>
-                <p>{text[lang]}</p>
-                <p class="fine">{since === checked.version && <><span class="fresh">{words.fresh[lang].replace('{version}', since)}</span>{' · '}</>}{where(on, lang)}</p>
-              </article>
-            ))}
-          </div>
-        </section>
-      ))
-    }
-
-    <div class="wrap none" data-none hidden>
-      <p class="subhead">{words.none[lang]}</p>
-      <button type="button" class="button" data-all>{words.all[lang]}</button>
-    </div>
+  <PageHead title={words.title[lang]} lead={words.lead[lang].replace('{n}', String(features.length))} seed={9} low>
+    <Cabinet lang={lang} />
+  </PageHead>
+  <Signs />
+  <div class="features" data-features>
+    <Bar lang={lang} />
+    {areas.map((area) => <Area area={area} lang={lang} />)}
   </div>
-
-  <section class="wrap end">
-    <h2 class="headline">{words.end[lang]}</h2>
-    <p class="lead">{words.endLead[lang]}</p>
-    <p class="ways"><Button href={to('pc', lang)} kind="primary" size="large" icon="down" lang={lang}>Rubylight</Button><Button href={to('nightjar', lang)} size="large" lang={lang}>Nightjar</Button></p>
-  </section>
+  <End lang={lang} />
 </Page>
 
 <script>
-  const root = document.querySelector<HTMLElement>('[data-features]')
-  const find = root?.querySelector<HTMLInputElement>('[data-find]')
-  const place = root?.querySelector<HTMLSelectElement>('[data-place]')
-  const count = root?.querySelector<HTMLElement>('[data-count]')
-  const none = root?.querySelector<HTMLElement>('[data-none]')
-  if (root && find && place && count && none) {
-    /** Small letters without accents and signs, so that "hören" is found by "horen", and "Wi-Fi" by "wifi". */
-    const plain = (text: string) => text.toLowerCase().normalize('NFD').replace(/[^\p{L}\p{N}\s]/gu, '')
-    /** Other words for the same thing: each finds what the others find. */
-    const same = [
-      ['gamepad', 'controller'], ['rumble', 'vibration'], ['recording', 'aufnahme', 'clip'], ['clipboard', 'zwischenablage', 'copy', 'kopier'],
-      ['invite', 'einladen', 'friend', 'freund'], ['koop', 'coop'], ['splitscreen', 'split screen', 'geteilter bildschirm'], ['zuhause', 'zu hause'],
-      ['aufwecken', 'wecken'], ['wifi', 'wlan'], ['pip', 'pictureinpicture', 'bildimbild', 'in a corner', 'in der ecke'],
-    ]
-    const entries = [...root.querySelectorAll<HTMLElement>('article')].map((article) => ({
-      article,
-      text: plain(`${article.textContent} ${article.closest('[data-area]')?.querySelector('h2')?.textContent}`),
-      on: (article.dataset['on'] ?? '').split(' '),
-    }))
-    const sections = [...root.querySelectorAll<HTMLElement>('[data-area]')]
-    const names = [...root.querySelectorAll<HTMLAnchorElement>('nav a')]
-    const bar = root.querySelector<HTMLElement>('nav ul')
-
-    const show = () => {
-      const asked = plain(find.value).split(/\s+/).filter(Boolean).map((word) => [word, ...same.filter((group) => group.includes(word)).flat()])
-      let shown = 0
-      for (const { article, text, on } of entries) {
-        const fits = asked.every((words) => words.some((word) => text.includes(word))) && (!place.value || on.includes(place.value))
-        article.hidden = !fits
-        if (fits) shown++
-      }
-      sections.forEach((section) => (section.hidden = !section.querySelector('article:not([hidden])')))
-      names.forEach((name, i) => { if (name.parentElement) name.parentElement.hidden = Boolean(sections[i]?.hidden) })
-      none.hidden = shown > 0
-      root.classList.toggle('asked', asked.length > 0)
-      const all = entries.length
-      count.textContent = asked.length || place.value ? (count.dataset['text'] ?? '').replace('{n}', String(shown)).replace('{all}', String(all)) : ''
-      // somebody who searches from far down in the list sees the first hit, not what comes after the last
-      if (root.getBoundingClientRect().top < 0) root.scrollIntoView({ block: 'start', behavior: 'instant' })
-    }
-    find.addEventListener('input', show)
-    place.addEventListener('change', show)
-    root.querySelector('[data-form]')?.addEventListener('submit', (event) => event.preventDefault())
-    root.querySelector('[data-all]')?.addEventListener('click', () => {
-      find.value = place.value = ''
-      show()
-      find.focus()
-    })
-    const form = root.querySelector<HTMLElement>('[data-form]')
-    if (form) form.hidden = false
-
-    // the area one is in is marked in the bar
-    const mark = new IntersectionObserver((seen) => {
-      for (const { isIntersecting, target } of seen) {
-        const name = names.find((link) => link.hash === `#${target.id}`)
-        if (isIntersecting) {
-          names.forEach((link) => link.removeAttribute('aria-current'))
-          name?.setAttribute('aria-current', 'true')
-          // only the bar moves: scrollIntoView would also take the page back to where the bar comes from
-          if (bar && name) bar.scrollLeft = name.offsetLeft - bar.offsetLeft - (bar.clientWidth - name.offsetWidth) / 2
-        }
-      }
-    }, { rootMargin: '-35% 0px -60%' })
-    sections.forEach((section) => mark.observe(section))
-  }
+  import { stay } from '@/lib/stay.ts'
+  stay()
 </script>
 
 <style>
-  .list {
+  .features {
+    --bar: 60px;
+
     background: var(--bg);
     overflow-anchor: none;
   }
 
-  .tools {
-    position: sticky;
-    inset-block-start: var(--head);
-    z-index: 5;
-    padding-block: var(--space-3);
-    background: color-mix(in srgb, var(--bg) 92%, transparent);
-    backdrop-filter: blur(18px) saturate(1.3);
-    border-block-end: 1px solid var(--line);
+  /* however few the answers are, the bar stays where it is */
+  .features:global(.asked) {
+    min-block-size: 100svh;
   }
 
-  form {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-3) var(--space-4);
-    margin-block-end: var(--space-2);
-  }
-
-  .find {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    flex: 1 1 15rem;
-    max-inline-size: 26rem;
-    min-block-size: var(--control-height);
-    padding-inline: var(--space-3);
-    border-radius: var(--radius);
-    background: var(--control);
-    color: var(--ink);
-  }
-
-  .find:focus-within {
-    outline: var(--focus-width) solid var(--focus);
-    outline-offset: var(--focus-offset);
-  }
-
-  .find input {
-    flex: 1;
-    min-inline-size: 0;
-    min-block-size: var(--control-height);
-    border: 0;
-    background: none;
-    outline: none;
-  }
-
-  .find input::placeholder {
-    color: var(--muted);
-    opacity: 1;
-  }
-
-  .device {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    color: var(--ink);
-  }
-
-  .device select {
-    max-inline-size: 15rem;
-    min-block-size: var(--control-height);
-    padding-inline: var(--space-3);
-    border: 0;
-    border-radius: var(--radius);
-    background: var(--control);
-    color: var(--ink);
-    font-weight: var(--weight-semibold);
-    cursor: pointer;
-  }
-
-  .count {
-    font-size: var(--text-sm);
-  }
-
-  nav ul {
-    display: flex;
-    gap: var(--space-1);
-    margin-inline: calc(-1 * var(--space-3));
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  nav a {
-    display: grid;
-    place-items: center;
-    min-block-size: var(--control-height);
-    padding-inline: var(--space-3);
-    border-radius: var(--radius);
-    color: var(--ink-2);
-    font-weight: var(--weight-medium);
-    text-decoration: none;
-    white-space: nowrap;
-  }
-
-  nav a[aria-current] {
-    background: var(--control);
-    color: var(--ink);
-  }
-
-  .area {
-    display: grid;
-    grid-template-columns: minmax(0, 19rem) minmax(0, 1fr);
-    gap: var(--space-6) clamp(32px, 6vw, 96px);
-    padding-block: clamp(56px, 8vw, 112px);
-    scroll-margin-block-start: 7rem;
-  }
-
-  .area + .area {
-    border-block-start: 1px solid var(--line);
-  }
-
-  .about {
-    position: sticky;
-    inset-block-start: calc(var(--head) + 9.5rem);
-    align-self: start;
-  }
-
-  .about .headline {
-    margin-block-start: var(--space-5);
-    font-size: clamp(1.75rem, 1.4rem + 1.4vw, 2.5rem);
-  }
-
-  .about .lead {
-    margin-block-start: var(--space-3);
-  }
-
-  /* the answers to a search stand close together, without the rooms */
-  .list:global(.asked) .about > :global(.box),
-  .list:global(.asked) .about .lead {
-    display: none;
-  }
-
-  .list:global(.asked) .area {
-    row-gap: var(--space-4);
-    padding-block: var(--space-6);
-  }
-
-  .list:global(.asked) .about {
-    display: block;
-  }
-
-  .list:global(.asked) .about .headline {
-    margin: 0;
-  }
-
-  .entries {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr));
-    gap: var(--space-6) clamp(24px, 3vw, 48px);
-    align-content: start;
-  }
-
-  article {
-    position: relative;
-    scroll-margin-block-start: 11rem;
-  }
-
-  h3 {
-    font-size: var(--text-lg);
-    line-height: var(--leading-snug);
-  }
-
-  article > h3 + p {
-    margin-block-start: var(--space-2);
-  }
-
-  article .fine {
-    margin-block-start: var(--space-2);
-  }
-
-  .fresh {
-    color: var(--ink);
-    font-weight: var(--weight-semibold);
-  }
-
-  /* below the bar, also for somebody who comes back up with the keyboard */
-  h3 a {
-    scroll-margin-block-start: 9rem;
-  }
-
-  /* the whole entry leads there */
-  h3 a::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-  }
-
-  @media (hover: hover) {
-    article:hover h3 a {
-      text-decoration-color: currentColor;
-    }
-  }
-
-  /* somebody was sent to this one */
-  article:target h3 a {
-    text-decoration-color: currentColor;
-    text-decoration-thickness: 2px;
-  }
-
-  .none {
-    padding-block: var(--section);
-  }
-
-  .none .button {
-    margin-block-start: var(--space-4);
-  }
-
-  .end {
-    padding-block: var(--section);
-  }
-
-  .end .lead {
-    max-inline-size: 36rem;
-    margin-block: var(--space-4) var(--space-5);
-  }
-
-  .ways {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-3);
-  }
-
-  @media (max-width: 899px) {
-    .area {
-      grid-template-columns: minmax(0, 1fr);
-    }
-
-    .about {
-      position: static;
-      display: grid;
-      grid-template: auto auto / minmax(0, 38%) minmax(0, 1fr);
-      gap: 0 var(--space-5);
-      align-items: center;
-    }
-
-    .about > :global(.box) {
-      grid-row: 1 / 3;
-    }
-
-    .about .headline {
-      align-self: end;
-      margin: 0;
-    }
-
-    .about .lead {
-      align-self: start;
-      margin-block-start: var(--space-2);
-      font-size: var(--text);
-    }
-  }
-
-  /* where there is little room, only the names of the areas stay at the top */
-  @media (max-width: 899px), (max-height: 760px) {
-    .tools,
-    .tools > .wrap {
-      display: contents;
-    }
-
-    form {
-      margin: var(--space-3) var(--gutter) var(--space-2);
-    }
-
-    nav {
-      position: sticky;
-      inset-block-start: var(--head);
-      z-index: 5;
-      padding: var(--space-1) var(--gutter);
-      background: var(--bg);
-      border-block-end: 1px solid var(--line);
-      transition: inset-block-start var(--duration-slow) var(--ease-standard);
-    }
-
-    .about {
-      position: static;
-    }
-
-    article,
-    .area {
-      scroll-margin-block-start: 2rem;
-    }
-  }
-
-  /* there the header goes away while one scrolls down (Header.astro) */
-  @media (max-width: 899px), (max-height: 540px) {
-    :global(.site-head.away ~ main) nav {
-      inset-block-start: 0;
+  @media (max-width: 56.1875em), (max-height: 540px) {
+    .features {
+      --bar: 52px;
     }
   }
 </style>

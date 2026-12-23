@@ -2,10 +2,13 @@
 
 import { Black } from './black.ts'
 import { Dark } from './dark.ts'
+import { Far, type Hills } from './far.ts'
 import { Gem } from './gem.ts'
 import type { GL } from './gl.ts'
 import { Glow } from './glow.ts'
 import { type Lens, matrix } from './lens.ts'
+import type { Life } from './life.ts'
+import { clamp } from './math.ts'
 import { type Scene, heaven, light } from './mood.ts'
 import { type Pictures, Screens, type Show } from './screens.ts'
 import { type Pose, Sheet } from './sheet.ts'
@@ -18,6 +21,8 @@ export interface Moment extends Scene {
   shows: Record<Screen, Show>
   /** Who is in, from 0 to 1. */
   there: Partial<Record<Guest, number>>
+  /** How heads, ears, tails and hands are turned; without it, they rest. */
+  poses?: Life['poses']
   /** Sheets in the air. */
   sheets: Pose[]
   /** How far the land has gone past the train, in metres. */
@@ -28,6 +33,8 @@ export interface Moment extends Scene {
   turn: number
   /** How far the train has gone into the tunnel, from 0 to 1. */
   tunnel?: number
+  /** What stands on the hills around a lit window far away. */
+  hills?: Hills
   /** The dark in which one picture is followed; it covers the rest. */
   dark?: Darkness
   time: number
@@ -41,6 +48,7 @@ export class World {
   private readonly sheet: Sheet
   private readonly glow: Glow
   private readonly dark: Dark
+  private readonly far: Far
   private readonly black: Black
   private readonly gl: GL
 
@@ -53,11 +61,12 @@ export class World {
     this.sheet = new Sheet(gl)
     this.glow = new Glow(gl)
     this.dark = new Dark(gl)
+    this.far = new Far(gl)
     this.black = new Black(gl)
   }
 
   ready(): boolean {
-    return [this.stage, this.sky, this.screens, this.gem, this.sheet, this.glow, this.dark, this.black].every((part) => part.ready())
+    return [this.stage, this.sky, this.screens, this.gem, this.sheet, this.glow, this.dark, this.far, this.black].every((part) => part.ready())
   }
 
   /** `dt`: how long ago the last picture was, in seconds. */
@@ -88,9 +97,10 @@ export class World {
     for (const pose of now.sheets) this.sheet.draw(view, lens.eye, pose, pictures.game, veil)
     this.screens.draw(view, lens.eye, pictures, now.shows, past, veil)
     this.gem.draw(view, lens.eye, { glow: now.ruby, day: now.day, turn: now.turn, veil }, past)
-    stage.draw(view, lens, light(stage.file.rooms, now), this.glow.texture, now.ride, now.there, veil)
+    stage.draw(view, lens, light(stage.file.rooms, now), this.glow.texture, now.ride, now.there, now.poses ?? {}, veil)
     if (now.tunnel) this.dark.draw(view, lens, now.tunnel, stage.file.views.train.depth + 0.7)
     gl.disable(gl.CULL_FACE)
     this.sky.draw(lens, aspect, heaven(now), veil, now.time)
+    if (now.hills) this.far.draw(view, now.hills, clamp(now.day), veil)
   }
 }

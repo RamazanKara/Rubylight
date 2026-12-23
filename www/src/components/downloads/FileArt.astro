@@ -1,0 +1,211 @@
+---
+/** Step 1: the file as one finds it, with Rubylight's ruby on it, and on a red thread the tag that says who signed it. When
+ *  it comes into view, the pointer double-clicks it once (Pc.astro). */
+import Gem from '@/components/Gem.astro'
+import { signer, type PcText } from './pc-text.ts'
+import Scene from './Scene.astro'
+
+interface Props {
+  t: PcText['open']
+  file: string
+}
+const { t, file } = Astro.props
+const name = signer.split(' ')
+---
+
+<Scene label={t.picture} hour={1}>
+  <div class="desk" data-once>
+    <div class="file">
+      <svg viewBox="0 0 200 244"><path class="sheet" d="M14 4H138L192 58V230a10 10 0 0 1-10 10H18A10 10 0 0 1 8 230V10a6 6 0 0 1 6-6Z"></path><path class="fold" d="M138 4V50a8 8 0 0 0 8 8H192Z"></path></svg>
+      <span class="ruby"><Gem size={104} /></span>
+      <svg class="hand" viewBox="0 0 24 24"><path d="M6 3 19 13.500 12.600 14.200 9.500 20Z"></path></svg>
+    </div>
+    <p class="name" data-part="name">{file}</p>
+    <div class="hanging">
+      <svg viewBox="0 0 150 110"><path d="M2 6C52-12 96 6 88 50 83 76 64 84 57 111"></path></svg>
+      <p class="tag"><span>{t.tag}</span><b>{name.slice(0, 3).join(' ')}<br />{name.slice(3).join(' ')}</b></p>
+    </div>
+  </div>
+</Scene>
+
+<style>
+  .desk {
+    --paper: color-mix(in oklab, #fffdf6 calc(100% * var(--day)), #f3ead7);
+    --shade: color-mix(in oklab, #dcd3cf calc(100% * var(--day)), #cbbcae);
+
+    position: relative;
+    display: grid;
+    justify-items: start;
+    gap: 16px;
+    padding-inline-start: 6%;
+  }
+
+  .file {
+    position: relative;
+    inline-size: 42%;
+    margin-inline-start: 4%;
+    rotate: -2deg;
+  }
+
+  .file > svg:first-child {
+    display: block;
+    inline-size: 100%;
+    overflow: visible;
+    filter: drop-shadow(0 3px 3px rgb(8 5 16 / 18%)) drop-shadow(0 22px 24px rgb(8 5 16 / 42%));
+  }
+
+  .sheet {
+    fill: var(--paper);
+  }
+
+  .fold {
+    fill: var(--shade);
+  }
+
+  .ruby {
+    position: absolute;
+    inset: 16% 0 0;
+    display: grid;
+    place-items: center;
+  }
+
+  .ruby :global(svg) {
+    inline-size: 54%;
+    block-size: auto;
+    filter: drop-shadow(0 8px 10px rgb(120 10 40 / 32%));
+  }
+
+  .hand {
+    position: absolute;
+    inset: 72% auto auto 66%;
+    inline-size: 26%;
+    fill: #fff;
+    stroke: #18161d;
+    stroke-width: 1.2;
+    stroke-linejoin: round;
+    filter: drop-shadow(0 3px 3px rgb(8 5 16 / 40%));
+  }
+
+  .name {
+    padding: 5px 12px 6px;
+    border-radius: 7px;
+    background: var(--panel-raised);
+    box-shadow: var(--sheet);
+    color: var(--ink);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+
+  .hanging {
+    position: absolute;
+    inset: 9% 0 auto auto;
+    inline-size: 57%;
+    transform-origin: 6% 0;
+    filter: drop-shadow(0 12px 12px rgb(8 5 16 / 36%));
+  }
+
+  .hanging > svg {
+    position: relative; /* over the tag, and into its hole */
+    z-index: 1;
+    display: block;
+    inline-size: 52%;
+    overflow: visible;
+    fill: none;
+    stroke: #d8264f;
+    stroke-width: 2.4;
+    stroke-linecap: round;
+    filter: drop-shadow(0 3px 2px rgb(8 5 16 / 34%));
+  }
+
+  .tag {
+    position: relative;
+    inline-size: 86%;
+    margin: -8% 0 0 auto;
+    padding: 14px 16px 16px 40px;
+    background: var(--paper);
+    color: #2f2752;
+    clip-path: polygon(20px 0, 100% 0, 100% 100%, 20px 100%, 0 calc(100% - 22px), 0 22px);
+    line-height: 1.25;
+    rotate: 4deg;
+  }
+
+  /* the hole the thread goes through */
+  .tag::before {
+    content: '';
+    position: absolute;
+    inset: calc(50% - 7px) auto auto 12px;
+    inline-size: 14px;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: #57467e;
+    box-shadow: 0 0 0 3px var(--shade);
+  }
+
+  .tag span {
+    display: block;
+    margin-block-end: 3px;
+    font-size: clamp(12px, 1vw, 14px);
+  }
+
+  .tag b {
+    display: block;
+    color: inherit;
+    font-size: clamp(14px, 1.3vw, 19px);
+    font-weight: var(--weight-bold);
+    letter-spacing: var(--tracking-tight);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    :global(.seen) .hand {
+      animation: come 0.7s var(--ease-standard) both, click 0.34s 0.85s 2;
+    }
+
+    :global(.seen) .file > svg:first-child,
+    :global(.seen) .ruby {
+      animation: give 0.34s 0.85s 2;
+    }
+
+    :global(.seen) .hanging {
+      animation: swing 2.6s 0.95s ease-in-out;
+    }
+  }
+
+  @keyframes come {
+    from {
+      opacity: 0;
+      translate: 90% 70%;
+    }
+  }
+
+  @keyframes click {
+    40% {
+      scale: 0.86;
+    }
+  }
+
+  @keyframes give {
+    40% {
+      scale: 0.965;
+    }
+  }
+
+  @keyframes swing {
+    12% {
+      rotate: 3.4deg;
+    }
+
+    34% {
+      rotate: -2.2deg;
+    }
+
+    58% {
+      rotate: 1.2deg;
+    }
+
+    80% {
+      rotate: -0.5deg;
+    }
+  }
+</style>

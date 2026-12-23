@@ -1,9 +1,12 @@
 ---
-/** Who is behind the two apps, and four things one can check. */
+/** Who is behind the two apps: their workshop, where the red bird gets its last fold, and beside it four things one can
+ *  check for oneself. */
+import Box from '@/components/Box.astro'
 import Icon from '@/components/Icon.astro'
 import { links } from '@/data/links.ts'
 import { guide } from '@/docs/index.ts'
 import { type Lang, to } from '@/i18n/routes.ts'
+import { shared } from '@/i18n/shared.ts'
 import { maker } from './later.ts'
 
 interface Props {
@@ -11,60 +14,206 @@ interface Props {
 }
 const { lang } = Astro.props
 const goes = { source: links.host, credits: to('credits', lang), privacy: to('privacy', lang), hardware: guide('docs/hardware-matrix.md') }
+const away = (address: string) => address.startsWith('http')
+/** The thread falls out of the box, over the sheet's edge and onto the next one; with the words below the box it is short
+ *  and ends beside the headline. */
+const ends = [
+  { size: 'long', box: '0 0 60 200', path: 'M30 0C31 34 12 58 14 92S46 132 40 168S24 184 27 197' },
+  { size: 'short', box: '0 0 60 90', path: 'M30 0C31 24 14 34 17 54S44 66 41 87' },
+]
 ---
 
 <section class="maker section" id="who" aria-labelledby="who-title">
   <div class="wrap">
-    <h2 class="headline" id="who-title">{maker.title[lang]}</h2>
-    <p class="big">{maker.lead[lang]}</p>
-    <ul role="list">
-      {
-        maker.points.map(({ title, text, more, to: where }) => (
-          <li>
-            <h3 class="subhead">{title[lang]}</h3>
-            <p>{text[lang]}</p>
-            <p class="more"><a href={goes[where]} rel={goes[where].startsWith('http') ? 'noopener' : undefined}>{more[lang]}<Icon name={goes[where].startsWith('http') ? 'out' : 'right'} size={16} /></a></p>
-          </li>
-        ))
-      }
-    </ul>
+    <div class="bench">
+      <Box name="workshop" sharp alt={maker.bench[lang]} />
+      {ends.map(({ size, box, path }) => <svg class={`end ${size}`} viewBox={box} aria-hidden="true"><path d={path} /><path class="light" d={path} /></svg>)}
+    </div>
+    <div class="words">
+      <h2 class="headline" id="who-title">{maker.title[lang]}</h2>
+      <p class="lead">{maker.lead[lang]}</p>
+      <ul role="list">
+        {
+          maker.points.map(({ title, text, more, to: where }) => (
+            <li>
+              <h3>{title[lang]}</h3>
+              <p>{text[lang]}</p>
+              <a href={goes[where]} rel={away(goes[where]) ? 'noopener' : undefined}>
+                {more[lang]}
+                <Icon name={away(goes[where]) ? 'out' : 'right'} size={16} />
+                {away(goes[where]) && <span class="hush"> ({shared[lang].leaves})</span>}
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+    </div>
   </div>
 </section>
 
 <style>
   .maker {
-    background: var(--panel);
+    position: relative;
+    z-index: 1; /* its thread hangs over the sheet's edge */
   }
 
-  .big {
-    max-inline-size: 34ch;
-    margin-block: var(--space-5) var(--stack);
-    color: var(--ink);
-    font-size: var(--subhead);
-    font-weight: var(--weight-medium);
-    line-height: 1.35;
-    text-wrap: balance;
-  }
-
-  ul {
+  .wrap {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), 1fr));
-    gap: var(--space-6) var(--space-6);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 38.1%);
+    align-items: center;
+  }
+
+  .bench {
+    --sharp: block;
+    position: relative;
+    margin-inline-end: var(--space-8);
+    box-shadow: var(--sheet-high);
+  }
+
+  .end {
+    position: absolute;
+    inset-block-start: calc(100% - 1px);
+    inset-inline-start: 90.4%;
+    inline-size: 7.4%;
+    max-inline-size: none;
+    translate: -50% 0;
+    overflow: visible;
+    fill: none;
+    stroke: color-mix(in srgb, #ee5069 calc(var(--day) * 100%), #a3142f);
+    stroke-width: 5.500;
+    stroke-linecap: round;
+    pointer-events: none;
+    filter: drop-shadow(0 4px 3px rgb(0 0 0 / 28%));
+  }
+
+  .end .light {
+    stroke: color-mix(in srgb, #ff8a9b calc(var(--day) * 100%), #d32b4b);
+    stroke-width: 1.500;
+    translate: -1px 0;
+  }
+
+  .end.short {
+    display: none;
+  }
+
+  .lead {
+    margin-block: var(--space-4) var(--space-4);
   }
 
   li {
+    position: relative;
     display: grid;
-    grid-template-rows: subgrid;
-    grid-row: span 3;
-    row-gap: var(--space-2);
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--space-4);
+    align-items: baseline;
+    margin-inline: calc(-1 * var(--space-4));
+    padding: var(--space-4);
+    border-radius: var(--radius);
+    transition: background-color var(--duration-fast) var(--ease-standard);
   }
 
-  .more a {
+  /* the lines lie between them, and give way to the one that is pointed at */
+  li::before {
+    content: '';
+    position: absolute;
+    inset: 0 var(--space-4) auto;
+    border-block-start: 1px solid var(--line);
+  }
+
+  h3 {
+    font-size: var(--text-md);
+    line-height: var(--leading-snug);
+  }
+
+  li p {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin-block-start: var(--space-1);
+    font-size: var(--text-sm);
+  }
+
+  a {
     display: inline-flex;
     align-items: center;
     gap: var(--space-1-5);
-    min-block-size: var(--control-height);
-    color: var(--ink);
+    font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  /* all of it can be pressed */
+  a::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: var(--radius);
+  }
+
+  a:focus-visible {
+    outline: none;
+  }
+
+  a:focus-visible::after {
+    outline: var(--focus-width) solid var(--focus);
+    outline-offset: -2px;
+  }
+
+  a :global(.icon) {
+    transition: translate var(--duration-fast) var(--ease-standard);
+  }
+
+  @media (hover: hover) {
+    li:hover {
+      background: var(--control);
+    }
+
+    li:hover::before,
+    li:hover + li::before {
+      opacity: 0;
+    }
+
+    li:hover a :global(.icon) {
+      translate: 2px;
+    }
+  }
+
+  /* a phone held sideways keeps them side by side, or the box would be higher than its window; it stays while one reads */
+  @media (min-width: 700px) and (max-height: 540px) {
+    .bench {
+      position: sticky;
+      inset-block-start: calc(var(--head) + var(--space-3));
+      align-self: start;
+      margin-inline-end: var(--space-6);
+    }
+  }
+
+  @media (max-width: 899px) and (min-height: 541px), (max-width: 699px) {
+    .wrap {
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: var(--space-6);
+    }
+
+    .bench {
+      margin-inline-end: 0;
+    }
+
+    .end.long {
+      display: none;
+    }
+
+    .end.short {
+      display: block;
+    }
+  }
+
+  @media (max-width: 559px), (min-width: 700px) and (max-width: 899px) and (max-height: 540px) {
+    li {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    a {
+      margin-block-start: var(--space-2);
+    }
   }
 </style>

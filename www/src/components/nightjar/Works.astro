@@ -1,5 +1,8 @@
 ---
-/** What Nightjar works with: what every PC gets, what Rubylight adds, and what comes along from Moonlight. */
+/** What Nightjar works with, as two lists on one sheet: what every PC gets, and what Rubylight adds. Where a thing runs is a
+ *  small tag below it. After them, on a computer, what comes along from Moonlight. */
+import { others, pcs } from '@/components/downloads/here.ts'
+import Own from '@/components/downloads/Own.astro'
 import More from '@/components/More.astro'
 import { type Lang, to } from '@/i18n/routes.ts'
 import { words } from './text.ts'
@@ -11,25 +14,32 @@ const { lang } = Astro.props
 const t = words[lang].works
 ---
 
-<section class="works" aria-labelledby="works-title">
+<section class="works" id="works" aria-labelledby="works-title">
   <div class="wrap">
     <h2 class="headline" id="works-title">{t.title}</h2>
-    <div class="two">
-      <div>
-        <h3 class="subhead">{t.any}</h3>
-        <p class="names">{t.anyNames}</p>
+    <div class="both sheet">
+      <div class="part">
+        <div>
+          <h3 class="subhead">{t.any}</h3>
+          <p>{t.anyNames}</p>
+        </div>
         <ul role="list">{t.anyList.map((line) => <li>{line}</li>)}</ul>
       </div>
-      <div>
-        <h3 class="subhead">{t.more}</h3>
-        <ul role="list">{t.moreList.map(([line, condition]) => <li>{line}{condition && <span>{condition}</span>}</li>)}</ul>
-        <p class="on"><More href={to('home', lang)} text={t.rubylight} lang={lang} /></p>
+      <div class="part">
+        <div>
+          <h3 class="subhead">{t.more}</h3>
+          <p>{t.moreNames}</p>
+          <p class="on"><More href={to('pc', lang)} text={t.rubylight} lang={lang} /></p>
+        </div>
+        <ul role="list">{t.moreList.map(([line, where]) => <li>{line}{where && <span class="hush">: </span>}{where && <span class="tag">{where}</span>}</li>)}</ul>
       </div>
     </div>
-    <div class="moonlight sheet">
-      <h3 class="subhead">{t.coming}</h3>
-      <p>{t.comingText} <a href="/docs/nightjar/pairing/#from-moonlight" hreflang={lang === 'en' ? undefined : 'en'}>{t.comingMore}</a></p>
-    </div>
+    <Own who={[...pcs, ...others]}>
+      <div class="moonlight sheet">
+        <h3 class="subhead">{t.coming}</h3>
+        <p>{t.comingText} <a href="/docs/nightjar/pairing/#from-moonlight" hreflang={lang === 'en' ? undefined : 'en'}>{t.comingMore}</a></p>
+      </div>
+    </Own>
   </div>
 </section>
 
@@ -42,43 +52,58 @@ const t = words[lang].works
     max-inline-size: 16ch;
   }
 
-  .two {
-    display: grid;
-    gap: var(--space-7);
+  .both {
     margin-block: var(--stack);
+    padding: clamp(24px, 3.4vw, 48px);
+    border-radius: var(--radius-xl);
   }
 
-  .names {
-    margin-block-start: var(--space-3);
+  .part {
+    display: grid;
+    gap: var(--space-5) var(--space-7);
   }
 
-  ul {
+  .part + .part {
+    margin-block-start: clamp(28px, 3.6vw, 52px);
+    padding-block-start: clamp(28px, 3.6vw, 52px);
+    border-block-start: 1px solid var(--line);
+  }
+
+  .part p {
+    margin-block-start: var(--space-2);
+  }
+
+  .part .on {
     margin-block-start: var(--space-4);
   }
 
+  ul {
+    display: grid;
+    align-content: start;
+    gap: var(--space-4) var(--space-7);
+  }
+
   li {
-    padding-block: var(--space-3);
-    border-block-start: 1px solid var(--line);
     color: var(--ink);
     font-size: var(--text-md);
+    font-weight: var(--weight-semibold);
     line-height: var(--leading-snug);
+    letter-spacing: var(--tracking-tight);
   }
 
-  li span {
+  .tag {
     display: block;
-    margin-block-start: 2px;
     color: var(--muted);
     font-size: var(--text-sm);
-  }
-
-  .on {
-    margin-block-start: var(--space-3);
+    font-weight: var(--weight-regular);
+    letter-spacing: 0;
   }
 
   .moonlight {
     display: grid;
     gap: var(--space-3) var(--space-7);
     padding: clamp(24px, 3.4vw, 48px);
+    border-radius: var(--radius-xl);
   }
 
   .moonlight p {
@@ -86,30 +111,21 @@ const t = words[lang].works
   }
 
   @media (min-width: 900px) {
-    .two {
-      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-      gap: clamp(56px, 8vw, 120px);
-      align-items: start;
+    .part {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr);
     }
 
-    /* The shorter list comes along beside the longer one. */
-    .two > :first-child {
-      position: sticky;
-      inset-block-start: calc(var(--head) + var(--space-5));
+    ul {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .both,
+    .moonlight {
+      margin-inline: calc(-1 * min(clamp(24px, 3.4vw, 48px), var(--gutter) - 12px));
     }
 
     .moonlight {
-      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-      gap: clamp(56px, 8vw, 120px);
-      padding-inline: 0;
-    }
-
-    .moonlight h3 {
-      padding-inline-start: clamp(24px, 3.4vw, 48px);
-    }
-
-    .moonlight p {
-      padding-inline-end: clamp(24px, 3.4vw, 48px);
+      grid-template-columns: 1fr minmax(0, 46ch);
     }
   }
 </style>

@@ -1,0 +1,143 @@
+---
+/** A piece of the paper world behind an area: above it the page's sheet ends in a tear, below it lie the hills, and the last one
+ *  is the page again. It fills its parent, which isolates it. Decorative. */
+import Moon from '@/components/Moon.astro'
+import Sheets from '@/components/Sheets.astro'
+import Torn from '@/components/Torn.astro'
+
+interface Props {
+  /** Which tears and which hills: every number has its own. */
+  seed: number
+  /** The sheet that is the largest, where the words stand: the evening goes on from place to place. */
+  sheet: 'top' | 'high' | 'mid' | 'low'
+  moon?: boolean
+}
+const { seed, sheet, moon = false } = Astro.props
+
+/** A soft ridge as an SVG path across 1440 units. It goes on a little on both sides, or its shadow would get pale there. */
+function hill(base: number, height: number, k: number): string {
+  const y = (x: number) => base - height * (0.5 + 0.34 * Math.sin(x * 0.0046 * (1 + k * 0.24) + seed * 1.9 + k * 2.3) + 0.16 * Math.sin(x * 0.0112 + seed * 2.7 + k))
+  const points = Array.from({ length: 41 }, (_, i) => (i - 2) * 40)
+  const line = points.slice(1).map((x, i) => {
+    const before = points[i] ?? 0
+    return `Q${before} ${y(before).toFixed(1)} ${(before + x) / 2} ${((y(before) + y(x)) / 2).toFixed(1)}`
+  })
+  return `M-80 ${y(-80).toFixed(1)}${line.join('')}L1520 ${y(1520).toFixed(1)}V220H-80Z`
+}
+---
+
+<div class={`land ${sheet}`} aria-hidden="true">
+  <Sheets seed={seed} />
+  {moon && <span class="moon"><Moon /></span>}
+  {[hill(110, 100, 0), hill(160, 90, 1), hill(205, 70, 2)].map((d, i) => <svg class={`hill h${i}`} viewBox="0 0 1440 220" preserveAspectRatio="none"><path d={d} /></svg>)}
+  <span class="grain"></span>
+  <span class="lid"><Torn seed={seed + 0.7} /></span>
+</div>
+
+<style>
+  /* how high the hills are, and how much of each sheet shows above the words or below them. Who stands there keeps clear of it */
+  :global(:is(.scene, .end)) {
+    --hills: clamp(84px, 11vw, 190px);
+    --strip: clamp(20px, 2.4vw, 42px);
+  }
+
+  @media (max-width: 43.6875em) {
+    :global(:is(.scene, .end)) {
+      --hills: 60px;
+      --strip: 14px;
+    }
+  }
+
+  .land {
+    --above: calc(100% - var(--strip) * 1.8);
+    --below: calc(var(--hills) * 1.05);
+    --edge-1: var(--above);
+    --edge-2: calc(var(--below) + var(--strip) * 1.8);
+    --edge-3: var(--below);
+
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    container-type: inline-size;
+    overflow: hidden;
+    background: var(--sky-low);
+  }
+
+  .top {
+    --edge-1: calc(var(--below) + var(--strip) * 3.4);
+  }
+
+  .mid {
+    --edge-2: calc(var(--above) - var(--strip) * 1.7);
+  }
+
+  .low {
+    --edge-2: calc(var(--above) - var(--strip) * 1.5);
+    --edge-3: calc(var(--above) - var(--strip) * 3);
+  }
+
+  .lid {
+    --paper: var(--bg);
+    --tear: clamp(26px, 4vw, 64px);
+
+    position: absolute;
+    inset: 0 0 auto;
+    block-size: 1px;
+    background: var(--bg);
+  }
+
+  .hill {
+    position: absolute;
+    inset: auto 0 -1px;
+    inline-size: 100%;
+    min-inline-size: 960px;
+    block-size: var(--hills);
+    overflow: visible;
+    filter: drop-shadow(0 -3px 5px rgb(0 0 0 / 14%));
+    fill: color-mix(in oklab, var(--bg) var(--mix), var(--sky-low));
+  }
+
+  .h0 {
+    --mix: 32%;
+  }
+
+  .h1 {
+    --mix: 62%;
+  }
+
+  .h2 {
+    --mix: 100%;
+  }
+
+  .moon {
+    position: absolute;
+    inset-block-start: clamp(90px, 9vw, 150px);
+    inset-inline-end: max(6%, calc(50% - 600px));
+    inline-size: clamp(34px, 4vw, 60px);
+    aspect-ratio: 1;
+  }
+
+  .moon::before {
+    content: '';
+    position: absolute;
+    inset: auto auto 96% 41%;
+    inline-size: 1px;
+    block-size: 40vh;
+    background: color-mix(in srgb, var(--orb) 32%, transparent);
+  }
+
+  .grain {
+    position: absolute;
+    inset: 0;
+    background: url('../../assets/paper.webp') 0 0 / 220px;
+    mix-blend-mode: soft-light;
+    opacity: 0.2;
+    mask-image: linear-gradient(#000 calc(100% - 80px), transparent);
+  }
+
+  @media print, (forced-colors: active) {
+    .land {
+      display: none;
+    }
+  }
+</style>

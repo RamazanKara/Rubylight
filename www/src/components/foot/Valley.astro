@@ -1,0 +1,210 @@
+---
+/** The last picture of every page: the PC at home, and somebody far away who plays on it. When one gets here, the bird takes the
+ *  game across the valley, and the light in the cabin goes on. Without scripts, and for people who asked for less movement, it
+ *  is on already. Decorative. The pictures show the paper house itself, seen from behind a friend's cabin. */
+import Bird from '@/components/Bird.astro'
+import cabin from './cabin-night.avif'
+import day from './valley-day.avif'
+import dayLess from './valley-day-less.avif'
+import night from './valley-night.avif'
+import nightLess from './valley-night-less.avif'
+
+interface Props {
+  /** It is morning here, whatever time of day the rest of the page has. */
+  morning?: boolean
+}
+const { morning = false } = Astro.props
+const lights = [{ time: 'day', large: day, less: dayLess }, ...(morning ? [] : [{ time: 'night', large: night, less: nightLess }])]
+---
+
+<div class="valley" aria-hidden="true" data-valley>
+  <div class="view">
+    {
+      lights.map(({ time, large, less }) => (
+        <picture class={morning ? undefined : `by-${time}`}>
+          <source media="(max-width: 700px)" srcset={less.src} width={less.width} height={less.height} />
+          <img class="vista" src={large.src} width={large.width} height={large.height} alt="" loading="lazy" decoding="async" />
+        </picture>
+      ))
+    }
+    {!morning && <img class="dark by-night" src={cabin.src} width={cabin.width} height={cabin.height} alt="" loading="lazy" decoding="async" />}
+    <span class="over"><span class="arc"><span class="bird"><Bird size={64} /></span></span></span>
+  </div>
+</div>
+
+<style>
+  .valley {
+    position: relative;
+    inline-size: 100%;
+    min-block-size: clamp(216px, 170px + 12vw, 360px);
+    aspect-ratio: 4.5;
+    background: var(--line);
+    overflow: clip;
+  }
+
+  /* the whole picture; a small window shows its middle, where both houses are */
+  .view {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 51.6%;
+    block-size: 100%;
+    aspect-ratio: 4.5;
+    translate: -50%;
+    container-type: inline-size;
+  }
+
+  .vista {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    max-inline-size: none;
+    block-size: 100%;
+  }
+
+  @media (min-width: 701px) {
+    .view {
+      inset-inline-start: 50%;
+      min-inline-size: calc(100% + 2px);
+    }
+  }
+
+  /* there the picture ends beside the houses (scene/valley.mjs says where) */
+  @media (max-width: 700px) {
+    .vista {
+      inset-inline-start: 26.667%;
+      inline-size: 46.667%;
+    }
+  }
+
+  /* the cabin before the game has come */
+  .dark {
+    position: absolute;
+    inset: 47% auto auto 33.333%;
+    inline-size: 15.556%;
+    max-inline-size: none;
+    block-size: 46.5%;
+    opacity: 0;
+    transition: opacity 900ms var(--ease-standard);
+  }
+
+  :is(.waiting, .flying) .dark {
+    opacity: 1;
+    transition: none;
+  }
+
+  /* from the attic to the cabin: `over` goes along, `arc` up and down, and the bird itself comes nearer and beats its wings */
+  .over {
+    position: absolute;
+    inset: 30.5% auto auto 58%;
+    visibility: hidden;
+  }
+
+  .arc,
+  .bird {
+    display: block;
+  }
+
+  .bird {
+    inline-size: 2.4cqw;
+    translate: -50% -50%;
+  }
+
+  .bird > :global(svg) {
+    inline-size: 100%;
+    block-size: auto;
+    scale: -1 1;
+  }
+
+  .flying .over {
+    visibility: visible;
+    animation: over 2600ms cubic-bezier(0.4, 0.1, 0.6, 0.9) both;
+  }
+
+  .flying .arc {
+    animation: arc 2600ms both;
+  }
+
+  .flying .bird {
+    animation: nearer 2600ms linear both;
+  }
+
+  .flying .bird > :global(svg) {
+    animation: beat 260ms ease-in-out infinite alternate;
+  }
+
+  @keyframes over {
+    to {
+      translate: -15.8cqw;
+    }
+  }
+
+  @keyframes arc {
+    0% {
+      animation-timing-function: cubic-bezier(0.2, 0.6, 0.5, 1);
+    }
+
+    40% {
+      translate: 0 -2.6cqw;
+      animation-timing-function: cubic-bezier(0.5, 0, 0.75, 0.6);
+    }
+
+    to {
+      translate: 0 10.7cqw;
+    }
+  }
+
+  @keyframes nearer {
+    0% {
+      scale: 0.1;
+      rotate: 18deg;
+      opacity: 0;
+    }
+
+    10% {
+      scale: 0.42;
+      opacity: 1;
+    }
+
+    45% {
+      rotate: 4deg;
+    }
+
+    88% {
+      scale: 1;
+      rotate: -26deg;
+      opacity: 1;
+    }
+
+    to {
+      scale: 0.25;
+      rotate: -34deg;
+      opacity: 0;
+    }
+  }
+
+  @keyframes beat {
+    to {
+      scale: -1 0.7;
+    }
+  }
+</style>
+
+<script>
+  const valley = document.querySelector<HTMLElement>('[data-valley]')
+
+  if (valley && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    valley.classList.add('waiting')
+    new IntersectionObserver(
+      (entries, eye) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return
+        eye.disconnect()
+        const fly = () => valley.classList.replace('waiting', 'flying')
+        const still = [...valley.querySelectorAll<HTMLImageElement>('.vista')].find((image) => image.offsetParent)
+        if (still) still.decode().then(fly, fly)
+        else fly()
+        valley.querySelector('.over')?.addEventListener('animationend', (event) => event.target === event.currentTarget && valley.classList.remove('flying'))
+      },
+      { threshold: 0.75 },
+    ).observe(valley)
+  }
+</script>

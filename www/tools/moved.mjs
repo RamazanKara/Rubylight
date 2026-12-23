@@ -5,7 +5,7 @@
  *  - moved/nightjar is ramazankara.github.io/nightjar/, put online by hand (README.md).
  *  Every page is checked against the finished build, so a page that is renamed later stops here instead of ending in a 404. */
 
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { links } from '../src/data/links.ts'
@@ -28,13 +28,14 @@ const kept = ['docs/b2-slice-delivery', 'docs/code-signing', 'docs/timing-record
 /** Others rely on finding these texts at the old address: Google Play, the code signing service, installers that are out there. */
 const whole = new Set(['docs/privacy.html', 'docs/code-signing-policy.html', 'privacy.html'])
 
-const downloads = { ios: '#iphone', macos: '#mac', verify: '#check' }
+const downloads = { install: '#nightjar', ios: '#iphone', macos: '#mac', verify: '#check' }
+const privacy = { stream: '#network-connections', device: '#what-stays-on-your-device', network: '#network-connections', reports: '#sharing-a-problem-or-crash-report', deletion: '#backups-and-deletion', website: '/privacy/' }
 
 /** For each old page the new address, and where its sections went if they aren't there under the same name.
  * @type {Record<string, Record<string, [string, Record<string, string>?]>>} */
 export const moved = {
   rubylight: {
-    'index.html': ['/', { install: '/download/', nightjar: '/nightjar/', performance: '/#one-picture', workstation: '/#kitchen-table' }],
+    'index.html': ['/', { film: '/#apps', install: '/download/', nightjar: '/nightjar/', performance: '/#one-picture', tour: '/#apps', users: '/#voices', workstation: '/#kitchen-table' }],
     'docs/index.html': ['/docs/'],
     ...Object.fromEntries(guides.split(' ').map((name) => [`docs/${name}.html`, [`/docs/${name}/`]])),
     'rust/index.html': ['/docs/developer-guide/'],
@@ -43,13 +44,13 @@ export const moved = {
     ...Object.fromEntries(kept.map((name) => [`${name}.html`, [`${github}/blob/main/${name}.md`]])),
   },
   nightjar: {
-    'index.html': ['/nightjar/', { setup: '#get' }],
-    'de/index.html': ['/de/nightjar/', { setup: '#get' }],
+    'index.html': ['/nightjar/', { demo: '#center', features: '/features/', setup: '#get' }],
+    'de/index.html': ['/de/nightjar/', { demo: '#center', features: '/de/features/', setup: '#get' }],
     'download.html': ['/download/', downloads],
     'de/download.html': ['/de/download/', downloads],
-    'docs.html': ['/docs/nightjar/'],
+    'docs.html': ['/docs/nightjar/', { contribute: '#contributing', help: '#troubleshooting', play: '#everyday-use', start: '#get-started' }],
     'devices.html': ['/docs/nightjar/devices/'],
-    'privacy.html': ['/docs/nightjar/privacy/'],
+    'privacy.html': ['/docs/nightjar/privacy/', privacy],
   },
 }
 
@@ -63,7 +64,7 @@ const style =
 
 /** Asks whether the new address answers before it sends anybody there, because rubylight.de runs on one small server. */
 const script = (to, sections) =>
-  `const to=${JSON.stringify(to)},moved=${JSON.stringify(sections)};fetch('${home}/health',{mode:'no-cors',cache:'no-store',signal:AbortSignal.timeout?.(6000)}).then(()=>location.replace(moved[location.hash.slice(1)]??to+location.hash),()=>document.documentElement.classList.add('off'))`
+  `const to=${JSON.stringify(to)},moved=${JSON.stringify(sections)};fetch('${home}/health',{cache:'no-store',signal:AbortSignal.timeout?.(6000)}).then(a=>a.ok?location.replace(moved[location.hash.slice(1)]??to+location.hash):Promise.reject()).catch(()=>document.documentElement.classList.add('off'))`
 
 const escaped = (text) => text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;')
 
@@ -131,12 +132,15 @@ export function makeMoved(build, folder) {
     mkdirSync(dirname(join(folder, file)), { recursive: true })
     writeFileSync(join(folder, file), content)
   }
+  /** Each version had a section in the long document and has a page of its own now. */
+  const versions = join(build, 'releases/rubylight')
+  const notes = existsSync(versions) ? Object.fromEntries(readdirSync(versions).map((version) => [`new-in-${version.replaceAll('.', '')}`, `/releases/rubylight/${version}/`])) : {}
   let pages = 0
   for (const [site, list] of Object.entries(moved)) {
     for (const [file, [address, sections = {}]] of Object.entries(list)) {
       const own = address.startsWith('/')
       const source = own ? read(address) : undefined
-      const targets = Object.fromEntries(Object.entries(sections).map(([old, now]) => [old, now.startsWith('#') ? address + now : now]))
+      const targets = Object.fromEntries(Object.entries(file === 'rust/RELEASE_NOTES.html' ? notes : sections).map(([old, now]) => [old, now.startsWith('#') ? address + now : now]))
       for (const target of Object.values(targets)) {
         const [path, id] = target.split('#')
         if (id && !elements(read(path)).some(({ attributes }) => attributes.id === id)) throw new Error(`An old address leads to ${target}, and there is no “${id}” on that page. Correct it in tools/moved.mjs.`)

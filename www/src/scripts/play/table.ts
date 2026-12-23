@@ -4,9 +4,10 @@
 import { Delay } from '@/engine/delay.ts'
 import { type Controls, Drive } from '@/engine/drive.ts'
 import { Game } from '@/engine/game.ts'
-import { clamp } from '@/engine/math.ts'
+import { clamp, follow } from '@/engine/math.ts'
 import { Share, onDensity } from '@/engine/share.ts'
 import { Pane, turn, within } from '@/engine/warp.ts'
+import { aim } from './aim.ts'
 
 /** The most pixels the picture has, for screens large and small. */
 const most = { large: 1920 * 1080, small: 1100 * 900 }
@@ -16,7 +17,7 @@ interface Setting {
   delay: number
   /** Where the part begins that Frame Warp turns: 0 for all of it, 1 for none. */
   from: number
-  /** Where straight ahead is, from -1 to 1. */
+  /** Where straight ahead is, from -1 to 1. The view glides there. */
   shift: number
 }
 
@@ -41,6 +42,12 @@ export class Table {
     this.seen = entry?.isIntersecting ?? true
     this.wake()
   })
+  private readonly calm = matchMedia('(prefers-reduced-motion: reduce)')
+  /** Where the page has straight ahead by now, and where it is in the picture, so that the car stays in it. */
+  private shift: number | null = null
+  private ahead = 0
+  /** How far across the road the camera has followed the car. */
+  private camera = 0
   private frame = 0
   private last = 0
   private seen = true
@@ -70,6 +77,7 @@ export class Table {
     if (table.ended) throw new Error(lost)
     // the same moment the page's still picture shows
     for (let i = 0; i < 60; i++) table.drive.step(1 / 60, null)
+    table.camera = table.drive.x * 0.86
     table.listen()
     return table
   }
@@ -97,6 +105,7 @@ export class Table {
     this.canvas.height = h
     this.game.size(w, h)
     this.draw(0)
+    this.wake() // a picture of another shape is aimed anew
   }
 
   /** The game stands still. Whoever looks around while it does still turns the picture. */
@@ -122,11 +131,23 @@ export class Table {
     this.line.add(now, [hands?.steer ?? 0, hands?.gas ?? 0, hands?.brake ?? 0, this.look?.(dt) ?? 0])
     const [steer = 0, gas = 0, brake = 0] = this.line.read(now - this.set.delay)
     if (!this.still) this.drive.step(dt, hands ? { steer, gas, brake } : null)
+    const there = this.glide(dt)
     this.draw(this.still ? 0 : dt, now, brake)
     this.after?.(now)
-    if (this.still && !this.look) return // one picture is enough; whoever changes something sets `rest` again
+    if (this.still && there && !this.look) return // one picture is enough; whoever changes something sets `rest` again
     // the hands may have let go meanwhile, and that has asked for the next picture already
     this.frame ||= requestAnimationFrame((next) => this.tick(next))
+  }
+
+  /** Lets the view glide to where the page wants it, and answers whether it is there. */
+  private glide(dt: number): boolean {
+    const { drive, game, set } = this
+    if (!this.still) this.camera = follow(this.camera, drive.x * 0.86, 7, dt) // as in engine/game.ts
+    const next = this.calm.matches || this.shift === null ? set.shift : follow(this.shift, set.shift, 4, dt)
+    const there = Math.abs(next - set.shift) < 0.002
+    this.shift = there ? set.shift : next
+    this.ahead = aim(drive, this.camera, game.camera.reach[0], this.shift)
+    return there
   }
 
   private draw(dt: number, now = performance.now(), brake = 0) {
@@ -134,7 +155,7 @@ export class Table {
     const looked = (at: number) => (this.look ? (line.read(at)[3] ?? 0) : 0)
     // the picture that arrives shows where one looked a moment ago
     const then = looked(now - set.delay)
-    game.draw(this.drive, dt, brake, then, set.shift)
+    game.draw(this.drive, dt, brake, then, this.ahead)
     pane.draw(game.texture, turn(game.camera, within(game.camera, looked(now) - then)), set.from, this.canvas.width, this.canvas.height)
   }
 

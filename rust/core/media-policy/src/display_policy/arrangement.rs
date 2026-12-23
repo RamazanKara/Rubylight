@@ -343,14 +343,14 @@ pub struct OnNow {
 
 /// [`switched_back_on`] for displays that can come back as another display. A monitor
 /// the layout switched off can re-read with another EDID on the same connector once its
-/// signal is off, and so come back as another device id: one on the connector (`ports`:
-/// device id and connector, as recorded when the stream laid the displays out) of a
-/// display the layout switched off counts as that display, each time it comes back. Under
-/// the exclusive layout, which has only the streams' displays on, a physical monitor that
-/// was not connected before the stream counts too: Windows can recall a layout with it on,
-/// and primary, once it arrives. Another client's virtual display on its way in still does
-/// not.
-/// Returns the device ids the displays are on under now.
+/// signal is off, and so come back as another device id: one on the connector of a
+/// display the layout switched off counts as that display, each time it comes back.
+/// `ports`: device id and connector of every display connected when the first stream laid
+/// them out, the ones that were off as well. Under the exclusive layout, which has only the
+/// streams' displays on, a physical monitor that is not among them counts too: Windows can
+/// recall a layout with it on, and primary, once it arrives. One that was connected and off
+/// is the user's to switch on, and another client's virtual display on its way in is not
+/// counted. Returns the device ids the displays are on under now.
 pub fn switched_back_on_at(
     arrangement: Arrangement,
     before: &[Node],
@@ -384,7 +384,10 @@ pub fn switched_back_on_at(
                     .any(|n| on_port(on, &n.device_id) && back_on(&n.device_id))
                 || arrangement == Arrangement::Exclusive
                     && on.physical
-                    && !before.iter().any(|b| b.device_id == on.device_id)
+                    && !ports.is_empty()
+                    && !ports
+                        .iter()
+                        .any(|(id, _)| *id == on.device_id || on_port(on, id))
         })
         .map(|on| on.device_id.clone())
         .collect()

@@ -221,6 +221,9 @@ static DUE: AtomicBool = AtomicBool::new(false);
 static WATCHING: AtomicBool = AtomicBool::new(false);
 /// How often that thread looks.
 const WATCH_EVERY: Duration = Duration::from_millis(300);
+/// After its first two minutes: a PC can stay locked all night.
+const WATCH_LATER: Duration = Duration::from_secs(3);
+const QUICK_LOOKS: u32 = 400;
 /// Every this many looks it also checks that a sign-in keyboard is still there to replace.
 const WATCH_KEYBOARD_EVERY: u32 = 20;
 
@@ -254,7 +257,7 @@ fn replace_when_sign_in_in_front(why: &'static str) {
         .spawn(|| {
             let mut looks = 0u32;
             loop {
-                std::thread::sleep(WATCH_EVERY);
+                std::thread::sleep(until_next_look(looks));
                 looks = looks.wrapping_add(1);
                 if !keep_watching(looks) {
                     break;
@@ -264,6 +267,15 @@ fn replace_when_sign_in_in_front(why: &'static str) {
         });
     if spawned.is_err() {
         WATCHING.store(false, Ordering::Release);
+    }
+}
+
+#[cfg(windows)]
+fn until_next_look(looks: u32) -> Duration {
+    if looks < QUICK_LOOKS {
+        WATCH_EVERY
+    } else {
+        WATCH_LATER
     }
 }
 
@@ -694,6 +706,14 @@ pub(super) mod tests {
         let (how, waited, _) = settle(moving().displays, limit());
         assert_eq!(how, Settled::Steady);
         assert!(waited >= STEADY_FOR && waited < WAIT_LIMIT, "{waited:?}");
+    }
+
+    #[test]
+    fn the_watch_looks_less_often_after_two_minutes() {
+        let quick: Duration = (0..QUICK_LOOKS).map(until_next_look).sum();
+        assert_eq!(quick, Duration::from_secs(120));
+        assert_eq!(until_next_look(QUICK_LOOKS), Duration::from_secs(3));
+        assert_eq!(until_next_look(u32::MAX), Duration::from_secs(3));
     }
 
     #[test]

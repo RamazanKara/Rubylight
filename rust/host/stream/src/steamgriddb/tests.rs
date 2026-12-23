@@ -161,7 +161,10 @@ fn changed(f: &Fixture) {
 }
 /// The pause is over, as if its time had passed.
 fn pause_over(f: &Fixture) {
-    with_pace(&f.host, |pace| pace.paused_until = Some(Instant::now()));
+    with_pace(&f.host, |pace| {
+        pace.paused_until = Some(Instant::now());
+        pace.slowed_until = pace.slowed_until.and(pace.paused_until);
+    });
 }
 fn failed_marker(f: &Fixture, uuid: &str) -> PathBuf {
     f.host
@@ -1057,6 +1060,10 @@ fn the_picker_waits_only_when_steamgriddb_asks_for_it() {
     assert!(choices::find_with(&f.host, &http, &search("Prey")).is_err());
     assert!(http.paths().is_empty(), "nothing is asked during the wait");
     pause_over(&f);
+    // An outage right after that wait is an outage, not another wish to wait.
+    with_pace(&f.host, |pace| {
+        pace.paused_until = Some(Instant::now() + UNREACHABLE_WAIT);
+    });
     assert!(choices::find_with(&f.host, &http, &search("Prey")).is_ok());
 }
 

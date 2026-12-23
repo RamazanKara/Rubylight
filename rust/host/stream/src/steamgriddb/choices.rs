@@ -91,10 +91,8 @@ pub fn save(h: &Shared, name: &str, url: &str) -> Result<PathBuf> {
 /// One API request somebody waits for. `None` for a 404: SteamGridDB has nothing there.
 fn ask(h: &Shared, http: &dyn Http, key: &str, url: &str) -> Result<Option<Vec<u8>>> {
     let wait = with_pace(h, |pace| {
-        // A pause without a backoff is not SteamGridDB's wish: the person may try again.
-        (pace.backoff > Duration::ZERO)
-            .then(|| pace.paused_until?.checked_duration_since(Instant::now()))
-            .flatten()
+        // After an outage the passes pause too, but the person may try again.
+        pace.slowed_until?.checked_duration_since(Instant::now())
     });
     if let Some(wait) = wait {
         bail!("{}", later(wait));

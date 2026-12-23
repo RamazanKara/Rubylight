@@ -4,12 +4,30 @@ use super::super::security::{
 };
 use super::super::session::{
     UserLookup, classify_user_token_error, disconnected_desktops, ensure_streaming_session_with,
-    is_console_session_for_virtual_hid_with, reattach_blocker, same_disconnected_owner,
-    should_use_virtual_hid_for_session, user_lookup_change, validate_streaming_session,
+    is_console_session_for_virtual_hid_with, moved_on, reattach_blocker, same_disconnected_owner,
+    served, should_use_virtual_hid_for_session, user_lookup_change, validate_streaming_session,
     verify_disconnected_console_owner,
 };
 use super::super::tokens::own_session_user;
 use super::super::*;
+
+#[test]
+fn only_a_host_the_service_started_for_the_console_sees_it_move_on() {
+    let host = served(Some(2), 2);
+    assert_eq!(host, Some(2));
+    assert!(!moved_on(host, 2), "its own console");
+    assert!(moved_on(host, 3), "another session took the console");
+    assert!(moved_on(host, u32::MAX), "Windows is between two sessions");
+    // Inside Remote Desktop, or one whose session cannot be read: the console never was its own,
+    // and an ordinary end of a stream there is no switch.
+    for (own, console) in [(Some(3), 2), (None, 2), (Some(2), u32::MAX)] {
+        let host = served(own, console);
+        assert_eq!(host, None);
+        assert!(!moved_on(host, 2) && !moved_on(host, 5));
+    }
+    // This test was not started by the service either.
+    assert!(!console_moved_on());
+}
 
 #[test]
 fn users_may_read_but_never_change_a_readable_folder() {

@@ -719,6 +719,10 @@ async fn run_logged(
             butterpollo_stream::usb_doctor::check_driver(&h);
         });
     }
+    // Only this host gets a successor when Windows moves the console to another session.
+    if supervised {
+        butterpollo_win_io::process::serve_console();
+    }
     // Windows ends the host with the session when it shuts down, before the service hears of
     // it: the session's end runs the shutdown below as the service's stop does. Whether Windows
     // also sends the end-session messages at sign-out to this host, which runs with SYSTEM's
@@ -733,7 +737,7 @@ async fn run_logged(
                 close_app = ending.close_app,
                 "Windows is ending the session; the host shuts down and tells its clients"
             );
-            if ending.logoff {
+            if ending.logoff && supervised {
                 // A sign-out, not the PC shutting down: the service starts the next session's
                 // host, so clients that can come back to it hear so.
                 butterpollo_session::session::note_session_switch();
@@ -807,11 +811,8 @@ async fn run_logged(
     // The service stops the host when Windows moves the console to another session (signing
     // in from "I forgot my PIN", switching user): clients that asked hear the host restarts
     // for it, so they come back to the next one and start their game again.
-    if let Ok(own) = butterpollo_win_io::process::current_session() {
-        let console = butterpollo_win_io::process::console_session();
-        if own != console {
-            butterpollo_session::session::note_session_switch();
-        }
+    if butterpollo_win_io::process::console_moved_on() {
+        butterpollo_session::session::note_session_switch();
     }
     if butterpollo_session::session::session_switching() {
         tracing::info!(

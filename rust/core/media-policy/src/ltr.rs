@@ -227,8 +227,8 @@ impl References {
         }
     }
     /// Marks a frame for every slot right after a keyframe, before any other, and repairs nothing
-    /// that was lost until then. For an encoder that would otherwise make room for a new slot with
-    /// commands that a client which lost a frame cannot follow (Quick Sync's H.264).
+    /// that was lost until then. For an encoder that would otherwise make room for a new slot by
+    /// dropping another one (Quick Sync).
     pub fn filling_first(mut self) -> Self {
         self.fill_first = true;
         self

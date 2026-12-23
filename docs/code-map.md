@@ -69,7 +69,7 @@ This table has the areas whose files are named differently, and what their heade
 
 | Area | Start | Good to know |
 | --- | --- | --- |
-| Encoder | `rust/core/media-policy/src/encoder_policy.rs`, `rust/windows/graphics/src/encoder.rs`, `rust/host/stream/src/stream/video/run.rs` | One file and folder per maker beside `encoder.rs`: `amf`, `nvenc`, `qsv`, `pyrowave`. Which GPU: `rust/core/media-policy/src/encoder_gpu.rs`. |
+| Encoder | `rust/core/media-policy/src/encoder_policy.rs`, `rust/windows/graphics/src/encoder.rs`, `rust/host/stream/src/stream/video/run.rs` | One file and folder per maker beside `encoder.rs`: `amf`, `nvenc`, `qsv`, `pyrowave`. Which GPU: `rust/core/media-policy/src/encoder_gpu.rs`. Repairs after a loss without a keyframe: `rust/core/media-policy/src/ltr.rs` with `amf`, or with `qsv/repairs.rs`. |
 | Capture | `rust/core/media-policy/src/capture_policy.rs`, `rust/windows/graphics/src/capture.rs`, `rust/host/stream/src/stream/capture_worker.rs` | One app's window instead of a display: `app_window`. The wait for the first frame: `rust/host/stream/src/stream/video/setup.rs` and `rust/core/media-policy/src/cold_launch.rs`. |
 | Colour, HDR | `rust/core/media-policy/src/hdr.rs`, `rust/windows/graphics/src/gpu_color.rs`, `rust/windows/graphics/src/compute.rs` | Two converters, D3D11 and D3D12, share `color.hlsl`: a change needs both. A display's own HDR values come from `rust/windows/display/src/display/rubylight_vdd.rs`. |
 | Displays | `rust/core/media-policy/src/display_policy.rs`, `rust/windows/display/src/display.rs`, `rust/host/stream/src/display_session.rs` | What a stream changes goes back through `rust/windows/display/src/display_recovery.rs`, after a crash too. |

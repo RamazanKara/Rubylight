@@ -1,12 +1,16 @@
-//! Repairs a loss from an older picture the client still has, instead of with a keyframe.
+//! Repairs a loss in an HEVC stream from an older picture the client still has, instead of with a
+//! keyframe.
 //!
 //! The encoder keeps a few long-term references and is told with every picture which one to
 //! predict from: the picture before, or after a loss a kept one the client decoded. Intel's
-//! runtime may ignore such a wish without a word (its HEVC encoder drops the oldest kept picture
+//! runtime may ignore such a wish without a word (it drops the oldest kept picture
 //! when it is not told to forget one for each new one, and then predicts from a lost one), so
 //! every picture's header is read before it is sent ([`ClientView`]). One the client could not
 //! decode is thrown away and the same picture encoded again as a keyframe, which is what every
 //! loss got before; after the second one this encoder repairs nothing any more.
+//!
+//! H.264 keeps the keyframe: Intel's come out no larger than its other pictures, and in a game the
+//! pictures after one looked better than after a repair (Gen 9.5, 23 December 2026).
 //!
 //! Only for clients that report lost pictures: for all others nothing here runs. How the pictures
 //! are named follows Intel's documentation, "Long-term reference frame" and "Reference list
@@ -16,7 +20,7 @@ use super::{config::Wishes, session::RawFrame};
 use crate::frame_pool;
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::{
-    bitstream::{ClientView, RepairHeaders, Unsupported, h264_reference_recovery_into},
+    bitstream::{ClientView, PictureOrder, Unsupported},
     encoder_policy,
     ltr::{Counter, Plan, References, Repair},
     rtsp::Negotiated,
@@ -26,10 +30,12 @@ use butterpollo_media_policy::{
 /// after it was renewed.
 const KEPT: usize = 3;
 
+const HEVC: u8 = 1;
+
 /// The reference pictures to ask the encoder for, if this client and the settings allow repairs.
 /// `amd_ltr_frames = 0` turns them off here as well.
 pub(super) fn references(stream: &Negotiated, tuning: &Config) -> Option<u32> {
-    if stream.codec > 1 {
+    if stream.codec != HEVC {
         return None;
     }
     let kept = encoder_policy::amf_ltr_frames(tuning, stream).min(KEPT);
@@ -45,7 +51,7 @@ struct Kept {
 
 struct Way {
     references: References,
-    headers: RepairHeaders,
+    headers: PictureOrder,
     view: ClientView,
     /// What each slot holds in the encoder, whether or not the client has it.
     slots: [Option<Kept>; KEPT],
@@ -53,7 +59,6 @@ struct Way {
 
 pub(super) struct Repairs {
     way: Option<Way>,
-    codec: u8,
     next_frame: u64,
     /// Pictures that were not what was asked for.
     wrong: u32,
@@ -81,10 +86,9 @@ pub(super) struct NeedsKeyframe;
 
 impl Repairs {
     /// `references`: how many the encoder has.
-    pub(super) fn new(codec: u8, references: u32) -> Self {
+    pub(super) fn new(references: u32) -> Self {
         let mut repairs = Self {
             way: None,
-            codec,
             next_frame: 1,
             wrong: 0,
             dropped: false,
@@ -100,15 +104,14 @@ impl Repairs {
             if kept < 2 || self.wrong >= 2 {
                 return None;
             }
-            let mut references =
-                References::new(kept, Counter::for_codec(self.codec)).filling_first();
+            let mut references = References::new(kept, Counter::for_codec(HEVC)).filling_first();
             // The rate control holds a repair to the size of any other picture, however old its
             // reference is.
             references.repair_whatever_it_costs();
             Some(Way {
                 references,
-                headers: RepairHeaders::for_codec(self.codec)?,
-                view: ClientView::for_codec(self.codec)?,
+                headers: PictureOrder::default(),
+                view: ClientView::default(),
                 slots: [None; KEPT],
             })
         })();
@@ -163,9 +166,8 @@ impl Repairs {
         }
         let wishes = Wishes {
             from: held(plan.reference).map(|kept| kept.order).or(previous),
-            // H.264 replaces a slot by its number. Told to forget a picture, it would count back to
-            // it with commands that a client which lost one cannot follow.
-            forget: forget.filter(|_| self.codec == 1 && !keyframe),
+            // A keyframe forgets them all.
+            forget: forget.filter(|_| !keyframe),
             keep: plan.mark.map(|slot| (order, slot as u16)),
         };
         let ask = Ask {
@@ -255,7 +257,7 @@ impl Way {
         {
             return Err(Unsupported("the loss is too long ago"));
         }
-        let sent = self.rewritten(plan.skipped, raw, headroom)?;
+        let sent = self.rewritten(&raw.bytes, headroom)?;
         let named = plan.reference.and_then(|slot| self.slots[slot]);
         self.view.picture(
             frame,
@@ -266,29 +268,13 @@ impl Way {
         Ok(sent)
     }
 
-    fn rewritten(
-        &mut self,
-        skipped: u64,
-        raw: &RawFrame,
-        headroom: usize,
-    ) -> Result<Option<Vec<u8>>, Unsupported> {
-        let bytes = &raw.bytes;
-        let changes = match &mut self.headers {
-            RepairHeaders::H264(numbers) => numbers.plan_rewrite(bytes, skipped)? || raw.idr,
-            RepairHeaders::Hevc(order) => {
-                order.leave_out(self.view.lost_orders());
-                order.plan_rewrite(bytes)?
-            }
-        };
-        if !changes {
+    fn rewritten(&mut self, bytes: &[u8], headroom: usize) -> Result<Option<Vec<u8>>, Unsupported> {
+        self.headers.leave_out(self.view.lost_orders());
+        if !self.headers.plan_rewrite(bytes)? {
             return Ok(None);
         }
         let mut sent = frame_pool::take(bytes.len().saturating_add(64 + headroom));
-        match &mut self.headers {
-            RepairHeaders::H264(_) if raw.idr => h264_reference_recovery_into(bytes, &mut sent),
-            RepairHeaders::H264(numbers) => numbers.apply_planned_into(bytes, &mut sent)?,
-            RepairHeaders::Hevc(order) => order.apply_planned_into(bytes, &mut sent)?,
-        }
+        self.headers.apply_planned_into(bytes, &mut sent)?;
         Ok(Some(sent))
     }
 

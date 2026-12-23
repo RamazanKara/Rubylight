@@ -245,6 +245,7 @@ impl ControlPeer {
         };
         use butterpollo_win_io::text_focus::Place;
         let prepare_session = Arc::downgrade(s);
+        let touch_session = Arc::downgrade(s);
         let session = Arc::downgrade(s);
         let failed = session.clone();
         let wake = wake.clone();
@@ -266,6 +267,12 @@ impl ControlPeer {
         });
         let started = butterpollo_win_io::text_focus::FocusWatch::start_with_prepare(
             max_text,
+            // Touch devices ask for the field's place, a desktop and a TV do not.
+            move || {
+                touch_session
+                    .upgrade()
+                    .is_some_and(|s| s.text_input.wants_field_rect())
+            },
             move |focused| {
                 let Some(item) = focused.as_mut() else {
                     return Place::Unwanted;

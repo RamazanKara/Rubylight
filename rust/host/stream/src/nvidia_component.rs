@@ -32,7 +32,7 @@ use std::{
     time::Duration,
 };
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+const VERSION: &str = "8.1.1"; // Test build for #315: the published release's component.
 /// No archive of the component is larger.
 const MAX_ASSET: u64 = 64 * 1024 * 1024;
 

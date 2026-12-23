@@ -21,9 +21,12 @@
     open = $bindable(false),
     theme = 'system',
     ontheme,
+    over,
     onlibrarychanged,
   }: {
     open?: boolean;
+    /** The button a finger opened it with: the field takes its place. */
+    over?: DOMRect;
     /** The console's theme: the palette offers the others. */
     theme?: Theme;
     ontheme?: (theme: Theme) => void;
@@ -310,7 +313,7 @@
   }
 </script>
 
-<Dialog bind:open title="Search" size="md">
+<Dialog bind:open title="Search" size="md" {over}>
   <div class="switcher">
     <div class="field">
       <span class="search-icon"><Icon name="search" size={18} /></span>

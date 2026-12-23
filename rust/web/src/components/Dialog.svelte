@@ -9,6 +9,7 @@
     description,
     size = 'md',
     dismissible = true,
+    over,
     onclose,
     children,
     actions,
@@ -19,6 +20,8 @@
     size?: 'sm' | 'md' | 'lg';
     /** Escape and a click on the backdrop close it. Off while something is saving. */
     dismissible?: boolean;
+    /** Lies over this control instead of in the middle, its first field exactly in the control's place. */
+    over?: DOMRect;
     onclose?: () => void;
     children?: Snippet;
     /** Buttons at the bottom, primary last. */
@@ -54,6 +57,9 @@
 <dialog
   bind:this={element}
   class={size}
+  class:over
+  style:--over-left={over && `${over.left}px`}
+  style:--over-middle={over && `${over.top + over.height / 2}px`}
   aria-labelledby="{id}-title"
   aria-describedby={description ? `${id}-description` : undefined}
   oncancel={cancel}
@@ -64,7 +70,7 @@
 >
   {#if open}
     <div class="content">
-      <header>
+      <header class:visually-hidden={over}>
         <h2 id="{id}-title">{title}</h2>
         {#if description}<p id="{id}-description">{description}</p>{/if}
       </header>
@@ -121,6 +127,28 @@
     flex-wrap: wrap;
     gap: var(--space-2);
     padding-top: var(--space-1);
+  }
+  /* No title in view and no movement: the field stands where the control was from the first frame. */
+  .over {
+    --rim: calc(var(--space-2) + 1px);
+    --over-width: min(var(--dialog-width), 100%);
+    --over-top: max(0px, var(--over-middle) - var(--control-height) / 2 - var(--rim));
+    width: var(--over-width);
+    max-height: calc(100% - var(--over-top));
+    margin: 0;
+    left: clamp(0px, var(--over-left) - var(--rim), 100% - var(--over-width));
+    top: var(--over-top);
+  }
+  .over[open] {
+    animation-name: appear;
+  }
+  .over .content {
+    padding: var(--space-2);
+  }
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
   }
   @keyframes enter {
     from {

@@ -363,10 +363,9 @@ pub(super) fn tell_client_stopping(
     h.record_failure(s);
     // A stream that ends as Windows moves the console to another session (its display goes
     // first, before the service stops the host) hears that the host restarts for it.
-    let reason = s.termination_reason_when(
-        butterpollo_session::session::session_switching()
-            || butterpollo_win_io::process::console_moved_on(),
-    );
+    let switching = butterpollo_session::session::session_switching()
+        || butterpollo_win_io::process::console_moved_on();
+    let reason = s.termination_reason_when(crate::session_return::goodbye(h, s, switching));
     let told = if let Ok(message) = p.encrypt(s, 0x0109, &reason.to_be_bytes()) {
         let peer = host.peer_mut(peer_id);
         let sent = peer

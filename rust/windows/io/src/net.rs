@@ -15,6 +15,7 @@ pub use datagram::{
     send_datagram_pass_outcome, send_datagram_with_wait, set_dont_fragment, wait_readable,
     wait_readable_many, wait_readable_or_wake,
 };
+pub(crate) use interfaces::computer_name;
 pub use interfaces::{
     LanInterface, Link, advertise_addresses, default_gateways, host_name, hyper_v_adapter,
     lan_addresses, lan_interfaces, local_mac, routed_link, routed_link_bps, routed_mtu,

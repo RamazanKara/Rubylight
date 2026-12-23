@@ -4,11 +4,11 @@ use super::super::security::{
 };
 use super::super::session::{
     UserLookup, classify_user_token_error, disconnected_desktops, ensure_streaming_session_with,
-    is_console_session_for_virtual_hid_with, moved_on, reattach_blocker, same_disconnected_owner,
-    served, should_use_virtual_hid_for_session, user_lookup_change, validate_streaming_session,
-    verify_disconnected_console_owner,
+    is_console_session_for_virtual_hid_with, moved_on, owner_of, reattach_blocker,
+    same_disconnected_owner, served, should_use_virtual_hid_for_session, user_lookup_change,
+    validate_streaming_session, verify_disconnected_console_owner,
 };
-use super::super::tokens::own_session_user;
+use super::super::tokens::{own_session_user, token};
 use super::super::*;
 
 #[test]
@@ -27,6 +27,28 @@ fn only_a_host_the_service_started_for_the_console_sees_it_move_on() {
     }
     // This test was not started by the service either.
     assert!(!console_moved_on());
+}
+
+#[test]
+fn a_session_belongs_to_whoever_signed_in_to_it() {
+    use butterpollo_session::session::session_return::Owner;
+    let session = current_session().unwrap();
+    // The host asks as SYSTEM. This test's own token stands in for the one Windows hands it.
+    if !is_system() {
+        assert_eq!(
+            owner_of(session, token()),
+            Owner::Account(own_sid().unwrap())
+        );
+        assert_eq!(own_session_owner(), Owner::Unknown, "only SYSTEM is told");
+    }
+    let refused = |code: WIN32_ERROR| {
+        let error = windows::core::Error::from_hresult(windows::core::HRESULT::from_win32(code.0));
+        owner_of(session, Err(classify_user_token_error(error)))
+    };
+    assert_eq!(refused(ERROR_NO_TOKEN), Owner::Nobody);
+    assert_eq!(refused(ERROR_FILE_NOT_FOUND), Owner::Nobody);
+    assert_eq!(refused(ERROR_ACCESS_DENIED), Owner::Unknown);
+    assert_eq!(session_owner(u32::MAX), Owner::Unknown);
 }
 
 #[test]

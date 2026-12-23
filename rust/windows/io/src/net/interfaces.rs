@@ -5,11 +5,17 @@ use windows::Win32::Networking::WinSock::*;
 
 /// The PC's DNS host name, which Vibepollo shows to clients by default.
 pub fn host_name() -> Option<String> {
-    use windows::Win32::System::SystemInformation::{ComputerNameDnsHostname, GetComputerNameExW};
+    computer_name(windows::Win32::System::SystemInformation::ComputerNameDnsHostname)
+}
+
+pub(crate) fn computer_name(
+    kind: windows::Win32::System::SystemInformation::COMPUTER_NAME_FORMAT,
+) -> Option<String> {
+    use windows::Win32::System::SystemInformation::GetComputerNameExW;
     let mut size = 0u32;
     // SAFETY: A null buffer only queries the required length into the local `size`.
     unsafe {
-        let _ = GetComputerNameExW(ComputerNameDnsHostname, None, &mut size);
+        let _ = GetComputerNameExW(kind, None, &mut size);
     }
     if size == 0 || size > 1024 {
         return None;
@@ -19,7 +25,7 @@ pub fn host_name() -> Option<String> {
     // the call.
     unsafe {
         GetComputerNameExW(
-            ComputerNameDnsHostname,
+            kind,
             Some(windows::core::PWSTR(name.as_mut_ptr())),
             &mut size,
         )

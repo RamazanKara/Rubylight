@@ -437,7 +437,7 @@ fn query_session_protocol(session_id: u32) -> Option<u16> {
     }
 }
 
-fn session_field(session: u32, kind: WTS_INFO_CLASS) -> Option<String> {
+pub(crate) fn session_field(session: u32, kind: WTS_INFO_CLASS) -> Option<String> {
     let mut buffer = PWSTR::null();
     let mut bytes = 0u32;
     // SAFETY: WTS owns the wide string until WTSFreeMemory. Only a

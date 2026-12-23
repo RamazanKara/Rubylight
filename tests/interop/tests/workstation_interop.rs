@@ -225,6 +225,12 @@ impl worker::Services for Child {
         )
     }
 
+    /// The two programs and the dialog of the first, as the real host allows every window of an
+    /// approved program.
+    fn can_stream(&self, _: &host::Attachment, id: u64) -> bool {
+        matches!(id, 42 | 44 | 45)
+    }
+
     fn provisioned(&self) -> Option<(u64, host::setup::WorkstationProvisioning)> {
         Some((
             9,

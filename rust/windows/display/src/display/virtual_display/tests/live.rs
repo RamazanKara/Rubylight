@@ -93,10 +93,8 @@ fn native_virtual_display_that_fails_on_the_copy_queue_comes_back_on_d3d11() -> 
     use butterpollo_media_policy::display_swap_chain::{Choice, Event, Trouble, Why};
     let id = format!("swap-chain-test-{}", std::process::id());
     let create = || {
-        let options = VirtualOptions {
-            swap_chain: Choice::On,
-            ..VirtualOptions::default()
-        };
+        let mut options = VirtualOptions::default();
+        options.swap_chain.choice = Choice::On;
         VirtualDisplay::create_options(&id, 1280, 720, 60_000, options)
     };
     let beat = |display: &mut VirtualDisplay| {

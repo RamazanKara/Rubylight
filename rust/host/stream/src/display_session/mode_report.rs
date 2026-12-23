@@ -1,7 +1,7 @@
 //! Session display mode reporting and user-facing display warnings.
 use super::{AppliedMode, RequestedMode};
 use anyhow::Result;
-use butterpollo_media_policy::display_swap_chain::{Decision, Why};
+use butterpollo_media_policy::display_swap_chain::Decision;
 use butterpollo_session::session::Warnings;
 use std::sync::{Arc, Mutex};
 
@@ -115,11 +115,8 @@ impl ModeReportState {
             Some(trouble) => self.warnings.set("display_swap_chain", trouble.warning()),
             None => self.warnings.clear("display_swap_chain"),
         }
-        // With the setting off, the display is as it always was: nothing to say.
-        let quiet = self
-            .swap_chain
-            .filter(|chosen| trouble.is_none() && chosen.why != Why::SetOff);
-        let note = quiet.map(|chosen| chosen.sentence().into());
+        let quiet = self.swap_chain.as_ref().filter(|_| trouble.is_none());
+        let note = quiet.map(Decision::sentence);
         self.warnings.note("display_swap_chain", note);
     }
 }

@@ -705,7 +705,7 @@
     "amd_realtime_gpu_priority": "リアルタイム GPU 優先度",
     "amd_realtime_gpu_priority_desc": "AMD GPU でリアルタイム WDDM プロセス優先度とグローバル リアルタイム D3D12/Vulkan キューを要求します。既定ではオフ（高優先度）です。",
     "virtual_display_d3d12": "仮想ディスプレイの D3D12 コピーキュー",
-    "virtual_display_d3d12_desc": "ゲームがグラフィックカードをフルに使っている間、ストリームをより滑らかに保てることがあります。負荷の軽いゲームやデスクトップでは、1 フレームごとに最大 0.5 ミリ秒、4K HDR では約 1 ミリ秒長くかかります。",
+    "virtual_display_d3d12_desc": "ゲームがグラフィックカードをフルに使っている間も、ストリームを滑らかに保ちます。仮想ディスプレイのストリームがカクつく、または真っ黒のままになる場合を除き、「自動」のままにしてください。",
     "back_button_timeout": "ホーム/ガイドボタンエミュレーションのタイムアウト",
     "back_button_timeout_desc": "Back/Selectボタンが指定されたミリ秒の間押し続けられると、Home/Guideボタン押下がエミュレートされる。値＜0（デフォルト）に設定すると、Back/Selectボタンを押し続けてもHome/Guideボタンはエミュレートされない。",
     "background_mode": "バックグラウンドゲームモード",

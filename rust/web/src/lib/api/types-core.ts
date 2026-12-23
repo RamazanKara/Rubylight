@@ -166,7 +166,8 @@ export interface Metadata {
     displays: CaptureDisplay[] | null;
     error: string | null;
   };
-  virtual_display: { capable: boolean; ready: boolean; reason: string; protocol: string };
+  /** `d3d12.note`: what Automatic does here with `virtual_display_d3d12`. Absent without the driver and from older hosts. */
+  virtual_display: { capable: boolean; ready: boolean; reason: string; protocol: string; d3d12?: { note: string } };
   gpus: Gpu[] | null;
   gpu_error: string | null;
   audio_sinks: AudioEndpoint[] | null;

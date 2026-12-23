@@ -1158,18 +1158,24 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
   assert.equal(parts.length, 281);
 });
 
-test('D3D12 copy-queue virtual display defaults off, is advanced, overridable, and warns when enabled', () => {
+test('D3D12 copy queue for virtual displays is Automatic, keeps a saved switch and warns only when On', () => {
   const { VIRTUAL_DISPLAY_OS } = types;
   const setting = settings.get('virtual_display_d3d12');
   assert.ok(setting);
-  assert.equal(setting.default, false);
+  assert.equal(setting.default, 'auto');
   assert.equal(setting.advanced, true);
-  assert.equal(setting.control.kind, 'toggle');
+  assert.deepEqual(setting.control.options.map((option) => [option.value, option.label]), [['auto', 'Automatic'], ['enabled', 'On'], ['disabled', 'Off']]);
   assert.deepEqual([setting.category, setting.group], ['display', 'Streamed display']);
   assert.equal(setting.visibleWhen({ [VIRTUAL_DISPLAY_OS]: false }), false);
   assert.equal(setting.visibleWhen({ [VIRTUAL_DISPLAY_OS]: true }), true);
-  assert.equal(setting.cautionWhen({ virtual_display_d3d12: false }), undefined);
-  assert.match(setting.cautionWhen({ virtual_display_d3d12: true }), /RX 9070 XT/);
+  // What a host of 8.1.0 saved: a switch.
+  for (const [saved, shown] of [[true, 'enabled'], ['true', 'enabled'], [false, 'disabled'], ['false', 'disabled'], ['auto', 'auto'], [undefined, 'auto']]) {
+    const value = values.normalise(setting, saved ?? setting.default);
+    assert.equal(value, shown, String(saved));
+    const caution = setting.cautionWhen({ virtual_display_d3d12: value });
+    if (shown === 'enabled') assert.match(caution, /RX 9070 XT/);
+    else assert.equal(caution, undefined, String(saved));
+  }
 });
 
 test('a Steam account is off by default, chosen from the PC\'s own and set per device or game', () => {

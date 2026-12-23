@@ -103,7 +103,7 @@ pub struct Property {
     pub value: Value,
     pub required: bool,
 }
-fn tristate(config: &Config, key: &str, default: Option<bool>) -> Option<bool> {
+pub(crate) fn tristate(config: &Config, key: &str, default: Option<bool>) -> Option<bool> {
     match unquote(config.get(key, "").trim()) {
         "" => default,
         "auto" => None,

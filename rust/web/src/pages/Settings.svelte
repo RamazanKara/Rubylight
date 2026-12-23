@@ -548,6 +548,9 @@
   {/if}
   {@const left = leftOut(session.metadata, setting.key)}
   {#if left}<LeftOutNote check={left} />{/if}
+  {#if setting.key === 'virtual_display_d3d12' && model.value === 'auto' && session.metadata?.virtual_display.d3d12}
+    <p class="host-note" data-host-note>{session.metadata.virtual_display.d3d12.note}</p>
+  {/if}
   {#if setting.key === 'mcp_troubleshooting_enabled' && flagOn(values, 'mcp_troubleshooting_enabled', false)}
     <AssistantCard unsaved={pending.has('mcp_troubleshooting_enabled')} />
   {/if}
@@ -782,6 +785,11 @@
     scroll-margin-top: calc(var(--sticky-top, 0px) + var(--space-4));
   }
   .content:focus { outline: none; }
+  .host-note {
+    padding: 0 var(--inset) var(--space-4);
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
   /* Keep the tab's sections within a single line under the phone header. */
   .contents {
     position: sticky;

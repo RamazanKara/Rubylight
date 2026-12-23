@@ -414,11 +414,16 @@ fn hardware_inventory(
     // lock to clear the cache. Two callers may inventory at once; the later
     // store wins.
     let _com = butterpollo_win_graphics::capture::ComGuard::new()?;
-    let virtual_display = butterpollo_win_display::display::virtual_display_status();
+    let mut virtual_display = butterpollo_win_display::display::virtual_display_status();
     let audio = butterpollo_win_io::audio_route::endpoints();
     let gpus = gpu_inventory();
     let displays = display_inventory();
     let config = shared.config.read().unwrap().clone();
+    // What Automatic does here with `virtual_display_d3d12`, which only this PC can say.
+    if let (Some(driver), Ok(gpus)) = (virtual_display["d3d12_swap_chain"].as_bool(), &gpus) {
+        let note = butterpollo_stream::win_bridge::automatic_swap_chain(&config, gpus, driver);
+        virtual_display["d3d12"] = json!({ "note": note });
+    }
     let lan_addresses = butterpollo_stream::network::device_addresses(&config).unwrap_or_default();
     let inventory = json!({
         "_hardware_inventory": true,

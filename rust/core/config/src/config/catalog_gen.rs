@@ -599,6 +599,7 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     {
         bail!("nvenc_min_qp_av1 must be between 0 and 255");
     }
+    check_tristate("virtual_display_d3d12")?;
     if changed("dd_paused_virtual_display_timeout_secs")
         && !parse_integer(&next.values["dd_paused_virtual_display_timeout_secs"])
             .is_some_and(|n| (0..=9223372036854775807).contains(&n))

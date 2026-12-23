@@ -705,7 +705,7 @@
     "amd_realtime_gpu_priority": "实时 GPU 优先级",
     "amd_realtime_gpu_priority_desc": "在 AMD GPU 上请求实时 WDDM 进程优先级和全局实时 D3D12/Vulkan 队列。默认关闭（高优先级）。",
     "virtual_display_d3d12": "虚拟显示器的 D3D12 复制队列",
-    "virtual_display_d3d12_desc": "游戏占满显卡时，可以让串流更流畅。在负载较轻的游戏和桌面上，每帧最多多花半毫秒，4K HDR 下约一毫秒。",
+    "virtual_display_d3d12_desc": "游戏占满显卡时，让串流更流畅。除非使用虚拟显示器的串流卡顿或一直黑屏，否则请保持“自动”。",
     "back_button_timeout": "主页/导航按钮模拟超时",
     "back_button_timeout_desc": "如果按住“返回/选择”按钮达指定的毫秒数，将模拟按下“主页/导航”按钮。如果设置值小于 0（默认值），则按住“返回/选择”按钮不会模拟按下“主页/导航”按钮。",
     "background_mode": "后台游戏模式",

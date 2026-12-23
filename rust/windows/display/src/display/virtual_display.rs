@@ -32,7 +32,7 @@ use presence::{
 };
 pub use resize::{ScaleRule, SizeChange};
 use swap_chain::SwapChain;
-pub use swap_chain::report_swap_chain;
+pub use swap_chain::{CardList, SwapChainOptions, automatic_swap_chain, report_swap_chain};
 
 mod driver;
 mod lease;
@@ -120,8 +120,8 @@ impl VirtualDisplay {
         // Before the display joins the desktop and Windows rescales the others.
         let mut dpi_baseline = crate::display_recovery::DpiBaseline::acquire();
         let id = butterpollo_media_policy::display_policy::virtual_display_id(stable_id);
-        apply_render_adapter(&driver, &options);
-        let swap_chain = SwapChain::choose(id, &driver, &options);
+        let accepted = apply_render_adapter(&driver, &options);
+        let swap_chain = SwapChain::choose(id, &driver, &options, accepted);
         // A previous host's display can survive a session handover until its
         // removal completes or its heartbeat expires. Keep the same identity.
         let (result, startup_protection) = retry_busy(
@@ -708,8 +708,8 @@ impl VirtualDisplay {
         // A restarted driver has forgotten the render adapter, and the GPU
         // may be back under another LUID.
         self.refresh_render_adapter();
-        apply_render_adapter(&self.driver, &self.options);
-        let swap_chain = SwapChain::choose(self.id, &self.driver, &self.options);
+        let accepted = apply_render_adapter(&self.driver, &self.options);
+        let swap_chain = SwapChain::choose(self.id, &self.driver, &self.options, accepted);
         let protection = match hotplug::Protection::capture() {
             Ok(protection) => protection,
             Err(error) => {

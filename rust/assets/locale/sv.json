@@ -705,7 +705,7 @@
     "amd_realtime_gpu_priority": "Realtidsprioritet för GPU",
     "amd_realtime_gpu_priority_desc": "Begär WDDM-processprioritet i realtid och globala realtidsköer för D3D12/Vulkan på AMD-GPU:er. Av som standard (hög prioritet).",
     "virtual_display_d3d12": "D3D12-kopieringskö för virtuella skärmar",
-    "virtual_display_d3d12_desc": "Kan hålla en ström jämnare medan ett spel använder hela grafikkortet. I lättare spel och på skrivbordet tar varje bild upp till en halv millisekund längre, i 4K HDR ungefär en.",
+    "virtual_display_d3d12_desc": "Håller en ström jämnare medan ett spel använder hela grafikkortet. Låt den stå på Automatiskt om inte strömmar med en virtuell skärm hackar eller förblir svarta.",
     "back_button_timeout": "Hem/Guide Knapp Emulation Timeout",
     "back_button_timeout_desc": "Om knappen Bakåt/Select hålls ned för det angivna antalet millisekunder, emuleras en Hem/Guide knapptryckning. Om satt till ett värde < 0 (standard) kommer inte knappen Hem/Guide att efterliknas knappen.",
     "background_mode": "Läge för spel i bakgrunden",

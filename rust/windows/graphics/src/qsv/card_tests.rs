@@ -138,6 +138,7 @@ fn a_refusal_ends_in_main_memory(gpu: &Device, name: &str) -> Result<()> {
     for mode in [
         Mode::CardAtQuery,
         Mode::CardAtInit,
+        Mode::CardShortOfMemory,
         Mode::CardAtPicture,
         Mode::CardNotRead,
     ] {
@@ -153,7 +154,8 @@ fn a_refusal_ends_in_main_memory(gpu: &Device, name: &str) -> Result<()> {
         assert_eq!(read.len(), 3, "{mode:?}");
         assert!(read.iter().all(|seen| seen.memory == Memory::Main));
         assert_eq!(opened(), [Memory::Card, Memory::Main], "{mode:?}");
-        // What was refused stays so. A failure with a picture may pass: it is tried once more.
+        // What was refused stays so. A failure with a picture or too little memory may pass: it is
+        // tried once more.
         let refused = matches!(mode, Mode::CardAtQuery | Mode::CardAtInit);
         for again in [!refused, false, false] {
             behave(mode, Api::Vpl);
@@ -313,6 +315,7 @@ fn every_refusal_goes_on_in_the_same_stream(gpu: &Device, name: &str) -> Result<
         (Mode::Plain, Api::NoAllocator, main, None),
         (Mode::CardAtQuery, Api::Vpl, main, None),
         (Mode::CardAtInit, Api::Vpl, main, None),
+        (Mode::CardShortOfMemory, Api::Vpl, main, None),
         (Mode::CardAtPicture, Api::Vpl, main, Some(0)),
         (Mode::CardNotRead, Api::Vpl, main, Some(0)),
         (Mode::CardLater, Api::Vpl, main, Some(2)),
@@ -354,7 +357,7 @@ fn every_refusal_goes_on_in_the_same_stream(gpu: &Device, name: &str) -> Result<
             usize::from(memory == main),
             "{case}: {warnings:?}"
         );
-        let lasting = failed.is_none();
+        let lasting = failed.is_none() && mode != Mode::CardShortOfMemory;
         for warning in &warnings {
             assert_eq!(
                 warning.contains("until the host restarts"),
@@ -363,6 +366,7 @@ fn every_refusal_goes_on_in_the_same_stream(gpu: &Device, name: &str) -> Result<
             );
         }
         let why = match mode {
+            Mode::CardShortOfMemory => "MFX_ERR_MEMORY_ALLOC",
             Mode::CardAtPicture => "MFX_ERR_LOCK_MEMORY",
             Mode::CardNotRead => "did not read the picture",
             Mode::CardLater => "EncodeFrameAsync failed: MFX_ERR_DEVICE_FAILED",

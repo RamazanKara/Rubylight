@@ -41,6 +41,8 @@ pub(in crate::qsv) enum Mode {
     CardAtQuery,
     CardAtInit,
     CardAtPicture,
+    /// Init finds too little memory for pictures on the graphics card.
+    CardShortOfMemory,
     /// Encodes without ever asking for the texture it was given.
     CardNotRead,
     /// Fails with the third picture on the graphics card.
@@ -231,6 +233,10 @@ unsafe extern "C" fn configure(session: mfxSession, param: *mut mfxVideoParam) -
         if driver.mode == Mode::CardAtInit {
             driver.refused = true;
             return mfxStatus_MFX_ERR_INVALID_VIDEO_PARAM;
+        }
+        if driver.mode == Mode::CardShortOfMemory {
+            driver.refused = true;
+            return mfxStatus_MFX_ERR_MEMORY_ALLOC;
         }
         // SAFETY: the allocator lives as long as the session; checked at Query.
         let status = unsafe { card::allocate_own(driver) };

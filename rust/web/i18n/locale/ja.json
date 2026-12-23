@@ -4452,6 +4452,7 @@
 "The PC does not answer. Check that Rubylight is running.": "PC が応答しません。Rubylight が実行中か確認してください。",
 "The PC does not know the encoder's current bitrate yet.": "PC は、エンコーダーの現在のビットレートをまだ把握していません。",
 "The PC goes to sleep now.": "PC は今からスリープ状態になります。",
+"The PC is in use": "PC は使用中です",
 "The PC itself keeps running.": "PC 本体は動作し続けます。",
 "The PC lists you under this name.": "PC にはこの名前で表示されます。",
 "The PC offers {summary}. Open Files to take it.": "PC が {summary} を提供しています。受け取るには「ファイル」を開いてください。",

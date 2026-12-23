@@ -4464,6 +4464,7 @@
 "The PC does not answer. Check that Rubylight is running.": "ПК не отвечает. Проверьте, что Rubylight запущен.",
 "The PC does not know the encoder's current bitrate yet.": "ПК ещё не знает текущий битрейт кодировщика.",
 "The PC goes to sleep now.": "ПК сейчас переходит в спящий режим.",
+"The PC is in use": "ПК используется",
 "The PC itself keeps running.": "Сам ПК продолжает работать.",
 "The PC lists you under this name.": "Под этим именем вас видит ПК.",
 "The PC offers {summary}. Open Files to take it.": "ПК предлагает: {summary}. Чтобы забрать, откройте «Файлы».",

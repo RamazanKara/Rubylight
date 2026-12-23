@@ -4523,6 +4523,7 @@
 "The PC does not answer. Check that Rubylight is running.": "Bilgisayar yanıt vermiyor. Rubylight’ın çalıştığını kontrol edin.",
 "The PC does not know the encoder's current bitrate yet.": "Bilgisayar, kodlayıcının geçerli bit hızını henüz bilmiyor.",
 "The PC goes to sleep now.": "Bilgisayar şimdi uyku moduna geçiyor.",
+"The PC is in use": "Bilgisayar kullanımda",
 "The PC itself keeps running.": "Bilgisayarın kendisi çalışmaya devam eder.",
 "The PC lists you under this name.": "Bilgisayar sizi bu adla listeler.",
 "The PC offers {summary}. Open Files to take it.": "Bilgisayar {summary} sunuyor. Almak için “Dosyalar”ı açın.",

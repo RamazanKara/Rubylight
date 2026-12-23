@@ -4440,6 +4440,7 @@
 "The PC does not answer. Check that Rubylight is running.": "PC không trả lời. Hãy kiểm tra xem Rubylight có đang chạy không.",
 "The PC does not know the encoder's current bitrate yet.": "PC chưa biết tốc độ bit hiện tại của bộ mã hóa.",
 "The PC goes to sleep now.": "PC đang chuyển sang chế độ ngủ.",
+"The PC is in use": "PC đang được dùng",
 "The PC itself keeps running.": "Bản thân PC vẫn chạy.",
 "The PC lists you under this name.": "PC hiện bạn với tên này.",
 "The PC offers {summary}. Open Files to take it.": "PC gửi {summary}. Mở “Tệp” để nhận.",

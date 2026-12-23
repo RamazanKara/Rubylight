@@ -4439,6 +4439,7 @@
 "The PC does not answer. Check that Rubylight is running.": "Komputer nie odpowiada. Sprawdź, czy Rubylight działa.",
 "The PC does not know the encoder's current bitrate yet.": "Komputer nie zna jeszcze obecnej szybkości transmisji kodera.",
 "The PC goes to sleep now.": "Komputer jest teraz usypiany.",
+"The PC is in use": "Komputer jest w użyciu",
 "The PC itself keeps running.": "Sam komputer działa dalej.",
 "The PC lists you under this name.": "Komputer pokazuje cię na liście pod tą nazwą.",
 "The PC offers {summary}. Open Files to take it.": "Komputer oferuje {summary}. Aby odebrać, otwórz „Pliki”.",

@@ -297,7 +297,7 @@ export function problems(metadata: Metadata, power?: PowerStatus | null, dismiss
 export function leftOut(metadata: Metadata | null | undefined, key: string): Check | undefined {
   const codec = { hevc_mode: 'HEVC', av1_mode: 'AV1' }[key];
   if (!metadata || (!codec && key !== 'encoder_focus')) return undefined;
-  const id = `warning:encoder_crash_${codec ? 'codec' : 'focus'}`;
+  const id = codec ? 'warning:encoder_crash_codec' : 'warning:encoder_crash_focus';
   return problems(metadata).find((check) => check.id === id && (!codec || check.text.includes(codec)));
 }
 

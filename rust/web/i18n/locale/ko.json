@@ -4445,6 +4445,7 @@
 "The PC does not answer. Check that Rubylight is running.": "PC가 응답하지 않습니다. Rubylight가 실행 중인지 확인하세요.",
 "The PC does not know the encoder's current bitrate yet.": "PC가 아직 인코더의 현재 비트레이트를 알 수 없습니다.",
 "The PC goes to sleep now.": "지금 PC가 절전 모드로 전환됩니다.",
+"The PC is in use": "PC가 사용 중입니다",
 "The PC itself keeps running.": "PC는 계속 실행됩니다.",
 "The PC lists you under this name.": "PC에 이 이름으로 표시됩니다.",
 "The PC offers {summary}. Open Files to take it.": "PC가 {summary}을(를) 제안했습니다. 받으려면 ‘파일’을 여세요.",

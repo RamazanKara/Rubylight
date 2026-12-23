@@ -4452,6 +4452,7 @@
 "The PC does not answer. Check that Rubylight is running.": "电脑没有响应。请检查 Rubylight 是否正在运行。",
 "The PC does not know the encoder's current bitrate yet.": "电脑尚不知道编码器的当前码率。",
 "The PC goes to sleep now.": "电脑即将进入睡眠。",
+"The PC is in use": "电脑正在使用中",
 "The PC itself keeps running.": "电脑本身会继续运行。",
 "The PC lists you under this name.": "电脑会以此名称列出你。",
 "The PC offers {summary}. Open Files to take it.": "电脑提供了{summary}。请打开“文件”接收。",

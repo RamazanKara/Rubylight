@@ -104,6 +104,7 @@ The plan and what still needs a Windows check are in [Workstation mode](designs/
 | Change | Start | Narrowest test |
 | --- | --- | --- |
 | Setup, provider, isolation | `provider.rs`, `setup.rs`, `access.rs`, `supervisor.rs` | session `workstation::`, probe without a filter |
+| How often the full check runs, beside pictures, sound and input | `provider/watch.rs`, `rust/core/media-policy/src/workstation/playback.rs` | session `workstation::provider::tests::watching`, probe `sound_goes_on` |
 | Startup, services, child applications, displays | `services.rs`, `supervisor/service.rs`, `rust/host/webrtc/src/workstation.rs` | On Windows `python3 tools/dev.py cargo --incremental -- test -p butterpollo-win-io -p butterpollo-stream -p butterpollo-webrtc workstation`; [live](../tests/host/tests/nvhttp_parity/native_tests/workstation_live.rs) and [interop](../tests/interop/tests/workstation_interop.rs) tests. Alone, in a console: `-p butterpollo-win-io --lib explicit_conhost_tracks_cmd_with_a_running_subprocess -- --ignored --test-threads=1` |
 | Approval at the PC, emergency disconnect, activity | `provider/approval.rs`, `provider/emergency.rs`, `approval.rs` | session `workstation::provider session::registry::tests::idle_watch activity`, probe `emergency` |
 | Controller handoff, viewers, invitations | `access.rs`, `provider/audience.rs` | session `workstation::provider::tests::handoff viewer`, probe `desktop::handoff racing_controllers audience` |

@@ -36,6 +36,15 @@ impl Pixel {
         }
     }
 
+    /// The DXGI format its textures have.
+    pub(crate) fn dxgi(self) -> DXGI_FORMAT {
+        match self {
+            Self::Bgra8 => DXGI_FORMAT_B8G8R8A8_UNORM,
+            Self::RgbaF16 | Self::RgbaF16Pq => DXGI_FORMAT_R16G16B16A16_FLOAT,
+            Self::Rgba10Pq => DXGI_FORMAT_R10G10B10A2_UNORM,
+        }
+    }
+
     /// Four half floats a pixel.
     pub fn is_fp16(self) -> bool {
         matches!(self, Self::RgbaF16 | Self::RgbaF16Pq)
@@ -280,11 +289,7 @@ impl GpuImage {
         Ok(image)
     }
     pub fn upload(gpu: &Device, image: &Image) -> Result<Self> {
-        let format = match image.pixel {
-            Pixel::Bgra8 => DXGI_FORMAT_B8G8R8A8_UNORM,
-            Pixel::RgbaF16 | Pixel::RgbaF16Pq => DXGI_FORMAT_R16G16B16A16_FLOAT,
-            Pixel::Rgba10Pq => DXGI_FORMAT_R10G10B10A2_UNORM,
-        };
+        let format = image.pixel.dxgi();
         let bytes = if image.pixel.is_fp16() { 8 } else { 4 };
         let min_stride = (image.width as usize).checked_mul(bytes);
         let required_len = image.stride.checked_mul(image.height as usize);

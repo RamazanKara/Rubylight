@@ -10,6 +10,8 @@ mod color_contract;
 mod composed_hdr10;
 #[path = "downscale_tests.rs"]
 mod downscale;
+#[path = "tests/fixed_tests.rs"]
+mod fixed_kinds;
 #[path = "tests/hdr_hlg_tests.rs"]
 mod hdr_hlg;
 #[path = "overlay_tests.rs"]

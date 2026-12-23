@@ -267,14 +267,16 @@ pub(super) fn take(adapter: &IDXGIAdapter1) -> Option<Devices> {
 /// How long the conversion made ahead waits for the GPU once the driver has translated its shader.
 const CONVERSION: Duration = Duration::from_secs(5);
 
-/// Has Intel's driver translate the colour conversion's shader now. On a UHD 620 that took over ten
-/// seconds for every device, inside a stream's first picture, and clients give up after ten (#257).
+/// Has Intel's driver translate the colour conversion's shaders now. On a UHD 620 that took over
+/// ten seconds for the one shader that does everything, inside a stream's first picture, and
+/// clients give up after ten (#257).
 /// AMD's and NVIDIA's encoders convert on the D3D12 queue instead.
 fn warm_conversion(
     adapter: &IDXGIAdapter1,
     device: &ID3D11Device,
     context: &ID3D11DeviceContext,
     ten_bit: bool,
+    tone_map: bool,
 ) -> Arc<crate::gpu_color::Shaders> {
     let shaders = Arc::<crate::gpu_color::Shaders>::default();
     // SAFETY: `adapter` is a live DXGI adapter; GetDesc1 returns an owned struct.
@@ -282,7 +284,7 @@ fn warm_conversion(
     if butterpollo_media_policy::encoder_gpu::is_intel(vendor) {
         let gpu =
             super::Device::converting(device.clone(), context.clone(), vendor, shaders.clone());
-        match crate::gpu_color::warm(&gpu, ten_bit, CONVERSION) {
+        match crate::gpu_color::warm(&gpu, ten_bit, tone_map, CONVERSION) {
             Ok(took) => tracing::info!(
                 shader_ms = took.shader.as_millis() as u64,
                 dispatch_ms = took.dispatch.as_millis() as u64,
@@ -322,7 +324,8 @@ fn make(luid: Luid, config: &butterpollo_config::config::Config, ten_bit: bool) 
             |error| tracing::debug!(error = %format!("{error:#}"), "no compute queue ahead"),
         )
         .ok();
-    let shaders = warm_conversion(&adapter, &device, &context, ten_bit);
+    let tone_map = config.hdr_sdr_tone_map();
+    let shaders = warm_conversion(&adapter, &device, &context, ten_bit, tone_map);
     Ok(Devices {
         device,
         context,

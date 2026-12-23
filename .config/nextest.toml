@@ -30,6 +30,11 @@ slow-timeout = { period = "30s", terminate-after = 8 }
 filter = 'test(=graphics_check::tests::hardware_graphics_check) | test(=gpu_color::tests::downscale::gpu_downscale_coverage_matches_independent_reference)'
 slow-timeout = { period = "30s", terminate-after = 8 }
 
+# Every small colour conversion at every size on the software device: 32 to 36 s on a laptop.
+[[profile.default.overrides]]
+filter = 'test(/^gpu_color::tests::fixed_kinds::a_shader_for_one_kind_of_stream_draws_the_same_/)'
+slow-timeout = { period = "30s", terminate-after = 8 }
+
 # Nothing but computing: how long it takes says how busy the PC is.
 [[profile.default.overrides]]
 filter = 'test(=ring::tests::every_interleaving_of_driver_host_and_gpus_keeps_slots_apart)'

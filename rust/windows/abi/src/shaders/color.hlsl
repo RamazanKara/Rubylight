@@ -12,6 +12,17 @@ cbuffer Config : register(b0) {
     // `toneMapPeak` is log2 of the source's peak in nits (`method_b`).
     uint toneMap; uint sdrDesktop; float toneMapPeak;
 };
+// `build_shaders.rs` also compiles `yuv420_cs` for one kind of stream and capture each, at the
+// stream's size (`FIXED_NATIVE`) or scaled, for drivers that take seconds to translate the shader
+// for all of them (`gpu_color::fixed`). Compiled without these names, every entry keeps its code.
+#ifdef FIXED_HDR
+#define hdr FIXED_HDR
+#define pixel FIXED_PIXEL
+#define toneMap FIXED_TONE_MAP
+#ifdef FIXED_NATIVE
+#define sourceSize targetSize
+#endif
+#endif
 float3 srgb_linear(float3 rgb) { return lerp(pow((rgb + 0.055) / 1.055, 2.4), rgb / 12.92, step(rgb, 0.04045)); }
 float3 gamma(float3 rgb) { return lerp(1.055 * pow(max(rgb, 0), 1.0 / 2.4) - 0.055, rgb * 12.92, step(rgb, 0.0031308)); }
 // BT.2020's 10-bit SDR OETF (transfer_characteristics = 14), not sRGB or PQ.
@@ -303,8 +314,46 @@ float3 resize(float2 p, float2 footprint) {
     }
     return rgb / (footprint.x * footprint.y);
 }
+#if defined(FIXED_HDR) && !defined(FIXED_NATIVE)
+// `resize` and the integer reductions of `sample_source` in one loop: the loading code is most of a
+// scaled picture's shader, and this has one copy of it instead of eleven. A loop around the pixels
+// of a block would leave fewer still, but Intel's compiler then runs 8 threads at once, not 16.
+float3 resize_once(float2 target) {
+    float2 p, footprint;
+    if (!content(target, p, footprint)) return 0;
+    // Exact positions, as `sample_source` has them for these two. A division that is off in its last
+    // bit gives the neighbouring pixel a weight of a millionth, and at 10,000 nits beside black that
+    // shows as two codes.
+    if (all(sourceSize == targetSize * 2)) {
+        p = target * 2 + 0.5;
+        footprint = 2;
+    } else if (all(sourceSize == targetSize * 3)) {
+        p = target * 3 + 1;
+        footprint = 3;
+    }
+    float2 left = p + 0.5 - footprint * 0.5, right = left + footprint, f = frac(p);
+    bool four = any(footprint < 1) || all(footprint <= 1) || any(footprint > 8) ||
+        (all(footprint == 2) && all(frac(left) == 0));
+    int2 first = int2(floor(four ? p : left));
+    int2 count = four ? 2 : min(int2(ceil(right)) - first, 9);
+    int2 at = 0;
+    float3 rgb = 0;
+    [loop] for (int i = 0; i < 81; ++i) {
+        if (at.y >= count.y) break;
+        float2 w = four ? (at == 0 ? 1 - f : f)
+                        : max(0, min(right, first + at + 1) - max(left, first + at));
+        rgb += load_resize(first + at) * (w.x * w.y);
+        ++at.x;
+        if (at.x >= count.x) at = int2(0, at.y + 1);
+    }
+    return four ? rgb : rgb / (footprint.x * footprint.y);
+}
+#endif
 float3 sample_source(float2 target) {
     float3 rgb;
+#if defined(FIXED_HDR) && !defined(FIXED_NATIVE)
+    rgb = resize_once(target);
+#else
     if (all(sourceSize == targetSize)) {
         rgb = load(int2(target));
     } else if (all(sourceSize == targetSize * 2)) {
@@ -329,6 +378,7 @@ float3 sample_source(float2 target) {
         if (!content(target, p, footprint)) return float3(0, 0, 0);
         rgb = resize(p, footprint);
     }
+#endif
     [branch] if (tone_mapped()) rgb = method_b(rgb);
     return rgb;
 }

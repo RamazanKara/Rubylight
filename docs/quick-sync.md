@@ -26,7 +26,7 @@ Rubylight requires a complete output frame per submission. Drivers that require 
 
 In HEVC, a device that reports lost pictures gets a repair: the next picture is predicted from an older one the device still has. The host asks the encoder to keep up to three such pictures and names the reference for each picture. It reads every picture's header before sending it. If the encoder used another reference, or the header cannot be read, that picture is not sent: it is encoded again as a keyframe, with a warning in the log. After the second time this encoder answers every loss with a keyframe. The log line `Intel Quick Sync answers lost pictures` says which way a stream starts with.
 
-A loss that is reported so late that every kept picture is newer than it gets a keyframe as well. H.264, AV1, drivers without the function and devices that ask for keyframes always get one. So does everyone with **Long-term reference frames** set to 0 (`amd_ltr_frames`, also for one device under **Encoder overrides**).
+A loss gets a keyframe as well when the encoder keeps no picture from before it. That can happen when a loss of about five to seven pictures follows an earlier one. H.264, AV1, drivers without the function and devices that ask for keyframes always get one. So does everyone with **Long-term reference frames** set to 0 (`amd_ltr_frames`, also for one device under **Encoder overrides**).
 
 ## A slow first picture
 

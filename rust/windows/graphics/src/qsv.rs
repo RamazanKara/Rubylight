@@ -17,6 +17,7 @@ mod repairs;
 mod runtime;
 mod session;
 mod surface;
+mod usage;
 
 #[cfg(test)]
 mod card_tests;

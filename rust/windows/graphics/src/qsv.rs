@@ -29,6 +29,7 @@ use anyhow::{Context, Result, bail, ensure};
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::{
     hdr::Metadata,
+    rate_change::Settled,
     rtsp::{MAX_BITRATE_KBPS, Negotiated},
 };
 use config::Memory;
@@ -547,6 +548,11 @@ impl Encoder {
     /// again, which starts over with a keyframe.
     pub fn raise_limit(&self) -> Option<u32> {
         None
+    }
+
+    /// See [`crate::encoder::Encoder::settled`].
+    pub fn settled(&self, bitrate: u32) -> Option<Settled> {
+        self.session.settled(bitrate.clamp(1, MAX_BITRATE_KBPS))
     }
 
     fn apply_bitrate(&mut self, bitrate: u32) -> Result<()> {

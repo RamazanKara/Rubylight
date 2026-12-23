@@ -714,3 +714,97 @@ fn a_queued_rate_for_the_mode_a_failed_switch_went_back_to_is_running() {
     );
     assert_eq!(session.take(), None);
 }
+
+/// An encoder that opens again for each new bitrate runs at another one now and then: its lowest,
+/// or the one before. The answer waits a moment for that and names it.
+#[test]
+fn an_answer_names_the_bitrate_the_encoder_really_runs_at() {
+    let launch = launched(20_000, 0);
+    let real = |kbps| crate::stream_policy::runtime_client_kbps(&launch, kbps);
+    let failed = Outcome::refused(Reason::EncoderFailed);
+    let limited = Outcome::clamped(Reason::EncoderLimit);
+    for (settled, kbps, outcome) in [
+        (Settled::AsAsked, 1_000, Outcome::APPLIED),
+        (Settled::Raised(2_148), real(2_148), Outcome::APPLIED),
+        (Settled::Lowered(900), real(900), limited),
+        (Settled::Refused(14_988), real(14_988), failed),
+    ] {
+        let mut session = Session::new();
+        session.changes.encoder_settles(true);
+        session.ask(1, 1_000, 0);
+        assert!(session.changes.queued());
+        assert_eq!(session.changes.take(), None);
+        // The control loop goes on looking, and an older bitrate is no answer.
+        assert!(session.changes.queued());
+        session.changes.settled(5_000, 5_000, settled, &launch);
+        assert_eq!(session.changes.take(), None);
+        session.changes.settled(1_000, 1_000, settled, &launch);
+        let answer = session.changes.take().unwrap();
+        assert_eq!(
+            (answer.serial, answer.bitrate_kbps, answer.bitrate),
+            (1, kbps, outcome)
+        );
+        // Asked again, while the host still wants the 1,000.
+        assert_eq!(session.changes.client_bitrate_kbps(1_000, &launch), kbps);
+        assert_eq!(session.changes.take(), None);
+        assert!(!session.changes.queued());
+    }
+}
+
+/// A stream may start at one of those, before its client has asked for any.
+#[test]
+fn a_question_about_the_first_bitrate_is_answered_with_the_real_one() {
+    let launch = launched(200_000, 0);
+    let changes = RateChanges::default();
+    let live = launch.bitrate_kbps;
+    assert_eq!(changes.client_bitrate_kbps(live, &launch), 200_000);
+    changes.settled(live, live, Settled::Lowered(134_367), &launch);
+    let real = crate::stream_policy::runtime_client_kbps(&launch, 134_367);
+    assert!(real < 200_000);
+    assert_eq!(changes.client_bitrate_kbps(live, &launch), real);
+    assert_eq!(changes.take(), None);
+}
+
+/// With error correction the client chose, the encoder gets a part of the stream's bitrate.
+#[test]
+fn an_answer_names_the_whole_streams_bitrate_and_not_the_encoders_part() {
+    let mut session = Session::new();
+    session.changes.encoder_settles(true);
+    session.ask(1, 1_000, 0);
+    let raised = Settled::Raised(2_000);
+    session.changes.settled(1_000, 800, raised, stock());
+    assert_eq!(session.changes.take().unwrap().bitrate_kbps, 2_500);
+}
+
+/// A client may hold its next change until it has the answer, and that may be the step down after
+/// a loss.
+#[test]
+fn no_answer_waits_long_for_an_encoder_or_at_all_for_one_that_takes_every_bitrate() {
+    let serials = |session: &mut Session| -> Vec<_> {
+        std::iter::from_fn(|| session.changes.take())
+            .map(|result| (result.serial, result.bitrate_kbps))
+            .collect()
+    };
+    let mut session = Session::new();
+    session.ask(1, 5_000, 0);
+    assert_eq!(serials(&mut session), [(1, 5_000)]);
+
+    session.changes.encoder_settles(true);
+    session.ask(2, 6_000, 0);
+    assert_eq!(serials(&mut session), []);
+    // The encoder goes for the newest. The one before is answered, and so is a question.
+    session.ask(3, 7_000, 0);
+    session.ask(4, 0, 0);
+    assert_eq!(serials(&mut session), [(2, 6_000), (4, 20_000)]);
+    session.now -= ENCODER_WAIT;
+    session.ask(5, 8_000, 0);
+    assert_eq!(serials(&mut session), [(3, 7_000), (5, 8_000)]);
+    assert!(!session.changes.queued());
+
+    // A new rate opens the encoder anew in any case, and has a wait of its own.
+    session.ask(6, 9_000, 30);
+    assert_eq!(serials(&mut session), []);
+    let switched = session.take().unwrap();
+    session.ran(switched);
+    assert_eq!(serials(&mut session), [(6, 9_000)]);
+}

@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{capture::Device, encoder::NotOnThisGpu};
 use anyhow::{Context, Result, bail, ensure};
-use butterpollo_media_policy::rtsp::Negotiated;
+use butterpollo_media_policy::{rate_change::Settled, rtsp::Negotiated};
 use butterpollo_win_abi::qsv::*;
 use std::{
     mem::zeroed,
@@ -906,6 +906,25 @@ impl Session {
         }
         let rate = config::rate_fields(&self.coded, bitrate_kbps, self.stream_preset);
         u32::from(rate.target_kbps) * u32::from(rate.multiplier) == self.applied_bitrate_kbps
+    }
+
+    /// What became of a rate that was asked for; none before the encoder has opened for it. Less than
+    /// a unit of the driver's off is no other rate.
+    pub(super) fn settled(&self, bitrate_kbps: u32) -> Option<Settled> {
+        let applied = self.applied_bitrate_kbps;
+        self.at_bitrate(bitrate_kbps).then(|| {
+            if bitrate_kbps == applied {
+                Settled::AsAsked
+            } else if self.refused_bitrate_kbps == Some(bitrate_kbps) {
+                Settled::Refused(applied)
+            } else if self.raised && bitrate_kbps < applied {
+                Settled::Raised(applied)
+            } else if bitrate_kbps > config::highest_kbps(&self.coded) {
+                Settled::Lowered(applied)
+            } else {
+                Settled::AsAsked
+            }
+        })
     }
 
     pub(super) fn applied_bitrate(&self) -> u32 {

@@ -684,14 +684,14 @@ fn submission_retries_busy_grows_waits_and_takes_a_new_rate() -> Result<()> {
     let now = Instant::now();
     for (index, keyframe) in [true, false, true].into_iter().enumerate() {
         if index == 2 {
-            session.change_bitrate(30_000)?;
+            session.change_bitrate(18_000)?;
         }
         let output = session.submit(&mut slot, false, now, now, 64)?;
         assert_eq!(output.bytes, [42]);
         assert_eq!(output.idr, keyframe);
     }
     assert_eq!(session.frame_index(), 3);
-    assert_eq!(session.applied_bitrate(), 30_000);
+    assert_eq!(session.applied_bitrate(), 18_000);
     assert!(session.bitstream.len() > MIN_BITSTREAM_BYTES);
     Ok(())
 }
@@ -713,7 +713,7 @@ fn a_new_rate_opens_the_encoder_again_because_only_that_changes_it() -> Result<(
     let (mut slot, mut session) = start(Mode::Plain)?;
     let now = Instant::now();
     session.submit(&mut slot, true, now, now, 0)?;
-    for (times, rate) in [(1, 7_500), (2, 80_000), (3, 2_000)] {
+    for (times, rate) in [(1, 7_500), (2, 18_000), (3, 2_000)] {
         session.change_bitrate(rate)?;
         assert_eq!(session.applied_bitrate(), rate);
         assert_eq!(driver(&session).runs_at, rate);
@@ -739,10 +739,13 @@ fn a_rate_the_driver_does_not_open_at_leaves_the_stream_at_the_one_before() -> R
             (driver(&session).inits, driver(&session).runs_at),
             (3, 10_000)
         );
+        assert_eq!(session.settled(5_000), Some(Settled::Refused(10_000)));
     }
     assert!(session.submit(&mut slot, false, now, now, 0)?.idr);
+    assert_eq!(session.settled(6_000), None);
     session.change_bitrate(6_000)?;
     assert_eq!(driver(&session).runs_at, 6_000);
+    assert_eq!(session.settled(6_000), Some(Settled::AsAsked));
     // Another try after a rate that worked.
     session.change_bitrate(5_000)?;
     assert_eq!(
@@ -770,7 +773,12 @@ fn a_rate_below_the_lowest_one_of_h264_keeps_the_stream_going() -> Result<()> {
     ] {
         session.change_bitrate(asked)?;
         assert_eq!(session.applied_bitrate(), applied, "{asked}");
-        assert!(session.at_bitrate(asked), "{asked}");
+        let settled = if asked < applied {
+            Settled::Raised(applied)
+        } else {
+            Settled::AsAsked
+        };
+        assert_eq!(session.settled(asked), Some(settled), "{asked}");
         assert_eq!(driver(&session).inits, inits, "{asked}");
         assert_eq!(driver(&session).runs_at, applied, "{asked}");
         session.submit(&mut slot, false, now, now, 0)?;
@@ -781,6 +789,30 @@ fn a_rate_below_the_lowest_one_of_h264_keeps_the_stream_going() -> Result<()> {
     let mut session = Session::start(runtime()?, Path::new("mock"), 0, &coded)?;
     session.configure(&coded, 40)?;
     assert_eq!(session.applied_bitrate(), 63);
+    Ok(())
+}
+
+#[test]
+fn a_rate_above_what_h264_pictures_hold_is_lowered_and_named() -> Result<()> {
+    // 320x192 at 60 fps: 22,118 Kbps, less a tenth.
+    let (mut slot, mut session) = start(Mode::Plain)?;
+    let now = Instant::now();
+    session.submit(&mut slot, true, now, now, 0)?;
+    for (asked, applied, inits) in [
+        (50_000, 19_906, 2),
+        (90_000, 19_906, 2),
+        (19_000, 19_000, 3),
+    ] {
+        session.change_bitrate(asked)?;
+        assert_eq!(driver(&session).runs_at, applied, "{asked}");
+        assert_eq!(driver(&session).inits, inits, "{asked}");
+        let settled = if asked > applied {
+            Settled::Lowered(applied)
+        } else {
+            Settled::AsAsked
+        };
+        assert_eq!(session.settled(asked), Some(settled), "{asked}");
+    }
     Ok(())
 }
 
@@ -804,9 +836,11 @@ fn a_failed_reopen_or_lost_device_blocks_submission_without_retrying() -> Result
 #[test]
 fn high_rates_are_scaled_once() -> Result<()> {
     let (_slot, mut session) = start(Mode::DelayedWrite)?;
+    // H.264 has a limit far below for this size.
+    session.coded.codec = 1;
     session.change_bitrate(120_001)?;
     assert_eq!(session.applied_bitrate(), 120_000);
-    assert!(session.at_bitrate(120_001));
+    assert_eq!(session.settled(120_001), Some(Settled::AsAsked));
     session.change_bitrate(120_001)?;
     session.change_bitrate(10_000)?;
     let d = driver(&session);

@@ -63,6 +63,15 @@ pub(super) fn front(
     }
 }
 
+/// The first Windows build whose sign-in screen can have the gamepad PIN numpad (24H2).
+const NUMPAD_BUILD: u32 = 26100;
+
+/// Whether lifting the curtain can bring the numpad: only the service's host, which is SYSTEM,
+/// sees the sign-in screen come. Any other would wait the whole time for nothing.
+pub(super) fn can_help(system: bool, build: Option<u32>) -> bool {
+    system && build.is_some_and(|build| build >= NUMPAD_BUILD)
+}
+
 /// When the host last lifted the curtain.
 static LAST_TRY: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
 
@@ -78,7 +87,8 @@ pub(super) fn try_due(last: Option<Instant>, now: Instant) -> bool {
 pub(super) fn raise_sign_in_before_plug() {
     #[cfg(test)]
     tests::ASKED.with(|asked| asked.set(asked.get() + 1));
-    if cfg!(test) || look() != Front::Curtain {
+    let windows = crate::os_helpers::windows_build();
+    if cfg!(test) || !can_help(crate::process::is_system(), windows) || look() != Front::Curtain {
         return;
     }
     {
@@ -198,6 +208,16 @@ pub(super) mod tests {
             Front::Other
         );
         assert_eq!(front(None, Some(LOGON_WINDOW_CLASS), None), Front::Other);
+    }
+
+    #[test]
+    fn only_the_services_host_on_a_windows_with_the_numpad_lifts_the_curtain() {
+        assert!(can_help(true, Some(26100)));
+        assert!(can_help(true, Some(26200)));
+        assert!(!can_help(false, Some(26200)), "sees no sign-in screen");
+        assert!(!can_help(true, Some(19045)), "Windows 10");
+        assert!(!can_help(true, Some(22631)), "Windows 11 23H2");
+        assert!(!can_help(true, None));
     }
 
     #[test]

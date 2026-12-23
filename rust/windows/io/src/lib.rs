@@ -35,6 +35,7 @@ pub mod registry_settings;
 pub mod rtss;
 pub mod service;
 pub mod session_end;
+pub mod session_lock;
 pub mod shared_folder;
 pub mod steam;
 #[cfg(test)]

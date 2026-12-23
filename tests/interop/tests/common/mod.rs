@@ -88,6 +88,25 @@ pub fn device(h: &Harness, perm: u32, extra: &[(&str, bool)]) -> Result<HostClie
         .with_server_certificate_pem(&h.h.identity.certificate)?)
 }
 
+/// A second paired device, next to [`device`]'s.
+pub fn second_device(h: &Harness, name: &str, perm: u32) -> Result<HostClient> {
+    let identity = client_identity();
+    let cert = identity.certificate_pem();
+    let mut paired = h.h.paired.write().unwrap();
+    paired.clients.retain(|c| c.cert != cert);
+    paired.clients.push(PairedClient {
+        name: name.into(),
+        uuid: name.to_lowercase(),
+        cert: cert.into(),
+        perm,
+        enabled: true,
+        extra: Default::default(),
+    });
+    Ok(HostClient::new("127.0.0.1", h.ports.http, identity)?
+        .with_https_port(h.ports.https)
+        .with_server_certificate_pem(&h.h.identity.certificate)?)
+}
+
 /// The paired Nightjar device's entry in the host's client list.
 pub fn paired<R>(h: &Harness, change: impl FnOnce(&mut PairedClient) -> R) -> R {
     let mut paired = h.h.paired.write().unwrap();

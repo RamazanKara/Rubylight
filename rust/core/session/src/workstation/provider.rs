@@ -34,8 +34,8 @@ pub use audience::AudienceMember;
 
 use super::{
     AccessPath, ActionId, ActionKind, Attachment, Effects, IsolationEvidence, IsolationLoss,
-    LockOutcome, LockPolicy, LockResult, Permissions, Phase, PresentationId, Refusal, Role,
-    SessionIdentity, Workstation,
+    LockPolicy, LockResult, Permissions, Phase, PresentationId, Refusal, Role, SessionIdentity,
+    Workstation,
     access::{ControllerAccess, Outcome},
     child::{ChildProvider, ChildWorker},
     presentation::{
@@ -285,6 +285,7 @@ pub struct Coordinator<P: WorkstationProvider> {
     desktop_presentation_verified: bool,
     provider: watch::Shared<P>,
     watch: Option<watch::Watch>,
+    /// Nobody can approve anything at the PC now.
     local_locked: bool,
     phase: CoordinatorPhase,
     next_generation: u64,
@@ -619,9 +620,6 @@ impl<P: WorkstationProvider> Coordinator<P> {
             return Err(CoordinatorError::Busy);
         }
         let policy = self.policy.as_ref().ok_or(CoordinatorError::NotOwned)?;
-        if policy.locked && policy.lock_policy == LockPolicy::DisconnectOnLock {
-            return Err(CoordinatorError::Policy(Refusal::NotPermitted));
-        }
         policy
             .validate_attachment(current)
             .map_err(CoordinatorError::Policy)?;
@@ -696,9 +694,6 @@ impl<P: WorkstationProvider> Coordinator<P> {
             return Err(CoordinatorError::Busy);
         }
         let policy = self.policy.as_ref().ok_or(CoordinatorError::NotOwned)?;
-        if policy.locked && policy.lock_policy == LockPolicy::DisconnectOnLock {
-            return Err(CoordinatorError::Policy(Refusal::NotPermitted));
-        }
         let detached = matches!(policy.phase(), Phase::Detached | Phase::Blocked)
             || (policy.phase() == Phase::Active
                 && policy.owner().is_none()
@@ -894,9 +889,6 @@ impl<P: WorkstationProvider> Coordinator<P> {
     /// Work grant are checked before any provider call can occur.
     pub fn begin_start(&mut self, request: StartRequest) -> Result<StartAttempt, CoordinatorError> {
         self.ensure_clean()?;
-        if self.local_locked && request.lock_policy == LockPolicy::DisconnectOnLock {
-            return Err(CoordinatorError::Policy(Refusal::NotPermitted));
-        }
         self.expire_start();
         if !matches!(self.phase, CoordinatorPhase::Idle | CoordinatorPhase::Ended) {
             return Err(CoordinatorError::Busy);
@@ -1052,9 +1044,6 @@ impl<P: WorkstationProvider> Coordinator<P> {
         self.check_live_grant()?;
         self.reap_connections()?;
         let policy = self.policy.as_ref().ok_or(CoordinatorError::NotOwned)?;
-        if policy.locked && policy.lock_policy == LockPolicy::DisconnectOnLock {
-            return Err(CoordinatorError::Policy(Refusal::NotPermitted));
-        }
         if self.starting.is_some() {
             return Err(CoordinatorError::Busy);
         }
@@ -1503,7 +1492,6 @@ impl<P: WorkstationProvider> Coordinator<P> {
             .revalidate(&evidence)
             .map_err(|loss| self.unwind_start(generation, CoordinatorError::Isolation(loss)))?;
         let mut policy = Workstation::start(verified, request.lock_policy);
-        policy.locked = self.local_locked;
         policy.generation = generation;
         let grant_effects = policy.grant(&request.device.device, request.grant);
         debug_assert!(grant_effects.is_empty());
@@ -2149,77 +2137,48 @@ impl<P: WorkstationProvider> Coordinator<P> {
         Some(permit)
     }
 
-    /// Apply the local lock policy using fresh provider evidence. Missing or unreadable evidence
-    /// is treated as an uncertain boundary and blocks conservatively, keeping the provider alive.
+    /// The setting for the next lock, also for Work that already runs.
+    pub fn set_lock_policy(&mut self, policy: LockPolicy) {
+        if let Some(pending) = &mut self.starting {
+            pending.request.lock_policy = policy;
+        }
+        if let Some(session) = &mut self.policy {
+            session.set_lock_policy(policy);
+        }
+    }
+
+    /// Somebody locked the physical PC: with [`LockPolicy::DisconnectOnLock`] whoever is
+    /// connected or still on the way in is disconnected. Whoever comes afterwards is not
+    /// affected, except that nobody can approve anything until the unlock.
     pub fn on_local_lock(&mut self) -> Result<LockResult, CoordinatorError> {
-        self.playback_gate.invalidate();
-        // A pending teardown cannot consume a lock event. The latch also
-        // covers the gap between a cancelled start and a new reservation.
         self.local_locked = true;
-        self.clear_reservation();
-        if let Some(policy) = &mut self.policy {
-            policy.locked = true;
+        if self
+            .starting
+            .as_ref()
+            .is_some_and(|s| s.request.lock_policy == LockPolicy::DisconnectOnLock)
+        {
+            self.clear_reservation();
         }
         self.ensure_clean()?;
-        if self.policy.is_none() {
-            return Err(CoordinatorError::Policy(Refusal::NotActive));
-        }
-        if self.phase == CoordinatorPhase::Ended {
-            return Ok(LockResult {
-                outcome: LockOutcome::Ended,
-                effects: Effects::default(),
-            });
-        }
-        let session = self
-            .provider_session
-            .clone()
-            .ok_or(CoordinatorError::NotOwned)?;
-        let mut accepted_evidence = None;
-        let evidence = self.provider.get().observe(&session);
-        let lock = match evidence {
-            Ok(evidence) => {
-                let lock = self
-                    .policy
-                    .as_mut()
-                    .expect("checked policy")
-                    .on_local_lock(&evidence);
-                if lock.outcome != LockOutcome::Blocked {
-                    accepted_evidence = Some(evidence);
-                }
-                lock
-            }
-            Err(_) => {
-                let stale = self
-                    .last_evidence
-                    .clone()
-                    .ok_or(CoordinatorError::Provider(ProviderError::Unavailable))?;
-                // The stale sample is rejected by the policy as uncertain evidence, which still
-                // records the lock and blocks both directions.
-                self.policy
-                    .as_mut()
-                    .expect("checked policy")
-                    .on_local_lock(&stale)
-            }
-        };
-        if let Some(evidence) = accepted_evidence {
-            self.last_evidence = Some(evidence);
-        }
+        let lock = self.require_policy_mut()?.on_local_lock();
         self.sync_phase_from_policy();
-        if lock.outcome != LockOutcome::Continued {
-            self.active_frame = None;
-        }
         if !lock.effects.is_empty() {
+            self.playback_gate.invalidate();
+            self.active_frame = None;
             self.forward_live_effects(lock.effects, CleanupTarget::Blocked)?;
         }
         Ok(lock)
     }
 
-    /// Record an observed console unlock. This never changes the Windows lock state.
+    /// Somebody unlocked the PC, or it was found unlocked.
     pub fn on_local_unlock(&mut self) {
         self.local_locked = false;
-        if let Some(policy) = self.policy.as_mut() {
-            policy.on_local_unlock();
-        }
+    }
+
+    /// The PC was locked already when the host started, or locked itself because nobody used
+    /// it. Nobody is disconnected for that.
+    pub fn found_locked(&mut self) {
+        self.local_locked = true;
     }
 
     /// The provider connection was lost. Stop delivery through policy isolation loss and forward
@@ -2656,7 +2615,7 @@ mod tests {
     mod handoff;
     mod watching;
     use super::*;
-    use crate::workstation::PresentationId;
+    use crate::workstation::{LockOutcome, PresentationId};
     use consent::allow;
     use uuid::Uuid;
 
@@ -3540,64 +3499,62 @@ mod tests {
     }
 
     #[test]
-    fn local_lock_uses_provider_evidence_and_forwards_effects_without_ending_provider() {
-        let mut coordinator = Coordinator::new(FakeProvider::new());
-        coordinator
-            .start(start_request(LockPolicy::DisconnectOnLock))
+    fn a_lock_disconnects_everybody_and_whoever_comes_afterwards_gets_in() {
+        let mut host = Coordinator::new(FakeProvider::new());
+        host.start(start_request(LockPolicy::DisconnectOnLock))
             .unwrap();
-        coordinator
-            .grant("phone", viewer_grant(presentation()))
-            .unwrap();
-        coordinator
-            .admit(attach_request(Role::Viewer, "phone"))
-            .unwrap();
-        let lock = coordinator.on_local_lock().unwrap();
+        host.grant("phone", viewer_grant(presentation())).unwrap();
+        host.admit(attach_request(Role::Viewer, "phone")).unwrap();
+        // Windows has no answer just now. That makes no difference to a disconnect.
+        host.provider_mut()
+            .push_observe(Err(ProviderError::Unavailable));
+        let lock = host.on_local_lock().unwrap();
         assert_eq!(lock.outcome, LockOutcome::Detached);
         assert_eq!(lock.effects, Effects::all());
-        assert_eq!(coordinator.phase(), CoordinatorPhase::Detached);
-        assert_eq!(
-            coordinator.provider().applied.last(),
-            Some(&(1, Effects::all()))
-        );
-        assert!(coordinator.provider().shutdown_attempts.is_empty());
-
-        let mut continued = Coordinator::new(FakeProvider::new());
-        continued
-            .start(start_request(LockPolicy::ContinueIfVerified))
+        assert_eq!(host.phase(), CoordinatorPhase::Detached);
+        assert_eq!(host.workstation().unwrap().attachments().count(), 0);
+        assert!(host.published_frame().is_none());
+        assert_eq!(host.provider().applied.last(), Some(&(1, Effects::all())));
+        assert!(host.provider().shutdown_attempts.is_empty());
+        // The PC is still locked.
+        assert_eq!(host.provider_mut().observe_plan.len(), 1, "never asked");
+        host.provider_mut().observe_plan.clear();
+        let back = host
+            .resume(attach_request(Role::Control, "laptop"))
             .unwrap();
-        let lock = continued.on_local_lock().unwrap();
+        assert_eq!(back.attachment.role, Role::Control);
+        assert_eq!(host.phase(), CoordinatorPhase::Active);
+        // Nor does the unlock end it.
+        host.on_local_unlock();
+        assert_eq!(host.phase(), CoordinatorPhase::Active);
+    }
+
+    #[test]
+    fn a_lock_changes_nothing_with_the_setting_off() {
+        let mut host = Coordinator::new(FakeProvider::new());
+        host.start(start_request(LockPolicy::DisconnectOnLock))
+            .unwrap();
+        host.set_lock_policy(LockPolicy::Continue);
+        host.provider_mut()
+            .push_observe(Err(ProviderError::Unavailable));
+        let lock = host.on_local_lock().unwrap();
         assert_eq!(lock.outcome, LockOutcome::Continued);
         assert!(lock.effects.is_empty());
-        assert_eq!(continued.phase(), CoordinatorPhase::Active);
-        assert_eq!(continued.workstation().unwrap().owner(), Some("laptop"));
-        assert!(continued.provider().applied.is_empty());
-        assert!(continued.published_frame().is_some());
+        assert_eq!(host.phase(), CoordinatorPhase::Active);
+        assert_eq!(host.workstation().unwrap().owner(), Some("laptop"));
+        assert!(host.provider().applied.is_empty());
+        assert!(host.published_frame().is_some());
+    }
 
-        let mut uncertain = Coordinator::new(FakeProvider::new());
-        uncertain
-            .start(start_request(LockPolicy::DisconnectOnLock))
+    #[test]
+    fn a_host_that_starts_on_a_locked_pc_disconnects_nobody() {
+        let mut host = Coordinator::new(FakeProvider::new());
+        host.found_locked();
+        host.start(start_request(LockPolicy::DisconnectOnLock))
             .unwrap();
-        uncertain
-            .provider_mut()
-            .push_observe(Err(ProviderError::Unavailable));
-        let lock = uncertain.on_local_lock().unwrap();
-        assert_eq!(lock.outcome, LockOutcome::Blocked);
-        assert_eq!(lock.effects, Effects::all());
-        assert_eq!(uncertain.phase(), CoordinatorPhase::Blocked);
-        assert_eq!(
-            uncertain.provider().applied.last(),
-            Some(&(1, Effects::all()))
-        );
-        assert_eq!(
-            uncertain.recover(attach_request(Role::Control, "laptop")),
-            Err(CoordinatorError::Policy(Refusal::NotPermitted))
-        );
-        uncertain.on_local_unlock();
-        let recovered = uncertain
-            .recover(attach_request(Role::Control, "laptop"))
-            .unwrap();
-        assert_eq!(recovered.attachment.role, Role::Control);
-        assert_eq!(uncertain.phase(), CoordinatorPhase::Active);
+        host.found_locked();
+        assert_eq!(host.phase(), CoordinatorPhase::Active);
+        assert_eq!(host.workstation().unwrap().owner(), Some("laptop"));
     }
 
     #[test]
@@ -3913,26 +3870,16 @@ mod tests {
     }
 
     #[test]
-    fn a_lock_during_cleanup_survives_retry_and_an_idle_lock_fences_new_starts() {
+    fn a_lock_during_cleanup_or_without_work_keeps_nobody_out() {
         let mut host = Coordinator::new(FakeProvider::new());
-        let start = || start_request(LockPolicy::DisconnectOnLock);
-        let _ = host.on_local_lock();
-        assert_eq!(
-            host.begin_start(start()),
-            Err(CoordinatorError::Policy(Refusal::NotPermitted))
-        );
-        host.on_local_unlock();
-        host.start(start()).unwrap();
+        assert!(host.on_local_lock().is_err(), "nothing runs");
+        host.start(start_request(LockPolicy::DisconnectOnLock))
+            .unwrap();
         host.provider_mut().fail_effects = 1;
         assert!(host.detach().is_err());
         assert_eq!(host.on_local_lock(), Err(CoordinatorError::CleanupPending));
         host.retry_cleanup().unwrap();
-        assert_eq!(
-            host.recover(attach_request(Role::Control, "laptop")),
-            Err(CoordinatorError::Policy(Refusal::NotPermitted))
-        );
         assert!(host.published_frame().is_none());
-        host.on_local_unlock();
         host.recover(attach_request(Role::Control, "laptop"))
             .unwrap();
     }

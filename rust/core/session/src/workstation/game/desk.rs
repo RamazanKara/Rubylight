@@ -368,7 +368,7 @@ impl<S: Stand> Desk for SessionDesk<S> {
                     control: true,
                     ..Default::default()
                 },
-                lock_policy: LockPolicy::ContinueIfVerified,
+                lock_policy: LockPolicy::Continue,
             })
             .map_err(|error| refused(&error))?;
         let host = Arc::new(Mutex::new(host));

@@ -436,13 +436,9 @@ pub fn slept_ms() -> Result<u64> {
     Ok(ticks.saturating_sub(unbiased / 10_000))
 }
 
-/// Seconds since the last input in this session, for `--idle-seconds`:
-/// `GetTickCount() - LASTINPUTINFO.dwTime`, wrapping, capped at a week.
-pub fn idle_seconds() -> Result<u32> {
-    use windows::Win32::{
-        System::SystemInformation::GetTickCount,
-        UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
-    };
+/// When this session last had input, in milliseconds of `GetTickCount`.
+pub(crate) fn last_input_tick() -> Result<u32> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
     let mut input = LASTINPUTINFO {
         cbSize: size_of::<LASTINPUTINFO>() as u32,
         dwTime: 0,
@@ -451,9 +447,16 @@ pub fn idle_seconds() -> Result<u32> {
     if !unsafe { GetLastInputInfo(&mut input) }.as_bool() {
         return Err(windows::core::Error::from_thread()).context("reading the last input time");
     }
+    Ok(input.dwTime)
+}
+
+/// Seconds since the last input in this session, for `--idle-seconds`:
+/// `GetTickCount() - LASTINPUTINFO.dwTime`, wrapping, capped at a week.
+pub fn idle_seconds() -> Result<u32> {
+    let input = last_input_tick()?;
     // SAFETY: GetTickCount only reads a clock.
-    let now = unsafe { GetTickCount() };
-    Ok((now.wrapping_sub(input.dwTime) / 1000).min(604_800))
+    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
+    Ok((now.wrapping_sub(input) / 1000).min(604_800))
 }
 
 /// Set in `--idle-seconds`' exit code when it failed; the low 16 bits carry

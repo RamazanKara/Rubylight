@@ -666,6 +666,7 @@ pub fn status_with_capabilities(
         peripherals_attached: facts.peripherals_attached,
         telemetry: facts.telemetry,
         capabilities,
+        disconnected: None,
     }
 }
 

@@ -1374,7 +1374,7 @@
 "Disconnecting from <device/>": "正在中斷 <device/> 的連線",
 "Disconnecting leaves workstation apps running in the background.": "中斷連線後，工作站應用程式會在背景繼續執行。",
 "Disconnecting {name} failed": "無法中斷 {name} 的連線",
-"Disconnects devices from the workstation when someone locks this PC.": "有人鎖定這部電腦時，中斷裝置與工作站的連線。",
+"Disconnects devices from the workstation when someone locks this PC. An automatic lock after idle time disconnects nobody.": "有人鎖定這部電腦時，中斷裝置與工作站的連線。因閒置而自動鎖定時，不會中斷任何裝置。",
 "Discovery and internet": "探索與網際網路",
 "Discovery, encryption and sharing": "探索、加密與共用",
 "Discovery, encryption and sharing with devices": "探索、加密與裝置共用",

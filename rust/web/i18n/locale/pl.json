@@ -1373,7 +1373,7 @@
 "Disconnecting from <device/>": "Rozłączanie: <device/>",
 "Disconnecting leaves workstation apps running in the background.": "Rozłączenie pozostawia aplikacje stacji roboczej uruchomione w tle.",
 "Disconnecting {name} failed": "Nie udało się rozłączyć: {name}",
-"Disconnects devices from the workstation when someone locks this PC.": "Rozłącza urządzenia od stacji roboczej, gdy ktoś zablokuje ten komputer.",
+"Disconnects devices from the workstation when someone locks this PC. An automatic lock after idle time disconnects nobody.": "Rozłącza urządzenia od stacji roboczej, gdy ktoś zablokuje ten komputer. Automatyczna blokada po bezczynności nikogo nie rozłącza.",
 "Discovery and internet": "Wykrywanie i internet",
 "Discovery, encryption and sharing": "Wykrywanie, szyfrowanie i udostępnianie",
 "Discovery, encryption and sharing with devices": "Wykrywanie, szyfrowanie i udostępnianie urządzeniom",

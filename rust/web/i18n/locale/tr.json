@@ -1407,7 +1407,7 @@
 "Disconnecting from <device/>": "Bağlantısı kesiliyor: <device/>",
 "Disconnecting leaves workstation apps running in the background.": "Bağlantıyı kesmek, iş istasyonu uygulamalarını arka planda çalışır durumda bırakır.",
 "Disconnecting {name} failed": "Bağlantı kesilemedi: {name}",
-"Disconnects devices from the workstation when someone locks this PC.": "Biri bu bilgisayarı kilitleyince cihazların iş istasyonu bağlantısını keser.",
+"Disconnects devices from the workstation when someone locks this PC. An automatic lock after idle time disconnects nobody.": "Biri bu bilgisayarı kilitleyince cihazların iş istasyonu bağlantısını keser. Boşta kalma nedeniyle otomatik kilitlenme kimsenin bağlantısını kesmez.",
 "Discovery and internet": "Keşif ve internet",
 "Discovery, encryption and sharing": "Keşif, şifreleme ve paylaşım",
 "Discovery, encryption and sharing with devices": "Keşif, şifreleme ve cihazlarla paylaşım",

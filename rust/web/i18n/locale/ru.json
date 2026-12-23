@@ -1380,7 +1380,7 @@
 "Disconnecting from <device/>": "Отключение от <device/>",
 "Disconnecting leaves workstation apps running in the background.": "После отключения приложения рабочей станции продолжают работать в фоне.",
 "Disconnecting {name} failed": "Не удалось отключить {name}",
-"Disconnects devices from the workstation when someone locks this PC.": "Отключает устройства от рабочей станции, когда кто-то блокирует этот ПК.",
+"Disconnects devices from the workstation when someone locks this PC. An automatic lock after idle time disconnects nobody.": "Отключает устройства от рабочей станции, когда кто-то блокирует этот ПК. Автоматическая блокировка при бездействии никого не отключает.",
 "Discovery and internet": "Обнаружение и интернет",
 "Discovery, encryption and sharing": "Обнаружение, шифрование и общий доступ",
 "Discovery, encryption and sharing with devices": "Обнаружение, шифрование и общий доступ для устройств",

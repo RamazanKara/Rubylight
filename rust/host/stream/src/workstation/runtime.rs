@@ -27,6 +27,7 @@ use butterpollo_session::{
         },
     },
 };
+use butterpollo_win_io::session_lock::{By, Lock, SessionLockWatch};
 use butterpollo_win_io::workstation::{
     desktop::SignIn,
     supervisor::{ApprovedApplication, provisioned_desktop},
@@ -35,7 +36,7 @@ use rubylight_native_api::{error::ErrorCode, workstation as wire};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeSet, VecDeque},
     net::{SocketAddr, TcpListener},
     sync::{
         Arc, Mutex,
@@ -95,6 +96,7 @@ pub struct WorkstationRuntime {
     pub(super) resources: Arc<Resources>,
     pub(super) port: u16,
     pub(super) changed: tokio::sync::watch::Sender<u64>,
+    lock: Mutex<Option<SessionLockWatch>>,
     pub(super) management: Mutex<()>,
     pub(crate) admission: Mutex<()>,
 }
@@ -520,6 +522,7 @@ trait Plane: Send + Sync {
     fn browser(&self, h: &Shared, cmd: BrowserCommand) -> Reply;
     fn accept(&self, h: &Shared, client: Client, path: AccessPath, stream: listener::Stream);
     fn tick(&self, h: &Shared);
+    fn pc_lock(&self, h: &Shared, lock: Lock);
 }
 pub fn access_path(peer: SocketAddr) -> AccessPath {
     match network::peer_reach(peer) {
@@ -710,6 +713,7 @@ impl WorkstationRuntime {
             resources,
             port,
             changed: tokio::sync::watch::channel(0).0,
+            lock: Mutex::default(),
             management: Mutex::new(()),
             admission: Mutex::new(()),
         });
@@ -730,8 +734,38 @@ impl WorkstationRuntime {
         start
             .send(())
             .map_err(|_| anyhow::anyhow!("Work listener unavailable"))?;
+        runtime(h).watch_lock(h);
         h.maintain_wake().notify_one();
         Ok(())
+    }
+    /// From now on a lock of this PC reaches Work. Without the watch Work goes on, as with
+    /// the setting off.
+    fn watch_lock(self: &Arc<Self>, h: &Shared) {
+        let (host, work) = (Arc::downgrade(h), Arc::downgrade(self));
+        let watch = SessionLockWatch::start(move |lock| {
+            if let (Some(h), Some(work)) = (host.upgrade(), work.upgrade())
+                && let Ok(_gate) = work.enter()
+            {
+                work.engine.pc_lock(&h, lock);
+            }
+        });
+        match watch {
+            Ok(watch) => *self.lock.lock().unwrap_or_else(|e| e.into_inner()) = Some(watch),
+            Err(error) => tracing::warn!(
+                "Windows doesn't tell when this PC is locked, so that disconnects nobody from Work: {error:#}"
+            ),
+        }
+    }
+    /// Send the watch what Windows sends it when `session` is locked or unlocked. `idle` is how
+    /// long ago the last input was then, or `None` if Windows doesn't say.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn pretend_lock(&self, locked: bool, other_session: bool, idle: Option<Duration>) {
+        let session = butterpollo_win_io::process::current_session().unwrap();
+        let watch = self.lock.lock().unwrap();
+        watch
+            .as_ref()
+            .unwrap()
+            .pretend(locked, session + u32::from(other_session), idle);
     }
     fn enter(&self) -> Result<std::sync::RwLockReadGuard<'_, bool>, ErrorCode> {
         let gate = self.retired.read().map_err(|_| Unavailable)?;
@@ -769,6 +803,8 @@ impl WorkstationRuntime {
             h.work_runtime.take();
             h.workspaces.take();
         }
+        // Waits for one that is being told right now, which needs the gate.
+        drop(self.lock.lock().unwrap_or_else(|e| e.into_inner()).take());
         if let Some(handle) = self
             .listener
             .lock()
@@ -897,8 +933,18 @@ struct Book {
     receipts: VecDeque<Receipt>,
     preferences: console::Preferences,
     idle_timer: console::IdleTimer,
+    /// Devices that the PC's last lock disconnected from this generation of Work and that
+    /// have not come back since.
+    locked_out: (u64, BTreeSet<String>),
 }
 impl Book {
+    /// What the status says to `c` about the end of its last visit.
+    fn disconnected(&self, c: &Client, facts: &Facts) -> Option<wire::Disconnected> {
+        let (generation, devices) = &self.locked_out;
+        (!facts.attached && *generation == facts.generation && devices.contains(&c.uuid))
+            .then_some(wire::Disconnected::PcLocked)
+    }
+
     fn publisher(&self, member: &Attachment) -> Option<&Attachment> {
         self.visits
             .iter()
@@ -1162,6 +1208,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
             // A listener alone cannot establish that a connected physical
             // key is isolated. Keep discovery off pending that hardware gate.
             status.capabilities = self.resources.services.capabilities();
+            status.disconnected = book.disconnected(c, &facts);
             return Ok(json!(status));
         }
         // A superseded paired controller can still withdraw its own invitation
@@ -1446,6 +1493,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                             return Err(error(e));
                         }
                         let result = ticket(h, &live, &member, id, &scope);
+                        book.locked_out.1.remove(&member.device);
                         book.visits.push(Visit {
                             member,
                             client: c.clone(),
@@ -1763,6 +1811,41 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
     }
     fn accept(&self, h: &Shared, c: Client, path: AccessPath, stream: listener::Stream) {
         self.connect(h, c, path, stream)
+    }
+    fn pc_lock(&self, h: &Shared, lock: Lock) {
+        let Ok(mut live) = self.live.lock() else {
+            return;
+        };
+        match lock {
+            // Windows locks a PC that nobody uses, also while its user works from elsewhere.
+            Lock::Found | Lock::Locked(By::Itself) => live.found_locked(),
+            Lock::Unlocked => live.on_local_unlock(),
+            Lock::Locked(By::Person) => {
+                let devices = live.workstation().map_or(BTreeSet::new(), |s| {
+                    s.attachments().map(|a| a.device.clone()).collect()
+                });
+                let result = live.on_local_lock();
+                self.bump_auth_epoch();
+                // Disconnecting everybody begins a new generation.
+                let (generation, gone) = live.workstation().map_or((0, true), |s| {
+                    (s.generation(), s.attachments().next().is_none())
+                });
+                if devices.is_empty() || !gone {
+                    return;
+                }
+                tracing::info!(
+                    devices = devices.len(),
+                    "somebody locked this PC, which disconnects devices from Work; Work goes on"
+                );
+                if let Err(error) = result {
+                    tracing::warn!(?error, "Work did not let go of everything after the lock");
+                }
+                if let Ok(mut book) = self.book.lock() {
+                    book.locked_out = (generation, devices);
+                    book.prune(h, &mut live);
+                }
+            }
+        }
     }
 }
 

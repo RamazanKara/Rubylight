@@ -1372,7 +1372,7 @@
 "Disconnecting from <device/>": "<device/> 연결 끊는 중",
 "Disconnecting leaves workstation apps running in the background.": "연결을 끊어도 워크스테이션 앱은 백그라운드에서 계속 실행됩니다.",
 "Disconnecting {name} failed": "{name}의 연결을 끊지 못했습니다",
-"Disconnects devices from the workstation when someone locks this PC.": "누군가 이 PC를 잠그면 워크스테이션에서 기기의 연결을 끊습니다.",
+"Disconnects devices from the workstation when someone locks this PC. An automatic lock after idle time disconnects nobody.": "누군가 이 PC를 잠그면 워크스테이션에서 기기의 연결을 끊습니다. 한동안 사용하지 않아 자동으로 잠기면 아무도 연결이 끊어지지 않습니다.",
 "Discovery and internet": "검색 및 인터넷",
 "Discovery, encryption and sharing": "검색, 암호화, 공유",
 "Discovery, encryption and sharing with devices": "기기 검색, 암호화, 공유",

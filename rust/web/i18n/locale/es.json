@@ -1373,7 +1373,7 @@
 "Disconnecting from <device/>": "Desconectando de <device/>",
 "Disconnecting leaves workstation apps running in the background.": "Al desconectar, las aplicaciones de la estación de trabajo siguen en ejecución en segundo plano.",
 "Disconnecting {name} failed": "No se pudo desconectar {name}",
-"Disconnects devices from the workstation when someone locks this PC.": "Desconecta los dispositivos de la estación de trabajo cuando alguien bloquea este PC.",
+"Disconnects devices from the workstation when someone locks this PC. An automatic lock after idle time disconnects nobody.": "Desconecta los dispositivos de la estación de trabajo cuando alguien bloquea este PC. Un bloqueo automático por inactividad no desconecta a nadie.",
 "Discovery and internet": "Detección e internet",
 "Discovery, encryption and sharing": "Detección, cifrado y uso compartido",
 "Discovery, encryption and sharing with devices": "Detección, cifrado y uso compartido con dispositivos",

@@ -100,6 +100,8 @@ test-folder = []
 test-route = []
 # `WorkerDevices::with_pads`, for the host's test of a background game's start only.
 test-devices = []
+# `SessionLockWatch::pretend`, for the host's tests of a lock only.
+test-session-lock = []
 
 [dev-dependencies]
 # Already in the workspace (butterpollo-session); writes the tray badge dump.

@@ -1374,7 +1374,7 @@
 "Disconnecting from <device/>": "<device/> から切断中",
 "Disconnecting leaves workstation apps running in the background.": "切断しても、ワークステーションのアプリはバックグラウンドで動作し続けます。",
 "Disconnecting {name} failed": "{name} を切断できませんでした",
-"Disconnects devices from the workstation when someone locks this PC.": "だれかがこの PC をロックすると、デバイスをワークステーションから切断します。",
+"Disconnects devices from the workstation when someone locks this PC. An automatic lock after idle time disconnects nobody.": "だれかがこの PC をロックすると、デバイスをワークステーションから切断します。しばらく操作がなく自動でロックされた場合は、だれも切断されません。",
 "Discovery and internet": "検出とインターネット",
 "Discovery, encryption and sharing": "検出、暗号化、共有",
 "Discovery, encryption and sharing with devices": "検出、暗号化、デバイスとの共有",

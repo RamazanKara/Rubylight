@@ -19,7 +19,7 @@ fn open() -> (Coordinator<SharedProvider>, Fake) {
                 control: true,
                 ..Default::default()
             },
-            lock_policy: LockPolicy::ContinueIfVerified,
+            lock_policy: LockPolicy::Continue,
         })
         .unwrap();
     host.complete_start(attempt).unwrap();

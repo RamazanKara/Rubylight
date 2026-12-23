@@ -1407,7 +1407,7 @@
 "Disconnecting from <device/>": "Відключення від <device/>",
 "Disconnecting leaves workstation apps running in the background.": "Після відключення застосунки робочої станції й далі працюють у фоні.",
 "Disconnecting {name} failed": "Не вдалося відключити {name}",
-"Disconnects devices from the workstation when someone locks this PC.": "Відключає пристрої від робочої станції, коли хтось блокує цей ПК.",
+"Disconnects devices from the workstation when someone locks this PC. An automatic lock after idle time disconnects nobody.": "Відключає пристрої від робочої станції, коли хтось блокує цей ПК. Автоматичне блокування через бездіяльність нікого не відключає.",
 "Discovery and internet": "Виявлення й інтернет",
 "Discovery, encryption and sharing": "Виявлення, шифрування та спільний доступ",
 "Discovery, encryption and sharing with devices": "Виявлення, шифрування та спільний доступ із пристроями",

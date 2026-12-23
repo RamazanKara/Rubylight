@@ -605,11 +605,6 @@ pub(crate) fn start(
         WebRtcLaunchError::Failed(msg) => GuestRoomError::Failed(msg),
     })?;
 
-    let cancel = |h: &Shared, launch: &butterpollo_stream::state::Launch| {
-        h.webrtc_links.discard(&launch.id);
-        let canceled = h.sessions.lock().unwrap().request_stop(Some(&launch.id));
-        drop(canceled);
-    };
     if start_guard.is_cancelled() || !server_still_on() {
         cancel(h, &launch);
         return Err(cancelled_err());
@@ -672,15 +667,7 @@ pub(crate) fn start(
         return Err(cancelled_err());
     }
 
-    let session = match h.sessions.lock().unwrap().start(launch.clone(), negotiated) {
-        Ok(session) => session,
-        Err(error) => {
-            cancel(h, &launch);
-            return Err(GuestRoomError::Failed(format!(
-                "starting the guest room stream failed: {error:#}"
-            )));
-        }
-    };
+    let session = start_session(h, &launch, negotiated)?;
     {
         let weak_session = Arc::downgrade(&session);
         followers.set_on_first_attach(move || {
@@ -755,6 +742,32 @@ pub(crate) fn start(
     );
 
     Ok(info)
+}
+
+/// Makes the prepared `launch` the room's session. The launch can be gone by now: a device's own
+/// stream takes a room's place at any moment ([`Sessions::supersede_guest_rooms`]), and so does
+/// ending all streams.
+///
+/// [`Sessions::supersede_guest_rooms`]: butterpollo_session::session::Sessions::supersede_guest_rooms
+fn start_session(
+    h: &Shared,
+    launch: &butterpollo_stream::state::Launch,
+    negotiated: Negotiated,
+) -> std::result::Result<Arc<butterpollo_stream::state::Session>, GuestRoomError> {
+    // A statement of its own: a `match` here would hold `sessions` through its arms, and `cancel`
+    // locks it again.
+    let started = h.sessions.lock().unwrap().start(launch.clone(), negotiated);
+    started.map_err(|error| {
+        cancel(h, launch);
+        GuestRoomError::Failed(format!("starting the guest room stream failed: {error:#}"))
+    })
+}
+
+/// Takes a launch back that became no session. Never call it while `sessions` is locked.
+fn cancel(h: &Shared, launch: &butterpollo_stream::state::Launch) {
+    h.webrtc_links.discard(&launch.id);
+    let canceled = h.sessions.lock().unwrap().request_stop(Some(&launch.id));
+    drop(canceled);
 }
 
 /// Rolls back a guest room session that was inserted into `h.sessions.active` via `sessions.start()`
@@ -990,6 +1003,42 @@ mod tests {
             f.host.webrtc_links.take(&session.launch.id).is_none(),
             "fanout link must be discarded on cancel"
         );
+    }
+
+    /// A device's own stream took the prepared launch away. The room's start failed with `sessions`
+    /// locked and locked it again: that thread, and with it the whole host, stood still.
+    #[test]
+    fn a_room_whose_launch_is_gone_fails_and_leaves_the_sessions_free() {
+        let f = butterpollo_stream::state::test_support::Fixture::new();
+        let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
+        launch.transport = Transport::WebRtc;
+        launch.options.insert(GUEST_ROOM_OPTION.into(), "1".into());
+        let mut layout = OpusLayout::select(2, false, None).unwrap();
+        layout.bitrate = 128_000;
+        f.host.webrtc_links.put(
+            launch.id.clone(),
+            Box::new(FanoutLink::new(VideoCodec::H264, Arc::default(), layout)),
+        );
+        {
+            let mut sessions = f.host.sessions.lock().unwrap();
+            sessions.queue(launch.clone()).unwrap();
+            assert_eq!(sessions.supersede_guest_rooms().len(), 1);
+        }
+
+        // On a thread of its own, so that a start that hangs is a failure and not a hanging test.
+        let (said, heard) = std::sync::mpsc::channel();
+        let (host, id) = (f.host.clone(), launch.id.clone());
+        std::thread::spawn(move || {
+            let failed = start_session(&host, &launch, Negotiated::default()).err();
+            let _ = said.send(failed.map(|error| format!("{error:?}")));
+        });
+        let failed = heard
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the room's start hangs")
+            .expect("a room without a launch must not start");
+        assert!(failed.contains("expired or already consumed"), "{failed}");
+        assert!(f.host.sessions.try_lock().unwrap().idle());
+        assert!(f.host.webrtc_links.take(&id).is_none());
     }
 
     #[test]

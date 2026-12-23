@@ -92,6 +92,8 @@ pub(super) struct Arranged {
     pub viewers_cleared: bool,
     /// Why one of the listed windows did not open.
     pub unopened: Option<Cause>,
+    /// Listed windows that aren't in the answer because they closed at both looks.
+    pub left_out: Vec<u64>,
 }
 
 impl<S: WindowSource<Encoded = AccessUnit> + Send + 'static> Streams<'_, S> {
@@ -104,13 +106,13 @@ impl<S: WindowSource<Encoded = AccessUnit> + Send + 'static> Streams<'_, S> {
         open: &impl Fn(&mut Live<D>, Application) -> Result<Feed<S>, Cause>,
     ) -> Result<Arranged, Error> {
         let first = self.arrange(engine, m, open)?;
-        if !first.open || !self.drop_closed(engine) {
+        if !first.open || self.drop_closed(engine).is_empty() {
             return Ok(first);
         }
         // It may be open again by now, or another window took its place. The others wait for
         // their pictures, so there is no third look.
         let second = self.arrange(engine, m, open)?;
-        self.drop_closed(engine);
+        let left_out = self.drop_closed(engine);
         // A viewer must explicitly subscribe to the new layout.
         self.audience.clear();
         Ok(Arranged {
@@ -118,24 +120,26 @@ impl<S: WindowSource<Encoded = AccessUnit> + Send + 'static> Streams<'_, S> {
             changed: true,
             viewers_cleared: true,
             unopened: second.unopened,
+            left_out,
         })
     }
 
-    /// Let go of every window that closed or isn't allowed any more. True if there was one.
-    fn drop_closed<D: ChildDesktop>(&mut self, engine: &Engine<D>) -> bool {
-        let before = self.workers.len();
-        for index in (0..before).rev() {
+    /// Let go of every window that closed or isn't allowed any more, and tell which ones.
+    fn drop_closed<D: ChildDesktop>(&mut self, engine: &Engine<D>) -> Vec<u64> {
+        let mut closed = Vec::new();
+        for index in (0..self.workers.len()).rev() {
             let open = self.workers[index]
                 .feed_mut()
                 .is_some_and(|feed| feed.still_open(&*engine.live));
             if !open {
+                closed.push(self.ids[index]);
                 retire_worker(self.workers, self.ids, self.audience, index);
             }
         }
         if self.workers.is_empty() {
             self.senders.clear();
         }
-        self.workers.len() < before
+        closed
     }
 
     /// Stream exactly the listed windows, in that order. A window that already streams is
@@ -162,6 +166,7 @@ impl<S: WindowSource<Encoded = AccessUnit> + Send + 'static> Streams<'_, S> {
                 changed: false,
                 viewers_cleared: false,
                 unopened,
+                left_out: Vec::new(),
             });
         }
         let mut feeds = Vec::with_capacity(self.workers.len());
@@ -194,6 +199,7 @@ impl<S: WindowSource<Encoded = AccessUnit> + Send + 'static> Streams<'_, S> {
             changed: changed || stalled,
             viewers_cleared,
             unopened,
+            left_out: Vec::new(),
         })
     }
 

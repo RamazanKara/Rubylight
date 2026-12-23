@@ -2315,6 +2315,13 @@ fn serve_loop_inner<
                 audience: &mut *audience,
             };
             let mut arranged = streams.look(engine, &m, &open)?;
+            for &window in &arranged.left_out {
+                let why = "it closed, or isn't allowed any more";
+                picture_log.stopped(
+                    window,
+                    &CoordinatorError::Provider(ProviderError::failed(why)),
+                );
+            }
             if arranged.open {
                 let answer = with_ready_feeds(streams.workers, |feeds| {
                     let mut tracks = feeds.iter_mut().collect::<Vec<_>>();

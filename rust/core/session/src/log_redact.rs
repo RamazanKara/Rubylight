@@ -626,6 +626,7 @@ mod tests {
             "stream_id=9f986184-4b55-405e-8ead-be60f61e6943 loopback 127.0.0.1:47989 [::1]:47984 any 0.0.0.0 ::",
             "stream 00:01:23 chroma 4:4:4 Desktop capture via Desktop Duplication on display \\\\.\\DISPLAY1",
             "token expired; refresh token rotated; pairing PIN required in the web interface",
+            "2026-12-23T10:00:00.149150Z ERROR butterpollo_win_io::crash::earlier: an earlier Rubylight process crashed crashed_at=\"2026-12-17T20:15:03.123Z\" pid=4321 rubylight=\"8.1.0\" code=\"0xC0000005\" module=\"nvwgf2umx.dll\" module_version=\"32.0.15.9174\" offset=\"0x5c1d10\" callers=\"d3d11.dll+0x1a2b3, butterpollo.exe+0x8f0c20\"",
         ] {
             assert_eq!(r.line(line), line);
         }

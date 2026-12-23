@@ -30,7 +30,9 @@ use windows::Win32::{
     },
 };
 
+mod earlier;
 mod fault;
+pub use earlier::log_earlier;
 pub use fault::{Fault, fault};
 
 static REPORTER: OnceLock<Reporter> = OnceLock::new();
@@ -664,6 +666,27 @@ mod tests {
             modules[0].eq_ignore_ascii_case("KernelBase.dll"),
             "{modules:?}"
         );
+        // And, for the line in its log, the place there: the same in this process, whose
+        // KernelBase Windows loads at the same address until it restarts.
+        let [dump] = &fault::dumps(&directory.path().join("crashes"))[..] else {
+            panic!("one crash, one dump");
+        };
+        let exception = dump.read().unwrap().exception.unwrap();
+        assert_eq!(exception.code, 0xe042_5050);
+        let place = exception.place.unwrap();
+        // SAFETY: the module's name is a literal, and KernelBase stays loaded in every process.
+        let loaded = unsafe {
+            windows::Win32::System::LibraryLoader::GetModuleHandleW(windows::core::w!(
+                "KernelBase.dll"
+            ))
+        }
+        .unwrap();
+        assert_eq!(place.offset, { context.Rip } - loaded.0 as u64);
+        assert!(place.version.unwrap().starts_with("10.0."));
+        let program = std::env::current_exe().unwrap();
+        let program = program.file_name().unwrap().to_string_lossy();
+        let raised = exception.callers.last().unwrap().to_string();
+        assert!(raised.starts_with(&*program), "{raised} is not {program}");
     }
 
     #[test]

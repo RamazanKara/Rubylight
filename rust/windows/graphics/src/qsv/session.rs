@@ -585,9 +585,10 @@ impl Session {
         }
         self.base_param = applied;
         self.applied_bitrate_kbps = target;
-        self.raised = target > bitrate_kbps;
-        if self.raised {
-            tracing::debug!(
+        let before = std::mem::replace(&mut self.raised, target > bitrate_kbps);
+        // Once, and not for each rate below it.
+        if self.raised && !before {
+            tracing::info!(
                 asked = bitrate_kbps,
                 applied = target,
                 "the lowest H.264 bitrate Intel Quick Sync has for this size and frame rate"

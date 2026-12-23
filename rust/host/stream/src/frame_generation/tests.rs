@@ -398,6 +398,23 @@ fn without_a_hotkey_the_menu_and_the_cap_keep_to_what_really_runs() {
     by_hand(&f, OFF);
     let on = set(&f.host, &device.uuid, ON).unwrap();
     assert_eq!(on.state, State::NextStart);
+    assert!(
+        with_running(&f.host, &app(&f, GAME), |running| running
+            .lossless()
+            .is_none())
+        .unwrap()
+    );
+
+    // Generated frames chosen in the console meanwhile come with the next start as well, and the
+    // game is not held at half its rate until then.
+    let f = host(json!({"lossless-scaling-enabled": true}));
+    let (device, stream) = play(&f, GAME);
+    by_hand(&f, OFF);
+    save(&f.host, &app(&f, GAME), ON).unwrap();
+    follow_stream(&f.host, &stream, &shown);
+    assert!(!caps(&f, &stream));
+    let now = status(&f.host, &device.uuid).unwrap();
+    assert_eq!(now.state, State::NextStart);
 }
 
 #[test]

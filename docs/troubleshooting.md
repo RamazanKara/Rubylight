@@ -387,7 +387,7 @@ If a Radeon setting is greyed out, its state says why: some need a one-time setu
 
 Use **Advanced → Logs → Download log** for the host log, or **Download support bundle** (on **Help** and **Logs**) for a ZIP with the host, service and setup logs and configuration diagnostics. The bundle replaces IP and MAC addresses, user names and folders, the PC's, devices' and games' names and secrets with marks such as `[lan-ip]`, `[user]` and `[device-1]`, and keeps error codes, GPU, driver, codec and timings. The newest crash memory dump comes only when you turn on **Include the crash memory dump**: a memory dump holds whatever Rubylight had in memory, which can't be redacted, so share it only with someone you trust. Review the contents before posting them publicly.
 
-After a crash, the next start writes one line into the host log: `an earlier Rubylight process crashed`, with the time, the error code, the module it happened in with its version, and the place there. The bundle therefore says where Rubylight crashed without the memory dump.
+After a crash that left a memory dump, as most do, the next start writes one line into the host log: `an earlier Rubylight process crashed`, with the time, the error code, the module it happened in with its version, the place there, and the places that called it. The bundle therefore says where Rubylight crashed without the memory dump.
 
 | File | Default location |
 | --- | --- |

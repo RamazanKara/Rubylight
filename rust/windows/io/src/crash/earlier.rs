@@ -3,11 +3,17 @@
 //! file then says where Rubylight crashed without the memory dump, which can hold anything.
 
 use super::fault::{Crash, Dump, Exception, Place, dumps};
-use std::path::Path;
+use std::{
+    fs::File,
+    io::{Read, Write},
+    path::Path,
+};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 /// Beside the dumps: the names of those that had their line.
 const LOGGED: &str = "logged.txt";
+/// The names of many more dumps than are kept.
+const LONGEST_NOTE: u64 = 64 << 10;
 
 /// Writes the lines that the dumps in the profile `directory` have not had yet, on a thread of
 /// its own: no start waits for a slow disk or a damaged dump.
@@ -25,13 +31,19 @@ fn log_new(crashes: &Path) {
     let mut dumps = dumps(crashes);
     let present: String = dumps.iter().map(|dump| dump.name() + "\n").collect();
     let note = crashes.join(LOGGED);
-    let logged = std::fs::read_to_string(&note).unwrap_or_default();
+    let mut logged = String::new();
+    if let Ok(file) = File::open(&note) {
+        let _ = file.take(LONGEST_NOTE).read_to_string(&mut logged);
+    }
     dumps.retain(|dump| logged.lines().all(|name| name != dump.name()));
     if dumps.is_empty() {
         return;
     }
-    // Before a dump is read: whatever that does to this host, the next start does not repeat it.
-    if let Err(error) = std::fs::write(&note, present) {
+    // Before a dump is read: whatever that does to this host, the next start does not repeat it. A
+    // new file each time: nothing else that has the note's name is written to.
+    let _ = std::fs::remove_file(&note);
+    let noted = File::create_new(&note).and_then(|mut file| file.write_all(present.as_bytes()));
+    if let Err(error) = noted {
         tracing::debug!(%error, "the next start logs the earlier crashes again");
     }
     dumps.iter().for_each(log);
@@ -123,7 +135,7 @@ mod tests {
     fn lines(crashes: &Path) -> Vec<String> {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("log");
-        let file = std::fs::File::create(&path).unwrap();
+        let file = File::create(&path).unwrap();
         let note = crashes.join(LOGGED);
         let subscriber = tracing_subscriber::fmt()
             .without_time()
@@ -227,6 +239,23 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(note).unwrap(),
             "butterpollo.1.2.dmp\nbutterpollo.1.3.dmp\n"
+        );
+    }
+
+    #[test]
+    fn a_file_that_only_has_the_notes_name_is_left_as_it_is() {
+        let folder = tempfile::tempdir().unwrap();
+        let (note, other) = (folder.path().join(LOGGED), folder.path().join("other"));
+        // Longer than any note, and the dump's name stands past that.
+        let text = "x\n".repeat(LONGEST_NOTE as usize / 2) + "butterpollo.1.2.dmp\n";
+        std::fs::write(&other, &text).unwrap();
+        std::fs::hard_link(&other, &note).unwrap();
+        std::fs::write(folder.path().join("butterpollo.1.2.dmp"), "").unwrap();
+        assert_eq!(lines(folder.path()).len(), 1);
+        assert!(std::fs::read_to_string(other).unwrap() == text);
+        assert_eq!(
+            std::fs::read_to_string(note).unwrap(),
+            "butterpollo.1.2.dmp\n"
         );
     }
 }

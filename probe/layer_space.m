@@ -12,6 +12,12 @@
 // and random starts gave +-3.8 and +-2.2 ms). The rule stays. Only the measurement gets finer: every
 // block starts its presents at the same evenly spread moments between two refreshes, and there are 80
 // blocks instead of 12.
+//
+// 23 December, third and last run, after the second one (colors the same in all four checks, time NOT
+// CLEAR ENOUGH twice: +-1.06 and +-1.17 ms). Rule and evaluation stay, 1.99 included, though it is a
+// little wide for more blocks. Only the number of blocks goes from 80 to 240. Only this run counts, the
+// earlier ones are not added to it, and there is no fourth. "Yes" needs all of it: SAME COLORS in both
+// captures and NO TIME LOST, with the display's own profile and with Display P3. Anything else is no.
 #import <AppKit/AppKit.h>
 #import <ColorSync/ColorSync.h>
 #import <Metal/Metal.h>
@@ -24,7 +30,7 @@
 #include <sys/sysctl.h>
 #include <unistd.h>
 
-enum { SIDE = 16, PATCHES = SIDE * SIDE, TIMED = 40, BLOCKS = 80 };
+enum { SIDE = 16, PATCHES = SIDE * SIDE, TIMED = 40, BLOCKS = 240 };
 
 static NSWindow *window;
 static CAMetalLayer *layer;

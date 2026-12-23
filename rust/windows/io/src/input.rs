@@ -63,6 +63,7 @@ pub use gamepads::{Gamepads, open_interface};
 use keyboard_mouse::{
     EXPLICIT_EXTENDED_KEY, inject, is_modifier, keyboard_identity, mapped_keyboard_identity,
 };
+pub use lock_curtain::raise_sign_in_before_plug;
 pub use private_pad::PrivatePads;
 pub(crate) use private_pad::{XUSB, owner as pad_owner};
 use touch_pen::{inject_pointer, refresh_due};

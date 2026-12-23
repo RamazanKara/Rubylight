@@ -7,7 +7,7 @@ use butterpollo_input_policy::{
     input_policy::{Policy, gamepad_profile},
 };
 use butterpollo_session::session::Warning;
-use butterpollo_win_io::input::GamepadThread;
+use butterpollo_win_io::input::{GamepadThread, raise_sign_in_before_plug};
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::UdpSocket,
@@ -550,11 +550,23 @@ pub fn prepare_best_effort(
     {
         return Ok(None);
     }
-    prepare_with_timeout(h, launch, value, Duration::from_millis(1200))
+    prepare_with_timeout(
+        h,
+        launch,
+        value,
+        Duration::from_millis(1200),
+        raise_sign_in_before_plug,
+    )
 }
 
 pub fn prepare(h: &Shared, launch: &Launch, value: &str) -> Result<Option<PreparedControllers>> {
-    prepare_with_timeout(h, launch, value, Duration::from_secs(12))
+    prepare_with_timeout(
+        h,
+        launch,
+        value,
+        Duration::from_secs(12),
+        raise_sign_in_before_plug,
+    )
 }
 
 fn prepare_with_timeout(
@@ -562,6 +574,7 @@ fn prepare_with_timeout(
     launch: &Launch,
     value: &str,
     timeout: Duration,
+    raise_sign_in: impl FnOnce(),
 ) -> Result<Option<PreparedControllers>> {
     let events = arrivals(value)?;
     if events.is_empty() {
@@ -592,6 +605,11 @@ fn prepare_with_timeout(
     }
     let (pads, created) = acquire_for_checked(h, launch, &config)?;
     let mut prepared = PreparedControllers::new(h, launch, created);
+    if created {
+        // Here already, so that waiting for the sign-in screen takes nothing from `timeout`:
+        // stock Moonlight's controllers have 1.2 s. The pads then find it in front.
+        raise_sign_in();
+    }
     pads.activate();
     let mut mask = 0;
     for event in events {
@@ -1003,6 +1021,30 @@ mod tests {
 
         f.host.controller_sessions.unplug_all();
         assert!(f.host.controller_sessions.0.lock().unwrap().is_empty());
+    }
+
+    /// Lifting the lock screen's curtain takes up to 4.4 s. In the pads' own time it used up the
+    /// 1.2 s stock Moonlight's have, and they were thrown away.
+    #[test]
+    fn a_launch_raises_the_sign_in_screen_before_it_asks_for_new_controllers() {
+        let f = crate::state::test_support::Fixture::new();
+        let launch = f.launch(f.client(0), Role::Stream);
+        let raised = std::cell::Cell::new(0);
+        let prepare = || {
+            prepare_with_timeout(&f.host, &launch, "0:1:0:0", Duration::from_secs(5), || {
+                raised.set(raised.get() + 1);
+                // Stopped before a controller is sent: they plug nothing in on this PC.
+                assert!(f.host.controller_sessions.evict(&key(&launch)));
+            })
+        };
+        assert!(prepare().is_err(), "stopped pads are never ready");
+        assert_eq!(raised.get(), 1);
+        // The ones a reconnect finds are plugged in already.
+        let parked = acquire_for(&f.host, &launch, &Config::default()).unwrap();
+        parked.request_stop();
+        drop(parked);
+        assert!(prepare().is_err());
+        assert_eq!(raised.get(), 1);
     }
 
     #[test]

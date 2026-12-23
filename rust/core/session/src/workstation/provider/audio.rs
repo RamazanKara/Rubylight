@@ -257,12 +257,15 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
             self.controller.as_ref(),
             self.window_input.as_ref(),
         );
-        let result = self.provider.checked_observed(session, |worker, pinned| {
-            if pinned.is_none() || !authorized() {
-                return Err(ProviderError::Unavailable);
-            }
-            operation(worker, &mut self.audio, &authorized)
-        });
+        let result = self
+            .provider
+            .get()
+            .checked_observed(session, |worker, pinned| {
+                if pinned.is_none() || !authorized() {
+                    return Err(ProviderError::Unavailable);
+                }
+                operation(worker, &mut self.audio, &authorized)
+            });
         self.finish_observed_io(result)
             .map_err(|_| Error::Unavailable)
     }
@@ -437,7 +440,7 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
             .as_ref()
             .ok_or(Error::Unavailable)?
             .clone();
-        if self.provider.check_playback(&session).is_err() {
+        if self.provider.get().check_playback(&session).is_err() {
             self.playback_gate.invalidate();
             return Err(Error::Unavailable);
         }
@@ -587,7 +590,7 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
             .as_ref()
             .ok_or(Error::Unavailable)?
             .clone();
-        if self.provider.check_playback(&session).is_err() {
+        if self.provider.get().check_playback(&session).is_err() {
             self.playback_gate.invalidate();
             return Err(Error::Unavailable);
         }

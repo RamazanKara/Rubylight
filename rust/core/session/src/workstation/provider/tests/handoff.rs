@@ -173,7 +173,7 @@ fn handoff_approval_is_specific_to_owner_profile_attempt_and_target() {
     desk.save(1);
     assert!(host.local_prompt(last).is_none());
     assert!(host.expire_start());
-    assert!(host.provider.applied.is_empty());
+    assert!(host.provider.get().applied.is_empty());
     assert_eq!(host.dispatch(action), Ok(ActionKind::Input));
     assert_eq!(host.published_frame().unwrap().sequence, 1);
 }
@@ -195,7 +195,7 @@ fn promotion_replaces_exact_viewer_only_after_approval() {
         }),
         Err(CoordinatorError::NotAuthenticated)
     );
-    assert!(host.provider.applied.is_empty());
+    assert!(host.provider.get().applied.is_empty());
     assert!(
         host.workstation()
             .unwrap()
@@ -204,8 +204,8 @@ fn promotion_replaces_exact_viewer_only_after_approval() {
     );
     let pending = desk.request(&mut host, &owner).unwrap();
     let next = desk.approve(&mut host, pending).unwrap();
-    assert_eq!(host.provider.applied.len(), 1);
-    let effects = host.provider.applied[0].1;
+    assert_eq!(host.provider.get().applied.len(), 1);
+    let effects = host.provider.get().applied[0].1;
     assert_eq!(effects.disconnect, Some(owner.id));
     assert_eq!(effects.replaced_viewer, Some(target.id));
     assert!(effects.release_input && effects.close_channels && effects.detach_peripherals);
@@ -230,8 +230,8 @@ fn promotion_replaces_exact_viewer_only_after_approval() {
     assert!(host.local_prompt(attempt).unwrap().resuming);
     let returned = desk.approve(&mut host, attempt).unwrap();
     assert_ne!(returned.attachment.id, next.attachment.id);
-    assert_eq!(host.provider.initialize_calls.len(), 1);
-    assert!(host.provider.shutdown_attempts.is_empty());
+    assert_eq!(host.provider.get().initialize_calls.len(), 1);
+    assert!(host.provider.get().shutdown_attempts.is_empty());
 }
 
 #[test]
@@ -254,7 +254,7 @@ fn lost_approval_after_release_does_not_restore_either_owner_or_publish_pixels()
             Err(CoordinatorError::NotAuthenticated)
         );
         assert_eq!(reads, change_at);
-        assert_eq!(host.provider.frame_calls.len(), change_at - 2);
+        assert_eq!(host.provider.get().frame_calls.len(), change_at - 2);
         assert_eq!(host.phase(), CoordinatorPhase::Detached);
         assert!(host.published_frame().is_none());
         for name in ["laptop", "tablet"] {
@@ -269,8 +269,8 @@ fn lost_approval_after_release_does_not_restore_either_owner_or_publish_pixels()
             .begin_paired_resume(signed_in("tablet"), desk.access(1), presentation())
             .unwrap();
         desk.approve(&mut host, attempt).unwrap();
-        assert_eq!(host.provider.initialize_calls.len(), 1);
-        assert!(host.provider.shutdown_attempts.is_empty());
+        assert_eq!(host.provider.get().initialize_calls.len(), 1);
+        assert!(host.provider.get().shutdown_attempts.is_empty());
     }
 }
 
@@ -280,9 +280,11 @@ fn failed_teardown_or_frame_never_turns_a_saved_grant_into_unattended_recovery()
     for teardown in [true, false] {
         let (mut host, owner) = desk.start();
         let attempt = desk.request(&mut host, &owner).unwrap();
-        host.provider.fail_effects = usize::from(teardown);
+        host.provider.get().fail_effects = usize::from(teardown);
         if !teardown {
-            host.provider.push_frame(Err(ProviderError::Unavailable));
+            host.provider
+                .get()
+                .push_frame(Err(ProviderError::Unavailable));
         }
         let result = desk.approve(&mut host, attempt);
         if teardown {
@@ -300,7 +302,7 @@ fn failed_teardown_or_frame_never_turns_a_saved_grant_into_unattended_recovery()
             assert!(host.workstation().unwrap().permissions(name).is_none());
             assert!(host.recover(attach_request(Role::Control, name)).is_err());
         }
-        assert!(host.provider.shutdown_attempts.is_empty());
+        assert!(host.provider.get().shutdown_attempts.is_empty());
         assert!(host.owned_session().is_some());
     }
 }
@@ -325,7 +327,7 @@ fn losing_a_pinned_controller_before_the_close_callback_cancels_the_prompt_and_b
         .is_err()
     );
     assert_eq!(host.phase(), CoordinatorPhase::Detached);
-    assert!(host.provider.shutdown_attempts.is_empty());
+    assert!(host.provider.get().shutdown_attempts.is_empty());
     assert_eq!(
         host.complete_paired_start(attempt, Some(answer), || panic!()),
         Err(CoordinatorError::StaleAttempt)
@@ -438,7 +440,7 @@ fn handoff_is_cancelled_by_either_departure_roaming_lock_or_isolation_loss() {
                 .unwrap()
         };
         assert!(host.local_prompt(next).is_some());
-        assert!(host.provider.shutdown_attempts.is_empty());
+        assert!(host.provider.get().shutdown_attempts.is_empty());
     }
 }
 
@@ -483,7 +485,7 @@ fn paired_viewers_require_an_invitation_and_receive_only_the_presented_scope() {
     assert_eq!(member.input_generation, None);
     assert_eq!(member.presentation, owner.presentation);
     assert_eq!(host.published_frame(), Some(&before));
-    assert_eq!(host.provider.frame_calls.len(), 1);
+    assert_eq!(host.provider.get().frame_calls.len(), 1);
     assert_eq!(
         host.workstation().unwrap().permissions("tablet"),
         Some(&viewer_grant(owner.presentation))
@@ -600,7 +602,7 @@ fn presenter_removes_one_visit_and_late_removal_cannot_touch_a_new_one() {
     assert!(host.stop_sharing_with(&two, one.id).is_err());
     assert!(host.stop_sharing_with(&owner, owner.id).is_err());
     host.stop_sharing_with(&owner, one.id).unwrap();
-    let effects = host.provider.applied.last().unwrap().1;
+    let effects = host.provider.get().applied.last().unwrap().1;
     assert_eq!(effects.disconnect, Some(one.id));
     assert!(!effects.release_input && !effects.stop_media && !effects.detach_peripherals);
     assert!(host.workstation().unwrap().permissions("tablet").is_none());
@@ -714,8 +716,8 @@ fn viewer_withdrawal_during_final_window_check_preserves_other_recipients() {
     );
     host.reap_connections().unwrap();
     assert_eq!(host.phase(), CoordinatorPhase::Detached);
-    assert!(host.provider.applied.last().unwrap().1.stop_media);
-    assert!(host.provider.shutdown_attempts.is_empty());
+    assert!(host.provider.get().applied.last().unwrap().1.stop_media);
+    assert!(host.provider.get().shutdown_attempts.is_empty());
 }
 
 #[test]
@@ -754,7 +756,7 @@ fn live_questions_observe_both_grants_and_presenter_loss_before_callbacks() {
                 std::task::Poll::Ready(Err(CoordinatorError::ConfirmationRequired))
             ));
             assert!(host.workstation().unwrap().permissions("tablet").is_none());
-            assert!(host.provider.applied.is_empty());
+            assert!(host.provider.get().applied.is_empty());
             if loss == 1 {
                 assert!(host.queue(&owner, ActionKind::Input).is_ok());
             }

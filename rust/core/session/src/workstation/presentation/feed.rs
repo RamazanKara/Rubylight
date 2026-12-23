@@ -431,6 +431,9 @@ impl<S: WindowSource> Feed<S> {
         self.opening
             .run(Step::SoundCheck, || source.recheck())
             .map_err(CoordinatorError::Provider)?;
+        if host.watched() {
+            self.recheck_isolation_now(host)?;
+        }
         self.check_approval(host)?;
         if !self.surface.active.load(Ordering::Acquire)
             || host.owned_session() != Some(&self.surface.provider)
@@ -543,7 +546,7 @@ impl<S: WindowSource> Feed<S> {
         host: &mut Coordinator<P>,
     ) -> Result<(), CoordinatorError> {
         self.opening
-            .run(Step::Isolation, || host.recheck_isolation())?;
+            .run(Step::Isolation, || host.recent_isolation())?;
         self.last_isolation_check = Instant::now();
         if host.phase() != CoordinatorPhase::Active
             || !host.workstation().is_some_and(|ws| {

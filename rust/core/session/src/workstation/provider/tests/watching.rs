@@ -1,0 +1,265 @@
+//! The full check runs beside the pictures, and still stops them all.
+use super::*;
+use crate::workstation::{
+    presentation::{
+        Surface,
+        feed::{Feed, Output, WindowSource},
+    },
+    test_provider::SharedProvider,
+};
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    thread::{self, ThreadId},
+};
+
+/// About what one full check costs on a real PC.
+const COST: Duration = Duration::from_millis(40);
+const PICTURE: Duration = Duration::from_millis(16);
+
+/// Who checked, and whether the next check hangs or fails.
+#[derive(Default)]
+struct Seen {
+    checks: Mutex<Vec<ThreadId>>,
+    fails: AtomicBool,
+    hangs: AtomicBool,
+    stuck: AtomicBool,
+}
+
+impl Seen {
+    fn count(&self) -> usize {
+        self.checks.lock().unwrap().len()
+    }
+    /// How often the pictures' own thread had to stop for a check.
+    fn mine(&self) -> usize {
+        let me = thread::current().id();
+        let checks = self.checks.lock().unwrap();
+        checks.iter().filter(|who| **who == me).count()
+    }
+}
+
+struct Slow {
+    inner: SharedProvider,
+    seen: Arc<Seen>,
+}
+
+impl WorkstationProvider for Slow {
+    fn initialize(&mut self, request: &ProviderStart) -> Result<ProviderSession, ProviderError> {
+        self.inner.initialize(request)
+    }
+    fn observe(&mut self, session: &ProviderSession) -> Result<IsolationEvidence, ProviderError> {
+        self.seen
+            .checks
+            .lock()
+            .unwrap()
+            .push(thread::current().id());
+        thread::sleep(COST);
+        while self.seen.hangs.load(Ordering::SeqCst) {
+            self.seen.stuck.store(true, Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(1));
+        }
+        if self.seen.fails.load(Ordering::SeqCst) {
+            return Err(ProviderError::Unavailable);
+        }
+        self.inner.observe(session)
+    }
+    fn first_frame(
+        &mut self,
+        session: &ProviderSession,
+        presentation: PresentationId,
+    ) -> Result<ProviderFrame, ProviderError> {
+        self.inner.first_frame(session, presentation)
+    }
+    fn apply_effects(&mut self, generation: u64, effects: Effects) -> Result<(), ProviderError> {
+        self.inner.apply_effects(generation, effects)
+    }
+    fn shutdown(&mut self, generation: u64) -> Result<(), ProviderError> {
+        self.inner.shutdown(generation)
+    }
+}
+
+struct Pc {
+    host: Coordinator<Slow>,
+    owner: Attachment,
+    provider: Arc<Mutex<FakeProvider>>,
+    seen: Arc<Seen>,
+}
+
+fn watched() -> Pc {
+    let provider = Arc::new(Mutex::new(FakeProvider::new()));
+    let seen = Arc::new(Seen::default());
+    let mut host = Coordinator::new(Slow {
+        inner: SharedProvider(provider.clone()),
+        seen: seen.clone(),
+    });
+    let owner = host
+        .start(start_request(LockPolicy::ContinueIfVerified))
+        .unwrap()
+        .attachment;
+    host.watch_isolation().unwrap();
+    host.recent_isolation().unwrap();
+    seen.checks.lock().unwrap().clear();
+    Pc {
+        host,
+        owner,
+        provider,
+        seen,
+    }
+}
+
+fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(started.elapsed() < Duration::from_secs(5), "{what}");
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// A window that has a new picture at every look.
+struct Moving(Arc<AtomicUsize>);
+
+impl WindowSource for Moving {
+    type Image = ();
+    type Encoded = ();
+    fn recheck(&mut self) -> Result<(), ProviderError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+    fn acquire(&mut self) -> Result<Option<(Instant, ())>, ProviderError> {
+        Ok(Some((Instant::now(), ())))
+    }
+    fn encode(&mut self, _: (), _: bool, _: u32) -> Result<Output<()>, ProviderError> {
+        Ok(Output::Whole {
+            data: (),
+            independent: true,
+        })
+    }
+    fn poll(&mut self) -> Result<Output<()>, ProviderError> {
+        Ok(Output::Pending)
+    }
+}
+
+#[test]
+fn a_moving_window_never_waits_for_a_full_check_and_its_own_check_stays() {
+    let mut pc = watched();
+    let surface = Surface::open(&mut pc.host, &pc.owner, pc.owner.presentation).unwrap();
+    let window = Arc::new(AtomicUsize::new(0));
+    let mut feed = Feed::new(surface, Moving(window.clone()));
+    let mut receiver = feed.subscribe(&mut pc.host, &pc.owner).unwrap();
+    pc.seen.checks.lock().unwrap().clear();
+    window.store(0, Ordering::SeqCst);
+
+    let started = Instant::now();
+    let mut sent = 0;
+    for _ in 0..60 {
+        if feed.advance(&mut pc.host, 6000).unwrap() {
+            assert!(
+                feed.deliver(&mut pc.host, &mut receiver, |_, _, ()| true)
+                    .unwrap()
+            );
+            sent += 1;
+        }
+        thread::sleep(PICTURE);
+    }
+    let ran = started.elapsed();
+    assert!(sent >= 55, "{sent}");
+    assert!(window.load(Ordering::SeqCst) >= sent, "one per picture");
+    // Three for every picture before: 180 checks of 40 ms.
+    let limit = ran.as_millis() as usize / 100 + 2;
+    let checks = pc.seen.count();
+    assert!((2..=limit).contains(&checks), "{checks} in {ran:?}");
+    assert_eq!(pc.seen.mine(), 0, "a picture stood still for a check");
+}
+
+#[test]
+fn a_failed_check_stops_everything_before_anybody_asks() {
+    let mut pc = watched();
+    let lately = pc.host.lately_isolated();
+    assert!(lately());
+    pc.seen.fails.store(true, Ordering::SeqCst);
+    until("the watch finds it", || !lately());
+    assert_eq!(
+        pc.host.recent_isolation(),
+        Err(CoordinatorError::Provider(ProviderError::Unavailable))
+    );
+    assert_eq!(pc.host.phase(), CoordinatorPhase::Blocked);
+    assert!(
+        pc.provider
+            .lock()
+            .unwrap()
+            .applied
+            .last()
+            .unwrap()
+            .1
+            .stop_media
+    );
+    // It doesn't come back by itself, not even when the PC looks right again.
+    pc.seen.fails.store(false, Ordering::SeqCst);
+    assert!(pc.host.recent_isolation().is_err() && !lately());
+}
+
+#[test]
+fn a_changed_boundary_stops_everything_too() {
+    let mut pc = watched();
+    pc.provider.lock().unwrap().audio_lease += 1;
+    let mut result = Ok(());
+    until("the changed speakers are noticed", || {
+        result = pc.host.recent_isolation();
+        result.is_err()
+    });
+    assert!(matches!(result, Err(CoordinatorError::Isolation(_))));
+    assert_eq!(pc.host.phase(), CoordinatorPhase::Blocked);
+    assert!(!pc.host.lately_isolated()());
+}
+
+#[test]
+fn a_check_that_hangs_makes_the_last_good_one_too_old() {
+    let mut pc = watched();
+    let lately = pc.host.lately_isolated();
+    pc.seen.hangs.store(true, Ordering::SeqCst);
+    until("a check hangs", || pc.seen.stuck.load(Ordering::SeqCst));
+    thread::sleep(Duration::from_millis(260));
+    assert!(!lately(), "older than 250 ms");
+    pc.seen.hangs.store(false, Ordering::SeqCst);
+    pc.host.recent_isolation().unwrap();
+    assert!(lately());
+}
+
+#[test]
+fn a_change_reported_during_a_check_needs_another_one() {
+    let mut pc = watched();
+    let lately = pc.host.lately_isolated();
+    pc.seen.hangs.store(true, Ordering::SeqCst);
+    until("a check hangs", || pc.seen.stuck.load(Ordering::SeqCst));
+    pc.host.playback_gate.invalidate();
+    assert!(!lately());
+    pc.seen.hangs.store(false, Ordering::SeqCst);
+    thread::sleep(COST);
+    let before = pc.seen.mine();
+    pc.host.recent_isolation().unwrap();
+    assert_eq!(pc.seen.mine(), before + 1, "that check began too early");
+    assert!(lately());
+}
+
+#[test]
+fn nobody_asking_leaves_the_pc_in_peace_and_the_end_lets_go_of_it() {
+    let mut pc = watched();
+    thread::sleep(Duration::from_millis(1300));
+    let checks = pc.seen.count();
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(pc.seen.count(), checks);
+    // The next one who asks doesn't rely on what was true back then.
+    let mine = pc.seen.mine();
+    pc.host.recent_isolation().unwrap();
+    assert_eq!(pc.seen.mine(), mine + 1);
+
+    let generation = pc.host.workstation().unwrap().generation();
+    pc.host.end_locally(generation).unwrap();
+    assert!(!pc.host.watched() && !pc.host.lately_isolated()());
+    let provider = Arc::downgrade(&pc.provider);
+    drop(pc.host);
+    drop(pc.provider);
+    until("the thread lets go", || provider.upgrade().is_none());
+}

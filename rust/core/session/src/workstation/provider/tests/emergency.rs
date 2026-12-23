@@ -78,8 +78,8 @@ fn shortcut_fences_busy_host_and_requires_fresh_approval_without_editing_grants(
         assert!(h.queue(&owner, ActionKind::Input).is_err());
         assert!(h.queue(&resumed.attachment, ActionKind::Input).is_ok());
         assert_eq!(h.owned_session(), Some(&session));
-        assert_eq!(h.provider.initialize_calls.len(), 1);
-        assert!(h.provider.shutdown_attempts.is_empty());
+        assert_eq!(h.provider.get().initialize_calls.len(), 1);
+        assert!(h.provider.get().shutdown_attempts.is_empty());
     }
     assert!(local.try_state().unwrap().joined_since(&initial));
     let later = device.access.interrupt().unwrap();
@@ -111,7 +111,7 @@ fn pending_approval_closes_before_cleanup_and_never_starts_a_worker() {
             .is_err()
     );
     assert_eq!(host.phase(), CoordinatorPhase::Idle);
-    assert!(host.provider.initialize_calls.is_empty());
+    assert!(host.provider.get().initialize_calls.is_empty());
 }
 
 #[test]
@@ -125,7 +125,7 @@ fn failed_release_keeps_profile_closed_until_exact_cleanup_succeeds() {
         Err(CoordinatorError::NotAuthenticated)
     );
     assert_eq!(other.phase(), CoordinatorPhase::Active);
-    host.provider.fail_effects = 1;
+    host.provider.get().fail_effects = 1;
     assert!(matches!(
         host.emergency_disconnect(&stop),
         Err(CoordinatorError::CleanupFailed(_))
@@ -140,5 +140,5 @@ fn failed_release_keeps_profile_closed_until_exact_cleanup_succeeds() {
     assert!(!d.access.disconnect_pending());
     assert!(!host.has_pending_cleanup());
     assert_eq!(host.phase(), CoordinatorPhase::Blocked);
-    assert!(host.owned_session().is_some() && host.provider.shutdown_attempts.is_empty());
+    assert!(host.owned_session().is_some() && host.provider.get().shutdown_attempts.is_empty());
 }

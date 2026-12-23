@@ -34,8 +34,6 @@ use std::{
 /// How long a started game may take to show its window.
 const WINDOW: Duration = Duration::from_secs(60);
 const LOOK: Duration = Duration::from_millis(200);
-/// One look at the routes answers everybody who asks within this time.
-const RECHECK: Duration = Duration::from_millis(100);
 
 /// The approved game as its worker sees it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,10 +163,16 @@ impl<L: VideoLauncher> VideoLauncher for Seated<L> {
     }
 }
 
+/// Whether the routes are in order: found so a moment ago, or by a look taken now.
+#[derive(Clone, Copy)]
+enum When {
+    Lately,
+    Now,
+}
+
 struct Watch {
     play: u64,
-    check: Box<dyn FnMut() -> bool + Send>,
-    at: Option<Instant>,
+    check: Box<dyn FnMut(When) -> bool + Send>,
 }
 
 /// Whether the open session's own display, speakers, input desktop and
@@ -178,12 +182,8 @@ struct Watch {
 pub struct Routes(Arc<Mutex<Option<Watch>>>);
 
 impl Routes {
-    fn begin(&self, play: u64, check: Box<dyn FnMut() -> bool + Send>) {
-        *locked(&self.0) = Some(Watch {
-            play,
-            check,
-            at: None,
-        });
+    fn begin(&self, play: u64, check: Box<dyn FnMut(When) -> bool + Send>) {
+        *locked(&self.0) = Some(Watch { play, check });
     }
 
     fn end(&self) {
@@ -191,27 +191,24 @@ impl Routes {
     }
 
     pub fn hold(&self, play: u64) -> bool {
+        self.ask(play, When::Lately)
+    }
+
+    fn ask(&self, play: u64, when: When) -> bool {
         let mut slot = locked(&self.0);
         let Some(watch) = slot.as_mut().filter(|watch| watch.play == play) else {
             return false;
         };
-        if watch.at.is_some_and(|at| at.elapsed() < RECHECK) {
-            return true;
-        }
-        if !(watch.check)() {
+        let holds = (watch.check)(when);
+        if !holds {
             *slot = None;
-            return false;
         }
-        watch.at = Some(Instant::now());
-        true
+        holds
     }
 
     /// Like `hold`, from a look taken now.
     fn proven(&self, at: Stage, refusal: Refusal) -> Result<Lease, Refusal> {
-        if let Some(watch) = locked(&self.0).as_mut() {
-            watch.at = None;
-        }
-        self.hold(at.play)
+        self.ask(at.play, When::Now)
             .then(|| Lease::new(at, at.play))
             .ok_or(refusal)
     }
@@ -411,9 +408,18 @@ impl<S: Stand> Desk for SessionDesk<S> {
         let number = session.identity.session_id;
         self.stand.ready(&session).map_err(|_| Refusal::Session)?;
         open.owner = Some((live.attachment, session));
+        let lately = {
+            let mut host = locked(&host);
+            host.watch_isolation().map_err(|error| refused(&error))?;
+            host.lately_isolated()
+        };
         self.routes.begin(
             play,
-            Box::new(move || locked(&host).recheck_isolation().is_ok()),
+            Box::new(move |when| match when {
+                // Input asks before every event, and mostly needs no lock.
+                When::Lately => lately() || locked(&host).recent_isolation().is_ok(),
+                When::Now => locked(&host).recheck_isolation().is_ok(),
+            }),
         );
         Ok(number)
     }

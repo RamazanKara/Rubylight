@@ -37,7 +37,10 @@ impl Injector {
         let now = Instant::now();
         if down {
             self.tap.down(at, now);
-        } else if self.tap.up(at, now) {
+            return;
+        }
+        let height = self.rect.map_or(0, |rect| rect.bottom - rect.top);
+        if self.tap.up(at, now, height) {
             (self.tapped)(at);
         }
     }

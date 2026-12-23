@@ -251,6 +251,7 @@ impl Injector {
     }
     /// Cancel every touch contact, as a client's cancel-all does.
     pub(super) fn cancel_touches(&mut self) -> Result<()> {
+        self.tap.cancel();
         self.touch_moves.clear();
         let Some(device) = self.touch_device else {
             self.touches.clear();

@@ -178,6 +178,11 @@ where
         })
     }
 
+    fn program(&self) -> String {
+        let exe = self.order.as_ref().map_or("", |order| &order.exe);
+        crate::nucleus::file_name(exe).to_owned()
+    }
+
     fn format(
         &mut self,
         _: &ProviderSession,

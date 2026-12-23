@@ -10,6 +10,7 @@ pub(super) const LOSS_DURING_AUDIO: u8 = 67;
 pub(super) const LOSS_DURING_VIDEO: u8 = 68;
 pub(super) const LOSS_AFTER_AUDIO: u8 = 69;
 pub(super) const LATE_AUDIO: u8 = 70;
+pub(super) const SKIPPED_AUDIO: u8 = 71;
 
 // First stereo packet from libopus in restricted low-delay mode, 48 kHz,
 // 96 kbit/s CBR. Left channel 880 Hz, right channel 440 Hz.

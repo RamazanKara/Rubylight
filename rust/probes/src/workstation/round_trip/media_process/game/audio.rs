@@ -150,6 +150,7 @@ fn late_background_game_audio_is_left_out_and_ends_nothing() {
             .poll(&mut host, window.next_due().unwrap(), |_| true)
             .unwrap()
     );
+    assert_eq!(window.late_sound(), None);
     for late in ["the answer", "the sound itself"] {
         assert!(
             !window
@@ -165,6 +166,7 @@ fn late_background_game_audio_is_left_out_and_ends_nothing() {
     })
     .unwrap();
     assert_eq!(first, Some(0), "late sound takes no place in the count");
+    assert!(window.late_sound().unwrap() >= Duration::from_millis(60));
     session.idr.store(true, SeqCst);
     expect_wait(&mut window, &mut host);
     assert!(
@@ -174,6 +176,29 @@ fn late_background_game_audio_is_left_out_and_ends_nothing() {
         "the picture goes on"
     );
     assert!(!session.stopping());
+}
+
+/// After a pause the capture itself drops the oldest sound. What is left is in time.
+#[test]
+fn sound_the_capture_dropped_is_reported_with_the_next_packet() {
+    let (calls, mut host, device, live) = connected();
+    *calls.media.game_marker.lock().unwrap() = Some(SKIPPED_AUDIO);
+    let owner = &live.attachment;
+    let game = Game::select(Mode::Workstation, &device.device, 45).unwrap();
+    game.launch(&mut host, owner, || true).unwrap();
+    let session = Session::new(launch(), negotiated());
+    let mut window = game
+        .open(&mut host, owner, &session, 1392, || true)
+        .unwrap();
+    expect_wait(&mut window, &mut host);
+    expect_wait(&mut window, &mut host);
+    assert!(
+        window
+            .poll(&mut host, window.next_due().unwrap(), |_| true)
+            .unwrap()
+    );
+    sound(&mut window, &mut host, |_| true).unwrap();
+    assert!(window.late_sound().unwrap() >= Duration::from_millis(80));
 }
 
 #[test]

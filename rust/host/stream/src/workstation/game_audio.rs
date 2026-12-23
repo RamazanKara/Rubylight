@@ -105,6 +105,8 @@ struct Stream {
     encoder: Opus,
     format: Format,
     samples: Zeroizing<Vec<f32>>,
+    /// How old the sound was that the capture dropped since the last packet.
+    skipped: Duration,
 }
 
 enum Capture {
@@ -143,6 +145,7 @@ impl Playback {
                 encoder,
                 format,
                 samples: Zeroizing::new(Vec::with_capacity(format.frames() * 2)),
+                skipped: Duration::ZERO,
             });
         }
         let stream = self.stream.as_mut().expect("opened game stream");
@@ -172,14 +175,17 @@ impl Stream {
         );
         let before = Instant::now();
         let ready = capture.read_into(self.format.frames(), &mut self.samples)?;
-        if capture.take_trimmed() != 0 {
+        let trimmed = capture.take_trimmed();
+        if trimmed != 0 {
             // Nobody read for a while, and the oldest sound is gone. Go on with what is left.
             let read = if ready {
                 self.format.frames() as u64
             } else {
                 0
             };
-            *oldest = since(before, read + capture.queued_frames_48k());
+            let left = read + capture.queued_frames_48k();
+            self.skipped = self.skipped.max(dropped(before, *oldest, trimmed + left));
+            *oldest = since(before, left);
         }
         // The oldest sample may be left over from an earlier read. Never
         // refresh its timestamp just because encoding has started now.
@@ -203,9 +209,11 @@ impl Stream {
         }
         let encoded = self.encoder.encode(&self.samples);
         self.samples.fill(0.);
-        self.format
+        let packet = self
+            .format
             .packet(captured, encoded?)
-            .map_err(|_| anyhow::anyhow!("invalid game audio"))
+            .map_err(|_| anyhow::anyhow!("invalid game audio"))?;
+        Ok(Some(packet.after(std::mem::take(&mut self.skipped))))
     }
 }
 
@@ -213,6 +221,12 @@ impl Stream {
 fn since(now: Instant, frames: u64) -> Instant {
     now.checked_sub(Duration::from_micros(frames * 1000 / 48))
         .unwrap_or(now)
+}
+
+/// How old the first sound of a gap was. `oldest` is from before the gap, and `frames` were
+/// delivered since. After a long pause Windows itself has thrown some away as well.
+fn dropped(now: Instant, oldest: Instant, frames: u64) -> Duration {
+    now - since(now, frames).min(oldest)
 }
 
 #[cfg(test)]
@@ -225,5 +239,13 @@ mod tests {
         assert_eq!(since(now, 0), now);
         // A packet of 5 ms just read and 15 ms still waiting behind it.
         assert_eq!(since(now, 240 + 720), now - Duration::from_millis(20));
+    }
+
+    #[test]
+    fn dropped_sound_is_as_old_as_the_pause_or_as_what_was_delivered() {
+        let now = Instant::now() + Duration::from_secs(1);
+        let ms = Duration::from_millis;
+        assert_eq!(dropped(now, now - ms(2), 48 * 80), ms(80));
+        assert_eq!(dropped(now, now - ms(700), 48 * 80), ms(700));
     }
 }

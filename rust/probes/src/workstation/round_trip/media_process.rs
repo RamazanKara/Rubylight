@@ -412,6 +412,7 @@ impl WindowSource for LargeWindow {
                 | game::LOSS_DURING_VIDEO
                 | game::LOSS_AFTER_AUDIO
                 | game::LATE_AUDIO
+                | game::SKIPPED_AUDIO
         ) || format.high_quality()
         {
             return Err(ProviderError::Unavailable);
@@ -422,7 +423,10 @@ impl WindowSource for LargeWindow {
             // A busy worker: the answer takes longer than sound may be old.
             std::thread::sleep(Duration::from_millis(60));
         }
-        let packet = format.packet(Instant::now(), game::tone(format.packet_ms()))?;
+        let mut packet = format.packet(Instant::now(), game::tone(format.packet_ms()))?;
+        if self.video.marker == game::SKIPPED_AUDIO && self.sounds == 1 {
+            packet = packet.after(Duration::from_millis(80));
+        }
         if late && self.sounds == 2 {
             std::thread::sleep(Duration::from_millis(60));
         }
@@ -431,7 +435,7 @@ impl WindowSource for LargeWindow {
             self.video.alive.store(false, SeqCst);
         }
         self.lose_after_check = self.video.marker == game::LOSS_AFTER_AUDIO;
-        Ok(packet)
+        Ok(Some(packet))
     }
     fn workspace_displays(
         &mut self,
@@ -472,7 +476,7 @@ impl WindowSource for LargeWindow {
             60_000
         };
         use host::presentation::feed::{StreamFormat, video::WindowFormat};
-        if matches!(self.video.marker, 66 | game::LOSS_DURING_AUDIO | game::LOSS_DURING_VIDEO | game::LOSS_AFTER_AUDIO | game::LATE_AUDIO | 109..=111 | 114..=121 | 127)
+        if matches!(self.video.marker, 66 | game::LOSS_DURING_AUDIO | game::LOSS_DURING_VIDEO | game::LOSS_AFTER_AUDIO | game::LATE_AUDIO | game::SKIPPED_AUDIO | 109..=111 | 114..=121 | 127)
         {
             let video = butterpollo_media_policy::rtsp::Negotiated {
                 width: 1280,

@@ -41,6 +41,9 @@ impl Stand for Place {
         let gone = self.exits.load(SeqCst) || running.0.target(app.into()).is_none();
         Ok(if gone { Seen::Gone } else { Seen::Ready })
     }
+    fn program(&self) -> String {
+        "game.exe".into()
+    }
     fn format(&mut self, _: &ProviderSession, _: u32, n: &Negotiated) -> Result<(), ProviderError> {
         assert_eq!((n.width, n.height), (1280, 720));
         Ok(())
@@ -144,7 +147,8 @@ impl Test {
         }
         let mut wire = Loopback::new();
         wire.receiver = video_receiver(key);
-        assert_eq!(receive(&mut wire, &packets, 1, true)[512], 66);
+        let marker = self.calls.media.game_marker.lock().unwrap().unwrap_or(66);
+        assert_eq!(receive(&mut wire, &packets, 1, true)[512], marker);
         packets.clear();
         while packets.is_empty() {
             assert!(Instant::now() < until, "no sound");
@@ -159,6 +163,42 @@ impl Test {
         std::thread::sleep(PLAYBACK_FENCE_BOUND + Duration::from_millis(20));
         self.plays.tick();
     }
+}
+
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().write(line)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn late_sound_is_logged_once_per_stream_with_the_games_program() {
+    use tracing_subscriber::util::SubscriberInitExt;
+    let mut test = Test::new(None);
+    // Two packets in a row come too late.
+    *test.calls.media.game_marker.lock().unwrap() = Some(LATE_AUDIO);
+    test.launch("one").unwrap();
+    let log = Log::default();
+    let writer = log.clone();
+    let listening = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish()
+        .set_default();
+    let _reel = test.stream("one", [1; 16]);
+    drop(listening);
+    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    let lines: Vec<_> = log.lines().filter(|l| l.contains("late sound")).collect();
+    let [line] = lines[..] else { panic!("{log}") };
+    assert!(line.contains(r#"program="game.exe""#), "{line}");
+    let late = line.split("late_ms=").nth(1).unwrap();
+    assert!(late.parse::<u64>().unwrap() >= 60, "{line}");
 }
 
 #[test]

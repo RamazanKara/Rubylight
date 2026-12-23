@@ -2,9 +2,10 @@
 //! receiver and coordinator can each close the same endpoint independently.
 
 use super::{
-    ActionKind, Coordinator, CoordinatorPhase, Feed, ProviderError, Receiver, Role, WindowSource,
-    WorkstationProvider,
+    ActionKind, Coordinator, CoordinatorError, CoordinatorPhase, Feed, ProviderError, Receiver,
+    Role, WindowSource, WorkstationProvider,
 };
+use crate::workstation::ActionId;
 use rand::{RngCore as _, rngs::OsRng};
 use rubylight_wire::work_bind;
 use rubylight_wire::work_input::Channel;
@@ -272,6 +273,7 @@ impl<S: WindowSource> Feed<S> {
         host: &mut Coordinator<P>,
         receiver: &Receiver,
         picture: u64,
+        dispatch: fn(&mut Coordinator<P>, ActionId) -> Result<ActionKind, CoordinatorError>,
     ) -> Result<(), Error> {
         let owner = &receiver.attachment;
         if owner.role != Role::Control || owner != &self.surface.publisher {
@@ -302,11 +304,7 @@ impl<S: WindowSource> Feed<S> {
         let action = host
             .queue(owner, ActionKind::Input)
             .map_err(|_| Error::Denied)?;
-        if host
-            .dispatch_event(action)
-            .map_err(|_| Error::Unavailable)?
-            != ActionKind::Input
-        {
+        if dispatch(host, action).map_err(|_| Error::Unavailable)? != ActionKind::Input {
             return Err(Error::Denied);
         }
         self.check_approval(host).map_err(|_| Error::Denied)
@@ -346,8 +344,9 @@ impl<S: WindowSource> Feed<S> {
         &mut self,
         host: &mut Coordinator<P>,
         receiver: &Receiver,
+        isolated: Result<(), CoordinatorError>,
     ) -> Result<(), Error> {
-        host.recent_isolation().map_err(|_| Error::Unavailable)?;
+        isolated.map_err(|_| Error::Unavailable)?;
         self.check_approval(host).map_err(|_| Error::Denied)?;
         host.workstation()
             .ok_or(Error::Stale)?
@@ -432,7 +431,8 @@ impl<S: WindowSource> Feed<S> {
         if receiver.window_key() != (request.window, request.incarnation) {
             return Err(Error::Stale);
         }
-        self.authorize_input(host, receiver, request.first_picture)?;
+        // Opening a route is rare, so it takes full checks of its own. Its events don't.
+        self.authorize_input(host, receiver, request.first_picture, Coordinator::dispatch)?;
         if [&self.input, &receiver.input, &host.window_input]
             .into_iter()
             .any(|slot| slot.as_ref().is_some_and(Lease::active))
@@ -454,7 +454,8 @@ impl<S: WindowSource> Feed<S> {
             self.retire_live(host);
             return Err(Error::Unavailable);
         };
-        self.after_input(host, receiver)?;
+        let isolated = host.recheck_isolation();
+        self.after_input(host, receiver, isolated)?;
         let link = Link(id);
         let slot = Arc::new(Slot {
             binding: Mutex::new(Some(Binding {
@@ -517,7 +518,7 @@ impl<S: WindowSource> Feed<S> {
                 self.disconnect_input(link)?;
                 return Ok(Outcome::Released);
             }
-            self.authorize_input(host, receiver, picture)?;
+            self.authorize_input(host, receiver, picture, Coordinator::dispatch_event)?;
             let is_pen = matches!(event, Event::Pen { .. });
             if is_pen {
                 match self.authorize_pen(host, receiver) {
@@ -556,7 +557,8 @@ impl<S: WindowSource> Feed<S> {
             let Ok(delivered) = delivered else {
                 return Err(self.input_window_lost(host));
             };
-            self.after_input(host, receiver)?;
+            let isolated = host.recent_isolation();
+            self.after_input(host, receiver, isolated)?;
             if is_pen && !Self::has_tablet_grant(host, receiver) {
                 match Lease::release_pen_slot(&slot, Some(link)) {
                     Ok(true) => {
@@ -601,7 +603,8 @@ impl<S: WindowSource> Feed<S> {
 mod tests {
     use super::*;
     use crate::workstation::{
-        AccessPath, LockPolicy, PeripheralClass, Permissions, PresentationId, SessionIdentity,
+        AccessPath, Attachment, LockPolicy, PeripheralClass, Permissions, PresentationId,
+        SessionIdentity,
         presentation::{
             Surface,
             feed::{InputTarget, Output, TargetObservation},
@@ -702,15 +705,34 @@ mod tests {
     }
 
     fn setup_feed(with_tablet: bool, support_pen_release: bool) -> PenRig {
+        setup_feed_with(support_pen_release, |coord, pres| {
+            let mut perms = Permissions {
+                viewer: Some(pres),
+                control: true,
+                ..Default::default()
+            };
+            if with_tablet {
+                perms.allow_peripheral(PeripheralClass::Tablet);
+            }
+            coord
+                .start(StartRequest {
+                    device: DeviceSession::new("dev-a", true, true),
+                    role: Role::Control,
+                    path: AccessPath::Lan,
+                    presentation: pres,
+                    grant: perms,
+                    lock_policy: LockPolicy::DisconnectOnLock,
+                })
+                .unwrap()
+                .attachment
+        })
+    }
+
+    fn setup_feed_with(
+        support_pen_release: bool,
+        start: impl FnOnce(&mut Coordinator<FakeProvider>, PresentationId) -> Attachment,
+    ) -> PenRig {
         let pres = PresentationId::new();
-        let mut perms = Permissions {
-            viewer: Some(pres),
-            control: true,
-            ..Default::default()
-        };
-        if with_tablet {
-            perms.allow_peripheral(PeripheralClass::Tablet);
-        }
         let checks = Arc::new(AtomicUsize::new(0));
         let fail_check = Arc::new(AtomicBool::new(false));
         let mut coord = Coordinator::new(
@@ -727,17 +749,7 @@ mod tests {
                 })
                 .with_simple_leases(),
         );
-        let att = coord
-            .start(StartRequest {
-                device: DeviceSession::new("dev-a", true, true),
-                role: Role::Control,
-                path: AccessPath::Lan,
-                presentation: pres,
-                grant: perms,
-                lock_policy: LockPolicy::DisconnectOnLock,
-            })
-            .unwrap()
-            .attachment;
+        let att = start(&mut coord, pres);
         let state = Arc::new(Mutex::new(PenState {
             delivered: Vec::new(),
             pen_releases: 0,
@@ -803,14 +815,100 @@ mod tests {
         assert!(checks <= limit, "{checks} checks for 100 keys");
         assert_eq!(rig.state.lock().unwrap().delivered.len(), 100);
 
+        // The failed check itself stops the keys, not the age of the last good one.
         rig.fail_check.store(true, Ordering::SeqCst);
-        let lately = rig.coord.lately_isolated();
-        while lately() {
+        let taken_back = rig.coord.taken_back();
+        while !taken_back() {
             assert!(started.elapsed() < std::time::Duration::from_secs(5));
             std::thread::yield_now();
         }
         assert_eq!(press(&mut rig, true), Err(Error::Unavailable));
         assert_eq!(rig.state.lock().unwrap().delivered.len(), 100);
+    }
+
+    #[test]
+    fn a_new_route_takes_full_checks_of_its_own_although_the_last_one_is_good() {
+        let mut rig = setup_feed(false, true);
+        rig.feed.disconnect_input(rig.link).unwrap();
+        rig.coord.keep_isolation_watched().unwrap();
+        rig.coord.recent_isolation().unwrap();
+        let lately = rig.coord.lately_isolated();
+        assert!(lately());
+        rig.checks.store(0, Ordering::SeqCst);
+        let (window, incarnation) = rig.receiver.window_key();
+        let request = Request {
+            window,
+            incarnation,
+            challenge: [0x44; 16],
+            first_picture: 1,
+        };
+        let opened = rig
+            .feed
+            .bind_input(&mut rig.coord, &mut rig.receiver, request);
+        assert!(opened.is_ok());
+        // Before and after, beside at most one of the watch.
+        let checks = rig.checks.load(Ordering::SeqCst);
+        assert!((2..=3).contains(&checks), "{checks}");
+    }
+
+    #[test]
+    fn a_key_stops_with_its_grant_while_the_last_check_is_still_good() {
+        use crate::workstation::access::{AccessStore, Grant, Update};
+        let root = tempfile::tempdir().unwrap();
+        let store = AccessStore::new(root.path());
+        let client = crate::state::Client {
+            uuid: "dev-a".into(),
+            name: "Office".into(),
+            enabled: true,
+            perm: crate::native::VIEW,
+            cert: crate::test_cert(2),
+            extra: Default::default(),
+        };
+        let clients = std::slice::from_ref(&client);
+        let save = |control| {
+            let now = store.snapshot(clients).unwrap();
+            let (id, grant) = (now.devices[0].id.clone(), Grant::view_only());
+            let change = Update::Grant {
+                expected_revision: now.revision,
+                id,
+                grant: Grant { control, ..grant },
+            };
+            store.update(clients, change).unwrap();
+        };
+        save(true);
+        let access = || {
+            store
+                .control_evidence(clients, &client, AccessPath::Lan)
+                .unwrap()
+        };
+        let device = DeviceSession::new("dev-a", true, true);
+        let mut rig = setup_feed_with(true, |coord, pres| {
+            let start = coord
+                .begin_paired_start(device.clone(), access(), pres, LockPolicy::DisconnectOnLock)
+                .unwrap();
+            let current = || Some((device.clone(), access()));
+            let live = coord.complete_paired_start(start, None, current);
+            live.unwrap().attachment
+        });
+        rig.coord.keep_isolation_watched().unwrap();
+        rig.coord.recent_isolation().unwrap();
+        let lately = rig.coord.lately_isolated();
+        let mut press = |down| {
+            let packet = rig.client.seal(1, Event::Key { code: 4, down }).unwrap();
+            rig.feed
+                .dispatch_input(&mut rig.coord, &rig.receiver, rig.link, &packet)
+        };
+        assert_eq!(press(true), Ok(Outcome::Delivered));
+
+        // Somebody takes the right away at the console. Nobody tells the stream.
+        save(false);
+        assert!(lately(), "the last check is good");
+        assert!(press(false).is_err());
+        let state = rig.state.lock().unwrap();
+        assert_eq!(state.delivered.len(), 1);
+        assert_eq!(state.closes, 1, "the held key is let go");
+        drop(state);
+        assert_eq!(rig.coord.phase(), CoordinatorPhase::Detached);
     }
 
     #[test]

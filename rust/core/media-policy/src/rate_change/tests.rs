@@ -721,13 +721,15 @@ fn a_queued_rate_for_the_mode_a_failed_switch_went_back_to_is_running() {
 fn an_answer_names_the_bitrate_the_encoder_really_runs_at() {
     let launch = launched(20_000, 0);
     let real = |kbps| crate::stream_policy::runtime_client_kbps(&launch, kbps);
-    let failed = Outcome::refused(Reason::EncoderFailed);
+    let failed = Outcome::clamped(Reason::EncoderFailed);
     let limited = Outcome::clamped(Reason::EncoderLimit);
     for (settled, kbps, outcome) in [
         (Settled::AsAsked, 1_000, Outcome::APPLIED),
         (Settled::Raised(2_148), real(2_148), Outcome::APPLIED),
         (Settled::Lowered(900), real(900), limited),
-        (Settled::Refused(14_988), real(14_988), failed),
+        // Never refused, or Nightjar's automatic bitrate stops for good.
+        (Settled::Refused(14_988), real(14_988), Outcome::APPLIED),
+        (Settled::Refused(500), real(500), failed),
     ] {
         let mut session = Session::new();
         session.changes.encoder_settles(true);

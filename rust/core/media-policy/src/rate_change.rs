@@ -474,7 +474,10 @@ impl Changes {
             Settled::AsAsked => (None, None),
             Settled::Raised(real) => (Some(real), None),
             Settled::Lowered(real) => (Some(real), Some(Outcome::clamped(Reason::EncoderLimit))),
-            Settled::Refused(real) => (Some(real), Some(Outcome::refused(Reason::EncoderFailed))),
+            // Not `refused`: Nightjar's automatic bitrate would stop for the rest of the stream,
+            // and the host's own has already stood back for it. Above the wish it is like a raise.
+            Settled::Refused(real) if real >= bitrate_kbps => (Some(real), None),
+            Settled::Refused(real) => (Some(real), Some(Outcome::clamped(Reason::EncoderFailed))),
         };
         let real = real.map(|real| crate::stream_policy::runtime_client_kbps(launched, real));
         // A later question is answered the same, though the host still asks for the other.

@@ -66,7 +66,7 @@ What can be installed today, with one command where there is one. Rubylight (the
 | Other Linux, AppImage | Make `nightjar-desktop-<version>-x86_64.AppImage` executable and run it | Nightjar | Nightjar offers them with **Update now** |
 | Android, Android TV | [Google Play](https://play.google.com/store/apps/details?id=com.butterpollo.client) | Nightjar | Google Play |
 | Android without Google Play, Fire TV | [`nightjar.apk`](https://github.com/RamazanKara/nightjar/releases/latest/download/nightjar.apk), or add `https://github.com/RamazanKara/nightjar` in [Obtainium](https://github.com/ImranR98/Obtainium) | Nightjar | Nightjar asks before it installs one; installed with Obtainium, Obtainium does |
-| LG TV, webOS 5 and later | Add `https://ramazankara.github.io/nightjar/webos/repo.json` in Homebrew Channel ([guide](../client/docs/webos.md)) | Nightjar | Homebrew Channel |
+| LG TV, webOS 4 and later | Add `https://ramazankara.github.io/nightjar/webos/repo.json` in Homebrew Channel ([guide](../client/docs/webos.md)) | Nightjar | Homebrew Channel |
 | iPhone, iPad | Sideload the `.ipa` ([guide](../client/docs/ios.md)) | Nightjar | By hand |
 
 On ARM Linux, use the files with `aarch64` in place of `x86_64`; the Flatpak and AUR commands pick the right one. Rubylight and Nightjar are not in winget, Scoop, Chocolatey, nixpkgs, Flathub or F-Droid. A package with their name there does not come from us.

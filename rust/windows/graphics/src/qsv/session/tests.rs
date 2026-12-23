@@ -6,8 +6,8 @@ use crate::qsv::runtime::{LEGACY_MEMTYPE_API_MINOR, LEGACY_MIN_API_MINOR};
 use crate::qsv::surface::{Shape, SurfaceSlot};
 use std::path::Path;
 
-#[derive(Clone, Copy, PartialEq)]
-enum Mode {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::qsv) enum Mode {
     DelayedWrite,
     PartialOutput,
     Buffering,
@@ -35,6 +35,22 @@ enum Mode {
     NoAv1,
     /// It has the encoder, but not for these parameters.
     Av1Refused,
+    /// Works as documented.
+    Plain,
+    /// Pictures on the graphics card are refused at each of these.
+    CardAtQuery,
+    CardAtInit,
+    CardAtPicture,
+    /// Encodes without ever asking for the texture it was given.
+    CardNotRead,
+    /// Fails with the third picture on the graphics card.
+    CardLater,
+    /// Keeps each input until the picture after the next.
+    HoldsInput,
+    /// A new rate fails, except in the oldest way.
+    RateFails,
+    /// No picture ever comes out, whichever way.
+    Nothing,
 }
 
 struct Driver {
@@ -44,10 +60,19 @@ struct Driver {
     reset_queries: usize,
     resets: usize,
     stops: usize,
+    /// Init was refused, and Close has not cleared that away: Intel's H.264 encoder refuses Query
+    /// until then, as seen on a chip.
+    refused: bool,
     submissions: usize,
     syncs: usize,
     force_idr: bool,
     last_mem_type: u16,
+    allocator: *mut mfxFrameAllocator,
+    device: mfxHDL,
+    /// Frames the runtime allocated for itself.
+    own: Option<mfxFrameAllocResponse>,
+    /// Inputs still locked.
+    held: Vec<*mut mfxFrameSurface1>,
 }
 
 unsafe extern "C" fn init(_: mfxInitializationParam, out: *mut mfxSession) -> mfxStatus {
@@ -61,10 +86,15 @@ unsafe extern "C" fn init(_: mfxInitializationParam, out: *mut mfxSession) -> mf
             reset_queries: 0,
             resets: 0,
             stops: 0,
+            refused: false,
             submissions: 0,
             syncs: 0,
             force_idr: false,
             last_mem_type: u16::MAX,
+            allocator: ptr::null_mut(),
+            device: ptr::null_mut(),
+            own: None,
+            held: Vec::new(),
         }))
         .cast();
     }
@@ -164,13 +194,19 @@ unsafe extern "C" fn query(
                 OK
             };
         }
-        if (*input).ExtParam == (*output).ExtParam {
+        if driver.refused {
+            return mfxStatus_MFX_ERR_UNDEFINED_BEHAVIOR;
+        }
+        if !(*input).ExtParam.is_null() && (*input).ExtParam == (*output).ExtParam {
             return mfxStatus_MFX_ERR_INVALID_VIDEO_PARAM;
         }
         if driver.mode == Mode::RejectCodingOptionBuffers
             && (has_ext_buffer(input, MFX_EXTBUFF_CODING_OPTION2)
                 || has_ext_buffer(input, MFX_EXTBUFF_CODING_OPTION))
         {
+            return mfxStatus_MFX_ERR_UNSUPPORTED;
+        }
+        if on_card(&*input) && (driver.allocator.is_null() || driver.mode == Mode::CardAtQuery) {
             return mfxStatus_MFX_ERR_UNSUPPORTED;
         }
         if driver.mode == Mode::ChangedFormat {
@@ -191,6 +227,17 @@ unsafe extern "C" fn configure(session: mfxSession, param: *mut mfxVideoParam) -
     driver.params = unsafe { *param };
     driver.params.ExtParam = ptr::null_mut();
     driver.params.NumExtParam = 0;
+    if on_card(&driver.params) {
+        if driver.mode == Mode::CardAtInit {
+            driver.refused = true;
+            return mfxStatus_MFX_ERR_INVALID_VIDEO_PARAM;
+        }
+        // SAFETY: the allocator lives as long as the session; checked at Query.
+        let status = unsafe { card::allocate_own(driver) };
+        if status != OK {
+            return status;
+        }
+    }
     if driver.mode == Mode::Software {
         WRN_PARTIAL_ACCELERATION
     } else {
@@ -214,6 +261,9 @@ unsafe extern "C" fn reset(session: mfxSession, param: *mut mfxVideoParam) -> mf
         }
     }
     match driver.mode {
+        Mode::RateFails if on_card(&driver.params) => {
+            return mfxStatus_MFX_ERR_DEVICE_FAILED;
+        }
         Mode::ResetLost => return ERR_DEVICE_LOST,
         Mode::ResetNeedsAllocation | Mode::ReopenChangedRate => {
             return mfxStatus_MFX_ERR_INCOMPATIBLE_VIDEO_PARAM;
@@ -264,8 +314,13 @@ unsafe extern "C" fn encode(
     if !surface.is_null() {
         // SAFETY: `surface` is the live mfxFrameSurface1 submitted by Session::submit.
         driver.last_mem_type = unsafe { (*surface).Data.MemType };
+        // SAFETY: the same surface, whose picture is complete by now.
+        let status = unsafe { card::read(driver, surface) };
+        if status != OK {
+            return status;
+        }
     }
-    if driver.mode == Mode::Buffering {
+    if matches!(driver.mode, Mode::Buffering | Mode::Nothing) {
         return ERR_MORE_DATA;
     }
     if driver.mode == Mode::DelayedWrite {
@@ -329,8 +384,29 @@ unsafe extern "C" fn sync(session: mfxSession, point: mfxSyncPoint, _: u32) -> m
 unsafe extern "C" fn no_impl(_: mfxSession, _: *mut mfxIMPL) -> mfxStatus {
     mfxStatus_MFX_ERR_UNSUPPORTED
 }
-unsafe extern "C" fn no_handle(_: mfxSession, _: mfxHandleType, _: mfxHDL) -> mfxStatus {
-    mfxStatus_MFX_ERR_UNSUPPORTED
+unsafe extern "C" fn set_handle(
+    session: mfxSession,
+    _: mfxHandleType,
+    device: mfxHDL,
+) -> mfxStatus {
+    // SAFETY: the session is a live Driver.
+    unsafe { (*session.cast::<Driver>()).device = device };
+    OK
+}
+unsafe extern "C" fn set_allocator(
+    session: mfxSession,
+    allocator: *mut mfxFrameAllocator,
+) -> mfxStatus {
+    // SAFETY: the session is a live Driver.
+    let driver = unsafe { &mut *session.cast::<Driver>() };
+    if !driver.allocator.is_null() || driver.inits != 0 {
+        return mfxStatus_MFX_ERR_UNDEFINED_BEHAVIOR;
+    }
+    driver.allocator = allocator;
+    OK
+}
+fn on_card(param: &mfxVideoParam) -> bool {
+    param.IOPattern == MFX_IOPATTERN_IN_VIDEO_MEMORY as u16
 }
 unsafe extern "C" fn query_io(
     _: mfxSession,
@@ -340,8 +416,16 @@ unsafe extern "C" fn query_io(
     OK
 }
 unsafe extern "C" fn stop(session: mfxSession) -> mfxStatus {
-    // SAFETY: the driver is live until MFXClose.
-    unsafe { (*session.cast::<Driver>()).stops += 1 };
+    // SAFETY: the driver is live until MFXClose, and so are its allocator and held inputs.
+    unsafe {
+        let driver = &mut *session.cast::<Driver>();
+        driver.stops += 1;
+        driver.refused = false;
+        for surface in driver.held.drain(..) {
+            (*surface).Data.Locked = 0;
+        }
+        card::free_own(driver);
+    }
     OK
 }
 
@@ -353,7 +437,8 @@ fn runtime() -> Result<Runtime> {
         close,
         query_version,
         query_impl: no_impl,
-        set_handle: no_handle,
+        set_handle,
+        set_allocator: Some(set_allocator),
         sync,
         encode_query: query,
         query_io,
@@ -386,6 +471,9 @@ fn start(mode: Mode) -> Result<(SurfaceSlot, Session)> {
     )?;
     Ok((slot, session))
 }
+
+/// The stand-in for a runtime that reads its pictures from D3D11 textures as Intel documents it.
+pub(in crate::qsv) mod card;
 
 fn driver(session: &Session) -> &Driver {
     // SAFETY: the mock is synchronous and the borrow ends before another

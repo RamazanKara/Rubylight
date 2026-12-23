@@ -3,16 +3,22 @@
 //! Uses Intel oneVPL's C ABI, loaded directly from trusted Windows driver
 //! locations (`libmfx64-gen.dll` or Media SDK 1.13+ `libmfxhw64.dll`).
 //! The session binds to the capture D3D11 device. Captured GPU textures are
-//! converted with [`crate::gpu_color::Converter`] to NV12/P010, copied through
-//! a single D3D11 staging texture into bounded system-memory oneVPL surfaces,
-//! and submitted synchronously with bounded waits. Only hardware encoding is
-//! accepted: software or partial acceleration is refused.
+//! converted with [`crate::gpu_color::Converter`] to NV12/P010 and copied on the graphics card
+//! into a texture the runtime reads ([`frames`]). A driver that refuses those, when the encoder
+//! opens or with any picture, gets them through a staging texture and main memory instead, in the
+//! same stream. The log says which way runs and why. Pictures are submitted synchronously with
+//! bounded waits.
+//! Only hardware encoding is accepted: software or partial acceleration is refused.
 
 mod adapter;
 mod config;
+mod frames;
 mod runtime;
 mod session;
 mod surface;
+
+#[cfg(test)]
+mod card_tests;
 
 pub(crate) use adapter::driver_version;
 
@@ -24,9 +30,10 @@ use butterpollo_media_policy::{
     hdr::Metadata,
     rtsp::{MAX_BITRATE_KBPS, Negotiated},
 };
-use session::{RawFrame, Session};
+use config::Memory;
+use session::{RawFrame, Refused, Session};
 use std::{
-    sync::{Arc, Weak},
+    sync::{Arc, Mutex, PoisonError, Weak},
     time::Instant,
 };
 use surface::{Shape, SurfaceSlot};
@@ -45,6 +52,74 @@ const MAX_SURFACES: usize = 8;
 const SLOW_CONVERSION: std::time::Duration = std::time::Duration::from_millis(500);
 /// Headroom for static HDR10 SEI/OBU insertion on a keyframe.
 const STATIC_HDR_HEADROOM: usize = 64;
+
+/// Where pictures on the graphics card did not work in this process: adapter, codec and depth.
+static TROUBLES: Mutex<Vec<(Kind, Trouble)>> = Mutex::new(Vec::new());
+type Kind = (u32, String, u8, bool);
+
+fn kind(device: &Device, coded: &Negotiated) -> Kind {
+    let display = &device.display;
+    (
+        display.adapter_index,
+        display.adapter.clone(),
+        coded.codec,
+        coded.ten_bit(),
+    )
+}
+
+struct Trouble {
+    why: String,
+    /// Encoders that failed with a picture. One may be a passing fault, such as a chip that a game
+    /// kept busy for too long.
+    failures: u32,
+    /// Refused when an encoder opened: it would be again.
+    refused: bool,
+}
+
+impl Trouble {
+    /// Later encoders of the kind don't try the graphics card either.
+    fn lasts(&self) -> bool {
+        self.refused || self.failures >= 2
+    }
+}
+
+/// Why an encoder of this kind gets its pictures through main memory from the start.
+fn refused(kind: &Kind) -> Refused {
+    let troubles = TROUBLES.lock().unwrap_or_else(PoisonError::into_inner);
+    let found = troubles.iter().find(|(known, _)| known == kind)?;
+    found.1.lasts().then(|| found.1.why.clone())
+}
+
+/// Remembers what a driver refused or failed at. Whether that lasts until the process ends.
+fn remember(kind: Kind, why: &str, refused: bool) -> bool {
+    let mut troubles = TROUBLES.lock().unwrap_or_else(PoisonError::into_inner);
+    let at = troubles.iter().position(|(known, _)| *known == kind);
+    let at = at.unwrap_or_else(|| {
+        let trouble = Trouble {
+            why: String::new(),
+            failures: 0,
+            refused: false,
+        };
+        troubles.push((kind, trouble));
+        troubles.len() - 1
+    });
+    let trouble = &mut troubles[at].1;
+    trouble.why = why.to_owned();
+    trouble.refused |= refused;
+    trouble.failures += u32::from(!refused);
+    trouble.lasts()
+}
+
+/// The conversion of a picture failed, which every way needs alike and Intel's runtime has no part
+/// in.
+#[derive(Debug)]
+struct Conversion;
+
+impl std::fmt::Display for Conversion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("converting the picture for Quick Sync")
+    }
+}
 
 /// Cursor identity for repeat-frame staging reuse. Holds only a weak reference
 /// to the pixel buffer so the cache never retains old cursor shapes.
@@ -102,7 +177,7 @@ impl CachedCursor {
 }
 
 /// Conversion and encoder-surface inputs that determine the contents of the
-/// populated CPU staging surface for static desktop repeats.
+/// populated encoder surface for static desktop repeats.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RepeatKey {
     source: (u32, u32, Pixel),
@@ -157,7 +232,7 @@ impl RepeatKey {
     }
 }
 
-/// Last converted and read-back CPU staging slot for unchanged repeat frames.
+/// Last converted encoder slot for unchanged repeat frames.
 /// Holds only weak references to capture and cursor buffers so pool slots are
 /// never pinned.
 struct CachedRepeat {
@@ -209,15 +284,21 @@ fn repeat_entry_matches(
     repeat && same_texture && same_cursor && next.matches(cached, desktop_updated)
 }
 
+/// [`Session::open`], or a test's stand-in.
+type Open = fn(&Negotiated, u32, &Device, &'static str, Refused) -> Result<Session>;
+
 pub struct Encoder {
     // Declared before the device so Drop closes the oneVPL session while the
     // D3D11 device and input surfaces still exist.
     session: Session,
+    open: Open,
     surfaces: Vec<SurfaceSlot>,
+    /// For pictures that go through main memory.
     staging: Option<surface::StagingTexture>,
     converter: Option<crate::gpu_color::Converter>,
     lock: ID3D11Multithread,
     gpu: Device,
+    stream_preset: &'static str,
     config: Negotiated,
     coded: Negotiated,
     shape: Shape,
@@ -237,6 +318,15 @@ impl Encoder {
         device: Device,
         tuning: &Config,
     ) -> Result<Self> {
+        Self::with_runtime(config, device, tuning, Session::open)
+    }
+
+    fn with_runtime(
+        config: &Negotiated,
+        device: Device,
+        tuning: &Config,
+        open: Open,
+    ) -> Result<Self> {
         let adapter = device.display.adapter.clone();
         if !butterpollo_media_policy::encoder_gpu::is_intel(device.vendor) {
             bail!("{adapter} is not an Intel graphics adapter; Intel Quick Sync requires one");
@@ -249,19 +339,33 @@ impl Encoder {
         let stream_preset = butterpollo_media_policy::stream_preset::selected(tuning)
             .id
             .as_str();
-        let session = Session::open(&coded, bitrate, &device, stream_preset)?;
         let lock: ID3D11Multithread = device
             .context
             .cast()
             .context("locking the Quick Sync D3D11 device context")?;
+        // The runtime uses the device from threads of its own.
+        // SAFETY: the context is live.
+        let _ = unsafe { lock.SetMultithreadProtected(true) };
+        let kind = kind(&device, &coded);
+        let known = refused(&kind);
+        let session = open(&coded, bitrate, &device, stream_preset, known.clone())?;
+        if let (None, Some(why)) = (known, session.refused()) {
+            remember(kind, why, true);
+            tracing::warn!(
+                error = %why,
+                "Intel Quick Sync does not take pictures on the graphics card; they go through main memory until the host restarts"
+            );
+        }
         let hdr_metadata = device.hdr_metadata();
         Ok(Self {
             session,
+            open,
             surfaces: Vec::new(),
             staging: None,
             converter: None,
             lock,
             gpu: device,
+            stream_preset,
             config,
             coded,
             shape,
@@ -331,13 +435,7 @@ impl Encoder {
             self.surfaces.len() < MAX_SURFACES,
             "Intel Quick Sync input surfaces are all locked; the driver is not returning frames"
         );
-        let slot = SurfaceSlot::new(
-            self.session.frame_info(),
-            self.shape,
-            self.session.uses_vpl(),
-            self.session.supports_mem_type(),
-        )?;
-        self.surfaces.push(slot);
+        self.surfaces.push(self.session.new_slot(self.shape)?);
         Ok(self.surfaces.len() - 1)
     }
 
@@ -402,32 +500,27 @@ impl Encoder {
         self.repeat_cache = None;
         let first = self.surfaces.is_empty();
         let began = Instant::now();
-        if self.converter.is_none() || self.source != Some(source) {
-            let converter = crate::gpu_color::Converter::new(&self.gpu, &self.config, source)?;
-            self.converter = Some(converter);
-            self.source = Some(source);
-        }
-        let made = Instant::now();
-        image.order_d3d11()?;
-        let converter = self.converter.as_mut().context("Quick Sync converter")?;
-        converter.set_luminance(self.luminance);
-        converter.set_overlay(self.overlay.as_ref());
-        let converted = converter.convert(image)?;
+        let (converted, made) = self.converted(image, source).context(Conversion)?;
         let dispatched = Instant::now();
         let slot_index = self.acquire_surface()?;
         let slot = self
             .surfaces
             .get_mut(slot_index)
             .context("Quick Sync input surface slot")?;
-        surface::readback(
-            &self.gpu,
-            &self.lock,
-            &mut self.staging,
-            &converted,
-            slot,
-            self.shape,
-            format,
-        )?;
+        match self.session.memory() {
+            Memory::Card => {
+                surface::copy_on_card(&self.gpu, &self.lock, &converted, slot, self.shape)?;
+            }
+            Memory::Main => surface::readback(
+                &self.gpu,
+                &self.lock,
+                &mut self.staging,
+                &converted,
+                slot,
+                self.shape,
+                format,
+            )?,
+        }
         if first && began.elapsed() >= SLOW_CONVERSION {
             tracing::warn!(
                 shader_ms = made.duration_since(began).as_millis() as u64,
@@ -442,6 +535,25 @@ impl Encoder {
             self.repeat_cache = Some(CachedRepeat::new(image, key, slot_index));
         }
         Ok(slot_index)
+    }
+
+    /// The picture in the stream's format, and when the converter for it was there.
+    fn converted(
+        &mut self,
+        image: &GpuImage,
+        source: (u32, u32, Pixel),
+    ) -> Result<(Arc<ID3D11Texture2D>, Instant)> {
+        if self.converter.is_none() || self.source != Some(source) {
+            let converter = crate::gpu_color::Converter::new(&self.gpu, &self.config, source)?;
+            self.converter = Some(converter);
+            self.source = Some(source);
+        }
+        let made = Instant::now();
+        image.order_d3d11()?;
+        let converter = self.converter.as_mut().context("Quick Sync converter")?;
+        converter.set_luminance(self.luminance);
+        converter.set_overlay(self.overlay.as_ref());
+        Ok((converter.convert(image)?, made))
     }
 
     pub fn encode_gpu(
@@ -462,17 +574,33 @@ impl Encoder {
         );
         let started = Instant::now();
         self.session.ready()?;
-        self.apply_bitrate(bitrate)?;
-        let slot_index = self.convert_frame(image)?;
-        let headroom = static_hdr_headroom(&self.config);
         let force_idr = consume_idr_request(idr, &mut self.pending_hdr_idr);
-        let raw = self.session.submit(
-            &mut self.surfaces[slot_index],
-            force_idr,
-            image.captured,
-            started,
-            headroom,
-        )?;
+        let tried = self
+            .apply_bitrate(bitrate)
+            .and_then(|()| self.submit(image, force_idr, started));
+        let raw = match tried {
+            // Through main memory then, in the same stream and with the same picture, now as a
+            // keyframe. That has no way back, so this happens once at most.
+            Err(error)
+                if self.session.memory() == Memory::Card
+                    && !error.is::<Conversion>()
+                    && self.device_removed().is_none() =>
+            {
+                let refused = self.leave_the_card(&error);
+                self.session = (self.open)(
+                    &self.coded,
+                    bitrate.clamp(1, MAX_BITRATE_KBPS),
+                    &self.gpu,
+                    self.stream_preset,
+                    refused,
+                )
+                .with_context(|| format!("opening the encoder again after: {error:#}"))?;
+                self.surfaces.clear();
+                self.repeat_cache = None;
+                self.submit(image, true, started)?
+            }
+            result => result?,
+        };
         let mut encoded = encoded_from(raw);
         if encoded.idr {
             ensure_static_hdr_frame(&self.config, &self.hdr_metadata, &mut encoded);
@@ -480,8 +608,39 @@ impl Encoder {
         Ok(vec![encoded])
     }
 
+    fn submit(&mut self, image: &GpuImage, idr: bool, started: Instant) -> Result<RawFrame> {
+        let slot_index = self.convert_frame(image)?;
+        let headroom = static_hdr_headroom(&self.config);
+        let first = self.session.frame_index() == 0;
+        let slot = &mut self.surfaces[slot_index];
+        let raw = self
+            .session
+            .submit(slot, idr, image.captured, started, headroom)?;
+        if first {
+            self.session.first_picture(slot)?;
+        }
+        Ok(raw)
+    }
+
+    /// Why this encoder goes on through main memory.
+    fn leave_the_card(&self, error: &anyhow::Error) -> Refused {
+        let why = format!("{error:#}");
+        if remember(kind(&self.gpu, &self.coded), &why, false) {
+            tracing::warn!(
+                error = %why,
+                "Intel Quick Sync failed with a picture on the graphics card again; pictures go through main memory until the host restarts"
+            );
+        } else {
+            tracing::warn!(
+                error = %why,
+                "Intel Quick Sync failed with a picture on the graphics card; this encoder goes on through main memory, the next one tries again"
+            );
+        }
+        Some(why)
+    }
+
     /// A CPU image, such as the codec probe's, goes through the same GPU
-    /// conversion and readback as a captured frame.
+    /// conversion as a captured frame.
     pub fn encode(&mut self, image: &Image, idr: bool, bitrate: u32) -> Result<Vec<Encoded>> {
         ensure!(
             self.overlay.is_none(),

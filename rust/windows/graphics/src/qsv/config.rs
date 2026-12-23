@@ -363,10 +363,29 @@ pub(super) fn reset_option() -> mfxExtEncoderResetOption {
     }
 }
 
+/// Where the encoder finds a picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Memory {
+    /// In a texture on the graphics card ([`super::frames`]).
+    Card,
+    /// In main memory, copied there and back again.
+    Main,
+}
+
+impl Memory {
+    fn pattern(self) -> u16 {
+        match self {
+            Self::Card => MFX_IOPATTERN_IN_VIDEO_MEMORY as u16,
+            Self::Main => MFX_IOPATTERN_IN_SYSTEM_MEMORY as u16,
+        }
+    }
+}
+
 pub(super) fn video_param(
     coded: &Negotiated,
     bitrate_kbps: u32,
     stream_preset: &str,
+    memory: Memory,
 ) -> Result<mfxVideoParam> {
     let rate = rate_fields(bitrate_kbps, coded.fps_millihz(), stream_preset);
     let mut mfx: mfxInfoMFX = unsafe {
@@ -412,7 +431,7 @@ pub(super) fn video_param(
     };
     param.AsyncDepth = 1;
     param.__bindgen_anon_1 = mfxVideoParam__bindgen_ty_1 { mfx };
-    param.IOPattern = MFX_IOPATTERN_IN_SYSTEM_MEMORY as u16;
+    param.IOPattern = memory.pattern();
     Ok(param)
 }
 
@@ -423,6 +442,7 @@ pub(super) fn validate_param(
     coded: &Negotiated,
     requested_kbps: u32,
     stream_preset: &str,
+    memory: Memory,
 ) -> Result<u32> {
     // SAFETY: the caller passes the encoding variant of mfxVideoParam.
     let mfx = unsafe { param.__bindgen_anon_1.mfx };
@@ -440,14 +460,14 @@ pub(super) fn validate_param(
     );
     let depth = if coded.ten_bit() { 10 } else { 8 };
     ensure!(
-        param.IOPattern == MFX_IOPATTERN_IN_SYSTEM_MEMORY as u16
+        param.IOPattern == memory.pattern()
             && frame.FourCC == fourcc(coded)
             && frame.ChromaFormat == MFX_CHROMAFORMAT_YUV420 as u16
             && frame.PicStruct == MFX_PICSTRUCT_PROGRESSIVE as u16
             && frame.Shift == u16::from(coded.ten_bit())
             && frame.BitDepthLuma == depth
             && frame.BitDepthChroma == depth,
-        "Intel Quick Sync changed the requested {depth}-bit 4:2:0 system-memory input format"
+        "Intel Quick Sync changed the requested {depth}-bit 4:2:0 input format"
     );
     ensure!(
         u32::from(info.Width) == coded.width.next_multiple_of(16)
@@ -625,7 +645,7 @@ mod tests {
     #[test]
     fn video_param_is_low_latency_cbr_with_per_frame_keyframes() {
         let coded = coded_config(&stream(1, false, false, 0)).unwrap();
-        let p = video_param(&coded, 20_000, "balanced").unwrap();
+        let p = video_param(&coded, 20_000, "balanced", Memory::Main).unwrap();
         // Read the active union member; `video_param` just wrote it.
         // SAFETY: the union was initialized with `mfx` above.
         let mfx = unsafe { p.__bindgen_anon_1.mfx };
@@ -655,7 +675,7 @@ mod tests {
         let mut coded = stream(1, true, false, 0);
         coded.references = 2;
         coded.rate_millihz = 59_940;
-        let mut param = video_param(&coded, 90_000, "balanced").unwrap();
+        let mut param = video_param(&coded, 90_000, "balanced", Memory::Main).unwrap();
         // SAFETY: video_param wrote the active encoding variant and CBR fields.
         unsafe {
             let mfx = &mut param.__bindgen_anon_1.mfx;
@@ -669,12 +689,12 @@ mod tests {
             enc.__bindgen_anon_3.MaxKbps = 30_000;
         }
         assert_eq!(
-            validate_param(&param, &coded, 90_000, "balanced").unwrap(),
+            validate_param(&param, &coded, 90_000, "balanced", Memory::Main).unwrap(),
             90_000
         );
         let mut bad = param;
         bad.__bindgen_anon_1.mfx.FrameInfo.FrameRateExtD = 1_000;
-        assert!(validate_param(&bad, &coded, 90_000, "balanced").is_err());
+        assert!(validate_param(&bad, &coded, 90_000, "balanced", Memory::Main).is_err());
         bad = param;
         bad.__bindgen_anon_1
             .mfx
@@ -682,10 +702,10 @@ mod tests {
             .__bindgen_anon_1
             .__bindgen_anon_3
             .MaxKbps = 30_001;
-        assert!(validate_param(&bad, &coded, 90_000, "balanced").is_err());
+        assert!(validate_param(&bad, &coded, 90_000, "balanced", Memory::Main).is_err());
         bad = param;
         bad.AsyncDepth = 2;
-        assert!(validate_param(&bad, &coded, 90_000, "balanced").is_err());
+        assert!(validate_param(&bad, &coded, 90_000, "balanced", Memory::Main).is_err());
     }
 
     #[test]

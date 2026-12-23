@@ -608,6 +608,8 @@ mod view_cache;
 mod warm;
 pub(crate) use hdr_stats::HdrStats;
 pub(crate) use planar::{PlanarConverter, planar_textures};
+#[cfg(test)]
+pub(crate) use warm::tests::has_ten_bit as has_ten_bit_for_test;
 pub(crate) use warm::{Shaders, finished, shader_cache, warm};
 #[cfg(test)]
 mod tests;

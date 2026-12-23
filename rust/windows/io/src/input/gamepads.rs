@@ -1092,7 +1092,10 @@ impl Gamepads {
     /// with the PC's first controller, so every pad goes before any comes back.
     pub(super) fn refresh_sign_in_keyboard(&mut self) {
         // The first controller's `ensure` replaces a stale keyboard itself.
-        if self.active.is_empty() || !crate::input::lock_curtain::sign_in_matters() {
+        if self.active.is_empty()
+            || !crate::input::lock_curtain::sign_in_matters()
+            || !self.only_ours()
+        {
             return;
         }
         let Some(replaced) = crate::input::keyboard_scale::replace_stale_keyboard() else {
@@ -1111,6 +1114,7 @@ impl Gamepads {
         // Dropped once somebody has signed in: no controller goes away in a game.
         if !crate::input::keyboard_scale::take_due()
             || !crate::input::lock_curtain::sign_in_matters()
+            || !self.only_ours()
         {
             return;
         }
@@ -1124,6 +1128,16 @@ impl Gamepads {
             replaced,
             "plugged the controllers in again with the sign-in screen in front, so Windows starts its touch keyboard afresh with the gamepad PIN numpad",
         );
+    }
+    /// Whether the host's only controllers are these ordinary pads, all still wanted, so that the
+    /// next one plugged in once they are gone is the PC's first. While another stays, over USB/IP
+    /// or another device's, Windows starts no keyboard in place of one that was ended: a wrong
+    /// size beats none. A real controller at the PC is not seen here.
+    fn only_ours(&self) -> bool {
+        // USB/IP pads hold slots too, until they are detached, as do other devices' pads.
+        self.dropped.is_empty()
+            && self.attaching.is_empty()
+            && SLOTS.lock().unwrap().iter().filter(|used| **used).count() == self.active.len()
     }
     /// Unplugs every pad and plugs them in again, so the first one back starts a fresh sign-in
     /// keyboard after `replaced` was ended.

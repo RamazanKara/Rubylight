@@ -4,7 +4,7 @@
 
 Workstation Mode runs approved apps in a separate Windows child session while someone else uses the PC. A paired Nightjar device connects over mutual TLS 1.3 (`rubylight-work/1`). Invited browsers open `/work/` over HTTPS and stream over WebRTC. Both see only the applications or child desktop shared with them.
 
-**On this page:** [Prerequisites](#prerequisites) · [Guided setup in the console](#guided-setup-in-the-console) · [Manage access and sessions](#manage-access-and-sessions) · [Browser access (`/work/`)](#browser-access-work) · [Limits in Rubylight 8.0](#limits-in-rubylight-80) · [FAQ](#faq)
+**On this page:** [Prerequisites](#prerequisites) · [Guided setup in the console](#guided-setup-in-the-console) · [Manage access and sessions](#manage-access-and-sessions) · [Browser access (`/work/`)](#browser-access-work) · [Limits](#limits) · [FAQ](#faq)
 
 ## Prerequisites
 
@@ -99,12 +99,12 @@ The code works once. The visit expires up to one hour after the code was created
 - Supports scoped viewer and locally approved controller sessions with live video, isolated Opus audio playback, keyboard/pointer/scroll input, bidirectional text/image clipboard and file offers, shared-folder browsing and SHA-256 verified file transfer, single-panel display sizing, explicit viewer consent on Full desktop switches, and instant WebSocket cutoff on revocation.
 - Open `/work/` over HTTPS so granted clipboard features run in a browser secure context.
 
-## Limits in Rubylight 8.0
+## Limits
 
 These limits apply to the Windows child session.
 
 - **Displays.** You can change the resolution, scale (`100–500%`) and orientation of one virtual monitor while connected. You cannot add a second monitor.
-- **Moving pictures.** Work suits documents, code and terminals better than video and games. In our test, a window that changes all the time showed about 30 pictures a second, also with **Isolated audio playback** on and with three such windows open at once. With Rubylight 8.1.0 it was 8 for one window, 6 with sound and 3 each with three windows, so update if Work feels slow. When a window opens or closes, the others stand still for up to about a second.
+- **Moving pictures.** Work suits documents, code and terminals better than video and games. In our test, a window that changes all the time showed about 30 pictures a second, also with **Isolated audio playback** on and with three such windows open at once. With Rubylight 8.1.0 it was 8 for one window, 6 with sound and 3 each with three windows, so update if Work feels slow. When a window opens or closes, the others stand still for up to about a second. The program that opens a dialog stands still for about a second and a half.
 - **Audio.** You can listen to approved apps when playback is enabled. When **Isolated microphone** is enabled in setup, a controller with **Microphone** permission can forward its microphone into the workstation through a private virtual capture endpoint; the host PC's physical microphone is never used.
 - **A game at the same time.** Work and an ordinary game stream can run side by side, from two devices or from one. With **Isolated audio playback** on, a stream that switches the PC's sound to other speakers ends the Work session, because Windows' sound devices changed under it. Save your work first, or turn **Isolated audio playback** off to use both together.
 - **Dialogs and menus.** A dialog such as **Save as** opens as a window of its own on your device. A program's own menus and tooltips aren't shown in app windows yet. While a classic Windows menu is open, for example after a right click in an older program, your next key press, shortcut or click only closes it. The one after that reaches the program again.
@@ -117,7 +117,7 @@ These limits apply to the Windows child session.
 No. It streams approved applications (or, when explicitly enabled and confirmed, the isolated child desktop) inside the verified Windows child session while someone else uses or plays on the local desktop. The ordinary **Desktop** entry under **Games** shares the current Windows session.
 
 **Can I work and play at the same time?**
-Yes. Work has a Windows session of its own, so an ordinary game stream of the PC can start, run and end beside it, on the same device or on another one. Rubylight sends no controller input to Work, but Windows lets every program read the PC’s controllers, also one in Work. Read the notes about controllers and sound under [Limits](#limits-in-rubylight-80) first.
+Yes. Work has a Windows session of its own, so an ordinary game stream of the PC can start, run and end beside it, on the same device or on another one. Rubylight sends no controller input to Work, but Windows lets every program read the PC’s controllers, also one in Work. Read the notes about controllers and sound under [Limits](#limits) first.
 
 **Do I need to edit a JSON file or restart the service to turn it on?**
 No. Configure Workstation Mode under **Workstations → Set up** in the Rubylight web console. Saving applies atomically and starts the Workstation listener without restarting the service.

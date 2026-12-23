@@ -346,7 +346,10 @@ fn a_focus_after_the_loops_look_is_told_on_the_next_one_and_a_wait_keeps_the_gat
     let inputs = TextInputs::default();
     assert_eq!(
         inputs.on_request(&request(false, 0), true, false),
-        Some(Watch::On { max_text: 0 })
+        Some(Watch::On {
+            max_text: 0,
+            touch: false,
+        })
     );
     // The request arms a look; nothing is focused, so it clears at once.
     assert!(inputs.queued());
@@ -387,7 +390,10 @@ fn raises_updates_and_lowers_are_coalesced() {
     let inputs = TextInputs::default();
     assert_eq!(
         inputs.on_request(&request(false, 0), true, false),
-        Some(Watch::On { max_text: 0 })
+        Some(Watch::On {
+            max_text: 0,
+            touch: false,
+        })
     );
     assert!(inputs.watching());
     // Lowered and nothing focused: nothing to say.
@@ -436,7 +442,10 @@ fn surrounding_text_needs_the_client_the_setting_and_a_public_field() {
     let inputs = TextInputs::default();
     assert_eq!(
         inputs.on_request(&request(true, 8), true, true),
-        Some(Watch::On { max_text: 8 })
+        Some(Watch::On {
+            max_text: 8,
+            touch: false,
+        })
     );
     inputs.note(focused("Name", "hello world"), now);
     let raised = notice(inputs.take(now));
@@ -465,7 +474,10 @@ fn surrounding_text_needs_the_client_the_setting_and_a_public_field() {
     let inputs = TextInputs::default();
     assert_eq!(
         inputs.on_request(&request(true, 64), true, false),
-        Some(Watch::On { max_text: 0 })
+        Some(Watch::On {
+            max_text: 0,
+            touch: false,
+        })
     );
     inputs.note(focused("Name", "hello"), now);
     assert!(notice(inputs.take(now)).text.is_empty());

@@ -1,64 +1,101 @@
 //! The pages of Chrome, Edge and the programs made with them (Electron, WebView2), which tell UI
 //! Automation of a focus only once somebody asked about the page itself.
 use anyhow::{Context, Result};
+use std::time::{Duration, Instant};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM},
+        System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
         UI::{
-            Accessibility::IUIAutomation,
+            Accessibility::{CUIAutomation8, IUIAutomation, IUIAutomation2},
             WindowsAndMessaging::{EnumChildWindows, GetClassNameW, IsWindow, IsWindowVisible},
         },
     },
-    core::BOOL,
+    core::{BOOL, Interface},
 };
 
 /// The window Chromium keeps over each page for programs like this one.
 const CLASS: &str = "Chrome_RenderWidgetHostHWND";
+/// How long a page may take for an answer, in milliseconds: the next focus waits behind it.
+const LIMIT: u32 = 1_500;
+/// A page that failed only after this long hangs, and is left alone for [`PAUSE`]. One without
+/// a document yet fails at once, and is asked again at the next focus or tap.
+const HANGS: Duration = Duration::from_millis(500);
+const PAUSE: Duration = Duration::from_secs(10);
 
-/// The pages that were asked, by window, so that each is asked once.
+/// The pages in front, asked through UI Automation of their own, which waits only so long.
 #[derive(Default)]
-pub(super) struct Pages(Vec<isize>);
+pub(super) struct Pages {
+    automation: Option<IUIAutomation>,
+    /// By window: the pages that answered, and those left alone until then.
+    asked: Vec<(isize, Option<Instant>)>,
+}
 
 impl Pages {
-    /// Asks the pages `window` shows. Chromium describes a page only from its first question on,
-    /// as that costs it some work, and a question about its address bar is not one: whoever used
-    /// that first never heard of the page's text fields (Rubylight#338). So this is only for
-    /// a watcher that a touch device wants ([`super::Watcher::for_touch`]).
-    pub(super) unsafe fn ask(&mut self, automation: &IUIAutomation, window: isize) {
-        // SAFETY: only reads whether a window lives; one that is gone fails.
-        self.0
-            .retain(|&page| unsafe { IsWindow(Some(HWND(page as _))) }.as_bool());
+    /// Asks the pages `window` shows, each once. Chromium describes a page only from its first
+    /// question on, as that costs it some work, and a question about its address bar is not one:
+    /// whoever used that first never heard of the page's text fields (Rubylight#338). So this is
+    /// only for a watcher that a touch device wants ([`super::Watch::On`]).
+    pub(super) unsafe fn ask(&mut self, window: isize) {
+        let now = Instant::now();
+        self.asked.retain(|&(page, until)| {
+            // SAFETY: only reads whether a window lives; one that is gone fails.
+            until.is_none_or(|until| now < until)
+                && unsafe { IsWindow(Some(HWND(page as _))) }.as_bool()
+        });
         for page in shown(window) {
-            if self.0.contains(&page) {
+            if self.asked.iter().any(|&(asked, _)| asked == page) {
                 continue;
             }
+            let began = Instant::now();
             // SAFETY: the caller is on the watcher's thread, with COM initialized.
-            match unsafe { question(automation, page) } {
+            match unsafe { self.question(page) } {
                 Ok(kind) => {
                     tracing::debug!(kind, "asked a browser's page for its text fields");
-                    self.0.push(page);
+                    self.asked.push((page, None));
                 }
-                // Still loading, or gone: the next focus or tap asks again.
                 Err(error) => {
-                    tracing::debug!(error = %format!("{error:#}"), "a browser's page did not answer")
+                    let hangs = began.elapsed() >= HANGS;
+                    tracing::debug!(error = %format!("{error:#}"), hangs, "a browser's page did not answer");
+                    if hangs {
+                        self.asked.push((page, Some(Instant::now() + PAUSE)));
+                        return;
+                    }
                 }
             }
         }
     }
+
+    /// The control type of the page in `page`. Its window alone is the browser's own part; the
+    /// document in it is what has to be asked.
+    unsafe fn question(&mut self, page: isize) -> Result<i32> {
+        // SAFETY: the caller is on the watcher's thread, with COM initialized; a window that is
+        // gone fails.
+        unsafe {
+            let automation = match &self.automation {
+                Some(automation) => automation,
+                None => self.automation.insert(limited()?),
+            };
+            let window = automation.ElementFromHandle(HWND(page as _))?;
+            let document = automation
+                .RawViewWalker()?
+                .GetFirstChildElement(&window)
+                .context("no document yet")?;
+            Ok(document.CurrentControlType()?.0)
+        }
+    }
 }
 
-/// The control type of the page in `page`. Its window alone is the browser's own part; the
-/// document in it is what has to be asked.
-unsafe fn question(automation: &IUIAutomation, page: isize) -> Result<i32> {
-    // SAFETY: the caller is on the watcher's thread, with COM initialized; a window that is gone
-    // fails.
+/// UI Automation that gives up on a program after [`LIMIT`].
+unsafe fn limited() -> Result<IUIAutomation> {
+    // SAFETY: the caller is on the watcher's thread, with COM initialized.
     unsafe {
-        let window = automation.ElementFromHandle(HWND(page as _))?;
-        let document = automation
-            .RawViewWalker()?
-            .GetFirstChildElement(&window)
-            .context("no document yet")?;
-        Ok(document.CurrentControlType()?.0)
+        let automation: IUIAutomation2 =
+            CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)
+                .context("UI Automation has no time limits")?;
+        automation.SetConnectionTimeout(LIMIT)?;
+        automation.SetTransactionTimeout(LIMIT)?;
+        Ok(automation.cast()?)
     }
 }
 

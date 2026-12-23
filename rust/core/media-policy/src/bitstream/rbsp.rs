@@ -332,7 +332,6 @@ impl Writer {
 
 /// The NAL units of an Annex B buffer, each without its start code. Zero
 /// bytes before a start code belong to it, as a NAL unit never ends in zero.
-#[cfg(test)]
 pub fn units(bytes: &[u8]) -> Vec<(usize, usize)> {
     let mut starts = Vec::new();
     let mut out = Vec::new();

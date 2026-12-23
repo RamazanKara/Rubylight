@@ -45,6 +45,7 @@ pub(in crate::qsv) fn behave(mode: Mode, api: Api) {
     API.set(api);
     OPENED.take();
     SEEN.take();
+    stream::made();
 }
 /// The sessions this thread opened or tried to, by how they wanted their pictures.
 pub(in crate::qsv) fn opened() -> Vec<Memory> {
@@ -224,7 +225,7 @@ pub(super) unsafe fn read(driver: &mut Driver, surface: *mut mfxFrameSurface1) -
             bytes,
         });
     });
-    if driver.mode == Mode::HoldsInput {
+    if matches!(driver.mode, Mode::HoldsInput | Mode::IgnoresReference) {
         input.Data.Locked = 1;
         driver.held.push(surface);
         if driver.held.len() > 2 {

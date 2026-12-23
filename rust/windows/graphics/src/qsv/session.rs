@@ -3,7 +3,7 @@
 use super::{
     config::{
         self, ERR_DEVICE_LOST, ERR_GPU_HANG, ERR_MORE_DATA, ERR_NOT_ENOUGH_BUFFER, ExtBuffers,
-        Memory, MfxError, OK, WRN_DEVICE_BUSY, WRN_IN_EXECUTION, WRN_PARTIAL_ACCELERATION,
+        Memory, MfxError, OK, WRN_DEVICE_BUSY, WRN_IN_EXECUTION, WRN_PARTIAL_ACCELERATION, Wishes,
         mfx_error, status_name,
     },
     frames::Frames,
@@ -43,6 +43,9 @@ const MAX_BITSTREAM_BYTES: usize = 64 * 1024 * 1024;
 /// and backing allocations must survive failed waits through MFXClose.
 struct Submission {
     ctrl: mfxEncodeCtrl,
+    references: mfxExtAVCRefListCtrl,
+    /// What `ctrl` points to: `references`, if anything.
+    extra: [*mut mfxExtBuffer; 1],
     output: mfxBitstream,
 }
 
@@ -73,6 +76,11 @@ pub(super) struct Session {
     applied_bitrate_kbps: u32,
     bitrate_changed_at: Instant,
     frame_index: u64,
+    /// `frame_index` of the first picture since the encoder opened or began a new sequence, where
+    /// it starts to count again.
+    first_order: u64,
+    /// For the next picture.
+    wishes: Option<Wishes>,
     last_idr_frame: u64,
     force_idr: bool,
     submission: Box<Submission>,
@@ -209,6 +217,8 @@ impl Session {
             applied_bitrate_kbps: 0,
             bitrate_changed_at: Instant::now(),
             frame_index: 0,
+            first_order: 0,
+            wishes: None,
             last_idr_frame: 0,
             force_idr: true,
             // SAFETY: both C descriptors consist of plain numeric values, unions
@@ -231,8 +241,68 @@ impl Session {
             self.keep_on_card(&device.device)?;
         }
         self.refused = refused;
+        if self.coded.references > 1 && !self.takes_wishes()? {
+            self.coded.references = 1;
+        }
         let coded = self.coded.clone();
-        self.configure(&coded, bitrate_kbps)
+        match self.configure(&coded, bitrate_kbps) {
+            // More than one reference is only for repairs. No stream may fail over them.
+            Err(error) if coded.references > 1 && !error.is::<NotOnThisGpu>() => {
+                tracing::debug!(error = %format!("{error:#}"), "Intel Quick Sync did not open with older pictures to keep; trying without");
+                // Clears away what a refused Init left behind.
+                // SAFETY: the live session, which has no work in flight.
+                unsafe { (self.api.encode_close)(self.raw) };
+                self.initialized = false;
+                self.coded.references = 1;
+                self.configure(&self.coded.clone(), bitrate_kbps)
+            }
+            result => result,
+        }
+    }
+
+    /// Whether the encoder can be told which references to use and keep.
+    fn takes_wishes(&self) -> Result<bool> {
+        let mut list = config::reference_list(&Wishes::default());
+        let mut header = &raw mut list.Header;
+        // SAFETY: plain C structure; zero is every field's "not asked about".
+        let mut answer: mfxVideoParam = unsafe { zeroed() };
+        answer.__bindgen_anon_1.mfx.CodecId = config::codec_id(self.coded.codec)?;
+        answer.NumExtParam = 1;
+        answer.ExtParam = &mut header;
+        // SAFETY: a null input asks what is supported. The output and its one extension are live
+        // for the call.
+        let status = unsafe { (self.api.encode_query)(self.raw, ptr::null_mut(), &mut answer) };
+        Ok(status == OK)
+    }
+
+    /// How many reference pictures the encoder has.
+    pub(super) fn references(&self) -> u32 {
+        // SAFETY: a validated GetVideoParam result filled the encoding members.
+        unsafe {
+            let mfx = self.base_param.__bindgen_anon_1.mfx;
+            mfx.__bindgen_anon_1.__bindgen_anon_1.NumRefFrame.into()
+        }
+    }
+
+    /// The encoder's own number for the next picture.
+    pub(super) fn order(&self) -> u32 {
+        (self.frame_index - self.first_order) as u32
+    }
+
+    /// Which references the next picture uses and keeps.
+    pub(super) fn wish(&mut self, wishes: Option<Wishes>) {
+        self.wishes = wishes;
+    }
+
+    /// Whether the next picture will be a keyframe, asked for or not.
+    pub(super) fn keyframe(&self, asked: bool) -> bool {
+        asked || self.force_idr || self.frame_index == 0 || self.order_runs_out()
+    }
+
+    fn order_runs_out(&self) -> bool {
+        self.coded.codec == 1
+            && self.frame_index.saturating_sub(self.last_idr_frame)
+                >= butterpollo_media_policy::ltr::HEVC_POC_ROLLOVER_FRAMES
     }
 
     /// Why its pictures go through main memory, if they do.
@@ -503,6 +573,7 @@ impl Session {
         self.applied_bitrate_kbps = target;
         self.bitrate_changed_at = Instant::now();
         self.force_idr = true;
+        self.first_order = self.frame_index;
         Ok(())
     }
 
@@ -605,17 +676,14 @@ impl Session {
     ) -> Result<RawFrame> {
         self.ready()?;
         let frame = self.frame_index;
-        let rollover_idr = self.coded.codec == 1
-            && frame.saturating_sub(self.last_idr_frame)
-                >= butterpollo_media_policy::ltr::HEVC_POC_ROLLOVER_FRAMES;
-        if rollover_idr && !idr && !self.force_idr {
+        if self.order_runs_out() && !idr && !self.force_idr {
             tracing::info!(
                 frame,
                 last_idr_frame = self.last_idr_frame,
                 "forcing HEVC keyframe rollover before 2^15 picture order count"
             );
         }
-        let effective_idr = idr || self.force_idr || frame == 0 || rollover_idr;
+        let effective_idr = self.keyframe(idr);
         // A successful rate change can normalize the frame-rate fraction.
         // Refresh the descriptor only after the driver released this slot.
         ensure!(
@@ -625,6 +693,10 @@ impl Session {
         slot.surface.Info = self.frame_info();
         slot.surface.Data.TimeStamp = self.timestamp();
         slot.surface.Data.Corrupted = 0;
+        let wishes = self.wishes.take();
+        if wishes.is_some() {
+            slot.surface.Data.FrameOrder = self.order();
+        }
         let surface = slot.as_mut_ptr();
         self.in_flight = true;
         self.submission.ctrl.FrameType = if effective_idr {
@@ -632,11 +704,18 @@ impl Session {
         } else {
             0
         };
+        self.submission.ctrl.NumExtParam = u16::from(wishes.is_some());
+        self.submission.ctrl.ExtParam = ptr::null_mut();
+        if let Some(wishes) = &wishes {
+            self.submission.references = config::reference_list(wishes);
+            self.submission.extra = [&raw mut self.submission.references.Header];
+            self.submission.ctrl.ExtParam = self.submission.extra.as_mut_ptr();
+        }
         let busy_deadline = Instant::now() + BUSY_TIMEOUT;
         let syncp = loop {
             self.submission.output = self.make_bitstream();
             let mut syncp: mfxSyncPoint = ptr::null_mut();
-            let ctrl = if effective_idr {
+            let ctrl = if effective_idr || wishes.is_some() {
                 &raw mut self.submission.ctrl
             } else {
                 ptr::null_mut()

@@ -1,8 +1,10 @@
 //! Minimal bounded SPS edit for H.264 long-term reference packet-loss recovery.
+mod client_view;
 mod h264;
 mod hevc;
 pub(crate) mod rbsp;
 
+pub use client_view::ClientView;
 pub use h264::FrameNumbers;
 pub use hevc::{ORDER_WINDOW, POC_LSB_BITS, PictureOrder};
 pub use rbsp::Unsupported;

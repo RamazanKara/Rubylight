@@ -7,12 +7,13 @@
 //! into a texture the runtime reads ([`frames`]). A driver that refuses those, when the encoder
 //! opens or with any picture, gets them through a staging texture and main memory instead, in the
 //! same stream. The log says which way runs and why. Pictures are submitted synchronously with
-//! bounded waits.
+//! bounded waits. A client that reports lost pictures gets a repair from an older one ([`repairs`]).
 //! Only hardware encoding is accepted: software or partial acceleration is refused.
 
 mod adapter;
 mod config;
 mod frames;
+mod repairs;
 mod runtime;
 mod session;
 mod surface;
@@ -31,6 +32,7 @@ use butterpollo_media_policy::{
     rtsp::{MAX_BITRATE_KBPS, Negotiated},
 };
 use config::Memory;
+use repairs::{NeedsKeyframe, Repairs, Role};
 use session::{RawFrame, Reason, Refused, Session};
 use std::{
     sync::{Arc, Mutex, PoisonError, Weak},
@@ -311,6 +313,7 @@ pub struct Encoder {
     pending_hdr_idr: bool,
     repeat: bool,
     repeat_cache: Option<CachedRepeat>,
+    repairs: Repairs,
     /// The couch menu's panel, drawn into GPU frames by the conversion.
     pub(crate) overlay: Option<crate::overlay::Overlay>,
 }
@@ -336,7 +339,11 @@ impl Encoder {
         }
         let mut config = config.clone();
         config.sdr_tone_map |= tuning.hdr_sdr_tone_map();
-        let coded = config::coded_config(&config)?;
+        let mut coded = config::coded_config(&config)?;
+        // The host offers repairs before the codec is known, and a client then sets no limit. The
+        // encoder keeps to the one picture that every client asked for without the offer.
+        let asked = repairs::references(&coded, tuning);
+        coded.references = asked.unwrap_or(coded.references.max(1));
         let shape = Shape::new(&coded)?;
         let bitrate = config.bitrate_kbps.clamp(1, MAX_BITRATE_KBPS);
         let stream_preset = butterpollo_media_policy::stream_preset::selected(tuning)
@@ -368,6 +375,15 @@ impl Encoder {
             tracing::warn!(error = %reason.why, "{message}");
         }
         let hdr_metadata = device.hdr_metadata();
+        let repairs = Repairs::new(coded.codec, asked.map_or(1, |_| session.references()));
+        tracing::info!(
+            by = if repairs.on() {
+                "older pictures that are kept"
+            } else {
+                "keyframes"
+            },
+            "Intel Quick Sync answers lost pictures"
+        );
         Ok(Self {
             session,
             open,
@@ -386,6 +402,7 @@ impl Encoder {
             pending_hdr_idr: false,
             repeat: false,
             repeat_cache: None,
+            repairs,
             overlay: None,
         })
     }
@@ -431,6 +448,28 @@ impl Encoder {
         self.session
             .lost()
             .or_else(|| crate::device_loss::DeviceLost::d3d11(&self.gpu.device))
+    }
+
+    /// Whether a loss can be repaired without a keyframe.
+    pub fn supports_invalidation(&self) -> bool {
+        self.repairs.on()
+    }
+
+    pub fn invalidation_pending(&self) -> bool {
+        self.repairs.pending()
+    }
+
+    /// The client lost these wire frames. False asks for a keyframe.
+    pub fn invalidate_ref_frames(&mut self, first: u64, last: u64) -> bool {
+        self.repairs.invalidate(first, last)
+    }
+
+    pub fn acknowledge_references(&mut self, repair: &butterpollo_media_policy::ltr::Repair) {
+        self.repairs.acknowledge(repair);
+    }
+
+    pub fn set_next_frame(&mut self, frame: u64) {
+        self.repairs.set_next_frame(frame);
     }
 
     /// The GPU this encoder opened on.
@@ -586,51 +625,95 @@ impl Encoder {
         let started = Instant::now();
         self.session.ready()?;
         let force_idr = consume_idr_request(idr, &mut self.pending_hdr_idr);
-        let tried = self
-            .apply_bitrate(bitrate)
-            .and_then(|()| self.submit(image, force_idr, started));
-        let raw = match tried {
+        let rated = self.apply_bitrate(bitrate);
+        let asked = rated.is_ok() && self.repairs.on();
+        let mut tried = rated.and_then(|()| self.submit(image, force_idr, started));
+        // It may be what the encoder was asked to keep that it failed at: once more without, the
+        // same picture as a keyframe.
+        if asked
+            && let Err(error) = &tried
+            && self.goes_on_after(error)
+        {
+            self.repairs.stop(&format!("{error:#}"));
+            self.coded.references = 1;
+            let refused = self.session.refused().clone();
+            tried = self
+                .open_again(bitrate, refused, error)
+                .and_then(|()| self.submit(image, true, started));
+        }
+        let (raw, role) = match tried {
             // Through main memory then, in the same stream and with the same picture, now as a
             // keyframe. That has no way back, so this happens once at most.
-            Err(error)
-                if self.session.memory() == Memory::Card
-                    && !error.is::<Conversion>()
-                    && self.device_removed().is_none() =>
-            {
+            Err(error) if self.session.memory() == Memory::Card && self.goes_on_after(&error) => {
                 let refused = self.leave_the_card(&error);
-                self.session = (self.open)(
-                    &self.coded,
-                    bitrate.clamp(1, MAX_BITRATE_KBPS),
-                    &self.gpu,
-                    self.stream_preset,
-                    refused,
-                )
-                .with_context(|| format!("opening the encoder again after: {error:#}"))?;
-                self.surfaces.clear();
-                self.repeat_cache = None;
+                self.open_again(bitrate, refused, &error)?;
+                if self.repairs.on() {
+                    self.repairs.begin(self.session.references());
+                }
                 self.submit(image, true, started)?
             }
             result => result?,
         };
-        let mut encoded = encoded_from(raw);
+        let mut encoded = encoded_from(raw, role);
         if encoded.idr {
             ensure_static_hdr_frame(&self.config, &self.hdr_metadata, &mut encoded);
         }
         Ok(vec![encoded])
     }
 
-    fn submit(&mut self, image: &GpuImage, idr: bool, started: Instant) -> Result<RawFrame> {
-        let slot_index = self.convert_frame(image)?;
+    /// Whether another encoder may do better after `error`.
+    fn goes_on_after(&self, error: &anyhow::Error) -> bool {
+        !error.is::<Conversion>() && self.device_removed().is_none()
+    }
+
+    /// A new encoder for the same stream after `error`.
+    fn open_again(&mut self, bitrate: u32, refused: Refused, error: &anyhow::Error) -> Result<()> {
+        self.session = (self.open)(
+            &self.coded,
+            bitrate.clamp(1, MAX_BITRATE_KBPS),
+            &self.gpu,
+            self.stream_preset,
+            refused,
+        )
+        .with_context(|| format!("opening the encoder again after: {error:#}"))?;
+        self.surfaces.clear();
+        self.repeat_cache = None;
+        Ok(())
+    }
+
+    fn submit(
+        &mut self,
+        image: &GpuImage,
+        idr: bool,
+        started: Instant,
+    ) -> Result<(RawFrame, Role)> {
+        let mut slot_index = self.convert_frame(image)?;
         let headroom = static_hdr_headroom(&self.config);
-        let first = self.session.frame_index() == 0;
-        let slot = &mut self.surfaces[slot_index];
-        let raw = self
-            .session
-            .submit(slot, idr, image.captured, started, headroom)?;
-        if first {
-            self.session.first_picture(slot)?;
+        let mut idr = self.session.keyframe(idr);
+        loop {
+            let first = self.session.frame_index() == 0;
+            let (ask, wishes) = self.repairs.ask(idr, self.session.order()).unzip();
+            self.session.wish(wishes);
+            let slot = &mut self.surfaces[slot_index];
+            let mut raw = self
+                .session
+                .submit(slot, idr, image.captured, started, headroom)?;
+            if first {
+                self.session.first_picture(slot)?;
+            }
+            match self.repairs.take(ask, &mut raw, headroom) {
+                Ok(role) => return Ok((raw, role)),
+                // Once at most: a keyframe is taken as it is.
+                Err(NeedsKeyframe) => {
+                    ensure!(!idr, "Intel Quick Sync made a keyframe that is none");
+                    idr = true;
+                    crate::frame_pool::give(raw.bytes);
+                    if !self.surfaces[slot_index].unlocked() {
+                        slot_index = self.convert_frame(image)?;
+                    }
+                }
+            }
         }
-        Ok(raw)
     }
 
     /// Why this encoder goes on through main memory.
@@ -663,14 +746,14 @@ impl Encoder {
     }
 }
 
-fn encoded_from(raw: RawFrame) -> Encoded {
+fn encoded_from(raw: RawFrame, role: Role) -> Encoded {
     Encoded {
         bytes: raw.bytes,
         framing: None,
         unit: Unit::Whole,
         idr: raw.idr,
-        after_invalidation: false,
-        ltr_marked: false,
+        after_invalidation: role.repair,
+        ltr_marked: role.kept,
         frame_cap_bytes: None,
         reencoded: false,
         frame_cap_target: None,

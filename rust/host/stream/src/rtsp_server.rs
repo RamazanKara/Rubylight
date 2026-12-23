@@ -348,13 +348,13 @@ async fn connection(
                         config.phase_lock(),
                     )
                     .into_bytes();
-                    // AMF recovers lost references unless long-term references
-                    // are turned off; NVENC invalidates them natively when the
+                    // AMF and Quick Sync recover lost references unless long-term
+                    // references are turned off; NVENC invalidates them natively when the
                     // probe found the driver can (flag 0x40000000).
                     let backend = *h.probed_encoder.lock().unwrap();
                     if flags & 0x40000000 != 0
                         && (backend == "nvenc"
-                            || (backend == "amf"
+                            || (matches!(backend, "amf" | "qsv")
                                 && butterpollo_media_policy::encoder_policy::amf_offers_invalidation(
                                     &config,
                                 )))

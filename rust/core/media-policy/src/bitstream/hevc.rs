@@ -91,9 +91,20 @@ pub struct PictureOrder {
     slice_rps: Rps,
     long_term: Vec<(u32, bool, Option<u32>)>,
     resolved: Vec<(u32, i64)>,
+    /// [`Self::leave_out`], once it was called.
+    lost: Option<Vec<i64>>,
 }
 
 impl PictureOrder {
+    /// The orders of pictures the client never decoded: the next picture's header does not list
+    /// them, unless it is predicted from one. The standard lets a header list them as no longer
+    /// used, but FFmpeg puts an empty picture in the place of each, and through VA-API on an Intel
+    /// chip the pictures after such a repair were wrong at random (23 December 2026). To be called
+    /// before every picture from the first on, with none if none was lost.
+    pub fn leave_out(&mut self, lost: Vec<i64>) {
+        self.lost = Some(lost);
+    }
+
     /// The buffer with its POC widened, `None` when nothing in it changes.
     /// An error leaves the stream unrewritable: what came before already was.
     pub fn rewrite(&mut self, bytes: &[u8]) -> Result<Option<Vec<u8>>> {
@@ -245,7 +256,7 @@ impl PictureOrder {
             .get(pps.sps)
             .and_then(Option::as_ref)
             .ok_or(Unsupported("slice before its SPS"))?;
-        if sps.lsb_bits >= POC_LSB_BITS {
+        if sps.lsb_bits >= POC_LSB_BITS && self.lost.is_none() {
             return Ok(None);
         }
         let mut dependent = false;
@@ -407,19 +418,51 @@ impl PictureOrder {
             picture
         };
 
-        let wide = 1i64 << POC_LSB_BITS;
+        let bits = sps.lsb_bits.max(POC_LSB_BITS);
+        let wide = 1i64 << bits;
+        let lost = self.lost.as_deref().unwrap_or_default();
+        let gone = |order: i64, used: bool| !used && lost.contains(&order);
+        let stays = |&&(delta, used): &&(i32, bool)| !gone(picture.poc + i64::from(delta), used);
+        let short_stays = short_term.deltas().all(|entry| stays(&entry));
+        let long_term = picture.long_term.iter().zip(&self.long_term);
+        let listed = long_term.filter(|((_, full), (_, used, _))| !gone(*full, *used));
+        if sps.lsb_bits >= POC_LSB_BITS
+            && short_stays
+            && listed.clone().count() == self.long_term.len()
+        {
+            return Ok(None);
+        }
         let writer = &mut self.rbsp.writer;
         writer.clear();
         writer.copy(rbsp, 0, poc_at);
-        writer.bits(POC_LSB_BITS, picture.poc.rem_euclid(wide) as u32);
-        writer.copy(rbsp, poc_at + sps.lsb_bits as usize, long_term_at);
+        writer.bits(bits, picture.poc.rem_euclid(wide) as u32);
+        if short_stays {
+            writer.copy(rbsp, poc_at + sps.lsb_bits as usize, long_term_at);
+        } else {
+            // A set of its own, written out.
+            writer.flag(false);
+            if !sps.sets.is_empty() {
+                writer.flag(false);
+            }
+            for side in [&short_term.negative, &short_term.positive] {
+                writer.ue(side.iter().filter(stays).count() as u32);
+            }
+            for side in [&short_term.negative, &short_term.positive] {
+                let mut previous = 0i32;
+                for (delta, used) in side.iter().filter(stays) {
+                    writer.ue((delta - previous).unsigned_abs() - 1);
+                    writer.flag(*used);
+                    previous = *delta;
+                }
+            }
+        }
         if sps.long_term {
-            writer.ue(self.long_term.len() as u32);
+            writer.ue(listed.clone().count() as u32);
             // Every entry names its MSB, so the reference resolves from the
             // POC alone, whatever else a lossy client still holds.
             let mut previous = 0;
-            for ((_, full), (_, used, _)) in picture.long_term.iter().zip(&self.long_term) {
-                writer.bits(POC_LSB_BITS, full.rem_euclid(wide) as u32);
+            for ((_, full), (_, used, _)) in listed {
+                writer.bits(bits, full.rem_euclid(wide) as u32);
                 writer.flag(*used);
                 writer.flag(true);
                 let cycle = picture.poc.div_euclid(wide) - full.div_euclid(wide);
@@ -988,6 +1031,9 @@ mod plan_rewrite_tests {
     }
 }
 
+#[cfg(test)]
+mod leave_out_tests;
+pub(super) mod memory;
 #[cfg(test)]
 mod scratch_tests;
 #[cfg(test)]

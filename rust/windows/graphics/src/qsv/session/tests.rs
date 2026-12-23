@@ -53,6 +53,22 @@ pub(in crate::qsv) enum Mode {
     RateFails,
     /// No picture ever comes out, whichever way.
     Nothing,
+    /// Predicts from the picture before whatever it is asked, and keeps its inputs for a while.
+    IgnoresReference,
+    IgnoresReferenceOnce,
+    /// Keeps no picture for later.
+    IgnoresMark,
+    /// Tells the decoder to forget pictures nobody asked it to (H.264).
+    OtherCommand,
+    /// Fails when it is asked for an older reference.
+    RepairFails,
+    /// Writes every header in a way this host does not read.
+    Unreadable,
+    UnreadableRepair,
+    /// Knows no lists of references.
+    NoLists,
+    /// Opens with one reference only.
+    OneReference,
 }
 
 struct Driver {
@@ -75,6 +91,9 @@ struct Driver {
     own: Option<mfxFrameAllocResponse>,
     /// Inputs still locked.
     held: Vec<*mut mfxFrameSurface1>,
+    stream: stream::Stream,
+    /// What the next picture is, with more than one reference.
+    written: Option<Vec<u8>>,
 }
 
 unsafe extern "C" fn init(_: mfxInitializationParam, out: *mut mfxSession) -> mfxStatus {
@@ -97,6 +116,8 @@ unsafe extern "C" fn init(_: mfxInitializationParam, out: *mut mfxSession) -> mf
             device: ptr::null_mut(),
             own: None,
             held: Vec::new(),
+            stream: Default::default(),
+            written: None,
         }))
         .cast();
     }
@@ -178,6 +199,13 @@ unsafe extern "C" fn query(
                 mfxStatus_MFX_ERR_UNSUPPORTED
             };
         }
+        if input.is_null() && has_ext_buffer(output, MFX_EXTBUFF_AVC_REFLIST_CTRL) {
+            return if driver.mode == Mode::NoLists {
+                mfxStatus_MFX_ERR_UNSUPPORTED
+            } else {
+                OK
+            };
+        }
         if input.is_null() {
             driver.reset_queries += 1;
             if (*output).NumExtParam != 1
@@ -211,6 +239,9 @@ unsafe extern "C" fn query(
         if on_card(&*input) && (driver.allocator.is_null() || driver.mode == Mode::CardAtQuery) {
             return mfxStatus_MFX_ERR_UNSUPPORTED;
         }
+        if driver.mode == Mode::OneReference && references(&*input) > 1 {
+            return mfxStatus_MFX_ERR_UNSUPPORTED;
+        }
         if driver.mode == Mode::ChangedFormat {
             (*output).__bindgen_anon_1.mfx.FrameInfo.Shift = 1;
         }
@@ -225,6 +256,7 @@ unsafe extern "C" fn configure(session: mfxSession, param: *mut mfxVideoParam) -
         return mfxStatus_MFX_ERR_UNDEFINED_BEHAVIOR;
     }
     driver.inits += 1;
+    driver.stream.begin();
     // SAFETY: params is a C value. Never retain references to the caller's extensions.
     driver.params = unsafe { *param };
     driver.params.ExtParam = ptr::null_mut();
@@ -277,6 +309,7 @@ unsafe extern "C" fn reset(session: mfxSession, param: *mut mfxVideoParam) -> mf
         Mode::ResetIgnoredRate => return mfxStatus_MFX_WRN_INCOMPATIBLE_VIDEO_PARAM,
         _ => {}
     }
+    driver.stream.begin();
     // SAFETY: the caller keeps the input alive for the call.
     driver.params = unsafe { *param };
     driver.params.ExtParam = ptr::null_mut();
@@ -341,6 +374,27 @@ unsafe extern "C" fn encode(
     unsafe {
         driver.force_idr = !ctrl.is_null() && (*ctrl).FrameType & MFX_FRAMETYPE_IDR as u16 != 0;
         *sync = output.cast();
+        if references(&driver.params) > 1 {
+            let list = (!ctrl.is_null() && (*ctrl).NumExtParam == 1)
+                .then(|| &*(*(*ctrl).ExtParam).cast::<mfxExtAVCRefListCtrl>());
+            let written = driver.stream.picture(
+                driver.mode,
+                &driver.params,
+                driver.force_idr,
+                list,
+                (*surface).Data.FrameOrder,
+            );
+            match written {
+                Ok(written) => driver.written = Some(written),
+                Err(status) => return status,
+            }
+        } else if !ctrl.is_null() && (*ctrl).NumExtParam != 0 {
+            return mfxStatus_MFX_ERR_UNDEFINED_BEHAVIOR;
+        } else {
+            driver
+                .stream
+                .plain(driver.force_idr, references(&driver.params));
+        }
     }
     OK
 }
@@ -372,6 +426,12 @@ unsafe extern "C" fn sync(session: mfxSession, point: mfxSyncPoint, _: u32) -> m
     unsafe { output.Data.add(3).write(42) };
     output.DataOffset = 3;
     output.DataLength = 1;
+    if let Some(written) = driver.written.take() {
+        assert!(written.len() + 3 <= output.MaxLength as usize);
+        // SAFETY: the live output buffer has room for it.
+        unsafe { ptr::copy_nonoverlapping(written.as_ptr(), output.Data.add(3), written.len()) };
+        output.DataLength = written.len() as u32;
+    }
     if driver.mode == Mode::ChangedBuffer {
         output.Data = ptr::null_mut();
     } else if driver.mode == Mode::ReducedCapacity {
@@ -410,6 +470,13 @@ unsafe extern "C" fn set_allocator(
     }
     driver.allocator = allocator;
     OK
+}
+fn references(param: &mfxVideoParam) -> u16 {
+    // SAFETY: the parameters of an encoder.
+    unsafe {
+        let mfx = param.__bindgen_anon_1.mfx;
+        mfx.__bindgen_anon_1.__bindgen_anon_1.NumRefFrame
+    }
 }
 fn on_card(param: &mfxVideoParam) -> bool {
     param.IOPattern == MFX_IOPATTERN_IN_VIDEO_MEMORY as u16
@@ -480,6 +547,7 @@ fn start(mode: Mode) -> Result<(SurfaceSlot, Session)> {
 
 /// The stand-in for a runtime that reads its pictures from D3D11 textures as Intel documents it.
 pub(in crate::qsv) mod card;
+pub(in crate::qsv) mod stream;
 
 fn driver(session: &Session) -> &Driver {
     // SAFETY: the mock is synchronous and the borrow ends before another

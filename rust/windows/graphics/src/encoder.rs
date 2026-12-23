@@ -539,25 +539,33 @@ impl Encoder {
         match self {
             Self::Amf(e) => e.supports_invalidation(),
             Self::Nvenc(e) => e.supports_invalidation(),
-            Self::Qsv(_) | Self::Pyrowave(_) => false,
+            Self::Qsv(e) => e.supports_invalidation(),
+            Self::Pyrowave(_) => false,
         }
     }
     pub fn invalidate_ref_frames(&mut self, first: u64, last: u64) -> bool {
         match self {
             Self::Amf(encoder) => encoder.invalidate_ref_frames(first, last),
             Self::Nvenc(encoder) => encoder.invalidate_ref_frames(first, last),
-            Self::Qsv(_) | Self::Pyrowave(_) => false,
+            Self::Qsv(encoder) => encoder.invalidate_ref_frames(first, last),
+            Self::Pyrowave(_) => false,
         }
     }
     /// Hands the client's long-term reference confirmations to an encoder that plans its own
-    /// repairs (AMF). NVENC's driver picks the reference itself, and QSV and PyroWave have none.
+    /// repairs (AMF, QSV). NVENC's driver picks the reference itself, and PyroWave has none.
     pub fn acknowledge_references(&mut self, repair: &butterpollo_media_policy::ltr::Repair) {
-        if let Self::Amf(encoder) = self {
-            encoder.acknowledge_references(repair);
+        match self {
+            Self::Amf(encoder) => encoder.acknowledge_references(repair),
+            Self::Qsv(encoder) => encoder.acknowledge_references(repair),
+            Self::Nvenc(_) | Self::Pyrowave(_) => {}
         }
     }
     pub fn needs_recovery_confirmation(&self) -> bool {
-        matches!(self, Self::Amf(encoder) if encoder.invalidation_pending())
+        match self {
+            Self::Amf(encoder) => encoder.invalidation_pending(),
+            Self::Qsv(encoder) => encoder.invalidation_pending(),
+            Self::Nvenc(_) | Self::Pyrowave(_) => false,
+        }
     }
     pub fn poll(&mut self) -> Result<Vec<Encoded>> {
         match self {
@@ -602,7 +610,8 @@ impl Encoder {
         match self {
             Self::Amf(e) => e.set_next_frame(frame),
             Self::Nvenc(e) => e.set_next_frame(frame),
-            Self::Qsv(_) | Self::Pyrowave(_) => {}
+            Self::Qsv(e) => e.set_next_frame(frame),
+            Self::Pyrowave(_) => {}
         }
     }
     pub fn new(config: &Negotiated, display: &str) -> Result<Self> {

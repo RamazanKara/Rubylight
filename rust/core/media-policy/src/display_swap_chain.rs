@@ -143,11 +143,7 @@ pub struct Decision {
 impl Decision {
     /// The log's name of the swap chain.
     pub fn path(&self) -> &'static str {
-        if self.d3d12 {
-            "D3D12 copy queue"
-        } else {
-            "D3D11"
-        }
+        path(self.d3d12)
     }
     /// What went wrong, when the display went back to D3D11.
     pub fn trouble(&self) -> Option<Trouble> {
@@ -298,6 +294,11 @@ struct Record {
     trouble: Option<Trouble>,
 }
 
+/// The log's name of a swap chain.
+pub fn path(d3d12: bool) -> &'static str {
+    if d3d12 { "D3D12 copy queue" } else { "D3D11" }
+}
+
 impl Ledger {
     pub const fn new() -> Self {
         Self(BTreeMap::new())
@@ -307,6 +308,12 @@ impl Ledger {
         let record = self.0.entry(id).or_default();
         record.registration = registration;
         record.d3d12 = d3d12;
+    }
+    /// Whether the display created as `registration` is on the copy queue.
+    pub fn on_copy_queue(&self, registration: u64) -> bool {
+        self.0
+            .values()
+            .any(|record| record.registration == registration && record.d3d12)
     }
     /// Why the display `id` stays on D3D11.
     pub fn trouble(&self, id: u64) -> Option<Trouble> {

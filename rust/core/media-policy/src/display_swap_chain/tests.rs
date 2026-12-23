@@ -303,6 +303,18 @@ fn the_second_lost_device_or_one_hung_copy_sends_the_display_back() {
 }
 
 #[test]
+fn the_log_names_the_swap_chain_of_the_display_as_it_is_now() {
+    let mut ledger = Ledger::new();
+    ledger.created(7, 1, true);
+    ledger.created(8, 2, false);
+    assert!(ledger.on_copy_queue(1));
+    assert!(!ledger.on_copy_queue(2) && !ledger.on_copy_queue(3));
+    // Created again with D3D11: the earlier registration is gone.
+    ledger.created(7, 4, false);
+    assert!(!ledger.on_copy_queue(1) && !ledger.on_copy_queue(4));
+}
+
+#[test]
 fn trouble_is_remembered_for_its_display_only() {
     let now = Instant::now();
     let mut ledger = Ledger::new();

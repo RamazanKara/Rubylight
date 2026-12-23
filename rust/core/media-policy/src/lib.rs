@@ -144,6 +144,7 @@ pub mod codec_support;
 pub mod cold_launch;
 pub mod congestion;
 pub mod display_caps;
+pub mod display_copy_times;
 pub mod display_policy;
 pub mod display_session_machine;
 pub mod display_swap_chain;

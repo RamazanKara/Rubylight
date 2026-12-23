@@ -1151,12 +1151,20 @@ def fresh(test):
         check('nothing is left of the installation', not left, left)
 
 
+RAW_INPUT_DEAD = (
+    "Windows' gamepad filter may be the reason, not the driver: it gives a controller's reports only to the process "
+    'whose number it keeps, and with Workstation on that can be one of a session that has closed. Then no virtual '
+    'controller reaches Raw Input on this PC, with older drivers neither, while XInput still works. The check stays failed.')
+
+
 def input_only(test):
     """Reads input back through the drivers this PC has, which must be the candidate's."""
     with test.step("The installed drivers are the candidate's", needed=True):
         both_devices_run(test, 'This PC')
     with test.step('Input arrives'):
         test.input('This PC')
+        if 'Controller: nothing arrived' in test.report.rows[-1][2]:
+            print(f'::notice::{RAW_INPUT_DEAD}', flush=True)
     with test.step('The gamepad device restarts while in use'):
         test.input('Restart in use', '--restart')
         both_devices_run(test, 'After the restart in use')

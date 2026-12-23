@@ -34,16 +34,28 @@ gh run download <run> -n butterpollo-driver-probe -D candidate
 python rust/release/driver_update.py input --candidate candidate
 Stop-Service ApolloService
 python tools/dev.py cargo -- test --locked -p butterpollo-win-io --lib four_pads_reach_games_through_every_xinput_library -- --ignored --nocapture
-$env:RUBYLIGHT_HOLD_PAD_SECONDS = 180
-python tools/dev.py cargo -- test --locked -p butterpollo-win-io --lib a_held_pad_comes_back_after_its_driver_was_replaced -- --ignored --nocapture
+$env:RUBYLIGHT_HOLD_PAD_SECONDS = 120
+$held = 'test', '--locked', '-p', 'butterpollo-win-io', '--lib', 'a_held_pad_comes_back_after_its_driver_was_replaced', '--', '--ignored', '--nocapture'
+python tools/dev.py cargo -- @held
+$env:RUBYLIGHT_HOLD_PAD_STAYS = 1
+python tools/dev.py cargo -- @held
+Remove-Item Env:RUBYLIGHT_HOLD_PAD_STAYS
 ```
 
-Once the last test prints `holding a pad`, run `drivers\rubylight-gamepad\install-local.ps1` in a second elevated window: first from another build's unpacked package (its driver version must differ and it must have the XInput pad), then from the candidate's. Never `-Uninstall` there. Afterwards run `Start-Service ApolloService` and the `input` line once more, which also shows that the candidate's drivers are back.
+The held pad runs twice, each with something to do in a second elevated window once it prints `holding a pad`:
+
+1. **The pad is lost and comes back:** end the driver process that came with the pad, the newest one with our DLL: `[Diagnostics.Process]::EnterDebugMode(); (Get-Process WUDFHost | Where-Object { $_.Modules.ModuleName -contains 'rubylight_vgamepad.dll' } | Sort-Object StartTime)[-1].Kill()`. The pad may take 40 s to come back.
+2. **The driver is replaced and the pad stays:** run `drivers\rubylight-gamepad\install-local.ps1` first from another build's unpacked package (its driver version must differ and it must have the XInput pad), then from the candidate's. Never `-Uninstall` there. Windows keeps a held pad on the old driver and may print `RESTART_REQUIRED`, which is right here only: setup stops the host first and must not need a restart.
+
+Afterwards run `Start-Service ApolloService` and the `input` line once more, which also shows that the candidate's drivers are back.
+
+- **A driver's version doesn't name its release.** Test builds carry the last release's number: 8.0.2.8545 was an 8.1 test build, 8.0.2's own driver is 8.0.2.8530. To compare with a release take the driver from its published zip.
+- **`input` can fail for the controller alone on a PC with Workstation on**, because Windows' gamepad filter still points at a closed session. It says so. Then show the same with the last release's own driver, and prove Raw Input on GitHub with the same files.
 
 Passed means all of this, for the candidate's own commit and drivers. A missing file, a skipped step or `0 passed` is not a pass:
 
 - `input` ends with `PASSED` and exit code 0 both times. It fails by itself when XInput's files are missing or other drivers are installed.
-- Each cargo line says `1 passed; 0 failed`. The first must not say `not on this Windows` for `xinput1_4.dll` or `xinput9_1_0.dll`. The second fails by itself if the driver was never replaced.
+- Each cargo line says `1 passed; 0 failed`. The first must not say `not on this Windows` for `xinput1_4.dll` or `xinput9_1_0.dll`. The held pad fails by itself if it was never gone in the first run, or gone in the second, whose driver version must have changed both times.
 - By hand, when the XInput pad changed: with the controller type `xinput_x360` a game still gets input while another window is in front.
 
 ## Publish only after approval and gates

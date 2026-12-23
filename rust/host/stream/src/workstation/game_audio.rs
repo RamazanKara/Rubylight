@@ -190,14 +190,8 @@ impl Stream {
         // The oldest sample may be left over from an earlier read. Never
         // refresh its timestamp just because encoding has started now.
         let captured = *oldest;
-        if capture.take_discarded() == 0 {
-            *oldest = before;
-        } else if ready {
-            // A steady WASAPI stream may keep a partial packet buffered
-            // indefinitely. Advance only by the frames we consumed.
-            *oldest =
-                (*oldest + Duration::from_millis(u64::from(self.format.packet_ms()))).min(before);
-        }
+        let packet = ready.then(|| Duration::from_millis(self.format.packet_ms().into()));
+        *oldest = remaining(before, captured, packet, capture.queued_frames_48k());
         if !ready {
             return Ok(None);
         }
@@ -223,6 +217,20 @@ fn since(now: Instant, frames: u64) -> Instant {
         .unwrap_or(now)
 }
 
+/// When the first of the `queued` frames was recorded, after `packet` was read from in front of them.
+fn remaining(now: Instant, oldest: Instant, packet: Option<Duration>, queued: u64) -> Instant {
+    match packet {
+        _ if queued == 0 => now,
+        None => oldest,
+        // A steady WASAPI stream may keep a partial packet buffered
+        // indefinitely. Advance only by the frames we consumed.
+        // Windows may also deliver nothing for a while and go on without
+        // catching up. What is left is then no older than its own length and
+        // one period of 10 ms, or every later packet would seem late as well.
+        Some(packet) => (oldest + packet).max(since(now, queued + 480)).min(now),
+    }
+}
+
 /// How old the first sound of a gap was. `oldest` is from before the gap, and `frames` were
 /// delivered since. After a long pause Windows itself has thrown some away as well.
 fn dropped(now: Instant, oldest: Instant, frames: u64) -> Duration {
@@ -239,6 +247,47 @@ mod tests {
         assert_eq!(since(now, 0), now);
         // A packet of 5 ms just read and 15 ms still waiting behind it.
         assert_eq!(since(now, 240 + 720), now - Duration::from_millis(20));
+    }
+
+    #[test]
+    fn gaps_in_the_capture_never_make_the_packets_after_them_late() {
+        let ms = Duration::from_millis;
+        // The clock correction always leaves a few frames in the queue.
+        let queued = 4;
+        for packet in [5, 10, 20] {
+            for (gaps, gap) in [(1, 20), (1, 42), (1, 48), (1, 100), (6, 15)] {
+                let mut now = Instant::now() + Duration::from_secs(1);
+                let mut oldest = since(now, queued);
+                for _ in 0..gaps {
+                    now += ms(gap);
+                    assert_eq!(remaining(now, oldest, None, queued), oldest);
+                    oldest = remaining(now, oldest, Some(ms(packet)), queued);
+                    for _ in 0..3 {
+                        now += ms(packet);
+                        let age = now - oldest;
+                        assert!(
+                            age < ms(packet + 11),
+                            "{gaps} x {gap}, {packet} ms: {age:?}"
+                        );
+                        oldest = remaining(now, oldest, Some(ms(packet)), queued);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_was_left_over_keeps_its_age() {
+        let ms = Duration::from_millis;
+        let now = Instant::now() + Duration::from_secs(1);
+        let oldest = now - ms(12);
+        assert_eq!(remaining(now, oldest, None, 480), oldest);
+        assert_eq!(remaining(now, oldest, Some(ms(5)), 480), now - ms(7));
+        assert_eq!(remaining(now, oldest, Some(ms(20)), 480), now);
+        assert_eq!(remaining(now, oldest, Some(ms(5)), 0), now);
+        // Sound that really waited is in the queue, and its length counts.
+        let waited = now - ms(80);
+        assert_eq!(remaining(now, waited, Some(ms(10)), 48 * 70), now - ms(70));
     }
 
     #[test]

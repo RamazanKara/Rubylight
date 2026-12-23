@@ -365,8 +365,8 @@ impl Backend {
         if let Self::Xinput(client) = self {
             return client.plug(slot);
         }
-        // Windows' own drivers for the pads below load with the first pad and deliver only to the
-        // dwm their state names.
+        // Windows' own drivers for the pads below serve the window manager that a state names. It
+        // must be the console's, not one that ended with its session.
         super::xinputhid_target::ensure_live_dwm();
         if let Self::Vigem(client) = self {
             return client.plug(slot, profile);

@@ -29,7 +29,8 @@ echo "@@ $commit, $how"; git diff --stat "$commit" -- client | cat
 cd client/protocol || exit 2
 prefix=$(desktop-media/macos-deps.sh "$PWD/target/macos-native") || exit 2
 export NIGHTJAR_FFMPEG_DIR="$prefix" PKG_CONFIG_PATH="$prefix/lib/pkgconfig" PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig"
-cargo build --locked -p nightjar-desktop-media --features demo-library --example layer_after_hdr || exit 2
+# With the desktop crate, for the objc2 features the app has.
+cargo build --locked -p nightjar-desktop -p nightjar-desktop-media --features nightjar-desktop/demo-library --example layer_after_hdr || exit 2
 run=target/debug/examples/layer_after_hdr
 $run layer 2>&1; layer=$?; echo "@@ layer exit $layer"
 $run picture 2>&1 | tee "$RUNNER_TEMP/picture.txt"; echo "@@ picture exit ${PIPESTATUS[0]}"

@@ -275,6 +275,17 @@ pub(in super::super) enum Recall {
     /// For now only: the entry stays as Windows or the user left it.
     Keep,
 }
+impl Recall {
+    /// For a display that just arrived. A layout another stream holds is never saved: it can
+    /// have the user's displays off or moved, and nothing would take that entry back.
+    pub(in super::super) fn on_arrival() -> Self {
+        if crate::display_arrangement::layout_is_the_users() {
+            Self::Save
+        } else {
+            Self::Keep
+        }
+    }
+}
 /// Apply `paths`, one of which is new, with the modes the others have. True
 /// when they kept their timings.
 pub(super) fn switch_on(

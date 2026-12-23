@@ -28,6 +28,26 @@ fn a_saved_layout_left_behind_by_a_crash_is_noticed_when_the_virtual_display_arr
     assert!(!persist(Arrangement::Exclusive, false));
     assert!(!persist(Arrangement::Extended, true));
 }
+/// What a display's arrival may save ([`crate::display`]'s `Recall`): with another stream's
+/// layout on screen the entry would have the user's monitors off, and nothing takes it back.
+#[test]
+fn an_arriving_display_saves_its_place_only_beside_the_users_own_layout() {
+    use super::super::lease::is_the_users;
+    let own = std::sync::Mutex::new(State::default());
+    assert!(is_the_users(&own, || Ok(None)));
+    // An earlier stream's layout is still to be put back, or nobody can tell.
+    let unfinished = snapshot(vec![node("phys", true, true)]);
+    assert!(!is_the_users(&own, || Ok(Some(unfinished))));
+    assert!(!is_the_users(&own, || anyhow::bail!("journal unreadable")));
+    // Another stream holds one, or the layout is being changed right now.
+    let streaming = std::sync::Mutex::new(State {
+        users: 1,
+        ..Default::default()
+    });
+    assert!(!is_the_users(&streaming, || Ok(None)));
+    let _changing = own.lock().unwrap();
+    assert!(!is_the_users(&own, || Ok(None)));
+}
 #[test]
 fn a_saved_layout_is_undone_for_a_layout_that_keeps_the_monitor_and_not_for_one_that_saves_its_own()
 {

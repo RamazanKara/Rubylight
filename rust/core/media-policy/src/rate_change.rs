@@ -307,11 +307,12 @@ impl RateChanges {
 
     /// The session loop took `mode` to switch to. A queued rate it carries now switches; a
     /// queued rate it does not carry was replaced by a later 0x5532 request, and a switch
-    /// still running by this one.
-    pub fn taken(&self, mode: Mode) {
+    /// still running by this one. True for a rate it carries: one somebody picked in the menu.
+    pub fn taken(&self, mode: Mode) -> bool {
         let mut inner = self.inner.lock().unwrap();
         inner.taken(mode);
         self.queued.store(true, Ordering::Release);
+        inner.switching.is_some()
     }
 
     /// The session loop's switch ended: the stream now runs at `now`, which is the mode it

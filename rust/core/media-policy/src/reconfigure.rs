@@ -54,13 +54,22 @@ impl Mode {
     /// else stays as negotiated.
     pub fn apply_to(&self, stream: &mut Negotiated, cap: Option<(u32, u32)>) {
         stream.set_display_size((self.width, self.height), cap);
-        if stream.fps_millihz() != self.fps_millihz {
-            // A device asks for another rate as its screen changes: what it said of its screen
-            // at the start does not hold for this one.
-            stream.screen_rate_millihz = 0;
-        }
         stream.rate_millihz = self.fps_millihz;
         stream.fps = self.fps_millihz.saturating_add(500) / 1000;
+    }
+    /// The rate of the screen that shows this mode, from what the device said of its screen at
+    /// the stream's `start`; 0 when that is not known. A faster rate at another size is another
+    /// screen (a foldable that was opened). Nothing else is: Automatic quality asks for smaller
+    /// and slower modes, and a rate picked in the menu keeps the size.
+    pub fn screen_rate_millihz(&self, start: &Negotiated) -> u32 {
+        let from = Self::of(start);
+        let turned = (self.height, self.width) == (from.width, from.height);
+        let same = turned || (self.width, self.height) == (from.width, from.height);
+        if same || self.fps_millihz <= from.fps_millihz {
+            start.screen_rate_millihz
+        } else {
+            0
+        }
     }
 }
 impl std::fmt::Display for Mode {

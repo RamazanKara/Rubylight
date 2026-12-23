@@ -206,6 +206,32 @@ fn applying_a_mode_changes_only_size_and_rate() {
 }
 
 #[test]
+fn what_a_device_said_of_its_screen_holds_until_another_one_shows_the_stream() {
+    let start = Negotiated {
+        width: 2400,
+        height: 1080,
+        fps: 120,
+        screen_rate_millihz: 90_000,
+        ..Default::default()
+    };
+    for (now, screen) in [
+        // As it began, also after any change in between.
+        (mode(2400, 1080, 120), 90_000),
+        (mode(1080, 2400, 120), 90_000),
+        // Automatic quality, step by step.
+        (mode(1920, 864, 120), 90_000),
+        (mode(1920, 864, 90), 90_000),
+        // Another rate from the menu.
+        (mode(2400, 1080, 144), 90_000),
+        (mode(1080, 2400, 144), 90_000),
+        // A foldable's inner screen.
+        (mode(2176, 1812, 144), 0),
+    ] {
+        assert_eq!(now.screen_rate_millihz(&start), screen, "{now}");
+    }
+}
+
+#[test]
 fn the_host_cap_codes_a_smaller_picture_than_the_client_asks_for() {
     let mut stream = Negotiated {
         width: 3840,

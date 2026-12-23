@@ -531,7 +531,7 @@ pub(super) fn launch_with_environment(
             options,
             config.get("lossless_scaling_path", "").to_owned(),
             baseline,
-            crate::frame_generation::told(h, &app, false),
+            crate::frame_generation::told(h, &app),
         );
     }
     Ok(running)

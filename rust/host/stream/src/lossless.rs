@@ -7,7 +7,10 @@
 //! The stream's menu starts and ends a [`Session`] while the game runs
 //! (`crate::frame_generation`). Then the game is in front already and stays there: Lossless
 //! Scaling is asked to open behind it, and the game is raised again only if it was covered.
-use anyhow::{Context, Result, bail};
+//!
+//! A stream that changes its rate while it runs seldom changes the target ([`Session::follow_later`]):
+//! starting Lossless Scaling again leaves the game without generated frames for some seconds.
+use anyhow::{Context, Result};
 use butterpollo_media_policy::lossless::{Options, Profile};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -210,6 +213,12 @@ fn filter(folder: Option<&Path>, running: &[String]) -> String {
 const OBSERVATION: Duration = Duration::from_secs(10);
 const RUNNING_OBSERVATION: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(250);
+/// How long a higher rate has to stand in the middle of a stream before Lossless Scaling is
+/// started again for it. Automatic quality climbs one step every 30 seconds at the earliest, so
+/// its way back up counts once, at the top, and somebody trying rates in the menu is done.
+const HELD: Duration = Duration::from_secs(45);
+/// How long somebody who turned generated frames on in the menu waits for them.
+const PATIENCE: Duration = Duration::from_secs(30);
 const MAX_JOURNAL_BYTES: usize = 64 * 1024;
 const MAX_SETTINGS_BYTES: usize = 16 * 1024 * 1024;
 
@@ -436,8 +445,52 @@ pub enum State {
     Starting,
     /// It was started for the game and told to scale it.
     On,
-    /// It does not run for the game; the reason in words a person reads.
-    Failed(String),
+    /// It does not run for the game.
+    Failed(Cause),
+}
+/// Why Lossless Scaling does not run for the game. A device is told this and nothing else: the
+/// error itself can name the PC's user, so it goes to the host's log only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cause {
+    /// It has no settings yet.
+    NeverOpened,
+    /// It has no hotkey Rubylight could press.
+    NoHotkey,
+    /// Somebody closed it, or it closed itself.
+    Closed,
+    /// Another window was in front of the game.
+    NotInFront,
+    /// Anything else.
+    NotStarted,
+}
+impl Cause {
+    fn of(error: &anyhow::Error) -> Self {
+        error
+            .downcast_ref::<Self>()
+            .copied()
+            .unwrap_or(Self::NotStarted)
+    }
+}
+impl std::fmt::Display for Cause {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NeverOpened => "Lossless Scaling was never opened on this PC",
+            Self::NoHotkey => "Lossless Scaling has no hotkey set that Rubylight can press",
+            Self::Closed => "Lossless Scaling closed or was closed on the PC",
+            Self::NotInFront => "the game was not in front for Lossless Scaling",
+            Self::NotStarted => "Lossless Scaling did not start for the game",
+        })
+    }
+}
+impl std::error::Error for Cause {}
+/// `error` without the folder of `settings`, which holds the name of the PC's user.
+fn without_user(error: &str, settings: Option<&Path>) -> String {
+    match settings.and_then(Path::parent).map(Path::to_string_lossy) {
+        Some(folder) if !folder.is_empty() => {
+            error.replace(&*folder, r"%LOCALAPPDATA%\Lossless Scaling")
+        }
+        _ => error.to_owned(),
+    }
 }
 /// Told of every change of the [`State`], on the worker's thread.
 pub type Told = Box<dyn Fn(&State) + Send>;
@@ -451,10 +504,81 @@ pub struct Game {
     /// Somebody plays it already, so nothing waits for it to start.
     pub running: bool,
 }
+/// What Lossless Scaling is to run with, and a change that has yet to last.
+struct Wanted {
+    now: Options,
+    /// It was started with `now`, so another profile starts it again.
+    taken: bool,
+    /// Taken once it stood for [`HELD`]; since when it stands.
+    next: Option<(Options, Instant)>,
+}
+impl Wanted {
+    fn new(options: Options) -> Self {
+        Self {
+            now: options,
+            taken: false,
+            next: None,
+        }
+    }
+    /// `options` are wanted: at once, or once they lasted from `since` on. True when Lossless
+    /// Scaling is started again for them now.
+    fn follow(&mut self, options: Options, slower: Slower, since: Option<Instant>) -> bool {
+        if self.taken && enough(&self.now.profile, &options.profile, slower) {
+            self.next = None;
+            return false;
+        }
+        if let Some(since) = since.filter(|_| self.taken) {
+            let known = self.next.as_ref();
+            if known.is_none_or(|(next, _)| next.profile != options.profile) {
+                self.next = Some((options, since));
+            }
+            return false;
+        }
+        (self.now, self.next) = (options, None);
+        self.taken
+    }
+    /// What counts at `now`.
+    fn at(&mut self, now: Instant) -> &Options {
+        if let Some((next, _)) = self
+            .next
+            .take_if(|(_, since)| now.saturating_duration_since(*since) >= HELD)
+        {
+            self.now = next;
+        }
+        &self.now
+    }
+}
+/// What becomes of frames generated already when a stream shows fewer. They cost the game nothing
+/// (its cap stays half of what runs), and starting Lossless Scaling again leaves it without any
+/// for some seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slower {
+    /// They stay: the stream may soon be back, as after Automatic quality.
+    Stays,
+    /// Somebody chose that rate and will see it for long: they stay when the stream shows every
+    /// second or third of them. 120 on 90 moves unevenly.
+    StaysWhenEven,
+}
+/// Whether Lossless Scaling running with `now` does for `wanted` too.
+fn enough(now: &Profile, wanted: &Profile, slower: Slower) -> bool {
+    let target = match (now.target_fps, wanted.target_fps) {
+        (Some(now), Some(wanted)) => {
+            let times = now / wanted;
+            wanted <= now && (slower == Slower::Stays || (times - times.round()).abs() < 0.01)
+        }
+        (now, wanted) => now == wanted,
+    };
+    target
+        && *now
+            == Profile {
+                target_fps: now.target_fps,
+                ..wanted.clone()
+            }
+}
 /// What the worker shares with its [`Session`].
 struct Shared {
     stop: AtomicBool,
-    options: Mutex<Options>,
+    wanted: Mutex<Wanted>,
     applied: Mutex<Option<Applied>>,
     state: Mutex<State>,
     told: Mutex<Told>,
@@ -485,7 +609,7 @@ impl Session {
     pub fn start(options: Options, configured_program: String, game: Game, told: Told) -> Self {
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
-            options: Mutex::new(options),
+            wanted: Mutex::new(Wanted::new(options)),
             applied: Mutex::new(None),
             state: Mutex::new(State::Starting),
             told: Mutex::new(told),
@@ -496,9 +620,11 @@ impl Session {
                 .name("lossless-scaling".into())
                 .spawn(move || {
                     if let Err(error) = run(&configured_program, &game, &shared) {
-                        let error = format!("{error:#}");
-                        tracing::warn!(%error, "Lossless Scaling was not started");
-                        shared.tell(State::Failed(error));
+                        let cause = Cause::of(&error);
+                        let settings = butterpollo_win_io::lossless::settings_path();
+                        let error = without_user(&format!("{error:#}"), settings.as_deref());
+                        tracing::warn!(%error, "Lossless Scaling does not run for the game");
+                        shared.tell(State::Failed(cause));
                     }
                 })
                 .ok()
@@ -508,17 +634,35 @@ impl Session {
     pub fn state(&self) -> State {
         locked(&self.shared.state).clone()
     }
-    /// Takes the options of the stream that shows the game now. Lossless Scaling is started
-    /// again when its profile changes with them, and left alone otherwise.
-    pub fn follow(&self, options: Options) {
-        *locked(&self.shared.options) = options;
+    /// Takes the options of the stream that shows the game now, or those chosen in its menu.
+    /// Lossless Scaling is started again only when what it runs with is not [`enough`] for them;
+    /// true then, and it is [`State::Starting`] at once without the news of it.
+    pub fn follow(&self, options: Options, slower: Slower) -> bool {
+        let again = locked(&self.shared.wanted).follow(options, slower, None);
+        let mut state = locked(&self.shared.state);
+        let again = again && *state == State::On;
+        if again {
+            *state = State::Starting;
+        }
+        again
+    }
+    /// The stream changed while it runs: as [`Self::follow`], once the change lasts.
+    pub fn follow_later(&self, options: Options, slower: Slower) {
+        locked(&self.shared.wanted).follow(options, slower, Some(Instant::now()));
+    }
+    /// The frame rate it generates up to now; `None` for scaling alone.
+    pub fn target_fps(&self) -> Option<f64> {
+        locked(&self.shared.wanted).now.profile.target_fps
     }
     /// One in `state` that starts nothing and touches no settings.
     #[cfg(test)]
     pub(crate) fn standing(options: Options, state: State) -> Self {
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
-            options: Mutex::new(options),
+            wanted: Mutex::new(Wanted {
+                taken: state != State::Starting,
+                ..Wanted::new(options)
+            }),
             applied: Mutex::new(None),
             state: Mutex::new(state),
             told: Mutex::new(Box::new(|_| {})),
@@ -530,7 +674,7 @@ impl Session {
     }
     #[cfg(test)]
     pub(crate) fn options(&self) -> Options {
-        locked(&self.shared.options).clone()
+        locked(&self.shared.wanted).now.clone()
     }
     /// Close Lossless Scaling and remove the profile.
     pub fn stop(mut self) {
@@ -607,6 +751,10 @@ trait MonitorOps {
     fn is_alive(&self, pid: u32, started: u64) -> bool;
     fn wait(&self, stop: &AtomicBool, duration: Duration) -> bool;
     fn apply(&mut self, game: &Sample, folder: Option<&str>) -> Result<()>;
+    /// Once per poll: an error when nobody waits any longer.
+    fn overdue(&self) -> Result<()> {
+        Ok(())
+    }
     /// Looks at Lossless Scaling itself, applied before, once per poll: true when it has to be
     /// applied again to the same game.
     fn outdated(&mut self, _processes: &[butterpollo_session::steam::Process]) -> Result<bool> {
@@ -622,12 +770,25 @@ struct WinMonitor<'a> {
     shared: &'a Shared,
     program: &'a Path,
     settings: &'a Path,
-    /// The game was running before Lossless Scaling was asked for.
+    /// The game was running before Lossless Scaling was asked for: from the stream's menu.
     running: bool,
+    started: Instant,
+    /// It ran for the game once.
+    ran: bool,
     /// The profile in Lossless Scaling, and the game it is for.
     last: Option<(Profile, (u32, u64))>,
+    /// It is open, and its hotkey waits for the game to be in front.
+    pending: Option<Hotkey>,
+    /// Somebody else has to press its hotkey, so it is left alone.
+    by_hand: bool,
     /// Since when Lossless Scaling is gone.
     gone: Option<Instant>,
+}
+impl WinMonitor<'_> {
+    fn runs(&mut self) {
+        self.ran = true;
+        self.shared.tell(State::On);
+    }
 }
 
 impl MonitorOps for WinMonitor<'_> {
@@ -651,26 +812,52 @@ impl MonitorOps for WinMonitor<'_> {
         wait(stop, duration)
     }
     fn apply(&mut self, game: &Sample, folder: Option<&str>) -> Result<()> {
-        let options = locked(&self.shared.options).clone();
+        let options = {
+            let mut wanted = locked(&self.shared.wanted);
+            wanted.taken = true;
+            wanted.at(Instant::now()).clone()
+        };
         let played = self.running
             || self
                 .last
                 .as_ref()
                 .is_some_and(|(_, last)| *last == game.identity());
+        // Nothing fills the gap the game's cap leaves until it runs again.
+        self.shared.tell(State::Starting);
         self.last = Some((options.profile.clone(), game.identity()));
-        self.gone = None;
-        apply_game(
-            &options,
-            self.program,
-            self.settings,
+        (self.gone, self.pending) = (None, None);
+        let start = Start {
+            options: &options,
+            program: self.program,
+            settings: self.settings,
+            asked: self.running,
+            played,
+        };
+        match apply_game(
+            &start,
             game,
             folder,
-            played,
             &self.shared.stop,
             &self.shared.applied,
-        )?;
-        self.shared.tell(State::On);
+        )? {
+            Pressed::Yes => self.runs(),
+            Pressed::ByHand => {
+                self.by_hand = true;
+                self.runs();
+            }
+            Pressed::WhenInFront(hotkey) => self.pending = Some(hotkey),
+        }
         Ok(())
+    }
+    fn overdue(&self) -> Result<()> {
+        if !self.running || self.ran || self.started.elapsed() < PATIENCE {
+            return Ok(());
+        }
+        Err(match self.pending {
+            Some(_) => Cause::NotInFront,
+            None => Cause::NotStarted,
+        }
+        .into())
     }
     fn outdated(&mut self, processes: &[butterpollo_session::steam::Process]) -> Result<bool> {
         let there = processes.iter().any(|process| {
@@ -681,10 +868,30 @@ impl MonitorOps for WinMonitor<'_> {
         if there {
             self.gone = None;
         } else if self.gone.get_or_insert_with(Instant::now).elapsed() >= GONE {
-            bail!("Lossless Scaling was closed on the PC");
+            return Err(Cause::Closed.into());
         }
-        let profile = locked(&self.shared.options).profile.clone();
-        Ok(self.last.as_ref().is_some_and(|(last, _)| *last != profile))
+        let Some((last, (game, created))) = self.last.as_ref() else {
+            return Ok(false);
+        };
+        let wanted = locked(&self.shared.wanted)
+            .at(Instant::now())
+            .profile
+            .clone();
+        if *last != wanted {
+            if self.by_hand {
+                self.last = Some((wanted, (*game, *created)));
+                self.runs();
+            }
+            return Ok(!self.by_hand);
+        }
+        // Whoever left the game for another window finds it with its frames on coming back.
+        if let Some(hotkey) = &self.pending
+            && press_for(*game, hotkey, &self.shared.stop)
+        {
+            self.pending = None;
+            self.runs();
+        }
+        Ok(false)
     }
 }
 
@@ -702,14 +909,18 @@ fn run(configured_program: &str, game: &Game, shared: &Shared) -> Result<()> {
         program: &program,
         settings: &settings,
         running: game.running,
+        started: Instant::now(),
+        ran: false,
         last: None,
+        pending: None,
+        by_hand: false,
         gone: None,
     };
     // A game that runs is told from its helpers in a moment and has nothing left to start.
     let (observation, launch_delay) = if game.running {
         (RUNNING_OBSERVATION, Duration::ZERO)
     } else {
-        let delay = locked(&shared.options).launch_delay;
+        let delay = locked(&shared.wanted).now.launch_delay;
         (OBSERVATION, Duration::from_secs(delay))
     };
     monitor_with(
@@ -755,6 +966,7 @@ fn monitor_with(
                 return Ok(());
             }
             let processes = ops.processes()?;
+            ops.overdue()?;
             if let Some(game) = &current
                 && ops.outdated(&processes)?
                 && ops.is_alive(game.process.pid, game.process.started)
@@ -1149,7 +1361,16 @@ fn apply_settings_and_journal_with_lock(
     let mut active = journal_lock
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let text = read_settings(settings)?;
+    let text = read_settings(settings).map_err(|error| {
+        let missing = error
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+        if missing {
+            error.context(Cause::NeverOpened)
+        } else {
+            error
+        }
+    })?;
     let updated = with_profile(&text, &options.profile, filter_text)?;
     let had_applied = applied
         .lock()
@@ -1182,22 +1403,47 @@ fn apply_settings_and_journal_with_lock(
     Ok(updated)
 }
 
-/// `played`: somebody plays the game already, so it keeps the front while Lossless Scaling starts.
-#[allow(clippy::too_many_arguments)]
+/// How Lossless Scaling is started for a game.
+struct Start<'a> {
+    options: &'a Options,
+    program: &'a Path,
+    settings: &'a Path,
+    /// Somebody turned it on in the stream's menu and is told when it does not come up. From the
+    /// console's choice it is started as well as it can be.
+    asked: bool,
+    /// Somebody plays the game already, so it keeps the front while Lossless Scaling starts.
+    played: bool,
+}
+/// Its hotkey: the modifiers' virtual keys and the key's.
+type Hotkey = (Vec<u16>, u16);
+/// What became of Lossless Scaling's hotkey.
+enum Pressed {
+    /// Pressed, or not needed.
+    Yes,
+    /// It has none that Rubylight could press; the person does.
+    ByHand,
+    /// Another window is in front of the game.
+    WhenInFront(Hotkey),
+}
+
 fn apply_game(
-    options: &Options,
-    program: &Path,
-    settings: &Path,
+    start: &Start<'_>,
     game: &Sample,
     folder: Option<&str>,
-    played: bool,
     stop: &AtomicBool,
     applied: &Mutex<Option<Applied>>,
-) -> Result<()> {
+) -> Result<Pressed> {
+    let Start {
+        options,
+        program,
+        settings,
+        asked,
+        played,
+    } = *start;
     let session = butterpollo_win_io::process::current_session()?;
     close_lossless(program, session);
     if stop.load(Ordering::Acquire) {
-        return Ok(());
+        return Ok(Pressed::Yes);
     }
     let filter_text = filter(
         folder
@@ -1208,73 +1454,99 @@ fn apply_game(
     let updated =
         apply_settings_and_journal(options, program, settings, session, &filter_text, applied)?;
     if stop.load(Ordering::Acquire) {
-        return Ok(());
+        return Ok(Pressed::Yes);
     }
-    let start = if played {
+    let spawn = if played {
         butterpollo_win_io::process::Process::spawn_detached_behind
     } else {
         butterpollo_win_io::process::Process::spawn_detached
     };
-    start(
+    spawn(
         program,
         &[],
         butterpollo_win_io::process::Target::User { elevated: false },
     )
     .context("Lossless Scaling could not be started")?;
     let started = Instant::now();
-    let lossless = loop {
-        if let Some(pid) = lossless_processes(program, session).keys().next().copied()
+    let (lossless, there) = loop {
+        let there = lossless_processes(program, session).keys().next().copied();
+        if let Some(pid) = there
             && !butterpollo_win_io::lossless::windows_of(pid).is_empty()
         {
-            break Some(pid);
+            break (Some(pid), true);
         }
-        if started.elapsed() > Duration::from_secs(10) || !wait(stop, Duration::from_millis(200)) {
-            break None;
+        // Set to start in the tray, it shows no window and still takes its hotkey.
+        let patience = if there.is_some() {
+            Duration::from_secs(10)
+        } else {
+            GONE
+        };
+        if started.elapsed() > patience || !wait(stop, Duration::from_millis(200)) {
+            break (None, there.is_some());
         }
     };
     if stop.load(Ordering::Acquire) {
-        return Ok(());
+        return Ok(Pressed::Yes);
     }
-    // Set to start in the tray, it shows no window and still takes its hotkey.
-    if lossless.is_none() && lossless_processes(program, session).is_empty() {
-        bail!("Lossless Scaling closed again as it started");
+    if !there {
+        if asked {
+            return Err(Cause::Closed.into());
+        }
+        tracing::warn!("Lossless Scaling closed again as it started");
     }
     if options.legacy_auto_detect {
         // Lossless Scaling scales the game by itself (AutoScale).
-        return Ok(());
+        return Ok(Pressed::Yes);
     }
     if let Some(pid) = lossless {
         butterpollo_win_io::lossless::minimize(pid);
     }
-    let Some((modifiers, key)) = hotkey(&updated) else {
-        bail!("Lossless Scaling has no hotkey set that Rubylight can press");
+    let Some(hotkey) = hotkey(&updated) else {
+        if asked {
+            return Err(Cause::NoHotkey.into());
+        }
+        tracing::warn!(
+            "Lossless Scaling has no usable hotkey; it runs with the game's profile and waits for its hotkey"
+        );
+        return Ok(Pressed::ByHand);
     };
     for attempt in 1..=3 {
-        let focused = if played {
-            butterpollo_win_io::lossless::in_front(game.process.pid)
-                || butterpollo_win_io::lossless::focus_quietly(game.process.pid)
+        let (focused, sent) = if played {
+            let focused = butterpollo_win_io::lossless::in_front(game.process.pid)
+                || butterpollo_win_io::lossless::focus_quietly(game.process.pid);
+            (
+                focused,
+                focused && press_for(game.process.pid, &hotkey, stop),
+            )
         } else {
-            butterpollo_win_io::lossless::focus(game.process.pid)
+            let focused = butterpollo_win_io::lossless::focus(game.process.pid);
+            if !wait(stop, Duration::from_millis(250)) {
+                return Ok(Pressed::Yes);
+            }
+            (
+                focused,
+                butterpollo_win_io::lossless::press(&hotkey.0, hotkey.1),
+            )
         };
-        if !wait(stop, Duration::from_millis(250)) {
-            return Ok(());
-        }
-        // Lossless Scaling scales the window in front, whichever that is: a game that was left
-        // meanwhile must not hand its key to another program.
-        let sent = (focused || !played) && butterpollo_win_io::lossless::press(&modifiers, key);
         tracing::debug!(attempt, focused, sent, "sent the Lossless Scaling hotkey");
-        if focused && sent {
-            return Ok(());
-        }
-        if !wait(stop, Duration::from_millis(500)) {
-            return Ok(());
+        if (focused && sent) || !wait(stop, Duration::from_millis(500)) {
+            return Ok(Pressed::Yes);
         }
     }
     // At a game's start a launcher may still be in front; the game's own window follows.
-    if played {
-        bail!("the game could not be brought to the front for Lossless Scaling");
-    }
-    Ok(())
+    Ok(if played {
+        Pressed::WhenInFront(hotkey)
+    } else {
+        Pressed::Yes
+    })
+}
+/// Presses Lossless Scaling's hotkey for the game `pid`, in front for a moment already. It scales
+/// the window in front, whichever that is, so nothing is pressed once the game was left.
+fn press_for(pid: u32, (modifiers, key): &Hotkey, stop: &AtomicBool) -> bool {
+    butterpollo_win_io::lossless::in_front(pid)
+        && wait(stop, Duration::from_millis(250))
+        && butterpollo_win_io::lossless::in_front(pid)
+        && butterpollo_win_io::lossless::press(modifiers, *key)
 }
 
 #[cfg(test)]

@@ -616,6 +616,10 @@ fn frames_are_generated_up_to_the_slower_of_stream_and_told_screen() {
         assert_eq!(stream.generated_fps_millihz(), up_to, "{told}");
         assert_eq!(stream.fps_millihz(), 120_000, "{told}");
     }
+    // What runs already counts, whatever the stream came down to.
+    let mut slower = parse("a=x-rl-video[0].screenRateX100:6000\n");
+    slower.generated_rate_millihz = 119_880;
+    assert_eq!(slower.generated_fps_millihz(), 119_880);
 }
 
 #[test]

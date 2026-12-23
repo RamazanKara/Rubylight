@@ -794,7 +794,7 @@ fn monitor_with_keeps_transient_launcher_folder_fallback_without_resleeping() {
 fn shared(options: Options, told: Told) -> Arc<Shared> {
     Arc::new(Shared {
         stop: AtomicBool::new(false),
-        options: Mutex::new(options),
+        wanted: Mutex::new(Wanted::new(options)),
         applied: Mutex::new(None),
         state: Mutex::new(State::Starting),
         told: Mutex::new(told),
@@ -822,7 +822,7 @@ fn a_change_is_told_once_and_nothing_after_the_end() {
     shared.tell(State::On);
     shared.stop.store(true, Ordering::Release);
     // The one who ends it knows; a late word would undo what was chosen since.
-    shared.tell(State::Failed("closed".into()));
+    shared.tell(State::Failed(Cause::Closed));
     assert_eq!(*heard.lock().unwrap(), [State::On]);
 }
 
@@ -909,6 +909,180 @@ fn lossless_scaling_closed_on_the_pc_ends_the_watch_and_is_not_started_again() {
     let (ended, applied) = watch(vec![Ok(false), Err(anyhow::anyhow!("closed on the PC"))]);
     assert!(ended.unwrap_err().to_string().contains("closed on the PC"));
     assert_eq!(applied, [7]);
+}
+
+fn running_up_to_120() -> Wanted {
+    Wanted {
+        taken: true,
+        ..Wanted::new(generating(120.))
+    }
+}
+fn target(wanted: &mut Wanted, at: Instant) -> Option<f64> {
+    wanted.at(at).profile.target_fps
+}
+
+#[test]
+fn automatic_quality_never_starts_lossless_scaling_again() {
+    let start = Instant::now();
+    let mut wanted = running_up_to_120();
+    // A weak network: down step by step, and up again.
+    for (step, rate) in [90., 60., 45., 60., 90., 120.].into_iter().enumerate() {
+        let at = start + step as u32 * 2 * HELD;
+        wanted.follow(generating(rate), Slower::Stays, Some(at));
+        assert_eq!(target(&mut wanted, at + 2 * HELD), Some(120.), "{rate}");
+    }
+    assert!(wanted.next.is_none());
+}
+
+#[test]
+fn a_slower_rate_somebody_chose_counts_only_when_it_would_show_unevenly() {
+    let now = Instant::now();
+    for (rate, runs) in [
+        (60., 120.),
+        (40., 120.),
+        (59.94, 120.),
+        (90., 90.),
+        (48., 48.),
+    ] {
+        // Picked in the menu, or another device that goes on with the game.
+        for since in [Some(now), None] {
+            let mut wanted = running_up_to_120();
+            let again = wanted.follow(generating(rate), Slower::StaysWhenEven, since);
+            assert_eq!(again, since.is_none() && runs != 120., "{rate}");
+            assert_eq!(target(&mut wanted, now + HELD), Some(runs), "{rate}");
+        }
+    }
+}
+
+#[test]
+fn a_faster_rate_counts_once_it_lasted() {
+    let start = Instant::now();
+    let mut wanted = running_up_to_120();
+    wanted.follow(generating(144.), Slower::Stays, Some(start));
+    // Said again by the same rate, it does not wait from the beginning.
+    wanted.follow(generating(144.), Slower::Stays, Some(start + HELD / 2));
+    let just_before = start + HELD - Duration::from_millis(1);
+    assert_eq!(target(&mut wanted, just_before), Some(120.));
+    assert_eq!(target(&mut wanted, start + HELD), Some(144.));
+
+    // Automatic quality climbs a step every 30 seconds: only the last one starts it again.
+    let step = Duration::from_secs(30);
+    for (steps, rate) in [165., 180., 240.].into_iter().enumerate() {
+        let at = start + 2 * HELD + steps as u32 * step;
+        assert_eq!(target(&mut wanted, at), Some(144.), "{rate}");
+        wanted.follow(generating(rate), Slower::Stays, Some(at));
+    }
+    let top = start + 2 * HELD + 2 * step;
+    assert_eq!(target(&mut wanted, top + HELD), Some(240.));
+
+    // Tried and taken back: nothing is left waiting.
+    wanted.follow(generating(360.), Slower::Stays, Some(start));
+    wanted.follow(generating(240.), Slower::Stays, Some(start));
+    assert_eq!(target(&mut wanted, start + 100 * HELD), Some(240.));
+}
+
+#[test]
+fn what_the_person_does_counts_at_once() {
+    let now = Instant::now();
+    let mut wanted = running_up_to_120();
+    // A faster device goes on with the game.
+    assert!(wanted.follow(generating(144.), Slower::StaysWhenEven, None));
+    assert_eq!(target(&mut wanted, now), Some(144.));
+    // HDR counts in both directions, at any rate.
+    let mut hdr = generating(72.);
+    hdr.profile.hdr = Some(true);
+    assert!(!wanted.follow(hdr.clone(), Slower::Stays, Some(now)));
+    assert_eq!(target(&mut wanted, now), Some(144.));
+    assert!(wanted.follow(hdr, Slower::Stays, None));
+    assert_eq!(wanted.at(now).profile.hdr, Some(true));
+    // Generated frames beside scaling alone, which has no target.
+    let mut scaling = generating(120.);
+    (scaling.profile.target_fps, scaling.profile.frame_generation) = (None, "Off");
+    assert!(wanted.follow(scaling, Slower::Stays, None));
+    assert_eq!(target(&mut wanted, now), None);
+    assert!(wanted.follow(generating(60.), Slower::Stays, None));
+    assert_eq!(target(&mut wanted, now), Some(60.));
+
+    // Before Lossless Scaling started, any change is free, a slower screen's too.
+    let mut waiting = Wanted::new(generating(120.));
+    assert!(!waiting.follow(generating(90.), Slower::Stays, Some(now)));
+    assert_eq!(target(&mut waiting, now), Some(90.));
+}
+
+#[test]
+fn a_device_learns_the_cause_and_never_the_users_name() {
+    let folder = Path::new("C:/Users/Somebody/AppData/Local/Lossless Scaling");
+    let settings = folder.join("settings.xml");
+    let missing = std::io::Error::new(std::io::ErrorKind::NotFound, "settings file missing");
+    let error = anyhow::Error::new(missing)
+        .context(format!("reading {}", settings.display()))
+        .context(Cause::NeverOpened);
+    assert_eq!(Cause::of(&error), Cause::NeverOpened);
+    assert_eq!(
+        Cause::of(&anyhow::anyhow!("access denied")),
+        Cause::NotStarted
+    );
+    // Even the host's log goes without the name.
+    let logged = without_user(&format!("{error:#}"), Some(&settings));
+    assert!(!logged.contains("Somebody"), "{logged}");
+    assert!(logged.contains("settings file missing"), "{logged}");
+}
+
+#[test]
+fn lossless_scaling_that_was_never_opened_is_told_as_that() {
+    let directory = std::env::temp_dir().join(format!("lossless-never-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let apply = |settings: &Path| {
+        apply_settings_and_journal_with_lock(
+            &generating(120.),
+            Path::new("LosslessScaling.exe"),
+            settings,
+            0,
+            "game.exe",
+            &Mutex::new(None),
+            |_, _| panic!("nothing is written"),
+            &Mutex::new(0),
+        )
+        .unwrap_err()
+    };
+    let settings = directory.join("Settings.xml");
+    assert_eq!(Cause::of(&apply(&settings)), Cause::NeverOpened);
+    // One that cannot be read is another matter.
+    std::fs::write(&settings, [0xff, 0xfe, 0xff]).unwrap();
+    assert_eq!(Cause::of(&apply(&settings)), Cause::NotStarted);
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn nobody_waits_for_ever_after_the_switch_was_pressed() {
+    let shared = shared(generating(120.), Box::new(|_| {}));
+    let started = Instant::now().checked_sub(2 * PATIENCE).unwrap();
+    let mut monitor = WinMonitor {
+        shared: &shared,
+        program: Path::new("LosslessScaling.exe"),
+        settings: Path::new("Settings.xml"),
+        running: true,
+        started,
+        ran: false,
+        last: None,
+        pending: None,
+        by_hand: false,
+        gone: None,
+    };
+    let cause = |monitor: &WinMonitor<'_>| Cause::of(&monitor.overdue().unwrap_err());
+    // The game's process was never found, or it is not in front.
+    assert_eq!(cause(&monitor), Cause::NotStarted);
+    monitor.pending = Some((Vec::new(), 0x53));
+    assert_eq!(cause(&monitor), Cause::NotInFront);
+    // Once it ran, it waits for the game as long as it takes.
+    monitor.ran = true;
+    monitor.overdue().unwrap();
+    // So does one the console starts with the game: a launcher may stand open for long.
+    (monitor.ran, monitor.running) = (false, false);
+    monitor.overdue().unwrap();
+    (monitor.running, monitor.started) = (true, Instant::now());
+    monitor.overdue().unwrap();
 }
 
 mod hsc10_tests {

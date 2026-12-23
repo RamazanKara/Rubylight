@@ -9,10 +9,14 @@
 //! When Lossless Scaling does not come up, the switch goes back to Off and says why. A game that
 //! the console lets generate its own frames does so again once the switch is off.
 //!
+//! A stream that gets slower leaves Lossless Scaling as it runs where it can ([`Slower`]), and the
+//! game's cap stays half of what it generates up to; a faster one starts it again, in the middle
+//! of a stream only once the rate lasted ([`crate::lossless::Session::follow_later`]).
+//!
 //! A device says on or off and a base frame rate, nothing else: which program runs and what its
 //! profile holds are the PC's own settings.
 use crate::{
-    lossless::{State as Worker, Told},
+    lossless::{Cause, Slower, State as Worker, Told},
     pc_access,
     process::{RunningApp, Waits},
     state::{Session, Shared},
@@ -28,7 +32,7 @@ use butterpollo_session::{session::Role, state::App};
 use std::{
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicU32, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -57,7 +61,7 @@ pub enum State {
     /// Chosen, and running once the game starts again.
     NextStart,
     /// Lossless Scaling does not run for the game; why.
-    Failed(String),
+    Failed(Cause),
 }
 /// Generated frames for the game a device streams.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,7 +71,7 @@ pub struct Status {
     pub choice: Choice,
     /// The frame rate Lossless Scaling generates up to, in fps.
     pub target_fps: u32,
-    /// Whether this PC can hold the game at a base frame rate.
+    /// Whether this PC can hold the game at a base frame rate, and change that one now.
     pub holds_base: bool,
     /// The game is set to generate its own frames, which switching on replaces until it is
     /// switched off again.
@@ -151,21 +155,23 @@ pub fn status(h: &Shared, device: &str) -> Result<Status, Refused> {
 }
 fn describe(h: &Shared, played: &Played) -> Result<Status, Refused> {
     let choice = Choice::of(&values(&played.app));
-    let state = with_running(h, &played.app, |running| {
+    let (state, runs_up_to) = with_running(h, &played.app, |running| {
         if !running.takes_generated_frames() {
             return None;
         }
-        if let Some(reason) = running.frame_generation_failed() {
-            return Some(State::Failed(reason.to_owned()));
+        if let Some(cause) = running.frame_generation_failed() {
+            return Some((State::Failed(cause), None));
         }
         if !choice.enabled {
-            return Some(State::Off);
+            return Some((State::Off, None));
         }
-        Some(match running.lossless().map(|worker| worker.state()) {
-            Some(Worker::Starting) => State::Starting,
-            Some(Worker::On) => State::On,
-            Some(Worker::Failed(reason)) => State::Failed(reason),
-            None => State::NextStart,
+        let Some(worker) = running.lossless() else {
+            return Some((State::NextStart, None));
+        };
+        Some(match worker.state() {
+            Worker::Starting => (State::Starting, worker.target_fps()),
+            Worker::On => (State::On, worker.target_fps()),
+            Worker::Failed(cause) => (State::Failed(cause), None),
         })
     })
     .flatten()
@@ -177,14 +183,20 @@ fn describe(h: &Shared, played: &Played) -> Result<Status, Refused> {
             ..choice
         },
     );
-    let target_fps = options(&on, &played.config, &now(&played.stream))
-        .and_then(|options| options.profile.target_fps)
+    let target_fps = runs_up_to
+        .or_else(|| {
+            options(&on, &played.config, &now(&played.stream))
+                .and_then(|options| options.profile.target_fps)
+        })
         .map_or(0, |fps| fps.round() as u32);
+    // The next start of the game sets its cap anew, whoever holds the one of this game.
+    let cap_moves = state == State::NextStart || butterpollo_win_io::limiter::can_retarget();
     Ok(Status {
         state,
         choice,
         target_fps,
-        holds_base: limiter_mode(&played.config) != LimiterMode::Off
+        holds_base: cap_moves
+            && limiter_mode(&played.config) != LimiterMode::Off
             && butterpollo_win_io::limiter::provider_usable(&played.config),
         replaces_game_frames: game_generates(&values(&played.app)),
         app: played.app.name.clone(),
@@ -197,12 +209,12 @@ pub fn set(h: &Shared, device: &str, choice: Choice) -> Result<Status, Refused> 
     let _turn = locked(&h.frame_generation.turn);
     let mut played = played(h, device)?;
     // A choice for a game that cannot take it is not saved either.
-    describe(h, &played)?;
+    let before = describe(h, &played)?.state;
     save(h, &played.app, choice).map_err(Refused::Failed)?;
     choice.write(&mut played.app.extra);
     tracing::info!(app = %played.app.name, enabled = choice.enabled, base_fps = ?choice.base_fps, "generated frames were switched from the stream's menu");
     if choice.enabled {
-        turn_on(h, &played);
+        turn_on(h, &played, matches!(before, State::Off | State::Failed(_)));
     } else {
         turn_off(h, &played);
     }
@@ -211,6 +223,7 @@ pub fn set(h: &Shared, device: &str, choice: Choice) -> Result<Status, Refused> 
 fn turn_off(h: &Shared, played: &Played) {
     let worker = with_running(h, &played.app, |running| {
         running.set_frame_generation_failed(None);
+        running.set_frame_generation_asked(false);
         running.set_frame_generation_waits(None);
         running.take_lossless()
     });
@@ -221,20 +234,25 @@ fn turn_off(h: &Shared, played: &Played) {
     start(h, played);
     follow_cap(h, &played.app);
 }
-fn turn_on(h: &Shared, played: &Played) {
+/// `switched`: it was off until now, so a failure turns it off again.
+fn turn_on(h: &Shared, played: &Played, switched: bool) {
     let options = options(&played.app, &played.config, &now(&played.stream));
     let state = with_running(h, &played.app, |running| {
         running.set_frame_generation_failed(None);
+        if switched {
+            running.set_frame_generation_asked(true);
+        }
         let worker = running.lossless()?;
         let state = worker.state();
         // Only the base rate changed, or it scaled without generated frames until now.
-        if let Some(options) = options.filter(|_| !matches!(state, Worker::Failed(_))) {
-            worker.follow(options);
+        let options = options.filter(|_| !matches!(state, Worker::Failed(_)));
+        if options.is_some_and(|options| worker.follow(options, Slower::Stays)) {
+            hold_back(h, &played.app, running);
         }
         Some(state)
     });
     match state.flatten() {
-        // The cap follows once it runs.
+        // The cap follows as it runs.
         Some(Worker::Starting) => {}
         Some(Worker::On) => follow_cap(h, &played.app),
         Some(Worker::Failed(_)) | None => {
@@ -258,71 +276,87 @@ fn start(h: &Shared, played: &Played) {
     // Listed before `current_app` is locked, as every owner of that lock does.
     let processes = crate::process::session_processes().unwrap_or_default();
     let started = with_running(h, app, |running| {
-        // The cap waits for it too: a game held at half its rate with nothing in between is
-        // worse than before.
-        running.set_frame_generation_waits(
-            generates.then(|| Waits::new(&h.frame_generation.waits, app.id())),
-        );
-        running.start_lossless(app, options, program, processes, told(h, app, true))
+        // The game was closed and started again meanwhile, and Lossless Scaling with it.
+        if running.lossless().is_some() {
+            return true;
+        }
+        running.set_frame_generation_waits(None);
+        if generates {
+            hold_back(h, app, running);
+        }
+        running.start_lossless(app, options, program, processes, told(h, app))
     });
     if started == Some(false) {
         tracing::info!(app = %app.name, "the game's process is not known; Lossless Scaling starts with the game's next start");
     }
 }
 
+/// The game's cap waits until Lossless Scaling runs: held at half its rate with nothing in
+/// between, the game would be worse than before.
+fn hold_back(h: &Shared, app: &App, running: &mut RunningApp) {
+    running.set_frame_generation_waits(Some(Waits::new(&h.frame_generation.waits, app.id())));
+}
+
 /// What a worker's news change: the cap follows Lossless Scaling as it comes and goes, and one
-/// that did not come up `from_menu` turns the switch off again.
-pub(crate) fn told(h: &Shared, app: &App, from_menu: bool) -> Told {
+/// that did not come up since the menu's switch turns that off again.
+pub(crate) fn told(h: &Shared, app: &App) -> Told {
     let host = Arc::downgrade(h);
     let app = app.clone();
-    let ran = AtomicBool::new(false);
     Box::new(move |state| {
         let Some(h) = host.upgrade() else { return };
         match state {
-            Worker::Starting => {}
-            Worker::On => {
-                ran.store(true, Ordering::Relaxed);
-                let _ = h.frame_generation.waits.compare_exchange(
-                    app.id(),
-                    0,
-                    Ordering::AcqRel,
-                    Ordering::Relaxed,
-                );
+            // Again, for a stream that changed.
+            Worker::Starting => {
+                with_running(&h, &app, |running| {
+                    if running.lossless().is_some() {
+                        hold_back(&h, &app, running);
+                    }
+                });
                 follow_cap(&h, &app);
             }
-            Worker::Failed(reason) => {
-                let (app, reason) = (app.clone(), reason.clone());
-                let never_ran = from_menu && !ran.load(Ordering::Relaxed);
-                // Not here: ending the worker waits for this very thread.
-                let spawned = std::thread::Builder::new()
-                    .name("frame-generation".into())
-                    .spawn(move || give_up(&h, &app, reason, never_ran));
-                if let Err(error) = spawned {
-                    tracing::warn!(%error, "generated frames could not be turned off");
-                }
+            Worker::On => {
+                with_running(&h, &app, |running| {
+                    running.set_frame_generation_asked(false);
+                    running.set_frame_generation_waits(None);
+                });
+                follow_cap(&h, &app);
             }
+            Worker::Failed(cause) => fail(h, &app, *cause),
         }
     })
+}
+/// [`give_up`] on a thread of its own: ending a worker waits for it, and closing Lossless Scaling
+/// takes seconds.
+fn fail(h: Shared, app: &App, cause: Cause) {
+    let app = app.clone();
+    let spawned = std::thread::Builder::new()
+        .name("frame-generation".into())
+        .spawn(move || give_up(&h, &app, cause));
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "generated frames could not be turned off");
+    }
 }
 /// Lossless Scaling does not run for the game any more: its profile goes, the cap opens, and the
 /// menu says why. A switch that never took goes back to Off; a choice that worked before is tried
 /// again at the game's next start.
-fn give_up(h: &Shared, app: &App, reason: String, switch_off: bool) {
+fn give_up(h: &Shared, app: &App, cause: Cause) {
     let _turn = locked(&h.frame_generation.turn);
-    let worker = with_running(h, app, |running| {
+    let ended = with_running(h, app, |running| {
         // Switched again meanwhile: that one's news count.
         let failed =
             |worker: &crate::lossless::Session| matches!(worker.state(), Worker::Failed(_));
-        if !running.lossless().is_some_and(failed) {
-            return None;
+        let worker = running.lossless().is_some_and(failed);
+        let worker = worker.then(|| running.take_lossless()).flatten()?;
+        let switch_off = running.frame_generation_asked();
+        running.set_frame_generation_asked(false);
+        running.set_frame_generation_failed(Some(cause));
+        running.set_frame_generation_waits(None);
+        if !switch_off {
+            hold_back(h, app, running);
         }
-        running.set_frame_generation_failed(Some(reason));
-        running.set_frame_generation_waits(
-            (!switch_off).then(|| Waits::new(&h.frame_generation.waits, app.id())),
-        );
-        running.take_lossless()
+        Some((worker, switch_off))
     });
-    let Some(worker) = worker.flatten() else {
+    let Some((worker, switch_off)) = ended.flatten() else {
         return;
     };
     worker.stop();
@@ -338,30 +372,89 @@ fn give_up(h: &Shared, app: &App, reason: String, switch_off: bool) {
     follow_cap(h, app);
 }
 
-/// A stream shows its game at another rate, or begins to: Lossless Scaling generates up to what
-/// that stream and its device's screen show. Not while several devices watch the game, whose
-/// rates differ.
+/// A stream begins to show its game: Lossless Scaling generates up to what that stream and its
+/// device's screen show, or more when it runs with more already.
 pub(crate) fn follow_stream(h: &Shared, stream: &Arc<Session>, shown: &Negotiated) {
+    follow(h, stream, shown, None);
+}
+/// The stream shows its game at another rate now, `picked` in its menu or by Automatic quality or
+/// a change of screens. It counts for Lossless Scaling once it lasts.
+pub(crate) fn follow_rate(h: &Shared, stream: &Arc<Session>, shown: &Negotiated, picked: bool) {
+    follow(h, stream, shown, Some(picked));
+}
+fn follow(h: &Shared, stream: &Arc<Session>, shown: &Negotiated, midway: Option<bool>) {
     if stream.launch.role != Role::Stream || stream.launch.runs_apart() {
         return;
     }
     let Some(app) = crate::stream::library_app(h, &stream.launch) else {
         return;
     };
+    settle(h, &app);
     let Ok(config) = crate::stream::effective_config(h, &stream.launch) else {
         return;
     };
     let Some(options) = options(&app, &config, shown) else {
         return;
     };
+    // Several devices watch the game at rates of their own: none changes it for the others.
     if streams_of(h, &app).len() > 1 {
         return;
     }
-    with_running(h, &app, |running| {
-        if let Some(worker) = running.lossless() {
-            worker.follow(options);
+    let up_to = options.profile.target_fps;
+    let cap_moves = with_running(h, &app, |running| {
+        let worker = running.lossless()?;
+        let slower = match midway {
+            Some(false) => Slower::Stays,
+            Some(true) | None => Slower::StaysWhenEven,
+        };
+        if midway.is_some() {
+            worker.follow_later(options, slower);
+            return None;
         }
+        let again = worker.follow(options, slower);
+        // The stream began with half of its own rate as the cap.
+        let differs = worker.target_fps() != up_to;
+        if again {
+            hold_back(h, &app, running);
+        }
+        Some(again || differs)
     });
+    if cap_moves.flatten() == Some(true) {
+        follow_cap(h, &app);
+    }
+}
+/// Nobody else looks after a game that an earlier run of the host started or that got its choice
+/// in the console while it ran, nor after one whose Lossless Scaling failed before the game
+/// counted as the running one. The first two wait for the next start, the last is over.
+fn settle(h: &Shared, app: &App) {
+    let choice = Choice::of(&values(app));
+    let found = with_running(h, app, |running| match running.lossless() {
+        Some(worker) => match worker.state() {
+            Worker::Failed(cause) => Some(Some(cause)),
+            _ => None,
+        },
+        None if choice.enabled
+            && running.takes_generated_frames()
+            && !running.frame_generation_waits() =>
+        {
+            hold_back(h, app, running);
+            Some(None)
+        }
+        None => None,
+    });
+    match found.flatten() {
+        Some(Some(cause)) => fail(h.clone(), app, cause),
+        Some(None) => follow_cap(h, app),
+        None => {}
+    }
+}
+/// The rate Lossless Scaling generates up to now for the game `stream` shows, in millihertz; 0
+/// when it generates nothing.
+pub(crate) fn running_rate_millihz(h: &Shared, stream: &Session) -> u32 {
+    crate::stream::library_app(h, &stream.launch)
+        .and_then(|app| with_running(h, &app, |running| running.lossless()?.target_fps()))
+        .flatten()
+        .map_or(0, |fps| (fps * 1000.).round() as u32)
 }
 /// The game's streams look at its frame cap again, each on its own encode loop.
 fn follow_cap(h: &Shared, app: &App) {
@@ -398,7 +491,9 @@ fn with_running<T>(h: &Shared, app: &App, look: impl FnOnce(&mut RunningApp) -> 
 /// The stream as it is now, after the changes its device asked for.
 fn now(stream: &Session) -> Negotiated {
     let mut shown = stream.effective_config();
-    stream.stream_mode().apply_to(&mut shown, None);
+    let mode = stream.requested_mode();
+    shown.screen_rate_millihz = mode.screen_rate_millihz(&shown);
+    mode.apply_to(&mut shown, None);
     shown
 }
 fn options(app: &App, config: &Config, shown: &Negotiated) -> Option<Options> {

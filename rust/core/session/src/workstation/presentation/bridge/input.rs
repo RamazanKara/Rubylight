@@ -14,6 +14,8 @@ use std::sync::{
 use std::time::Instant;
 
 #[cfg(test)]
+mod menu_tests;
+#[cfg(test)]
 mod status_tests;
 
 struct Sender<P: Port> {
@@ -147,9 +149,41 @@ pub(super) struct Route {
     buttons: [bool; 6],
     pen_buttons: u8,
     pen_in_range: bool,
+    /// Pressed while a menu was open or held when it opened. The program knows nothing of it,
+    /// so nothing goes there until it comes up.
+    muted: Muted,
     /// Set for good once the endpoint fails. What it still holds is unknown then,
     /// and a later close can succeed only because it has nothing left to send.
     unconfirmed: bool,
+}
+
+struct Muted {
+    keys: [bool; 256],
+    buttons: [bool; 6],
+    pen: bool,
+}
+
+impl Muted {
+    const NOTHING: Self = Self {
+        keys: [false; 256],
+        buttons: [false; 6],
+        pen: false,
+    };
+
+    /// Whether `event` belongs to a muted control. Its release ends that.
+    fn takes(&mut self, event: Event) -> bool {
+        let (muted, down) = match event {
+            Event::Key { code, down } => (&mut self.keys[usize::from(code)], down),
+            Event::Button { button, down, .. } => (&mut self.buttons[usize::from(button)], down),
+            // Hovering says nothing new, and leaving the range has to arrive.
+            Event::Pen { buttons, .. } => {
+                self.pen &= buttons != 0;
+                return self.pen;
+            }
+            Event::Move { .. } | Event::Wheel { .. } | Event::Release => return false,
+        };
+        std::mem::replace(muted, *muted && down)
+    }
 }
 
 impl Route {
@@ -171,6 +205,7 @@ impl Route {
             buttons: [false; 6],
             pen_buttons: 0,
             pen_in_range: false,
+            muted: Muted::NOTHING,
             unconfirmed: false,
         }
     }
@@ -271,6 +306,9 @@ impl Route {
             || !self.operate(|endpoint| endpoint.recheck_input())?
             || !self.focus_matches(None)
         {
+            if self.withheld_by_menu(false)? {
+                return Ok(true);
+            }
             self.release_held()?;
             return Ok(false);
         }
@@ -295,54 +333,8 @@ impl Route {
         Ok(())
     }
 
-    pub(super) fn deliver(
-        &mut self,
-        stream: u64,
-        source: &mut impl WindowSource,
-        bytes: [u8; 16],
-    ) -> Result<bool> {
-        require(stream == self.stream)?;
-        let event = Event::decode(&bytes).map_err(|_| ProviderError::Unavailable)?;
-        if self.endpoint.is_none() {
-            return Ok(false);
-        }
-        let target = match event {
-            Event::Key { code, down } => {
-                // A repeated key down is valid. An unmatched key up must
-                // never clear a modifier held outside this route.
-                let held = &mut self.keys[usize::from(code)];
-                if !down && !*held {
-                    return Ok(false);
-                }
-                *held = down;
-                InputTarget::Keyboard {}
-            }
-            Event::Button { x, y, button, down } => {
-                let held = &mut self.buttons[usize::from(button)];
-                if *held == down {
-                    return Ok(false);
-                }
-                *held = down;
-                InputTarget::Pointer { x, y }
-            }
-            Event::Move { x, y } | Event::Wheel { x, y, .. } => InputTarget::Pointer { x, y },
-            Event::Pen {
-                x,
-                y,
-                buttons,
-                flags,
-                ..
-            } => {
-                // Stylus streams emit continuous updates while hovering or in
-                // contact. Keep the pointer pin armed strictly during tip
-                // contact while tracking hover-in-range so release_pen clears
-                // active hover state too.
-                self.pen_buttons = buttons;
-                self.pen_in_range = (flags & PEN_FLAG_IN_RANGE) != 0 || self.pen_buttons != 0;
-                InputTarget::Pointer { x, y }
-            }
-            Event::Release => return Err(ProviderError::Unavailable),
-        };
+    /// Pin the event's target, or compare it with the pin of what is held.
+    fn pin(&mut self, source: &mut impl WindowSource, target: InputTarget) -> Result<bool> {
         // This is the worker that owns the actual image. A prior host-side
         // target observation is never accepted as authorization.
         let held = match target {
@@ -358,17 +350,99 @@ impl Route {
             return Ok(false);
         }
         source.recheck()?;
-        if !self.focus_matches(Some(target)) {
+        Ok(self.focus_matches(Some(target)))
+    }
+
+    /// True while a menu of the program is open. Nothing goes to the program then, but the route
+    /// lives on. A `press` also closes the menu: it was meant for something else, as nobody at
+    /// the device can use the menu. Anything less would close it before somebody could read it.
+    fn withheld_by_menu(&mut self, press: bool) -> Result<bool> {
+        if self.endpoint.is_none() || !self.operate(|endpoint| endpoint.menu_open())? {
             return Ok(false);
         }
-        if !self.operate(|endpoint| endpoint.deliver(event))? {
+        self.muted.keys = self.keys;
+        self.muted.buttons = self.buttons;
+        self.muted.pen = self.pen_buttons != 0;
+        self.keyboard = None;
+        self.pointer = None;
+        if press {
+            self.operate(|endpoint| endpoint.close_menu())?;
+        }
+        self.checked = Instant::now();
+        Ok(true)
+    }
+
+    pub(super) fn deliver(
+        &mut self,
+        stream: u64,
+        source: &mut impl WindowSource,
+        bytes: [u8; 16],
+    ) -> Result<bool> {
+        require(stream == self.stream)?;
+        let event = Event::decode(&bytes).map_err(|_| ProviderError::Unavailable)?;
+        if self.endpoint.is_none() {
             return Ok(false);
+        }
+        let mut press = false;
+        let target = match event {
+            Event::Key { code, down } => {
+                // A repeated key down is valid. An unmatched key up must
+                // never clear a modifier held outside this route.
+                let held = &mut self.keys[usize::from(code)];
+                if !down && !*held {
+                    return Ok(false);
+                }
+                press = down && !*held;
+                *held = down;
+                InputTarget::Keyboard {}
+            }
+            Event::Button { x, y, button, down } => {
+                let held = &mut self.buttons[usize::from(button)];
+                if *held == down {
+                    return Ok(false);
+                }
+                press = down;
+                *held = down;
+                InputTarget::Pointer { x, y }
+            }
+            Event::Move { x, y } | Event::Wheel { x, y, .. } => InputTarget::Pointer { x, y },
+            Event::Pen {
+                x,
+                y,
+                buttons,
+                flags,
+                ..
+            } => {
+                // Stylus streams emit continuous updates while hovering or in
+                // contact. Keep the pointer pin armed strictly during tip
+                // contact while tracking hover-in-range so release_pen clears
+                // active hover state too.
+                press = buttons & !self.pen_buttons != 0;
+                self.pen_buttons = buttons;
+                self.pen_in_range = (flags & PEN_FLAG_IN_RANGE) != 0 || self.pen_buttons != 0;
+                InputTarget::Pointer { x, y }
+            }
+            Event::Release => return Err(ProviderError::Unavailable),
+        };
+        if self.muted.takes(event) {
+            return Ok(true);
+        }
+        // A menu also opens between two of these checks, so a refusal asks again.
+        if self.withheld_by_menu(press)? {
+            return Ok(true);
+        }
+        if !self.pin(source, target)? || !self.operate(|endpoint| endpoint.deliver(event))? {
+            return self.withheld_by_menu(press);
         }
         // A change during delivery leaves an uncertain outcome. Stop the
         // endpoint and never report that the event can be safely replayed.
         // The release is a separate question. It goes to the target that got
         // the press, so `interrupt` confirms it unless this close fails.
+        // Only a menu that the program opened because of the event is no change of the target.
         if !self.focus_matches(Some(target)) {
+            if self.withheld_by_menu(false)? {
+                return Ok(true);
+            }
             self.close_endpoint()?;
             return Err(ProviderError::Unavailable);
         }

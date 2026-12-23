@@ -266,7 +266,7 @@ impl WorkerIdentity {
             windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(hwnd, Some(&mut pid))
         };
         let window = self.bind_window(&self.bind_process(pid)?, hwnd.0 as usize)?;
-        window.check_keyboard_target()?;
+        window.check_input_target()?;
         Ok(window)
     }
 

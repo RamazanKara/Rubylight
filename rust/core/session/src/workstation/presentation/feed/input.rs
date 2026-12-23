@@ -35,6 +35,18 @@ pub trait Endpoint: Send {
     /// and permanently retires the route. No operation may be retried.
     fn deliver(&mut self, event: Event) -> Result<bool, ProviderError>;
 
+    /// A classic menu of the program itself is open and takes the keyboard and mouse. No check
+    /// of a target passes until it is closed. Whatever is held is released at its own target
+    /// first, and the endpoint stays usable. Another program's menu never counts.
+    fn menu_open(&mut self) -> Result<bool, ProviderError> {
+        Ok(false)
+    }
+
+    /// Ask the window with that menu to close it, without waiting for it.
+    fn close_menu(&mut self) -> Result<(), ProviderError> {
+        Ok(())
+    }
+
     /// Synchronously release any held stylus/pen contact without disrupting
     /// unrelated keyboard or mouse state. Returns `Ok(true)` when pen state was
     /// cleared independently so the route may remain open for keyboard/mouse

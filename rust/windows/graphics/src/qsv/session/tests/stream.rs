@@ -1,13 +1,10 @@
-//! What the stand-in runtime writes when it is told which references to keep and use: H.264 and
-//! HEVC headers as an Intel chip writes them (its parameter sets, recorded from UHD Graphics), with
-//! the rest of each picture made up. It can go wrong in every way a driver might.
+//! What the stand-in runtime writes when it is told which references to keep and use: HEVC
+//! headers as an Intel chip writes them (its parameter sets, recorded from UHD Graphics), with the
+//! rest of each picture made up. It can go wrong in every way a driver might.
 
 use super::*;
 use std::cell::RefCell;
 
-const H264: &[u8] = include_bytes!(
-    "../../../../../../core/media-policy/src/bitstream/fixtures/intel-h264-repair.bin"
-);
 const HEVC: &[u8] = include_bytes!(
     "../../../../../../core/media-policy/src/bitstream/fixtures/intel-hevc-repair.bin"
 );
@@ -46,8 +43,6 @@ pub(super) struct Stream {
     order: u32,
     /// Pictures since the keyframe.
     number: u32,
-    /// Long-term indexes allowed.
-    limit: u16,
     repairs: u32,
 }
 
@@ -89,20 +84,15 @@ impl Bits {
     }
 }
 
-/// The parameter sets at the start of a recording.
-fn parameter_sets(recording: &[u8], hevc: bool) -> &[u8] {
+/// The parameter sets at the start of the recording.
+fn parameter_sets() -> &'static [u8] {
     let mut at = 0;
     loop {
         let start = at + 3;
-        let slice = if hevc {
-            (recording[start] >> 1) & 63 < 32
-        } else {
-            matches!(recording[start] & 31, 1 | 5)
-        };
-        if slice {
-            return &recording[..at];
+        if (HEVC[start] >> 1) & 63 < 32 {
+            return &HEVC[..at];
         }
-        let next = recording[start..].windows(3).position(|at| at == [0, 0, 1]);
+        let next = HEVC[start..].windows(3).position(|at| at == [0, 0, 1]);
         at = start + next.unwrap();
     }
 }
@@ -136,12 +126,8 @@ impl Stream {
         surface_order: u32,
     ) -> std::result::Result<Vec<u8>, mfxStatus> {
         // SAFETY: Init stored parameters of an encoder.
-        let (codec, references) = unsafe {
-            let mfx = params.__bindgen_anon_1.mfx;
-            let encoder = mfx.__bindgen_anon_1.__bindgen_anon_1;
-            (mfx.CodecId, encoder.NumRefFrame)
-        };
-        let hevc = codec == config::codec_id(1).unwrap();
+        let codec = unsafe { params.__bindgen_anon_1.mfx.CodecId };
+        assert_eq!(codec, config::codec_id(1).unwrap(), "only for HEVC");
         let order = self.order;
         self.order += 1;
         let named = |entries: &[mfxExtAVCRefListCtrl__bindgen_ty_1]| {
@@ -155,7 +141,7 @@ impl Stream {
             .map(|list| list.LongTermRefList[0].LongTermIdx);
         if let Some(list) = list {
             let own = named(&list.LongTermRefList).is_none_or(|kept| kept == order);
-            let known = forget.is_none() || (hevc && from.is_some() && forget != from);
+            let known = forget.is_none() || (from.is_some() && forget != from);
             if surface_order != order || !own || !known || list.NumRefIdxL0Active != 1 {
                 return Err(mfxStatus_MFX_ERR_UNDEFINED_BEHAVIOR);
             }
@@ -177,16 +163,13 @@ impl Stream {
         if idr {
             self.kept.clear();
             self.number = 0;
-            self.limit = 0;
         } else {
             self.number += 1;
         }
-        let (used, unit) = if hevc {
-            self.hevc(order, idr, from, forget, unreadable)
-        } else {
-            let counts_back = repair && mode == Mode::OtherCommand;
-            self.h264(order, idr, from, keep, unreadable, counts_back)
-        };
+        if repair && mode == Mode::OtherCommand {
+            self.kept.retain(|kept| Some(kept.order) == from);
+        }
+        let (used, unit) = self.write(order, idr, from, forget, unreadable);
         self.kept.push(Kept {
             order,
             number: self.number,
@@ -196,106 +179,17 @@ impl Stream {
             made.push(Made {
                 order,
                 from: used,
-                references,
+                references: references(params),
                 listed: list.is_some(),
             });
         });
-        let sets = match (idr, hevc) {
-            (false, _) => &[][..],
-            (true, false) => parameter_sets(H264, false),
-            (true, true) => parameter_sets(HEVC, true),
-        };
+        let sets = if idr { parameter_sets() } else { &[] };
         Ok([sets, &unit].concat())
-    }
-
-    fn h264(
-        &mut self,
-        order: u32,
-        idr: bool,
-        from: Option<u32>,
-        keep: Option<u16>,
-        unreadable: bool,
-        counts_back: bool,
-    ) -> (Option<u32>, Vec<u8>) {
-        let mut bits = Bits::default();
-        bits.ue(0);
-        bits.ue(match (idr, unreadable) {
-            (true, _) => 7,
-            (_, true) => 6,
-            _ => 5,
-        });
-        bits.ue(0);
-        bits.put(8, self.number % 256);
-        if idr {
-            bits.ue(0);
-            bits.put(1, 0);
-            bits.put(1, keep.is_some().into());
-            self.limit = u16::from(keep.is_some());
-            return (None, bits.unit(&[0x65]));
-        }
-        let number = self.number;
-        let back = |kept: &Kept| number - kept.number - 1;
-        // As the chip does unasked: the newest short-term picture, though a newer one is kept.
-        let short = self.kept.iter().rev().find(|kept| kept.slot.is_none());
-        let first = short.or(self.kept.iter().min_by_key(|kept| kept.slot));
-        let first = *first.unwrap();
-        let wished = self.kept.iter().find(|kept| Some(kept.order) == from);
-        let used = wished.copied().unwrap_or(first);
-        assert!(used.order < order);
-        bits.put(1, 0);
-        bits.put(1, (used.order != first.order).into());
-        if used.order != first.order {
-            match used.slot {
-                Some(slot) => {
-                    bits.ue(2);
-                    bits.ue(slot.into());
-                }
-                None => {
-                    bits.ue(0);
-                    bits.ue(back(&used));
-                }
-            }
-            bits.ue(3);
-        }
-        let mut forgotten = Vec::new();
-        if counts_back {
-            forgotten.extend(self.kept.iter().filter(|kept| kept.slot.is_none()));
-        }
-        let oldest = self.kept.iter().find(|kept| kept.slot.is_none()).copied();
-        let replaces = self.kept.iter().any(|kept| kept.slot == keep);
-        let full = self.kept.len() >= 4;
-        if let (Some(_), true, false) = (keep, full, replaces) {
-            forgotten.extend(oldest);
-        }
-        bits.put(1, (keep.is_some() || !forgotten.is_empty()).into());
-        for kept in &forgotten {
-            bits.ue(1);
-            bits.ue(back(kept));
-        }
-        self.kept
-            .retain(|kept| !forgotten.iter().any(|gone| gone.order == kept.order));
-        if let Some(slot) = keep {
-            if slot >= self.limit {
-                self.limit = slot + 1;
-                bits.ue(4);
-                bits.ue(self.limit.into());
-            }
-            bits.ue(6);
-            bits.ue(slot.into());
-            self.kept.retain(|kept| kept.slot != keep);
-        } else if forgotten.is_empty() && full {
-            let gone = oldest.unwrap().order;
-            self.kept.retain(|kept| kept.order != gone);
-        }
-        if keep.is_some() || !forgotten.is_empty() {
-            bits.ue(0);
-        }
-        (Some(used.order), bits.unit(&[0x41]))
     }
 
     /// Keeps up to four pictures whatever their slots are, and drops the oldest unless it is told
     /// which one to forget.
-    fn hevc(
+    fn write(
         &mut self,
         order: u32,
         idr: bool,

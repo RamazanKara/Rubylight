@@ -348,9 +348,9 @@ async fn connection(
                         config.phase_lock(),
                     )
                     .into_bytes();
-                    // AMF and Quick Sync recover lost references unless long-term
-                    // references are turned off; NVENC invalidates them natively when the
-                    // probe found the driver can (flag 0x40000000).
+                    // AMF and Quick Sync's HEVC recover lost references unless
+                    // long-term references are turned off; NVENC invalidates them
+                    // natively. The probe found that the driver can (flag 0x40000000).
                     let backend = *h.probed_encoder.lock().unwrap();
                     if flags & 0x40000000 != 0
                         && (backend == "nvenc"

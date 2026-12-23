@@ -44,7 +44,6 @@ struct Run {
 }
 
 struct Case<'a> {
-    codec: u8,
     mode: Mode,
     frames: u64,
     losses: &'a [Loss],
@@ -54,7 +53,7 @@ struct Case<'a> {
 
 impl Case<'_> {
     fn run(&self, gpu: &Device, name: &str) -> Result<Run> {
-        let gpu = intel(gpu, &format!("{name} {:?} {}", self.mode, self.codec));
+        let gpu = intel(gpu, &format!("{name} {:?}", self.mode));
         behave(self.mode, Api::Vpl);
         let mut run = Run::default();
         let log = logged(|| self.play(&gpu, &mut run))?;
@@ -72,8 +71,7 @@ impl Case<'_> {
 
     fn play(&self, gpu: &Device, run: &mut Run) -> Result<()> {
         let config = Config::default();
-        let mut encoder =
-            Encoder::with_runtime(&stream(self.codec, 0), gpu.clone(), &config, open)?;
+        let mut encoder = Encoder::with_runtime(&stream(HEVC, 0), gpu.clone(), &config, open)?;
         encoder.set_next_frame(1);
         // Which wire frame each of the encoder's pictures was sent as, and those the client has.
         let mut frames = BTreeMap::new();
@@ -119,9 +117,8 @@ impl Case<'_> {
                 let from = frames[&from];
                 assert!(
                     client.contains(&from),
-                    "{:?} codec {}: frame {frame} from {from}, which the client lost",
-                    self.mode,
-                    self.codec
+                    "{:?}: frame {frame} from {from}, which the client lost",
+                    self.mode
                 );
             }
             client.push(frame);
@@ -131,24 +128,21 @@ impl Case<'_> {
 }
 
 fn losses_are_repaired(gpu: &Device, name: &str) -> Result<()> {
-    for codec in [0, 1] {
-        let run = Case {
-            codec,
-            mode: Mode::Plain,
-            frames: 60,
-            // One frame, several, two losses close together, and a repair that is lost as well.
-            losses: &[(10, 12), (20, 26), (30, 31), (33, 35), (41, 43), (41, 48)],
-            halved: None,
-        }
-        .run(gpu, name)?;
-        let expected = Run {
-            keyframes: vec![1],
-            repairs: vec![12, 26, 31, 35, 43, 48],
-            opened: 1,
-            ..Default::default()
-        };
-        assert_eq!(run, expected, "codec {codec}");
+    let run = Case {
+        mode: Mode::Plain,
+        frames: 60,
+        // One frame, several, two losses close together, and a repair that is lost as well.
+        losses: &[(10, 12), (20, 26), (30, 31), (33, 35), (41, 43), (41, 48)],
+        halved: None,
     }
+    .run(gpu, name)?;
+    let expected = Run {
+        keyframes: vec![1],
+        repairs: vec![12, 26, 31, 35, 43, 48],
+        opened: 1,
+        ..Default::default()
+    };
+    assert_eq!(run, expected);
     Ok(())
 }
 
@@ -170,111 +164,109 @@ fn gpu_a_loss_is_repaired_without_a_keyframe() -> Result<()> {
 fn a_driver_that_does_not_do_as_asked_costs_a_keyframe_each_time() -> Result<()> {
     let warp = Device::warp_for_test()?;
     let losses = [(10, 12), (20, 26), (40, 42)];
-    for codec in [0, 1] {
-        for (mode, keyframes, repairs, twice, warnings, encoders) in [
-            // The third loss gets a keyframe without another try.
-            (
-                Mode::IgnoresReference,
-                vec![1, 12, 26, 42],
-                vec![],
-                vec![12, 26],
-                2,
-                1,
-            ),
-            (
-                Mode::UnreadableRepair,
-                vec![1, 12, 26, 42],
-                vec![],
-                vec![12, 26],
-                2,
-                1,
-            ),
-            (
-                Mode::IgnoresReferenceOnce,
-                vec![1, 12],
-                vec![26, 42],
-                vec![12],
-                1,
-                1,
-            ),
-            // Seen with the first picture that is not a keyframe.
-            (
-                Mode::Unreadable,
-                vec![1, 2, 12, 26, 42],
-                vec![],
-                vec![2],
-                1,
-                1,
-            ),
-            // Another encoder without any list. A picture that failed was not made.
-            (Mode::RepairFails, vec![1, 12, 26, 42], vec![], vec![], 1, 2),
-        ] {
-            let run = Case {
-                codec,
-                mode,
-                frames: 50,
-                losses: &losses,
-                halved: None,
-            }
-            .run(&warp, "wrong")?;
-            let expected = Run {
-                keyframes,
-                repairs,
-                twice,
-                warnings,
-                opened: encoders,
-            };
-            assert_eq!(run, expected, "{mode:?} codec {codec}");
+    for (mode, keyframes, repairs, twice, warnings, encoders) in [
+        // The third loss gets a keyframe without another try.
+        (
+            Mode::IgnoresReference,
+            vec![1, 12, 26, 42],
+            vec![],
+            vec![12, 26],
+            2,
+            1,
+        ),
+        (
+            Mode::UnreadableRepair,
+            vec![1, 12, 26, 42],
+            vec![],
+            vec![12, 26],
+            2,
+            1,
+        ),
+        (
+            Mode::IgnoresReferenceOnce,
+            vec![1, 12],
+            vec![26, 42],
+            vec![12],
+            1,
+            1,
+        ),
+        // Seen with the first picture that is not a keyframe.
+        (
+            Mode::Unreadable,
+            vec![1, 2, 12, 26, 42],
+            vec![],
+            vec![2],
+            1,
+            1,
+        ),
+        // Another encoder without any list. A picture that failed was not made.
+        (Mode::RepairFails, vec![1, 12, 26, 42], vec![], vec![], 1, 2),
+    ] {
+        let run = Case {
+            mode,
+            frames: 50,
+            losses: &losses,
+            halved: None,
         }
+        .run(&warp, "wrong")?;
+        let expected = Run {
+            keyframes,
+            repairs,
+            twice,
+            warnings,
+            opened: encoders,
+        };
+        assert_eq!(run, expected, "{mode:?}");
     }
+    // It forgets the others with a repair: that one is right, and the next loss finds nothing left.
     let run = Case {
-        codec: 0,
         mode: Mode::OtherCommand,
         frames: 50,
         losses: &losses,
         halved: None,
     }
     .run(&warp, "wrong")?;
-    assert_eq!((run.keyframes, run.warnings), (vec![1, 12, 26, 42], 2));
+    let expected = Run {
+        keyframes: vec![1, 26],
+        repairs: vec![12, 42],
+        warnings: 1,
+        opened: 1,
+        ..Default::default()
+    };
+    assert_eq!(run, expected);
     Ok(())
 }
 
 #[test]
 fn a_driver_that_keeps_no_picture_gets_no_repair_to_make() -> Result<()> {
     let warp = Device::warp_for_test()?;
-    for codec in [0, 1] {
-        let run = Case {
-            codec,
-            mode: Mode::IgnoresMark,
-            frames: 40,
-            losses: &[(10, 17), (25, 32)],
-            halved: None,
-        }
-        .run(&warp, "no mark")?;
-        assert_eq!(run.keyframes, [1, 17, 32], "codec {codec}");
-        assert!(run.repairs.is_empty() && run.twice.is_empty());
-        assert_eq!(run.warnings, 1, "said once");
+    let run = Case {
+        mode: Mode::IgnoresMark,
+        frames: 40,
+        losses: &[(10, 17), (25, 32)],
+        halved: None,
     }
+    .run(&warp, "no mark")?;
+    assert_eq!(run.keyframes, [1, 17, 32]);
+    assert!(run.repairs.is_empty() && run.twice.is_empty());
+    assert_eq!(run.warnings, 1, "said once");
     Ok(())
 }
 
 #[test]
 fn a_loss_right_after_a_keyframe_gets_another() -> Result<()> {
     let warp = Device::warp_for_test()?;
-    for codec in [0, 1] {
-        for (first, repaired) in [(1, false), (2, false), (3, false), (4, true)] {
-            let run = Case {
-                codec,
-                mode: Mode::Plain,
-                frames: 20,
-                losses: &[(first, 6)],
-                halved: None,
-            }
-            .run(&warp, "early")?;
-            let keyframes = if repaired { vec![1] } else { vec![1, 6] };
-            assert_eq!(run.keyframes, keyframes, "codec {codec} frame {first}");
-            assert_eq!(run.warnings, 0);
+    for (first, repaired) in [(1, false), (2, false), (3, false), (4, true)] {
+        let run = Case {
+            mode: Mode::Plain,
+            frames: 20,
+            losses: &[(first, 6)],
+            halved: None,
         }
+        .run(&warp, "early")?;
+        let keyframes = if repaired { vec![1] } else { vec![1, 6] };
+        assert_eq!(run.keyframes, keyframes, "frame {first}");
+        assert_eq!(run.warnings, 0);
     }
     Ok(())
 }
@@ -282,26 +274,23 @@ fn a_loss_right_after_a_keyframe_gets_another() -> Result<()> {
 #[test]
 fn repairs_go_on_after_a_new_rate() -> Result<()> {
     let warp = Device::warp_for_test()?;
-    for codec in [0, 1] {
-        // Once in place and once with an encoder that opens again.
-        for mode in [Mode::Plain, Mode::NoResetOption] {
-            let run = Case {
-                codec,
-                mode,
-                frames: 40,
-                // The last one spans the change, whose keyframe is its repair.
-                losses: &[(10, 12), (30, 32), (17, 20)],
-                halved: Some(20),
-            }
-            .run(&warp, "rate")?;
-            assert_eq!(run.keyframes, [1, 20], "{mode:?} codec {codec}");
-            assert_eq!(run.repairs, [12, 32], "{mode:?} codec {codec}");
+    // Once in place and once with an encoder that opens again.
+    for mode in [Mode::Plain, Mode::NoResetOption] {
+        let run = Case {
+            mode,
+            frames: 40,
+            // The last one spans the change, whose keyframe is its repair.
+            losses: &[(10, 12), (30, 32), (17, 20)],
+            halved: Some(20),
         }
+        .run(&warp, "rate")?;
+        assert_eq!(run.keyframes, [1, 20], "{mode:?}");
+        assert_eq!(run.repairs, [12, 32], "{mode:?}");
     }
     Ok(())
 }
 
-/// Clients that ask for keyframes, AV1, the setting, and drivers without the function: one
+/// Clients that ask for keyframes, H.264, AV1, the setting, and drivers without the function: one
 /// reference and no list, as before there were repairs.
 #[test]
 fn for_everybody_else_nothing_changes() -> Result<()> {
@@ -309,11 +298,10 @@ fn for_everybody_else_nothing_changes() -> Result<()> {
     let off = Config::parse("amd_ltr_frames = 0\n")?;
     let plain = Config::default();
     for (number, (codec, references, config, mode)) in [
-        (0, 1, &plain, Mode::Plain),
+        (0, 0, &plain, Mode::Plain),
         (1, 1, &plain, Mode::Plain),
         (1, 0, &off, Mode::Plain),
         (2, 0, &plain, Mode::Plain),
-        (0, 0, &plain, Mode::OneReference),
         (1, 0, &plain, Mode::OneReference),
         (1, 0, &plain, Mode::NoLists),
     ]
@@ -361,7 +349,7 @@ fn a_failure_of_the_card_itself_still_ends_in_main_memory() -> Result<()> {
 
 #[test]
 fn what_is_asked_of_a_driver() {
-    let mut repairs = Repairs::new(1, 4);
+    let mut repairs = Repairs::new(4);
     let mut asked = Vec::new();
     for frame in 1..=9u32 {
         let (ask, wishes) = repairs.ask(frame == 1, frame - 1).unwrap();
@@ -393,7 +381,7 @@ fn what_is_asked_of_a_driver() {
         ]
     );
     // One slot that is due again at once would forget the picture this one is predicted from.
-    let mut repairs = Repairs::new(1, 3);
+    let mut repairs = Repairs::new(3);
     repairs.set_next_frame(4);
     let way = repairs.way.as_mut().unwrap();
     way.slots[1] = Some(Kept { frame: 3, order: 6 });
@@ -415,15 +403,15 @@ fn the_references_follow_the_client_and_the_setting() -> Result<()> {
             &Config::parse(config)?,
         ))
     };
-    for codec in [0, 1] {
-        assert_eq!(of(codec, 0, "")?, Some(4));
-        assert_eq!(of(codec, 16, "")?, Some(4));
-        assert_eq!(of(codec, 3, "")?, Some(3));
-        assert_eq!(of(codec, 2, "")?, None);
-        assert_eq!(of(codec, 1, "")?, None);
-        assert_eq!(of(codec, 0, "amd_ltr_frames = 0\n")?, None);
-        assert_eq!(of(codec, 0, "amd_ltr_frames = 2\n")?, Some(3));
+    assert_eq!(of(HEVC, 0, "")?, Some(4));
+    assert_eq!(of(HEVC, 16, "")?, Some(4));
+    assert_eq!(of(HEVC, 3, "")?, Some(3));
+    assert_eq!(of(HEVC, 2, "")?, None);
+    assert_eq!(of(HEVC, 1, "")?, None);
+    assert_eq!(of(HEVC, 0, "amd_ltr_frames = 0\n")?, None);
+    assert_eq!(of(HEVC, 0, "amd_ltr_frames = 2\n")?, Some(3));
+    for codec in [0, 2] {
+        assert_eq!(of(codec, 0, "")?, None);
     }
-    assert_eq!(of(2, 0, "")?, None);
     Ok(())
 }

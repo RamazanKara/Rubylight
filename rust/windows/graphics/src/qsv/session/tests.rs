@@ -58,7 +58,7 @@ pub(in crate::qsv) enum Mode {
     IgnoresReferenceOnce,
     /// Keeps no picture for later.
     IgnoresMark,
-    /// Tells the decoder to forget pictures nobody asked it to (H.264).
+    /// Forgets the kept pictures nobody asked it to forget.
     OtherCommand,
     /// Fails when it is asked for an older reference.
     RepairFails,

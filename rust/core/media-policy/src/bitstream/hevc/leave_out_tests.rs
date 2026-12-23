@@ -22,10 +22,10 @@ fn listed_in_vain<'a>(pictures: impl IntoIterator<Item = &'a [u8]>) -> usize {
 
 #[test]
 fn a_header_lists_only_what_the_client_has() {
-    let sent = play(1, HEVC, &LOSSES).unwrap();
+    let sent = play(HEVC, &LOSSES).unwrap();
     assert_eq!(listed_in_vain(sent.iter().map(Vec::as_slice)), 0);
     // The encoder's own headers do list lost ones, or this test would show nothing.
-    let mut whole = play(1, HEVC, &[]).unwrap();
+    let mut whole = play(HEVC, &[]).unwrap();
     let mut number = 0;
     whole.retain(|_| {
         number += 1;
@@ -39,17 +39,17 @@ fn a_header_lists_only_what_the_client_has() {
 
 #[test]
 fn an_encoder_that_writes_a_wide_order_is_followed_from_the_start() {
-    let wide = play(1, HEVC, &[]).unwrap().concat();
-    let sent = play(1, &wide, &LOSSES).unwrap();
+    let wide = play(HEVC, &[]).unwrap().concat();
+    let sent = play(&wide, &LOSSES).unwrap();
     assert_eq!(sent.len(), 47);
     assert_eq!(listed_in_vain(sent.iter().map(Vec::as_slice)), 0);
     // Without a loss it is the encoder's own.
-    assert_eq!(play(1, &wide, &[]).unwrap().concat(), wide);
+    assert_eq!(play(&wide, &[]).unwrap().concat(), wide);
 }
 
 #[test]
 fn a_picture_that_is_used_stays_listed_and_nothing_lost_changes_no_byte() {
-    let pictures = play(1, HEVC, &[]).unwrap();
+    let pictures = play(HEVC, &[]).unwrap();
     let mut plain = PictureOrder::default();
     let mut order = PictureOrder::default();
     for (number, picture) in (0i64..).zip(&pictures) {

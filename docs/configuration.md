@@ -317,7 +317,7 @@ The [current default-quality results](../rust/PERFORMANCE_WORK.md#current-amf-de
 
 **Recovery and frame limits.** Automatic `amd_max_frame_size` follows packet pacing. A fixed value gives every frame that many frames’ worth of bits and `0` leaves the limit to AMF. Peak bitrate and the VBV buffer use driver defaults unless you set `amd_peak_bitrate_ratio` or `amd_vbv_buffer_frames`. The `AMF encoder settings` log line shows the initial values. Each recovery picture reports its submitted cap after runtime adjustments.
 
-**Long-term reference frames.** AMF can keep up to four frames for recovery, subject to the decoder's reference budget. If one device freezes after packet loss, choose **Off** in its **Encoder overrides** to set `amd_ltr_frames = 0` for that device alone. Active intra refresh takes precedence over long-term references.
+**Long-term reference frames.** AMF can keep up to four frames for recovery, subject to the decoder's reference budget. Intel Quick Sync keeps up to three for HEVC, and the same setting counts for it. If one device freezes after packet loss, choose **Off** in its **Encoder overrides** to set `amd_ltr_frames = 0` for that device alone. Active intra refresh takes precedence over long-term references.
 
 Automatic frame caps are applied before the first encoded picture and reconsidered as pace, bitrate or frame period changes. Recovery FEC and conservative packet/encryption overhead are included. Small increases of at most 10% avoid repeated driver writes; decreases apply immediately. The driver can reject or exceed this soft limit, and the two-frame minimum can exceed the intended transmission window on an undersized link.
 

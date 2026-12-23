@@ -9,8 +9,8 @@
 //! decode is thrown away and the same picture encoded again as a keyframe, which is what every
 //! loss got before; after the second one this encoder repairs nothing any more.
 //!
-//! H.264 keeps the keyframe: Intel's come out no larger than its other pictures, and in a game the
-//! pictures after one looked better than after a repair (Gen 9.5, 23 December 2026).
+//! H.264 keeps the keyframe: whether a repair is better there is open. The one comparison (Gen 9.5,
+//! 23 December 2026) was made with a buffer of two pictures, with which H.264 is poor either way.
 //!
 //! Only for clients that report lost pictures: for all others nothing here runs. How the pictures
 //! are named follows Intel's documentation, "Long-term reference frame" and "Reference list

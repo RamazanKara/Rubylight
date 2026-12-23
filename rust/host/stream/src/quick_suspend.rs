@@ -24,7 +24,7 @@ use butterpollo_session::{
 };
 use butterpollo_win_io::process::{suspend, suspend_watch};
 use rubylight_native_api::quick_suspend::{QuickSuspendStatus, SuspendState};
-use rubylight_protocol::quick_suspend::{HostState, Reason, State};
+use rubylight_protocol::quick_suspend::{HostState, Name, Reason, State};
 use std::sync::{
     Mutex, MutexGuard, PoisonError,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -124,6 +124,8 @@ pub struct Status {
     pub reason: Reason,
     /// Plain English for `reason`, None with [`Reason::None`].
     pub message: Option<String>,
+    /// The anti-cheat's name, only with [`Reason::AntiCheatDetected`].
+    pub anti_cheat: Option<String>,
     pub app_title: Option<String>,
     pub suspended_count: u16,
     pub suspended_since_unix_ms: u64,
@@ -142,6 +144,7 @@ impl Status {
             state,
             reason,
             message,
+            anti_cheat: None,
             app_title,
             suspended_count: 0,
             suspended_since_unix_ms: 0,
@@ -151,6 +154,9 @@ impl Status {
     fn refused(refused: &Refused, app_title: Option<String>) -> Self {
         Self {
             message: Some(policy::message(refused)),
+            anti_cheat: (refused.reason == Reason::AntiCheatDetected)
+                .then(|| refused.program.clone())
+                .flatten(),
             ..Self::new(State::Refused, refused.reason, app_title)
         }
     }
@@ -163,6 +169,7 @@ impl Status {
             reason: self.reason,
             suspended_count: self.suspended_count,
             suspended_since_unix_ms: self.suspended_since_unix_ms,
+            anti_cheat: Name::new(self.anti_cheat.as_deref().unwrap_or_default()),
         }
     }
     /// The native API's answer.
@@ -177,6 +184,7 @@ impl Status {
             },
             reason: self.reason.as_str().to_owned(),
             message: self.message.clone(),
+            anti_cheat: self.anti_cheat.clone(),
             app_title: self.app_title.clone(),
             suspended_count: u32::from(self.suspended_count),
             suspended_since_unix_ms: (self.state == State::Suspended)

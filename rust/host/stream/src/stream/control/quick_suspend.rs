@@ -15,9 +15,7 @@
 use super::super::*;
 use super::peer::ControlPeer;
 use super::socket::ControlSocket;
-use rubylight_protocol::quick_suspend::{
-    HostState, Message, Op, QUICK_SUSPEND_MESSAGE_TYPE, STATE_BYTES,
-};
+use rubylight_protocol::quick_suspend::{HostState, Message, Op, QUICK_SUSPEND_MESSAGE_TYPE};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Answers a worker left for the peer, each with the state's revision after it.
@@ -213,8 +211,8 @@ pub(super) fn send(
     );
     for (state, revision) in answers {
         p.quick_suspend.sent = p.quick_suspend.sent.max(revision);
-        let frame: [u8; STATE_BYTES] = state.encode();
-        match p.encrypt(s, QUICK_SUSPEND_MESSAGE_TYPE, &frame) {
+        let (frame, len) = state.encode();
+        match p.encrypt(s, QUICK_SUSPEND_MESSAGE_TYPE, &frame[..len]) {
             Ok(message) => {
                 if let Err(e) = host
                     .peer_mut(peer_id)

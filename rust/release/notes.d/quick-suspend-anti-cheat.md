@@ -1,0 +1,1 @@
+- **Quick Suspend names the anti-cheat in Nightjar too.** A refused pause now tells the device which anti-cheat runs on the PC, so you no longer have to look it up in the log.

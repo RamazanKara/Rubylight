@@ -6,7 +6,7 @@ Nightjar, the client, has its own list in [client/CONTRIBUTORS.md](client/CONTRI
 
 ## Pull requests
 
-[justin-delano](https://github.com/justin-delano), [umbertomarotta](https://github.com/umbertomarotta), [griff12](https://github.com/griff12), [kobimx](https://github.com/kobimx), [fpanizza1](https://github.com/fpanizza1), [MarcAlmirallBertran](https://github.com/MarcAlmirallBertran), [kidoman](https://github.com/kidoman), [cliwen21](https://github.com/cliwen21), [zerofltexx](https://github.com/zerofltexx), [harleybong](https://github.com/harleybong), [ouryuk](https://github.com/ouryuk), [stemyk8-ops](https://github.com/stemyk8-ops)
+[justin-delano](https://github.com/justin-delano), [umbertomarotta](https://github.com/umbertomarotta), [griff12](https://github.com/griff12), [kobimx](https://github.com/kobimx), [fpanizza1](https://github.com/fpanizza1), [MarcAlmirallBertran](https://github.com/MarcAlmirallBertran), [kidoman](https://github.com/kidoman), [cliwen21](https://github.com/cliwen21), [zerofltexx](https://github.com/zerofltexx), [harleybong](https://github.com/harleybong), [ouryuk](https://github.com/ouryuk), [stemyk8-ops](https://github.com/stemyk8-ops), [sparky3387](https://github.com/sparky3387)
 
 ## Testers and bug reporters
 

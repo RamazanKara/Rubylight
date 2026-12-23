@@ -1,0 +1,1 @@
+- **Workstation in the log:** The log now says when the PC agrees to show Work to a device, and why a window gives no picture.

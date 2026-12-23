@@ -255,7 +255,8 @@ function Install-Package {
     if ($publisherAdded) { Set-ItemProperty $state PublisherAdded $publisherAdded }
     Remove-ItemProperty $state Problem -ErrorAction SilentlyContinue
     # Windows keeps a pad's device with its driver after the pad is gone, and the pad that comes back
-    # gets that one, not the best one. One that a running host has plugged in goes too: the host brings it back.
+    # gets that one, not the best one. One that a running host has plugged in stays on its old driver, and
+    # Windows may ask for a restart; setup stops the host first.
     if ($before | Where-Object { $_ -ne $ours }) { Remove-PadRecords }
     foreach ($other in @(Get-Packages | Where-Object { $_ -ne $ours })) { pnputil /delete-driver $other | Out-Null }
     if ($previous -and $previous -ne $signer.Thumbprint) { Remove-Trust $previous }

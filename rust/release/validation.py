@@ -60,7 +60,7 @@ for name in matrix:
 display_skips = [s for s in streams if s.get('skipped')]
 streams = [s for s in streams if not s.get('skipped')]
 if not streams:
-    raise SystemExit('no end-to-end stream ran, so there is nothing to record')
+    raise SystemExit('no end-to-end stream left a result, so there is nothing to record')
 if bad := [s['case'] for s in streams + display_skips if s.get('passed') is not True]:
     raise SystemExit(f'an end-to-end stream failed: {", ".join(bad)}')
 # (codec, VRR, keyframe requests while the picture moves)

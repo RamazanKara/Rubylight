@@ -96,6 +96,8 @@ export interface StreamSession {
   rtt_ms?: number | null;
   jitter_ms?: number | null;
   warnings: { code: string; message: string }[];
+  /** What the host says about how it runs this stream, with nothing wrong. Absent from older hosts. */
+  notes?: { code: string; message: string }[];
   uuid: string;
   device_name: string;
   width: number;

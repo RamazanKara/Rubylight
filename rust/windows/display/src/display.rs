@@ -46,7 +46,7 @@ pub use topology::{
 pub use virtual_display::{
     RenderAdapter, RenderResolver, ScaleRule, SizeChange, VirtualDisplay, VirtualOptions,
     configured_render_adapter_with, ensure_virtual_display_available, joinable_mode,
-    virtual_display_available, virtual_display_installed, virtual_display_os,
+    report_swap_chain, virtual_display_available, virtual_display_installed, virtual_display_os,
     virtual_display_status, windows_build,
 };
 

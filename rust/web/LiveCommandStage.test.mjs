@@ -166,6 +166,10 @@ test('copied diagnostics carry the figures and no address or device id', () => {
   assert.match(text, /Pipeline: Capture 0\.60 ms, Convert 0\.30 ms, Encode 2\.4 ms, Pace and send 0\.60 ms/);
   assert.match(text, /Health: Healthy\. Every stage on this PC is keeping up\.$/);
   assert.doesNotMatch(text, /pixel|\d+\.\d+\.\d+\.\d+/);
+  // How the host runs the stream, with nothing wrong. An older host says nothing about it.
+  const note = 'The virtual display uses the D3D12 copy queue because it is set to On.';
+  assert.match(telemetry.diagnosticsText(stream({ notes: [{ code: 'display_swap_chain', message: note }] }), null), new RegExp(`Note: ${note}`));
+  assert.doesNotMatch(text, /Note:/);
 });
 
 test('the stage draws the health banner, the title, the deck and a row per stream', () => {

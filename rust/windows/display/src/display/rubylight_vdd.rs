@@ -14,6 +14,7 @@ pub use rubylight_vdisplay_proto::control::{
     SetFrameRingRequest, SetHardwareCursorRequest,
 };
 use rubylight_vdisplay_proto::modes;
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use windows::Win32::System::IO::{CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED};
@@ -442,6 +443,9 @@ impl Control {
             return;
         };
         for (level, line) in proto::log_lines(&buf) {
+            if let Some(target) = refusing_target(line) {
+                crate::lock_unpoisoned(&REFUSED).insert(target, Instant::now());
+            }
             match level {
                 proto::LOG_ERROR => tracing::error!(target: "rubylight_vdisplay", "{line}"),
                 proto::LOG_WARN => tracing::warn!(target: "rubylight_vdisplay", "{line}"),
@@ -449,6 +453,34 @@ impl Control {
             }
         }
     }
+}
+
+/// When a swap chain of each driver target last refused the D3D12 copy queue. Only the driver's log
+/// says so: its status shows such a display like one that is switched off.
+static REFUSED: Mutex<BTreeMap<u32, Instant>> = Mutex::new(BTreeMap::new());
+
+/// Whether a swap chain of the display at driver target `target` refused the copy queue `since`
+/// the display was asked for.
+pub(super) fn copy_queue_refused(target: u32, since: Instant) -> bool {
+    crate::lock_unpoisoned(&REFUSED)
+        .get(&target)
+        .is_some_and(|at| *at >= since)
+}
+
+/// The target of a driver log line about a swap chain that could not start on the copy queue.
+fn refusing_target(line: &str) -> Option<u32> {
+    let text = line.strip_prefix("[rlvd] swap-chain (D3D12): ")?;
+    if !["SetDevice2 failed (", "Copier::new failed ("]
+        .iter()
+        .any(|start| text.starts_with(start))
+    {
+        return None;
+    }
+    let digits = text.rsplit_once("target=")?.1;
+    let end = digits
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(digits.len());
+    digits[..end].parse().ok()
 }
 
 /// The verb and bytes that create a monitor on a driver with `caps`. Without a second size, or
@@ -726,6 +758,44 @@ pub fn owned_display(name: &str) -> Result<Option<Owned>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_copy_queue_is_read_from_the_driver_log() {
+        let refused = "[rlvd] swap-chain (D3D12): SetDevice2 failed (0x887a0026, target=257); waiting for a fresh swap chain";
+        assert_eq!(refusing_target(refused), Some(257));
+        let copier = "[rlvd] swap-chain (D3D12): Copier::new failed (Error { code: HRESULT(0x887A0005) }, target=300)";
+        assert_eq!(refusing_target(copier), Some(300));
+        for other in [
+            "[rlvd] swap-chain (D3D11): SetDevice failed (0x887a0026, target=257); waiting for a fresh swap chain",
+            "[rlvd] swap-chain (D3D12): first frame acquired (target=257, d3d12=true, dxgi=false)",
+            "[rlvd] unassign_swap_chain: worker true, join took 2596 us",
+        ] {
+            assert_eq!(refusing_target(other), None, "{other}");
+        }
+        // The driver writes these words.
+        let driver = include_str!(
+            "../../../../drivers/rubylight-vdisplay/driver/src/swap_chain_processor.rs"
+        );
+        for words in [
+            "SetDevice2 failed ({hr:#x}, target=",
+            "Copier::new failed ({e:?}, target=",
+        ] {
+            assert!(
+                driver.contains(&format!("[rlvd] swap-chain (D3D12): {words}")),
+                "{words}"
+            );
+        }
+
+        // One of an earlier display at the same target says nothing about the next one.
+        let before = Instant::now();
+        crate::lock_unpoisoned(&REFUSED).insert(9_999, before);
+        assert!(copy_queue_refused(9_999, before));
+        assert!(!copy_queue_refused(
+            9_999,
+            before + Duration::from_millis(1)
+        ));
+        assert!(!copy_queue_refused(9_998, before));
+    }
 
     #[test]
     fn add_requests_keep_the_display_identity_and_the_stream_mode() {

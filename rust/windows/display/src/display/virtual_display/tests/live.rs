@@ -88,6 +88,57 @@ fn native_virtual_display_left_off_by_windows_is_switched_on_without_retiming_ot
     Ok(())
 }
 #[test]
+#[ignore = "creates a virtual display on the D3D12 copy queue and creates it again on D3D11"]
+fn native_virtual_display_that_fails_on_the_copy_queue_comes_back_on_d3d11() -> Result<()> {
+    use butterpollo_media_policy::display_swap_chain::{Choice, Event, Trouble, Why};
+    let id = format!("swap-chain-test-{}", std::process::id());
+    let create = || {
+        let options = VirtualOptions {
+            swap_chain: Choice::On,
+            ..VirtualOptions::default()
+        };
+        VirtualDisplay::create_options(&id, 1280, 720, 60_000, options)
+    };
+    let beat = |display: &mut VirtualDisplay| {
+        display.last_feed = Instant::now() - Duration::from_secs(2);
+        display.feed()
+    };
+    let mut display = create()?;
+    anyhow::ensure!(
+        display.driver.supports_d3d12_swap_chain(),
+        "this PC has no D3D12 swap chain to test"
+    );
+    assert_eq!(display.swap_chain().why, Why::SetOn);
+    // Its first picture comes, and the watch ends without a word.
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while display.status()?.frames_acquired == 0 {
+        anyhow::ensure!(Instant::now() < deadline, "no picture on the copy queue");
+        beat(&mut display)?;
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    beat(&mut display)?;
+    assert_eq!((display.generation, display.swap_chain().d3d12), (0, true));
+
+    report_swap_chain(display.registration, Event::CopyTimeout);
+    let started = Instant::now();
+    beat(&mut display)?;
+    println!("created again after {:?}", started.elapsed());
+    assert_eq!(display.generation, 1);
+    assert_eq!(display.swap_chain().trouble(), Some(Trouble::CopyTimeout));
+    assert!(display.active()?);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while display.status()?.frames_acquired == 0 {
+        anyhow::ensure!(Instant::now() < deadline, "no picture on D3D11");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // It stays there: the next heartbeat leaves it alone, and so does the next stream.
+    beat(&mut display)?;
+    assert_eq!(display.generation, 1);
+    drop(display);
+    assert_eq!(create()?.swap_chain().trouble(), Some(Trouble::CopyTimeout));
+    Ok(())
+}
+#[test]
 #[ignore = "creates and expires owned 4K virtual displays and changes their mode and HDR"]
 fn native_virtual_display_recovery_restores_the_requested_mode_and_mode_list() -> Result<()> {
     let _ = tracing_subscriber::fmt()

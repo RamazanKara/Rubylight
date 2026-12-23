@@ -18,6 +18,7 @@
 
 use super::*;
 use butterpollo_media_policy::WarningSink;
+use butterpollo_media_policy::display_swap_chain::Event;
 use butterpollo_media_policy::virtual_output::{PushedFrame, PushedFrames};
 #[cfg(test)]
 use rubylight_vdisplay_proto::control::MonitorStatus;
@@ -295,7 +296,12 @@ impl Session {
         if now >= self.next_check {
             self.next_check = now + Duration::from_millis(100);
             if let Err(error) = self.check() {
-                if !self.started && crate::device_loss::DeviceLost::from_error(&error).is_none() {
+                let lost = crate::device_loss::DeviceLost::from_error(&error).is_some();
+                if lost {
+                    self.control
+                        .report(self.monitor.registration, Event::DeviceLost);
+                }
+                if !self.started && !lost {
                     let failures = FAILURES
                         .lock()
                         .unwrap()

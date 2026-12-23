@@ -169,6 +169,10 @@ impl Session {
             self.ring.fences.compute.is_stuck(),
         ) {
             self.ring.fences.failed.store(true, Ordering::Release);
+            if copy_hangs(reason) {
+                self.control
+                    .report(self.monitor.registration, Event::CopyTimeout);
+            }
             bail!("GPU fence transport {reason}; reopen capture")
         }
         match verdict(header.status(), header.surface(), self.started) {

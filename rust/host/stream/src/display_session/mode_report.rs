@@ -1,6 +1,7 @@
 //! Session display mode reporting and user-facing display warnings.
 use super::{AppliedMode, RequestedMode};
 use anyhow::Result;
+use butterpollo_media_policy::display_swap_chain::{Decision, Why};
 use butterpollo_session::session::Warnings;
 use std::sync::{Arc, Mutex};
 
@@ -36,6 +37,8 @@ struct ModeReportState {
     /// The stream already fell back from HDR to SDR and replaced `"display_hdr"` with its own
     /// fallback explanation, so later mode reports must not overwrite or clear it.
     hdr_fell_back: bool,
+    /// The virtual display's swap chain; None on a physical display.
+    swap_chain: Option<Decision>,
 }
 
 /// Why the primary watch stopped for the stream, for the card that says so.
@@ -107,6 +110,17 @@ impl ModeReportState {
         } else {
             self.warnings.clear("display_primary_kept");
         }
+        let trouble = self.swap_chain.as_ref().and_then(Decision::trouble);
+        match trouble {
+            Some(trouble) => self.warnings.set("display_swap_chain", trouble.warning()),
+            None => self.warnings.clear("display_swap_chain"),
+        }
+        // With the setting off, the display is as it always was: nothing to say.
+        let quiet = self
+            .swap_chain
+            .filter(|chosen| trouble.is_none() && chosen.why != Why::SetOff);
+        let note = quiet.map(|chosen| chosen.sentence().into());
+        self.warnings.note("display_swap_chain", note);
     }
 }
 
@@ -125,6 +139,7 @@ impl ModeReport {
             primary_refused: None,
             primary_stopped: None,
             hdr_fell_back: false,
+            swap_chain: None,
         })))
     }
     /// Record that the stream fell back from HDR to SDR so later mode reports do
@@ -142,6 +157,12 @@ impl ModeReport {
             actual.3 = true;
         }
         state.warnings.clear("display_hdr");
+    }
+    /// The swap chain the virtual display was created with, now or again after trouble.
+    pub(super) fn swap_chain(&self, decision: Option<Decision>) {
+        let mut state = self.0.lock().unwrap();
+        state.swap_chain = decision;
+        state.report();
     }
     /// What Windows recalled when this stream's display arrived could not be put back.
     pub(super) fn unrepaired_at_start(&self, failure: Option<&str>) {

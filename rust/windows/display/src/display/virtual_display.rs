@@ -31,14 +31,19 @@ use presence::{
     not_active, retry_busy, still_duplicated, wait_for_monitor, wait_listed,
 };
 pub use resize::{ScaleRule, SizeChange};
+use swap_chain::SwapChain;
+pub use swap_chain::report_swap_chain;
 
 mod driver;
 mod lease;
 mod presence;
 mod resize;
+mod swap_chain;
 
 /// How long a create retries while a previous host's display with the same identity departs.
 const CREATE_RETRY: Duration = Duration::from_secs(10);
+/// How long a recovery waits for the display it replaces to depart; the next heartbeat tries again.
+const DEPARTURE_WAIT: Duration = Duration::from_secs(3);
 /// How long Windows has to list a mode the driver was asked to offer on a live display.
 const MODE_LIST_WAIT: Duration = Duration::from_secs(2);
 pub struct VirtualDisplay {
@@ -64,6 +69,7 @@ pub struct VirtualDisplay {
     /// meanwhile is neither the stream's mode nor the user's choice.
     changing: Option<std::sync::Arc<resize::Reservation>>,
     options: VirtualOptions,
+    swap_chain: SwapChain,
     pub(super) generation: u64,
     startup_protection: Option<hotplug::Protection>,
     pub(super) resolved_target: Option<Monitor>,
@@ -115,12 +121,7 @@ impl VirtualDisplay {
         let mut dpi_baseline = crate::display_recovery::DpiBaseline::acquire();
         let id = butterpollo_media_policy::display_policy::virtual_display_id(stable_id);
         apply_render_adapter(&driver, &options);
-        let request_d3d12 = options.d3d12_swap_chain && driver.supports_d3d12_swap_chain();
-        if options.d3d12_swap_chain && !request_d3d12 {
-            tracing::info!(
-                "virtual_display_d3d12 is on, but this PC cannot honour it: it needs Windows 11 24H2 or later and a display driver (7.8.3 or newer) that can choose the swap chain per display; update the display driver if this is Windows 11 24H2"
-            );
-        }
+        let swap_chain = SwapChain::choose(id, &driver, &options);
         // A previous host's display can survive a session handover until its
         // removal completes or its heartbeat expires. Keep the same identity.
         let (result, startup_protection) = retry_busy(
@@ -141,7 +142,7 @@ impl VirtualDisplay {
                         (width, height, listed),
                         options.peak_nits,
                         options.hdr_volume,
-                        request_d3d12,
+                        swap_chain.decision.d3d12,
                     ),
                     options.other_screen((width, height)),
                 )?;
@@ -163,6 +164,7 @@ impl VirtualDisplay {
             size_applied: std::sync::atomic::AtomicBool::new(false),
             changing: None,
             options,
+            swap_chain,
             generation: 0,
             startup_protection: Some(startup_protection),
             resolved_target: None,
@@ -171,6 +173,7 @@ impl VirtualDisplay {
             dpi_baseline,
         };
         display.resolve(&result)?;
+        display.swap_chain.created(id, display.registration);
         ensure_applied_mode_offered(&mut display);
         display.check_hotplug("created")?;
         if let Err(error) =
@@ -628,6 +631,7 @@ impl VirtualDisplay {
     fn maintain(&mut self, recover: bool) -> Result<()> {
         if recover {
             self.last_feed = Instant::now();
+            self.leave_copy_queue();
         }
         let renewed = lease_exists(self.renew());
         if renewed.is_err() {
@@ -705,6 +709,7 @@ impl VirtualDisplay {
         // may be back under another LUID.
         self.refresh_render_adapter();
         apply_render_adapter(&self.driver, &self.options);
+        let swap_chain = SwapChain::choose(self.id, &self.driver, &self.options);
         let protection = match hotplug::Protection::capture() {
             Ok(protection) => protection,
             Err(error) => {
@@ -724,17 +729,21 @@ impl VirtualDisplay {
         )
         .min(1_000_000);
         let recreated = (self.mode.0, self.mode.1, listed);
-        let request_d3d12 =
-            self.options.d3d12_swap_chain && self.driver.supports_d3d12_swap_chain();
-        let response = self.driver.add_bytes(
-            &rubylight_vdd::add_request_with_options(
-                self.id,
-                recreated,
-                self.options.peak_nits,
-                self.options.hdr_volume,
-                request_d3d12,
-            ),
-            self.options.other_screen((recreated.0, recreated.1)),
+        // One this heartbeat removed ([`Self::leave_copy_queue`]) can still be departing.
+        let response = retry_busy(
+            || {
+                self.driver.add_bytes(
+                    &rubylight_vdd::add_request_with_options(
+                        self.id,
+                        recreated,
+                        self.options.peak_nits,
+                        self.options.hdr_volume,
+                        swap_chain.decision.d3d12,
+                    ),
+                    self.options.other_screen((recreated.0, recreated.1)),
+                )
+            },
+            DEPARTURE_WAIT,
         )?;
         // A new display: its driver list starts again from the mode it is created with.
         let previous_offered = std::mem::replace(&mut self.offered, vec![recreated]);
@@ -752,6 +761,8 @@ impl VirtualDisplay {
             self.switched_on = previous_switched_on;
             return Err(error);
         }
+        self.swap_chain = swap_chain;
+        self.swap_chain.created(self.id, self.registration);
         // Retain a resolved recovery even if protection needs a retry, so
         // Guard::feed still completes HDR/startup validation next time.
         ensure_applied_mode_offered(self);

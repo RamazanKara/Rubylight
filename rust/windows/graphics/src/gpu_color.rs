@@ -14,7 +14,7 @@ use windows::{
 // upper ten bits. Standard chroma is filtered at the left luma sample's
 // horizontal position, vertically centred, including during scaling; PQ
 // chroma is filtered in light and then coded (`leftChroma`).
-use butterpollo_win_abi::shaders::{COLOR_HLSL as SHADER, shader_bytecode};
+use butterpollo_win_abi::shaders::{COLOR_HLSL as SHADER, fixed, shader_bytecode};
 
 /// The precompiled bytecode for `entry` and `target`, or the HLSL compiled now.
 ///
@@ -375,6 +375,23 @@ fn prepare_source_views(
     let pointer_view = pointer.map(|c| c.d3d11_view(gpu)).transpose()?;
     Ok([Some(source), pointer_view])
 }
+/// The 4:2:0 conversion's shader for the kind of stream and capture that `values`, a `cbuffer
+/// Config`, describes. Only for Intel's driver: it takes about ten seconds to translate the shader
+/// for every kind on a UHD 620 (#257). `None` for that one.
+fn fixed_yuv420(vendor: u32, values: &[u32; 20]) -> Option<&'static [u8]> {
+    if !butterpollo_media_policy::encoder_gpu::is_intel(vendor) {
+        return None;
+    }
+    let found = fixed::find(values, values[17]);
+    if found.is_none() {
+        tracing::warn!(
+            pixel = values[4],
+            hdr = values[5],
+            "no colour conversion for this kind of stream alone; the one for every kind runs"
+        );
+    }
+    found.map(|shader| shader.name.as_bytes())
+}
 impl Converter {
     pub fn new(
         gpu: &Device,
@@ -387,14 +404,16 @@ impl Converter {
         // every descriptor and the 80-byte `values` outlive the calls that read them.
         unsafe {
             let layout = Layout::of(config);
-            let compute_entry: &'static [u8] = match (config.chroma_packing != 0, layout) {
-                (true, _) => b"chroma_pack_cs\0",
-                (false, Layout::Nv12 | Layout::P010) => b"yuv420_cs\0",
-                (false, Layout::Ayuv) => b"yuv444_ayuv_cs\0",
-                (false, Layout::Planes444) => b"yuv444_planes_cs\0",
-            };
-            let compute = gpu.shaders.compute(&gpu.device, compute_entry)?;
             let values = constants(config, source, [100., 1.], None);
+            let make = |entry| gpu.shaders.compute(&gpu.device, entry);
+            let compute = match (config.chroma_packing != 0, layout) {
+                (true, _) => make(b"chroma_pack_cs\0"),
+                (false, Layout::Nv12 | Layout::P010) => gpu
+                    .shaders
+                    .yuv420(&gpu.device, fixed_yuv420(gpu.vendor, &values)),
+                (false, Layout::Ayuv) => make(b"yuv444_ayuv_cs\0"),
+                (false, Layout::Planes444) => make(b"yuv444_planes_cs\0"),
+            }?;
             let mut constants = None;
             gpu.device.CreateBuffer(
                 &D3D11_BUFFER_DESC {

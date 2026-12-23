@@ -486,6 +486,7 @@ chmod +x "$2"/configure"""
             files = (
                 'rust/windows/abi/src/shaders/color.hlsl',
                 'rust/windows/abi/src/shaders/rtx_video.hlsl',
+                'rust/windows/abi/src/shaders/fixed.rs',
                 'rust/windows/abi/build_shaders.rs',
             )
             for rel in files:
@@ -559,6 +560,11 @@ chmod +x "$2"/configure"""
             rtx = ('vertex', 'prepare', 'resolve')
             blobs = [f'rtx_video_{e}' if e in rtx else e for e in entries]
             self.assertEqual(len(blobs), 22)
+            # Each kind of stream and capture in fixed.rs, at the capture's own size and scaled.
+            kinds = (ci.ROOT / 'rust/windows/abi/src/shaders/fixed.rs').read_text(encoding='utf-8')
+            kinds = re.findall(r'^ +"(\w+)": \d', kinds, re.M)
+            self.assertEqual(len(kinds), 13)
+            blobs += [f'yuv420_{kind}{size}_cs' for kind in kinds for size in ('', '_scaled')]
             cache = local / 'ButterpolloRust/shader-cache'
             for blob in blobs:
                 self.assertEqual(complete(), 'complete=false', blob)

@@ -3,8 +3,9 @@
 //!
 //! A graphics driver translates a shader again for every object made from it. Intel's driver for the
 //! UHD 620 takes about ten seconds for `yuv420_cs`, longer than a client waits for its first
-//! picture (#257). So one device makes each shader once, however many encoders open on it, and
-//! [`warm`] makes the driver do that work while the launch is still being answered.
+//! picture (#257). So its streams get a shader for their own kind only (`yuv420_entry`), one device
+//! makes each shader once, however many encoders open on it, and [`warm`] makes the driver do that
+//! work while the launch is still being answered.
 
 use super::{Converter, compile};
 use crate::capture::{Device, GpuImage, Pixel};
@@ -24,6 +25,8 @@ use windows::Win32::Graphics::{Direct3D11::*, Dxgi::Common::*};
 #[derive(Default)]
 pub(crate) struct Shaders {
     kept: Mutex<Vec<(&'static [u8], ID3D11ComputeShader)>>,
+    /// The driver refused a shader for one kind of stream: it is asked for no other.
+    kinds_refused: AtomicBool,
     /// [`Device::expect_menu`]: here because every copy of the device shares it.
     menu_expected: AtomicBool,
 }
@@ -49,6 +52,29 @@ impl Shaders {
         let shader = make(device, entry)?;
         kept.push((entry, shader.clone()));
         Ok(shader)
+    }
+    /// The 4:2:0 conversion's shader: `fixed`, for one kind of stream and capture, or the one for
+    /// all of them if the driver refuses that.
+    pub(super) fn yuv420(
+        &self,
+        device: &ID3D11Device,
+        fixed: Option<&'static [u8]>,
+    ) -> Result<ID3D11ComputeShader> {
+        let fixed = fixed.filter(|_| !self.kinds_refused.load(Ordering::Relaxed));
+        if let Some(entry) = fixed {
+            match self.compute(device, entry) {
+                Ok(shader) => return Ok(shader),
+                Err(error) => {
+                    self.kinds_refused.store(true, Ordering::Relaxed);
+                    tracing::warn!(
+                        shader = %String::from_utf8_lossy(entry.strip_suffix(b"\0").unwrap_or(entry)),
+                        error = %format!("{error:#}"),
+                        "the colour conversion for this kind of stream was refused; the one for every kind runs instead"
+                    );
+                }
+            }
+        }
+        self.compute(device, b"yuv420_cs\0")
     }
     /// Makes the shader for `entry` unless it is there. The lock is free meanwhile: an encoder
     /// that opens in that time must not wait for a shader it does not need.
@@ -77,7 +103,7 @@ fn make(device: &ID3D11Device, entry: &'static [u8]) -> Result<ID3D11ComputeShad
 }
 
 /// What a conversion made ahead of its stream took, by the call that waited.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Warmed {
     /// Making the converter, with its shader.
     pub shader: Duration,
@@ -91,9 +117,46 @@ pub(crate) struct Warmed {
 /// the size.
 const SIDE: u32 = 64;
 
-/// Converts one black picture on `gpu` the way a stream does, 10-bit too when `ten_bit`, and waits
-/// up to `limit` for the GPU. `gpu` keeps the shader for the stream's own converter.
-pub(crate) fn warm(gpu: &Device, ten_bit: bool, limit: Duration) -> Result<Warmed> {
+/// Converts black pictures on `gpu` the way a stream does, an HDR one if `hdr`, and waits up to
+/// `limit` for the GPU each time. `gpu` keeps the shaders for the stream's own converter: one for
+/// every format and size a capture on this device can start with or change to. A capture that opens
+/// again on a new device, as when HDR is switched, has the driver translate the one it then needs.
+/// `tone_map` is `hdr_sdr_tone_map`.
+pub(crate) fn warm(gpu: &Device, hdr: bool, tone_map: bool, limit: Duration) -> Result<Warmed> {
+    let mut warmed = Warmed::default();
+    let any = [Pixel::Bgra8, Pixel::RgbaF16];
+    let hdr10 = [Pixel::Rgba10Pq, Pixel::RgbaF16Pq];
+    // An SDR stream takes HDR10 only through the tone mapping.
+    let hdr10 = hdr10.into_iter().filter(|_| hdr || tone_map);
+    for pixel in any.into_iter().chain(hdr10) {
+        let image = black(gpu, pixel)?;
+        // At the capture's size, and scaled.
+        for side in [SIDE, SIDE / 2] {
+            let stream = Negotiated {
+                width: side,
+                height: side,
+                fps: 60,
+                codec: 1,
+                hdr,
+                sdr_tone_map: tone_map,
+                ..Default::default()
+            };
+            let began = Instant::now();
+            let mut converter = Converter::new(gpu, &stream, (SIDE, SIDE, pixel))?;
+            warmed.shader += began.elapsed();
+            let began = Instant::now();
+            converter.convert(&image)?;
+            warmed.dispatch += began.elapsed();
+            let began = Instant::now();
+            finished(gpu, limit)?;
+            warmed.finish += began.elapsed();
+        }
+    }
+    Ok(warmed)
+}
+
+/// A picture to convert ahead of the stream's.
+fn black(gpu: &Device, pixel: Pixel) -> Result<GpuImage> {
     let mut texture = None;
     // SAFETY: the device is live, the descriptor and the out-parameter outlive the call.
     unsafe {
@@ -103,7 +166,7 @@ pub(crate) fn warm(gpu: &Device, ten_bit: bool, limit: Duration) -> Result<Warme
                 Height: SIDE,
                 MipLevels: 1,
                 ArraySize: 1,
-                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                Format: pixel.dxgi(),
                 SampleDesc: DXGI_SAMPLE_DESC {
                     Count: 1,
                     Quality: 0,
@@ -117,35 +180,14 @@ pub(crate) fn warm(gpu: &Device, ten_bit: bool, limit: Duration) -> Result<Warme
         )?;
     }
     let texture = Arc::new(texture.context("no picture to convert ahead")?);
-    let image = GpuImage::from_texture(gpu.clone(), texture, SIDE, SIDE, Pixel::Bgra8, None);
-    let mut warmed = Warmed {
-        shader: Duration::ZERO,
-        dispatch: Duration::ZERO,
-        finish: Duration::ZERO,
-    };
-    for hdr in [false, true] {
-        if hdr && !ten_bit {
-            break;
-        }
-        let stream = Negotiated {
-            width: SIDE,
-            height: SIDE,
-            fps: 60,
-            codec: 1,
-            hdr,
-            ..Default::default()
-        };
-        let began = Instant::now();
-        let mut converter = Converter::new(gpu, &stream, (SIDE, SIDE, Pixel::Bgra8))?;
-        warmed.shader += began.elapsed();
-        let began = Instant::now();
-        converter.convert(&image)?;
-        warmed.dispatch += began.elapsed();
-        let began = Instant::now();
-        finished(gpu, limit)?;
-        warmed.finish += began.elapsed();
-    }
-    Ok(warmed)
+    Ok(GpuImage::from_texture(
+        gpu.clone(),
+        texture,
+        SIDE,
+        SIDE,
+        pixel,
+        None,
+    ))
 }
 
 /// Waits until the GPU has done what `gpu`'s context was given.
@@ -212,13 +254,13 @@ pub(crate) fn shader_cache(device: &ID3D11Device) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use windows::core::Interface;
 
     /// Whether `gpu` has the 10-bit texture a converter draws HDR into. Windows Server 2022, which
     /// GitHub tests on, draws in software without one.
-    fn has_ten_bit(gpu: &Device) -> bool {
+    pub(crate) fn has_ten_bit(gpu: &Device) -> bool {
         let desc = D3D11_TEXTURE2D_DESC {
             Width: 128,
             Height: 128,
@@ -244,7 +286,7 @@ mod tests {
     fn every_converter_of_a_device_uses_the_shader_made_first() -> Result<()> {
         let gpu = Device::warp_for_test()?;
         let ten_bit = has_ten_bit(&gpu);
-        warm(&gpu, ten_bit, Duration::from_secs(30))?;
+        warm(&gpu, false, false, Duration::from_secs(30))?;
         let made = gpu.shaders.compute(&gpu.device, b"yuv420_cs\0")?.as_raw();
         // A stream's encoder holds a clone of the capture's device; 8 and 10 bit share one entry.
         for hdr in [false, true].into_iter().filter(|hdr| !hdr || ten_bit) {
@@ -275,6 +317,69 @@ mod tests {
             menu.prepare(&gpu, &values, [2, 2], b"yuv420_menu_cs\0")?;
             assert_eq!(gpu.shaders.kept.lock().unwrap().len(), 2);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn an_intel_stream_finds_its_shader_made_whatever_its_capture_becomes() -> Result<()> {
+        const LIMIT: Duration = Duration::from_secs(30);
+        for (hdr, tone_map, kinds) in [(false, false, 4), (false, true, 8), (true, false, 8)] {
+            let mut gpu = Device::warp_for_test()?;
+            gpu.vendor = 0x8086;
+            if hdr && !has_ten_bit(&gpu) {
+                continue;
+            }
+            warm(&gpu, hdr, tone_map, LIMIT)?;
+            let made = || gpu.shaders.kept.lock().unwrap().len();
+            assert_eq!(made(), kinds, "hdr {hdr}, tone mapping {tone_map}");
+            assert!(
+                gpu.shaders
+                    .kept
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .all(|(name, _)| *name != b"yuv420_cs\0")
+            );
+            for pixel in [
+                Pixel::Bgra8,
+                Pixel::RgbaF16,
+                Pixel::Rgba10Pq,
+                Pixel::RgbaF16Pq,
+            ] {
+                if !hdr && !tone_map && matches!(pixel, Pixel::Rgba10Pq | Pixel::RgbaF16Pq) {
+                    continue;
+                }
+                for source in [(1920, 1080), (2560, 1440), (1366, 768)] {
+                    let stream = Negotiated {
+                        width: 1920,
+                        height: 1080,
+                        fps: 60,
+                        codec: 1,
+                        hdr,
+                        sdr_tone_map: tone_map,
+                        ..Default::default()
+                    };
+                    Converter::new(&gpu, &stream, (source.0, source.1, pixel))?;
+                    assert_eq!(made(), kinds, "{source:?} {pixel:?} waits for the driver");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_shader_for_one_kind_of_stream_leaves_the_one_for_all() -> Result<()> {
+        let gpu = Device::warp_for_test()?;
+        let general = gpu.shaders.compute(&gpu.device, b"yuv420_cs\0")?.as_raw();
+        // Neither the driver nor the runtime takes this one: there is no such entry.
+        let made = gpu.shaders.yuv420(&gpu.device, Some(b"yuv420_none_cs\0"))?;
+        assert_eq!(made.as_raw(), general);
+        // Nor is it asked for the next kind, with a warning for each.
+        let next = gpu
+            .shaders
+            .yuv420(&gpu.device, Some(b"yuv420_sdr_bgra8_cs\0"))?;
+        assert_eq!(next.as_raw(), general);
+        assert_eq!(gpu.shaders.yuv420(&gpu.device, None)?.as_raw(), general);
         Ok(())
     }
 
@@ -319,7 +424,7 @@ mod tests {
     #[test]
     fn shaders_go_with_their_device() -> Result<()> {
         let gpu = Device::warp_for_test()?;
-        warm(&gpu, false, Duration::from_secs(30))?;
+        warm(&gpu, false, false, Duration::from_secs(30))?;
         let shaders = Arc::downgrade(&gpu.shaders);
         let clone = gpu.clone();
         drop(gpu);

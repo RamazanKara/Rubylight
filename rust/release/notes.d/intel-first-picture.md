@@ -1,0 +1,2 @@
+# Intel first picture
+- **Streams from older Intel graphics start much sooner.** On a PC with Intel UHD 620 graphics, the graphics driver took about ten seconds to prepare the colour conversion before the first picture, and some devices gave up in that time. Rubylight now hands the driver a much smaller program made for your stream. Intel's own compiler for this graphics generation needs about an eighth of the time for an SDR stream and a third for an HDR stream. Switching HDR during a stream profits as well.

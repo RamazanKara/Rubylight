@@ -6,6 +6,14 @@
 //! calls whenever `color.hlsl`, compile flags, and `d3dcompiler_47.dll` match.
 use std::path::Path;
 
+// The crate's own tests include this file too, and have the list already.
+#[cfg(test)]
+use crate::shaders::fixed;
+#[cfg(not(test))]
+#[allow(dead_code, reason = "the build script looks no shader up")]
+#[path = "src/shaders/fixed.rs"]
+mod fixed;
+
 #[cfg(any(windows, test))]
 use std::{
     ffi::OsString,
@@ -70,11 +78,42 @@ const ENTRIES: [(&str, &str); 19] = [
     ("frame_warp_bits_cs", "cs_5_0"),
 ];
 
+/// [`ENTRIES`] and the shaders for one kind of stream and capture each.
+#[cfg(not(test))]
+fn all_entries() -> Vec<(&'static str, &'static str)> {
+    let fixed = fixed::ALL
+        .iter()
+        .map(|shader| (fixed_name(shader), "cs_5_0"));
+    ENTRIES.into_iter().chain(fixed).collect()
+}
+
+fn fixed_name(shader: &fixed::Fixed) -> &'static str {
+    shader.name.trim_end_matches('\0')
+}
+
+/// What `D3DCompile` gets for `name`: the source, which begins with the fixed values if `name` is
+/// one of [`fixed::ALL`], and the entry point. The cache's key covers both.
+#[cfg(any(windows, test))]
+fn source_for<'a>(name: &'a str, source: &str) -> (String, &'a str) {
+    let Some(shader) = fixed::ALL.iter().find(|shader| fixed_name(shader) == name) else {
+        return (source.to_owned(), name);
+    };
+    let mut fixed = format!(
+        "#define FIXED_HDR {}\n#define FIXED_PIXEL {}\n#define FIXED_TONE_MAP {}\n",
+        shader.hdr, shader.pixel, shader.tone_map
+    );
+    if shader.native {
+        fixed.push_str("#define FIXED_NATIVE\n");
+    }
+    (fixed + source, "yuv420_cs")
+}
+
 #[cfg(all(windows, not(test)))]
 pub fn compile(out: &Path) {
     use windows::Win32::Graphics::Direct3D::Fxc::D3DCOMPILE_OPTIMIZATION_LEVEL3;
 
     println!("cargo:rerun-if-changed=src/shaders/color.hlsl");
+    println!("cargo:rerun-if-changed=src/shaders/fixed.rs");
     println!("cargo:rerun-if-changed=src/shaders/rtx_video.hlsl");
     println!("cargo:rerun-if-env-changed={CACHE_DIR_ENV}");
     println!("cargo:rerun-if-env-changed={PLACEHOLDERS_ENV}");
@@ -82,19 +121,22 @@ pub fn compile(out: &Path) {
         std::env::var(PLACEHOLDERS_ENV).ok().as_deref(),
         std::env::var("PROFILE").ok().as_deref(),
     ) {
-        write_placeholders(out, &ENTRIES, &RTX_VIDEO_ENTRIES);
+        write_placeholders(out, &all_entries(), &RTX_VIDEO_ENTRIES);
         return;
     }
     let cache_dir = resolve_cache_dir();
     let compiler = d3dcompiler_identity();
     compile_entries(
         out,
-        &ENTRIES,
-        SOURCE.as_bytes(),
+        &all_entries(),
+        SOURCE,
         D3DCOMPILE_OPTIMIZATION_LEVEL3,
         &compiler,
         cache_dir.as_deref(),
-        |entry, target| d3d_compile(SOURCE, entry, target),
+        |name, target| {
+            let (source, entry) = source_for(name, SOURCE);
+            d3d_compile(&source, entry, target)
+        },
     );
     for &(entry, target) in &RTX_VIDEO_ENTRIES {
         let out_name = format!("rtx_video_{entry}");
@@ -109,7 +151,7 @@ pub fn compile(out: &Path) {
             || d3d_compile(RTX_VIDEO_SOURCE, entry, target),
         );
     }
-    write_shader_bindings_all(out, &ENTRIES, &RTX_VIDEO_ENTRIES);
+    write_shader_bindings_all(out, &all_entries(), &RTX_VIDEO_ENTRIES);
 }
 
 /// Whether to write stand-ins. Refuses them for anything but Cargo's `debug` profiles;
@@ -144,7 +186,7 @@ fn write_placeholders(out: &Path, entries: &[(&str, &str)], rtx_entries: &[(&str
 fn compile_entries<F>(
     out: &Path,
     entries: &[(&str, &str)],
-    source: &[u8],
+    source: &str,
     compile_flags: u32,
     compiler: &CompilerIdentity,
     cache_dir: Option<&Path>,
@@ -177,7 +219,7 @@ fn compile_entries<F>(
                     compile_entry_cached(
                         out,
                         cache_dir,
-                        source,
+                        source_for(entry, source).0.as_bytes(),
                         entry,
                         target,
                         compile_flags,
@@ -523,7 +565,7 @@ pub fn compile(out: &Path) {
         std::env::var(PLACEHOLDERS_ENV).ok().as_deref(),
         std::env::var("PROFILE").ok().as_deref(),
     ) {
-        write_placeholders(out, &ENTRIES, &RTX_VIDEO_ENTRIES);
+        write_placeholders(out, &all_entries(), &RTX_VIDEO_ENTRIES);
     } else {
         write_fallback_bindings(out);
     }
@@ -671,6 +713,21 @@ mod tests {
     }
 
     #[test]
+    fn only_a_shader_for_one_kind_of_stream_gets_fixed_values() {
+        for (name, _) in ENTRIES {
+            assert_eq!(source_for(name, SOURCE), (SOURCE.to_owned(), name));
+        }
+        let mut sources = HashSet::new();
+        for shader in fixed::ALL {
+            let (source, entry) = source_for(fixed_name(shader), SOURCE);
+            assert_eq!(entry, "yuv420_cs");
+            assert!(source.ends_with(SOURCE));
+            assert_eq!(source.contains("#define FIXED_NATIVE\n"), shader.native);
+            assert!(sources.insert(source), "{} has a double", shader.name);
+        }
+    }
+
+    #[test]
     fn cache_dir_resolution_supports_explicit_default_and_disable_values() {
         let local = Some(OsString::from(r"C:\Users\dev\AppData\Local"));
         assert_eq!(
@@ -732,7 +789,7 @@ mod tests {
         compile_entries(
             &out_cold,
             &entries,
-            SOURCE.as_bytes(),
+            SOURCE,
             1 << 15,
             &compiler,
             Some(&cache_dir),
@@ -744,7 +801,7 @@ mod tests {
         compile_entries(
             &out_warm,
             &entries,
-            SOURCE.as_bytes(),
+            SOURCE,
             1 << 15,
             &compiler,
             Some(&cache_dir),

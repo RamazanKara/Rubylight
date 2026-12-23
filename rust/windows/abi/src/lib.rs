@@ -69,6 +69,8 @@ pub mod shaders {
     include!(concat!(env!("OUT_DIR"), "/shader_bytecode.rs"));
 
     pub const COLOR_HLSL: &str = include_str!("shaders/color.hlsl");
+
+    pub mod fixed;
 }
 
 #[cfg(test)]
@@ -113,6 +115,46 @@ mod tests {
             assert!(code.starts_with(b"DXBC"), "expected DXBC magic header");
         }
         assert!(shaders::rtx_video_shader_bytecode(b"missing\0", b"ps_5_0\0").is_none());
+    }
+
+    /// Intel's compiler for the UHD 620 takes about five seconds on a fast PC for the 19,091
+    /// instructions of `yuv420_cs`, inside a stream's first picture, and under one for each of
+    /// these. The largest has 3,264: well above the limit, look for code that a loop or a branch
+    /// now copies.
+    #[test]
+    fn a_shader_for_one_kind_of_stream_stays_small() {
+        for shader in shaders::fixed::ALL {
+            let code = shaders::shader_bytecode(shader.name.as_bytes(), b"cs_5_0\0")
+                .unwrap_or_else(|| panic!("{} embedded", shader.name));
+            let word = |at: usize| u32::from_le_bytes(code[at..at + 4].try_into().unwrap());
+            // The first word of the container's statistics counts the instructions.
+            let count = (0..word(28) as usize)
+                .map(|part| word(32 + 4 * part) as usize)
+                .find(|&at| &code[at..at + 4] == b"STAT")
+                .map(|at| word(at + 8))
+                .expect("statistics");
+            assert!(count <= 4_000, "{}: {count} instructions", shader.name);
+        }
+    }
+
+    #[test]
+    fn a_stream_and_its_capture_find_their_shader() {
+        let find = |from: [u32; 2], pixel, hdr, tone_map| {
+            let config = [from[0], from[1], 1920, 1080, pixel, hdr, 0, 0];
+            shaders::fixed::find(&config, tone_map).map(|f| f.name.trim_end_matches('\0'))
+        };
+        let same = [1920, 1080];
+        assert_eq!(find(same, 0, 0, 0), Some("yuv420_sdr_bgra8_cs"));
+        // The tone mapping has nothing to do for an 8-bit capture or an HDR stream.
+        assert_eq!(find(same, 0, 0, 1), Some("yuv420_sdr_bgra8_cs"));
+        assert_eq!(find(same, 2, 1, 1), Some("yuv420_pq_hdr10_cs"));
+        assert_eq!(find(same, 1, 0, 1), Some("yuv420_sdr_scrgb_mapped_cs"));
+        assert_eq!(
+            find([1920, 1200], 1, 2, 0),
+            Some("yuv420_hlg_scrgb_scaled_cs")
+        );
+        // Refused by the converter before it asks for a shader.
+        assert_eq!(find(same, 2, 0, 0), None);
     }
 
     /// How often a compiled shader has the instruction `opcode` (`D3D10_SB_OPCODE_TYPE`).

@@ -1,17 +1,19 @@
 """Cache keys of rust-windows.yml, written as step outputs. Run from the repository root.
 
     cache_keys.py rust              key=      profiles, patches and toolchain; not the version, so bumps keep it
-    cache_keys.py shaders           key=      HLSL sources, build_shaders.rs and d3dcompiler_47.dll's metadata
-    cache_keys.py shaders-complete  complete= whether the shader cache holds every entry of build_shaders.rs
+    cache_keys.py shaders           key=      HLSL sources, build_shaders.rs, fixed.rs and d3dcompiler_47.dll's metadata
+    cache_keys.py shaders-complete  complete= whether the shader cache holds every entry of build_shaders.rs and fixed.rs
 """
 import hashlib, json, os, re, sys, tomllib
 from pathlib import Path
 
 SHADER_BUILD = Path('rust/windows/abi/build_shaders.rs')
+SHADER_KINDS = Path('rust/windows/abi/src/shaders/fixed.rs')
 SHADER_SOURCES = (
     Path('rust/windows/abi/src/shaders/color.hlsl'),
     Path('rust/windows/abi/src/shaders/rtx_video.hlsl'),
     SHADER_BUILD,
+    SHADER_KINDS,
 )
 
 
@@ -34,7 +36,7 @@ def shader_key():
 
 
 def shader_entries():
-    """File names build_shaders.rs caches: its ENTRIES, and RTX_VIDEO_ENTRIES with their prefix."""
+    """File names build_shaders.rs caches: its ENTRIES, RTX_VIDEO_ENTRIES with their prefix, and fixed.rs's two a line."""
     source = SHADER_BUILD.read_text(encoding='utf-8')
     names = set()
     for table, prefix in (('ENTRIES', ''), ('RTX_VIDEO_ENTRIES', 'rtx_video_')):
@@ -43,6 +45,12 @@ def shader_entries():
         if not match or len(entries) != int(match[1]):
             raise SystemExit(f'{SHADER_BUILD}: cannot read {table}')
         names.update(f'{prefix}{entry}.dxbc' for entry in entries)
+    kinds = re.search(r'= fixed!\[(.*?)^\];', SHADER_KINDS.read_text(encoding='utf-8'), re.M | re.S)
+    lines = [line for line in kinds[1].splitlines() if line.strip()] if kinds else []
+    kinds = [re.fullmatch(r'\s*"(\w+)": \d \d \d,', line) for line in lines]
+    if not kinds or not all(kinds):
+        raise SystemExit(f'{SHADER_KINDS}: cannot read ALL')
+    names.update(f'yuv420_{kind[1]}{size}_cs.dxbc' for kind in kinds for size in ('', '_scaled'))
     return names
 
 

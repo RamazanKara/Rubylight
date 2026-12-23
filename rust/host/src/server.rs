@@ -703,6 +703,9 @@ async fn run_logged(
     {
         let h = h.clone();
         std::thread::spawn(move || {
+            // A Windows session that closed while no host ran can have left Xbox controllers
+            // silent, also one that is plugged in at the PC and never becomes a stream's.
+            butterpollo_win_io::input::ensure_live_dwm();
             if butterpollo_win_io::input::administrator_needed() {
                 tracing::info!(
                     "started without administrator rights: no virtual controllers, virtual mouse and keyboard or USB devices"

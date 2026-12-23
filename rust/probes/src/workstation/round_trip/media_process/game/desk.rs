@@ -3,6 +3,7 @@
 
 use super::super::super::Worker as DesktopWorker;
 use super::*;
+use butterpollo_media_policy::workstation::playback::PLAYBACK_FENCE_BOUND;
 use host::{
     game::{
         desk::{Reel, Seen, SessionDesk, Speakers, Stand},
@@ -153,9 +154,9 @@ impl Test {
         reel
     }
 
-    /// Past the time one look at the routes is good for.
+    /// Past the time one look at the session and its routes is good for.
     fn tick(&mut self) {
-        std::thread::sleep(Duration::from_millis(120));
+        std::thread::sleep(PLAYBACK_FENCE_BOUND + Duration::from_millis(20));
         self.plays.tick();
     }
 }

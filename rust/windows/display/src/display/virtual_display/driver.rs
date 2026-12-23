@@ -77,6 +77,7 @@ pub fn virtual_display_status() -> serde_json::Value {
                 (control.info.driver_version >> 8) & 0xff,
                 control.info.driver_version & 0xff
             ),
+            "d3d12_swap_chain": control.supports_d3d12_swap_chain(),
         }),
         Err(error) => {
             serde_json::json!({"capable":false,"ready":false,"reason":driver_problem(&error),"protocol":"rubylight"})
@@ -151,9 +152,9 @@ pub struct VirtualOptions {
     /// settings finish: the caller is about to apply `Arrangement::Exclusive`,
     /// which disables every physical monitor immediately afterward.
     pub skip_hotplug_settle: bool,
-    /// The D3D11 swap chain, or the Windows 11 24H2+ IddCx 1.11 D3D12 copy queue
-    /// (`ADD_FLAG_D3D12`).
-    pub swap_chain: butterpollo_media_policy::display_swap_chain::Choice,
+    /// What chooses between the D3D11 swap chain and the Windows 11 24H2+ IddCx
+    /// 1.11 D3D12 copy queue (`ADD_FLAG_D3D12`).
+    pub swap_chain: super::SwapChainOptions,
     /// Both screens of a foldable whose stream this display serves. Created at one of them, it
     /// lists the other size too, if the driver can ([`rubylight_vdd::second_size_supported`]).
     pub screens: Option<[(u32, u32); 2]>,
@@ -259,20 +260,22 @@ pub(super) fn reresolve_render_adapter(
     }
 }
 /// Best effort: a driver that refuses leaves the display on the GPU Windows picks, and
-/// capture then says it encodes there.
-pub(super) fn apply_render_adapter(control: &Control, options: &VirtualOptions) {
+/// capture then says it encodes there. Whether the driver took a GPU.
+pub(super) fn apply_render_adapter(control: &Control, options: &VirtualOptions) -> bool {
     let Some(adapter) = &options.render_adapter else {
-        return;
+        return false;
     };
     match retry_busy(
         || control.set_render_adapter(adapter.luid),
         Duration::from_secs(1),
     ) {
         Ok(()) => {
-            tracing::info!(gpu = %adapter.name, "virtual display renders on the selected GPU")
+            tracing::info!(gpu = %adapter.name, "virtual display renders on the selected GPU");
+            true
         }
         Err(error) => {
-            tracing::warn!(gpu = %adapter.name, error = %format!("{error:#}"), "the display driver did not accept the selected GPU; Windows picks the GPU that renders the virtual display")
+            tracing::warn!(gpu = %adapter.name, error = %format!("{error:#}"), "the display driver did not accept the selected GPU; Windows picks the GPU that renders the virtual display");
+            false
         }
     }
 }

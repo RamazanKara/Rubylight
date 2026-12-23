@@ -45,10 +45,10 @@ pub use topology::{
     monitors, shown_primary,
 };
 pub use virtual_display::{
-    RenderAdapter, RenderResolver, ScaleRule, SizeChange, VirtualDisplay, VirtualOptions,
-    configured_render_adapter_with, ensure_virtual_display_available, joinable_mode,
-    report_swap_chain, virtual_display_available, virtual_display_installed, virtual_display_os,
-    virtual_display_status, windows_build,
+    CardList, RenderAdapter, RenderResolver, ScaleRule, SizeChange, SwapChainOptions,
+    VirtualDisplay, VirtualOptions, automatic_swap_chain, configured_render_adapter_with,
+    ensure_virtual_display_available, joinable_mode, report_swap_chain, virtual_display_available,
+    virtual_display_installed, virtual_display_os, virtual_display_status, windows_build,
 };
 
 fn check(code: i32) -> Result<()> {

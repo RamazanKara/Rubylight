@@ -1,6 +1,6 @@
 // Generated from rust/core/config/settings.toml by tools/generated_docs.py; do not edit by hand.
 import { type Setting } from '../settings-types';
-import { VIRTUAL_DISPLAY_OS_GATE, on, read, scales, virtualDisplayOs } from './rules.gen';
+import { VIRTUAL_DISPLAY_OS_GATE, on, read, scales, switchWords, virtualDisplayOs } from './rules.gen';
 
 export const settings: Setting[] = [
   {
@@ -64,14 +64,15 @@ export const settings: Setting[] = [
   {
     key: 'virtual_display_d3d12',
     label: 'D3D12 copy queue for virtual displays',
-    description: 'Can keep a stream smoother while a game uses the whole graphics card. In lighter games and on the desktop, each picture takes up to half a millisecond longer, in 4K HDR about one.',
-    details: 'Try it when a stream with a virtual display stutters while a game uses the whole graphics card, and compare both. Needs Windows 11 24H2 or later, and a change applies when the next virtual display is created. If a display fails with it, Rubylight goes back to D3D11 for that display until it restarts.',
+    description: 'Keeps a stream smoother while a game uses the whole graphics card. Leave it on Automatic unless streams with a virtual display stutter or stay black.',
+    details: 'Automatic turns it on for Radeon RX 7000 cards (RDNA 3) and uses D3D11 with every other card. Off always uses D3D11. While it is on, each picture takes up to half a millisecond longer in lighter games and on the desktop, in 4K HDR about one. Needs Windows 11 24H2 or later, and a change applies when the next virtual display is created. If a display fails with it, Rubylight goes back to D3D11 for that display until it restarts.',
     category: 'display',
     group: 'Streamed display',
-    control: { kind: 'toggle' },
-    default: false,
+    control: { kind: 'select', options: [{ value: 'auto', label: 'Automatic' }, { value: 'enabled', label: 'On' }, { value: 'disabled', label: 'Off' }] },
+    aliases: switchWords,
+    default: 'auto',
     visibleWhen: virtualDisplayOs,
-    cautionWhen: (values) => (on(values, 'virtual_display_d3d12', false) ? 'Can slow 4K HDR capture and encoding on some GPUs (for example RX 9070 XT).' : undefined),
+    cautionWhen: (values) => (read(values, 'virtual_display_d3d12', 'auto') === 'enabled' ? 'Can slow 4K HDR capture and encoding on some GPUs (for example RX 9070 XT).' : undefined),
     hostGated: VIRTUAL_DISPLAY_OS_GATE,
     advanced: true,
   },

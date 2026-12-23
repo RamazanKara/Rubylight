@@ -461,7 +461,7 @@ impl Prepared {
                 config,
                 client_display,
             ),
-            swap_chain: butterpollo_media_policy::display_swap_chain::Choice::of(config),
+            swap_chain: crate::win_bridge::swap_chain_options(config),
             screens,
         };
         let original = if virtual_mode && retained.is_none() && launch.role == Role::Stream {

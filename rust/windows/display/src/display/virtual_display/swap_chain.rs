@@ -6,10 +6,10 @@
 //! creates it again as after a driver restart.
 use super::*;
 use butterpollo_media_policy::display_swap_chain::{
-    Decision, Event, FirstPicture, Ledger, Pc, Sight, decide,
+    Card, Choice, Decision, Event, FirstPicture, Ledger, Pc, Sight, decide, rendering,
 };
 use rubylight_vdisplay_proto::control::MONITOR_SWAP_CHAIN;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 static LEDGER: Mutex<Ledger> = Mutex::new(Ledger::new());
 
@@ -19,6 +19,43 @@ pub fn report_swap_chain(registration: u64, event: Event) {
     crate::lock_unpoisoned(&LEDGER).report(registration, event, Instant::now());
 }
 
+/// Lists the PC's graphics cards as they are now; empty when Windows does not.
+#[derive(Clone)]
+pub struct CardList(Arc<dyn Fn() -> Vec<Card> + Send + Sync>);
+impl CardList {
+    pub fn new(list: impl Fn() -> Vec<Card> + Send + Sync + 'static) -> Self {
+        Self(Arc::new(list))
+    }
+}
+impl Default for CardList {
+    fn default() -> Self {
+        Self::new(Vec::new)
+    }
+}
+impl std::fmt::Debug for CardList {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CardList")
+    }
+}
+
+/// What a display's swap chain follows from: the setting, and the PC's cards.
+#[derive(Clone, Debug, Default)]
+pub struct SwapChainOptions {
+    pub choice: Choice,
+    pub cards: CardList,
+}
+
+/// The swap chain Automatic chooses on this PC, for the settings page: `card` is the one a
+/// display would render on.
+pub fn automatic_swap_chain(driver: bool, card: Option<&Card>) -> Decision {
+    let pc = Pc {
+        build: windows_build(),
+        driver,
+        card,
+    };
+    decide(Choice::Automatic, pc, None)
+}
+
 /// One display's swap chain.
 pub(super) struct SwapChain {
     pub(super) decision: Decision,
@@ -26,15 +63,29 @@ pub(super) struct SwapChain {
     chosen: Instant,
 }
 impl SwapChain {
-    /// Chooses for the display `id`, about to be created.
-    pub(super) fn choose(id: u64, driver: &Control, options: &VirtualOptions) -> Self {
+    /// Chooses for the display `id`, about to be created. `accepted`: the driver took the
+    /// options' render adapter.
+    pub(super) fn choose(
+        id: u64,
+        driver: &Control,
+        options: &VirtualOptions,
+        accepted: bool,
+    ) -> Self {
+        let cards = (options.swap_chain.cards.0)();
+        let adapter = options.render_adapter.as_ref().filter(|_| accepted);
         let pc = Pc {
             build: windows_build(),
             driver: driver.supports_d3d12_swap_chain(),
+            card: rendering(&cards, adapter.map(|adapter| adapter.luid)),
         };
         let trouble = crate::lock_unpoisoned(&LEDGER).trouble(id);
-        let decision = decide(options.swap_chain, pc, trouble);
-        tracing::info!(swap_chain = decision.path(), "{}", decision.sentence());
+        let decision = decide(options.swap_chain.choice, pc, trouble);
+        tracing::info!(
+            swap_chain = decision.path(),
+            setting = ?options.swap_chain.choice,
+            "{}",
+            decision.sentence()
+        );
         Self {
             first: FirstPicture::new(&decision),
             decision,
@@ -59,11 +110,18 @@ impl VirtualDisplay {
         {
             let chosen = self.swap_chain.chosen;
             let sight = Sight {
+                renders: (status.render_luid_low, status.render_luid_high),
                 drawn: status.flags & MONITOR_SWAP_CHAIN != 0,
                 refused: rubylight_vdd::copy_queue_refused(status.target_id, chosen),
                 pictures: status.frames_acquired,
             };
-            if let Some(trouble) = self.swap_chain.first.see(sight, Instant::now()) {
+            let trouble = self.swap_chain.first.see(
+                &self.swap_chain.decision.why,
+                sight,
+                || (self.options.swap_chain.cards.0)(),
+                Instant::now(),
+            );
+            if let Some(trouble) = trouble {
                 crate::lock_unpoisoned(&LEDGER).failed(self.id, trouble);
             }
         }

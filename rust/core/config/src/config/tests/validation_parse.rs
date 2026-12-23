@@ -321,14 +321,24 @@ fn capture_gpu_priority_setting_is_kept_and_on_by_default() {
 }
 
 #[test]
-fn virtual_display_d3d12_setting_is_kept_and_overridable() {
+fn virtual_display_d3d12_takes_automatic_beside_the_switch_it_was() {
     let key = "virtual_display_d3d12";
-    assert!(!Config::default().boolean(key, false));
     assert!(super::override_allowed(key));
     assert!(!super::removed(key));
-    let (config, retired) = Config::parse_retiring(&format!("{key} = true\n")).unwrap();
-    assert!(config.boolean(key, false));
-    assert!(retired.is_empty());
+    // What 8.1.0 and older saved stays as it is, and an older console may still save it.
+    for value in [
+        "true", "false", "on", "off", "auto", "enabled", "disabled", "",
+    ] {
+        let (config, retired) = Config::parse_retiring(&format!("{key} = {value}\n")).unwrap();
+        assert!(config.validate_catalog_values().is_ok(), "{value}");
+        assert_eq!(config.get(key, ""), value);
+        assert!(retired.is_empty());
+    }
+    let wrong = Config::parse(&format!("{key} = sometimes\n")).unwrap();
+    assert!(wrong.validate_catalog_values().is_err());
+    // 8.1.0 read it as a switch that is off: `auto` leaves such a host on D3D11.
+    let auto = Config::parse(&format!("{key} = auto\n")).unwrap();
+    assert!(!auto.boolean(key, false));
 }
 
 #[test]

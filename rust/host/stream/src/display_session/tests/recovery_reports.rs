@@ -150,17 +150,12 @@ fn the_swap_chain_is_a_note_and_going_back_to_d3d11_a_warning() {
     let report = ModeReport::new(first.clone(), (None, None, None), 60_000);
     report.swap_chain(None);
     assert!(first.notes().is_empty(), "a physical display has none");
-    report.swap_chain(Some(Decision {
-        d3d12: false,
-        why: Why::SetOff,
-    }));
-    assert!(first.notes().is_empty(), "off is as it always was");
-    let on = Decision {
+    let automatic = Decision {
         d3d12: true,
-        why: Why::SetOn,
+        why: Why::Rdna3("AMD Radeon RX 7900 XT".into()),
     };
-    report.swap_chain(Some(on));
-    assert_eq!(first.notes()[0].message, on.sentence());
+    report.swap_chain(Some(automatic.clone()));
+    assert_eq!(first.notes()[0].message, automatic.sentence());
     assert!(codes(&first).is_empty());
     // The next launch on the same display reads it on its own card.
     let next = Arc::new(Warnings::default());

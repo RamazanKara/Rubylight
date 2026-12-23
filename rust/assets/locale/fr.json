@@ -705,7 +705,7 @@
     "amd_realtime_gpu_priority": "Priorité GPU temps réel",
     "amd_realtime_gpu_priority_desc": "Demande une priorité de processus WDDM temps réel et des files D3D12/Vulkan temps réel globales sur les GPU AMD. Désactivé par défaut (priorité élevée).",
     "virtual_display_d3d12": "File de copie D3D12 pour les écrans virtuels",
-    "virtual_display_d3d12_desc": "Peut garder un stream plus fluide pendant qu’un jeu occupe toute la carte graphique. Dans les jeux plus légers et sur le bureau, chaque image prend jusqu’à une demi-milliseconde de plus, et environ une en 4K HDR.",
+    "virtual_display_d3d12_desc": "Garde un stream plus fluide pendant qu’un jeu occupe toute la carte graphique. Laissez « Automatique », sauf si les streams avec un écran virtuel saccadent ou restent noirs.",
     "back_button_timeout": "Délai d'émulation du bouton Home/Guide",
     "back_button_timeout_desc": "Si le bouton Précédent/Sélection est enfoncé pour le nombre spécifié de millisecondes, un bouton Accueil/Guide est émulé. Si défini à une valeur < 0 (par défaut), maintenir le bouton Retour/Sélectionner n'émulera pas le bouton Accueil/Guide.",
     "background_mode": "Mode de jeu en arrière-plan",

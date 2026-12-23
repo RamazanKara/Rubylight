@@ -201,6 +201,40 @@ pub(crate) fn configured_render_adapter(config: &Config) -> Option<RenderAdapter
     display::configured_render_adapter_with(config, render_adapter)
 }
 
+fn cards(gpus: &[capture::Gpu]) -> Vec<display_swap_chain::Card> {
+    let card = |gpu: &capture::Gpu| display_swap_chain::Card {
+        name: gpu.name.clone(),
+        vendor: gpu.vendor,
+        device: gpu.device,
+        luid: gpu.luid,
+    };
+    gpus.iter().map(card).collect()
+}
+
+/// What the swap chain of a virtual display follows from (`virtual_display_d3d12`).
+pub(crate) fn swap_chain_options(config: &Config) -> display::SwapChainOptions {
+    display::SwapChainOptions {
+        choice: display_swap_chain::Choice::of(config),
+        cards: display::CardList::new(|| match capture::gpus() {
+            Ok(gpus) => cards(&gpus),
+            Err(error) => {
+                tracing::warn!(error = %format!("{error:#}"), "the graphics cards could not be listed for the virtual display's swap chain");
+                Vec::new()
+            }
+        }),
+    }
+}
+
+/// What Automatic does with a virtual display on this PC, for the settings page: `driver` is
+/// whether the display driver offers the D3D12 copy queue.
+pub fn automatic_swap_chain(config: &Config, gpus: &[capture::Gpu], driver: bool) -> String {
+    let [name, pnp_id] = ["adapter_name", "adapter_pnp_id"].map(|key| config.get(key, ""));
+    let pinned = capture::render_gpu(gpus, name, pnp_id).ok().flatten();
+    let cards = cards(gpus);
+    let card = display_swap_chain::rendering(&cards, pinned.map(|gpu| gpu.luid));
+    display::automatic_swap_chain(driver, card).sentence()
+}
+
 /// The console warning a chosen GPU that is gone after a driver restart sets.
 const RENDER_GPU_WARNING: &str = "display_render_gpu";
 

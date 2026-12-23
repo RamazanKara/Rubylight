@@ -298,7 +298,7 @@ pub fn activate(
         joins: false,
         mode_list_mhz: config.fps_millihz(),
         skip_hotplug_settle: false,
-        swap_chain: butterpollo_media_policy::display_swap_chain::Choice::of(&device_config),
+        swap_chain: crate::win_bridge::swap_chain_options(&device_config),
         screens: None,
     };
     // Read while the display is not there yet: Windows can recall a saved layout

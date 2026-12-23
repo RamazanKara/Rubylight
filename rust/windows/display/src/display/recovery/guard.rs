@@ -754,7 +754,7 @@ impl Guard {
     /// for a physical display.
     pub fn swap_chain(&self) -> Option<butterpollo_media_policy::display_swap_chain::Decision> {
         let display = self.virtual_display.as_ref()?;
-        Some(*crate::lock_unpoisoned(display).swap_chain())
+        Some(crate::lock_unpoisoned(display).swap_chain().clone())
     }
     /// Forward the display driver's queued log lines, for a first-frame
     /// failure that the host could not explain from its own log.

@@ -125,12 +125,12 @@ IddCx 1.11 stub (`fetch-iddcx.ps1`, pinned WDK `10.0.28000.2526`) and probes
   because the IddCx 1.11 D3D12 copy-queue path slows 4K HDR colour conversion and encoding on
   some GPUs (such as RX 9070 XT on Adrenalin 26.11.2, #256).
 - **Opt-in D3D12 Copy Engine (Windows 11 24H2+, IddCx 1.11):** enabled per monitor when the
-  host passes `ADD_FLAG_D3D12` (`virtual_display_d3d12`, off by default:
-  `rust/core/media-policy/src/display_swap_chain.rs`), or globally via `RLVD_FORCE_D3D12=1`,
-  unless `RLVD_FORCE_D3D11=1` is set. A monitor keeps its path for as long as it exists: to change
-  it, the host removes the monitor and adds it again. Acquires D3D12 swap-chain buffers via
-  `IddCxSwapChainReleaseAndAcquireBuffer2` and copies them into the shared frame ring on a
-  dedicated **D3D12 Copy Engine queue** (`driver/src/copier.rs`, `D3D12_COMMAND_LIST_TYPE_COPY`,
+  host passes `ADD_FLAG_D3D12` (`virtual_display_d3d12`, which on Automatic turns it on for known
+  RDNA 3 cards: `rust/core/media-policy/src/display_swap_chain.rs`), or globally via
+  `RLVD_FORCE_D3D12=1`, unless `RLVD_FORCE_D3D11=1` is set. A monitor keeps its path for as long as
+  it exists: to change it, the host removes the monitor and adds it again. Acquires D3D12
+  swap-chain buffers via `IddCxSwapChainReleaseAndAcquireBuffer2` and copies them into the shared
+  frame ring on a dedicated **D3D12 Copy Engine queue** (`driver/src/copier.rs`, `D3D12_COMMAND_LIST_TYPE_COPY`,
   requesting `GLOBAL_REALTIME` with `HIGH` fallback, 8 pooled command lists, zero resource
   barriers). Because the copy runs on the hardware SDMA/copy engine rather than the 3D shader
   queue, it can reduce contention under 99% GPU load on RDNA 3 GPUs.

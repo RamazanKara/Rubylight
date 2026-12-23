@@ -705,7 +705,7 @@
     "amd_realtime_gpu_priority": "Ưu tiên GPU thời gian thực",
     "amd_realtime_gpu_priority_desc": "Yêu cầu mức ưu tiên tiến trình WDDM thời gian thực và hàng đợi D3D12/Vulkan thời gian thực toàn cục trên GPU AMD. Mặc định tắt (ưu tiên cao).",
     "virtual_display_d3d12": "Hàng đợi sao chép D3D12 cho màn hình ảo",
-    "virtual_display_d3d12_desc": "Có thể giữ luồng mượt hơn khi trò chơi dùng hết card đồ họa. Với trò chơi nhẹ hơn và trên màn hình nền, mỗi hình mất thêm tối đa nửa mili giây, với 4K HDR là khoảng một.",
+    "virtual_display_d3d12_desc": "Giữ luồng mượt hơn khi trò chơi dùng hết card đồ họa. Cứ để “Tự động”, trừ khi luồng qua màn hình ảo bị giật hoặc vẫn đen.",
     "back_button_timeout": "Thời gian chờ cho nút Home/Hướng dẫn",
     "back_button_timeout_desc": "Nếu nút Back/Select được giữ nhấn trong số mili giây đã chỉ định, thao tác nhấn nút Home/Guide sẽ được mô phỏng. Nếu giá trị được đặt nhỏ hơn 0 (mặc định), việc giữ nút Back/Select sẽ không mô phỏng thao tác nhấn nút Home/Guide.",
     "background_mode": "Chế độ chơi trò chơi trong nền",

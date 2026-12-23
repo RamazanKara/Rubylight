@@ -27,6 +27,8 @@
   let query = $state('');
   /** What both services are asked for: the name once nobody types any more. */
   let wanted = $state('');
+  /** Counts Enter: it asks again even for the same name, after a failed search for example. */
+  let asked = $state(0);
   let results = $state<CoverCandidate[] | null>(null);
   let searchedFor = $state('');
   let searching = $state(false);
@@ -59,6 +61,7 @@
     return () => clearTimeout(timer);
   });
   $effect(() => {
+    void asked;
     if (open) void search(wanted);
   });
   $effect(() => () => controller?.abort());
@@ -137,7 +140,7 @@
 
   function remove() {
     chosen = null;
-    // Desktop goes back to the picture Rubylight brings, which other clients still show.
+    // Not saved yet: back to the picture Rubylight brings, which other clients still show for Desktop.
     draft.setCover(savedPath ? '' : (draft.saved['image-path'] ?? ''));
   }
 </script>
@@ -221,11 +224,12 @@
             if (event.key === 'Enter') {
               event.preventDefault();
               wanted = query.trim();
+              asked += 1;
             }
           }}
         />
       </Field>
-      <SteamGridCovers query={wanted} {steam} {storing} onchoose={choose} />
+      <SteamGridCovers query={wanted} {asked} {steam} {storing} onchoose={choose} />
       <section class="service" aria-label="IGDB">
         <p class="muted change">Covers from IGDB, found through LizardByte’s GameDB.</p>
         <div aria-live="polite">

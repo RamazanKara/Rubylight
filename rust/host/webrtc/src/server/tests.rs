@@ -990,3 +990,28 @@ async fn socket_permit_spans_upgraded_websocket_and_dropping_running_closes_it()
     assert!(matches!(got_close, Some(0x8) | None));
     drop(ws3);
 }
+
+#[test]
+fn a_page_draws_desktop_itself_and_gets_only_covers_of_an_apps_own() {
+    let f = Fixture::new();
+    let h = f.host.clone();
+    let assets = h.assets.parent().unwrap().to_owned();
+    for name in ["desktop.png", "mine.png"] {
+        std::fs::write(
+            assets.join(name),
+            [b"\x89PNG\r\n\x1a\n", name.as_bytes()].concat(),
+        )
+        .unwrap();
+    }
+    *h.apps.write().unwrap() = [("Desktop", "desktop.png"), ("Dota 2", "mine.png")]
+        .map(|(name, image)| {
+            serde_json::from_value(json!({"name": name, "image-path": image})).unwrap()
+        })
+        .into();
+    let offered = app_list(&h);
+    let of = |title: &str| offered.iter().find(|app| app.title == title).unwrap();
+    assert!(!of("Desktop").artwork_available);
+    assert!(artwork(&h, &of("Desktop").id).is_none());
+    assert!(of("Dota 2").artwork_available);
+    assert_eq!(artwork(&h, &of("Dota 2").id).unwrap().0, "image/png");
+}

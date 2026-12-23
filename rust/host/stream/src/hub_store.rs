@@ -649,6 +649,19 @@ mod tests {
         assert_eq!(p1.covers[0].mime, "image/png");
         let rev1 = p1.snapshot_revision;
 
+        // The picture Desktop starts with is Rubylight's own: a device draws that tile itself.
+        std::fs::copy(&cover_path, dir.join("desktop.png")).unwrap();
+        let mut desktop = App::desktop();
+        desktop
+            .extra
+            .insert("image-path".into(), "desktop.png".into());
+        assert!(store.read_cover_for_app(&desktop, &dir, None).is_none());
+        let with_desktop = [apps[0].clone(), desktop];
+        let p = store
+            .project(&with_desktop, &dir, &client, false, false)
+            .unwrap();
+        assert_eq!(p.covers.len(), 1);
+
         // Second call hits cover cache and keeps exact snapshot_revision.
         let p2 = store.project(&apps, &dir, &client, false, false).unwrap();
         assert_eq!(p2.snapshot_revision, rev1);

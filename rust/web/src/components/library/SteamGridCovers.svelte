@@ -14,12 +14,15 @@
 
   let {
     query,
+    asked,
     steam,
     storing,
     onchoose,
   }: {
     /** The name to look for. */
     query: string;
+    /** Changes when somebody asks again for the same name. */
+    asked: number;
     /** The app's Steam game, while the name is still the app's own. */
     steam?: number;
     storing: string;
@@ -41,6 +44,7 @@
   let latest = 0;
 
   $effect(() => {
+    void asked;
     void search(query, steam);
     return () => void latest++;
   });

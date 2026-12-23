@@ -335,17 +335,19 @@ mod cover_tests {
         std::fs::create_dir_all(&assets).unwrap();
         let png = b"\x89PNG\r\n\x1a\n0000";
         std::fs::write(assets.join("box.png"), png).unwrap();
-        std::fs::write(assets.join("dota.png"), png).unwrap();
+        std::fs::write(assets.join("desktop.png"), png).unwrap();
+        std::fs::write(assets.join("dota.png"), b"\x89PNG\r\n\x1a\n1111").unwrap();
         let app = |image: &str| -> App {
             serde_json::from_value(serde_json::json!({"name": "Dota 2", "image-path": image}))
                 .unwrap()
         };
         let own = cover_fingerprint(&app("dota.png"), &assets);
-        // None, a missing file and a file that isn't an image all end at the placeholder.
-        let none = [app(""), app("gone.png"), app("notes.txt")]
-            .map(|app| cover_fingerprint(&app, &assets));
+        // None, a missing file and a file that isn't an image all end at the placeholder. The
+        // picture Desktop starts with is Rubylight's own.
+        let none = ["", "gone.png", "notes.txt", "desktop.png"]
+            .map(|image| cover_fingerprint(&app(image), &assets));
         let _ = std::fs::remove_dir_all(&assets);
         assert!(own.unwrap().contains("dota.png"));
-        assert_eq!(none, [None, None, None]);
+        assert_eq!(none, [None, None, None, None]);
     }
 }

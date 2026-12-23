@@ -1031,21 +1031,36 @@ mod tests {
         // A device that may use controllers: without the permission no pad is asked for at all.
         let launch = f.launch(f.client(u32::MAX), Role::Stream);
         let raised = std::cell::Cell::new(0);
+        let wait = Duration::from_secs(5);
         let prepare = || {
-            prepare_with_timeout(&f.host, &launch, "0:1:0:0", Duration::from_secs(5), || {
+            prepare_with_timeout(&f.host, &launch, "0:1:0:0", wait, || {
                 raised.set(raised.get() + 1);
                 // Stopped before a controller is sent: they plug nothing in on this PC.
                 assert!(f.host.controller_sessions.evict(&key(&launch)));
             })
         };
-        assert!(prepare().is_err(), "stopped pads are never ready");
+        // Any other error would end the launch before its controllers.
+        let ends_not_ready = || {
+            let error = prepare().err().expect("stopped pads are never ready");
+            let error = error.to_string();
+            assert!(
+                error.starts_with("Controller setup has not finished"),
+                "{error}"
+            );
+        };
+        let began = Instant::now();
+        ends_not_ready();
+        assert!(
+            began.elapsed() < wait,
+            "raised only after the wait for them"
+        );
         assert_eq!(raised.get(), 1);
         // The ones a reconnect finds are plugged in already.
         let config = crate::stream::effective_config(&f.host, &launch).unwrap();
         let parked = acquire_for(&f.host, &launch, &config).unwrap();
         parked.request_stop();
         drop(parked);
-        assert!(prepare().is_err());
+        ends_not_ready();
         assert_eq!(raised.get(), 1);
     }
 

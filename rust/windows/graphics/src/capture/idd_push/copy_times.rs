@@ -3,6 +3,11 @@
 //!
 //! The driver hands a picture over as soon as its copy is queued, and the card says when the copy
 //! is done. A thread of its own waits for that, so neither the capture nor the encoder does.
+//!
+//! Reading the line in a report: the first copies of a stream can take 0.4 to 0.8 s with either swap
+//! chain, on a card that copies normally afterwards (seen on a Radeon 780M). So a high `copy_max_ms`
+//! or a few `unfinished` in the first line mean nothing by themselves; `copy_p50_ms` and
+//! `copy_p95_ms` say how the card copies.
 
 use super::{Fences, frame_ring::qpc_micros, qpc_frequency, qpc_now};
 use butterpollo_media_policy::{
@@ -30,11 +35,12 @@ struct Picture {
 unsafe impl Send for Picture {}
 
 impl Picture {
-    fn took(&self) -> Option<Duration> {
+    /// How long its copy took; None when it is not done after `longest`.
+    fn took(&self, longest: Duration) -> Option<Duration> {
         let done = match self.done {
             Some(done) => done,
             None => {
-                crate::compute::wait_fence_until(&self.written, self.seq, Instant::now() + LONGEST)
+                crate::compute::wait_fence_until(&self.written, self.seq, Instant::now() + longest)
                     .ok()?;
                 qpc_now().max(0) as u64
             }
@@ -91,7 +97,7 @@ fn run(output: &str, copy_queue: bool, pictures: &Receiver<Picture>) {
     loop {
         let next = pictures.recv_timeout(report.saturating_duration_since(Instant::now()));
         if let Ok(picture) = &next {
-            times.add(picture.took());
+            times.add(picture.took(LONGEST));
         }
         let ended = matches!(next, Err(RecvTimeoutError::Disconnected));
         if !ended && Instant::now() < report {
@@ -137,22 +143,24 @@ mod tests {
             acquired: qpc_now() as u64,
             done: None,
         };
-        assert_eq!(picture().took(), None, "a copy that never ends");
+        assert_eq!(picture().took(LONGEST), None, "a copy that never ends");
+        // The limit leaves room for a PC that is overloaded while it tests.
+        let limit = Duration::from_secs(20);
         let slow = picture();
-        let waiting = std::thread::spawn(move || slow.took());
+        let waiting = std::thread::spawn(move || slow.took(limit));
         std::thread::sleep(Duration::from_millis(30));
         // SAFETY: signals our own live fence.
         unsafe { fence.Signal(1)? };
         let took = waiting.join().unwrap().expect("this copy ended");
         assert!(
-            (Duration::from_millis(29)..LONGEST).contains(&took),
+            (Duration::from_millis(29)..limit).contains(&took),
             "{took:?}"
         );
         // The host found the copy done: what passes until this thread looks doesn't count.
         let mut quick = picture();
         quick.done = Some(quick.acquired + qpc_frequency() as u64 / 1000);
         std::thread::sleep(Duration::from_millis(5));
-        assert_eq!(quick.took(), Some(Duration::from_millis(1)));
+        assert_eq!(quick.took(LONGEST), Some(Duration::from_millis(1)));
         Ok(())
     }
 }

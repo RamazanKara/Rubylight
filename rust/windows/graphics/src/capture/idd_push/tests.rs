@@ -214,6 +214,16 @@ fn fence_startup_failure_distinguishes_missing_pixels_from_failed_handoff() {
         check(FENCE_HANDOFF_TIMEOUT, acquired),
         Some("could not publish acquired frames")
     );
+    // Copies that hang send the display back to D3D11. A display that shows nothing, or a ring
+    // that does not open, says nothing about them.
+    assert!(copy_hangs("could not publish acquired frames"));
+    for other in [
+        "did not deliver a frame",
+        "could not open shared resources",
+        "shared resources stopped opening",
+    ] {
+        assert!(!copy_hangs(other), "{other}");
+    }
     assert_eq!(
         check(FIRST_FRAME_TIMEOUT, idle),
         Some("did not deliver a frame")
@@ -249,6 +259,7 @@ fn failed_fence_ordering_and_stalled_queues_report_failure() {
         (true, false, "lost GPU ordering"),
         (false, true, "compute queue cannot be reused"),
     ] {
+        assert!(copy_hangs(reason), "{reason}");
         assert_eq!(
             fence_failure_reason(
                 ring::STATUS_STREAMING,

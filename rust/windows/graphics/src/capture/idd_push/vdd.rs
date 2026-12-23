@@ -1,5 +1,6 @@
 //! Decoupled Rubylight virtual display driver bridge and WUDFHost handle duplicator.
 use anyhow::{Context, Result};
+use butterpollo_media_policy::display_swap_chain::Event;
 use rubylight_vdisplay_proto::control::{
     MonitorStatus, SetFenceRingRequest, SetHardwareCursorRequest,
 };
@@ -30,6 +31,9 @@ pub trait VddControl: Send + Sync {
     fn clear_frame_ring_generation(&self, session_id: u64, generation: u32) -> Result<()>;
     fn set_hardware_cursor(&self, request: &SetHardwareCursorRequest) -> Result<()>;
     fn clear_hardware_cursor(&self, session_id: u64, generation: u32) -> Result<()>;
+    /// Trouble with the pictures of the display created as `registration`
+    /// ([`VddOwned::registration`]), which can send it back to the D3D11 swap chain.
+    fn report(&self, registration: u64, event: Event);
 }
 
 /// Lookup and driver control bridge supplied by `rust/host` (backed by `butterpollo-win-display`).

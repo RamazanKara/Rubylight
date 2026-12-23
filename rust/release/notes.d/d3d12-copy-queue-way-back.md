@@ -1,0 +1,2 @@
+# D3D12 copy queue for virtual displays
+- **The D3D12 copy queue for virtual displays goes back to D3D11 by itself.** If a virtual display stays black with it (**Settings → Display → Streamed display**, off by default), if its copies stop, or if the graphics card is reset twice, Rubylight creates that display again with D3D11 and keeps D3D11 for it until Rubylight restarts. While the setting is on, the console says which one a stream uses and why.

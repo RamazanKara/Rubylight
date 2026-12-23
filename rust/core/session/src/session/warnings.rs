@@ -25,6 +25,8 @@ pub struct Warnings {
     /// A bit per present code's hash: clearing an absent code, as per-frame
     /// recovery paths do on a healthy stream, takes no lock.
     pub(super) present: AtomicU64,
+    /// What the console's stream details say beside the figures, by code: nothing is wrong.
+    notes: std::sync::Mutex<BTreeMap<String, String>>,
 }
 pub(super) fn warning_bit(code: &str) -> u64 {
     let hash = code.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
@@ -70,6 +72,24 @@ impl Warnings {
             self.present
                 .store(warning_bits(&entries), Ordering::Release);
         }
+    }
+    /// Says `message` in the stream's details, or takes it back.
+    pub fn note(&self, code: &str, message: Option<String>) {
+        let mut notes = self.notes.lock().unwrap();
+        match message {
+            Some(message) => notes.insert(code.into(), message),
+            None => notes.remove(code),
+        };
+    }
+    pub fn notes(&self) -> Vec<Warning> {
+        let notes = self.notes.lock().unwrap();
+        notes
+            .iter()
+            .map(|(code, message)| Warning {
+                code: code.clone(),
+                message: message.clone(),
+            })
+            .collect()
     }
     pub fn snapshot(&self) -> Vec<Warning> {
         let now = Instant::now();

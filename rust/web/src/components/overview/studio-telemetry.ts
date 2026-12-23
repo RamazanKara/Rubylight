@@ -319,6 +319,7 @@ export function diagnosticsText(stream: StreamSession, game: string | null): str
   if (rtt !== undefined) lines.push(`Network: ${shortMs(rtt)} ms RTT${jitter !== undefined ? `, ${shortMs(jitter)} ms jitter` : ''}`);
   const link = stream.link_rate;
   if (link && link.state !== 'off') lines.push(`Network bitrate control: ${link.state}, ceiling ${(link.ceiling_kbps / 1000).toFixed(1)} Mbps`);
+  for (const note of stream.notes ?? []) lines.push(`Note: ${note.message}`);
   for (const warning of stream.warnings ?? []) lines.push(`Warning: ${warning.message}`);
   const state = streamHealth(stream);
   lines.push(`Health: ${state.label}. ${state.cause}`);

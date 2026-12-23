@@ -37,6 +37,10 @@ impl Retained {
             .as_mut()
             .map_or(Ok(false), |guard| guard.switch_hdr(requested))
     }
+    /// [`Guard::swap_chain`] for this lease's display.
+    pub fn swap_chain(&self) -> Option<butterpollo_media_policy::display_swap_chain::Decision> {
+        crate::lock_unpoisoned(&self.guard).as_ref()?.swap_chain()
+    }
     pub fn current_output(&self) -> String {
         crate::lock_unpoisoned(&self.guard)
             .as_ref()

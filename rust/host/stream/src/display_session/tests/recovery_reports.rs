@@ -144,6 +144,37 @@ fn a_recovered_display_mode_is_reported_on_the_card_of_the_launch_using_it() {
     assert!(codes(&third).is_empty());
 }
 #[test]
+fn the_swap_chain_is_a_note_and_going_back_to_d3d11_a_warning() {
+    use butterpollo_media_policy::display_swap_chain::{Decision, Trouble, Why};
+    let first = Arc::new(Warnings::default());
+    let report = ModeReport::new(first.clone(), (None, None, None), 60_000);
+    report.swap_chain(None);
+    assert!(first.notes().is_empty(), "a physical display has none");
+    report.swap_chain(Some(Decision {
+        d3d12: false,
+        why: Why::SetOff,
+    }));
+    assert!(first.notes().is_empty(), "off is as it always was");
+    let on = Decision {
+        d3d12: true,
+        why: Why::SetOn,
+    };
+    report.swap_chain(Some(on));
+    assert_eq!(first.notes()[0].message, on.sentence());
+    assert!(codes(&first).is_empty());
+    // The next launch on the same display reads it on its own card.
+    let next = Arc::new(Warnings::default());
+    report.attach(next.clone());
+    assert_eq!(next.notes(), first.notes());
+    report.swap_chain(Some(Decision {
+        d3d12: false,
+        why: Why::Trouble(Trouble::NoPicture),
+    }));
+    assert_eq!(codes(&next), ["display_swap_chain"]);
+    assert_eq!(next.snapshot()[0].message, Trouble::NoPicture.warning());
+    assert!(next.notes().is_empty(), "said once");
+}
+#[test]
 fn a_refused_primary_restore_stays_on_the_card_until_the_display_has_it_again() {
     let warnings = Arc::new(Warnings::default());
     let report = ModeReport::new(warnings.clone(), (None, None, None), 60_000);

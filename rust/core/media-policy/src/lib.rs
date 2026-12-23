@@ -146,6 +146,7 @@ pub mod congestion;
 pub mod display_caps;
 pub mod display_policy;
 pub mod display_session_machine;
+pub mod display_swap_chain;
 pub mod dovi;
 pub mod dvr;
 pub mod edid;

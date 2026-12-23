@@ -31,6 +31,7 @@ const PLACES = [
   'core/session/src/library', 'core/session/src/invites.rs', 'core/session/src/nucleus', 'core/session/src/wake',
   'core/session/src/steam/accounts/switch.rs', 'core/session/src/workstation', 'core/session/src/session_state.rs', 'core/session/src/hub_sync.rs',
   'core/media-policy/src/nvidia_component.rs', 'core/media-policy/src/encoder_gpu.rs', 'core/media-policy/src/radeon_profile.rs',
+  'core/media-policy/src/display_swap_chain.rs',
 ];
 /** Where the warnings under a stream and on the start page are raised, beside texts for logs and other apps. */
 const WARNINGS = [

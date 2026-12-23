@@ -129,6 +129,16 @@ impl FenceScope {
     }
 }
 
+const QUEUE_STUCK: &str = "compute queue cannot be reused";
+const ORDERING_LOST: &str = "lost GPU ordering";
+const NOT_PUBLISHED: &str = "could not publish acquired frames";
+
+/// Whether a [`fence_failure_reason`] says that the driver's copies, or the reads that wait for
+/// them, do not finish.
+pub(super) fn copy_hangs(reason: &str) -> bool {
+    [QUEUE_STUCK, ORDERING_LOST, NOT_PUBLISHED].contains(&reason)
+}
+
 pub(super) fn fence_failure_reason(
     status: u32,
     started: bool,
@@ -138,10 +148,10 @@ pub(super) fn fence_failure_reason(
     queue_stuck: bool,
 ) -> Option<&'static str> {
     if queue_stuck {
-        return Some("compute queue cannot be reused");
+        return Some(QUEUE_STUCK);
     }
     if ordering_failed {
-        return Some("lost GPU ordering");
+        return Some(ORDERING_LOST);
     }
     if status == ring::STATUS_OPEN_FAILED {
         return Some(if started {
@@ -153,7 +163,7 @@ pub(super) fn fence_failure_reason(
     // Shape changes and device/adapter loss follow their existing recovery paths.
     if !started && matches!(status, ring::STATUS_WAITING | ring::STATUS_STREAMING) {
         if elapsed >= FENCE_HANDOFF_TIMEOUT && counters.acquired > 0 && counters.pushed == 0 {
-            return Some("could not publish acquired frames");
+            return Some(NOT_PUBLISHED);
         }
         if elapsed >= FIRST_FRAME_TIMEOUT {
             return Some("did not deliver a frame");

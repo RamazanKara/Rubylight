@@ -1,7 +1,7 @@
 //! Cross-crate platform wiring bridging graphics, display, and I/O leaf crates in `rust/host`.
 use anyhow::Result;
 use butterpollo_config::config::Config;
-use butterpollo_media_policy::{WarningSink, rtsp::Negotiated};
+use butterpollo_media_policy::{WarningSink, display_swap_chain, rtsp::Negotiated};
 use butterpollo_session::session::Warnings;
 use butterpollo_win_display::{
     display::{
@@ -122,6 +122,9 @@ impl VddControl for HostVddControl {
     }
     fn clear_hardware_cursor(&self, session_id: u64, generation: u32) -> Result<()> {
         self.0.clear_hardware_cursor(session_id, generation)
+    }
+    fn report(&self, registration: u64, event: display_swap_chain::Event) {
+        display::report_swap_chain(registration, event);
     }
 }
 

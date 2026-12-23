@@ -461,7 +461,7 @@ impl Prepared {
                 config,
                 client_display,
             ),
-            d3d12_swap_chain: config.boolean("virtual_display_d3d12", false),
+            swap_chain: butterpollo_media_policy::display_swap_chain::Choice::of(config),
             screens,
         };
         let original = if virtual_mode && retained.is_none() && launch.role == Role::Stream {
@@ -616,6 +616,10 @@ impl Prepared {
         if virtual_mode && shares {
             mode_report = mode_report.shared();
         }
+        mode_report.swap_chain(match &retained {
+            Some(retained) => retained.swap_chain(),
+            None => display.as_ref().and_then(Guard::swap_chain),
+        });
         let applied = applied_mode(&output);
         if let Some(wanted) = joined_hdr_mismatch(
             leaves_display,

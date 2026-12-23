@@ -192,6 +192,7 @@
               {health.cause}{#if health.level === 'attention'}{' '}<a href="/help" use:link>Get help</a>{/if}
             {/if}
           </p>
+          {#each lead.notes ?? [] as note (note.code)}<p data-note={note.code}>{note.message}</p>{/each}
         </div>
         {@render copyButton()}
       </div>

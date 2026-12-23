@@ -447,6 +447,7 @@ impl<P, A> Session<P, A> {
         // Beside the macro: one more key passes `json!`'s recursion limit.
         session["chroma"] = self.config.chroma().into();
         session["bit_depth"] = self.config.bit_depth().into();
+        session["notes"] = serde_json::to_value(self.launch.warnings.notes()).unwrap();
         session["last_input_ms_ago"] = serde_json::to_value(self.last_input_ms_ago()).unwrap();
         session
     }

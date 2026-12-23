@@ -151,10 +151,9 @@ pub struct VirtualOptions {
     /// settings finish: the caller is about to apply `Arrangement::Exclusive`,
     /// which disables every physical monitor immediately afterward.
     pub skip_hotplug_settle: bool,
-    /// Opt this virtual display into the Windows 11 24H2+ IddCx 1.11 D3D12
-    /// Copy Engine swap chain (`ADD_FLAG_D3D12`). False uses the default
-    /// IddCx 1.10 D3D11 swap chain.
-    pub d3d12_swap_chain: bool,
+    /// The D3D11 swap chain, or the Windows 11 24H2+ IddCx 1.11 D3D12 copy queue
+    /// (`ADD_FLAG_D3D12`).
+    pub swap_chain: butterpollo_media_policy::display_swap_chain::Choice,
     /// Both screens of a foldable whose stream this display serves. Created at one of them, it
     /// lists the other size too, if the driver can ([`rubylight_vdd::second_size_supported`]).
     pub screens: Option<[(u32, u32); 2]>,
@@ -180,7 +179,7 @@ impl Default for VirtualOptions {
             joins: false,
             mode_list_mhz: 0,
             skip_hotplug_settle: false,
-            d3d12_swap_chain: false,
+            swap_chain: Default::default(),
             screens: None,
         }
     }

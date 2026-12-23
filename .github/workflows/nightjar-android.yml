@@ -403,12 +403,13 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
       # Robolectric downloads the Android images its tests name, ten jars of 1.3 GB. Not cached: that was
       # an eighth of GitHub's cache limit to save a download. Google's mirror has no rate limit for runners.
+      # Groups apart: each of a shard's three groups runs even when another one has a failure, so one round shows all.
       - name: Run the unit tests
         env:
           NIGHTJAR_ROBOLECTRIC_MIRROR: '1'
         run: >-
           bash scripts/ci-gradle.sh --no-daemon --build-cache --max-workers=4
-          -PtestShard=${{ matrix.shard }}/4 :app:testDebugUnitTest
+          -PtestShard=${{ matrix.shard }}/4 -PunitTestGroupsApart --continue :app:testDebugUnitTest
       # The log only names what failed. The reports have the messages.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()

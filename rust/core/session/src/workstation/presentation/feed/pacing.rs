@@ -87,13 +87,28 @@ pub struct Tick {
     pub service_time: Option<Duration>,
 }
 
+/// How long after an empty look a moving window is looked at again.
+const LOOK_AGAIN: Duration = Duration::from_millis(2);
+
+/// A moving window's picture that wasn't there yet when its turn began.
+struct Missed {
+    /// The rhythm from before the turn. The late picture still belongs to it.
+    before: Cadence,
+    look: Duration,
+    until: Duration,
+}
+
 pub(super) struct Pacing {
     pub(super) format: StreamFormat,
     governor: WorkstationGovernor,
     cadence: Cadence,
+    before: Cadence,
     origin: Instant,
     last_tick: Instant,
     last_attempt: Option<Duration>,
+    /// The last turn found a new picture, so the next one probably comes in time too.
+    moving: bool,
+    missed: Option<Missed>,
     activity: Activity,
     discontinuous: bool,
     service: Option<Duration>,
@@ -113,7 +128,10 @@ impl Pacing {
             origin,
             last_tick: origin,
             last_attempt: None,
+            moving: false,
+            missed: None,
             cadence: Cadence::default(),
+            before: Cadence::default(),
             activity: Activity::NONE,
             discontinuous: false,
             service: None,
@@ -158,6 +176,9 @@ impl Pacing {
         if pending {
             return self.poll_due.ok_or_else(unavailable);
         }
+        if let Some(missed) = &self.missed {
+            return self.origin.checked_add(missed.look).ok_or_else(unavailable);
+        }
         let now = self.last_tick - self.origin;
         let mut deadline = self
             .cadence
@@ -182,6 +203,17 @@ impl Pacing {
             return Ok(false);
         }
         let elapsed = self.last_tick - self.origin;
+        if self
+            .missed
+            .take_if(|missed| elapsed >= missed.until)
+            .is_some()
+        {
+            // The loop came back too late for another look. This is a turn of its own.
+            self.moving = false;
+        }
+        // This turn has its sample already.
+        let again = self.missed.is_some();
+        self.before = self.cadence.clone();
         if !self
             .cadence
             .started(
@@ -193,6 +225,15 @@ impl Pacing {
         {
             return Ok(false);
         }
+        if again {
+            return Ok(true);
+        }
+        // The cadence counts in whole FPS, so it can't say when a fractional turn began.
+        let turn = self
+            .last_attempt
+            .map(|last| last.saturating_add(self.format.interval()))
+            .filter(|turn| *turn <= elapsed);
+        self.last_attempt = self.cadence.last().max(turn);
         sample.activity = std::mem::take(&mut self.activity);
         sample.discontinuous = std::mem::take(&mut self.discontinuous);
         // Consume a completed measurement at most once. A missing sample
@@ -211,8 +252,52 @@ impl Pacing {
         // The deadline was computed from the preceding decision. A new
         // throttle or idle decision governs the *next* interval. Do not
         // discard the wakeup or sample by waiting a second interval here.
-        self.last_attempt = Some(elapsed);
         Ok(true)
+    }
+
+    /// The look that `begin` allowed is over. A window and this loop both run at some
+    /// 60 Hz, but not in step: without another look a picture that comes a moment late
+    /// waits for a whole turn, and the one after it is skipped.
+    fn looked(&mut self, found: bool) -> Result<(), CoordinatorError> {
+        let now = self.last_tick - self.origin;
+        let missed = self.missed.take();
+        if found {
+            self.moving = true;
+            // A fresh capture interrupts any period of unchanged content.
+            // Preserve a load decision unless we actually woke from idle.
+            let activity = Activity {
+                content_changed: true,
+                ..Activity::NONE
+            };
+            let wake = self
+                .governor
+                .wake(now, activity)
+                .map_err(|_| unavailable())?;
+            if self.decision.action == CaptureAction::SkipDuplicate {
+                self.decision = wake;
+            }
+            return Ok(());
+        }
+        if !self.moving || self.decision.action != CaptureAction::Encode {
+            self.moving = false;
+            return Ok(());
+        }
+        let until = missed
+            .as_ref()
+            .map_or(now + self.decision.active_period(), |missed| missed.until);
+        if now + LOOK_AGAIN >= until {
+            // It stopped moving. The turn is over like any other.
+            self.moving = false;
+            return Ok(());
+        }
+        let before = missed.map_or_else(|| self.before.clone(), |missed| missed.before);
+        self.cadence = before.clone();
+        self.missed = Some(Missed {
+            before,
+            look: now + LOOK_AGAIN,
+            until,
+        });
+        Ok(())
     }
 }
 
@@ -336,22 +421,8 @@ impl<S: WindowSource> Feed<S> {
         } else {
             (TickState::Idle, None)
         };
-        if !polling && state != TickState::Idle {
-            // A fresh capture interrupts any period of unchanged content.
-            // Preserve a load decision unless we actually woke from idle.
-            let wake = pacing
-                .governor
-                .wake(
-                    now - pacing.origin,
-                    Activity {
-                        content_changed: true,
-                        ..Activity::NONE
-                    },
-                )
-                .map_err(|_| unavailable())?;
-            if pacing.decision.action == CaptureAction::SkipDuplicate {
-                pacing.decision = wake;
-            }
+        if !polling {
+            pacing.looked(state != TickState::Idle)?;
         }
         Ok(Tick {
             state,
@@ -359,5 +430,80 @@ impl<S: WindowSource> Feed<S> {
             decision: pacing.decision,
             service_time,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MS: Duration = Duration::from_millis(1);
+
+    /// Lets a loop that wakes every millisecond look at a window which has a new picture
+    /// at each of `pictures`. Returns the times of its looks and of the pictures it took.
+    fn watch(pictures: &[Duration], length: Duration) -> (Vec<Duration>, Vec<Duration>) {
+        let origin = Instant::now();
+        let mut pacing = Pacing::new(StreamFormat::new(60_000, 5_000, false).unwrap(), origin);
+        let (mut next, mut looks, mut taken) = (0, Vec::new(), Vec::new());
+        let mut at = Duration::ZERO;
+        while at < length {
+            pacing.record(origin + at, Sample::default()).unwrap();
+            if pacing.begin(Sample::default()).unwrap() {
+                looks.push(at);
+                let there = pictures.partition_point(|picture| *picture <= at);
+                pacing.looked(there > next).unwrap();
+                if there > next {
+                    next = there;
+                    taken.push(at);
+                }
+            }
+            at += MS;
+        }
+        (looks, taken)
+    }
+
+    #[test]
+    fn a_picture_that_comes_a_moment_late_is_taken_at_once() {
+        // Every tenth comes 6 ms late, after its turn began.
+        let pictures: Vec<_> = (0..600)
+            .map(|n| MS * 16 * n + if n % 10 == 9 { MS * 6 } else { Duration::ZERO })
+            .collect();
+        let (looks, taken) = watch(&pictures, MS * 16 * 600);
+        let longest = taken.windows(2).map(|two| two[1] - two[0]).max().unwrap();
+        assert!(longest <= MS * 25, "{longest:?}");
+        assert!(taken.len() >= 570, "{}", taken.len());
+        assert!(looks.len() < 900, "{}", looks.len());
+    }
+
+    #[test]
+    fn a_late_loop_keeps_a_fractional_rate_and_never_exceeds_it() {
+        let format = StreamFormat::new(59_940, 5_000, false).unwrap();
+        let origin = Instant::now();
+        let mut pacing = Pacing::new(format, origin);
+        let mut turns = 0u32;
+        for late in [200, 1_500, 0, 900].into_iter().cycle() {
+            let now = pacing.due(false).unwrap() + Duration::from_micros(late);
+            if now - origin >= Duration::from_secs(100) {
+                break;
+            }
+            pacing.record(now, Sample::default()).unwrap();
+            assert!(pacing.begin(Sample::default()).unwrap());
+            pacing.looked(true).unwrap();
+            turns += 1;
+        }
+        assert!((5_985..=5_994).contains(&turns), "{turns}");
+    }
+
+    #[test]
+    fn a_window_that_stopped_is_soon_left_in_peace() {
+        let pictures: Vec<_> = (0..30).map(|n| MS * 17 * n).collect();
+        let (looks, taken) = watch(&pictures, Duration::from_secs(5));
+        assert_eq!(taken.len(), 30);
+        let moving = looks.partition_point(|look| look <= taken.last().unwrap());
+        assert!(moving <= 2 * 30, "{moving}");
+        // One turn of repeated looks, half a second of the usual 60 a second until it
+        // counts as idle, then four a second.
+        let after = looks.len() - moving;
+        assert!(after <= 9 + 31 + 17, "{after}");
     }
 }

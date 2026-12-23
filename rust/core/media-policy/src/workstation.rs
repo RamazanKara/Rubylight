@@ -195,6 +195,14 @@ pub struct Decision {
     pub reason: DecisionReason,
 }
 
+impl Decision {
+    /// The time between two pictures while something moves.
+    #[must_use]
+    pub fn active_period(&self) -> Duration {
+        Duration::from_nanos(1_000_000_000 / u64::from(self.target_fps.clamp(1, MAX_FPS)))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GovernorError {
     NonMonotonicTime { last: Duration, observed: Duration },

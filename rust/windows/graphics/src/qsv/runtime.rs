@@ -32,7 +32,6 @@ type QueryFn =
 type QueryIoFn =
     unsafe extern "C" fn(mfxSession, *mut mfxVideoParam, *mut mfxFrameAllocRequest) -> mfxStatus;
 type InitVideoFn = unsafe extern "C" fn(mfxSession, *mut mfxVideoParam) -> mfxStatus;
-type ResetFn = unsafe extern "C" fn(mfxSession, *mut mfxVideoParam) -> mfxStatus;
 type CloseVideoFn = unsafe extern "C" fn(mfxSession) -> mfxStatus;
 type EncodeFn = unsafe extern "C" fn(
     mfxSession,
@@ -56,7 +55,6 @@ pub(super) struct Runtime {
     pub(super) encode_query: QueryFn,
     pub(super) query_io: QueryIoFn,
     pub(super) encode_init: InitVideoFn,
-    pub(super) encode_reset: ResetFn,
     pub(super) encode_close: CloseVideoFn,
     pub(super) encode_frame: EncodeFn,
     pub(super) get_video_param: GetVideoParamFn,
@@ -186,8 +184,6 @@ impl Runtime {
             .ok_or_else(|| missing("MFXVideoENCODE_QueryIOSurf"))?;
         let encode_init = symbol::<InitVideoFn>(&library, b"MFXVideoENCODE_Init\0")
             .ok_or_else(|| missing("MFXVideoENCODE_Init"))?;
-        let encode_reset = symbol::<ResetFn>(&library, b"MFXVideoENCODE_Reset\0")
-            .ok_or_else(|| missing("MFXVideoENCODE_Reset"))?;
         let encode_close = symbol::<CloseVideoFn>(&library, b"MFXVideoENCODE_Close\0")
             .ok_or_else(|| missing("MFXVideoENCODE_Close"))?;
         let encode_frame = symbol::<EncodeFn>(&library, b"MFXVideoENCODE_EncodeFrameAsync\0")
@@ -208,7 +204,6 @@ impl Runtime {
             encode_query,
             query_io,
             encode_init,
-            encode_reset,
             encode_close,
             encode_frame,
             get_video_param,

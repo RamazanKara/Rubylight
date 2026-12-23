@@ -247,7 +247,7 @@ fn a_still_picture_is_encoded_again_from_the_same_texture() -> Result<()> {
 #[test]
 fn pictures_stay_on_the_card_when_a_new_rate_opens_the_encoder_again() -> Result<()> {
     let gpu = intel(&Device::warp_for_test()?, "rate");
-    behave(Mode::NoResetOption, Api::Vpl);
+    behave(Mode::Plain, Api::Vpl);
     let mut encoder = encoder(&gpu, &stream(1, false))?;
     encode(&mut encoder, &picture(&gpu, 0)?)?;
     encoder.session.change_bitrate(5_000)?;
@@ -262,16 +262,16 @@ fn pictures_stay_on_the_card_when_a_new_rate_opens_the_encoder_again() -> Result
     Ok(())
 }
 
-/// Each new rate is a keyframe, also where the driver takes it as it runs. So a game slower than the
+/// Each new rate is a new encoder and a keyframe. So a game slower than the
 /// stream gets no higher rate for its pictures, and small decreases wait for each other.
 #[test]
 fn no_bitrate_is_raised_for_a_slow_game_because_each_new_one_is_a_keyframe() -> Result<()> {
     use butterpollo_media_policy::encoder_backlog::BITRATE_INCREASE_MIN_INTERVAL;
     let warp = Device::warp_for_test()?;
-    for (codec, mode) in [(0, Mode::Plain), (1, Mode::Plain), (1, Mode::NoResetOption)] {
-        let case = format!("{codec} {mode:?}");
+    for codec in [0, 1] {
+        let case = format!("codec {codec}");
         let gpu = intel(&warp, &format!("raise {case}"));
-        behave(mode, Api::Vpl);
+        behave(Mode::Plain, Api::Vpl);
         let mut encoder = encoder(&gpu, &stream(codec, false))?;
         encode(&mut encoder, &picture(&gpu, 0)?)?;
         assert_eq!(encoder.raise_limit(), None, "{case}");

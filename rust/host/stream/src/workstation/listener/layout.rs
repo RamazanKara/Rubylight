@@ -83,7 +83,6 @@ pub(super) struct Streams<'a, S: WindowSource<Encoded = AccessUnit> + Send + 'st
 }
 
 /// What became of the streams after a look at the open windows.
-#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Arranged {
     /// There is a window to show.
     pub open: bool,
@@ -91,6 +90,8 @@ pub(super) struct Arranged {
     pub changed: bool,
     /// Viewers have to subscribe again.
     pub viewers_cleared: bool,
+    /// Why one of the listed windows did not open.
+    pub unopened: Option<Cause>,
 }
 
 impl<S: WindowSource<Encoded = AccessUnit> + Send + 'static> Streams<'_, S> {
@@ -102,23 +103,24 @@ impl<S: WindowSource<Encoded = AccessUnit> + Send + 'static> Streams<'_, S> {
         engine: &Engine<D>,
         m: &Attachment,
         apps: &[Application],
-        open: &impl Fn(&mut Live<D>, Application) -> Result<Feed<S>, Error>,
+        open: &impl Fn(&mut Live<D>, Application) -> Result<Feed<S>, Cause>,
     ) -> Result<Arranged, Error> {
         let before = self.ids.clone();
         let mut windows = BTreeMap::new();
-        open_windows(engine, m, apps, &before, &mut windows, open)?;
+        let mut unopened = open_windows(engine, m, apps, &before, &mut windows, open)?;
         if windows.is_empty() && !apps.iter().any(|app| before.contains(&app.id)) {
             return Ok(Arranged {
                 open: false,
                 changed: false,
                 viewers_cleared: false,
+                unopened,
             });
         }
         let mut feeds = Vec::with_capacity(self.workers.len());
         let stalled = drain_workers(self.workers, &mut feeds, self.ids, self.audience);
         windows.extend(std::mem::take(self.ids).into_iter().zip(feeds));
         if stalled {
-            open_windows(engine, m, apps, &[], &mut windows, open)?;
+            unopened = open_windows(engine, m, apps, &[], &mut windows, open)?;
         }
         for app in apps {
             if let Some(feed) = windows.remove(&app.id) {
@@ -143,6 +145,7 @@ impl<S: WindowSource<Encoded = AccessUnit> + Send + 'static> Streams<'_, S> {
             open: !self.workers.is_empty(),
             changed: changed || stalled,
             viewers_cleared,
+            unopened,
         })
     }
 
@@ -155,15 +158,16 @@ impl<S: WindowSource<Encoded = AccessUnit> + Send + 'static> Streams<'_, S> {
     }
 }
 
-/// Open the windows of `apps` that are neither in `streaming` nor in `windows` yet.
+/// Open the windows of `apps` that are neither in `streaming` nor in `windows` yet. Tells why one
+/// of them did not open.
 fn open_windows<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
     engine: &Engine<D>,
     m: &Attachment,
     apps: &[Application],
     streaming: &[u64],
     windows: &mut BTreeMap<u64, Feed<S>>,
-    open: &impl Fn(&mut Live<D>, Application) -> Result<Feed<S>, Error>,
-) -> Result<(), Error> {
+    open: &impl Fn(&mut Live<D>, Application) -> Result<Feed<S>, Cause>,
+) -> Result<Option<Cause>, Error> {
     let mut live = engine.live.lock().map_err(|_| Error::Unavailable)?;
     if !live
         .workstation()
@@ -171,6 +175,7 @@ fn open_windows<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
     {
         return Err(Error::Denied);
     }
+    let mut unopened = None;
     for &app in apps {
         if streaming.contains(&app.id) || windows.contains_key(&app.id) {
             continue;
@@ -179,15 +184,16 @@ fn open_windows<D: ChildDesktop, S: WindowSource<Encoded = AccessUnit>>(
             Ok(feed) => {
                 windows.insert(app.id, feed);
             }
-            Err(error) => {
-                tracing::debug!(app_id = app.id, ?error, "workstation window did not open");
+            Err(cause) => {
+                tracing::debug!(app_id = app.id, cause, "workstation window did not open");
                 if !session_healthy(&mut live, m) {
-                    return Err(error);
+                    return Err(Error::Unavailable);
                 }
+                unopened = Some(format!("window {} did not open, {cause}", app.id));
             }
         }
     }
-    Ok(())
+    Ok(unopened)
 }
 
 /// Refuse the waiting request and nothing else.

@@ -620,6 +620,36 @@ where
     )
 }
 
+/// Why a video request failed: the short answer for the device, and the cause for this PC's log.
+#[derive(Debug)]
+pub struct Refused {
+    pub answer: Error,
+    pub cause: String,
+}
+
+impl From<Error> for Refused {
+    fn from(answer: Error) -> Self {
+        Self {
+            answer,
+            cause: format!("{answer:?}"),
+        }
+    }
+}
+
+impl From<work_bind::Error> for Refused {
+    fn from(error: work_bind::Error) -> Self {
+        Error::from(error).into()
+    }
+}
+
+/// `step` is what this PC was doing when it failed.
+fn refused<E: std::fmt::Debug>(answer: Error, step: &'static str) -> impl FnOnce(E) -> Refused {
+    move |error| Refused {
+        answer,
+        cause: format!("{step}: {error:?}"),
+    }
+}
+
 /// Accept a video request on a paired attachment. Only host-selected feeds
 /// are eligible. On a failed reply retire every key without rolling back
 /// the revision floor or reviving the predecessor’s input path.
@@ -635,7 +665,7 @@ where
     P: WorkstationProvider,
     S: WindowSource<Encoded = AccessUnit>,
 {
-    subscribe_tls_unlocked(host, member, tls, record, feeds, send)
+    subscribe_tls_unlocked(host, member, tls, record, feeds, send).map_err(|refused| refused.answer)
 }
 
 /// Accept a video request while releasing the coordinator mutex across
@@ -649,7 +679,7 @@ pub fn subscribe_tls_unlocked<P, S, L>(
     record: &[u8],
     feeds: &mut [&mut Feed<S>],
     send: impl FnOnce(&[u8]) -> bool,
-) -> Result<Vec<Sender>, Error>
+) -> Result<Vec<Sender>, Refused>
 where
     P: WorkstationProvider,
     S: WindowSource<Encoded = AccessUnit>,
@@ -663,10 +693,10 @@ where
         window_end,
     } = binding.request()
     else {
-        return Err(Error::Invalid);
+        return Err(Error::Invalid.into());
     };
     if request.viewer != (member.role == Role::Viewer) {
-        return Err(Error::Denied);
+        return Err(Error::Denied.into());
     }
     let (mut senders, _) = subscribe_inner_unlocked(
         &mut lock,
@@ -735,6 +765,7 @@ where
         issue,
         |_| true,
     )
+    .map_err(|refused| refused.answer)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -752,7 +783,7 @@ pub(super) fn subscribe_inner_unlocked<P, S, L, T>(
         Option<&Topology>,
     ) -> Result<(Vec<Stream>, T), Error>,
     send: impl FnOnce(&T) -> bool,
-) -> Result<(Vec<Sender>, T), Error>
+) -> Result<(Vec<Sender>, T), Refused>
 where
     P: WorkstationProvider,
     S: WindowSource<Encoded = AccessUnit>,
@@ -760,23 +791,23 @@ where
 {
     request.validate()?;
     if request.viewer != (member.role == Role::Viewer) || (workspace && request.viewer) {
-        return Err(Error::Denied);
+        return Err(Error::Denied.into());
     }
     if feeds.is_empty() || feeds.len() > MAX_TRACKS {
-        return Err(Error::Invalid);
+        return Err(Error::Invalid.into());
     }
     let mut apps = Vec::new();
     for (i, feed) in feeds.iter().enumerate() {
         if workspace {
             let app = feed.saved_application.ok_or(Error::Denied)?;
             if &feed.surface.publisher != member {
-                return Err(Error::Denied);
+                return Err(Error::Denied.into());
             }
             if feeds[..i]
                 .iter()
                 .any(|other| other.saved_application.is_some_and(|a| a.id == app.id))
             {
-                return Err(Error::Conflict);
+                return Err(Error::Conflict.into());
             }
             apps.push(rubylight_wire::work_video::Application {
                 id: app.id,
@@ -787,7 +818,7 @@ where
             .iter()
             .any(|other| Arc::ptr_eq(&feed.surface.active, &other.surface.active))
         {
-            return Err(Error::Conflict);
+            return Err(Error::Conflict.into());
         }
     }
     let mut formats = Vec::with_capacity(feeds.len());
@@ -822,7 +853,7 @@ where
         for (index, (feed, format)) in feeds.iter_mut().zip(&formats).enumerate() {
             let receiver = feed
                 .subscribe_inner(&mut host, member, renewing_viewer)
-                .map_err(|_| Error::Denied)?;
+                .map_err(refused(Error::Denied, "joining the window"))?;
             tracks.push(format.track(receiver.window_key(), receiver.floor));
             senders.push(Sender {
                 receiver,
@@ -848,17 +879,20 @@ where
     let mut topology: Option<Topology> = None;
     if workspace {
         for (feed, format) in feeds.iter_mut().zip(&formats) {
-            let Ok(observed) = feed
+            let observed = feed
                 .source
                 .as_mut()
                 .ok_or(Error::Stale)?
-                .workspace_displays()
-            else {
-                feed.retire_locked(lock);
-                return Err(Error::Unavailable);
+                .workspace_displays();
+            let observed = match observed {
+                Ok(observed) => observed,
+                Err(error) => {
+                    feed.retire_locked(lock);
+                    return Err(refused(Error::Unavailable, "reading the displays")(error));
+                }
             };
             if topology.as_ref().is_some_and(|first| first != &observed) {
-                return Err(Error::Conflict);
+                return Err(Error::Conflict.into());
             }
             observed
                 .placement_display(
@@ -878,9 +912,9 @@ where
         .map_err(|_| Error::Unavailable)?;
     let (streams, invitation) = issue(id, &tracks, &apps, topology.as_ref())?;
     for feed in feeds.iter_mut() {
-        if feed.source.as_mut().ok_or(Error::Stale)?.recheck().is_err() {
+        if let Err(error) = feed.source.as_mut().ok_or(Error::Stale)?.recheck() {
             feed.retire_locked(lock);
-            return Err(Error::Unavailable);
+            return Err(refused(Error::Unavailable, "checking the window")(error));
         }
     }
 
@@ -888,14 +922,17 @@ where
         let mut host = lock.lock().map_err(|_| Error::Unavailable)?;
         check_subscription_route(&host, member.id, request.revision, connection.as_ref())?;
         for feed in feeds.iter_mut() {
-            feed.check_approval(&mut host).map_err(|_| Error::Denied)?;
+            feed.check_approval(&mut host)
+                .map_err(refused(Error::Denied, "checking the approval"))?;
         }
-        host.recheck_isolation().map_err(|_| Error::Unavailable)?;
-        host.check_live_grant().map_err(|_| Error::Denied)?;
+        host.recheck_isolation()
+            .map_err(refused(Error::Unavailable, "checking the isolation"))?;
+        host.check_live_grant()
+            .map_err(refused(Error::Denied, "checking the permission"))?;
         host.workstation()
             .ok_or(Error::Stale)?
             .validate_attachment(member)
-            .map_err(|_| Error::Denied)?;
+            .map_err(refused(Error::Denied, "checking the visit"))?;
         if member.role == Role::Control && host.window_input.is_some() {
             host.release_window_input()
                 .map_err(|_| Error::Unavailable)?;
@@ -941,7 +978,10 @@ where
         {
             route.invalidate_layout();
         }
-        return Err(Error::Unavailable);
+        return Err(Refused {
+            answer: Error::Unavailable,
+            cause: "the answer could not be sent".to_owned(),
+        });
     }
     Ok((senders, invitation))
 }

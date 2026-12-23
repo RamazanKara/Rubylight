@@ -71,23 +71,26 @@ fn open<D: ChildDesktop>(
     publisher: &Attachment,
     app: butterpollo_session::workstation::supervisor::Application,
     choices: Option<butterpollo_media_policy::workstation::UserChoices>,
-) -> Result<Feed<BoxedWindow>, Error> {
+) -> Result<Feed<BoxedWindow>, Cause> {
     if app.reopen.is_some() {
-        return Err(Error::Denied);
+        return Err("only its saved place is known".to_owned());
     }
     let Some(source) = services.test_window(app.id) else {
-        return Err(Error::Unavailable);
+        return Err("this test has no such window".to_owned());
     };
-    let format = source.stream_format().map_err(|_| Error::Unavailable)?;
-    let surface =
-        Surface::open(live, publisher, publisher.presentation).map_err(|_| Error::Unavailable)?;
+    let format = source
+        .stream_format()
+        .map_err(|error| format!("{error:?}"))?;
+    let surface = Surface::open(live, publisher, publisher.presentation)
+        .map_err(|error| format!("{error:?}"))?;
     let mut feed = Feed::paced(surface, BoxedWindow(source), format);
     let approved = services.clone();
     let owner = publisher.clone();
     feed.bind_provisioned_window(app.id, move || approved.can_stream(&owner, app.id))
-        .map_err(|_| Error::Denied)?;
+        .map_err(|error| format!("{error:?}"))?;
     if let Some(choices) = choices {
-        feed.set_choices(choices).map_err(|_| Error::Unavailable)?;
+        feed.set_choices(choices)
+            .map_err(|error| format!("{error:?}"))?;
     }
     Ok(feed)
 }

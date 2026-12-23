@@ -1688,10 +1688,8 @@ mod tests {
         }
         resume_tx.send(()).unwrap();
 
-        assert!(matches!(
-            handle.join().unwrap(),
-            Err(video::Error::Unavailable)
-        ));
+        let refused = handle.join().unwrap().err().expect("an unsent answer");
+        assert_eq!(refused.answer, video::Error::Unavailable);
         // Failed reply send must have invalidated the route's tracks while preserving revision floor.
         let guard = shared_host.lock().unwrap();
         assert!(!guard.allows_video_packet(&owner, (1, 1)));

@@ -2398,7 +2398,7 @@ class ValidationEvidence(unittest.TestCase):
 
             # Every stream left out on purpose, as for a run of the protocol checks alone.
             none = refusal('--skipped', 'h264', '--skipped', 'pyrowave-hdr-444')
-            self.assertIn('no end-to-end stream ran', none)
+            self.assertIn('no end-to-end stream left a result', none)
             self.assertNotIn('failed', none)
             self.assertIn('stream failed: pyrowave-hdr-444', refusal())
 

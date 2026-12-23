@@ -955,7 +955,7 @@ def cut_off_at_the_drivers(test, old, drivers):
                f'{record}, drivers {versions}, changed: {changed}')
     test.check(f'{label}: both devices are started', found.keys() == DEVICES.keys()
                and all(device['status'] == 'OK' for device in found.values()), found)
-    test.input(label, older_driver='gamepad' not in changed)
+    test.input(label, older_driver='gamepad' not in changed and not newer(old, '8.0.2'))
 
 
 def update(test, old_setup):

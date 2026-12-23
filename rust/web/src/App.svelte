@@ -195,7 +195,7 @@
 
   function openSwitcher(event: MouseEvent & { currentTarget: HTMLElement }) {
     menuOpen = pcOpen = false;
-    // Touched, the field opens in the button's place: a phone that streams this PC opens its keyboard
+    // Touched, the field opens in the button's place: an iPhone that streams this PC opens its keyboard
     // only for a field under the finger (Rubylight#338).
     const touched = event instanceof PointerEvent && event.pointerType === 'touch';
     switcherOver = touched ? event.currentTarget.getBoundingClientRect() : undefined;

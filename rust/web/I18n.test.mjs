@@ -9,7 +9,7 @@ import { createTestServer } from './test-server.mjs';
 import { hostTexts, sentences } from './i18n/host.mjs';
 import { LANGUAGES, flaws, pluralForms, readLocale, textId } from './i18n/locale.mjs';
 import { languageFile } from './i18n/plugin.mjs';
-import { everything } from './i18n/texts.mjs';
+import { everything, untranslated } from './i18n/texts.mjs';
 import { transform } from './i18n/transform.mjs';
 
 const server = await createTestServer();
@@ -390,6 +390,11 @@ test('every translation can be shown: placeholders, tags and plural forms', () =
     const wrong = Object.entries(readLocale(language)).flatMap(([key, value]) => flaws(language, key, value).map((flaw) => `${language}: ${flaw}: ${key}`));
     assert.deepEqual(wrong, []);
   }
+});
+
+test('no text is missing in every language', () => {
+  assert.deepEqual(untranslated(everything().all.keys()), []);
+  assert.deepEqual(untranslated(['Games', 'A new sentence.'], [{}, { Games: 'Spiele' }]), ['A new sentence.']);
 });
 
 test('the check finds a missing placeholder, a lost tag and a missing plural form', () => {

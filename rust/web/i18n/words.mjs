@@ -36,6 +36,9 @@ export const NOT_TEXT = {
   Above: ['components/devices/display-topology.ts'],
   Below: ['components/devices/display-topology.ts'],
   'On top of': ['components/devices/display-topology.ts'],
+  // Websites with covers.
+  IGDB: true,
+  SteamGridDB: true,
   // Names Windows, Steam or a file gives something.
   'Steam Streaming Speakers': true,
   'steam streaming speakers': true,

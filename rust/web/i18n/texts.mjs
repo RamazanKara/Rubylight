@@ -1,5 +1,5 @@
 // The console's texts and their translations. How it works: rust/web/i18n/README.md.
-//   node i18n/texts.mjs check             placeholders, plural forms and texts that no longer exist
+//   node i18n/texts.mjs check             placeholders, plural forms, texts that no longer exist and texts no language has yet
 //   node i18n/texts.mjs prune             drop translations of texts that no longer exist
 //   node i18n/texts.mjs export <dir>      the catalogue for translators, in parts; texts a part there has already are left out
 //   node i18n/texts.mjs import <dir>      take <dir>/<language>/*.json back
@@ -94,9 +94,14 @@ function importAll(dir) {
   }
 }
 
+/** Texts that no language has yet. tools/i18n_changed.py reads the English from the language files, so it cannot see them. */
+export const untranslated = (keys, locales = LANGUAGES.map(readLocale)) => [...keys].filter((key) => !locales.some((locale) => Object.hasOwn(locale, key)));
+
 function check() {
   const { all } = everything();
-  let faults = 0;
+  const nowhere = untranslated(all.keys());
+  let faults = nowhere.length;
+  for (const key of nowhere) console.log(`in no language yet: ${key} (${all.get(key)[0].file})`);
   for (const language of LANGUAGES) {
     const locale = readLocale(language);
     const wrong = [];

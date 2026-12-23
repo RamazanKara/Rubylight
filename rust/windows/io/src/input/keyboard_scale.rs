@@ -91,6 +91,8 @@ pub(super) fn primary_of(displays: &[Display]) -> Option<(&str, Option<u32>)> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Keyboard {
     pub(super) pid: u32,
+    /// Its creation time: once it is gone, Windows may give its number to another program.
+    pub(super) started: u64,
     /// The DPI it took at its start, which it keeps.
     pub(super) dpi: u32,
 }
@@ -183,7 +185,7 @@ pub(super) fn replace_stale_keyboard() -> Option<Keyboard> {
         );
         return None;
     }
-    let ended = end_process(stale.pid);
+    let ended = end_keyboard(stale);
     tracing::info!(
         pid = stale.pid,
         keyboard_dpi = stale.dpi,
@@ -282,7 +284,7 @@ pub(super) fn end_keyboards_for_sign_in() -> Option<Keyboard> {
     }
     let mut first = None;
     for keyboard in sign_in_keyboards() {
-        let ended = end_process(keyboard.pid);
+        let ended = end_keyboard(keyboard);
         tracing::info!(
             pid = keyboard.pid,
             dpi = keyboard.dpi,
@@ -402,7 +404,13 @@ fn sign_in_keyboards() -> Vec<Keyboard> {
         .filter(|p| p.name.eq_ignore_ascii_case(KEYBOARD_PROCESS))
         .filter(|p| crate::process::process_session(p.pid).is_ok_and(|s| s == console))
         .filter(|p| runs_as_system(p.pid))
-        .filter_map(|p| started_dpi(p.pid).map(|dpi| Keyboard { pid: p.pid, dpi }))
+        .filter_map(|p| {
+            started_dpi(p.pid).map(|dpi| Keyboard {
+                pid: p.pid,
+                started: p.started,
+                dpi,
+            })
+        })
         .collect()
 }
 
@@ -424,33 +432,36 @@ fn started_dpi(pid: u32) -> Option<u32> {
     }
 }
 
-/// Ends process `pid` and waits up to a second for it to go; whether it went.
+/// Ends `keyboard`, and nothing else that has got its number since; whether it is gone.
 #[cfg(windows)]
-fn end_process(pid: u32) -> bool {
+fn end_keyboard(keyboard: Keyboard) -> bool {
     #[cfg(test)]
-    if tests::pc(|pc| pc.keyboards.retain(|k| k.pid != pid)).is_some() {
+    if tests::pc(|pc| pc.keyboards.retain(|k| *k != keyboard)).is_some() {
         return true;
     }
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use windows::Win32::{
-        Foundation::{HANDLE, WAIT_OBJECT_0},
-        System::Threading::{
-            OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess,
-            WaitForSingleObject,
-        },
-    };
-    // SAFETY: the handle is owned once and closed on drop; it is only waited on and terminated.
-    unsafe {
-        let Ok(process) = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, pid) else {
-            return false;
-        };
-        let process = OwnedHandle::from_raw_handle(process.0);
-        let handle = HANDLE(process.as_raw_handle());
-        if TerminateProcess(handle, 1).is_err() {
+    end_process(keyboard.pid, keyboard.started)
+}
+
+/// Ends the process `pid` that started at `started` and waits up to a second for it to go;
+/// whether it went.
+#[cfg(windows)]
+fn end_process(pid: u32, started: u64) -> bool {
+    let running = || crate::process::creation_time(pid) == started;
+    if started == 0 || !running() {
+        return false;
+    }
+    crate::process::stop_processes(
+        &std::collections::BTreeMap::from([(pid, started)]),
+        Duration::ZERO,
+    );
+    let until = Instant::now() + Duration::from_secs(1);
+    while running() {
+        if Instant::now() >= until {
             return false;
         }
-        WaitForSingleObject(handle, 1000) == WAIT_OBJECT_0
+        std::thread::sleep(LOOK_EVERY);
     }
+    true
 }
 
 /// Whether process `pid` runs as LocalSystem.
@@ -644,7 +655,7 @@ pub(super) mod tests {
                     display(r"\\.\DISPLAY1", false, false, 96),
                     display(r"\\.\DISPLAY5", true, true, 288),
                 ],
-                keyboards: vec![Keyboard { pid: 7, dpi: 96 }],
+                keyboards: vec![keyboard(7, 96)],
                 ..Default::default()
             }
         }
@@ -673,6 +684,32 @@ pub(super) mod tests {
         pc(|pc| *pc = Pc::with_a_stale_keyboard(false, true));
         assert!(!keep_watching(1));
         assert_eq!(pc(|pc| pc.looks), Some(0));
+    }
+
+    #[test]
+    fn only_the_process_that_was_looked_at_is_ended() {
+        use std::os::windows::process::CommandExt;
+        let mut child = std::process::Command::new("ping.exe")
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .spawn()
+            .unwrap();
+        let started = crate::process::creation_time(child.id());
+        // The keyboard closed by itself, and this one got its number.
+        assert!(!end_process(child.id(), started - 1));
+        assert!(!end_process(child.id(), 0), "could not be read");
+        assert!(child.try_wait().unwrap().is_none(), "still runs");
+        assert!(end_process(child.id(), started));
+        assert!(!child.wait().unwrap().success());
+    }
+
+    fn keyboard(pid: u32, dpi: u32) -> Keyboard {
+        Keyboard {
+            pid,
+            started: 1,
+            dpi,
+        }
     }
 
     fn display(name: &str, virtual_display: bool, primary: bool, dpi: u32) -> Display {
@@ -737,8 +774,8 @@ pub(super) mod tests {
 
     #[test]
     fn a_keyboard_at_another_scale_than_a_new_one_would_take_is_stale() {
-        let born_on_the_monitor = Keyboard { pid: 7, dpi: 96 };
-        let born_on_the_stream = Keyboard { pid: 8, dpi: 288 };
+        let born_on_the_monitor = keyboard(7, 96);
+        let born_on_the_stream = keyboard(8, 288);
         assert_eq!(
             stale(&[born_on_the_monitor], 288),
             Some(born_on_the_monitor)
@@ -759,8 +796,8 @@ pub(super) mod tests {
             display(r"\\.\DISPLAY1", false, true, 96),
             display(r"\\.\DISPLAY5", true, false, 288),
         ];
-        let right = Keyboard { pid: 1, dpi: 288 };
-        let wrong = Keyboard { pid: 2, dpi: 96 };
+        let right = keyboard(1, 288);
+        let wrong = keyboard(2, 96);
         assert!(surely_right(&[right], &stream_primary));
         assert!(!surely_right(&[wrong], &stream_primary));
         assert!(!surely_right(&[right, wrong], &stream_primary));

@@ -949,7 +949,8 @@ where
     {
         let mut host = lock.lock().map_err(|_| Error::Unavailable)?;
         check_subscription_route(&host, member.id, request.revision, connection.as_ref())?;
-        for feed in feeds.iter_mut() {
+        // One that closed just now may be gone from the PC's list of windows as well.
+        for feed in feeds.iter_mut().filter(|feed| feed.source.is_some()) {
             feed.check_approval(&mut host)
                 .map_err(refused(Error::Denied, "checking the approval"))?;
         }
@@ -1770,8 +1771,13 @@ mod tests {
                 let mut closes = Feed::paced(surface.unwrap(), source, video_format());
                 for (id, feed) in [(1, &mut closes), (2, &mut stays)] {
                     feed.source.as_mut().unwrap().application = Some(id);
-                    feed.bind_provisioned_window(id, || true).unwrap();
                 }
+                // The PC's list of windows is read again just when this one is let go.
+                let listed = Arc::downgrade(&closed);
+                closes
+                    .bind_provisioned_window(1, move || listed.strong_count() > 1)
+                    .unwrap();
+                stays.bind_provisioned_window(2, || true).unwrap();
                 let ask = |revision, feeds: &mut [&mut Feed<ScriptedSource>]| {
                     let request = Request {
                         challenge: [revision as u8; 16],

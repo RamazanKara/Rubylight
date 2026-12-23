@@ -10,6 +10,7 @@ mod wake_follow;
 pub use activation::Activation;
 use activation::activation_state;
 use lease::failed_repair;
+pub(crate) use lease::layout_is_the_users;
 #[cfg(test)]
 use lease::{EndLeaves, reapplied_target, repair_then_lay_out, what_an_end_leaves};
 pub use lease::{Lease, has_active_lease};

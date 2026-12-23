@@ -19,6 +19,20 @@ use std::sync::{Arc, Mutex};
 pub fn has_active_lease() -> bool {
     crate::lock_unpoisoned(state()).users > 0
 }
+/// Whether the layout on screen is the user's own: no stream holds one or is changing it right
+/// now, and none of an earlier stream's waits to be put back.
+pub(crate) fn layout_is_the_users() -> bool {
+    is_the_users(state(), crate::display_recovery::pending_arrangement)
+}
+pub(super) fn is_the_users(
+    state: &Mutex<State>,
+    pending: impl FnOnce() -> Result<Option<Snapshot>>,
+) -> bool {
+    // Never waits: the caller can hold the state itself.
+    state
+        .try_lock()
+        .is_ok_and(|state| state.users == 0 && matches!(pending(), Ok(None)))
+}
 
 pub struct Lease {
     pub(super) arrangement: Arrangement,

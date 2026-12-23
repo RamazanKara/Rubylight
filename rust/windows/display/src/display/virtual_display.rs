@@ -226,7 +226,7 @@ impl VirtualDisplay {
                     let since = *connected_since.get_or_insert_with(Instant::now);
                     if since.elapsed() >= Duration::from_millis(250) {
                         next_check = Instant::now() + Duration::from_secs(1);
-                        match activate_target(&routes, Recall::Save) {
+                        match activate_target(&routes, Recall::on_arrival()) {
                             Ok(Some(kept_timings)) => {
                                 activation = "Windows accepted the layout".into();
                                 self.switched_on = true;
@@ -330,7 +330,7 @@ impl VirtualDisplay {
                 // structures with matching header types and sizes.
                 if Topology::query_all()?.shows(&routes, &owned, |header| unsafe {
                     DisplayConfigGetDeviceInfo(header)
-                })? && let Some(kept_timings) = activate_target(&routes, Recall::Save)?
+                })? && let Some(kept_timings) = activate_target(&routes, Recall::on_arrival())?
                 {
                     self.switched_on = true;
                     tracing::info!(

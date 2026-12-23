@@ -4,7 +4,8 @@
 //! laptop its own choice for a new display is to duplicate the panel, and a duplicated display
 //! has no HDR: the request never takes effect and cannot be taken back either
 //! (ERROR_NOT_SUPPORTED). The layout is saved when the display is moved off the panel
-//! ([`Recall::Save`]); this handles the PC on which Windows goes back all the same.
+//! ([`Recall::Save`]); this handles the PC on which Windows goes back all the same, and the
+//! display that joins another stream's layout, which is not saved.
 use super::*;
 
 /// How long Windows has to show the display on its own desktop.
@@ -40,7 +41,7 @@ impl VirtualDisplay {
         }
         let deadline = Instant::now() + SEPARATE;
         let routes = self.routes()?;
-        let mut activation = match activate_target(&routes, Recall::Save) {
+        let mut activation = match activate_target(&routes, Recall::on_arrival()) {
             Ok(Some(_)) => String::from("Windows accepted the layout"),
             Ok(None) => String::from("no route to switch on"),
             Err(error) => format!("{error:#}"),

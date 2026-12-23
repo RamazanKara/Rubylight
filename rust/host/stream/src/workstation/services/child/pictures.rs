@@ -7,8 +7,9 @@ use std::{
 };
 
 /// How often a dialog without a picture of its own ends that of the window behind it. One that
-/// is only just opening is there by then. One that can't be shown must not end it for good.
-const TRIES: u8 = 3;
+/// is only just opening is there by then. One that can't be shown must not end it for good: the
+/// device waits longer after each try, so three of them kept the program away for seven seconds.
+const TRIES: u8 = 2;
 
 #[derive(Default)]
 pub(in crate::workstation) struct Pictures {
@@ -83,9 +84,8 @@ mod tests {
         assert_eq!(asked.known(window, dialog, true), dialog);
 
         // It can't be shown. Another window and another dialog count for themselves.
-        for _ in 0..TRIES {
-            assert_eq!(asked.known(window, dialog, false), None);
-        }
+        assert_eq!(asked.known(window, dialog, false), None);
+        assert_eq!(asked.known(window, dialog, false), None);
         assert_eq!(asked.known(window, dialog, false), dialog);
         assert_eq!(asked.known(window, dialog, false), dialog);
         assert_eq!(asked.known(0x2000, dialog, false), None);

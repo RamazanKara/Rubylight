@@ -17,7 +17,7 @@ use super::{
     presentation::{
         Receiver,
         bridge::{AccessUnit, ApprovalScope},
-        feed::{Feed, TickState, WindowSource},
+        feed::{Feed, TickState, WindowSource, opening::Step},
     },
     provider::{Coordinator, CoordinatorError, ProviderError, WorkstationProvider},
     supervisor::{Application, LaunchReply, LaunchRequest, SupervisedDesktop, VideoLauncher},
@@ -209,12 +209,16 @@ impl<S: WindowSource<Encoded = AccessUnit>, P, A> GameWindow<S, P, A> {
         } else {
             result
         };
-        if result.is_err() {
+        if let Err(error) = &result {
+            // The device only hears that there is no picture.
+            if !matches!(error, CoordinatorError::NotOwned) {
+                tracing::warn!(?error, progress = %self.feed.opening, "the background game's stream ended");
+            }
             // Loss of the worker or its routes also stops the stream's
             // other tasks. Roaming only retires this sender on the old path.
             if matches!(
-                result,
-                Err(CoordinatorError::Provider(_) | CoordinatorError::Isolation(_))
+                error,
+                CoordinatorError::Provider(_) | CoordinatorError::Isolation(_)
             ) {
                 self.session.stop();
             }
@@ -275,8 +279,13 @@ impl<S: WindowSource<Encoded = AccessUnit>, P, A> GameWindow<S, P, A> {
         );
         sender.key.zeroize();
         let packets = batch.map_err(|_| unavailable())?;
-        self.feed.deliver(host, &mut self.receiver, |_, _, _| {
+        self.feed.opening.begin(Step::Deliver);
+        let sent = self.feed.deliver(host, &mut self.receiver, |_, _, _| {
             !session.stopping() && session.roams() == 0 && send(&packets)
-        })
+        })?;
+        if self.feed.opening.done() {
+            tracing::info!(progress = %self.feed.opening, "the background game's first picture");
+        }
+        Ok(sent)
     }
 }

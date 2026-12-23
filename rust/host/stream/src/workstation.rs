@@ -13,7 +13,7 @@ pub mod worker;
 pub use runtime::WorkstationRuntime;
 pub(crate) mod local;
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::{rtsp::Negotiated, workstation::app_video::AppVideo};
 use butterpollo_session::workstation::{
@@ -26,10 +26,12 @@ use butterpollo_session::workstation::{
         },
     },
     provider::ProviderError,
-    supervisor::{Application, LaunchBackend, MAX_APPLICATIONS},
+    supervisor::{
+        Application, LaunchBackend, MAX_APPLICATIONS, Refusal, RefusalReason, RefusalStep,
+    },
 };
 use butterpollo_win_graphics::{
-    capture::{ExactWindow, GpuImage},
+    capture::{ExactWindow, GpuImage, SurfaceLoss},
     encoder::{Encoded, Encoder, Unit},
 };
 use butterpollo_win_io::workstation::{
@@ -38,6 +40,7 @@ use butterpollo_win_io::workstation::{
         ApprovedExecutable, BoundProcess, BoundWindow, ChildDisplayPin, PreparedApplication,
         WorkerIdentity,
     },
+    refusal::classify,
     supervisor::{PlaybackSource, WindowFactory},
 };
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, sync::Arc, time::Instant};
@@ -459,10 +462,10 @@ impl WindowFactory for WindowOffers {
             .capture(&negotiated, &config, move || {
                 lease
                     .recheck()
-                    .map_err(|_| anyhow::anyhow!("application approval expired"))?;
-                pin.check()
+                    .map_err(|_| anyhow::anyhow!(RefusalStep::FeedApproval))?;
+                pin.check().context(RefusalStep::FeedWindow)
             })
-            .map_err(|_| ProviderError::Unavailable)?;
+            .map_err(failed(RefusalStep::FeedCapture))?;
         self.local.selected.retain(|_, p| p.strong_count() != 0);
         self.local
             .selected
@@ -607,12 +610,37 @@ pub struct WindowVideo {
     capture: ExactWindow<'static>,
 }
 
+/// The step for the host's log. A more exact one inside the error wins.
+/// Codes and numbers only: the text may name windows, devices or people.
+fn failed(step: RefusalStep) -> impl Fn(anyhow::Error) -> ProviderError {
+    move |error| {
+        let mut refusal = classify(&error, RefusalReason::Application);
+        refusal.step.get_or_insert(step);
+        if refusal.status.is_none() {
+            refusal.status = error.downcast_ref::<SurfaceLoss>().map(|loss| *loss as i32);
+        }
+        refusal.into_error()
+    }
+}
+
+/// The number says how the encoder's answer differed from one whole picture.
+fn not_whole(number: i32) -> ProviderError {
+    Refusal {
+        status: Some(number),
+        ..RefusalReason::Application.at(RefusalStep::FeedEncoded)
+    }
+    .into_error()
+}
+
 fn completion(
     encoder: &mut Encoder,
     mut units: Vec<Encoded>,
 ) -> Result<Output<Vec<u8>>, ProviderError> {
-    if encoder.take_dropped() || encoder.device_removed().is_some() {
-        return Err(ProviderError::Unavailable);
+    if encoder.take_dropped() {
+        return Err(not_whole(1));
+    }
+    if encoder.device_removed().is_some() {
+        return Err(not_whole(2));
     }
     // A picture belongs to exactly one capture ticket. Never guess which
     // submission an extra, fragmented or delayed access unit came from.
@@ -620,16 +648,24 @@ fn completion(
         (true, 0) => Ok(Output::Pending),
         (false, 1) => {
             let mut data = units.pop().ok_or(ProviderError::Unavailable)?;
-            if !matches!(data.unit, Unit::Whole) || data.framing.is_some() || data.bytes.is_empty()
-            {
-                return Err(ProviderError::Unavailable);
+            if !matches!(data.unit, Unit::Whole) {
+                return Err(not_whole(3));
+            }
+            if data.framing.is_some() {
+                return Err(not_whole(4));
+            }
+            if data.bytes.is_empty() {
+                return Err(not_whole(5));
             }
             Ok(Output::Whole {
                 independent: data.idr,
                 data: std::mem::take(&mut data.bytes),
             })
         }
-        _ => Err(ProviderError::Unavailable),
+        // 10 plus the units while nothing is left to come, 20 plus them otherwise.
+        (pending, units) => Err(not_whole(
+            if pending { 20 } else { 10 } + i32::try_from(units).unwrap_or(9).min(9),
+        )),
     }
 }
 
@@ -665,23 +701,23 @@ impl WindowSource for WindowVideo {
         let pin = match &mut self.displays {
             Some(pin) => {
                 pin.recheck(target)
-                    .map_err(|_| ProviderError::Unavailable)?;
+                    .map_err(failed(RefusalStep::FeedDisplays))?;
                 pin
             }
-            None => self
-                .displays
-                .insert(ChildDisplayPin::acquire(target).map_err(|_| ProviderError::Unavailable)?),
+            None => self.displays.insert(
+                ChildDisplayPin::acquire(target).map_err(failed(RefusalStep::FeedDisplays))?,
+            ),
         };
         Ok(pin.topology().clone())
     }
 
     fn recheck(&mut self) -> Result<(), ProviderError> {
         if let Some(sound) = &self.sound {
-            sound.recheck().map_err(|_| ProviderError::Unavailable)?;
+            sound.recheck().map_err(failed(RefusalStep::FeedSpeakers))?;
         }
         self.capture
             .recheck()
-            .map_err(|_| ProviderError::Unavailable)
+            .map_err(failed(RefusalStep::FeedSurface))
     }
 
     fn game_audio(
@@ -695,7 +731,7 @@ impl WindowSource for WindowVideo {
             .as_mut()
             .ok_or(ProviderError::Unavailable)?
             .poll(target, format)
-            .map_err(|_| ProviderError::Unavailable)
+            .map_err(failed(RefusalStep::FeedSound))
     }
 
     fn open_input(
@@ -748,14 +784,14 @@ impl WindowSource for WindowVideo {
     fn refresh_capture(&mut self) -> Result<(), ProviderError> {
         self.capture
             .refresh()
-            .map_err(|_| ProviderError::Unavailable)
+            .map_err(failed(RefusalStep::FeedRefresh))
     }
 
     fn acquire(&mut self) -> Result<Option<(Instant, Self::Image)>, ProviderError> {
         let Some(image) = self
             .capture
             .next_gpu(0)
-            .map_err(|_| ProviderError::Unavailable)?
+            .map_err(failed(RefusalStep::FeedCapture))?
         else {
             return Ok(None);
         };
@@ -775,9 +811,8 @@ impl WindowSource for WindowVideo {
         }
         if self.encoder.is_none() {
             self.encoder = Some(
-                Encoder::new_gpu_options(&self.negotiated, &image, &self.config).map_err(|_| {
-                    ProviderError::failed("window hardware encoder could not start")
-                })?,
+                Encoder::new_gpu_options(&self.negotiated, &image, &self.config)
+                    .map_err(failed(RefusalStep::FeedEncoderStart))?,
             );
             // Cold encoder creation can wait before the binding is replaced.
             // Recheck after that wait; warm encodes already hold the worker's
@@ -787,13 +822,13 @@ impl WindowSource for WindowVideo {
         let encoder = self.encoder.as_mut().ok_or(ProviderError::Unavailable)?;
         let units = encoder
             .encode_gpu(&image, key, bitrate_kbps)
-            .map_err(|_| ProviderError::failed("window hardware encoding failed"))?;
+            .map_err(failed(RefusalStep::FeedEncode))?;
         completion(encoder, units)
     }
 
     fn poll(&mut self) -> Result<Output<Vec<u8>>, ProviderError> {
         let encoder = self.encoder.as_mut().ok_or(ProviderError::Unavailable)?;
-        let units = encoder.poll().map_err(|_| ProviderError::Unavailable)?;
+        let units = encoder.poll().map_err(failed(RefusalStep::FeedEncode))?;
         completion(encoder, units)
     }
 }

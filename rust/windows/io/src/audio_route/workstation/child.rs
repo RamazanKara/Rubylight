@@ -620,7 +620,7 @@ fn run_acquire(
     recheck_worker()?;
     ensure!(
         events.load(Ordering::SeqCst) == baseline_events,
-        "audio topology changed during the workstation child audio check"
+        PinRefusal::Notification
     );
     Ok(core)
 }
@@ -645,7 +645,7 @@ fn run_recheck(
         let expected_events = state.events();
         ensure!(
             events.load(Ordering::SeqCst) == expected_events,
-            "audio topology notifications changed since the workstation child audio pin"
+            PinRefusal::Notification
         );
         recheck_worker()?;
         let snapshot = stable_snapshot(events, expected_events, read)?;
@@ -654,7 +654,7 @@ fn run_recheck(
         recheck_worker()?;
         ensure!(
             events.load(Ordering::SeqCst) == expected_events,
-            "audio topology changed during the workstation child audio recheck"
+            PinRefusal::Notification
         );
         Ok(())
     })();
@@ -686,17 +686,17 @@ fn stable_snapshot(
 ) -> Result<ChildSnapshot> {
     ensure!(
         events.load(Ordering::SeqCst) == expected,
-        "audio topology notifications changed since the workstation child audio pin"
+        PinRefusal::Notification
     );
     let first = read()?;
     ensure!(
         events.load(Ordering::SeqCst) == expected,
-        "audio topology changed during the workstation child audio check"
+        PinRefusal::Notification
     );
     let second = read()?;
     ensure!(
         events.load(Ordering::SeqCst) == expected,
-        "audio topology changed during the workstation child audio check"
+        PinRefusal::Notification
     );
     ensure!(
         first == second,

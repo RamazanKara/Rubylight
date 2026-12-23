@@ -1136,7 +1136,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
             live.phase(),
             CoordinatorPhase::Active | CoordinatorPhase::Detached
         ) {
-            let _ = live.recheck_isolation();
+            let _ = live.still_isolated();
         }
         let mut book = self.book.lock().map_err(|_| Unavailable)?;
         book.prune(h, &mut live);
@@ -1734,7 +1734,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
         if matches!(
             live.phase(),
             CoordinatorPhase::Active | CoordinatorPhase::Detached
-        ) && live.recheck_isolation().is_err()
+        ) && live.still_isolated().is_err()
         {
             self.bump_auth_epoch();
         }

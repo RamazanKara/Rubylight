@@ -244,6 +244,67 @@ fn a_change_reported_during_a_check_needs_another_one() {
 }
 
 #[test]
+fn the_hosts_own_looks_use_the_last_good_check_and_dont_ask_for_more() {
+    let mut pc = watched();
+    pc.host.still_isolated().unwrap();
+    assert_eq!(pc.seen.mine(), 0, "a good check is there");
+    let watcher = |seen: &Seen| seen.count() - seen.mine();
+    until("nobody asks", || {
+        let before = watcher(&pc.seen);
+        thread::sleep(Duration::from_millis(300));
+        watcher(&pc.seen) == before
+    });
+    let (mine, others) = (pc.seen.mine(), watcher(&pc.seen));
+    for _ in 0..3 {
+        pc.host.still_isolated().unwrap();
+        thread::sleep(PICTURE);
+    }
+    assert_eq!(pc.seen.mine(), mine + 3, "an old one doesn't count");
+    assert_eq!(watcher(&pc.seen), others, "the watch stays asleep");
+    pc.seen.fails.store(true, Ordering::SeqCst);
+    assert!(pc.host.still_isolated().is_err());
+}
+
+#[test]
+fn a_second_window_shares_the_watch_and_a_recovered_session_gets_a_new_one() {
+    let mut pc = watched();
+    let watchers = |seen: &Seen| {
+        let me = thread::current().id();
+        let mut all = seen.checks.lock().unwrap().clone();
+        all.retain(|who| *who != me);
+        all.dedup();
+        all.len()
+    };
+    for _ in 0..3 {
+        pc.host.keep_isolation_watched().unwrap();
+        thread::sleep(PICTURE * 8);
+    }
+    assert_eq!(watchers(&pc.seen), 1);
+
+    let lately = pc.host.lately_isolated();
+    pc.seen.fails.store(true, Ordering::SeqCst);
+    until("the watch finds it", || !lately());
+    assert!(
+        pc.host.keep_isolation_watched().is_err(),
+        "a new window doesn't hide the failed check"
+    );
+    pc.seen.fails.store(false, Ordering::SeqCst);
+    pc.host
+        .recover(AttachRequest {
+            device: start_request(LockPolicy::ContinueIfVerified).device,
+            role: Role::Control,
+            path: AccessPath::Lan,
+            presentation: pc.owner.presentation,
+        })
+        .unwrap();
+    pc.host.keep_isolation_watched().unwrap();
+    until("a new watch", || {
+        pc.host.recent_isolation().unwrap();
+        watchers(&pc.seen) == 2
+    });
+}
+
+#[test]
 fn nobody_asking_leaves_the_pc_in_peace_and_the_end_lets_go_of_it() {
     let mut pc = watched();
     thread::sleep(Duration::from_millis(1300));

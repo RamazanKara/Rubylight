@@ -16,7 +16,7 @@ use super::{
 };
 use butterpollo_media_policy::workstation::playback::{PLAYBACK_VERIFY_INTERVAL, PlaybackGate};
 use std::{
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError, Weak},
     time::{Duration, Instant},
 };
 
@@ -40,6 +40,15 @@ impl<P> Shared<P> {
 
     pub(super) fn get(&self) -> MutexGuard<'_, P> {
         locked(&self.0)
+    }
+
+    /// None while the watch has it, which then takes a full check at this very moment.
+    pub(super) fn get_now(&self) -> Option<MutexGuard<'_, P>> {
+        match self.0.try_lock() {
+            Ok(provider) => Some(provider),
+            Err(TryLockError::Poisoned(provider)) => Some(provider.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
     }
 }
 
@@ -92,6 +101,7 @@ impl Drop for Lost<'_> {
     fn drop(&mut self) {
         self.0.invalidate();
         let mut board = locked(&self.1.0);
+        board.over = true;
         if !matches!(board.look, Some(Look { seen: Err(_), .. })) {
             board.look = Some(Look {
                 epoch: 0,
@@ -185,6 +195,37 @@ impl<P: WorkstationProvider> Coordinator<P> {
             .map_err(|_| CoordinatorError::Provider(ProviderError::Unavailable))?;
         self.watch = Some(Watch { session, shelf });
         Ok(())
+    }
+
+    /// Like [`Self::watch_isolation`], for a session that already has a watch or whose
+    /// watch ended with a failed check it has recovered from.
+    pub fn keep_isolation_watched(&mut self) -> Result<(), CoordinatorError>
+    where
+        P: Send + 'static,
+    {
+        if self.watched() {
+            // Takes a failed check first. It must not get lost with the old watch.
+            self.recent_isolation()?;
+            if self
+                .watch
+                .as_ref()
+                .is_some_and(|watch| !locked(&watch.shelf.0).over)
+            {
+                return Ok(());
+            }
+        }
+        self.watch_isolation()
+    }
+
+    /// For the host's own regular looks: a good check from a moment ago will do. Unlike
+    /// [`Self::recent_isolation`] it doesn't keep the watch awake.
+    pub fn still_isolated(&mut self) -> Result<(), CoordinatorError> {
+        if !self.watched() || !self.playback_gate.is_valid(Instant::now()) {
+            return self.recheck_isolation();
+        }
+        self.ensure_clean()?;
+        self.reap_connections()?;
+        self.check_live_grant()
     }
 
     /// Whether [`Self::recent_isolation`] said yes in the last moments and nothing was

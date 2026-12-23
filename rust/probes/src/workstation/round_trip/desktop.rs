@@ -55,6 +55,8 @@ struct Calls {
     connected: AtomicU32,
     bound: AtomicU32,
     worker_observes: AtomicU32,
+    /// How long the worker takes for each of them.
+    observe_ms: AtomicU32,
     worker_stopped: AtomicBool,
     helper_stopped: AtomicBool,
     heartbeat_lost: AtomicBool,
@@ -240,6 +242,9 @@ impl ChildWorker for Worker {
     }
     fn observe(&mut self, _: &ProviderSession) -> Result<host::IsolationEvidence, ProviderError> {
         self.calls.worker_observes.fetch_add(1, SeqCst);
+        std::thread::sleep(Duration::from_millis(
+            self.calls.observe_ms.load(SeqCst).into(),
+        ));
         self.sample += 1;
         let mut sample = evidence(self.sample);
         sample.session = self.proof.clone().unwrap();

@@ -208,6 +208,15 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
         )()
     }
 
+    /// Whether the provider still has its worker. Sound comes every 5 ms and doesn't wait
+    /// for a full check that runs right now: the gate says whether the last one is good,
+    /// and a failed one closes it before anybody else gets the provider.
+    fn worker_pinned(&self, session: &ProviderSession) -> bool {
+        self.provider
+            .get_now()
+            .is_none_or(|provider| provider.check_playback(session).is_ok())
+    }
+
     /// Bounded full-isolation verifier for an audio route. Runs only when
     /// the cheap gate expires or is invalidated, never once per block or
     /// pull. A failed verification fences first and blocks the workstation.
@@ -216,8 +225,9 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
             self.playback_gate.invalidate();
             return Err(Error::Stale);
         }
-        let epoch = self.playback_gate.begin_verify();
-        if let Err(error) = self.recheck_isolation() {
+        // With a watch the last good check is already in the gate, and its age with it.
+        let epoch = (!self.watched()).then(|| self.playback_gate.begin_verify());
+        if let Err(error) = self.recent_isolation() {
             self.playback_gate.invalidate();
             return Err(match error {
                 CoordinatorError::Policy(_) => Error::Denied,
@@ -236,7 +246,11 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
             self.audio.reconcile(self.policy.as_ref());
             return Err(Error::Stale);
         }
-        if !self.playback_gate.publish(epoch, (), Instant::now()) {
+        let now = Instant::now();
+        if !epoch.map_or_else(
+            || self.playback_gate.is_valid(now),
+            |epoch| self.playback_gate.publish(epoch, (), now),
+        ) {
             self.playback_gate.invalidate();
             return Err(Error::Unavailable);
         }
@@ -381,7 +395,7 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
     pub(in crate::workstation) fn check_channel_isolation(
         &mut self,
     ) -> Result<(), CoordinatorError> {
-        self.recheck_isolation()?;
+        self.recent_isolation()?;
         let mut ports = self.audio.playback.iter().chain(&self.audio.microphone);
         if let Err(error) = ports.try_for_each(Bound::verify) {
             self.block_current()?;
@@ -440,7 +454,7 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
             .as_ref()
             .ok_or(Error::Unavailable)?
             .clone();
-        if self.provider.get().check_playback(&session).is_err() {
+        if !self.worker_pinned(&session) {
             self.playback_gate.invalidate();
             return Err(Error::Unavailable);
         }
@@ -590,7 +604,7 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
             .as_ref()
             .ok_or(Error::Unavailable)?
             .clone();
-        if self.provider.get().check_playback(&session).is_err() {
+        if !self.worker_pinned(&session) {
             self.playback_gate.invalidate();
             return Err(Error::Unavailable);
         }

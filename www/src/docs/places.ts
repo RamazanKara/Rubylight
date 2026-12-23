@@ -141,6 +141,7 @@ export const places: Record<Product, Partial<Record<SectionId, readonly Place[]>
       ['client/docs/building.md', 'Build Nightjar'],
       ['client/docs/code-map.md', 'Code map'],
       ['client/docs/TRANSLATIONS.md', 'Translations'],
+      ['client/docs/split-screen.md', 'Split screen'],
       ['client/docs/protocol/client-roaming.md', 'Protocol: roaming'],
       ['client/docs/protocol/cursor-shape.md', 'Protocol: cursor shapes'],
       ['client/docs/protocol/frame-warp.md', 'Protocol: Frame Warp'],

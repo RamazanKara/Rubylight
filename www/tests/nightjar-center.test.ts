@@ -56,7 +56,7 @@ test('every icon is the app’s own', () => {
   }
 })
 
-test('the eight areas are the app’s, in its order', () => {
+test('the nine areas are the app’s, in its order', () => {
   const order = /ALL[^=]*=\s*\[([^\]]+)\]/
     .exec(policy)?.[1]
     ?.split(',')

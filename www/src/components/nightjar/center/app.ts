@@ -1,4 +1,4 @@
-/** The Control Center as the app has it: its eight areas, what is on each page, the words and the icons. Nothing here is
+/** The Control Center as the app has it: its nine areas, what is on each page, the words and the icons. Nothing here is
  *  made up. Which tile is on which page and in which order is in client/protocol/policy/src/control_center.rs, the words are
  *  the Android app's (client/app/src/main/res/values*, by the name of the string), the icons are its drawables.
  *  tests/nightjar-center.test.ts compares all of it with the app. */
@@ -124,6 +124,12 @@ export const areas: Area[] = [
       { id: 'end_host_session', icon: 'stop', name: ['stream_end_session', 'End session', 'Sitzung beenden'] },
     ],
   },
+  // only where the device can show two streams and a second PC is paired
+  {
+    id: 'split',
+    name: ['split_screen', 'Split screen', 'Geteilter Bildschirm'],
+    tiles: [{ id: 'split_screen', icon: 'split_screen', name: ['split_screen', 'Split screen', 'Geteilter Bildschirm'] }],
+  },
 ]
 
 /** The app's own drawables, client/app/src/main/res/drawable/ic_<name>.xml: 24 by 24, drawn with a line. */
@@ -161,4 +167,5 @@ export const icons = {
   stop: 'M8.5,6.5h7a2,2 0 0 1 2,2v7a2,2 0 0 1 -2,2h-7a2,2 0 0 1 -2,-2v-7a2,2 0 0 1 2,-2z',
   stream_leave: 'M10 4H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h3 M15.5 8l4 4-4 4M19.2 12H10',
   power: 'M12 3.6v7.6 M7 6.6a7.8 7.8 0 1 0 10 0',
+  split_screen: 'M3,5h18v14H3z M12,5v14',
 } as const

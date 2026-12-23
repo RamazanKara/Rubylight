@@ -43,7 +43,7 @@ const en = {
 
   center: {
     title: ['The menu slides in.', 'The game stays.'],
-    lead: 'One combination on the controller, and the Control Center opens over the running game. It has the same eight sections on your phone, your TV and your computer.',
+    lead: 'One combination on the controller, and the Control Center opens over the running game. It has the same eight sections on your phone, your TV and your computer. With a second PC, a ninth can join them: split screen.',
     /** What each area of the menu is good for, in the order of center/app.ts. */
     sections: [
       'Mouse, overlay, shortcuts',
@@ -54,6 +54,7 @@ const en = {
       'PC keyboard, USB devices, settings',
       'Who’s playing, and what they may do',
       'Pause the game, or end the session',
+      'A second PC’s game beside this one',
     ],
     ways: '“Disconnect” leaves the game running on the PC, “Quit game” closes it. Both are at the bottom of every section.',
     mine: 'On this device, you open it like this. Click the keys:',
@@ -292,7 +293,7 @@ const de: typeof en = {
 
   center: {
     title: ['Das Menü kommt dazu.', 'Das Spiel bleibt.'],
-    lead: 'Eine Tastenkombination auf dem Controller, und das Kontrollzentrum öffnet sich über dem laufenden Spiel. Es hat überall dieselben acht Bereiche, auf dem Handy, am Fernseher und am Computer.',
+    lead: 'Eine Tastenkombination auf dem Controller, und das Kontrollzentrum öffnet sich über dem laufenden Spiel. Es hat überall dieselben acht Bereiche, auf dem Handy, am Fernseher und am Computer. Mit einem zweiten PC kann ein neunter dazukommen: der geteilte Bildschirm.',
     sections: [
       'Maus, Overlay, Tastenkürzel',
       'Bitrate, Lupe und ein Check für deinen Stream',
@@ -302,6 +303,7 @@ const de: typeof en = {
       'PC-Tastatur, USB-Geräte, Einstellungen',
       'Wer mitspielt und was er darf',
       'Spiel pausieren oder Sitzung beenden',
+      'Das Spiel eines zweiten PCs daneben',
     ],
     ways: '„Trennen“ lässt das Spiel auf dem PC weiterlaufen, „Spiel beenden“ schließt es. Beides steht in jedem Bereich ganz unten.',
     mine: 'Auf diesem Gerät öffnest du es so. Klick auf die Tasten:',

@@ -50,6 +50,8 @@ final class SplitSide implements ServiceConnection {
     private boolean bound;
     /** {input key, side}: "keyboard_mouse" or "pad:<id>", as the shared rules write them. */
     private final Map<String, Integer> placed = new HashMap<>();
+    /** The same as it came, for the next stream's start and for a coordinator made again. */
+    private String placedJson;
     /** The connected pads, {id, name}, for the selector. */
     private final List<Object[]> pads = new ArrayList<>();
     private int share;
@@ -70,6 +72,7 @@ final class SplitSide implements ServiceConnection {
         this.dialogInput = new SplitDialogInput(game);
         this.share = game.getIntent().getIntExtra(SplitScreen.EXTRA_SHARE, 50);
         this.alone = game.getIntent().getBooleanExtra(SplitScreen.EXTRA_ALONE, false);
+        this.selector = game.getIntent().getBooleanExtra(SplitScreen.EXTRA_SELECTOR, false);
         readPlaced(game.getIntent().getStringExtra(SplitScreen.EXTRA_PLACED));
         ownPads = padsOf(side);
     }
@@ -122,8 +125,8 @@ final class SplitSide implements ServiceConnection {
         Bundle hello = new Bundle();
         hello.putInt(SplitScreen.EXTRA_SHARE, share);
         hello.putString(SplitScreen.EXTRA_LAYOUT, SplitScreen.layout(game.getIntent()).key);
-        hello.putString(SplitScreen.EXTRA_PLACED, game.getIntent().getStringExtra(SplitScreen.EXTRA_PLACED));
-        hello.putBoolean(SplitScreen.EXTRA_SELECTOR, game.getIntent().getBooleanExtra(SplitScreen.EXTRA_SELECTOR, false));
+        hello.putString(SplitScreen.EXTRA_PLACED, placedJson);
+        hello.putBoolean(SplitScreen.EXTRA_SELECTOR, selector);
         hello.putString(SplitScreenService.KEY_GAMES, game.getIntent().getStringExtra(Game.EXTRA_APP_NAME));
         Message msg = Message.obtain(null, SplitScreenService.MSG_HELLO, side, 0);
         msg.replyTo = mine;
@@ -139,6 +142,24 @@ final class SplitSide implements ServiceConnection {
     public void onServiceDisconnected(ComponentName name) {
         coordinator = null;
         peer = null;
+    }
+
+    /**
+     * Has {@code next}, the start of this side's next stream, go on with the split screen as it is now. It was made as the
+     * stream dropped, and since then the other side may have ended, or the share, the layout or who plays where changed.
+     */
+    void carryTo(Intent next) {
+        SplitScreen.Layout layout = SplitScreen.layout(game.getIntent());
+        if (next.getBooleanExtra(SplitScreen.EXTRA_ALONE, false) != alone || SplitScreen.layout(next) != layout
+                || next.getIntExtra(SplitScreen.EXTRA_SHARE, 50) != share) {
+            // What the stream had settled on was for another size or share.
+            next.removeExtra(GameRecovery.EXTRA_RECOVERY_MANUAL_BITRATE);
+            next.removeExtra(GameRecovery.EXTRA_RECOVERY_AUTO_BITRATE);
+            next.removeExtra(GameRecovery.EXTRA_RECOVERY_QUALITY_STEP);
+        }
+        next.putExtra(SplitScreen.EXTRA_ALONE, alone).putExtra(SplitScreen.EXTRA_LAYOUT, layout.key)
+                .putExtra(SplitScreen.EXTRA_SHARE, share).putExtra(SplitScreen.EXTRA_PLACED, placedJson)
+                .putExtra(SplitScreen.EXTRA_SELECTOR, selector);
     }
 
     private void send(int what, int arg1, Bundle data) {
@@ -239,6 +260,21 @@ final class SplitSide implements ServiceConnection {
         return selector;
     }
 
+    /** The Control Center opening or open here is the other side's player's: this side's own plays on under it. */
+    boolean otherDrivesPanel() {
+        return !alone && (panelMovesHere || panel == side && driver == 1 - side);
+    }
+
+    /** "Who plays where" is open, or about to be: until it closes, no key or controller plays. */
+    private boolean selectorTakesInput() {
+        return !alone && selector && !aSideAsks() && peer != null;
+    }
+
+    /** The selector or a side's question has every key and controller now. */
+    boolean inputTaken() {
+        return !alone && (aSideAsks() || selectorTakesInput());
+    }
+
     /** The connected pads, {id, name}, in the order Android lists them. */
     List<Object[]> pads() {
         return pads;
@@ -275,6 +311,7 @@ final class SplitSide implements ServiceConnection {
 
     private void readState(Bundle data) {
         data.setClassLoader(Messenger.class.getClassLoader());
+        boolean taken = inputTaken();
         peer = data.getParcelable(SplitScreenService.KEY_PEER);
         int newShare = data.getInt(SplitScreenService.KEY_SHARE, share);
         boolean newSelector = data.getBoolean(SplitScreenService.KEY_SELECTOR, false);
@@ -310,11 +347,13 @@ final class SplitSide implements ServiceConnection {
         panel = data.getInt(SplitScreenService.KEY_PANEL, SplitScreenService.NO_SIDE);
         driver = data.getInt(SplitScreenService.KEY_DRIVER, SplitScreenService.NO_SIDE);
         asks = data.getInt(SplitScreenService.KEY_ASKS, SplitScreenService.NO_SIDE);
+        if (inputTaken() != taken) game.splitInputTaken(!taken);
         if (panel == 1 - side) game.menuActions.closeStreamMenu();
         game.splitStateChanged();
     }
 
     private void readPlaced(String json) {
+        placedJson = json;
         placed.clear();
         if (json == null) return;
         try {
@@ -360,7 +399,8 @@ final class SplitSide implements ServiceConnection {
     boolean ownsPad(int deviceId) {
         if (alone) return true;
         int at = sideOf("pad:" + deviceId);
-        return at == ANY || at == side;
+        // One that just came is nobody's until the coordinator placed it: both sides would tell their PC of it.
+        return at == ANY ? !ControllerHandler.isPlayerPad(InputDevice.getDevice(deviceId)) : at == side;
     }
 
     /** Whether the keyboard and mouse play on this side. */
@@ -412,6 +452,7 @@ final class SplitSide implements ServiceConnection {
         if (fromDialog && pointer) return false;
         if ((pointer ? owner : targetOf(owner)) == side) {
             boolean toDialog = forDialog(owner) && !pointer;
+            if (!toDialog && !pointer && selectorTakesInput()) return true;
             if (toDialog == fromDialog) return false;
             deliver(event, toDialog);
             return true;
@@ -436,7 +477,10 @@ final class SplitSide implements ServiceConnection {
         if (!(event instanceof InputEvent)) return;
         InputEvent input = (InputEvent) event;
         int owner = ownerOf(input);
-        deliver(input, owner != ANY && forDialog(owner) && !input.isFromSource(InputDevice.SOURCE_CLASS_POINTER));
+        boolean pointer = input.isFromSource(InputDevice.SOURCE_CLASS_POINTER);
+        boolean toDialog = owner != ANY && forDialog(owner) && !pointer;
+        if (!toDialog && !pointer && selectorTakesInput()) return;
+        deliver(input, toDialog);
     }
 
     private void deliver(InputEvent event, boolean toDialog) {

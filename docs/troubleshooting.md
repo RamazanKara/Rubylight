@@ -257,7 +257,7 @@ Check **Settings → Picture → Streamed display → Monitor layout while strea
 
 If the picture keeps going black for a few seconds with **Exclusive (monitors off)**, try **Extend (make stream primary)** for one stream. If that stops the blackouts, note the time of the affected stream and include the host log with your report. A monitor can return from standby or Windows can deactivate the virtual display, forcing another layout change.
 
-In Exclusive, Rubylight leaves a monitor on for the rest of the stream after its third qualifying return within five minutes. This limit applies during virtual display recovery too. Each monitor has its own count. Returns around the lock screen, a UAC prompt or a session switch have a grace period.
+In Exclusive, a monitor that comes on during a stream goes off again after about a second, also one you plug in or switch on yourself. A display that was connected but off when the stream started is left to you. Rubylight leaves a monitor on for the rest of the stream after its third qualifying return within five minutes. This limit applies during virtual display recovery too. Each monitor has its own count. Returns around the lock screen, a UAC prompt or a session switch have a grace period.
 
 Check **On device disconnect**, **Display restore delay** and **Paused display timeout** (**Settings → Picture → After a stream**) against how long you want displays kept. An app or a retained remote-monitor session may still own a display after video disconnects.
 

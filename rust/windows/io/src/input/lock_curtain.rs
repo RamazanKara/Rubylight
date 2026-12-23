@@ -72,10 +72,13 @@ pub(super) fn try_due(last: Option<Instant>, now: Instant) -> bool {
 }
 
 /// Before the first controller plugs in: when the curtain is in front, lift it and wait for
-/// the sign-in screen. Returns at once otherwise.
+/// the sign-in screen. Returns at once otherwise. This crate's tests only count the calls: a
+/// PC that runs them may be locked.
 #[cfg(windows)]
 pub(super) fn raise_sign_in_before_plug() {
-    if look() != Front::Curtain {
+    #[cfg(test)]
+    tests::ASKED.with(|asked| asked.set(asked.get() + 1));
+    if cfg!(test) || look() != Front::Curtain {
         return;
     }
     {
@@ -148,8 +151,13 @@ fn foreground_class_and_process() -> (Option<String>, Option<String>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+
+    thread_local! {
+        /// How often this thread asked for the sign-in screen.
+        pub(in crate::input) static ASKED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
 
     #[test]
     fn the_curtain_is_lockapp_in_front_on_the_normal_desktop() {

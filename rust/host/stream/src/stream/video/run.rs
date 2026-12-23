@@ -184,15 +184,14 @@ impl SessionThread<'_> {
             hdr_fallback.note_hdr_active();
         }
         // Where this thread is, should it stop making progress.
-        let progress = crate::stall_watch::register(
-            "session",
-            &s.launch.id,
-            Some(crate::stall_watch::GpuProbe::start(&output, &s.launch.id)),
-        );
+        let gpu_probe = crate::stall_watch::GpuProbe::start(&output, &s.launch.id);
+        let progress =
+            crate::stall_watch::register("session", &s.launch.id, Some(gpu_probe.clone()));
         progress.set_period(stream_period);
         // Since when encoding has failed without a frame getting through.
         let mut recovery = EncoderRecovery {
             progress: Some(progress.clone()),
+            pictures: crate::stall_watch::Pictures::new(gpu_probe),
             queries: trace_send.then(Vec::new),
             ..Default::default()
         };

@@ -1,0 +1,1 @@
+- **Quick Suspend on a PC with PunkBuster.** PunkBuster's service waits in the background all the time, and that alone kept every game from being paused. Rubylight now ignores it until PunkBuster really watches a game (#342).

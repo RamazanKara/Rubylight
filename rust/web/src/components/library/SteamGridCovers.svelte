@@ -4,6 +4,7 @@
    * The PC asks with the saved key; without one a line says where to put it.
    */
   import Button from '../Button.svelte';
+  import Field from '../Field.svelte';
   import CoverChoices from './CoverChoices.svelte';
   import { api, type CoverGame } from '../../lib/api';
   import { errorMessage as reason } from '../../lib/errors';
@@ -25,6 +26,7 @@
     onchoose: (cover: CoverCandidate) => void;
   } = $props();
 
+  const uid = $props.id();
   /** Null until the first answer. */
   let key = $state<boolean | null>(null);
   let games = $state<CoverGame[]>([]);
@@ -55,7 +57,10 @@
       searchedFor = name;
     });
   }
-  const choose = (id: number) => ask('search', () => api.apps.steamGridCovers({ game: id }));
+  function choose(id: number) {
+    game = id;
+    return ask('search', () => api.apps.steamGridCovers({ game: id }));
+  }
   const showMore = () => ask('more', () => api.apps.steamGridCovers({ game: game ?? 0, page: page + 1 }));
 
   async function ask(
@@ -94,13 +99,19 @@
   <section class="service" aria-label="SteamGridDB">
     <p class="muted note">Covers from SteamGridDB, made by its community.</p>
     {#if games.length > 1}
-      <div class="games" role="group" aria-label="Game">
-        {#each games as found (found.id)}
-          <Button size="sm" pressed={found.id === game} disabled={storing !== ''} onclick={() => void choose(found.id)}>
-            {found.year ? `${found.name} (${found.year})` : found.name}
-          </Button>
-        {/each}
-      </div>
+      <Field label="Game" id="{uid}-game">
+        <select
+          id="{uid}-game"
+          class="select"
+          value={game}
+          disabled={storing !== ''}
+          onchange={(event) => void choose(Number(event.currentTarget.value))}
+        >
+          {#each games as found (found.id)}
+            <option value={found.id}>{found.year ? `${found.name} (${found.year})` : found.name}</option>
+          {/each}
+        </select>
+      </Field>
     {/if}
     <div aria-live="polite">
       {#if busy === 'search'}
@@ -126,11 +137,10 @@
   .service {
     display: grid;
     gap: var(--space-3);
-    justify-items: start;
     min-width: 0;
   }
-  .service > :global(ul) {
-    width: 100%;
+  .service > :global(.button) {
+    justify-self: start;
   }
   .note {
     font-size: var(--text-xs);
@@ -138,10 +148,5 @@
   }
   .state {
     font-size: var(--text-sm);
-  }
-  .games {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
   }
 </style>

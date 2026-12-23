@@ -785,7 +785,9 @@
     "stream_tips": "Consigli per lo stream",
     "stream_tips_desc": "Dopo alcuni stream con immagini perse, la pagina iniziale suggerisce un bitrate più basso per quel dispositivo. Nulla cambia senza il tuo consenso.",
     "capture_gpu_priority": "Priorità GPU alta per la cattura",
-    "capture_gpu_priority_desc": "La cattura e la conversione dei colori passano davanti a un gioco che satura la GPU. Disattivala se la GPU è molto occupata o l'immagine sfarfalla mentre trasmetti un desktop fermo."
+    "capture_gpu_priority_desc": "La cattura e la conversione dei colori passano davanti a un gioco che satura la GPU. Disattivala se la GPU è molto occupata o l'immagine sfarfalla mentre trasmetti un desktop fermo.",
+    "hyperion_output": "Sincronizza le luci con Hyperion",
+    "hyperion_output_desc": "Adatta le luci allo streaming senza acquisire lo schermo due volte. Richiede NVENC con D3D12 e tempo di calcolo GPU aggiuntivo."
   },
   "index": {
     "description": "Rubylight è una piattaforma autonoma di game stream per Moonlight.",

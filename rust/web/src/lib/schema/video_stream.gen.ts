@@ -27,6 +27,16 @@ export const settings: Setting[] = [
     default: 'auto',
   },
   {
+    key: 'hyperion_output',
+    label: 'Sync lights with Hyperion',
+    description: 'Match your lights to the stream without a second screen capture. Requires NVENC with D3D12 and uses extra GPU time.',
+    details: 'Sends seven colours to Hyperion on 127.0.0.1:19444. To limit output to one device, leave the host switch off and enable it for that device. Reconnect to apply.',
+    category: 'video',
+    group: 'Capture',
+    control: { kind: 'toggle' },
+    default: false,
+  },
+  {
     key: 'capture_window',
     label: 'Capture target',
     description: "Stream the entire display or only the launched app's window.",

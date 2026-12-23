@@ -785,7 +785,9 @@
     "stream_tips": "Conseils de stream",
     "stream_tips_desc": "Après quelques streams avec des images perdues, la page d’accueil propose un débit plus faible pour cet appareil. Rien ne change sans votre accord.",
     "capture_gpu_priority": "Priorité GPU élevée pour la capture",
-    "capture_gpu_priority_desc": "La capture et la conversion des couleurs passent avant un jeu qui sature le GPU. Désactivez-la si le GPU est très sollicité ou si l'image scintille lorsqu'un bureau immobile est diffusé."
+    "capture_gpu_priority_desc": "La capture et la conversion des couleurs passent avant un jeu qui sature le GPU. Désactivez-la si le GPU est très sollicité ou si l'image scintille lorsqu'un bureau immobile est diffusé.",
+    "hyperion_output": "Synchroniser les lumières avec Hyperion",
+    "hyperion_output_desc": "Adapte les lumières au flux sans seconde capture de l’écran. Nécessite NVENC avec D3D12 et du temps de calcul GPU supplémentaire."
   },
   "index": {
     "description": "Rubylight est un serveur de streaming auto-hébergé pour Moonlight.",

@@ -211,7 +211,7 @@ pub(super) struct HdrStats {
 /// Parameters 2 and 3 of the statistics root signature, after the
 /// conversion's constants (b0) and source views (t0, t1): the words (u7) and
 /// `cbuffer Stats` (b3).
-fn stats_parameters() -> [D3D12_ROOT_PARAMETER; 2] {
+pub(super) fn stats_parameters() -> [D3D12_ROOT_PARAMETER; 2] {
     [
         D3D12_ROOT_PARAMETER {
             ParameterType: D3D12_ROOT_PARAMETER_TYPE_UAV,

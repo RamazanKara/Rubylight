@@ -1,0 +1,1 @@
+- **Sync lights with Hyperion.** NVENC streams using D3D12 conversion can send seven colours to local Hyperion. Turn it on under Settings → Picture → Capture or for a single paired device.

@@ -1189,7 +1189,10 @@ impl Media {
     ) -> Result<()> {
         let stream = s.effective_config();
         let started = Instant::now();
-        let created = wb::new_encoder_gpu(&stream, first, c, &s.launch.warnings, true)?;
+        let mut created = wb::new_encoder_gpu(&stream, first, c, &s.launch.warnings, true)?;
+        if config::hyperion_enabled(c, s.launch.role) {
+            created.enable_hyperion();
+        }
         // Tells a slow first stream after a host start apart: the conversion's shaders, or the
         // driver's session.
         let total = started.elapsed();

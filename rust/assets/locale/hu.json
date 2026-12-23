@@ -785,7 +785,9 @@
     "stream_tips": "Streamelési tippek",
     "stream_tips_desc": "Néhány képvesztéses stream után a kezdőlap alacsonyabb bitrátát javasol az adott eszközhöz. Az Ön döntése nélkül semmi sem változik.",
     "capture_gpu_priority": "Magas GPU-prioritás a rögzítéshez",
-    "capture_gpu_priority_desc": "A rögzítés és a színátalakítás megelőzi a GPU-t teljesen leterhelő játékot. Kapcsolja ki, ha a GPU erősen terhelt, vagy a kép villog mozdulatlan asztal közvetítésekor."
+    "capture_gpu_priority_desc": "A rögzítés és a színátalakítás megelőzi a GPU-t teljesen leterhelő játékot. Kapcsolja ki, ha a GPU erősen terhelt, vagy a kép villog mozdulatlan asztal közvetítésekor.",
+    "hyperion_output": "Fények szinkronizálása a Hyperionnal",
+    "hyperion_output_desc": "Második képernyőrögzítés nélkül igazítja a fényeket a közvetítéshez. D3D12-t használó NVENC és további GPU-idő szükséges."
   },
   "index": {
     "description": "A Rubylight saját üzemeltetésű játékstream-host a Moonlight-hoz.",

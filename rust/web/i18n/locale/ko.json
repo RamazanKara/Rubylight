@@ -6254,5 +6254,8 @@
 "“{ltrFrames}” is not a choice. Choose one.": "“{ltrFrames}”은(는) 선택할 수 없는 값입니다. 하나를 선택하세요.",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "“{streamPreset}”은(는) 스트림 프리셋이 아니라서 호스트가 무시합니다. 하나를 선택하세요.",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "“{text}”은(는) 시각이 아닙니다. 24시간 형식의 HH:MM으로 입력하세요(예: 03:00).",
-"−100 to 100 (0 is neutral).": "−100~100(0은 변경 없음)."
+"−100 to 100 (0 is neutral).": "−100~100(0은 변경 없음).",
+"Sync lights with Hyperion": "Hyperion으로 조명 동기화",
+"Match your lights to the stream without a second screen capture. Requires NVENC with D3D12 and uses extra GPU time.": "화면을 다시 캡처하지 않고 스트림에 맞춰 조명을 조절합니다. D3D12를 사용하는 NVENC가 필요하며 GPU 부하가 늘어납니다.",
+"Sends seven colours to Hyperion on 127.0.0.1:19444. To limit output to one device, leave the host switch off and enable it for that device. Reconnect to apply.": "127.0.0.1:19444의 Hyperion으로 일곱 가지 색을 보냅니다. 한 기기에서만 사용하려면 호스트에서 끄고 해당 기기에서 켜세요. 다시 연결하면 적용됩니다."
 }

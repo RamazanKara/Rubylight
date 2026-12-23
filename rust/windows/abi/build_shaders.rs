@@ -42,7 +42,7 @@ const PLACEHOLDERS_ENV: &str = "BUTTERPOLLO_SHADER_PLACEHOLDERS";
 #[cfg(any(windows, test))]
 const CACHE_SCHEMA_VERSION: &[u8] = b"rl-dxbc-v1\0";
 
-const ENTRIES: [(&str, &str); 19] = [
+const ENTRIES: [(&str, &str); 20] = [
     ("yuv420_cs", "cs_5_0"),
     ("chroma_pack_cs", "cs_5_0"),
     ("pyro_cs", "cs_5_0"),
@@ -63,6 +63,7 @@ const ENTRIES: [(&str, &str); 19] = [
     // HDR dynamic metadata statistics (`compute_hdr_stats.rs`).
     ("hdr_stats_clear_cs", "cs_5_0"),
     ("hdr_stats_cs", "cs_5_0"),
+    ("hue_zones_cs", "cs_5_0"),
     // Frame Warp's thumbnail and HUD passes (`compute_frame_warp.rs`).
     ("frame_warp_thumb_cs", "cs_5_0"),
     ("frame_warp_hud_cs", "cs_5_0"),

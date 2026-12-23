@@ -6265,5 +6265,8 @@
 "“{ltrFrames}” is not a choice. Choose one.": "「{ltrFrames}」は選択肢にありません。選び直してください。",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "「{streamPreset}」はストリームのプリセットではないため、ホストは無視します。選び直してください。",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "「{text}」は時刻ではありません。03:00 のように、24 時間表記の HH:MM で入力してください。",
-"−100 to 100 (0 is neutral).": "−100～100（0 で調整なし）。"
+"−100 to 100 (0 is neutral).": "−100～100（0 で調整なし）。",
+"Sync lights with Hyperion": "Hyperion で照明を同期",
+"Match your lights to the stream without a second screen capture. Requires NVENC with D3D12 and uses extra GPU time.": "画面を再キャプチャせずに照明を配信映像に合わせます。D3D12 対応の NVENC が必要で、GPU の負荷が増えます。",
+"Sends seven colours to Hyperion on 127.0.0.1:19444. To limit output to one device, leave the host switch off and enable it for that device. Reconnect to apply.": "127.0.0.1:19444 の Hyperion に 7 色を送信します。1 台だけに使うにはホストでオフにし、そのデバイスでオンにします。再接続すると適用されます。"
 }

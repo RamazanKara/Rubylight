@@ -785,7 +785,9 @@
     "stream_tips": "串流提示",
     "stream_tips_desc": "多次串流丢失画面后，起始页会为该设备建议较低的码率。除非你选择，否则不会有任何更改。",
     "capture_gpu_priority": "为捕获使用高 GPU 优先级",
-    "capture_gpu_priority_desc": "让捕获和颜色转换先于占满 GPU 的游戏执行。如果串流静止桌面时 GPU 占用很高或画面闪烁，请关闭此项。"
+    "capture_gpu_priority_desc": "让捕获和颜色转换先于占满 GPU 的游戏执行。如果串流静止桌面时 GPU 占用很高或画面闪烁，请关闭此项。",
+    "hyperion_output": "使用 Hyperion 同步灯光",
+    "hyperion_output_desc": "让灯光随串流画面变化，无需再次捕获屏幕。需要使用 D3D12 的 NVENC，并会增加 GPU 负载。"
   },
   "index": {
     "description": "Rubylight 是供 Moonlight 使用的自建游戏串流服务。",

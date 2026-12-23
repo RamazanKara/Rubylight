@@ -785,7 +785,9 @@
     "stream_tips": "Dicas de transmissão",
     "stream_tips_desc": "Após algumas transmissões com perda de imagens, a página inicial sugere uma taxa de bits menor para esse dispositivo. Nada muda sem você escolher.",
     "capture_gpu_priority": "Prioridade alta da GPU para a captura",
-    "capture_gpu_priority_desc": "A captura e a conversão de cores passam na frente de um jogo que ocupa toda a GPU. Desative se a GPU estiver muito ocupada ou se a imagem piscar ao transmitir uma área de trabalho parada."
+    "capture_gpu_priority_desc": "A captura e a conversão de cores passam na frente de um jogo que ocupa toda a GPU. Desative se a GPU estiver muito ocupada ou se a imagem piscar ao transmitir uma área de trabalho parada.",
+    "hyperion_output": "Sincronizar luzes com o Hyperion",
+    "hyperion_output_desc": "Ajusta as luzes à transmissão sem capturar a tela duas vezes. Requer NVENC com D3D12 e tempo adicional de GPU."
   },
   "index": {
     "description": "O Rubylight é um host de fluxo de jogos auto-hospedado para o Moonlight.",

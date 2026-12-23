@@ -785,7 +785,9 @@
     "stream_tips": "Wskazówki dotyczące strumienia",
     "stream_tips_desc": "Po kilku strumieniach ze zgubionymi klatkami strona główna proponuje niższą szybkość transmisji dla tego urządzenia. Bez twojej zgody nic się nie zmienia.",
     "capture_gpu_priority": "Wysoki priorytet GPU dla przechwytywania",
-    "capture_gpu_priority_desc": "Przechwytywanie i konwersja kolorów mają pierwszeństwo przed grą, która w pełni obciąża GPU. Wyłącz, jeśli GPU jest mocno obciążone lub obraz migocze podczas strumieniowania nieruchomego pulpitu."
+    "capture_gpu_priority_desc": "Przechwytywanie i konwersja kolorów mają pierwszeństwo przed grą, która w pełni obciąża GPU. Wyłącz, jeśli GPU jest mocno obciążone lub obraz migocze podczas strumieniowania nieruchomego pulpitu.",
+    "hyperion_output": "Synchronizuj oświetlenie z Hyperionem",
+    "hyperion_output_desc": "Dostosowuje światła do transmisji bez ponownego przechwytywania ekranu. Wymaga NVENC z D3D12 i dodatkowego czasu pracy GPU."
   },
   "index": {
     "description": "Rubylight jest samodzielnym hostem strumienia gry dla Moonlight.",

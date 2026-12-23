@@ -785,7 +785,9 @@
     "stream_tips": "Tipy ke streamu",
     "stream_tips_desc": "Po několika streamech se ztracenými snímky navrhne úvodní stránka pro dané zařízení nižší datový tok. Bez vaší volby se nic nezmění.",
     "capture_gpu_priority": "Vysoká priorita GPU pro snímání",
-    "capture_gpu_priority_desc": "Snímání a převod barev dostanou přednost před hrou, která plně vytěžuje GPU. Vypněte ji, pokud je GPU vytížené nebo obraz bliká, když se streamuje nehybná plocha."
+    "capture_gpu_priority_desc": "Snímání a převod barev dostanou přednost před hrou, která plně vytěžuje GPU. Vypněte ji, pokud je GPU vytížené nebo obraz bliká, když se streamuje nehybná plocha.",
+    "hyperion_output": "Synchronizovat světla přes Hyperion",
+    "hyperion_output_desc": "Sladí osvětlení s přenosem bez druhého snímání obrazovky. Vyžaduje NVENC s D3D12 a mírně zatíží GPU."
   },
   "index": {
     "description": "Sluneční stream je hostitelem pro Měsíční světlo.",

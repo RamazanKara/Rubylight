@@ -6210,5 +6210,8 @@
 "“{ltrFrames}” is not a choice. Choose one.": "„{ltrFrames}“ steht nicht zur Auswahl. Wähle eine Option.",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "„{streamPreset}“ ist keine Stream-Vorgabe, deshalb ignoriert der Host es. Wähle eine.",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "„{text}“ ist keine Uhrzeit. Gib sie als HH:MM im 24-Stunden-Format ein, zum Beispiel 03:00.",
-"−100 to 100 (0 is neutral).": "−100 bis 100 (0 ist neutral)."
+"−100 to 100 (0 is neutral).": "−100 bis 100 (0 ist neutral).",
+"Sync lights with Hyperion": "Licht mit Hyperion synchronisieren",
+"Match your lights to the stream without a second screen capture. Requires NVENC with D3D12 and uses extra GPU time.": "Passt das Licht ohne zweite Bildschirmaufnahme an den Stream an. Benötigt NVENC mit D3D12 und zusätzliche GPU-Rechenzeit.",
+"Sends seven colours to Hyperion on 127.0.0.1:19444. To limit output to one device, leave the host switch off and enable it for that device. Reconnect to apply.": "Sendet sieben Farben an Hyperion auf 127.0.0.1:19444. Für nur ein Gerät den Schalter am Host auslassen und im Geräteprofil aktivieren. Danach neu verbinden."
 }

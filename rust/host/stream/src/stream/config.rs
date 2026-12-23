@@ -3,6 +3,11 @@ use super::*;
 use butterpollo_input_policy::input_policy::GAMEPAD_CHOSEN_KEY;
 use butterpollo_session::config_ext::ConfigExt;
 
+/// A monitor or input-only connection never owns the lights.
+pub(super) fn hyperion_enabled(config: &Config, role: Role) -> bool {
+    role == Role::Stream && config.hyperion_output()
+}
+
 /// Whether `overrides` set the peak brightness, under its name before or
 /// after it moved out of RTX HDR.
 pub(super) fn sets_peak(overrides: &serde_json::Map<String, serde_json::Value>) -> bool {
@@ -1014,6 +1019,23 @@ mod tests {
         let app_off = effective_config(&f.host, &launch).unwrap();
         assert!(!app_off.boolean("play_audio_on_pc", true));
         assert!(!plays_host_audio(&app_off, &launch));
+    }
+
+    #[test]
+    fn hyperion_follows_the_paired_device_and_stream_role() {
+        let f = crate::state::test_support::Fixture::new();
+        let mut client = f.client(u32::MAX);
+        let base = effective_config(&f.host, &f.launch(client.clone(), Role::Stream)).unwrap();
+        assert!(!hyperion_enabled(&base, Role::Stream));
+        client.extra.insert(
+            "config_overrides".into(),
+            serde_json::json!({"hyperion_output": true}),
+        );
+        let config = effective_config(&f.host, &f.launch(client, Role::Stream)).unwrap();
+        assert!(hyperion_enabled(&config, Role::Stream));
+        assert!(!hyperion_enabled(&config, Role::RemoteMonitor));
+        assert!(!hyperion_enabled(&config, Role::InputOnly));
+        assert!(!hyperion_enabled(&base, Role::Stream));
     }
 
     #[test]

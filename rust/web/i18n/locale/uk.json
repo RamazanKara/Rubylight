@@ -6377,5 +6377,8 @@
 "“{ltrFrames}” is not a choice. Choose one.": "Варіанта «{ltrFrames}» немає. Виберіть інший.",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "Пресета трансляції «{streamPreset}» немає, тому хост його ігнорує. Виберіть інший.",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "«{text}» — не час доби. Введіть його як ГГ:ХХ у 24-годинному форматі, наприклад 03:00.",
-"−100 to 100 (0 is neutral).": "Від −100 до 100 (0 — нейтрально)."
+"−100 to 100 (0 is neutral).": "Від −100 до 100 (0 — нейтрально).",
+"Sync lights with Hyperion": "Синхронізувати освітлення з Hyperion",
+"Match your lights to the stream without a second screen capture. Requires NVENC with D3D12 and uses extra GPU time.": "Підлаштовує освітлення під трансляцію без повторного захоплення екрана. Потребує NVENC із D3D12 і додаткового часу GPU.",
+"Sends seven colours to Hyperion on 127.0.0.1:19444. To limit output to one device, leave the host switch off and enable it for that device. Reconnect to apply.": "Надсилає сім кольорів до Hyperion за адресою 127.0.0.1:19444. Для одного пристрою вимкніть параметр на хості й увімкніть для цього пристрою. Підключіться знову."
 }

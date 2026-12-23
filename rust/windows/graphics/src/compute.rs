@@ -45,6 +45,7 @@ pub use retained::drain_retained;
 mod convert;
 mod device;
 mod focus;
+mod hue;
 mod pipeline;
 
 use device::*;
@@ -59,6 +60,7 @@ pub(crate) use pipeline::{OutputLayout, format};
 /// RGB to NV12, P010 or 8-bit AYUV on the compute queue, with the same shader
 /// as the D3D11 converter (scaling, letterboxing, HDR and the colour matrix).
 pub struct Converter {
+    hue: Option<hue::Zones>,
     compute: Arc<Compute>,
     /// Luma and chroma in one pass (`yuv420_cs`, `chroma_pack_cs`, or
     /// `yuv444_ayuv_cs`). `None` on a planar-only converter until `convert` or
@@ -117,6 +119,10 @@ const MAX_TARGETS: usize = 8;
 const TARGET_UAV_BASE: usize = SLOTS * VIEWS;
 
 impl Converter {
+    pub(crate) fn enable_hyperion(&mut self) {
+        self.hue = hue::Zones::open(&self.compute.device);
+    }
+
     pub(crate) fn pack_chroma(&mut self) -> Result<()> {
         anyhow::ensure!(
             self.layout != OutputLayout::Ayuv,
@@ -250,6 +256,7 @@ impl Converter {
                 });
             }
             Ok(Self {
+                hue: None,
                 compute,
                 yuv,
                 planar,
@@ -394,6 +401,9 @@ impl Drop for Converter {
             focus.retain(&mut work);
         }
         self.menu.retain(&mut work);
+        if let Some(zones) = &self.hue {
+            zones.retain(&mut work);
+        }
         if let Some(stats) = &self.hdr_stats {
             stats.retain(&mut work);
         }

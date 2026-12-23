@@ -55,6 +55,16 @@ test('one error correction percentage serves every codec', () => {
   assert.equal(pyrowave.visibleWhen({ pyrowave_critical_fec_percentage: 40 }), true);
 });
 
+test('Hyperion output is optional and available per device', async () => {
+  const setting = settings.get('hyperion_output');
+  assert.equal(setting.default, false);
+  assert.equal(setting.control.kind, 'toggle');
+  assert.deepEqual([setting.category, setting.group], ['video', 'Capture']);
+  const { OVERRIDE_ALLOWED } = await server.ssrLoadModule('/src/lib/schema/overrides.gen.ts');
+  assert.ok([...OVERRIDE_ALLOWED].includes(setting.key));
+  assert.equal(differsFromDefault(setting, {}, { hyperion_output: true }), true);
+});
+
 test('HDR dynamic metadata defaults on and ships HDR Vivid as a normal feature', () => {
   const setting = settings.get('hdr_dynamic_metadata');
   assert.equal(setting.default, true);
@@ -1155,7 +1165,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 281);
+  assert.equal(parts.length, 282);
 });
 
 test('D3D12 copy-queue virtual display defaults off, is advanced, overridable, and warns when enabled', () => {

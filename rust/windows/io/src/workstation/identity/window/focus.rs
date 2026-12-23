@@ -320,7 +320,7 @@ impl BoundWindow {
             worker: self.worker.clone(),
             process: self.process.clone(),
             evidence: self.evidence.clone(),
-            known_dialog: self.known_dialog.clone(),
+            dialogs: self.dialogs.clone(),
             retired: Cell::new(false),
         })
     }

@@ -99,6 +99,7 @@ fn keep_confirmed(standing: &Weak<Standing<ConsolePipe>>, expected: &WorkerEvide
             Err(_) => false,
         };
         if !renewed {
+            tracing::warn!("Work's check beside the pictures failed, so Work ends");
             return;
         }
     }

@@ -115,6 +115,27 @@ struct WindowEvidence {
     blocked_by: Option<usize>,
 }
 
+/// What a dialog that comes up over a window does to its binding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Dialogs {
+    /// Nothing, as long as the device can't ask for the windows again.
+    Ignored,
+    /// It ends the binding, unless the device knows of it.
+    Followed { known: Option<usize> },
+}
+
+impl Dialogs {
+    /// After a look that found `open`. `None` if that ends the binding.
+    fn after(self, open: Option<usize>) -> Option<Self> {
+        match self {
+            Self::Ignored => Some(self),
+            Self::Followed { known } => {
+                (open.is_none() || open == known).then_some(Self::Followed { known: open })
+            }
+        }
+    }
+}
+
 /// Opaque read-only identity binding of one exact top-level application
 /// window owned by a pinned [`BoundProcess`].
 ///
@@ -126,8 +147,7 @@ pub struct BoundWindow {
     worker: WorkerIdentity,
     process: BoundProcess,
     evidence: WindowEvidence,
-    /// The dialog that whoever uses this binding knows of.
-    known_dialog: std::cell::Cell<Option<usize>>,
+    dialogs: std::cell::Cell<Dialogs>,
     retired: std::cell::Cell<bool>,
 }
 
@@ -228,7 +248,7 @@ impl WorkerIdentity {
         Ok(BoundWindow {
             worker: self.clone(),
             process: process.clone(),
-            known_dialog: std::cell::Cell::new(evidence.blocked_by),
+            dialogs: std::cell::Cell::new(Dialogs::Ignored),
             evidence,
             retired: std::cell::Cell::new(false),
         })
@@ -349,8 +369,9 @@ impl BoundWindow {
     /// refused. A failed check permanently retires this binding, even if a
     /// window with the same observations appears again.
     ///
-    /// A dialog that comes up over the window is refused as well, once: only then does
-    /// Nightjar ask for the windows again and gets the dialog. Its end changes nothing here.
+    /// After [`Self::follow_dialogs`] a dialog that comes up over the window is refused as
+    /// well, once: only then does Nightjar ask for the windows again and gets the dialog. Its
+    /// end changes nothing here.
     pub fn recheck(&self) -> Result<()> {
         ensure!(
             !self.retired.replace(true),
@@ -361,12 +382,26 @@ impl BoundWindow {
             .worker
             .observe_bound_window(&self.process, self.evidence.handle)?;
         validate_window_recheck(&self.evidence, &fresh, self.process.pid(), expected_desktop)?;
-        if new_dialog(self.known_dialog.get(), fresh.blocked_by) {
+        let Some(dialogs) = self.dialogs.get().after(fresh.blocked_by) else {
             return Err(anyhow::anyhow!("a dialog opened over the window").context(Number(1 << 12)));
-        }
-        self.known_dialog.set(fresh.blocked_by);
+        };
+        self.dialogs.set(dialogs);
         self.retired.set(false);
         Ok(())
+    }
+
+    /// Call this once the device has the list with this window. Before that, a dialog that
+    /// opens must not end the binding: the window would be missing from the list, and nobody
+    /// would ask again. `known` gets the dialog that is open now and returns it if the device
+    /// knows of it.
+    pub fn follow_dialogs(&self, known: impl FnOnce(Option<usize>) -> Option<usize>) {
+        if self.dialogs.get() == Dialogs::Ignored {
+            let open = self
+                .is_blocked()
+                .then(|| blocking_dialog(hwnd_of(self.evidence.handle), self.pid()))
+                .flatten();
+            self.dialogs.set(Dialogs::Followed { known: known(open) });
+        }
     }
 
     /// Window handle recorded when this binding was observed. It is evidence,
@@ -458,10 +493,6 @@ fn validate_window_recheck(
     validate_window_evidence(expected, expected_pid, expected_desktop)?;
     validate_window_evidence(fresh, expected_pid, expected_desktop)?;
     same_window(expected, fresh)
-}
-
-fn new_dialog(known: Option<usize>, now: Option<usize>) -> bool {
-    now.is_some() && now != known
 }
 
 /// Whether two styles are the same, apart from whether the window takes input. That changes
@@ -1293,11 +1324,15 @@ mod tests {
 
         // Windows blocks a window before its dialog can be seen.
         let (none, dialog, question) = (None, Some(0x1100), Some(0x1200));
-        assert!(!new_dialog(none, none));
-        assert!(new_dialog(none, dialog));
-        assert!(!new_dialog(dialog, dialog));
-        assert!(new_dialog(dialog, question));
-        assert!(!new_dialog(dialog, none));
+        let knows = |known| Dialogs::Followed { known };
+        assert_eq!(knows(none).after(none), Some(knows(none)));
+        assert_eq!(knows(none).after(dialog), None);
+        assert_eq!(knows(dialog).after(dialog), Some(knows(dialog)));
+        assert_eq!(knows(dialog).after(question), None);
+        // Closed, and the next one is news again.
+        assert_eq!(knows(dialog).after(none), Some(knows(none)));
+        // While the window is still being opened, nothing ends it and nothing counts as known.
+        assert_eq!(Dialogs::Ignored.after(dialog), Some(Dialogs::Ignored));
     }
 
     #[test]

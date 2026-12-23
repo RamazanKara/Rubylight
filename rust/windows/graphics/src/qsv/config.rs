@@ -222,6 +222,18 @@ pub(super) fn rate_fields(bitrate_kbps: u32, fps_millihz: u32, stream_preset: &s
     }
 }
 
+/// The lowest bitrate Intel's runtime has for a stream of this size; it raises a lower one to that.
+/// H.264 only: the uncompressed pictures divided by 700, which is 2,148 Kbps at 1080p60 and 4,297 at
+/// 120 fps, as a chip answered (Gen 9.5, December 2026).
+fn lowest_kbps(coded: &Negotiated) -> u32 {
+    if coded.codec != 0 {
+        return 0;
+    }
+    let samples =
+        u64::from(coded.width.next_multiple_of(16)) * u64::from(coded.height.next_multiple_of(16));
+    (samples * 12 * u64::from(coded.fps_millihz()) / 700_000_000) as u32
+}
+
 pub(super) fn frame_info(coded: &Negotiated) -> mfxFrameInfo {
     let mut info: mfxFrameInfo = unsafe {
         // SAFETY: mfxFrameInfo is a plain C struct of integers and nested unions; all-zero is a
@@ -572,11 +584,19 @@ pub(super) fn validate_param(
         )
     };
     let rate = rate_fields(requested_kbps, coded.fps_millihz(), stream_preset);
+    let asked = u32::from(rate.target_kbps) * u32::from(rate.multiplier);
+    let lowest = lowest_kbps(coded);
+    let raised = target > asked && target <= lowest;
     // A zero MaxKbps is unspecified in CBR. Any explicit maximum must
     // respect the wire budget, including when a driver changes the scale.
+    // Only the lowest rate there is may be above it: no stream may end over that.
+    let budget = if raised {
+        requested_kbps.max(lowest)
+    } else {
+        requested_kbps
+    };
     ensure!(
-        target == u32::from(rate.target_kbps) * u32::from(rate.multiplier)
-            && (maximum == 0 || (target..=requested_kbps).contains(&maximum)),
+        (target == asked || raised) && (maximum == 0 || (target..=budget).contains(&maximum)),
         "Intel Quick Sync returned a {target} Kbps target and {maximum} Kbps maximum for a {requested_kbps} Kbps request"
     );
     Ok(target)
@@ -726,6 +746,39 @@ mod tests {
         );
         assert_eq!(mfx.FrameInfo.FrameRateExtN, 60_000);
         assert_eq!(mfx.FrameInfo.FrameRateExtD, 1000);
+    }
+
+    #[test]
+    fn only_h264_may_be_raised_and_only_to_the_lowest_rate_there_is() {
+        // What a chip answered, for H.264 at 1080p.
+        for (codec, fps, asked, answer, taken) in [
+            (0, 60, 1_000, 2_148, true),
+            (0, 60, 2_000, 2_148, true),
+            (0, 120, 2_000, 4_297, true),
+            (0, 60, 1_000, 2_149, false),
+            (0, 60, 2_148, 2_149, false),
+            (0, 60, 5_000, 5_001, false),
+            (0, 60, 1_000, 999, false),
+            (1, 60, 1_000, 2_148, false),
+            (2, 60, 1_000, 2_148, false),
+        ] {
+            let mut coded = stream(codec, false, false, 0);
+            coded.fps = fps;
+            let mut param = video_param(&coded, asked, "balanced", Memory::Main).unwrap();
+            // SAFETY: video_param wrote the active encoding variant and its bitrates.
+            unsafe {
+                let mfx = &mut param.__bindgen_anon_1.mfx;
+                let enc = &mut mfx.__bindgen_anon_1.__bindgen_anon_1;
+                enc.__bindgen_anon_2.TargetKbps = answer;
+                enc.__bindgen_anon_3.MaxKbps = answer;
+            }
+            let result = validate_param(&param, &coded, asked, "balanced", Memory::Main);
+            assert_eq!(
+                result.ok(),
+                taken.then_some(u32::from(answer)),
+                "codec {codec}, {fps} fps, {asked}: {answer}"
+            );
+        }
     }
 
     #[test]

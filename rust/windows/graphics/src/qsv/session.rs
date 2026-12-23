@@ -74,6 +74,8 @@ pub(super) struct Session {
     bitstream_limit: usize,
     base_param: mfxVideoParam,
     applied_bitrate_kbps: u32,
+    /// That is the lowest rate the driver has, and more than it was asked for.
+    raised: bool,
     bitrate_changed_at: Instant,
     frame_index: u64,
     /// `frame_index` of the first picture since the encoder opened or began a new sequence, where
@@ -215,6 +217,7 @@ impl Session {
                 zeroed()
             },
             applied_bitrate_kbps: 0,
+            raised: false,
             bitrate_changed_at: Instant::now(),
             frame_index: 0,
             first_order: 0,
@@ -582,6 +585,14 @@ impl Session {
         }
         self.base_param = applied;
         self.applied_bitrate_kbps = target;
+        self.raised = target > bitrate_kbps;
+        if self.raised {
+            tracing::debug!(
+                asked = bitrate_kbps,
+                applied = target,
+                "the lowest H.264 bitrate Intel Quick Sync has for this size and frame rate"
+            );
+        }
         self.bitrate_changed_at = Instant::now();
         self.force_idr = true;
         self.first_order = self.frame_index;
@@ -919,7 +930,10 @@ impl Session {
     /// Multiple requests may have the same representable CBR target. Avoid
     /// issuing a new reset every frame for rates above the 16-bit range.
     pub(super) fn at_bitrate(&self, bitrate_kbps: u32) -> bool {
-        if bitrate_kbps == self.applied_bitrate_kbps {
+        if bitrate_kbps == self.applied_bitrate_kbps
+            // Every lower rate ends there again.
+            || (self.raised && bitrate_kbps < self.applied_bitrate_kbps)
+        {
             return true;
         }
         let rate = config::rate_fields(bitrate_kbps, self.coded.fps_millihz(), self.stream_preset);

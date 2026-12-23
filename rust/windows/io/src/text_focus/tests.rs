@@ -473,15 +473,31 @@ fn a_tap_on_a_field_that_moved_tells_its_place_at_once() {
     });
 }
 
-/// Taps reach a watcher only while somebody wants its fields.
+/// Taps reach a watcher only while a touch device wants its fields: not one that is off, and not
+/// a desktop's, whose request can take the place of a phone's on the same watcher.
 #[test]
-fn taps_go_to_the_watchers_that_are_on() {
+fn taps_go_to_the_watchers_of_touch_devices() {
     let _serial = serial();
-    let watch = FocusWatch::start(0, |_| {}, failed).unwrap();
+    let touch = Arc::new(AtomicBool::new(true));
+    let asked = touch.clone();
+    let watch = FocusWatch::start_with_prepare(
+        0,
+        move || asked.load(Ordering::SeqCst),
+        |_| Place::Unwanted,
+        |_| {},
+        failed,
+    )
+    .unwrap();
     wait_until(|| listening().len() == 1);
     tapped([-5, 7]);
     watch.set(Watch::Off);
     wait_until(|| listening().is_empty());
+    watch.set(Watch::On { max_text: 0 });
+    wait_until(|| listening().len() == 1);
+    touch.store(false, Ordering::SeqCst);
+    watch.set(Watch::On { max_text: 0 });
+    wait_until(|| listening().is_empty());
+    touch.store(true, Ordering::SeqCst);
     watch.set(Watch::On { max_text: 0 });
     wait_until(|| listening().len() == 1);
     watch.stop_and_wait();
@@ -508,10 +524,11 @@ unsafe extern "system" fn page_proc(
 
 /// Chrome tells of the text fields in its pages only once a page was asked (Rubylight#338). Each
 /// page is asked once, one that has no document yet again, other windows never, and none while no
-/// device wants the fields.
+/// touch device wants the fields.
 #[test]
 fn a_browsers_page_is_asked_once_it_has_a_document() {
     use windows::Win32::UI::WindowsAndMessaging::{RegisterClassW, WNDCLASSW};
+    let _serial = serial();
     let window = EditWindow::new(200);
     let (send, made) = std::sync::mpsc::channel();
     let top = window.window;
@@ -563,8 +580,12 @@ fn a_browsers_page_is_asked_once_it_has_a_document() {
             unsafe { watcher.ask_pages(Some((window, [0; 4]))) };
             ASKED.load(Ordering::SeqCst) > before
         };
-        assert!(!asks(watcher, top), "nobody wants its fields");
+        watcher.for_touch(true);
+        assert!(!asks(watcher, top), "the watch is off");
         watcher.registered = true;
+        watcher.for_touch(false);
+        assert!(!asks(watcher, top), "a desktop's Nightjar");
+        watcher.for_touch(true);
         assert!(!asks(watcher, window.edit), "no page in it");
         assert!(asks(watcher, top) && asks(watcher, top), "no document yet");
         post(thread, WM_APP);

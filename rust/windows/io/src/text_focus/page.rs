@@ -22,8 +22,8 @@ pub(super) struct Pages(Vec<isize>);
 impl Pages {
     /// Asks the pages `window` shows. Chromium describes a page only from its first question on,
     /// as that costs it some work, and a question about its address bar is not one: whoever used
-    /// that first never heard of the page's text fields (Rubylight#338). So this is for a
-    /// watcher that somebody wants, never for one that is off.
+    /// that first never heard of the page's text fields (Rubylight#338). So this is only for
+    /// a watcher that a touch device wants ([`super::Watcher::for_touch`]).
     pub(super) unsafe fn ask(&mut self, automation: &IUIAutomation, window: isize) {
         // SAFETY: only reads whether a window lives; one that is gone fails.
         self.0

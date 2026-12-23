@@ -53,7 +53,7 @@ const LINGER_WAIT: Duration = if cfg!(test) {
 /// thread: the next watcher waits for it, then fails.
 static LINGERING: Mutex<usize> = Mutex::new(0);
 static ENDED: Condvar = Condvar::new();
-/// The threads of the watchers that follow the focus now, for [`tapped`].
+/// The threads of the watchers that follow taps now, for [`tapped`].
 static LISTENING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 #[cfg(test)]
 static SPAWNED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -121,7 +121,7 @@ impl FocusWatch {
         report: impl Fn(Option<Focused>) + Send + 'static,
         failed: impl Fn(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
-        Self::start_with_prepare(max_text, |_| Place::Unwanted, report, failed)
+        Self::start_with_prepare(max_text, || false, |_| Place::Unwanted, report, failed)
     }
 
     /// Like [`Self::start`], running `prepare` on the watcher thread outside the control lock
@@ -130,8 +130,13 @@ impl FocusWatch {
     /// [`Self::set`] and [`Drop`] never wait on them. A field whose place `prepare` calls
     /// [`Place::Unknown`] is reported a moment later, with its place if it has one by then;
     /// one whose window is dragged is reported again, unless it is [`Place::Unwanted`].
+    ///
+    /// `touch` says, after each [`Self::set`], whether the device opens its keyboard for the
+    /// field under a finger. Only then does the watcher follow taps ([`tapped`]) and ask the
+    /// browser in front about its pages, which costs that browser some work.
     pub fn start_with_prepare(
         max_text: usize,
+        touch: impl Fn() -> bool + Send + 'static,
         prepare: impl Fn(&mut Option<Focused>) -> Place + Send + 'static,
         report: impl Fn(Option<Focused>) + Send + 'static,
         failed: impl Fn(anyhow::Error) + Send + 'static,
@@ -145,7 +150,7 @@ impl FocusWatch {
                 let _ended = Ended(&shared);
                 if let Err(error) = wait_for_lingering(&shared).and_then(|()| {
                     // SAFETY: on this new thread, which owns the watcher's COM apartment.
-                    unsafe { run(&prepare, &report, &failed, &shared) }
+                    unsafe { run(&touch, &prepare, &report, &failed, &shared) }
                 }) {
                     failed(error);
                 }
@@ -323,6 +328,7 @@ fn next_wakes(control: &Control) -> Option<Wakes> {
 }
 
 unsafe fn run(
+    touch: &dyn Fn() -> bool,
     prepare: &dyn Fn(&mut Option<Focused>) -> Place,
     report: &dyn Fn(Option<Focused>),
     failed: &dyn Fn(anyhow::Error),
@@ -371,6 +377,7 @@ unsafe fn run(
             if let Err(error) = watcher.apply(watch, report) {
                 failed(error);
             }
+            watcher.for_touch(touch());
             watcher.ask_pages(window_in_front());
             while let Some(wakes) = next_wakes(control) {
                 if wakes.set {
@@ -378,6 +385,7 @@ unsafe fn run(
                     if let Err(error) = watcher.apply(watch, report) {
                         failed(error);
                     }
+                    watcher.for_touch(touch());
                 } else if wakes.focus && watcher.registered {
                     watcher.focus_moved(report);
                 } else if wakes.text {

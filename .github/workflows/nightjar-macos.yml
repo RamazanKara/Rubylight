@@ -16,7 +16,7 @@ jobs:
   probe:
     name: Layer color space on ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 12
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:

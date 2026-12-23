@@ -7,6 +7,11 @@
 //         by more than 3. Otherwise the capture can't tell, and nothing is shown.
 // TIME    from a present to the refresh that shows it: the 95 % range of "display" minus "none" lies
 //         within 1 ms to each side. Without shown times nothing is shown.
+//
+// 23 December, after the first run on macOS 15 (colors the same, time NOT CLEAR ENOUGH: a 30 Hz display
+// and random starts gave +-3.8 and +-2.2 ms). The rule stays. Only the measurement gets finer: every
+// block starts its presents at the same evenly spread moments between two refreshes, and there are 80
+// blocks instead of 12.
 #import <AppKit/AppKit.h>
 #import <ColorSync/ColorSync.h>
 #import <Metal/Metal.h>
@@ -19,7 +24,7 @@
 #include <sys/sysctl.h>
 #include <unistd.h>
 
-enum { SIDE = 16, PATCHES = SIDE * SIDE, TIMED = 40, BLOCKS = 12 };
+enum { SIDE = 16, PATCHES = SIDE * SIDE, TIMED = 40, BLOCKS = 80 };
 
 static NSWindow *window;
 static CAMetalLayer *layer;
@@ -208,19 +213,24 @@ static void colors(NSString *way, CGImageRef (*capture)(void), NSArray<NSArray *
            way.UTF8String, verdict, own, other);
 }
 
-static void timing(CGColorSpaceRef display) {
+static void timing(CGColorSpaceRef display, double refresh) {
     double mean[2][BLOCKS / 2];
     int told[2] = { 0, 0 }, untold = 0, at[2] = { 0, 0 };
     for (int block = 0; block < BLOCKS; block++) {
         int with = block % 4 == 1 || block % 4 == 2;  // A B B A
         give(with ? display : NULL);
-        double sum = 0;
+        double sum = 0, last = CACurrentMediaTime();
         int count = 0;
-        for (int i = 0; i < TIMED + 5; i++) {
-            usleep(arc4random_uniform(16667));
+        for (int i = -5; i < TIMED; i++) {
+            // 17 and 40 share no divisor: each of the 40 moments comes once in a block, in a mixed order.
+            double start = last + ((i + TIMED) * 17 % TIMED + 0.5) / TIMED * refresh;
+            while (start < CACurrentMediaTime() + 0.0005) {
+                start += refresh;
+            }
+            usleep((useconds_t)((start - CACurrentMediaTime()) * 1e6));
             dispatch_semaphore_t done = dispatch_semaphore_create(0);
             __block double when = 0;
-            double start = CACurrentMediaTime();
+            start = CACurrentMediaTime();
             if (!present(^(double time) {
                     when = time;
                     dispatch_semaphore_signal(done);
@@ -229,10 +239,14 @@ static void timing(CGColorSpaceRef display) {
                 continue;
             }
             long late = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC));
-            if (i < 5) {
+            bool known = !late && when > 0;
+            if (known) {
+                last = when;
+            }
+            if (i < 0) {
                 continue;
             }
-            if (late || when <= 0) {
+            if (!known) {
                 untold++;
                 continue;
             }
@@ -255,8 +269,8 @@ static void timing(CGColorSpaceRef display) {
         }
         printf("; mean %.2f, %d told\n", average[with], told[with]);
     }
-    double away = average[1] - average[0], range = 2.23 * sqrt((spread[0] + spread[1]) / n);  // t, 10 degrees
-    const char *verdict = isnan(away) || told[0] < 200 || told[1] < 200 ? "CAN'T TELL"
+    double away = average[1] - average[0], range = 1.99 * sqrt((spread[0] + spread[1]) / n);  // t, 78 degrees
+    const char *verdict = isnan(away) || told[0] < TIMED * n * 5 / 6 || told[1] < TIMED * n * 5 / 6 ? "CAN'T TELL"
         : fabs(away) + range <= 1.0                                     ? "NO TIME LOST"
         : away - range > 0                                              ? "SLOWER"
                                                                         : "NOT CLEAR ENOUGH";
@@ -359,7 +373,7 @@ int main(int argc, const char **argv) {
         ];
         colors(@"window capture", captureWindow, states);
         colors(@"screencapture", captureScreen, states);
-        timing(own);
+        timing(own, 1.0 / (screen.maximumFramesPerSecond > 0 ? screen.maximumFramesPerSecond : 60));
 
         CGColorSpaceRelease(srgb);
         CGColorSpaceRelease(p3);

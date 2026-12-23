@@ -21,6 +21,7 @@ use super::{
 use crate::workstation::{
     game::audio,
     provider::{ProviderError, ProviderSession},
+    supervisor::Refusal,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
@@ -356,6 +357,10 @@ enum Reply {
     InputReleased {
         stream: u64,
     },
+    /// The same for a window without input: only which step failed, for the host's log.
+    Ended {
+        refusal: Refusal,
+    },
     TargetObserved {
         image: u64,
         observation: TargetObservation,
@@ -504,6 +509,10 @@ impl<P: Port> Exchange<P> {
             // endpoint of exactly this stream may take it as a confirmed release.
             self.released.store(stream, Ordering::Release);
             return Err(ProviderError::Unavailable);
+        }
+        if let Reply::Ended { refusal } = reply {
+            // Names nothing that was released, so it is worth no more than silence.
+            return Err(refusal.into_error());
         }
         Ok(reply)
     }

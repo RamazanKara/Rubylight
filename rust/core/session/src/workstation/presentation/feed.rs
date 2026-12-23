@@ -2,10 +2,12 @@
 //! flight. Hold its original capture ticket until a complete picture arrives.
 
 pub mod input;
+pub(in crate::workstation) mod opening;
 mod pacing;
 pub mod video;
 pub use pacing::{StreamFormat, Tick, TickState};
 
+use self::opening::{Opening, Step};
 use super::{
     Attachment, Capture, Coordinator, CoordinatorError, Picture, Receiver, Surface,
     WorkstationProvider, stale,
@@ -215,6 +217,7 @@ pub struct Feed<S: WindowSource> {
     last_isolation_check: Instant,
     request_key: bool,
     last_refresh: Option<Instant>,
+    pub(in crate::workstation) opening: Opening,
 }
 
 impl<S: WindowSource> Feed<S> {
@@ -234,6 +237,7 @@ impl<S: WindowSource> Feed<S> {
             last_isolation_check: now,
             request_key: true,
             last_refresh: None,
+            opening: Opening::new(now),
         }
     }
 
@@ -399,11 +403,10 @@ impl<S: WindowSource> Feed<S> {
         }
         self.recheck_isolation_now(host)?;
         self.check_approval(host)?;
+        let source = self.source.as_mut().ok_or_else(stale)?;
         let packet = self
-            .source
-            .as_mut()
-            .ok_or_else(stale)?
-            .game_audio(format)
+            .opening
+            .run(Step::Sound, || source.game_audio(format))
             .map_err(CoordinatorError::Provider)?;
         self.recheck_isolation_now(host)?;
         self.check_approval(host)?;
@@ -530,7 +533,8 @@ impl<S: WindowSource> Feed<S> {
         &mut self,
         host: &mut Coordinator<P>,
     ) -> Result<(), CoordinatorError> {
-        host.recheck_isolation()?;
+        self.opening
+            .run(Step::Isolation, || host.recheck_isolation())?;
         self.last_isolation_check = Instant::now();
         if host.phase() != CoordinatorPhase::Active
             || !host.workstation().is_some_and(|ws| {
@@ -570,10 +574,9 @@ impl<S: WindowSource> Feed<S> {
                 .is_none_or(|last| now.saturating_duration_since(last) >= Duration::from_secs(1))
         {
             drop(host);
-            self.source
-                .as_mut()
-                .ok_or_else(stale)?
-                .refresh_capture()
+            let source = self.source.as_mut().ok_or_else(stale)?;
+            self.opening
+                .run(Step::Refresh, || source.refresh_capture())
                 .map_err(CoordinatorError::Provider)?;
             self.last_refresh = Some(Instant::now());
             let mut host = lock.lock().map_err(CoordinatorError::Provider)?;
@@ -607,14 +610,16 @@ impl<S: WindowSource> Feed<S> {
                 return Err(unavailable());
             }
             let source = self.source.as_mut().ok_or_else(stale)?;
-            let output = source.poll_checked().map_err(CoordinatorError::Provider)?;
+            let output = self
+                .opening
+                .run(Step::Poll, || source.poll_checked())
+                .map_err(CoordinatorError::Provider)?;
             (ticket, started, output)
         } else {
+            let source = self.source.as_mut().ok_or_else(stale)?;
             let frame = self
-                .source
-                .as_mut()
-                .ok_or_else(stale)?
-                .acquire_checked()
+                .opening
+                .run(Step::Look, || source.acquire_checked())
                 .map_err(CoordinatorError::Provider)?;
             let Some((captured, image)) = frame else {
                 return self.idle_capture(lock);
@@ -638,8 +643,11 @@ impl<S: WindowSource> Feed<S> {
                 (ticket, key)
             };
             let source = self.source.as_mut().ok_or_else(stale)?;
-            let output = source
-                .encode_checked(image, key, bitrate_kbps)
+            let output = self
+                .opening
+                .run(Step::Encode, || {
+                    source.encode_checked(image, key, bitrate_kbps)
+                })
                 .map_err(CoordinatorError::Provider)?;
             (ticket, started, output)
         };

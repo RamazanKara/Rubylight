@@ -103,6 +103,30 @@ codes! {
         OpenTimeout = "open_timeout",
         /// The desktop thread ended without an answer.
         DesktopThread = "desktop_thread",
+        // What ended the picture of one window.
+        FeedApproval = "feed_approval",
+        FeedSpeakers = "feed_speakers",
+        /// The controllers in the session are other ones now.
+        FeedControllers = "feed_controllers",
+        /// A HID device or gamepad was plugged in. The number is its vendor and
+        /// product, or 1 for a HID device and 2 for a gamepad without them.
+        FeedDeviceCame = "feed_device_came",
+        /// The same for one that is gone.
+        FeedDeviceGone = "feed_device_gone",
+        /// The worker no longer vouches for the session around the game.
+        FeedPrivacy = "feed_privacy",
+        FeedDisplays = "feed_displays",
+        /// The program, or its window as Windows describes it. The number names what changed.
+        FeedWindow = "feed_window",
+        /// The window as it is captured: moved, resized, hidden or closed.
+        FeedSurface = "feed_surface",
+        FeedCapture = "feed_capture",
+        FeedRefresh = "feed_refresh",
+        FeedEncoderStart = "feed_encoder_start",
+        FeedEncode = "feed_encode",
+        /// The encoder's answer was no single whole picture. The number says how it differed.
+        FeedEncoded = "feed_encoded",
+        FeedSound = "feed_sound",
     }
 }
 

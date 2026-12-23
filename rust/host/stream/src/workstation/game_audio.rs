@@ -6,12 +6,15 @@ use super::{BoundWindow, WorkerIdentity};
 use anyhow::{Result, ensure};
 use butterpollo_session::{
     audio_scope::Identity,
-    workstation::game::audio::{Format, Packet},
+    workstation::{
+        game::audio::{Format, Packet},
+        supervisor::{RefusalReason, RefusalStep},
+    },
 };
 use butterpollo_win_io::{
     audio::{Loopback, Opus, ProcessActivation},
     audio_route::workstation::ChildPlaybackPin,
-    workstation::controllers::WorkerDevices,
+    workstation::{controllers::WorkerDevices, refusal::classify},
 };
 use std::{
     cell::Cell,
@@ -77,10 +80,15 @@ impl Route {
     pub(super) fn check(&self, id: u64) -> Result<()> {
         ensure!(id == u64::from(self.game), "different game");
         ensure!(!self.lost.replace(true), "game route retired");
-        ensure!(self.controllers.unchanged(), "input devices changed");
-        (self.endpoint)()?;
-        ensure!((self.private)(), "private game output lost");
-        ensure!(self.controllers.unchanged(), "input devices changed");
+        self.controllers.check()?;
+        (self.endpoint)().map_err(|error| {
+            match classify(&error, RefusalReason::Application).step {
+                Some(_) => error,
+                None => error.context(RefusalStep::FeedSpeakers),
+            }
+        })?;
+        ensure!((self.private)(), RefusalStep::FeedPrivacy);
+        self.controllers.check()?;
         self.lost.set(false);
         Ok(())
     }

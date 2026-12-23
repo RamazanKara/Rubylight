@@ -28,6 +28,25 @@ use windows::{
 
 const LOST: &str = "the selected window is no longer available";
 
+/// What made the captured surface unusable, for a caller that reports it by number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfaceLoss {
+    /// Retired by an earlier failure.
+    Retired = 1,
+    /// The window moved, changed its size or its display, or is hidden.
+    Target,
+    /// The capture reports another size.
+    Size,
+    /// Windows closed the capture.
+    Closed,
+}
+
+impl std::fmt::Display for SurfaceLoss {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "captured surface lost: {self:?}")
+    }
+}
+
 fn check_session(session: &GraphicsCaptureSession, window: bool) -> Result<()> {
     ensure!(!session.IsCursorCaptureEnabled()?, LOST);
     if window {
@@ -91,18 +110,20 @@ enum ExactTarget {
     Monitor { handle: usize, size: (u32, u32) },
 }
 impl ExactTarget {
-    fn check(&self, wgc: &Wgc) -> bool {
-        match self {
+    fn check(&self, wgc: &Wgc) -> Result<()> {
+        let same = match self {
             Self::Window(t) => {
-                t.check().is_ok()
-                    && matches!(wgc.source, Source::Window(id) if id==t.window.handle())
+                t.check()?;
+                matches!(wgc.source, Source::Window(id) if id==t.window.handle())
                     && t.area.matches_pool(wgc.size)
             }
             Self::Monitor { handle, size } => {
                 matches!(wgc.source, Source::Monitor(id) if id==*handle)
                     && wgc.size == (size.0 as i32, size.1 as i32)
             }
-        }
+        };
+        ensure!(same, LOST);
+        Ok(())
     }
 }
 
@@ -310,19 +331,20 @@ impl<'a> ExactWindow<'a> {
     /// Check again at encode and delivery boundaries. Never resume this
     /// item after a failed observation, even if the same HWND reappears.
     pub fn recheck(&mut self) -> Result<()> {
-        let valid = self.capture.as_ref().is_some_and(|wgc| {
-            (self.verify)().is_ok()
-                && self.target.check(wgc)
-                && wgc
-                    .item
-                    .Size()
-                    .is_ok_and(|s| (s.Width, s.Height) == wgc.size)
-                && !wgc.closed.load(Ordering::Acquire)
-        });
-        if !valid {
+        let checked = self.observe();
+        if checked.is_err() {
             self.capture = None;
-            bail!(LOST);
         }
+        checked.context(LOST)
+    }
+
+    fn observe(&self) -> Result<()> {
+        let wgc = self.capture.as_ref().context(SurfaceLoss::Retired)?;
+        (self.verify)()?;
+        self.target.check(wgc).context(SurfaceLoss::Target)?;
+        let size = wgc.item.Size().context(SurfaceLoss::Size)?;
+        ensure!((size.Width, size.Height) == wgc.size, SurfaceLoss::Size);
+        ensure!(!wgc.closed.load(Ordering::Acquire), SurfaceLoss::Closed);
         Ok(())
     }
 
@@ -331,7 +353,7 @@ impl<'a> ExactWindow<'a> {
         let result = self.copy_newest(origin);
         if result.is_err() {
             self.capture = None;
-            bail!(LOST);
+            return result.context(LOST);
         }
         self.recheck()?;
         result

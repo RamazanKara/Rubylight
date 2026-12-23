@@ -262,7 +262,10 @@ where
                 }
             }
             outbox.send(now, |packet| media.send_media(false, packet, screen));
-            let due = reel.due().ok_or(Refusal::Picture)?;
+            let due = reel.due().ok_or_else(|| {
+                tracing::warn!("the background game's next picture has no time");
+                Refusal::Picture
+            })?;
             if due <= now && outbox.packets.is_empty() {
                 reel.picture(now, &mut packets)?;
                 note(s, &packets);

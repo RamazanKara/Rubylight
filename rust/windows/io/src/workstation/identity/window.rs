@@ -19,7 +19,8 @@ pub use focus::{FocusPin, WindowInput};
 pub use topology::{ChildDisplayPin, ResizeDesktopObservation};
 
 use super::{
-    BoundProcess, WorkerIdentity, desktop_receives_input, raw, user_object_name, valid_process_pid,
+    super::refusal::Number, BoundProcess, WorkerIdentity, desktop_receives_input, raw,
+    user_object_name, valid_process_pid,
 };
 use anyhow::{Context, Result, ensure};
 use std::{ffi::c_void, mem::size_of};
@@ -278,10 +279,7 @@ impl WorkerIdentity {
         validate_window_evidence(&first, process.pid(), expected_desktop)?;
         let second = observe_window(process, hwnd)?;
         validate_window_evidence(&second, process.pid(), expected_desktop)?;
-        ensure!(
-            first == second,
-            "workstation window identity changed during observation"
-        );
+        same_window(&first, &second)?;
         self.recheck_process(process)?;
         Ok(first)
     }
@@ -429,8 +427,33 @@ fn validate_window_recheck(
 ) -> Result<()> {
     validate_window_evidence(expected, expected_pid, expected_desktop)?;
     validate_window_evidence(fresh, expected_pid, expected_desktop)?;
-    ensure!(expected == fresh, "workstation window identity changed");
-    Ok(())
+    same_window(expected, fresh)
+}
+
+/// The number names the changed facts, one bit each in this order.
+fn same_window(expected: &WindowEvidence, fresh: &WindowEvidence) -> Result<()> {
+    if expected == fresh {
+        return Ok(());
+    }
+    let (a, b) = (expected, fresh);
+    let changed = [
+        a.handle != b.handle || a.root != b.root,
+        a.process != b.process || a.thread_id != b.thread_id,
+        a.owner != b.owner,
+        a.class_name != b.class_name,
+        a.style != b.style,
+        a.ex_style != b.ex_style,
+        a.desktop != b.desktop,
+        (a.client.origin_x, a.client.origin_y) != (b.client.origin_x, b.client.origin_y),
+        (a.client.width, a.client.height) != (b.client.width, b.client.height),
+        a.dpi != b.dpi,
+        a.display != b.display,
+    ];
+    let bits = changed
+        .iter()
+        .enumerate()
+        .fold(0, |bits, (n, changed)| bits | (i32::from(*changed) << n));
+    Err(anyhow::anyhow!("workstation window identity changed").context(Number(bits)))
 }
 
 fn validate_process_evidence(process: &WindowProcessEvidence, expected_pid: u32) -> Result<()> {
@@ -450,20 +473,30 @@ fn validate_process_evidence(process: &WindowProcessEvidence, expected_pid: u32)
 }
 
 fn validate_window_state(evidence: &WindowEvidence) -> Result<()> {
-    ensure!(
-        evidence.root == evidence.handle,
-        "workstation window is not a top-level root"
-    );
-    ensure!(
-        evidence.style & WS_CHILD.0 == 0,
-        "workstation window is a child window"
-    );
-    ensure!(
-        evidence.visible && evidence.style & WS_VISIBLE.0 != 0,
-        "workstation window is hidden"
-    );
-    ensure!(evidence.cloaked == 0, "workstation window is cloaked");
-    ensure!(!evidence.iconic, "workstation window is minimized");
+    // Bits above those of `same_window`.
+    for (bit, valid, problem) in [
+        (
+            16,
+            evidence.root == evidence.handle,
+            "workstation window is not a top-level root",
+        ),
+        (
+            17,
+            evidence.style & WS_CHILD.0 == 0,
+            "workstation window is a child window",
+        ),
+        (
+            18,
+            evidence.visible && evidence.style & WS_VISIBLE.0 != 0,
+            "workstation window is hidden",
+        ),
+        (19, evidence.cloaked == 0, "workstation window is cloaked"),
+        (20, !evidence.iconic, "workstation window is minimized"),
+    ] {
+        if !valid {
+            return Err(anyhow::anyhow!(problem).context(Number(1 << bit)));
+        }
+    }
     Ok(())
 }
 

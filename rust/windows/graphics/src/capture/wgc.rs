@@ -3,7 +3,7 @@
 use super::*;
 
 mod exact;
-pub use exact::ExactWindow;
+pub use exact::{ExactWindow, SurfaceLoss};
 
 pub(super) const WGC_FRAME_POOL_CAPACITY: usize = 2;
 

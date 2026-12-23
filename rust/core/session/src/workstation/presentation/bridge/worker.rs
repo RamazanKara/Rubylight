@@ -5,7 +5,10 @@ use super::{
     Binding, CAPTURE_MAX_AGE, ENCODE_WAIT, Port, ProviderError, Reply, Request, Result, Topology,
     WAIT, decode, encode, fragments, require, send,
 };
-use crate::workstation::presentation::feed::{Output, StreamFormat, WindowSource};
+use crate::workstation::{
+    presentation::feed::{Output, StreamFormat, WindowSource},
+    supervisor::Refusal,
+};
 use std::time::{Duration, Instant};
 
 enum Phase<I> {
@@ -28,7 +31,8 @@ struct Released<P> {
     port: P,
     key: [u8; 16],
     sequence: u64,
-    stream: u64,
+    /// None: this window had no input, so there is nothing left to acknowledge.
+    stream: Option<u64>,
     deadline: Instant,
 }
 
@@ -43,10 +47,10 @@ impl<P: Port> Released<P> {
             .checked_add(1)
             .ok_or(ProviderError::Unavailable)?;
         let reply = match decode(self.key, sequence, &message)? {
-            Request::CloseInput { stream } if stream == self.stream => {
+            Request::CloseInput { stream } if Some(stream) == self.stream => {
                 Reply::InputClosed { stream }
             }
-            Request::CheckInput { stream } if stream == self.stream => Reply::InputStatus {
+            Request::CheckInput { stream } if Some(stream) == self.stream => Reply::InputStatus {
                 stream,
                 active: false,
             },
@@ -129,7 +133,7 @@ where
                 port: active.port,
                 key: active.key,
                 sequence: active.sequence,
-                stream,
+                stream: Some(stream),
                 deadline: Instant::now() + WAIT,
             });
         }
@@ -162,8 +166,8 @@ where
         }
         let active = self.active.as_mut().ok_or(ProviderError::Unavailable)?;
         let result = active.pump();
-        if result.is_err() {
-            self.released = self.active.take().and_then(Active::end);
+        if let Err(error) = &result {
+            self.released = self.active.take().and_then(|active| active.end(error));
             if self.released.is_some() {
                 return Ok(true);
             }
@@ -181,18 +185,26 @@ where
     /// The window ended, usually because it was closed or resized. A waiting host
     /// can keep its other windows only if it knows that input was released here, so
     /// answer its request with exactly that. Stay silent whenever it isn't certain.
-    /// Silence makes the host fence the whole session.
-    fn end(mut self) -> Option<Released<P>> {
+    /// Silence makes the host fence the whole session. Without any input to release
+    /// the answer only names the failed step, if the source named one: the host still
+    /// refuses the request.
+    fn end(mut self, error: &ProviderError) -> Option<Released<P>> {
         if !self.unanswered {
             return None;
         }
         let stream = match self.input.take() {
-            Some(route) => route.interrupt().ok()?,
+            Some(route) => Some(route.interrupt().ok()?),
             // This request closed it just before the window ended.
-            None => self.closed?,
+            None => self.closed,
         };
         let deadline = Instant::now() + WAIT;
-        let reply = encode(self.key, self.sequence, Reply::InputReleased { stream }).ok()?;
+        let reply = match stream {
+            Some(stream) => Reply::InputReleased { stream },
+            None => Reply::Ended {
+                refusal: Refusal::from_error(error)?,
+            },
+        };
+        let reply = encode(self.key, self.sequence, reply).ok()?;
         send(&mut self.port, &reply, deadline).ok()?;
         // Keep the pipe until the host has read the reply and closed its end.
         Some(Released {
@@ -626,6 +638,70 @@ mod tests {
         }
     }
 
+    /// Without input there is nothing to release, so the host may learn which step
+    /// ended the picture. It stays an error, and nothing is served afterwards.
+    #[test]
+    fn a_lost_picture_names_its_step_once_and_serves_nothing_more() {
+        use super::super::{ApprovalScope, Selection, tests::counting_stream};
+        use crate::workstation::supervisor::{RefusalReason, RefusalStep};
+        let named = Refusal {
+            status: Some(4),
+            ..RefusalReason::Application.at(RefusalStep::FeedSurface)
+        };
+        struct Source(ProviderError);
+        impl WindowSource for Source {
+            type Image = ();
+            type Encoded = Vec<u8>;
+            fn stream_format(&self) -> Result<StreamFormat> {
+                Ok(counting_stream(true))
+            }
+            fn recheck(&mut self) -> Result<()> {
+                Ok(())
+            }
+            fn acquire(&mut self) -> Result<Option<(Instant, ())>> {
+                Err(self.0.clone())
+            }
+            fn encode(&mut self, _: (), _: bool, _: u32) -> Result<Output<Vec<u8>>> {
+                unreachable!()
+            }
+            fn poll(&mut self) -> Result<Output<Vec<u8>>> {
+                unreachable!()
+            }
+        }
+        let ended = |error| {
+            let selection = Selection::new(5, ApprovalScope([9; 16]))
+                .unwrap()
+                .for_application(42.try_into().unwrap());
+            let binding = Binding::new(5, selection, [64; 16]).unwrap();
+            let key = binding.key();
+            let mut worker = Worker::new(Pipe::default(), binding, Source(error)).unwrap();
+            let active = worker.active.as_mut().unwrap();
+            active.sequence = 1;
+            active.port.request = Some(encode(key, 2, Request::Acquire {}).unwrap());
+            let answered = worker.pump().is_ok();
+            assert!(worker.active.is_none());
+            (worker, key, answered)
+        };
+        let (mut worker, key, answered) = ended(named.into_error());
+        assert!(answered);
+        let released = worker.released.as_mut().unwrap();
+        let reply = released.port.reply.take().unwrap();
+        assert!(matches!(
+            decode::<Reply>(key, 2, &reply),
+            Ok(Reply::Ended { refusal }) if refusal == named
+        ));
+        released.port.request = Some(encode(key, 3, Request::Acquire {}).unwrap());
+        assert!(worker.pump().is_err());
+        // Free text never crosses the pipe, and an unnamed failure stays silent.
+        for error in [
+            ProviderError::failed("C:\\private\\game.exe"),
+            ProviderError::Unavailable,
+        ] {
+            let (worker, _, answered) = ended(error);
+            assert!(!answered && worker.released.is_none());
+        }
+    }
+
     #[test]
     fn fenced_pipe_only_acknowledges_the_released_route_and_next_sequence() {
         let reply = |request, seq, key| {
@@ -636,7 +712,7 @@ mod tests {
                 },
                 key: [1; 16],
                 sequence: 7,
-                stream: 2,
+                stream: Some(2),
                 deadline: Instant::now() + WAIT,
             };
             fence.pump().ok()?;

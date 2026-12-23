@@ -3,20 +3,24 @@
 //! Windows restores the same device list before the worker polls again.
 
 use super::{Exposure, Snapshot, sample_with_pads, stable};
-use crate::input::XUSB;
+use crate::{input::XUSB, workstation::refusal::Number};
+use anyhow::anyhow;
 #[cfg(any(test, feature = "test-devices"))]
 use butterpollo_session::workstation::game::controllers::Owner;
+use butterpollo_session::workstation::supervisor::RefusalStep;
 use std::{
     ffi::c_void,
+    mem::offset_of,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
 use windows::Win32::Devices::{
     DeviceAndDriverInstallation::{
-        CM_NOTIFY_ACTION, CM_NOTIFY_EVENT_DATA, CM_NOTIFY_FILTER, CM_NOTIFY_FILTER_0_0,
+        CM_NOTIFY_ACTION, CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL, CM_NOTIFY_EVENT_DATA,
+        CM_NOTIFY_EVENT_DATA_0_0, CM_NOTIFY_FILTER, CM_NOTIFY_FILTER_0_0,
         CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE, CM_Register_Notification,
         CM_Unregister_Notification, CR_SUCCESS, HCMNOTIFICATION,
     },
@@ -81,7 +85,7 @@ impl ControllerWatch {
 
     /// Cheap enough to check on either side of every packet and picture.
     pub fn unchanged(&self) -> bool {
-        !self.listener.changed.load(Ordering::Acquire)
+        self.listener.changed.load(Ordering::Acquire) == 0
     }
 
     /// Re-enumerate only at launch, selection and capture boundaries.
@@ -137,6 +141,28 @@ impl WorkerDevices {
         self.0.as_ref().is_none_or(ControllerWatch::unchanged)
     }
 
+    /// Like `unchanged`, but the refusal says what came or went first.
+    pub fn check(&self) -> anyhow::Result<()> {
+        let change = self
+            .0
+            .as_ref()
+            .map_or(0, |watch| watch.listener.changed.load(Ordering::Acquire));
+        if change == 0 {
+            return Ok(());
+        }
+        let error = anyhow!("input devices changed");
+        Err(match change & (CAME | GONE) {
+            0 => error.context(RefusalStep::FeedControllers),
+            action => error
+                .context(Number(change as u32 as i32))
+                .context(if action == CAME {
+                    RefusalStep::FeedDeviceCame
+                } else {
+                    RefusalStep::FeedDeviceGone
+                }),
+        })
+    }
+
     /// See [`ControllerWatch::recheck`].
     pub fn recheck(&self) -> Result<(), Exposure> {
         self.0.as_ref().map_or(Ok(()), ControllerWatch::recheck)
@@ -144,30 +170,60 @@ impl WorkerDevices {
 }
 
 fn verify(
-    changed: &AtomicBool,
+    changed: &AtomicU64,
     baseline: &Snapshot,
     read: impl FnOnce() -> Result<Snapshot, Exposure>,
 ) -> Result<(), Exposure> {
-    if changed.load(Ordering::Acquire) {
+    if changed.load(Ordering::Acquire) != 0 {
         return Err(Exposure::Changed);
     }
     let refusal = match read() {
-        Ok(now) if &now == baseline && !changed.load(Ordering::Acquire) => return Ok(()),
+        Ok(now) if &now == baseline && changed.load(Ordering::Acquire) == 0 => return Ok(()),
         Ok(_) => Exposure::Changed,
         Err(reason) => reason,
     };
-    changed.store(true, Ordering::Release);
+    note(changed, INVENTORY);
     Err(refusal)
+}
+
+/// The first change is kept: zero for none, else what it was over the vendor
+/// and product (or the class) of the device.
+const CAME: u64 = 1 << 32;
+const GONE: u64 = 1 << 33;
+/// No notification, but another inventory.
+const INVENTORY: u64 = 1 << 34;
+
+fn note(changed: &AtomicU64, change: u64) {
+    // Only the first one is the cause. It stays for good either way.
+    let _ = changed.compare_exchange(0, change, Ordering::AcqRel, Ordering::Acquire);
+}
+
+/// Vendor and product in a device interface's name, such as `VID_045E&PID_028E`
+/// or Bluetooth's `VID&0002045e_PID&02e0`. Nothing else is read from it.
+fn model(name: impl Iterator<Item = u16>) -> Option<u32> {
+    let name: String = char::decode_utf16(name.take_while(|c| *c != 0))
+        .map(|c| c.map_or('?', |c| c.to_ascii_uppercase()))
+        .collect();
+    let number = |key: &str| {
+        let rest = &name[name.find(key)? + key.len()..];
+        let digits = rest
+            .find(|c: char| !c.is_ascii_hexdigit())
+            .map_or(rest, |end| &rest[..end]);
+        u32::from_str_radix(digits.get(digits.len().checked_sub(4)?..)?, 16).ok()
+    };
+    let vendor = number("VID_").or_else(|| number("VID&"))?;
+    let product = number("PID_").or_else(|| number("PID&"))?;
+    Some(vendor << 16 | product)
 }
 
 struct Listener {
     handle: HCMNOTIFICATION,
-    changed: Arc<AtomicBool>,
+    changed: Arc<AtomicU64>,
 }
 
 impl Listener {
     /// Notes in `changed` that a device of `class` came or went.
-    fn register(changed: &Arc<AtomicBool>, class: GUID) -> Result<Self, Exposure> {
+    fn register(changed: &Arc<AtomicU64>, class: GUID) -> Result<Self, Exposure> {
         let mut filter = CM_NOTIFY_FILTER {
             cbSize: size_of::<CM_NOTIFY_FILTER>() as u32,
             FilterType: CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE,
@@ -212,13 +268,40 @@ impl Drop for Listener {
 unsafe extern "system" fn notify(
     _: HCMNOTIFICATION,
     context: *const c_void,
-    _: CM_NOTIFY_ACTION,
-    _: *const CM_NOTIFY_EVENT_DATA,
-    _: u32,
+    action: CM_NOTIFY_ACTION,
+    data: *const CM_NOTIFY_EVENT_DATA,
+    size: u32,
 ) -> u32 {
-    // SAFETY: Listener supplies a live atomic. Do not query devices, inspect
-    // the interface path, block, or unregister in a PnP callback.
-    unsafe { &*context.cast::<AtomicBool>() }.store(true, Ordering::Release);
+    // Do not query devices, block, or unregister in a PnP callback. Any
+    // notification counts, whatever its data says.
+    let mut device = 1;
+    let offset =
+        offset_of!(CM_NOTIFY_EVENT_DATA, u) + offset_of!(CM_NOTIFY_EVENT_DATA_0_0, SymbolicLink);
+    if !data.is_null() && size as usize > offset {
+        // SAFETY: Windows passes `size` readable bytes of a device interface's
+        // event, the only filter registered. Its name fills the rest of them.
+        let (class, name) = unsafe {
+            (
+                (&raw const (*data).u.DeviceInterface.ClassGuid).read_unaligned(),
+                std::slice::from_raw_parts(
+                    data.byte_add(offset).cast::<u16>(),
+                    (size as usize - offset) / size_of::<u16>(),
+                ),
+            )
+        };
+        let unnamed = if class == XUSB { 2 } else { 1 };
+        device = model(name.iter().copied()).unwrap_or(unnamed);
+    }
+    let what = if action == CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL {
+        GONE
+    } else {
+        CAME
+    };
+    // SAFETY: Listener supplies a live atomic.
+    note(
+        unsafe { &*context.cast::<AtomicU64>() },
+        what | u64::from(device),
+    );
     0
 }
 
@@ -226,13 +309,11 @@ unsafe extern "system" fn notify(
 mod tests {
     use super::super::tests::sample_device;
     use super::*;
-    use windows::Win32::Devices::DeviceAndDriverInstallation::{
-        CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL, CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL,
-    };
+    use windows::Win32::Devices::DeviceAndDriverInstallation::CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL;
 
-    fn signal(flag: &AtomicBool, action: CM_NOTIFY_ACTION) {
+    fn signal(flag: &AtomicU64, action: CM_NOTIFY_ACTION) {
         // SAFETY: the live flag outlasts this synchronous callback. The
-        // callback ignores the event body and registration handle.
+        // callback accepts a missing event body and ignores the handle.
         let result = unsafe {
             notify(
                 HCMNOTIFICATION::default(),
@@ -248,7 +329,7 @@ mod tests {
     #[test]
     fn a_transient_interface_change_during_or_between_samples_is_permanent() {
         for during in [false, true] {
-            let changed = AtomicBool::new(false);
+            let changed = AtomicU64::new(0);
             let baseline = sample_device();
             assert_eq!(verify(&changed, &baseline, || Ok(sample_device())), Ok(()));
             let interrupt = || {
@@ -283,7 +364,7 @@ mod tests {
             (Ok(replacement), Exposure::Changed),
             (Err(Exposure::Unknown), Exposure::Unknown),
         ] {
-            let changed = AtomicBool::new(false);
+            let changed = AtomicU64::new(0);
             let baseline = sample_device();
             assert_eq!(verify(&changed, &baseline, || result), Err(reason));
             assert_eq!(
@@ -318,6 +399,33 @@ mod tests {
         signal(changed, CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL);
         assert!(!game.unchanged());
         assert_eq!(game.recheck(), Err(Exposure::Changed));
+        // A later removal does not hide what came first.
+        signal(changed, CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL);
+        let error = game.check().unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<RefusalStep>(),
+            Some(&RefusalStep::FeedDeviceCame)
+        );
+        assert_eq!(crate::workstation::refusal::status(&error), Some(1));
+        assert!(work.check().is_ok());
+    }
+
+    #[test]
+    fn only_vendor_and_product_are_read_from_a_devices_name() {
+        for (name, expected) in [
+            (
+                r"\\?\HID#VID_045E&PID_028E&IG_00#7&1a2b3c",
+                Some(0x045e_028e),
+            ),
+            (
+                r"\\?\HID#{00001812-0000}_Dev_VID&02045e_PID&0b13_REV&0509#8&1",
+                Some(0x045e_0b13),
+            ),
+            (r"\\?\ROOT#SYSTEM#0001#{ec87f1e3}", None),
+            (r"\\?\HID#VID_&PID_", None),
+        ] {
+            assert_eq!(model(name.encode_utf16()), expected, "{name}");
+        }
     }
 
     #[test]
@@ -326,7 +434,7 @@ mod tests {
             let listener = Listener::register(&Arc::default(), class).unwrap();
             let changed = Arc::downgrade(&listener.changed);
             signal(&listener.changed, CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL);
-            assert!(listener.changed.load(Ordering::Acquire));
+            assert_ne!(listener.changed.load(Ordering::Acquire), 0);
             drop(listener);
             assert!(changed.upgrade().is_none());
         }

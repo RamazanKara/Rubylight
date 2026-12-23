@@ -13,7 +13,7 @@ mod timed;
 pub use process_loopback::Activation as ProcessActivation;
 pub use timed::TimedProcessLoopback;
 
-struct MixFormat(*mut WAVEFORMATEX);
+pub(crate) struct MixFormat(pub(crate) *mut WAVEFORMATEX);
 impl Drop for MixFormat {
     fn drop(&mut self) {
         // SAFETY: GetMixFormat allocated this pointer; this guard frees it exactly once.

@@ -11,11 +11,14 @@
 
 pub(super) mod adapter;
 mod child;
+mod first_sound;
 mod properties;
 mod readback;
 mod silence;
 mod volume;
 pub use child::{ChildPlaybackPin, InterruptedPlayback};
+pub(crate) use first_sound::Opening;
+pub use first_sound::{FirstSound, Step};
 pub use properties::{CallbackTimes, PropertyChanges, SilenceWindow};
 
 use super::{

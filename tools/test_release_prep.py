@@ -537,6 +537,25 @@ class ReleasePrepUnitTests(unittest.TestCase):
         res = audit()
         self.assertTrue(res["ok"], res["errors"])
 
+    def test_a_contributor_who_merged_main_into_a_nightjar_branch_did_not_change_the_host(self):
+        # As in the split screen of 8.1.1: Git lists no files for a merge, which looked like a host change.
+        main = _git(self.root, "rev-parse", "--abbrev-ref", "HEAD").strip()
+        bob = dict(author_name="Bob Example", author_email="42+bob@users.noreply.github.com")
+        _git(self.root, "checkout", "-q", "-b", "split-screen")
+        self._add_commit("client/protocol/dummy.rs", "//! Dummy\n", "Two PCs on one screen", **bob)
+        _git(self.root, "checkout", "-q", main)
+        self._add_commit("rust/dummy.rs", "//! Dummy\n", "Host work of the maintainer")
+        _git(self.root, "checkout", "-q", "split-screen")
+        _git(self.root, "-c", "user.name=Bob Example", "-c", "user.email=42+bob@users.noreply.github.com",
+             "merge", "-q", "--no-ff", "-m", "Merge upstream main into split screen", main)
+        _, _, commits = release_prep.collect_git_range(self.root, f"v{self.cur_ver}")
+        self.assertEqual([c["subject"] for c in commits if c["is_merge"]], ["Merge upstream main into split screen"])
+        self.assertEqual(
+            [(a["author_name"], a["product"], len(a["commits"]))
+             for a in release_prep.external_commit_authors(commits, [])],
+            [("Bob Example", "Nightjar", 1)],
+        )
+
     def test_commit_authors_leave_out_assistants_and_find_co_authors_in_outside_prs(self):
         def found(body="", files=("rust/a.rs",), author=("RamazanKara", "mail@r-kara.de"), prs=(), numbers=(), sha="c1"):
             commit = dict(sha=sha, short_sha=sha, author_name=author[0], author_email=author[1], body=body,

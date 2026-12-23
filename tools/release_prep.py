@@ -719,10 +719,14 @@ def external_commit_authors(
 
     A contribution that was cherry-picked or adapted (always the case for Nightjar PRs, which
     land under client/) closes its PR unmerged, so only the commit still names its author.
+    A merge is no contribution of its own: Git lists no files for it, and what it brings in is in the
+    range commit by commit. Someone who merged main into a Nightjar branch didn't change the host.
     """
     external = [pr for pr in merged_prs if pr.get("is_external")]
     found: dict[tuple[str, str], dict[str, Any]] = {}
     for c in commits:
+        if c.get("is_merge"):
+            continue
         own_prs = [pr for pr in external if pr.get("merge_commit") == c["sha"] or pr["number"] in c["pr_numbers"]]
         # audit_contributor_credits asks for these.
         pr_authors = {
@@ -826,7 +830,7 @@ def collect_git_range(
         root,
         "log",
         rev_spec,
-        "--format=@@COMMIT@@%H%x1f%h%x1f%an%x1f%ae%x1f%cI%x1f%s%x1f%b%x1e",
+        "--format=@@COMMIT@@%H%x1f%h%x1f%an%x1f%ae%x1f%cI%x1f%s%x1f%P%x1f%b%x1e",
         "--name-only",
     )
     if rc != 0:
@@ -839,9 +843,9 @@ def collect_git_range(
             continue
         header_part, _, files_part = chunk.partition("\x1e")
         fields = header_part.split("\x1f")
-        if len(fields) < 7:
+        if len(fields) < 8:
             continue
-        sha, short_sha, aname, aemail, date_iso, subject, body = fields[:7]
+        sha, short_sha, aname, aemail, date_iso, subject, parents, body = fields[:8]
         files = [f.strip() for f in files_part.splitlines() if f.strip()]
         areas = sorted({classify_area(f) for f in files})
         text_blob = f"{subject}\n{body}"
@@ -858,6 +862,7 @@ def collect_git_range(
             "author_email": aemail.strip(),
             "date": date_iso.strip(),
             "subject": subject.strip(),
+            "is_merge": len(parents.split()) > 1,
             "body": body.strip(),
             "files": files,
             "areas": areas,

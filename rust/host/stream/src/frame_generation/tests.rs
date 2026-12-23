@@ -368,10 +368,11 @@ fn the_cap_is_half_of_what_runs_and_not_of_a_rate_the_stream_came_down_to() {
 #[test]
 fn a_game_that_was_started_again_meanwhile_keeps_its_new_lossless_scaling() {
     let f = host(json!({"frame-generation-mode": "lossless-scaling"}));
-    let (device, _stream) = play(&f, GAME);
+    let (device, stream) = play(&f, GAME);
     worker(&f, Worker::On);
     let played = played(&f.host, &device.uuid).unwrap();
     start(&f.host, &played);
+    assert!(caps(&f, &stream));
     let state = with_running(&f.host, &app(&f, GAME), |running| {
         running.lossless().unwrap().state()
     });

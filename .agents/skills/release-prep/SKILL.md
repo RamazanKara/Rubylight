@@ -57,6 +57,7 @@ Passed means all of this, for the candidate's own commit and drivers. A missing 
 - `input` ends with `PASSED` and exit code 0 both times. It fails by itself when XInput's files are missing or other drivers are installed.
 - Each cargo line says `1 passed; 0 failed`. The first must not say `not on this Windows` for `xinput1_4.dll` or `xinput9_1_0.dll`. The held pad fails by itself if it was never gone in the first run, or gone in the second. It can't see whether you replaced the driver in the second: `(Get-PnpDevice | Where-Object HardwareID -contains 'Root\RubylightVirtualGamepad' | Get-PnpDeviceProperty DEVPKEY_Device_DriverVersion).Data` must have changed both times.
 - By hand, when the XInput pad changed: with the controller type `xinput_x360` a game still gets input while another window is in front.
+- If `input` says that nothing arrived from the controller, first look whom Windows' own drivers deliver to: run the ignored test `the_drivers_deliver_to_the_consoles_dwm` as SYSTEM, from a one-time scheduled task (`S-1-5-18`). Its `before` line must already name the console's dwm: the host repairs that at its start and after each child session. The test repairs it too, so run `input` again afterwards.
 
 ## Publish only after approval and gates
 

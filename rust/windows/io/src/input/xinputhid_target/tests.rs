@@ -23,7 +23,7 @@ fn the_console_dwm_already_named_is_left_alone() {
 
 #[test]
 fn a_state_nobody_wrote_stays_as_it_is() {
-    // Such a Windows delivers to everyone; an id would shut the others out.
+    // xinputhid then delivers to everyone; an id would shut the others out.
     assert_eq!(repair_target(None, &[(2720, 1)], 1), None);
 }
 

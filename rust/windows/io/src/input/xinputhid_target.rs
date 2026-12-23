@@ -1,15 +1,22 @@
 //! Keeps Windows' own drivers for Xbox-style pads delivering to a live desktop window manager.
 //!
 //! xinputhid sits on every Xbox-style HID pad, the host's VHF pads included, and hands each report
-//! only to the process id it read last from its "system info" WNF state. xusb22 (Xbox 360,
-//! ViGEmBus's pad too) and xboxgip (cabled Xbox One and Series) read the same state. Windows' input
-//! manager (ism.dll) writes it when a session's dwm starts, and clears it only when it is shut down
-//! in order. A dwm that ends with its session ("I forgot my PIN" opens one, so does a second user,
-//! and so does every Workstation child session) leaves its id behind, and every pad xinputhid loads
-//! for afterwards delivers nothing: no gamepad at the lock screen, nor in anything that reads the
-//! pad through Raw Input. XInput goes on. The host deletes its pads on sleep (the VHF power
-//! contract), so xinputhid loads again on each wake and reads the stale id each time; a physical
-//! pad, never removed, keeps whatever its filter held, and one plugged in later is as silent.
+//! only to the process id it read last from its "system info" WNF state; 0 means everyone. Windows'
+//! input manager (ism.dll) writes it when a session's dwm starts, and clears it only when it is
+//! shut down in order. A dwm that ends with its session ("I forgot my PIN" opens one, so does a
+//! second user, and so does every Workstation child session) leaves its id behind, and every pad
+//! xinputhid loads for afterwards delivers nothing: no gamepad at the lock screen, nor in anything
+//! that reads the pad through Raw Input. XInput goes on, also for a program behind another window.
+//! The host deletes its pads on sleep (the VHF power contract), so xinputhid loads again on each
+//! wake and reads the stale id each time. While it is loaded it follows each write at once, and
+//! goes back to everyone when the process it names ends: a pad that stays plugged in is silent only
+//! while the other session is open, and a repair needs no new pad (two PCs, 15 presses each: none
+//! through Raw Input before, all 15 after).
+//!
+//! xusb22 (Xbox 360, ViGEmBus's pad too) and xboxgip (cabled Xbox One and Series) read the same
+//! state, but serve the process it names besides the program in front. A stale id takes the pad
+//! only from Windows' own input manager there: the lock screen and menus. (Read in the drivers of
+//! Windows 10 19041 and Windows 11 26100, not measured.)
 //!
 //! So the host puts the console session's dwm back in that state, as that dwm did itself: at its
 //! start, before it creates such a pad, and once a child session of its own is open or gone. The
@@ -28,7 +35,7 @@ const SYSTEM_INFO: u64 = 0x0d83_063e_a3bc_8075;
 
 /// The id to publish, if any: the console session's dwm when the state names anything else, 0
 /// included, which an input manager leaves that is shut down in order.
-/// `current`: the id the state holds, None when it was never written. That stays: such a Windows
+/// `current`: the id the state holds, None when it was never written. That stays: xinputhid then
 /// delivers to everyone, and an id would shut the others out. `dwms`: each running dwm.exe as
 /// (pid, session).
 pub(super) fn repair_target(

@@ -149,7 +149,10 @@ struct Pair {
 impl Pair {
     fn new() -> Self {
         let (calls, host, _, live) = connected();
-        let owner = live.attachment;
+        Self::of(calls, host, live.attachment)
+    }
+
+    fn of(calls: Arc<Calls>, host: TestHost, owner: host::Attachment) -> Self {
         let mut client = client::WorkSession::new();
         client.negotiate(client::WorkOffer::Compatible);
         let request = client.begin_attach(SCOPE).unwrap().request;
@@ -333,6 +336,29 @@ fn sound_goes_on_while_a_full_check_runs_beside_it_and_stops_with_a_failed_one()
     p.calls.audio.lost.store(true, SeqCst);
     assert!(p.host.playback(&p.owner, out).is_err());
     assert_eq!(p.host.phase(), CoordinatorPhase::Blocked);
+}
+
+#[test]
+fn sound_stops_with_its_grant_while_the_last_check_is_still_good() {
+    let grant = host::access::Grant {
+        control: true,
+        playback: true,
+        ..host::access::Grant::view_only()
+    };
+    super::with_grant_change(grant, |calls, host, owner, change| {
+        let mut p = Pair::of(calls, host, owner);
+        let (out, mut speakers) = p.bind(Playback);
+        p.host.keep_isolation_watched().unwrap();
+        p.receive(out, &mut speakers, Instant::now());
+        let reads = p.calls.audio.reads.load(SeqCst);
+        // Somebody takes the right away at the console. Nobody tells the stream.
+        change();
+        assert!(p.host.playback(&p.owner, out).is_err());
+        assert_eq!(p.calls.audio.reads.load(SeqCst), reads);
+        assert_eq!(p.calls.audio.playback_closed.load(SeqCst), 1);
+        // Every check says yes. Had one refused it, Work would be blocked.
+        assert_eq!(p.host.phase(), CoordinatorPhase::Detached);
+    });
 }
 
 #[test]
@@ -540,23 +566,7 @@ fn paired_revocation_during_io_survives_immediate_regrant() {
             ..Grant::view_only()
         };
         super::with_grant_change(grant, |calls, controller, owner, change| {
-            let mut client = client::WorkSession::new();
-            client.negotiate(client::WorkOffer::Compatible);
-            let request = client.begin_attach(SCOPE).unwrap().request;
-            let stamp = accept(
-                controller.workstation().unwrap(),
-                &mut client,
-                request,
-                &owner,
-            );
-            client.accept_frame(stamp).unwrap();
-            let mut p = Pair {
-                calls,
-                host: controller,
-                owner,
-                client,
-                stamp,
-            };
+            let mut p = Pair::of(calls, controller, owner);
             let (out, _speakers) = p.bind(Playback);
             let (input, mut mic) = p.bind(Microphone);
             let packet = mic.microphone(&p.client, captured).unwrap();

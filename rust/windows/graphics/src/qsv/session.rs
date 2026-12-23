@@ -296,7 +296,18 @@ impl Session {
 
     /// Whether the next picture will be a keyframe, asked for or not.
     pub(super) fn keyframe(&self, asked: bool) -> bool {
-        asked || self.force_idr || self.frame_index == 0 || self.order_runs_out()
+        if asked || self.force_idr || self.frame_index == 0 {
+            return true;
+        }
+        let runs_out = self.order_runs_out();
+        if runs_out {
+            tracing::info!(
+                frame = self.frame_index,
+                last_idr_frame = self.last_idr_frame,
+                "forcing HEVC keyframe rollover before 2^15 picture order count"
+            );
+        }
+        runs_out
     }
 
     fn order_runs_out(&self) -> bool {
@@ -676,13 +687,6 @@ impl Session {
     ) -> Result<RawFrame> {
         self.ready()?;
         let frame = self.frame_index;
-        if self.order_runs_out() && !idr && !self.force_idr {
-            tracing::info!(
-                frame,
-                last_idr_frame = self.last_idr_frame,
-                "forcing HEVC keyframe rollover before 2^15 picture order count"
-            );
-        }
         let effective_idr = self.keyframe(idr);
         // A successful rate change can normalize the frame-rate fraction.
         // Refresh the descriptor only after the driver released this slot.

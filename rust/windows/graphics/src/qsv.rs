@@ -57,6 +57,9 @@ const STATIC_HDR_HEADROOM: usize = 64;
 
 /// Where pictures on the graphics card did not work in this process: adapter, codec and depth.
 static TROUBLES: Mutex<Vec<(Kind, Trouble)>> = Mutex::new(Vec::new());
+/// Where an encoder failed while it kept older pictures. The next stream would stumble over it
+/// again, so no later encoder of the kind is asked to keep any.
+static FAILED_KEEPING: Mutex<Vec<Kind>> = Mutex::new(Vec::new());
 type Kind = (u32, String, u8, bool);
 
 fn kind(device: &Device, coded: &Negotiated) -> Kind {
@@ -113,6 +116,22 @@ fn remember(kind: Kind, why: &str, refused: bool) -> bool {
     trouble.refused |= refused;
     trouble.failures += u32::from(!refused);
     trouble.lasts()
+}
+
+fn failed_keeping(kind: &Kind) -> bool {
+    let kinds = FAILED_KEEPING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    kinds.contains(kind)
+}
+
+fn remember_failed_keeping(kind: Kind) {
+    let mut kinds = FAILED_KEEPING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if !kinds.contains(&kind) {
+        kinds.push(kind);
+    }
 }
 
 /// The conversion of a picture failed, which every way needs alike and Intel's runtime has no part
@@ -342,7 +361,14 @@ impl Encoder {
         let mut coded = config::coded_config(&config)?;
         // The host offers repairs before the codec is known, and a client then sets no limit. The
         // encoder keeps to the one picture that every client asked for without the offer.
-        let asked = repairs::references(&coded, tuning);
+        let kind = kind(&device, &coded);
+        let mut asked = repairs::references(&coded, tuning);
+        if asked.is_some() && failed_keeping(&kind) {
+            asked = None;
+            tracing::info!(
+                "Intel Quick Sync failed earlier while it kept older pictures; it keeps none until the host restarts"
+            );
+        }
         coded.references = asked.unwrap_or(coded.references.max(1));
         let shape = Shape::new(&coded)?;
         let bitrate = config.bitrate_kbps.clamp(1, MAX_BITRATE_KBPS);
@@ -356,7 +382,6 @@ impl Encoder {
         // The runtime uses the device from threads of its own.
         // SAFETY: the context is live.
         let _ = unsafe { lock.SetMultithreadProtected(true) };
-        let kind = kind(&device, &coded);
         let known = refused(&kind);
         let session = open(&coded, bitrate, &device, stream_preset, known.clone())?;
         if let (None, Some(reason)) = (known, session.refused()) {
@@ -635,6 +660,8 @@ impl Encoder {
             && self.goes_on_after(error)
         {
             self.repairs.stop(&format!("{error:#}"));
+            // Before the encoder closes, which may hang as well.
+            remember_failed_keeping(kind(&self.gpu, &self.coded));
             self.coded.references = 1;
             let refused = self.session.refused().clone();
             tried = self

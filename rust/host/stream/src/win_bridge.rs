@@ -137,6 +137,7 @@ impl VddBridge for HostVddBridge {
             target: owned.target,
             wudf_pid: owned.wudf_pid,
             registration: owned.registration,
+            copy_queue: display::on_copy_queue(owned.registration),
         }))
     }
     fn open_control(&self) -> Result<Box<dyn VddControl>> {

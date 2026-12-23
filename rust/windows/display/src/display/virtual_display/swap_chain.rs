@@ -18,6 +18,10 @@ static LEDGER: Mutex<Ledger> = Mutex::new(Ledger::new());
 pub fn report_swap_chain(registration: u64, event: Event) {
     crate::lock_unpoisoned(&LEDGER).report(registration, event, Instant::now());
 }
+/// Whether the display created as `registration` is on the D3D12 copy queue.
+pub fn on_copy_queue(registration: u64) -> bool {
+    crate::lock_unpoisoned(&LEDGER).on_copy_queue(registration)
+}
 
 /// Lists the PC's graphics cards as they are now; empty when Windows does not.
 #[derive(Clone)]

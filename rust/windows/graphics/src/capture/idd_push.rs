@@ -40,6 +40,7 @@ pub(crate) use vdd::Remote;
 pub(super) use vdd::wanted_for;
 pub use vdd::{VddBridge, VddControl, VddOwned};
 
+mod copy_times;
 pub(crate) mod cursor;
 mod fences;
 mod frame_ring;
@@ -80,6 +81,7 @@ pub struct Session {
     opened: Instant,
     next_check: Instant,
     counted: (Instant, Counters),
+    copy_times: copy_times::Sampler,
     claim_grid: Option<Arc<Mutex<ClaimGrid>>>,
     last_stream_rate_mhz: u32,
     /// Released after `Drop` cleared the ring.
@@ -192,6 +194,7 @@ impl Session {
             Some(remote.clone()),
         )?;
         let now = Instant::now();
+        let copy_times = copy_times::Sampler::new(name, monitor.copy_queue);
         let mut session = Self {
             gpu,
             control,
@@ -213,6 +216,7 @@ impl Session {
             opened: now,
             next_check: now,
             counted: (now, Counters::default()),
+            copy_times,
             claim_grid: None,
             last_stream_rate_mhz: 0,
             _exclusive: exclusive,
@@ -456,6 +460,8 @@ impl Session {
         let detected = Instant::now();
         let taken = qpc_now().max(0) as u64;
         let meta = header.slot(index);
+        self.copy_times
+            .picture(fences, u64::from(seq), meta.acquire_qpc, taken);
         let slot = &self.ring.slots[index];
         if self.zero_copy {
             let compute_read = Arc::new(AtomicBool::new(false));

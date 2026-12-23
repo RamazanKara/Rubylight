@@ -20,6 +20,8 @@ pub struct VddOwned {
     pub target: u32,
     pub wudf_pid: u32,
     pub registration: u64,
+    /// On the D3D12 copy queue instead of D3D11.
+    pub copy_queue: bool,
 }
 
 /// Control handle operations on the Rubylight virtual display driver.

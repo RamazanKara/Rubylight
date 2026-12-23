@@ -299,6 +299,7 @@ Compare Moonlight's loss statistics and the host log before and after. `referenc
 Check the stream card in the console first.
 
 - **"…its device permissions do not allow it"**: the device lacks that input permission. Devices paired after the first get the permissions chosen at pairing (**Watch only** has no input), or view-only permissions when no choice was made. On **Devices**, select **Settings** beside the device, tick **Controllers** (or Touch, Pen, Mouse, Keyboard) under **Custom permissions**, select **Save** and reconnect.
+- **The stream card says nothing**: check that **Controller input** is on under **Settings → Sound & controls**, and in the settings of the device and of the game.
 - **"Virtual gamepad driver unavailable"**: the virtual gamepad driver could not be opened. Run the installer again with the gamepad driver selected.
 - **"Virtual controllers need administrator rights…"**: a portable host was started without them. Close it and start it with **Run as administrator**. An installed Rubylight needs nothing.
 - **"Xbox 360 (ViGEmBus) controller unavailable"** or **"DualShock 4 (ViGEmBus) controller unavailable"**: that controller type is chosen and ViGEmBus could not be opened. The installer doesn't bring it: install [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases), or choose another controller type.

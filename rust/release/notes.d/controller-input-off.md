@@ -1,1 +1,1 @@
-- **Handhelds can stream with "Controller input" turned off:** With **Controller input** off on the PC, Rubylight refused the whole stream to every Nightjar device with a controller. Now the stream starts, just without the controller.
+- **A connected controller no longer stops a stream:** With **Controller input** off on the PC, Rubylight refused the whole stream to a Nightjar device with a controller. The same happened to Nightjar on a computer or Steam Deck that was paired as **Watch only**. Now the stream starts, just without the controller.

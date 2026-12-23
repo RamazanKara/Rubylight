@@ -582,7 +582,13 @@ fn prepare_with_timeout(
             .client
             .allows(butterpollo_input_policy::input::required_permission(e))
     }) {
-        bail!("controller permission is required");
+        // This device may not use controllers, and its stream works without one. The stream
+        // card says which permission is missing once the device uses one.
+        tracing::info!(
+            client = %launch.client.name,
+            "the device announced a controller; it may not use one here, so the stream starts without one"
+        );
+        return Ok(None);
     }
     let (pads, created) = acquire_for_checked(h, launch, &config)?;
     let mut prepared = PreparedControllers::new(h, launch, created);
@@ -901,8 +907,18 @@ mod tests {
         *f.host.config.write().unwrap() = Config::parse("controller = false").unwrap();
         let launch = f.launch(f.client(u32::MAX), Role::Stream);
         assert!(prepare(&f.host, &launch, "0:1:4096:0").unwrap().is_none());
+        assert!(!f.host.controller_sessions.has_entries());
         // What the device sends is still checked.
         assert!(prepare(&f.host, &launch, "16:1:4096:0").is_err());
+    }
+
+    #[test]
+    fn a_device_that_may_only_watch_starts_without_its_controllers() {
+        let f = crate::state::test_support::Fixture::new();
+        // "Watch only" in the console: the picture, no input.
+        let launch = f.launch(f.client(1 << 25), Role::Stream);
+        assert!(prepare(&f.host, &launch, "0:1:4096:0").unwrap().is_none());
+        assert!(!f.host.controller_sessions.has_entries());
     }
 
     #[test]

@@ -1,8 +1,8 @@
 //! Check the exact original Windows playback inventory off the control pipe.
 //! A stalled scan cannot extend the previous observation. Endpoint and volume
 //! notifications invalidate the shared watch independently of this thread.
-use super::{ComGuard, PinCore, PinRefusal, read_snapshot, stable_snapshot};
-use anyhow::{Result, ensure};
+use super::{ComGuard, PinCore, PinRefusal, Snapshot, read_snapshot};
+use anyhow::{Context, Result, ensure};
 use std::sync::{
     Arc, Condvar, Mutex,
     atomic::{AtomicU64, Ordering},
@@ -11,7 +11,11 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 const READBACK_AGE: Duration = Duration::from_millis(100);
-const RESCAN_DELAY: Duration = Duration::from_millis(30);
+/// From the start of one look to the start of the next. One takes about 35 ms, so its
+/// result is there before the one before it is too old.
+const RESCAN: Duration = Duration::from_millis(60);
+/// A slow PC gets this much rest between two looks.
+const REST: Duration = Duration::from_millis(10);
 const WAIT_LIMIT: Duration = Duration::from_millis(250);
 
 pub(super) struct Monitor {
@@ -66,6 +70,29 @@ impl Progress {
     }
 }
 
+/// One look at every playback and recording device, compared with the original.
+///
+/// The original was read twice in a row, so it shows no half-made change. A
+/// later look has to equal it in full. A second one right behind it would only
+/// be compared with the same original, which the next look does anyway.
+fn look(
+    original: &mut PinCore,
+    events: &AtomicU64,
+    read: impl FnOnce() -> Result<Snapshot>,
+) -> Result<()> {
+    ensure!(
+        events.load(Ordering::SeqCst) == original.events,
+        PinRefusal::Notification
+    );
+    let snapshot = read().context(PinRefusal::Inventory)?;
+    original.verify(&snapshot, events.load(Ordering::SeqCst))
+}
+
+/// How long to rest after a look that took `spent`.
+fn rest(spent: Duration) -> Duration {
+    RESCAN.saturating_sub(spent).max(REST)
+}
+
 struct Retire(Arc<Progress>);
 
 impl Drop for Retire {
@@ -94,12 +121,10 @@ impl Monitor {
                     let _com = ComGuard::new()?;
                     loop {
                         let started = Instant::now();
-                        let snapshot =
-                            stable_snapshot(&state.events, original.events, read_snapshot)?;
-                        original.verify(&snapshot, state.events.load(Ordering::SeqCst))?;
+                        look(&mut original, &state.events, read_snapshot)?;
                         state.record(started)?;
                         if !matches!(
-                            stop.recv_timeout(RESCAN_DELAY),
+                            stop.recv_timeout(rest(started.elapsed())),
                             Err(RecvTimeoutError::Timeout)
                         ) {
                             break;
@@ -132,7 +157,47 @@ impl Monitor {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::valid_snapshot;
     use super::*;
+
+    #[test]
+    fn one_look_at_the_devices_renews_the_check_and_any_difference_ends_it() {
+        let original = || PinCore::playback(valid_snapshot(), 0).unwrap();
+        let events = AtomicU64::new(0);
+        let mut pin = original();
+        let mut reads = 0;
+        for _ in 0..3 {
+            look(&mut pin, &events, || {
+                reads += 1;
+                Ok(valid_snapshot())
+            })
+            .unwrap();
+        }
+        assert_eq!(reads, 3, "reading every device costs about 35 ms");
+
+        // A device that changed stays a refusal, also after it changed back.
+        let mut changed = valid_snapshot();
+        changed.capture.endpoints[0].name.push('x');
+        assert!(look(&mut pin, &events, || Ok(changed)).is_err());
+        assert!(look(&mut pin, &events, || Ok(valid_snapshot())).is_err());
+
+        // So does a change that Windows reports while the devices are read.
+        let mut pin = original();
+        let during = look(&mut pin, &events, || {
+            events.store(1, Ordering::SeqCst);
+            Ok(valid_snapshot())
+        });
+        assert!(during.is_err());
+        assert!(look(&mut original(), &events, || panic!("reported before")).is_err());
+    }
+
+    #[test]
+    fn the_next_look_is_done_before_the_last_one_is_too_old() {
+        for spent in [0, 20, 35, 39].map(Duration::from_millis) {
+            assert!(spent + rest(spent) + spent < READBACK_AGE, "{spent:?}");
+        }
+        assert_eq!(rest(Duration::from_millis(200)), REST);
+    }
 
     fn pending() -> Arc<Progress> {
         Arc::new(Progress {

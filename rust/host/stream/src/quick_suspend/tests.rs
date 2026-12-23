@@ -45,6 +45,30 @@ fn off_by_default_nothing_is_offered_or_paused() {
 }
 
 #[test]
+fn a_refusal_names_the_anti_cheat_to_the_device_and_no_other_program() {
+    let named = |reason, program: &str| {
+        let refused = Refused {
+            reason,
+            program: Some(program.into()),
+        };
+        let status = Status::refused(&refused, Some("Arena Shooter".into()));
+        (
+            status.wire(7).anti_cheat.as_str().to_owned(),
+            status.native().anti_cheat,
+        )
+    };
+    assert_eq!(
+        named(Reason::AntiCheatDetected, "BattlEye"),
+        ("BattlEye".into(), Some("BattlEye".into()))
+    );
+    // Which programs of the PC's owner run beside a game is not the device's business.
+    assert_eq!(
+        named(Reason::ProtectedProcess, "private.exe"),
+        (String::new(), None)
+    );
+}
+
+#[test]
 fn only_the_owner_host_control_or_the_console_get_past_the_permission_check() {
     let f = Fixture::new();
     turn_on(&f);

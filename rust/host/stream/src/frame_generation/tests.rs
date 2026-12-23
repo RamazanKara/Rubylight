@@ -366,6 +366,41 @@ fn the_cap_is_half_of_what_runs_and_not_of_a_rate_the_stream_came_down_to() {
 }
 
 #[test]
+fn without_a_hotkey_the_menu_and_the_cap_keep_to_what_really_runs() {
+    let by_hand = |f: &Fixture, choice| {
+        let config = f.host.config.read().unwrap().clone();
+        let shown = Negotiated {
+            fps: 120,
+            ..Default::default()
+        };
+        let options = options(&with_choice(&app(f, GAME), choice), &config, &shown).unwrap();
+        let standing = crate::lossless::Session::standing(options, Worker::On);
+        with_running(&f.host, &app(f, GAME), |running| {
+            running.set_lossless(standing.left_to_the_person());
+        })
+        .unwrap();
+    };
+    let f = host(json!({"frame-generation-mode": "lossless-scaling"}));
+    let (device, stream) = play(&f, GAME);
+    by_hand(&f, ON);
+    let shown = Negotiated {
+        fps: 240,
+        ..Default::default()
+    };
+    follow_stream(&f.host, &stream, &shown);
+    let now = status(&f.host, &device.uuid).unwrap();
+    assert_eq!((now.state, now.target_fps), (State::On, 120));
+    assert_eq!(running_rate_millihz(&f.host, &stream), 120_000);
+
+    // It only scales the game: the menu's switch does not say On for that.
+    let f = host(json!({"lossless-scaling-enabled": true}));
+    let (device, _stream) = play(&f, GAME);
+    by_hand(&f, OFF);
+    let on = set(&f.host, &device.uuid, ON).unwrap();
+    assert_eq!(on.state, State::NextStart);
+}
+
+#[test]
 fn a_game_that_was_started_again_meanwhile_keeps_its_new_lossless_scaling() {
     let f = host(json!({"frame-generation-mode": "lossless-scaling"}));
     let (device, stream) = play(&f, GAME);

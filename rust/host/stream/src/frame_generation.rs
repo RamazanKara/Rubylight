@@ -242,7 +242,11 @@ fn turn_on(h: &Shared, played: &Played, switched: bool) {
         if switched {
             running.set_frame_generation_asked(true);
         }
-        let worker = running.lossless()?;
+        // One that only scales until somebody presses its hotkey cannot take them up: it is
+        // started again, and says that the hotkey is missing.
+        let worker = running
+            .lossless()
+            .filter(|worker| !(switched && worker.by_hand()))?;
         let state = worker.state();
         // Only the base rate changed, or it scaled without generated frames until now.
         let options = options.filter(|_| !matches!(state, Worker::Failed(_)));

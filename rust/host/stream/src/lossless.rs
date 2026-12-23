@@ -509,6 +509,9 @@ struct Wanted {
     now: Options,
     /// It was started with `now`, so another profile starts it again.
     taken: bool,
+    /// Its hotkey is the person's to press, so it stays with `now`: started again, it would do
+    /// nothing until they press once more.
+    by_hand: bool,
     /// Taken once it stood for [`HELD`]; since when it stands.
     next: Option<(Options, Instant)>,
 }
@@ -517,13 +520,17 @@ impl Wanted {
         Self {
             now: options,
             taken: false,
+            by_hand: false,
             next: None,
         }
+    }
+    fn leave_to_the_person(&mut self) {
+        (self.by_hand, self.next) = (true, None);
     }
     /// `options` are wanted: at once, or once they lasted from `since` on. True when Lossless
     /// Scaling is started again for them now.
     fn follow(&mut self, options: Options, slower: Slower, since: Option<Instant>) -> bool {
-        if self.taken && enough(&self.now.profile, &options.profile, slower) {
+        if self.by_hand || self.taken && enough(&self.now.profile, &options.profile, slower) {
             self.next = None;
             return false;
         }
@@ -650,6 +657,10 @@ impl Session {
     pub fn follow_later(&self, options: Options, slower: Slower) {
         locked(&self.shared.wanted).follow(options, slower, Some(Instant::now()));
     }
+    /// Whether it stays as it is because Rubylight cannot press its hotkey.
+    pub fn by_hand(&self) -> bool {
+        locked(&self.shared.wanted).by_hand
+    }
     /// The frame rate it generates up to now; `None` for scaling alone.
     pub fn target_fps(&self) -> Option<f64> {
         locked(&self.shared.wanted).now.profile.target_fps
@@ -671,6 +682,12 @@ impl Session {
             shared,
             worker: None,
         }
+    }
+    /// [`Self::standing`], without a hotkey Rubylight could press.
+    #[cfg(test)]
+    pub(crate) fn left_to_the_person(self) -> Self {
+        locked(&self.shared.wanted).leave_to_the_person();
+        self
     }
     #[cfg(test)]
     pub(crate) fn options(&self) -> Options {
@@ -779,8 +796,6 @@ struct WinMonitor<'a> {
     last: Option<(Profile, (u32, u64))>,
     /// It is open, and its hotkey waits for the game to be in front.
     pending: Option<Hotkey>,
-    /// Somebody else has to press its hotkey, so it is left alone.
-    by_hand: bool,
     /// Since when Lossless Scaling is gone.
     gone: Option<Instant>,
 }
@@ -814,7 +829,7 @@ impl MonitorOps for WinMonitor<'_> {
     fn apply(&mut self, game: &Sample, folder: Option<&str>) -> Result<()> {
         let options = {
             let mut wanted = locked(&self.shared.wanted);
-            wanted.taken = true;
+            (wanted.taken, wanted.by_hand) = (true, false);
             wanted.at(Instant::now()).clone()
         };
         let played = self.running
@@ -842,7 +857,7 @@ impl MonitorOps for WinMonitor<'_> {
         )? {
             Pressed::Yes => self.runs(),
             Pressed::ByHand => {
-                self.by_hand = true;
+                locked(&self.shared.wanted).leave_to_the_person();
                 self.runs();
             }
             Pressed::WhenInFront(hotkey) => self.pending = Some(hotkey),
@@ -870,19 +885,11 @@ impl MonitorOps for WinMonitor<'_> {
         } else if self.gone.get_or_insert_with(Instant::now).elapsed() >= GONE {
             return Err(Cause::Closed.into());
         }
-        let Some((last, (game, created))) = self.last.as_ref() else {
+        let Some((last, (game, _))) = self.last.as_ref() else {
             return Ok(false);
         };
-        let wanted = locked(&self.shared.wanted)
-            .at(Instant::now())
-            .profile
-            .clone();
-        if *last != wanted {
-            if self.by_hand {
-                self.last = Some((wanted, (*game, *created)));
-                self.runs();
-            }
-            return Ok(!self.by_hand);
+        if locked(&self.shared.wanted).at(Instant::now()).profile != *last {
+            return Ok(true);
         }
         // Whoever left the game for another window finds it with its frames on coming back.
         if let Some(hotkey) = &self.pending
@@ -913,7 +920,6 @@ fn run(configured_program: &str, game: &Game, shared: &Shared) -> Result<()> {
         ran: false,
         last: None,
         pending: None,
-        by_hand: false,
         gone: None,
     };
     // A game that runs is told from its helpers in a moment and has nothing left to start.

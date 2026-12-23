@@ -175,3 +175,46 @@ fn a_keyboard_stays_while_another_controller_stays_plugged_in() {
     look(&mut pads);
     assert!(ended());
 }
+
+/// A pad that did not come back stayed listed without existing, and no later input plugged it in.
+#[test]
+fn a_controller_that_did_not_come_back_is_plugged_in_at_its_next_input() {
+    let _stranded = stranded_slots();
+    let mut pads = scripted_pads();
+    pads.apply(&state(0, 1)).unwrap();
+    pads.apply(&state(1, 3)).unwrap();
+    let (stays, fails) = (pads.active[&0], pads.active[&1]);
+    // A pad that shows a battery gets it back.
+    pads.profiles.insert(0, 5);
+    pads.batteries.insert(0, (1, 50));
+    let driver = script(&mut pads);
+    driver.calls.clear();
+    driver.plugs = VecDeque::from([Ok(()), Err(anyhow::anyhow!("refused"))]);
+    pc(|pc| *pc = Pc::with_a_stale_keyboard(true, true));
+    pads.refresh_sign_in_keyboard();
+    assert_eq!(script(&mut pads).battery_calls, [(u32::from(stays), 1, 50)]);
+    assert!(pads.active.contains_key(&0));
+    assert!(!pads.active.contains_key(&1) && !pads.profiles.contains_key(&1));
+    assert!(!SLOTS.lock().unwrap()[usize::from(fails)], "free again");
+
+    script(&mut pads).calls.clear();
+    pads.apply(&state(1, 3)).unwrap();
+    let slot = pads.active[&1];
+    assert_eq!(asked_of_the_driver(&mut pads, slot), ["plug", "submit"]);
+}
+
+/// One the driver would not unplug is still there: nothing is plugged in over it.
+#[test]
+fn a_controller_that_would_not_go_is_left_as_it_is() {
+    let _stranded = stranded_slots();
+    let mut pads = scripted_pads();
+    pads.apply(&state(0, 1)).unwrap();
+    let slot = pads.active[&0];
+    let driver = script(&mut pads);
+    driver.calls.clear();
+    driver.unplugs = VecDeque::from([Err(anyhow::anyhow!("busy"))]);
+    pc(|pc| *pc = Pc::with_a_stale_keyboard(true, true));
+    pads.refresh_sign_in_keyboard();
+    assert_eq!(asked_of_the_driver(&mut pads, slot), ["unplug"]);
+    assert_eq!(pads.active.get(&0), Some(&slot));
+}

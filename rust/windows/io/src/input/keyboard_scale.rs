@@ -214,7 +214,7 @@ const WATCH_KEYBOARD_EVERY: u32 = 20;
 /// the gamepad PIN numpad; it is replaced once the sign-in screen comes to the front.
 #[cfg(windows)]
 pub(super) fn note_first_plug() {
-    if keyboard_running() || super::lock_curtain::sign_in_in_front() {
+    if !sign_in_keyboards().is_empty() || super::lock_curtain::sign_in_in_front() {
         return;
     }
     replace_when_sign_in_in_front(
@@ -345,7 +345,7 @@ pub(super) fn wait_before_plug() {
     let Scale::Wrong { primary, stream } = scale(&first) else {
         return;
     };
-    if keyboard_running() {
+    if !sign_in_keyboards().is_empty() {
         return;
     }
     let (settled, waited, now) = settle(first);
@@ -369,22 +369,6 @@ pub(super) fn wait_before_plug() {
             "the primary display was still changing; plugging in the first controller anyway (the gamepad PIN numpad may be the wrong size until the PC sleeps or the host restarts)"
         ),
     }
-}
-
-/// Whether the sign-in screen's touch keyboard (TabTip as SYSTEM) already runs.
-#[cfg(windows)]
-fn keyboard_running() -> bool {
-    #[cfg(test)]
-    if let Some(keyboards) = tests::pc(tests::Pc::processes) {
-        return !keyboards.is_empty();
-    }
-    let Ok(processes) = crate::process::processes() else {
-        return false;
-    };
-    processes
-        .iter()
-        .filter(|p| p.name.eq_ignore_ascii_case(KEYBOARD_PROCESS))
-        .any(|p| runs_as_system(p.pid))
 }
 
 /// The console session's sign-in keyboards (TabTip as SYSTEM) and the DPI each started at.

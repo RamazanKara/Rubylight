@@ -97,6 +97,20 @@ impl Gamepads {
         self.recreated_at.insert(id, now);
         true
     }
+    /// Takes a pad the driver no longer holds off the list and frees its slot. What the client
+    /// said about the controller stays, so its next input plugs it in again.
+    pub(super) fn unlist_pad(&mut self, id: u16, global: u16) {
+        let profile = self.profiles.remove(&id);
+        self.log_and_reset_slot_feedback(id, global, profile);
+        self.active.remove(&id);
+        self.last_submitted_state.remove(&id);
+        self.recreated_at.remove(&id);
+        self.dropped.remove(&id);
+        self.last_feedback.remove(&id);
+        self.feedback_failures.remove(&id);
+        self.pointers.retain(|(pad, _), _| u16::from(*pad) != id);
+        SLOTS.lock().unwrap()[global as usize] = false;
+    }
     /// Forgets a pad the driver no longer holds, freeing its slot for another
     /// controller.
     pub(super) fn forget_pad(&mut self, id: u16, global: u16) {

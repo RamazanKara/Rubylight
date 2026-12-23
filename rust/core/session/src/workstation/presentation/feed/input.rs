@@ -302,7 +302,11 @@ impl<S: WindowSource> Feed<S> {
         let action = host
             .queue(owner, ActionKind::Input)
             .map_err(|_| Error::Denied)?;
-        if host.dispatch(action).map_err(|_| Error::Unavailable)? != ActionKind::Input {
+        if host
+            .dispatch_event(action)
+            .map_err(|_| Error::Unavailable)?
+            != ActionKind::Input
+        {
             return Err(Error::Denied);
         }
         self.check_approval(host).map_err(|_| Error::Denied)
@@ -319,7 +323,9 @@ impl<S: WindowSource> Feed<S> {
                 ActionKind::Peripheral(crate::workstation::PeripheralClass::Tablet),
             )
             .map_err(|_| Error::Denied)?;
-        if host.dispatch(action).map_err(|_| Error::Unavailable)?
+        if host
+            .dispatch_event(action)
+            .map_err(|_| Error::Unavailable)?
             != ActionKind::Peripheral(crate::workstation::PeripheralClass::Tablet)
         {
             return Err(Error::Denied);
@@ -341,7 +347,7 @@ impl<S: WindowSource> Feed<S> {
         host: &mut Coordinator<P>,
         receiver: &Receiver,
     ) -> Result<(), Error> {
-        host.recheck_isolation().map_err(|_| Error::Unavailable)?;
+        host.recent_isolation().map_err(|_| Error::Unavailable)?;
         self.check_approval(host).map_err(|_| Error::Denied)?;
         host.workstation()
             .ok_or(Error::Stale)?
@@ -691,6 +697,8 @@ mod tests {
         link: Link,
         client: Channel,
         state: Arc<Mutex<PenState>>,
+        checks: Arc<AtomicUsize>,
+        fail_check: Arc<AtomicBool>,
     }
 
     fn setup_feed(with_tablet: bool, support_pen_release: bool) -> PenRig {
@@ -703,8 +711,11 @@ mod tests {
         if with_tablet {
             perms.allow_peripheral(PeripheralClass::Tablet);
         }
+        let checks = Arc::new(AtomicUsize::new(0));
+        let fail_check = Arc::new(AtomicBool::new(false));
         let mut coord = Coordinator::new(
             FakeProvider::new()
+                .with_observe_controls(checks.clone(), fail_check.clone())
                 .with_identity(SessionIdentity {
                     provider: "test".into(),
                     session_id: 2,
@@ -767,7 +778,39 @@ mod tests {
             link,
             client,
             state,
+            checks,
+            fail_check,
         }
+    }
+
+    #[test]
+    fn typing_doesnt_take_a_full_check_for_every_key_and_a_failed_one_stops_it() {
+        let mut rig = setup_feed(false, true);
+        rig.coord.keep_isolation_watched().unwrap();
+        rig.coord.recent_isolation().unwrap();
+        rig.checks.store(0, Ordering::SeqCst);
+        let press = |rig: &mut PenRig, down| {
+            let packet = rig.client.seal(1, Event::Key { code: 4, down }).unwrap();
+            rig.feed
+                .dispatch_input(&mut rig.coord, &rig.receiver, rig.link, &packet)
+        };
+        let started = Instant::now();
+        for n in 0..100 {
+            assert_eq!(press(&mut rig, n % 2 == 0), Ok(Outcome::Delivered));
+        }
+        let limit = started.elapsed().as_millis() as usize / 100 + 2;
+        let checks = rig.checks.load(Ordering::SeqCst);
+        assert!(checks <= limit, "{checks} checks for 100 keys");
+        assert_eq!(rig.state.lock().unwrap().delivered.len(), 100);
+
+        rig.fail_check.store(true, Ordering::SeqCst);
+        let lately = rig.coord.lately_isolated();
+        while lately() {
+            assert!(started.elapsed() < std::time::Duration::from_secs(5));
+            std::thread::yield_now();
+        }
+        assert_eq!(press(&mut rig, true), Err(Error::Unavailable));
+        assert_eq!(rig.state.lock().unwrap().delivered.len(), 100);
     }
 
     #[test]

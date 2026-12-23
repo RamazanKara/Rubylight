@@ -111,7 +111,9 @@ fn a_keyframe_makes_everything_right_again() {
     for (number, encoded) in (1..).zip(&pictures[..9]) {
         view.picture(number, encoded, encoded, None).unwrap();
     }
-    assert!(view.kept(9) && view.kept(1) && !view.kept(8) && !view.kept(10));
+    // Itself, the one before, and of the kept ones those that are not replaced.
+    let kept: Vec<_> = (1..=10).filter(|frame| view.kept(*frame)).collect();
+    assert_eq!(kept, [1, 5, 8, 9]);
     // Picture 12 cannot follow picture 8.
     assert!(view.picture(10, pictures[12], pictures[12], None).is_err());
     view.picture(10, pictures[0], pictures[0], None).unwrap();

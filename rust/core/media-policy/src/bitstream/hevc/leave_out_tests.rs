@@ -8,6 +8,8 @@ fn listed_in_vain<'a>(pictures: impl IntoIterator<Item = &'a [u8]>) -> usize {
     let mut decoded = Vec::new();
     let mut in_vain = 0;
     for picture in pictures {
+        // Without it a stream that is wide already is not followed.
+        order.leave_out(Vec::new());
         order.plan_rewrite(picture).unwrap();
         let own = order.picture.as_ref().unwrap().poc;
         if own == 0 {
@@ -52,11 +54,12 @@ fn a_picture_that_is_used_stays_listed_and_nothing_lost_changes_no_byte() {
     let pictures = play(HEVC, &[]).unwrap();
     let mut plain = PictureOrder::default();
     let mut order = PictureOrder::default();
-    for (number, picture) in (0i64..).zip(&pictures) {
-        // The one before, which nearly every picture is predicted from.
+    // Up to the recording's first repair each is predicted from the one before.
+    for (number, picture) in (0i64..).zip(&pictures[..31]) {
         order.leave_out(vec![number - 1]);
         let changed = order.rewrite(picture).unwrap();
         let sent = changed.as_deref().unwrap_or(picture);
+        plain.leave_out(Vec::new());
         plain.plan_rewrite(sent).unwrap();
         if number > 0 {
             assert!(plain.known.contains(&(number - 1)), "{number}");

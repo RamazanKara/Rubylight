@@ -28,14 +28,22 @@ const SAME_LOSS: Duration = Duration::from_secs(2);
 /// PCI device IDs of the RDNA 3 graphics cards (Navi 31, 32 and 33), from the PCI ID database
 /// (pci.ids, hwdata 0.414), which names the chip, and libdrm's `amdgpu.ids` (2.4.134), which names
 /// the products. The integrated RDNA 3 graphics (Phoenix, Hawk Point), RDNA 3.5 and RDNA 4 are left
-/// out on purpose.
-const RDNA3: [u32; 19] = [
+/// out on purpose, and so are Navi 32 and 33 parts that are no PC graphics card or have no product
+/// name: 0x7460 and 0x7461 (PRO V710, a server card), 0x7481 (Steam Machine), 0x7487 and 0x748b.
+///
+/// Only the RX 7900 XT (Navi 31) and the Radeon 780M (Phoenix) were measured; Navi 32 and 33 were
+/// not. They are in the list because the largest chip of the generation and its integrated graphics
+/// behave alike: beside a full card the slowest pictures come 38 to 67 % sooner, and on an idle one a
+/// 4K picture takes 0.40 and 0.47 ms longer. All of RDNA 3 has the same generation of copy engine:
+/// SDMA 6.0.0 (Navi 31), 6.0.3 (Navi 32), 6.0.2 (Navi 33) and 6.0.1 (Phoenix). The RX 9070 XT,
+/// which loses (issue #256), has SDMA 7.0.1. The versions are in the kernel's
+/// `Documentation/gpu/amdgpu/dgpu-asic-info-table.csv` and `apu-asic-info-table.csv`.
+const RDNA3: [u32; 14] = [
     // Navi 31: RX 7900 XTX, XT, GRE and M, PRO W7900 and W7800.
     0x7448, 0x7449, 0x744a, 0x744b, 0x744c, 0x745e,
-    // Navi 32: RX 7800 XT, 7700 XT and 7800M, PRO W7700 and V710.
-    0x7460, 0x7461, 0x7470, 0x747e,
-    // Navi 33: RX 7600, 7600 XT, 7700S and 7600M, PRO W7600 and W7500.
-    0x73f0, 0x7480, 0x7481, 0x7483, 0x7487, 0x7489, 0x748b, 0x7499, 0x749f,
+    // Navi 32: RX 7800 XT, 7700 XT and 7800M, PRO W7700.
+    0x7470, 0x747e, // Navi 33: RX 7600, 7600 XT, 7700S and 7600M, PRO W7600 and W7500.
+    0x73f0, 0x7480, 0x7483, 0x7489, 0x7499, 0x749f,
 ];
 
 /// A graphics card as Windows lists it.

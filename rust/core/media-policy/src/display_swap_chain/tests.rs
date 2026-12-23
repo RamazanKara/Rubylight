@@ -58,10 +58,12 @@ fn automatic_is_on_for_known_rdna3_cards_only() {
     }
     // RX 9070 XT, R9700 and RX 9060 XT (RDNA 4); 890M, Strix Halo, 860M (RDNA 3.5); the 780M
     // family; RX 6900 XT, 680M and the Ryzen 7000's and 9000's own graphics (RDNA 2); Navi 31's
-    // USB and audio parts; an ID nobody has seen.
+    // USB and audio parts; the PRO V710, the Steam Machine and two RDNA 3 parts without a product
+    // name; an ID nobody has seen.
     for device in [
         0x7550, 0x7551, 0x7590, 0x150e, 0x1586, 0x1114, 0x1902, 0x15bf, 0x15c8, 0x164f, 0x1900,
-        0x1901, 0x73bf, 0x1681, 0x164e, 0x13c0, 0x7446, 0xab30, 0x7fff,
+        0x1901, 0x73bf, 0x1681, 0x164e, 0x13c0, 0x7446, 0xab30, 0x7460, 0x7461, 0x7481, 0x7487,
+        0x748b, 0x7fff,
     ] {
         assert!(!on(device), "{device:#x}");
     }

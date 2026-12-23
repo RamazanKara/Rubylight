@@ -7,7 +7,7 @@
 //! chosen GPU that is gone fails with the reason instead of switching GPUs.
 
 use super::Gpu;
-use super::adapters::{pinned_choice, select_gpu};
+use super::adapters::{asked_choice, pinned_choice, select_gpu};
 use anyhow::{Result, bail};
 
 /// The console warning a capture that cannot use the chosen GPU sets.
@@ -34,7 +34,27 @@ pub fn render_gpu<'a>(
     adapter_name: &str,
     pnp_id: &str,
 ) -> Result<Option<&'a Gpu>> {
-    let (name, pnp) = pinned_choice(gpus, None, adapter_name, pnp_id);
+    let choice = pinned_choice(gpus, None, adapter_name, pnp_id);
+    resolved(gpus, choice, adapter_name, pnp_id)
+}
+
+/// [`render_gpu`] for the console, which only asks: no display is created, so nothing is noted or
+/// logged about the choice.
+pub fn asked_render_gpu<'a>(
+    gpus: &'a [Gpu],
+    adapter_name: &str,
+    pnp_id: &str,
+) -> Result<Option<&'a Gpu>> {
+    let choice = asked_choice(gpus, adapter_name, pnp_id);
+    resolved(gpus, choice, adapter_name, pnp_id)
+}
+
+fn resolved<'a>(
+    gpus: &'a [Gpu],
+    (name, pnp): (String, String),
+    adapter_name: &str,
+    pnp_id: &str,
+) -> Result<Option<&'a Gpu>> {
     if name.is_empty() && pnp.is_empty() {
         return Ok(None);
     }
@@ -154,6 +174,28 @@ mod tests {
         assert!(text.contains("does not switch to another GPU"), "{text}");
         let text = missing_gpu_text("NVIDIA GeForce RTX 4090", r"PCI\X");
         assert!(text.contains("(NVIDIA GeForce RTX 4090)"), "{text}");
+    }
+
+    #[test]
+    fn a_question_gets_the_gpu_a_display_would_get() {
+        let gpus = desktop();
+        for (name, pnp) in [
+            ("", ""),
+            ("AMD Radeon(TM) Graphics", ""),
+            ("", r"PCI\VEN_1002&DEV_744C\2"),
+            ("NVIDIA GeForce RTX 4090", ""),
+        ] {
+            let luid = |gpu: Result<Option<&Gpu>>| {
+                gpu.map(|gpu| gpu.map(|gpu| gpu.luid))
+                    .map_err(|error| error.to_string())
+            };
+            assert_eq!(
+                luid(asked_render_gpu(&gpus, name, pnp)),
+                luid(render_gpu(&gpus, name, pnp)),
+                "{name}{pnp}"
+            );
+        }
+        assert!(asked_render_gpu(&gpus[1..], "", "").unwrap().is_none());
     }
 
     #[test]

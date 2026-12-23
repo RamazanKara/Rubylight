@@ -591,6 +591,13 @@ impl Session {
                 "the lowest H.264 bitrate Intel Quick Sync has for this size and frame rate"
             );
         }
+        if bitrate_kbps > config::highest_kbps(&self.coded) {
+            tracing::info!(
+                asked = bitrate_kbps,
+                applied = target,
+                "the highest H.264 bitrate Intel Quick Sync gets for this size and frame rate; its pictures can hold no more"
+            );
+        }
         self.bitrate_changed_at = Instant::now();
         self.force_idr = true;
         self.first_order = self.frame_index;
@@ -897,7 +904,7 @@ impl Session {
         {
             return true;
         }
-        let rate = config::rate_fields(bitrate_kbps, self.coded.fps_millihz(), self.stream_preset);
+        let rate = config::rate_fields(&self.coded, bitrate_kbps, self.stream_preset);
         u32::from(rate.target_kbps) * u32::from(rate.multiplier) == self.applied_bitrate_kbps
     }
 

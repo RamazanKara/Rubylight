@@ -7,6 +7,27 @@ pub fn console_session() -> u32 {
     // SAFETY: WTSGetActiveConsoleSessionId takes no arguments and has no preconditions.
     unsafe { windows::Win32::System::RemoteDesktop::WTSGetActiveConsoleSessionId() }
 }
+/// The console session the service started this host in. Unset for any other host: a host
+/// started by hand, also inside Remote Desktop, has no next one that follows it.
+static SERVED: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+/// The service started this host for the console session, and starts the next one when Windows
+/// moves the console on ([`console_moved_on`]).
+pub fn serve_console() {
+    if let Some(session) = served(current_session().ok(), console_session()) {
+        let _ = SERVED.set(session);
+    }
+}
+/// Windows has moved the console away from the session the service started this host in: the
+/// service ends this host and starts the next one there.
+pub fn console_moved_on() -> bool {
+    moved_on(SERVED.get().copied(), console_session())
+}
+pub(super) fn served(own: Option<u32>, console: u32) -> Option<u32> {
+    own.filter(|own| *own == console)
+}
+pub(super) fn moved_on(served: Option<u32>, console: u32) -> bool {
+    served.is_some_and(|session| session != console)
+}
 /// This process's own session; the service starts the host in the user's.
 pub fn current_session() -> Result<u32> {
     // SAFETY: GetCurrentProcessId has no preconditions.

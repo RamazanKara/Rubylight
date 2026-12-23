@@ -717,9 +717,7 @@ pub async fn maintain(
             tracing::info!("service requested host shutdown");
             // The service stops the host when Windows moves the console to another session.
             // Noted before `stop`: the control worker tells the clients as soon as it sees it.
-            if let Ok(own) = butterpollo_win_io::process::current_session()
-                && own != butterpollo_win_io::process::console_session()
-            {
+            if butterpollo_win_io::process::console_moved_on() {
                 butterpollo_session::session::note_session_switch();
             }
             h.note_stop_reason("service_stop");

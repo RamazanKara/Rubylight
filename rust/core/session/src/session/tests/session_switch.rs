@@ -39,3 +39,25 @@ fn other_clients_and_other_stops_keep_the_reasons_moonlight_knows() {
         0x8000_4005
     );
 }
+
+/// A mismatch that passes, or a stream that ends beside a switch, marks nothing: the next stream
+/// of the same host ends with the ordinary reason.
+#[test]
+fn a_switch_told_to_one_stream_leaves_no_mark_for_the_next() {
+    let asked = |id| {
+        let mut launch = launch(id, Role::Stream);
+        launch
+            .options
+            .insert(SESSION_SWITCH_LAUNCH_PARAMETER.into(), "1".into());
+        Session::new(launch, Negotiated::default())
+    };
+    let first = asked("first");
+    assert_eq!(
+        first.termination_reason_when(true),
+        SESSION_SWITCH_TERMINATION
+    );
+    assert!(!session_switching());
+    assert_eq!(asked("next").termination_reason(), 0x8003_0023);
+    let plain = Session::new(launch("plain", Role::Stream), Negotiated::default());
+    assert_eq!(plain.termination_reason_when(true), 0x8003_0023);
+}

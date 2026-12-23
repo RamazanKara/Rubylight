@@ -871,8 +871,13 @@ impl<P, A> Session<P, A> {
     /// [`SESSION_SWITCH_TERMINATION`]: it reconnects to the next host and
     /// starts its game again.
     pub fn termination_reason(&self) -> u32 {
+        self.termination_reason_when(session_switching())
+    }
+    /// [`Self::termination_reason`] for a caller that knows whether a session switch ends this
+    /// stream. It is a question about this end only, so nothing is noted for later ones.
+    pub fn termination_reason_when(&self, switching: bool) -> u32 {
         termination_reason_for(
-            session_switching(),
+            switching,
             self.launch
                 .options
                 .get(SESSION_SWITCH_LAUNCH_PARAMETER)

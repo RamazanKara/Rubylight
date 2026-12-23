@@ -253,15 +253,70 @@ fn what_is_held_when_a_menu_opens_is_released_once() {
         .check_held(route.checked + Duration::from_millis(50))
         .unwrap();
     assert_eq!(program.state().released, sent([key(SHIFT, true)]));
+
+    // The program thinks that Shift is up, so a letter would arrive as a small one.
     program.state().menu = false;
+    for event in [key(KEY, true), key(SHIFT, false), key(KEY, false)] {
+        send(&mut route, &mut program, event);
+    }
+    assert_eq!(program.state().got, sent([key(SHIFT, true)]));
     send(&mut route, &mut program, key(KEY, true));
-    send(&mut route, &mut program, key(SHIFT, false));
     send(&mut route, &mut program, key(KEY, false));
     assert_eq!(
         program.state().got,
         sent([key(SHIFT, true), key(KEY, true), key(KEY, false)])
     );
     assert_eq!(program.state().closed, 0);
+}
+
+/// Text is selected, a right click opened the menu, and now somebody presses Ctrl+C. A "c" on its
+/// own would replace the text.
+#[test]
+fn a_shortcut_that_closes_the_menu_does_not_arrive_in_part() {
+    for modifier in 0xe0..=0xe7 {
+        for (press, release) in [
+            (key(KEY, true), key(KEY, false)),
+            (button(1, true), button(1, false)),
+            (pen(PEN_BUTTON_TIP), pen(0)),
+        ] {
+            let down = key(modifier, true);
+            let up = key(modifier, false);
+            // It ends with either of the two.
+            for order in [[down, press, release, up], [down, press, up, release]] {
+                let mut program = Program::default();
+                let mut route = program.route();
+                program.state().menu = true;
+                for event in order {
+                    send(&mut route, &mut program, event);
+                }
+                assert_eq!(program.state().asked_to_close, 1);
+                // Without its buttons a pen only hovers.
+                let hovers = matches!(release, Event::Pen { .. });
+                let got = std::mem::take(&mut program.state().got);
+                assert_eq!(got.len(), usize::from(hovers));
+                assert!(!hovers || got == sent([release]));
+
+                for event in order {
+                    send(&mut route, &mut program, event);
+                }
+                assert_eq!(program.state().got, sent(order));
+                assert_eq!(program.state().closed, 0);
+            }
+        }
+    }
+}
+
+/// Shift+F10 opens it, and Shift is still down with the next key.
+#[test]
+fn a_press_closes_the_menu_while_a_modifier_is_held() {
+    let mut program = Program::default();
+    let mut route = program.route();
+    send(&mut route, &mut program, key(SHIFT, true));
+    program.state().menu = true;
+    send(&mut route, &mut program, MOVE);
+    send(&mut route, &mut program, key(KEY, true));
+    assert_eq!(program.state().asked_to_close, 1);
+    assert_eq!(program.state().got, sent([key(SHIFT, true)]));
 }
 
 #[test]

@@ -170,6 +170,21 @@ impl Muted {
         pen: false,
     };
 
+    /// Whether Ctrl, Shift, Alt or the Windows key is held without the program knowing. What is
+    /// pressed with it would mean something else there: "c" instead of Ctrl+C.
+    fn modifier(&self) -> bool {
+        self.keys[0xe0..=0xe7].contains(&true)
+    }
+
+    fn add(&mut self, press: Event) {
+        match press {
+            Event::Key { code, .. } => self.keys[usize::from(code)] = true,
+            Event::Button { button, .. } => self.buttons[usize::from(button)] = true,
+            Event::Pen { .. } => self.pen = true,
+            Event::Move { .. } | Event::Wheel { .. } | Event::Release => {}
+        }
+    }
+
     /// Whether `event` belongs to a muted control. Its release ends that.
     fn takes(&mut self, event: Event) -> bool {
         let (muted, down) = match event {
@@ -429,6 +444,10 @@ impl Route {
         }
         // A menu also opens between two of these checks, so a refusal asks again.
         if self.withheld_by_menu(press)? {
+            return Ok(true);
+        }
+        if press && self.muted.modifier() {
+            self.muted.add(event);
             return Ok(true);
         }
         if !self.pin(source, target)? || !self.operate(|endpoint| endpoint.deliver(event))? {

@@ -953,15 +953,21 @@ where
             feed.check_approval(&mut host)
                 .map_err(refused(Error::Denied, "checking the approval"))?;
         }
-        host.recheck_isolation()
-            .map_err(refused(Error::Unavailable, "checking the isolation"))?;
+        // One full check for each answer, and nothing waits after it.
+        let releases_input = member.role == Role::Control && host.window_input.is_some();
+        let isolated = if releases_input {
+            host.recent_isolation()
+        } else {
+            host.recheck_isolation()
+        };
+        isolated.map_err(refused(Error::Unavailable, "checking the isolation"))?;
         host.check_live_grant()
             .map_err(refused(Error::Denied, "checking the permission"))?;
         host.workstation()
             .ok_or(Error::Stale)?
             .validate_attachment(member)
             .map_err(refused(Error::Denied, "checking the visit"))?;
-        if member.role == Role::Control && host.window_input.is_some() {
+        if releases_input {
             host.release_window_input()
                 .map_err(|_| Error::Unavailable)?;
             // The worker call may have waited while the owner was revoked.

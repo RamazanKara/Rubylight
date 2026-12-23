@@ -144,6 +144,8 @@ pub struct LinkRate {
     client_owned: bool,
     state: State,
     ceiling_kbps: u32,
+    /// Without what the encoder itself can't go below ([`Self::set_encoder_lowest`]).
+    own_floor_kbps: u32,
     floor_kbps: u32,
     /// Total wire bits per second the encoder is held to.
     current: u64,
@@ -328,6 +330,7 @@ impl LinkRate {
             client_owned: false,
             state: State::Off,
             ceiling_kbps: 0,
+            own_floor_kbps: 0,
             floor_kbps: 0,
             current: 0,
             good: 0,
@@ -440,6 +443,7 @@ impl LinkRate {
         };
         this.pyrowave_no_room = bounds.pyrowave_no_room;
         this.floor_kbps = bounds.floor_kbps.max(minimum).min(ceiling);
+        this.own_floor_kbps = this.floor_kbps;
         this.ceiling_kbps = ceiling;
         this.records = pyrowave && stream.pyrowave_records;
         // A client that announced FEC status reports every frame it lost, so
@@ -536,6 +540,16 @@ impl LinkRate {
         }
         self.cache = Some((key, kbps));
         kbps
+    }
+
+    /// The lowest bitrate the encoder has, Kbps; 0 for none known. Asked for less it writes that
+    /// much all the same, so cuts stop there.
+    pub fn set_encoder_lowest(&mut self, kbps: u32) {
+        let floor = self.own_floor_kbps.max(kbps).min(self.ceiling_kbps);
+        if floor != self.floor_kbps {
+            self.floor_kbps = floor;
+            self.cache = None;
+        }
     }
 
     fn kbps_for(&self, total: u64, fec: usize, period: Duration) -> u32 {

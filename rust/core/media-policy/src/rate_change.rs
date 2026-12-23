@@ -18,7 +18,7 @@
 //! never launched with `rlRateChange` takes none and answers none.
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
@@ -253,6 +253,11 @@ pub struct RateChanges {
     /// The encoder opens again for a new bitrate and may not run at it: such an answer waits
     /// for [`RateChanges::settled`].
     encoder_settles: AtomicBool,
+    /// The encoder's part of the bitrate that [`RateChanges::settled`] was last told about; 0 for
+    /// none in this mode.
+    settled_kbps: AtomicU32,
+    /// See [`RateChanges::lowest_kbps`].
+    lowest_kbps: AtomicU32,
     inner: Mutex<Changes>,
 }
 
@@ -324,6 +329,26 @@ impl RateChanges {
         self.encoder_settles.store(settles, Ordering::Release);
     }
 
+    /// Whether [`Self::settled`] has something to say about the encoder's bitrate: an answer waits,
+    /// or the encoder was never told to run at this one. Read for every picture.
+    pub fn unsettled(&self, encoder_kbps: u32) -> bool {
+        self.queued() || self.settled_kbps.load(Ordering::Acquire) != encoder_kbps
+    }
+
+    /// The lowest bitrate the encoder has in this mode, as the whole stream's in Kbps, once it was
+    /// asked for less and stayed there; 0 while none is known. The host's own controllers stop
+    /// there and pictures are paced for it, as that is what the encoder writes.
+    pub fn lowest_kbps(&self) -> u32 {
+        self.lowest_kbps.load(Ordering::Acquire)
+    }
+
+    /// The stream's mode or path changed: the encoder's lowest bitrate is another one, or is found
+    /// out again.
+    pub fn forget_lowest(&self) {
+        self.lowest_kbps.store(0, Ordering::Release);
+        self.settled_kbps.store(0, Ordering::Release);
+    }
+
     /// The encoder has dealt with its part, `encoder_kbps`, of the stream's `bitrate_kbps`. The
     /// answer that waited for that goes out with what the stream runs at.
     pub fn settled(
@@ -343,6 +368,15 @@ impl RateChanges {
             Settled::Lowered(real) => Settled::Lowered(whole(real)),
             Settled::Refused(real) => Settled::Refused(whole(real)),
         };
+        match settled {
+            Settled::Raised(real) => self.lowest_kbps.store(real, Ordering::Release),
+            // It does run lower than that.
+            Settled::AsAsked if bitrate_kbps < self.lowest_kbps() => {
+                self.lowest_kbps.store(0, Ordering::Release);
+            }
+            _ => {}
+        }
+        self.settled_kbps.store(encoder_kbps, Ordering::Release);
         self.inner
             .lock()
             .unwrap()

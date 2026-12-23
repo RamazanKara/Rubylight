@@ -622,6 +622,22 @@ fn pyrowave_below_floor_lowers_congestion_floor_to_half_ceiling() {
 }
 
 #[test]
+fn the_floor_is_the_encoders_lowest_bitrate_where_that_is_higher() {
+    let stream = crate::rtsp::Negotiated {
+        bitrate_kbps: 40_000,
+        ..Default::default()
+    };
+    let mut c = Control::new(&stream, true, 0, false);
+    for (lowest, floor) in [(0, 2_000), (8_594, 8_594), (90_000, 40_000), (900, 2_000)] {
+        c.set_encoder_lowest(lowest);
+        assert_eq!(c.floor_kbps, floor, "{lowest}");
+    }
+    let mut off = Control::default();
+    off.set_encoder_lowest(8_594);
+    assert_eq!(off.floor_kbps, 0);
+}
+
+#[test]
 fn duplicate_and_reordered_reports_are_ignored() {
     let stream = crate::rtsp::Negotiated::default();
     let mut c = Control::new(&stream, true, 0, false);

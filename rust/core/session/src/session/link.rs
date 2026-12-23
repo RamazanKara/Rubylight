@@ -129,6 +129,7 @@ impl<P, A> Session<P, A> {
             }
             congestion.link_wanted = None;
         }
+        self.rate_changes.forget_lowest();
         let rate = link
             .rate
             .rebuild(enabled, stream, maximum_kbps, self.fec_percent());
@@ -241,6 +242,8 @@ impl<P, A> Session<P, A> {
         // the link tick. Compare against the target for the interval just sent.
         link.rate
             .set_probe_capped(congestion.link_wanted.is_some_and(|kbps| current < kbps));
+        link.rate
+            .set_encoder_lowest(self.rate_changes.lowest_kbps());
         let target = link
             .rate
             .tick(now, rtt, self.fec_percent(), period, current, busy);

@@ -656,7 +656,7 @@ pub(super) fn encode_frame(
             let settles = active.settles_bitrates();
             s.rate_changes.encoder_settles(settles);
             if settles
-                && (rebuilt || s.rate_changes.queued())
+                && (rebuilt || s.rate_changes.unsettled(bitrate))
                 && let Some(settled) = active.settled(bitrate)
             {
                 s.rate_changes

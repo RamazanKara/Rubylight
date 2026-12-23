@@ -279,11 +279,13 @@ fn pyrowave_stops_at_its_test_scene_detail_level_and_says_so() {
         "{:?}",
         rig.changes
     );
-    // H.26x keeps its 2 Mbps floor.
-    assert_eq!(
-        LinkRate::new(true, &stream(40_000), 0, 20).floor_kbps,
-        2_000
-    );
+    // H.26x keeps its 2 Mbps floor, or the encoder's lowest bitrate where that is higher.
+    let mut lr = LinkRate::new(true, &stream(40_000), 0, 20);
+    assert_eq!(lr.floor_kbps, 2_000);
+    for (lowest, floor) in [(8_594, 8_594), (90_000, 40_000), (0, 2_000)] {
+        lr.set_encoder_lowest(lowest);
+        assert_eq!(lr.floor_kbps, floor, "{lowest}");
+    }
 }
 
 /// Review 2026-10-29: the controller held every codec to 500 Mbps, but

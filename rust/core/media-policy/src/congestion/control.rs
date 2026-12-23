@@ -226,6 +226,8 @@ pub struct Control {
     buffer: Vec<PacketResult>,
     budget: Option<crate::adaptive_bitrate::WireBudget>,
     pub(super) ceiling_kbps: u32,
+    /// Without what the encoder itself can't go below ([`Self::set_encoder_lowest`]).
+    own_floor_kbps: u32,
     pub(super) floor_kbps: u32,
     /// What the link-rate controller wants, encoder kbps; `None` for no limit.
     pub link_wanted: Option<u32>,
@@ -270,6 +272,7 @@ impl Control {
             shadow,
             budget: Some(budget),
             ceiling_kbps: ceiling,
+            own_floor_kbps: floor,
             floor_kbps: floor,
             ..Self::default()
         }
@@ -291,6 +294,12 @@ impl Control {
                 .saturating_sub(budget.audio_bps)
         };
         (video(floor), video(ceiling))
+    }
+
+    /// The lowest bitrate the encoder has, Kbps; 0 for none known. Asked for less it writes that
+    /// much all the same, so the controller stops there.
+    pub fn set_encoder_lowest(&mut self, kbps: u32) {
+        self.floor_kbps = self.own_floor_kbps.max(kbps).min(self.ceiling_kbps);
     }
 
     /// Whether the controller runs for this stream (also in shadow mode).

@@ -457,7 +457,8 @@ impl<P: Port> Exchange<P> {
     fn game_audio(&mut self, format: audio::Format) -> Result<Option<audio::Packet>> {
         let image = self.last_picture.ok_or(ProviderError::Unavailable)?;
         let start = Instant::now();
-        let deadline = start + audio::EXPIRY;
+        // A busy worker may answer late. The packet then says how old it is.
+        let deadline = start + WAIT;
         let Reply::GameAudio {
             image: observed,
             length,
@@ -488,7 +489,7 @@ impl<P: Port> Exchange<P> {
         let bytes = fragments::receive(self.key, self.sequence, length, || {
             receive(&mut self.port, deadline)
         })?;
-        format.packet(captured, bytes).map(Some)
+        format.packet(captured, bytes)
     }
 
     fn call(&mut self, request: Request, deadline: Instant) -> Result<Reply> {

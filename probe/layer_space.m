@@ -25,7 +25,7 @@ static NSWindow *window;
 static CAMetalLayer *layer;
 static id<MTLCommandQueue> queue;
 static id<MTLBuffer> picture;
-static NSUInteger wide, high, rowBytes;
+static NSUInteger across, high, rowBytes;
 
 // 128 grays in steps of 2, then 125 colors of 5 levels each. 0xAARRGGBB.
 static uint32_t patch(int i) {
@@ -69,7 +69,7 @@ static bool present(void (^shown)(double)) {
                    sourceOffset:0
               sourceBytesPerRow:rowBytes
             sourceBytesPerImage:rowBytes * high
-                     sourceSize:MTLSizeMake(wide, high, 1)
+                     sourceSize:MTLSizeMake(across, high, 1)
                       toTexture:drawable.texture
                destinationSlice:0
                destinationLevel:0
@@ -324,9 +324,9 @@ int main(int argc, const char **argv) {
         layer.framebufferOnly = NO;
         layer.opaque = YES;
         layer.contentsScale = screen.backingScaleFactor;
-        wide = (NSUInteger)(screen.frame.size.width * screen.backingScaleFactor);
+        across = (NSUInteger)(screen.frame.size.width * screen.backingScaleFactor);
         high = (NSUInteger)(screen.frame.size.height * screen.backingScaleFactor);
-        layer.drawableSize = CGSizeMake(wide, high);
+        layer.drawableSize = CGSizeMake(across, high);
         NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, screen.frame.size.width, screen.frame.size.height)];
         view.layer = layer;
         view.wantsLayer = YES;
@@ -336,12 +336,12 @@ int main(int argc, const char **argv) {
         pump(1);
 
         queue = [device newCommandQueue];
-        rowBytes = (wide * 4 + 255) & ~(NSUInteger)255;
+        rowBytes = (across * 4 + 255) & ~(NSUInteger)255;
         picture = [device newBufferWithLength:rowBytes * high options:MTLResourceStorageModeShared];
         for (NSUInteger y = 0; y < high; y++) {
             uint32_t *row = (uint32_t *)((uint8_t *)picture.contents + y * rowBytes);
-            for (NSUInteger x = 0; x < wide; x++) {
-                row[x] = patch((int)(y * SIDE / high * SIDE + x * SIDE / wide));
+            for (NSUInteger x = 0; x < across; x++) {
+                row[x] = patch((int)(y * SIDE / high * SIDE + x * SIDE / across));
             }
         }
 

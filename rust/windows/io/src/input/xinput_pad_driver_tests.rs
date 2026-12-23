@@ -233,7 +233,9 @@ fn four_pads_reach_games_through_every_xinput_library() -> Result<()> {
 }
 
 /// Holds one pad for `RUBYLIGHT_HOLD_PAD_SECONDS` while something else happens to its driver,
-/// such as an update, and brings it back as the host does.
+/// and brings it back as the host does. Replacing the driver doesn't take a held pad away: Windows
+/// keeps it on the old one. Only the end of its driver process does. With `RUBYLIGHT_HOLD_PAD_STAYS`
+/// set the pad must stay instead, for such a replacement.
 #[test]
 #[ignore = "holds a pad on the installed gamepad driver; for a throw-away PC without controllers"]
 fn a_held_pad_comes_back_after_its_driver_was_replaced() -> Result<()> {
@@ -241,6 +243,7 @@ fn a_held_pad_comes_back_after_its_driver_was_replaced() -> Result<()> {
         .ok()
         .and_then(|seconds| seconds.parse().ok())
         .unwrap_or(60);
+    let stays = std::env::var_os("RUBYLIGHT_HOLD_PAD_STAYS").is_some();
     let xinput = XInput::load("xinput1_4.dll").context("this Windows has no xinput1_4.dll")?;
     ensure!(
         xinput.players().is_empty(),
@@ -273,10 +276,14 @@ fn a_held_pad_comes_back_after_its_driver_was_replaced() -> Result<()> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    ensure!(
-        losses > 0,
-        "the pad was never gone: nothing replaced its driver, so this shows nothing"
-    );
+    if stays {
+        ensure!(losses == 0, "the pad was gone {losses} times");
+    } else {
+        ensure!(
+            losses > 0,
+            "the pad was never gone, so this shows no way back: end its driver process (replacing the driver leaves a held pad alone)"
+        );
+    }
     ensure!(lost.is_none(), "the pad did not come back");
     pads.submit(0, 0x1000, 0, 0, &[0; 4])?;
     wait_until(Instant::now() + NOTICE, || {

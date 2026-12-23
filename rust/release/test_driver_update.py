@@ -1,4 +1,4 @@
-import json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, types, unittest, zipfile
+import contextlib, io, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, types, unittest, zipfile
 from unittest.mock import patch
 import yaml
 import driver_update as du
@@ -173,6 +173,18 @@ class Report(unittest.TestCase):
                                   env={**env, **extra}, capture_output=True, text=True)
             self.assertEqual(done.returncode, 2, done.stderr)
             self.assertIn('only a GitHub-hosted Windows runner', done.stderr)
+
+    def test_a_controller_raw_input_does_not_see_stays_failed_and_names_the_filter(self):
+        for detail, said in (('FAILED: Controller: nothing arrived from its virtual device in 30 s', True),
+                             ('FAILED: Mouse: nothing arrived from its virtual device in 30 s', False), ('PASSED', False)):
+            with tempfile.TemporaryDirectory() as folder, patch.object(du, 'both_devices_run'):
+                report, output = du.Report(pathlib.Path(folder) / 'evidence'), io.StringIO()
+                test = types.SimpleNamespace(report=report, step=report.step)
+                test.input = lambda label, *options: report.check(label, detail == 'PASSED', detail)
+                with contextlib.redirect_stdout(output):
+                    du.input_only(test)
+                self.assertEqual(du.RAW_INPUT_DEAD in output.getvalue(), said, detail)
+                self.assertEqual(all(passed for _, passed, _ in report.rows), detail == 'PASSED')
 
     def test_the_part_for_a_real_pc_only_reads_input_and_cannot_leave_xinput_out(self):
         source = (ROOT / 'rust/release/driver_update.py').read_text(encoding='utf-8')

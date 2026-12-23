@@ -436,6 +436,7 @@ impl Server {
                     Answer::Sample {
                         leases: routes.leases,
                         n: routes.sample,
+                        first_sound: worker.first_sound(),
                     }
                 }
                 Operation::Inventory => {

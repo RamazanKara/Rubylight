@@ -3,6 +3,7 @@
 pub mod bulk;
 pub(super) mod media_wire;
 use super::*;
+use crate::audio_route::workstation::{FirstSound, Step};
 use anyhow::bail;
 use bulk::{Kind, Payload};
 use butterpollo_session::workstation::{
@@ -128,6 +129,8 @@ pub enum Answer {
     Sample {
         leases: [u64; 5],
         n: u64,
+        /// In one sample only.
+        first_sound: Option<FirstSound>,
     },
     Inventory {
         displays: Vec<u8>,
@@ -808,10 +811,23 @@ impl WorkerLink {
         let Answer::Sample {
             leases: [display, audio, desktop, clipboard, device],
             n,
+            first_sound,
         } = self.call(s, Operation::Observe, &|| true)?
         else {
             bail!("missing Work observation")
         };
+        if let Some(first) = first_sound {
+            let opened = match first.speakers {
+                Step::Done => "opened",
+                _ => "did not open",
+            };
+            tracing::info!(
+                client = ?first.client,
+                speakers = ?first.speakers,
+                opened_ms = first.ms,
+                "{opened} the session's speakers before its first sound"
+            );
+        }
         // call has just rechecked the pinned process after receiving the
         // sample. Require that it was the same client, then bracket the
         // independent WTS read with that pin and a fresh verification below.

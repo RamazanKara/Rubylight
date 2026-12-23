@@ -5,7 +5,9 @@ mod playback;
 mod services;
 use super::service::{Answer, Operation, Process, Setup};
 use super::{POLL, Pipe, ProviderResult, WorkstationMedia, private, process};
-use crate::audio_route::workstation::{ChildPlaybackPin, PinRefusal, PlaybackCandidate};
+use crate::audio_route::workstation::{
+    ChildPlaybackPin, FirstSound, Opening, PinRefusal, PlaybackCandidate,
+};
 use crate::workstation::{
     clipboard::{ClipboardPrivacyWatch, ClipboardRefusal},
     controllers::WorkerDevices,
@@ -121,12 +123,18 @@ struct PrivateWorker {
     identity: WorkerIdentity,
     clipboard: ClipboardPrivacyWatch,
     audio: ChildPlaybackPin,
+    first_sound: Option<Opening>,
     playback: bool,
     readback: Cell<Option<Instant>>,
     audio_checked: Cell<Option<Instant>>,
 }
 
 impl PrivateWorker {
+    /// For the host's log, once.
+    fn first_sound(&self) -> Option<FirstSound> {
+        self.first_sound.as_ref()?.result()
+    }
+
     fn unchanged(&self) -> bool {
         self.clipboard.unchanged() && self.audio.unchanged()
     }
@@ -585,10 +593,13 @@ impl HelperPlatform for Windows {
             Some(PinRefusal::CaptureCandidate) => RefusalReason::ChildMicrophone.into_error(),
             _ => RefusalReason::ChildAudio.into_error(),
         })?;
+        // As early as the speakers are sure: it is of no use once a program plays something.
+        let first_sound = self.playback.then(Opening::begin);
         let worker = Rc::new(PrivateWorker {
             identity,
             clipboard,
             audio,
+            first_sound,
             playback: self.playback,
             readback: Cell::new(None),
             audio_checked: Cell::new(None),

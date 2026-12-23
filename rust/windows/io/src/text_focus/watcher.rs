@@ -123,7 +123,7 @@ pub(super) struct Watcher {
     moved: Option<(Window, Instant)>,
     /// The timer that wakes the watcher to [`Self::look`], and how often.
     timer: Option<(usize, Duration)>,
-    pages: Pages,
+    pub(super) pages: Pages,
 }
 
 impl Watcher {

@@ -29,7 +29,7 @@ const PAUSE: Duration = Duration::from_secs(10);
 pub(super) struct Pages {
     automation: Option<IUIAutomation>,
     /// By window: the pages that answered, and those left alone until then.
-    asked: Vec<(isize, Option<Instant>)>,
+    pub(super) asked: Vec<(isize, Option<Instant>)>,
 }
 
 impl Pages {

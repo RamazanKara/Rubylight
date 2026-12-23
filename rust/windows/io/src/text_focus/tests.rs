@@ -541,18 +541,12 @@ fn a_tap_wakes_the_watcher_and_tells_the_new_place() {
     });
 }
 
-/// How often the stand-in for a browser's page was asked who it is.
-static ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 unsafe extern "system" fn page_proc(
     window: HWND,
     message: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> windows::Win32::Foundation::LRESULT {
-    if message == windows::Win32::UI::WindowsAndMessaging::WM_GETOBJECT {
-        ASKED.fetch_add(1, Ordering::SeqCst);
-    }
     // SAFETY: passes the message on as it came.
     unsafe {
         windows::Win32::UI::WindowsAndMessaging::DefWindowProcW(window, message, wparam, lparam)
@@ -563,7 +557,8 @@ unsafe extern "system" fn page_proc(
 /// the message after that has it hang until `free` ends or is told.
 struct TestPage {
     thread: u32,
-    made: std::sync::mpsc::Receiver<u32>,
+    window: isize,
+    made: std::sync::mpsc::Receiver<(u32, isize)>,
     free: std::sync::mpsc::Sender<()>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
@@ -604,14 +599,14 @@ impl TestPage {
                     .unwrap()
                 };
                 let page = make(class, top);
-                send.send(GetCurrentThreadId()).unwrap();
+                send.send((GetCurrentThreadId(), page.0 as isize)).unwrap();
                 let mut message = MSG::default();
                 while GetMessageW(&mut message, None, 0, 0).0 > 0 {
                     if message.message == Self::DOCUMENT {
                         make(w!("EDIT"), page.0 as isize);
-                        send.send(0).unwrap();
+                        send.send((0, 0)).unwrap();
                     } else if message.message == Self::HANG {
-                        send.send(0).unwrap();
+                        send.send((0, 0)).unwrap();
                         // Never for good, should the watcher wait without a limit.
                         let _ = freed.recv_timeout(Duration::from_secs(12));
                     }
@@ -620,9 +615,10 @@ impl TestPage {
                 let _ = DestroyWindow(page);
             }
         });
-        let thread = made.recv().unwrap();
+        let (thread, window) = made.recv().unwrap();
         Self {
             thread,
+            window,
             made,
             free,
             worker: Some(worker),
@@ -643,20 +639,19 @@ impl Drop for TestPage {
     }
 }
 
-/// How often a page was asked, and for how long, while the watcher did what `wakes` says with
-/// `front` in front.
+/// How long the watcher took for what `wakes` says with `front` in front.
 fn asking(
     watcher: &mut Watcher,
     wakes: Wakes,
     front: isize,
     control: &Control,
     report: &Report<'_>,
-) -> (usize, Duration) {
-    let (before, began) = (ASKED.load(Ordering::SeqCst), Instant::now());
+) -> Duration {
+    let began = Instant::now();
     let front = Some((front, [0; 4]));
     // SAFETY: on the watcher's own thread, with COM initialized.
     unsafe { serve(watcher, wakes, &|| front, control, report, &failed) };
-    (ASKED.load(Ordering::SeqCst) - before, began.elapsed())
+    began.elapsed()
 }
 
 fn a_tap_elsewhere() -> Wakes {
@@ -674,10 +669,13 @@ fn a_browsers_page_is_asked_once_it_has_a_document() {
     let _serial = serial();
     let window = EditWindow::new(200);
     let top = window.window;
-    let page = TestPage::new(top);
+    let (page, later) = (TestPage::new(top), TestPage::new(top));
+    page.tell(TestPage::DOCUMENT);
     watching(window.edit, |watcher, report, _| {
         let control = Control::default();
-        let mut asks = |watch: Option<Watch>, front| {
+        // The pages that answered, by the watcher's own list: what reaches the window can come
+        // from any program that follows the focus, another test's watcher among them.
+        let mut asked = |watch: Option<Watch>, front| {
             let wakes = match watch {
                 Some(watch) => {
                     control.state().watch = watch;
@@ -688,16 +686,21 @@ fn a_browsers_page_is_asked_once_it_has_a_document() {
                 }
                 None => a_tap_elsewhere(),
             };
-            asking(watcher, wakes, front, &control, report).0 > 0
+            asking(watcher, wakes, front, &control, report);
+            let answered = watcher.pages.asked.iter();
+            answered.map(|&(page, _)| page).collect::<Vec<_>>()
         };
-        assert!(!asks(Some(Watch::Off), top), "the watch is off");
-        assert!(!asks(Some(on(0, false)), top), "a desktop's Nightjar");
-        assert!(!asks(None, top), "nor at a tap");
-        assert!(!asks(Some(on(0, true)), window.edit), "no page in it");
-        assert!(asks(None, top) && asks(None, top), "no document yet");
-        page.tell(TestPage::DOCUMENT);
-        assert!(asks(Some(on(0, true)), top), "the device asks once more");
-        assert!(!asks(None, top), "asked twice");
+        let none: [isize; 0] = [];
+        assert_eq!(asked(Some(Watch::Off), top), none, "the watch is off");
+        assert_eq!(asked(Some(on(0, false)), top), none, "a desktop's Nightjar");
+        assert_eq!(asked(None, top), none, "nor at a tap");
+        assert_eq!(asked(Some(on(0, true)), window.edit), none, "no page in it");
+        let first = [page.window];
+        assert_eq!(asked(Some(on(0, true)), top), first, "it has a document");
+        later.tell(TestPage::DOCUMENT);
+        let both = [page.window, later.window];
+        assert_eq!(asked(None, top), both, "and the other has one now");
+        assert_eq!(asked(Some(on(0, true)), top), both, "one asked twice");
     });
 }
 
@@ -713,10 +716,10 @@ fn a_page_that_hangs_is_left_alone() {
         let control = Control::default();
         watcher.listening = Some(Listening::new(watcher.thread));
         page.tell(TestPage::HANG);
-        let (_, first) = asking(watcher, a_tap_elsewhere(), window.window, &control, report);
+        let first = asking(watcher, a_tap_elsewhere(), window.window, &control, report);
         assert!(first > Duration::from_secs(1), "it did not hang: {first:?}");
         assert!(first < Duration::from_secs(5), "no limit: {first:?}");
-        let (_, second) = asking(watcher, a_tap_elsewhere(), window.window, &control, report);
+        let second = asking(watcher, a_tap_elsewhere(), window.window, &control, report);
         assert!(second < Duration::from_millis(500), "again: {second:?}");
     });
 }

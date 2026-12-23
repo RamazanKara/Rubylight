@@ -43,7 +43,7 @@ const en = {
 
   center: {
     title: ['The menu slides in.', 'The game stays.'],
-    lead: 'One combination on the controller, and the Control Center opens over the running game. It has the same eight sections on your phone, your TV and your computer. With a second PC, a ninth can join them: split screen.',
+    lead: 'One combination on the controller, and the Control Center opens over the running game. It has the same eight sections on your phone, your TV and your computer. With a second PC, a computer and many Android phones and tablets add a ninth: split screen.',
     /** What each area of the menu is good for, in the order of center/app.ts. */
     sections: [
       'Mouse, overlay, shortcuts',
@@ -293,7 +293,7 @@ const de: typeof en = {
 
   center: {
     title: ['Das Menü kommt dazu.', 'Das Spiel bleibt.'],
-    lead: 'Eine Tastenkombination auf dem Controller, und das Kontrollzentrum öffnet sich über dem laufenden Spiel. Es hat überall dieselben acht Bereiche, auf dem Handy, am Fernseher und am Computer. Mit einem zweiten PC kann ein neunter dazukommen: der geteilte Bildschirm.',
+    lead: 'Eine Tastenkombination auf dem Controller, und das Kontrollzentrum öffnet sich über dem laufenden Spiel. Es hat überall dieselben acht Bereiche, auf dem Handy, am Fernseher und am Computer. Mit einem zweiten PC kommt am Computer und auf vielen Android-Handys und -Tablets ein neunter dazu: der geteilte Bildschirm.',
     sections: [
       'Maus, Overlay, Tastenkürzel',
       'Bitrate, Lupe und ein Check für deinen Stream',

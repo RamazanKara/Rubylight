@@ -8,8 +8,9 @@
 //! display that joins another stream's layout, which is not saved.
 use super::*;
 
-/// How long Windows has to show the display on its own desktop.
+/// How long Windows has to show the display on its own desktop, and how long one attempt gets.
 const SEPARATE: Duration = Duration::from_secs(2);
+const ATTEMPT: Duration = Duration::from_millis(500);
 
 impl VirtualDisplay {
     /// Ask Windows for this display's HDR state. An error leaves the display on its own desktop,
@@ -36,33 +37,70 @@ impl VirtualDisplay {
     /// Move the display off a physical display's desktop, if Windows has it duplicated there:
     /// the stream's mode would change the physical display.
     pub(in crate::display) fn ensure_own_desktop(&mut self) -> Result<()> {
-        if !self.duplicated()? {
-            return Ok(());
+        let moved = separate(
+            &self.routes()?,
+            SEPARATE,
+            || self.duplicate(),
+            |routes| activate_target(routes, Recall::on_arrival()),
+        )?;
+        if moved {
+            self.renew()?;
+            self.refresh_name()?;
+            tracing::info!(output = %self.name, "the virtual display has its own desktop back");
         }
-        let deadline = Instant::now() + SEPARATE;
-        let routes = self.routes()?;
-        let mut activation = match activate_target(&routes, Recall::on_arrival()) {
-            Ok(Some(_)) => String::from("Windows accepted the layout"),
-            Ok(None) => String::from("no route to switch on"),
-            Err(error) => format!("{error:#}"),
-        };
-        while self.duplicated().unwrap_or_else(|error| {
-            activation = format!("{error:#}");
-            true
-        }) {
-            anyhow::ensure!(Instant::now() < deadline, still_duplicated(&activation));
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        self.renew()?;
-        self.refresh_name()
+        Ok(())
     }
     fn duplicated(&self) -> Result<bool> {
+        Ok(self.duplicate()?.is_some())
+    }
+    /// The adapter and target Windows lists the display under while it has it duplicated on a
+    /// physical display.
+    fn duplicate(&self) -> Result<Option<Route>> {
         let monitors = basic_monitors()?;
         let path = &self.hotplug_monitor()?.monitor_device_path;
         Ok(monitors
             .iter()
             .find(|m| m.monitor_device_path.eq_ignore_ascii_case(path))
-            .is_some_and(|m| cloned_with_physical(&monitors, m)))
+            .filter(|m| cloned_with_physical(&monitors, m))
+            .map(|m| (m.adapter, m.target)))
+    }
+}
+
+/// Switch the display on beside the physical one until it is no `duplicate`, for `within` at
+/// most. True when it was one. `known` are the pairs it goes by on its own desktop; duplicated,
+/// it can go by another one (Radeon 780M), and then only that one can be switched on.
+pub(super) fn separate(
+    known: &[Route],
+    within: Duration,
+    mut duplicate: impl FnMut() -> Result<Option<Route>>,
+    mut activate: impl FnMut(&[Route]) -> Result<Option<bool>>,
+) -> Result<bool> {
+    let deadline = Instant::now() + within;
+    let mut next_attempt = Instant::now();
+    let mut activation = String::from("not tried");
+    let mut moved = false;
+    loop {
+        match duplicate() {
+            Ok(None) => return Ok(moved),
+            Ok(Some(listed)) if Instant::now() >= next_attempt => {
+                next_attempt = Instant::now() + ATTEMPT;
+                moved = true;
+                let mut routes = known.to_vec();
+                if !routes.contains(&listed) {
+                    routes.push(listed);
+                }
+                activation = match activate(&routes) {
+                    Ok(Some(_)) => "Windows accepted the layout".into(),
+                    Ok(None) => "no route to switch on".into(),
+                    Err(error) => format!("{error:#}"),
+                };
+            }
+            Ok(Some(_)) => {}
+            // Mode transitions can briefly make the layout unreadable.
+            Err(error) => activation = format!("{error:#}"),
+        }
+        anyhow::ensure!(Instant::now() < deadline, still_duplicated(&activation));
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 

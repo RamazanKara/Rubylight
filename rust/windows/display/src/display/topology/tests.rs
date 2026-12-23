@@ -530,6 +530,18 @@ fn activation_finds_a_display_by_either_of_its_routes() {
     let paths = activation_paths(&on, &all, &routes).unwrap().unwrap();
     assert_eq!(paths.len(), 2);
     assert_eq!(paths[1].targetInfo.id, 20);
+    // Duplicated at the GPU's pair: the driver's alone finds nothing, both move it off the panel.
+    let twice = [active[0], path(gpu, 0, 20, true, true)];
+    let all = [
+        twice[0],
+        twice[1],
+        path(gpu, 1, 10, false, true),
+        path(vdd, 0, 2, false, false),
+    ];
+    let alone = activation_paths(&twice, &all, &[(vdd, 2)]).unwrap();
+    assert!(alone.is_none());
+    let paths = activation_paths(&twice, &all, &routes).unwrap().unwrap();
+    assert_eq!(sources(&paths), [(10, 0), (20, 1)]);
 }
 
 #[test]

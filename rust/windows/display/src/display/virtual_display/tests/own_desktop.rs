@@ -1,6 +1,6 @@
 //! Tests for an HDR change on a display Windows would rather duplicate.
 
-use super::super::own_desktop::on_own_desktop;
+use super::super::own_desktop::{on_own_desktop, separate};
 use super::super::*;
 
 /// Windows, as a laptop's behaves: an HDR change applies the saved layout again, and a
@@ -100,6 +100,83 @@ fn a_refusal_on_its_own_desktop_and_an_unreadable_layout_are_passed_on_as_they_a
         );
         assert_eq!(result.unwrap_err().to_string(), "the driver refuses HDR");
     }
+}
+/// The pairs from the laptop with the Radeon 780M: the display goes by the driver's on its own
+/// desktop, and by the graphics card's while it is duplicated.
+const DRIVERS: Route = (
+    LUID {
+        LowPart: 127_942,
+        HighPart: 0,
+    },
+    259,
+);
+const CARDS: Route = (
+    LUID {
+        LowPart: 71_928,
+        HighPart: 0,
+    },
+    50_331_907,
+);
+const NO_TIME: Duration = Duration::ZERO;
+#[test]
+fn a_duplicated_display_is_moved_by_the_pair_windows_lists_it_under_now() {
+    // `known` as after a start on its own desktop, and as after one that began duplicated.
+    for known in [vec![DRIVERS], vec![CARDS, DRIVERS]] {
+        let duplicated = std::cell::Cell::new(true);
+        let moved = separate(
+            &known,
+            Duration::from_secs(1),
+            || Ok(duplicated.get().then_some(CARDS)),
+            |routes| {
+                assert_eq!(routes.iter().filter(|r| **r == CARDS).count(), 1);
+                assert!(routes.contains(&DRIVERS), "it goes by this one next");
+                duplicated.set(false);
+                Ok(Some(true))
+            },
+        );
+        assert!(moved.unwrap());
+        assert!(!duplicated.get());
+    }
+}
+#[test]
+fn a_display_on_its_own_desktop_is_not_switched_on_again() {
+    let moved = separate(
+        &[DRIVERS],
+        NO_TIME,
+        || Ok(None),
+        |_| panic!("nothing to move"),
+    );
+    assert!(!moved.unwrap());
+}
+#[test]
+fn moving_a_display_is_tried_again_and_a_layout_that_cannot_be_read_is_read_again() {
+    let (reads, attempts) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+    let moved = separate(
+        &[DRIVERS],
+        Duration::from_secs(10),
+        || {
+            reads.set(reads.get() + 1);
+            anyhow::ensure!(reads.get() > 1, "the layout is changing");
+            Ok((attempts.get() < 2).then_some(CARDS))
+        },
+        |_| {
+            attempts.set(attempts.get() + 1);
+            anyhow::ensure!(attempts.get() > 1, "the layout is changing");
+            Ok(Some(true))
+        },
+    );
+    assert!(moved.unwrap());
+    assert_eq!(attempts.get(), 2);
+}
+#[test]
+fn a_display_that_stays_duplicated_says_what_the_last_attempt_came_to() {
+    let stays = |activation: fn() -> Result<Option<bool>>| {
+        let moved = separate(&[DRIVERS], NO_TIME, || Ok(Some(CARDS)), |_| activation());
+        moved.unwrap_err().to_string()
+    };
+    assert!(stays(|| Ok(None)).contains("no route to switch on"));
+    assert!(stays(|| Ok(Some(true))).contains("Windows accepted the layout"));
+    assert!(stays(|| anyhow::bail!("refused")).contains("refused"));
 }
 #[test]
 fn a_display_that_cannot_leave_the_panel_is_an_error() {

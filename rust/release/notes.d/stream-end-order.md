@@ -1,2 +1,0 @@
-# End of a stream
-- **A calmer end of a stream.** When the last stream ends, all keys and buttons are released at once as before, but the virtual mouse and keyboard now stay for 15 seconds and then leave one after the other, once the displays and the graphics card are done. Connect again within that time, and they are ready at once. If a PC crashes at that point, the host log now names the last step ([#362](https://github.com/RamazanKara/Rubylight/issues/362)).

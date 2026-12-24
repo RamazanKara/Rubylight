@@ -1,1 +1,0 @@
-- **Sound comes back to the PC when you use it.** After a device leaves the Desktop, a program that kept playing held the sound on the virtual speakers, and someone at the PC heard nothing until it closed its sound. With no stream running, using the PC's own keyboard, mouse or touch screen now gives the speakers back at once. Input a stream or a program sends doesn't count.

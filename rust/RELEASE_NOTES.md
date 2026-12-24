@@ -1,10 +1,52 @@
-# Rubylight 8.1.1 for Windows
+# Rubylight 8.1.2 for Windows
 
 [Documentation](../docs/README.md) · [Install and migrate](../docs/getting-started.md) · [Configuration](../docs/configuration.md) · [Features](../docs/features.md)
 
-**Release history:** [8.1.1](#new-in-811) · [8.1.0](#new-in-810) · [8.0.2](#new-in-802) · [8.0.1](#new-in-801) · [8.0.0](#new-in-800) · [7.9.6](#new-in-796) · [7.9.5](#new-in-795) · [7.9.4](#new-in-794) · [7.9.3](#new-in-793) · [7.9.2](#new-in-792) · [7.9.1](#new-in-791) · [7.9.0](#new-in-790) · [7.8.10](#new-in-7810) · [7.8.9](#new-in-789) · [7.8.8](#new-in-788) · [7.8.7](#new-in-787) · [7.8.6](#new-in-786) · [7.8.5](#new-in-785) · [7.8.4](#new-in-784) · [7.8.3](#new-in-783) · [7.8.2](#new-in-782) · [7.8.1](#new-in-781) · [7.8.0](#new-in-780) · [7.7.1](#new-in-771) · [7.7.0](#new-in-770) · [7.6.0](#new-in-760) · [7.5.1](#new-in-751) · [7.5.0](#new-in-750) · [7.4.2](#new-in-742) · [7.4.1](#new-in-741) · [7.4.0](#new-in-740) · [7.3.2](#new-in-732) · [7.3.1](#new-in-731) · [7.3.0](#new-in-730) · [7.2.0](#new-in-720) · [7.1.2](#new-in-712) · [7.1.1](#new-in-711) · [7.1.0](#new-in-710) · [7.0.4](#new-in-704) · [7.0.3](#new-in-703) · [7.0.2](#new-in-702) · [7.0.1](#new-in-701) · [7.0.0](#new-in-700) · [older versions](RELEASE_NOTES_OLD.md)
+**Release history:** [8.1.2](#new-in-812) · [8.1.1](#new-in-811) · [8.1.0](#new-in-810) · [8.0.2](#new-in-802) · [8.0.1](#new-in-801) · [8.0.0](#new-in-800) · [7.9.6](#new-in-796) · [7.9.5](#new-in-795) · [7.9.4](#new-in-794) · [7.9.3](#new-in-793) · [7.9.2](#new-in-792) · [7.9.1](#new-in-791) · [7.9.0](#new-in-790) · [7.8.10](#new-in-7810) · [7.8.9](#new-in-789) · [7.8.8](#new-in-788) · [7.8.7](#new-in-787) · [7.8.6](#new-in-786) · [7.8.5](#new-in-785) · [7.8.4](#new-in-784) · [7.8.3](#new-in-783) · [7.8.2](#new-in-782) · [7.8.1](#new-in-781) · [7.8.0](#new-in-780) · [7.7.1](#new-in-771) · [7.7.0](#new-in-770) · [7.6.0](#new-in-760) · [7.5.1](#new-in-751) · [7.5.0](#new-in-750) · [7.4.2](#new-in-742) · [7.4.1](#new-in-741) · [7.4.0](#new-in-740) · [7.3.2](#new-in-732) · [7.3.1](#new-in-731) · [7.3.0](#new-in-730) · [7.2.0](#new-in-720) · [7.1.2](#new-in-712) · [7.1.1](#new-in-711) · [7.1.0](#new-in-710) · [7.0.4](#new-in-704) · [7.0.3](#new-in-703) · [7.0.2](#new-in-702) · [7.0.1](#new-in-701) · [7.0.0](#new-in-700) · [older versions](RELEASE_NOTES_OLD.md)
 
-Rubylight, called Butterpollo until rc.29, is written in Rust: host, native helpers, service and setup, with a Svelte web console. The 8.1.1 installer is named `rubylight-setup-8.1.1.exe` and upgrades an existing Vibepollo or Butterpollo installation in place, keeping settings, paired devices, the app library and covers. Codec SDKs and Windows drivers remain external components; the setup installs the drivers.
+Rubylight, called Butterpollo until rc.29, is written in Rust: host, native helpers, service and setup, with a Svelte web console. The 8.1.2 installer is named `rubylight-setup-8.1.2.exe` and upgrades an existing Vibepollo or Butterpollo installation in place, keeping settings, paired devices, the app library and covers. Codec SDKs and Windows drivers remain external components; the setup installs the drivers.
+
+## New in 8.1.2
+
+**Somebody can now play a game from your PC on their own device while you go on using the PC. And if a game hangs the graphics card, your stream has a good chance to go on by itself.** Update both Rubylight and Nightjar.
+
+#### What's new
+
+- **Games in the background ([#335](https://github.com/RamazanKara/Rubylight/issues/335)):** A game runs in a Windows session of its own, with its own picture, sound and controller, for one device at a time. You keep your screen, your sound and your programs. Under **Workstations → Set up → Port, sound and view**, turn on **Isolated audio playback** and **Games in the background**, then **Stream in the background** for the device or game. It needs Windows Pro, Education or Enterprise, Workstation Mode switched on with at least one approved application, Rubylight's gamepad driver and Nightjar on the device. The library entry has to start the game's own `.exe`: entries that go through Steam or another launcher, and games with anti-cheat, stay closed. Disconnect controllers from the PC first: one that is connected there or used in another stream keeps the game from starting. A controller connected later, a change of the PC's sound or an ordinary stream with sound ends it, so save often. [How it works](https://github.com/RamazanKara/Rubylight/blob/main/docs/workstation-mode.md#faq).
+- **A stream can survive a game that hangs the graphics card:** Rubylight leaves the card alone while it doesn't answer. If it answers again within 15 seconds, the stream usually goes on by itself. If not, the stream ends and Nightjar says what happened and what to do. Before, the picture could stay frozen for more than a minute. A game in the background is less patient: it closes after about 12 seconds.
+- **Home says when Rubylight had crashed, and where:** It names the file, such as a graphics driver's, until you dismiss it. The support bundle carries the details without the memory dump.
+- **Repair the virtual gamepad driver with one click:** Home says when it is missing or doesn't start, and why. **Set up again** repairs it without the installer.
+- **Choose how the PC presses keys:** **Keyboard driver mode** works like the setting for the mouse. If your PC crashes when a stream ends, set both to **Windows injection** and switch **Native touchpad gestures** off. Rubylight then connects no virtual keyboard, mouse or touchpad ([#362](https://github.com/RamazanKara/Rubylight/issues/362)).
+- **The console lists the PC's Tailscale, WireGuard and ZeroTier addresses,** with Rubylight's port, so you can add the PC in Nightjar from outside your home.
+- **The host says when the graphics card is full:** The stream's details and **Help & diagnostics** name it and what helps, such as a frame rate limit in the game.
+
+#### Different after updating
+
+- **The virtual mouse and keyboard stay for 15 seconds after the last stream** and then leave one after the other. All keys and buttons are still released at once.
+- **The PC stays awake while a device has Work in front,** unless it runs on battery.
+
+#### Fixes
+
+##### Workstation
+- **Workstation Mode and games in the background start on PCs with Modern Standby,** which many laptops have ([#364](https://github.com/RamazanKara/Rubylight/issues/364)). They used to stop right after the sign-in. The PC also has ten seconds instead of two to finish it.
+- **You can go on working when the pointer leaves the program on Work's full desktop.** Moving it over a title bar, the taskbar or another window could end your input. Text can be marked beyond the edge of the window, and a click beside the program does nothing.
+- **Long drop-down lists scroll with the mouse on Work's full desktop.** A press on the arrow of such a list's scroll bar could end your input.
+- **Work is still there after the PC slept,** and it no longer ends when a busy PC is slow to release a key.
+- **Other programs keep moving while one opens a window:** They stood still for about 0.7 seconds in our test, now it's about 0.3.
+- **Ending Work no longer blocks the page,** windows of odd sizes are sharp, and Work waits a moment for a program that is just being updated instead of starting without it.
+- **Work's setup no longer asks for what you can't do yet:** Checks that only run when you turn on Work say so.
+- **Work says when Credential Guard is in the way,** instead of asking you to sign in again.
+
+##### Displays
+- **Your monitors stay the way you set them ([#363](https://github.com/RamazanKara/Rubylight/issues/363)).** When the PC was shut down during a stream and a monitor then refused its old resolution, Rubylight kept putting the old layout back, even over your own change in Windows. Once Rubylight has run for a few seconds, a monitor you turn, move or give another resolution stays that way, and a resolution it keeps refusing is left alone after a few tries. **Reset** beside **Display memory** (**Advanced → Troubleshoot → Displays**) no longer fails when a monitor refuses.
+
+##### Streams
+- **Clearer H.264 on Intel graphics (Quick Sync):** Dense foliage and other fine detail could stay blurred with much of the bitrate unused, and at a low bitrate the picture could stand still for good. The host notices both and gives the encoder more room.
+- **PyroWave no longer stays away until a restart:** When the PC's check of it fails, it runs again while no stream runs, less and less often, and the console says why PyroWave isn't offered.
+- **Sound comes back to the PC when you use it:** After a device left the Desktop, a program that kept playing could hold the sound on the virtual speakers. Using the PC's own keyboard, mouse or touch screen now brings it back at once.
+- **The first tap opens the keyboard** on a phone or tablet, also in a program that opened behind another window ([#338](https://github.com/RamazanKara/Rubylight/issues/338)).
+- **Started without administrator rights, Rubylight says at once that a controller can't work,** instead of hanging for 12 seconds.
+- **Rubylight starts with one IPv6 address as its Listen address.** Until now it stopped right at the start.
 
 ## New in 8.1.1
 

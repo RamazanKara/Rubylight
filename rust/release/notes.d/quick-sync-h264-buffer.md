@@ -1,2 +1,0 @@
-# Intel Quick Sync
-- **Clearer H.264 in detailed games.** Dense foliage and other fine detail could leave the picture blurred with much of the bitrate unused, and at a low bitrate it could stand still for good. The host now notices both and gives that stream a larger buffer, which lets the encoder use its bitrate. A picture that stands still moves again after about half a second. One keyframe is the price. Later keyframes can be up to twice as large.

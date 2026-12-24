@@ -1,2 +1,0 @@
-# Workstation
-- **Workstation Mode and games in the background start on PCs with Modern Standby.** Until now they stopped there right after the sign-in, because Windows keeps every program of such a PC in a group of its own and Rubylight took that for a danger to your open programs. The PC also has ten seconds instead of two to finish the sign-in ([#364](https://github.com/RamazanKara/Rubylight/issues/364)).

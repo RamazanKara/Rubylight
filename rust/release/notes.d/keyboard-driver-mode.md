@@ -1,2 +1,0 @@
-# Keyboard driver mode
-- **Choose how the PC presses keys.** The new setting **Keyboard driver mode** works like the one for the mouse: Automatic, Virtual keyboard or Windows injection. If your PC crashes when a stream ends, set both to Windows injection and switch **Native touchpad gestures** off: Rubylight then connects no virtual keyboard, mouse or touchpad that would have to be removed again ([#362](https://github.com/RamazanKara/Rubylight/issues/362)).

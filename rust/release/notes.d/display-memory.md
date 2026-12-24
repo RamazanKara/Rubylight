@@ -1,2 +1,0 @@
-# Displays after a stream
-- **Your monitors stay the way you set them ([#363](https://github.com/RamazanKara/Rubylight/issues/363)).** When the PC was shut down during a stream and a monitor then refused its old resolution, Rubylight put the old layout back again every few seconds, even over a change you had just made in Windows. Now a monitor you turn, move or give another resolution in Windows stays that way, and a resolution a monitor keeps refusing is left alone after a few tries. **Advanced → Troubleshoot → Displays → Reset** no longer fails when a monitor refuses.

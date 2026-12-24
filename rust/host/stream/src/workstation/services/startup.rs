@@ -954,7 +954,6 @@ fn install(
         needs_one,
     )
     .map_err(|_| CONFIG)?;
-    check.leave_the_repeat();
     if !live(h) {
         return Err(DISABLED.into());
     }
@@ -968,7 +967,10 @@ fn install(
         // helper acknowledgement. An uncertain desktop remains journalled.
         let restored = journal.unwind(0, &services).is_ok();
         // The first sound of a PC that has just started can stir its virtual speakers.
-        let again = proof.is_err() && closed && restored && check.opens_once_more();
+        let again = match &proof {
+            Err(error) => closed && restored && check.opens_once_more(error),
+            Ok(_) => false,
+        };
         Ok(((proof, closed, restored), again))
     })?;
     let unopened = check.unopened_applications().to_vec();

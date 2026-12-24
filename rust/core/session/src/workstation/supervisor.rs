@@ -512,12 +512,8 @@ pub struct SupervisedDesktop<L: Launcher> {
     end_failed: bool,
     /// What the owner gave as its reason when it was asked to end this generation.
     last_word: Option<Refusal>,
-    /// The one repeat of this opening is used up.
+    /// The one repeat of a check is used up, see [`Self::opens_once_more`].
     repeated: bool,
-    /// The next opening is that repeat, see [`Self::opens_once_more`].
-    carried: bool,
-    /// Whoever opens a session decides about the repeat, see [`Self::leave_the_repeat`].
-    left: bool,
     generation: u64,
     owner: Option<Link<L::Handle>>,
     worker: Option<Link<L::Handle>>,
@@ -535,8 +531,6 @@ impl<L: Launcher> SupervisedDesktop<L> {
             end_failed: false,
             last_word: None,
             repeated: false,
-            carried: false,
-            left: false,
             generation: 0,
             owner: None,
             worker: None,
@@ -547,18 +541,25 @@ impl<L: Launcher> SupervisedDesktop<L> {
         }
     }
 
-    /// For a check that looks around before each of its sessions: [`ChildDesktop::connect`] then
-    /// opens none by itself once more and leaves that to [`Self::opens_once_more`].
-    pub fn leave_the_repeat(&mut self) {
-        self.left = true;
-    }
-
-    /// For a check that opens a session only to end it, after that end: whether the PC's virtual
-    /// speakers alone spoiled it. The next opening then counts as the one repeat.
-    pub fn opens_once_more(&mut self) -> bool {
-        self.carried = !self.repeated && self.last_word.is_some_and(|why| why.can_pass_next_time());
-        self.repeated |= self.carried;
-        self.carried
+    /// For a check that opens a session only to end it, once Windows has confirmed that end:
+    /// whether `error` came from the PC's virtual speakers alone, so that one more session may
+    /// pass. True once at most. The owner disconnects at once and signs out before it answers,
+    /// so its reason can come with the End alone.
+    pub fn opens_once_more(&mut self, error: &ProviderError) -> bool {
+        let Some(why) = Refusal::from_error(error)
+            .or(self.last_word)
+            .filter(|why| why.can_pass_next_time())
+        else {
+            return false;
+        };
+        let again = !std::mem::replace(&mut self.repeated, true);
+        tracing::warn!(
+            step = why.step.map(RefusalStep::code),
+            status = why.status,
+            again,
+            "the PC's virtual speakers changed during the check of Work"
+        );
+        again
     }
 
     /// The approved programs that the newest session goes on without.
@@ -587,58 +588,6 @@ impl<L: Launcher> SupervisedDesktop<L> {
             created: evidence.target.worker_created,
             logon: evidence.target.logon_id,
         }
-    }
-
-    /// One try. The caller ends what it leaves behind.
-    fn open(&mut self, generation: u64) -> Result<ChildSessions> {
-        let (handle, parent) = self.launcher.owner()?;
-        require(!matches!(parent, 0 | u32::MAX))?;
-        let owner = self.owner.insert(Link::new(handle, generation));
-        // Windows says "connected" before it has made the session's display.
-        let opening = self.launcher.opening();
-        let Status::Connected { child } = owner.call(Command::Open {
-            parent,
-            prompt: self.prompt,
-        })?
-        else {
-            return Err(ProviderError::Unavailable);
-        };
-        let pair = ChildSessions { parent, child };
-        pair.validate()?;
-        let (handle, stamp) = self.launcher.worker(&owner.handle, pair)?;
-        let worker = self.worker.insert(Link::new(handle, generation));
-        let WorkerStamp {
-            pid,
-            created,
-            logon,
-        } = stamp;
-        require(!matches!(pid, 0 | u32::MAX) && created != 0 && logon != 0)?;
-        // Establish the independent desktop owner's pin before the worker
-        // may initialize routes, including during delayed desktop startup.
-        require(owner.call(Command::Pin { pid, created })? == Status::Pinned { logon })?;
-        require(worker.call(Command::Enter { parent, child })? == Status::Ready {})?;
-        drop(opening);
-        let verified = self.check_pair(pair, stamp)?;
-        self.provision_applications(pair, stamp, &verified)?;
-        let account = verified.0;
-        let evidence = SessionEvidence {
-            target: SessionIdentity {
-                provider: "native child session".into(),
-                session_id: child,
-                account: account.clone(),
-                logon_id: logon,
-                desktop: r"WinSta0\Default".into(),
-                worker_pid: pid,
-                worker_created: created,
-            },
-            console_session_id: parent,
-            console_account: account,
-            console_active: true,
-            target_active: true,
-        };
-        evidence.verify().map_err(|_| ProviderError::Unavailable)?;
-        self.evidence = Some(evidence);
-        Ok(pair)
     }
 
     fn check_helpers(owner: &mut Link<L::Handle>, worker: &mut Link<L::Handle>) -> Result<()> {
@@ -782,42 +731,56 @@ impl<L: Launcher> ChildDesktop for SupervisedDesktop<L> {
     fn connect(&mut self, generation: u64) -> Result<ChildSessions> {
         require(generation > self.generation && self.owner.is_none() && self.worker.is_none())?;
         self.generation = generation;
-        if !std::mem::take(&mut self.carried) {
-            self.repeated = false;
-        }
-        loop {
-            self.end_failed = false;
-            self.last_word = None;
-            let error = match self.open(generation) {
-                Err(error) => error,
-                opened => return opened,
-            };
-            // The owner disconnects at once and signs out before it answers, so its reason can
-            // come with the End alone. Any other refusal is left for the caller to end.
-            let named = Refusal::from_error(&error);
-            if self.owner.is_none() || named.is_some_and(|why| !why.can_pass_next_time()) {
-                return Err(error);
-            }
-            let ended = self.end(generation);
-            let Some(why) = named
-                .or(self.last_word)
-                .filter(|why| why.can_pass_next_time())
-            else {
-                return Err(error);
-            };
-            self.last_word = Some(why);
-            // Nothing opens beside a session that Windows still shows.
-            let again = ended.is_ok() && !self.left && !std::mem::replace(&mut self.repeated, true);
-            tracing::warn!(
-                step = why.step.map(RefusalStep::code),
-                status = why.status,
-                again,
-                "the PC's virtual speakers changed while its session opened"
-            );
-            if !again {
-                return Err(why.into_error());
-            }
-        }
+        self.end_failed = false;
+        self.last_word = None;
+        let (handle, parent) = self.launcher.owner()?;
+        require(!matches!(parent, 0 | u32::MAX))?;
+        let owner = self.owner.insert(Link::new(handle, generation));
+        // Windows says "connected" before it has made the session's display.
+        let opening = self.launcher.opening();
+        let Status::Connected { child } = owner.call(Command::Open {
+            parent,
+            prompt: self.prompt,
+        })?
+        else {
+            return Err(ProviderError::Unavailable);
+        };
+        let pair = ChildSessions { parent, child };
+        pair.validate()?;
+        let (handle, stamp) = self.launcher.worker(&owner.handle, pair)?;
+        let worker = self.worker.insert(Link::new(handle, generation));
+        let WorkerStamp {
+            pid,
+            created,
+            logon,
+        } = stamp;
+        require(!matches!(pid, 0 | u32::MAX) && created != 0 && logon != 0)?;
+        // Establish the independent desktop owner's pin before the worker
+        // may initialize routes, including during delayed desktop startup.
+        require(owner.call(Command::Pin { pid, created })? == Status::Pinned { logon })?;
+        require(worker.call(Command::Enter { parent, child })? == Status::Ready {})?;
+        drop(opening);
+        let verified = self.check_pair(pair, stamp)?;
+        self.provision_applications(pair, stamp, &verified)?;
+        let account = verified.0;
+        let evidence = SessionEvidence {
+            target: SessionIdentity {
+                provider: "native child session".into(),
+                session_id: child,
+                account: account.clone(),
+                logon_id: logon,
+                desktop: r"WinSta0\Default".into(),
+                worker_pid: pid,
+                worker_created: created,
+            },
+            console_session_id: parent,
+            console_account: account,
+            console_active: true,
+            target_active: true,
+        };
+        evidence.verify().map_err(|_| ProviderError::Unavailable)?;
+        self.evidence = Some(evidence);
+        Ok(pair)
     }
 
     fn recheck(&mut self, generation: u64) -> Result<ChildSessions> {

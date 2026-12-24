@@ -709,55 +709,30 @@ fn opens(s: &State) -> usize {
 }
 
 #[test]
-fn a_session_whose_virtual_speakers_stirred_is_closed_and_opened_once_more() {
+fn a_check_whose_virtual_speakers_stirred_opens_once_more_and_no_third_time() {
     for step in [RefusalStep::PlaybackSetting, RefusalStep::PlaybackLate] {
         for named in [false, true] {
-            let (mut d, s) = fixture();
-            s.stirs.set(1);
-            s.stirred.set(Some(speakers(step)));
-            s.named.set(named);
-            assert_eq!(d.connect(4), Ok(PAIR), "{step} {named}");
-            assert_eq!(opens(&s), 2);
-            let first = s
-                .events
-                .borrow()
-                .iter()
-                .position(|e| *e == "closed")
-                .unwrap();
-            let second = s
-                .events
-                .borrow()
-                .iter()
-                .rposition(|e| *e == "owner")
-                .unwrap();
-            assert!(
-                first < second,
-                "the first is proven closed before the second opens"
-            );
-            assert!(!d.opens_once_more(), "nothing is left to repeat");
-            d.recheck(4).unwrap();
-            d.end(4).unwrap();
+            for stirs in [1, 9] {
+                let (mut d, s) = fixture();
+                s.stirs.set(stirs);
+                s.stirred.set(Some(speakers(step)));
+                s.named.set(named);
+                let first = d.connect(4).unwrap_err();
+                // Whoever opened it ends it: a game first takes its controller away.
+                assert_eq!(opens(&s), 1, "an opening never repeats itself");
+                assert!(!s.events.borrow().contains(&"end"));
+                d.end(4).unwrap();
+                assert_eq!(s.events.borrow().last(), Some(&"closed"));
+                assert!(d.opens_once_more(&first), "{step} {named}");
+                s.generation.set(5);
+                let second = d.connect(5);
+                assert_eq!(second.is_ok(), stirs == 1);
+                assert_eq!(opens(&s), 2);
+                d.end(5).unwrap();
+                let error = second.err().unwrap_or(first);
+                assert!(!d.opens_once_more(&error), "{step} {named} {stirs}");
+            }
         }
-    }
-}
-
-#[test]
-fn speakers_that_stir_again_end_the_opening_with_their_reason_and_no_third_try() {
-    for named in [false, true] {
-        let (mut d, s) = fixture();
-        let why = speakers(RefusalStep::PlaybackSetting);
-        s.stirs.set(9);
-        s.stirred.set(Some(why));
-        s.named.set(named);
-        assert_eq!(d.connect(4), Err(why.into_error()));
-        assert_eq!(opens(&s), 2);
-        assert!(!d.opens_once_more());
-        d.end(4).unwrap();
-        // The next session is another matter, with a repeat of its own.
-        s.stirs.set(1);
-        s.generation.set(5);
-        assert_eq!(d.connect(5), Ok(PAIR));
-        assert_eq!(opens(&s), 4);
     }
 }
 
@@ -765,15 +740,15 @@ fn speakers_that_stir_again_end_the_opening_with_their_reason_and_no_third_try()
 fn nothing_opens_beside_a_session_that_windows_still_shows() {
     for named in [false, true] {
         let (mut d, s) = fixture();
-        let why = speakers(RefusalStep::PlaybackSetting);
         s.stirs.set(1);
-        s.stirred.set(Some(why));
+        s.stirred.set(Some(speakers(RefusalStep::PlaybackSetting)));
         s.named.set(named);
         s.open.set(true);
-        assert_eq!(d.connect(4), Err(why.into_error()));
-        assert_eq!(opens(&s), 1);
-        assert!(d.connect(5).is_err());
-        assert!(d.end(4).is_err());
+        assert!(d.connect(4).is_err());
+        for _ in 0..3 {
+            assert!(d.end(4).is_err(), "not proven closed, so the check is over");
+            assert!(d.connect(5).is_err());
+        }
         assert_eq!(opens(&s), 1);
         s.open.set(false);
         d.end(4).unwrap();
@@ -783,7 +758,7 @@ fn nothing_opens_beside_a_session_that_windows_still_shows() {
 }
 
 #[test]
-fn another_device_or_reason_ends_the_opening_at_the_first_try() {
+fn another_device_or_reason_ends_the_check_at_the_first_try() {
     use RefusalReason::*;
     use RefusalStep::*;
     for why in [
@@ -801,56 +776,42 @@ fn another_device_or_reason_ends_the_opening_at_the_first_try() {
             s.stirs.set(1);
             s.stirred.set(why);
             s.named.set(named);
-            assert!(d.connect(4).is_err(), "{why:?}");
+            let error = d.connect(4).unwrap_err();
             d.end(4).unwrap();
             assert_eq!(opens(&s), 1, "{why:?}");
-            assert!(!d.opens_once_more(), "{why:?}");
+            assert!(!d.opens_once_more(&error), "{why:?}");
         }
     }
+    // The first reason counts, whatever the owner adds when it is asked to end.
+    let (mut d, s) = fixture();
+    s.stirs.set(1);
+    s.stirred.set(Some(speakers(PlaybackSetting)));
+    assert!(d.connect(4).is_err());
+    d.end(4).unwrap();
+    assert!(!d.opens_once_more(&ChildAudio.into_error()));
 }
 
+/// The check looks at an open session too. A session that is in use only ends.
 #[test]
 fn speakers_that_stir_in_an_open_session_end_it_and_only_the_check_opens_another() {
-    let (mut d, s) = fixture();
-    d.connect(4).unwrap();
-    s.stirs.set(1);
-    s.stirred.set(Some(speakers(RefusalStep::PlaybackSetting)));
-    assert!(d.recheck(4).is_err());
-    assert!(d.recheck(4).is_err());
-    d.end(4).unwrap();
-    assert_eq!(opens(&s), 1);
-    // The check of the setup asks for its one repeat, which then has none of its own.
-    assert!(d.opens_once_more());
-    s.stirs.set(9);
-    s.generation.set(5);
-    assert!(d.connect(5).is_err());
-    assert_eq!(opens(&s), 2);
-    d.end(5).unwrap();
-    assert!(!d.opens_once_more());
-}
-
-/// The setup's check looks for a stream or game before each session, so none opens unasked.
-#[test]
-fn an_opening_leaves_its_repeat_to_a_check_that_looks_around_first() {
-    for named in [false, true] {
+    for asks in [true, false] {
         let (mut d, s) = fixture();
-        d.leave_the_repeat();
-        s.stirs.set(9);
+        d.connect(4).unwrap();
+        s.stirs.set(1);
         s.stirred.set(Some(speakers(RefusalStep::PlaybackSetting)));
-        s.named.set(named);
-        for (generation, repeats) in [(4, true), (5, false)] {
-            s.generation.set(generation);
-            assert!(d.connect(generation).is_err());
-            assert_eq!(opens(&s), generation as usize - 3, "one for each time");
-            d.end(generation).unwrap();
-            assert_eq!(d.opens_once_more(), repeats, "{named}");
+        assert!(d.recheck(4).is_err());
+        let error = d.recheck(4).unwrap_err();
+        d.end(4).unwrap();
+        assert_eq!(opens(&s), 1);
+        if asks {
+            assert!(d.opens_once_more(&error));
+            continue;
         }
-        // Nor after another reason.
-        s.generation.set(6);
-        s.stirred.set(Some(speakers(RefusalStep::PlaybackChanged)));
-        assert!(d.connect(6).is_err());
-        d.end(6).unwrap();
-        assert!(!d.opens_once_more());
+        // A later session keeps nothing of the last one's reason.
+        s.generation.set(5);
+        d.connect(5).unwrap();
+        d.end(5).unwrap();
+        assert!(!d.opens_once_more(&error));
     }
 }
 

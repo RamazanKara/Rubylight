@@ -563,6 +563,27 @@ impl ProbeLogon {
     }
 }
 
+/// Somebody's sign-in to Windows at the PC's own screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignedIn {
+    /// Windows' time of it, which tells it from every other sign-in.
+    pub since: i64,
+    /// Also when Windows doesn't say.
+    pub locked: bool,
+}
+
+/// Who is signed in to this process's session, while that is the one at the PC's screen.
+pub fn signed_in_at_the_screen() -> Option<SignedIn> {
+    let session = crate::process::current_session().ok()?;
+    if crate::process::console_session() != session || !crate::process::user_signed_in() {
+        return None;
+    }
+    Some(SignedIn {
+        since: logon_time(session)?,
+        locked: crate::process::session_locked().unwrap_or(true),
+    })
+}
+
 fn logon_time(session: u32) -> Option<i64> {
     logon_snapshot(session).map(|(time, _)| time)
 }

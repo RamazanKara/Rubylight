@@ -8,9 +8,10 @@ use butterpollo_session::workstation::setup::{self, SetupRepairKind, Workstation
 use butterpollo_session::workstation::supervisor::{Refusal, RefusalReason, RefusalStep};
 use butterpollo_win_io::workstation::supervisor::setup as windows;
 use butterpollo_win_io::workstation::{
-    Edition, credential_guard,
+    Edition, SignedIn, credential_guard,
     desktop::SignIn,
     identity::ApprovedExecutable,
+    signed_in_at_the_screen,
     supervisor::{ApprovedApplication, patience_ends, patiently, provisioned_desktop},
 };
 use std::sync::OnceLock;
@@ -444,24 +445,27 @@ pub fn configure(
         report(&h.directory, SIGN_OUT);
         return Ok(());
     }
-    setup.asked.store(false, Ordering::Release);
-    report(&h.directory, CHECKING);
-    let check = setup.checks.fetch_add(1, Ordering::AcqRel) + 1;
+    let check = begin(h);
     let host = h.clone();
     std::thread::Builder::new()
         .name("work-startup".into())
         .spawn(move || {
             let retry = matches!(repair, Some(RetryCleanup));
-            let result = install(&host, bind, browser.clone(), retry);
-            end_check(
+            check_for_whoever_signs_in(
                 &host,
                 guard,
                 check,
-                result,
-                settle_pause,
-                || confirm_child_gone(&host, &browser),
-                || {
-                    let _ = configure(&host, None, None, None);
+                &Pc {
+                    signed_in: &signed_in_at_the_screen,
+                    look: Duration::from_secs(1),
+                    install: &|by_itself| {
+                        install(&host, bind, browser.clone(), retry && !by_itself, by_itself)
+                    },
+                    pause: &settle_pause,
+                    gone: &|| confirm_child_gone(&host, &browser),
+                    again: &|| {
+                        let _ = configure(&host, None, None, None);
+                    },
                 },
             );
         })
@@ -486,6 +490,114 @@ impl From<&'static str> for Stopped {
     }
 }
 
+/// The PC around a check. A test stands in for it.
+struct Pc<'a> {
+    signed_in: &'a dyn Fn() -> Option<SignedIn>,
+    /// Between two looks at who is signed in.
+    look: Duration,
+    /// The check itself, and whether it began without anybody asking for it.
+    install: &'a dyn Fn(bool) -> std::result::Result<(), Stopped>,
+    pause: &'a dyn Fn(u32) -> Duration,
+    gone: &'a dyn Fn() -> bool,
+    again: &'a dyn Fn(),
+}
+
+/// A check that began by itself and found something else beginning.
+const GAVE_WAY: Stopped = Stopped {
+    now: PARENT,
+    after: None,
+};
+
+/// Looks in a row that have to find the same person there, so that Windows has their desktop up.
+const UP: u32 = 8;
+
+/// Windows starts the host before anybody has signed in, and without a sign-in there is nothing
+/// to check. So the check runs again for whoever signs in then: once, whatever it finds. Signing
+/// out ends this host, and the service starts another one, which does the same.
+fn check_for_whoever_signs_in(h: &Shared, mut guard: Checking, mut check: u64, pc: &Pc) {
+    let mut nobody = (pc.signed_in)().is_none();
+    let mut by_itself = false;
+    loop {
+        let result = (pc.install)(by_itself);
+        let waits = match &result {
+            Ok(()) => false,
+            // Turning Work on is a check of its own.
+            Err(stopped) => *stopped == GAVE_WAY || nobody && stopped.now != DISABLED,
+        };
+        end_check(h, guard, check, result, pc.pause, pc.gone, pc.again);
+        if !waits {
+            return;
+        }
+        let Some(claimed) = after_sign_in(h, check, pc) else {
+            return;
+        };
+        guard = claimed;
+        (nobody, by_itself) = (false, true);
+        tracing::info!("Work is checked now that somebody has signed in");
+        check = begin(h);
+    }
+}
+
+/// The setup for a check that nobody asked for, as soon as somebody sits at the PC and nothing
+/// runs on it. `None` once `check` is no longer the last one, or the host ends.
+fn after_sign_in(h: &Shared, check: u64, pc: &Pc) -> Option<Checking> {
+    let (mut who, mut looks) = (None, 0);
+    loop {
+        std::thread::sleep(pc.look);
+        if !is_last(h, check) {
+            return None;
+        }
+        // Another person, a lock or a sign-out starts the count anew.
+        let there = (pc.signed_in)()
+            .filter(|person| !person.locked)
+            .map(|person| person.since);
+        looks = if there.is_some() && there == who {
+            looks + 1
+        } else {
+            0
+        };
+        who = there;
+        if looks < UP {
+            continue;
+        }
+        // Somebody saves the setup or an update is being installed: look again later.
+        let Ok(guard) = claim_setup(h, None) else {
+            continue;
+        };
+        if !is_last(h, check) {
+            return None;
+        }
+        if nothing_runs(h).is_some() {
+            return Some(guard);
+        }
+    }
+}
+
+/// Holds back every start of a stream or game for as long as it is kept. Asked with the setup
+/// claimed, which counts as Work by itself.
+fn nothing_runs(h: &Shared) -> Option<std::sync::MutexGuard<'_, ()>> {
+    let gate = h.launch_transition.try_lock().ok()?;
+    let work = h.work_runtime.get().is_some_and(|work| work.is_busy());
+    // Work is the last thing it asks about, so nothing else hides behind that answer.
+    let free = matches!(
+        crate::power_action::busy_beside_gate(h),
+        None | Some(butterpollo_session::power_action::Busy::Work)
+    );
+    (free && !work).then_some(gate)
+}
+
+fn begin(h: &Shared) -> u64 {
+    h.work_setup.asked.store(false, Ordering::Release);
+    report(&h.directory, CHECKING);
+    h.work_setup.checks.fetch_add(1, Ordering::AcqRel) + 1
+}
+
+fn is_last(h: &Shared, check: u64) -> bool {
+    !h.stop.load(Ordering::Acquire)
+        && !h.restart.load(Ordering::Acquire)
+        && h.work_setup.checks.load(Ordering::Acquire) == check
+}
+
 /// Say how the check ended. A child session that did not provably end is asked after once
 /// others may change the setup again, also with Work turned off since.
 fn end_check(
@@ -499,6 +611,7 @@ fn end_check(
 ) {
     let Err(stopped) = result else {
         h.work_setup.repeated.store(false, Ordering::Release);
+        tracing::info!("Work passed its startup check");
         let whole = h
             .work_runtime
             .get()
@@ -533,11 +646,7 @@ fn settle(
     gone: impl Fn() -> bool,
     again: impl FnOnce(),
 ) {
-    let current = || {
-        !h.stop.load(Ordering::Acquire)
-            && !h.restart.load(Ordering::Acquire)
-            && h.work_setup.checks.load(Ordering::Acquire) == check
-    };
+    let current = || is_last(h, check);
     for round in 0.. {
         if round == SOON {
             stop_closing(h, check);
@@ -715,6 +824,7 @@ fn install(
     bind: IpAddr,
     browser: Arc<dyn BrowserPeers>,
     cleanup: bool,
+    by_itself: bool,
 ) -> std::result::Result<(), Stopped> {
     let policy = provisioning(h)?;
     validate(h, &policy)?;
@@ -816,10 +926,17 @@ fn install(
     if !live(h) {
         return Err(DISABLED.into());
     }
+    // Whatever has begun since the check did goes first. Kept until the check says that it opens
+    // a session, which is where every other check stands beside a stream too.
+    let mut gate = None;
+    if by_itself {
+        gate = Some(nothing_runs(h).ok_or(GAVE_WAY)?);
+    }
     let mut generation = 1;
     let (proof, closed, restored) = loop {
         journal.prepare(1, vec![desktop(1)]).map_err(|_| RECOVER)?;
         h.work_setup.asked.store(true, Ordering::Release);
+        drop(gate.take());
         let proof = measure(&mut check, &services, generation);
         let closed = check.end(generation).is_ok();
         // Always perform the independent ownership check, even on a failed
@@ -1592,6 +1709,281 @@ mod tests {
             assert_eq!(readiness(&host.directory), MEASURE);
             assert!(!host.workstation_busy());
         }
+    }
+
+    /// A PC whose screen shows what `script` says, look by look. The last one stays.
+    struct Screen<'a> {
+        script: Vec<Option<SignedIn>>,
+        looks: std::cell::Cell<usize>,
+        /// By itself or asked for, check by check.
+        checks: std::cell::RefCell<Vec<bool>>,
+        /// What happens before a look.
+        before: &'a dyn Fn(usize),
+        /// What the check says.
+        says: &'a dyn Fn(bool) -> std::result::Result<(), Stopped>,
+    }
+    const PIN: &str = OWNER_SIGN_IN;
+    fn person(since: i64) -> Option<SignedIn> {
+        Some(SignedIn {
+            since,
+            locked: false,
+        })
+    }
+    fn locked(since: i64) -> Option<SignedIn> {
+        Some(SignedIn {
+            since,
+            locked: true,
+        })
+    }
+    fn at_least(rounds: u32, now: Option<SignedIn>) -> Vec<Option<SignedIn>> {
+        vec![now; rounds as usize]
+    }
+    /// Runs one check and all that follow it by themselves. The looks it took.
+    fn sit_down<'a>(
+        host: &Shared,
+        script: impl IntoIterator<Item = Vec<Option<SignedIn>>>,
+        says: &'a dyn Fn(bool) -> std::result::Result<(), Stopped>,
+        before: &'a dyn Fn(usize),
+    ) -> (usize, Vec<bool>) {
+        let screen = Screen {
+            script: script.into_iter().flatten().collect(),
+            looks: Default::default(),
+            checks: Default::default(),
+            before,
+            says,
+        };
+        let here = IpAddr::from([127, 0, 0, 1]);
+        let _ = (host.work_setup.transport).set((here, Arc::new(NoBrowser)));
+        let guard = claim_setup(host, None).ok().unwrap();
+        check_for_whoever_signs_in(
+            host,
+            guard,
+            begin(host),
+            &Pc {
+                signed_in: &|| {
+                    let look = screen.looks.get();
+                    assert!(look < 300, "waits for ever");
+                    screen.looks.set(look + 1);
+                    (screen.before)(look);
+                    screen.script[look.min(screen.script.len() - 1)]
+                },
+                look: Duration::ZERO,
+                install: &|by_itself| {
+                    assert_eq!(readiness(&host.directory), CHECKING);
+                    // "Check again" starts no second one beside it.
+                    assert_eq!(configure(host, None, None, None), Err(CHECKING));
+                    screen.checks.borrow_mut().push(by_itself);
+                    (screen.says)(by_itself)
+                },
+                pause: &|_| Duration::ZERO,
+                gone: &|| true,
+                again: &|| panic!("nothing closed late"),
+            },
+        );
+        assert!(!host.workstation_busy());
+        (screen.looks.get(), screen.checks.into_inner())
+    }
+    fn needs_a_person(by_itself: bool) -> std::result::Result<(), Stopped> {
+        if by_itself {
+            Ok(())
+        } else {
+            Err(PARENT.into())
+        }
+    }
+    const NOBODY: Option<SignedIn> = None;
+
+    #[test]
+    fn whoever_signs_in_after_the_host_started_gets_one_check() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        let up = UP as usize + 1;
+        // Nobody at the start, nobody for a while, then somebody.
+        let script = || [at_least(6, NOBODY), at_least(1, person(7))];
+        let (looks, checks) = sit_down(host, script(), &needs_a_person, &|_| ());
+        assert_eq!(checks, [false, true]);
+        assert_eq!(looks, 6 + up, "a moment after the sign-in, not at it");
+        // Whatever that check finds is the last word: a sign-in with a PIN, child sessions
+        // still off, a session nobody can confirm.
+        for word in [PIN, PARENT, MEASURE, OWNER_PLAYBACK] {
+            let says = |by_itself| Err(if by_itself { word } else { PARENT }.into());
+            let (_, checks) = sit_down(host, script(), &says, &|_| ());
+            assert_eq!(checks, [false, true], "{word}");
+            assert_eq!(readiness(&host.directory), word);
+        }
+    }
+
+    #[test]
+    fn a_check_with_somebody_there_waits_for_nobody() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        // Locking, unlocking or signing out later changes nothing about it.
+        for then in [person(7), locked(7), NOBODY, person(8)] {
+            for first in [person(7), locked(7)] {
+                for word in [PIN, PARENT, MEASURE] {
+                    let script = [at_least(1, first), at_least(1, then)];
+                    let (looks, checks) = sit_down(host, script, &|_| Err(word.into()), &|_| ());
+                    assert_eq!((looks, checks), (1, vec![false]), "{word}");
+                }
+            }
+        }
+        // Nor when it passed, or Work is off and nobody is there.
+        for (now, says) in [
+            (person(7), Ok(())),
+            (NOBODY, Ok(())),
+            (NOBODY, Err(DISABLED)),
+        ] {
+            let says = |_| says.map_err(Stopped::from);
+            let (looks, checks) = sit_down(host, [at_least(1, now)], &says, &|_| ());
+            assert_eq!((looks, checks), (1, vec![false]));
+        }
+    }
+
+    #[test]
+    fn a_lock_a_sign_out_or_somebody_else_starts_the_wait_anew() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        let up = UP as usize + 1;
+        for between in [locked(7), NOBODY, person(8)] {
+            let script = [
+                at_least(2, NOBODY),
+                at_least(UP, person(7)),
+                at_least(1, between),
+                at_least(1, person(9)),
+            ];
+            let (looks, checks) = sit_down(host, script, &needs_a_person, &|_| ());
+            assert_eq!(checks, [false, true]);
+            assert_eq!(looks, 2 + UP as usize + 1 + up, "{between:?}");
+        }
+        // Locked right after the sign-in, and unlocked much later: that sign-in's one check.
+        let script = [
+            at_least(2, NOBODY),
+            at_least(1, person(7)),
+            at_least(90, locked(7)),
+            at_least(1, person(7)),
+        ];
+        let (looks, checks) = sit_down(host, script, &needs_a_person, &|_| ());
+        assert_eq!((looks, checks), (93 + up, vec![false, true]));
+    }
+
+    #[test]
+    fn signing_out_during_that_check_leaves_no_wait_behind() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        let up = UP as usize + 1;
+        for next in [NOBODY, person(8), locked(7)] {
+            let script = [
+                at_least(1, NOBODY),
+                at_least(up as u32, person(7)),
+                at_least(1, next),
+            ];
+            let says = |by_itself| Err(if by_itself { MEASURE } else { PARENT }.into());
+            let (looks, checks) = sit_down(host, script, &says, &|_| ());
+            assert_eq!((looks, checks), (1 + up, vec![false, true]), "{next:?}");
+        }
+    }
+
+    #[test]
+    fn a_wait_ends_with_another_check_or_the_host() {
+        for end in ["check again", "work turned off", "stop", "restart"] {
+            let fixture = crate::state::test_support::Fixture::new();
+            let host = &fixture.host;
+            let script = [at_least(5, NOBODY), at_least(1, person(7))];
+            let (_, checks) = sit_down(host, script, &needs_a_person, &|look| {
+                if look != 7 {
+                    return;
+                }
+                match end {
+                    "stop" => host.stop.store(true, Ordering::Release),
+                    "restart" => host.restart.store(true, Ordering::Release),
+                    _ => {
+                        let guard = claim_setup(host, None).ok().unwrap();
+                        let check = begin(host);
+                        let says = if end == "work turned off" {
+                            DISABLED
+                        } else {
+                            PIN
+                        };
+                        let gone = || true;
+                        let pause = |_| Duration::ZERO;
+                        end_check(host, guard, check, Err(says.into()), pause, gone, || ());
+                    }
+                }
+            });
+            assert_eq!(checks, [false], "{end}");
+        }
+    }
+
+    #[test]
+    fn whatever_runs_or_begins_goes_before_a_check_that_nobody_asked_for() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        let game = host.apps.read().unwrap()[0].clone();
+        let runs = |on: bool| {
+            *host.current_app.lock().unwrap() = on.then(|| {
+                crate::process::RunningApp::with_environment(&game, Default::default()).unwrap()
+            });
+        };
+        let script = || [at_least(1, NOBODY), at_least(1, person(7))];
+        let up = UP as usize + 1;
+        // It runs before anybody signs in, and ends at the 40th look.
+        let (looks, checks) = sit_down(host, script(), &needs_a_person, &|look| match look {
+            0 => runs(true),
+            40 => runs(false),
+            _ => (),
+        });
+        assert_eq!((looks, checks), (41, vec![false, true]));
+
+        // It begins after "nothing runs" and before the check opens its session.
+        let late = std::cell::Cell::new(true);
+        let says = |by_itself: bool| {
+            if !by_itself {
+                return Err(PARENT.into());
+            }
+            if late.take() {
+                runs(true);
+            }
+            nothing_runs(host).map(|_| ()).ok_or(GAVE_WAY)
+        };
+        let (looks, checks) = sit_down(host, script(), &says, &|look| {
+            if look == 60 {
+                runs(false);
+            }
+        });
+        assert_eq!((looks, checks), (61, vec![false, true, true]));
+
+        // One that is only being prepared holds the gate, and the check holds back the next.
+        let starts = std::cell::RefCell::new(Some(host.launch_transition.lock().unwrap()));
+        assert!(nothing_runs(host).is_none());
+        let (looks, checks) = sit_down(host, script(), &needs_a_person, &|look| {
+            if look == 30 {
+                starts.take();
+            }
+        });
+        assert_eq!((looks, checks), (31, vec![false, true]));
+        assert!(looks > up);
+        let gate = nothing_runs(host).unwrap();
+        assert!(host.launch_transition.try_lock().is_err());
+        drop(gate);
+    }
+
+    /// The PC's host starts at its sign-in screen. Without Work set up nothing waits there.
+    #[test]
+    fn without_work_nobody_is_waited_for() {
+        use crate::state::test_support::Fixture;
+        let fixture = Fixture::load(std::fs::canonicalize(Fixture::profile()).unwrap());
+        let host = &fixture.host;
+        let script = [at_least(1, NOBODY), at_least(1, person(7))];
+        let (looks, checks) = sit_down(
+            host,
+            script,
+            &|by_itself| {
+                let bind = IpAddr::from([127, 0, 0, 1]);
+                install(host, bind, Arc::new(NoBrowser), false, by_itself)
+            },
+            &|_| (),
+        );
+        assert_eq!((looks, checks), (1, vec![false]));
+        assert_eq!(readiness(&host.directory), DISABLED);
     }
 
     #[test]

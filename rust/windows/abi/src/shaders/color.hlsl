@@ -1003,6 +1003,38 @@ cbuffer Stats : register(b3) {
 };
 // {min, max} as float bits, then the bins.
 RWStructuredBuffer<uint> stats : register(u7);
+// Local modification 2026-12-21: the seven Hyperion regions in LED order.
+// One group per region. Sample scRGB before the encoder's PQ transform.
+groupshared float3 hueSamples[256];
+[numthreads(16, 16, 1)]
+void hue_zones_cs(uint3 group : SV_GroupID, uint3 tid : SV_GroupThreadID, uint i : SV_GroupIndex) {
+    uint z = group.x;
+    float3 sum = 0;
+    [loop] for (uint j = 0; j < 4; ++j) {
+        float2 uv = (2.0 * float2(tid.xy) + float2(j & 1, j >> 1) + 0.5) / 32.0;
+        if (z < 2 || z > 4) {
+            uv = uv * float2(0.15, 0.5) + float2(z > 4 ? 0.85 : 0.0, z == 0 || z == 6 ? 0.5 : 0.0);
+        } else {
+            uv = float2((uv.x + float(z) - 2.0) / 3.0, uv.y * 0.2);
+        }
+        float3 c = source.Load(int3(uint2(uv * float2(sourceSize)), 0)).rgb;
+        if (pixel == 2) c = gamut709(depq(c) * 125.0);
+        if (pixel == 1 || pixel == 2) {
+            c = max(c, 0);
+            c = gamma(c / max(2.5375, max(c.r, max(c.g, c.b))));
+        }
+        sum += saturate(c);
+    }
+    hueSamples[i] = sum * 0.25;
+    [unroll] for (uint stepSize = 128; stepSize > 0; stepSize >>= 1) {
+        GroupMemoryBarrierWithGroupSync();
+        if (i < stepSize) hueSamples[i] += hueSamples[i + stepSize];
+    }
+    if (i == 0) {
+        uint3 rgb = uint3(round(hueSamples[0] * (255.0 / 256.0)));
+        stats[z] = rgb.r | (rgb.g << 8) | (rgb.b << 16);
+    }
+}
 groupshared uint statsBins[1024];
 groupshared uint statsMin;
 groupshared uint statsMax;

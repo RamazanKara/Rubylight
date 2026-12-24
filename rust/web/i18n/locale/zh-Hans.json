@@ -6285,5 +6285,8 @@
 "“{ltrFrames}” is not a choice. Choose one.": "“{ltrFrames}”不是可用选项。请选择一个。",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "“{streamPreset}”不是串流预设，因此主机会忽略它。请选择一个。",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "“{text}”不是有效的时间。请按 24 小时制输入 HH:MM，例如 03:00。",
-"−100 to 100 (0 is neutral).": "−100 至 100（0 为中性）。"
+"−100 to 100 (0 is neutral).": "−100 至 100（0 为中性）。",
+"Sync lights with Hyperion": "使用 Hyperion 同步灯光",
+"Match your lights to the stream without a second screen capture. Requires NVENC with D3D12 and uses extra GPU time.": "让灯光随串流画面变化，无需再次捕获屏幕。需要使用 D3D12 的 NVENC，并会增加 GPU 负载。",
+"Sends seven colours to Hyperion on 127.0.0.1:19444. To limit output to one device, leave the host switch off and enable it for that device. Reconnect to apply.": "向 127.0.0.1:19444 上的 Hyperion 发送七种颜色。如需仅在一台设备上使用，请在主机上关闭并为该设备开启。重新连接后生效。"
 }

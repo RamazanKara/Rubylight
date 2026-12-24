@@ -785,7 +785,9 @@
     "stream_tips": "Strömningstips",
     "stream_tips_desc": "Efter några strömmar med förlorade bilder föreslår startsidan en lägre bithastighet för enheten. Inget ändras utan att du väljer det.",
     "capture_gpu_priority": "Hög GPU-prioritet för inspelning av skärmen",
-    "capture_gpu_priority_desc": "Skärminspelning och färgkonvertering går före ett spel som belastar GPU:n fullt ut. Stäng av om GPU:n är hårt belastad eller bilden flimrar när ett stillastående skrivbord strömmas."
+    "capture_gpu_priority_desc": "Skärminspelning och färgkonvertering går före ett spel som belastar GPU:n fullt ut. Stäng av om GPU:n är hårt belastad eller bilden flimrar när ett stillastående skrivbord strömmas.",
+    "hyperion_output": "Synkronisera belysningen med Hyperion",
+    "hyperion_output_desc": "Anpassar belysningen till strömmen utan en andra skärminspelning. Kräver NVENC med D3D12 och extra GPU-tid."
   },
   "index": {
     "description": "Solsken är en själv-värd spel ström värd för Moonlight.",

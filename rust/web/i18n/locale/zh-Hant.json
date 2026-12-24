@@ -6299,5 +6299,8 @@
 "“{ltrFrames}” is not a choice. Choose one.": "「{ltrFrames}」不是有效選項。請選擇一個。",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "「{streamPreset}」不是串流預設組合，因此主機會忽略它。請選擇一個。",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "「{text}」不是有效的時間。請以 24 小時制的 HH:MM 格式輸入，例如 03:00。",
-"−100 to 100 (0 is neutral).": "−100 到 100（0 為不調整）。"
+"−100 to 100 (0 is neutral).": "−100 到 100（0 為不調整）。",
+"Sync lights with Hyperion": "使用 Hyperion 同步燈光",
+"Match your lights to the stream without a second screen capture. Requires NVENC with D3D12 and uses extra GPU time.": "讓燈光隨串流畫面變化，無須再次擷取螢幕。需要搭配 D3D12 的 NVENC，並會增加 GPU 負載。",
+"Sends seven colours to Hyperion on 127.0.0.1:19444. To limit output to one device, leave the host switch off and enable it for that device. Reconnect to apply.": "傳送七種顏色至 127.0.0.1:19444 的 Hyperion。若要僅在一部裝置上使用，請在主機上關閉並為該裝置開啟。重新連線後生效。"
 }

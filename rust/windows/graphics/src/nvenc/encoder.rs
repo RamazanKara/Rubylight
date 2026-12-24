@@ -174,6 +174,14 @@ fn output_event_should_warn(warned: &std::cell::Cell<bool>, armed: &anyhow::Resu
 }
 
 impl Encoder {
+    pub(crate) fn enable_hyperion(&mut self) {
+        if let Some(converter) = self.compute.as_deref_mut() {
+            converter.enable_hyperion();
+        } else {
+            tracing::warn!("Hyperion output requires NVENC with D3D12 conversion");
+        }
+    }
+
     pub fn new_device_options(config: &Negotiated, gpu: Device, options: &Config) -> Result<Self> {
         Self::new_device_reported(config, gpu, options, &recorded_warnings())
     }

@@ -785,7 +785,9 @@
     "stream_tips": "Sugestões de transmissão",
     "stream_tips_desc": "Após algumas transmissões com imagens perdidas, a página inicial sugere uma taxa de bits mais baixa para esse dispositivo. Nada muda sem a sua escolha.",
     "capture_gpu_priority": "Prioridade alta da GPU para a captura",
-    "capture_gpu_priority_desc": "A captura e a conversão de cor passam à frente de um jogo que ocupa toda a GPU. Desative-a se a GPU estiver muito ocupada ou se a imagem tremeluzir ao transmitir um ambiente de trabalho parado."
+    "capture_gpu_priority_desc": "A captura e a conversão de cor passam à frente de um jogo que ocupa toda a GPU. Desative-a se a GPU estiver muito ocupada ou se a imagem tremeluzir ao transmitir um ambiente de trabalho parado.",
+    "hyperion_output": "Sincronizar luzes com o Hyperion",
+    "hyperion_output_desc": "Adapta as luzes à transmissão sem voltar a capturar o ecrã. Requer NVENC com D3D12 e tempo de GPU adicional."
   },
   "index": {
     "description": "O sol é um anfitrião de jogos auto-hospedado para o Moonlight.",

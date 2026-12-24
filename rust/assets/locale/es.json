@@ -785,7 +785,9 @@
     "stream_tips": "Consejos de transmisión",
     "stream_tips_desc": "Tras varias transmisiones con imágenes perdidas, la página de inicio sugiere una tasa de bits más baja para ese dispositivo. Nada cambia si no lo eliges.",
     "capture_gpu_priority": "Prioridad alta de GPU para la captura",
-    "capture_gpu_priority_desc": "La captura y la conversión de color pasan por delante de un juego que ocupa toda la GPU. Desactívala si la GPU está muy cargada o la imagen parpadea al transmitir un escritorio inmóvil."
+    "capture_gpu_priority_desc": "La captura y la conversión de color pasan por delante de un juego que ocupa toda la GPU. Desactívala si la GPU está muy cargada o la imagen parpadea al transmitir un escritorio inmóvil.",
+    "hyperion_output": "Sincronizar las luces con Hyperion",
+    "hyperion_output_desc": "Adapta las luces a la transmisión sin volver a capturar la pantalla. Requiere NVENC con D3D12 y tiempo de GPU adicional."
   },
   "index": {
     "description": "Rubylight es un servidor de transmisión de juego autoalojado para Moonlight.",

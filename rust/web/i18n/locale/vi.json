@@ -6269,5 +6269,8 @@
 "“{ltrFrames}” is not a choice. Choose one.": "“{ltrFrames}” không phải là một lựa chọn. Hãy chọn một mục.",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "“{streamPreset}” không phải là một cấu hình stream sẵn nên PC bỏ qua. Hãy chọn một mục.",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "“{text}” không phải là giờ trong ngày. Hãy nhập theo dạng HH:MM, đồng hồ 24 giờ, ví dụ 03:00.",
-"−100 to 100 (0 is neutral).": "−100 đến 100 (0 là trung tính)."
+"−100 to 100 (0 is neutral).": "−100 đến 100 (0 là trung tính).",
+"Sync lights with Hyperion": "Đồng bộ đèn với Hyperion",
+"Match your lights to the stream without a second screen capture. Requires NVENC with D3D12 and uses extra GPU time.": "Điều chỉnh đèn theo luồng mà không cần ghi hình màn hình lần nữa. Cần NVENC với D3D12 và thêm thời gian xử lý GPU.",
+"Sends seven colours to Hyperion on 127.0.0.1:19444. To limit output to one device, leave the host switch off and enable it for that device. Reconnect to apply.": "Gửi bảy màu tới Hyperion tại 127.0.0.1:19444. Để chỉ dùng cho một thiết bị, hãy tắt trên máy chủ và bật cho thiết bị đó. Kết nối lại để áp dụng."
 }

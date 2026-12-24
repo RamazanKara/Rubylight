@@ -31,6 +31,15 @@ pub enum Encoder {
     Pyrowave(Box<crate::pyrowave::Encoder>),
 }
 impl Encoder {
+    /// Opt in only on the streaming session's own NVENC converter.
+    pub fn enable_hyperion(&mut self) {
+        if let Self::Nvenc(encoder) = self {
+            encoder.enable_hyperion();
+        } else {
+            tracing::warn!("Hyperion output requires NVENC with D3D12 conversion");
+        }
+    }
+
     /// Best-effort pace-based frame cap. PyroWave ignores it; AMF preserves an
     /// explicit user setting, including driver default. `floor` (two nominal
     /// frames) bounds how far AMF's and NVENC's keyframe cap scale lowers it.

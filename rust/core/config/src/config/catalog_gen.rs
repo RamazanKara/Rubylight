@@ -99,6 +99,7 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "hevc_mode",
     "av1_mode",
     "capture",
+    "hyperion_output",
     "capture_window",
     "capture_window_exe",
     "capture_window_title",
@@ -464,6 +465,9 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
             .is_some_and(|n| (1024..=65535).contains(&n))
     {
         bail!("dsu_server_port must be between 1024 and 65535");
+    }
+    if changed("hyperion_output") && parse_boolean(&next.values["hyperion_output"]).is_none() {
+        bail!("hyperion_output must be true or false");
     }
     if changed("hevc_mode")
         && !parse_integer(&next.values["hevc_mode"]).is_some_and(|n| (0..=3).contains(&n))
@@ -834,6 +838,10 @@ impl Config {
     /// The host-drawn couch menu (on by default).
     pub fn couch_menu(&self) -> bool {
         self.boolean("couch_menu", true)
+    }
+    /// Send stream colours to local Hyperion.
+    pub fn hyperion_output(&self) -> bool {
+        self.boolean("hyperion_output", false)
     }
     /// HDR10+ and HDR Vivid dynamic metadata in HDR streams (`hdr_dynamic_metadata`, on by default).
     pub fn hdr_dynamic_metadata(&self) -> bool {

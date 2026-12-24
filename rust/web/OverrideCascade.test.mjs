@@ -46,7 +46,7 @@ test('every row is a setting the catalog lets a layer override, and the #140 key
   for (const key of ['dd_resolution_option', 'dd_refresh_rate_option', 'dd_hdr_option', 'virtual_display_refresh', 'dd_activate_virtual_display',
     'hdr_peak_brightness', 'rtx_hdr', 'rtx_hdr_sdr_brightness', 'rtx_hdr_contrast', 'rtx_hdr_saturation', 'rtx_hdr_middle_gray',
     'max_bitrate', 'fec_percentage', 'hevc_mode', 'av1_mode', 'phase_lock', 'frame_limiter_enable', 'frame_limiter_fps_limit',
-    'virtual_sink', 'audio_capture_mode', 'stream_mic', 'mouse_mode', 'controller', 'sdl_gamepad_compatibility', 'steam_account']) {
+    'hyperion_output', 'virtual_sink', 'audio_capture_mode', 'stream_mic', 'mouse_mode', 'controller', 'sdl_gamepad_compatibility', 'steam_account']) {
     assert.ok(lib.CASCADE_KEYS.includes(key), key);
   }
   // A host-wide key gets no row, whatever a page asks for.

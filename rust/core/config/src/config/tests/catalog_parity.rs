@@ -7,6 +7,7 @@ fn config_default_snapshot_covers_all_generated_typed_accessors() {
     let c = Config::default();
     assert!(c.hardware_metrics());
     assert_eq!(c.hardware_metrics_interval(), 1000);
+    assert!(!c.hyperion_output());
     assert!(c.hdr_dynamic_metadata());
     assert!(c.phase_lock());
     assert!(c.keyboard_follows_focus());
@@ -93,7 +94,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
             toml_restarts.insert(key);
         }
     }
-    assert_eq!(toml_keys.len(), 296);
+    assert_eq!(toml_keys.len(), 297);
 
     let generated_overrides: BTreeSet<&str> = super::super::catalog_gen::OVERRIDE_ALLOWED
         .iter()
@@ -104,7 +105,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
         super::super::catalog_gen::OVERRIDE_ALLOWED.len()
     );
     assert_eq!(generated_overrides, toml_overrides);
-    assert_eq!(generated_overrides.len(), 140);
+    assert_eq!(generated_overrides.len(), 141);
     for key in &generated_overrides {
         assert!(override_allowed(key), "{key}");
         assert!(!retired_name(key), "{key} is retired yet overridable");

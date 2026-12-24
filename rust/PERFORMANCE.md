@@ -6,6 +6,7 @@ This is the dated measurement record. For a guided comparison, start with the [p
 
 | Find a result | Recorded evidence |
 | --- | --- |
+| Hyperion output | [December 23, contributor observations](#december-23-2026-optional-hyperion-output-at-4k120-hdr) |
 | Nightjar PyroWave on Apple silicon | [December 16, contributor measurements on an M6 at 4K120](../client/docs/pyrowave-decode.md#apple-silicon-with-native-metal) · CPU, KosmicKrisp and native Metal across two client builds |
 | Each game frame sent once, as it arrives: frames held back, lost and repeated in ten replayed 60 fps sessions and in twenty runs on the RX 7900 XT, beside a second animated window, with hitches, at exactly 60 and 120 fps, 8.0.1 against the change | [December 22, each game frame once, as it arrives](#december-22-each-game-frame-once-as-it-arrives) |
 | AMF keyframe recovery while waiting for the next capture | [December 16, AMF output wakes](#december-16-amf-output-wakes) |
@@ -43,6 +44,43 @@ This is the dated measurement record. For a guided comparison, start with the [p
 | PyroWave encode overlap, send buffer, Nightjar receive path | [November 10, PyroWave at 1.4 Gbps](#november-10-pyrowave-at-14-gbps-to-a-780m-laptop) |
 | Temporal upscaler for Nightjar (SGSR 2 adaptation), not landed | [November 16, temporal upscaler](#november-16-a-temporal-upscaler-for-nightjar-measured-offline-not-landed) |
 | A capped path and a busy PC | [November 17, a capped path holds its learned rate](#november-17-a-capped-path-holds-its-learned-rate-and-a-busy-pc-is-not-the-network) |
+
+## December 23, 2026, optional Hyperion output at 4K120 HDR
+
+Contributor observations from a local 8.1.0 build based on `4b12d2ef`, before
+the PR's worker shutdown, reply handling and fence changes. These runs used
+the installed service. They do not satisfy the isolated development-host
+check. No stock build or separate desktop capture was measured.
+
+Three consecutive single runs of the FFXIV Evercold benchmark on Maximum,
+3840 × 2160, HDR, streamed to Nightjar at 120 Hz. The same build used
+D3D12 conversion and a per-device switch. The two enabled runs requested
+seven zones at up to 50 Hz. The first run is included.
+
+| Metric | On (1) | Off (2) | On (3) |
+| --- | ---: | ---: | ---: |
+| Benchmark score | 19,710 | 19,952 | 19,950 |
+| Benchmark average (fps) | 107.47 | 108.53 | 108.55 |
+| PresentMon (fps) | 113.04 | 115.43 | 115.44 |
+| Present interval p99 (ms) | 14.50 | 13.32 | 13.44 |
+| Intervals over 100 ms | 14 | 3 | 1 |
+| Mean encode (ms) | 3.632 | 3.602 | 3.592 |
+| Mean present to send (ms) | 3.886 | 3.823 | 3.819 |
+| Nightjar received (fps) | 113.64 | 115.43 | 115.41 |
+| Nightjar shown (fps) | 112.31 | 114.24 | 111.78 |
+| Reported packet loss (%) | 0 | 0 | 0 |
+
+PresentMon 2.6.1 counted positive intervals on the dominant game swap chain
+through the launcher score timestamp (one-second resolution), including stalls.
+Host values average periodic log windows after the first five seconds.
+Nightjar values average 379, 369 and 369 samples respectively. The launcher
+uses its own measurement window.
+
+Runs 2 and 3 differed by 0.01 fps in PresentMon and 2.46 fps in the opposite
+direction at the client display. Both enabled runs showed fewer frames per
+second on the client. One disabled run cannot separate run order and normal
+variation from lighting cost. Repeat on isolated release builds and investigate
+client pacing. These measurements do not establish end-to-end or lamp latency.
 
 ## December 22, each game frame once, as it arrives
 

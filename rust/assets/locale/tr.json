@@ -785,7 +785,9 @@
     "stream_tips": "Yayın ipuçları",
     "stream_tips_desc": "Görüntü kaybı olan birkaç yayından sonra başlangıç sayfası o cihaz için daha düşük bir bit hızı önerir. Siz seçmedikçe hiçbir şey değişmez.",
     "capture_gpu_priority": "Yakalama için yüksek GPU önceliği",
-    "capture_gpu_priority_desc": "Yakalama ve renk dönüştürme, GPU'yu tamamen kullanan bir oyunun önüne geçer. Hareketsiz bir masaüstü yayınlanırken GPU yoğunsa veya görüntü titriyorsa kapatın."
+    "capture_gpu_priority_desc": "Yakalama ve renk dönüştürme, GPU'yu tamamen kullanan bir oyunun önüne geçer. Hareketsiz bir masaüstü yayınlanırken GPU yoğunsa veya görüntü titriyorsa kapatın.",
+    "hyperion_output": "Işıkları Hyperion ile eşitle",
+    "hyperion_output_desc": "Ekranı tekrar yakalamadan ışıkları yayına uyarlar. D3D12 ile NVENC ve ek GPU süresi gerektirir."
   },
   "index": {
     "description": "Rubylight, Moonlight için kendi kendine barındırılan bir oyun akışı sunucusudur.",

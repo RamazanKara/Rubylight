@@ -785,7 +785,9 @@
     "stream_tips": "스트림 팁",
     "stream_tips_desc": "화면 손실이 있는 스트림이 몇 번 이어지면 시작 페이지에서 해당 기기에 더 낮은 비트레이트를 제안합니다. 선택하지 않으면 아무것도 바뀌지 않습니다.",
     "capture_gpu_priority": "캡처에 높은 GPU 우선순위 사용",
-    "capture_gpu_priority_desc": "GPU를 모두 사용하는 게임보다 캡처와 색상 변환을 먼저 처리합니다. 정지된 바탕 화면을 스트리밍할 때 GPU 사용량이 높거나 화면이 깜박이면 끄세요."
+    "capture_gpu_priority_desc": "GPU를 모두 사용하는 게임보다 캡처와 색상 변환을 먼저 처리합니다. 정지된 바탕 화면을 스트리밍할 때 GPU 사용량이 높거나 화면이 깜박이면 끄세요.",
+    "hyperion_output": "Hyperion으로 조명 동기화",
+    "hyperion_output_desc": "화면을 다시 캡처하지 않고 스트림에 맞춰 조명을 조절합니다. D3D12를 사용하는 NVENC가 필요하며 GPU 부하가 늘어납니다."
   },
   "index": {
     "description": "Rubylight은 Moonlight의 게임 스트리밍 프로그램입니다.",

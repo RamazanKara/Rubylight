@@ -455,6 +455,9 @@ pub(super) fn rebuild_encoder_now(
         allow_compute,
     ) {
         Ok(mut created) => {
+            if crate::stream::config::hyperion_enabled(runtime_config, s.launch.role) {
+                created.enable_hyperion();
+            }
             if created.compute_fell_back() {
                 compute_demotion.demote_sticky(Instant::now());
                 tracing::warn!(

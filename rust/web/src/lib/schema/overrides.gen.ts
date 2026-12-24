@@ -71,6 +71,7 @@ export const OVERRIDE_ALLOWED: readonly string[] = [
   'hevc_mode',
   'av1_mode',
   'capture',
+  'hyperion_output',
   'capture_window',
   'capture_window_exe',
   'capture_window_title',

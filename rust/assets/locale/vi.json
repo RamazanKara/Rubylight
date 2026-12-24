@@ -785,7 +785,9 @@
     "stream_tips": "Mẹo stream",
     "stream_tips_desc": "Sau vài lần stream bị mất hình ảnh, trang bắt đầu gợi ý tốc độ bit thấp hơn cho thiết bị đó. Không có gì thay đổi nếu bạn không chọn.",
     "capture_gpu_priority": "Ưu tiên GPU cao cho việc ghi hình",
-    "capture_gpu_priority_desc": "Việc ghi hình và chuyển đổi màu được xử lý trước trò chơi đang dùng hết GPU. Hãy tắt nếu GPU bận hoặc hình ảnh nhấp nháy khi truyền một màn hình nền đứng yên."
+    "capture_gpu_priority_desc": "Việc ghi hình và chuyển đổi màu được xử lý trước trò chơi đang dùng hết GPU. Hãy tắt nếu GPU bận hoặc hình ảnh nhấp nháy khi truyền một màn hình nền đứng yên.",
+    "hyperion_output": "Đồng bộ đèn với Hyperion",
+    "hyperion_output_desc": "Điều chỉnh đèn theo luồng mà không cần ghi hình màn hình lần nữa. Cần NVENC với D3D12 và thêm thời gian xử lý GPU."
   },
   "index": {
     "description": "Rubylight là một nền tảng phát trực tiếp game tự chủ cho Moonlight.",

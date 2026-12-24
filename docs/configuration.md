@@ -178,6 +178,12 @@ For the lowest end-to-end delay, pair **Lowest latency** here with the **Lowest 
 
 ## Capture and video
 
+### Sync lights with Hyperion
+
+In Settings → Picture → Capture, turn on **Sync lights with Hyperion** for NVENC streams using D3D12 conversion. To limit output to one paired device, leave the host switch off and enable it under Devices → Stream settings → Display. App overrides take precedence. Reconnect to apply.
+
+Run Hyperion locally with its JSON server accepting loopback connections on port 19444. Set up seven zones from the lower left up the left edge, across the top and down the right edge. Rubylight sends RGB values at up to 50 Hz on priority 110. A separate automation can control power. When the stream ends the priority expires. Unsupported paths keep streaming without light output.
+
 ### Graphics card and capture method
 
 **Graphics card** (`adapter_name`) lists all hardware GPUs reported by Windows DXGI, including GPUs with no attached monitor on hybrid systems. **Automatic** uses the GPU that owns the captured display. A GPU appearing in the list does not confirm encoder or codec support; that still depends on its hardware and driver. With a GPU selected, virtual displays are created to render on that GPU. WGC can capture a display that another GPU renders; Desktop Duplication cannot, so when it is the capture path in use and the display renders elsewhere (a physical monitor on the integrated GPU, or a driver that ignored the request), the stream captures and encodes on the display's GPU and the stream card says so.
@@ -1333,6 +1339,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Capture: Window capture area | `capture_window_frame` | `full` (Full window) | Capture the full window including borders, or only the inner client content. |
 | Capture: When app window closes | `capture_window_closed` | `display` (Show display) | Action when a captured app window closes for more than 5 seconds. The stream always ends when the process exits. |
 | Capture: Capture method | `capture` | `auto` (Automatic) | Automatic uses direct driver push on virtual displays and WGC on physical monitors (falling back to Desktop Duplication on stalled exclusive fullscreen). AMD Direct Capture (`amd`) reads Radeon output directly. |
+| Capture: Sync lights with Hyperion | `hyperion_output` | `false` | Match your lights to the stream without a second screen capture. Requires NVENC with D3D12 and uses extra GPU time. |
 | Capture: Target executable | `capture_window_exe` | empty | Restrict window capture to a specific executable name (such as game.exe). Leave empty to match any window launched by the app. |
 | Capture: Window title filter | `capture_window_title` | empty | Restrict window capture to windows whose title contains this text (case-insensitive). Leave empty to match any title. |
 | After a stream: On device disconnect | `dd_disconnect_behavior` | `restore` | Restore displays after the delay (`restore`) or keep the stream display active while paused (`keep_while_paused`). |

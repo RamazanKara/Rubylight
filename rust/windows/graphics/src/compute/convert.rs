@@ -367,6 +367,9 @@ impl Converter {
         let slot = self.slot;
         self.slot = (self.slot + 1) % SLOTS;
         self.compute.wait(self.slots[slot].last())?;
+        if let Some(zones) = &mut self.hue {
+            zones.poll(&self.compute);
+        }
         self.slots[slot].capture = None;
         self.reset_hdr_stats(slot);
         let (entry, block) = self.layout.menu_entry(self.packs_chroma, self.values[11]);
@@ -382,6 +385,7 @@ impl Converter {
             let convert = pipeline(&self.compute.device, &root, self.layout.shader_entry())?;
             self.yuv = Some((root, convert));
         }
+        let mut sampled = false;
         // SAFETY: The slot's last conversion has finished (waited above), so its constants and
         // views may be rewritten, and every view and barrier names a live resource on this device.
         unsafe {
@@ -461,6 +465,13 @@ impl Converter {
             )];
             list.ResourceBarrier(&barriers);
             drop_barriers(&mut barriers);
+            if let Some(zones) = &mut self.hue {
+                sampled = zones.record(
+                    list,
+                    self.constants.GetGPUVirtualAddress() + (slot * 256) as u64,
+                    table(0),
+                );
+            }
             list.Close()?;
         }
         // The slot's previous conversion has finished (waited above), so its
@@ -507,6 +518,9 @@ impl Converter {
             },
             || compute.execute(list).inspect_err(|_| compute.retire()),
         )?;
+        if sampled && let Some(zones) = &mut self.hue {
+            zones.submitted(fence);
+        }
         if let Some(upload_index) = pointer_upload_index {
             self.pointer_uploads.mark_submitted(upload_index, fence);
         }

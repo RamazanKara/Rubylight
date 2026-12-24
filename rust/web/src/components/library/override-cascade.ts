@@ -41,6 +41,7 @@ export const CASCADE_GROUPS: readonly CascadeGroup[] = [
       'dd_hdr_option',
       'dd_activate_virtual_display',
       'virtual_display_refresh',
+      'hyperion_output',
     ],
   },
   {

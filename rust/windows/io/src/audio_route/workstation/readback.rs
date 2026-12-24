@@ -1,7 +1,7 @@
 //! Check the exact original Windows playback inventory off the control pipe.
 //! A stalled scan cannot extend the previous observation. Endpoint and volume
 //! notifications invalidate the shared watch independently of this thread.
-use super::{ComGuard, PinCore, PinRefusal, Snapshot, read_snapshot};
+use super::{ComGuard, PinCore, PinRefusal, Retired, Snapshot, read_snapshot};
 use anyhow::{Context, Result, ensure};
 use std::sync::{
     Arc, Condvar, Mutex,
@@ -44,8 +44,8 @@ impl Progress {
         Ok(())
     }
 
-    fn retire(&self) {
-        self.events.store(1, Ordering::SeqCst);
+    fn retire(&self, cause: Retired) {
+        cause.set(&self.events);
         *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.changed.notify_all();
     }
@@ -97,7 +97,7 @@ struct Retire(Arc<Progress>);
 
 impl Drop for Retire {
     fn drop(&mut self) {
-        self.0.retire();
+        self.0.retire(Retired::Other);
     }
 }
 
@@ -147,8 +147,10 @@ impl Monitor {
 
     pub(super) fn check(&self) -> Result<()> {
         let result = self.progress.fresh(Instant::now, WAIT_LIMIT);
-        if result.is_err() || self.thread.is_finished() {
-            self.progress.retire();
+        let over = self.thread.is_finished();
+        if result.is_err() || over {
+            self.progress
+                .retire(if over { Retired::Other } else { Retired::Late });
             return Err(PinRefusal::Watch.into());
         }
         Ok(())
@@ -223,6 +225,30 @@ mod tests {
         p.events.store(1, Ordering::SeqCst);
         assert!(p.fresh(|| now + READBACK_AGE, Duration::ZERO).is_err());
         assert!(p.record(Instant::now()).is_err());
+    }
+
+    /// A PC too busy to look in time has changed nothing, and the log says which it was.
+    #[test]
+    fn a_look_that_is_late_is_told_apart_from_a_change() {
+        for over in [false, true] {
+            let progress = pending();
+            let (lifetime, stop) = mpsc::channel::<()>();
+            let monitor = Monitor {
+                progress: progress.clone(),
+                thread: std::thread::spawn(move || {
+                    if !over {
+                        let _ = stop.recv();
+                    }
+                }),
+                _lifetime: lifetime,
+            };
+            while over && !monitor.thread.is_finished() {
+                std::thread::yield_now();
+            }
+            assert!(monitor.check().is_err());
+            let cause = Retired::of(progress.events.load(Ordering::SeqCst));
+            assert_eq!(cause, if over { Retired::Other } else { Retired::Late });
+        }
     }
 
     #[test]

@@ -2,7 +2,9 @@
 //! One bit per endpoint scope and property category makes duplicate callbacks
 //! idempotent. No callback ID, key or property value is retained.
 
-use super::{ADAPTER, CONTAINER, FRIENDLY, PinRefusal, PlaybackCandidate, SilentProperties};
+use super::{
+    ADAPTER, CONTAINER, FRIENDLY, PinRefusal, PlaybackCandidate, Retired, SilentProperties,
+};
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use std::{
@@ -73,22 +75,28 @@ impl PlaybackProperties {
         Ok(())
     }
 
-    pub(super) fn listener(self, retire: super::Wake) -> super::PropertyWake {
+    pub(super) fn listener(self, events: Arc<AtomicU64>) -> super::PropertyWake {
         super::PropertyWake::observe(move |id, key| {
             // SAFETY: IMMNotificationClient borrows the ID for this callback.
-            if !unsafe { self.volume_default(id, key) } {
-                retire();
+            if let Some(cause) = unsafe { self.retires(id, key) } {
+                cause.set(&events);
             }
         })
     }
 
-    unsafe fn volume_default(&self, id: PCWSTR, key: &PROPERTYKEY) -> bool {
-        *key == VOLUME_APO_DEFAULT
-            && !id.is_null()
+    /// Only the start of the key is kept, which names a documented setting. No value is read.
+    /// SAFETY: id is null or a Windows callback's live NUL-terminated ID.
+    unsafe fn retires(&self, id: PCWSTR, key: &PROPERTYKEY) -> Option<Retired> {
+        let pinned = !id.is_null()
             && self.0.get().is_some_and(|pinned| {
                 // SAFETY: non-null, live notification string supplied by the caller.
                 matches!(unsafe { endpoint_scope(pinned, id) }, Scope::Pinned)
-            })
+            });
+        match pinned {
+            true if *key == VOLUME_APO_DEFAULT => None,
+            true => Some(Retired::Speakers(key.fmtid.data1)),
+            false => Some(Retired::Other),
+        }
     }
 }
 
@@ -418,13 +426,17 @@ mod tests {
     fn only_the_bound_output_default_volume_property_uses_the_control_watch() {
         let active = PlaybackProperties::default();
         let id = w!("render");
+        let other = Some(Retired::Other);
         // SAFETY: the two strings are static. A null ID must be rejected.
         unsafe {
-            assert!(!active.volume_default(id, &VOLUME_APO_DEFAULT));
+            assert_eq!(active.retires(id, &VOLUME_APO_DEFAULT), other);
             active.bind("RENDER").unwrap();
-            assert!(active.volume_default(id, &VOLUME_APO_DEFAULT));
-            assert!(!active.volume_default(PCWSTR::null(), &VOLUME_APO_DEFAULT));
-            assert!(!active.volume_default(w!("other"), &VOLUME_APO_DEFAULT));
+            assert_eq!(active.retires(id, &VOLUME_APO_DEFAULT), None);
+            for elsewhere in [PCWSTR::null(), w!("other"), w!("render2"), w!("")] {
+                for key in [VOLUME_APO_DEFAULT, FRIENDLY, PROPERTYKEY::default()] {
+                    assert_eq!(active.retires(elsewhere, &key), other);
+                }
+            }
             for key in [
                 FRIENDLY,
                 CONTAINER,
@@ -437,7 +449,8 @@ mod tests {
                     ..VOLUME_APO_DEFAULT
                 },
             ] {
-                assert!(!active.volume_default(id, &key));
+                let own = Some(Retired::Speakers(key.fmtid.data1));
+                assert_eq!(active.retires(id, &key), own);
             }
         }
         assert!(active.bind("other").is_err());

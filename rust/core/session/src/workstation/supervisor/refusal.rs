@@ -107,6 +107,11 @@ codes! {
         PlaybackShared = "playback_shared",
         PlaybackChanged = "playback_changed",
         PlaybackWatch = "playback_watch",
+        /// Windows wrote a setting of the PC's virtual speakers themselves. The number is how
+        /// the setting's key begins, or 0 for their volume.
+        PlaybackSetting = "playback_setting",
+        /// No look at the PC's sound devices was done in time. None has to be different.
+        PlaybackLate = "playback_late",
         OpenTimeout = "open_timeout",
         /// The desktop thread ended without an answer.
         DesktopThread = "desktop_thread",
@@ -176,6 +181,20 @@ impl InputStop {
     /// The pointer isn't over the window. The window itself can be fine.
     pub const fn is_beside(self) -> bool {
         matches!(self, Self::PointerOutside | Self::PointerCovered)
+    }
+}
+
+impl Refusal {
+    /// Only the PC's own virtual speakers stirred, or the look at the sound devices came too
+    /// late. After a restart Windows writes a setting of them when they are opened for the first
+    /// time, so this says nothing about the next opening. Every other device and every default
+    /// that changed does.
+    pub(super) fn can_pass_next_time(self) -> bool {
+        self.reason == RefusalReason::OwnerPlayback
+            && matches!(
+                self.step,
+                Some(RefusalStep::PlaybackSetting | RefusalStep::PlaybackLate)
+            )
     }
 }
 

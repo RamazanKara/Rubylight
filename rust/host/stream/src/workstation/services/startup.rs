@@ -816,16 +816,26 @@ fn install(
     if !live(h) {
         return Err(DISABLED.into());
     }
-    journal.prepare(1, vec![desktop(1)]).map_err(|_| RECOVER)?;
-    h.work_setup.asked.store(true, Ordering::Release);
-    let proof = measure(&mut check, &services);
+    let mut generation = 1;
+    let (proof, closed, restored) = loop {
+        journal.prepare(1, vec![desktop(1)]).map_err(|_| RECOVER)?;
+        h.work_setup.asked.store(true, Ordering::Release);
+        let proof = measure(&mut check, &services, generation);
+        let closed = check.end(generation).is_ok();
+        // Always perform the independent ownership check, even on a failed
+        // helper acknowledgement. An uncertain desktop remains journalled.
+        let restored = journal.unwind(0, &services).is_ok();
+        // The first sound of a PC that has just started can stir its virtual speakers a
+        // moment after the opening, which repeats itself only until then.
+        if proof.is_ok() || !closed || !restored || !check.opens_once_more() {
+            break (proof, closed, restored);
+        }
+        tracing::warn!("Work startup measurement begins once more");
+        generation += 1;
+    };
     let unopened = check.unopened_applications().to_vec();
-    let closed = check.end(1);
     drop(check);
-    // Always perform the independent ownership check, even on a failed
-    // helper acknowledgement. An uncertain desktop remains journalled.
-    let restored = journal.unwind(0, &services);
-    let proof = measurement_result(proof, closed.is_ok(), restored.is_ok())?;
+    let proof = measurement_result(proof, closed, restored)?;
     policy.check_runnable(services.capabilities().desktop_presentation).map_err(|_| "Windows could not verify isolated full desktop capture. Check the child display, WGC and hardware encoder in Setup.")?;
     if !live(h) || provisioning(h)? != policy {
         return Err(DISABLED.into());
@@ -953,7 +963,11 @@ fn measurement_result<T>(
     Ok(proof)
 }
 
-fn measure(d: &mut impl ChildDesktop, services: &WindowsServices) -> Result<IsolationEvidence> {
+fn measure(
+    d: &mut impl ChildDesktop,
+    services: &WindowsServices,
+    generation: u64,
+) -> Result<IsolationEvidence> {
     let started = Instant::now();
     let step = |stage: &'static str| {
         tracing::warn!(
@@ -964,7 +978,7 @@ fn measure(d: &mut impl ChildDesktop, services: &WindowsServices) -> Result<Isol
         Unavailable
     };
     let link = &services.worker;
-    let pair = d.connect(1).inspect_err(|err| {
+    let pair = d.connect(generation).inspect_err(|err| {
         tracing::warn!(
             stage = "connect_err",
             reason = RefusalReason::from_error(err)
@@ -975,16 +989,18 @@ fn measure(d: &mut impl ChildDesktop, services: &WindowsServices) -> Result<Isol
         );
     })?;
     let pin = d
-        .pinned_worker(1)
+        .pinned_worker(generation)
         .map_err(|_| step("pin_err"))?
         .ok_or_else(|| step("pin_missing"))?;
     let session = ProviderSession {
-        generation: 1,
+        generation,
         identity: pin.target.clone(),
     };
     let first = link.observe(&session).map_err(|_| step("observe1_err"))?;
-    require(first.session == pin && d.recheck(1).map_err(|_| step("recheck1_err"))? == pair)
-        .map_err(|_| step("session_mismatch1"))?;
+    require(
+        first.session == pin && d.recheck(generation).map_err(|_| step("recheck1_err"))? == pair,
+    )
+    .map_err(|_| step("session_mismatch1"))?;
     let verified = first.verify().map_err(|_| step("verify_err"))?;
     let probe = link
         .call(
@@ -1005,8 +1021,11 @@ fn measure(d: &mut impl ChildDesktop, services: &WindowsServices) -> Result<Isol
         .revalidate(&next)
         .map_err(|_| step("revalidate_err"))?;
     require(
-        d.recheck(1).map_err(|_| step("recheck2_err"))? == pair
-            && d.pinned_worker(1).map_err(|_| step("pin2_err"))?.as_ref() == Some(&pin),
+        d.recheck(generation).map_err(|_| step("recheck2_err"))? == pair
+            && d.pinned_worker(generation)
+                .map_err(|_| step("pin2_err"))?
+                .as_ref()
+                == Some(&pin),
     )
     .map_err(|_| step("session_mismatch2"))?;
     Ok(next)

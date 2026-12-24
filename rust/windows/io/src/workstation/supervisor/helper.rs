@@ -738,7 +738,10 @@ impl HelperPlatform for Windows {
     fn check_peer(&self, peer: &WorkerPeer) -> ProviderResult<()> {
         let last = self.peer_checked.take();
         if let Some(pin) = self.speakers()? {
-            private(pin.check_feed())?;
+            pin.check_feed().map_err(|error| {
+                crate::workstation::refusal::classify(&error, RefusalReason::OwnerPlayback)
+                    .into_error()
+            })?;
         }
         let started = Instant::now();
         if readback_due(last, started) {

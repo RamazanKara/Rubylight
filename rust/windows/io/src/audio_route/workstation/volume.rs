@@ -1,7 +1,7 @@
 //! Track the actual controls on the console's dedicated virtual speaker.
 //! A driver's default-volume property is distinct from a live control change.
 
-use super::{PinRefusal, policy};
+use super::{PinRefusal, Retired, policy};
 use anyhow::{Result, ensure};
 use std::sync::{
     Arc,
@@ -28,7 +28,7 @@ impl IAudioEndpointVolumeCallback_Impl for Listener_Impl {
     fn OnNotify(&self, _: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> windows::core::Result<()> {
         // A brief change followed by a restore must still retire every
         // speaker binding. Never issue a COM query on a callback thread.
-        self.0.store(1, Ordering::SeqCst);
+        Retired::Speakers(0).set(&self.0);
         Ok(())
     }
 }

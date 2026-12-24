@@ -26,8 +26,12 @@ use super::{
     notify::{EndpointWatch, NotifyFilter, PropertyWake, Wake},
     policy, steam_microphone,
 };
-use crate::os_helpers::ComGuard;
+use crate::{
+    os_helpers::ComGuard,
+    workstation::refusal::{Number, at},
+};
 use anyhow::{Context, Result, bail, ensure};
+use butterpollo_session::workstation::supervisor::RefusalStep;
 use serde::Serialize;
 use std::{
     cell::RefCell,
@@ -256,6 +260,53 @@ impl SilentProperties {
     }
 }
 
+/// Why a watch is over. It is kept in the one number that all its bindings read: anything
+/// but 0 ends them for good, and the first cause stays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Retired {
+    /// Another sound device, a default, or something nobody can name.
+    Other,
+    /// No look at the sound devices was done in time. None of them has to be different.
+    Late,
+    /// Windows wrote a setting of the watched speakers themselves. The number is how the
+    /// setting's key begins, or 0 for their volume.
+    Speakers(u32),
+}
+
+impl Retired {
+    const SPEAKERS: u64 = 1 << 32;
+
+    fn set(self, events: &AtomicU64) {
+        let cause = match self {
+            Self::Other => 1,
+            Self::Late => 2,
+            Self::Speakers(key) => Self::SPEAKERS | u64::from(key),
+        };
+        let _ = events.compare_exchange(0, cause, Ordering::SeqCst, Ordering::SeqCst);
+    }
+
+    fn of(events: u64) -> Self {
+        match events {
+            2 => Self::Late,
+            Self::SPEAKERS.. => Self::Speakers(events as u32),
+            _ => Self::Other,
+        }
+    }
+
+    fn into_error(self) -> anyhow::Error {
+        let (step, number) = match self {
+            Self::Other => (RefusalStep::PlaybackChanged, None),
+            Self::Late => (RefusalStep::PlaybackLate, None),
+            Self::Speakers(key) => (RefusalStep::PlaybackSetting, Some(Number(key as i32))),
+        };
+        let error = at(step, "virtual speaker binding retired");
+        match number {
+            Some(number) => error.context(number),
+            None => error,
+        }
+    }
+}
+
 enum WatchPurpose {
     Strict,
     Playback(properties::PlaybackProperties),
@@ -271,7 +322,7 @@ impl TopologyWatch {
         let _com = ComGuard::new().context(PinRefusal::Com)?;
         let events = Arc::new(AtomicU64::new(0));
         let wake_events = Arc::clone(&events);
-        let retire: Wake = Arc::new(move || wake_events.store(1, Ordering::SeqCst));
+        let retire: Wake = Arc::new(move || Retired::Other.set(&wake_events));
         let mut silence = None;
         let watch = match purpose {
             WatchPurpose::SilenceTest => {
@@ -280,7 +331,7 @@ impl TopologyWatch {
                 EndpointWatch::diagnostic(retire.clone(), retire, silent.listener(events.clone()))
             }
             WatchPurpose::Playback(pin) => {
-                EndpointWatch::diagnostic(retire.clone(), retire.clone(), pin.listener(retire))
+                EndpointWatch::diagnostic(retire.clone(), retire, pin.listener(events.clone()))
             }
             WatchPurpose::Strict => EndpointWatch::new_filtered(retire, NotifyFilter::All),
         }
@@ -366,22 +417,26 @@ pub(crate) struct SpeakerBinding {
 
 impl SpeakerBinding {
     pub(crate) fn checked_id(&self) -> Result<&str> {
-        ensure!(
-            self.events
-                .upgrade()
-                .is_some_and(|events| events.load(Ordering::SeqCst) == 0)
-                && self.diagnostic.as_ref().is_none_or(|weak| {
-                    weak.upgrade().is_some_and(|watch| watch.binding_live())
-                }),
-            "virtual speaker binding retired"
-        );
+        // A watch that is gone altogether has no cause of its own.
+        let events = self
+            .events
+            .upgrade()
+            .map_or(1, |events| events.load(Ordering::SeqCst));
+        let live = events == 0
+            && self
+                .diagnostic
+                .as_ref()
+                .is_none_or(|weak| weak.upgrade().is_some_and(|watch| watch.binding_live()));
+        if !live {
+            return Err(Retired::of(events).into_error());
+        }
         Ok(&self.id)
     }
 }
 
 impl Drop for PlaybackCandidate {
     fn drop(&mut self) {
-        self.0.watch.events.store(1, Ordering::SeqCst);
+        Retired::Other.set(&self.0.watch.events);
     }
 }
 
@@ -461,7 +516,7 @@ impl PlaybackCandidate {
     pub fn recheck(&self) -> Result<()> {
         let result = self.0.recheck();
         if result.is_err() {
-            self.0.watch.events.store(1, Ordering::SeqCst);
+            Retired::Other.set(&self.0.watch.events);
         }
         result
     }
@@ -486,11 +541,10 @@ impl PlaybackCandidate {
                 .recheck()?;
             pin.watch.check()
         };
-        let result = check();
-        if result.is_err() {
-            pin.watch.events.store(1, Ordering::SeqCst);
-        }
-        result
+        check().map_err(|_| {
+            Retired::Other.set(&pin.watch.events);
+            Retired::of(pin.watch.events.load(Ordering::SeqCst)).into_error()
+        })
     }
 
     /// Compare a locally enumerated Core Audio endpoint without exporting
@@ -1199,6 +1253,44 @@ mod tests {
             0
         );
         assert_eq!(classify(false, &endpoints, &known, &wave).known_virtual, 0);
+    }
+
+    /// Only a change of the watched speakers themselves may let an opening be repeated, and
+    /// the watch keeps what ended it first.
+    #[test]
+    fn a_binding_says_what_ended_it_first() {
+        use crate::workstation::refusal::classify;
+        use butterpollo_session::workstation::supervisor::RefusalReason::OwnerPlayback;
+        for (cause, step, status) in [
+            (Retired::Other, RefusalStep::PlaybackChanged, None),
+            (Retired::Late, RefusalStep::PlaybackLate, None),
+            (Retired::Speakers(0), RefusalStep::PlaybackSetting, Some(0)),
+            (
+                Retired::Speakers(0x9855_c4cd),
+                RefusalStep::PlaybackSetting,
+                Some(0x9855_c4cd_u32 as i32),
+            ),
+        ] {
+            let events = Arc::new(AtomicU64::new(0));
+            let binding = SpeakerBinding {
+                id: RENDER_VIRTUAL_ID.into(),
+                events: Arc::downgrade(&events),
+                diagnostic: None,
+            };
+            cause.set(&events);
+            for later in [Retired::Other, Retired::Late, Retired::Speakers(7)] {
+                later.set(&events);
+            }
+            assert_eq!(Retired::of(events.load(Ordering::SeqCst)), cause);
+            let refusal = classify(&binding.checked_id().unwrap_err(), OwnerPlayback);
+            assert_eq!(
+                (refusal.reason, refusal.step, refusal.status),
+                (OwnerPlayback, Some(step), status)
+            );
+            drop(events);
+            let gone = classify(&binding.checked_id().unwrap_err(), OwnerPlayback);
+            assert_eq!(gone.step, Some(RefusalStep::PlaybackChanged));
+        }
     }
 
     #[test]

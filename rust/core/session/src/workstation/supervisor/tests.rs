@@ -297,6 +297,12 @@ struct State {
     /// Windows still shows the session.
     open: Cell<bool>,
     open_error: Cell<Option<ProviderError>>,
+    /// How many of the owner's next checks find that a sound device stirred, and what about it.
+    stirs: Cell<u32>,
+    stirred: Cell<Option<Refusal>>,
+    /// Whether that check says so itself. Else only the End does, after the sign-out.
+    named: Cell<bool>,
+    over: Cell<bool>,
     verifies: Cell<usize>,
     account: Cell<Option<&'static str>>,
     /// The session that is due.
@@ -378,6 +384,20 @@ impl Channel for Handle {
                 _ => panic!("unexpected operation"),
             };
             state.event(step)?;
+            if step == "parent_check" && state.stirs.get() != 0 {
+                state.stirs.set(state.stirs.get() - 1);
+                state.over.set(true);
+                return Err(match state.stirred.get() {
+                    Some(why) if state.named.get() => why.into_error(),
+                    _ => ProviderError::Unavailable,
+                });
+            }
+            if step == "end" && state.over.take() {
+                return Err(state
+                    .stirred
+                    .get()
+                    .map_or(ProviderError::Unavailable, Refusal::into_error));
+            }
             if step == "open"
                 && let Some(error) = state.open_error.take()
             {
@@ -675,6 +695,138 @@ fn partial_start_can_only_roll_back_owned_resources() {
             !matches!(fail, "owner" | "open" | "worker")
         );
     }
+}
+
+fn speakers(step: RefusalStep) -> Refusal {
+    Refusal {
+        status: Some(0x1234),
+        ..RefusalReason::OwnerPlayback.at(step)
+    }
+}
+
+fn opens(s: &State) -> usize {
+    s.events.borrow().iter().filter(|e| **e == "open").count()
+}
+
+#[test]
+fn a_session_whose_virtual_speakers_stirred_is_closed_and_opened_once_more() {
+    for step in [RefusalStep::PlaybackSetting, RefusalStep::PlaybackLate] {
+        for named in [false, true] {
+            let (mut d, s) = fixture();
+            s.stirs.set(1);
+            s.stirred.set(Some(speakers(step)));
+            s.named.set(named);
+            assert_eq!(d.connect(4), Ok(PAIR), "{step} {named}");
+            assert_eq!(opens(&s), 2);
+            let first = s
+                .events
+                .borrow()
+                .iter()
+                .position(|e| *e == "closed")
+                .unwrap();
+            let second = s
+                .events
+                .borrow()
+                .iter()
+                .rposition(|e| *e == "owner")
+                .unwrap();
+            assert!(
+                first < second,
+                "the first is proven closed before the second opens"
+            );
+            assert!(!d.opens_once_more(), "nothing is left to repeat");
+            d.recheck(4).unwrap();
+            d.end(4).unwrap();
+        }
+    }
+}
+
+#[test]
+fn speakers_that_stir_again_end_the_opening_with_their_reason_and_no_third_try() {
+    for named in [false, true] {
+        let (mut d, s) = fixture();
+        let why = speakers(RefusalStep::PlaybackSetting);
+        s.stirs.set(9);
+        s.stirred.set(Some(why));
+        s.named.set(named);
+        assert_eq!(d.connect(4), Err(why.into_error()));
+        assert_eq!(opens(&s), 2);
+        assert!(!d.opens_once_more());
+        d.end(4).unwrap();
+        // The next session is another matter, with a repeat of its own.
+        s.stirs.set(1);
+        s.generation.set(5);
+        assert_eq!(d.connect(5), Ok(PAIR));
+        assert_eq!(opens(&s), 4);
+    }
+}
+
+#[test]
+fn nothing_opens_beside_a_session_that_windows_still_shows() {
+    for named in [false, true] {
+        let (mut d, s) = fixture();
+        let why = speakers(RefusalStep::PlaybackSetting);
+        s.stirs.set(1);
+        s.stirred.set(Some(why));
+        s.named.set(named);
+        s.open.set(true);
+        assert_eq!(d.connect(4), Err(why.into_error()));
+        assert_eq!(opens(&s), 1);
+        assert!(d.connect(5).is_err());
+        assert!(d.end(4).is_err());
+        assert_eq!(opens(&s), 1);
+        s.open.set(false);
+        d.end(4).unwrap();
+        s.generation.set(5);
+        assert_eq!(d.connect(5), Ok(PAIR));
+    }
+}
+
+#[test]
+fn another_device_or_reason_ends_the_opening_at_the_first_try() {
+    use RefusalReason::*;
+    use RefusalStep::*;
+    for why in [
+        Some(speakers(PlaybackChanged)),
+        Some(speakers(PlaybackDefault)),
+        Some(speakers(PlaybackMissing)),
+        Some(speakers(PlaybackWatch)),
+        Some(OwnerPlayback.into()),
+        Some(OwnerIdentity.at(PlaybackSetting)),
+        Some(ChildAudio.at(PlaybackSetting)),
+        None,
+    ] {
+        for named in [false, true] {
+            let (mut d, s) = fixture();
+            s.stirs.set(1);
+            s.stirred.set(why);
+            s.named.set(named);
+            assert!(d.connect(4).is_err(), "{why:?}");
+            d.end(4).unwrap();
+            assert_eq!(opens(&s), 1, "{why:?}");
+            assert!(!d.opens_once_more(), "{why:?}");
+        }
+    }
+}
+
+#[test]
+fn speakers_that_stir_in_an_open_session_end_it_and_only_the_check_opens_another() {
+    let (mut d, s) = fixture();
+    d.connect(4).unwrap();
+    s.stirs.set(1);
+    s.stirred.set(Some(speakers(RefusalStep::PlaybackSetting)));
+    assert!(d.recheck(4).is_err());
+    assert!(d.recheck(4).is_err());
+    d.end(4).unwrap();
+    assert_eq!(opens(&s), 1);
+    // The check of the setup asks for its one repeat, which then has none of its own.
+    assert!(d.opens_once_more());
+    s.stirs.set(9);
+    s.generation.set(5);
+    assert!(d.connect(5).is_err());
+    assert_eq!(opens(&s), 2);
+    d.end(5).unwrap();
+    assert!(!d.opens_once_more());
 }
 
 #[test]

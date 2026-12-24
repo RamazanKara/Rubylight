@@ -516,6 +516,8 @@ pub struct SupervisedDesktop<L: Launcher> {
     repeated: bool,
     /// The next opening is that repeat, see [`Self::opens_once_more`].
     carried: bool,
+    /// Whoever opens a session decides about the repeat, see [`Self::leave_the_repeat`].
+    left: bool,
     generation: u64,
     owner: Option<Link<L::Handle>>,
     worker: Option<Link<L::Handle>>,
@@ -534,6 +536,7 @@ impl<L: Launcher> SupervisedDesktop<L> {
             last_word: None,
             repeated: false,
             carried: false,
+            left: false,
             generation: 0,
             owner: None,
             worker: None,
@@ -544,9 +547,14 @@ impl<L: Launcher> SupervisedDesktop<L> {
         }
     }
 
+    /// For a check that looks around before each of its sessions: [`ChildDesktop::connect`] then
+    /// opens none by itself once more and leaves that to [`Self::opens_once_more`].
+    pub fn leave_the_repeat(&mut self) {
+        self.left = true;
+    }
+
     /// For a check that opens a session only to end it, after that end: whether the PC's virtual
-    /// speakers alone spoiled it, a moment after [`ChildDesktop::connect`] had answered. The next
-    /// opening then counts as the one repeat.
+    /// speakers alone spoiled it. The next opening then counts as the one repeat.
     pub fn opens_once_more(&mut self) -> bool {
         self.carried = !self.repeated && self.last_word.is_some_and(|why| why.can_pass_next_time());
         self.repeated |= self.carried;
@@ -797,8 +805,9 @@ impl<L: Launcher> ChildDesktop for SupervisedDesktop<L> {
             else {
                 return Err(error);
             };
+            self.last_word = Some(why);
             // Nothing opens beside a session that Windows still shows.
-            let again = ended.is_ok() && !std::mem::replace(&mut self.repeated, true);
+            let again = ended.is_ok() && !self.left && !std::mem::replace(&mut self.repeated, true);
             tracing::warn!(
                 step = why.step.map(RefusalStep::code),
                 status = why.status,

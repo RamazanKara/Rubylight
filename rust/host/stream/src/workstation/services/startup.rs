@@ -542,9 +542,11 @@ fn check_for_whoever_signs_in(h: &Shared, mut guard: Checking, mut check: u64, p
 /// runs on it. `None` once `check` is no longer the last one, or the host ends.
 fn after_sign_in(h: &Shared, check: u64, pc: &Pc) -> Option<Checking> {
     let (mut who, mut looks) = (None, 0);
+    // The setup may also want the person to sign out first, which ends this host.
+    let over = || !is_last(h, check) || h.work_setup.sign_out.load(Ordering::Acquire);
     loop {
         std::thread::sleep(pc.look);
-        if !is_last(h, check) {
+        if over() {
             return None;
         }
         // Another person, a lock or a sign-out starts the count anew.
@@ -564,7 +566,7 @@ fn after_sign_in(h: &Shared, check: u64, pc: &Pc) -> Option<Checking> {
         let Ok(guard) = claim_setup(h, None) else {
             continue;
         };
-        if !is_last(h, check) {
+        if over() {
             return None;
         }
         if nothing_runs(h).is_some() {
@@ -578,12 +580,41 @@ fn after_sign_in(h: &Shared, check: u64, pc: &Pc) -> Option<Checking> {
 fn nothing_runs(h: &Shared) -> Option<std::sync::MutexGuard<'_, ()>> {
     let gate = h.launch_transition.try_lock().ok()?;
     let work = h.work_runtime.get().is_some_and(|work| work.is_busy());
-    // Work is the last thing it asks about, so nothing else hides behind that answer.
+    // Only an update being installed is asked about after Work, and none was when the setup was
+    // claimed. Nothing else hides behind that answer.
     let free = matches!(
         crate::power_action::busy_beside_gate(h),
         None | Some(butterpollo_session::power_action::Busy::Work)
     );
     (free && !work).then_some(gate)
+}
+
+/// Runs the check's session, and once more if it says so. Whatever has begun since the check
+/// did, or during its first session, goes before a check that nobody asked for. Its session gets
+/// the gate and keeps it until it says that it opens, which is where every other check stands
+/// beside a stream too.
+fn in_turn<T>(
+    h: &Shared,
+    by_itself: bool,
+    mut session: impl FnMut(
+        u64,
+        Option<std::sync::MutexGuard<'_, ()>>,
+    ) -> std::result::Result<(T, bool), Stopped>,
+) -> std::result::Result<T, Stopped> {
+    let mut generation = 1;
+    loop {
+        let gate = if by_itself {
+            Some(nothing_runs(h).ok_or(GAVE_WAY)?)
+        } else {
+            None
+        };
+        let (found, again) = session(generation, gate)?;
+        if !again {
+            return Ok(found);
+        }
+        tracing::warn!("Work startup measurement begins once more");
+        generation += 1;
+    }
 }
 
 fn begin(h: &Shared) -> u64 {
@@ -923,33 +954,23 @@ fn install(
         needs_one,
     )
     .map_err(|_| CONFIG)?;
+    check.leave_the_repeat();
     if !live(h) {
         return Err(DISABLED.into());
     }
-    // Whatever has begun since the check did goes first. Kept until the check says that it opens
-    // a session, which is where every other check stands beside a stream too.
-    let mut gate = None;
-    if by_itself {
-        gate = Some(nothing_runs(h).ok_or(GAVE_WAY)?);
-    }
-    let mut generation = 1;
-    let (proof, closed, restored) = loop {
+    let (proof, closed, restored) = in_turn(h, by_itself, |generation, gate| {
         journal.prepare(1, vec![desktop(1)]).map_err(|_| RECOVER)?;
         h.work_setup.asked.store(true, Ordering::Release);
-        drop(gate.take());
+        drop(gate);
         let proof = measure(&mut check, &services, generation);
         let closed = check.end(generation).is_ok();
         // Always perform the independent ownership check, even on a failed
         // helper acknowledgement. An uncertain desktop remains journalled.
         let restored = journal.unwind(0, &services).is_ok();
-        // The first sound of a PC that has just started can stir its virtual speakers a
-        // moment after the opening, which repeats itself only until then.
-        if proof.is_ok() || !closed || !restored || !check.opens_once_more() {
-            break (proof, closed, restored);
-        }
-        tracing::warn!("Work startup measurement begins once more");
-        generation += 1;
-    };
+        // The first sound of a PC that has just started can stir its virtual speakers.
+        let again = proof.is_err() && closed && restored && check.opens_once_more();
+        Ok(((proof, closed, restored), again))
+    })?;
     let unopened = check.unopened_applications().to_vec();
     drop(check);
     let proof = measurement_result(proof, closed, restored)?;
@@ -1884,7 +1905,13 @@ mod tests {
 
     #[test]
     fn a_wait_ends_with_another_check_or_the_host() {
-        for end in ["check again", "work turned off", "stop", "restart"] {
+        for end in [
+            "check again",
+            "work turned off",
+            "stop",
+            "restart",
+            "sign out first",
+        ] {
             let fixture = crate::state::test_support::Fixture::new();
             let host = &fixture.host;
             let script = [at_least(5, NOBODY), at_least(1, person(7))];
@@ -1895,6 +1922,7 @@ mod tests {
                 match end {
                     "stop" => host.stop.store(true, Ordering::Release),
                     "restart" => host.restart.store(true, Ordering::Release),
+                    "sign out first" => host.work_setup.sign_out.store(true, Ordering::Release),
                     _ => {
                         let guard = claim_setup(host, None).ok().unwrap();
                         let check = begin(host);
@@ -1964,6 +1992,39 @@ mod tests {
         let gate = nothing_runs(host).unwrap();
         assert!(host.launch_transition.try_lock().is_err());
         drop(gate);
+    }
+
+    #[test]
+    fn whatever_begins_during_the_first_session_goes_before_the_second() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        let game = host.apps.read().unwrap()[0].clone();
+        let _setup = claim_setup(host, None).ok().unwrap();
+        for by_itself in [true, false] {
+            for (begins, again) in [(false, false), (false, true), (true, false), (true, true)] {
+                *host.current_app.lock().unwrap() = None;
+                let mut sessions = Vec::new();
+                let result = in_turn(host, by_itself, |generation, gate| {
+                    // Nothing can start until the check says that it opens this session.
+                    assert_eq!(gate.is_some(), by_itself);
+                    assert_eq!(host.launch_transition.try_lock().is_err(), by_itself);
+                    drop(gate);
+                    sessions.push(generation);
+                    if begins {
+                        *host.current_app.lock().unwrap() = Some(
+                            crate::process::RunningApp::with_environment(&game, Default::default())
+                                .unwrap(),
+                        );
+                    }
+                    Ok((generation, again && generation == 1))
+                });
+                let gives_way = by_itself && begins && again;
+                let last = if again && !gives_way { 2 } else { 1 };
+                assert_eq!(sessions, (1..=last).collect::<Vec<_>>());
+                assert_eq!(result, if gives_way { Err(GAVE_WAY) } else { Ok(last) });
+                assert!(host.launch_transition.try_lock().is_ok());
+            }
+        }
     }
 
     /// The PC's host starts at its sign-in screen. Without Work set up nothing waits there.

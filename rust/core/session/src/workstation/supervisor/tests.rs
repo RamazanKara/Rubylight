@@ -829,6 +829,31 @@ fn speakers_that_stir_in_an_open_session_end_it_and_only_the_check_opens_another
     assert!(!d.opens_once_more());
 }
 
+/// The setup's check looks for a stream or game before each session, so none opens unasked.
+#[test]
+fn an_opening_leaves_its_repeat_to_a_check_that_looks_around_first() {
+    for named in [false, true] {
+        let (mut d, s) = fixture();
+        d.leave_the_repeat();
+        s.stirs.set(9);
+        s.stirred.set(Some(speakers(RefusalStep::PlaybackSetting)));
+        s.named.set(named);
+        for (generation, repeats) in [(4, true), (5, false)] {
+            s.generation.set(generation);
+            assert!(d.connect(generation).is_err());
+            assert_eq!(opens(&s), generation as usize - 3, "one for each time");
+            d.end(generation).unwrap();
+            assert_eq!(d.opens_once_more(), repeats, "{named}");
+        }
+        // Nor after another reason.
+        s.generation.set(6);
+        s.stirred.set(Some(speakers(RefusalStep::PlaybackChanged)));
+        assert!(d.connect(6).is_err());
+        d.end(6).unwrap();
+        assert!(!d.opens_once_more());
+    }
+}
+
 #[test]
 fn replacement_lost_checks_or_stale_replies_permanently_fence_the_generation() {
     for fail in [

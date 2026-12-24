@@ -29,6 +29,7 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 ##### Workstation
 - **Workstation Mode and games in the background start on PCs with Modern Standby,** which many laptops have ([#364](https://github.com/RamazanKara/Rubylight/issues/364)). They used to stop right after the sign-in. The PC also has ten seconds instead of two to finish it.
+- **Work and games in the background are ready by themselves after a restart of the PC.** Rubylight checks Work about ten seconds after you sign in to Windows with your password, as soon as nothing streams or plays. Until now, you had to open **Workstations** and select **Check again** after every restart.
 - **You can go on working when the pointer leaves the program on Work's full desktop.** Moving it over a title bar, the taskbar or another window could end your input. Text can be marked beyond the edge of the window, and a click beside the program does nothing.
 - **Long drop-down lists scroll with the mouse on Work's full desktop.** A press on the arrow of such a list's scroll bar could end your input.
 - **Work is still there after the PC slept,** and it no longer ends when a busy PC is slow to release a key.

@@ -694,7 +694,7 @@
     "nvenc_realtime_hags_desc": "Keeps the host at realtime GPU priority while hardware-accelerated GPU scheduling is on, so NVENC keeps up with a game that fills the GPU.",
     "amd_realtime_gpu_priority": "Realtime GPU priority",
     "amd_realtime_gpu_priority_desc": "Request realtime WDDM process priority and global-realtime D3D12/Vulkan queues on AMD GPUs. Off by default (high priority).",
-    "virtual_display_d3d12": "D3D12 copy queue for virtual displays",
+    "virtual_display_d3d12": "D3D12 for virtual displays",
     "virtual_display_d3d12_desc": "Keeps a stream smoother while a game uses the whole graphics card. Leave it on Automatic unless streams with a virtual display stutter or stay black.",
     "back_button_timeout": "Home/Guide Button Emulation Timeout",
     "back_button_timeout_desc": "If the Back/Select button is held down for the specified number of milliseconds, a Home/Guide button press is emulated. If set to a value < 0 (default), holding the Back/Select button will not emulate the Home/Guide button.",

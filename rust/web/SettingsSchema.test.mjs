@@ -1181,7 +1181,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
   assert.equal(parts.length, 282);
 });
 
-test('D3D12 copy queue for virtual displays is Automatic, keeps a saved switch and warns only when On', () => {
+test('D3D12 for virtual displays is Automatic, keeps a saved switch and warns only when On', () => {
   const { VIRTUAL_DISPLAY_OS } = types;
   const setting = settings.get('virtual_display_d3d12');
   assert.ok(setting);

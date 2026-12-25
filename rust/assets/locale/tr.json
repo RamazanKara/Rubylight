@@ -704,7 +704,7 @@
     "nvenc_realtime_hags_desc": "Donanım hızlandırmalı GPU zamanlaması açıkken ana bilgisayarı gerçek zamanlı GPU önceliğinde tutar, böylece NVENC GPU'yu tamamen dolduran bir oyuna yetişir.",
     "amd_realtime_gpu_priority": "Gerçek zamanlı GPU önceliği",
     "amd_realtime_gpu_priority_desc": "AMD GPU'larda gerçek zamanlı WDDM işlem önceliği ve genel gerçek zamanlı D3D12/Vulkan kuyrukları ister. Varsayılan olarak kapalıdır (yüksek öncelik).",
-    "virtual_display_d3d12": "Sanal ekranlar için D3D12 kopyalama kuyruğu",
+    "virtual_display_d3d12": "Sanal ekranlar için D3D12",
     "virtual_display_d3d12_desc": "Bir oyun ekran kartının tamamını kullanırken yayını daha akıcı tutar. Sanal ekranlı yayınlar takılmıyor veya siyah kalmıyorsa “Otomatik” olarak bırakın.",
     "back_button_timeout": "Ana/Ev Tuşu Emülasyon Zaman Aşımı",
     "back_button_timeout_desc": "Geri/Seçim düğmesi belirtilen milisaniye sayısı kadar basılı tutulursa, Ana Sayfa/Güdüm düğmesine basılması taklit edilir. <0 (varsayılan) değerine ayarlanırsa, Geri/Seç düğmesinin basılı tutulması Ana Sayfa/Güdüm düğmesini taklit etmeyecektir.",

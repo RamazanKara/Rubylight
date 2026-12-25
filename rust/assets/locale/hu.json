@@ -704,7 +704,7 @@
     "nvenc_realtime_hags_desc": "Valós idejű GPU-prioritáson tartja a gazdagépet, amíg a hardveresen gyorsított GPU-ütemezés be van kapcsolva, hogy az NVENC lépést tartson a GPU-t teljesen kihasználó játékkal.",
     "amd_realtime_gpu_priority": "Valós idejű GPU-prioritás",
     "amd_realtime_gpu_priority_desc": "Valós idejű WDDM-folyamatprioritást és globális valós idejű D3D12/Vulkan-sorokat kér AMD GPU-kon. Alapértelmezés szerint kikapcsolva (magas prioritás).",
-    "virtual_display_d3d12": "D3D12 másolási sor virtuális kijelzőkhöz",
+    "virtual_display_d3d12": "D3D12 virtuális kijelzőkhöz",
     "virtual_display_d3d12_desc": "Simábban tartja a streamet, amíg egy játék a teljes videokártyát használja. Hagyja Automatikus értéken, hacsak a virtuális kijelzős streamek nem akadoznak vagy maradnak feketék.",
     "back_button_timeout": "Home/Guide gomb emuláció időkorlát",
     "back_button_timeout_desc": "Ha a Back/Select gombot a megadott ezredmásodpercig nyomva tartod, egy Home/Guide gomb lenyomás kerül emulálásra. Ha < 0 értékre állítod (alapértelmezett), a Back/Select gomb nyomva tartása nem emulálja a Home/Guide gombot.",

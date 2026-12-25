@@ -704,7 +704,7 @@
     "nvenc_realtime_hags_desc": "在開啟硬體加速 GPU 排程時讓主機維持即時 GPU 優先順序，使 NVENC 跟得上佔滿 GPU 的遊戲。",
     "amd_realtime_gpu_priority": "即時 GPU 優先順序",
     "amd_realtime_gpu_priority_desc": "在 AMD GPU 上要求即時 WDDM 處理程序優先順序與全域即時 D3D12/Vulkan 佇列。預設為關閉（高優先順序）。",
-    "virtual_display_d3d12": "虛擬顯示器的 D3D12 複製佇列",
+    "virtual_display_d3d12": "虛擬顯示器的 D3D12",
     "virtual_display_d3d12_desc": "遊戲占滿顯示卡時，讓串流更流暢。除非使用虛擬顯示器的串流卡頓或一直黑畫面，否則請保持「自動」。",
     "back_button_timeout": "主畫面/導覽按鈕模擬超時",
     "back_button_timeout_desc": "如果按住 Back/Select 按鈕達到指定的毫秒數，系統會模擬 Home/Guide 按鈕的按下動作。若設定為小於 0（預設值），則按住 Back/Select 按鈕不會模擬 Home/Guide 按鈕。",

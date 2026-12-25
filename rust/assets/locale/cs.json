@@ -704,7 +704,7 @@
     "nvenc_realtime_hags_desc": "Ponechá hostitele na prioritě GPU v reálném čase i se zapnutým hardwarově akcelerovaným plánováním GPU, aby NVENC stačil hře, která plně vytěžuje GPU.",
     "amd_realtime_gpu_priority": "Priorita GPU v reálném čase",
     "amd_realtime_gpu_priority_desc": "Požaduje prioritu procesu WDDM v reálném čase a globální fronty D3D12/Vulkan v reálném čase na GPU AMD. Ve výchozím nastavení vypnuto (vysoká priorita).",
-    "virtual_display_d3d12": "Fronta kopírování D3D12 pro virtuální displeje",
+    "virtual_display_d3d12": "D3D12 pro virtuální displeje",
     "virtual_display_d3d12_desc": "Udržuje stream plynulejší, když hra využívá celou grafickou kartu. Nechte Automaticky, pokud se streamy s virtuálním displejem nesekají nebo nezůstávají černé.",
     "back_button_timeout": "Časový limit emulace tlačítka Domů/Návod",
     "back_button_timeout_desc": "Pokud je tlačítko Zpět/Vybrat podrženo po zadaný počet milisekund, je emulováno stisknutí tlačítka Domů/Průvodce. Pokud je nastavena hodnota < 0 (výchozí), podržením tlačítka Zpět/Vybrat se tlačítko Domů/Průvodce neemuluje.",

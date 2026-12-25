@@ -704,7 +704,7 @@
     "nvenc_realtime_hags_desc": "Utrzymuje hosta na priorytecie GPU czasu rzeczywistego, gdy włączone jest sprzętowo przyspieszone planowanie GPU, aby NVENC nadążał za grą, która w pełni obciąża GPU.",
     "amd_realtime_gpu_priority": "Priorytet GPU czasu rzeczywistego",
     "amd_realtime_gpu_priority_desc": "Żąda priorytetu procesu WDDM czasu rzeczywistego oraz globalnych kolejek D3D12/Vulkan czasu rzeczywistego na GPU AMD. Domyślnie wyłączone (wysoki priorytet).",
-    "virtual_display_d3d12": "Kolejka kopiowania D3D12 dla ekranów wirtualnych",
+    "virtual_display_d3d12": "D3D12 dla ekranów wirtualnych",
     "virtual_display_d3d12_desc": "Utrzymuje płynniejszy stream, gdy gra zajmuje całą kartę graficzną. Zostaw „Automatycznie”, chyba że streamy z ekranem wirtualnym się zacinają lub pozostają czarne.",
     "back_button_timeout": "Limit czasu emulacji przycisku Home/Guide",
     "back_button_timeout_desc": "Jeśli przycisk Wstecz/Wybierz zostanie przytrzymany przez określoną liczbę milisekund, nastąpi emulacja naciśnięcia przycisku Home/Guide. Jeśli ustawiono wartość < 0 (domyślnie), przytrzymanie przycisku Wstecz/Wybierz nie będzie emulować przycisku Home/Guide.",

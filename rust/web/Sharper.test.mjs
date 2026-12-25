@@ -29,13 +29,39 @@ test('the browser keeps a picture it makes smaller, one too large to draw and on
   assert.equal(placement({ width: 0, height: 0 }, FULL_HD, 1, LIMIT), null);
 });
 
-test('a hitch now and then is fine, a card that stays behind is not', () => {
-  const steady = new Load();
-  for (let i = 0; i < 5000; i++) assert.equal(steady.frame(i % 10 === 0), false);
-  const slow = new Load();
-  let frames = 1;
-  while (!slow.frame(true)) frames++;
-  assert.ok(frames < 60, `gave up after ${frames} frames`);
+/** Seconds until the verdict for a stream of `fps`, or null: `at(second)` gives each frame's cost and whether the card was stuck. */
+function verdict(fps, seconds, at) {
+  const load = new Load();
+  for (let i = 0; i < fps * seconds; i++) {
+    const { cost = 1, late = false } = at(i / fps);
+    load.cost = cost;
+    if (load.frame((i * 1000) / fps, late)) return i / fps;
+  }
+  return null;
+}
+
+test('a hitch, even a long one, is no slow card', () => {
+  for (const fps of [30, 60, 120, 240]) {
+    for (const from of [2, 2.5, 2.9]) {
+      assert.equal(verdict(fps, 20, (s) => ({ late: s >= from && s < from + 1 })), null, `one second stuck at ${fps} fps`);
+    }
+    assert.equal(verdict(fps, 20, (s) => ({ late: Math.floor(s * 10) % 10 === 0 })), null, `a short hitch each second at ${fps} fps`);
+    assert.equal(verdict(fps, 20, (s) => ({ cost: s < 1.5 ? 900 / fps : 200 / fps })), null, `a card that wakes up at ${fps} fps`);
+  }
+});
+
+test('a card that stays behind is told by its queue or by its own time', () => {
+  for (const fps of [30, 60, 120, 240]) {
+    const stuck = verdict(fps, 20, () => ({ late: true }));
+    assert.ok(stuck >= 2.9 && stuck < 4, `stuck at ${fps} fps: ${stuck}`);
+    const busy = verdict(fps, 20, () => ({ cost: 500 / fps }));
+    assert.ok(busy >= 2.9 && busy < 4, `busy at ${fps} fps: ${busy}`);
+    assert.equal(verdict(fps, 20, () => ({ cost: 350 / fps })), null, `room to spare at ${fps} fps`);
+  }
+  // The card holds the whole page back: each frame is done in time, there are just fewer of them.
+  assert.ok(verdict(24, 20, () => ({ cost: 23 })) < 4);
+  // The stream has 120 fps, the screen shows 60 of them: 6 ms each are no trouble.
+  assert.equal(verdict(60, 20, () => ({ cost: 6 })), null);
 });
 
 test('the choice is remembered, and a browser without WebGPU or storage goes without', async () => {

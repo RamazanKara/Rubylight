@@ -91,7 +91,7 @@ fn tap(off: vec2f, dir: vec2f, len: vec2f, lob: f32, clp: f32, c: vec3f) -> vec4
   sum = edge(sum, pp.x * pp.y, lg, lj, lk, luma(l), luma(o));
   let square = dot(sum.dir, sum.dir);
   var dir = vec2f(1.0, 0.0);
-  if (square >= 1.0 / 16384.0) { dir = sum.dir * inverseSqrt(square); }
+  if (square >= 1.0 / 32768.0) { dir = sum.dir * inverseSqrt(square); }
   var len = sum.len * 0.5;
   len *= len;
   let stretch = dot(dir, dir) / max(abs(dir.x), abs(dir.y));

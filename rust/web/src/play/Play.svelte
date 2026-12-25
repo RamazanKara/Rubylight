@@ -106,7 +106,6 @@
   let sharper = $state(savedSharper());
   let canSharper = $state(false);
   let sharperNotice = $state('');
-  let sharperTimer: ReturnType<typeof setTimeout> | undefined;
   let canvas = $state<HTMLCanvasElement>();
   /** What the PC lets this device do now, and what it did when the stream started: the host keeps that for the whole stream. */
   let access = $state.raw(UNKNOWN_ACCESS);
@@ -933,9 +932,13 @@
       // For this visit only: another day the card may have less to do.
       sharper = false;
       sharperNotice = why === 'slow' ? 'Sharper picture is off: this device is too slow for it.' : 'Sharper picture is off: this browser could not draw it.';
-      clearTimeout(sharperTimer);
-      sharperTimer = setTimeout(() => (sharperNotice = ''), 6000);
     });
+  });
+  // The notice stays six seconds from when it can be seen.
+  $effect(() => {
+    if (!sharperNotice || menu || showAutoplayBanner || phase !== 'stream') return;
+    const timer = setTimeout(() => (sharperNotice = ''), 6000);
+    return () => clearTimeout(timer);
   });
 
   /** Left and Right move the caret there; Up and Down leave the field. */

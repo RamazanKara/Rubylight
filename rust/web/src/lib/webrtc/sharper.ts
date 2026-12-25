@@ -16,9 +16,16 @@ const SHARPNESS = 0.8;
  * blame a fast card, at 120 fps most of all.
  */
 const STUCK_MS = 80;
-/** So many frames are looked at together, and so many of them may have waited. */
-const LOAD_FRAMES = 120;
-const LOAD_LATE = 24;
+/** The card is too slow after so many seconds in a row like that; a hitch, however long, fills one or two. */
+const BAD_SECONDS = 3;
+/**
+ * Such a second: so much of it went into this picture, or so many of its frames found the card stuck.
+ * The browser needs the card for the page too: from about two fifths on, frames went missing.
+ */
+const BUSY_SHARE = 0.4;
+const LATE_SHARE = 1 / 3;
+/** Every so many frames the card times its work, where the browser lets it. */
+const TIMED_FRAMES = 30;
 /** Failed frames in a row before the plain video takes over. */
 const MAX_FAILURES = 10;
 
@@ -72,19 +79,58 @@ export function placement(box: Size, shown: Size, ratio: number, limit: number) 
   };
 }
 
-/** Tells when a card cannot keep up: too many of the last frames had to wait for the ones before. */
+/**
+ * Tells when the card cannot keep up, by the card's own work alone: frames also get lost in the
+ * network, or because the screen is slower than the stream, and neither is for this to judge.
+ */
 export class Load {
+  /** How long the card worked on the frame timed last, in milliseconds. */
+  cost = 0;
+  private since = -1;
   private frames = 0;
   private late = 0;
+  private bad = 0;
 
-  /** Counts a frame; true once the card is too slow for the stream. */
-  frame(late: boolean): boolean {
+  /** Counts a frame at `now`; true once the card is too slow for the stream. */
+  frame(now: number, late: boolean): boolean {
+    if (this.since < 0) this.since = now;
+    const second = now - this.since;
+    if (second >= 1000) {
+      const busy = (this.cost * this.frames) / second > BUSY_SHARE || this.late > this.frames * LATE_SHARE;
+      this.bad = busy ? this.bad + 1 : 0;
+      this.since = now;
+      this.frames = this.late = 0;
+    }
     this.frames++;
     if (late) this.late++;
-    if (this.late > LOAD_LATE) return true;
-    if (this.frames >= LOAD_FRAMES) this.frames = this.late = 0;
-    return false;
+    return this.bad >= BAD_SECONDS;
   }
+}
+
+/** Times the card's work on a frame, one frame at a time. */
+function stopwatch(device: GPUDevice) {
+  const querySet = device.createQuerySet({ type: 'timestamp', count: 2 });
+  const resolved = device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+  const readable = device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  let reading = false;
+  const times = {
+    first: { querySet, beginningOfPassWriteIndex: 0 },
+    last: { querySet, endOfPassWriteIndex: 1 },
+    resolve(encoder: GPUCommandEncoder) {
+      encoder.resolveQuerySet(querySet, 0, 2, resolved, 0);
+      encoder.copyBufferToBuffer(resolved, 0, readable, 0, 16);
+    },
+    async read() {
+      reading = true;
+      await readable.mapAsync(GPUMapMode.READ);
+      const [start, end] = new BigUint64Array(readable.getMappedRange());
+      readable.unmap();
+      reading = false;
+      // A card that changed its clock in between may count backwards.
+      return end! > start! ? Number(end! - start!) / 1e6 : 0;
+    },
+  };
+  return { start: () => (reading ? undefined : times) };
 }
 
 /**
@@ -112,7 +158,8 @@ export function sharpen(video: HTMLVideoElement, canvas: HTMLCanvasElement, want
 
   void (async () => {
     const adapter = await navigator.gpu?.requestAdapter();
-    const device = await adapter?.requestDevice();
+    const timed = Boolean(adapter?.features.has('timestamp-query'));
+    const device = await adapter?.requestDevice({ requiredFeatures: timed ? ['timestamp-query'] : [] });
     if (!device) throw new Error('webgpu-no-adapter');
     release = () => device.destroy();
     if (stopped) return release();
@@ -159,10 +206,12 @@ export function sharpen(video: HTMLVideoElement, canvas: HTMLCanvasElement, want
     let moved = true;
     const parent = canvas.parentElement!;
     const load = new Load();
+    const clock = timed ? stopwatch(device) : null;
     /** When each frame the card still works on was handed over, the oldest first. */
     const working: number[] = [];
     let missed = false;
     let failures = 0;
+    let drawn = 0;
     let callback = 0;
     let ratio = 0;
     let seen: Size = { width: 0, height: 0 };
@@ -204,8 +253,9 @@ export function sharpen(video: HTMLVideoElement, canvas: HTMLCanvasElement, want
       if (!setup) return hide();
       try {
         const encoder = device.createCommandEncoder();
-        const run = (what: GPURenderPipeline, group: GPUBindGroup, view: GPUTextureView) => {
-          const pass = encoder.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }] });
+        const times = drawn++ % TIMED_FRAMES === 0 ? clock?.start() : undefined;
+        const run = (what: GPURenderPipeline, group: GPUBindGroup, view: GPUTextureView, timestampWrites?: GPURenderPassTimestampWrites) => {
+          const pass = encoder.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], timestampWrites });
           pass.setPipeline(what);
           pass.setBindGroup(0, group);
           pass.draw(3);
@@ -214,10 +264,12 @@ export function sharpen(video: HTMLVideoElement, canvas: HTMLCanvasElement, want
         // The browser's texture lasts for this frame only, and so does its group.
         const source = device.importExternalTexture({ source: video });
         const entries = [{ binding: 0, resource: { buffer: numbers } }, { binding: 1, resource: source }];
-        run(copy, device.createBindGroup({ layout: videoLayout, entries }), setup.copied.view);
+        run(copy, device.createBindGroup({ layout: videoLayout, entries }), setup.copied.view, times?.first);
         if (setup.enlarged) run(enlarge, setup.copied.group, setup.enlarged.view);
-        run(finish, (setup.enlarged ?? setup.copied).group, context.getCurrentTexture().createView());
+        run(finish, (setup.enlarged ?? setup.copied).group, context.getCurrentTexture().createView(), times?.last);
+        times?.resolve(encoder);
         device.queue.submit([encoder.finish()]);
+        void times?.read().then((ms) => (load.cost = ms), () => {});
         failures = 0;
       } catch (error) {
         // The video may be between two frames or two sizes: it shows itself until the next one.
@@ -240,8 +292,9 @@ export function sharpen(video: HTMLVideoElement, canvas: HTMLCanvasElement, want
     const next = () => {
       if (stopped) return;
       callback = video.requestVideoFrameCallback(next);
-      const late = working.length > 0 && performance.now() - working[0]! > STUCK_MS;
-      if (load.frame(late)) return giveUp('slow');
+      const now = performance.now();
+      const late = working.length > 0 && now - working[0]! > STUCK_MS;
+      if (load.frame(now, late)) return giveUp('slow');
       if (late) missed = true;
       else draw();
     };
@@ -254,7 +307,10 @@ export function sharpen(video: HTMLVideoElement, canvas: HTMLCanvasElement, want
       video.cancelVideoFrameCallback(callback);
       video.removeEventListener('emptied', hide);
       sizes.disconnect();
+      context.unconfigure();
       device.destroy();
+      // A hidden canvas would keep its memory.
+      canvas.width = canvas.height = 1;
     };
     // Another stream starts in the same element: the last picture of this one must not stay over it.
     video.addEventListener('emptied', hide);

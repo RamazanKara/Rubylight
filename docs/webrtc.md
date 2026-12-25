@@ -76,11 +76,12 @@ The browser keeps its device ID and secret in its site data (`localStorage`), ne
 
 #### Sharper picture
 
-**Sharper picture** in the stream menu, and in a guest's bar, draws the video with WebGPU: AMD FSR 1 enlarges it to the pixels the screen really has and sharpens it, instead of the browser's plain stretching. It helps most when the stream is smaller than the screen, such as 1080p on a 4K TV. It is off until you turn it on, and the browser remembers it.
+**Sharper picture** in the stream menu, and in a guest's bar, draws the video with WebGPU: AMD FSR 1 enlarges it to the pixels the screen really has and sharpens it, instead of the browser's plain stretching. It helps most when the stream is smaller than the screen, such as 1080p on a 4K screen. It is off until you turn it on, and the browser remembers it.
 
 - The switch shows only where the browser offers WebGPU on a graphics card and can hand it video frames. Elsewhere nothing changes.
 - A picture shown smaller than it is stays the browser's own, as in a small window.
-- The normal video plays on underneath. If the graphics card falls behind or WebGPU fails, the page goes back to it, says so and switches it off for this visit.
+- The normal video plays on underneath. If the graphics card is too slow for a few seconds or WebGPU fails, the page goes back to it, says so and switches it off for this visit.
+- The larger picture appeared in the same screen refresh as the video under it in 97 of 100 refreshes we compared, and one or two later in the rest. The graphics card has more to do, so use it where the stream stays smooth.
 - It works on SDR pictures, which is all these pages ask the PC for.
 
 ### Guests

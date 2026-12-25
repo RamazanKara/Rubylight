@@ -83,7 +83,6 @@
   let sharper = $state(savedSharper());
   let canSharper = $state(false);
   let sharperNotice = $state('');
-  let sharperTimer: ReturnType<typeof setTimeout> | undefined;
   let canvas = $state<HTMLCanvasElement>();
   let overlayCursor = $state.raw<{ url: string; width: number; height: number; x: number; y: number } | null>(null);
   const videoRect = new CachedRect();
@@ -525,9 +524,13 @@
       // For this visit only: another day the card may have less to do.
       sharper = false;
       sharperNotice = why === 'slow' ? 'Sharper picture is off: this device is too slow for it.' : 'Sharper picture is off: this browser could not draw it.';
-      clearTimeout(sharperTimer);
-      sharperTimer = setTimeout(() => (sharperNotice = ''), 6000);
     });
+  });
+  // The notice stays six seconds from when it can be seen.
+  $effect(() => {
+    if (!sharperNotice || phase !== 'streaming') return;
+    const timer = setTimeout(() => (sharperNotice = ''), 6000);
+    return () => clearTimeout(timer);
   });
 
   function focused() {

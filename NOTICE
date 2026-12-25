@@ -732,6 +732,15 @@ vendored the 1.1.0 production sources in client/protocol/vendor/rav1d. The porta
 CDEF filter borrows only the top and bottom pixels it uses at the left picture edge. On
 iPhone, iPad and Apple TV its functions keep no C names, so FFmpeg runs the dav1d linked beside it.
 
+egui_glow
+
+Nightjar for LG webOS TVs paints its interface with egui_glow 0.37.0
+(https://github.com/emilk/egui/tree/main/crates/egui_glow) by Emil Ernerfeldt and the egui
+contributors, MIT OR Apache-2.0; the MIT text is client/protocol/vendor/egui_glow/LICENSE-MIT.
+On 2026-12-25 Rubylight (RamazanKara, https://github.com/RamazanKara/Rubylight) vendored it in
+client/protocol/vendor/egui_glow: its shaders compile on GPUs without highp in fragment shaders,
+and it draws with 16-bit indices where OpenGL ES 2 has no 32-bit ones.
+
 libde265
 
 Nightjar desktop's last-resort software HEVC decoder (client/protocol/desktop-media/src/media/sw_hevc.rs)

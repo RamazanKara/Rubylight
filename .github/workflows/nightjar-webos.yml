@@ -20,6 +20,7 @@ on:
       - 'client/protocol/traverse/**'
       - 'client/protocol/wire/**'
       - 'client/protocol/vendor/rusty_enet/**'
+      - 'client/protocol/vendor/egui_glow/**'
       - 'client/protocol/Cargo.toml'
       - 'client/protocol/Cargo.lock'
       - 'client/protocol/build-webos.sh'

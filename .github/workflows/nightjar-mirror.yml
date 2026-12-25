@@ -80,7 +80,7 @@ jobs:
              ! check nightjar-webos.yml client/protocol/webos client/protocol/client client/protocol/core \
             client/protocol/desktop-config client/protocol/desktop-ui client/protocol/desktop/assets \
             client/protocol/native-api client/protocol/policy client/protocol/traverse client/protocol/wire \
-            client/protocol/vendor/rusty_enet client/protocol/Cargo.toml client/protocol/Cargo.lock \
+            client/protocol/vendor/rusty_enet client/protocol/vendor/egui_glow client/protocol/Cargo.toml client/protocol/Cargo.lock \
             client/protocol/build-webos.sh client/app/build.gradle ':(glob)client/scripts/*webos*' \
             client/.github/actions/webos-package .github/workflows/nightjar-webos.yml || \
              ! check nightjar-windows.yml client/protocol client/scripts/build-pyrowave-sdk.ps1 \

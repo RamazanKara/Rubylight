@@ -2295,6 +2295,8 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
 
     def test_lg_tv_build_runs_for_every_crate_the_app_is_made_of(self):
         root = (ci.ROOT / 'client/protocol').resolve()
+        # A crate vendored through [patch.crates-io] has no path where it is depended on.
+        patched = tomllib.loads((root / 'Cargo.toml').read_text(encoding='utf-8'))['patch']['crates-io']
         crates, todo = set(), [root / 'webos']
         while todo:
             crate = todo.pop()
@@ -2306,7 +2308,9 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
                 for kind in ('dependencies', 'build-dependencies'):
                     todo += [(crate / d['path']).resolve() for d in table.get(kind, {}).values()
                              if isinstance(d, dict) and 'path' in d]
+                    todo += [(root / patched[name]['path']).resolve() for name in table.get(kind, {}) if name in patched]
         self.assertGreater(len(crates), 5)
+        self.assertIn(root / 'vendor/egui_glow', crates)
         files = [f'{crate.relative_to(ci.ROOT.resolve()).as_posix()}/src/lib.rs' for crate in crates]
         # What the app takes in from outside its crates, and what packs it.
         files += ['client/protocol/desktop/assets/Figtree-400.ttf', 'client/app/build.gradle', 'client/protocol/Cargo.lock',

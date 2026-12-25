@@ -739,7 +739,8 @@ Nightjar for LG webOS TVs paints its interface with egui_glow 0.37.0
 contributors, MIT OR Apache-2.0; the MIT text is client/protocol/vendor/egui_glow/LICENSE-MIT.
 On 2026-12-25 Rubylight (RamazanKara, https://github.com/RamazanKara/Rubylight) vendored it in
 client/protocol/vendor/egui_glow: its shaders compile on GPUs without highp in fragment shaders,
-and it draws with 16-bit indices where OpenGL ES 2 has no 32-bit ones.
+it draws with 16-bit indices where OpenGL ES 2 has no 32-bit ones, and it uses no vertex
+array objects on OpenGL ES 2.0.
 
 libde265
 

@@ -3,6 +3,8 @@
 // each video frame onto a canvas over the <video>, enlarged with AMD FSR 1 and sharpened. The video
 // plays on underneath with its sound, its size and the pointer's mapping, so whenever the canvas
 // has nothing to add or stops, hiding it is all it takes to go back.
+// Taking the frames straight from the track and drawing them in a worker was measured too
+// (2026-12-25): at 120 fps about half of its pictures reached the screen, against all but a few here.
 import { shownSize } from './input';
 import { COPY_SHADER, ENLARGE_SHADER, SHARPEN_SHADER } from './sharper.wgsl';
 

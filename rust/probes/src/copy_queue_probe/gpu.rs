@@ -28,6 +28,9 @@ use windows::{
     core::Interface,
 };
 
+#[path = "study.rs"]
+pub mod study;
+
 /// Buffers a display's swap chain has, and textures the copies go round in.
 const BUFFERS: usize = 3;
 /// A copy that takes longer has failed.
@@ -343,12 +346,15 @@ impl Clock {
 }
 impl Twelve {
     fn new(device: &ID3D12Device, kind: D3D12_COMMAND_LIST_TYPE) -> Result<Self> {
+        Self::at(device, kind, D3D12_COMMAND_QUEUE_PRIORITY_HIGH.0)
+    }
+    fn at(device: &ID3D12Device, kind: D3D12_COMMAND_LIST_TYPE, priority: i32) -> Result<Self> {
         // SAFETY: plain object creation on a live device; the list is closed at once so that
         // the first copy can reset it.
         unsafe {
             let queue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
                 Type: kind,
-                Priority: D3D12_COMMAND_QUEUE_PRIORITY_HIGH.0,
+                Priority: priority,
                 Flags: D3D12_COMMAND_QUEUE_FLAG_NONE,
                 NodeMask: 0,
             })?;
@@ -392,6 +398,11 @@ impl Twelve {
     /// Both textures are in the common state, which a copy promotes, and go back to it by
     /// themselves: the source is only read, and the target allows simultaneous access.
     fn copy(&mut self, from: &ID3D12Resource, to: &ID3D12Resource) -> Result<Took> {
+        // SAFETY: plain recording on the open list with live objects of its device.
+        self.timed(|list| unsafe { list.CopyResource(to, from) })
+    }
+    /// Like [`Self::run`], with the card's own time for it.
+    fn timed(&mut self, record: impl FnOnce(&ID3D12GraphicsCommandList)) -> Result<Took> {
         let clock = self.clock.take();
         let wait = self.run(|list| {
             // SAFETY: plain recording on the open list with live objects of its device.
@@ -399,7 +410,7 @@ impl Twelve {
                 if let Some(clock) = &clock {
                     list.EndQuery(&clock.heap, D3D12_QUERY_TYPE_TIMESTAMP, 0);
                 }
-                list.CopyResource(to, from);
+                record(list);
                 if let Some(clock) = &clock {
                     list.EndQuery(&clock.heap, D3D12_QUERY_TYPE_TIMESTAMP, 1);
                     let kind = D3D12_QUERY_TYPE_TIMESTAMP;
@@ -487,6 +498,45 @@ impl Bench {
         })
     }
 
+    fn texture(
+        &self,
+        width: u32,
+        height: u32,
+        format: DXGI_FORMAT,
+        flags: D3D12_RESOURCE_FLAGS,
+    ) -> Result<ID3D12Resource> {
+        let mut texture = None;
+        // SAFETY: a plain texture on a live device; the out pointer is a live local.
+        unsafe {
+            self.device.CreateCommittedResource(
+                &D3D12_HEAP_PROPERTIES {
+                    Type: D3D12_HEAP_TYPE_DEFAULT,
+                    ..Default::default()
+                },
+                D3D12_HEAP_FLAG_SHARED,
+                &D3D12_RESOURCE_DESC {
+                    Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                    Width: u64::from(width),
+                    Height: height,
+                    DepthOrArraySize: 1,
+                    MipLevels: 1,
+                    Format: format,
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
+                    Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
+                    Flags: flags,
+                    Alignment: 0,
+                },
+                D3D12_RESOURCE_STATE_COMMON,
+                None,
+                &mut texture,
+            )?;
+        }
+        texture.context("no texture")
+    }
+
     fn pair(&self, size: Size) -> Result<Pair> {
         let (width, height, bytes) = size.picture();
         let format = if bytes == 8 {
@@ -540,31 +590,13 @@ impl Bench {
                 .device
                 .OpenSharedResource1(HANDLE(handle.as_raw_handle()))?;
             // The host's texture: see `Compute::share_texture` for the flags.
-            let mut to12: Option<ID3D12Resource> = None;
-            self.device.CreateCommittedResource(
-                &D3D12_HEAP_PROPERTIES {
-                    Type: D3D12_HEAP_TYPE_DEFAULT,
-                    ..Default::default()
-                },
-                D3D12_HEAP_FLAG_SHARED,
-                &D3D12_RESOURCE_DESC {
-                    Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-                    Width: u64::from(width),
-                    Height: height,
-                    DepthOrArraySize: 1,
-                    MipLevels: 1,
-                    Format: format,
-                    SampleDesc: sample,
-                    Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
-                    Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
-                        | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS,
-                    Alignment: 0,
-                },
-                D3D12_RESOURCE_STATE_COMMON,
-                None,
-                &mut to12,
+            let to12 = self.texture(
+                width,
+                height,
+                format,
+                D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
+                    | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS,
             )?;
-            let to12 = to12.context("no target texture")?;
             let handle = owned(
                 self.device
                     .CreateSharedHandle(&to12, None, GENERIC_ALL.0, None)?,

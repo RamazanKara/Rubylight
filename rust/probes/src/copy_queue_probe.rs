@@ -6,7 +6,9 @@
 //! changes nothing on the PC, takes a minute and a half and says its result in plain
 //! words and in one line to paste. Issues #256 and #370 are why it exists. Not packaged.
 //!
-//! usage: copy_queue_probe [--seconds PER_STEP] [--gpu NUMBER] [--no-wait]
+//! usage: copy_queue_probe [--seconds PER_STEP] [--gpu NUMBER] [--no-wait] [--study]
+//!
+//! `--study` compares ways to copy on the compute queue instead (`gpu::study`).
 #[cfg(windows)]
 #[path = "support/game_load.rs"]
 mod game_load;
@@ -58,6 +60,7 @@ mod windows_main {
         gpu: usize,
         wait: bool,
         load: bool,
+        study: bool,
     }
     impl Options {
         fn read(mut args: impl Iterator<Item = String>) -> Result<Self> {
@@ -66,6 +69,7 @@ mod windows_main {
                 gpu: 0,
                 wait: true,
                 load: false,
+                study: false,
             };
             while let Some(arg) = args.next() {
                 match arg.as_str() {
@@ -73,6 +77,7 @@ mod windows_main {
                     "--gpu" => out.gpu = args.next().context("--gpu")?.parse()?,
                     "--no-wait" => out.wait = false,
                     "--load" => out.load = true,
+                    "--study" => out.study = true,
                     other => anyhow::bail!("unknown option {other}"),
                 }
             }
@@ -91,6 +96,15 @@ mod windows_main {
         };
         if options.load {
             return load(options.gpu);
+        }
+        if options.study {
+            return match study(&options) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("the study stopped: {error:#}");
+                    ExitCode::from(1)
+                }
+            };
         }
         let mut step = "the start".to_owned();
         let mut pc = "unknown card".to_owned();
@@ -114,6 +128,50 @@ mod windows_main {
             let _ = std::io::stdin().read_line(&mut String::new());
         }
         code
+    }
+
+    /// Every variant idle and beside the load, once forwards and once backwards.
+    fn study(options: &Options) -> Result<()> {
+        use super::verdict::percentile;
+        use gpu::study::{Study, Variant};
+        let cards = gpu::cards()?;
+        let card = cards.get(options.gpu).context("no such graphics card")?;
+        println!("{} {}, driver {}", card.name, card.ids, card.driver);
+        let mut bench = gpu::Bench::new(card)?;
+        let study = Study::new(&bench)?;
+        let time = Duration::from_secs_f64(options.seconds);
+        println!("ms, p50/p95: copy until heard of | copy, card's clock | the pass that reads it");
+        for busy in [false, true] {
+            let game = busy.then(|| Game::start(options.gpu)).transpose()?;
+            for size in [Size::FourK, Size::FourKHdr] {
+                let order = Variant::ALL.iter().chain(Variant::ALL.iter().rev());
+                for (index, &variant) in order.enumerate() {
+                    let began = Instant::now();
+                    let figures = study.run(&mut bench, size, variant, time)?;
+                    let turn = 1 + index / Variant::ALL.len();
+                    let place = if busy { "full" } else { "idle" };
+                    print!("{place} {:7} {variant:?} {turn}: ", size.name());
+                    let Some(figures) = figures else {
+                        println!("refused");
+                        continue;
+                    };
+                    for times in [&figures.wait, &figures.copy, &figures.read] {
+                        print!(
+                            "{:.3}/{:.3} | ",
+                            percentile(times, 50),
+                            percentile(times, 95)
+                        );
+                    }
+                    println!(
+                        "{}",
+                        game.as_ref()
+                            .and_then(|game| game.speed(began))
+                            .map_or(String::new(), |fps| format!("load {fps:.1}"))
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The line to paste, in the window and in a file beside the program.

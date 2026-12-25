@@ -39,7 +39,10 @@ impl Samples for CouchMirrorRing {
 }
 
 impl Sink {
-    fn create() -> Result<Self> {
+    /// With the layout of the client that starts the game, for the game's whole life: another one
+    /// would mean another device, and move live game streams. `Loopback` mixes for a client that
+    /// resumes or joins with a different layout.
+    fn create(channels: usize) -> Result<Self> {
         let connection = pw::connect()?;
         // PID namespaces can share a PipeWire server. Never reuse a previous
         // game's name, even if an old child tries to reconnect after a crash.
@@ -58,9 +61,12 @@ impl Sink {
         } else {
             Some(published_sink(&connection, DUMMY, "Dummy Output", 2)?.0)
         };
-        // A client may resume with a different layout. Keep the same 7.1 device and
-        // let Loopback mix for each client. Replacing it would move live game streams.
-        let (device, node) = published_sink(&connection, &name, "Rubylight Game", 8)?;
+        let layout = match channels {
+            2 | 6 => channels,
+            // PipeWire's channel order here ends at 7.1; a 7.1.4 client's heights stay silent.
+            _ => 8,
+        };
+        let (device, node) = published_sink(&connection, &name, "Rubylight Game", layout)?;
         let sink = Self {
             name,
             connection,
@@ -151,11 +157,13 @@ impl Sink {
 
 impl Route {
     /// Only the owner chooses local playback. A guest shares the monitor and
-    /// must never create, retarget or mute the game's speaker mirror.
+    /// must never create, retarget or mute the game's speaker mirror. `channels` is what the
+    /// stream will capture, and counts only for the launch that starts the game.
     pub fn gamescope(
         config: &Config,
         directory: &Path,
         host_audio: Option<bool>,
+        channels: usize,
         reservation: &Reservation,
     ) -> Result<Self> {
         let sink = match reservation.audio::<Sink>() {
@@ -168,7 +176,7 @@ impl Route {
                     host_audio.is_some(),
                     "The game's private audio output has closed"
                 );
-                let sink = Arc::new(Sink::create()?);
+                let sink = Arc::new(Sink::create(channels)?);
                 reservation.bind_audio(sink.clone())?;
                 sink
             }

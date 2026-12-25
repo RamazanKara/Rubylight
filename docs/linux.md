@@ -58,6 +58,11 @@ The picture is black until the first window opens. Without the controller interf
 that opens later comes to the front, so close a chat or news window of Steam to get back to the
 game.
 
+The game gets the sound layout of the device that starts it: stereo, 5.1 or 7.1. It keeps that
+layout until it ends, and a device with another one hears it mixed to its own. To change the
+layout, or to turn on headphone surround for a game started without it, end the game and start it
+from that device.
+
 The owner can invite a paired device to the running game, control its input permissions
 and revoke access. **Continue Here** moves the game to another device. The guest uses
 the existing screen and game audio. Changing the guest's speaker preference leaves

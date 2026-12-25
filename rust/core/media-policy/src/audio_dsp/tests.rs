@@ -335,7 +335,7 @@ fn surround_renders_8_to_2_and_switches_live_with_a_crossfade() {
         let settings = if (10..20).contains(&i) { OFF } else { surround };
         chain.process(&mut samples, settings);
         assert_eq!(samples.len(), 480);
-        assert!(samples.iter().all(|v| v.abs() <= night::CLIP_CEILING));
+        assert!(samples.iter().all(|v| v.abs() <= 1.));
         output.extend(samples);
     }
     // Each switch is smooth: no frame jumps more than the signal does.
@@ -377,7 +377,7 @@ fn silence_and_nan_through_the_whole_chain() {
 fn with_night_mode_on_or_ramping_only_its_clipper_runs() {
     let mut chain = Chain::new(8, 2).unwrap();
     chain.set_source(8, SEVEN_ONE).unwrap();
-    // The reference: the HRIR render without a clipper, then night mode.
+    // The reference: the limited HRIR render, then night mode.
     let mut surround = Surround::new(Layout::new(8, SEVEN_ONE).unwrap());
     let mut night = Night::default();
     let surround_only = Settings {
@@ -391,19 +391,57 @@ fn with_night_mode_on_or_ramping_only_its_clipper_runs() {
         let settings = if i < 6 { BOTH } else { surround_only };
         let mut samples = packet.to_vec();
         chain.process(&mut samples, settings);
-        assert!(surround.process(packet, true));
+        surround.process(packet, true);
         let raw = surround.output.clone();
         loud |= raw.iter().any(|v| v.abs() > night::CLIP_KNEE * 1.1);
         let mut want = raw.clone();
         let clipped = night.process(&mut want, 2, settings.night_mode);
         assert_eq!(clipped, [960, 960, 960, 960, 960, 960, 480, 0][i]);
-        for sample in &mut want[clipped * 2..] {
-            *sample = night::soft_clip(*sample);
-        }
+        // What night mode leaves alone is within full scale already.
         assert_eq!(bits(&samples), bits(&want), "packet {i}");
-        assert!(samples.iter().all(|v| v.abs() <= night::CLIP_CEILING));
+        assert!(samples.iter().all(|v| v.abs() <= 1.));
     }
     assert!(loud);
+}
+
+#[test]
+fn headphone_surround_is_as_loud_as_the_stereo_a_plain_capture_gives() {
+    let surround = Settings {
+        headphone_surround: true,
+        ..OFF
+    };
+    // Below full scale, and so loud that both are limited all the time.
+    for loudness in [0.4, 4.] {
+        let source: Vec<f32> = noise(48_000 * 8, 21)
+            .iter()
+            .map(|v| (v * loudness).clamp(-1., 1.))
+            .collect();
+        let matrix = crate::audio::mix_matrix(8, SEVEN_ONE, 2).unwrap();
+        let mut mix = crate::audio::SpeakerMix::new(matrix, 48_000);
+        let mut output = Vec::new();
+        let plain = mix.apply(&source, &mut output).to_vec();
+        let mut power = [0f64; 2];
+        for (power, settings) in power.iter_mut().zip([OFF, surround]) {
+            let mut chain = Chain::new(8, 2).unwrap();
+            chain.set_source(8, SEVEN_ONE).unwrap();
+            let mut heard = Vec::new();
+            for packet in source.chunks(240 * 8) {
+                let mut samples = packet.to_vec();
+                chain.process(&mut samples, settings);
+                heard.extend(samples);
+            }
+            assert!(heard.iter().all(|v| v.abs() <= 1.));
+            if settings == OFF {
+                for (a, b) in heard.iter().zip(&plain) {
+                    assert!((a - b).abs() < 1e-5, "{a} {b}");
+                }
+            }
+            // The first packets crossfade.
+            *power = heard[4800..].iter().map(|v| f64::from(*v).powi(2)).sum();
+        }
+        let db = 10. * (power[1] / power[0]).log10();
+        assert!(db.abs() < 1., "{loudness}: {db} dB");
+    }
 }
 
 fn bits(samples: &[f32]) -> Vec<u32> {

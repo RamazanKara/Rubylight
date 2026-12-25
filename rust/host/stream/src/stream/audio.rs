@@ -63,7 +63,14 @@ fn retain_app_audio(h: &Shared, s: &Session, route: &Arc<Route>) {
 /// The `audio_surround` warning when the device has fewer channels (`applied`)
 /// than the capture `requested`. They differ from the client's own layout only
 /// for headphone surround, which captures surround for a stereo client.
-fn surround_shortfall(requested: usize, applied: usize, client: usize) -> Option<String> {
+/// `private_game`: the device is a game's own in Gamescope, laid out for the
+/// client that started it.
+fn surround_shortfall(
+    requested: usize,
+    applied: usize,
+    client: usize,
+    private_game: bool,
+) -> Option<String> {
     if applied >= requested {
         return None;
     }
@@ -77,7 +84,12 @@ fn surround_shortfall(requested: usize, applied: usize, client: usize) -> Option
         other => format!("{other} channels"),
     };
     let (wanted, got) = (name(requested), name(applied));
-    Some(if client < requested {
+    // Up to 7.1 a fresh start gives the game this client's layout.
+    Some(if private_game && applied < requested.min(8) {
+        format!(
+            "The game started with {got} sound and keeps it while it runs. End it and start it from this device to get {wanted}."
+        )
+    } else if client < requested {
         format!(
             "The PC's audio device took {got} instead of {wanted}; headphone surround mixes from {got}. Pick a device or driver that takes {wanted}."
         )
@@ -648,8 +660,12 @@ impl Media {
                                 // Loopback maps whatever its mix format has to it.
                                 let device =
                                     opened.as_ref().map_or(applied, |value| value.source().0);
-                                match surround_shortfall(capture_channels, device, client_channels)
-                                {
+                                match surround_shortfall(
+                                    capture_channels,
+                                    device,
+                                    client_channels,
+                                    private_game,
+                                ) {
                                     Some(message) => {
                                         s.launch.warnings.set("audio_surround", message)
                                     }
@@ -1055,33 +1071,47 @@ mod tests {
     #[test]
     fn a_smaller_layout_than_requested_is_warned_about_and_names_both() {
         for requested in [2, 6, 8, 12] {
-            assert_eq!(surround_shortfall(requested, requested, requested), None);
+            assert_eq!(
+                surround_shortfall(requested, requested, requested, false),
+                None
+            );
         }
         // Another stream on the shared sink asked for more.
-        assert_eq!(surround_shortfall(6, 8, 6), None);
+        assert_eq!(surround_shortfall(6, 8, 6, false), None);
         assert_eq!(
-            surround_shortfall(12, 6, 12).unwrap(),
+            surround_shortfall(12, 6, 12, false).unwrap(),
             "The PC's audio device took 5.1 instead of 7.1.4; the client hears 5.1. Pick a device or driver that takes 7.1.4, or choose 5.1."
         );
         assert!(
-            surround_shortfall(12, 8, 12)
+            surround_shortfall(12, 8, 12, false)
                 .unwrap()
                 .contains("took 7.1 instead of 7.1.4")
         );
         // Headphone surround: the client is stereo, so it never hears 5.1.
         assert_eq!(
-            surround_shortfall(8, 6, 2).unwrap(),
+            surround_shortfall(8, 6, 2, false).unwrap(),
             "The PC's audio device took 5.1 instead of 7.1; headphone surround mixes from 5.1. Pick a device or driver that takes 7.1."
         );
         // A device the host does not format reports any count in its mix format.
         for (device, got) in [(1, "mono"), (4, "4 channels")] {
             assert_eq!(
-                surround_shortfall(6, device, 6).unwrap(),
+                surround_shortfall(6, device, 6, false).unwrap(),
                 format!(
                     "The PC's audio device took {got} instead of 5.1; the client hears {got}. Pick a device or driver that takes 5.1."
                 )
             );
         }
+        // A stereo client started the game, and a 7.1 one went on with it.
+        assert_eq!(
+            surround_shortfall(8, 2, 8, true).unwrap(),
+            "The game started with stereo sound and keeps it while it runs. End it and start it from this device to get 7.1."
+        );
+        assert_eq!(surround_shortfall(2, 8, 2, true), None);
+        // Starting it again would give a 7.1.4 client no heights either.
+        assert_eq!(
+            surround_shortfall(12, 8, 12, true),
+            surround_shortfall(12, 8, 12, false)
+        );
     }
     #[test]
     fn retiring_a_capture_counts_the_audio_the_kernel_still_holds() {

@@ -1,0 +1,2 @@
+# Stereo games at their own level
+- **Stereo games are no longer too quiet when the PC plays in surround.** A stereo game in a private Gamescope display on Linux, or on any 5.1 or 7.1 output, reached a stereo device up to 10 dB too quiet, which sounds about half as loud. It now arrives at its own level, surround games get louder there too, and in Gamescope a game starts with your device's sound layout: stereo, 5.1 or 7.1. Thanks to **Felitendo** for the report and the measurements ([#379](https://github.com/RamazanKara/Rubylight/issues/379)).

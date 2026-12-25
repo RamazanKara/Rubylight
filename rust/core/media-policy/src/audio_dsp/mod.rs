@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use anyhow::Result;
 
+use crate::audio::Limiter;
 use binaural::{Binaural, Layout};
 use night::Night;
 
@@ -442,6 +443,9 @@ struct Surround {
     rendering: bool,
     /// Frames of crossfade left toward `rendering`.
     fade: u32,
+    /// The HRIRs are as loud as the downmix, and both can add up to more than full scale: one
+    /// limiter for either keeps them alike. None for an endpoint whose downmix cannot.
+    limiter: Option<Limiter>,
     output: Vec<f32>,
     other: Vec<f32>,
 }
@@ -450,6 +454,7 @@ impl Surround {
     fn new(layout: Layout) -> Self {
         Self {
             binaural: Binaural::new(&layout, layout.level()),
+            limiter: layout.can_exceed().then(|| Limiter::new(48_000)),
             layout,
             rendering: false,
             fade: 0,
@@ -458,8 +463,7 @@ impl Surround {
         }
     }
 
-    /// Returns whether the output holds any HRIR rendering.
-    fn process(&mut self, input: &[f32], on: bool) -> bool {
+    fn process(&mut self, input: &[f32], on: bool) {
         let frames = input.len() / SURROUND_CHANNELS;
         self.output.resize(frames * 2, 0.);
         let on = on && self.layout.surround();
@@ -472,8 +476,7 @@ impl Surround {
         } else {
             (&mut self.other, &mut self.output)
         };
-        let rendering = self.rendering || self.fade > 0;
-        if rendering {
+        if self.rendering || self.fade > 0 {
             rendered.resize(frames * 2, 0.);
             self.binaural.render(input, rendered);
         } else {
@@ -500,7 +503,9 @@ impl Surround {
                 self.fade -= 1;
             }
         }
-        rendering
+        if let Some(limiter) = &mut self.limiter {
+            limiter.process(&mut self.output, 2);
+        }
     }
 }
 
@@ -564,7 +569,6 @@ impl Chain {
         settings: Settings,
         party: Option<(&party::PartyControls, &party::PartyVoiceBus)>,
     ) {
-        let mut rendered = false;
         if let Some(surround) = &mut self.surround {
             for sample in packet.iter_mut() {
                 if !sample.is_finite() {
@@ -574,7 +578,7 @@ impl Chain {
                     *sample = night::flush(*sample);
                 }
             }
-            rendered = surround.process(packet, settings.headphone_surround);
+            surround.process(packet, settings.headphone_surround);
             std::mem::swap(packet, &mut surround.output);
         }
         let party_ran = match party {
@@ -588,8 +592,8 @@ impl Chain {
             .night
             .process(packet, self.output_channels, settings.night_mode);
         // Night's clipper covers the frames it processed; the safety clipper covers the rest
-        // when HRIR rendering or party voice mixing ran, so no sample is clipped twice.
-        if rendered || party_ran {
+        // when party voice mixing ran, so no sample is clipped twice.
+        if party_ran {
             for sample in &mut packet[clipped * self.output_channels..] {
                 *sample = night::soft_clip(*sample);
             }

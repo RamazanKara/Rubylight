@@ -8,7 +8,7 @@ use butterpollo_media_policy::audio_dsp::{
 };
 use butterpollo_session::session::Warnings;
 
-use crate::state::Session;
+use crate::state::{Launch, Session};
 
 pub(super) struct CouchAudio<'a> {
     /// The choice the stream started with; the session's live changes go on top.
@@ -26,6 +26,30 @@ pub(super) struct CouchAudio<'a> {
     source: Option<(usize, u32)>,
 }
 
+/// What a stream of `launch` starts with: the launch's own choice, the client's remembered live
+/// one for the app, then the effective `config`.
+fn starting_choice(launch: &Launch, config: &Config, memory: &Memory) -> Settings {
+    let remembered = memory.recall(&launch.client.uuid, launch.app_id);
+    audio_dsp::resolve(config, &launch.options, remembered)
+}
+
+/// The channels a stream of `launch` will capture for a client of `client_channels`. A game in
+/// Gamescope starts before its stream does and keeps the sound output it starts with.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn launch_capture_channels(
+    launch: &Launch,
+    config: &Config,
+    memory: &Memory,
+    client_channels: usize,
+) -> usize {
+    Conditions::capture_channels(
+        starting_choice(launch, config, memory),
+        client_channels,
+        false,
+        !super::config::audio_stream_enabled(config),
+    )
+}
+
 impl<'a> CouchAudio<'a> {
     /// Resolves the stream's choice from its launch, the client's remembered live choice for
     /// the app and the effective `config`, and picks the capture channels from it.
@@ -37,10 +61,9 @@ impl<'a> CouchAudio<'a> {
         muted: bool,
     ) -> Result<Self> {
         let (client, app) = (s.launch.client.uuid.clone(), s.launch.app_id);
-        let remembered = memory.recall(&client, app);
         let mut audio = Self::new(
             &s.audio,
-            audio_dsp::resolve(config, &s.launch.options, remembered),
+            starting_choice(&s.launch, config, memory),
             usize::from(s.config.audio_channels),
             game_audio,
             muted,

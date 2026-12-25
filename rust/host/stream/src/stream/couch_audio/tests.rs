@@ -113,7 +113,31 @@ fn the_session_choice_picks_the_capture_channels_per_client_and_setting() {
             want,
             "{client} channels, {host:?}, {option:?}, game {game_audio}, muted {muted}"
         );
+        // A game that starts before its stream gets the same answer from the launch alone.
+        if !game_audio {
+            let mut host = host.to_owned();
+            if muted {
+                host += "stream_audio = off\n";
+            }
+            assert_eq!(
+                launch_capture_channels(&s.launch, &config(&host), &memory, client.into()),
+                want,
+                "{client} channels, {host:?}, {option:?} at the launch"
+            );
+        }
     }
+    // What the player last chose live for the app counts at the next launch.
+    let launch = f.launch(client_entry, butterpollo_session::session::Role::Stream);
+    let memory = Memory::default();
+    memory.remember(
+        &launch.client.uuid,
+        launch.app_id,
+        Live {
+            headphone_surround: Some(true),
+            ..Default::default()
+        },
+    );
+    assert_eq!(launch_capture_channels(&launch, &config(""), &memory, 2), 8);
     // A live change made before the audio thread starts decides the capture.
     let controls = Controls::default();
     controls.set(Key::HeadphoneSurround, true);

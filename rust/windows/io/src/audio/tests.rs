@@ -53,8 +53,7 @@ fn capture_samples_with_output_rate(
         )
         .unwrap(),
         output_rate,
-        identity: butterpollo_media_policy::audio::mix_is_identity(&matrix),
-        matrix: matrix.into_iter().flatten().collect(),
+        mix: SpeakerMix::new(matrix, rate),
         input: vec![0.; input_channels],
         output: vec![0.; channels],
         trimmed: 0,

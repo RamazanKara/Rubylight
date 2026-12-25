@@ -2,14 +2,9 @@
 
 /// PCM queued across PipeWire buffers: the Windows host's own bounding and drift rules.
 pub(super) struct CaptureSamples {
-    pub(super) channels: usize,
     pub(super) resampler: butterpollo_media_policy::audio::Resampler,
     pub(super) output_rate: u32,
-    pub(super) matrix: Vec<Vec<f32>>,
-    /// Whether the matrix only copies each channel to its own output, decided
-    /// once here rather than per sample: such a capture queues its converted
-    /// samples without the mix, and they are clamped already.
-    pub(super) identity: bool,
+    pub(super) mix: butterpollo_media_policy::audio::SpeakerMix,
     pub(super) input: Vec<f32>,
     pub(super) output: Vec<f32>,
     /// Frames, at the resampler's input rate, this host discarded from the queue since
@@ -26,31 +21,12 @@ impl CaptureSamples {
         self.resampler.queued() as u64 * 48_000 / u64::from(rate)
     }
     pub(super) fn push_packet(&mut self, samples: &[f32]) {
-        if self.identity {
-            self.input.resize(samples.len(), 0.);
-            for (d, v) in self.input.iter_mut().zip(samples) {
-                *d = clamp_sample(*v);
-            }
-            self.trimmed += self.resampler.push_slice_clamped(&self.input) as u64;
-            return;
+        self.input.resize(samples.len(), 0.);
+        for (d, v) in self.input.iter_mut().zip(samples) {
+            *d = clamp_sample(*v);
         }
-        let count = samples.len() / self.channels;
-        let out_channels = self.matrix.len();
-        self.output.resize(count * out_channels, 0.);
-        for (src, dst) in samples
-            .chunks_exact(self.channels)
-            .zip(self.output.chunks_exact_mut(out_channels))
-        {
-            for (dest, row) in dst.iter_mut().zip(&self.matrix) {
-                let mixed: f32 = src
-                    .iter()
-                    .zip(row)
-                    .map(|(v, gain)| clamp_sample(*v) * gain)
-                    .sum();
-                *dest = clamp_sample(mixed);
-            }
-        }
-        self.trimmed += self.resampler.push_slice_clamped(&self.output) as u64;
+        let mixed = self.mix.apply(&self.input, &mut self.output);
+        self.trimmed += self.resampler.push_slice_clamped(mixed) as u64;
     }
     /// One packet of `frames` into `out` (emptied first), when that much is queued.
     ///
@@ -89,16 +65,14 @@ fn clamp_sample(v: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use butterpollo_media_policy::audio::{Resampler, mix_is_identity, mix_matrix};
+    use butterpollo_media_policy::audio::{Resampler, SpeakerMix, mix_matrix};
 
     fn capture(channels: usize) -> CaptureSamples {
         let matrix = mix_matrix(channels, 0, channels).unwrap();
         CaptureSamples {
-            channels,
             resampler: Resampler::with_output_rate(48_000, 48_000, channels).unwrap(),
             output_rate: 48_000,
-            identity: mix_is_identity(&matrix),
-            matrix,
+            mix: SpeakerMix::new(matrix, 48_000),
             input: Vec::new(),
             output: Vec::new(),
             trimmed: 0,

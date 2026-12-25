@@ -273,7 +273,7 @@ Changes:
 `Stream::audio` (`rust/host/src/stream.rs`, starting at line 3006):
 
 - It runs `effective_config` and opens the route: `Route::acquire(&config, &h.directory, s.launch.host_audio, s.config.audio_channels)`, then `route.set_channels(audio_channels)` and `Loopback::new_sink(audio_channels, &sink)`.
-- `Loopback` (`rust/windows/src/audio.rs`) maps the endpoint's mix format to `audio_channels` with `mix_matrix`. The stereo downmix drops LFE. It then resamples to 48 kHz with `Resampler`, which handles 2, 6 or 8 channels.
+- `Loopback` (`rust/windows/src/audio.rs`) maps the endpoint's mix format to `audio_channels` with `mix_matrix`. The stereo downmix drops LFE. Its gains are fixed, and `SpeakerMix` (`rust/core/media-policy/src/audio/mix.rs`) limits a sum above full scale without delay. It then resamples to 48 kHz with `Resampler`, which handles 2, 6 or 8 channels.
 - `audio_sink::collect` returns whole packets of `48 * audio_packet_ms` frames. A packet is 5, 10 or 20 ms, 5 ms by default. Silence is `vec![0.; frames * audio_channels]`.
 - Each packet then goes through `opus.encode(samples)` and `output.send`, which feeds both GameStream and WebRTC.
 - The Opus layout is chosen from the client's channel count (`OpusLayout::select`). Game-only audio is captured in stereo, since process loopback is fixed at 48 kHz float stereo.
@@ -352,7 +352,7 @@ All of these must hold:
   | Surrounds (5.1 source) | ±110° |
 
   LFE goes to both ears at -6 dB, unfiltered.
-- **Level:** the sum is scaled so that uncorrelated equal-level noise on every speaker comes out within ±0.5 dB of the RMS of today's downmix. A safety soft clipper, the same as in B.3, runs last on what night mode didn't process, so no sample is clipped twice.
+- **Level:** the sum is scaled so that uncorrelated equal-level noise on every speaker comes out within ±0.5 dB of the RMS of today's downmix. The limiter that keeps the downmix within full scale runs on this sum too, before night mode.
 - **With night mode:** binaural rendering runs first, then night mode on the stereo result.
 - **Live switching:**
   - If the stream started with 8-channel capture, switching between HRTF and the plain downmix happens live, with a crossfade over one packet.

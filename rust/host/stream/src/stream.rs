@@ -16,6 +16,8 @@ pub mod clipboard_sync;
 mod config;
 mod control;
 mod couch_audio;
+#[cfg(target_os = "linux")]
+pub(crate) use couch_audio::launch_capture_channels;
 mod device_recovery;
 pub mod dvr;
 #[cfg(test)]

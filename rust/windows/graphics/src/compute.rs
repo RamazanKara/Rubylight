@@ -436,6 +436,8 @@ pub use hdr_stats::{HDR_STATS_BINS, HdrStatsReadout};
 use planar::InitialPipeline;
 pub use planar::Planes;
 #[cfg(test)]
+mod access_tests;
+#[cfg(test)]
 mod ayuv_tests;
 #[cfg(test)]
 pub(crate) mod readback;

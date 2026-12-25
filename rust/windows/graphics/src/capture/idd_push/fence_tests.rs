@@ -123,11 +123,13 @@ fn a_fence_ring_carries_frames_both_ways_without_keyed_mutexes() -> Result<()> {
     let _com = ComGuard::new()?;
     let gpu = Device::new("")?;
     let compute = crate::compute::Compute::for_device(&gpu.device)?;
-    for (in_place, pixel) in [
-        (true, Pixel::Bgra8),
-        (false, Pixel::Bgra8),
-        (true, Pixel::RgbaF16),
-        (false, Pixel::RgbaF16),
+    for (in_place, pixel, access) in [
+        (true, Pixel::Bgra8, Access::InTurns),
+        (false, Pixel::Bgra8, Access::InTurns),
+        (true, Pixel::RgbaF16, Access::InTurns),
+        (false, Pixel::RgbaF16, Access::InTurns),
+        (true, Pixel::Bgra8, Access::Simultaneous),
+        (false, Pixel::RgbaF16, Access::Simultaneous),
     ] {
         let layout = Layout {
             kind: Kind::Fence,
@@ -137,7 +139,7 @@ fn a_fence_ring_carries_frames_both_ways_without_keyed_mutexes() -> Result<()> {
             format: crate::compute::format(pixel).0 as u32,
             generation: 1,
         };
-        let ring = Ring::fenced(&gpu, compute.clone(), layout, in_place, None)?;
+        let ring = Ring::fenced(&gpu, compute.clone(), layout, access, in_place, None)?;
         // The AMF and PyroWave compute paths take only textures they can share.
         for slot in &ring.slots {
             anyhow::ensure!(
@@ -244,7 +246,7 @@ fn a_fence_slot_waits_for_all_readers_and_survives_ring_replacement() -> Result<
         format: ring::FORMAT_BGRA8,
         generation: 1,
     };
-    let ring = Ring::fenced(&gpu, compute.clone(), layout, true, None)?;
+    let ring = Ring::fenced(&gpu, compute.clone(), layout, Access::InTurns, true, None)?;
     let owner = Arc::downgrade(&ring.fences);
     let mut driver = FakeDriver::open(&ring)?;
     let source = solid(&driver.gpu, 40)?;
@@ -328,6 +330,7 @@ fn a_returned_slot_waits_for_gpu_completion_before_the_driver_reuses_it() -> Res
             format: ring::FORMAT_BGRA8,
             generation: 1,
         },
+        Access::InTurns,
         true,
         None,
     )?;
@@ -394,6 +397,7 @@ fn an_unread_fence_slot_frees_immediately_without_signalling_the_compute_queue()
             format: ring::FORMAT_BGRA8,
             generation: 1,
         },
+        Access::InTurns,
         true,
         None,
     )?;
@@ -446,6 +450,7 @@ fn cpu_readback_waits_for_a_delayed_fence_producer() -> Result<()> {
             format: ring::FORMAT_BGRA8,
             generation: 1,
         },
+        Access::InTurns,
         true,
         None,
     )?;
@@ -573,7 +578,7 @@ fn transport_probe(pixel: Pixel, round: usize) -> Result<()> {
         format: crate::compute::format(pixel).0 as u32,
         generation: 1,
     };
-    let ring = Ring::fenced(&gpu, compute.clone(), layout, true, None)?;
+    let ring = Ring::fenced(&gpu, compute.clone(), layout, Access::InTurns, true, None)?;
     let mut driver = FakeDriver::open(&ring)?;
     let expected = [
         pixels(layout.width, layout.height, pixel, 40),

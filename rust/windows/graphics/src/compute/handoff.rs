@@ -114,6 +114,19 @@ fn shared_fence(compute: &Compute, device: &ID3D11Device5) -> Result<(ID3D12Fenc
         Ok((fence, opened.context("no shared fence")?))
     }
 }
+/// How the devices that open a shared texture get at it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Access {
+    /// Any of them at any time. The texture stays in the common layout, which can keep the card
+    /// from compressing it.
+    Simultaneous,
+    /// The one that writes brings it back to `COMMON` before the fence that hands it over, and has
+    /// it to itself until then. Readers may overlap, on several queues and devices, as long as they
+    /// record no transition of it: reading promotes from `COMMON` without a change of the layout,
+    /// and ends there again. Cheaper to write and to read in HDR.
+    InTurns,
+}
+
 impl Compute {
     /// A fence on this device that other processes can open: the fence, an NT handle to it
     /// for them, and the fence opened on the capture's D3D11 `device`.
@@ -141,9 +154,9 @@ impl Compute {
         }
     }
 
-    /// A `width` x `height` texture in `format` that other processes can open, created on
-    /// this device with no keyed mutex: an NT handle to it for them, and the texture opened
-    /// on the capture's D3D11 `device`. [`Compute::open`] finds this device's resource for it
+    /// A `width` x `height` texture in `format` that other processes can open for `access`,
+    /// created on this device with no keyed mutex: an NT handle to it for them, and the texture
+    /// opened on the capture's D3D11 `device`. [`Compute::open`] finds this device's resource for it
     /// until [`Compute::forget`].
     pub(crate) fn share_texture(
         &self,
@@ -151,6 +164,7 @@ impl Compute {
         width: u32,
         height: u32,
         format: DXGI_FORMAT,
+        access: Access,
     ) -> Result<(ID3D11Texture2D, std::os::windows::io::OwnedHandle)> {
         use std::os::windows::io::{AsRawHandle, FromRawHandle};
         let desc = D3D12_RESOURCE_DESC {
@@ -167,11 +181,13 @@ impl Compute {
             Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
             // D3D11 opens a D3D12 texture only if it may be a render target: without the flag
             // OpenSharedResource1 fails with E_INVALIDARG (RX 7900 XT, October 16).
-            // The host's compute and graphics readers, and a driver seed copy, may read
-            // simultaneously on different devices. CAS ownership excludes writers but
-            // does not itself permit concurrent D3D12 resource access.
-            Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
-                | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS,
+            Flags: match access {
+                Access::Simultaneous => {
+                    D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
+                        | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS
+                }
+                Access::InTurns => D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            },
             Alignment: 0,
         };
         // SAFETY: `desc` describes a plain single-sample 2D texture on the live `self.device`; the

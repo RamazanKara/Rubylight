@@ -1,4 +1,5 @@
 use super::*;
+use rubylight_vdisplay_proto::control::CAP_COMPUTE_COPY;
 
 #[test]
 fn one_capture_per_monitor_registers_a_ring() {
@@ -12,6 +13,18 @@ fn one_capture_per_monitor_registers_a_ring() {
     drop(first);
     assert!(Exclusive::claim(u64::MAX - 1).is_some(), "released on drop");
     drop(other);
+}
+
+#[test]
+fn only_a_driver_that_copies_on_compute_gets_textures_in_turns() {
+    let all = CAP_FENCE_RING | CAP_SCOPED_CLEAR;
+    assert_eq!(ring_access(true, all | CAP_COMPUTE_COPY), Access::InTurns);
+    // An older driver, or one told to use the copy engine, and a display on D3D11.
+    assert_eq!(ring_access(true, all), Access::Simultaneous);
+    assert_eq!(
+        ring_access(false, all | CAP_COMPUTE_COPY),
+        Access::Simultaneous
+    );
 }
 
 #[test]

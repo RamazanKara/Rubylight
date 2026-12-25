@@ -34,10 +34,11 @@ impl Session {
         gpu: &Device,
         compute: Arc<crate::compute::Compute>,
         layout: Layout,
+        access: Access,
         zero_copy: bool,
         remote: Option<Arc<Remote>>,
     ) -> Result<Ring> {
-        Ring::fenced(gpu, compute, layout, zero_copy, remote)
+        Ring::fenced(gpu, compute, layout, access, zero_copy, remote)
     }
 
     /// Hand the current fence ring to the driver, importing its textures into the compute
@@ -127,6 +128,7 @@ impl Session {
             &self.gpu,
             self.compute.clone(),
             layout,
+            ring_access(self.monitor.d3d12, self.control.caps()),
             self.zero_copy,
             Some(self.remote.clone()),
         )?;

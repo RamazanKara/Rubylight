@@ -13,8 +13,10 @@
 //!
 //! Every texture starts and ends a command list in `COMMON`, which a copy promotes by itself. Back
 //! to it goes on its own whatever a copy queue touched, what was only read (the swap chain's
-//! surfaces), and a texture for simultaneous access (the host's ring textures). The rest, which is
-//! the driver's own retained picture, gets a barrier on a compute queue ([`needs_barrier`]).
+//! surfaces), and a texture for simultaneous access (the ring textures of a host before 8.1.4). The
+//! rest, which is the driver's own retained picture and the ring textures the host shares without
+//! simultaneous access, gets a barrier on a compute queue ([`needs_barrier`]). That one is on the
+//! list of the copy, so before the fence that hands the ring texture to the host.
 //!
 //! Each command list is timed by the card's own clock ([`Clock`]), so the host can tell a card that
 //! copies slowly from one that is only busy (`rubylight_vdisplay_proto::ring::CopyRun`).

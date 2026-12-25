@@ -17,6 +17,7 @@
 //! Duplication.
 
 use super::*;
+use crate::compute::Access;
 use butterpollo_media_policy::WarningSink;
 use butterpollo_media_policy::display_swap_chain::Event;
 use butterpollo_media_policy::virtual_output::{PushedFrame, PushedFrames};
@@ -190,6 +191,7 @@ impl Session {
             &gpu,
             compute.clone(),
             layout,
+            ring_access(monitor.d3d12, control.caps()),
             zero_copy,
             Some(remote.clone()),
         )?;

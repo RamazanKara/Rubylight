@@ -13,7 +13,9 @@ const QUEUES: [CopyQueue; 2] = [CopyQueue::Compute, CopyQueue::Copy];
 /// Rows that don't fill their pitch, and no multiple of a tile.
 const WIDTH: u32 = 1366;
 const HEIGHT: u32 = 771;
-/// As the host shares a ring texture (`share_texture` in `rust/windows/graphics`).
+/// As the host shares a ring texture (`share_texture` in `rust/windows/graphics`), since 8.1.4.
+const IN_TURNS: D3D12_RESOURCE_FLAGS = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+/// As an older host does.
 const RING: D3D12_RESOURCE_FLAGS = D3D12_RESOURCE_FLAGS(
     D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET.0 | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS.0,
 );
@@ -305,16 +307,18 @@ impl Outside {
 fn copied_pictures_are_the_same_and_every_texture_is_common_again() {
     let device = device();
     let mut outside = Outside::new(&device);
+    let formats = [DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT];
+    let kinds = formats.map(|format| [IN_TURNS, RING].map(|flags| (format, flags)));
     for queue in QUEUES {
-        for format in [DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT] {
-            let what = format!("{queue:?} {format:?}");
+        for (format, flags) in kinds.into_iter().flatten() {
+            let what = format!("{queue:?} {format:?} {flags:?}");
             let mut copier = Copier::new(&device, queue, true).unwrap();
             let render_target = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
             let surface = texture(&device, format, render_target);
             let retained = texture(&device, format, D3D12_RESOURCE_FLAG_NONE);
             let ring = [
-                texture(&device, format, RING),
-                texture(&device, format, RING),
+                texture(&device, format, flags),
+                texture(&device, format, flags),
             ];
             // SAFETY: plain creation on the live device.
             let written: ID3D12Fence =

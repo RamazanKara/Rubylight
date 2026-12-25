@@ -3,8 +3,9 @@
 
 use super::{Fences, Remote, VddOwned};
 use crate::capture::{Device, Pixel};
+use crate::compute::Access;
 use anyhow::{Result, bail};
-use rubylight_vdisplay_proto::control::MonitorStatus;
+use rubylight_vdisplay_proto::control::{CAP_COMPUTE_COPY, MonitorStatus};
 use rubylight_vdisplay_proto::ring::{self, Counters, Header, Layout};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::atomic::AtomicU64;
@@ -351,6 +352,17 @@ pub(super) fn ring_pixel(format: DXGI_FORMAT) -> Result<Pixel> {
     }
 }
 
+/// How the driver and the host get at the ring's textures. In turns needs a driver that brings
+/// them back to `COMMON` itself: one that copies on a compute queue (`CAP_COMPUTE_COPY`), for a
+/// display with a D3D12 swap chain. D3D11 displays and older drivers keep simultaneous access.
+pub(super) fn ring_access(d3d12: bool, caps: u32) -> Access {
+    if d3d12 && caps & CAP_COMPUTE_COPY != 0 {
+        Access::InTurns
+    } else {
+        Access::Simultaneous
+    }
+}
+
 /// One fence ring: its header, D3D12-owned shared textures, and written/released fences.
 /// The driver holds duplicates of every handle until the ring is replaced or cleared.
 pub(super) struct Ring {
@@ -362,11 +374,13 @@ pub(super) struct Ring {
 
 impl Ring {
     /// A fence ring: its textures and fences are created on the compute device's D3D12, the
-    /// textures opened on the capture's D3D11 device for its copies and readers.
+    /// textures opened on the capture's D3D11 device for its copies and readers. Only one side
+    /// ever holds a slot, by its state in the header and the two fences, so either `access` does.
     pub(super) fn fenced(
         gpu: &Device,
         compute: Arc<crate::compute::Compute>,
         layout: Layout,
+        access: Access,
         read_in_place: bool,
         remote: Option<Arc<Remote>>,
     ) -> Result<Self> {
@@ -388,7 +402,7 @@ impl Ring {
         };
         for _ in 0..layout.slot_count {
             let (texture, shared) =
-                compute.share_texture(&device, layout.width, layout.height, format)?;
+                compute.share_texture(&device, layout.width, layout.height, format, access)?;
             ring.fences.imports.lock().unwrap().push(texture.clone());
             ring.slots.push(Slot {
                 texture: Arc::new(texture),

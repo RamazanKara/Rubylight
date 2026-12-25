@@ -163,8 +163,13 @@ const S_FRAME_NUMBER: usize = 4;
 /// A fence ring's [`SlotState`], packed; unused in a keyed-mutex ring.
 const S_STATE: usize = 5;
 
+/// The driver's copies: which queue does them and how long the newest finished one ran, a packed
+/// [`CopyRun`]. Behind the slots, where drivers and hosts before it neither read nor write: `0`
+/// from such a driver, from D3D11, and before the first copy ended.
+pub const W_COPY_RUN: usize = W_SLOTS + MAX_SLOTS * SLOT_WORDS;
+
 /// Words in a header.
-pub const HEADER_WORDS: usize = W_SLOTS + MAX_SLOTS * SLOT_WORDS;
+pub const HEADER_WORDS: usize = W_COPY_RUN + 1;
 /// Bytes the driver maps.
 pub const HEADER_BYTES: usize = HEADER_WORDS * 8;
 /// Bytes the host allocates: one page.
@@ -244,6 +249,58 @@ impl Kind {
             RING_VERSION => Some(Self::KeyedMutex),
             _ => None,
         }
+    }
+}
+
+/// The D3D12 queue a driver copies its pictures on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyQueue {
+    /// `D3D12_COMMAND_LIST_TYPE_COPY`, the card's copy engine.
+    Copy,
+    /// `D3D12_COMMAND_LIST_TYPE_COMPUTE`.
+    Compute,
+}
+
+/// How long the graphics card itself worked on the newest finished copy, by its own clock: not how
+/// long the copy waited for its turn. Packed `count << 32 | queue << 30 | micros`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CopyRun {
+    pub queue: CopyQueue,
+    /// Copies timed so far, wrapping: a new number is a new copy.
+    pub count: u32,
+    pub micros: u32,
+}
+
+impl CopyRun {
+    /// The longest time that fits, about 18 minutes.
+    pub const MAX_MICROS: u32 = (1 << 30) - 1;
+
+    #[must_use]
+    pub const fn pack(self) -> u64 {
+        let queue: u64 = match self.queue {
+            CopyQueue::Copy => 1,
+            CopyQueue::Compute => 2,
+        };
+        let micros = if self.micros > Self::MAX_MICROS {
+            Self::MAX_MICROS
+        } else {
+            self.micros
+        };
+        (self.count as u64) << 32 | queue << 30 | micros as u64
+    }
+
+    #[must_use]
+    pub const fn unpack(word: u64) -> Option<Self> {
+        let queue = match word >> 30 & 3 {
+            1 => CopyQueue::Copy,
+            2 => CopyQueue::Compute,
+            _ => return None,
+        };
+        Some(Self {
+            queue,
+            count: (word >> 32) as u32,
+            micros: word as u32 & Self::MAX_MICROS,
+        })
     }
 }
 
@@ -475,6 +532,12 @@ impl<'a> Header<'a> {
         self.get(W_STREAM_RATE_MHZ) as u32
     }
 
+    /// The driver's newest finished copy.
+    #[must_use]
+    pub fn copy_run(&self) -> Option<CopyRun> {
+        CopyRun::unpack(self.get(W_COPY_RUN))
+    }
+
     // Both sides, fence ring.
 
     /// Slot `slot`'s state word.
@@ -516,6 +579,10 @@ impl<'a> Header<'a> {
     pub fn set_surface(&self, width: u32, height: u32, format: u32) {
         self.put(W_SURFACE_SIZE, pair(width, height));
         self.put(W_SURFACE_FORMAT, u64::from(format));
+    }
+
+    pub fn set_copy_run(&self, run: CopyRun) {
+        self.put(W_COPY_RUN, run.pack());
     }
 
     pub fn beat(&self, qpc: u64) {

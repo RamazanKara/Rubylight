@@ -43,20 +43,20 @@ fn select_d3d12(os_supported: bool, force_d3d11: bool, force_d3d12: bool, reques
     os_supported && !force_d3d11 && (requested || force_d3d12)
 }
 
-/// Whether this driver instance can accept opt-in IddCx 1.11 D3D12 Copy Engine swap chains
+/// Whether this driver instance can accept opt-in IddCx 1.11 D3D12 swap chains
 /// (`CAP_D3D12_SWAP_CHAIN`).
 pub fn d3d12_available() -> bool {
     D3D12_SUPPORTED.load(Ordering::Acquire) && !FORCE_D3D11.load(Ordering::Acquire)
 }
 
-/// Whether every monitor is forced onto the IddCx 1.11 D3D12 Copy Engine swap chain via
+/// Whether every monitor is forced onto the IddCx 1.11 D3D12 swap chain via
 /// `RLVD_FORCE_D3D12`.
 pub fn force_d3d12() -> bool {
     d3d12_available() && FORCE_D3D12.load(Ordering::Acquire)
 }
 
 /// Whether a monitor whose `IOCTL_ADD` set `ADD_FLAG_D3D12` (`requested`) should run on the
-/// IddCx 1.11 D3D12 Copy Engine swap chain (`true`) or the default IddCx 1.10 D3D11 swap
+/// IddCx 1.11 D3D12 swap chain (`true`) or the default IddCx 1.10 D3D11 swap
 /// chain (`false`).
 pub fn resolve_d3d12(requested: bool) -> bool {
     select_d3d12(
@@ -265,7 +265,7 @@ extern "C" fn driver_add(_driver: WDFDRIVER, mut init: PWDFDEVICE_INIT) -> NTSTA
 
 /// Log the IddCx framework version and probe IddCx 1.11 D3D12 swap-chain support
 /// (`IddCxCheckOsFeatureSupport` + `IddCxSwapChainSetDevice2`). Monitors default to IddCx 1.10
-/// D3D11 and opt into D3D12 Copy Engine per monitor via `ADD_FLAG_D3D12` (or globally via
+/// D3D11 and opt into D3D12 per monitor via `ADD_FLAG_D3D12` (or globally via
 /// `RLVD_FORCE_D3D12=1`), while `RLVD_FORCE_D3D11=1` unconditionally forces D3D11.
 fn probe_d3d12_swap_chain() -> (bool, bool, bool) {
     let mut version = iddcx::IDARG_OUT_GETVERSION::default();
@@ -315,9 +315,9 @@ fn probe_d3d12_swap_chain() -> (bool, bool, bool) {
         if force_d3d11 {
             "D3D11 (forced via RLVD_FORCE_D3D11)"
         } else if reported && force_d3d12 {
-            "D3D12 copy queue (forced via RLVD_FORCE_D3D12)"
+            "D3D12 (forced via RLVD_FORCE_D3D12)"
         } else if reported {
-            "D3D11 default (IddCx 1.11 D3D12 copy queue available on request)"
+            "D3D11 default (IddCx 1.11 D3D12 available on request)"
         } else {
             "D3D11 fallback (IddCx 1.10)"
         }

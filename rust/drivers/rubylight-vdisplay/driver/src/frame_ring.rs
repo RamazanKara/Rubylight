@@ -4,8 +4,8 @@
 //!
 //! Dual-mode:
 //! - [`OpenRing12`] opens the ring's textures and `(written, released)` fences directly on an
-//!   `ID3D12Device` and pushes through the swap-chain worker's `D3D12_COMMAND_LIST_TYPE_COPY`
-//!   queue ([`crate::copier::Copier`]) with zero 3D engine contention.
+//!   `ID3D12Device` and pushes through the swap-chain worker's own D3D12 queue
+//!   ([`crate::copier::Copier`]), beside the 3D queue.
 //! - [`OpenRing11`] opens fenced or keyed-mutex rings on the IddCx 1.10 fallback `ID3D11Device`.
 
 use std::sync::atomic::AtomicU64;
@@ -178,7 +178,7 @@ fn make_meta(seq: u32, frame: Frame) -> SlotMeta {
 }
 
 // ---------------------------------------------------------------------------
-// IddCx 1.11 D3D12 Copy Engine ring (`OpenRing12`)
+// IddCx 1.11 D3D12 ring (`OpenRing12`)
 // ---------------------------------------------------------------------------
 
 /// A D3D12 texture's `(width, height, format)`. Texture widths fit in 32 bits.
@@ -393,6 +393,9 @@ impl OpenRing12 {
                 picker.abandon_fenced(&header, index, seq);
                 return Self::device_failed(device, d3d12, &header);
             }
+        }
+        if let Some(run) = copier.run() {
+            header.set_copy_run(run);
         }
         header.write_slot(index, make_meta(seq, frame));
         if !picker.publish_fenced(&header, index, seq) {

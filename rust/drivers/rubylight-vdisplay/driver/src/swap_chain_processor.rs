@@ -7,9 +7,8 @@
 //!
 //! Dual-mode:
 //! - On IddCx 1.11 (`DeviceBackend::D3d12`), binds the `ID3D12Device` with
-//!   `IddCxSwapChainSetDevice2` and copies `pD3D12Surface` on a dedicated
-//!   `D3D12_COMMAND_LIST_TYPE_COPY` queue (`Copier`, `GLOBAL_REALTIME` with `HIGH` fallback),
-//!   avoiding all 3D graphics queue contention with GPU-saturating games.
+//!   `IddCxSwapChainSetDevice2` and copies `pD3D12Surface` on a compute queue of its own
+//!   (`Copier`, `GLOBAL_REALTIME` with `HIGH` fallback), beside the 3D queue a game may fill.
 //! - On IddCx 1.10 (`DeviceBackend::D3d11`), binds `IDXGIDevice` with `IddCxSwapChainSetDevice`
 //!   and passes the exact 1.10 `IDARG_IN_RELEASEANDACQUIREBUFFER2` prefix size.
 
@@ -205,7 +204,7 @@ impl SwapChainProcessor {
         }
     }
 
-    /// IddCx 1.11 D3D12 Copy Engine swap-chain drain loop.
+    /// IddCx 1.11 D3D12 swap-chain drain loop.
     fn run_d3d12(
         swap_chain: IDDCX_SWAPCHAIN,
         device: &Arc<Direct3DDevice>,
@@ -216,7 +215,9 @@ impl SwapChainProcessor {
         target_id: u32,
     ) {
         let (wake, available_buffer_event) = events;
-        let mut copier = match Copier::new(d3d12, device.raised()) {
+        let queue = crate::copier::queue();
+        let realtime = crate::copier::realtime(queue, device.vendor_id(), device.raised());
+        let mut copier = match Copier::new(d3d12, queue, realtime) {
             Ok(c) => c,
             Err(e) => {
                 dbglog!(
@@ -359,8 +360,10 @@ impl SwapChainProcessor {
                     // SAFETY: non-null `pD3D12Surface` with D3D12_SURFACE flag carries one reference.
                     .then(|| unsafe { ID3D12Resource::from_raw(raw) });
                 if !logged_frame {
+                    // SAFETY: plain descriptor query on the live surface.
+                    let flags = surface.as_ref().map(|s| unsafe { s.GetDesc() }.Flags.0);
                     dbglog!(
-                        "[rlvd] swap-chain (D3D12): first frame acquired (target={target_id}, d3d12={}, dxgi={})",
+                        "[rlvd] swap-chain (D3D12): first frame acquired (target={target_id}, d3d12={}, dxgi={}, flags={flags:x?})",
                         surface.is_some(),
                         dxgi.is_some()
                     );

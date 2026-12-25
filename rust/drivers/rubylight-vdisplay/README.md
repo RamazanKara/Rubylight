@@ -105,7 +105,7 @@ The lifecycle and restart-selection policies have ordinary tests. Real sleep, hi
 PnP restart and multi-session capture still require separate hardware validation of the
 installed driver; compiling the DLL does not perform those transitions.
 
-### GPU fence transport & dual-mode IddCx 1.11 D3D12 Copy Engine
+### GPU fence transport & dual-mode IddCx 1.11 D3D12
 
 **GPU fence transport** (`idd_push_fence_ring`, on by default, an advanced setting in the
 **Capture troubleshooting** group) is the default transport for this driver's displays with
@@ -122,24 +122,27 @@ IddCx 1.11 stub (`fetch-iddcx.ps1`, pinned WDK `10.0.28000.2526`) and probes
 - **Default (D3D11, IddCx 1.10):** binds `IDXGIDevice` with `IddCxSwapChainSetDevice` and
   `IddCxSetRealtimeGPUPriority`, passing the exact IddCx 1.10 struct prefix sizes whenever the
   framework version is older than 1.11. This is what the driver does on all Windows versions unless
-  the host asks for the copy queue. Users' logs show the copy queue slowing 4K HDR colour
-  conversion and encoding down on an RX 9070 XT with Adrenalin 26.11.2 (#256).
+  the host asks for D3D12.
 - **GPU priority of the copies:** the highest on AMD, and on NVIDIA when the host passes
   `ADD_FLAG_COPY_PRIORITY` (`capture_gpu_priority`), which it sends only to a driver that reports
   `CAP_COPY_PRIORITY`. An NVIDIA card that is lost with it gets normal priority until this driver
   process ends (`raises` in `driver/src/direct_3d_device.rs`). `RLVD_NO_RT_GPU` turns all of it off,
   on AMD too. In both cases the driver no longer reports `CAP_COPY_PRIORITY`, so the host knows. Other makes always copy at normal priority.
-- **Opt-in D3D12 Copy Engine (Windows 11 24H2+, IddCx 1.11):** enabled per monitor when the
-  host passes `ADD_FLAG_D3D12` (`virtual_display_d3d12`, which on Automatic turns it on for NVIDIA
-  and AMD cards, not for AMD graphics built into the processor:
-  `rust/core/media-policy/src/display_swap_chain.rs`), or globally via
-  `RLVD_FORCE_D3D12=1`, unless `RLVD_FORCE_D3D11=1` is set. A monitor keeps its path for as long as
-  it exists: to change it, the host removes the monitor and adds it again. Acquires D3D12
-  swap-chain buffers via `IddCxSwapChainReleaseAndAcquireBuffer2` and copies them into the shared
-  frame ring on a dedicated **D3D12 Copy Engine queue** (`driver/src/copier.rs`, `D3D12_COMMAND_LIST_TYPE_COPY`,
-  requesting `GLOBAL_REALTIME` with `HIGH` fallback, 8 pooled command lists, zero resource
-  barriers). Because the copy runs on the hardware SDMA/copy engine rather than the 3D shader
-  queue, it can reduce contention under 99% GPU load on RDNA 3 GPUs.
+- **Opt-in D3D12 (Windows 11 24H2+, IddCx 1.11):** enabled per monitor when the host passes
+  `ADD_FLAG_D3D12` (`virtual_display_d3d12`, which on Automatic turns it on for NVIDIA and AMD cards,
+  not for AMD graphics built into the processor: `rust/core/media-policy/src/display_swap_chain.rs`),
+  or globally via `RLVD_FORCE_D3D12=1`, unless `RLVD_FORCE_D3D11=1` is set. A monitor keeps its path
+  for as long as it exists: to change it, the host removes the monitor and adds it again. The driver
+  acquires D3D12 swap-chain buffers via `IddCxSwapChainReleaseAndAcquireBuffer2` and copies them into
+  the shared frame ring on a **compute queue** of its own (`driver/src/copier.rs`,
+  `D3D12_COMMAND_LIST_TYPE_COMPUTE`, 8 pooled command lists), which does not wait behind a game's
+  drawing. `CAP_COMPUTE_COPY` tells the host. Drivers before 8.1.4 used a copy queue instead, the
+  card's copy engine, which took 28 to 59 ms for a 4K HDR picture on two RX 9070 XT (#256, #370);
+  `RLVD_COPY_QUEUE=copy` (machine environment variable, then restarting `Root\RubylightVDisplay`)
+  brings it back for a comparison.
+- **How long the card works on a copy:** timestamps at both ends of every D3D12 copy, in the ring's
+  `W_COPY_RUN`. The host logs them with its copy times and sends a display whose card copies far too
+  slowly back to D3D11 (`rust/core/media-policy/src/display_copy_times.rs`).
 
 In both modes, the host creates D3D12-owned shared textures (default 8 slots) and two shared
 fences, then submits them with `IOCTL_SET_FENCE_RING` (`0xB0C`). Atomic slot ownership prevents
@@ -202,7 +205,7 @@ cargo test -p rubylight-vdisplay-proto frame_retry --locked
 `build-package.ps1` and `driver-env.ps1` automatically fetch the pinned WDK `10.0.28000.2526`
 IddCx 1.11 headers and `IddCxStub.lib` into `target\iddcx-1.11\` via `fetch-iddcx.ps1` when not
 already present, so the driver builds dual-mode out of the box (D3D11 by default, with opt-in
-IddCx 1.11 D3D12 Copy Engine on Windows 11 24H2+ via the host's `virtual_display_d3d12` setting
+IddCx 1.11 D3D12 on Windows 11 24H2+ via the host's `virtual_display_d3d12` setting
 or `RLVD_FORCE_D3D12=1`). Setting `RLVD_FORCE_D3D11=1` (machine environment variable, then
 restarting `Root\RubylightVDisplay`) unconditionally forces D3D11 even when `virtual_display_d3d12`
 or `RLVD_FORCE_D3D12=1` is set. `RLVD_IDDCX_LIB` can still override the stub directory manually

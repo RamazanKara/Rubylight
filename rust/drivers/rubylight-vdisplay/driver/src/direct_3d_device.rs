@@ -11,8 +11,8 @@
 //!   `SetMaximumFrameLatency(1)`, and multithread protection.
 //! - Opt-in on Windows 11 24H2/25H2+ with IddCx 1.11 (`ADD_FLAG_D3D12` or `RLVD_FORCE_D3D12=1`,
 //!   resolved per monitor by `crate::entry::resolve_d3d12`): creates a pooled free-threaded
-//!   `ID3D12Device` so each swap-chain worker runs on its own hardware DMA Copy Engine queue
-//!   (`Copier`) with zero 3D graphics queue contention against games.
+//!   `ID3D12Device`, on which each swap-chain worker copies on a compute queue of its own
+//!   (`Copier`), beside the 3D queue a game may fill.
 //!
 //! One device per `(render LUID, mode, priority asked for)`, pooled across swap-chain assignments ([`pooled_device`]):
 //! creating one per assignment leaked a vendor driver thread set and VRAM on every reconnect.
@@ -50,7 +50,7 @@ const GPU_DRAIN_BUDGET: Duration = Duration::from_millis(1500);
 
 /// Underlying D3D backend held by a pooled [`Direct3DDevice`].
 pub enum DeviceBackend {
-    /// IddCx 1.11 D3D12 device (paired with per-worker `D3D12_COMMAND_LIST_TYPE_COPY` queues).
+    /// IddCx 1.11 D3D12 device (paired with a queue per worker, `Copier`).
     D3d12(ID3D12Device),
     /// IddCx 1.10 fallback D3D11 device + multithread-protected immediate context.
     D3d11 {
@@ -60,7 +60,7 @@ pub enum DeviceBackend {
 }
 
 /// PCI vendor ID for AMD adapters.
-const VENDOR_AMD: u32 = 0x1002;
+pub const VENDOR_AMD: u32 = 0x1002;
 /// PCI vendor ID for NVIDIA adapters.
 const VENDOR_NVIDIA: u32 = 0x10de;
 /// The highest D3D11 GPU thread priority (-7 to 7).
@@ -212,7 +212,7 @@ impl Direct3DDevice {
     /// Flush the D3D11 immediate context and wait (bounded) for a `D3D11_QUERY_EVENT` query to
     /// complete on the GPU before releasing shared ring textures or fences. Returns `true`
     /// when GPU work finished or the device was removed, and `false` on timeout/query failure.
-    /// No-op on D3D12 (where `Copier::drain_gpu` drains the worker's copy queue fence directly).
+    /// No-op on D3D12 (where `Copier::drain_gpu` drains the worker's own queue fence directly).
     pub fn drain_d3d11_gpu(&self, cached_query: &mut Option<ID3D11Query>) -> bool {
         let DeviceBackend::D3d11 {
             device,

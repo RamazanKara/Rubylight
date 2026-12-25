@@ -35,7 +35,9 @@ fn tokens_pack_into_their_fields() {
 
 #[test]
 fn the_header_fits_its_page_and_initialises() {
-    assert_eq!(HEADER_BYTES, 640);
+    assert_eq!(HEADER_BYTES, 648);
+    // What a driver before the copies were timed maps: the word is behind it.
+    assert_eq!(W_COPY_RUN * 8, 640);
     let w = words();
     assert!(Header::new(&w[..HEADER_WORDS - 1]).is_none());
     let h = Header::new(&w).unwrap();
@@ -131,8 +133,10 @@ fn host_rate_hint_and_consumed_use_reserved_header_words_without_growing_header(
     assert_eq!(W_HOST_CONSUMED, 14);
     assert_eq!(W_STREAM_RATE_MHZ, 15);
     assert_eq!(W_SLOTS, 16);
-    assert_eq!(HEADER_WORDS, 80);
-    assert_eq!(HEADER_BYTES, 640);
+    assert_eq!(HEADER_WORDS, 81);
+    assert_eq!(HEADER_BYTES, 648);
+    // What a driver before the copies were timed maps: the word is behind it.
+    assert_eq!(W_COPY_RUN * 8, 640);
 
     let w = words();
     let host = Header::new(&w).unwrap();
@@ -743,4 +747,34 @@ fn every_interleaving_of_driver_host_and_gpus_keeps_slots_apart() {
             "{slots} slots: only {states} states explored"
         );
     }
+}
+
+#[test]
+fn a_copys_run_time_survives_its_word_and_an_older_driver_says_nothing() {
+    let ring = words();
+    let header = Header::new(&ring).unwrap();
+    assert_eq!(header.copy_run(), None);
+    for queue in [CopyQueue::Copy, CopyQueue::Compute] {
+        for (count, micros) in [(1, 0), (u32::MAX, 310), (7, CopyRun::MAX_MICROS)] {
+            let run = CopyRun {
+                queue,
+                count,
+                micros,
+            };
+            header.set_copy_run(run);
+            assert_eq!(header.copy_run(), Some(run));
+        }
+    }
+    let endless = CopyRun {
+        queue: CopyQueue::Compute,
+        count: 1,
+        micros: u32::MAX,
+    };
+    header.set_copy_run(endless);
+    let read = header.copy_run().map(|run| (run.queue, run.micros));
+    assert_eq!(read, Some((CopyQueue::Compute, CopyRun::MAX_MICROS)));
+    assert_eq!(CopyRun::unpack(3 << 30), None);
+    // The word is no slot's.
+    let last = header.slot_state(MAX_SLOTS - 1);
+    assert_eq!(last, SlotState::Free { release: 0 });
 }

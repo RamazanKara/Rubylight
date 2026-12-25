@@ -8,7 +8,7 @@
 //! is scoped to the calling process, and every IOCTL counts as that process's heartbeat.
 
 use rubylight_vdisplay_proto::control::{
-    self, AddPairRequest, AddReply, AddRequest, CAP_ADD_PAIR, CAP_COPY_PRIORITY,
+    self, AddPairRequest, AddReply, AddRequest, CAP_ADD_PAIR, CAP_COMPUTE_COPY, CAP_COPY_PRIORITY,
     CAP_D3D12_SWAP_CHAIN, CAP_FENCE_RING, CAP_FRAME_RING, CAP_HARDWARE_CURSOR, CAP_HDR,
     CAP_SCOPED_CLEAR, CAP_UPDATE_MODES, ClearFrameRingRequest, ClearHardwareCursorRequest,
     INFO_MAGIC, InfoReply, RenderAdapterRequest, SessionRequest, SetFenceRingRequest,
@@ -60,6 +60,9 @@ pub unsafe fn dispatch(request: WDFREQUEST, ioctl_code: u32) {
             }
             if crate::entry::d3d12_available() {
                 caps |= CAP_D3D12_SWAP_CHAIN;
+                if crate::copier::queue() == ring::CopyQueue::Compute {
+                    caps |= CAP_COMPUTE_COPY;
+                }
             }
             let reply = InfoReply {
                 magic: INFO_MAGIC,

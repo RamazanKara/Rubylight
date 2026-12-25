@@ -70,7 +70,7 @@ pub struct Monitor {
     pub id: u32,
     /// The owner's key.
     pub session_id: u64,
-    /// Whether this monitor opted into the IddCx 1.11 D3D12 Copy Engine swap chain
+    /// Whether this monitor opted into the IddCx 1.11 D3D12 swap chain
     /// (`ADD_FLAG_D3D12`).
     d3d12: bool,
     /// Whether the host asks for the highest GPU priority on NVIDIA too

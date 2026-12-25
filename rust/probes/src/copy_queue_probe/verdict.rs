@@ -4,6 +4,8 @@ use std::fmt::Write;
 /// The pictures of a virtual display, by what a copy of one has to move.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Size {
+    /// Only in `--cost`.
+    FullHd,
     Qhd,
     FourK,
     FourKHdr,
@@ -17,6 +19,7 @@ impl Size {
     /// Width, height and bytes of a pixel.
     pub fn picture(self) -> (u32, u32, u32) {
         match self {
+            Self::FullHd => (1920, 1080, 4),
             Self::Qhd => (2560, 1440, 4),
             Self::FourK => (3840, 2160, 4),
             Self::FourKHdr | Self::FourKHdrOwn => (3840, 2160, 8),
@@ -24,6 +27,7 @@ impl Size {
     }
     pub fn name(self) -> &'static str {
         match self {
+            Self::FullHd => "1080p",
             Self::Qhd => "1440p",
             Self::FourK => "4K",
             Self::FourKHdr => "4K HDR",

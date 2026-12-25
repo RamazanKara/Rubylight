@@ -181,8 +181,9 @@ mod windows_main {
     }
 
     /// What a picture costs a game that uses the whole card, for every way to copy it: three times
-    /// forwards and three times backwards, at 60 and at 120 pictures a second.
+    /// forwards and three times backwards, at 60 pictures a second.
     fn cost(options: &Options) -> Result<()> {
+        use super::verdict::percentile;
         use gpu::study::{Study, Variant};
         #[derive(Clone, Copy)]
         enum Step {
@@ -196,15 +197,12 @@ mod windows_main {
         const STEPS: [(&str, Step); 9] = [
             ("alone", Step::Alone),
             ("drawn only", Step::Drawn),
-            ("copy engine", Step::Way(Way::Copy)),
-            ("compute", Step::Way(Way::Compute)),
             ("D3D11", Step::Way(Way::ThreeD)),
+            ("copy engine", Step::Way(Way::Copy)),
+            ("compute", Step::Variant(Variant::Driver)),
             ("compute, normal", Step::Variant(Variant::NormalPriority)),
-            (
-                "compute, not simultaneous",
-                Step::Variant(Variant::OneAtATime),
-            ),
-            ("compute, writable", Step::Variant(Variant::Writable)),
+            ("compute, in turns", Step::Variant(Variant::OneAtATime)),
+            ("in turns, normal", Step::Variant(Variant::OneAtATimeNormal)),
             ("compute, own shader", Step::Variant(Variant::Shader)),
         ];
         let cards = gpu::cards()?;
@@ -213,51 +211,58 @@ mod windows_main {
         let mut bench = gpu::Bench::new(card)?;
         let study = Study::new(&bench)?;
         let time = Duration::from_secs_f64(options.seconds);
-        println!("the game's pictures a second | the display's | ms of the game's time for each");
-        for size in [Size::FourK, Size::FourKHdr, Size::FourKHdrOwn] {
-            for rate in [60, 120] {
-                bench.rate = rate;
-                // A load of its own for every table: it ends by itself after a while.
-                let game = Game::start(options.gpu)?;
-                let mut sums = [(0., 0.); STEPS.len()];
-                const ROUNDS: usize = 6;
-                for round in 0..ROUNDS {
-                    for index in 0..STEPS.len() {
-                        let index = if round % 2 == 0 {
-                            index
-                        } else {
-                            STEPS.len() - 1 - index
-                        };
-                        bench.pictures = 0;
-                        let began = Instant::now();
-                        match STEPS[index].1 {
-                            Step::Alone => std::thread::sleep(time),
-                            Step::Drawn => drop(bench.run(size, None, time)?),
-                            Step::Way(way) => drop(bench.run(size, Some(way), time)?),
-                            Step::Variant(one) => {
-                                drop(study.run(&mut bench, size, one, false, time)?)
-                            }
+        bench.rate = 60;
+        println!(
+            "the game's pictures a second | the display's | ms of the game's time for each | card's copy ms, p50 / p95"
+        );
+        for size in [Size::FullHd, Size::Qhd, Size::FourKHdr] {
+            // A load of its own for every table: it ends by itself after a while.
+            let game = Game::start(options.gpu)?;
+            let mut sums = [(0., 0.); STEPS.len()];
+            let mut copies = [const { vec![] }; STEPS.len()];
+            const ROUNDS: usize = 6;
+            for round in 0..ROUNDS {
+                for index in 0..STEPS.len() {
+                    let index = if round % 2 == 0 {
+                        index
+                    } else {
+                        STEPS.len() - 1 - index
+                    };
+                    bench.pictures = 0;
+                    let began = Instant::now();
+                    let gpu = |took: Vec<gpu::Took>| took.into_iter().filter_map(|one| one.gpu);
+                    match STEPS[index].1 {
+                        Step::Alone => std::thread::sleep(time),
+                        Step::Drawn => drop(bench.run(size, None, time)?),
+                        Step::Way(way) => {
+                            copies[index].extend(gpu(bench.run(size, Some(way), time)?));
                         }
-                        let took = began.elapsed().as_secs_f64();
-                        let speed = game.speed(began).context("the load stopped")?;
-                        sums[index].0 += speed / ROUNDS as f64;
-                        sums[index].1 += f64::from(bench.pictures) / took / ROUNDS as f64;
+                        Step::Variant(one) => {
+                            let figures = study.run(&mut bench, size, one, false, time)?;
+                            copies[index].extend(figures.into_iter().flat_map(|one| one.copy));
+                        }
                     }
+                    let took = began.elapsed().as_secs_f64();
+                    let speed = game.speed(began).context("the load stopped")?;
+                    sums[index].0 += speed / ROUNDS as f64;
+                    sums[index].1 += f64::from(bench.pictures) / took / ROUNDS as f64;
                 }
-                println!("{}, {rate} a second at most", size.name());
-                let alone = sums[0].0;
-                for ((name, _), (speed, pictures)) in STEPS.iter().zip(sums) {
-                    let each = (1. - speed / alone) * 1000. / pictures;
-                    println!(
-                        "  {name:26} {speed:7.2} ({:5.1} %) | {pictures:5.1} | {}",
-                        speed / alone * 100.,
-                        if pictures > 0. {
-                            format!("{each:.2}")
-                        } else {
-                            "-".into()
-                        }
-                    );
-                }
+            }
+            println!("{}, 60 a second at most", size.name());
+            let alone = sums[0].0;
+            for (((name, _), (speed, pictures)), copies) in STEPS.iter().zip(sums).zip(&copies) {
+                let each = (1. - speed / alone) * 1000. / pictures;
+                println!(
+                    "  {name:20} {speed:7.2} ({:5.1} %) | {pictures:5.1} | {} | {:.3} / {:.3}",
+                    speed / alone * 100.,
+                    if pictures > 0. {
+                        format!("{each:.2}")
+                    } else {
+                        "-".into()
+                    },
+                    percentile(copies, 50),
+                    percentile(copies, 95)
+                );
             }
         }
         Ok(())

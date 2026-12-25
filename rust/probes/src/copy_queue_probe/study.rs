@@ -15,6 +15,8 @@ pub enum Variant {
     /// Into a texture without simultaneous access, which the graphics driver may keep compressed.
     /// Needs a barrier.
     OneAtATime,
+    /// The same at normal priority. Only in `--cost`.
+    OneAtATimeNormal,
     /// `CopyResource` into a texture a compute shader may write.
     Writable,
     /// A compute shader into the same texture, 8x8 pixels a group.
@@ -32,7 +34,7 @@ impl Variant {
     fn flags(self) -> D3D12_RESOURCE_FLAGS {
         let target = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
         match self {
-            Self::OneAtATime => target,
+            Self::OneAtATime | Self::OneAtATimeNormal => target,
             Self::Writable | Self::Shader => {
                 target
                     | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS
@@ -218,7 +220,9 @@ impl Study {
         let compute = D3D12_COMMAND_LIST_TYPE_COMPUTE;
         let high = D3D12_COMMAND_QUEUE_PRIORITY_HIGH.0;
         let priority = match variant {
-            Variant::NormalPriority => D3D12_COMMAND_QUEUE_PRIORITY_NORMAL.0,
+            Variant::NormalPriority | Variant::OneAtATimeNormal => {
+                D3D12_COMMAND_QUEUE_PRIORITY_NORMAL.0
+            }
             Variant::Realtime => D3D12_COMMAND_QUEUE_PRIORITY_GLOBAL_REALTIME.0,
             _ => high,
         };
@@ -287,7 +291,10 @@ impl Study {
                 None => {
                     // SAFETY: textures of the same size and format, both in the common state.
                     unsafe { list.CopyResource(&turn.to, from) };
-                    if variant == Variant::OneAtATime {
+                    if !variant
+                        .flags()
+                        .contains(D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS)
+                    {
                         barrier(list, &turn.to, D3D12_RESOURCE_STATE_COPY_DEST, common);
                     }
                 }

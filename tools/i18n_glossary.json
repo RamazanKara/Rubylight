@@ -5823,6 +5823,22 @@
       "zh": "第二屏幕的原生尺寸",
       "zh_TW": "第二螢幕的原生尺寸"
     },
+    "Security screen": {
+      "de": "Sicherheitsbildschirm",
+      "es": "Pantalla de seguridad",
+      "fr": "Écran de sécurité",
+      "it": "Schermata di sicurezza",
+      "ja": "セキュリティ画面",
+      "ko": "보안 화면",
+      "pl": "Ekran zabezpieczeń",
+      "pt_BR": "Tela de segurança",
+      "ru": "Экран безопасности",
+      "tr": "Güvenlik ekranı",
+      "uk": "Екран безпеки",
+      "vi": "Màn hình bảo mật",
+      "zh": "安全屏幕",
+      "zh_TW": "安全性畫面"
+    },
     "Selected PCs": {
       "de": "Ausgewählte PCs",
       "es": "PC seleccionados",

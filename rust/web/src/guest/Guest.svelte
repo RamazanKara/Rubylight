@@ -19,6 +19,7 @@
   import { CachedRect, cropPadding, exitPointerLock, lockKeyboard, shownSize } from '../lib/webrtc/input';
   import { formatStreamDiagnostics, readStats, type Look, type StreamStats } from '../lib/webrtc/stats';
   import { savedScreenPad, saveScreenPad } from '../lib/webrtc/screen-pad';
+  import { canSharpen, savedSharper, saveSharper, sharpen } from '../lib/webrtc/sharper';
   import { createSurfaceInput } from '../lib/webrtc/surface-input';
   import { savedTrackpad, saveTrackpad } from '../lib/webrtc/trackpad';
 
@@ -78,6 +79,12 @@
   let canTouch = $state(false);
   let trackpad = $state(savedTrackpad());
   let screenPad = $state(savedScreenPad());
+  /** The picture is drawn with WebGPU, where the browser can (docs/webrtc.md, "Sharper picture"). */
+  let sharper = $state(savedSharper());
+  let canSharper = $state(false);
+  let sharperNotice = $state('');
+  let sharperTimer: ReturnType<typeof setTimeout> | undefined;
+  let canvas = $state<HTMLCanvasElement>();
   let overlayCursor = $state.raw<{ url: string; width: number; height: number; x: number; y: number } | null>(null);
   const videoRect = new CachedRect();
   const surfaceRect = new CachedRect();
@@ -342,6 +349,13 @@
     surface?.focus();
   }
 
+  function toggleSharper() {
+    sharper = !sharper;
+    sharperNotice = '';
+    saveSharper(sharper);
+    surface?.focus();
+  }
+
   function toggleScreenPad() {
     screenPad = !screenPad;
     saveScreenPad(screenPad);
@@ -505,6 +519,17 @@
     if (video && joined) return cropPadding(video, { width: joined.width, height: joined.height });
   });
 
+  $effect(() => {
+    if (!sharper || !canSharper || !(phase === 'streaming') || !video || !canvas || !joined) return;
+    return sharpen(video, canvas, { width: joined.width, height: joined.height }, (why) => {
+      // For this visit only: another day the card may have less to do.
+      sharper = false;
+      sharperNotice = why === 'slow' ? 'Sharper picture is off: this device is too slow for it.' : 'Sharper picture is off: this browser could not draw it.';
+      clearTimeout(sharperTimer);
+      sharperTimer = setTimeout(() => (sharperNotice = ''), 6000);
+    });
+  });
+
   function focused() {
     windowFocused = !document.hidden;
     syncPadLoop?.();
@@ -547,6 +572,7 @@
     if ('gamepadInputEmulation' in xbox) xbox.gamepadInputEmulation = 'gamepad';
     canPointerLock = typeof document.documentElement.requestPointerLock === 'function';
     canTouch = navigator.maxTouchPoints > 0;
+    void canSharpen().then((can) => (canSharper = can));
     windowFocused = initialWindowFocused();
     connectedPads = countConnectedPads();
   });
@@ -651,6 +677,7 @@
         onblur={surfaceBlurred}
       >
         <video id="guest-video" bind:this={video} autoplay playsinline onresize={syncCursor}></video>
+        <canvas bind:this={canvas} aria-hidden="true"></canvas>
         {#if overlayCursor && phase === 'streaming' && (pointerLocked || !typing || !surfaceFocused)}
           <img
             class="remote-cursor"
@@ -663,7 +690,8 @@
           />
         {/if}
       </div>
-      {#if surfaceFocused && phase === 'streaming' && !(screenPad && canTouch)}<p class="escape-hint" role="status">Ctrl+Alt+Shift+Z gives the keyboard back to this page</p>{/if}
+      {#if surfaceFocused && phase === 'streaming' && !sharperNotice && !(screenPad && canTouch)}<p class="escape-hint" role="status">Ctrl+Alt+Shift+Z gives the keyboard back to this page</p>{/if}
+      {#if sharperNotice && phase === 'streaming'}<p class="escape-hint" role="status">{sharperNotice}</p>{/if}
       {#if paused}
         <div class="paused">
           <Button variant="primary" icon="play" onclick={() => video?.srcObject instanceof MediaStream && play(video.srcObject)}>Play</Button>
@@ -708,6 +736,7 @@
           {#if typeof player?.requestFullscreen === 'function'}
             <Button icon="fullscreen" onclick={toggleFullscreen}>{fullscreen ? 'Exit full screen' : 'Full screen'}</Button>
           {/if}
+          {#if canSharper}<Button icon="image" pressed={sharper} onclick={toggleSharper}>Sharper picture</Button>{/if}
           <Button icon="stats" pressed={statsOn} onclick={toggleStats}>Stats</Button>
           <Button icon={diagCopied ? 'check' : 'copy'} onclick={copyDiagnostics}>
             {diagCopied ? 'Copied' : 'Copy diagnostics'}
@@ -784,6 +813,11 @@
     width: 100%;
     height: 100%;
     object-fit: contain;
+    pointer-events: none;
+  }
+  canvas {
+    position: absolute;
+    visibility: hidden;
     pointer-events: none;
   }
   .remote-cursor {

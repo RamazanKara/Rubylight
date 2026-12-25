@@ -52,6 +52,7 @@
   import { countConnectedPads, PadReads } from '../lib/webrtc/gamepad-loop';
   import { CachedRect, chordMessages, cropPadding, exitPointerLock, lockKeyboard, requestPointerLock, shownSize } from '../lib/webrtc/input';
   import { savedScreenPad, saveScreenPad } from '../lib/webrtc/screen-pad';
+  import { canSharpen, savedSharper, saveSharper, sharpen } from '../lib/webrtc/sharper';
   import { createSurfaceInput } from '../lib/webrtc/surface-input';
   import { savedTrackpad, saveTrackpad } from '../lib/webrtc/trackpad';
   import { deviceName, forgetCredentials, Hold, keyAction, loadCredentials, nearest, newPin, PadNavigator, PlayStream, saveCredentials, type Action, type Move } from '../lib/webrtc/play';
@@ -101,6 +102,12 @@
   let pointerLockNotice = $state('');
   let trackpad = $state(savedTrackpad());
   let screenPad = $state(savedScreenPad());
+  /** The picture is drawn with WebGPU, where the browser can (docs/webrtc.md, "Sharper picture"). */
+  let sharper = $state(savedSharper());
+  let canSharper = $state(false);
+  let sharperNotice = $state('');
+  let sharperTimer: ReturnType<typeof setTimeout> | undefined;
+  let canvas = $state<HTMLCanvasElement>();
   /** What the PC lets this device do now, and what it did when the stream started: the host keeps that for the whole stream. */
   let access = $state.raw(UNKNOWN_ACCESS);
   let streamAccess = $state.raw(UNKNOWN_ACCESS);
@@ -600,6 +607,12 @@
     saveTrackpad(trackpad);
   }
 
+  function toggleSharper() {
+    sharper = !sharper;
+    sharperNotice = '';
+    saveSharper(sharper);
+  }
+
   function toggleScreenPad() {
     screenPad = !screenPad;
     saveScreenPad(screenPad);
@@ -914,6 +927,17 @@
     if (video && choice) return cropPadding(video, { width: choice.width, height: choice.height });
   });
 
+  $effect(() => {
+    if (!sharper || !canSharper || !live || !video || !canvas || !choice) return;
+    return sharpen(video, canvas, { width: choice.width, height: choice.height }, (why) => {
+      // For this visit only: another day the card may have less to do.
+      sharper = false;
+      sharperNotice = why === 'slow' ? 'Sharper picture is off: this device is too slow for it.' : 'Sharper picture is off: this browser could not draw it.';
+      clearTimeout(sharperTimer);
+      sharperTimer = setTimeout(() => (sharperNotice = ''), 6000);
+    });
+  });
+
   /** Left and Right move the caret there; Up and Down leave the field. */
   const inTextField = (target: EventTarget | null) =>
     target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && target.type === 'search');
@@ -1008,6 +1032,7 @@
     canFullscreen = typeof document.documentElement.requestFullscreen === 'function';
     canPointerLock = typeof document.documentElement.requestPointerLock === 'function';
     canTouch = navigator.maxTouchPoints > 0;
+    void canSharpen().then((can) => (canSharper = can));
     source = firstSource(agent, matchMedia('(pointer: coarse)').matches);
     windowFocused = initialWindowFocused();
     connectedPads = countConnectedPads();
@@ -1142,6 +1167,7 @@
       onblur={surfaceBlurred}
     >
       <video id="play-video" bind:this={video} autoplay playsinline onresize={syncCursor}></video>
+      <canvas bind:this={canvas} aria-hidden="true"></canvas>
       {#if showOverlayCursor && overlayCursor}
         <img
           class="remote-cursor"
@@ -1162,6 +1188,8 @@
       <!-- Nothing but the game shows once the first seconds have passed. -->
       {#if showAutoplayBanner}
         <p class="sound" role="status">Sound is off. Press a key or click to hear it.</p>
+      {:else if sharperNotice}
+        <p class="sound" role="status">{sharperNotice}</p>
       {:else if pointerLockNotice}
         <p class="sound" role="status">{pointerLockNotice}</p>
       {:else if pointerLockPref && !pointerLocked && source === 'mouse'}
@@ -1204,6 +1232,8 @@
         canPointerLock={canPointerLock && streamAccess.mouse}
         {trackpad}
         {screenPad}
+        {sharper}
+        onsharper={canSharper ? toggleSharper : undefined}
         {source}
         onresume={closeMenu}
         oncodec={switchCodec}
@@ -1360,6 +1390,7 @@
     pointer-events: none;
   }
   video { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+  canvas { position: absolute; visibility: hidden; pointer-events: none; }
   .remote-cursor { position: absolute; left: 0; top: 0; pointer-events: none; user-select: none; will-change: transform; }
   /* Over the picture: solid decks, never a blur. */
   .sound {

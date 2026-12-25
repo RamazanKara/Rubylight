@@ -40,7 +40,7 @@ use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGIResource};
 use windows::Win32::System::Threading::{SetEvent, WaitForMultipleObjects, WaitForSingleObject};
 use windows::core::Interface;
 
-use crate::copier::Copier;
+use crate::copier::{Copier, CopyError};
 use crate::direct_3d_device::{DeviceBackend, Direct3DDevice};
 use crate::frame_retry::{BurstPacer, PendingFrame, RetainedSnapshotPolicy, burst_min_interval};
 use crate::frame_ring::{Frame, OpenRing11, OpenRing12, Pushed, RingHandles, qpc_now, shape12};
@@ -405,6 +405,10 @@ impl SwapChainProcessor {
                     }
                 }
             } else {
+                dbglog!(
+                    "[rlvd] swap-chain (D3D12): acquire -> {:#010x} (target={target_id}); exiting",
+                    hr as u32
+                );
                 break;
             }
         }
@@ -766,6 +770,8 @@ impl Retained12 {
                 self.pending.set(frame);
                 self.last_retained = Some(now);
             }
+            // A card that can't keep up says so for almost every picture.
+            Err(CopyError::Busy) => {}
             Err(e) => dbglog!("[rlvd] swap-chain (D3D12): keeping retained frame failed: {e:?}"),
         }
     }

@@ -180,8 +180,10 @@ pub enum Why {
     /// Windows lists no graphics card.
     NoCard,
     OldWindows,
-    /// The installed display driver has no D3D12, or for Automatic only the copy engine's.
+    /// The installed display driver has no D3D12.
     Driver,
+    /// It has only the copy engine's, which Automatic doesn't use.
+    OldDriver,
     Trouble(Trouble),
 }
 
@@ -213,6 +215,7 @@ impl Decision {
             Why::NoCard => "The virtual display uses D3D11: Windows lists no graphics card.".into(),
             Why::OldWindows => "The virtual display uses D3D11: D3D12 needs Windows 11 24H2 or later here.".into(),
             Why::Driver => "The virtual display uses D3D11: the installed display driver does not offer D3D12 on this PC.".into(),
+            Why::OldDriver => "The virtual display uses D3D11: the installed display driver is from an older version of Rubylight.".into(),
             Why::Trouble(trouble) => trouble.warning().into(),
         }
     }
@@ -242,7 +245,7 @@ pub fn decide(choice: Choice, pc: Pc, trouble: Option<Trouble>) -> Decision {
         (_, None) if !pc.driver => Why::Driver,
         (Choice::On, None) => Why::SetOn,
         (Choice::Automatic, None) if old(true) => Why::OldWindows,
-        (Choice::Automatic, None) if !pc.compute => Why::Driver,
+        (Choice::Automatic, None) if !pc.compute => Why::OldDriver,
         (Choice::Automatic, None) if !pc.card => Why::NoCard,
         (Choice::Automatic, None) => Why::Automatic,
     };
@@ -261,7 +264,8 @@ pub struct Sight {
     /// Windows draws on the display now. It does not on one that is switched off, as on a locked
     /// PC with its screen off (issue #117).
     pub drawn: bool,
-    /// The swap chain refused the driver's D3D12 queue. Windows then hands out another one at once.
+    /// The swap chain refused the driver's D3D12 queue. Windows then hands out another one at once,
+    /// and this stays true.
     pub refused: bool,
     pub pictures: u64,
 }
@@ -274,6 +278,8 @@ pub struct Sight {
 #[derive(Debug, Default)]
 pub struct FirstPicture {
     since: Option<Instant>,
+    /// Another swap chain followed the refusal. A display that is dark later was switched off.
+    followed: bool,
     done: bool,
 }
 impl FirstPicture {
@@ -297,7 +303,8 @@ impl FirstPicture {
             self.done = true;
             return None;
         }
-        if !sight.drawn && !sight.refused {
+        self.followed |= sight.drawn && sight.refused;
+        if !sight.drawn && (!sight.refused || self.followed) {
             self.since = None;
             return None;
         }

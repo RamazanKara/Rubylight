@@ -123,7 +123,7 @@ IddCx 1.11 stub (`fetch-iddcx.ps1`, pinned WDK `10.0.28000.2526`) and probes
   `IddCxSetRealtimeGPUPriority`, passing the exact IddCx 1.10 struct prefix sizes whenever the
   framework version is older than 1.11. This is what the driver does on all Windows versions unless
   the host asks for D3D12.
-- **GPU priority of the copies:** the highest on AMD, and on NVIDIA when the host passes
+- **GPU priority of the copies:** the highest on AMD (with D3D12 high: `realtime` in `driver/src/copier.rs`), and on NVIDIA when the host passes
   `ADD_FLAG_COPY_PRIORITY` (`capture_gpu_priority`), which it sends only to a driver that reports
   `CAP_COPY_PRIORITY`. An NVIDIA card that is lost with it gets normal priority until this driver
   process ends (`raises` in `driver/src/direct_3d_device.rs`). `RLVD_NO_RT_GPU` turns all of it off,

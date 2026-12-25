@@ -98,12 +98,20 @@ pub(super) struct Sampler {
     due: Instant,
     pictures: Sender<Picture>,
     slow: SlowCopies,
+    /// The card has the PC's memory, so its copies may take longer.
+    shared_memory: bool,
     /// The card was just found to copy far too slowly.
     too_slow: bool,
 }
 
 impl Sampler {
-    pub(super) fn new(output: &str, gpu: &str, d3d12: bool, refresh_hz: Option<u32>) -> Self {
+    pub(super) fn new(
+        output: &str,
+        gpu: &str,
+        d3d12: bool,
+        refresh_hz: Option<u32>,
+        shared_memory: bool,
+    ) -> Self {
         let (pictures, waiting) = channel();
         let (output, gpu) = (output.to_owned(), gpu.to_owned());
         let thread = std::thread::Builder::new().name("copy-times".into());
@@ -114,6 +122,7 @@ impl Sampler {
             due: Instant::now(),
             pictures,
             slow: SlowCopies::default(),
+            shared_memory,
             too_slow: false,
         }
     }
@@ -140,7 +149,7 @@ impl Sampler {
             return None;
         }
         self.due = now + EVERY;
-        let limit = slow(shape.bytes());
+        let limit = slow(shape.bytes(), self.shared_memory);
         if let Some(run) = run
             && let Some(typical) = self.slow.see(now, run.count, worked(run), limit)
         {

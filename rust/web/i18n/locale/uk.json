@@ -5143,6 +5143,7 @@
 "The virtual display uses D3D11: D3D12 needs Windows 11 24H2 or later here.": "Віртуальний дисплей використовує D3D11: для D3D12 тут потрібна Windows 11 24H2 або новіша.",
 "The virtual display uses D3D11: Windows lists no graphics card.": "Віртуальний дисплей використовує D3D11: Windows не показує жодної відеокарти.",
 "The virtual display uses D3D11: the installed display driver does not offer D3D12 on this PC.": "Віртуальний дисплей використовує D3D11: установлений драйвер дисплея не підтримує D3D12 на цьому ПК.",
+"The virtual display uses D3D11: the installed display driver is from an older version of Rubylight.": "Віртуальний дисплей використовує D3D11: установлений драйвер дисплея — зі старішої версії Rubylight.",
 "The virtual display uses D3D12 because it is set to On.": "Віртуальний дисплей використовує D3D12, бо для нього вибрано «Увімкнено».",
 "The virtual display uses D3D12: Automatic turns it on for every graphics card.": "Віртуальний дисплей використовує D3D12: «Автоматично» вмикає його для всіх відеокарт.",
 "The virtual gamepad driver could not be set up for Rubylight {version}. Until it works, controllers may not work in games. Run the Rubylight {version} installer from the release page on this PC: it repairs the driver or says what stops it.": "Не вдалося встановити драйвер віртуального контролера для Rubylight {version}. Доки він не запрацює, контролери можуть не працювати в іграх. Запустіть на цьому ПК інсталятор Rubylight {version} зі сторінки випуску: він виправить драйвер або повідомить, що заважає.",

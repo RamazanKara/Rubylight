@@ -5064,6 +5064,7 @@
 "The virtual display uses D3D11: D3D12 needs Windows 11 24H2 or later here.": "가상 디스플레이가 D3D11을 사용합니다. 여기서 D3D12를 쓰려면 Windows 11 24H2 이상이 필요합니다.",
 "The virtual display uses D3D11: Windows lists no graphics card.": "가상 디스플레이가 D3D11을 사용합니다. Windows에 그래픽 카드가 표시되지 않습니다.",
 "The virtual display uses D3D11: the installed display driver does not offer D3D12 on this PC.": "가상 디스플레이가 D3D11을 사용합니다. 설치된 디스플레이 드라이버가 이 PC에서 D3D12를 제공하지 않습니다.",
+"The virtual display uses D3D11: the installed display driver is from an older version of Rubylight.": "가상 디스플레이가 D3D11을 사용합니다. 설치된 디스플레이 드라이버가 이전 버전의 Rubylight에 포함된 것입니다.",
 "The virtual display uses D3D12 because it is set to On.": "D3D12가 ‘사용’으로 설정되어 있어 가상 디스플레이가 이를 사용합니다.",
 "The virtual display uses D3D12: Automatic turns it on for every graphics card.": "가상 디스플레이가 D3D12를 사용합니다. ‘자동’이 모든 그래픽 카드에서 켭니다.",
 "The virtual gamepad driver could not be set up for Rubylight {version}. Until it works, controllers may not work in games. Run the Rubylight {version} installer from the release page on this PC: it repairs the driver or says what stops it.": "Rubylight {version} 버전용 가상 게임패드 드라이버를 설정하지 못했습니다. 드라이버가 작동할 때까지 게임에서 컨트롤러가 작동하지 않을 수 있습니다. 이 PC에서 릴리스 페이지에 있는 Rubylight {version} 설치 프로그램을 실행하세요. 드라이버를 복구하거나 무엇이 막고 있는지 알려 줍니다.",

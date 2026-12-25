@@ -22,13 +22,19 @@ pub const LONGEST: Duration = Duration::from_millis(250);
 pub const REPORT: Duration = Duration::from_secs(30);
 
 /// A copy that keeps the card itself busy for longer than this is far too slow, up to a 4K HDR
-/// picture ([`slow`]). Graphics built into a processor need about 2 ms for one.
+/// picture ([`slow`]).
 const SLOW: Duration = Duration::from_millis(8);
+/// Graphics that share the PC's memory get this many times as much. Fast ones need about 2 ms for a
+/// picture, but the memory decides: with old or single modules it is several times that, more beside
+/// a game, and D3D11 copies through the same memory.
+const SHARED_MEMORY: u32 = 3;
 const UP_TO_BYTES: u64 = 3840 * 2160 * 8;
-/// The same for a picture of `bytes`. A larger one gets as much more time as it is larger: 8K HDR on
-/// graphics built into a processor is slow, and D3D11 would copy it no faster.
-pub fn slow(bytes: u64) -> Duration {
-    SLOW.mul_f64((bytes as f64 / UP_TO_BYTES as f64).max(1.))
+/// The same for a picture of `bytes`, on a card that has the PC's memory (`shared_memory`) or its own.
+/// A larger one gets as much more time as it is larger: 8K HDR on graphics built into a processor is
+/// slow, and D3D11 would copy it no faster.
+pub fn slow(bytes: u64, shared_memory: bool) -> Duration {
+    let limit = SLOW * if shared_memory { SHARED_MEMORY } else { 1 };
+    limit.mul_f64((bytes as f64 / UP_TO_BYTES as f64).max(1.))
 }
 
 /// The first copies of a display can take most of a second on a card that copies normally afterwards.
@@ -333,9 +339,20 @@ mod tests {
 
     #[test]
     fn a_larger_picture_may_take_longer() {
-        assert_eq!(slow(2560 * 1440 * 4), SLOW);
-        assert_eq!(slow(3840 * 2160 * 8), SLOW);
-        assert_eq!(slow(7680 * 4320 * 8), 4 * SLOW);
+        assert_eq!(slow(2560 * 1440 * 4, false), SLOW);
+        assert_eq!(slow(3840 * 2160 * 8, false), SLOW);
+        assert_eq!(slow(7680 * 4320 * 8, false), 4 * SLOW);
+    }
+
+    /// 9 ms for a 4K HDR picture: built-in graphics with one memory module, and no fault of D3D12.
+    #[test]
+    fn graphics_that_share_the_pcs_memory_may_take_longer() {
+        let nine = Duration::from_millis(9);
+        assert!(slow(3840 * 2160 * 8, false) < nine);
+        assert!(slow(3840 * 2160 * 8, true) > 2 * nine);
+        // What issue #370 measured is too slow for them as well.
+        assert!(slow(3840 * 2160 * 8, true) < Duration::from_millis(28));
+        assert_eq!(slow(7680 * 4320 * 8, true), 4 * slow(1920 * 1080 * 4, true));
     }
 
     #[test]

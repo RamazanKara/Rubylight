@@ -463,6 +463,21 @@ impl Compute {
             .inspect_err(|_| self.retire())
             .ok()
     }
+
+    /// Whether the card works in the PC's memory, as graphics built into a processor do.
+    pub(crate) fn shares_memory(&self) -> bool {
+        let mut card = D3D12_FEATURE_DATA_ARCHITECTURE::default();
+        // SAFETY: the feature selector matches the live initialized structure, whose exact size is
+        // supplied. This only reads.
+        let read = unsafe {
+            self.device.CheckFeatureSupport(
+                D3D12_FEATURE_ARCHITECTURE,
+                (&raw mut card).cast(),
+                size_of_val(&card) as u32,
+            )
+        };
+        read.is_ok() && card.UMA.as_bool()
+    }
     /// A wait or enqueue failed even if the device still reports itself healthy. Captures
     /// must reopen before submitting more work behind a queue with uncertain ordering.
     pub(crate) fn is_stuck(&self) -> bool {

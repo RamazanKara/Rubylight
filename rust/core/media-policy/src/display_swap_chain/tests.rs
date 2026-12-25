@@ -75,7 +75,7 @@ fn automatic_is_d3d12_on_every_card_with_a_compute_queue() {
     };
     for (pc, why) in [
         (no_driver, Why::Driver),
-        (COPY_ENGINE, Why::Driver),
+        (COPY_ENGINE, Why::OldDriver),
         (no_card, Why::NoCard),
     ] {
         let decision = automatic(pc);
@@ -191,6 +191,21 @@ fn a_drawn_display_without_a_picture_for_three_seconds_goes_back() {
         ..drawn()
     };
     assert_eq!(watch(&[(0, refused), (3_000, picture)]), [None, None]);
+    // Refused, another swap chain came, and the display was switched off before its first picture.
+    let next = Sight {
+        refused: true,
+        ..drawn()
+    };
+    let off = [
+        (0, refused),
+        (500, next),
+        (1_000, refused),
+        (9_000, refused),
+    ];
+    assert_eq!(watch(&off), [None; 4]);
+    // Switched on again and drawn without a picture, it has failed all the same.
+    let again = [(0, next), (1_000, refused), (2_000, next), (5_000, next)];
+    assert_eq!(watch(&again), [None, None, None, Some(Trouble::NoPicture)]);
 
     // A display on D3D11 is not watched.
     let d3d11 = on(false);

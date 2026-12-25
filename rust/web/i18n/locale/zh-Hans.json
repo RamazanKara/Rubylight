@@ -5072,6 +5072,7 @@
 "The virtual display uses D3D11: D3D12 needs Windows 11 24H2 or later here.": "虚拟显示器使用 D3D11：在这里使用 D3D12 需要 Windows 11 24H2 或更高版本。",
 "The virtual display uses D3D11: Windows lists no graphics card.": "虚拟显示器使用 D3D11：Windows 未列出任何显卡。",
 "The virtual display uses D3D11: the installed display driver does not offer D3D12 on this PC.": "虚拟显示器使用 D3D11：已安装的显示驱动程序在这台电脑上不提供 D3D12。",
+"The virtual display uses D3D11: the installed display driver is from an older version of Rubylight.": "虚拟显示器使用 D3D11：已安装的显示驱动程序来自较旧版本的 Rubylight。",
 "The virtual display uses D3D12 because it is set to On.": "虚拟显示器使用 D3D12，因为它设为“开启”。",
 "The virtual display uses D3D12: Automatic turns it on for every graphics card.": "虚拟显示器使用 D3D12：“自动”会为所有显卡开启它。",
 "The virtual gamepad driver could not be set up for Rubylight {version}. Until it works, controllers may not work in games. Run the Rubylight {version} installer from the release page on this PC: it repairs the driver or says what stops it.": "无法为 Rubylight {version} 设置虚拟手柄驱动程序。在它正常工作之前，手柄在游戏中可能无法使用。请在此电脑上运行发布页上的 Rubylight {version} 安装程序：它会修复驱动程序，或说明问题所在。",

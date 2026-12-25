@@ -36,7 +36,7 @@
   import {
     applyChanges, askedFor, caution, computeChanges, currentValues, differsFromDefault, effective,
     awaitingRestart, foldStatus, handSetCautions, has, isSet, normalise, reviewValue, sameValue, settingsOnly,
-    virtualDisplayUsed, withHostGates, type Edits,
+    offeredHere, virtualDisplayUsed, withHostGates, type Edits,
   } from '../components/settings/values';
   import { api, type Config, type ConfigValue, type WebSession } from '../lib/api';
   import { failed, notify } from '../lib/feedback.svelte';
@@ -516,7 +516,7 @@
   {@const part = model.part}
   {#if setting.key === 'locale'}<LanguageRow />{/if}
   <SettingRow
-    {setting}
+    setting={offeredHere(setting, model.value, session.metadata)}
     {compact}
     value={model.value}
     previous={pending.has(setting.key) && (has(config, setting.key) || !covered.includes(setting.key) || !pending.has(PRESET))

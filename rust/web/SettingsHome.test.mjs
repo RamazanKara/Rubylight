@@ -241,6 +241,25 @@ test('restart notice follows the host answer and stays latched across later live
   );
 });
 
+test('Capture method lists only what this PC can run, and what is chosen', async () => {
+  const { offeredHere } = await server.ssrLoadModule('/src/components/settings/values.ts');
+  const { schema } = await server.ssrLoadModule('/src/lib/settings-schema.ts');
+  const capture = schema.settings.find((setting) => setting.key === 'capture');
+  const offered = (value, metadata, linux = false) => offeredHere(capture, value, metadata, linux).control.options.map((option) => option.value);
+  const all = ['auto', 'idd-push', 'ddx', 'wgc', 'amd'];
+  const pc = (os, ...vendors) => ({ gpus: vendors.map((vendor) => ({ name: 'GPU', vendor })), features: { virtual_display_os: os } });
+  // Windows 10 can't load the display driver; Automatic is WGC there.
+  assert.deepEqual(offered('auto', pc(false, 0x1002)), ['auto', 'ddx', 'wgc', 'amd']);
+  assert.deepEqual(offered('auto', pc(false, 0x10de)), ['auto', 'ddx', 'wgc']);
+  assert.deepEqual(offered('auto', pc(true, 0x8086, 0x1002)), all);
+  assert.deepEqual(offered('idd-push', pc(false, 0x10de)), ['auto', 'idd-push', 'ddx', 'wgc'], 'a choice stays visible');
+  // A host that doesn't say, or lists no card, counts as able; Linux has its own list.
+  assert.deepEqual(offered('auto', null), all);
+  assert.deepEqual(offered('auto', { gpus: null, features: {} }), all);
+  assert.deepEqual(offered('auto', pc(false, 0x10de), true), all);
+  assert.match(await source('pages/Settings.svelte'), /setting=\{offeredHere\(setting, model\.value, session\.metadata\)\}/);
+});
+
 test('Essentials offers the monitors choice only where streams can use a virtual display, gated as the categories are', async () => {
   const { withHostGates, virtualDisplayUsed } = await server.ssrLoadModule('/src/components/settings/values.ts');
   const { VIRTUAL_DISPLAY_OS, NATIVE_ENCODERS, NVIDIA_ENHANCEMENTS } = await server.ssrLoadModule('/src/lib/settings-types.ts');

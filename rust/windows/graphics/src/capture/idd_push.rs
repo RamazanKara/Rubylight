@@ -187,7 +187,7 @@ impl Session {
             generation: next_generation(status.ring_generation),
         };
         let frame = Arc::new(crate::timing::Signal::new()?);
-        let access = ring_access(control.caps(), status.flags);
+        let access = ring_access(gpu.vendor, control.caps(), status.flags);
         let d3d12 = on_d3d12(monitor.d3d12, control.caps(), status.flags);
         if d3d12 != monitor.d3d12 {
             tracing::info!(output = %name, "the graphics card has no D3D12 for this virtual display, so it uses D3D11");

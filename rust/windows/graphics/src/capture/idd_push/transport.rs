@@ -131,7 +131,7 @@ impl Session {
             &self.gpu,
             self.compute.clone(),
             layout,
-            ring_access(self.control.caps(), flags),
+            ring_access(self.gpu.vendor, self.control.caps(), flags),
             self.zero_copy,
             Some(self.remote.clone()),
         )?;

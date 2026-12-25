@@ -16,18 +16,26 @@ fn one_capture_per_monitor_registers_a_ring() {
 }
 
 #[test]
-fn only_a_swap_chain_on_d3d12_and_compute_gets_textures_in_turns() {
+fn only_a_radeons_swap_chain_on_d3d12_and_compute_gets_textures_in_turns() {
     let old = CAP_FENCE_RING | CAP_SCOPED_CLEAR;
     let new = old | CAP_COMPUTE_COPY;
     let (d3d11, d3d12) = (MONITOR_SWAP_CHAIN, MONITOR_SWAP_CHAIN | MONITOR_D3D12);
-    for (caps, flags, access) in [
-        (new, d3d12, Access::InTurns),
+    let (amd, nvidia, intel) = (0x1002, 0x10de, 0x8086);
+    for (vendor, caps, flags, access) in [
+        (amd, new, d3d12, Access::InTurns),
         // On D3D11, also because the card has no D3D12; no swap chain yet; an older driver.
-        (new, d3d11, Access::Simultaneous),
-        (new, 0, Access::Simultaneous),
-        (old, d3d12, Access::Simultaneous),
+        (amd, new, d3d11, Access::Simultaneous),
+        (amd, new, 0, Access::Simultaneous),
+        (amd, old, d3d12, Access::Simultaneous),
+        // Cards on which D3D11 reads the whole picture.
+        (nvidia, new, d3d12, Access::Simultaneous),
+        (intel, new, d3d12, Access::Simultaneous),
     ] {
-        assert_eq!(ring_access(caps, flags), access, "{caps:#x} {flags:#x}");
+        assert_eq!(
+            ring_access(vendor, caps, flags),
+            access,
+            "{vendor:#x} {caps:#x} {flags:#x}"
+        );
     }
     // What the log calls the display.
     for (asked, caps, flags, is) in [

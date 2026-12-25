@@ -213,7 +213,15 @@ impl OpenRing12 {
         let Some((written_h, released_h)) = &handles.fences else {
             return Err((ring::STATUS_OPEN_FAILED, 0));
         };
-        let failed = |e: windows::core::Error| (ring::STATUS_OPEN_FAILED, e.code().0 as u32);
+        // A card that was just reset opens nothing either, but says nothing about D3D12 on it.
+        let failed = |e: windows::core::Error| {
+            // SAFETY: plain query of the live device.
+            let status = match unsafe { d3d12.GetDeviceRemovedReason() } {
+                Ok(()) => ring::STATUS_OPEN_FAILED,
+                Err(_) => ring::STATUS_DEVICE_LOST,
+            };
+            (status, e.code().0 as u32)
+        };
         let mut slots = Vec::with_capacity(handles.slot_count);
         for texture in &handles.textures {
             let mut opened: Option<ID3D12Resource> = None;

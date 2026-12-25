@@ -365,9 +365,12 @@ pub(super) fn on_d3d12(asked: bool, caps: u32, flags: u32) -> bool {
 
 /// How the driver and the host get at the ring's textures. In turns needs a driver that brings
 /// them back to `COMMON` itself: one that copies on a compute queue (`CAP_COMPUTE_COPY`) and says that
-/// this display's swap chain is on D3D12. All others keep simultaneous access.
-pub(super) fn ring_access(caps: u32, flags: u32) -> Access {
-    if caps & CAP_COMPUTE_COPY != 0 && flags & MONITOR_D3D12 != 0 {
+/// this display's swap chain is on D3D12, and a Radeon. Microsoft doesn't say that D3D11 may read such
+/// a texture beside D3D12: on Radeons that is a few samples and tested, but Quick Sync and NVIDIA's
+/// video effects read the whole picture with D3D11. All others keep simultaneous access.
+pub(super) fn ring_access(vendor: u32, caps: u32, flags: u32) -> Access {
+    let radeon = butterpollo_media_policy::encoder_gpu::is_amd(vendor);
+    if radeon && caps & CAP_COMPUTE_COPY != 0 && flags & MONITOR_D3D12 != 0 {
         Access::InTurns
     } else {
         Access::Simultaneous

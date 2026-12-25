@@ -46,7 +46,7 @@ export const cast: readonly Group[] = [
       { role: { en: 'This website, told to machines', de: 'Diese Website, für Maschinen erzählt' }, by: [['stemyk8-ops', github('stemyk8-ops')]] },
       {
         role: { en: 'And also', de: 'Und außerdem' },
-        by: ['justin-delano', 'umbertomarotta', 'griff12', 'kobimx', 'fpanizza1', 'MarcAlmirallBertran', 'chakib-belgaid', 'madesho', 'Sapd', 'karsyboy', 'bclarke123', 'JordanBourgault', 'n8jadams', 'jevonlipsey', 'buldezir', 'mayankvijay123', 'morka842', 'johonathan', 'hood', 'lennybakkalian'].map((name) => [name, github(name)] as const),
+        by: ['justin-delano', 'umbertomarotta', 'griff12', 'kobimx', 'fpanizza1', 'MarcAlmirallBertran', 'chakib-belgaid', 'madesho', 'Sapd', 'karsyboy', 'bclarke123', 'JordanBourgault', 'n8jadams', 'jevonlipsey', 'buldezir', 'mayankvijay123', 'morka842', 'johonathan', 'hood', 'lennybakkalian', 'donny110'].map((name) => [name, github(name)] as const),
       },
     ],
   },

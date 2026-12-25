@@ -152,6 +152,8 @@ jobs:
             old: 8.1.1
           - part: update from 8.1.2
             old: 8.1.2
+          - part: update from 8.1.3
+            old: 8.1.3
     # Build 26100, as Windows 11 24H2. The display driver needs 22631, which windows-2022 is not.
     runs-on: windows-2025
     timeout-minutes: 30

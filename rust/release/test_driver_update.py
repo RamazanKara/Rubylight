@@ -449,9 +449,18 @@ class DryRun(unittest.TestCase):
             self.rows = Pc(pathlib.Path(folder), **faults).play(part)
         return {name: detail for name, (passed, detail) in self.rows.items() if passed is False}
 
+    def test_it_updates_from_every_published_version_of_this_series(self):
+        # The current version joins once it is out, and must be there before the next one.
+        last_before = {'8': '7.9.7'}  # the last version of the series before, for each series
+        current = re.search(r'(?m)^version = "([\d.]+)', (ROOT / 'Cargo.toml').read_text('utf-8'))[1]
+        series = current.split('.')[0]
+        dates = json.loads((ROOT / 'www' / 'src' / 'docs' / 'release-dates.json').read_text('utf-8'))
+        published = {name for name in dates['rubylight'] if re.fullmatch(series + r'\.\d+\.\d+', name)}
+        self.assertIn(series, last_before, f'name the last version before {series}.0.0 here')
+        self.assertEqual(set(du.OLD) | {current}, published | {last_before[series], current})
+
     def test_the_whole_update_and_the_way_back_go_through(self):
         # 7.9.7's setup refuses a PC without an AMD or NVIDIA card, whenever it runs.
-        self.assertEqual(set(du.OLD), {'7.9.7', '8.0.0', '8.0.1', '8.0.2', '8.1.0', '8.1.1', '8.1.2'})
         for old in du.OLD:
             with self.subTest(old=old):
                 self.assertEqual(self.failed('update', old=old), {})

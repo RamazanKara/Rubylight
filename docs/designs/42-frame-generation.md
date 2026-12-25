@@ -149,7 +149,7 @@ Both know the camera. While Frame Warp's model is locked, it moves the camera an
 | Graphics chip's own | `chip` | The chip's or driver's search, the fastest right one |
 
 - **Graphics chip's own** is listed only where there may be one: Adreno on Android, NVIDIA's driver on Linux, any chip on Windows and Apple. A value that is stored stays listed.
-- A chosen search that is wrong, missing or too slow gives way to the other kind, with a notice. Off only when neither fits.
+- A chosen search that is wrong, missing or too slow gives way to the other kind, with a notice. Off only when neither fits. The two that are tried only for **Graphics chip's own** never stand in.
 - The overlay and the stream menu name the search in use and its size. The overlay shows the shown rate beside the stream's, and never counts generated pictures as received ones.
 - On the desktop another choice in the stream menu works at once (`frame_gen/setting.rs`): what ran is let go of and the searches are tried again. A stream that began without it may lack the renderer for it, and the menu offers to reconnect.
 - **Pacing.** It is not used with **Low latency** and **Ultra low latency** (`FrameGen::rest`): those show every picture at once and wait for no refresh. A stream with both says so once and names **Balanced**. The switch is offered in the setting and in the stream menu, as one action, and never made silently. With VRR in charge the pacing is not asked.

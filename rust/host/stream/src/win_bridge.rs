@@ -1,9 +1,9 @@
 //! Cross-crate platform wiring bridging graphics, display, and I/O leaf crates in `rust/host`.
 use anyhow::Result;
 use butterpollo_config::config::Config;
-use butterpollo_media_policy::{WarningSink, rtsp::Negotiated};
 #[cfg(windows)]
 use butterpollo_media_policy::display_swap_chain;
+use butterpollo_media_policy::{WarningSink, rtsp::Negotiated};
 use butterpollo_session::{session::Warnings, state::recovery};
 use butterpollo_win_display::{
     display::{self, RenderAdapter},

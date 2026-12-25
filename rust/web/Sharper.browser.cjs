@@ -68,6 +68,15 @@ async function open(t, { size = [320, 180], wanted = [320, 180], box = [640, 360
     window.video = document.querySelector('video');
     window.canvas = document.querySelector('canvas');
     window.stops = [];
+    const { Load } = await import('/src/lib/webrtc/sharper.ts');
+    window.pretend = cost => {
+      const frame = Load.prototype.frame;
+      Load.prototype.frame = function (...args) {
+        this.cost = cost;
+        Load.prototype.frame = frame;
+        return frame.apply(this, args);
+      };
+    };
     window.start = () => sharpen(window.video, window.canvas, { width: wanted[0], height: wanted[1] }, why => window.stops.push(why));
     window.video.srcObject = source.captureStream(30);
     await window.video.play();
@@ -120,8 +129,13 @@ test('The video itself shows in a small window, between two streams and after a 
   if (!page) return;
   await page.evaluate(() => void (window.stop = window.start()));
   await shown(page);
+  await page.evaluate(() => window.pretend(30));
+  await page.waitForTimeout(100);
   await page.setViewportSize({ width: 200, height: 120 });
   await gone(page);
+  // The card has nothing to do now, so what a frame cost before says nothing about it.
+  await page.waitForTimeout(3500);
+  assert.deepEqual(await page.evaluate(() => window.stops), []);
   await page.setViewportSize({ width: 800, height: 450 });
   await shown(page);
   assert.equal(await page.evaluate(() => window.canvas.width), 800);

@@ -217,6 +217,9 @@ export function sharpen(video: HTMLVideoElement, canvas: HTMLCanvasElement, want
     let seen: Size = { width: 0, height: 0 };
 
     const clear = () => {
+      // Another size costs something else, and a picture left to the browser nothing.
+      load.cost = 0;
+      drawn = 0;
       setup?.copied.destroy();
       setup?.enlarged?.destroy();
       setup = null;
@@ -269,7 +272,7 @@ export function sharpen(video: HTMLVideoElement, canvas: HTMLCanvasElement, want
         run(finish, (setup.enlarged ?? setup.copied).group, context.getCurrentTexture().createView(), times?.last);
         times?.resolve(encoder);
         device.queue.submit([encoder.finish()]);
-        void times?.read().then((ms) => (load.cost = ms), () => {});
+        void times?.read().then((ms) => (load.cost = setup ? ms : 0), () => {});
         failures = 0;
       } catch (error) {
         // The video may be between two frames or two sizes: it shows itself until the next one.

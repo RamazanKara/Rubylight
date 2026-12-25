@@ -1,13 +1,19 @@
 <script lang="ts">
+  import { flip } from 'svelte/animate';
+  import { lasting, leave } from '../lib/design/reveal';
   import { dismiss, overflow, pauseToast, resumeToast, toasts } from '../lib/feedback.svelte';
   import Icon from './Icon.svelte';
+
+  let stack: HTMLElement;
 </script>
 
-<div class="toasts">
+<div class="toasts" bind:this={stack}>
   {#each toasts as toast (toast.id)}
     <!-- Danger is assertive and never times out; the rest announce politely and pause while read. -->
     <div
       class="toast {toast.tone}"
+      out:leave
+      animate:flip={{ duration: () => lasting(stack, '--duration-base') }}
       role={toast.tone === 'danger' ? 'alert' : 'status'}
       aria-live={toast.tone === 'danger' ? undefined : 'polite'}
       onpointerenter={() => pauseToast(toast.id)}
@@ -92,5 +98,9 @@
     /* A full target centred on the first line, without making a short toast tall. */
     margin-block: calc((var(--text-sm) * 1.5 - var(--control-height)) / 2);
     margin-inline-end: calc(-1 * var(--space-3));
+    transition: color var(--duration-fast) var(--ease-standard);
+  }
+  button:hover {
+    color: var(--ink);
   }
 </style>

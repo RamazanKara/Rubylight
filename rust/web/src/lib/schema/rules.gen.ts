@@ -36,6 +36,7 @@ export const keyboardOn = (values: Values): boolean => on(values, 'keyboard', tr
 export const mouseOn = (values: Values): boolean => on(values, 'mouse', true);
 export const controllerOn = (values: Values): boolean => on(values, 'controller', true);
 export const couchMenuOn = (values: Values): boolean => on(values, 'couch_menu', true);
+export const couchMenuCorner = (values: Values): boolean => couchMenuOn(values) && text(values, 'couch_menu_open_with', 'controller,keyboard,touch').includes('touch');
 export const rumbleOn = (values: Values): boolean => controllerOn(values) && on(values, 'forward_rumble', true);
 export const audioHapticsOn = (values: Values): boolean => rumbleOn(values) && on(values, 'audio_haptics', false);
 

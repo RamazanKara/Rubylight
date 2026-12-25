@@ -47,10 +47,11 @@ button.copy:has(+ [role='status']:not(:empty)) {
   }
   :where(.shell) :where(a, button, summary) {
     transition: color var(--duration-fast), background-color var(--duration-fast),
-      border-color var(--duration-fast), translate var(--duration-fast) var(--ease-standard);
+      border-color var(--duration-fast), opacity var(--duration-settle) var(--ease-standard);
   }
   .shell :is(nav a, summary, button:not(.button, :disabled)):active {
-    translate: 0 1px;
+    opacity: var(--press-opacity);
+    transition-duration: 0s;
   }
   .toast {
     animation: console-enter var(--duration-base) var(--ease-enter);
@@ -64,17 +65,35 @@ button.copy:has(+ [role='status']:not(:empty)) {
     animation: console-fade var(--duration-fast) var(--ease-enter);
   }
 
-  /* Let the native disclosure hide its controls immediately on close.
-     Its summary arrow eases both ways without delaying keyboard navigation. */
-  details[open]:not(.more)::details-content {
-    animation: console-fade var(--duration-fast) var(--ease-enter);
+  /* A disclosure makes room for what it holds and closes behind it. It clips only on the way: open,
+     a focus ring or a list may reach past its edge. A page that opens with one unfolded shows it at once. */
+  .shell details:not(.more) {
+    interpolate-size: allow-keywords;
+  }
+  .shell details:not(.more)::details-content {
+    block-size: 0;
+    overflow: clip;
+    opacity: 0;
+    transition:
+      block-size var(--duration-base) var(--ease-standard),
+      opacity var(--duration-base) var(--ease-standard),
+      content-visibility var(--duration-base) allow-discrete;
+  }
+  .shell details[open]:not(.more)::details-content {
+    block-size: auto;
+    overflow: visible;
+    opacity: 1;
+    transition:
+      block-size var(--duration-base) var(--ease-standard),
+      opacity var(--duration-base) var(--ease-standard),
+      content-visibility var(--duration-base) allow-discrete,
+      overflow 0s var(--duration-base) allow-discrete;
   }
   @supports not (view-transition-name: shell) {
     main > :not(.loading-page) { animation: console-fade var(--duration-base) var(--ease-enter); }
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .shell .button:active:not(:disabled) { transform: none; }
   *, *::before, *::after, dialog::backdrop {
     animation: none !important;
     transition: none !important;

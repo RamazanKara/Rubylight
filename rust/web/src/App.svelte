@@ -792,8 +792,8 @@
     mix-blend-mode: normal;
   }
   :global(::view-transition-group(game-cover)) {
-    animation-duration: var(--duration-slow);
-    animation-timing-function: var(--ease-standard);
+    animation-duration: var(--duration-settle);
+    animation-timing-function: var(--ease-settle);
   }
   @keyframes -global-rubylight-page-out {
     to {

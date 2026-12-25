@@ -33,7 +33,7 @@ The game's own art and the live data are the interface. Everything else is quiet
 | Media | `--media-*` | Text and controls over art and video, dark in both themes. |
 | Depth | `--edge`, `--shadow`, `--shadow-raised`, `--shadow-pop` | A surface is a step of tone with a hairline edge. Only menus, dialogs and toasts cast a shadow. |
 | Rings | `--ring-selected`, `--ring-hollow`, `--ring-art`, `--ring-media` | A chosen card, an empty state dot, the hairline around art. |
-| Motion | 120, 200, 320 ms | Hover, reveals, page changes. Opacity and transform only. Zero under reduced motion. |
+| Motion | 120, 200, 320 ms, and two springs | Hover, reveals, page changes. `--ease-spring` for switch knobs and marks, `--ease-settle` over `--duration-settle` for what opens: Nightjar's own springs. Opacity and transform, except that a list and a disclosure open and close by height (`lib/design/reveal.ts`, `console.css`). A control under the finger dims at once (`--press-opacity`) and never shrinks. What closes fades in 120 ms and is out of reach at once; `Dialog instant` for what somebody may lose the right to see. Zero under reduced motion. |
 
 Text reaches 4.5:1 on everything it is drawn on, focus rings and outlines 3:1. When you draw text on a new background, add the pair to `Tokens.test.mjs`. Every hit target is at least 44 × 44 (`--control-height`).
 
@@ -76,6 +76,8 @@ Text reaches 4.5:1 on everything it is drawn on, focus rings and outlines 3:1. W
 - Everything that loads has a loading line or skeleton, an error with Retry (`LoadState`) and an empty state.
 - Everything works with the keyboard, with a visible ring. A button that goes away with what it did hands the focus on: `use:returnFocus` from `lib/design/focus.ts`. Icon-only buttons carry their words for screen readers and as a tooltip.
 - A disabled control says why.
+- A setting that belongs to another one shows only while that one lets it act, right under it (`visible_when` in `rust/core/config/settings.toml`). What this PC can never use is not shown. Only what is blocked for the moment stays, disabled, with its reason. A value changed by hand stays in sight and is always kept, search finds every setting, and where it is not certain that a setting does nothing it stays.
+- A busy button keeps its width: the spinner takes the icon's place or stands over the words, and only after 120 ms.
 - Deleting a row keeps the keyboard in its list: `{@attach keepRowFocus}` from `lib/design/focus.ts`.
 - What only a fill or a shadow shows needs a line in forced colours (`styles/console.css`).
 

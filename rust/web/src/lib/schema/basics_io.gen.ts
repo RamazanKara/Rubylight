@@ -1,6 +1,6 @@
 // Generated from rust/core/config/settings.toml by tools/generated_docs.py; do not edit by hand.
 import { type Setting } from '../settings-types';
-import { audioHapticsOn, controllerOn, couchMenuOn, gripOptions, keyboardOn, mouseOn, on, rumbleOn, streamsAudio, systemAudio, text } from './rules.gen';
+import { audioHapticsOn, controllerOn, couchMenuCorner, couchMenuOn, gripOptions, keyboardOn, mouseOn, on, rumbleOn, streamsAudio, systemAudio, text } from './rules.gen';
 
 export const settings: Setting[] = [
   {
@@ -81,7 +81,7 @@ export const settings: Setting[] = [
     control: { kind: 'audio' },
     default: '',
     inactiveHint: 'Enable Stream audio and set Audio source to System audio to use this setting.',
-    visibleWhen: systemAudio,
+    visibleWhen: (values) => streamsAudio(values) && text(values, 'audio_capture_mode', 'system') !== 'display',
   },
   {
     key: 'audio_sink_capture_only',
@@ -93,7 +93,7 @@ export const settings: Setting[] = [
     control: { kind: 'toggle' },
     default: false,
     inactiveHint: 'Set Audio source to System audio, pick an Audio output device, and leave Virtual audio device empty.',
-    visibleWhen: (values) => systemAudio(values) && text(values, 'audio_sink', '') !== '' && text(values, 'virtual_sink', '') === '',
+    visibleWhen: (values) => systemAudio(values) && text(values, 'audio_sink', '') !== '' && (text(values, 'virtual_sink', '') === '' || on(values, 'play_audio_on_pc', false)),
   },
   {
     key: 'auto_capture_sink',
@@ -105,7 +105,7 @@ export const settings: Setting[] = [
     control: { kind: 'toggle' },
     default: true,
     inactiveHint: 'Enable Stream audio, set Audio source to System audio, and leave Virtual audio device empty.',
-    visibleWhen: (values) => systemAudio(values) && text(values, 'virtual_sink', '') === '',
+    visibleWhen: (values) => systemAudio(values) && (text(values, 'virtual_sink', '') === '' || on(values, 'play_audio_on_pc', false)),
   },
   {
     key: 'keep_sink_default',
@@ -433,7 +433,7 @@ export const settings: Setting[] = [
     control: { kind: 'text', placeholder: 'back (e.g. lb+rb+y or r4)', mono: true },
     default: 'back',
     inactiveHint: 'Enable Controller input and set Hold Back for Guide to 0 ms or higher to use this setting.',
-    visibleWhen: controllerOn,
+    visibleWhen: (values) => controllerOn(values) && Number(values.back_button_timeout ?? -1) > -1,
   },
   {
     key: 'enable_dsu_server',
@@ -561,8 +561,8 @@ export const settings: Setting[] = [
     group: 'Couch menu',
     control: { kind: 'number', min: 500, max: 3000, step: 100, unit: 'ms' },
     default: 1500,
-    inactiveHint: 'Enable Couch menu to use this setting.',
-    visibleWhen: couchMenuOn,
+    inactiveHint: 'Enable Top-left corner hold to use this setting.',
+    visibleWhen: couchMenuCorner,
   },
   {
     key: 'couch_menu_keyboard_chord',

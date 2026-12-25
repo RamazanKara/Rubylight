@@ -379,6 +379,12 @@ fn prepared_intra_frames_freeze_timing_and_keep_only_the_newest_waiter() {
             )
             .unwrap();
         let (_, _, _, next, _) = snapshot(2);
+        // The worker counts right after it hands the frame over.
+        let counted = Instant::now() + Duration::from_secs(5);
+        while session.stats.frames_replaced.load(Ordering::Relaxed) == 0 && Instant::now() < counted
+        {
+            thread::yield_now();
+        }
         assert_eq!(session.stats.frames_replaced.load(Ordering::Relaxed), 1);
         assert_eq!(session.stats.frames.load(Ordering::Relaxed), 0);
         if encrypted {

@@ -160,7 +160,8 @@ def compile_pred(rule):
     if 'gt' in rule:
         return f'Number(values.{rule["gt"]} ?? {rule["default"]}) > {rule["value"]}'
     if 'all' in rule:
-        return ' && '.join(compile_pred(sub) for sub in rule['all'])
+        # `||` binds looser than `&&`, so an `any` inside an `all` keeps its brackets.
+        return ' && '.join(f'({compile_pred(sub)})' if 'any' in sub else compile_pred(sub) for sub in rule['all'])
     if 'any' in rule:
         return ' || '.join(compile_pred(sub) for sub in rule['any'])
     raise ValueError(f'Unknown predicate rule: {rule!r}')
@@ -638,6 +639,7 @@ def render_web_rules(cat, _existing):
         "export const mouseOn = (values: Values): boolean => on(values, 'mouse', true);",
         "export const controllerOn = (values: Values): boolean => on(values, 'controller', true);",
         "export const couchMenuOn = (values: Values): boolean => on(values, 'couch_menu', true);",
+        "export const couchMenuCorner = (values: Values): boolean => couchMenuOn(values) && text(values, 'couch_menu_open_with', 'controller,keyboard,touch').includes('touch');",
         "export const rumbleOn = (values: Values): boolean => controllerOn(values) && on(values, 'forward_rumble', true);",
         "export const audioHapticsOn = (values: Values): boolean => rumbleOn(values) && on(values, 'audio_haptics', false);",
         '',

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { reveal } from '../../lib/design/reveal';
   import InfoTip from '../InfoTip.svelte';
   import DisplayLayoutPreview from './DisplayLayoutPreview.svelte';
   import SettingControl from './SettingControl.svelte';
@@ -130,6 +131,7 @@
   class:switch-row={kind === 'toggle'}
   data-setting={setting.key}
   bind:this={row}
+  transition:reveal
 >
   <div class="layout" class:has-meta={hasMeta}>
     <div class="text">

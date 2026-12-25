@@ -33,7 +33,7 @@
   {/if}
   {#snippet actions()}
     {#if clip}<Button icon="download" href={clipDownloadUrl(clip.id)}>Download</Button>{/if}
-    <Button variant="primary" onclick={() => (clip = null)}>Close</Button>
+    <Button variant="primary" onclick={() => { open = false; clip = null; }}>Close</Button>
   {/snippet}
 </Dialog>
 

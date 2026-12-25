@@ -124,7 +124,7 @@
   const find = (selector: string) => library?.querySelector<HTMLElement>(selector);
   /** On a touch screen the field would only call up the keyboard over the games. */
   const afterClear = () =>
-    matchMedia('(pointer: coarse)').matches ? find('.summary-row .button') : find('.search input');
+    matchMedia('(pointer: coarse)').matches ? find('.tools .button') : find('.search input');
 
   function clearFilters() {
     query = '';
@@ -284,10 +284,39 @@
         </select>
       </div>
     </div>
+    {#if !selecting}
+      <span class="tools" use:returnFocus={() => find('.selectbar .button')}>
+        <div class="view-switch" role="group" aria-label="Library layout">
+          <button
+            type="button"
+            class="view-btn"
+            class:active={view === 'grid'}
+            aria-pressed={view === 'grid'}
+            aria-label="Cover grid"
+            title="Cover grid"
+            onclick={() => setView('grid')}
+          >
+            <Icon name="library" size={16} />
+          </button>
+          <button
+            type="button"
+            class="view-btn"
+            class:active={view === 'list'}
+            aria-pressed={view === 'list'}
+            aria-label="Compact list"
+            title="Compact list"
+            onclick={() => setView('list')}
+          >
+            <Icon name="menu" size={16} />
+          </button>
+        </div>
+        <Button size="sm" icon="check" disabled={busy !== '' || !apps.some((app) => app.uuid)} onclick={() => selection.start()}><span class="word">Select</span></Button>
+      </span>
+    {/if}
   </div>
 
   {#if selecting}
-    <div class="selectbar" role="group" aria-label="Selected games" use:returnFocus={() => find('.summary-row .button')}>
+    <div class="selectbar" role="group" aria-label="Selected games" use:returnFocus={() => find('.tools .button')}>
       <span class="picked-count" role="status">{chosen.length} selected</span>
       <Button size="sm" variant="ghost" onclick={() => selection.add(shown)}>Select all</Button>
       <Button size="sm" variant="ghost" disabled={chosen.length === 0} onclick={() => selection.clear()}>Select none</Button>
@@ -322,45 +351,19 @@
     </div>
   {/if}
 
-  <div class="summary-row">
+  <!-- The menu above counts the whole library, so this line is for a narrowed one only. It stays in the page: a live region. -->
+  <div class="summary-row" class:quiet={!hasActiveView && !hint}>
     <p class="muted summary" role="status">
-      {#key shown.length}
-        <span class="count">{hasFilters ? `${shown.length} of ${apps.length}` : apps.length} {apps.length === 1 ? 'game' : 'games'}</span>
-      {/key}
+      {#if hasFilters}
+        {#key shown.length}
+          <span class="count">{shown.length} of {apps.length} {apps.length === 1 ? 'game' : 'games'}</span>
+        {/key}
+      {/if}
       {#if filterPhrase}<span>· {activeFilterOption?.label}</span>{/if}
       {#if hint}<span class="dot" aria-hidden="true">·</span> <span>{hint}</span>{/if}
     </p>
     {#if hasActiveView && !selecting && shown.length > 0}
       <button type="button" class="text-action clear-link" use:returnFocus={afterClear} onclick={clearFilters}>Clear filters</button>
-    {/if}
-    {#if !selecting}
-      <span class="push" use:returnFocus={() => find('.selectbar .button')}>
-        <div class="view-switch" role="group" aria-label="Library layout">
-          <button
-            type="button"
-            class="view-btn"
-            class:active={view === 'grid'}
-            aria-pressed={view === 'grid'}
-            aria-label="Cover grid"
-            title="Cover grid"
-            onclick={() => setView('grid')}
-          >
-            <Icon name="library" size={16} />
-          </button>
-          <button
-            type="button"
-            class="view-btn"
-            class:active={view === 'list'}
-            aria-pressed={view === 'list'}
-            aria-label="Compact list"
-            title="Compact list"
-            onclick={() => setView('list')}
-          >
-            <Icon name="menu" size={16} />
-          </button>
-        </div>
-        <Button size="sm" icon="check" disabled={busy !== '' || !apps.some((app) => app.uuid)} onclick={() => selection.start()}>Select</Button>
-      </span>
     {/if}
   </div>
 
@@ -423,8 +426,8 @@
             <!-- Only a game with settings of its own says so; the rest use the default ones. -->
             {#if overrides.count}
               <a class="overrides" href="/library/{encodeURIComponent(app.uuid)}?edit=overrides" use:link draggable="false"
-                aria-label="{overrides.label} · Edit stream overrides for {app.name}">
-                <Icon name="settings" size={15} />{overrides.label}
+                aria-label="{overrides.label} · Edit stream overrides for {app.name}" title={overrides.label}>
+                <Icon name="settings" size={15} /><span class="word">{overrides.label}</span>
               </a>
             {/if}
           {:else}
@@ -444,7 +447,8 @@
             {:else if notInstalled(app)}
               <button
                 type="button"
-                class="fab"
+                class="fab reveal"
+                class:busy={busy === `remove:${app.uuid}`}
                 title="Remove"
                 aria-busy={busy === `remove:${app.uuid}`}
                 disabled={busy !== ''}
@@ -531,6 +535,11 @@
     }
     .filters:has(.source-filter) .sort label { position: absolute; clip-path: inset(50%); }
     .sort .select { width: 100%; }
+    .select { white-space: nowrap; text-overflow: ellipsis; }
+    /* Search and the page's tools share the first row; the check says Select without its word. */
+    .toolbar { grid-template-columns: minmax(0, 1fr) auto; }
+    .filters { grid-column: 1 / -1; grid-row: 2; }
+    .tools .word { position: absolute; clip-path: inset(50%); }
   }
   @container (max-width: 300px) {
     .filters { grid-auto-flow: row; }
@@ -576,6 +585,11 @@
     gap: var(--space-2);
     margin-inline-start: auto;
   }
+  .tools {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
   /* Two shapes of one list: the choice is filled, like every other switch. */
   .view-switch {
     display: inline-flex;
@@ -605,6 +619,10 @@
     align-items: center;
     flex-wrap: wrap;
     gap: var(--space-2) var(--space-3);
+  }
+  .summary-row.quiet {
+    position: absolute;
+    min-height: 0;
   }
   .summary {
     display: flex;
@@ -773,7 +791,7 @@
     position: relative;
     width: 100%;
     border-radius: var(--radius);
-    transition: translate var(--duration-base) var(--ease-standard);
+    transition: translate var(--duration-settle) var(--ease-settle);
   }
   .covers-grid .name {
     display: -webkit-box;
@@ -782,10 +800,21 @@
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
-  /* Its target reaches into the gap below, so the row under it does not drop. */
+  /* A mark at the end of the name's line, so a game with settings of its own is no taller than the rest. */
   .covers-grid .overrides {
-    justify-self: start;
-    margin-block: calc(-1 * var(--space-2)) calc(-1 * var(--space-3));
+    position: absolute;
+    inset-block-end: 0;
+    inset-inline-end: calc(-1 * var(--space-2));
+    justify-content: center;
+    width: var(--control-height);
+  }
+  .covers-grid .overrides .word {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .covers-grid .card:has(.overrides) .title {
+    padding-inline-end: var(--space-6);
+    min-height: var(--control-height);
   }
   /* A drawn cover's name stands above the button in its corner, never under it. */
   .covers-grid .card:has(.fab:not(.reveal)) .art :global(.blank:not(.editorial) .name) {
@@ -807,7 +836,7 @@
     margin: 0;
     padding: var(--space-2);
     pointer-events: none;
-    transition: translate var(--duration-base) var(--ease-standard);
+    transition: translate var(--duration-settle) var(--ease-settle);
   }
   .covers-grid .actions:empty {
     display: none;
@@ -849,7 +878,7 @@
     pointer-events: auto;
     cursor: pointer;
     transition: opacity var(--duration-fast), background-color var(--duration-fast),
-      color var(--duration-fast), translate var(--duration-fast) var(--ease-standard);
+      color var(--duration-fast), scale var(--duration-settle) var(--ease-spring);
   }
   .fab:hover:not(:disabled) {
     background: var(--control);

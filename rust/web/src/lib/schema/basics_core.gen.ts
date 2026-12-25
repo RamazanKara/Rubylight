@@ -42,6 +42,8 @@ export const settings: Setting[] = [
     group: 'Pairing',
     control: { kind: 'toggle' },
     default: false,
+    inactiveHint: 'Enable Allow pairing to use this setting.',
+    visibleWhen: (values) => on(values, 'enable_pairing', true),
   },
   {
     key: 'system_tray',
@@ -322,8 +324,6 @@ export const settings: Setting[] = [
     control: { kind: 'text', placeholder: 'stun.moonlight-stream.org:3478, stun.cloudflare.com:3478', mono: true },
     default: '',
     defaultText: "Moonlight's and Cloudflare's STUN servers",
-    inactiveHint: 'Enable Play over the internet to use this setting.',
-    visibleWhen: (values) => on(values, 'internet_play', false),
     restart: true,
   },
   {

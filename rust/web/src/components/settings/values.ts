@@ -16,6 +16,7 @@ import {
   type Setting,
 } from '../../lib/settings-types';
 import { percent } from '../../lib/i18n';
+import { linuxHost } from '../../lib/platform';
 import { readFolders, storedFolders } from '../../lib/shared-folders';
 import { readRomProfiles, storedRomProfiles } from '../../lib/rom-profiles';
 
@@ -312,6 +313,21 @@ export function withHostGates(values: Record<string, ConfigValue>, metadata: Met
   const os = metadata?.features?.virtual_display_os;
   if (typeof os === 'boolean') values[VIRTUAL_DISPLAY_OS] = os;
   return values;
+}
+
+/**
+ * The setting with only the choices this PC can run: Direct driver push needs a Windows that loads the
+ * virtual display driver, AMD Direct Capture a Radeon. What is chosen stays listed, and so does
+ * everything while the host does not say.
+ */
+export function offeredHere(setting: Setting, value: unknown, metadata: Metadata | null | undefined, linux = linuxHost): Setting {
+  const { control } = setting;
+  if (setting.key !== 'capture' || control.kind !== 'select' || linux) return setting;
+  const left: string[] = [];
+  if (metadata?.features?.virtual_display_os === false) left.push('idd-push');
+  if (metadata?.gpus?.length && !metadata.gpus.some((gpu) => gpu.vendor === 0x1002)) left.push('amd');
+  const options = control.options.filter((option) => !left.includes(option.value) || option.value === value);
+  return options.length === control.options.length ? setting : { ...setting, control: { ...control, options } };
 }
 
 /** Whether streams can use a virtual display: not turned off, and on a Windows that runs the driver unless a mode is chosen. */

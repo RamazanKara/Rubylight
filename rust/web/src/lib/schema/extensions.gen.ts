@@ -1,6 +1,6 @@
 // Generated from rust/core/config/settings.toml by tools/generated_docs.py; do not edit by hand.
 import { type Setting } from '../settings-types';
-import { adjust, rotations } from './rules.gen';
+import { adjust, mouseOn, on, rotations } from './rules.gen';
 
 export const settings: Setting[] = [
   {
@@ -11,6 +11,8 @@ export const settings: Setting[] = [
     group: 'Mouse, pen and touch',
     control: { kind: 'toggle' },
     default: true,
+    inactiveHint: 'Enable Native pen and touch to use this setting.',
+    visibleWhen: (values) => mouseOn(values) && on(values, 'native_pen_touch', true),
   },
   {
     key: 'touch_mode',
@@ -21,6 +23,8 @@ export const settings: Setting[] = [
     group: 'Mouse, pen and touch',
     control: { kind: 'select', options: [{ value: 'client', label: 'Native touch' }, { value: 'mouse', label: 'Mouse' }, { value: 'trackpad', label: 'Trackpad' }] },
     default: 'client',
+    inactiveHint: 'Enable Native pen and touch to use this setting.',
+    visibleWhen: (values) => mouseOn(values) && on(values, 'native_pen_touch', true),
   },
   {
     key: 'touch_sensitivity',
@@ -31,7 +35,7 @@ export const settings: Setting[] = [
     control: { kind: 'number', min: 25, max: 400, step: 1, unit: '%' },
     default: 100,
     inactiveHint: 'Set Touch input mode to Mouse or Trackpad to use this setting.',
-    visibleWhen: (values) => (values.touch_mode ?? 'client') !== 'client',
+    visibleWhen: (values) => mouseOn(values) && on(values, 'native_pen_touch', true) && (values.touch_mode ?? 'client') !== 'client',
   },
   {
     key: 'touch_gestures',
@@ -42,7 +46,7 @@ export const settings: Setting[] = [
     control: { kind: 'toggle' },
     default: true,
     inactiveHint: 'Set Touch input mode to Mouse or Trackpad to use this setting.',
-    visibleWhen: (values) => (values.touch_mode ?? 'client') !== 'client',
+    visibleWhen: (values) => mouseOn(values) && on(values, 'native_pen_touch', true) && (values.touch_mode ?? 'client') !== 'client',
   },
   {
     key: 'client_cursor',

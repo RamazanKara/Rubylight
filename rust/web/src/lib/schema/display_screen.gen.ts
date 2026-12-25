@@ -58,7 +58,7 @@ export const settings: Setting[] = [
     control: { kind: 'toggle' },
     default: false,
     inactiveHint: 'Only needed when Virtual display is Off or unset.',
-    visibleWhen: (values) => ['', 'disabled'].includes(read(values, 'virtual_display_mode', '')) || on(values, 'dd_activate_virtual_display', false),
+    visibleWhen: (values) => virtualDisplayOs(values) && (['', 'disabled'].includes(read(values, 'virtual_display_mode', '')) || on(values, 'dd_activate_virtual_display', false)),
     advanced: true,
   },
   {
@@ -164,8 +164,6 @@ export const settings: Setting[] = [
     group: 'After a stream',
     control: { kind: 'number', min: 0, step: 1, unit: 's', presets: [{ value: 600, label: '10 minutes' }, { value: 1800, label: '30 minutes' }, { value: 7200, label: '2 hours' }, { value: 28800, label: '8 hours' }, { value: 0, label: 'Until the app closes' }] },
     default: 7200,
-    inactiveHint: 'Set On device disconnect to Keep while paused to use this setting.',
-    visibleWhen: (values) => read(values, 'dd_disconnect_behavior', 'restore') === 'keep_while_paused',
   },
   {
     key: 'dd_hold_layout_while_paused',

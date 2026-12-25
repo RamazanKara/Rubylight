@@ -60,7 +60,10 @@ async function fixture(t, intercept = async () => false) {
       '/api/csrf-token': { csrf_token: 'fixture-token' },
       '/api/config': { sunshine_name: 'Fixture host' },
       '/api/metadata': { version: '2.2.2', host_name: 'Fixture host', pc_address: '127.0.0.1',
-        pc_addresses: [], paired_devices: 2, enable_pairing: false, warnings: [], features: {} },
+        pc_addresses: [], paired_devices: 2, enable_pairing: false, warnings: [], features: {},
+        capture_status: { displays: [], virtual_display_configured: false, error: null }, gpus: [], audio_sinks: [],
+        encoder_status: { state: 'ready', h264: true, hevc: true, av1: true, pyrowave: true },
+        virtual_display: { capable: false, ready: false, reason: '', protocol: '' } },
       '/api/clients/pending': { requests: [] },
       '/api/clients/list': { clients: [
         { uuid: 'first', name: 'First device', enabled: true, connected: true, perm: 0x071f1f00 },
@@ -756,6 +759,7 @@ test('API tokens can select every offered permission beyond 64 paths, clear and 
   await all.waitFor();
   assert.equal(await create.isDisabled(), true);
   await page.getByRole('searchbox', { name: 'Search what a token can do' }).fill('/api/fixture/79');
+  await page.getByRole('checkbox').nth(1).waitFor();
   assert.equal(await page.getByRole('checkbox').count(), 2);
   await all.click();
   // Select-all-shown stops at the search filter: hidden paths stay unselected.
@@ -800,8 +804,35 @@ test('deleting an app with unsaved edits returns to the library without a second
   await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
   await page.waitForURL(base + '/library');
   await page.getByRole('heading', { name: 'Games', exact: true, level: 1 }).waitFor();
-  assert.equal(await page.getByRole('dialog').isVisible(), false);
+  // The question that was answered may still be fading; none is open.
+  assert.equal(await page.locator('dialog[open]').count(), 0);
   assert.deepEqual(writes.filter(write => write.path.startsWith('/api/apps/')).map(write => write.path), ['/api/apps/one']);
+});
+
+test('a question asked again while the last one fades is answerable, and Cancel gives the focus back', async t => {
+  const { page, writes } = await fixture(t);
+  await page.goto(base + '/library/one');
+  const remove = page.getByRole('button', { name: 'Delete', exact: true }).first();
+  await remove.click();
+  // The answer, and the same question one frame later, while the first still fades.
+  const again = await page.evaluate(async () => {
+    const button = [...document.querySelectorAll('main button')].find(b => b.textContent.trim() === 'Delete');
+    [...document.querySelectorAll('dialog[open] button')].find(b => b.textContent.trim() === 'Cancel').click();
+    await new Promise(requestAnimationFrame);
+    const closed = !document.querySelector('dialog[open]');
+    const focused = document.activeElement === button;
+    button.click();
+    return { closed, focused };
+  });
+  assert.deepEqual(again, { closed: true, focused: true });
+  const dialog = page.locator('dialog[open]');
+  await dialog.waitFor();
+  assert.equal(await dialog.evaluate(node => node.inert), false);
+  assert.equal(await dialog.getByRole('heading').count(), 1);
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  assert.equal(await page.locator('dialog[open]').count(), 0);
+  assert.equal(await remove.evaluate(node => node === document.activeElement), true);
+  assert.deepEqual(writes, []);
 });
 
 test('a long list of signed-in browsers starts short, with this browser first', async t => {

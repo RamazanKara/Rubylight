@@ -654,11 +654,18 @@ fn maybe_recover_failed_parent(restart_required: bool) {
     }
 }
 
+/// The driver refused a keyboard's, mouse's or touchpad's handle.
+fn driver_lost() {
+    invalidate_probe_cache();
+    crate::nucleus::pads::let_go_of_lost();
+    maybe_recover_failed_parent(false);
+}
+
 /// Closes any open keyboard, mouse, and Precision Touchpad handles to
 /// `Rubylight Virtual Gamepad` without issuing IOCTLs (#310). Called when the
 /// gamepad driver's UMDF host crashes or refuses its handle so no stale
 /// sibling handles hold `Root\RubylightVirtualGamepad` open while Windows PnP
-/// restarts the devnode.
+/// restarts the devnode. XInput's handles on the lost controllers go too.
 pub(crate) fn drop_dead_handles() {
     let mut dropped = 0u8;
     if VHF_KEYBOARD.drop_dead_handle() {
@@ -671,6 +678,7 @@ pub(crate) fn drop_dead_handles() {
         dropped += 1;
     }
     invalidate_probe_cache();
+    crate::nucleus::pads::let_go_of_lost();
     if dropped > 0 {
         tracing::info!(
             handles = dropped,
@@ -1072,8 +1080,7 @@ impl VhfKeyboardSlot {
             }
         };
         if lost {
-            invalidate_probe_cache();
-            maybe_recover_failed_parent(false);
+            driver_lost();
             VHF_KEYBOARD.reopen_after_loss();
         }
         false
@@ -1403,8 +1410,7 @@ impl VhfMouseSlot {
             (applied, lost)
         };
         if lost {
-            invalidate_probe_cache();
-            maybe_recover_failed_parent(false);
+            driver_lost();
             VHF_MOUSE.reopen_after_loss();
         }
         applied
@@ -1434,8 +1440,7 @@ impl VhfMouseSlot {
             }
         };
         if lost {
-            invalidate_probe_cache();
-            maybe_recover_failed_parent(false);
+            driver_lost();
             VHF_MOUSE.reopen_after_loss();
         }
         false
@@ -1859,8 +1864,7 @@ impl VhfTouchpadSlot {
             self.ready.store(false, Ordering::Release);
             drop(inner);
             if lost {
-                invalidate_probe_cache();
-                maybe_recover_failed_parent(false);
+                driver_lost();
             }
             return None;
         }

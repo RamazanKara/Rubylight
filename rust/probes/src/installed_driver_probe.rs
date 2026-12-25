@@ -18,7 +18,10 @@
 //! `rust/release/driver_update.py` runs it on a GitHub runner.
 use anyhow::{Context, Result, bail, ensure};
 use butterpollo_input_policy::input::{Contact, Input, MAX_CONTACTS};
-use butterpollo_win_io::{input::Injector, process::is_console_session_for_virtual_hid_quiet};
+use butterpollo_win_io::{
+    input::Injector, nucleus::pads::System as XInput,
+    process::is_console_session_for_virtual_hid_quiet,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::BufRead,
@@ -32,7 +35,7 @@ use windows::{
             HidP_MaxUsageListLength, PHIDP_PREPARSED_DATA,
         },
         Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM},
-        System::LibraryLoader::{GetModuleHandleW, LOAD_LIBRARY_SEARCH_SYSTEM32},
+        System::LibraryLoader::GetModuleHandleW,
         UI::{Input::*, WindowsAndMessaging::*},
     },
     core::{PCWSTR, w},
@@ -392,35 +395,6 @@ fn gamepads() -> Result<BTreeSet<isize>> {
         .collect())
 }
 
-/// XInput's buttons, by controller index.
-struct XInput(libloading::Library);
-impl XInput {
-    fn open() -> Result<Self> {
-        // SAFETY: the system's own library, loaded only from System32.
-        let library = unsafe {
-            libloading::os::windows::Library::load_with_flags(
-                "xinput1_4.dll",
-                LOAD_LIBRARY_SEARCH_SYSTEM32.0,
-            )
-        }?;
-        Ok(Self(library.into()))
-    }
-    fn buttons(&self) -> Result<Vec<(u32, u16)>> {
-        type GetState = unsafe extern "system" fn(u32, *mut [u32; 4]) -> u32;
-        // SAFETY: the signature matches XInputGetState: [u32; 4] has XINPUT_STATE's 16-byte
-        // size and 4-byte alignment, and the library outlives the symbol.
-        let get: libloading::Symbol<GetState> = unsafe { self.0.get(b"XInputGetState\0") }?;
-        Ok((0..4)
-            .filter_map(|index| {
-                let mut state = [0u32; 4];
-                // SAFETY: the index is in XInput's range and the output holds an XINPUT_STATE.
-                // Its second member starts with the 16 buttons.
-                (unsafe { get(index, &mut state) } == 0).then(|| (index, state[1] as u16))
-            })
-            .collect())
-    }
-}
-
 fn pad(buttons: u32) -> Input {
     Input::Controller {
         id: 0,
@@ -599,16 +573,20 @@ impl Device {
     }
 }
 
-/// The controller as XInput sees it: pressed and released again on one index.
+/// The controller as XInput sees it: pressed and released again on one index. It asks as the
+/// host does, which then has to make XInput let go of the controller when the driver is lost.
 fn check_xinput(probe: &mut Probe) -> Result<()> {
-    let xinput = XInput::open().context("xinput1_4.dll")?;
-    let mut waiting = |down: bool, on: Option<u32>| -> Result<u32> {
+    let xinput = XInput::open()?;
+    let mut waiting = |down: bool, on: Option<u8>| -> Result<u8> {
         let buttons = if down { BUTTON_A } else { 0 };
         probe.send(&pad(buttons))?;
         let end = Instant::now() + PLUG;
         loop {
             probe.injector.refresh()?;
-            let seen = xinput.buttons()?;
+            let mut seen = Vec::new();
+            for index in 0..4u8 {
+                seen.extend(xinput.buttons(index)?.map(|buttons| (index, buttons)));
+            }
             if let Some((index, _)) = seen.iter().find(|(index, now)| {
                 on.is_none_or(|on| on == *index) && u32::from(*now) & BUTTON_A == buttons
             }) {

@@ -205,16 +205,23 @@ pub trait XInput: Send {
     fn connected(&mut self) -> Result<[bool; MAX_PLAYERS]>;
 }
 
-/// XInput on the PC.
+/// XInput on the PC. Its library stays loaded: unloading it leaves the controllers it had open
+/// open for good, and [`let_go_of_lost`] could no longer close them.
 pub struct System {
-    library: libloading::Library,
+    library: &'static libloading::Library,
 }
 impl System {
     pub fn open() -> Result<Self> {
-        Ok(Self {
-            library: crate::os_helpers::system_library("xinput1_4.dll")
-                .context("XInput is not available on this PC")?,
-        })
+        static LIBRARY: std::sync::OnceLock<libloading::Library> = std::sync::OnceLock::new();
+        let library = match LIBRARY.get() {
+            Some(library) => library,
+            None => {
+                let library = crate::os_helpers::system_library("xinput1_4.dll")
+                    .context("XInput is not available on this PC")?;
+                LIBRARY.get_or_init(|| library)
+            }
+        };
+        Ok(Self { library })
     }
 
     /// The buttons XInput reports at user index `index` (`XINPUT_GAMEPAD`'s
@@ -251,6 +258,51 @@ impl XInput for System {
             *slot = unsafe { get(index as u32, &mut [0; 4]) } == 0;
         }
         Ok(connected)
+    }
+}
+
+/// How long XInput is asked again after a loss: the host may notice it well before Windows takes
+/// the lost controller away.
+const LET_GO: Duration = Duration::from_secs(30);
+
+/// Makes XInput close controllers that are gone, if this process has it loaded. It keeps one it
+/// was asked for open until it is asked again, and Windows starts a driver's device again only
+/// once nobody has the lost one open. A game asks all the time, the host only now and then.
+pub(crate) fn let_go_of_lost() {
+    use libloading::os::windows::Library;
+    static UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+    if cfg!(test) || Library::open_already_loaded("xinput1_4.dll").is_err() {
+        return;
+    }
+    // A loss while the thread still runs gives it more time.
+    if UNTIL
+        .lock()
+        .unwrap()
+        .replace(Instant::now() + LET_GO)
+        .is_some()
+    {
+        return;
+    }
+    let ask = || {
+        let mut xinput = System::open();
+        loop {
+            if let Ok(xinput) = &mut xinput {
+                let _ = xinput.connected();
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            let mut until = UNTIL.lock().unwrap();
+            if until.is_none_or(|until| Instant::now() >= until) {
+                *until = None;
+                return;
+            }
+        }
+    };
+    if let Err(error) = std::thread::Builder::new()
+        .name("xinput-let-go".into())
+        .spawn(ask)
+    {
+        *UNTIL.lock().unwrap() = None;
+        tracing::warn!(%error, "XInput was not asked to let go of lost controllers");
     }
 }
 

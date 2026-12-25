@@ -49,7 +49,7 @@ static DELEGATED: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
 pub struct Group {
     pub(super) marker: String,
     pub(super) leader: Option<(u32, Arc<OwnedFd>)>,
-    cgroup: Option<PathBuf>,
+    pub(super) cgroup: Option<PathBuf>,
     since: u64,
 }
 
@@ -62,11 +62,23 @@ pub(super) struct Job {
 impl Group {
     /// The live processes of the command.
     pub fn members(&self) -> Vec<u32> {
+        self.live(false)
+    }
+    /// The same before it counts as ended: with none left, a process that showed no environment
+    /// earlier is waited for once more.
+    fn left(&self) -> Vec<u32> {
+        let found = self.live(false);
+        if found.is_empty() && self.cgroup.is_none() {
+            return self.live(true);
+        }
+        found
+    }
+    fn live(&self, patient: bool) -> Vec<u32> {
         let mut found = Vec::new();
         if let Some(cgroup) = &self.cgroup {
             collect(cgroup, &mut found);
         } else {
-            found = self.marked(pids().unwrap_or_default());
+            found = self.marked(pids().unwrap_or_default(), patient);
         }
         found.retain(|pid| stat(*pid).is_some_and(|s| !matches!(s.state, 'Z' | 'X')));
         found
@@ -85,6 +97,7 @@ impl Group {
                 .filter(|p| p.started >= self.since)
                 .map(|p| p.pid)
                 .collect(),
+            false,
         )
     }
 
@@ -103,30 +116,27 @@ impl Group {
                     })
             });
         }
-        !self.marked(vec![pid]).is_empty()
+        !self.marked(vec![pid], false).is_empty()
     }
 
     /// Those of `pids` that are the command's, by its marker. While a process starts another
     /// program its environment is empty or denied for a moment, and it is asked again: missed
-    /// there, the last one of a command would outlive its session.
-    fn marked(&self, pids: Vec<u32>) -> Vec<u32> {
+    /// there, the last one of a command would outlive its session. `patient` also waits for those
+    /// that stayed silent before.
+    fn marked(&self, pids: Vec<u32>, patient: bool) -> Vec<u32> {
         const PATIENCE: Duration = Duration::from_millis(50);
         /// Processes that showed none for that long, and when they started. Some never do: they
         /// are looked at on every pass, but waited for only once.
         static SILENT: Mutex<BTreeSet<(u32, u64)>> = Mutex::new(BTreeSet::new());
         let silent = || SILENT.lock().unwrap_or_else(PoisonError::into_inner);
         let mut looks: Vec<_> = pids.iter().map(|pid| self.look(*pid)).collect();
-        // One that shows its environment again is waited for the next time it doesn't.
-        silent().retain(|(pid, _)| {
-            let at = pids.iter().position(|id| id == pid);
-            at.is_none_or(|at| looks[at].is_none())
-        });
         // Nobody else's process is the command's, nor an older one. An ended one has no time.
         let mut open: Vec<_> = (0..pids.len())
             .filter(|at| looks[*at].is_none() && ours(pids[*at]))
             .map(|at| (at, creation_time(pids[at])))
             .filter(|(at, started)| {
-                *started >= self.since.max(1) && !silent().contains(&(pids[*at], *started))
+                *started >= self.since.max(1)
+                    && (patient || !silent().contains(&(pids[*at], *started)))
             })
             .collect();
         let end = Instant::now() + PATIENCE;
@@ -145,6 +155,13 @@ impl Group {
                 looks[*at].is_none() && creation_time(pids[*at]) == *started
             });
         }
+        // One that shows its environment again is waited for the next time it doesn't.
+        silent().retain(|(pid, _)| {
+            let at = pids.iter().position(|id| id == pid);
+            // The command's own first process is known without one.
+            let first = self.leader.as_ref().is_some_and(|(id, _)| id == pid);
+            first || at.is_none_or(|at| looks[at].is_none())
+        });
         pids.into_iter()
             .zip(looks)
             .filter_map(|(pid, look)| (look == Some(true)).then_some(pid))
@@ -294,7 +311,7 @@ impl Job {
     }
     pub fn wait_empty(&self, timeout: Duration) -> bool {
         let end = Instant::now() + timeout;
-        while let Some(pid) = self.members().into_iter().next() {
+        while let Some(pid) = self.group.left().into_iter().next() {
             let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return false;
@@ -313,9 +330,14 @@ impl Job {
         }
         true
     }
+    /// To every process, also one that is just starting its program: it would be waited for later
+    /// without having been asked.
     pub fn signal(&self, number: i32) -> bool {
+        self.signal_to(self.group.live(true), number)
+    }
+    fn signal_to(&self, members: Vec<u32>, number: i32) -> bool {
         let mut sent = false;
-        for pid in self.members() {
+        for pid in members {
             if let Ok(handle) = pidfd(pid)
                 && self.group.contains(pid)
             {
@@ -332,9 +354,11 @@ impl Job {
             return;
         }
         for _ in 0..8 {
-            if !self.signal(libc::SIGKILL) {
+            let left = self.group.left();
+            if left.is_empty() {
                 return;
             }
+            self.signal_to(left, libc::SIGKILL);
         }
     }
 }

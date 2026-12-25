@@ -515,6 +515,78 @@ mod tests {
         }
     }
 
+    /// It showed none for so long that nobody waits for it any more, and starts its program just as
+    /// its session ends: it is asked to end like the others, and ended with them.
+    #[test]
+    fn a_child_that_was_silent_ends_with_its_session() {
+        use std::os::{fd::AsRawFd, unix::process::ExitStatusExt};
+        let mut rounds = vec![(false, libc::SIGKILL), (true, libc::SIGTERM)];
+        let mut late = 0;
+        while let Some((graceful, number)) = rounds.pop() {
+            let process = Process::shell("sleep 47", None, false, &none()).unwrap();
+            if process.job.group.cgroup.is_some() {
+                eprintln!("not run: the command has a cgroup of its own");
+                return;
+            }
+            let marker = process.job.group.marker.clone();
+            let ((mut hears, says), (waits, mut go)) =
+                (std::io::pipe().unwrap(), std::io::pipe().unwrap());
+            let child = std::thread::spawn(move || {
+                let mut sleep = std::process::Command::new("sleep");
+                sleep.arg("48").env(MARKER, marker);
+                // SAFETY: only system calls on pipes that live as long as the closure.
+                unsafe {
+                    sleep.pre_exec(move || {
+                        // Its environment is nobody's to read until it starts its program.
+                        libc::prctl(libc::PR_SET_DUMPABLE, 0);
+                        // Whatever becomes of the test, it is gone after that.
+                        libc::alarm(10);
+                        let (pid, mut byte) = (libc::getpid(), 0u8);
+                        libc::write(says.as_raw_fd(), (&raw const pid).cast(), 4);
+                        libc::read(waits.as_raw_fd(), (&raw mut byte).cast(), 1);
+                        Ok(())
+                    })
+                };
+                sleep.spawn().unwrap()
+            });
+            let mut pid = [0; 4];
+            std::io::Read::read_exact(&mut hears, &mut pid).unwrap();
+            let pid = u32::from_ne_bytes(pid);
+            let hidden = std::fs::read(format!("/proc/{pid}/environ")).is_err();
+            assert!(!process.process_ids().unwrap().contains(&pid));
+            let start = Instant::now();
+            let starts = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(5));
+                std::io::Write::write_all(&mut go, &[1]).unwrap();
+                start.elapsed()
+            });
+            if graceful {
+                process.stop_graceful(Duration::from_secs(4)).unwrap();
+            } else {
+                process.stop().unwrap();
+            }
+            let taken = start.elapsed();
+            let told = starts.join().unwrap();
+            let mut child = child.join().unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+            let ended = child.try_wait().unwrap();
+            let _ = child.kill();
+            let _ = child.wait();
+            if !hidden {
+                eprintln!("not run: this user may read every environment");
+                return;
+            }
+            // The last look takes 50 ms, and a busy PC may not start the program within them.
+            if told > Duration::from_millis(20) && late < 10 {
+                late += 1;
+                rounds.push((graceful, number));
+                continue;
+            }
+            assert_eq!(ended.and_then(|status| status.signal()), Some(number));
+            assert!(taken < Duration::from_secs(2), "{taken:?}");
+        }
+    }
+
     /// One that never shows an environment is waited for once, not on every look.
     #[test]
     fn a_program_without_an_environment_holds_nobody_up() {

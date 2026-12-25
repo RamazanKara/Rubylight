@@ -360,7 +360,7 @@ impl Control {
         self.info.caps & proto::CAP_HARDWARE_CURSOR != 0
     }
 
-    /// Whether the installed driver and OS support opt-in IddCx 1.11 D3D12
+    /// Whether the installed driver and OS support opt-in IddCx 1.11
     /// D3D12 swap chains (`CAP_D3D12_SWAP_CHAIN`).
     pub fn supports_d3d12_swap_chain(&self) -> bool {
         self.info.caps & proto::CAP_D3D12_SWAP_CHAIN != 0

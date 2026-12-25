@@ -16,7 +16,7 @@ $env:PATH = "$env:USERPROFILE\.cargo\bin;" + $env:PATH
 # build-package.ps1 reads target\ here, and wdk-build finds the workspace's WDK metadata from it.
 Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
 # IddCx 1.11 (the D3D12 swap chain) is newer than the installed kit; its headers and stub come
-# from the pinned WDK NuGet package. At runtime the driver uses IddCx 1.11 D3D12 copy queues on
+# from the pinned WDK NuGet package. At runtime the driver uses IddCx 1.11 D3D12 swap chains on
 # Windows 11 24H2/25H2+ and falls back to IddCx 1.10 D3D11 on Windows 11 23H2 / older builds.
 # Keep the fetcher's package variables local. In a cold build its $version
 # would otherwise overwrite build-package.ps1's case-insensitive $Version.

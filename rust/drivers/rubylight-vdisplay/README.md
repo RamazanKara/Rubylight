@@ -137,7 +137,8 @@ IddCx 1.11 stub (`fetch-iddcx.ps1`, pinned WDK `10.0.28000.2526`) and probes
   the shared frame ring on a **compute queue** of its own (`driver/src/copier.rs`,
   `D3D12_COMMAND_LIST_TYPE_COMPUTE`, 8 pooled command lists), which does not wait behind a game's
   drawing. `CAP_COMPUTE_COPY` tells the host. Drivers before 8.1.4 used a copy queue instead, the
-  card's copy engine, which took 28 to 59 ms for a 4K HDR picture on two RX 9070 XT (#256, #370);
+  card's copy engine. Two owners of an RX 9070 XT measured 4K HDR with it: 18 ms for a picture
+  instead of 5 with D3D11 (#256), and copies of 28 to 59 ms (#370);
   `RLVD_COPY_QUEUE=copy` (machine environment variable, then restarting `Root\RubylightVDisplay`)
   brings it back for a comparison.
 - **How long the card works on a copy:** timestamps at both ends of every D3D12 copy, in the ring's

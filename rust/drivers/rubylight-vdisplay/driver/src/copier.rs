@@ -1,7 +1,8 @@
 //! A swap-chain worker's D3D12 queue: the one queue that reads the swap chain's surfaces,
 //! which IddCx 1.11 must be told about on every acquire (`IDARG_IN_RELEASEANDACQUIREBUFFER2::
-//! pD3D12CommandQueue`) so it orders the OS's writes before these reads. Nothing else is
-//! submitted to it, because the OS holds back whatever follows on that queue.
+//! pD3D12CommandQueue`) so it orders the OS's writes before these reads. The OS holds back whatever
+//! follows on that queue, so only this worker's copies go to it: those of the surfaces, and those
+//! of the driver's own retained picture, which seeds a new ring or is tried again in a full one.
 //!
 //! A compute queue, as for the host's colour conversion, rather than a direct/3D queue: the only
 //! work is `CopyResource` between identical-format textures, and a game that fills the card's 3D

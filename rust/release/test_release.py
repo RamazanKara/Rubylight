@@ -1,4 +1,4 @@
-import base64, contextlib, hashlib, importlib.util, io, json, os, pathlib, re, shutil, subprocess, sys, tarfile, tempfile, textwrap, tomllib, unittest
+import base64, contextlib, ctypes, hashlib, importlib.util, io, json, os, pathlib, re, shutil, subprocess, sys, tarfile, tempfile, textwrap, tomllib, unittest
 import urllib.error, urllib.request, zipfile
 import xml.etree.ElementTree as ET
 from unittest import mock
@@ -2245,9 +2245,12 @@ class CheckStreams(unittest.TestCase):
         subprocess.run(['icacls', str(locked), '/inheritance:r', '/grant', '*S-1-5-18:(OI)(CI)F'], check=True, capture_output=True)
         run, held, _ = self.stream('1,0')
         aside = list(self.run.glob('old-*-e2e-hevc-failed'))
-        for folder in aside or [locked.parents[1]]:
-            subprocess.run(['icacls', str(folder / 'config/credentials'), '/reset'], check=True, capture_output=True)
-        self.assertEqual((run.returncode, len(held), len(aside)), (0, 2, 1), run.stdout + run.stderr)
+        for folder in [*aside, locked.parents[1]]:
+            if (folder / 'config/credentials').exists():
+                subprocess.run(['icacls', str(folder / 'config/credentials'), '/reset'], check=True, capture_output=True)
+        self.assertEqual((run.returncode, len(held)), (0, 2), run.stdout + run.stderr)
+        # An administrator, as on GitHub's runners, may delete the folder: then none is left to move.
+        self.assertIn(len(aside), (0, 1) if ctypes.windll.shell32.IsUserAnAdmin() else (1,), run.stdout + run.stderr)
         self.assertTrue((self.run / 'e2e-hevc-failed/result.json').exists())
 
     def test_a_second_failure_stops_the_check(self):

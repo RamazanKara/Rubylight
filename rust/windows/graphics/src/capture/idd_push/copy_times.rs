@@ -103,11 +103,11 @@ pub(super) struct Sampler {
 }
 
 impl Sampler {
-    pub(super) fn new(output: &str, gpu: &str, d3d12: bool) -> Self {
+    pub(super) fn new(output: &str, gpu: &str, d3d12: bool, refresh_hz: Option<u32>) -> Self {
         let (pictures, waiting) = channel();
         let (output, gpu) = (output.to_owned(), gpu.to_owned());
         let thread = std::thread::Builder::new().name("copy-times".into());
-        if let Err(error) = thread.spawn(move || run(&output, &gpu, d3d12, &waiting)) {
+        if let Err(error) = thread.spawn(move || run(&output, &gpu, d3d12, refresh_hz, &waiting)) {
             tracing::debug!(%error, "the display driver's copies are not timed");
         }
         Self {
@@ -142,7 +142,7 @@ impl Sampler {
         self.due = now + EVERY;
         let limit = slow(shape.bytes());
         if let Some(run) = run
-            && let Some(typical) = self.slow.see(run.count, worked(run), limit)
+            && let Some(typical) = self.slow.see(now, run.count, worked(run), limit)
         {
             self.too_slow = true;
             tracing::warn!(
@@ -150,7 +150,7 @@ impl Sampler {
                 card_worked_ms = typical.as_secs_f64() * 1000.,
                 limit_ms = limit.as_millis() as u64,
                 picture = %shape,
-                "this graphics card copies the virtual display's pictures far too slowly with D3D12; the display goes back to D3D11"
+                "this graphics card copies the virtual display's pictures far too slowly with D3D12; Rubylight makes the display again and asks the driver for D3D11"
             );
         }
         // SAFETY: reads a counter of a live fence.
@@ -177,7 +177,13 @@ fn worked(run: CopyRun) -> Duration {
     Duration::from_micros(u64::from(run.micros))
 }
 
-fn run(output: &str, gpu: &str, d3d12: bool, pictures: &Receiver<Picture>) {
+fn run(
+    output: &str,
+    gpu: &str,
+    d3d12: bool,
+    refresh_hz: Option<u32>,
+    pictures: &Receiver<Picture>,
+) {
     // A game that fills the processor must not make a copy look slow.
     // SAFETY: changes only this thread's own priority.
     let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
@@ -185,6 +191,10 @@ fn run(output: &str, gpu: &str, d3d12: bool, pictures: &Receiver<Picture>) {
     // A capture keeps the shape of its first picture: another one opens the capture again.
     let mut shape = None;
     let mut queue = None;
+    let refresh = refresh_hz
+        .filter(|hz| *hz > 0)
+        .map(|hz| Duration::from_secs(1) / hz);
+    let mut told = false;
     let mut report = Instant::now() + REPORT;
     loop {
         let next = pictures.recv_timeout(report.saturating_duration_since(Instant::now()));
@@ -217,6 +227,16 @@ fn run(output: &str, gpu: &str, d3d12: bool, pictures: &Receiver<Picture>) {
                 ran_max_ms = all.ran_max_ms,
                 "copy times of the virtual display's pictures"
             );
+            if !told && refresh.is_some_and(|refresh| all.waits(refresh)) {
+                told = true;
+                tracing::warn!(
+                    output,
+                    copy_p50_ms = all.p50_ms,
+                    ran_p50_ms = all.ran_p50_ms,
+                    refresh_hz,
+                    "the virtual display's pictures wait longer than one refresh for their turn on the graphics card, which copies them quickly"
+                );
+            }
         }
         if ended {
             return;

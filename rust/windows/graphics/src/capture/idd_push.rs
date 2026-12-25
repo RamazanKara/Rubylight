@@ -194,7 +194,8 @@ impl Session {
             Some(remote.clone()),
         )?;
         let now = Instant::now();
-        let copy_times = copy_times::Sampler::new(name, &gpu.display.adapter, monitor.d3d12);
+        let copy_times =
+            copy_times::Sampler::new(name, &gpu.display.adapter, monitor.d3d12, gpu.refresh_hz());
         let mut session = Self {
             gpu,
             control,

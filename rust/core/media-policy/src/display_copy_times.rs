@@ -9,7 +9,10 @@
 //! The card's own time also sends a display back to D3D11 where copying is far too slow
 //! ([`SlowCopies`]). The time in all cannot do that: beside a full card it is long with any swap chain.
 
-use std::{collections::VecDeque, time::Duration};
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 /// One picture is timed this often, which is enough for the log and nothing for the card.
 pub const EVERY: Duration = Duration::from_millis(250);
@@ -30,43 +33,66 @@ pub fn slow(bytes: u64) -> Duration {
 
 /// The first copies of a display can take most of a second on a card that copies normally afterwards.
 const FIRST: usize = 8;
-/// So many copies are looked at together, one each [`EVERY`] at most: five seconds.
+/// So many looks are judged together, one each [`EVERY`] at most: five seconds.
 const WINDOW: usize = 20;
 /// So many of them have to be slow. One that hangs, or a few in a loading screen, say nothing.
 const MANY: usize = 15;
+/// A look says nothing about the last pictures any more after this.
+const OLD: Duration = Duration::from_secs(10);
+/// The copies have to fill at least this part of the time. A card with little to do clocks its memory
+/// down, so on a desktop where a picture changes now and then a copy can take long and harm nobody.
+/// Copies of 28 ms (issue #370) fill 84 % of it at 30 pictures a second, and all of it at 60.
+const SHARE: f64 = 0.25;
 
 /// Notices a card that copies far too slowly, by the time it worked on the copies alone.
 #[derive(Debug, Default)]
 pub struct SlowCopies {
-    /// The number of the copy looked at last.
-    last: Option<u32>,
+    /// When the last new copy was looked at, and its number.
+    last: Option<(Instant, u32)>,
     seen: usize,
-    window: VecDeque<Duration>,
+    window: VecDeque<(Instant, Duration)>,
     said: bool,
 }
 impl SlowCopies {
-    /// The driver's newest finished copy is number `count`, and the card worked on it for `ran`, where
-    /// more than `limit` is too slow. Says once that this card is, with the middle of its last copies.
-    pub fn see(&mut self, count: u32, ran: Duration, limit: Duration) -> Option<Duration> {
-        if self.said || self.last.replace(count) == Some(count) {
+    /// At `now` the driver's newest finished copy is number `count`, and the card worked on it for
+    /// `ran`, where more than `limit` is too slow. Says once that this card is, with the middle of its
+    /// last copies.
+    pub fn see(
+        &mut self,
+        now: Instant,
+        count: u32,
+        ran: Duration,
+        limit: Duration,
+    ) -> Option<Duration> {
+        if self.said || self.last.is_some_and(|(_, last)| last == count) {
             return None;
         }
+        let last = self.last.replace((now, count));
         self.seen += 1;
         if self.seen <= FIRST {
             return None;
         }
+        // A lower number is a new start of the driver's queue.
+        let (before, first) = last.filter(|(_, last)| *last < count)?;
+        let time = now.saturating_duration_since(before);
+        let busy = ran.as_secs_f64() * f64::from(count - first) >= time.as_secs_f64() * SHARE;
+        let slow = ran > limit && busy;
         if self.window.len() == WINDOW {
             self.window.pop_front();
         }
-        self.window.push_back(ran);
-        let slow = self.window.iter().filter(|ran| **ran > limit).count();
-        if self.window.len() < WINDOW || slow < MANY {
+        // What was slow and too rare to matter counts as a quick one.
+        self.window
+            .push_back((now, if slow { ran } else { Duration::ZERO }));
+        self.window
+            .retain(|(at, _)| now.saturating_duration_since(*at) <= OLD);
+        let mut slow: Vec<_> = self.window.iter().map(|(_, ran)| *ran).collect();
+        slow.retain(|ran| !ran.is_zero());
+        if self.window.len() < WINDOW || slow.len() < MANY {
             return None;
         }
         self.said = true;
-        let mut all: Vec<_> = self.window.drain(..).collect();
-        all.sort_unstable();
-        all.get(WINDOW / 2).copied()
+        slow.sort_unstable();
+        slow.get(slow.len() / 2).copied()
     }
 }
 
@@ -90,6 +116,18 @@ pub struct Summary {
     pub ran_max_ms: f64,
     /// Copies that were not done after [`LONGEST`]. They are in no other figure.
     pub unfinished: usize,
+}
+
+impl Summary {
+    /// Whether the pictures waited for their turn on the card for longer than one refresh of the
+    /// display, although the card copies them quickly. No other swap chain would help, so this is for
+    /// the log alone.
+    pub fn waits(&self, refresh: Duration) -> bool {
+        self.pictures >= WINDOW
+            && self.ran_p50_ms > 0.
+            && self.p50_ms > refresh.as_secs_f64() * 1000.
+            && self.ran_p50_ms < self.p50_ms / 4.
+    }
 }
 
 impl CopyTimes {
@@ -173,30 +211,78 @@ mod tests {
         );
     }
 
-    /// When, by the copy's number, a card with these times is told to be too slow.
-    fn told(millis: impl IntoIterator<Item = f64>) -> Vec<usize> {
+    /// On which look a card is told to be too slow that is looked at every `every`, with `copies` more
+    /// of them each time that took these milliseconds.
+    fn told_at(every: Duration, copies: u32, ms: impl IntoIterator<Item = f64>) -> Vec<usize> {
         let mut slow = SlowCopies::default();
+        let start = Instant::now();
         let see = |(index, ms): (usize, f64)| {
             let ran = Duration::from_secs_f64(ms / 1000.);
-            slow.see(index as u32, ran, SLOW).map(|_| index + 1)
+            slow.see(
+                start + every * index as u32,
+                index as u32 * copies,
+                ran,
+                SLOW,
+            )
+            .map(|_| index + 1)
         };
-        millis.into_iter().enumerate().filter_map(see).collect()
+        ms.into_iter().enumerate().filter_map(see).collect()
+    }
+    /// The same for 60 pictures a second.
+    fn told(ms: impl IntoIterator<Item = f64>) -> Vec<usize> {
+        told_at(EVERY, 15, ms)
     }
 
     #[test]
     fn a_card_that_copies_far_too_slowly_is_told_once() {
         // Issue #370: 28 to 59 ms, here with a quick copy now and then.
-        let reported = (0..500).map(|n| {
-            if n % 5 == 4 {
-                0.3
-            } else {
-                28. + (n % 30) as f64
-            }
-        });
-        assert_eq!(told(reported), [FIRST + WINDOW]);
+        let reported = || {
+            (0..500).map(|n| {
+                if n % 5 == 4 {
+                    0.3
+                } else {
+                    28. + (n % 30) as f64
+                }
+            })
+        };
+        // At 30 pictures a second, and at 60 and 120, of which such a card copies fewer.
+        for copies in [8, 7, 5] {
+            assert_eq!(told_at(EVERY, copies, reported()), [FIRST + WINDOW]);
+        }
         // From one moment on: as soon as most of the last ones were slow.
         let later = (0..500).map(|n| if n < 100 { 0.3 } else { 14. });
         assert_eq!(told(later), [100 + MANY]);
+        // A little above the limit it takes the pictures of a 60 fps stream, and harms nobody at 24.
+        let above = || (0..500).map(|_| 9.);
+        assert_eq!(told(above()), [FIRST + WINDOW]);
+        assert!(told_at(EVERY, 6, above()).is_empty());
+    }
+
+    #[test]
+    fn a_desktop_on_which_little_happens_is_no_slow_card() {
+        // One picture a minute, a clock's, on a card that clocks its memory down between them.
+        let minute = Duration::from_secs(60);
+        assert!(told_at(minute, 1, (0..5000).map(|_| 10.)).is_empty());
+        assert!(told_at(minute, 1, (0..5000).map(|_| 40.)).is_empty());
+        // A text cursor, and a mouse moved now and then.
+        assert!(told_at(Duration::from_millis(500), 1, (0..5000).map(|_| 40.)).is_empty());
+        assert!(told_at(EVERY, 2, (0..5000).map(|_| 20.)).is_empty());
+    }
+
+    #[test]
+    fn a_slow_moment_is_forgotten() {
+        let mut slow = SlowCopies::default();
+        let ran = Duration::from_millis(40);
+        let start = Instant::now();
+        let mut count = 0;
+        // Three seconds of slow copies, again and again, with a still desktop between them.
+        for round in 0..50 {
+            for look in 0..12 {
+                count += 6;
+                let at = start + Duration::from_secs(30) * round + EVERY * look;
+                assert_eq!(slow.see(at, count, ran, SLOW), None);
+            }
+        }
     }
 
     #[test]
@@ -212,6 +298,40 @@ mod tests {
     }
 
     #[test]
+    fn a_driver_that_starts_to_count_again_is_no_slow_card() {
+        let mut slow = SlowCopies::default();
+        let start = Instant::now();
+        for look in 0..500u32 {
+            let ran = Duration::from_millis(9);
+            let count = 1000 - look;
+            assert_eq!(slow.see(start + EVERY * look, count, ran, SLOW), None);
+        }
+    }
+
+    #[test]
+    fn a_wait_is_told_from_a_slow_copy() {
+        let refresh = Duration::from_micros(4167);
+        let line = |p50_ms, ran_p50_ms| Summary {
+            pictures: 100,
+            p50_ms,
+            p95_ms: 40.,
+            max_ms: 40.,
+            ran_p50_ms,
+            ran_max_ms: 1.,
+            unfinished: 0,
+        };
+        assert!(line(6., 0.2).waits(refresh));
+        assert!(!line(4., 0.2).waits(refresh), "within one refresh");
+        assert!(!line(6., 5.).waits(refresh), "the copy itself");
+        assert!(!line(6., 0.).waits(refresh), "D3D11 doesn't say");
+        let few = Summary {
+            pictures: 3,
+            ..line(6., 0.2)
+        };
+        assert!(!few.waits(refresh));
+    }
+
+    #[test]
     fn a_larger_picture_may_take_longer() {
         assert_eq!(slow(2560 * 1440 * 4), SLOW);
         assert_eq!(slow(3840 * 2160 * 8), SLOW);
@@ -221,9 +341,11 @@ mod tests {
     #[test]
     fn a_copy_that_stays_the_newest_counts_once() {
         let mut slow = SlowCopies::default();
+        let ran = Duration::from_millis(50);
+        let start = Instant::now();
         // A desktop on which nothing moves.
-        for _ in 0..500 {
-            assert_eq!(slow.see(7, Duration::from_millis(50), SLOW), None);
+        for look in 0..500 {
+            assert_eq!(slow.see(start + EVERY * look, 7, ran, SLOW), None);
         }
     }
 }

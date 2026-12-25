@@ -804,10 +804,7 @@ mod tests {
         let before = Instant::now();
         crate::lock_unpoisoned(&REFUSED).insert(9_999, before);
         assert!(d3d12_refused(9_999, before));
-        assert!(!d3d12_refused(
-            9_999,
-            before + Duration::from_millis(1)
-        ));
+        assert!(!d3d12_refused(9_999, before + Duration::from_millis(1)));
         assert!(!d3d12_refused(9_998, before));
     }
 

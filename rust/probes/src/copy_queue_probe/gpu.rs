@@ -433,6 +433,12 @@ struct Pair {
     to12: ID3D12Resource,
     own: Option<Own>,
 }
+impl Pair {
+    /// What a D3D12 queue copies from.
+    fn source(&self) -> &ID3D12Resource {
+        self.own.as_ref().map_or(&self.from12, |own| &own.from12)
+    }
+}
 /// Render targets the copying devices made and draw to themselves, shared with nobody.
 struct Own {
     from11: ID3D11Texture2D,
@@ -455,6 +461,10 @@ pub struct Bench {
     /// Draws the render targets of [`Own`].
     painter: Twelve,
     drawn: u32,
+    /// Pictures a second, at most.
+    pub rate: u64,
+    /// How many the last run drew: a slow copy leaves time for fewer.
+    pub pictures: u32,
 }
 impl Bench {
     pub fn new(card: &Card) -> Result<Self> {
@@ -495,6 +505,8 @@ impl Bench {
             desktop,
             device,
             drawn: 0,
+            rate: RATE,
+            pictures: 0,
         })
     }
 
@@ -795,16 +807,17 @@ impl Bench {
         self.desktop.finish()
     }
 
-    /// [`RATE`] pictures a second of `size` for `time`, copied the given `way` (None: only drawn).
+    /// [`Self::rate`] pictures a second of `size` for `time`, copied the given `way` (None: only drawn).
     /// Each copy without those of the first quarter of a second.
     pub fn run(&mut self, size: Size, way: Option<Way>, time: Duration) -> Result<Vec<Took>> {
         let pairs: Vec<Pair> = (0..BUFFERS)
             .map(|_| self.pair(size))
             .collect::<Result<_>>()?;
-        let step = Duration::from_nanos(1_000_000_000 / RATE);
+        let step = Duration::from_nanos(1_000_000_000 / self.rate);
         let start = Instant::now();
         let mut due = start;
         let mut times = vec![];
+        self.pictures = 0;
         for pair in pairs.iter().cycle() {
             let now = Instant::now();
             if now - start >= time {
@@ -814,8 +827,9 @@ impl Bench {
             due = (due + step).max(now);
             std::thread::sleep(due - now);
             self.draw(size, pair, way)?;
+            self.pictures += 1;
             let from11 = pair.own.as_ref().map_or(&pair.from11, |own| &own.from11);
-            let from12 = pair.own.as_ref().map_or(&pair.from12, |own| &own.from12);
+            let from12 = pair.source();
             let late = start.elapsed() >= Duration::from_millis(250);
             let took = match way {
                 None => continue,

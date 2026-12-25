@@ -6,9 +6,11 @@
 //! changes nothing on the PC, takes a minute and a half and says its result in plain
 //! words and in one line to paste. Issues #256 and #370 are why it exists. Not packaged.
 //!
-//! usage: copy_queue_probe [--seconds PER_STEP] [--gpu NUMBER] [--no-wait] [--study]
+//! usage: copy_queue_probe [--seconds PER_STEP] [--gpu NUMBER] [--no-wait] [--study | --cost]
 //!
 //! `--study` compares ways to copy on the compute queue instead (`gpu::study`).
+//! `--cost` finds what each way takes from the game for one picture: a slow copy leaves time for
+//! fewer pictures, so the game's speed alone flatters it.
 #[cfg(windows)]
 #[path = "support/game_load.rs"]
 mod game_load;
@@ -61,6 +63,7 @@ mod windows_main {
         wait: bool,
         load: bool,
         study: bool,
+        cost: bool,
     }
     impl Options {
         fn read(mut args: impl Iterator<Item = String>) -> Result<Self> {
@@ -70,6 +73,7 @@ mod windows_main {
                 wait: true,
                 load: false,
                 study: false,
+                cost: false,
             };
             while let Some(arg) = args.next() {
                 match arg.as_str() {
@@ -78,6 +82,7 @@ mod windows_main {
                     "--no-wait" => out.wait = false,
                     "--load" => out.load = true,
                     "--study" => out.study = true,
+                    "--cost" => out.cost = true,
                     other => anyhow::bail!("unknown option {other}"),
                 }
             }
@@ -97,8 +102,9 @@ mod windows_main {
         if options.load {
             return load(options.gpu);
         }
-        if options.study {
-            return match study(&options) {
+        if options.study || options.cost {
+            let run = if options.cost { cost } else { study };
+            return match run(&options) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("the study stopped: {error:#}");
@@ -147,7 +153,7 @@ mod windows_main {
                 let order = Variant::ALL.iter().chain(Variant::ALL.iter().rev());
                 for (index, &variant) in order.enumerate() {
                     let began = Instant::now();
-                    let figures = study.run(&mut bench, size, variant, time)?;
+                    let figures = study.run(&mut bench, size, variant, true, time)?;
                     let turn = 1 + index / Variant::ALL.len();
                     let place = if busy { "full" } else { "idle" };
                     print!("{place} {:7} {variant:?} {turn}: ", size.name());
@@ -167,6 +173,89 @@ mod windows_main {
                         game.as_ref()
                             .and_then(|game| game.speed(began))
                             .map_or(String::new(), |fps| format!("load {fps:.1}"))
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// What a picture costs a game that uses the whole card, for every way to copy it: three times
+    /// forwards and three times backwards, at 60 and at 120 pictures a second.
+    fn cost(options: &Options) -> Result<()> {
+        use gpu::study::{Study, Variant};
+        #[derive(Clone, Copy)]
+        enum Step {
+            /// The game alone, without the display's pictures.
+            Alone,
+            /// The pictures are drawn and not copied.
+            Drawn,
+            Way(Way),
+            Variant(Variant),
+        }
+        const STEPS: [(&str, Step); 9] = [
+            ("alone", Step::Alone),
+            ("drawn only", Step::Drawn),
+            ("copy engine", Step::Way(Way::Copy)),
+            ("compute", Step::Way(Way::Compute)),
+            ("D3D11", Step::Way(Way::ThreeD)),
+            ("compute, normal", Step::Variant(Variant::NormalPriority)),
+            (
+                "compute, not simultaneous",
+                Step::Variant(Variant::OneAtATime),
+            ),
+            ("compute, writable", Step::Variant(Variant::Writable)),
+            ("compute, own shader", Step::Variant(Variant::Shader)),
+        ];
+        let cards = gpu::cards()?;
+        let card = cards.get(options.gpu).context("no such graphics card")?;
+        println!("{} {}, driver {}", card.name, card.ids, card.driver);
+        let mut bench = gpu::Bench::new(card)?;
+        let study = Study::new(&bench)?;
+        let time = Duration::from_secs_f64(options.seconds);
+        println!("the game's pictures a second | the display's | ms of the game's time for each");
+        for size in [Size::FourK, Size::FourKHdr, Size::FourKHdrOwn] {
+            for rate in [60, 120] {
+                bench.rate = rate;
+                // A load of its own for every table: it ends by itself after a while.
+                let game = Game::start(options.gpu)?;
+                let mut sums = [(0., 0.); STEPS.len()];
+                const ROUNDS: usize = 6;
+                for round in 0..ROUNDS {
+                    for index in 0..STEPS.len() {
+                        let index = if round % 2 == 0 {
+                            index
+                        } else {
+                            STEPS.len() - 1 - index
+                        };
+                        bench.pictures = 0;
+                        let began = Instant::now();
+                        match STEPS[index].1 {
+                            Step::Alone => std::thread::sleep(time),
+                            Step::Drawn => drop(bench.run(size, None, time)?),
+                            Step::Way(way) => drop(bench.run(size, Some(way), time)?),
+                            Step::Variant(one) => {
+                                drop(study.run(&mut bench, size, one, false, time)?)
+                            }
+                        }
+                        let took = began.elapsed().as_secs_f64();
+                        let speed = game.speed(began).context("the load stopped")?;
+                        sums[index].0 += speed / ROUNDS as f64;
+                        sums[index].1 += f64::from(bench.pictures) / took / ROUNDS as f64;
+                    }
+                }
+                println!("{}, {rate} a second at most", size.name());
+                let alone = sums[0].0;
+                for ((name, _), (speed, pictures)) in STEPS.iter().zip(sums) {
+                    let each = (1. - speed / alone) * 1000. / pictures;
+                    println!(
+                        "  {name:26} {speed:7.2} ({:5.1} %) | {pictures:5.1} | {}",
+                        speed / alone * 100.,
+                        if pictures > 0. {
+                            format!("{each:.2}")
+                        } else {
+                            "-".into()
+                        }
                     );
                 }
             }

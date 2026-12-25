@@ -205,13 +205,14 @@ impl Study {
         }
     }
 
-    /// [`RATE`] pictures a second of `size` for `time`. None where the card or Windows refuses the
-    /// variant.
+    /// [`Bench::rate`] pictures a second of `size` for `time`, read after the copy only with
+    /// `convert`. None where the card or Windows refuses the variant.
     pub fn run(
         &self,
         bench: &mut Bench,
         size: Size,
         variant: Variant,
+        convert: bool,
         time: Duration,
     ) -> Result<Option<Figures>> {
         let compute = D3D12_COMMAND_LIST_TYPE_COMPUTE;
@@ -246,7 +247,7 @@ impl Study {
             let to = bench.texture(width, height, format, variant.flags())?;
             turns.push(Turn {
                 copy: (variant == Variant::Shader)
-                    .then(|| Self::views(bench, &pair.from12, &to))
+                    .then(|| Self::views(bench, pair.source(), &to))
                     .transpose()?,
                 read: Self::views(bench, &to, &luma)?,
                 pair,
@@ -259,6 +260,7 @@ impl Study {
             copy: vec![],
             read: vec![],
         };
+        bench.pictures = 0;
         let start = Instant::now();
         let mut due = start;
         for turn in turns.iter().cycle() {
@@ -266,14 +268,15 @@ impl Study {
             if now - start >= time {
                 break;
             }
-            due = (due + Duration::from_nanos(1_000_000_000 / RATE)).max(now);
+            due = (due + Duration::from_nanos(1_000_000_000 / bench.rate)).max(now);
             std::thread::sleep(due - now);
             bench.draw(size, &turn.pair, Some(Way::Compute))?;
+            bench.pictures += 1;
             let late = start.elapsed() >= Duration::from_millis(250);
-            let from = &turn.pair.from12;
+            let from = turn.pair.source();
             let copy = copier.timed(|list| match &turn.copy {
                 Some(views) => {
-                    let pipeline = if size == Size::FourKHdr {
+                    let pipeline = if size.picture().2 == 8 {
                         &self.copy16
                     } else {
                         &self.copy8
@@ -289,15 +292,20 @@ impl Study {
                     }
                 }
             })?;
-            let read = reader.timed(|list| {
-                barrier(list, &luma, common, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-                self.dispatch(list, &self.convert, &turn.read, size);
-                barrier(list, &luma, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, common);
-            })?;
+            let read = if convert {
+                let took = reader.timed(|list| {
+                    barrier(list, &luma, common, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    self.dispatch(list, &self.convert, &turn.read, size);
+                    barrier(list, &luma, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, common);
+                })?;
+                took.gpu
+            } else {
+                None
+            };
             if late {
                 out.wait.push(copy.wait);
                 out.copy.extend(copy.gpu);
-                out.read.extend(read.gpu);
+                out.read.extend(read);
             }
         }
         Ok(Some(out))

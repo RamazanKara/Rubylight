@@ -1,4 +1,4 @@
-import io, json, pathlib, subprocess, sys, tempfile, unittest
+import io, json, pathlib, shutil, subprocess, sys, tempfile, types, unittest
 from unittest.mock import patch
 from e2e_result import active_clients, completed_motion_log, evaluate, host_frames, not_in_front, strip_behind
 from e2e_result import LAUNCH_CHECKS, PAIRING_CHECKS, WORKSTATION_CHECKS, protocol_passed, release_protocol_passed
@@ -577,6 +577,28 @@ class ReleaseMeasurements(unittest.TestCase):
                     os.close(write_fd)
                 self.assertEqual(proc.returncode, 3)
 
+
+
+class EarlierRun(unittest.TestCase):
+    def clear(self, case, rmtree):
+        import ast, time
+        source = (pathlib.Path(__file__).parent / 'e2e.py').read_text(encoding='utf-8')
+        function = next(node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef) and node.name == 'clear')
+        names = dict(shutil=types.SimpleNamespace(rmtree=rmtree), time=time)
+        exec(compile(ast.Module([function], []), 'e2e.py', 'exec'), names)
+        names['clear'](case)
+
+    def test_a_folder_that_cannot_be_deleted_is_moved_aside(self):
+        def denied(case):
+            raise PermissionError(5, 'denied', str(case / 'config/credentials'))
+        for rmtree, left in ((shutil.rmtree, 0), (denied, 1)):
+            with self.subTest(left=left), tempfile.TemporaryDirectory() as directory:
+                case = pathlib.Path(directory) / 'e2e-hevc'
+                (case / 'config/credentials').mkdir(parents=True)
+                self.clear(case, rmtree)
+                self.assertFalse(case.exists())
+                self.assertEqual(list(case.parent.glob('e2e-*')), [])
+                self.assertEqual(len(list(case.parent.iterdir())), left)
 
 
 class ElevatedHelper(unittest.TestCase):

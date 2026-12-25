@@ -229,6 +229,16 @@ def _run_elevated_steps(steps, timeout=30):
     raise TimeoutError('ButterpolloReleaseElevated did not answer within timeout')
 
 
+def clear(case):
+    """An earlier run's folder goes. A host that ran as administrator left its keys to administrators
+    only: that folder is moved aside instead, under a name no report reads."""
+    try:
+        shutil.rmtree(case)
+    except PermissionError:
+        aside = case.rename(case.with_name(f'old-{time.time_ns()}-{case.name}'))
+        print(f'{aside} holds keys only an administrator may delete; it can go')
+
+
 def _stage_elevated_host(package):
     _run_elevated_steps([{'kill': True}])
     ELEVATED_STAGING.mkdir(parents=True, exist_ok=True)
@@ -305,7 +315,7 @@ name = args.name or (args.codec + ('-vrr' if args.vrr else '') + ('-win' if args
 case = args.work / f'e2e-{name}'
 assert case.resolve().parent == args.work.resolve(), 'test output must stay inside the work directory'
 if case.exists():
-    shutil.rmtree(case)
+    clear(case)
 # The keyframe-request stream is judged on the host's per-claim trace.
 env, display, sink = prepare(args, case, args.port, rust_log='info,pacing=trace' if at_rate else 'info')
 # A near-silent sink fails the tone check for a reason the result must show.

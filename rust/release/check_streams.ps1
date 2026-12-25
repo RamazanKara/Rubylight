@@ -402,7 +402,14 @@ function Invoke-StreamCase([string] $Case, [string[]] $Stream, [string] $Run) {
             Write-Warning "stream $Case failed; preserving its logs and retrying once. Check shared CPU/GPU load and tone.log; a second failure stops the check."
             $failed = Join-Path $Run "e2e-$Case-failed"
             if (([IO.Path]::GetFullPath($failed) | Split-Path -Parent) -ne [IO.Path]::GetFullPath($Run)) { throw 'Test output left the work directory' }
-            if (Test-Path -LiteralPath $failed) { Remove-Item -LiteralPath $failed -Recurse -Force }
+            if (Test-Path -LiteralPath $failed) {
+                # As e2e.py's clear: the keys of a host that ran as administrator stay locked.
+                try { Remove-Item -LiteralPath $failed -Recurse -Force -ErrorAction Stop } catch {
+                    $aside = "old-$([DateTime]::UtcNow.Ticks)-e2e-$Case-failed"
+                    Rename-Item -LiteralPath $failed $aside
+                    Write-Host "$(Join-Path $Run $aside) holds keys only an administrator may delete; it can go"
+                }
+            }
             # A run refused before it started (a busy installed host) left no logs.
             if (Test-Path -LiteralPath "$Run\e2e-$Case") { Move-Item -LiteralPath "$Run\e2e-$Case" -Destination $failed }
             $script:CheckRetried = Test-Path -LiteralPath (Join-Path $failed 'result.json')

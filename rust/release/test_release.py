@@ -2237,6 +2237,19 @@ class CheckStreams(unittest.TestCase):
         self.assertTrue((self.run / 'e2e-hevc-failed/result.json').exists())
         self.assertReleased()
 
+    @unittest.skipUnless(os.name == 'nt', "Windows' permissions")
+    def test_an_earlier_failure_that_stays_locked_is_moved_aside(self):
+        locked = self.run / 'e2e-hevc-failed/config/credentials'
+        locked.mkdir(parents=True)
+        # Only SYSTEM may read it, as after a host that ran as administrator.
+        subprocess.run(['icacls', str(locked), '/inheritance:r', '/grant', '*S-1-5-18:(OI)(CI)F'], check=True, capture_output=True)
+        run, held, _ = self.stream('1,0')
+        aside = list(self.run.glob('old-*-e2e-hevc-failed'))
+        for folder in aside or [locked.parents[1]]:
+            subprocess.run(['icacls', str(folder / 'config/credentials'), '/reset'], check=True, capture_output=True)
+        self.assertEqual((run.returncode, len(held), len(aside)), (0, 2, 1), run.stdout + run.stderr)
+        self.assertTrue((self.run / 'e2e-hevc-failed/result.json').exists())
+
     def test_a_second_failure_stops_the_check(self):
         run, held, _ = self.stream('1,1')
         self.assertEqual((run.returncode, len(held)), (1, 2), run.stdout + run.stderr)

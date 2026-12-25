@@ -19,6 +19,7 @@ fn main() {
             .unwrap();
     }
     let mut bins = vec![
+        "copy_queue_probe",
         "input_latency_probe",
         "installed_driver_probe",
         "look_probe",

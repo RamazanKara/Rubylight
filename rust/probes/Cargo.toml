@@ -44,6 +44,11 @@ test = false
 required-features = ["dev-probes"]
 
 [[bin]]
+name = "copy_queue_probe"
+path = "src/copy_queue_probe.rs"
+test = true
+
+[[bin]]
 name = "gpu_load"
 path = "src/gpu_load.rs"
 test = false

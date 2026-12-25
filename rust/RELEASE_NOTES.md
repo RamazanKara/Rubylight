@@ -1,10 +1,37 @@
-# Rubylight 8.1.3 for Windows and Linux
+# Rubylight 8.1.4 for Windows and Linux
 
 [Documentation](../docs/README.md) · [Install and migrate](../docs/getting-started.md) · [Configuration](../docs/configuration.md) · [Features](../docs/features.md)
 
-**Release history:** [8.1.3](#new-in-813) · [8.1.2](#new-in-812) · [8.1.1](#new-in-811) · [8.1.0](#new-in-810) · [8.0.2](#new-in-802) · [8.0.1](#new-in-801) · [8.0.0](#new-in-800) · [7.9.6](#new-in-796) · [7.9.5](#new-in-795) · [7.9.4](#new-in-794) · [7.9.3](#new-in-793) · [7.9.2](#new-in-792) · [7.9.1](#new-in-791) · [7.9.0](#new-in-790) · [7.8.10](#new-in-7810) · [7.8.9](#new-in-789) · [7.8.8](#new-in-788) · [7.8.7](#new-in-787) · [7.8.6](#new-in-786) · [7.8.5](#new-in-785) · [7.8.4](#new-in-784) · [7.8.3](#new-in-783) · [7.8.2](#new-in-782) · [7.8.1](#new-in-781) · [7.8.0](#new-in-780) · [7.7.1](#new-in-771) · [7.7.0](#new-in-770) · [7.6.0](#new-in-760) · [7.5.1](#new-in-751) · [7.5.0](#new-in-750) · [7.4.2](#new-in-742) · [7.4.1](#new-in-741) · [7.4.0](#new-in-740) · [7.3.2](#new-in-732) · [7.3.1](#new-in-731) · [7.3.0](#new-in-730) · [7.2.0](#new-in-720) · [7.1.2](#new-in-712) · [7.1.1](#new-in-711) · [7.1.0](#new-in-710) · [7.0.4](#new-in-704) · [7.0.3](#new-in-703) · [7.0.2](#new-in-702) · [7.0.1](#new-in-701) · [7.0.0](#new-in-700) · [older versions](RELEASE_NOTES_OLD.md)
+**Release history:** [8.1.4](#new-in-814) · [8.1.3](#new-in-813) · [8.1.2](#new-in-812) · [8.1.1](#new-in-811) · [8.1.0](#new-in-810) · [8.0.2](#new-in-802) · [8.0.1](#new-in-801) · [8.0.0](#new-in-800) · [7.9.6](#new-in-796) · [7.9.5](#new-in-795) · [7.9.4](#new-in-794) · [7.9.3](#new-in-793) · [7.9.2](#new-in-792) · [7.9.1](#new-in-791) · [7.9.0](#new-in-790) · [7.8.10](#new-in-7810) · [7.8.9](#new-in-789) · [7.8.8](#new-in-788) · [7.8.7](#new-in-787) · [7.8.6](#new-in-786) · [7.8.5](#new-in-785) · [7.8.4](#new-in-784) · [7.8.3](#new-in-783) · [7.8.2](#new-in-782) · [7.8.1](#new-in-781) · [7.8.0](#new-in-780) · [7.7.1](#new-in-771) · [7.7.0](#new-in-770) · [7.6.0](#new-in-760) · [7.5.1](#new-in-751) · [7.5.0](#new-in-750) · [7.4.2](#new-in-742) · [7.4.1](#new-in-741) · [7.4.0](#new-in-740) · [7.3.2](#new-in-732) · [7.3.1](#new-in-731) · [7.3.0](#new-in-730) · [7.2.0](#new-in-720) · [7.1.2](#new-in-712) · [7.1.1](#new-in-711) · [7.1.0](#new-in-710) · [7.0.4](#new-in-704) · [7.0.3](#new-in-703) · [7.0.2](#new-in-702) · [7.0.1](#new-in-701) · [7.0.0](#new-in-700) · [older versions](RELEASE_NOTES_OLD.md)
 
-Rubylight, called Butterpollo until rc.29, is written in Rust: host, native helpers, service and setup, with a Svelte web console. The 8.1.3 installer is named `rubylight-setup-8.1.3.exe` and upgrades an existing Vibepollo or Butterpollo installation in place, keeping settings, paired devices, the app library and covers. Codec SDKs and Windows drivers remain external components; the setup installs the drivers.
+Rubylight, called Butterpollo until rc.29, is written in Rust: host, native helpers, service and setup, with a Svelte web console. The 8.1.4 installer is named `rubylight-setup-8.1.4.exe` and upgrades an existing Vibepollo or Butterpollo installation in place, keeping settings, paired devices, the app library and covers. Codec SDKs and Windows drivers remain external components; the setup installs the drivers.
+
+## New in 8.1.4
+
+**The picture of virtual displays takes a faster way through Radeon and NVIDIA cards. The console is calmer and shows only the settings that do something, and controllers come back sooner when their driver restarts.** It works with the Nightjar you have.
+
+#### Thank you!
+
+- **@digitalrelicFM** sent the log that showed why 4K HDR stuttered on Radeon RX 9000 cards ([#370](https://github.com/RamazanKara/Rubylight/issues/370)). It led us to the faster way that every Radeon and NVIDIA card now gets.
+- **@VirtualGIT20** recorded the same game in 8.0.2 and in 8.1.3 and compared them picture by picture ([#144](https://github.com/RamazanKara/Rubylight/issues/144)). We tested the new way at 480 Hz because of it.
+
+Found something yourself? [Tell us](https://github.com/RamazanKara/Rubylight/issues/new/choose), the next version may well have your name in it.
+
+#### What's new
+
+- **A faster way for the picture.** On Windows 11 24H2 or later, a virtual display now sends its picture through the graphics card's compute queue: beside your game, not behind it. In our measurements each 4K HDR picture was ready 0.6 to 1.3 ms sooner than in 8.1.3. It is on by itself on Radeon and NVIDIA cards; Radeon graphics built into the processor keep the way they have. Should a card ever be slow with it, Rubylight goes back to the earlier way by itself and tells you.
+- **Settings show only what does something.** Encoder, touch, sound and controller settings appear with the choice they belong to and leave with it. Your values are kept, and search still finds every setting. Capture method lists only what your PC can run.
+- **A calmer console.** Dialogs, notices and folded sections open and close smoothly. Buttons answer the moment you press them and keep their size while they work.
+
+#### Different after updating
+
+- **D3D12 copy queue for virtual displays** is now called **D3D12 for virtual displays**. Your choice is kept.
+
+#### Fixes
+
+- **4K HDR on Radeon RX 9000 cards.** In 8.1.3 the picture of a virtual display went through the card's copy engine, which can be very slow with 4K HDR there, so streams stuttered and lagged. Rubylight no longer uses that engine. If you changed **D3D12 copy queue for virtual displays** because of this, set it back to **Automatic** ([#370](https://github.com/RamazanKara/Rubylight/issues/370)).
+- **Your controller comes back sooner after a driver restart.** If the driver behind the controller, keyboard and mouse restarted during a stream, Rubylight could in some cases keep the lost controller open itself, and Windows then waited until the stream was over. Now the host lets go, and they normally come back within seconds.
+- **On Linux, programs that are just starting end with the session too.** One that was being started at the very moment a session ended could keep running in the background. It is now asked to close like the others.
 
 ## New in 8.1.3
 

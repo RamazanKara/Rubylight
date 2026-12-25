@@ -2,6 +2,8 @@
 // (docs/webrtc.md, "The input channel"). Ported from rust/tests/webrtc_client/input/input.js.
 // The mapping is pure, so it is tested in Node (WebrtcStream.test.mjs).
 
+import { linuxHost } from '../platform';
+
 export type InputMessage =
   | { v: 1; type: 'key'; code: string; down: boolean }
   | { v: 1; type: 'text'; text: string }
@@ -49,7 +51,8 @@ export const CHORDS: readonly { name: string; codes: readonly string[] }[] = [
   { name: 'Alt+Enter', codes: ['AltLeft', 'Enter'] },
   { name: 'Alt+F4', codes: ['AltLeft', 'F4'] },
   { name: 'Ctrl+Shift+Esc', codes: ['ControlLeft', 'ShiftLeft', 'Escape'] },
-  { name: 'Ctrl+Alt+Del', codes: ['ControlLeft', 'AltLeft', 'Delete'] },
+  // A Linux desktop logs out with it.
+  ...(linuxHost ? [] : [{ name: 'Ctrl+Alt+Del', codes: ['ControlLeft', 'AltLeft', 'Delete'] }]),
 ];
 
 /**

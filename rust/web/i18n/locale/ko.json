@@ -5062,7 +5062,7 @@
 "The virtual display stayed black with D3D12, so it uses D3D11 until Rubylight restarts. If this happens again, set D3D12 for virtual displays to Off.": "D3D12에서 가상 디스플레이가 검은 화면으로 남아 있어 Rubylight가 다시 시작될 때까지 D3D11을 사용합니다. 다시 발생하면 ‘가상 디스플레이용 D3D12’를 ‘사용 안함’으로 설정하세요.",
 "The virtual display uses D3D11 because D3D12 is set to Off.": "D3D12가 ‘사용 안함’으로 설정되어 있어 가상 디스플레이가 D3D11을 사용합니다.",
 "The virtual display uses D3D11: D3D12 needs Windows 11 24H2 or later here.": "가상 디스플레이가 D3D11을 사용합니다. 여기서 D3D12를 쓰려면 Windows 11 24H2 이상이 필요합니다.",
-"The virtual display uses D3D11: it is not certain which graphics card draws it. Choose one under Graphics card.": "가상 디스플레이가 D3D11을 사용합니다. 어떤 그래픽 카드가 그리는지 확실하지 않습니다. ‘그래픽 카드’에서 하나를 선택하세요.",
+"The virtual display uses D3D11: Windows lists no graphics card.": "가상 디스플레이가 D3D11을 사용합니다. Windows에 그래픽 카드가 표시되지 않습니다.",
 "The virtual display uses D3D11: the installed display driver does not offer D3D12 on this PC.": "가상 디스플레이가 D3D11을 사용합니다. 설치된 디스플레이 드라이버가 이 PC에서 D3D12를 제공하지 않습니다.",
 "The virtual display uses D3D12 because it is set to On.": "D3D12가 ‘사용’으로 설정되어 있어 가상 디스플레이가 이를 사용합니다.",
 "The virtual display uses D3D12: Automatic turns it on for every graphics card.": "가상 디스플레이가 D3D12를 사용합니다. ‘자동’이 모든 그래픽 카드에서 켭니다.",

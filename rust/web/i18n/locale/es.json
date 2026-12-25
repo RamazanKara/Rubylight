@@ -5058,7 +5058,7 @@
 "The virtual display stayed black with D3D12, so it uses D3D11 until Rubylight restarts. If this happens again, set D3D12 for virtual displays to Off.": "La pantalla virtual se quedó en negro con D3D12, así que usa D3D11 hasta que Rubylight se reinicie. Si vuelve a ocurrir, pon «D3D12 para pantallas virtuales» en «Desactivado».",
 "The virtual display uses D3D11 because D3D12 is set to Off.": "La pantalla virtual usa D3D11 porque D3D12 está en «Desactivado».",
 "The virtual display uses D3D11: D3D12 needs Windows 11 24H2 or later here.": "La pantalla virtual usa D3D11: D3D12 necesita aquí Windows 11 24H2 o posterior.",
-"The virtual display uses D3D11: it is not certain which graphics card draws it. Choose one under Graphics card.": "La pantalla virtual usa D3D11: no es seguro qué tarjeta gráfica la dibuja. Elige una en «Tarjeta gráfica».",
+"The virtual display uses D3D11: Windows lists no graphics card.": "La pantalla virtual usa D3D11: Windows no muestra ninguna tarjeta gráfica.",
 "The virtual display uses D3D11: the installed display driver does not offer D3D12 on this PC.": "La pantalla virtual usa D3D11: el controlador de pantalla instalado no ofrece D3D12 en este PC.",
 "The virtual display uses D3D12 because it is set to On.": "La pantalla virtual usa D3D12 porque está en «Activado».",
 "The virtual display uses D3D12: Automatic turns it on for every graphics card.": "La pantalla virtual usa D3D12: «Automático» lo activa con todas las tarjetas gráficas.",

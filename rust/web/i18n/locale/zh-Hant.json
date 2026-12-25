@@ -5073,7 +5073,7 @@
 "The virtual display stayed black with D3D12, so it uses D3D11 until Rubylight restarts. If this happens again, set D3D12 for virtual displays to Off.": "虛擬顯示器使用 D3D12 時一直黑畫面，因此在 Rubylight 重新啟動前使用 D3D11。如果再次發生，請將「虛擬顯示器的 D3D12」設為「關閉」。",
 "The virtual display uses D3D11 because D3D12 is set to Off.": "虛擬顯示器使用 D3D11，因為 D3D12 設為「關閉」。",
 "The virtual display uses D3D11: D3D12 needs Windows 11 24H2 or later here.": "虛擬顯示器使用 D3D11：在這裡使用 D3D12 需要 Windows 11 24H2 或更新版本。",
-"The virtual display uses D3D11: it is not certain which graphics card draws it. Choose one under Graphics card.": "虛擬顯示器使用 D3D11：無法確定由哪張顯示卡繪製。請在「顯示卡」中選擇一張。",
+"The virtual display uses D3D11: Windows lists no graphics card.": "虛擬顯示器使用 D3D11：Windows 未列出任何顯示卡。",
 "The virtual display uses D3D11: the installed display driver does not offer D3D12 on this PC.": "虛擬顯示器使用 D3D11：已安裝的顯示驅動程式在這台電腦上不提供 D3D12。",
 "The virtual display uses D3D12 because it is set to On.": "虛擬顯示器使用 D3D12，因為它設為「開啟」。",
 "The virtual display uses D3D12: Automatic turns it on for every graphics card.": "虛擬顯示器使用 D3D12：「自動」會為所有顯示卡開啟它。",

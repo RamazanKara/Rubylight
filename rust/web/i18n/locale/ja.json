@@ -5070,7 +5070,7 @@
 "The virtual display stayed black with D3D12, so it uses D3D11 until Rubylight restarts. If this happens again, set D3D12 for virtual displays to Off.": "D3D12 で仮想ディスプレイが真っ黒のままだったため、Rubylight が再起動するまで D3D11 を使います。繰り返す場合は、「仮想ディスプレイの D3D12」を「オフ」にしてください。",
 "The virtual display uses D3D11 because D3D12 is set to Off.": "D3D12 が「オフ」に設定されているため、仮想ディスプレイは D3D11 を使います。",
 "The virtual display uses D3D11: D3D12 needs Windows 11 24H2 or later here.": "仮想ディスプレイは D3D11 を使います。ここで D3D12 を使うには Windows 11 24H2 以降が必要です。",
-"The virtual display uses D3D11: it is not certain which graphics card draws it. Choose one under Graphics card.": "仮想ディスプレイは D3D11 を使います。どのグラフィックカードが描画するか確実ではありません。「グラフィックカード」で選んでください。",
+"The virtual display uses D3D11: Windows lists no graphics card.": "仮想ディスプレイは D3D11 を使います。Windows にグラフィックカードが表示されていません。",
 "The virtual display uses D3D11: the installed display driver does not offer D3D12 on this PC.": "仮想ディスプレイは D3D11 を使います。インストールされているディスプレイドライバーは、この PC で D3D12 に対応していません。",
 "The virtual display uses D3D12 because it is set to On.": "D3D12 が「オン」に設定されているため、仮想ディスプレイはこれを使います。",
 "The virtual display uses D3D12: Automatic turns it on for every graphics card.": "仮想ディスプレイは D3D12 を使います。「自動」がすべてのグラフィックカードでオンにします。",

@@ -5140,7 +5140,7 @@
 "The virtual display stayed black with D3D12, so it uses D3D11 until Rubylight restarts. If this happens again, set D3D12 for virtual displays to Off.": "Sanal ekran D3D12 ile siyah kaldı, bu yüzden Rubylight yeniden başlayana kadar D3D11 kullanıyor. Yine olursa “Sanal ekranlar için D3D12” ayarını “Kapalı” yapın.",
 "The virtual display uses D3D11 because D3D12 is set to Off.": "Sanal ekran, D3D12 “Kapalı” olarak ayarlandığı için D3D11 kullanıyor.",
 "The virtual display uses D3D11: D3D12 needs Windows 11 24H2 or later here.": "Sanal ekran D3D11 kullanıyor: Burada D3D12 için Windows 11 24H2 veya üstü gerekir.",
-"The virtual display uses D3D11: it is not certain which graphics card draws it. Choose one under Graphics card.": "Sanal ekran D3D11 kullanıyor: Onu hangi ekran kartının çizdiği kesin değil. “Ekran kartı” altında birini seçin.",
+"The virtual display uses D3D11: Windows lists no graphics card.": "Sanal ekran D3D11 kullanıyor: Windows hiçbir ekran kartı listelemiyor.",
 "The virtual display uses D3D11: the installed display driver does not offer D3D12 on this PC.": "Sanal ekran D3D11 kullanıyor: Yüklü ekran sürücüsü bu bilgisayarda D3D12 sunmuyor.",
 "The virtual display uses D3D12 because it is set to On.": "Sanal ekran, “Açık” olarak ayarlandığı için D3D12 kullanıyor.",
 "The virtual display uses D3D12: Automatic turns it on for every graphics card.": "Sanal ekran D3D12 kullanıyor: “Otomatik”, bunu tüm ekran kartlarında açar.",

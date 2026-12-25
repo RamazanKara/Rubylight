@@ -178,7 +178,7 @@ pub enum Why {
     SetOff,
     Automatic,
     /// Windows lists no graphics card.
-    UnknownCard,
+    NoCard,
     OldWindows,
     /// The installed display driver has no D3D12, or for Automatic only the copy engine's.
     Driver,
@@ -210,7 +210,7 @@ impl Decision {
             Why::SetOn => "The virtual display uses D3D12 because it is set to On.".into(),
             Why::SetOff => "The virtual display uses D3D11 because D3D12 is set to Off.".into(),
             Why::Automatic => "The virtual display uses D3D12: Automatic turns it on for every graphics card.".into(),
-            Why::UnknownCard => "The virtual display uses D3D11: it is not certain which graphics card draws it. Choose one under Graphics card.".into(),
+            Why::NoCard => "The virtual display uses D3D11: Windows lists no graphics card.".into(),
             Why::OldWindows => "The virtual display uses D3D11: D3D12 needs Windows 11 24H2 or later here.".into(),
             Why::Driver => "The virtual display uses D3D11: the installed display driver does not offer D3D12 on this PC.".into(),
             Why::Trouble(trouble) => trouble.warning().into(),
@@ -243,7 +243,7 @@ pub fn decide(choice: Choice, pc: Pc, trouble: Option<Trouble>) -> Decision {
         (Choice::On, None) => Why::SetOn,
         (Choice::Automatic, None) if old(true) => Why::OldWindows,
         (Choice::Automatic, None) if !pc.compute => Why::Driver,
-        (Choice::Automatic, None) if !pc.card => Why::UnknownCard,
+        (Choice::Automatic, None) if !pc.card => Why::NoCard,
         (Choice::Automatic, None) => Why::Automatic,
     };
     Decision {
@@ -384,10 +384,13 @@ impl Ledger {
             .values()
             .any(|record| record.registration == registration && record.d3d12)
     }
-    /// Why the display `id` stays on D3D11, about to be created on `card` where that is known.
+    /// Why the display `id` stays on D3D11, about to be created on `card`. Where Windows picks the
+    /// card, one that copies too slowly counts for all.
     pub fn trouble(&self, id: u64, card: Option<(u32, i32)>) -> Option<Trouble> {
         let own = self.displays.get(&id).and_then(|record| record.trouble);
-        let slow = card.is_some_and(|card| self.slow_cards.contains(&card));
+        let slow = card.map_or(!self.slow_cards.is_empty(), |card| {
+            self.slow_cards.contains(&card)
+        });
         own.or(slow.then_some(Trouble::SlowCopies))
     }
     /// Why the display `id`, still on D3D12, has to be created again.

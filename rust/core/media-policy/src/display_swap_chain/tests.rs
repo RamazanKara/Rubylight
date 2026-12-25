@@ -76,7 +76,7 @@ fn automatic_is_d3d12_on_every_card_with_a_compute_queue() {
     for (pc, why) in [
         (no_driver, Why::Driver),
         (COPY_ENGINE, Why::Driver),
-        (no_card, Why::UnknownCard),
+        (no_card, Why::NoCard),
     ] {
         let decision = automatic(pc);
         assert_eq!((decision.d3d12, decision.why), (false, why));
@@ -372,7 +372,8 @@ fn a_card_that_copies_too_slowly_keeps_all_its_next_displays_on_d3d11() {
         (1, None, Some(Trouble::SlowCopies)),
         (3, Some(slow.luid), Some(Trouble::SlowCopies)),
         (3, Some(other.luid), None),
-        (3, None, None),
+        // Windows picks the card, and it may be the slow one again.
+        (3, None, Some(Trouble::SlowCopies)),
     ] {
         assert_eq!(ledger.trouble(id, card), trouble, "{id} {card:?}");
     }

@@ -451,7 +451,7 @@ class DryRun(unittest.TestCase):
 
     def test_the_whole_update_and_the_way_back_go_through(self):
         # 7.9.7's setup refuses a PC without an AMD or NVIDIA card, whenever it runs.
-        self.assertEqual(set(du.OLD), {'7.9.7', '8.0.0', '8.0.1', '8.0.2', '8.1.0', '8.1.1'})
+        self.assertEqual(set(du.OLD), {'7.9.7', '8.0.0', '8.0.1', '8.0.2', '8.1.0', '8.1.1', '8.1.2'})
         for old in du.OLD:
             with self.subTest(old=old):
                 self.assertEqual(self.failed('update', old=old), {})

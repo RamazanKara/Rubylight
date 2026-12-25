@@ -203,6 +203,7 @@ fn cards(gpus: &[capture::Gpu]) -> Vec<display_swap_chain::Card> {
     let card = |gpu: &capture::Gpu| display_swap_chain::Card {
         name: gpu.name.clone(),
         vendor: gpu.vendor,
+        device: gpu.device,
         integrated: gpu.vendor == AMD_VENDOR && built_in(gpus, gpu),
         luid: gpu.luid,
     };

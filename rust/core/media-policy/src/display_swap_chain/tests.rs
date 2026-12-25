@@ -8,6 +8,7 @@ fn card(name: &str, vendor: u32, luid: u32) -> Card {
     Card {
         name: name.into(),
         vendor,
+        device: 0x744c,
         integrated: false,
         luid: (luid, 0),
     }
@@ -16,6 +17,12 @@ fn radeon_780m() -> Card {
     Card {
         integrated: true,
         ..card("AMD Radeon 780M Graphics", AMD_VENDOR, 9)
+    }
+}
+fn rx9070() -> Card {
+    Card {
+        device: 0x7550,
+        ..card("AMD Radeon RX 9070 XT", AMD_VENDOR, 8)
     }
 }
 fn rx7900() -> Card {
@@ -60,7 +67,7 @@ fn a_saved_switch_keeps_its_meaning_and_nothing_saved_is_automatic() {
 }
 
 #[test]
-fn automatic_is_on_for_every_nvidia_and_radeon_card_and_for_no_other() {
+fn automatic_is_on_for_nvidia_and_older_radeon_cards_and_for_no_other() {
     let automatic = |name, vendor| {
         let card = card(name, vendor, 1);
         decide(Choice::Automatic, capable(Some(&card)), None)
@@ -69,9 +76,9 @@ fn automatic_is_on_for_every_nvidia_and_radeon_card_and_for_no_other() {
         (
             AMD_VENDOR,
             [
-                "AMD Radeon RX 9070 XT",
                 "AMD Radeon RX 7900 XT",
                 "AMD Radeon RX 6600 XT",
+                "AMD Radeon RX 5700 XT",
                 "AMD Radeon PRO W7500",
             ],
         ),
@@ -126,6 +133,50 @@ fn automatic_keeps_a_radeon_built_into_the_processor_on_d3d11() {
     };
     let seen =
         FirstPicture::new(&chosen).see(&chosen.why, sight, || vec![small, big], Instant::now());
+    assert_eq!(seen, Some(Trouble::OtherCard));
+}
+
+/// Issues #256 and #370: a 4K HDR picture took many times as long on the copy queue there.
+#[test]
+fn automatic_keeps_the_radeon_rx_9000_on_d3d11() {
+    let automatic = |card: &Card| decide(Choice::Automatic, capable(Some(card)), None);
+    for device in [0x7550, 0x7551, 0x7590] {
+        let card = Card { device, ..rx9070() };
+        let decision = automatic(&card);
+        assert_eq!(
+            (decision.d3d12, &decision.why),
+            (false, &Why::Rdna4(card.name.clone())),
+            "{device:#x}"
+        );
+        let says = decision.sentence();
+        assert!(
+            says.contains("uses D3D11") && says.contains(&card.name),
+            "{says}"
+        );
+        assert!(decide(Choice::On, capable(Some(&card)), None).d3d12);
+    }
+    // The chips around them, and another maker's card with the same number.
+    for (vendor, device) in [
+        (AMD_VENDOR, 0x749f),
+        (AMD_VENDOR, 0x75a0),
+        (NVIDIA_VENDOR, 0x7550),
+    ] {
+        let card = Card {
+            vendor,
+            device,
+            ..rx9070()
+        };
+        assert!(automatic(&card).d3d12, "{vendor:#x} {device:#x}");
+    }
+    // Chosen for the card beside it, and Windows draws on this one all the same.
+    let chosen = automatic(&rx7900());
+    let sight = Sight {
+        renders: rx9070().luid,
+        pictures: 1,
+        ..drawn()
+    };
+    let cards = || vec![rx7900(), rx9070()];
+    let seen = FirstPicture::new(&chosen).see(&chosen.why, sight, cards, Instant::now());
     assert_eq!(seen, Some(Trouble::OtherCard));
 }
 

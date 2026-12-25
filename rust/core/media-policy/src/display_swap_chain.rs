@@ -3,18 +3,21 @@
 //!
 //! Automatic goes by the card's maker ([`Card::copy_queue`]):
 //!
-//! - NVIDIA and AMD: the copy queue, on every graphics card. It does not wait behind a game that
-//!   fills the card, which makes a stream beside such a game smoother. Measured on an RX 7900 XT;
-//!   for other cards there are users' logs of 7.7.0 to 7.8.2, which had it on every card.
+//! - NVIDIA and AMD: the copy queue, on every graphics card but the Radeon RX 9000. It does not wait
+//!   behind a game that fills the card, which makes a stream beside such a game smoother. Measured on
+//!   an RX 7900 XT; for other cards there are users' logs of 7.7.0 to 7.8.2, which had it on every
+//!   card.
+//! - Radeon RX 9000 (RDNA 4): D3D11. In 4K HDR the copy queue is far slower there. Two owners of an
+//!   RX 9070 XT compared: 18 instead of 5 ms for a picture (issue #256), and 28 to 59 instead of
+//!   0.3 ms for the median copy on the desktop (issue #370). It was normal at 1440p. The cause is not
+//!   known; AMD advises against the copy queue for copies within the card's own memory.
 //! - Radeon graphics built into the processor: D3D11. Measured on a Radeon 780M, HEVC: beside a full
 //!   GPU the copy queue took the slowest pictures at 1080p60 and 1440p120 38 to 43 % sooner through
 //!   the host (two runs a side), but in 4K HDR every picture took nearly twice as long (one run a
 //!   side: median 72 instead of 40 ms).
 //! - Intel and all others: D3D11. No log shows the copy queue there.
 //!
-//! One slowdown is known: in those logs an RX 9070 XT needed 18 instead of 5 ms for a 4K HDR
-//! picture (issue #256), and was normal at 1080p. The cause is not known. Such a card gets the copy
-//! queue too, and Off is the way out. Nothing here notices a copy queue that is only slow: the
+//! Nothing here notices a copy queue that is only slow on another card, and Off is the way out: the
 //! times a stream has are as long beside a full card, or with an encoder that needs longer than a
 //! picture lasts. The log's copy times (`display_copy_times`) name the card, the swap chain and the
 //! picture for that.
@@ -26,7 +29,7 @@
 //! The copy's GPU priority is chosen with it ([`CopyPriority`]): the driver always copies first on
 //! AMD, and on NVIDIA when the host asks for it.
 
-use crate::encoder_gpu::{is_amd_or_nvidia, is_nvidia};
+use crate::encoder_gpu::{AMD_VENDOR, is_amd_or_nvidia, is_nvidia};
 use butterpollo_config::config::Config;
 use std::{
     collections::BTreeMap,
@@ -47,19 +50,28 @@ const SOON: Duration = Duration::from_secs(10 * 60);
 /// was kept in the graphics driver does it seconds later.
 const SAME_LOSS: Duration = Duration::from_secs(10);
 
+/// PCI device IDs of RDNA 4: Navi 48 (0x7550 and 0x7551: RX 9070, Radeon AI PRO R9700 and R9600D) and Navi 44
+/// (0x7590: RX 9060). The PCI ID database has no other chip in between; AMD's next one starts at
+/// 0x75a0.
+const RDNA4: std::ops::RangeInclusive<u32> = 0x7550..=0x759f;
+
 /// A graphics card as Windows lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Card {
     pub name: String,
     pub vendor: u32,
+    pub device: u32,
     /// A Radeon built into the processor, also where Windows does not say. Not asked for others.
     pub integrated: bool,
     pub luid: (u32, i32),
 }
 impl Card {
-    /// Whether Automatic uses the copy queue on this card, by its PCI vendor and never by its name.
+    /// Whether Automatic uses the copy queue on this card, by its PCI IDs and never by its name.
     pub fn copy_queue(&self) -> bool {
-        is_amd_or_nvidia(self.vendor) && !self.integrated
+        is_amd_or_nvidia(self.vendor) && !self.integrated && !self.rdna4()
+    }
+    fn rdna4(&self) -> bool {
+        self.vendor == AMD_VENDOR && RDNA4.contains(&self.device)
     }
 }
 
@@ -194,6 +206,8 @@ pub enum Why {
     NotForCard(String),
     /// Automatic keeps Radeon graphics built into the processor on D3D11.
     BuiltIn(String),
+    /// Automatic keeps the Radeon RX 9000 on D3D11.
+    Rdna4(String),
     UnknownCard,
     OldWindows,
     Driver,
@@ -227,6 +241,7 @@ impl Decision {
             Why::ForCard(gpu) => format!("The virtual display uses the D3D12 copy queue: Automatic turns it on for this graphics card ({gpu})."),
             Why::NotForCard(gpu) => format!("The virtual display uses D3D11: Automatic turns the D3D12 copy queue on for NVIDIA and Radeon cards only, and this PC draws it on {gpu}."),
             Why::BuiltIn(gpu) => format!("The virtual display uses D3D11: Automatic leaves the D3D12 copy queue off for Radeon graphics built into the processor, and this PC draws it on {gpu}."),
+            Why::Rdna4(gpu) => format!("The virtual display uses D3D11: Automatic leaves the D3D12 copy queue off for Radeon RX 9000 cards, which are faster without it, and this PC draws it on {gpu}."),
             Why::UnknownCard => "The virtual display uses D3D11: it is not certain which graphics card draws it. Choose one under Graphics card.".into(),
             Why::OldWindows => "The virtual display uses D3D11: the D3D12 copy queue needs Windows 11 24H2 or later.".into(),
             Why::Driver => "The virtual display uses D3D11: the installed display driver does not offer the D3D12 copy queue on this PC.".into(),
@@ -260,6 +275,7 @@ pub fn decide(choice: Choice, pc: Pc<'_>, trouble: Option<Trouble>) -> Decision 
         (Choice::Automatic, None) => match pc.card {
             Some(card) if card.copy_queue() => Why::ForCard(card.name.clone()),
             Some(card) if card.integrated => Why::BuiltIn(card.name.clone()),
+            Some(card) if card.rdna4() => Why::Rdna4(card.name.clone()),
             Some(card) => Why::NotForCard(card.name.clone()),
             None => Why::UnknownCard,
         },

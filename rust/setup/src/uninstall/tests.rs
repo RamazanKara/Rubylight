@@ -34,16 +34,22 @@ fn a_drawing_rate_that_a_crash_left_goes_and_somebody_elses_stays() {
     let (note, key, name, ours) = SESSION_RATE;
     assert_eq!(
         SESSION_RATE,
-        (host::NOTE, host::KEY, host::NAME, host::INTERVAL_MS)
+        (
+            host::NOTE,
+            host::KEY,
+            host::NAME,
+            [host::INTERVAL_MS, host::FAST_INTERVAL_MS]
+        )
     );
     assert!(key.ends_with("WinStations"));
     let profile = tempfile::tempdir().unwrap();
     let scratch = format!("Software\\RubylightUninstallRate-{}", std::process::id());
     let root = windows::Win32::System::Registry::HKEY_CURRENT_USER;
     for (stands, noted, after) in [
-        (ours, true, None),
-        (ours, false, Some(ours)),
-        (ours + 1, true, Some(ours + 1)),
+        (ours[0], true, None),
+        (ours[1], true, None),
+        (ours[0], false, Some(ours[0])),
+        (ours[0] + 1, true, Some(ours[0] + 1)),
     ] {
         system::write_key(root, &scratch, &[(name, system::Value::Number(stands))]).unwrap();
         if noted {

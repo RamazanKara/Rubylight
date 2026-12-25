@@ -411,6 +411,9 @@ pub struct AppVideo {
     nvenc_realtime_hags: bool,
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     hdr_dynamic_metadata: bool,
+    /// Each window and desktop is sent in its own size, not fitted into this stream's.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub own_size: bool,
 }
 
 impl AppVideo {
@@ -508,9 +511,20 @@ impl AppVideo {
             nvenc_high_refresh,
             nvenc_realtime_hags,
             hdr_dynamic_metadata,
+            own_size: false,
         };
         video.validate()?;
         Ok(video)
+    }
+
+    /// A new hidden desktop's size: the stream's own, or an ordinary one until the device says
+    /// how large its screen is.
+    pub fn desktop_size(&self) -> (u32, u32) {
+        if self.own_size {
+            (1920, 1080)
+        } else {
+            (self.width, self.height)
+        }
     }
 
     /// Validate all dimensions, codec/HDR/4:4:4/encoder combinations, adapter

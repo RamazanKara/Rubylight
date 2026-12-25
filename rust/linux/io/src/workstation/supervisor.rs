@@ -26,8 +26,6 @@ pub mod setup;
 pub mod share;
 mod worker;
 
-const DEFAULT_SIZE: (u32, u32) = (1280, 720);
-
 type ProviderResult<T> = std::result::Result<T, ProviderError>;
 
 use super::identity::ApprovedExecutable;

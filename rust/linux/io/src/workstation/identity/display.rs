@@ -59,6 +59,16 @@ impl ChildDisplayPin {
         .map_err(|_| anyhow::anyhow!("invalid private desktop geometry"))
     }
 
+    /// The panel for a device's screen of `size`: that, or the largest of its shape.
+    pub fn nearest((width, height): (u32, u32)) -> (u32, u32) {
+        let long = u64::from(width.max(height).max(PrivateDisplay::MAX_EDGE));
+        let edge = |edge: u32| {
+            let scaled = u64::from(edge) * u64::from(PrivateDisplay::MAX_EDGE) / long;
+            (scaled as u32 & !1).max(PrivateDisplay::MIN_EDGE)
+        };
+        (edge(width), edge(height))
+    }
+
     /// The same single-panel rules apply before journaling and at the worker.
     pub fn supports(next: &Topology) -> bool {
         let [panel] = next.displays() else {
@@ -221,5 +231,27 @@ fn settled(c: &RustConnection, root: u32, desired: &Topology) -> bool {
             return false;
         }
         std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_devices_screen_keeps_its_shape_within_what_the_desktop_can_have() {
+        for (screen, panel) in [
+            ((1920, 1080), (1920, 1080)),
+            ((1080, 2400), (1080, 2400)),
+            ((2560, 1600), (2560, 1600)),
+            ((1367, 769), (1366, 768)),
+            ((5120, 1440), (3840, 1080)),
+            ((7680, 4320), (3840, 2160)),
+            ((320, 200), (320, 240)),
+            ((8192, 200), (3840, 240)),
+        ] {
+            assert_eq!(ChildDisplayPin::nearest(screen), panel, "{screen:?}");
+            assert!(PrivateDisplay::supported_size(panel.0, panel.1));
+        }
     }
 }

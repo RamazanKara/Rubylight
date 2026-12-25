@@ -3,7 +3,7 @@
 use super::super::{CapturePin, LocalApp, Reservation, WindowOffers, completion};
 use anyhow::{Context, Result, bail, ensure};
 use butterpollo_config::config::Config;
-use butterpollo_media_policy::rtsp::Negotiated;
+use butterpollo_media_policy::{rtsp::Negotiated, workstation::StreamMode};
 use butterpollo_session::workstation::{
     presentation::feed::{Output, input::Event},
     supervisor::{Application, LaunchBackend},
@@ -25,6 +25,8 @@ pub(in crate::workstation) struct Local {
     pub main: std::collections::BTreeMap<u64, usize>,
     pub pictures: Rc<RefCell<Pictures>>,
     pub video: Option<(Negotiated, Config)>,
+    /// Every picture is sent in its own size (`AppVideo::own_size`).
+    pub own_size: bool,
     pub terminal: Option<u64>,
     pub shell: Option<BoundProcess>,
     input: Option<(u64, Weak<CapturePin>, WindowInput)>,
@@ -36,6 +38,18 @@ mod pictures;
 mod playback;
 pub(in crate::workstation) use pictures::Pictures;
 
+impl Local {
+    /// The stream of a window or desktop of `size`.
+    pub fn sized(&self, stream: &Negotiated, size: (u32, u32)) -> Negotiated {
+        let mut stream = stream.clone();
+        if self.own_size {
+            let mode = StreamMode::own_size(size, stream.fps);
+            (stream.width, stream.height) = (mode.width, mode.height);
+            stream.bitrate_kbps = mode.bitrate_kbps;
+        }
+        stream
+    }
+}
 fn picture(mut capture: ExactWindow<'_>, n: &Negotiated, config: &Config) -> Result<()> {
     let until = Instant::now() + Duration::from_secs(4);
     let frame = loop {
@@ -141,7 +155,7 @@ impl WindowOffers {
             .as_ref()
             .context("missing Work video configuration")?;
         let capture = ExactWindow::open(hwnd, std::process::id(), size, false, c, || w.recheck())?;
-        picture(capture, n, c)
+        picture(capture, &self.local.sized(n, size), c)
     }
     pub(in crate::workstation) fn first_picture(
         &mut self,
@@ -201,7 +215,11 @@ impl WindowOffers {
             || pin.recheck(),
         );
         let capture = during(HelperStep::FirstCapture, capture)?;
-        let shown = picture(capture, &app.negotiated, &app.config);
+        let shown = picture(
+            capture,
+            &self.local.sized(&app.negotiated, pin.size()),
+            &app.config,
+        );
         during(HelperStep::FirstPicture, shown)?;
         during(HelperStep::FirstPicture, pin.recheck_worker(w))
     }
@@ -340,7 +358,8 @@ impl WindowOffers {
                     .context("desktop video not configured")?;
                 let target = CapturePin::monitor(app, w)?;
                 ensure!(allowed());
-                picture(target.capture(n, c, || target.check())?, n, c)?;
+                let n = self.local.sized(n, target.size());
+                picture(target.capture(&n, c, || target.check())?, &n, c)?;
                 if self.desktop.target(app).is_none() {
                     self.desktop
                         .register(

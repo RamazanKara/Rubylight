@@ -80,6 +80,8 @@ pub trait BrowserPeers: Send + Sync {
         Vec::new()
     }
     fn interrupt(&self);
+    /// What the next browsers are offered. Work's own mode, as the setup says.
+    fn set_mode(&self, _mode: butterpollo_media_policy::workstation::StreamMode) {}
 }
 pub type BrowserInputHandler = Arc<dyn Fn(Event, Option<(i16, bool)>) -> bool + Send + Sync>;
 
@@ -803,6 +805,7 @@ fn child_gone(now: &workstation::Inventory, controllers: impl FnOnce()) -> anyho
 fn worker_capabilities(
     desktop_presentation: bool,
     microphone: bool,
+    match_screen: bool,
 ) -> wire::WorkstationCapabilities {
     wire::WorkstationCapabilities {
         wheel_input: true,
@@ -814,6 +817,7 @@ fn worker_capabilities(
         files_download: true,
         file_cancel: true,
         window_end: true,
+        match_screen,
         ..Default::default()
     }
 }
@@ -823,6 +827,10 @@ impl Services for DesktopServices {
         worker_capabilities(
             self.desktop_verified.load(Ordering::Acquire),
             self.microphone,
+            self.policy.lock().is_ok_and(|p| {
+                p.1.picture
+                    .is_some_and(butterpollo_media_policy::workstation::Picture::matches_device)
+            }),
         )
     }
     fn playback_available(&self) -> bool {
@@ -2441,17 +2449,18 @@ mod tests {
 
     #[test]
     fn native_pen_is_advertised_only_by_workers_that_can_deliver_it() {
-        let apps_only = worker_capabilities(false, false);
+        let apps_only = worker_capabilities(false, false, false);
         assert_eq!(apps_only.pen_input, cfg!(windows));
         assert!(apps_only.wheel_input);
         assert!(apps_only.multi_app);
         assert!(!apps_only.microphone);
         assert!(!apps_only.desktop_presentation);
 
-        let with_desktop_and_mic = worker_capabilities(true, true);
+        let with_desktop_and_mic = worker_capabilities(true, true, true);
         assert_eq!(with_desktop_and_mic.pen_input, cfg!(windows));
         assert!(with_desktop_and_mic.microphone);
         assert!(with_desktop_and_mic.desktop_presentation);
+        assert!(with_desktop_and_mic.match_screen && !apps_only.match_screen);
     }
 
     #[test]

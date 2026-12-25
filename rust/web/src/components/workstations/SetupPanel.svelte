@@ -11,10 +11,15 @@
   import Dialog from '../Dialog.svelte';
   import Icon from '../Icon.svelte';
   import PathPicker from '../PathPicker.svelte';
+  import Select from '../Select.svelte';
   import Switch from '../settings/Switch.svelte';
   import Toggle from '../Toggle.svelte';
   import WorkCheck from './WorkCheck.svelte';
   import {
+    MATCH_DEVICE,
+    WORK_HEIGHTS,
+    WORK_RATES,
+    workPicture,
     DEFAULT_HOST_PORT_RESERVATIONS,
     DEFAULT_WORKSTATION_CAPABILITIES,
     DEFAULT_WORK_PORT,
@@ -318,6 +323,8 @@
   /** A repair is offered: that is the next step, not the setup. */
   const repairFirst = $derived(Boolean(repair) || checks.some((check) => check.state === 'blocked' && check.repair));
   const checksDone = $derived(dueChecks > 0 && dueChecks === checkSummary.pass);
+
+  const picture = $derived(workPicture(draft));
 
   const summaryLine = $derived(
     [
@@ -823,6 +830,39 @@
                 />
               </div>
             </div>
+            <div class="option">
+              <div class="option-copy">
+                <label for="{uid}-height">Resolution</label>
+                <p id="{uid}-height-hint">The size Work opens with, on your device and in a browser. A larger picture needs a faster network and more of this PC’s processor or graphics card.</p>
+                <p id="{uid}-height-match">Match device uses the size of the screen you connect from, up to 3840 × 2160, and follows when you change devices.</p>
+              </div>
+              <div class="picture">
+                <Select
+                  id="{uid}-height"
+                  describedby="{uid}-height-hint {uid}-height-match"
+                  value={String(picture.height)}
+                  disabled={locked}
+                  options={WORK_HEIGHTS.map((height) => ({ value: String(height), label: height === MATCH_DEVICE ? 'Match device' : `${(height / 9) * 16} × ${height}` }))}
+                  onchange={(next) => (draft = { ...draft, picture: { ...picture, height: Number(next) } })}
+                />
+              </div>
+            </div>
+            <div class="option">
+              <div class="option-copy">
+                <label for="{uid}-rate">Frame rate</label>
+                <p id="{uid}-rate-hint">The most pictures Work sends each second. A window that stands still sends hardly any. If this PC can’t keep up, Work sends fewer.</p>
+              </div>
+              <div class="picture">
+                <Select
+                  id="{uid}-rate"
+                  describedby="{uid}-rate-hint"
+                  value={String(picture.fps)}
+                  disabled={locked}
+                  options={WORK_RATES.map((fps) => ({ value: String(fps), label: `${fps} fps` }))}
+                  onchange={(next) => (draft = { ...draft, picture: { ...picture, fps: Number(next) } })}
+                />
+              </div>
+            </div>
             {#if playbackSupported || draft.playback}
               <div class="option">
                 <div class="option-copy">
@@ -906,7 +946,7 @@
             ]}
           />
           {#if presentationError}<p class="field-error" role="alert">{presentationError}</p>{/if}
-          <p class="empty-note">{linuxHost ? 'One 1280 × 720 SDR display at 30 Hz, with software H.264 encoding.' : 'The workstation has one display. A device can set its resolution, its scale (100–500%) and its rotation.'}</p>
+          <p class="empty-note">{linuxHost ? 'One SDR display, with software H.264 encoding.' : 'The workstation has one display. A device can set its resolution, its scale (100–500%) and its rotation.'}</p>
         </div>
       </section>
 
@@ -1274,6 +1314,10 @@
   .option-copy p:not(.field-error) {
     color: var(--muted);
   }
+  .picture {
+    flex: none;
+    width: 10rem;
+  }
   .port {
     display: flex;
     flex: none;
@@ -1331,7 +1375,8 @@
     .item-add {
       margin-top: 0;
     }
-    .option:has(.port) {
+    .option:has(.port),
+    .option:has(.picture) {
       flex-wrap: wrap;
     }
   }

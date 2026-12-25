@@ -135,10 +135,14 @@ own display, clipboard and optional PipeWire graph. It has no network connection
 physical devices or access to the rest of your home directory. Use trusted apps.
 An approved terminal can run other tools installed under `/usr`.
 
-Work starts at 1280 × 720, with a single SDR screen at 100% scale. Each dimension
-can be an even number from 240 to 2560 pixels. Reduce a large window before
-shrinking the desktop. Work fits that screen into a 720p30 H.264 software stream.
-This choice is independent of the encoder used for games. Pen and security key
+Work starts at 1920 × 1080 and 60 fps, with a single SDR screen at 100% scale. Choose
+up to 3840 × 2160 and 120 fps under **Resolution** and **Frame rate** in the Work setup, or **Match device** for the size
+of the screen you connect from.
+The desktop opens at that size. While connected, each dimension can be an even number
+from 240 to 3840 pixels, and Work fits the screen into the chosen resolution. Reduce a
+large window before shrinking the desktop. The processor encodes the stream as H.264,
+so 4K at 120 fps needs a fast one with at least eight cores; Work sends fewer pictures
+where it can't keep up. This choice is independent of the encoder used for games. Pen and security key
 forwarding are unavailable in Linux Work.
 
 ## Picture and latency

@@ -153,7 +153,16 @@ impl Private {
         login.recheck(false)?;
         let (worker, peer) = Peer::channel()?;
         pipe.transfer(
-            &(pair.parent, pair.child),
+            // A new desktop has the stream's own size, so that it is shown pixel for pixel.
+            &(
+                pair.parent,
+                pair.child,
+                self.link
+                    .video
+                    .as_ref()
+                    .context("missing Work video")?
+                    .desktop_size(),
+            ),
             peer.as_fd(),
             Instant::now() + Duration::from_secs(2),
         )?;

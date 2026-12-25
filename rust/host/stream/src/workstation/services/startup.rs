@@ -2,7 +2,10 @@
 //! signs out its own empty child before the listener becomes discoverable.
 use super::*;
 use crate::workstation::{WorkstationRuntime, recovery::RecoveryJournalV2};
-use butterpollo_media_policy::rtsp::{Negotiated, WebRtcCodec};
+use butterpollo_media_policy::{
+    rtsp::{Negotiated, WebRtcCodec},
+    workstation::StreamMode,
+};
 use butterpollo_session::workstation::child::ChildDesktop;
 use butterpollo_session::workstation::setup::{self, SetupRepairKind, WorkstationProvisioning};
 #[cfg(any(windows, test))]
@@ -920,7 +923,7 @@ pub(in crate::workstation) fn for_game(
     services.worker = services.worker.with_video(video).for_game(app);
     #[cfg(windows)]
     {
-        services.worker = services.worker.drawn_faster(true);
+        services.worker = services.worker.drawn(60);
     }
     services.for_game = true;
     services
@@ -993,7 +996,18 @@ fn install(
         // physical display selection from ordinary game streaming.
         butterpollo_config::config::Config::parse("encoder = software").map_err(|_| CONFIG)?
     };
-    let video = Negotiated::webrtc(1280, 720, 30, WebRtcCodec::H264, false, 8000, 2);
+    let picture = policy.picture.unwrap_or_default();
+    let mode = StreamMode::from(picture);
+    browser.set_mode(mode);
+    let video = Negotiated::webrtc(
+        mode.width,
+        mode.height,
+        mode.fps,
+        WebRtcCodec::H264,
+        false,
+        mode.bitrate_kbps,
+        2,
+    );
     let needs_one = policy.presentation_default == setup::PresentationMode::Apps;
     let mut apps = Approved::new();
     let mut images = vec![];
@@ -1018,10 +1032,15 @@ fn install(
         apps,
         browser,
     );
-    services.worker = services.worker.with_video(
+    let mut video =
         butterpollo_media_policy::workstation::app_video::AppVideo::project(&video, &config)
-            .map_err(|_| CONFIG)?,
-    );
+            .map_err(|_| CONFIG)?;
+    video.own_size = picture.matches_device();
+    services.worker = services.worker.with_video(video);
+    #[cfg(windows)]
+    {
+        services.worker = services.worker.drawn(mode.fps);
+    }
     h.work_setup.revision.fetch_max(1, Ordering::AcqRel);
     services.policy = Mutex::new((provisioning_revision(h), policy.clone()));
     if policy.presentation_default == setup::PresentationMode::Desktop {

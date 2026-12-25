@@ -314,6 +314,9 @@ fn speed() {
         (Codec::Hevc, "ultrafast", 1920, 1080),
         (Codec::Av1, "9", 1920, 1080),
         (Codec::Av1, "10", 1920, 1080),
+        (Codec::H264, "superfast", 2560, 1440),
+        (Codec::H264, "superfast", 3840, 2160),
+        (Codec::H264, "ultrafast", 3840, 2160),
     ] {
         let s = Settings {
             preset: Some(preset.into()),

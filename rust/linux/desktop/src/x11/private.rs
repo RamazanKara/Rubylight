@@ -54,13 +54,14 @@ impl PartialEq for PrivateDisplay {
 
 impl PrivateDisplay {
     /// Xvfb's boot framebuffer bounds a single panel in either orientation.
-    pub const MAX_EDGE: u32 = 2560;
+    pub const MAX_EDGE: u32 = 3840;
+    pub const MIN_EDGE: u32 = 240;
 
     /// Work monitors must fit the shared layout minimum and the H.264 4:2:0 encoder.
     pub fn supported_size(width: u32, height: u32) -> bool {
         [width, height]
             .into_iter()
-            .all(|edge| (240..=Self::MAX_EDGE).contains(&edge) && edge.is_multiple_of(2))
+            .all(|edge| (Self::MIN_EDGE..=Self::MAX_EDGE).contains(&edge) && edge.is_multiple_of(2))
     }
 
     fn open(server_pid: u32) -> Result<(OwnedFd, u16, RustConnection, u32)> {

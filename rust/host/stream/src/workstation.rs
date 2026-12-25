@@ -15,7 +15,10 @@ pub(crate) mod local;
 
 use anyhow::{Context, Result, ensure};
 use butterpollo_config::config::Config;
-use butterpollo_media_policy::{rtsp::Negotiated, workstation::app_video::AppVideo};
+use butterpollo_media_policy::{
+    rtsp::Negotiated,
+    workstation::{app_video::AppVideo, drawn::PictureBits},
+};
 use butterpollo_session::workstation::{
     game::audio,
     presentation::{
@@ -290,6 +293,7 @@ impl WindowFactory for WindowOffers {
         source.capture.damage_fd()
     }
     fn configure_video(&mut self, video: AppVideo) -> Result<()> {
+        self.local.own_size = video.own_size;
         self.local.video = Some(video.expand()?);
         Ok(())
     }
@@ -439,7 +443,7 @@ impl WindowFactory for WindowOffers {
         worker: &WorkerIdentity,
         selection: Selection,
     ) -> Result<WindowVideo, ProviderError> {
-        let (lease, (pin, negotiated, config)) = self
+        let (lease, (pin, mut negotiated, config)) = self
             .running
             .claim(selection)
             .or_else(|_| self.desktop.claim(selection))
@@ -457,6 +461,8 @@ impl WindowFactory for WindowOffers {
         }
         pin.check_worker(worker)
             .map_err(|_| ProviderError::Unavailable)?;
+        // A window or desktop that changes its size is claimed again.
+        negotiated = self.local.sized(&negotiated, pin.size());
         // Selection and capture are separate worker requests. Recheck after
         // consuming the offer so failure also retires the delayed selection.
         let sound = self
@@ -477,6 +483,10 @@ impl WindowFactory for WindowOffers {
             .map_err(failed(RefusalStep::FeedCapture))?;
         self.local.pictures.borrow_mut().insert(&target);
         Ok(WindowVideo {
+            bits: self
+                .game
+                .is_none()
+                .then(|| PictureBits::new(negotiated.fps_millihz())),
             pictures: self.local.pictures.clone(),
             sound,
             displays: None,
@@ -503,6 +513,16 @@ impl CapturePin {
     fn id(&self) -> u64 {
         match self {
             Self::Window(id, _) | Self::Monitor(id, _) => *id,
+        }
+    }
+    /// Its picture's size in pixels.
+    fn size(&self) -> (u32, u32) {
+        match self {
+            Self::Window(_, w) => w.size(),
+            Self::Monitor(_, d) => {
+                let m = d.1.topology().displays()[0];
+                (m.width, m.height)
+            }
         }
     }
     fn check(&self) -> Result<()> {
@@ -656,6 +676,8 @@ pub struct WindowVideo {
     negotiated: Negotiated,
     config: Config,
     capture: ExactWindow<'static>,
+    /// None for a background game, whose pictures all have the stream's own bitrate.
+    bits: Option<PictureBits>,
 }
 
 /// The step for the host's log. A more exact one inside the error wins.
@@ -892,8 +914,19 @@ impl WindowSource for WindowVideo {
             self.recheck()?;
         }
         let encoder = self.encoder.as_mut().ok_or(ProviderError::Unavailable)?;
+        let mut kbps = bitrate_kbps;
+        if let Some(bits) = &mut self.bits {
+            // The private Linux desktop has x264, which takes a new bitrate with any picture.
+            let limit = if cfg!(target_os = "linux") {
+                Some(u32::MAX)
+            } else {
+                encoder.raise_limit()
+            };
+            kbps = bits.picture(image.captured, bitrate_kbps, limit);
+            encoder.set_raised(kbps > bitrate_kbps);
+        }
         let units = encoder
-            .encode_gpu(&image, key, bitrate_kbps)
+            .encode_gpu(&image, key, kbps)
             .map_err(failed(RefusalStep::FeedEncode))?;
         completion(encoder, units)
     }

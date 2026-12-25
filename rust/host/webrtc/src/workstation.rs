@@ -7,6 +7,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use butterpollo_media_policy::workstation::{Picture, StreamMode};
 use butterpollo_session::workstation::{
     Attachment,
     presentation::{bridge::AccessUnit, feed::input::Event as Key},
@@ -37,12 +38,14 @@ const CONTROL: &str = "work-control";
 pub struct Peers {
     bind: IpAddr,
     visits: Mutex<HashMap<u64, Peer>>,
+    mode: Mutex<StreamMode>,
 }
 impl Peers {
     pub fn new(bind: IpAddr) -> Self {
         Self {
             bind,
             visits: Mutex::default(),
+            mode: Mutex::new(Picture::default().into()),
         }
     }
 }
@@ -60,6 +63,9 @@ impl Drop for Peer {
 }
 
 impl BrowserPeers for Peers {
+    fn set_mode(&self, mode: StreamMode) {
+        *self.mode.lock().unwrap_or_else(|e| e.into_inner()) = mode;
+    }
     fn signal(
         &self,
         visit: u64,
@@ -78,6 +84,7 @@ impl BrowserPeers for Peers {
             let (mut driver, offer) = Driver::open(
                 self.bind,
                 session.access.as_ref().is_some_and(BrowserAccess::playback),
+                *self.mode.lock().unwrap_or_else(|e| e.into_inner()),
             )?;
             let (signals, rx) = mpsc::sync_channel(64);
             let (video, frames) = mpsc::sync_channel(3);
@@ -367,6 +374,16 @@ impl WorkMessages {
     }
 }
 
+/// H.264 has no level for 4K at 120 that browsers know. The level is a promise about the decoder,
+/// so the offer names the highest rate that has one, and the pictures come as Work sends them.
+fn offered_fps(mode: StreamMode) -> u32 {
+    if mode.height > 1440 {
+        mode.fps.min(60)
+    } else {
+        mode.fps
+    }
+}
+
 struct Driver {
     rtc: Rtc,
     socket: UdpSocket,
@@ -380,7 +397,7 @@ struct Driver {
     cursor: (u32, u32),
 }
 impl Driver {
-    fn open(bind: IpAddr, playback: bool) -> Result<(Self, String)> {
+    fn open(bind: IpAddr, playback: bool, mode: StreamMode) -> Result<(Self, String)> {
         let socket = UdpSocket::bind((bind, 0))?;
         socket.set_nonblocking(true)?;
         let port = socket.local_addr()?.port();
@@ -389,11 +406,11 @@ impl Driver {
         let mut rtc = sdp::rtc_config(&sdp::OfferSpec {
             video: sdp::VideoMode {
                 codec: sdp::VideoCodec::H264,
-                width: 1280,
-                height: 720,
-                fps: 30,
+                width: mode.width,
+                height: mode.height,
+                fps: offered_fps(mode),
                 hdr: false,
-                bitrate_kbps: 8000,
+                bitrate_kbps: mode.bitrate_kbps,
             },
             audio: sdp::AudioMode::stereo(),
             rtx: true,
@@ -939,7 +956,12 @@ mod tests {
         use sdp::testing::{answer, client, spec};
         let spec = spec(sdp::VideoCodec::H264, false);
         let mut browser = client(&spec, "127.0.0.1:56000".parse().unwrap());
-        let (mut driver, offer) = Driver::open("127.0.0.1".parse().unwrap(), false).unwrap();
+        let (mut driver, offer) = Driver::open(
+            "127.0.0.1".parse().unwrap(),
+            false,
+            Picture::default().into(),
+        )
+        .unwrap();
         assert!(
             offer.contains("m=video")
                 && offer.contains("m=application")
@@ -952,6 +974,19 @@ mod tests {
         let addr = driver.local;
         drop(driver);
         assert!(UdpSocket::bind(addr).is_ok());
+    }
+    #[test]
+    fn every_offered_picture_has_a_level_that_browsers_know() {
+        for height in Picture::HEIGHTS {
+            for fps in Picture::RATES {
+                let mode = StreamMode::from(Picture { height, fps });
+                let offered = offered_fps(mode);
+                assert!(offered == mode.fps || (mode.height == 2160 && offered == 60));
+                let macroblocks = mode.width.div_ceil(16) * mode.height.div_ceil(16) * offered;
+                // Level 5.2 of H.264.
+                assert!(macroblocks <= 2_073_600, "{height} at {fps}");
+            }
+        }
     }
     #[test]
     fn viewers_only_request_keyframes() {
@@ -1025,7 +1060,12 @@ mod tests {
 
     #[test]
     fn workstation_playback_uses_a_dedicated_opus_track() {
-        let (_, offer) = Driver::open("127.0.0.1".parse().unwrap(), true).unwrap();
+        let (_, offer) = Driver::open(
+            "127.0.0.1".parse().unwrap(),
+            true,
+            Picture::default().into(),
+        )
+        .unwrap();
         assert!(
             offer.contains("m=audio")
                 && offer.contains("work-audio")

@@ -8,9 +8,11 @@
 
 pub mod app_video;
 pub mod cadence;
+pub mod drawn;
 pub mod playback;
 pub mod window;
 
+use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::time::Duration;
 
@@ -20,6 +22,161 @@ pub const MAX_SAMPLE_GAP: Duration = Duration::from_secs(5);
 
 const IDLE_DELAY_MS: [u64; 2] = [500, 250];
 const IDLE_POLL_MS: [u64; 2] = [250, 500];
+
+/// What the owner chose for Work's picture: its height at 16:9 and the most pictures a second.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Picture {
+    pub height: u32,
+    pub fps: u32,
+}
+
+impl Picture {
+    /// In place of a height: the size of the screen that Work is shown on. Nightjar asks for it
+    /// when it takes control (`match_screen` in the native API).
+    pub const MATCH_DEVICE: u32 = 0;
+    pub const HEIGHTS: [u32; 5] = [Self::MATCH_DEVICE, 720, 1080, 1440, 2160];
+    pub const RATES: [u32; 3] = [30, 60, 120];
+
+    pub fn offered(self) -> bool {
+        Self::HEIGHTS.contains(&self.height) && Self::RATES.contains(&self.fps)
+    }
+
+    pub fn matches_device(self) -> bool {
+        self.height == Self::MATCH_DEVICE
+    }
+}
+
+impl Default for Picture {
+    fn default() -> Self {
+        Self {
+            height: 1080,
+            fps: 60,
+        }
+    }
+}
+
+/// The stream that every Work window and desktop is fitted into. The governor may go below its
+/// rate and bitrate, never above.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StreamMode {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub bitrate_kbps: u32,
+}
+
+impl StreamMode {
+    /// The largest picture of Work, in either orientation.
+    const LARGEST: (u32, u32) = (3840, 2160);
+    /// Every hardware encoder takes this one. A smaller window has bars around it.
+    const SMALLEST: (u32, u32) = (640, 360);
+
+    fn new((width, height): (u32, u32), fps: u32) -> Self {
+        // A picture keeps its bits at 60. Beyond that two of them differ less.
+        let (at_30, at_60, at_120) = match width * height {
+            0..=921_600 => (8_000, 12_000, 18_000),
+            921_601..=2_304_000 => (14_000, 20_000, 30_000),
+            2_304_001..=4_953_600 => (20_000, 32_000, 48_000),
+            _ => (35_000, 60_000, 90_000),
+        };
+        Self {
+            width,
+            height,
+            fps,
+            bitrate_kbps: match fps {
+                0..=30 => at_30,
+                31..=60 => at_60,
+                _ => at_120,
+            },
+        }
+    }
+
+    /// The stream for a picture that is sent in its own `size`, pixel for pixel up to
+    /// [`Self::LARGEST`], at `fps`.
+    pub fn own_size((width, height): (u32, u32), fps: u32) -> Self {
+        let (long, short) = (width.max(height).max(1), width.min(height).max(1));
+        // In 1/65536, so that nothing is lost where it fits.
+        let fits = |most: u32, edge: u32| (u64::from(most) << 16) / u64::from(edge);
+        let scale = fits(Self::LARGEST.0, long)
+            .min(fits(Self::LARGEST.1, short))
+            .min(1 << 16);
+        let edge = |edge: u32, least: u32| {
+            let scaled = (u64::from(edge) * scale).div_ceil(1 << 16) as u32;
+            (scaled.next_multiple_of(2)).clamp(least, Self::LARGEST.0)
+        };
+        Self::new(
+            (
+                edge(width, Self::SMALLEST.0),
+                edge(height, Self::SMALLEST.1),
+            ),
+            fps,
+        )
+    }
+}
+
+impl From<Picture> for StreamMode {
+    fn from(picture: Picture) -> Self {
+        Self::new(
+            if picture.matches_device() {
+                Self::LARGEST
+            } else {
+                (picture.height / 9 * 16, picture.height)
+            },
+            match picture.fps {
+                // Windows draws 125 for the host's number (`session_rate`). Below that each picture
+                // would wait for its turn and every 25th be left out.
+                120 if cfg!(windows) => 125,
+                fps => fps,
+            },
+        )
+    }
+}
+
+/// Windows' scale in percent for a hidden desktop, so that text on a large one stays about as large
+/// as it is at 1080p.
+pub const fn desktop_scale((width, height): (u32, u32)) -> u32 {
+    match if width < height { width } else { height } {
+        0..=1200 => 100,
+        1201..=1600 => 125,
+        _ => 200,
+    }
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_in_its_own_size_is_sent_pixel_for_pixel_up_to_4k() {
+        for (size, sent) in [
+            ((1920, 1080), (1920, 1080)),
+            ((1080, 2400), (1080, 2400)),
+            ((3840, 2160), (3840, 2160)),
+            ((2160, 3840), (2160, 3840)),
+            ((1281, 801), (1282, 802)),
+            ((5120, 1440), (3840, 1080)),
+            ((7680, 4320), (3840, 2160)),
+            ((200, 100), (640, 360)),
+        ] {
+            let mode = StreamMode::own_size(size, 60);
+            assert_eq!((mode.width, mode.height), sent, "{size:?}");
+        }
+    }
+
+    #[test]
+    fn the_same_size_and_rate_have_the_same_bitrate_however_they_were_chosen() {
+        for height in Picture::HEIGHTS {
+            for fps in Picture::RATES {
+                let mode = StreamMode::from(Picture { height, fps });
+                assert_eq!(
+                    mode,
+                    StreamMode::own_size((mode.width, mode.height), mode.fps)
+                );
+            }
+        }
+    }
+}
 
 /// Resource-sharing profile for the isolated workstation stream.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

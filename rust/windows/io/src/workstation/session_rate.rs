@@ -2,7 +2,7 @@
 //! it in this process. Work and background games open their hidden sessions through it.
 
 use butterpollo_session::workstation::session_rate::{
-    INTERVAL_MS, KEY, NAME, Raised, SessionRate, Stands, Value,
+    FAST_INTERVAL_MS, INTERVAL_MS, KEY, NAME, Raised, SessionRate, Stands, Value,
 };
 use std::{io, path::Path, sync::OnceLock};
 use windows::{
@@ -71,11 +71,13 @@ impl Value for Registry {
             ERROR_MORE_DATA => return Ok(Stands::Theirs),
             result => done(result)?,
         }
-        let ours = kind == REG_DWORD && len == 4 && u32::from_ne_bytes(data) == INTERVAL_MS;
+        let ours = kind == REG_DWORD
+            && len == 4
+            && [INTERVAL_MS, FAST_INTERVAL_MS].contains(&u32::from_ne_bytes(data));
         Ok(if ours { Stands::Ours } else { Stands::Theirs })
     }
 
-    fn set(&self) -> io::Result<()> {
+    fn set(&self, interval_ms: u32) -> io::Result<()> {
         let key = self.open(KEY_SET_VALUE)?;
         // SAFETY: the key is open, and the four bytes live through the call.
         done(unsafe {
@@ -84,7 +86,7 @@ impl Value for Registry {
                 &HSTRING::from(NAME),
                 None,
                 REG_DWORD,
-                Some(&INTERVAL_MS.to_ne_bytes()),
+                Some(&interval_ms.to_ne_bytes()),
             )
         })
     }
@@ -114,13 +116,20 @@ pub fn recover(directory: &Path) {
     }
 }
 
-/// While the answer lives, Windows opens hidden sessions that it draws about 60 times a second.
+/// While the answer lives, Windows opens hidden sessions that it draws about 60 times a second,
+/// or 125 times where `fps` is above 60.
 /// Without it a session opens as well, and Windows draws it about 30 times.
-pub fn raise() -> Option<Raised<'static, Registry>> {
+pub fn raise(fps: u32) -> Option<Raised<'static, Registry>> {
     let raised = OWNER
         .get()
         .ok_or_else(|| io::Error::other("the host has not looked for a note yet"))
-        .and_then(SessionRate::raise);
+        .and_then(|owner| {
+            owner.raise(if fps > 60 {
+                FAST_INTERVAL_MS
+            } else {
+                INTERVAL_MS
+            })
+        });
     match raised {
         Ok(raised) => Some(raised),
         Err(error) => {
@@ -173,8 +182,10 @@ mod tests {
         let scratch = Scratch::new("kinds");
         let registry = &scratch.0;
         assert_eq!(registry.stands().unwrap(), Stands::Nothing);
-        registry.set().unwrap();
-        assert_eq!(registry.stands().unwrap(), Stands::Ours);
+        for ours in [INTERVAL_MS, FAST_INTERVAL_MS] {
+            registry.set(ours).unwrap();
+            assert_eq!(registry.stands().unwrap(), Stands::Ours);
+        }
         registry.remove().unwrap();
         registry.save().unwrap();
         assert_eq!(registry.stands().unwrap(), Stands::Nothing);
@@ -198,7 +209,7 @@ mod tests {
             key: scratch.0.key.clone(),
         };
         let rate = SessionRate::new(machine, folder.path());
-        let raised = rate.raise().unwrap();
+        let raised = rate.raise(FAST_INTERVAL_MS).unwrap();
         assert_eq!(scratch.0.stands().unwrap(), Stands::Ours);
         drop(raised);
         assert_eq!(scratch.0.stands().unwrap(), Stands::Nothing);

@@ -87,7 +87,7 @@ struct Desktop {
     display: Program,
 }
 impl Desktop {
-    fn open(socket: OwnedFd) -> Result<Self> {
+    fn open(socket: OwnedFd, size: (u32, u32)) -> Result<Self> {
         authority()?;
         // Xvfb fixes the RandR ceiling at boot. Set the initial landscape
         // mode before any manager, client or display pin can observe it.
@@ -110,7 +110,7 @@ impl Desktop {
             Stdio::null(),
         )?;
         display.wait_ready(|| x11rb::connect(None).is_ok())?;
-        PrivateDisplay::initialize(display.0.id(), super::DEFAULT_SIZE)?;
+        PrivateDisplay::initialize(display.0.id(), size)?;
         // Never load a user's Openbox startup programs or keyboard shortcuts.
         fs::write(
             CONFIG,
@@ -175,8 +175,8 @@ impl Desktop {
 pub(super) fn run() -> Result<()> {
     let pipe = WorkstationMedia::stdin()?;
     Hello::start(&pipe)?;
-    let ((console, session), mut worker, _) =
-        pipe.accept::<(u32, u32)>(Instant::now() + Duration::from_secs(8))?;
+    let ((console, session, size), mut worker, _) =
+        pipe.accept::<(u32, u32, (u32, u32))>(Instant::now() + Duration::from_secs(8))?;
     super::sandbox::protect()?;
     let logon = std::os::unix::fs::MetadataExt::ino(&fs::metadata("/proc/self/ns/pid")?);
     let mut desktop = None;
@@ -194,6 +194,7 @@ pub(super) fn run() -> Result<()> {
                     } if parent == console && session != console => {
                         desktop = Some(Desktop::open(
                             worker.take().context("missing worker channel")?,
+                            size,
                         )?);
                         Ok(Status::Connected { child: session })
                     }

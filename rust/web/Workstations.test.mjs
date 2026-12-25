@@ -437,6 +437,27 @@ test('Background games are off until chosen, survive a save and need isolated so
   assert.equal(saved({ enabled: true, port: 55421, background_games: 'yes' }).background_games, undefined);
 });
 
+test('Work has a resolution and a frame rate, 1080p60 until somebody chooses', () => {
+  const { normalizeStatus, cloneProvisioning, serializeProvisioning, provisioningEqual, workPicture } = workstations;
+  const saved = (picture) =>
+    normalizeStatus({
+      enabled: true,
+      provisioning: { enabled: true, port: 55421, ...(picture && { picture }) },
+      access: { revision: 1, profile: 'balanced', devices: [] },
+    }).provisioning;
+  const usual = saved();
+  assert.deepEqual(workPicture(usual), { height: 1080, fps: 60 });
+  assert.equal('picture' in serializeProvisioning(usual), false);
+  const large = saved({ height: 2160, fps: 120 });
+  assert.deepEqual(serializeProvisioning(cloneProvisioning(large)).picture, { height: 2160, fps: 120 });
+  assert.equal(provisioningEqual(large, usual), false);
+  assert.equal(provisioningEqual(saved({ height: 1080, fps: 60 }), usual), true);
+  assert.equal(saved({ height: 1080, fps: 144 }).picture, undefined);
+  assert.equal(saved({ fps: 60 }).picture, undefined);
+  // The size of the device's screen.
+  assert.deepEqual(serializeProvisioning(saved({ height: 0, fps: 60 })).picture, { height: 0, fps: 60 });
+});
+
 test('Background games show the PC owner who plays in the separate Windows session, and let them end it', () => {
   const panel = (raw) => {
     const status = workstations.normalizeStatus({

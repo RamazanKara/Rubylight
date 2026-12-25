@@ -3,6 +3,22 @@ use super::*;
 use nightjar_core::http::{ClientIdentity, PairResult};
 use std::{fs, path::Path};
 
+/// What Work itself has used in this private namespace, in ticks: the host, its worker, the X
+/// server and the window manager, without this client, the terminal and what runs in it.
+fn work_processor_time() -> u64 {
+    fs::read_dir("/proc")
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.file_name() != std::process::id().to_string().as_str())
+        .filter_map(|entry| fs::read_to_string(entry.path().join("stat")).ok())
+        .filter(|stat| !["(xterm)", "(yes)"].iter().any(|name| stat.contains(name)))
+        .filter_map(|stat| {
+            let mut fields = stat.rsplit_once(')')?.1.split(' ').skip(12);
+            Some(fields.next()?.parse::<u64>().ok()? + fields.next()?.parse::<u64>().ok()?)
+        })
+        .sum()
+}
+
 #[tokio::test]
 #[ignore = "requires tests/linux/work.sh and its private login"]
 async fn desktop() -> Result<()> {
@@ -46,7 +62,35 @@ async fn desktop() -> Result<()> {
     })
     .await;
 
+    // The height and the pictures a second, and for height 0 the device's screen.
+    let picture: Vec<u32> = std::env::var("RL_WORK_PICTURE")?
+        .split(' ')
+        .map(str::parse)
+        .collect::<Result<_, _>>()?;
     let live = Connection::dial(&ticket, &config(&client, &ticket))?;
+    let follows = client.workstation_status()?.capabilities.match_screen;
+    assert_eq!(follows, picture[0] == 0);
+    let wanted = if follows {
+        // As Nightjar does when it takes control.
+        let screen = (picture[2], picture[3]);
+        id += 1;
+        client.workstation_displays(&api::DisplaysRequest {
+            generation: ticket.generation,
+            attachment: ticket.attachment_token.clone(),
+            request_id: id,
+            operation: api::DisplaysOperation::MatchClient {
+                preferred: api::ClientDisplay {
+                    width: screen.0,
+                    height: screen.1,
+                    refresh_millihz: 60_000,
+                    hdr: false,
+                },
+            },
+        })?;
+        screen
+    } else {
+        (picture[0] / 9 * 16, picture[0])
+    };
     let mut desktop = Windows::<1>::shown_on(live).await;
     let route = desktop.bind_input(0).await;
     // Type "touch x" in xterm. Only the private desktop has this working directory.
@@ -65,6 +109,91 @@ async fn desktop() -> Result<()> {
         marker.is_file()
     })
     .await;
+
+    // The desktop opened at the chosen size, and a window that changes all the time is sent more
+    // often than 30 times a second.
+    let size = desktop.live.windows.snapshot().unwrap().surfaces[0].bounds;
+    println!("the desktop is {size:?}, asked for {picture:?}");
+    assert_eq!((size.width, size.height), wanted);
+    // One letter at a time: from the key to the picture that arrives with it.
+    let mut delays = vec![];
+    for _ in 0..30 {
+        // A cursor or a late picture must not count for the next letter.
+        let mut quiet = std::time::Instant::now();
+        let mut seen = desktop.frames[0];
+        while quiet.elapsed() < Duration::from_millis(80) {
+            desktop.event();
+            if desktop.frames[0] != seen {
+                (seen, quiet) = (desktop.frames[0], std::time::Instant::now());
+            }
+            tokio::time::sleep(Duration::from_micros(500)).await;
+        }
+        let pressed = std::time::Instant::now();
+        for down in [true, false] {
+            let live = &mut desktop.live;
+            let event = live.windows.queue_key(4, down).unwrap();
+            live.channels
+                .dispatch(&mut live.windows, &route, event)
+                .unwrap();
+        }
+        while desktop.frames[0] == seen && pressed.elapsed() < Duration::from_secs(2) {
+            desktop.event();
+            tokio::time::sleep(Duration::from_micros(500)).await;
+        }
+        delays.push(pressed.elapsed());
+    }
+    delays.sort();
+    println!(
+        "from a key to its picture: median {:?}, longest {:?}",
+        delays[delays.len() / 2],
+        delays[delays.len() - 1]
+    );
+    // Empty the line, then type "timeout 8 yes".
+    for (key, down) in [(224, true), (24, true), (24, false), (224, false)] {
+        let live = &mut desktop.live;
+        let event = live.windows.queue_key(key, down).unwrap();
+        live.channels
+            .dispatch(&mut live.windows, &route, event)
+            .unwrap();
+    }
+    for key in [23, 12, 16, 8, 18, 24, 23, 44, 37, 44, 28, 8, 22, 40] {
+        for down in [true, false] {
+            let live = &mut desktop.live;
+            let event = live.windows.queue_key(key, down).unwrap();
+            live.channels
+                .dispatch(&mut live.windows, &route, event)
+                .unwrap();
+        }
+    }
+    let started = std::time::Instant::now();
+    let load_before = work_processor_time();
+    let (mut arrived, mut seen) = (vec![], desktop.frames[0]);
+    while started.elapsed() < Duration::from_secs(6) {
+        desktop.event();
+        let now = started.elapsed();
+        if desktop.frames[0] != seen && now > Duration::from_secs(1) {
+            arrived.push(now);
+        }
+        seen = desktop.frames[0];
+        tokio::time::sleep(Duration::from_micros(500)).await;
+    }
+    let mut gaps: Vec<_> = arrived.windows(2).map(|two| two[1] - two[0]).collect();
+    gaps.sort();
+    let rate = arrived.len() as f64 / 5.;
+    let gap = |part: usize| gaps[(gaps.len() * part / 100).min(gaps.len() - 1)];
+    // The kernel counts 100 ticks a second, so this is percent of one core.
+    let load = (work_processor_time() - load_before) as f64 / started.elapsed().as_secs_f64();
+    println!("Work takes {load:.0} % of one core");
+    println!(
+        "{rate:.1} pictures a second, gaps: median {:?}, p95 {:?}, p99 {:?}, longest {:?}",
+        gap(50),
+        gap(95),
+        gap(99),
+        gap(100)
+    );
+    if picture[1] > 30 {
+        assert!(rate > 33., "{rate}");
+    }
 
     // Nobody uses the disposable desktop, so after ten seconds a lock is its own. It ends no
     // visit, and a device that left can come back while the PC is locked.

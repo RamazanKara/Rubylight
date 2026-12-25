@@ -96,12 +96,12 @@ fn inside_canonical(path: &Path, folder: &Path) -> bool {
 }
 /// How often Windows draws remote sessions, as the host sets it for the seconds in which it opens
 /// a hidden one (`butterpollo_session::workstation::session_rate`): the note, the key, the value's
-/// name and the host's number.
-const SESSION_RATE: (&str, &str, &str, u32) = (
+/// name and the host's numbers.
+const SESSION_RATE: (&str, &str, &str, [u32; 2]) = (
     "session-rate-recovery.json",
     "SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations",
     "DWMFRAMEINTERVAL",
-    17,
+    [17, 8],
 );
 /// A host that ended in those seconds puts the value back when it starts again, and now it won't.
 /// Without the host's note, or with another number, the value is somebody else's.
@@ -109,7 +109,9 @@ fn put_back_session_rate(root: HKEY, key: &str, profile: &Path) {
     let (note, _, name, ours) = SESSION_RATE;
     let note = profile.join(note);
     if note.is_file() {
-        if system::registry_dword(root, key, name, KEY_WOW64_64KEY) == Some(ours) {
+        if system::registry_dword(root, key, name, KEY_WOW64_64KEY)
+            .is_some_and(|number| ours.contains(&number))
+        {
             system::delete_value(root, key, name, KEY_WOW64_64KEY);
         }
         // Without the note nobody would know our value again after a power cut.

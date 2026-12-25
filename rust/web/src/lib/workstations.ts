@@ -299,8 +299,31 @@ export interface WorkstationProvisioning {
   shared_folders: WorkstationSharedFolder[];
   /** Games in a Windows session of their own. The host leaves it out while it is off. */
   background_games?: boolean;
+  /** Work's size and frame rate. Without it the host uses DEFAULT_WORK_PICTURE. */
+  picture?: WorkPicture;
   /** True when any host-returned application or shared folder ID exceeded 53-bit JS precision. */
   has_unsafe_ids?: boolean;
+}
+
+/** Work's picture at 16:9, or in the size of the device's screen where the height is MATCH_DEVICE. */
+export interface WorkPicture {
+  height: number;
+  fps: number;
+}
+
+export const MATCH_DEVICE = 0;
+export const WORK_HEIGHTS = [MATCH_DEVICE, 720, 1080, 1440, 2160];
+export const WORK_RATES = [30, 60, 120];
+/** The host's own default (`Picture` in rust/core/media-policy/src/workstation.rs). */
+export const DEFAULT_WORK_PICTURE: WorkPicture = { height: 1080, fps: 60 };
+
+export function workPicture(provisioning: Pick<WorkstationProvisioning, 'picture'>): WorkPicture {
+  return provisioning.picture ?? DEFAULT_WORK_PICTURE;
+}
+
+function isWorkPicture(value: unknown): value is WorkPicture {
+  const picture = value as Partial<WorkPicture> | null | undefined;
+  return WORK_HEIGHTS.includes(picture?.height ?? -1) && WORK_RATES.includes(picture?.fps ?? 0);
 }
 
 export interface HostPortReservations {
@@ -1853,6 +1876,7 @@ export function normalizeProvisioning(raw: unknown): WorkstationProvisioning | u
     applications,
     shared_folders,
     ...(entry.background_games === true ? { background_games: true } : {}),
+    ...(isWorkPicture(entry.picture) ? { picture: { height: entry.picture.height, fps: entry.picture.fps } } : {}),
     ...(hasUnsafeIds || entry.has_unsafe_ids === true ? { has_unsafe_ids: true } : {}),
   };
 }
@@ -1872,6 +1896,7 @@ export function cloneProvisioning(source?: WorkstationProvisioning | null): Work
     applications: base.applications.map((app) => ({ ...app })),
     shared_folders: base.shared_folders.map((folder) => ({ ...folder })),
     ...(base.background_games ? { background_games: true } : {}),
+    ...(base.picture ? { picture: { ...base.picture } } : {}),
     ...(base.has_unsafe_ids ? { has_unsafe_ids: true } : {}),
   };
 }
@@ -1901,6 +1926,7 @@ export function serializeProvisioning(draft: WorkstationProvisioning): Workstati
     })),
     // The game's sound needs the isolated output.
     ...(draft.background_games === true && draft.playback === true ? { background_games: true } : {}),
+    ...(draft.picture ? { picture: { height: draft.picture.height, fps: draft.picture.fps } } : {}),
   };
 }
 
@@ -1917,6 +1943,8 @@ export function provisioningEqual(a?: WorkstationProvisioning | null, b?: Workst
     left.playback !== right.playback ||
     left.microphone !== right.microphone ||
     left.background_games !== right.background_games ||
+    workPicture(left).height !== workPicture(right).height ||
+    workPicture(left).fps !== workPicture(right).fps ||
     left.presentation_default !== right.presentation_default ||
     left.applications.length !== right.applications.length ||
     left.shared_folders.length !== right.shared_folders.length

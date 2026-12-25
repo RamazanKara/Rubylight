@@ -258,7 +258,12 @@ fn open(
         whole_frames: slice_blocks == 0,
         colour: colour(stream),
         hdr: (stream.hdr && !stream.hlg()).then(|| static_metadata(device.hdr_metadata())),
-        preset: nvenc_preset,
+        // x264's usual choice here (`superfast`) takes longer than a picture lasts at 4K120.
+        preset: nvenc_preset.or_else(|| {
+            let pixels = u64::from(width) * u64::from(height) * u64::from(rate) / 1000;
+            (in_software && stream.codec == 0 && pixels > 3840 * 2160 * 60)
+                .then(|| "ultrafast".to_owned())
+        }),
         nvenc,
         // A constant rate pads still pictures to the full bitrate on AMD, and in AV1 the
         // padding hangs VCN 4. The peak stays the bitrate, so pictures keep their size.

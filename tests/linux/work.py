@@ -51,6 +51,7 @@ work = Path('/work/probe')
 profile(work / 'config', 48523, ['encoder=software'])
 (work / 'config/workstation.json').write_text(json.dumps(dict(
     enabled=True, port=55421, presentation_default='desktop',
+    picture=dict(zip(('height', 'fps'), map(int, os.environ['RL_WORK_PICTURE'].split()))),
     applications=[dict(id=1, name='Terminal', path='/usr/bin/xterm')])))
 web, log = 'https://127.0.0.1:48524', work / 'host.log'
 with log.open('wb') as out:
@@ -60,7 +61,7 @@ with log.open('wb') as out:
         assert run['host_pid'] == host.pid and run['host_started_unix_ms'] == probe_process_started_unix_ms(host.pid)
         wait_ready(host, web + '/api/csrf-token', log)
         pin = f'{secrets.randbelow(10000):04}'
-        with subprocess.Popen(['/test-client', '--ignored', '--exact', 'linux::desktop'],
+        with subprocess.Popen(['/test-client', '--ignored', '--exact', 'linux::desktop', '--nocapture'],
                               env=dict(os.environ, RL_WORK_PIN=pin), stdin=subprocess.PIPE) as client:
             owner = approve(48523, pin, threading.Event(), [])
             for _ in range(100):

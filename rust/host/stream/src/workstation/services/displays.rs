@@ -1,9 +1,11 @@
 //! Single-panel resize through the retained private desktop. The journal
 //! never names a console adapter, output, or raw display handle.
 use super::*;
+use butterpollo_media_policy::workstation::desktop_scale;
 use rubylight_native_api::workspace::{Display, Orientation};
 
-fn requested(current: &Topology, op: &wire::DisplaysOperation) -> Result<Topology> {
+/// `for_game`: a background game's desktop keeps its scale at every size.
+fn requested(current: &Topology, op: &wire::DisplaysOperation, for_game: bool) -> Result<Topology> {
     let all = current.displays();
     match op {
         wire::DisplaysOperation::Apply { displays, .. } => {
@@ -40,8 +42,21 @@ fn requested(current: &Topology, op: &wire::DisplaysOperation) -> Result<Topolog
                 );
             }
             let mut desired = *panel;
-            desired.width = preferred.width & !1;
-            desired.height = preferred.height;
+            let mut size = (preferred.width & !1, preferred.height);
+            if !for_game {
+                // Pictures have even edges. An odd one would be scaled by a line.
+                size.1 &= !1;
+            }
+            #[cfg(target_os = "linux")]
+            let size = workstation::identity::ChildDisplayPin::nearest(size);
+            // The scale fits the new size, unless somebody chose another one.
+            if cfg!(windows)
+                && !for_game
+                && u32::from(panel.scale_pct) == desktop_scale((panel.width, panel.height))
+            {
+                desired.scale_pct = desktop_scale(size) as u16;
+            }
+            (desired.width, desired.height) = size;
             desired.scale_pct = desired.scale_pct.clamp(100, 500);
             if !desired
                 .orientation
@@ -69,8 +84,8 @@ fn requested(current: &Topology, op: &wire::DisplaysOperation) -> Result<Topolog
         _ => Err(Unavailable),
     }
 }
-fn planned(current: &Topology, op: &wire::DisplaysOperation) -> Result<Topology> {
-    let desired = requested(current, op)?;
+fn planned(current: &Topology, op: &wire::DisplaysOperation, for_game: bool) -> Result<Topology> {
+    let desired = requested(current, op, for_game)?;
     #[cfg(target_os = "linux")]
     require(workstation::identity::ChildDisplayPin::supports(&desired))?;
     Ok(desired)
@@ -96,7 +111,7 @@ impl DesktopServices {
         before: &Topology,
         op: &wire::DisplaysOperation,
     ) -> Result<Vec<Mutation>> {
-        let after = planned(before, op)?;
+        let after = planned(before, op, self.for_game)?;
         Ok(if *before == after {
             vec![]
         } else {
@@ -123,7 +138,7 @@ impl DesktopServices {
         op: &wire::DisplaysOperation,
         allowed: &dyn Fn() -> bool,
     ) -> Result<()> {
-        let after = planned(before, op)?;
+        let after = planned(before, op, self.for_game)?;
         if before == &after {
             return Ok(());
         }
@@ -153,7 +168,8 @@ impl DesktopServices {
             expected_revision: 1,
             displays: desired,
         };
-        let after = planned(&before, &op).map_err(|_| anyhow::anyhow!("unknown display change"))?;
+        let after = planned(&before, &op, self.for_game)
+            .map_err(|_| anyhow::anyhow!("unknown display change"))?;
         ensure!(
             item.generation != 0
                 && before != after
@@ -216,6 +232,7 @@ mod tests {
                     expected_revision: 1,
                     displays: vec![target],
                 },
+                false,
             )
         };
         let next = Display {
@@ -304,6 +321,7 @@ mod tests {
                     hdr: true,
                 },
             },
+            false,
         )
         .unwrap();
         assert_eq!(after.displays().len(), 2);
@@ -328,8 +346,63 @@ mod tests {
                     hdr: false,
                 },
             },
+            false,
         )
         .unwrap();
         assert_eq!(clamped.displays()[0].scale_pct, 100);
+    }
+
+    #[test]
+    fn the_scale_follows_the_size_for_work_but_not_for_a_game_or_a_chosen_scale() {
+        let matched = |from: (u32, u32), scale_pct, to: (u32, u32), for_game| {
+            let before = Topology::new(&[Display {
+                id: 1,
+                x: 0,
+                y: 0,
+                width: from.0,
+                height: from.1,
+                scale_pct,
+                orientation: Orientation::Landscape,
+                primary: true,
+            }])
+            .unwrap();
+            let after = requested(
+                &before,
+                &wire::DisplaysOperation::MatchClient {
+                    preferred: rubylight_native_api::workstation::ClientDisplay {
+                        width: to.0,
+                        height: to.1,
+                        refresh_millihz: 60_000,
+                        hdr: false,
+                    },
+                },
+                for_game,
+            )
+            .unwrap();
+            let [panel] = after.displays() else {
+                panic!("one panel");
+            };
+            let height = if for_game && cfg!(windows) {
+                to.1
+            } else {
+                to.1 & !1
+            };
+            assert_eq!((panel.width, panel.height), (to.0, height));
+            panel.scale_pct
+        };
+        let (hd, uhd) = ((1920, 1080), (3840, 2160));
+        // Linux draws its desktop at 100 % always.
+        let large = if cfg!(windows) { 200 } else { 100 };
+        assert_eq!(matched(hd, 100, uhd, false), large);
+        if cfg!(windows) {
+            assert_eq!(matched(uhd, 200, hd, false), 100);
+        }
+        assert_eq!(matched(hd, 150, uhd, false), 150);
+        // A phone without its bars can have an odd height.
+        assert_eq!(matched(uhd, 150, (1080, 2337), false), 150);
+        assert_eq!(matched(uhd, 100, (1080, 2337), true), 100);
+        for size in [(2560, 1440), uhd] {
+            assert_eq!(matched((1280, 720), 100, size, true), 100);
+        }
     }
 }

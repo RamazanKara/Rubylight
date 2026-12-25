@@ -6,28 +6,23 @@
 //! Drivers before 8.1.4 used the card's copy engine, which is made for transfers over the bus and not
 //! within the card's memory.
 //!
-//! Automatic goes by the card's maker ([`Card::automatic`]):
-//!
-//! - NVIDIA and AMD: D3D12, on every graphics card. Measured on an RX 7900 XT.
-//! - Radeon RX 9000 (RDNA 4): only with a driver that copies on a compute queue. The copy engine is
-//!   far slower there in 4K HDR. Two owners of an RX 9070 XT compared: 18 instead of 5 ms for a
-//!   picture (issue #256), and 28 to 59 instead of 0.3 ms for the median copy on the desktop
-//!   (issue #370). Both are figures of the copy engine; none exist for the compute queue.
-//! - Radeon graphics built into the processor: D3D11.
-//! - Intel and all others: D3D11. No figures exist for them.
+//! Automatic is D3D12 on every graphics card, built into the processor or not, as long as the driver
+//! copies on the compute queue. Beside a game that fills the card, a 4K HDR copy took 0.3 ms on an
+//! RX 7900 XT and 2.6 ms on a Radeon 780M, where D3D11's took 34 ms. The copy engine of older drivers
+//! needed 28 to 59 ms on an RX 9070 XT (issues #256 and #370), so Automatic never uses that.
 //!
 //! A card that turns out to copy slowly with D3D12 goes back to D3D11 by itself
 //! ([`Trouble::SlowCopies`]): the driver says how long the card worked on a copy, which stays short
 //! beside a full card (`display_copy_times::SlowCopies`).
 //!
-//! Automatic also stays on D3D11 wherever something is not certain. On uses D3D12 on any card. The
-//! choice is made when a display is created. A display that fails with D3D12 is created again on D3D11
+//! Automatic stays on D3D11 where Windows or the driver is too old, or no card is known. The choice is
+//! made when a display is created. A display that fails with D3D12 is created again on D3D11
 //! and stays there until the host restarts ([`Ledger`]).
 //!
 //! The copy's GPU priority is chosen with it ([`CopyPriority`]): the driver always copies first on
 //! AMD, and on NVIDIA when the host asks for it.
 
-use crate::encoder_gpu::{AMD_VENDOR, is_amd_or_nvidia, is_nvidia};
+use crate::encoder_gpu::is_nvidia;
 use butterpollo_config::config::Config;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -48,30 +43,12 @@ const SOON: Duration = Duration::from_secs(10 * 60);
 /// was kept in the graphics driver does it seconds later.
 const SAME_LOSS: Duration = Duration::from_secs(10);
 
-/// PCI device IDs of RDNA 4: Navi 48 (0x7550 and 0x7551: RX 9070, Radeon AI PRO R9700 and R9600D) and Navi 44
-/// (0x7590: RX 9060). The PCI ID database has no other chip in between; AMD's next one starts at
-/// 0x75a0.
-const RDNA4: std::ops::RangeInclusive<u32> = 0x7550..=0x759f;
-
 /// A graphics card as Windows lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Card {
     pub name: String,
     pub vendor: u32,
-    pub device: u32,
-    /// A Radeon built into the processor, also where Windows does not say. Not asked for others.
-    pub integrated: bool,
     pub luid: (u32, i32),
-}
-impl Card {
-    /// Whether Automatic uses D3D12 on this card, by its PCI IDs and never by its name. `compute`:
-    /// the driver copies on a compute queue.
-    pub fn automatic(&self, compute: bool) -> bool {
-        is_amd_or_nvidia(self.vendor) && !self.integrated && (compute || !self.rdna4())
-    }
-    fn rdna4(&self) -> bool {
-        self.vendor == AMD_VENDOR && RDNA4.contains(&self.device)
-    }
 }
 
 /// The card that will render a virtual display: the only one in the PC, or the one the display
@@ -171,8 +148,6 @@ pub enum Trouble {
     CopyTimeout,
     /// The graphics device was lost twice.
     DeviceLost,
-    /// Windows renders the display on another card than the one Automatic decided for.
-    OtherCard,
     /// The card worked far too long on every copy, for seconds.
     SlowCopies,
 }
@@ -189,9 +164,6 @@ impl Trouble {
             Self::DeviceLost => {
                 "The graphics card was reset twice while the virtual display used D3D12, so the display uses D3D11 until Rubylight restarts. If this happens again, set D3D12 for virtual displays to Off."
             }
-            Self::OtherCard => {
-                "Windows draws the virtual display on another graphics card than expected, so the display uses D3D11 until Rubylight restarts. Choose the card under Graphics card."
-            }
             Self::SlowCopies => {
                 "This graphics card copies the virtual display's picture too slowly with D3D12, so the display uses D3D11 until Rubylight restarts. To keep it that way, set D3D12 for virtual displays to Off."
             }
@@ -204,16 +176,11 @@ impl Trouble {
 pub enum Why {
     SetOn,
     SetOff,
-    /// Automatic uses D3D12 on this card.
-    ForCard(String),
-    /// Automatic keeps this card on D3D11.
-    NotForCard(String),
-    /// Automatic keeps Radeon graphics built into the processor on D3D11.
-    BuiltIn(String),
-    /// Automatic keeps a Radeon RX 9000 on D3D11 with a driver that has only the copy engine.
-    CopyEngineOnly(String),
+    Automatic,
+    /// Windows lists no graphics card.
     UnknownCard,
     OldWindows,
+    /// The installed display driver has no D3D12, or for Automatic only the copy engine's.
     Driver,
     Trouble(Trouble),
 }
@@ -242,10 +209,7 @@ impl Decision {
         match &self.why {
             Why::SetOn => "The virtual display uses D3D12 because it is set to On.".into(),
             Why::SetOff => "The virtual display uses D3D11 because D3D12 is set to Off.".into(),
-            Why::ForCard(gpu) => format!("The virtual display uses D3D12: Automatic turns it on for this graphics card ({gpu})."),
-            Why::NotForCard(gpu) => format!("The virtual display uses D3D11: Automatic turns D3D12 on for NVIDIA and Radeon cards only, and this PC draws it on {gpu}."),
-            Why::BuiltIn(gpu) => format!("The virtual display uses D3D11: Automatic leaves D3D12 off for Radeon graphics built into the processor, and this PC draws it on {gpu}."),
-            Why::CopyEngineOnly(gpu) => format!("The virtual display uses D3D11: the installed display driver is too old to use D3D12 on Radeon RX 9000 cards, and this PC draws it on {gpu}."),
+            Why::Automatic => "The virtual display uses D3D12: Automatic turns it on for every graphics card.".into(),
             Why::UnknownCard => "The virtual display uses D3D11: it is not certain which graphics card draws it. Choose one under Graphics card.".into(),
             Why::OldWindows => "The virtual display uses D3D11: D3D12 needs Windows 11 24H2 or later here.".into(),
             Why::Driver => "The virtual display uses D3D11: the installed display driver does not offer D3D12 on this PC.".into(),
@@ -256,20 +220,20 @@ impl Decision {
 
 /// What the PC can do.
 #[derive(Clone, Copy, Debug)]
-pub struct Pc<'a> {
+pub struct Pc {
     /// The Windows build; None when it could not be read.
     pub build: Option<u32>,
     /// The installed display driver offers D3D12, which it asks Windows for.
     pub driver: bool,
     /// The driver copies D3D12 pictures on a compute queue, not on the copy engine.
     pub compute: bool,
-    /// The card that will render the display ([`rendering`]).
-    pub card: Option<&'a Card>,
+    /// Windows lists a graphics card.
+    pub card: bool,
 }
 
 /// The swap chain for a display about to be created. A person's choice wins wherever the PC can
-/// honour it. Automatic turns D3D12 on only when everything about the PC is known.
-pub fn decide(choice: Choice, pc: Pc<'_>, trouble: Option<Trouble>) -> Decision {
+/// honour it.
+pub fn decide(choice: Choice, pc: Pc, trouble: Option<Trouble>) -> Decision {
     let old = |unknown| pc.build.map_or(unknown, |build| build < FIRST_BUILD);
     let why = match (choice, trouble) {
         (Choice::Off, _) => Why::SetOff,
@@ -278,16 +242,12 @@ pub fn decide(choice: Choice, pc: Pc<'_>, trouble: Option<Trouble>) -> Decision 
         (_, None) if !pc.driver => Why::Driver,
         (Choice::On, None) => Why::SetOn,
         (Choice::Automatic, None) if old(true) => Why::OldWindows,
-        (Choice::Automatic, None) => match pc.card {
-            Some(card) if card.automatic(pc.compute) => Why::ForCard(card.name.clone()),
-            Some(card) if card.integrated => Why::BuiltIn(card.name.clone()),
-            Some(card) if card.rdna4() => Why::CopyEngineOnly(card.name.clone()),
-            Some(card) => Why::NotForCard(card.name.clone()),
-            None => Why::UnknownCard,
-        },
+        (Choice::Automatic, None) if !pc.compute => Why::Driver,
+        (Choice::Automatic, None) if !pc.card => Why::UnknownCard,
+        (Choice::Automatic, None) => Why::Automatic,
     };
     Decision {
-        d3d12: matches!(why, Why::SetOn | Why::ForCard(_)),
+        d3d12: matches!(why, Why::SetOn | Why::Automatic),
         why,
         priority: CopyPriority::Normal,
     }
@@ -303,8 +263,6 @@ pub struct Sight {
     pub drawn: bool,
     /// The swap chain refused the driver's D3D12 queue. Windows then hands out another one at once.
     pub refused: bool,
-    /// As [`Pc::compute`].
-    pub compute: bool,
     pub pictures: u64,
 }
 
@@ -315,7 +273,6 @@ pub struct Sight {
 /// only while Windows draws, or after a refusal that no new swap chain followed.
 #[derive(Debug, Default)]
 pub struct FirstPicture {
-    card_seen: bool,
     since: Option<Instant>,
     done: bool,
 }
@@ -331,26 +288,10 @@ impl FirstPicture {
     pub fn waiting(&self) -> bool {
         !self.done
     }
-    /// The display as it is `now`. `cards` lists the PC's cards, and is empty when they could not
-    /// be listed.
-    pub fn see(
-        &mut self,
-        why: &Why,
-        sight: Sight,
-        cards: impl FnOnce() -> Vec<Card>,
-        now: Instant,
-    ) -> Option<Trouble> {
+    /// The display as it is `now`.
+    pub fn see(&mut self, sight: Sight, now: Instant) -> Option<Trouble> {
         if self.done || sight.renders == (0, 0) {
             return None;
-        }
-        let by_card = matches!(why, Why::ForCard(_));
-        if !std::mem::replace(&mut self.card_seen, true) && by_card {
-            let cards = cards();
-            let known = |card: &Card| card.luid == sight.renders && card.automatic(sight.compute);
-            if !cards.is_empty() && !cards.iter().any(known) {
-                self.done = true;
-                return Some(Trouble::OtherCard);
-            }
         }
         if sight.pictures > 0 {
             self.done = true;

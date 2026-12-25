@@ -8,18 +8,18 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 ## New in 8.1.4
 
-**The picture of virtual displays takes a faster way through Radeon and NVIDIA cards. The console is calmer and shows only the settings that do something, and controllers come back sooner when their driver restarts.** It works with the Nightjar you have.
+**The picture of virtual displays takes a faster way through your graphics card. The console is calmer and shows only the settings that do something, and controllers come back sooner when their driver restarts.** It works with the Nightjar you have.
 
 #### Thank you!
 
-- **@digitalrelicFM** sent the log that showed why 4K HDR stuttered on Radeon RX 9000 cards ([#370](https://github.com/RamazanKara/Rubylight/issues/370)). It led us to the faster way that every Radeon and NVIDIA card now gets.
+- **@digitalrelicFM** sent the log that showed why 4K HDR stuttered on Radeon RX 9000 cards ([#370](https://github.com/RamazanKara/Rubylight/issues/370)). It led us to the faster way that every graphics card now gets.
 - **@VirtualGIT20** recorded the same game in 8.0.2 and in 8.1.3 and compared them picture by picture ([#144](https://github.com/RamazanKara/Rubylight/issues/144)). We tested the new way at 480 Hz because of it.
 
 Found something yourself? [Tell us](https://github.com/RamazanKara/Rubylight/issues/new/choose), the next version may well have your name in it.
 
 #### What's new
 
-- **A faster way for the picture.** On Windows 11 24H2 or later, a virtual display now sends its picture through the graphics card's compute queue: beside your game, not behind it. In our measurements each 4K HDR picture was ready 0.6 to 1.3 ms sooner than in 8.1.3. It is on by itself on Radeon and NVIDIA cards; Radeon graphics built into the processor keep the way they have. Should a card ever be slow with it, Rubylight goes back to the earlier way by itself and tells you.
+- **A faster way for the picture.** On Windows 11 24H2 or later, a virtual display now sends its picture through the graphics card's compute queue: beside your game, not behind it. In our measurements each 4K HDR picture was ready 0.6 to 1.3 ms sooner than in 8.1.3. With graphics built into the processor, copying one took about 3 ms instead of 34 while a game used all of it. It is on by itself with every graphics card, also one built into the processor. Should a card ever be slow with it, Rubylight goes back to the earlier way by itself and tells you.
 - **Settings show only what does something.** Encoder, touch, sound and controller settings appear with the choice they belong to and leave with it. Your values are kept, and search still finds every setting. Capture method lists only what your PC can run.
 - **A calmer console.** Dialogs, notices and folded sections open and close smoothly. Buttons answer the moment you press them and keep their size while they work.
 

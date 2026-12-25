@@ -427,8 +427,8 @@ fn hardware_inventory(
     #[cfg(windows)]
     if let (Some(driver), Ok(gpus)) = (virtual_display["d3d12_swap_chain"].as_bool(), &gpus) {
         let compute = virtual_display["compute_copy"] == true;
-        let note =
-            butterpollo_stream::win_bridge::automatic_swap_chain(&config, gpus, driver, compute);
+        let card = !gpus.is_empty();
+        let note = butterpollo_stream::win_bridge::automatic_swap_chain(card, driver, compute);
         virtual_display["d3d12"] = json!({ "note": note });
     }
     let lan_addresses = butterpollo_stream::network::device_addresses(&config).unwrap_or_default();

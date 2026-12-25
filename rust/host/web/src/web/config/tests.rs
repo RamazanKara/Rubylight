@@ -54,26 +54,6 @@ fn integrated_display() -> Vec<Display> {
     }]
 }
 
-/// The console asks what Automatic would do with a virtual display. Nothing streams then, so Home
-/// must not say that streams come from another graphics card than Windows' first.
-#[test]
-#[cfg(windows)]
-fn opening_the_settings_is_no_stream_from_another_card() {
-    use butterpollo_win_graphics::capture::{automatic_switch, render_gpu};
-    let gpus = hybrid_gpus();
-    let before = automatic_switch();
-    let config = Config::parse("").unwrap();
-    let note = butterpollo_stream::win_bridge::automatic_swap_chain(&config, &gpus, true, true);
-    assert!(!note.is_empty());
-    assert_eq!(automatic_switch(), before);
-    // With these two cards a display that is created does leave the note.
-    render_gpu(&gpus, "", "").unwrap();
-    assert_eq!(
-        automatic_switch().as_deref(),
-        Some("AMD Radeon RX 7600M XT")
-    );
-}
-
 #[test]
 fn metadata_lists_render_only_gpus_independently_of_display_adapters() {
     let fixture = Fixture::new();

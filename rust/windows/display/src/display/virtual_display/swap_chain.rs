@@ -56,9 +56,8 @@ pub struct SwapChainOptions {
     pub cards: CardList,
 }
 
-/// The swap chain Automatic chooses on this PC, for the settings page: `card` is the one a
-/// display would render on.
-pub fn automatic_swap_chain(driver: bool, compute: bool, card: Option<&Card>) -> Decision {
+/// The swap chain Automatic chooses on this PC, for the settings page.
+pub fn automatic_swap_chain(card: bool, driver: bool, compute: bool) -> Decision {
     let pc = Pc {
         build: windows_build(),
         driver,
@@ -89,17 +88,20 @@ impl SwapChain {
             build: windows_build(),
             driver: driver.supports_d3d12_swap_chain(),
             compute: driver.copies_on_compute(),
-            card: rendering(&cards, adapter.map(|adapter| adapter.luid)),
+            card: !cards.is_empty(),
         };
+        let card = rendering(&cards, adapter.map(|adapter| adapter.luid));
         let (trouble, lowered) = {
             let ledger = crate::lock_unpoisoned(&LEDGER);
-            let card = pc.card.map(|card| card.luid);
-            (ledger.trouble(id, card), ledger.lowered())
+            (
+                ledger.trouble(id, card.map(|card| card.luid)),
+                ledger.lowered(),
+            )
         };
         let priority = CopyPriority::choose(
             options.swap_chain.raise_copies,
             driver.knows_copy_priority(),
-            pc.card,
+            card,
             &cards,
             lowered,
         );
@@ -149,16 +151,9 @@ impl VirtualDisplay {
                 renders: (status.render_luid_low, status.render_luid_high),
                 drawn: status.flags & MONITOR_SWAP_CHAIN != 0,
                 refused: rubylight_vdd::d3d12_refused(status.target_id, chosen),
-                compute: self.driver.copies_on_compute(),
                 pictures: status.frames_acquired,
             };
-            let trouble = self.swap_chain.first.see(
-                &self.swap_chain.decision.why,
-                sight,
-                || (self.options.swap_chain.cards.0)(),
-                Instant::now(),
-            );
-            if let Some(trouble) = trouble {
+            if let Some(trouble) = self.swap_chain.first.see(sight, Instant::now()) {
                 crate::lock_unpoisoned(&LEDGER).failed(self.id, trouble);
             }
         }

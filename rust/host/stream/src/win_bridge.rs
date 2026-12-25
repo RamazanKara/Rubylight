@@ -3,7 +3,7 @@ use anyhow::Result;
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::{WarningSink, rtsp::Negotiated};
 #[cfg(windows)]
-use butterpollo_media_policy::{display_swap_chain, encoder_gpu::AMD_VENDOR};
+use butterpollo_media_policy::display_swap_chain;
 use butterpollo_session::{session::Warnings, state::recovery};
 use butterpollo_win_display::{
     display::{self, RenderAdapter},
@@ -188,23 +188,11 @@ pub(crate) fn configured_render_adapter(config: &Config) -> Option<RenderAdapter
     display::configured_render_adapter_with(config, render_adapter)
 }
 
-/// Whether a GPU is built into the processor; also when Windows does not say, for then the swap chain
-/// stays the one every card can do.
-#[cfg(windows)]
-fn built_in(gpus: &[capture::Gpu], gpu: &capture::Gpu) -> bool {
-    capture::integrated(gpus, gpu).unwrap_or_else(|error| {
-        tracing::warn!(gpu = %gpu.name, error = %format!("{error:#}"), "Windows does not say whether this GPU is built into the processor; taking it for one that is");
-        true
-    })
-}
-
 #[cfg(windows)]
 fn cards(gpus: &[capture::Gpu]) -> Vec<display_swap_chain::Card> {
     let card = |gpu: &capture::Gpu| display_swap_chain::Card {
         name: gpu.name.clone(),
         vendor: gpu.vendor,
-        device: gpu.device,
-        integrated: gpu.vendor == AMD_VENDOR && built_in(gpus, gpu),
         luid: gpu.luid,
     };
     gpus.iter().map(card).collect()
@@ -226,20 +214,12 @@ pub(crate) fn swap_chain_options(config: &Config) -> display::SwapChainOptions {
     }
 }
 
-/// What Automatic does with a virtual display on this PC, for the settings page: `driver` is
-/// whether the display driver offers D3D12, `compute` whether it then copies on a compute queue.
+/// What Automatic does with a virtual display on this PC, for the settings page: `card` is whether
+/// Windows lists a graphics card, `driver` whether the display driver offers D3D12, `compute`
+/// whether it then copies on a compute queue.
 #[cfg(windows)]
-pub fn automatic_swap_chain(
-    config: &Config,
-    gpus: &[capture::Gpu],
-    driver: bool,
-    compute: bool,
-) -> String {
-    let [name, pnp_id] = ["adapter_name", "adapter_pnp_id"].map(|key| config.get(key, ""));
-    let pinned = capture::asked_render_gpu(gpus, name, pnp_id).ok().flatten();
-    let cards = cards(gpus);
-    let card = display_swap_chain::rendering(&cards, pinned.map(|gpu| gpu.luid));
-    display::automatic_swap_chain(driver, compute, card).sentence()
+pub fn automatic_swap_chain(card: bool, driver: bool, compute: bool) -> String {
+    display::automatic_swap_chain(card, driver, compute).sentence()
 }
 
 /// The console warning a chosen GPU that is gone after a driver restart sets.

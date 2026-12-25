@@ -65,7 +65,7 @@ export const settings: Setting[] = [
     key: 'virtual_display_d3d12',
     label: 'D3D12 for virtual displays',
     description: 'Keeps a stream smoother while a game uses the whole graphics card. Leave it on Automatic unless streams with a virtual display stutter or stay black.',
-    details: 'Automatic turns it on for NVIDIA and Radeon cards. It uses D3D11 with every other card and with Radeon graphics built into the processor. Off always uses D3D11: try it if 4K HDR feels slower. Needs Windows 11 24H2 or later, and a change applies when the next virtual display is created. If a display fails with it, or the card copies its picture too slowly, Rubylight goes back to D3D11 until it restarts.',
+    details: 'Automatic turns it on for every graphics card. Off always uses D3D11: try it if 4K HDR feels slower. Needs Windows 11 24H2 or later, and a change applies when the next virtual display is created. If a display fails with it, or the card copies its picture too slowly, Rubylight goes back to D3D11 until it restarts.',
     category: 'display',
     group: 'Streamed display',
     control: { kind: 'select', options: [{ value: 'auto', label: 'Automatic' }, { value: 'enabled', label: 'On' }, { value: 'disabled', label: 'Off' }] },

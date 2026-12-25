@@ -154,7 +154,7 @@ fn the_swap_chain_is_a_note_and_going_back_to_d3d11_a_warning() {
     assert!(first.notes().is_empty(), "a physical display has none");
     let automatic = Decision {
         d3d12: true,
-        why: Why::ForCard("AMD Radeon RX 7900 XT".into()),
+        why: Why::Automatic,
         priority: CopyPriority::Normal,
     };
     report.swap_chain(Some(automatic.clone()));

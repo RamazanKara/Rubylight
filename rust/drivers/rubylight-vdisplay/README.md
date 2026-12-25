@@ -129,8 +129,8 @@ IddCx 1.11 stub (`fetch-iddcx.ps1`, pinned WDK `10.0.28000.2526`) and probes
   process ends (`raises` in `driver/src/direct_3d_device.rs`). `RLVD_NO_RT_GPU` turns all of it off,
   on AMD too. In both cases the driver no longer reports `CAP_COPY_PRIORITY`, so the host knows. Other makes always copy at normal priority.
 - **Opt-in D3D12 (Windows 11 24H2+, IddCx 1.11):** enabled per monitor when the host passes
-  `ADD_FLAG_D3D12` (`virtual_display_d3d12`, which on Automatic turns it on for NVIDIA and AMD cards,
-  not for AMD graphics built into the processor: `rust/core/media-policy/src/display_swap_chain.rs`),
+  `ADD_FLAG_D3D12` (`virtual_display_d3d12`, which on Automatic turns it on for every card:
+  `rust/core/media-policy/src/display_swap_chain.rs`),
   or globally via `RLVD_FORCE_D3D12=1`, unless `RLVD_FORCE_D3D11=1` is set. A monitor keeps its path
   for as long as it exists: to change it, the host removes the monitor and adds it again. The driver
   acquires D3D12 swap-chain buffers via `IddCxSwapChainReleaseAndAcquireBuffer2` and copies them into

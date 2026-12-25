@@ -363,12 +363,6 @@ pub(super) fn pinned_choice(
     }
     named_choice(gpus, pinned, adapter_name, pnp_id)
 }
-/// [`pinned_choice`] for a question of the console, with no stream or display behind it: nothing
-/// is noted for [`automatic_switch`] and nothing logged.
-pub(super) fn asked_choice(gpus: &[Gpu], adapter_name: &str, pnp_id: &str) -> (String, String) {
-    let pinned = automatic_pin(gpus, None, adapter_name, pnp_id);
-    named_choice(gpus, pinned, adapter_name, pnp_id)
-}
 /// The GPU Automatic pins, by its place in `gpus`; None with a GPU chosen under Graphics card and
 /// where Automatic leaves the choice to Windows.
 fn automatic_pin(

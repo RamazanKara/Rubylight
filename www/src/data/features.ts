@@ -23,7 +23,7 @@ export const areas = [
     id: 'picture',
     name: { en: 'Picture', de: 'Bild' },
     lead: { en: 'As sharp and as smooth as your screen can show it.', de: 'So scharf und flüssig, wie dein Bildschirm es zeigen kann.' },
-    best: ['hdr', 'own-screen', 'frame-warp', 'monitors-back', 'refresh-rate'],
+    best: ['hdr', 'own-screen', 'frame-warp', 'device-frames', 'refresh-rate'],
   },
   {
     id: 'sound',
@@ -185,6 +185,18 @@ export const features: Feature[] = [
     },
     on: [...both, 'ios', 'appletv'],
     guide: 'nightjar/video-and-latency/#frame-warp',
+  },
+  {
+    id: 'device-frames',
+    area: 'picture',
+    name: { en: '60 fps, smoother on 120 Hz', de: '60 fps, flüssiger auf 120 Hz' },
+    text: {
+      en: 'Nightjar predicts how the picture moves on and fills your screen’s spare refreshes with it. It works with every game and never waits for the next picture.',
+      de: 'Nightjar sagt voraus, wie sich das Bild weiterbewegt, und füllt damit die freien Bildwechsel deines Bildschirms. Das geht mit jedem Spiel und wartet nie auf das nächste Bild.',
+    },
+    on: [...both, 'ios', 'appletv'],
+    guide: 'nightjar/video-and-latency/#frame-generation-on-this-device',
+    since: '8.1',
   },
   {
     id: 'real-vrr',

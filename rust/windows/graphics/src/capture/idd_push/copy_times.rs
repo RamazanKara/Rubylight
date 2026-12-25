@@ -14,7 +14,7 @@
 
 use super::{Fences, frame_ring::qpc_micros, qpc_frequency, qpc_now};
 use butterpollo_media_policy::{
-    display_copy_times::{CopyTimes, EVERY, LONGEST, REPORT, SLOW, SlowCopies},
+    display_copy_times::{CopyTimes, EVERY, LONGEST, REPORT, SlowCopies, slow},
     display_swap_chain::path,
     drawing_wait::Drawn,
 };
@@ -68,6 +68,15 @@ pub(super) struct Shape {
     pub(super) height: u32,
     /// The `DXGI_FORMAT`.
     pub(super) format: u32,
+}
+impl Shape {
+    fn bytes(self) -> u64 {
+        let pixel = match ring::Format::from_wire(self.format) {
+            Some(ring::Format::Rgba16F) => 8,
+            _ => 4,
+        };
+        u64::from(self.width) * u64::from(self.height) * pixel
+    }
 }
 impl std::fmt::Display for Shape {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -131,14 +140,15 @@ impl Sampler {
             return None;
         }
         self.due = now + EVERY;
+        let limit = slow(shape.bytes());
         if let Some(run) = run
-            && let Some(typical) = self.slow.see(run.count, worked(run))
+            && let Some(typical) = self.slow.see(run.count, worked(run), limit)
         {
             self.too_slow = true;
             tracing::warn!(
                 queue = ?run.queue,
                 card_worked_ms = typical.as_secs_f64() * 1000.,
-                limit_ms = SLOW.as_millis() as u64,
+                limit_ms = limit.as_millis() as u64,
                 picture = %shape,
                 "this graphics card copies the virtual display's pictures far too slowly with D3D12; the display goes back to D3D11"
             );

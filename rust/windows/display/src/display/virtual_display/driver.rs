@@ -154,7 +154,7 @@ pub struct VirtualOptions {
     /// which disables every physical monitor immediately afterward.
     pub skip_hotplug_settle: bool,
     /// What chooses between the D3D11 swap chain and the Windows 11 24H2+ IddCx
-    /// 1.11 D3D12 copy queue (`ADD_FLAG_D3D12`).
+    /// 1.11 D3D12 one (`ADD_FLAG_D3D12`).
     pub swap_chain: super::SwapChainOptions,
     /// Both screens of a foldable whose stream this display serves. Created at one of them, it
     /// lists the other size too, if the driver can ([`rubylight_vdd::second_size_supported`]).

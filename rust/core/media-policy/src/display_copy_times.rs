@@ -18,9 +18,16 @@ pub const LONGEST: Duration = Duration::from_millis(250);
 /// How often the log hears about it, besides the end of the capture.
 pub const REPORT: Duration = Duration::from_secs(30);
 
-/// A copy that keeps the card itself busy for longer than this is far too slow. A 4K HDR picture is
-/// 64 MB.
-pub const SLOW: Duration = Duration::from_millis(8);
+/// A copy that keeps the card itself busy for longer than this is far too slow, up to a 4K HDR
+/// picture ([`slow`]). Graphics built into a processor need about 2 ms for one.
+const SLOW: Duration = Duration::from_millis(8);
+const UP_TO_BYTES: u64 = 3840 * 2160 * 8;
+/// The same for a picture of `bytes`. A larger one gets as much more time as it is larger: 8K HDR on
+/// graphics built into a processor is slow, and D3D11 would copy it no faster.
+pub fn slow(bytes: u64) -> Duration {
+    SLOW.mul_f64((bytes as f64 / UP_TO_BYTES as f64).max(1.))
+}
+
 /// The first copies of a display can take most of a second on a card that copies normally afterwards.
 const FIRST: usize = 8;
 /// So many copies are looked at together, one each [`EVERY`] at most: five seconds.
@@ -38,9 +45,9 @@ pub struct SlowCopies {
     said: bool,
 }
 impl SlowCopies {
-    /// The driver's newest finished copy is number `count`, and the card worked on it for `ran`. Says
-    /// once that this card is too slow, with the middle of its last copies.
-    pub fn see(&mut self, count: u32, ran: Duration) -> Option<Duration> {
+    /// The driver's newest finished copy is number `count`, and the card worked on it for `ran`, where
+    /// more than `limit` is too slow. Says once that this card is, with the middle of its last copies.
+    pub fn see(&mut self, count: u32, ran: Duration, limit: Duration) -> Option<Duration> {
         if self.said || self.last.replace(count) == Some(count) {
             return None;
         }
@@ -52,7 +59,7 @@ impl SlowCopies {
             self.window.pop_front();
         }
         self.window.push_back(ran);
-        let slow = self.window.iter().filter(|ran| **ran > SLOW).count();
+        let slow = self.window.iter().filter(|ran| **ran > limit).count();
         if self.window.len() < WINDOW || slow < MANY {
             return None;
         }
@@ -171,7 +178,7 @@ mod tests {
         let mut slow = SlowCopies::default();
         let see = |(index, ms): (usize, f64)| {
             let ran = Duration::from_secs_f64(ms / 1000.);
-            slow.see(index as u32, ran).map(|_| index + 1)
+            slow.see(index as u32, ran, SLOW).map(|_| index + 1)
         };
         millis.into_iter().enumerate().filter_map(see).collect()
     }
@@ -205,11 +212,18 @@ mod tests {
     }
 
     #[test]
+    fn a_larger_picture_may_take_longer() {
+        assert_eq!(slow(2560 * 1440 * 4), SLOW);
+        assert_eq!(slow(3840 * 2160 * 8), SLOW);
+        assert_eq!(slow(7680 * 4320 * 8), 4 * SLOW);
+    }
+
+    #[test]
     fn a_copy_that_stays_the_newest_counts_once() {
         let mut slow = SlowCopies::default();
         // A desktop on which nothing moves.
         for _ in 0..500 {
-            assert_eq!(slow.see(7, Duration::from_millis(50)), None);
+            assert_eq!(slow.see(7, Duration::from_millis(50), SLOW), None);
         }
     }
 }

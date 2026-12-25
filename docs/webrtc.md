@@ -81,7 +81,7 @@ The browser keeps its device ID and secret in its site data (`localStorage`), ne
 - The switch shows only where the browser offers WebGPU on a graphics card and can hand it video frames. Elsewhere nothing changes.
 - A picture shown smaller than it is stays the browser's own, as in a small window.
 - The normal video plays on underneath. If the graphics card is too slow for a few seconds or WebGPU fails, the page goes back to it, says so and switches it off for this visit.
-- The larger picture appeared in the same screen refresh as the video under it in 97 of 100 refreshes we compared, and one or two later in the rest. As many pictures reached the screen as without it, to within 2 in 100, in 1080p streams at 60 and 120 fps.
+- The larger picture appeared in the same screen refresh as the video under it in 97 of 100 refreshes we compared, and one or two later in the rest. In 1080p streams at 60 and 120 fps, as many pictures reached the screen as without it, to within 2 in 100. A weaker graphics card may lose more.
 - It works on SDR pictures, which is all these pages ask the PC for.
 
 ### Guests

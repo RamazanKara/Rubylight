@@ -209,6 +209,10 @@ retries = { backoff = "exponential", count = 1, delay = "500ms" }
 [[profile.ci.overrides]]
 filter = 'test(/^media::d3d11::tests::/) | test(=stream::color_probe::tests::d3d11va_decodes_hevc_4_4_4_where_the_gpu_lists_it)'
 success-output = "immediate"
+# On a Mac they say how well and how fast each motion search does, and whether the system has its own.
+[[profile.ci.overrides]]
+filter = 'test(/^stream::frame_gen_(metal::native|apple)::/)'
+success-output = "immediate"
 # These too say when they could not check everything.
 [[profile.ci.overrides]]
 filter = 'test(=system::setup_lock::tests::one_setup_at_a_time_also_beside_an_earlier_version) | test(=state::private::tests::a_file_kept_private_is_for_administrators_after_every_save)'

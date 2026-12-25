@@ -27,6 +27,7 @@ Internal engineering design specifications for Rubylight and Nightjar 7.x and 8.
 | [38-magnifier.md](38-magnifier.md) | Magnifier lens over the stream (nightjar #309) | In progress |
 | [39-stream-advice.md](39-stream-advice.md) | Stream tips: one suggestion from a device's own streams | Implemented, awaiting device verification |
 | [41-hdr-picture.md](41-hdr-picture.md) | HDR for games that ask the graphics card instead of Windows | Implemented, awaiting device verification |
+| [42-frame-generation.md](42-frame-generation.md) | Pictures between the stream's pictures, predicted on the device | In progress |
 
 ## Finished designs
 

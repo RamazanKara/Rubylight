@@ -946,3 +946,9 @@ and punktfunk-host/src/gamestream/stream.rs), and Linux UDP segmentation and soc
 in Moonshine (Hans Gaiser, BSD-2-Clause, 4a62a26b, src/session/stream/video/gso_socket.rs).
 https://github.com/punktfunk/punktfunk
 https://github.com/hgaiser/moonshine
+
+The binding to NVIDIA's optical flow library in
+client/protocol/desktop-media/src/motion_search/nvof.rs (2026-12-25) declares the types and
+functions of nvOpticalFlowCommon.h and nvOpticalFlowD3D11.h, interface 5.0, in Rust: Copyright (c)
+2018-2024 NVIDIA CORPORATION & AFFILIATES, MIT; the notice is in rust/THIRD_PARTY.md. No NVIDIA
+file is shipped; the library is the installed graphics driver's.

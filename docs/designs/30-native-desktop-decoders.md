@@ -12,7 +12,7 @@ Keep the native decoders opt-in and retain FFmpeg fallback. Run the hardware che
 | Radeon 780M, Vulkan Video | On 11 December the Windows laptop matched FFmpeg luma hashes for the H.264, HEVC and AV1 clips with validation enabled. |
 | Intel NUC, VA-API | Both H.264 and HEVC passed one-minute headless streams with DMA-BUF export, EGL import and zero presentation drops. These runs exclude physical scanout. |
 
-The initial Windows RX 7900 XT test crashed before the Vulkan fixes. Keep native GPU decode tests off that workstation. The fixes cover the session profile list on picture images, DPB format and usage, image-view usage, frame field flags, inactive setup bindings, a transient AV1 setup image for pictures without refreshed slots, and HEVC reference handling. The Radeon 780M results do not establish the crash cause on the RX 7900 XT. Windows NVIDIA and Intel adapters, Linux Vulkan Video and macOS require independent verification.
+The initial Windows RX 7900 XT test crashed before the Vulkan fixes. The fixes cover the session profile list on picture images, DPB format and usage, image-view usage, frame field flags, inactive setup bindings, a transient AV1 setup image for pictures without refreshed slots, and HEVC reference handling. The Radeon 780M results do not establish the crash cause on the RX 7900 XT. Windows NVIDIA and Intel adapters, Linux Vulkan Video and macOS require independent verification.
 
 The D3D12 readback test must examine chroma separately. The single subresource copy in 7.8.8 copied only luma. On the 780M the NV12 presentation texture had an empty colour plane. Copying each plane by subresource index preserved both. The decode and copy queues wait on the previous signal whenever execution switches queues, keeping a single shared fence ordered.
 
@@ -53,7 +53,7 @@ Keeping FFmpeg in the video decode hot path imposes five concrete costs across W
     - `ash` (MIT/Apache-2.0, already in `desktop-media`), `windows` (MIT/Apache-2.0, already in `desktop-media`), `libloading` (ISC, already in `desktop-media`).
   - Avoid `rav1d-safe` (**AGPL-3.0-only** — incompatible with Rubylight's `GPL-3.0-only` unless relicensed).
 - **Hardware honesty (`AGENTS.md`):**
-  - Benchmark Windows native Vulkan Video and D3D11VA/D3D12VA paths on the Radeon 780M laptop using ABBA release builds. Defer native decoder checks on the RX 7900 XT until the crash investigation clears that workstation.
+  - Benchmark Windows native Vulkan Video and D3D11VA/D3D12VA paths on the Radeon 780M laptop using ABBA release builds. The RX 7900 XT still needs its own runs.
   - Linux native VA-API and Vulkan Video paths MUST be benchmarked on local Intel Iris Plus 655 (`ssh nuc`).
   - NVIDIA Windows/Linux, Intel Windows, Qualcomm ARM64, and Apple Silicon paths must be verified via unit/parser/header tests + CI only and never claimed locally hardware-benchmarked.
 

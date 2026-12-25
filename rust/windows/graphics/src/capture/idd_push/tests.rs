@@ -1,5 +1,5 @@
 use super::*;
-use rubylight_vdisplay_proto::control::CAP_COMPUTE_COPY;
+use rubylight_vdisplay_proto::control::{CAP_COMPUTE_COPY, MONITOR_D3D12, MONITOR_SWAP_CHAIN};
 
 #[test]
 fn one_capture_per_monitor_registers_a_ring() {
@@ -16,15 +16,56 @@ fn one_capture_per_monitor_registers_a_ring() {
 }
 
 #[test]
-fn only_a_driver_that_copies_on_compute_gets_textures_in_turns() {
-    let all = CAP_FENCE_RING | CAP_SCOPED_CLEAR;
-    assert_eq!(ring_access(true, all | CAP_COMPUTE_COPY), Access::InTurns);
-    // An older driver, or one told to use the copy engine, and a display on D3D11.
-    assert_eq!(ring_access(true, all), Access::Simultaneous);
-    assert_eq!(
-        ring_access(false, all | CAP_COMPUTE_COPY),
-        Access::Simultaneous
-    );
+fn only_a_swap_chain_on_d3d12_and_compute_gets_textures_in_turns() {
+    let old = CAP_FENCE_RING | CAP_SCOPED_CLEAR;
+    let new = old | CAP_COMPUTE_COPY;
+    let (d3d11, d3d12) = (MONITOR_SWAP_CHAIN, MONITOR_SWAP_CHAIN | MONITOR_D3D12);
+    for (caps, flags, access) in [
+        (new, d3d12, Access::InTurns),
+        // On D3D11, also because the card has no D3D12; no swap chain yet; an older driver.
+        (new, d3d11, Access::Simultaneous),
+        (new, 0, Access::Simultaneous),
+        (old, d3d12, Access::Simultaneous),
+    ] {
+        assert_eq!(ring_access(caps, flags), access, "{caps:#x} {flags:#x}");
+    }
+    // What the log calls the display.
+    for (asked, caps, flags, is) in [
+        (true, new, d3d12, true),
+        (true, new, d3d11, false),
+        (true, new, 0, true),
+        (true, old, d3d11, true),
+        (false, new, d3d11, false),
+    ] {
+        assert_eq!(
+            on_d3d12(asked, caps, flags),
+            is,
+            "{asked} {caps:#x} {flags:#x}"
+        );
+    }
+}
+
+#[test]
+fn a_card_that_refuses_textures_in_turns_shares_them_the_old_way() {
+    let mut access = Access::InTurns;
+    let mut tried = vec![];
+    for _ in 0..2 {
+        let shared = share_or_simultaneous(&mut access, |access| {
+            tried.push(access);
+            anyhow::ensure!(access == Access::Simultaneous, "refused");
+            Ok(())
+        });
+        assert!(shared.is_ok());
+    }
+    use Access::{InTurns, Simultaneous};
+    assert_eq!(tried, [InTurns, Simultaneous, Simultaneous]);
+    // A failure of the usual kind stays one, and is not tried again.
+    let mut tries = 0;
+    let failed: Result<()> = share_or_simultaneous(&mut access, |_| {
+        tries += 1;
+        anyhow::bail!("no memory")
+    });
+    assert!(failed.is_err() && tries == 1);
 }
 
 #[test]
@@ -227,15 +268,19 @@ fn fence_startup_failure_distinguishes_missing_pixels_from_failed_handoff() {
         check(FENCE_HANDOFF_TIMEOUT, acquired),
         Some("could not publish acquired frames")
     );
-    // Copies that hang send the display back to D3D11. A display that shows nothing, or a ring
-    // that does not open, says nothing about them.
-    assert!(copy_hangs("could not publish acquired frames"));
+    // Copies that hang and a ring that does not open send the display back to D3D11. A display
+    // that shows nothing says nothing about them.
+    for reason in [
+        "could not publish acquired frames",
+        "could not open shared resources",
+    ] {
+        assert!(d3d11_may_help(reason), "{reason}");
+    }
     for other in [
         "did not deliver a frame",
-        "could not open shared resources",
         "shared resources stopped opening",
     ] {
-        assert!(!copy_hangs(other), "{other}");
+        assert!(!d3d11_may_help(other), "{other}");
     }
     assert_eq!(
         check(FIRST_FRAME_TIMEOUT, idle),
@@ -272,7 +317,7 @@ fn failed_fence_ordering_and_stalled_queues_report_failure() {
         (true, false, "lost GPU ordering"),
         (false, true, "compute queue cannot be reused"),
     ] {
-        assert!(copy_hangs(reason), "{reason}");
+        assert!(d3d11_may_help(reason), "{reason}");
         assert_eq!(
             fence_failure_reason(
                 ring::STATUS_STREAMING,

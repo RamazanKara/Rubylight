@@ -106,6 +106,8 @@ pub struct Monitor {
     cursor_ddi_gen: AtomicU32,
     /// Render LUID of the last swap-chain assignment, packed; `0` = none yet.
     render_luid: AtomicI64,
+    /// Whether that swap chain is on D3D12 (`MONITOR_D3D12`).
+    on_d3d12: AtomicBool,
     pub stats: Stats,
     gone: AtomicBool,
     /// DDI calls in flight against `object`; teardown waits for zero.
@@ -159,6 +161,7 @@ impl Monitor {
             cursor_ddi_armed: AtomicBool::new(false),
             cursor_ddi_gen: AtomicU32::new(0),
             render_luid: AtomicI64::new(0),
+            on_d3d12: AtomicBool::new(false),
             stats: Stats::default(),
             gone: AtomicBool::new(false),
             ddi_inflight: AtomicU32::new(0),
@@ -177,7 +180,10 @@ impl Monitor {
         Some(DdiGuard(self))
     }
 
-    pub fn set_render_luid(&self, luid: windows::Win32::Foundation::LUID) {
+    /// The card a new swap chain renders on, and whether with D3D12: not always what
+    /// [`Self::wants_d3d12`] asked for. Set before its worker starts.
+    pub fn set_render_device(&self, luid: windows::Win32::Foundation::LUID, d3d12: bool) {
+        self.on_d3d12.store(d3d12, Ordering::Release);
         self.render_luid
             .store(crate::direct_3d_device::luid_key(luid), Ordering::Release);
     }
@@ -532,6 +538,9 @@ impl Monitor {
             .is_some_and(SwapChainProcessor::is_running)
         {
             flags |= control::MONITOR_SWAP_CHAIN;
+            if self.on_d3d12.load(Ordering::Acquire) {
+                flags |= control::MONITOR_D3D12;
+            }
         }
         let ring_generation = lock(&self.ring).as_ref().map_or(0, |r| r.generation);
         if ring_generation != 0 {

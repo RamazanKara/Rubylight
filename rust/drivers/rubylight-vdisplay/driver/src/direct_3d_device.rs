@@ -489,9 +489,46 @@ pub fn pooled_device(luid: LUID, use_d3d12: bool, asked: bool) -> Option<Arc<Dir
     }
 }
 
+/// The device for a new swap chain ([`pooled_device`]). D3D11 where D3D12 is wanted and the card has
+/// none: IddCx leaves that to the driver, and would otherwise assign one swap chain after the other
+/// without a picture. Which one it became is in [`Direct3DDevice::backend`].
+pub fn swap_chain_device(luid: LUID, use_d3d12: bool, asked: bool) -> Option<Arc<Direct3DDevice>> {
+    d3d12_or_d3d11(use_d3d12, |d3d12| pooled_device(luid, d3d12, asked))
+}
+
+fn d3d12_or_d3d11<T>(use_d3d12: bool, mut make: impl FnMut(bool) -> Option<T>) -> Option<T> {
+    if use_d3d12 && let Some(device) = make(true) {
+        return Some(device);
+    }
+    let device = make(false)?;
+    if use_d3d12 {
+        dbglog!("[rlvd] no D3D12 device on this graphics card: the display uses D3D11");
+    }
+    Some(device)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{VENDOR_AMD, VENDOR_NVIDIA, raises};
+    use super::{VENDOR_AMD, VENDOR_NVIDIA, d3d12_or_d3d11, raises};
+
+    #[test]
+    fn a_card_without_d3d12_gets_a_d3d11_device() {
+        // What the card has, what is wanted, and what is tried and comes out.
+        for (has, wanted, tried, got) in [
+            ([true, true], true, &[true][..], Some(true)),
+            ([true, false], true, &[true, false], Some(false)),
+            ([false, false], true, &[true, false], None),
+            ([true, true], false, &[false], Some(false)),
+            ([false, true], false, &[false], None),
+        ] {
+            let mut seen = vec![];
+            let device = d3d12_or_d3d11(wanted, |d3d12| {
+                seen.push(d3d12);
+                has[usize::from(d3d12)].then_some(d3d12)
+            });
+            assert_eq!((device, &seen[..]), (got, tried), "{has:?} {wanted}");
+        }
+    }
 
     const INTEL: u32 = 0x8086;
 

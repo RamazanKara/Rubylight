@@ -549,6 +549,10 @@ pub const MONITOR_RING: u32 = 1 << 2;
 pub const MONITOR_RING_OPEN: u32 = 1 << 3;
 /// [`MonitorStatus::flags`]: hardware cursor separation is currently active on this monitor.
 pub const MONITOR_HARDWARE_CURSOR: u32 = 1 << 4;
+/// [`MonitorStatus::flags`]: that swap chain ([`MONITOR_SWAP_CHAIN`]) is on D3D12. A display asked
+/// for with [`ADD_FLAG_D3D12`] is on D3D11 all the same where the card has no D3D12. Drivers that
+/// report [`CAP_COMPUTE_COPY`] say so; older ones never do.
+pub const MONITOR_D3D12: u32 = 1 << 5;
 
 /// [`IOCTL_QUERY_MONITOR`] output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

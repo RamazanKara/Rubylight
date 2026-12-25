@@ -305,7 +305,11 @@ fn replies_round_trip() {
         monitor_id: 3,
         render_luid_low: 0xABCD,
         render_luid_high: 0,
-        flags: MONITOR_ARRIVED | MONITOR_SWAP_CHAIN | MONITOR_RING | MONITOR_RING_OPEN,
+        flags: MONITOR_ARRIVED
+            | MONITOR_SWAP_CHAIN
+            | MONITOR_RING
+            | MONITOR_RING_OPEN
+            | MONITOR_D3D12,
         surface_width: 2560,
         surface_height: 1440,
         surface_format: ring::FORMAT_RGBA16F,

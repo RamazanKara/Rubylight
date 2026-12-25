@@ -187,17 +187,23 @@ impl Session {
             generation: next_generation(status.ring_generation),
         };
         let frame = Arc::new(crate::timing::Signal::new()?);
+        let access = ring_access(control.caps(), status.flags);
+        let d3d12 = on_d3d12(monitor.d3d12, control.caps(), status.flags);
+        if d3d12 != monitor.d3d12 {
+            tracing::info!(output = %name, "the graphics card has no D3D12 for this virtual display, so it uses D3D11");
+        }
+        tracing::debug!(output = %name, d3d12, ?access, "sharing the frame ring's textures");
         let ring = Self::make_ring(
             &gpu,
             compute.clone(),
             layout,
-            ring_access(monitor.d3d12, control.caps()),
+            access,
             zero_copy,
             Some(remote.clone()),
         )?;
         let now = Instant::now();
         let copy_times =
-            copy_times::Sampler::new(name, &gpu.display.adapter, monitor.d3d12, gpu.refresh_hz());
+            copy_times::Sampler::new(name, &gpu.display.adapter, d3d12, gpu.refresh_hz());
         let mut session = Self {
             gpu,
             control,

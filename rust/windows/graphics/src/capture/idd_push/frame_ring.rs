@@ -5,7 +5,9 @@ use super::{Fences, Remote, VddOwned};
 use crate::capture::{Device, Pixel};
 use crate::compute::Access;
 use anyhow::{Result, bail};
-use rubylight_vdisplay_proto::control::{CAP_COMPUTE_COPY, MonitorStatus};
+use rubylight_vdisplay_proto::control::{
+    CAP_COMPUTE_COPY, MONITOR_D3D12, MONITOR_SWAP_CHAIN, MonitorStatus,
+};
 use rubylight_vdisplay_proto::ring::{self, Counters, Header, Layout};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::atomic::AtomicU64;
@@ -133,11 +135,12 @@ impl FenceScope {
 const QUEUE_STUCK: &str = "compute queue cannot be reused";
 const ORDERING_LOST: &str = "lost GPU ordering";
 const NOT_PUBLISHED: &str = "could not publish acquired frames";
+const NOT_OPENED: &str = "could not open shared resources";
 
-/// Whether a [`fence_failure_reason`] says that the driver's copies, or the reads that wait for
-/// them, do not finish.
-pub(super) fn copy_hangs(reason: &str) -> bool {
-    [QUEUE_STUCK, ORDERING_LOST, NOT_PUBLISHED].contains(&reason)
+/// Whether D3D11 may help against a [`fence_failure_reason`]: the driver's copies, or the reads that
+/// wait for them, do not finish, or it can't open what the host shares.
+pub(super) fn d3d11_may_help(reason: &str) -> bool {
+    [QUEUE_STUCK, ORDERING_LOST, NOT_PUBLISHED, NOT_OPENED].contains(&reason)
 }
 
 pub(super) fn fence_failure_reason(
@@ -158,7 +161,7 @@ pub(super) fn fence_failure_reason(
         return Some(if started {
             "shared resources stopped opening"
         } else {
-            "could not open shared resources"
+            NOT_OPENED
         });
     }
     // Shape changes and device/adapter loss follow their existing recovery paths.
@@ -352,14 +355,41 @@ pub(super) fn ring_pixel(format: DXGI_FORMAT) -> Result<Pixel> {
     }
 }
 
+/// Whether a display asked for with D3D12 (`asked`) is on it as far as the driver says: with `flags`
+/// of its status, D3D11 where the card has no D3D12. Older drivers, without `CAP_COMPUTE_COPY`, don't
+/// tell, and nothing is known before Windows assigned a swap chain.
+pub(super) fn on_d3d12(asked: bool, caps: u32, flags: u32) -> bool {
+    let told = caps & CAP_COMPUTE_COPY != 0 && flags & MONITOR_SWAP_CHAIN != 0;
+    asked && (!told || flags & MONITOR_D3D12 != 0)
+}
+
 /// How the driver and the host get at the ring's textures. In turns needs a driver that brings
-/// them back to `COMMON` itself: one that copies on a compute queue (`CAP_COMPUTE_COPY`), for a
-/// display with a D3D12 swap chain. D3D11 displays and older drivers keep simultaneous access.
-pub(super) fn ring_access(d3d12: bool, caps: u32) -> Access {
-    if d3d12 && caps & CAP_COMPUTE_COPY != 0 {
+/// them back to `COMMON` itself: one that copies on a compute queue (`CAP_COMPUTE_COPY`) and says that
+/// this display's swap chain is on D3D12. All others keep simultaneous access.
+pub(super) fn ring_access(caps: u32, flags: u32) -> Access {
+    if caps & CAP_COMPUTE_COPY != 0 && flags & MONITOR_D3D12 != 0 {
         Access::InTurns
     } else {
         Access::Simultaneous
+    }
+}
+
+/// `share` a texture for `access`, or for simultaneous access, then and from then on, where the card
+/// refuses the other.
+pub(super) fn share_or_simultaneous<T>(
+    access: &mut Access,
+    mut share: impl FnMut(Access) -> Result<T>,
+) -> Result<T> {
+    match share(*access) {
+        Err(error) if *access == Access::InTurns => {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "no ring texture without simultaneous access; sharing one with it"
+            );
+            *access = Access::Simultaneous;
+            share(*access)
+        }
+        shared => shared,
     }
 }
 
@@ -380,7 +410,7 @@ impl Ring {
         gpu: &Device,
         compute: Arc<crate::compute::Compute>,
         layout: Layout,
-        access: Access,
+        mut access: Access,
         read_in_place: bool,
         remote: Option<Arc<Remote>>,
     ) -> Result<Self> {
@@ -401,8 +431,9 @@ impl Ring {
             fences: Arc::new(fences),
         };
         for _ in 0..layout.slot_count {
-            let (texture, shared) =
-                compute.share_texture(&device, layout.width, layout.height, format, access)?;
+            let (texture, shared) = share_or_simultaneous(&mut access, |access| {
+                compute.share_texture(&device, layout.width, layout.height, format, access)
+            })?;
             ring.fences.imports.lock().unwrap().push(texture.clone());
             ring.slots.push(Slot {
                 texture: Arc::new(texture),

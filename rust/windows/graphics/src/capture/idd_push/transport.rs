@@ -124,11 +124,14 @@ impl Session {
             format,
             "rebuilding the Rubylight frame ring for the composed surface"
         );
+        // Windows may have assigned another swap chain since the capture opened.
+        let status = self.control.query(self.monitor.session_id);
+        let flags = status.map_or(0, |status| status.flags);
         let next = Self::make_ring(
             &self.gpu,
             self.compute.clone(),
             layout,
-            ring_access(self.monitor.d3d12, self.control.caps()),
+            ring_access(self.control.caps(), flags),
             self.zero_copy,
             Some(self.remote.clone()),
         )?;
@@ -171,7 +174,7 @@ impl Session {
             self.ring.fences.compute.is_stuck(),
         ) {
             self.ring.fences.failed.store(true, Ordering::Release);
-            if copy_hangs(reason) {
+            if d3d11_may_help(reason) {
                 self.control
                     .report(self.monitor.registration, Event::CopyTimeout);
             }

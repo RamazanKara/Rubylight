@@ -438,8 +438,12 @@ pub unsafe extern "C" fn assign_swap_chain(
     };
     drop(entry.take_swap());
     let asked = entry.wants_copy_priority();
-    if let Some(device) = crate::direct_3d_device::pooled_device(luid, use_d3d12, asked) {
-        entry.set_render_luid(luid);
+    if let Some(device) = crate::direct_3d_device::swap_chain_device(luid, use_d3d12, asked) {
+        let d3d12 = matches!(
+            device.backend,
+            crate::direct_3d_device::DeviceBackend::D3d12(_)
+        );
+        entry.set_render_device(luid, d3d12);
         let mut processor = crate::swap_chain_processor::SwapChainProcessor::new();
         processor.run(
             swap_chain,

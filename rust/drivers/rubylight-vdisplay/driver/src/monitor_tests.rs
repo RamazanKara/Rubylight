@@ -54,7 +54,16 @@ fn swap_chain_processor_reports_not_running_before_run() {
     assert!(!proc.is_running());
     *lock(&monitor.swap) = Some(proc);
     // An unstarted SwapChainProcessor does not advertise MONITOR_SWAP_CHAIN.
-    assert_eq!(monitor.status().flags & control::MONITOR_SWAP_CHAIN, 0);
+    // Nor what it would render with.
+    let luid = windows::Win32::Foundation::LUID {
+        LowPart: 7,
+        HighPart: 0,
+    };
+    monitor.set_render_device(luid, true);
+    let status = monitor.status();
+    assert_eq!(status.render_luid_low, 7);
+    let swap_chain = control::MONITOR_SWAP_CHAIN | control::MONITOR_D3D12;
+    assert_eq!(status.flags & swap_chain, 0);
     drop(monitor.take_swap());
 }
 

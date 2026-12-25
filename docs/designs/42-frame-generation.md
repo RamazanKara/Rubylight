@@ -144,7 +144,7 @@ Both know the camera. While Frame Warp's model is locked, it moves the camera an
 | Choice | Stored | `frame_gen::Method` |
 | --- | --- | --- |
 | Off | `off` | none: no `FrameGen` exists, and nothing of it runs |
-| Automatic | `automatic` | The fastest right search, whichever it is; NVIDIA's is not tried (`Method::tries`) |
+| Automatic | `automatic` | The fastest right search, whichever it is; NVIDIA's and VideoToolbox's are not tried (`Method::tries`) |
 | Nightjar's own | `own` | The shared shader |
 | Graphics chip's own | `chip` | The chip's or driver's search, the fastest right one |
 
@@ -162,7 +162,7 @@ Both know the camera. While Frame Warp's model is locked, it moves the camera an
 | `GL_QCOM_motion_estimation` | Adreno, Android | Luma in, RGBA16F vectors out, blocks of the driver's size |
 | `ID3D12VideoMotionEstimator` | Windows | NV12 in, quarter pixels, block sizes and limits from `CheckFeatureSupport` |
 | NVIDIA Optical Flow | Windows, Linux, from Turing | `VK_NV_optical_flow` on Vulkan, `nvofapi` for Direct3D 11. Checked against the headers and a fake driver, never run on such a card: tried only for **Graphics chip's own**, because a fault in the driver's library ends the whole app |
-| `VTMotionEstimationSession` | macOS, iOS, iPadOS, tvOS 26 | Pixel buffers in and out |
+| `VTMotionEstimationSession` | macOS, iOS, iPadOS, tvOS 26 | Pixel buffers in and out. A vector for every 4 pixels, the middle one of each block: with one for every 16 it answers only in steps of 4 pixels. Each is found on 4 x 4 pixels alone, so thin lines and plain areas may stand still: tried only for **Graphics chip's own** |
 
 Mesa's AMD and Intel drivers offer no optical flow, so they use the own shader.
 

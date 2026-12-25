@@ -231,7 +231,8 @@ class Pc:
         # The first ones are the same in every version, as in the real packages.
         files = {f'assets/{number}.png': 'a picture' for number in range(4)}
         files |= {f'butterpollo{part}.exe': f'{part} {version}' for part in ('', '-service', '-setup')}
-        infs = {inf: f'DriverVer = 12/22/2026,{version}.7\n' for inf in self.INFS.values()}
+        number = f'{self.OLD if "same_hour" in self.faults else version}.7'
+        infs = {inf: f'DriverVer = 12/22/2026,{number}\n' for inf in self.INFS.values()}
         return {**files, **infs, 'uninstall.exe': f'setup {version}', **{f'{n}.dll': f'{n} {version}' for n in range(5)}}
 
     def log(self, text):
@@ -485,6 +486,11 @@ class DryRun(unittest.TestCase):
     def test_an_update_that_left_a_driver_behind_fails(self):
         failed = self.failed('update', behind=True)
         self.assertEqual(list(failed), ['the update is recorded as installed', 'stopped after Update'], failed)
+
+    def test_a_candidate_with_the_published_drivers_number_stops_at_once_and_says_why(self):
+        failed = self.failed('update', same_hour=True)
+        self.assertEqual(list(failed), ["the candidate's drivers have another number than 8.0.1's", 'stopped after Install 8.0.1'])
+        self.assertIn('build the candidate again', failed["the candidate's drivers have another number than 8.0.1's"])
 
     def test_a_wrong_access_list_fails_its_step(self):
         self.assertEqual(list(self.failed('update', open=True)), [

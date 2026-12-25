@@ -194,7 +194,7 @@ impl Session {
             Some(remote.clone()),
         )?;
         let now = Instant::now();
-        let copy_times = copy_times::Sampler::new(name, &gpu.display.adapter, monitor.copy_queue);
+        let copy_times = copy_times::Sampler::new(name, &gpu.display.adapter, monitor.d3d12);
         let mut session = Self {
             gpu,
             control,
@@ -466,9 +466,14 @@ impl Session {
             height: self.ring.layout.height,
             format: self.ring.layout.format,
         };
+        let run = header.copy_run();
         let drawn = self
             .copy_times
-            .picture(fences, shape, u64::from(seq), meta.acquire_qpc, taken);
+            .picture(fences, shape, run, (seq, meta.acquire_qpc), taken);
+        if self.copy_times.too_slow() {
+            self.control
+                .report(self.monitor.registration, Event::SlowCopies(self.adapter));
+        }
         let slot = &self.ring.slots[index];
         if self.zero_copy {
             let compute_read = Arc::new(AtomicBool::new(false));

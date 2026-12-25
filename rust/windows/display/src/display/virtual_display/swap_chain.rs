@@ -2,7 +2,7 @@
 //! chosen when a display is created, watched until its first picture, and D3D11 after trouble.
 //!
 //! The driver keeps a display's swap chain for as long as the display exists. So a display that
-//! leaves the D3D12 copy queue is removed here, and the heartbeat, which finds its lease missing,
+//! leaves D3D12 is removed here, and the heartbeat, which finds its lease missing,
 //! creates it again as after a driver restart.
 use super::*;
 use butterpollo_media_policy::display_swap_chain::{
@@ -22,9 +22,9 @@ pub fn report_swap_chain(registration: u64, event: Event) {
 pub(super) fn removed(registration: u64) {
     crate::lock_unpoisoned(&LEDGER).removed(registration);
 }
-/// Whether the display created as `registration` is on the D3D12 copy queue.
-pub fn on_copy_queue(registration: u64) -> bool {
-    crate::lock_unpoisoned(&LEDGER).on_copy_queue(registration)
+/// Whether the display created as `registration` is on D3D12.
+pub fn on_d3d12(registration: u64) -> bool {
+    crate::lock_unpoisoned(&LEDGER).on_d3d12(registration)
 }
 
 /// Lists the PC's graphics cards as they are now; empty when Windows does not.
@@ -58,10 +58,11 @@ pub struct SwapChainOptions {
 
 /// The swap chain Automatic chooses on this PC, for the settings page: `card` is the one a
 /// display would render on.
-pub fn automatic_swap_chain(driver: bool, card: Option<&Card>) -> Decision {
+pub fn automatic_swap_chain(driver: bool, compute: bool, card: Option<&Card>) -> Decision {
     let pc = Pc {
         build: windows_build(),
         driver,
+        compute,
         card,
     };
     decide(Choice::Automatic, pc, None)
@@ -87,11 +88,13 @@ impl SwapChain {
         let pc = Pc {
             build: windows_build(),
             driver: driver.supports_d3d12_swap_chain(),
+            compute: driver.copies_on_compute(),
             card: rendering(&cards, adapter.map(|adapter| adapter.luid)),
         };
         let (trouble, lowered) = {
             let ledger = crate::lock_unpoisoned(&LEDGER);
-            (ledger.trouble(id), ledger.lowered())
+            let card = pc.card.map(|card| card.luid);
+            (ledger.trouble(id, card), ledger.lowered())
         };
         let priority = CopyPriority::choose(
             options.swap_chain.raise_copies,
@@ -107,6 +110,7 @@ impl SwapChain {
         tracing::info!(
             swap_chain = decision.path(),
             setting = ?options.swap_chain.choice,
+            driver_copies_on_compute = pc.compute,
             nvidia_copy_priority = ?priority,
             "{}",
             decision.sentence()
@@ -117,7 +121,7 @@ impl SwapChain {
             chosen: Instant::now(),
         }
     }
-    /// What the driver is asked for: the D3D12 copy queue, and the highest copy priority on NVIDIA.
+    /// What the driver is asked for: D3D12, and the highest copy priority on NVIDIA.
     pub(super) fn asks(&self) -> (bool, bool) {
         let Decision {
             d3d12, priority, ..
@@ -135,8 +139,8 @@ impl VirtualDisplay {
     pub fn swap_chain(&self) -> &Decision {
         &self.swap_chain.decision
     }
-    /// Removes a display that failed on the D3D12 copy queue; the heartbeat then creates it again.
-    pub(super) fn leave_copy_queue(&mut self) {
+    /// Removes a display that failed on D3D12; the heartbeat then creates it again.
+    pub(super) fn leave_d3d12(&mut self) {
         if self.swap_chain.first.waiting()
             && let Ok(status) = self.status()
         {
@@ -144,7 +148,8 @@ impl VirtualDisplay {
             let sight = Sight {
                 renders: (status.render_luid_low, status.render_luid_high),
                 drawn: status.flags & MONITOR_SWAP_CHAIN != 0,
-                refused: rubylight_vdd::copy_queue_refused(status.target_id, chosen),
+                refused: rubylight_vdd::d3d12_refused(status.target_id, chosen),
+                compute: self.driver.copies_on_compute(),
                 pictures: status.frames_acquired,
             };
             let trouble = self.swap_chain.first.see(
@@ -162,7 +167,7 @@ impl VirtualDisplay {
         };
         // What the driver has to say about it comes before the display goes.
         self.drain_log();
-        tracing::warn!(output = %self.name, ?trouble, "the virtual display failed with the D3D12 copy queue; creating it again with D3D11");
+        tracing::warn!(output = %self.name, ?trouble, "the virtual display failed with D3D12; creating it again with D3D11");
         DisplayProvider::remove(&self.driver, self.id);
     }
 }

@@ -227,14 +227,19 @@ pub(crate) fn swap_chain_options(config: &Config) -> display::SwapChainOptions {
 }
 
 /// What Automatic does with a virtual display on this PC, for the settings page: `driver` is
-/// whether the display driver offers the D3D12 copy queue.
+/// whether the display driver offers D3D12, `compute` whether it then copies on a compute queue.
 #[cfg(windows)]
-pub fn automatic_swap_chain(config: &Config, gpus: &[capture::Gpu], driver: bool) -> String {
+pub fn automatic_swap_chain(
+    config: &Config,
+    gpus: &[capture::Gpu],
+    driver: bool,
+    compute: bool,
+) -> String {
     let [name, pnp_id] = ["adapter_name", "adapter_pnp_id"].map(|key| config.get(key, ""));
     let pinned = capture::asked_render_gpu(gpus, name, pnp_id).ok().flatten();
     let cards = cards(gpus);
     let card = display_swap_chain::rendering(&cards, pinned.map(|gpu| gpu.luid));
-    display::automatic_swap_chain(driver, card).sentence()
+    display::automatic_swap_chain(driver, compute, card).sentence()
 }
 
 /// The console warning a chosen GPU that is gone after a driver restart sets.

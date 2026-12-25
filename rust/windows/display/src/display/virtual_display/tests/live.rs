@@ -88,8 +88,8 @@ fn native_virtual_display_left_off_by_windows_is_switched_on_without_retiming_ot
     Ok(())
 }
 #[test]
-#[ignore = "creates a virtual display on the D3D12 copy queue and creates it again on D3D11"]
-fn native_virtual_display_that_fails_on_the_copy_queue_comes_back_on_d3d11() -> Result<()> {
+#[ignore = "creates a virtual display on D3D12 and creates it again on D3D11"]
+fn native_virtual_display_that_fails_on_d3d12_comes_back_on_d3d11() -> Result<()> {
     use butterpollo_media_policy::display_swap_chain::{Choice, Event, Trouble, Why};
     let id = format!("swap-chain-test-{}", std::process::id());
     let create = || {
@@ -110,7 +110,7 @@ fn native_virtual_display_that_fails_on_the_copy_queue_comes_back_on_d3d11() -> 
     // Its first picture comes, and the watch ends without a word.
     let deadline = Instant::now() + Duration::from_secs(8);
     while display.status()?.frames_acquired == 0 {
-        anyhow::ensure!(Instant::now() < deadline, "no picture on the copy queue");
+        anyhow::ensure!(Instant::now() < deadline, "no picture on D3D12");
         beat(&mut display)?;
         std::thread::sleep(Duration::from_millis(100));
     }

@@ -9,15 +9,16 @@
 //! Reading the line in a report: the first copies of a stream can take 0.4 to 0.8 s with either swap
 //! chain, on a card that copies normally afterwards (seen on a Radeon 780M). So a high `copy_max_ms`
 //! or a few `unfinished` in the first line mean nothing by themselves; `copy_p50_ms` and
-//! `copy_p95_ms` say how the card copies.
+//! `copy_p95_ms` say how the card copies. `queue` is the driver's D3D12 queue, and `ran_p50_ms` how
+//! long the card itself worked on a copy, without the wait for its turn.
 
 use super::{Fences, frame_ring::qpc_micros, qpc_frequency, qpc_now};
 use butterpollo_media_policy::{
-    display_copy_times::{CopyTimes, EVERY, LONGEST, REPORT},
+    display_copy_times::{CopyTimes, EVERY, LONGEST, REPORT, SLOW, SlowCopies},
     display_swap_chain::path,
     drawing_wait::Drawn,
 };
-use rubylight_vdisplay_proto::ring;
+use rubylight_vdisplay_proto::ring::{self, CopyRun};
 use std::{
     sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     time::{Duration, Instant},
@@ -37,6 +38,8 @@ struct Picture {
     done: Option<u64>,
     /// Set when the copy is done, for the streams that show the picture.
     drawn: Drawn,
+    /// The driver's newest finished copy, an earlier picture's.
+    run: Option<CopyRun>,
 }
 // SAFETY: D3D12 fences are free-threaded, and the other fields are plain numbers.
 unsafe impl Send for Picture {}
@@ -85,37 +88,61 @@ impl std::fmt::Display for Shape {
 pub(super) struct Sampler {
     due: Instant,
     pictures: Sender<Picture>,
+    slow: SlowCopies,
+    /// The card was just found to copy far too slowly.
+    too_slow: bool,
 }
 
 impl Sampler {
-    pub(super) fn new(output: &str, gpu: &str, copy_queue: bool) -> Self {
+    pub(super) fn new(output: &str, gpu: &str, d3d12: bool) -> Self {
         let (pictures, waiting) = channel();
         let (output, gpu) = (output.to_owned(), gpu.to_owned());
         let thread = std::thread::Builder::new().name("copy-times".into());
-        if let Err(error) = thread.spawn(move || run(&output, &gpu, copy_queue, &waiting)) {
+        if let Err(error) = thread.spawn(move || run(&output, &gpu, d3d12, &waiting)) {
             tracing::debug!(%error, "the display driver's copies are not timed");
         }
         Self {
             due: Instant::now(),
             pictures,
+            slow: SlowCopies::default(),
+            too_slow: false,
         }
     }
 
-    /// The host took the picture `seq` of `shape` at `taken`. Returns where the time it was drawn at will
-    /// stand, for the few pictures that are timed.
+    /// Whether the card was found to copy far too slowly since the last call: true once at most.
+    pub(super) fn too_slow(&mut self) -> bool {
+        std::mem::take(&mut self.too_slow)
+    }
+
+    /// The host took the picture `seq` of `shape`, which the driver got at `acquired`, at `taken`; `run`
+    /// is the driver's newest finished copy. Returns where the time it was drawn at will stand, for the
+    /// few pictures that are timed.
     pub(super) fn picture(
         &mut self,
         fences: &Fences,
         shape: Shape,
-        seq: u64,
-        acquired: u64,
+        run: Option<CopyRun>,
+        (seq, acquired): (u32, u64),
         taken: u64,
     ) -> Option<Drawn> {
+        let seq = u64::from(seq);
         let now = Instant::now();
         if now < self.due {
             return None;
         }
         self.due = now + EVERY;
+        if let Some(run) = run
+            && let Some(typical) = self.slow.see(run.count, worked(run))
+        {
+            self.too_slow = true;
+            tracing::warn!(
+                queue = ?run.queue,
+                card_worked_ms = typical.as_secs_f64() * 1000.,
+                limit_ms = SLOW.as_millis() as u64,
+                picture = %shape,
+                "this graphics card copies the virtual display's pictures far too slowly with D3D12; the display goes back to D3D11"
+            );
+        }
         // SAFETY: reads a counter of a live fence.
         let done = unsafe { fences.written.GetCompletedValue() } >= seq;
         let drawn = Drawn::default();
@@ -129,24 +156,35 @@ impl Sampler {
             acquired,
             done: done.then_some(taken),
             drawn: drawn.clone(),
+            run,
         });
         Some(drawn)
     }
 }
 
-fn run(output: &str, gpu: &str, copy_queue: bool, pictures: &Receiver<Picture>) {
+/// How long the card worked on a copy.
+fn worked(run: CopyRun) -> Duration {
+    Duration::from_micros(u64::from(run.micros))
+}
+
+fn run(output: &str, gpu: &str, d3d12: bool, pictures: &Receiver<Picture>) {
     // A game that fills the processor must not make a copy look slow.
     // SAFETY: changes only this thread's own priority.
     let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
     let mut times = CopyTimes::default();
     // A capture keeps the shape of its first picture: another one opens the capture again.
     let mut shape = None;
+    let mut queue = None;
     let mut report = Instant::now() + REPORT;
     loop {
         let next = pictures.recv_timeout(report.saturating_duration_since(Instant::now()));
         if let Ok(picture) = &next {
             shape = Some(picture.shape);
             times.add(picture.took(LONGEST));
+            if let Some(run) = picture.run {
+                queue = Some(run.queue);
+                times.add_run(worked(run));
+            }
         }
         let ended = matches!(next, Err(RecvTimeoutError::Disconnected));
         if !ended && Instant::now() < report {
@@ -157,13 +195,16 @@ fn run(output: &str, gpu: &str, copy_queue: bool, pictures: &Receiver<Picture>) 
             tracing::info!(
                 output,
                 gpu,
-                swap_chain = path(copy_queue),
+                swap_chain = path(d3d12),
+                queue = queue.map(tracing::field::debug),
                 picture = %shape.map(|shape| shape.to_string()).unwrap_or_default(),
                 pictures = all.pictures,
                 copy_p50_ms = all.p50_ms,
                 copy_p95_ms = all.p95_ms,
                 copy_max_ms = all.max_ms,
                 unfinished = all.unfinished,
+                ran_p50_ms = all.ran_p50_ms,
+                ran_max_ms = all.ran_max_ms,
                 "copy times of the virtual display's pictures"
             );
         }
@@ -214,6 +255,7 @@ mod tests {
             acquired: qpc_now() as u64,
             done: None,
             drawn: Drawn::default(),
+            run: None,
         };
         let endless = picture();
         assert_eq!(endless.took(LONGEST), None, "a copy that never ends");

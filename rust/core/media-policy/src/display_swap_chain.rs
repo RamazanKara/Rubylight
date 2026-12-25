@@ -1,30 +1,28 @@
 //! Which swap chain the display driver takes a virtual display's pictures from Windows with:
-//! D3D11, or the D3D12 copy queue of Windows 11 24H2 (`virtual_display_d3d12`).
+//! D3D11, or the D3D12 one of Windows 11 24H2 (`virtual_display_d3d12`).
 //!
-//! Automatic goes by the card's maker ([`Card::copy_queue`]):
+//! With D3D12 the driver has a queue of its own for the copy, which does not wait behind a game that
+//! fills the card. That is a compute queue (`CAP_COMPUTE_COPY`), as for the host's colour conversion.
+//! Drivers before 8.1.4 used the card's copy engine, which is made for transfers over the bus and not
+//! within the card's memory.
 //!
-//! - NVIDIA and AMD: the copy queue, on every graphics card but the Radeon RX 9000. It does not wait
-//!   behind a game that fills the card, which makes a stream beside such a game smoother. Measured on
-//!   an RX 7900 XT; for other cards there are users' logs of 7.7.0 to 7.8.2, which had it on every
-//!   card.
-//! - Radeon RX 9000 (RDNA 4): D3D11. In 4K HDR the copy queue is far slower there. Two owners of an
-//!   RX 9070 XT compared: 18 instead of 5 ms for a picture (issue #256), and 28 to 59 instead of
-//!   0.3 ms for the median copy on the desktop (issue #370). It was normal at 1440p. The cause is not
-//!   known; AMD advises against the copy queue for copies within the card's own memory.
-//! - Radeon graphics built into the processor: D3D11. Measured on a Radeon 780M, HEVC: beside a full
-//!   GPU the copy queue took the slowest pictures at 1080p60 and 1440p120 38 to 43 % sooner through
-//!   the host (two runs a side), but in 4K HDR every picture took nearly twice as long (one run a
-//!   side: median 72 instead of 40 ms).
-//! - Intel and all others: D3D11. No log shows the copy queue there.
+//! Automatic goes by the card's maker ([`Card::automatic`]):
 //!
-//! Nothing here notices a copy queue that is only slow on another card, and Off is the way out: the
-//! times a stream has are as long beside a full card, or with an encoder that needs longer than a
-//! picture lasts. The log's copy times (`display_copy_times`) name the card, the swap chain and the
-//! picture for that.
+//! - NVIDIA and AMD: D3D12, on every graphics card. Measured on an RX 7900 XT.
+//! - Radeon RX 9000 (RDNA 4): only with a driver that copies on a compute queue. The copy engine is
+//!   far slower there in 4K HDR. Two owners of an RX 9070 XT compared: 18 instead of 5 ms for a
+//!   picture (issue #256), and 28 to 59 instead of 0.3 ms for the median copy on the desktop
+//!   (issue #370). Both are figures of the copy engine; none exist for the compute queue.
+//! - Radeon graphics built into the processor: D3D11.
+//! - Intel and all others: D3D11. No figures exist for them.
 //!
-//! Automatic also stays on D3D11 wherever something is not certain. On uses the copy queue on any
-//! card. The choice is made when a display is created. A display that fails with the copy queue is
-//! created again on D3D11 and stays there until the host restarts ([`Ledger`]).
+//! A card that turns out to copy slowly with D3D12 goes back to D3D11 by itself
+//! ([`Trouble::SlowCopies`]): the driver says how long the card worked on a copy, which stays short
+//! beside a full card (`display_copy_times::SlowCopies`).
+//!
+//! Automatic also stays on D3D11 wherever something is not certain. On uses D3D12 on any card. The
+//! choice is made when a display is created. A display that fails with D3D12 is created again on D3D11
+//! and stays there until the host restarts ([`Ledger`]).
 //!
 //! The copy's GPU priority is chosen with it ([`CopyPriority`]): the driver always copies first on
 //! AMD, and on NVIDIA when the host asks for it.
@@ -32,7 +30,7 @@
 use crate::encoder_gpu::{AMD_VENDOR, is_amd_or_nvidia, is_nvidia};
 use butterpollo_config::config::Config;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
 
@@ -66,9 +64,10 @@ pub struct Card {
     pub luid: (u32, i32),
 }
 impl Card {
-    /// Whether Automatic uses the copy queue on this card, by its PCI IDs and never by its name.
-    pub fn copy_queue(&self) -> bool {
-        is_amd_or_nvidia(self.vendor) && !self.integrated && !self.rdna4()
+    /// Whether Automatic uses D3D12 on this card, by its PCI IDs and never by its name. `compute`:
+    /// the driver copies on a compute queue.
+    pub fn automatic(&self, compute: bool) -> bool {
+        is_amd_or_nvidia(self.vendor) && !self.integrated && (compute || !self.rdna4())
     }
     fn rdna4(&self) -> bool {
         self.vendor == AMD_VENDOR && RDNA4.contains(&self.device)
@@ -163,7 +162,7 @@ impl Choice {
     }
 }
 
-/// What went wrong with a display on the D3D12 copy queue.
+/// What went wrong with a display on D3D12.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trouble {
     /// Windows assigned a swap chain, and no picture came.
@@ -174,22 +173,27 @@ pub enum Trouble {
     DeviceLost,
     /// Windows renders the display on another card than the one Automatic decided for.
     OtherCard,
+    /// The card worked far too long on every copy, for seconds.
+    SlowCopies,
 }
 impl Trouble {
     /// The warning on the stream's card.
     pub fn warning(self) -> &'static str {
         match self {
             Self::NoPicture => {
-                "The virtual display stayed black with the D3D12 copy queue, so it uses D3D11 until Rubylight restarts. If this happens again, set D3D12 copy queue for virtual displays to Off."
+                "The virtual display stayed black with D3D12, so it uses D3D11 until Rubylight restarts. If this happens again, set D3D12 for virtual displays to Off."
             }
             Self::CopyTimeout => {
-                "The D3D12 copy queue stopped delivering the virtual display's picture, so the display uses D3D11 until Rubylight restarts. If this happens again, set D3D12 copy queue for virtual displays to Off."
+                "With D3D12 the virtual display's picture stopped arriving, so the display uses D3D11 until Rubylight restarts. If this happens again, set D3D12 for virtual displays to Off."
             }
             Self::DeviceLost => {
-                "The graphics card was reset twice while the virtual display used the D3D12 copy queue, so the display uses D3D11 until Rubylight restarts. If this happens again, set D3D12 copy queue for virtual displays to Off."
+                "The graphics card was reset twice while the virtual display used D3D12, so the display uses D3D11 until Rubylight restarts. If this happens again, set D3D12 for virtual displays to Off."
             }
             Self::OtherCard => {
                 "Windows draws the virtual display on another graphics card than expected, so the display uses D3D11 until Rubylight restarts. Choose the card under Graphics card."
+            }
+            Self::SlowCopies => {
+                "This graphics card copies the virtual display's picture too slowly with D3D12, so the display uses D3D11 until Rubylight restarts. To keep it that way, set D3D12 for virtual displays to Off."
             }
         }
     }
@@ -200,14 +204,14 @@ impl Trouble {
 pub enum Why {
     SetOn,
     SetOff,
-    /// Automatic uses the copy queue on this card.
+    /// Automatic uses D3D12 on this card.
     ForCard(String),
     /// Automatic keeps this card on D3D11.
     NotForCard(String),
     /// Automatic keeps Radeon graphics built into the processor on D3D11.
     BuiltIn(String),
-    /// Automatic keeps the Radeon RX 9000 on D3D11.
-    Rdna4(String),
+    /// Automatic keeps a Radeon RX 9000 on D3D11 with a driver that has only the copy engine.
+    CopyEngineOnly(String),
     UnknownCard,
     OldWindows,
     Driver,
@@ -236,15 +240,15 @@ impl Decision {
     /// What the console says: which one is active, and why.
     pub fn sentence(&self) -> String {
         match &self.why {
-            Why::SetOn => "The virtual display uses the D3D12 copy queue because it is set to On.".into(),
-            Why::SetOff => "The virtual display uses D3D11 because the D3D12 copy queue is set to Off.".into(),
-            Why::ForCard(gpu) => format!("The virtual display uses the D3D12 copy queue: Automatic turns it on for this graphics card ({gpu})."),
-            Why::NotForCard(gpu) => format!("The virtual display uses D3D11: Automatic turns the D3D12 copy queue on for NVIDIA and Radeon cards only, and this PC draws it on {gpu}."),
-            Why::BuiltIn(gpu) => format!("The virtual display uses D3D11: Automatic leaves the D3D12 copy queue off for Radeon graphics built into the processor, and this PC draws it on {gpu}."),
-            Why::Rdna4(gpu) => format!("The virtual display uses D3D11: Automatic leaves the D3D12 copy queue off for Radeon RX 9000 cards, which are faster without it, and this PC draws it on {gpu}."),
+            Why::SetOn => "The virtual display uses D3D12 because it is set to On.".into(),
+            Why::SetOff => "The virtual display uses D3D11 because D3D12 is set to Off.".into(),
+            Why::ForCard(gpu) => format!("The virtual display uses D3D12: Automatic turns it on for this graphics card ({gpu})."),
+            Why::NotForCard(gpu) => format!("The virtual display uses D3D11: Automatic turns D3D12 on for NVIDIA and Radeon cards only, and this PC draws it on {gpu}."),
+            Why::BuiltIn(gpu) => format!("The virtual display uses D3D11: Automatic leaves D3D12 off for Radeon graphics built into the processor, and this PC draws it on {gpu}."),
+            Why::CopyEngineOnly(gpu) => format!("The virtual display uses D3D11: the installed display driver is too old to use D3D12 on Radeon RX 9000 cards, and this PC draws it on {gpu}."),
             Why::UnknownCard => "The virtual display uses D3D11: it is not certain which graphics card draws it. Choose one under Graphics card.".into(),
-            Why::OldWindows => "The virtual display uses D3D11: the D3D12 copy queue needs Windows 11 24H2 or later.".into(),
-            Why::Driver => "The virtual display uses D3D11: the installed display driver does not offer the D3D12 copy queue on this PC.".into(),
+            Why::OldWindows => "The virtual display uses D3D11: D3D12 needs Windows 11 24H2 or later here.".into(),
+            Why::Driver => "The virtual display uses D3D11: the installed display driver does not offer D3D12 on this PC.".into(),
             Why::Trouble(trouble) => trouble.warning().into(),
         }
     }
@@ -255,14 +259,16 @@ impl Decision {
 pub struct Pc<'a> {
     /// The Windows build; None when it could not be read.
     pub build: Option<u32>,
-    /// The installed display driver offers the copy queue, which it asks Windows for.
+    /// The installed display driver offers D3D12, which it asks Windows for.
     pub driver: bool,
+    /// The driver copies D3D12 pictures on a compute queue, not on the copy engine.
+    pub compute: bool,
     /// The card that will render the display ([`rendering`]).
     pub card: Option<&'a Card>,
 }
 
 /// The swap chain for a display about to be created. A person's choice wins wherever the PC can
-/// honour it. Automatic turns the copy queue on only when everything about the PC is known.
+/// honour it. Automatic turns D3D12 on only when everything about the PC is known.
 pub fn decide(choice: Choice, pc: Pc<'_>, trouble: Option<Trouble>) -> Decision {
     let old = |unknown| pc.build.map_or(unknown, |build| build < FIRST_BUILD);
     let why = match (choice, trouble) {
@@ -273,9 +279,9 @@ pub fn decide(choice: Choice, pc: Pc<'_>, trouble: Option<Trouble>) -> Decision 
         (Choice::On, None) => Why::SetOn,
         (Choice::Automatic, None) if old(true) => Why::OldWindows,
         (Choice::Automatic, None) => match pc.card {
-            Some(card) if card.copy_queue() => Why::ForCard(card.name.clone()),
+            Some(card) if card.automatic(pc.compute) => Why::ForCard(card.name.clone()),
             Some(card) if card.integrated => Why::BuiltIn(card.name.clone()),
-            Some(card) if card.rdna4() => Why::Rdna4(card.name.clone()),
+            Some(card) if card.rdna4() => Why::CopyEngineOnly(card.name.clone()),
             Some(card) => Why::NotForCard(card.name.clone()),
             None => Why::UnknownCard,
         },
@@ -295,12 +301,14 @@ pub struct Sight {
     /// Windows draws on the display now. It does not on one that is switched off, as on a locked
     /// PC with its screen off (issue #117).
     pub drawn: bool,
-    /// The swap chain refused the copy queue. Windows then hands out another one at once.
+    /// The swap chain refused the driver's D3D12 queue. Windows then hands out another one at once.
     pub refused: bool,
+    /// As [`Pc::compute`].
+    pub compute: bool,
     pub pictures: u64,
 }
 
-/// Watches a display on the copy queue until its first picture.
+/// Watches a display on D3D12 until its first picture.
 ///
 /// Windows draws every new swap chain once, also for a desktop on which nothing moves and for the
 /// lock screen, so a display that is drawn and stays without a picture has failed. The time runs
@@ -338,7 +346,7 @@ impl FirstPicture {
         let by_card = matches!(why, Why::ForCard(_));
         if !std::mem::replace(&mut self.card_seen, true) && by_card {
             let cards = cards();
-            let known = |card: &Card| card.luid == sight.renders && card.copy_queue();
+            let known = |card: &Card| card.luid == sight.renders && card.automatic(sight.compute);
             if !cards.is_empty() && !cards.iter().any(known) {
                 self.done = true;
                 return Some(Trouble::OtherCard);
@@ -368,13 +376,16 @@ pub enum Event {
     DeviceLost,
     /// The stream's encoder stopped for good, or its card answers nothing.
     EncoderStopped,
+    /// The card with this LUID copies far too slowly.
+    SlowCopies((u32, i32)),
 }
 
-/// The displays that failed on the copy queue since the host started, by their stable id, and
-/// what ended the highest copy priority.
+/// The displays that failed on D3D12 since the host started, by their stable id, the cards that
+/// copy too slowly with it, and what ended the highest copy priority.
 #[derive(Debug, Default)]
 pub struct Ledger {
     displays: BTreeMap<u64, Record>,
+    slow_cards: BTreeSet<(u32, i32)>,
     lowered: Option<Lowered>,
 }
 
@@ -393,13 +404,14 @@ struct Record {
 
 /// The log's name of a swap chain.
 pub fn path(d3d12: bool) -> &'static str {
-    if d3d12 { "D3D12 copy queue" } else { "D3D11" }
+    if d3d12 { "D3D12" } else { "D3D11" }
 }
 
 impl Ledger {
     pub const fn new() -> Self {
         Self {
             displays: BTreeMap::new(),
+            slow_cards: BTreeSet::new(),
             lowered: None,
         }
     }
@@ -425,31 +437,33 @@ impl Ledger {
             it.registration != 0 || it.trouble.is_some() || it.lost.is_some()
         });
     }
-    /// Whether the display created as `registration` is on the copy queue.
-    pub fn on_copy_queue(&self, registration: u64) -> bool {
+    /// Whether the display created as `registration` is on D3D12.
+    pub fn on_d3d12(&self, registration: u64) -> bool {
         self.displays
             .values()
             .any(|record| record.registration == registration && record.d3d12)
     }
-    /// Why the display `id` stays on D3D11.
-    pub fn trouble(&self, id: u64) -> Option<Trouble> {
-        self.displays.get(&id).and_then(|record| record.trouble)
+    /// Why the display `id` stays on D3D11, about to be created on `card` where that is known.
+    pub fn trouble(&self, id: u64, card: Option<(u32, i32)>) -> Option<Trouble> {
+        let own = self.displays.get(&id).and_then(|record| record.trouble);
+        let slow = card.is_some_and(|card| self.slow_cards.contains(&card));
+        own.or(slow.then_some(Trouble::SlowCopies))
     }
-    /// Why the display `id`, still on the copy queue, has to be created again.
+    /// Why the display `id`, still on D3D12, has to be created again.
     pub fn leaves(&self, id: u64) -> Option<Trouble> {
         self.displays
             .get(&id)
             .filter(|record| record.d3d12)
             .and_then(|record| record.trouble)
     }
-    /// The display `id` failed on the copy queue.
+    /// The display `id` failed on D3D12.
     pub fn failed(&mut self, id: u64, trouble: Trouble) {
         if let Some(record) = self.displays.get_mut(&id).filter(|record| record.d3d12) {
             record.trouble.get_or_insert(trouble);
         }
     }
     /// A stream's event about the display created as `registration`. One lost device is a reset that
-    /// can have any cause; for the copy queue the second one counts. A display that is copied first
+    /// can have any cause; for D3D12 the second one counts. A display that is copied first
     /// keeps that until it is created again.
     pub fn report(&mut self, registration: u64, event: Event, now: Instant) {
         let Some(record) = self
@@ -474,6 +488,10 @@ impl Ledger {
         let trouble = match event {
             Event::EncoderStopped => return,
             Event::CopyTimeout => Trouble::CopyTimeout,
+            Event::SlowCopies(card) => {
+                self.slow_cards.insert(card);
+                Trouble::SlowCopies
+            }
             Event::DeviceLost => {
                 // The first report stays: a card reset every few seconds must count as well.
                 let first = *record.lost.get_or_insert(now);

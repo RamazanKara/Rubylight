@@ -63,7 +63,7 @@ fn opening_the_settings_is_no_stream_from_another_card() {
     let gpus = hybrid_gpus();
     let before = automatic_switch();
     let config = Config::parse("").unwrap();
-    let note = butterpollo_stream::win_bridge::automatic_swap_chain(&config, &gpus, true);
+    let note = butterpollo_stream::win_bridge::automatic_swap_chain(&config, &gpus, true, true);
     assert!(!note.is_empty());
     assert_eq!(automatic_switch(), before);
     // With these two cards a display that is created does leave the note.

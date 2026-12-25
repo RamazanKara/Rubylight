@@ -1,4 +1,4 @@
-//! Tests for the choice between D3D11 and the D3D12 copy queue, and for the way back.
+//! Tests for the choice between D3D11 and D3D12, and for the way back.
 use super::*;
 use crate::encoder_gpu::{AMD_VENDOR, INTEL_VENDOR, NVIDIA_VENDOR};
 
@@ -32,10 +32,11 @@ fn capable(card: Option<&Card>) -> Pc<'_> {
     Pc {
         build: Some(W11_24H2),
         driver: true,
+        compute: true,
         card,
     }
 }
-/// A display on the copy queue or on D3D11, copied at normal priority.
+/// A display on D3D12 or on D3D11, copied at normal priority.
 fn on(d3d12: bool) -> Decision {
     let choice = if d3d12 { Choice::On } else { Choice::Off };
     decide(choice, capable(None), None)
@@ -67,7 +68,7 @@ fn a_saved_switch_keeps_its_meaning_and_nothing_saved_is_automatic() {
 }
 
 #[test]
-fn automatic_is_on_for_nvidia_and_older_radeon_cards_and_for_no_other() {
+fn automatic_is_on_for_nvidia_and_radeon_cards_and_for_no_other() {
     let automatic = |name, vendor| {
         let card = card(name, vendor, 1);
         decide(Choice::Automatic, capable(Some(&card)), None)
@@ -76,7 +77,7 @@ fn automatic_is_on_for_nvidia_and_older_radeon_cards_and_for_no_other() {
         (
             AMD_VENDOR,
             [
-                "AMD Radeon RX 7900 XT",
+                "AMD Radeon RX 9070 XT",
                 "AMD Radeon RX 6600 XT",
                 "AMD Radeon RX 5700 XT",
                 "AMD Radeon PRO W7500",
@@ -121,7 +122,8 @@ fn automatic_keeps_a_radeon_built_into_the_processor_on_d3d11() {
         says.contains("built into the processor") && says.contains(&small.name),
         "{says}"
     );
-    // On is for every card.
+    // Whichever queue the driver copies on. On is for every card.
+    assert!(!decide(Choice::Automatic, engine_only(&small), None).d3d12);
     assert!(decide(Choice::On, capable(Some(&small)), None).d3d12);
     // Chosen for the card beside it, and Windows draws on the built-in one all the same.
     let chosen = decide(Choice::Automatic, capable(Some(&big)), None);
@@ -136,26 +138,35 @@ fn automatic_keeps_a_radeon_built_into_the_processor_on_d3d11() {
     assert_eq!(seen, Some(Trouble::OtherCard));
 }
 
-/// Issues #256 and #370: a 4K HDR picture took many times as long on the copy queue there.
+/// With a driver that copies on the card's copy engine.
+fn engine_only(card: &Card) -> Pc<'_> {
+    Pc {
+        compute: false,
+        ..capable(Some(card))
+    }
+}
+/// Issues #256 and #370: a 4K HDR picture took many times as long on the copy engine there.
 #[test]
-fn automatic_keeps_the_radeon_rx_9000_on_d3d11() {
-    let automatic = |card: &Card| decide(Choice::Automatic, capable(Some(card)), None);
+fn a_radeon_rx_9000_never_copies_on_the_copy_engine_under_automatic() {
     for device in [0x7550, 0x7551, 0x7590] {
         let card = Card { device, ..rx9070() };
-        let decision = automatic(&card);
+        let decision = decide(Choice::Automatic, capable(Some(&card)), None);
+        assert_eq!(decision.why, Why::ForCard(card.name.clone()), "{device:#x}");
+        assert!(decision.d3d12);
+        let old_driver = decide(Choice::Automatic, engine_only(&card), None);
         assert_eq!(
-            (decision.d3d12, &decision.why),
-            (false, &Why::Rdna4(card.name.clone())),
+            (old_driver.d3d12, &old_driver.why),
+            (false, &Why::CopyEngineOnly(card.name.clone())),
             "{device:#x}"
         );
-        let says = decision.sentence();
+        let says = old_driver.sentence();
         assert!(
             says.contains("uses D3D11") && says.contains(&card.name),
             "{says}"
         );
-        assert!(decide(Choice::On, capable(Some(&card)), None).d3d12);
+        assert!(decide(Choice::On, engine_only(&card), None).d3d12);
     }
-    // The chips around them, and another maker's card with the same number.
+    // The chips around them, and another maker's card with the same number, stay as they were.
     for (vendor, device) in [
         (AMD_VENDOR, 0x749f),
         (AMD_VENDOR, 0x75a0),
@@ -166,18 +177,23 @@ fn automatic_keeps_the_radeon_rx_9000_on_d3d11() {
             device,
             ..rx9070()
         };
-        assert!(automatic(&card).d3d12, "{vendor:#x} {device:#x}");
+        let decision = decide(Choice::Automatic, engine_only(&card), None);
+        assert!(decision.d3d12, "{vendor:#x} {device:#x}");
     }
     // Chosen for the card beside it, and Windows draws on this one all the same.
-    let chosen = automatic(&rx7900());
-    let sight = Sight {
-        renders: rx9070().luid,
-        pictures: 1,
-        ..drawn()
-    };
-    let cards = || vec![rx7900(), rx9070()];
-    let seen = FirstPicture::new(&chosen).see(&chosen.why, sight, cards, Instant::now());
-    assert_eq!(seen, Some(Trouble::OtherCard));
+    let big = rx7900();
+    for (compute, trouble) in [(false, Some(Trouble::OtherCard)), (true, None)] {
+        let chosen = decide(Choice::Automatic, capable(Some(&big)), None);
+        let sight = Sight {
+            renders: rx9070().luid,
+            pictures: 1,
+            compute,
+            ..drawn()
+        };
+        let cards = || vec![rx7900(), rx9070()];
+        let seen = FirstPicture::new(&chosen).see(&chosen.why, sight, cards, Instant::now());
+        assert_eq!(seen, trouble);
+    }
 }
 
 #[test]
@@ -255,7 +271,7 @@ fn the_rendering_card_is_the_only_one_or_the_one_the_driver_took() {
     assert_eq!(rendering(&[], Some(big.luid)), None);
 }
 
-/// Watches a display on the copy queue through `sights`, each with its time in milliseconds.
+/// Watches a display on D3D12 through `sights`, each with its time in milliseconds.
 fn watch(sights: &[(u64, Sight)]) -> Vec<Option<Trouble>> {
     let gpu = rx7900();
     let decision = decide(Choice::Automatic, capable(Some(&gpu)), None);
@@ -274,6 +290,7 @@ fn drawn() -> Sight {
     Sight {
         renders: rx7900().luid,
         drawn: true,
+        compute: true,
         ..Sight::default()
     }
 }
@@ -417,7 +434,7 @@ fn an_nvidia_card_in_a_pc_with_several_counts_only_where_it_draws_the_display() 
 }
 
 #[test]
-fn an_nvidia_display_that_fails_on_the_copy_queue_goes_back_and_says_why() {
+fn an_nvidia_display_that_fails_on_d3d12_goes_back_and_says_why() {
     let gpu = nvidia();
     let start = Instant::now();
     let after = |s| start + Duration::from_secs(s);
@@ -449,14 +466,18 @@ fn an_nvidia_display_that_fails_on_the_copy_queue_goes_back_and_says_why() {
         ledger.created(1, 10, &decision, start);
         fail(&mut ledger);
         assert_eq!(ledger.leaves(1), Some(trouble));
-        let next = decide(Choice::Automatic, capable(Some(&gpu)), ledger.trouble(1));
+        let next = decide(
+            Choice::Automatic,
+            capable(Some(&gpu)),
+            ledger.trouble(1, None),
+        );
         assert_eq!((next.d3d12, next.trouble()), (false, Some(trouble)));
         assert_eq!(next.sentence(), trouble.warning());
     }
 }
 
 #[test]
-fn a_card_that_is_reset_every_few_seconds_leaves_the_copy_queue() {
+fn a_card_that_is_reset_every_few_seconds_leaves_d3d12() {
     let start = Instant::now();
     let mut ledger = Ledger::new();
     ledger.created(1, 10, &on(true), start);
@@ -478,7 +499,7 @@ fn the_second_lost_device_or_one_hung_copy_sends_the_display_back() {
         ledger.report(10, Event::DeviceLost, after(late));
     }
     ledger.report(10, Event::EncoderStopped, after(9));
-    assert_eq!(ledger.trouble(1), None);
+    assert_eq!(ledger.trouble(1, None), None);
     ledger.report(10, Event::DeviceLost, after(60));
     assert_eq!(ledger.leaves(1), Some(Trouble::DeviceLost));
 
@@ -492,11 +513,11 @@ fn the_log_names_the_swap_chain_of_the_display_as_it_is_now() {
     let mut ledger = Ledger::new();
     ledger.created(7, 1, &on(true), Instant::now());
     ledger.created(8, 2, &on(false), Instant::now());
-    assert!(ledger.on_copy_queue(1));
-    assert!(!ledger.on_copy_queue(2) && !ledger.on_copy_queue(3));
+    assert!(ledger.on_d3d12(1));
+    assert!(!ledger.on_d3d12(2) && !ledger.on_d3d12(3));
     // Created again with D3D11: the earlier registration is gone.
     ledger.created(7, 4, &on(false), Instant::now());
-    assert!(!ledger.on_copy_queue(1) && !ledger.on_copy_queue(4));
+    assert!(!ledger.on_d3d12(1) && !ledger.on_d3d12(4));
 }
 
 #[test]
@@ -514,7 +535,7 @@ fn trouble_is_remembered_for_its_display_only() {
     // Created again on D3D11: it stays there, and nothing more has to be done.
     ledger.created(1, 11, &on(false), Instant::now());
     assert_eq!(ledger.leaves(1), None);
-    assert_eq!(ledger.trouble(1), Some(Trouble::NoPicture));
+    assert_eq!(ledger.trouble(1, None), Some(Trouble::NoPicture));
 
     // Neither a D3D11 display's trouble nor an earlier display's says anything.
     ledger.created(3, 30, &on(false), Instant::now());
@@ -523,7 +544,45 @@ fn trouble_is_remembered_for_its_display_only() {
     ledger.report(20, Event::DeviceLost, now);
     ledger.created(2, 21, &on(true), Instant::now());
     ledger.report(20, Event::CopyTimeout, now);
-    assert_eq!((ledger.trouble(2), ledger.trouble(3)), (None, None));
+    assert_eq!(
+        (ledger.trouble(2, None), ledger.trouble(3, None)),
+        (None, None)
+    );
+}
+
+#[test]
+fn a_card_that_copies_too_slowly_keeps_all_its_next_displays_on_d3d11() {
+    let now = Instant::now();
+    let (slow, other) = (rx9070(), rx7900());
+    let mut ledger = Ledger::new();
+    ledger.created(1, 10, &on(true), now);
+    ledger.created(2, 20, &on(false), now);
+    // A display on D3D11 says nothing about D3D12.
+    ledger.report(20, Event::SlowCopies(slow.luid), now);
+    assert_eq!(ledger.trouble(3, Some(slow.luid)), None);
+
+    ledger.report(10, Event::SlowCopies(slow.luid), now);
+    assert_eq!(ledger.leaves(1), Some(Trouble::SlowCopies));
+    // Also once that display is gone, for a display it never had, and for a person's On.
+    ledger.removed(10);
+    for (id, card, trouble) in [
+        (1, None, Some(Trouble::SlowCopies)),
+        (3, Some(slow.luid), Some(Trouble::SlowCopies)),
+        (3, Some(other.luid), None),
+        (3, None, None),
+    ] {
+        assert_eq!(ledger.trouble(id, card), trouble, "{id} {card:?}");
+    }
+    let next = decide(
+        Choice::On,
+        capable(Some(&slow)),
+        ledger.trouble(3, Some(slow.luid)),
+    );
+    assert_eq!(
+        (next.d3d12, next.trouble()),
+        (false, Some(Trouble::SlowCopies))
+    );
+    assert!(next.sentence().contains("too slowly"));
 }
 
 #[test]
@@ -532,10 +591,7 @@ fn the_console_names_the_active_swap_chain_and_the_reason() {
     let intel = card("Intel UHD", INTEL_VENDOR, 1);
     let says = |choice, card, trouble| decide(choice, capable(card), trouble).sentence();
     let on = says(Choice::Automatic, Some(&gpu), None);
-    assert!(
-        on.contains("uses the D3D12 copy queue") && on.contains(&gpu.name),
-        "{on}"
-    );
+    assert!(on.contains("uses D3D12") && on.contains(&gpu.name), "{on}");
     let off = says(Choice::Automatic, Some(&intel), None);
     assert!(
         off.contains("uses D3D11") && off.contains(&intel.name),
@@ -548,7 +604,7 @@ fn the_console_names_the_active_swap_chain_and_the_reason() {
     );
     let geforce = says(Choice::Automatic, Some(&nvidia()), None);
     assert!(
-        geforce.contains("uses the D3D12 copy queue") && geforce.contains(&nvidia().name),
+        geforce.contains("uses D3D12") && geforce.contains(&nvidia().name),
         "{geforce}"
     );
 }
@@ -619,7 +675,7 @@ fn one_reset_under_the_highest_copy_priority_ends_it_for_every_display() {
     ledger.report(20, Event::DeviceLost, now);
     assert_eq!(ledger.lowered(), Some(Lowered::CardReset));
     // A display on D3D11 has nowhere to go back to and stays as it is.
-    assert_eq!((ledger.trouble(2), ledger.leaves(2)), (None, None));
+    assert_eq!((ledger.trouble(2, None), ledger.leaves(2)), (None, None));
     let priority = CopyPriority::choose(true, true, Some(&nvidia()), &[], ledger.lowered());
     assert_eq!(priority, CopyPriority::Lowered(Lowered::CardReset));
     assert!(
@@ -637,14 +693,14 @@ fn one_reset_under_the_highest_copy_priority_ends_it_for_every_display() {
     ledger.report(21, Event::EncoderStopped, now);
     assert_eq!(ledger.lowered(), Some(Lowered::CardReset));
 
-    // On the copy queue the first reset lowers the priority, the second leaves the queue.
+    // On D3D12 the first reset lowers the priority, the second leaves D3D12.
     let mut ledger = Ledger::new();
     ledger.created(3, 30, &raised(true), now);
     ledger.report(30, Event::DeviceLost, now);
     assert_eq!(ledger.lowered(), Some(Lowered::CardReset));
-    assert_eq!(ledger.trouble(3), None);
+    assert_eq!(ledger.trouble(3, None), None);
     ledger.report(30, Event::DeviceLost, now + Duration::from_secs(60));
-    assert_eq!(ledger.trouble(3), Some(Trouble::DeviceLost));
+    assert_eq!(ledger.trouble(3, None), Some(Trouble::DeviceLost));
 }
 
 #[test]
@@ -680,15 +736,15 @@ fn a_removed_display_is_forgotten_but_not_what_went_wrong_with_it() {
     ledger.report(20, Event::DeviceLost, start);
     for registration in [10, 20, 30] {
         ledger.removed(registration);
-        assert!(!ledger.on_copy_queue(registration));
+        assert!(!ledger.on_d3d12(registration));
     }
     assert_eq!(ledger.displays.keys().copied().collect::<Vec<_>>(), [1, 2]);
-    assert_eq!(ledger.trouble(1), Some(Trouble::NoPicture));
+    assert_eq!(ledger.trouble(1, None), Some(Trouble::NoPicture));
     assert_eq!(ledger.leaves(1), None, "nothing is left to create again");
     // The second reset counts together with the one before the removal.
     ledger.created(2, 21, &on(true), start);
     ledger.report(21, Event::DeviceLost, start + Duration::from_secs(60));
-    assert_eq!(ledger.trouble(2), Some(Trouble::DeviceLost));
+    assert_eq!(ledger.trouble(2, None), Some(Trouble::DeviceLost));
 }
 
 #[test]

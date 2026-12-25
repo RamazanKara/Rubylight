@@ -361,9 +361,14 @@ impl Control {
     }
 
     /// Whether the installed driver and OS support opt-in IddCx 1.11 D3D12
-    /// Copy Engine swap chains (`CAP_D3D12_SWAP_CHAIN`).
+    /// D3D12 swap chains (`CAP_D3D12_SWAP_CHAIN`).
     pub fn supports_d3d12_swap_chain(&self) -> bool {
         self.info.caps & proto::CAP_D3D12_SWAP_CHAIN != 0
+    }
+    /// Whether it copies their pictures on a compute queue (`CAP_COMPUTE_COPY`). Drivers before 8.1.4
+    /// use the card's copy engine.
+    pub fn copies_on_compute(&self) -> bool {
+        self.info.caps & proto::CAP_COMPUTE_COPY != 0
     }
     /// Whether the installed driver takes `ADD_FLAG_COPY_PRIORITY`. An older one refuses it.
     pub fn knows_copy_priority(&self) -> bool {
@@ -460,19 +465,19 @@ impl Control {
     }
 }
 
-/// When a swap chain of each driver target last refused the D3D12 copy queue. Only the driver's log
+/// When a swap chain of each driver target last refused the driver's D3D12 queue. Only the driver's log
 /// says so: its status shows such a display like one that is switched off.
 static REFUSED: Mutex<BTreeMap<u32, Instant>> = Mutex::new(BTreeMap::new());
 
-/// Whether a swap chain of the display at driver target `target` refused the copy queue `since`
+/// Whether a swap chain of the display at driver target `target` refused the driver's D3D12 queue `since`
 /// the display was asked for.
-pub(super) fn copy_queue_refused(target: u32, since: Instant) -> bool {
+pub(super) fn d3d12_refused(target: u32, since: Instant) -> bool {
     crate::lock_unpoisoned(&REFUSED)
         .get(&target)
         .is_some_and(|at| *at >= since)
 }
 
-/// The target of a driver log line about a swap chain that could not start on the copy queue.
+/// The target of a driver log line about a swap chain that could not start with D3D12.
 fn refusing_target(line: &str) -> Option<u32> {
     let text = line.strip_prefix("[rlvd] swap-chain (D3D12): ")?;
     if !["SetDevice2 failed (", "Copier::new failed ("]
@@ -549,7 +554,7 @@ pub(super) fn add_request_with_volume(
     add_request_with_options(id, mode, peak_nits, hdr_volume, (false, false))
 }
 
-/// [`add_request_with_volume`] with optional IddCx 1.11 D3D12 Copy Engine swap-chain opt-in, and
+/// [`add_request_with_volume`] with optional IddCx 1.11 D3D12 swap-chain opt-in, and
 /// whether to copy at the highest GPU priority on NVIDIA too.
 pub(super) fn add_request_with_options(
     id: u64,
@@ -798,12 +803,12 @@ mod tests {
         // One of an earlier display at the same target says nothing about the next one.
         let before = Instant::now();
         crate::lock_unpoisoned(&REFUSED).insert(9_999, before);
-        assert!(copy_queue_refused(9_999, before));
-        assert!(!copy_queue_refused(
+        assert!(d3d12_refused(9_999, before));
+        assert!(!d3d12_refused(
             9_999,
             before + Duration::from_millis(1)
         ));
-        assert!(!copy_queue_refused(9_998, before));
+        assert!(!d3d12_refused(9_998, before));
     }
 
     #[test]

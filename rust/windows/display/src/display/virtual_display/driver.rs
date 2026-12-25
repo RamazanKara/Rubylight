@@ -78,6 +78,7 @@ pub fn virtual_display_status() -> serde_json::Value {
                 control.info.driver_version & 0xff
             ),
             "d3d12_swap_chain": control.supports_d3d12_swap_chain(),
+            "compute_copy": control.copies_on_compute(),
         }),
         Err(error) => {
             serde_json::json!({"capable":false,"ready":false,"reason":driver_problem(&error),"protocol":"rubylight"})

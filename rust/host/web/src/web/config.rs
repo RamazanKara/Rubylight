@@ -426,7 +426,9 @@ fn hardware_inventory(
     // What Automatic does here with `virtual_display_d3d12`, which only this PC can say.
     #[cfg(windows)]
     if let (Some(driver), Ok(gpus)) = (virtual_display["d3d12_swap_chain"].as_bool(), &gpus) {
-        let note = butterpollo_stream::win_bridge::automatic_swap_chain(&config, gpus, driver);
+        let compute = virtual_display["compute_copy"] == true;
+        let note =
+            butterpollo_stream::win_bridge::automatic_swap_chain(&config, gpus, driver, compute);
         virtual_display["d3d12"] = json!({ "note": note });
     }
     let lan_addresses = butterpollo_stream::network::device_addresses(&config).unwrap_or_default();

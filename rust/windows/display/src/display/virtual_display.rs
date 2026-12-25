@@ -33,7 +33,7 @@ use presence::{
 pub use resize::{ScaleRule, SizeChange};
 use swap_chain::SwapChain;
 pub use swap_chain::{
-    CardList, SwapChainOptions, automatic_swap_chain, on_copy_queue, report_swap_chain,
+    CardList, SwapChainOptions, automatic_swap_chain, on_d3d12, report_swap_chain,
 };
 
 mod driver;
@@ -634,7 +634,7 @@ impl VirtualDisplay {
     fn maintain(&mut self, recover: bool) -> Result<()> {
         if recover {
             self.last_feed = Instant::now();
-            self.leave_copy_queue();
+            self.leave_d3d12();
         }
         let renewed = lease_exists(self.renew());
         if renewed.is_err() {
@@ -732,7 +732,7 @@ impl VirtualDisplay {
         )
         .min(1_000_000);
         let recreated = (self.mode.0, self.mode.1, listed);
-        // One this heartbeat removed ([`Self::leave_copy_queue`]) can still be departing.
+        // One this heartbeat removed ([`Self::leave_d3d12`]) can still be departing.
         let response = retry_busy(
             || {
                 self.driver.add_bytes(

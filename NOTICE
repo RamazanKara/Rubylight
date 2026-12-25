@@ -801,6 +801,10 @@ These components ship with their license texts beside them:
   - Nightjar's Android, desktop and website copies: text in
     client/app/src/main/assets/Figtree-OFL.txt, client/protocol/desktop/assets/Figtree-OFL.txt
     and client/site/assets/Figtree-OFL.txt;
+  - client/app/src/main/res/font/figtree_hud_400.ttf, figtree_hud_600.ttf and figtree_hud_700.ttf,
+    for the stats over a stream: modified 2026-12-26 by RamazanKara and contributors from
+    figtree_400.ttf, figtree_600.ttf and figtree_700.ttf, with the font's own figures of one width
+    (tnum) as the usual ones and without the features that choose between figures;
   - the web console and browser players, rust/web/src/assets/fonts/Figtree.woff2: text in
     rust/web/public/licenses/Figtree-OFL.txt, which the host serves beside them;
   - the couch menu, which embeds client/protocol/desktop/assets/Figtree-400.ttf, -600.ttf and

@@ -33,6 +33,7 @@ pub(super) enum Source {
         /// Of the first picture. The stream follows a mode change by itself; the host does not.
         size: Option<(u32, u32)>,
         still: Option<desktop::game_mode::Still>,
+        curtain: Option<gamescope::Curtain>,
     },
 }
 pub(super) enum Frame {
@@ -75,6 +76,7 @@ impl Source {
                 capture,
                 share: options.dmabuf.as_ref().map(|_| Share::Linear),
                 size: Some((game.width, game.height)),
+                curtain: (game.stage.clone().map(gamescope::Curtain::new)).transpose()?,
                 game: Some(game),
                 still: None,
             });
@@ -101,6 +103,7 @@ impl Source {
                 size: None,
                 game: None,
                 still: Some(desktop::game_mode::Still::watch()?),
+                curtain: None,
             });
         }
         if !desktop::is_wayland() && std::env::var_os("DISPLAY").is_some() {
@@ -198,6 +201,7 @@ impl Source {
                 share: share.filter(|_| options.dmabuf.is_some()),
                 size: None,
                 still: None,
+                curtain: None,
             }),
             Err(error @ cast::Error::Selection(_)) => Err(error.into()),
             Err(error) => Err(anyhow!(
@@ -228,11 +232,15 @@ impl Source {
                 size,
                 game,
                 still,
+                curtain,
                 ..
             } => match capture.next(deadline) {
                 Ok(Some(frame)) => {
                     if let Some(still) = still {
                         still.drawn();
+                    }
+                    if let Some(curtain) = curtain {
+                        curtain.drawn();
                     }
                     if game.as_ref().is_some_and(|game| !game.alive()) {
                         return Err(Error::OutputGone);

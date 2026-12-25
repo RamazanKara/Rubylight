@@ -52,6 +52,12 @@ running on the desktop. Launch it from the client. Rubylight gives the game a he
 display at the requested size and rate, and routes its sound and input to that session.
 If the game is silent, desktop audio should stay out of the stream.
 
+A Steam game from the library starts there with Steam's desktop client, whose own questions
+show in the stream too. For Steam's controller interface add an app with `steam -gamepadui`.
+The picture is black until the first window opens. Without the controller interface, a window
+that opens later comes to the front, so close a chat or news window of Steam to get back to the
+game.
+
 The owner can invite a paired device to the running game, control its input permissions
 and revoke access. **Continue Here** moves the game to another device. The guest uses
 the existing screen and game audio. Changing the guest's speaker preference leaves

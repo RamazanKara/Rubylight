@@ -1,0 +1,2 @@
+# Steam games in Gamescope
+- **Linux: Steam games show their picture in a private Gamescope display.** A game from the Steam library started and ran, but the stream stayed without a picture and ended after 10 seconds. Steam's own questions before a game now show in the stream as well. The picture is black until the first window opens, so a game that needs a while to start no longer ends the stream. Thanks to **Felitendo** for finding the cause ([#375](https://github.com/RamazanKara/Rubylight/issues/375)).

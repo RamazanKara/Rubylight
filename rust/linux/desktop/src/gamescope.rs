@@ -10,6 +10,9 @@ use std::{
     },
 };
 
+mod curtain;
+pub use curtain::{Curtain, Stage};
+
 static ACTIVE: Mutex<Weak<Lease>> = Mutex::new(Weak::new());
 // Desktop input checks this on every batch. Count leases because a replacement can
 // already be published while the last lease's destructor is still running.
@@ -31,6 +34,7 @@ struct Ready {
     video: Video,
     input: PathBuf,
     mode: (u32, u32, u32),
+    stage: Option<Stage>,
 }
 
 /// PipeWire can reuse a numeric node ID. Its serial identifies the object on one server,
@@ -57,6 +61,7 @@ pub struct Session {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
+    pub stage: Option<Stage>,
     lease: Reservation,
 }
 
@@ -135,6 +140,7 @@ impl Reservation {
         video: Video,
         input: PathBuf,
         mode: (u32, u32, u32),
+        stage: Option<Stage>,
     ) -> Result<()> {
         ensure!(
             video.pid > 0 && video.serial > 0 && !matches!(video.node, 0 | u32::MAX),
@@ -145,6 +151,7 @@ impl Reservation {
             video,
             input,
             mode,
+            stage,
         };
         ready.check()?;
         ensure!(
@@ -197,6 +204,7 @@ pub fn current() -> Result<Option<Session>> {
         width,
         height,
         fps,
+        stage: ready.stage.clone(),
         lease: Reservation(lease),
     }))
 }
@@ -214,11 +222,16 @@ fn only_the_reserved_app_has_the_compositors_picture_even_if_it_dies() {
         cookie: 17,
         pid: 70,
     };
+    let stage = Stage {
+        display: ":7".into(),
+        steam: false,
+    };
     game.publish(
         reader.into(),
         video,
         "gamescope-0-ei".into(),
         (1920, 1080, 120),
+        Some(stage.clone()),
     )
     .unwrap();
     drop(launch);
@@ -227,6 +240,7 @@ fn only_the_reserved_app_has_the_compositors_picture_even_if_it_dies() {
     assert!(reserve(9).is_err() && reserve(10).is_err());
     let session = current().unwrap().unwrap();
     assert_eq!((session.video, session.fps), (video, 120));
+    assert_eq!(session.stage, Some(stage));
     drop(writer);
     drop(game);
     assert!(!session.alive() && resume.check().is_err() && current().is_err());

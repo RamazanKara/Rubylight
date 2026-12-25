@@ -485,6 +485,7 @@ pub fn capture_output_rgba(output: &str) -> Result<(u32, u32, Vec<u8>)> {
                 still: game_mode
                     .then(rubylight_linux_desktop::game_mode::Still::watch)
                     .transpose()?,
+                curtain: None,
             }
         }
         Err(error) => return Err(error.into()),

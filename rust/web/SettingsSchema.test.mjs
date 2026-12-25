@@ -48,14 +48,14 @@ test('AMF frame caps distinguish automatic, driver default and saved fixed limit
   assert.equal(differsFromDefault(setting, {}, { amd_max_frame_size: 'auto' }), false);
 });
 
-test('disconnect behavior defaults to restore and the paused timeout shows when keeping', () => {
+test('disconnect behavior defaults to restore and the paused timeout always shows', () => {
   assert.equal(settings.get('dd_disconnect_behavior').default, 'restore');
   assert.equal(settings.get('dd_config_revert_delay').visibleWhen, undefined);
   assert.equal(settings.get('dd_config_revert_on_disconnect'), undefined);
   assert.equal(settings.get('dd_hold_layout_while_paused').default, false);
   const retention = settings.get('dd_paused_virtual_display_timeout_secs');
-  assert.equal(retention.visibleWhen({}), false);
-  assert.equal(retention.visibleWhen({ dd_disconnect_behavior: 'keep_while_paused' }), true);
+  // Quick Suspend keeps the display as well, whatever On device disconnect says.
+  assert.equal(retention.visibleWhen, undefined);
 });
 
 test('one error correction percentage serves every codec', () => {
@@ -1269,8 +1269,11 @@ test('controller Guide emulation lives under Controllers and the keyboard Guide 
   assert.deepEqual([guideChord.category, guideChord.group, guideChord.default], ['input', 'Controllers', 'back']);
   assert.equal(guideChord.control.kind, 'text');
   assert.ok(OVERRIDE_ALLOWED.includes('guide_button_chord'));
-  assert.equal(guideChord.visibleWhen({}), true);
-  assert.equal(guideChord.visibleWhen({ controller: false }), false);
+  // The chord acts only while holding it counts as the Guide button.
+  assert.equal(guideChord.visibleWhen({ back_button_timeout: 0 }), true);
+  assert.equal(guideChord.visibleWhen({ back_button_timeout: 500 }), true);
+  assert.equal(guideChord.visibleWhen({ back_button_timeout: -1 }), false);
+  assert.equal(guideChord.visibleWhen({ controller: false, back_button_timeout: 500 }), false);
 
   const keyGuide = settings.get('guide_button_hotkey');
   assert.ok(keyGuide);

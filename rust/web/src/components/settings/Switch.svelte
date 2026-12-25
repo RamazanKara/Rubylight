@@ -73,7 +73,7 @@
     border-radius: 50%;
     background: var(--ink-2);
     transition:
-      transform var(--duration-fast),
+      transform var(--duration-settle) var(--ease-spring),
       width var(--duration-fast);
   }
   input:hover:not(:disabled) + .track {

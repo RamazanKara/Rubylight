@@ -63,11 +63,15 @@
   /* Motion: short and interruptible; zero under reduced motion (below). */
   --duration-fast: 120ms; /* hover, press, toggle */
   --duration-base: 200ms; /* reveal, tab change, dialog enter */
+  --duration-settle: 360ms; /* the time --ease-settle is sampled over */
   --duration-slow: 320ms; /* page-level transitions, skeleton fade */
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-enter: cubic-bezier(0, 0, 0, 1);
   --ease-exit: cubic-bezier(0.3, 0, 1, 1);
-  --ease-spring: cubic-bezier(0.3, 1.35, 0.5, 1); /* switch knobs, focus frames */
+  /* Real springs of mass 1, sampled from Nightjar's numbers (client/design/tokens.json), so both apps move alike. */
+  --ease-spring: linear(0, 0.073, 0.238, 0.431, 0.613, 0.766, 0.881, 0.961, 1.01, 1.036, 1.045, 1.045, 1.038, 1.029, 1.021, 1.013, 1.007, 1.003, 1); /* motion.switch: switch knobs, marks */
+  --ease-settle: linear(0, 0.06, 0.193, 0.35, 0.503, 0.636, 0.745, 0.83, 0.893, 0.937, 0.967, 0.986, 0.998, 1.004, 1.007, 1.008, 1.007, 1.006, 1.005, 1.004, 1); /* motion.sheet: what opens, and a cover on its way to its page */
+  --press-opacity: 0.6; /* a control under the finger dims, never shrinks: a shrunken one loses taps at its corners */
   --pulse-duration: 1.6s; /* live dot, skeleton shimmer */
   --spin-duration: 0.9s; /* spinners */
   --motion-none: 0.01ms; /* what reduced motion sets every animation to */
@@ -295,6 +299,7 @@
     --duration-fast: 0ms;
     --duration-base: 0ms;
     --duration-slow: 0ms;
+    --duration-settle: 0ms;
   }
 }
 

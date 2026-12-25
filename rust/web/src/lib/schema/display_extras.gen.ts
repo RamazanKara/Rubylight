@@ -1,6 +1,6 @@
 // Generated from rust/core/config/settings.toml by tools/generated_docs.py; do not edit by hand.
 import { nvidiaGate, nvidiaReason, type Setting } from '../settings-types';
-import { VIRTUAL_DISPLAY_OS_GATE, rtssReflexCaution, rtxHdr, virtualDisplayOs } from './rules.gen';
+import { VIRTUAL_DISPLAY_OS_GATE, rtssReflexCaution, rtxHdr, text, virtualDisplayOs } from './rules.gen';
 
 export const settings: Setting[] = [
   {
@@ -41,6 +41,8 @@ export const settings: Setting[] = [
     group: 'Frame limiter',
     control: { kind: 'number', min: 0, max: 1000, step: 0.001, unit: 'fps' },
     default: 0,
+    inactiveHint: 'Enable Frame limiter to use this setting.',
+    visibleWhen: (values) => text(values, 'frame_limiter_enable', 'auto') !== 'off',
   },
   {
     key: 'virtual_display_refresh',
@@ -52,6 +54,8 @@ export const settings: Setting[] = [
     control: { kind: 'select', options: [{ value: 'legacy', label: '2× stream rate' }, { value: 'enabled', label: '4× stream rate' }, { value: '480hz', label: '480 Hz' }, { value: 'vrr', label: '1000 Hz' }, { value: 'disabled', label: 'Off (match stream rate)' }] },
     aliases: { match: 'letters', spellings: { '0': 'disabled', '1': 'enabled', '480': '480hz', '1000': 'vrr', '2x': 'legacy', 'fixed-2x': 'legacy', '8x': '480hz', 'fixed-480hz': '480hz', enable: 'enabled', true: 'enabled', yes: 'enabled', on: 'enabled', smooth: 'enabled', smoother: 'enabled', 'fixed-1000hz': 'vrr', '1000hz': 'vrr', disable: 'disabled', false: 'disabled', no: 'disabled', off: 'disabled' } },
     default: 'legacy',
+    visibleWhen: virtualDisplayOs,
+    hostGated: VIRTUAL_DISPLAY_OS_GATE,
   },
   {
     key: 'rtss_install_path',
@@ -72,6 +76,8 @@ export const settings: Setting[] = [
     control: { kind: 'select', options: [{ value: 'auto', label: 'Automatic' }, { value: 'async', label: 'Asynchronous' }, { value: 'front edge sync', label: 'Front edge sync' }, { value: 'back edge sync', label: 'Back edge sync' }, { value: 'nvidia reflex', label: 'NVIDIA Reflex (NVIDIA only)' }] },
     aliases: { match: 'letters', spellings: { reflex: 'nvidia reflex' } },
     default: 'auto',
+    inactiveHint: 'Enable Frame limiter to use this setting.',
+    visibleWhen: (values) => text(values, 'frame_limiter_enable', 'auto') !== 'off',
     cautionWhen: rtssReflexCaution,
   },
   {

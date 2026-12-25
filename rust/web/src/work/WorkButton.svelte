@@ -83,14 +83,15 @@
     transition:
       background var(--duration-fast) var(--ease-standard),
       color var(--duration-fast) var(--ease-standard),
-      transform var(--duration-fast) var(--ease-standard);
+      opacity var(--duration-settle) var(--ease-standard);
   }
   .bare {
     flex: none;
     padding: 0;
   }
   .button:active:not(:disabled) {
-    transform: translateY(1px);
+    opacity: var(--press-opacity);
+    transition-duration: 0s;
   }
   .button:hover:not(:disabled) {
     background: var(--control-hover);

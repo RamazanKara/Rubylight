@@ -22,7 +22,7 @@ async function fixture(t, options = {}) {
   let pending = options.pending || [];
   let failures = options.failures || 0;
   const metadata = {
-    version: '2.2.2', host_name: 'Fixture host', pc_address: '127.0.0.1', pc_addresses: [],
+    version: '2.2.2', host_name: 'Fixture host', pc_address: '192.0.2.10', pc_addresses: [],
     paired_devices: 1, enable_pairing: options.pairing !== false, warnings: [],
     encoder_status: { state: 'ready', h264: true },
     capture_status: { displays: [], virtual_display_configured: false },
@@ -164,7 +164,7 @@ test('hardware metrics stay off until enabled and save the interval and selectio
   const consoleErrors = [];
   page.on('console', message => { if (['error', 'warning'].includes(message.type())) consoleErrors.push(message.text()); });
   await page.goto(base + '/settings/pc');
-  assert.equal(await page.title(), 'Settings · Rubylight');
+  await page.waitForFunction(() => document.title === 'Settings · Rubylight');
   const enabled = page.getByRole('switch', { name: /^Hardware metrics/ });
   const hardware = page.locator('summary', { hasText: 'Hardware metrics' });
   await hardware.waitFor();
@@ -479,7 +479,7 @@ test('the sidebar groups tools, names each theme choice and copies the host addr
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
   await sidebar.getByRole('button', { name: 'Copy address', exact: true }).click();
   await page.getByText('Copied the address.', { exact: true }).waitFor();
-  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '127.0.0.1');
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '192.0.2.10');
   // The sidebar's background runs to the bottom of a long page.
   const heights = await page.evaluate(() => [document.querySelector('aside').getBoundingClientRect().height, document.documentElement.scrollHeight]);
   assert(heights[0] >= heights[1] - 1, `sidebar ${heights[0]}px on a ${heights[1]}px page`);
@@ -684,7 +684,7 @@ test('normal PIN pairing stays primary while Artemis alternatives expand', async
   await page.getByLabel('Passphrase', { exact: true }).waitFor();
   assert.equal(await pin.isVisible(), true);
   await other.press('Enter');
-  assert.equal(await page.getByLabel('Passphrase', { exact: true }).isVisible(), false);
+  await page.getByLabel('Passphrase', { exact: true }).waitFor({ state: 'hidden' });
 });
 
 test('an empty library offers installed imports and manual additions', async t => {

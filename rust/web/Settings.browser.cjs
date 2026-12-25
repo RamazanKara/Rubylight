@@ -42,7 +42,9 @@ async function fixture(t, initial = {}, metadata = {}) {
     if (url.pathname === '/api/clients/pending') return reply({ requests: [] });
     if (url.pathname === '/api/metadata') return reply({
       version: 'test', host_name: 'Settings fixture', pc_address: '127.0.0.1',
-      capture_status: { displays: [], error: null }, audio_sinks: [], gpus: [], ...metadata,
+      capture_status: { displays: [], error: null }, audio_sinks: [], gpus: [],
+      encoder_status: { state: 'ready', h264: true, hevc: true, av1: true, pyrowave: true },
+      virtual_display: { capable: false, ready: false, reason: '', protocol: '' }, ...metadata,
     });
     if (url.pathname === '/api/config') {
       if (request.method() === 'GET') return reply(config);
@@ -68,6 +70,8 @@ async function fixture(t, initial = {}, metadata = {}) {
       { id: 'this', current: true, username: 'fixture-user', created_at: 0, expires_at: 0, refresh_expires_at: 0, last_seen: 0,
         remember_me: true, user_agent: 'Chrome', remote_address: '127.0.0.1', device_label: 'Chrome on Windows' },
     ] });
+    if (url.pathname === '/api/steam/accounts') return reply({ status: true, accounts: [], problem: null,
+      left: { change: false, other_users: false, games: 0 } });
     if (url.pathname === '/api/health/vulkan-hdr-layer') return reply({ status: true, installed: false, enabled: false, available: true, active: false });
     if (url.pathname === '/api/frame-limiter/status') return reply({ status: true, enabled: false, configured_provider: 'none', active_provider: 'none',
       rtss_available: false, resolved_path: '', path_exists: false, process_running: false, message: '' });
@@ -142,6 +146,48 @@ test('direct driver push can be selected, saved, reloaded and reset to Automatic
   await openGroup(page, 'Capture');
   await row.waitFor();
   assert.equal(await control.inputValue(), 'auto');
+});
+
+test('a row that a choice brings glides in and out, and only then', async t => {
+  const { page } = await fixture(t, { updates: 'off' });
+  await page.addInitScript(() => {
+    window.heights = {};
+    const look = () => {
+      for (const row of document.querySelectorAll('[data-setting]')) (window.heights[row.dataset.setting] ??= []).push(row.offsetHeight);
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  const heights = key => page.evaluate(name => window.heights[name] ?? [], key);
+  const open = async () => {
+    await page.goto(base + '/settings/pc');
+    const parent = page.locator('[data-setting="updates"]');
+    await parent.waitFor();
+    return parent;
+  };
+  const child = page.locator('[data-setting="update_check_interval"]');
+  const parent = await open();
+  assert.equal(await child.count(), 0);
+  // A page that opens stands still.
+  const first = (await heights('updates')).filter(height => height > 0);
+  assert.ok(Math.min(...first) >= 44, `the parent grew from ${Math.min(...first)}`);
+
+  await parent.locator('select').selectOption('tell_me');
+  await child.waitFor();
+  await page.waitForTimeout(400);
+  const full = await child.evaluate(row => row.offsetHeight);
+  const steps = new Set((await heights('update_check_interval')).filter(height => height > 0 && height < full));
+  assert.ok(steps.size >= 3, `it opened in ${steps.size} steps`);
+  await parent.locator('select').selectOption('off');
+  await child.waitFor({ state: 'detached' });
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const still = await open();
+  await still.locator('select').selectOption('tell_me');
+  await child.waitFor();
+  await page.waitForTimeout(100);
+  const seen = new Set((await heights('update_check_interval')).filter(height => height > 0));
+  assert.equal(seen.size, 1);
 });
 
 test('numeric errors block saves, survive categories, and can be corrected without losing focus', async t => {
@@ -299,13 +345,14 @@ test('controls share a right-hand column on wide screens and stack under the tex
   assert(Math.abs(select.x - number.x) <= 1, 'selects and numbers line up');
   assert(Math.abs(toggle.x + toggle.width - (select.x + select.width)) <= 1, 'switches are right-aligned in the column');
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.shell.compact').waitFor();
   const narrowLabel = await box('capture', 'label');
   const narrowSelect = await box('capture', 'select');
   assert(narrowSelect.y > narrowLabel.y + narrowLabel.height, 'the select moves under its label');
   const switchLabel = await box('phase_lock', 'label');
   const narrowToggle = await box('phase_lock', '.switch');
   assert(narrowToggle.y < switchLabel.y + switchLabel.height, 'a switch stays beside its label');
-  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth);
 });
 
 test('discarding asks first, and the save bar stays in view on a phone', async t => {
@@ -366,6 +413,7 @@ test("with Automatic, the encoder settings of this PC's GPU are shown", async t 
   assert.equal(await setting(page, 'qsv_preset').count(), 0);
   assert.equal(await setting(page, 'sw_preset').count(), 0);
   await openGroup(page, /^Encoder\b/);
+  await setting(page, 'encoder').waitFor();
   assert.deepEqual(await setting(page, 'encoder').getByRole('combobox').locator('option').allInnerTexts(),
     ['Automatic', 'AMD AMF', 'NVIDIA NVENC', 'Intel Quick Sync', 'PyroWave (auto for other codecs)']);
   if (process.env.BUTTERPOLLO_TEST_ARTIFACTS) {
@@ -375,7 +423,7 @@ test("with Automatic, the encoder settings of this PC's GPU are shown", async t 
   await setting(page, 'nvenc_rate_control').getByRole('combobox').selectOption('vbr');
   await setting(page, 'nvenc_target_quality').waitFor();
   await setting(page, 'nvenc_peak_bitrate_ratio').waitFor();
-  assert.equal(await setting(page, 'nvenc_insert_filler_data').count(), 0);
+  await setting(page, 'nvenc_insert_filler_data').waitFor({ state: 'detached' });
   await setting(page, 'nvenc_rate_control').getByRole('combobox').selectOption('cbr');
   // Choosing AMF swaps the groups.
   await setting(page, 'encoder').getByRole('combobox').selectOption('amf');
@@ -689,7 +737,8 @@ test('Essentials lists few settings, leads to the game and device editors and wo
   assert.equal(await own.getByRole('link', { name: /^Devices/ }).getAttribute('href'), '/devices');
   for (const width of [1440, 390, 360, 320]) {
     await page.setViewportSize({ width, height: 844 });
-    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `sideways scrolling at ${width}px`);
+    // The shell follows the new width a frame later.
+    await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth);
     const small = await main.locator('a, button, summary, select, input').evaluateAll(nodes =>
       nodes.filter(node => {
         // A switch is pressed by its label, which is the target.

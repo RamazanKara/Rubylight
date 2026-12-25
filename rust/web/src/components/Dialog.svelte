@@ -2,6 +2,7 @@
   // A modal dialog on the native <dialog>: the browser traps focus, Escape
   // closes it and focus returns to the control that opened it.
   import type { Snippet } from 'svelte';
+  import { leave } from '../lib/design/reveal';
 
   let {
     open = $bindable(false),
@@ -10,6 +11,7 @@
     size = 'md',
     dismissible = true,
     over,
+    instant = false,
     onclose,
     children,
     actions,
@@ -22,6 +24,8 @@
     dismissible?: boolean;
     /** Lies over this control instead of in the middle, its first field exactly in the control's place. */
     over?: DOMRect;
+    /** Gone in the same frame it closes: for what somebody may lose the right to see. */
+    instant?: boolean;
     onclose?: () => void;
     children?: Snippet;
     /** Buttons at the bottom, primary last. */
@@ -58,6 +62,8 @@
   bind:this={element}
   class={size}
   class:over
+  class:instant
+  inert={!open}
   style:--over-left={over && `${over.left}px`}
   style:--over-middle={over && `${over.top + over.height / 2}px`}
   aria-labelledby="{id}-title"
@@ -69,7 +75,8 @@
   onclick={backdrop}
 >
   {#if open}
-    <div class="content">
+    <!-- Svelte holds the content as it was while it leaves, so whoever opened the dialog can clear its data at once. -->
+    <div class="content" out:leave={{ instant }}>
       <header class:visually-hidden={over}>
         <h2 id="{id}-title">{title}</h2>
         {#if description}<p id="{id}-description">{description}</p>{/if}
@@ -90,6 +97,13 @@
     background: var(--panel-raised);
     color: var(--ink);
     box-shadow: var(--edge), var(--shadow-pop);
+    /* It closes at once for the keyboard and the pointer; what is seen of it fades. */
+    opacity: 0;
+    pointer-events: none;
+    transition:
+      opacity var(--duration-fast) var(--ease-standard),
+      overlay var(--duration-fast) allow-discrete,
+      display var(--duration-fast) allow-discrete;
   }
   .sm {
     --dialog-width: 400px;
@@ -101,10 +115,27 @@
     --dialog-width: 760px;
   }
   dialog[open] {
-    animation: enter var(--duration-base) var(--ease-enter);
+    opacity: 1;
+    pointer-events: auto;
+    transition: none;
+    animation:
+      appear var(--duration-fast) var(--ease-enter),
+      enter var(--duration-settle) var(--ease-settle);
+  }
+  .instant,
+  .instant::backdrop {
+    transition: none;
   }
   dialog::backdrop {
     background: var(--scrim);
+    opacity: 0;
+    transition:
+      opacity var(--duration-fast) var(--ease-standard),
+      overlay var(--duration-fast) allow-discrete,
+      display var(--duration-fast) allow-discrete;
+  }
+  dialog[open]::backdrop {
+    opacity: 1;
   }
   .content {
     display: grid;
@@ -154,8 +185,7 @@
   }
   @keyframes enter {
     from {
-      opacity: 0;
-      transform: translateY(8px) scale(0.98);
+      transform: translateY(8px) scale(0.96);
     }
   }
 </style>

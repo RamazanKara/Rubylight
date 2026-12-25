@@ -78,7 +78,7 @@
     height: 16px;
     border-radius: 50%;
     background: var(--ink-2);
-    transition: transform var(--duration-base) var(--ease-spring);
+    transition: transform var(--duration-settle) var(--ease-spring);
   }
   .toggle:not(.disabled):hover .track {
     border-color: var(--ink-2);

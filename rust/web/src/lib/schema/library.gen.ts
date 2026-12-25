@@ -484,7 +484,5 @@ export const settings: Setting[] = [
     group: 'Play together',
     control: { kind: 'select', options: [{ value: 'view', label: 'View only' }, { value: 'controller', label: 'Controller only' }, { value: 'controller-keyboard-mouse', label: 'Controller, keyboard, and mouse' }] },
     default: 'controller',
-    inactiveHint: 'Choose Ask the player or Let in without asking under When another device joins the running game.',
-    visibleWhen: (values) => String(values.guest_join ?? 'off').trim() !== 'off',
   },
 ];

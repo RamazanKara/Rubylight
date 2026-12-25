@@ -111,7 +111,7 @@ test('Play over the internet is a Network setting, off by default, with its STUN
   assert.equal(play.label, 'Play over the internet');
   assert.doesNotMatch(`${play.label} ${play.description} ${play.details}`, /experimental|beta|preview/i);
   const stun = settings.find((setting) => setting.key === 'internet_play_stun_servers');
-  assert.equal(stun.visibleWhen({ internet_play: false }), false);
-  assert.equal(stun.visibleWhen({ internet_play: true }), true);
+  // Invites reach the PC through these servers too, with Play over the internet off.
+  assert.equal(stun.visibleWhen, undefined);
   assert.equal(typeof api.health.internetPlay, 'function');
 });

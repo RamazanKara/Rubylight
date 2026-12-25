@@ -2198,6 +2198,7 @@
 {/snippet}
 
 <Dialog
+  instant
   open={confirmDialog === 'restart'}
   title="Restart the workstation?"
   description={linuxHost ? 'Only files in ~/Documents are kept. The PC itself keeps running.' : 'Its apps close, and what is not saved is lost. The PC itself and games on it keep running.'}
@@ -2211,6 +2212,7 @@
 </Dialog>
 
 <Dialog
+  instant
   open={confirmDialog === 'end'}
   title="End the workstation?"
   description={linuxHost ? 'Only files in ~/Documents are kept. Disconnect to keep apps running.' : 'Its apps close, and what is not saved is lost. To keep them running, choose Disconnect instead.'}
@@ -2224,6 +2226,7 @@
 </Dialog>
 
 <Dialog
+  instant
   open={confirmDialog === 'share-desktop'}
   title="Show the whole desktop?"
   description={viewerCount > 0

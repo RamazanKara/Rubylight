@@ -42,8 +42,8 @@
     {@render children?.()}
   </a>
 {:else}
-  <button class="button {variant} {size}" {type} {title} disabled={disabled || busy} aria-busy={busy} aria-pressed={pressed} aria-expanded={expanded} aria-controls={controls} {onclick}>
-    {#if busy}<span class="spinner" aria-hidden="true"></span>{:else if icon}<Icon
+  <button class="button {variant} {size}" class:covered={busy && !icon} {type} {title} disabled={disabled || busy} aria-busy={busy} aria-pressed={pressed} aria-expanded={expanded} aria-controls={controls} {onclick}>
+    {#if busy}<span class="spinner" style:--spinner={icon && (size === 'sm' ? '15px' : '17px')} aria-hidden="true"></span>{:else if icon}<Icon
         name={icon}
         size={size === 'sm' ? 15 : 17}
       />{/if}
@@ -79,11 +79,12 @@
     transition:
       background var(--duration-fast) var(--ease-standard),
       color var(--duration-fast) var(--ease-standard),
-      transform var(--duration-fast) var(--ease-standard);
+      opacity var(--duration-settle) var(--ease-standard);
   }
-  /* A press nudges the button down a pixel: feedback without a layout shift. */
+  /* Dims under the finger at once and comes back softly. */
   .button:active:not(:disabled) {
-    transform: translateY(1px);
+    opacity: var(--press-opacity);
+    transition-duration: 0s;
   }
   .sm {
     padding: var(--space-2) calc(var(--space-3) + 2px);
@@ -140,13 +141,41 @@
   .spinner {
     flex: none;
   }
+  /* It takes the icon's place, or stands over the words, so the button keeps its width. What is done
+     within a moment shows none. */
   .spinner {
-    width: 13px;
-    height: 13px;
+    width: var(--spinner, 15px);
+    height: var(--spinner, 15px);
     border: 2px solid currentColor;
     border-right-color: transparent;
     border-radius: 50%;
-    animation: spin var(--spin-duration) linear infinite;
+    animation:
+      spin var(--spin-duration) linear infinite,
+      show var(--duration-fast) var(--duration-fast) backwards;
+  }
+  .covered .spinner {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+  }
+  .covered {
+    animation: cover var(--duration-fast) step-end forwards;
+  }
+  @keyframes show {
+    from {
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .covered {
+      -webkit-text-fill-color: transparent;
+    }
+  }
+  /* The words stay for a screen reader; the spinner keeps the button's own colour. */
+  @keyframes cover {
+    to {
+      -webkit-text-fill-color: transparent;
+    }
   }
   @keyframes spin {
     to {

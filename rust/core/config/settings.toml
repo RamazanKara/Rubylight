@@ -729,7 +729,9 @@ group = "Pairing"
 label = "Full-screen pairing PIN prompt"
 description = "Show a full-screen PIN prompt on this PC when a local network device asks to pair, navigable by keyboard, touch, or gamepad."
 details = "Supports keyboard arrows and digits, touch or mouse taps, and XInput gamepads. Never opens for internet pairing requests or during active streams."
+inactive_hint = "Enable Allow pairing to use this setting."
 control = { kind = "toggle" }
+visible_when = { on = "enable_pairing", default = true }
 
 [[setting]]
 key = "system_tray"
@@ -1100,9 +1102,7 @@ group = "Discovery and internet"
 label = "STUN servers"
 description = "Comma-separated STUN servers (host:port) used to detect this PC's public IP address. Leave empty for the built-in defaults."
 details = "Defaults to stun.moonlight-stream.org:3478 and stun.cloudflare.com:3478."
-inactive_hint = "Enable Play over the internet to use this setting."
 control = { kind = "text", placeholder = "stun.moonlight-stream.org:3478, stun.cloudflare.com:3478", mono = true }
-visible_when = { on = "internet_play", default = false }
 doc_summary = "Comma-separated STUN servers (host:port) for public IP detection. Empty uses built-in defaults. Requires a restart."
 
 [[setting]]
@@ -1606,7 +1606,7 @@ description = "Virtual speakers set as the Windows default during a stream so yo
 details = "When specified, this device is always captured even if a client keeps PC audio on. If unavailable, the stream sends silence and retries."
 inactive_hint = "Enable Stream audio and set Audio source to System audio to use this setting."
 control = { kind = "audio" }
-visible_when = { ref = "systemAudio" }
+visible_when = { all = [{ ref = "streamsAudio" }, { text_neq = "audio_capture_mode", default = "system", value = "display" }] }
 
 [[setting]]
 key = "audio_sink_capture_only"
@@ -1621,7 +1621,7 @@ description = "Capture the chosen Audio output device without making it the Wind
 details = "Applies only when Audio output device is set and Virtual audio device is empty."
 inactive_hint = "Set Audio source to System audio, pick an Audio output device, and leave Virtual audio device empty."
 control = { kind = "toggle" }
-visible_when = { all = [{ ref = "systemAudio" }, { text_neq = "audio_sink", default = "", value = "" }, { text_eq = "virtual_sink", default = "", value = "" }] }
+visible_when = { all = [{ ref = "systemAudio" }, { text_neq = "audio_sink", default = "", value = "" }, { any = [{ text_eq = "virtual_sink", default = "", value = "" }, { on = "play_audio_on_pc", default = false }] }] }
 
 [[setting]]
 key = "auto_capture_sink"
@@ -1635,7 +1635,7 @@ description = "Automatically switch capture if the Windows default playback devi
 details = "Applies only when virtual speakers are not used. Also retries audio capture automatically if it fails."
 inactive_hint = "Enable Stream audio, set Audio source to System audio, and leave Virtual audio device empty."
 control = { kind = "toggle" }
-visible_when = { all = [{ ref = "systemAudio" }, { text_eq = "virtual_sink", default = "", value = "" }] }
+visible_when = { all = [{ ref = "systemAudio" }, { any = [{ text_eq = "virtual_sink", default = "", value = "" }, { on = "play_audio_on_pc", default = false }] }] }
 
 [[setting]]
 key = "keep_sink_default"
@@ -2074,7 +2074,7 @@ description = "Controller button or chord held to press Guide/Home (default: bac
 details = "Used when Hold Back for Guide is 0 ms or higher. Accepts any single button or chord: back/select, start, lb/l1, rb/r1, l3, r3, a, b, x, y, up/down/left/right, paddle1 to paddle4 (r4/l4/r5/l5), touchpad, or misc. Client-reserved shortcuts (such as Nightjar's default Start+Select+LB+RB quit combo or Start+Select Control Center combo) only reach the host if reassigned on the client first. Leave blank for Back/Select."
 inactive_hint = "Enable Controller input and set Hold Back for Guide to 0 ms or higher to use this setting."
 control = { kind = "text", placeholder = "back (e.g. lb+rb+y or r4)", mono = true }
-visible_when = { ref = "controllerOn" }
+visible_when = { all = [{ ref = "controllerOn" }, { gt = "back_button_timeout", default = -1, value = -1 }] }
 doc_default = "`back`"
 doc_summary = "Controller button or `+`-joined chord (default `back`, e.g. `lb+rb+y` or `r4`) held for `back_button_timeout` ms to emulate Guide/Home."
 
@@ -2244,10 +2244,10 @@ category = "input"
 group = "Couch menu"
 label = "Corner hold duration"
 description = "How long to hold the top-left corner with touch, pen, or mouse before opening the couch menu (500 to 3000 ms)."
-inactive_hint = "Enable Couch menu to use this setting."
+inactive_hint = "Enable Top-left corner hold to use this setting."
 validate = { kind = "host" }
 control = { kind = "number", min = 500, max = 3000, step = 100, unit = "ms" }
-visible_when = { ref = "couchMenuOn" }
+visible_when = { ref = "couchMenuCorner" }
 
 [[setting]]
 key = "couch_menu_keyboard_chord"
@@ -3088,7 +3088,7 @@ description = "Unsupported drivers can refuse the stream. Pre-analysis can impro
 details = "Quality rate-control modes enable this automatically. HDR and 10-bit SDR always skip pre-analysis."
 inactive_hint = "Applies when encoding with AMD AMF."
 control = { kind = "toggle" }
-visible_when = { ref = "amf" }
+visible_when = { all = [{ ref = "amf" }, { read_not_in = "amd_rc", default = "vbr_latency", values = ["qvbr", "hqvbr", "hqcbr"] }] }
 caution_when = { when = { on = "amd_preanalysis", default = false }, message = "Adds ~20 ms of latency on 4K SDR streams." }
 validate = { kind = "bool", error = "amd_preanalysis must be true or false" }
 
@@ -3107,7 +3107,7 @@ details = "Disabled under Constant QP. Benchmarks showed lower H.264 quality whe
 inactive_hint = "Applies when encoding with AMD AMF."
 control = { kind = "select", options = [{ value = "", label = "Default (HEVC/AV1 on, H.264 off)" }, { value = "auto", label = "Driver default" }, { value = "enabled", label = "On" }, { value = "disabled", label = "Off" }] }
 aliases_ref = "switchWords"
-visible_when = { ref = "amf" }
+visible_when = { all = [{ ref = "amf" }, { read_neq = "amd_rc", default = "vbr_latency", value = "cqp" }] }
 validate = { kind = "tristate" }
 
 [[setting]]
@@ -3202,10 +3202,10 @@ group = "AMD AMF"
 label = "Split-frame encoding"
 description = "Split HEVC and AV1 frames across dual encoder engines on supported AMD GPUs."
 details = "Automatic enables it when the driver leaves it off. Ignored for H.264 and single-engine GPUs."
-inactive_hint = "Applies when encoding with AMD AMF."
+inactive_hint = "Applies when encoding with AMD AMF (HEVC, AV1)."
 control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "enabled", label = "On" }, { value = "disabled", label = "Off" }] }
 aliases_ref = "switchWords"
-visible_when = { ref = "amf" }
+visible_when = { all = [{ ref = "amf" }, { any = [{ read_neq = "hevc_mode", default = "0", value = "1" }, { read_neq = "av1_mode", default = "0", value = "1" }] }] }
 validate = { kind = "tristate" }
 
 [[setting]]
@@ -3219,9 +3219,9 @@ group = "AMD AMF"
 label = "AV1 latency mode"
 description = "Lower latency can increase power use. Leave this on Driver default unless AV1 encoding falls behind."
 details = "The Ultra low latency profile already requests low delay. Driver default leaves the AV1 latency setting untouched."
-inactive_hint = "Applies when encoding with AMD AMF."
+inactive_hint = "Applies when encoding with AMD AMF (AV1)."
 control = { kind = "select", options = [{ value = "auto", label = "Driver default" }, { value = "none", label = "Balance latency and power" }, { value = "power_saving", label = "Real time, power saving" }, { value = "realtime", label = "Real time" }, { value = "lowest", label = "Lowest latency" }] }
-visible_when = { ref = "amf" }
+visible_when = { all = [{ ref = "amf" }, { read_neq = "av1_mode", default = "0", value = "1" }] }
 caution_when = { when = { read_eq = "amd_av1_latency_mode", default = "auto", value = "none" }, message = "Adds ~1.3 ms per AV1 frame compared to Lowest latency." }
 validate = { kind = "select" }
 
@@ -3235,10 +3235,10 @@ category = "encoders"
 group = "AMD AMF"
 label = "AV1 screen content tools"
 description = "An unsupported choice can prevent AV1 streaming. Turn on screen content tools to improve text and desktop detail."
-inactive_hint = "Applies when encoding with AMD AMF."
+inactive_hint = "Applies when encoding with AMD AMF (AV1)."
 control = { kind = "select", options_ref = "tristate" }
 aliases_ref = "switchWords"
-visible_when = { ref = "amf" }
+visible_when = { all = [{ ref = "amf" }, { read_neq = "av1_mode", default = "0", value = "1" }] }
 validate = { kind = "tristate" }
 
 [[setting]]
@@ -3252,9 +3252,9 @@ group = "AMD AMF"
 label = "AV1 tiles"
 description = "An unsupported tile count can prevent AV1 streaming. Automatic follows the client request up to four tiles per frame."
 details = "Automatic falls back to the driver's tile count if rejected; manual values are strictly enforced."
-inactive_hint = "Applies when encoding with AMD AMF."
+inactive_hint = "Applies when encoding with AMD AMF (AV1)."
 control = { kind = "select", options = [{ value = "0", label = "Automatic" }, { value = "1", label = "1" }, { value = "2", label = "2" }, { value = "4", label = "4" }] }
-visible_when = { ref = "amf" }
+visible_when = { all = [{ ref = "amf" }, { read_neq = "av1_mode", default = "0", value = "1" }] }
 validate = { kind = "select" }
 
 [[setting]]
@@ -3363,9 +3363,9 @@ group = "NVIDIA NVENC"
 label = "High refresh mode"
 description = "Use single-pass encoding for HEVC and AV1 streams at 120 fps or higher, including 119.88 fps. This can reduce encoder load at the cost of some detail."
 details = "Uses the requested stream rate and takes effect on the next stream. An explicit Multi-pass encoding choice takes priority. Spatial adaptive quantization stays as configured."
-inactive_hint = "Applies when encoding with NVIDIA NVENC."
+inactive_hint = "Applies when encoding with NVIDIA NVENC (HEVC, AV1)."
 control = { kind = "toggle" }
-visible_when = { ref = "nvenc" }
+visible_when = { all = [{ ref = "nvenc" }, { any = [{ read_neq = "hevc_mode", default = "0", value = "1" }, { read_neq = "av1_mode", default = "0", value = "1" }] }] }
 
 [[setting]]
 key = "nvenc_spatial_aq"
@@ -3408,10 +3408,10 @@ group = "NVIDIA NVENC"
 label = "Split-frame encoding"
 description = "Splits HEVC and AV1 frames across multiple NVENC engines for higher throughput. Turn off if visible seams appear at low bitrates."
 details = "Automatic lets the driver split frames and can force a split at high pixel rates or when one engine would miss the frame deadline. Driver decides leaves the choice to NVIDIA. Requires HEVC or AV1 and NVENC API 12.2 or newer."
-inactive_hint = "Applies when encoding with NVIDIA NVENC."
+inactive_hint = "Applies when encoding with NVIDIA NVENC (HEVC, AV1)."
 control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "driver_decides", label = "Driver decides" }, { value = "enabled", label = "On" }, { value = "disabled", label = "Off" }, { value = "two_strips", label = "2 strips" }, { value = "three_strips", label = "3 strips" }, { value = "four_strips", label = "4 strips" }] }
 aliases = { spellings = { true = "enabled", forced = "enabled", false = "disabled" } }
-visible_when = { ref = "nvenc" }
+visible_when = { all = [{ ref = "nvenc" }, { any = [{ read_neq = "hevc_mode", default = "0", value = "1" }, { read_neq = "av1_mode", default = "0", value = "1" }] }] }
 doc_summary = "Splits HEVC and AV1 frames across multiple NVENC engines for higher speed. Turn off or use Driver decides if seams appear at low bitrates."
 validate = { kind = "select" }
 
@@ -3547,9 +3547,9 @@ group = "NVIDIA NVENC"
 label = "HEVC minimum QP"
 description = "Caps maximum HEVC quality (0-51) so easy scenes save bits for complex ones. Set to 0 to disable."
 details = "Higher values cap quality sooner, keeping extra bitrate headroom for demanding scenes."
-inactive_hint = "Applies when encoding with NVIDIA NVENC."
+inactive_hint = "Applies when encoding with NVIDIA NVENC (HEVC)."
 control = { kind = "number", min = 0, max = 51, step = 1 }
-visible_when = { ref = "nvenc" }
+visible_when = { all = [{ ref = "nvenc" }, { read_neq = "hevc_mode", default = "0", value = "1" }] }
 doc_default = "`0` (off)"
 doc_summary = "Minimum quantization parameter for HEVC (0-51; 0 disables)."
 validate = { kind = "int_range", min = 0, max = 51, error = "nvenc_min_qp_hevc must be between 0 and 51" }
@@ -3566,9 +3566,9 @@ group = "NVIDIA NVENC"
 label = "AV1 minimum QP"
 description = "Caps maximum AV1 quality (0-255) so easy scenes save bits for complex ones. Set to 0 to disable."
 details = "Higher values cap quality sooner, keeping extra bitrate headroom for demanding scenes."
-inactive_hint = "Applies when encoding with NVIDIA NVENC."
+inactive_hint = "Applies when encoding with NVIDIA NVENC (AV1)."
 control = { kind = "number", min = 0, max = 255, step = 1 }
-visible_when = { ref = "nvenc" }
+visible_when = { all = [{ ref = "nvenc" }, { read_neq = "av1_mode", default = "0", value = "1" }] }
 doc_default = "`0` (off)"
 doc_summary = "Minimum quantization parameter for AV1 (0-255; 0 disables)."
 validate = { kind = "int_range", min = 0, max = 255, error = "nvenc_min_qp_av1 must be between 0 and 255" }
@@ -3667,7 +3667,7 @@ description = "Always create a virtual display even if Virtual display is turned
 details = "Devices or apps explicitly requesting a specific physical monitor still receive that monitor."
 inactive_hint = "Only needed when Virtual display is Off or unset."
 control = { kind = "toggle" }
-visible_when = { any = [{ read_in = "virtual_display_mode", default = "", values = ["", "disabled"] }, { on = "dd_activate_virtual_display", default = false }] }
+visible_when = { all = [{ ref = "virtualDisplayOs" }, { any = [{ read_in = "virtual_display_mode", default = "", values = ["", "disabled"] }, { on = "dd_activate_virtual_display", default = false }] }] }
 
 [[setting]]
 key = "virtual_display_d3d12"
@@ -3813,10 +3813,8 @@ group = "After a stream"
 label = "Paused display timeout"
 description = "How long to keep a disconnected device's virtual display alive while its app stays running, before restoring monitors."
 details = "Custom values are in seconds (0 keeps it until the app exits). Exclusive layouts still use Display restore delay unless Keep monitors off while paused is on."
-inactive_hint = "Set On device disconnect to Keep while paused to use this setting."
 validate = { kind = "int_range", min = 0, max = 9223372036854775807, error = "dd_paused_virtual_display_timeout_secs must be 0 or more" }
 control = { kind = "number", min = 0, step = 1, unit = "s", presets = [{ value = 600, label = "10 minutes" }, { value = 1800, label = "30 minutes" }, { value = 7200, label = "2 hours" }, { value = 28800, label = "8 hours" }, { value = 0, label = "Until the app closes" }] }
-visible_when = { read_eq = "dd_disconnect_behavior", default = "restore", value = "keep_while_paused" }
 doc_summary = "Seconds to keep a disconnected virtual display active while paused (0 keeps until app exits)."
 
 [[setting]]
@@ -3948,7 +3946,9 @@ group = "Frame limiter"
 label = "Custom FPS cap"
 description = "Fixed FPS limit applied while streaming. Set to 0 to match the stream's frame rate automatically (supports decimals like 59.94)."
 validate = { kind = "host" }
+inactive_hint = "Enable Frame limiter to use this setting."
 control = { kind = "number", min = 0, max = 1000, step = 0.001, unit = "fps" }
+visible_when = { text_neq = "frame_limiter_enable", default = "auto", value = "off" }
 
 [[setting]]
 key = "virtual_display_refresh"
@@ -3965,6 +3965,8 @@ doc_summary = "Virtual display refresh mode: `legacy` (2× stream rate, default)
 details = "All choices except Off cap the frame rate when Frame limiter is set to Automatic, and use 1000 Hz for VRR devices. Falls back to the highest supported rate if a mode is rejected."
 validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "legacy", label = "2× stream rate" }, { value = "enabled", label = "4× stream rate" }, { value = "480hz", label = "480 Hz" }, { value = "vrr", label = "1000 Hz" }, { value = "disabled", label = "Off (match stream rate)" }] }
+visible_when = { ref = "virtualDisplayOs" }
+host_gated = "virtual_display_os"
 aliases = { match = "letters", spellings = { 0 = "disabled", 1 = "enabled", 480 = "480hz", 1000 = "vrr", 2x = "legacy", fixed-2x = "legacy", 8x = "480hz", fixed-480hz = "480hz", enable = "enabled", true = "enabled", yes = "enabled", on = "enabled", smooth = "enabled", smoother = "enabled", fixed-1000hz = "vrr", 1000hz = "vrr", disable = "disabled", false = "disabled", no = "disabled", off = "disabled" } }
 
 [[setting]]
@@ -3990,7 +3992,9 @@ label = "RTSS sync mode"
 description = "Timing mode used by RTSS when capping FPS. Automatic picks the optimal mode for virtual displays and frame-generation games; choosing a specific mode overrides it."
 details = "Automatic uses NVIDIA Reflex on NVIDIA virtual displays and frame-generation games, Front edge sync on other GPUs, and Asynchronous on physical displays. Any explicit choice here or in a device/game override takes precedence."
 validate = { kind = "select" }
+inactive_hint = "Enable Frame limiter to use this setting."
 control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "async", label = "Asynchronous" }, { value = "front edge sync", label = "Front edge sync" }, { value = "back edge sync", label = "Back edge sync" }, { value = "nvidia reflex", label = "NVIDIA Reflex (NVIDIA only)" }] }
+visible_when = { text_neq = "frame_limiter_enable", default = "auto", value = "off" }
 aliases = { match = "letters", spellings = { reflex = "nvidia reflex" } }
 caution_when = { ref = "rtssReflexCaution" }
 doc_summary = "RTSS frame-limiting timing mode (`auto` picks NVIDIA Reflex on NVIDIA virtual displays, Front edge sync on other virtual displays, and Asynchronous on physical displays; explicit choices override it)."
@@ -4787,11 +4791,9 @@ category = "library"
 group = "Play together"
 label = "Default guest permissions"
 description = "Default input access for guests unless changed per guest. Controller is safest for co-op; full input allows operating Windows."
-inactive_hint = "Choose Ask the player or Let in without asking under When another device joins the running game."
 details = "View only shares video and audio. Controller adds a separate player gamepad. Full input also allows keyboard, mouse, clipboard, USB, and microphone."
 validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "view", label = "View only" }, { value = "controller", label = "Controller only" }, { value = "controller-keyboard-mouse", label = "Controller, keyboard, and mouse" }] }
-visible_when = { str_trim_neq = "guest_join", default = "off", value = "off" }
 
 [[setting]]
 key = "pen_barrel_roll"
@@ -4805,7 +4807,9 @@ category = "input"
 group = "Mouse, pen and touch"
 label = "Stylus barrel roll"
 description = "Forward stylus rotation angle for pens and devices that report barrel roll. Requires Native pen and touch."
+inactive_hint = "Enable Native pen and touch to use this setting."
 control = { kind = "toggle" }
+visible_when = { all = [{ ref = "mouseOn" }, { on = "native_pen_touch", default = true }] }
 rust_accessor = { kind = "bool", method = "pen_barrel_roll", doc = "Stylus barrel roll, 0x5500000B (on by default)." }
 
 [[setting]]
@@ -4822,7 +4826,9 @@ label = "Touch input mode"
 description = "Send client touch input directly to Windows, or emulate a mouse or trackpad for games that lack touch support. Requires Native pen and touch."
 details = "Mouse mode moves the cursor and holds left-click on touch. Trackpad mode swipes to move and taps to click. Ignored when Native pen and touch is off."
 validate = { kind = "select" }
+inactive_hint = "Enable Native pen and touch to use this setting."
 control = { kind = "select", options = [{ value = "client", label = "Native touch" }, { value = "mouse", label = "Mouse" }, { value = "trackpad", label = "Trackpad" }] }
+visible_when = { all = [{ ref = "mouseOn" }, { on = "native_pen_touch", default = true }] }
 rust_accessor = { kind = "enum_ci", method = "touch_mode", ret = "TouchMode", variants = [["client", "TouchMode::Client"], ["mouse", "TouchMode::Mouse"], ["trackpad", "TouchMode::Trackpad"]], doc = "`touch_mode`: `client` (the default), `mouse` or `trackpad`." }
 
 [[setting]]
@@ -4840,7 +4846,7 @@ description = "How fast two fingers scroll in Mouse and Trackpad mode, and how f
 inactive_hint = "Set Touch input mode to Mouse or Trackpad to use this setting."
 control = { kind = "number", min = 25, max = 400, step = 1, unit = "%" }
 validate = { kind = "int_range", min = 25, max = 400, error = "touch_sensitivity must be between 25 and 400" }
-visible_when = { raw_neq = "touch_mode", default = "client", value = "client" }
+visible_when = { all = [{ ref = "mouseOn" }, { on = "native_pen_touch", default = true }, { raw_neq = "touch_mode", default = "client", value = "client" }] }
 rust_accessor = { kind = "ranged_int", method = "touch_sensitivity", ret = "u16", min = 25, max = 400, doc = "Pointer movement for a swipe in mouse or trackpad mode, in percent (25 to 400, 100 by default)." }
 
 [[setting]]
@@ -4857,7 +4863,7 @@ label = "Touch gestures"
 description = "In Mouse or Trackpad touch mode, use two fingers to scroll and two-finger tap to right-click."
 inactive_hint = "Set Touch input mode to Mouse or Trackpad to use this setting."
 control = { kind = "toggle" }
-visible_when = { raw_neq = "touch_mode", default = "client", value = "client" }
+visible_when = { all = [{ ref = "mouseOn" }, { on = "native_pen_touch", default = true }, { raw_neq = "touch_mode", default = "client", value = "client" }] }
 rust_accessor = { kind = "bool", method = "touch_gestures", doc = "Multi-finger touch gestures as scrolling and clicks (on by default)." }
 
 [[setting]]

@@ -61,7 +61,9 @@ async function fixture(t) {
       return reply({ path, parent: '', entries });
     }
     if (url.pathname === '/api/csrf-token') return reply({ csrf_token: 'fixture-token' });
-    if (url.pathname === '/api/metadata') return reply({});
+    if (url.pathname === '/api/metadata') return reply({ encoder_status: { state: 'ready', h264: true, hevc: true, av1: true, pyrowave: true }, virtual_display: { capable: false, ready: false, reason: '', protocol: '' } });
+    if (url.pathname === '/api/steam/accounts') return reply({ status: true, accounts: [], problem: null,
+      left: { change: false, other_users: false, games: 0 } });
     if (request.method() === 'GET' && url.pathname === '/api/config') return reply(config);
     if (['/api/apps', '/api/config'].includes(url.pathname)) {
       assert.equal(request.headers()['x-csrf-token'], 'fixture-token');

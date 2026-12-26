@@ -81,6 +81,7 @@ pub struct Monitor {
     object: OnceLock<SendMonitor>,
     arrival: OnceLock<Arrival>,
     state: AtomicU8,
+    arrival_rate: u32,
     modes: Mutex<Vec<Mode>>,
     /// The two sizes of a monitor created with `IOCTL_ADD_PAIR`, set before it exists.
     pair: OnceLock<[(u32, u32); 2]>,
@@ -131,6 +132,24 @@ fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
 }
 
 impl Monitor {
+    fn updated_modes(&self, width: u32, height: u32, applied: u32, history: &[Mode]) -> Vec<Mode> {
+        // A custom rate can be slower than the stream. Only this arrival's
+        // advertised rate may raise the ceiling, never a previous session's.
+        let mut refresh_mhz = vec![applied];
+        if self.arrival_rate > applied {
+            refresh_mhz.push(self.arrival_rate);
+        }
+        modes::advertised_screens(
+            self.pair.get(),
+            Mode {
+                width,
+                height,
+                refresh_mhz,
+            },
+            history,
+        )
+    }
+
     pub(crate) fn pending(
         owner: u32,
         id: u32,
@@ -139,6 +158,7 @@ impl Monitor {
         d3d12: bool,
         copy_priority: bool,
     ) -> Self {
+        let arrival_rate = flatten(&modes).next().map_or(0, |mode| mode.refresh_mhz);
         Self {
             owner,
             id,
@@ -149,6 +169,7 @@ impl Monitor {
             object: OnceLock::new(),
             arrival: OnceLock::new(),
             state: AtomicU8::new(CREATING),
+            arrival_rate,
             modes: Mutex::new(modes),
             pair: OnceLock::new(),
             mode_gen: AtomicU64::new(0),
@@ -879,15 +900,7 @@ pub fn update_monitor_modes(
     let (old_modes, new_modes, epoch) = {
         let mut list = lock(&m.modes);
         let epoch = m.mode_gen.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
-        let new_modes = modes::advertised_screens(
-            m.pair.get(),
-            Mode {
-                width,
-                height,
-                refresh_mhz: vec![refresh_mhz],
-            },
-            &list,
-        );
+        let new_modes = m.updated_modes(width, height, refresh_mhz, &list);
         (
             core::mem::replace(&mut *list, new_modes.clone()),
             new_modes,

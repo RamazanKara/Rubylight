@@ -177,14 +177,14 @@ pub(crate) fn adapter() -> Option<iddcx::IDDCX_ADAPTER> {
         .map(|a| a as iddcx::IDDCX_ADAPTER)
 }
 
-/// The pin in force and the owner that set it. IddCx has one render adapter per adapter, so
+/// The pin in force. IddCx has one render adapter per adapter, so
 /// this cannot be per owner.
-static RENDER_PIN: Mutex<Option<(i64, u32)>> = Mutex::new(None);
+static RENDER_PIN: Mutex<Option<i64>> = Mutex::new(None);
 
 /// Pin the GPU that renders the swap chains. On a hybrid PC Windows may otherwise render on
 /// the integrated GPU, where the frame ring's textures (created on the selected GPU) cannot
 /// open. Moving the pin flaps every live swap chain, so another owner's different GPU is
-/// refused with `STATUS_ACCESS_DENIED` while the pinning owner still has a monitor. Busy
+/// refused with `STATUS_ACCESS_DENIED` while another owner still has a monitor. Busy
 /// until the adapter exists, so the host retries instead of giving up on the pin.
 pub fn set_render_adapter(owner: u32, luid_low: u32, luid_high: i32) -> NTSTATUS {
     let Some(adapter) = adapter() else {
@@ -195,14 +195,11 @@ pub fn set_render_adapter(owner: u32, luid_low: u32, luid_high: i32) -> NTSTATUS
     // quick VOID DDI call) so two owners cannot record out of order versus
     // the pin the OS actually took.
     let mut held_pin = crate::registry::lock(&RENDER_PIN);
-    let pin = *held_pin;
-    if let Some((held, by)) = pin
-        && held != packed
-        && by != owner
-        && crate::registry::find(|m| m.owner == by).is_some()
-    {
+    if let Some(other) = blocking_owner(*held_pin, packed, || {
+        crate::registry::find(|m| m.owner != owner).map(|m| m.owner)
+    }) {
         dbglog!(
-            "[rlvd] set_render_adapter: owner {owner} asked for {luid_high:08x}:{luid_low:08x} while owner {by} holds monitors on the pinned GPU; refused"
+            "[rlvd] set_render_adapter: owner {owner} asked for {luid_high:08x}:{luid_low:08x} while owner {other} holds monitors on the pinned GPU; refused"
         );
         return crate::STATUS_ACCESS_DENIED;
     }
@@ -217,6 +214,26 @@ pub fn set_render_adapter(owner: u32, luid_low: u32, luid_high: i32) -> NTSTATUS
     // there is no status to propagate, so a pin the OS ignored surfaces later at capture
     // (`capture_luid`), not here. Record the pin we just asked for.
     unsafe { wdk_iddcx::IddCxAdapterSetRenderAdapter(adapter, &in_args) };
-    *held_pin = Some((packed, owner));
+    *held_pin = Some(packed);
     crate::STATUS_SUCCESS
+}
+
+// Agreeing on a GPU gives no authority over another process's monitors.
+fn blocking_owner(
+    pin: Option<i64>,
+    requested: i64,
+    other: impl FnOnce() -> Option<u32>,
+) -> Option<u32> {
+    if pin == Some(requested) {
+        None
+    } else {
+        other()
+    }
+}
+
+#[test]
+fn agreeing_on_a_pin_does_not_transfer_it() {
+    assert_eq!(blocking_owner(Some(1), 1, || Some(10)), None);
+    assert_eq!(blocking_owner(Some(1), 2, || Some(10)), Some(10));
+    assert_eq!(blocking_owner(Some(1), 2, || None), None);
 }

@@ -156,3 +156,20 @@ fn clear_hardware_cursor_propagates_disarm_ddi_result_on_removed_cursor() {
     }));
     assert!(!monitor.is_cursor_ddi_armed());
 }
+
+#[test]
+fn a_slower_custom_rate_keeps_the_stream_rate_but_not_stale_history() {
+    let mode = |rate| Mode {
+        width: 2400,
+        height: 1080,
+        refresh_mhz: vec![rate],
+    };
+    let mut history = vec![mode(1_000_000)];
+    for _ in 0..2 {
+        let created = modes::advertised_modes(mode(120_000), &history);
+        let monitor = Monitor::pending(1, 1, 1, created, false, false);
+        history = monitor.updated_modes(2400, 1080, 90_000, &monitor.modes());
+        assert_eq!(&history[0].refresh_mhz[..2], &[90_000, 120_000]);
+        assert!(flatten(&history).all(|m| m.refresh_mhz <= 120_000));
+    }
+}

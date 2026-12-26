@@ -443,6 +443,58 @@ fn every_codec_keeps_up_with_motion() {
     }
 }
 
+/// What the shaders are asked to make, into a buffer or into images: BT.709 in 8 bits, 4:2:0.
+fn target(width: usize, height: usize, buffer: bool) -> ffi::Settings {
+    ffi::Settings {
+        width: width as i32,
+        height: height as i32,
+        matrix: 1,
+        slices: if buffer { 2 } else { 0 },
+        // SAFETY: numbers and null pointers only.
+        ..unsafe { std::mem::zeroed() }
+    }
+}
+/// The planes of a picture that was converted `times` times. None without a Vulkan device.
+fn converted(raw: &ffi::Settings, rgb: &[[u8; 3]], width: usize, times: i32) -> Option<Vec<u8>> {
+    converted_with(raw, rgb, width, ffi::Layer::default(), times)
+}
+fn converted_with(
+    raw: &ffi::Settings,
+    rgb: &[[u8; 3]],
+    width: usize,
+    cursor: ffi::Layer,
+    times: i32,
+) -> Option<Vec<u8>> {
+    let view = ffi::View {
+        cursor,
+        // SAFETY: numbers and null pointers only.
+        ..unsafe { std::mem::zeroed() }
+    };
+    let picture: Vec<u8> = rgb.iter().flat_map(|&[r, g, b]| [b, g, r, 0]).collect();
+    let mut out = vec![0; (raw.width * raw.height) as usize * 3 * 2];
+    let mut error = [0; ROOM];
+    // SAFETY: a picture of that size, and room for the largest format.
+    let ret = unsafe {
+        ffi::rl_convert_once(
+            raw,
+            picture.as_ptr(),
+            width as i32,
+            (rgb.len() / width) as i32,
+            &view,
+            out.as_mut_ptr(),
+            out.len(),
+            times,
+            error.as_mut_ptr(),
+            ROOM,
+        )
+    };
+    assert!(ret >= 0, "{}", text(&error));
+    if ret > 0 {
+        eprintln!("SKIPPED: there is no Vulkan device, not even one on the CPU");
+    }
+    (ret == 0).then_some(out)
+}
+
 /// The shaders that convert into a buffer and into images, on
 /// whatever Vulkan device there is, also one on the CPU.
 #[test]
@@ -456,47 +508,20 @@ fn exact_codes(buffer: bool) {
     const HEIGHT: usize = 64;
     let convert =
         |matrix, full_range: bool, ten_bit: bool, yuv444: bool, rgb: &dyn Fn(usize) -> [u8; 3]| {
-            // SAFETY: numbers and null pointers only.
             let raw = ffi::Settings {
-                width: WIDTH as i32,
-                height: HEIGHT as i32,
                 matrix,
                 full_range: full_range.into(),
                 ten_bit: ten_bit.into(),
                 yuv444: yuv444.into(),
-                slices: if buffer { 2 } else { 0 },
-                ..unsafe { std::mem::zeroed() }
+                ..target(WIDTH, HEIGHT, buffer)
             };
-            let picture: Vec<u8> = (0..WIDTH * HEIGHT)
-                .flat_map(|i| {
-                    let [r, g, b] = rgb(i % WIDTH);
-                    [b, g, r, 0]
-                })
-                .collect();
-            let mut out = vec![0; WIDTH * HEIGHT * 3 * 2];
-            let mut error = [0; ROOM];
-            // SAFETY: a picture of that size, and room for the largest format.
-            let ret = unsafe {
-                ffi::rl_convert_once(
-                    &raw,
-                    picture.as_ptr(),
-                    WIDTH as i32,
-                    HEIGHT as i32,
-                    out.as_mut_ptr(),
-                    out.len(),
-                    // More than the pictures in flight at once
-                    6,
-                    error.as_mut_ptr(),
-                    ROOM,
-                )
-            };
-            assert!(ret >= 0, "{}", text(&error));
-            (ret == 0).then_some({
-                // Code `i` of the output
-                move |i: usize| match ten_bit {
-                    true => i32::from(u16::from_le_bytes([out[i * 2], out[i * 2 + 1]]) >> 6),
-                    false => i32::from(out[i]),
-                }
+            let picture: Vec<_> = (0..WIDTH * HEIGHT).map(|i| rgb(i % WIDTH)).collect();
+            // More than the pictures in flight at once
+            let out = converted(&raw, &picture, WIDTH, 6)?;
+            // Code `i` of the output
+            Some(move |i: usize| match ten_bit {
+                true => i32::from(u16::from_le_bytes([out[i * 2], out[i * 2 + 1]]) >> 6),
+                false => i32::from(out[i]),
             })
         };
     let size = WIDTH * HEIGHT;
@@ -518,7 +543,6 @@ fn exact_codes(buffer: bool) {
                 [0; 3],
             ] {
                 let Some(code) = convert(matrix, full, ten, yuv444, &|_| rgb) else {
-                    eprintln!("SKIPPED: there is no Vulkan device, not even one on the CPU");
                     return;
                 };
                 let [r, g, b] = rgb.map(|v| f64::from(v) / 255.);
@@ -555,4 +579,171 @@ fn exact_codes(buffer: bool) {
     let cb = |x: usize| code(size + x);
     assert_eq!((cb(62), cb(66)), (128, 255));
     assert!((222..=225).contains(&cb(64)), "{}", cb(64));
+}
+
+/// The same picture from any size, by the book: each pixel is the mean of what it covers, and the
+/// 4:2:0 samples are taken from those pixels.
+fn by_the_book(rgb: &[[u8; 3]], from: (usize, usize), to: (usize, usize)) -> [Vec<f64>; 3] {
+    let shares = |at: usize, from: usize, to: usize| {
+        let wide = from as f64 / to as f64;
+        let (left, right) = (at as f64 * wide, (at + 1) as f64 * wide);
+        (left as usize..(right.ceil() as usize).min(from)).map(move |x| {
+            let covered = right.min((x + 1) as f64) - left.max(x as f64);
+            (x, covered / wide)
+        })
+    };
+    let pixel = |x: usize, y: usize| {
+        let mut sum = [0.; 3];
+        for (row, down) in shares(y, from.1, to.1) {
+            for (column, across) in shares(x, from.0, to.0) {
+                for (sum, v) in sum.iter_mut().zip(rgb[row * from.0 + column]) {
+                    *sum += f64::from(v) / 255. * across * down;
+                }
+            }
+        }
+        sum
+    };
+    let small: Vec<_> = (0..to.0 * to.1)
+        .map(|i| pixel(i % to.0, i / to.0))
+        .collect();
+    let bright = |[r, g, b]: [f64; 3]| 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let luma = small.iter().map(|v| 16. + 219. * bright(*v)).collect();
+    let chroma = |channel: usize, scale: f64| {
+        (0..to.0 / 2 * (to.1 / 2))
+            .map(|i| {
+                let (x, y) = (i % (to.0 / 2) * 2, i / (to.0 / 2) * 2);
+                let around = [(x.saturating_sub(1), 0.125), (x, 0.25), (x + 1, 0.125)];
+                let mean: f64 = [y, y + 1]
+                    .iter()
+                    .flat_map(|y| around.map(|(x, share)| (small[y * to.0 + x], share)))
+                    .map(|(v, share)| (v[channel] - bright(v)) * share)
+                    .sum();
+                128. + 224. * mean / scale
+            })
+            .collect()
+    };
+    [luma, chroma(2, 1.8556), chroma(0, 1.5748)]
+}
+
+/// A line between two samples of the desktop must not vanish, nor must it lose its colour.
+#[test]
+fn a_smaller_picture_shows_all_of_the_desktop() {
+    const TO: (usize, usize) = (128, 64);
+    let mut seed = 1u32;
+    let mut noise = move || -> [u8; 3] {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        seed.to_le_bytes()[1..].try_into().unwrap()
+    };
+    // The desktop's size in halves of the stream's, and how exact the sampler can be.
+    for (halves, exact) in [(2, 0.6), (4, 0.8), (6, 0.8), (3, 1.6), (5, 1.6), (9, 1.6)] {
+        let from = (TO.0 * halves / 2, TO.1 * halves / 2);
+        let draw = |colour: &mut dyn FnMut(usize, usize) -> [u8; 3]| -> Vec<_> {
+            (0..from.0 * from.1)
+                .map(|i| colour(i % from.0, i / from.0))
+                .collect()
+        };
+        let mut pictures = vec![draw(&mut |_, _| noise())];
+        for phase in 0..4 {
+            match halves {
+                4 => pictures.push(draw(&mut |_, y| {
+                    [if (y + phase) % 4 % 3 == 0 { 255 } else { 0 }, 0, 0]
+                })),
+                6 => pictures.push(draw(&mut |x, _| [if x % 3 == phase { 255 } else { 0 }; 3])),
+                _ => (),
+            }
+        }
+        for picture in &pictures {
+            let wanted = by_the_book(picture, from, TO);
+            for buffer in [false, true] {
+                let Some(out) = converted(&target(TO.0, TO.1, buffer), picture, from.0, 1) else {
+                    return;
+                };
+                assert_codes(&out, &wanted, exact);
+            }
+        }
+        // The pointer is part of the desktop, with lines of its own.
+        let (at, size) = ([50, 7], [40, 30]);
+        let pointer: Vec<[u8; 4]> = (0..size[0] * size[1])
+            .map(|i| {
+                let [r, g, b] = noise();
+                [r, g, b, [0, 255, 128][i % 3]]
+            })
+            .collect();
+        let grey = [90; 3];
+        let desktop = draw(&mut |_, _| grey);
+        let under = draw(&mut |x, y| {
+            let (x, y) = (x.wrapping_sub(at[0]), y.wrapping_sub(at[1]));
+            if x >= size[0] || y >= size[1] {
+                return grey;
+            }
+            let [r, g, b, a] = pointer[y * size[0] + x];
+            [r, g, b].map(|v| ((f64::from(v) - 90.) * f64::from(a) / 255. + 90.).round() as u8)
+        });
+        let wanted = by_the_book(&under, from, TO);
+        for buffer in [false, true] {
+            let cursor = ffi::Layer {
+                rgba: pointer.as_ptr().cast(),
+                at: at.map(|v| v as i32),
+                size: size.map(|v| v as u32),
+            };
+            let raw = target(TO.0, TO.1, buffer);
+            let out = converted_with(&raw, &desktop, from.0, cursor, 1).unwrap();
+            assert_codes(&out, &wanted, exact + 0.5);
+        }
+    }
+}
+/// 8-bit 4:2:0 as the encoder gets it: the brightness, then both colours in turn.
+fn assert_codes(out: &[u8], [luma, cb, cr]: &[Vec<f64>; 3], exact: f64) {
+    let (bright, colour) = out.split_at(luma.len());
+    let pairs = (bright.iter().zip(luma))
+        .chain(colour.iter().step_by(2).zip(cb))
+        .chain(colour[1..].iter().step_by(2).zip(cr));
+    for (at, (got, wanted)) in pairs.enumerate() {
+        let off = (f64::from(*got) - wanted).abs();
+        assert!(off <= exact, "code {at}: {got} for {wanted}");
+    }
+}
+
+/// `cargo test --release -p rubylight-linux-encode conversion_speed -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement"]
+fn conversion_speed() {
+    const TIMES: i32 = 400;
+    let (uhd, qhd, hd, small) = ((3840, 2160), (2560, 1440), (1920, 1080), (1280, 720));
+    for (from, to) in [
+        (uhd, uhd),
+        (uhd, qhd),
+        (uhd, hd),
+        (uhd, small),
+        (qhd, hd),
+        (hd, hd),
+    ] {
+        let picture: Vec<[u8; 3]> = (0..from.0 * from.1)
+            .map(|i| {
+                (i as u32).wrapping_mul(2654435761).to_le_bytes()[1..]
+                    .try_into()
+                    .unwrap()
+            })
+            .collect();
+        for buffer in [false, true] {
+            let raw = target(to.0, to.1, buffer);
+            let took = |times| {
+                let begun = Instant::now();
+                let out = converted(&raw, &picture, from.0, times).unwrap();
+                let hash = out.iter().fold(0xcbf29ce484222325u64, |hash, byte| {
+                    (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
+                });
+                (begun.elapsed().as_secs_f64() * 1e3, hash)
+            };
+            let first = took(1);
+            let mut each: Vec<_> = (0..3)
+                .map(|_| (took(1 + TIMES).0 - took(1).0) / f64::from(TIMES))
+                .collect();
+            each.sort_by(f64::total_cmp);
+            println!(
+                "{from:?} to {to:?}, buffer {buffer}: {:.3} ms a picture, device and first one {:.0} ms, {:016x}",
+                each[1], first.0, first.1
+            );
+        }
+    }
 }

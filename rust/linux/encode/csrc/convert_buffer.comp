@@ -79,18 +79,21 @@ void main()
 	if (PACKING != 0u) { pack444(); return; }
 	uvec2 corner = gl_GlobalInvocationID.xy * uvec2(4, 2);
 	if (corner.x >= p.width || corner.y >= p.height) return;
+	vec3 first = vec3(0.), second = vec3(0.);
 	for (uint row = 0; row < 2; row++) {
 		uvec2 at = corner + uvec2(0, row);
 		uvec4 y, cb, cr;
-		if (at.y >= p.height) break;
 		for (int i = 0; i < 4; i++) {
 			vec3 colour = rgb(vec2(at.x + i, at.y) + .5);
 			y[i] = coded(p.luma, colour);
+			first += colour * vec4(.25, .125, 0., 0.)[i];
+			second += colour * vec4(0., .125, .25, .125)[i];
 			if (FULL_CHROMA) {
 				cb[i] = coded(p.cb, colour);
 				cr[i] = coded(p.cr, colour);
 			}
 		}
+		if (at.y >= p.height) break;
 		store(at.x, at.y, y);
 		if (FULL_CHROMA) {
 			store(at.x, at.y + p.height, cb);
@@ -99,8 +102,14 @@ void main()
 	}
 	if (FULL_CHROMA || corner.y >= p.height) return;
 	// The sample lies on the left column, between the rows: 1 2 1 across, 1 1 down.
-	vec3 first = (rgb(vec2(corner) + vec2(0, 1)) + rgb(vec2(corner) + vec2(1, 1))) * .5;
-	vec3 second = (rgb(vec2(corner) + vec2(2, 1)) + rgb(vec2(corner) + vec2(3, 1))) * .5;
+	if (SHRINK) {
+		// Of this picture's pixels, as in convert.comp
+		vec2 left = vec2(max(corner.x, 1u), corner.y) + vec2(-.5, .5);
+		first += (rgb(left) + rgb(left + vec2(0, 1))) * .125;
+	} else {
+		first = (rgb(vec2(corner) + vec2(0, 1)) + rgb(vec2(corner) + vec2(1, 1))) * .5;
+		second = (rgb(vec2(corner) + vec2(2, 1)) + rgb(vec2(corner) + vec2(3, 1))) * .5;
+	}
 	store(corner.x, p.height + corner.y / 2,
 	      uvec4(coded(p.cb, first), coded(p.cr, first), coded(p.cb, second), coded(p.cr, second)));
 }

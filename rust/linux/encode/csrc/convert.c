@@ -77,7 +77,8 @@ struct rl_convert {
 	VkSampler sampler;
 	VkDescriptorSetLayout set_layout;
 	VkPipelineLayout layout;
-	VkPipeline pipelines[4];
+	VkPipeline pipelines[4];  /* Frame Warp's passes; otherwise the conversion, and the one that also shrinks */
+	int shrinks;
 	struct layers history, readback;
 	VkDescriptorPool sets;
 	VkCommandPool pool;
@@ -149,14 +150,41 @@ static void set_parameters(struct rl_convert *c, const struct rl_settings *s)
 	c->parameters.code = s->ten_bit ? (c->target == RL_PLANAR ? 1.f / 1023 : 64.f / 65535) : 1.f / 255;
 }
 
+static VkResult build(struct rl_convert *c, unsigned index)
+{
+	/* The four Frame Warp passes share their layout and their original HLSL. */
+	struct shader { const char *entry; const uint32_t *code; size_t bytes; };
+#define PASS(name) { #name, rl_##name##_code, sizeof(rl_##name##_code) }
+	const struct shader passes[] = {
+		PASS(frame_warp_thumb_cs), PASS(frame_warp_hud_cs), PASS(frame_warp_score_cs), PASS(frame_warp_bits_cs) };
+#undef PASS
+	const int warp = c->target == RL_WARP, buffer = c->target == RL_BUFFER;
+	const struct shader rgb = { "main", buffer ? rl_convert_buffer_code : rl_convert_code,
+		buffer ? sizeof(rl_convert_buffer_code) : sizeof(rl_convert_code) };
+	const struct shader *shader = warp ? &passes[index] : &rgb;
+	const uint32_t choices[] = { c->full_chroma, buffer ? c->parameters.code != 1.f / 255 : c->target == RL_PLANAR, c->packing,
+		index };
+	const VkSpecializationMapEntry entries[] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 } };
+	const VkSpecializationInfo constants = { 4, entries, sizeof(choices), choices };
+	VkShaderModule module;
+	VkResult r = c->CreateShaderModule(c->vk, &(VkShaderModuleCreateInfo){
+		.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = shader->bytes, .pCode = shader->code },
+		c->alloc, &module);
+	if (r != VK_SUCCESS) return r;
+	r = c->CreateComputePipelines(c->vk, VK_NULL_HANDLE, 1, &(VkComputePipelineCreateInfo){
+		.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = c->layout, .stage = {
+			.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+			.module = module, .pName = shader->entry, .pSpecializationInfo = warp ? NULL : &constants } },
+		c->alloc, &c->pipelines[index]);
+	c->DestroyShaderModule(c->vk, module, c->alloc);
+	return r;
+}
+
 static int make_pipeline(struct rl_convert *c, char *error, size_t room)
 {
 	const int warp = c->target == RL_WARP;
 	const int buffer = c->target == RL_BUFFER || warp;
 	const VkDescriptorType input = warp ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-	const uint32_t choices[] = { c->full_chroma, buffer ? c->parameters.code != 1.f / 255 : c->target == RL_PLANAR, c->packing };
-	const VkSpecializationMapEntry entries[] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 } };
-	const VkSpecializationInfo constants = { buffer ? 3 : 2, entries, sizeof(choices), choices };
 	const VkDescriptorType written = buffer ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
 	const VkDescriptorSetLayoutBinding bindings[] = {
 		{ 0, input, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
@@ -171,12 +199,9 @@ static int make_pipeline(struct rl_convert *c, char *error, size_t room)
 	VkDescriptorSetLayout layouts[SLOTS];
 	VkDescriptorSet sets[SLOTS];
 	VkCommandBuffer commands[SLOTS];
-	VkShaderModule module = VK_NULL_HANDLE;
 	VkResult r;
 
-#define TRY(call) if ((r = c->call) != VK_SUCCESS) { \
-		if (module) c->DestroyShaderModule(c->vk, module, c->alloc); \
-		return fail(error, room, #call, r); }
+#define TRY(call) if ((r = c->call) != VK_SUCCESS) return fail(error, room, #call, r)
 	TRY(CreateSampler(c->vk, &(VkSamplerCreateInfo){
 		.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_LINEAR, .minFilter = VK_FILTER_LINEAR,
 		.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
@@ -187,27 +212,8 @@ static int make_pipeline(struct rl_convert *c, char *error, size_t room)
 	TRY(CreatePipelineLayout(c->vk, &(VkPipelineLayoutCreateInfo){
 		.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &c->set_layout,
 		.pushConstantRangeCount = 1, .pPushConstantRanges = &range }, c->alloc, &c->layout));
-	/* The four Frame Warp passes share their layout and their original HLSL. */
-	struct shader { const char *entry; const uint32_t *code; size_t bytes; };
-#define PASS(name) { #name, rl_##name##_code, sizeof(rl_##name##_code) }
-	const struct shader passes[] = {
-		PASS(frame_warp_thumb_cs), PASS(frame_warp_hud_cs), PASS(frame_warp_score_cs), PASS(frame_warp_bits_cs) };
-#undef PASS
-	const struct shader rgb = { "main", buffer ? rl_convert_buffer_code : rl_convert_code,
-		buffer ? sizeof(rl_convert_buffer_code) : sizeof(rl_convert_code) };
-	for (int i = 0; i < (warp ? 4 : 1); ++i) {
-		const struct shader *shader = warp ? &passes[i] : &rgb;
-		TRY(CreateShaderModule(c->vk, &(VkShaderModuleCreateInfo){
-			.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = shader->bytes,
-			.pCode = shader->code }, c->alloc, &module));
-		TRY(CreateComputePipelines(c->vk, VK_NULL_HANDLE, 1, &(VkComputePipelineCreateInfo){
-			.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = c->layout, .stage = {
-				.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT,
-				.module = module, .pName = shader->entry, .pSpecializationInfo = warp ? NULL : &constants } },
-			c->alloc, &c->pipelines[i]));
-		c->DestroyShaderModule(c->vk, module, c->alloc);
-		module = VK_NULL_HANDLE;
-	}
+	for (int i = 0; i < (warp ? 4 : 1); ++i)
+		if ((r = build(c, i)) != VK_SUCCESS) return fail(error, room, "the shader", r);
 	TRY(CreateDescriptorPool(c->vk, &(VkDescriptorPoolCreateInfo){
 		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = SLOTS, .poolSizeCount = buffer ? 2 : 3,
 		.pPoolSizes = sizes }, c->alloc, &c->sets));
@@ -452,7 +458,7 @@ static void dispatch(struct rl_convert *c, const struct slot *slot, int across, 
 	/* A group is 8x8 of them. */
 	across *= 8;
 	down *= 8;
-	c->CmdBindPipeline(slot->commands, VK_PIPELINE_BIND_POINT_COMPUTE, c->pipelines[0]);
+	c->CmdBindPipeline(slot->commands, VK_PIPELINE_BIND_POINT_COMPUTE, c->pipelines[c->shrinks]);
 	c->CmdBindDescriptorSets(slot->commands, VK_PIPELINE_BIND_POINT_COMPUTE, c->layout, 0, 1, &slot->set, 0, NULL);
 	c->CmdPushConstants(slot->commands, c->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c->parameters), &c->parameters);
 	c->CmdDispatch(slot->commands, (c->width + across - 1) / across, (c->height + down - 1) / down, 1);
@@ -482,7 +488,7 @@ static VkResult submit(struct rl_convert *c, struct slot *slot, const VkSemaphor
 static const VkCommandBufferBeginInfo once = {
 	.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
 
-static VkResult compose(struct rl_convert *c, struct layers *l, const struct rl_view *v);
+static VkResult compose(struct rl_convert *c, const AVFrame *from, struct layers *l, const struct rl_view *v);
 
 int rl_convert_run(struct rl_convert *c, AVFrame *from, AVFrame *to, const struct rl_view *v, struct rl_wave *wave,
 		   size_t budget, char *error, size_t room)
@@ -522,8 +528,8 @@ int rl_convert_run(struct rl_convert *c, AVFrame *from, AVFrame *to, const struc
 	}
 	c->parameters.width = c->width;
 	c->parameters.height = c->height;
-	r = compose(c, &slot->layers, v);
-	if (r != VK_SUCCESS) return fail(error, room, "the menu and pointer", r);
+	r = compose(c, from, &slot->layers, v);
+	if (r != VK_SUCCESS) return fail(error, room, "the shader, menu or pointer", r);
 
 	for (int i = 0; i < c->planes && r == VK_SUCCESS; i++) {
 		/* One image for each plane, or one with all */
@@ -611,14 +617,21 @@ static VkResult grow_layers(struct rl_convert *c, struct layers *l, size_t size)
 	return r;
 }
 
-static VkResult compose(struct rl_convert *c, struct layers *l, const struct rl_view *v)
+static VkResult compose(struct rl_convert *c, const AVFrame *from, struct layers *l, const struct rl_view *v)
 {
+	const AVHWFramesContext *source = (const AVHWFramesContext *)from->hw_frames_ctx->data;
 	struct parameters *p = &c->parameters;
 	const uint32_t width = v->active[2] ? v->active[2] : p->width;
 	const uint32_t height = v->active[3] ? v->active[3] : p->height;
 	const size_t menu = (size_t)v->menu.size[0] * v->menu.size[1] * 4;
 	const size_t cursor = (size_t)v->cursor.size[0] * v->cursor.size[1] * 4;
 	const size_t bytes = menu + cursor ? menu + cursor : (c->target == RL_BUFFER ? 0 : 4);
+	c->shrinks = (uint32_t)source->width > width || (uint32_t)source->height > height;
+	/* Built with the first picture that needs it: most streams have the desktop's size. */
+	if (!c->pipelines[c->shrinks]) {
+		VkResult r = build(c, c->shrinks);
+		if (r != VK_SUCCESS) return r;
+	}
 	if (bytes > l->capacity) {
 		VkResult r = grow_layers(c, l, bytes);
 		if (r != VK_SUCCESS) return r;
@@ -670,8 +683,8 @@ int rl_convert_to_buffer(struct rl_convert *c, AVFrame *from, const struct rl_li
 	c->parameters.pitch = to->pitch / 4;
 	c->parameters.height = (uint32_t)c->height;
 	c->parameters.width = (uint32_t)c->width;
-	r = compose(c, &slot->layers, view);
-	if (r != VK_SUCCESS) return fail(error, room, "the menu and pointer", r);
+	r = compose(c, from, &slot->layers, view);
+	if (r != VK_SUCCESS) return fail(error, room, "the shader, menu or pointer", r);
 	/* Without any layers the shader never reads this binding. */
 	const VkDescriptorBufferInfo layers = slot->layers.buffer ?
 		(VkDescriptorBufferInfo){ slot->layers.buffer, 0, slot->layers.capacity } :

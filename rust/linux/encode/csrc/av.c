@@ -915,7 +915,7 @@ int rl_av_bitrate(struct rl_av *e, int32_t kbps, int32_t vbv_kbits, char *error,
 
 /* Converts into memory that the CPU can read, as rl_convert_once does. */
 static int convert_to_host(struct rl_convert *convert, AVBufferRef *device, const struct rl_settings *s, AVFrame *rgb,
-			   uint8_t *out, size_t length, int times, char *error, size_t room)
+			   const struct rl_view *view, uint8_t *out, size_t length, int times, char *error, size_t room)
 {
 	AVVulkanDeviceContext *vk = ((AVHWDeviceContext *)device->data)->hwctx;
 	PFN_vkGetDeviceProcAddr get = (PFN_vkGetDeviceProcAddr)vk->get_proc_addr(vk->inst, "vkGetDeviceProcAddr");
@@ -952,7 +952,7 @@ static int convert_to_host(struct rl_convert *convert, AVBufferRef *device, cons
 	if (!memory || rl_gpu_stopped() || vk_result(VK(BindBufferMemory)(vk->act_dev, to.buffer, memory, 0)) != VK_SUCCESS) goto done;
 	for (int i = 0; i < times; i++) {
 		to.value++;
-		if ((ret = rl_convert_to_buffer(convert, rgb, &to, &(struct rl_view){0}, error, room)) < 0) goto done;
+		if ((ret = rl_convert_to_buffer(convert, rgb, &to, view, error, room)) < 0) goto done;
 	}
 	ret = vk_result(VK(WaitSemaphores)(vk->act_dev, &(VkSemaphoreWaitInfo){
 		.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .semaphoreCount = 1, .pSemaphores = &to.done, .pValues = &to.value },
@@ -970,8 +970,8 @@ done:
 
 /* For tests: converts one BGR0 picture on the first Vulkan device, which may run on the CPU.
  * `slices`: 2 for a buffer. `out` gets the planes one after the other without gaps. */
-int rl_convert_once(const struct rl_settings *s, const uint8_t *bgr0, int width, int height, uint8_t *out, size_t length,
-		    int times, char *error, size_t room)
+int rl_convert_once(const struct rl_settings *s, const uint8_t *bgr0, int width, int height, const struct rl_view *view,
+		    uint8_t *out, size_t length, int times, char *error, size_t room)
 {
 	if (rl_gpu_stopped()) return stopped(error, room);
 	AVBufferRef *device = NULL, *frames = NULL;
@@ -1005,12 +1005,12 @@ int rl_convert_once(const struct rl_settings *s, const uint8_t *bgr0, int width,
 	memory->linesize[0] = width * 4;
 	if ((ret = av_hwframe_get_buffer(frames, rgb, 0)) < 0 || (ret = av_hwframe_transfer_data(rgb, memory, 0)) < 0) goto failed;
 	if (s->slices == 2) {
-		ret = convert_to_host(convert, device, s, rgb, out, length, times, error, room);
+		ret = convert_to_host(convert, device, s, rgb, view, out, length, times, error, room);
 		goto done;
 	}
 	for (int i = 0; i < times; i++) {
 		av_frame_unref(planes);
-		if ((ret = rl_convert_run(convert, rgb, planes, &(struct rl_view){0}, NULL, 0, error, room)) < 0) goto done;
+		if ((ret = rl_convert_run(convert, rgb, planes, view, NULL, 0, error, room)) < 0) goto done;
 	}
 	if ((ret = av_hwframe_transfer_data(back, planes, 0)) < 0) goto failed;
 	ret = av_image_copy_to_buffer(out, length, (const uint8_t *const *)back->data, back->linesize, back->format, s->width,

@@ -2,6 +2,8 @@
 // BT.2100 HLG follows the host's color.hlsl reference, adapted from Foundation
 // Sunshine (AlkaidLab/foundation-sunshine 880f1ef, Foundation Sunshine authors, GPL-3.0).
 layout(binding = 2, std430) readonly buffer Layers { uint rgba[]; };
+// A shader of its own, so that a picture shown pixel for pixel pays nothing for this
+layout(constant_id = 3) const bool SHRINK = false;
 layout(push_constant) uniform Parameters {
 	vec4 luma, cb, cr;  // rows of the matrix, then what is added, in codes
 	vec2 texel;         // one pixel of the target in the source's coordinates
@@ -123,10 +125,58 @@ vec3 encodeLight(vec3 light)
 	v = max(to709(v), 0.);
 	return min(mix(1.055 * pow(v, vec3(1. / 2.4)) - .055, 12.92 * v, lessThanEqual(v, vec3(.0031308))), 1.);
 }
+// The part of the source that a pixel of a smaller picture shows: from, to. Taking one sample of it would
+// drop lines that lie between two. The edges are rounded so that whole pixels stay whole.
+vec4 shownBy(vec2 uv)
+{
+	vec2 size = vec2(textureSize(source, 0)), wide = clamp(size * p.texel, 1., 8.);
+	vec2 from = floor((uv * size - wide * .5) * 256. + .5) / 256.;
+	return vec4(from, from + floor(wide * 256. + .5) / 256.);
+}
+// How much of the pixels from `at` on lies in there
+vec2 covered(vec4 part, vec2 at)
+{
+	return clamp(min(part.zw, at + 1.) - max(part.xy, at), 0., 1.);
+}
+vec3 mean(vec4 part)
+{
+	vec2 size = vec2(textureSize(source, 0)), from = floor(part.xy);
+	vec3 sum = vec3(0.);
+	// The sampler mixes two pixels at a time, in the ratio that the place between them gives.
+	for (float y = from.y; y < part.w; y += 2.) {
+		for (float x = from.x; x < part.z; x += 2.) {
+			vec2 first = covered(part, vec2(x, y)), second = covered(part, vec2(x, y) + 1.);
+			vec2 both = first + second;
+			sum += textureLod(source, (vec2(x, y) + .5 + second / both) / size, 0.).rgb * (both.x * both.y);
+		}
+	}
+	return sum / ((part.z - part.x) * (part.w - part.y));
+}
+vec4 pointerAt(ivec2 at)
+{
+	uvec2 xy = uvec2(at - p.cursorAt);
+	if (any(greaterThanEqual(xy, p.cursorSize))) return vec4(0.);
+	return unpackUnorm4x8(rgba[p.menuSize.x * p.menuSize.y + xy.y * p.cursorSize.x + xy.x]);
+}
+vec4 meanPointer(vec4 part)
+{
+	vec4 sum = vec4(0.);
+	ivec2 from = max(ivec2(floor(part.xy)), p.cursorAt);
+	ivec2 to = min(ivec2(ceil(part.zw)), p.cursorAt + ivec2(p.cursorSize));
+	for (int y = from.y; y < to.y; y++) {
+		for (int x = from.x; x < to.x; x++) {
+			vec4 v = pointerAt(ivec2(x, y));
+			vec2 share = covered(part, vec2(x, y));
+			sum += vec4(v.rgb * v.a, v.a) * (share.x * share.y);
+		}
+	}
+	return sum.a > 0. ? vec4(sum.rgb / sum.a, sum.a / ((part.z - part.x) * (part.w - part.y))) : vec4(0.);
+}
 vec3 rgb(vec2 at)
 {
 	vec2 uv = (at - p.origin) * p.texel;
-	vec3 v = textureLod(source, uv, 0.).rgb;
+	vec4 part = SHRINK ? shownBy(uv) : vec4(0.);
+	vec3 v = SHRINK ? mean(part) : textureLod(source, uv, 0.).rgb;
 	if (p.flags == 0u) return v;
 	bool hdr = (p.flags & PQ_IN) != 0u;
 	if ((p.flags & BARS) != 0u && (any(lessThan(uv, vec2(0.))) || any(greaterThanEqual(uv, vec2(1.)))))
@@ -140,9 +190,7 @@ vec3 rgb(vec2 at)
 	}
 	vec4 arrow = vec4(0.);
 	if ((p.flags & CURSOR) != 0u && all(greaterThanEqual(uv, vec2(0.))) && all(lessThan(uv, vec2(1.)))) {
-		uvec2 xy = uvec2(ivec2(uv * textureSize(source, 0)) - p.cursorAt);
-		if (all(lessThan(xy, p.cursorSize)))
-			arrow = unpackUnorm4x8(rgba[p.menuSize.x * p.menuSize.y + xy.y * p.cursorSize.x + xy.x]);
+		arrow = SHRINK ? meanPointer(part) : pointerAt(ivec2(uv * textureSize(source, 0)));
 	}
 	if (!hdr && (p.flags & (PQ_OUT | HLG | WIDE_SDR)) == 0u) return mix(v, arrow.rgb, arrow.a);
 	if (hdr && (p.flags & PQ_OUT) != 0u && arrow.a == 0.) return v;

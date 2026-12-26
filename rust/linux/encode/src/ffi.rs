@@ -194,6 +194,7 @@ unsafe extern "C" {
         bgr0: *const u8,
         width: c_int,
         height: c_int,
+        view: *const View,
         out: *mut u8,
         length: usize,
         times: c_int,

@@ -22,12 +22,21 @@ void main()
 		return;
 	}
 	ivec2 corner = at * 2;
+	vec3 colour = vec3(0.);
 	for (int i = 0; i < 4; i++) {
 		ivec2 pixel = corner + ivec2(i & 1, i >> 1);
-		imageStore(planes[0], pixel, vec4(coded(p.luma, rgb(vec2(pixel) + .5))));
+		vec3 v = rgb(vec2(pixel) + .5);
+		imageStore(planes[0], pixel, vec4(coded(p.luma, v)));
+		colour += v * ((i & 1) == 0 ? .25 : .125);
 	}
 	// The sample lies on the left column, between the rows: 1 2 1 across, 1 1 down.
-	vec3 colour = (rgb(vec2(corner) + vec2(0, 1)) + rgb(vec2(corner) + vec2(1, 1))) * .5;
+	if (SHRINK) {
+		// Of this picture's pixels: between those are others of the source than the brightness is from.
+		vec2 left = vec2(max(corner.x, 1), corner.y) + vec2(-.5, .5);
+		colour += (rgb(left) + rgb(left + vec2(0, 1))) * .125;
+	} else {
+		colour = (rgb(vec2(corner) + vec2(0, 1)) + rgb(vec2(corner) + vec2(1, 1))) * .5;
+	}
 	if (PLANAR) {
 		imageStore(planes[1], at, vec4(coded(p.cb, colour)));
 		imageStore(planes[2], at, vec4(coded(p.cr, colour)));

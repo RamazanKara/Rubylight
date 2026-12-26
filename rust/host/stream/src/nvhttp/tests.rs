@@ -517,6 +517,24 @@ fn a_slow_teardown_blocks_the_next_launch_after_the_wait() {
     ));
 }
 #[test]
+fn a_waiting_launch_hears_when_the_old_stream_is_gone() {
+    use super::{Duration, Instant, Mutex, Sessions};
+    let sessions = Mutex::new(Sessions::default());
+    let mut held = sessions.lock().unwrap();
+    held.teardown.insert("old".into(), Instant::now());
+    let freed = held.freed();
+    std::thread::scope(|scope| {
+        scope.spawn(|| sessions.lock().unwrap().end_teardown("old"));
+        let (held, wait) = freed
+            .wait_timeout_while(held, Duration::from_secs(5), |s| {
+                s.teardown.contains_key("old")
+            })
+            .unwrap();
+        assert!(!wait.timed_out());
+        assert!(!held.owns_capture());
+    });
+}
+#[test]
 fn another_device_cannot_take_over_a_pairing_in_progress() {
     use super::another_device_pairing as blocked;
     // Nothing pending, or this device asking again (after a wrong PIN).

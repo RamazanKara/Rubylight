@@ -199,7 +199,7 @@ impl SessionThread<'_> {
                 .sessions
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            sessions.teardown.remove(&s.launch.id);
+            sessions.end_teardown(&s.launch.id);
             sessions.active.values().any(|other| {
                 other.launch.id != s.launch.id
                     && !other.stopping()

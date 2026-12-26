@@ -129,25 +129,27 @@ pub(crate) fn wait_for_teardown(
     timeout: Duration,
 ) -> bool {
     let started = Instant::now();
+    let mut sessions = sessions.lock().unwrap();
+    let freed = sessions.freed();
     loop {
-        {
-            let sessions = sessions.lock().unwrap();
-            let active = ids.iter().any(|id| sessions.active.contains_key(id));
-            if !active && !ids.iter().any(|id| sessions.teardown.contains_key(id)) {
-                return true;
-            }
-            if started.elapsed() >= timeout {
-                for id in ids {
-                    if let Some(since) = sessions.teardown.get(id) {
-                        tracing::warn!(session = %id, teardown_seconds = since.elapsed().as_secs_f64(), "session teardown exceeded the launch wait");
-                    } else if sessions.active.contains_key(id) {
-                        tracing::warn!(session = %id, waited_seconds = started.elapsed().as_secs_f64(), "session worker has not stopped within the launch wait");
-                    }
-                }
-                return false;
-            }
+        let active = ids.iter().any(|id| sessions.active.contains_key(id));
+        if !active && !ids.iter().any(|id| sessions.teardown.contains_key(id)) {
+            return true;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        if started.elapsed() >= timeout {
+            for id in ids {
+                if let Some(since) = sessions.teardown.get(id) {
+                    tracing::warn!(session = %id, teardown_seconds = since.elapsed().as_secs_f64(), "session teardown exceeded the launch wait");
+                } else if sessions.active.contains_key(id) {
+                    tracing::warn!(session = %id, waited_seconds = started.elapsed().as_secs_f64(), "session worker has not stopped within the launch wait");
+                }
+            }
+            return false;
+        }
+        sessions = freed
+            .wait_timeout(sessions, timeout.saturating_sub(started.elapsed()))
+            .unwrap()
+            .0;
     }
 }
 pub fn remote_owner(h: &Shared, client: &str) -> butterpollo_session::remote::Owner {

@@ -428,7 +428,19 @@ fn detached(
 ) {
     let idr = Arc::new(Mutex::new(Vec::new()));
     let sink = idr.clone();
-    let hooks = Hooks::new(move |r| sink.lock().unwrap().push(r), |_| {});
+    let (handle, rx) = detached_asking(options, move |r| {
+        sink.lock().unwrap().push(r);
+        true
+    });
+    (handle, rx, idr)
+}
+
+/// A handle without its threads that asks `idr` for keyframes.
+fn detached_asking(
+    options: TransportOptions,
+    idr: impl Fn(IdrReason) -> bool + Send + Sync + 'static,
+) -> (MediaHandle, mpsc::Receiver<Command>) {
+    let hooks = Hooks::new(idr, |_| {});
     let (tx, rx) = mpsc::channel();
     let shared = Arc::new(Shared {
         stop: AtomicBool::new(false),
@@ -442,6 +454,7 @@ fn detached(
         producer_epoch: AtomicU64::new(0),
         worker_epoch: AtomicU64::new(0),
         last_idr_ms: AtomicU64::new(0),
+        refused: AtomicBool::new(false),
         epoch: Instant::now(),
         counters: Counters::default(),
         hooks,
@@ -460,7 +473,6 @@ fn detached(
             followers: Arc::default(),
         },
         rx,
-        idr,
     )
 }
 

@@ -318,12 +318,13 @@ pub(super) fn enforce_backlog(queue: &mut SendQueue, shared: &Shared) -> bool {
     true
 }
 
-/// Asks for the keyframe a connected transport is waiting for again, [`IDR_REQUEST_INTERVAL`]
-/// after any request, and returns when to ask next. Not when a frame arrives that has to be
-/// dropped: before the connection that used up the keyframe the guests share, and a guest whose
-/// request was refused saw nothing of a still picture until its next resend.
+/// Asks again for a keyframe a connected transport is waiting for, or whose request was refused,
+/// [`IDR_REQUEST_INTERVAL`] after any request, and returns when to ask next. Not when a frame
+/// arrives that has to be dropped: before the connection that used up the keyframe the guests
+/// share, and a guest whose request was refused saw nothing of a still picture until its next
+/// resend.
 pub(super) fn retry_keyframe(shared: &Shared, connected: bool, now: Instant) -> Option<Instant> {
-    if !connected || !shared.need_keyframe() {
+    if !connected || !(shared.need_keyframe() || shared.refused.load(Ordering::Acquire)) {
         return None;
     }
     let last = Duration::from_millis(shared.last_idr_ms.load(Ordering::Relaxed));
@@ -355,12 +356,14 @@ pub(super) fn handle_command(engine: &mut Engine, shared: &Shared, command: Comm
                 return;
             }
             let (bytes, keyframe) = (frame.data.len() as u64, frame.keyframe);
-            match engine.write_video(Instant::now(), frame) {
+            let now = Instant::now();
+            match engine.write_video(now, frame) {
                 Ok(true) => {
                     counters.video_frames.fetch_add(1, Ordering::Relaxed);
                     counters.video_bytes.fetch_add(bytes, Ordering::Relaxed);
                     if keyframe {
                         shared.worker_epoch.fetch_max(epoch, Ordering::AcqRel);
+                        shared.refused.store(false, Ordering::Release);
                     }
                 }
                 Ok(false) => {

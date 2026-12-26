@@ -141,12 +141,12 @@ impl Bridge {
     }
 
     /// A keyframe for this guest, within its backoff; a connection or a return after an
-    /// outage needs a first picture and is not held back by it.
-    fn keyframe(&self, reason: IdrReason) {
+    /// outage needs a first picture and is not held back by it. False when it was not asked for.
+    fn keyframe(&self, reason: IdrReason) -> bool {
         let now = Instant::now();
         let fresh = matches!(reason, IdrReason::Connected | IdrReason::Reconnected);
         let mut backoff = self.backoff.lock().unwrap_or_else(|e| e.into_inner());
-        backoff.request(now, fresh, || self.guests.keyframe(&self.session, now));
+        backoff.request(now, fresh, || self.guests.keyframe(&self.session, now))
     }
 
     fn event(&self, event: TransportEvent) {
@@ -162,7 +162,10 @@ impl Bridge {
                 data,
                 binary: false,
             } => match std::str::from_utf8(&data).map(classify_control) {
-                Ok(ControlMessage::KeyframeRequest) => self.keyframe(IdrReason::Pli),
+                // Browsers ask over RTCP, where a refused request is kept.
+                Ok(ControlMessage::KeyframeRequest) => {
+                    self.keyframe(IdrReason::Pli);
+                }
                 Ok(ControlMessage::GamepadAnnouncement) => {
                     if let Some(input) = input {
                         input.gamepad(data, false, Instant::now());

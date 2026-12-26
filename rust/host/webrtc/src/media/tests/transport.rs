@@ -377,6 +377,57 @@ fn a_connected_transport_asks_for_its_keyframe_until_it_has_one() {
 }
 
 #[test]
+fn a_guests_request_that_came_too_soon_is_passed_on_when_its_wait_is_over() {
+    let mut link = Link::connected(spec(VideoCodec::H264, false));
+    let start = Instant::now();
+    let clock = Arc::new(AtomicU64::new(0));
+    let passed_on = Arc::new(Mutex::new(Vec::new()));
+    let shield = Mutex::new(crate::bwe::GuestIdrShield::default());
+    let (handle, rx) = detached_asking(TransportOptions::default(), {
+        let (clock, passed_on) = (clock.clone(), passed_on.clone());
+        move |reason| {
+            let ms = clock.load(Ordering::Relaxed);
+            let now = start + Duration::from_millis(ms);
+            let fresh = reason == IdrReason::Connected;
+            shield.lock().unwrap().request(now, fresh, || {
+                passed_on.lock().unwrap().push(ms);
+                true
+            })
+        }
+    });
+    let shared = &handle.shared;
+    let at = |ms| {
+        clock.store(ms, Ordering::Relaxed);
+        shared.epoch + Duration::from_millis(ms)
+    };
+    let passed_on = || std::mem::take(&mut *passed_on.lock().unwrap());
+    let mut keyframe = || {
+        let video = frame_of(h264_frame(true, 800), true);
+        assert_eq!(handle.submit_video(video), Submit::Queued);
+        handle_command(&mut link.host, shared, rx.try_recv().unwrap());
+    };
+    shared.request_idr(IdrReason::Connected, at(10_000));
+    keyframe();
+    assert_eq!(passed_on(), [10_000]);
+
+    // The browser loses the picture a second later and says so once: too soon after the first
+    // keyframe, so the request waits, and is passed on once.
+    shared.request_idr(IdrReason::Pli, at(11_000));
+    for ms in (11_000..20_000).step_by(50) {
+        retry_keyframe(shared, true, at(ms));
+    }
+    assert_eq!(passed_on(), [12_000]);
+
+    // A keyframe another guest asked for answers a waiting request as well.
+    shared.request_idr(IdrReason::Pli, at(12_500));
+    keyframe();
+    for ms in (13_000..30_000).step_by(50) {
+        assert_eq!(retry_keyframe(shared, true, at(ms)), None);
+    }
+    assert!(passed_on().is_empty());
+}
+
+#[test]
 fn stale_deltas_after_a_drop_are_discarded_by_the_thread() {
     let mut link = Link::connected(spec(VideoCodec::H264, false));
     let (handle, _rx, _idr) = detached(TransportOptions::default());

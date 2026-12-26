@@ -63,6 +63,8 @@ pub(super) struct Shared {
     /// Highest `drop_epoch` for which the media thread has written a recovery keyframe.
     pub(super) worker_epoch: AtomicU64,
     pub(super) last_idr_ms: AtomicU64,
+    /// The last request was refused ([`Hooks::idr`]). The browser may never repeat it.
+    pub(super) refused: AtomicBool,
     pub(super) epoch: Instant,
     pub(super) counters: Counters,
     pub(super) hooks: Hooks,
@@ -78,7 +80,9 @@ impl Shared {
         let at = now.saturating_duration_since(self.epoch).as_millis() as u64;
         self.last_idr_ms.store(at, Ordering::Relaxed);
         self.counters.idr_requests.fetch_add(1, Ordering::Relaxed);
-        (self.hooks.idr)(reason);
+        let refused = !(self.hooks.idr)(reason);
+        // A PLI may report loss of the very last keyframe, however recently it left.
+        self.refused.store(refused, Ordering::Release);
     }
 
     pub(super) fn notify(&self) {
@@ -521,6 +525,7 @@ impl MediaHandle {
             producer_epoch: AtomicU64::new(0),
             worker_epoch: AtomicU64::new(0),
             last_idr_ms: AtomicU64::new(0),
+            refused: AtomicBool::new(false),
             epoch,
             counters: Counters::default(),
             hooks,

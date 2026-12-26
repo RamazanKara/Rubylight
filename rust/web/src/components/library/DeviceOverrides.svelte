@@ -5,6 +5,7 @@
   import Field from '../Field.svelte';
   import GameFiles from './GameFiles.svelte';
   import OverrideCascadeCards from './OverrideCascadeCards.svelte';
+  import { deviceLayer } from '../devices/device';
   import { gameLayer } from './game-overrides';
   import { CASCADE_KEYS, type Layer } from './override-cascade';
   import { api, type Client } from '../../lib/api';
@@ -65,7 +66,7 @@
     return [
       { id: 'pair', name: 'This game, this device', values: record(record(record(draft.app['device-overrides'])?.[device])?.[CONFIG_KEY]) },
       { id: 'app', name: 'This game', values: appValues },
-      { id: 'device', name: client?.name ?? 'This device', values: record(client?.config_overrides) },
+      { id: 'device', name: client?.name ?? 'This device', values: client && deviceLayer(client) },
       { id: 'host', name: 'Host', values: host },
     ];
   }

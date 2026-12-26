@@ -7,9 +7,10 @@ import { createTestServer } from './test-server.mjs';
 // the game page and the device page write their own layer. Also the game page's cover-lit header.
 globalThis.location = new URL('http://localhost/');
 globalThis.window = new EventTarget();
-let server, render, lib, Cards, Header, DeviceEditor, DeviceOverrides, AppDraft, studio, allowed, steam, SteamAccountSelect;
+let device, server, render, lib, Cards, Header, DeviceEditor, DeviceOverrides, AppDraft, studio, allowed, steam, SteamAccountSelect;
 before(async () => {
   server = await createTestServer();
+  device = await server.ssrLoadModule('/src/components/devices/device.ts');
   ({ render } = await server.ssrLoadModule('svelte/server'));
   lib = await server.ssrLoadModule('/src/components/library/override-cascade.ts');
   ({ default: Cards } = await server.ssrLoadModule('/src/components/library/OverrideCascadeCards.svelte'));
@@ -298,4 +299,23 @@ test('the game page opens with a cover-lit header: launcher, name, state, stream
   assert.match(page, /<Button icon="image" onclick=\{editCover\}>Edit cover<\/Button>/);
   assert.match(page, /<Panel id="cover" title="Cover">/);
   assert.doesNotMatch(source('library/GameStudioHeader.svelte'), /backdrop-filter/);
+});
+
+test('older device phase lock survives unrelated edits and cannot come back after Inherit', () => {
+  const { toDraft, changes, deviceLayer } = device;
+  for (const nested of [undefined, true]) {
+    const client = { uuid: 'tv', name: 'TV', perm: 0, phase_lock: false, config_overrides: { max_bitrate: 40000 } };
+    if (nested !== undefined) client.config_overrides.phase_lock = nested;
+    const before = toDraft(client);
+    assert.equal(before.other_overrides.phase_lock, nested ?? false);
+    assert.equal(deviceLayer(client).phase_lock, nested ?? false);
+    assert.deepEqual(changes(before, { ...before, name: 'Deck' }), { name: 'Deck' });
+    assert.deepEqual(changes(before, { ...before, gamepad: 'auto' }), {
+      config_overrides: { ...client.config_overrides, gamepad: 'auto' },
+    });
+    const after = toDraft(client);
+    delete after.other_overrides.phase_lock;
+    assert.deepEqual(changes(before, after), nested === undefined
+      ? { phase_lock: null } : { phase_lock: null, config_overrides: { max_bitrate: 40000 } });
+  }
 });

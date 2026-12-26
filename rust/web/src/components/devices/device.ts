@@ -146,6 +146,8 @@ export interface Draft {
   stored_couch: Partial<Record<CouchOverride, unknown>>;
   /** The device's other config overrides, kept and sent back untouched. */
   other_overrides: Record<string, unknown>;
+  /** A top-level phase lock predates config_overrides and must not reappear after Reset. */
+  legacyPhaseLock?: { value: unknown; nested: unknown };
   /** Lets the device change Radeon settings and quit games; off unless granted here. */
   host_control: boolean;
   /** Lets the device approve new devices and nothing else; the first device paired gets it, others only here. */
@@ -333,12 +335,19 @@ function shownLtrFrames(value: unknown): string {
   return typeof value === 'string' ? value.trim() : String(value);
 }
 
+export function deviceLayer(client: Client): Record<string, unknown> {
+  const stored = client.config_overrides;
+  const values: Record<string, unknown> = stored && typeof stored === 'object' && !Array.isArray(stored) ? { ...stored } : {};
+  if ((values.phase_lock == null || values.phase_lock === '') && client.phase_lock != null && client.phase_lock !== '') {
+    values.phase_lock = client.phase_lock;
+  }
+  return values;
+}
+
 export function toDraft(client: Client): Draft {
   const sdr = flag(client.prefer_10bit_sdr);
   const stored = client.config_overrides;
-  const { [STREAM_PRESET]: preset, ...rest } =
-    stored && typeof stored === 'object' && !Array.isArray(stored) ? (stored as Record<string, unknown>) : {};
-  const other = { ...rest };
+  const { [STREAM_PRESET]: preset, ...other } = deviceLayer(client);
   const storedDisplay: Partial<Record<DisplayOverride, unknown>> = {};
   for (const key of DISPLAY_OVERRIDES) {
     if (key in other) {
@@ -409,6 +418,9 @@ export function toDraft(client: Client): Draft {
     >,
     stored_couch: storedCouch,
     other_overrides: other,
+    legacyPhaseLock: client.phase_lock == null || client.phase_lock === '' ? undefined : {
+      value: client.phase_lock, nested: (stored as Record<string, unknown> | null)?.phase_lock,
+    },
     // As the host reads it: only true and "true" are on, so 1 and "yes" stay off.
     host_control: client.host_control === true || client.host_control === 'true',
     // Only a JSON true counts (Client::allows_pairing_approve).
@@ -504,8 +516,14 @@ function overrides(draft: Draft): Record<string, unknown> | null {
   const gamepad = gamepadUntouched ? { gamepad: draft.stored_gamepad } : draft.gamepad ? { gamepad: draft.gamepad } : {};
   const ltrUntouched = draft.stored_ltr_frames !== undefined && shownLtrFrames(draft.stored_ltr_frames) === draft.ltr_frames;
   const ltr = ltrUntouched ? { amd_ltr_frames: draft.stored_ltr_frames } : draft.ltr_frames ? { amd_ltr_frames: Number(draft.ltr_frames) } : {};
+  const other = { ...draft.other_overrides };
+  const legacy = draft.legacyPhaseLock;
+  if (legacy && other.phase_lock === legacy.value && (legacy.nested == null || legacy.nested === '')) {
+    if (legacy.nested === undefined) delete other.phase_lock;
+    else other.phase_lock = legacy.nested;
+  }
   const next = {
-    ...draft.other_overrides,
+    ...other,
     ...display,
     ...audio,
     ...audioSink,
@@ -579,7 +597,11 @@ export function savingEndsStream(connected: boolean, before: Draft, after: Draft
 /** Only the keys whose stored value would change. */
 export function changes(before: Draft, after: Draft): Changes {
   const old = serialise(before);
-  return Object.fromEntries(
+  const changed: Changes = Object.fromEntries(
     Object.entries(serialise(after)).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(old[key])),
   );
+  if (before.legacyPhaseLock && before.other_overrides.phase_lock !== after.other_overrides.phase_lock) {
+    changed.phase_lock = null;
+  }
+  return changed;
 }

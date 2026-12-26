@@ -29,6 +29,7 @@ mod game_audio;
 mod hdr;
 pub(crate) mod hdr_picture;
 mod input_only_video;
+pub(crate) use input_only_video::black_idr;
 mod instance_audio;
 mod keyboard_layout;
 pub mod party_audio;

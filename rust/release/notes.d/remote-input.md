@@ -1,0 +1,1 @@
+- **Remote Input** can connect even when the graphics card cannot encode the requested video format. Rubylight already has the black frame some clients need to stay connected.

@@ -583,6 +583,53 @@ async fn a_background_game_is_not_offered_pyrowave() {
     }
 }
 
+#[tokio::test]
+async fn remote_input_accepts_stored_frames_without_a_live_encoder() {
+    use butterpollo_session::session::Role;
+
+    for (role, codec, extra, expected) in [
+        (Role::InputOnly, 0, "", 200),
+        (Role::InputOnly, 1, "", 200),
+        (Role::InputOnly, 2, "", 200),
+        (
+            Role::InputOnly,
+            1,
+            "a=x-ss-video[0].chromaSamplingType:1\r\n",
+            406,
+        ),
+        (
+            Role::InputOnly,
+            0,
+            "a=x-nv-video[0].dynamicRangeMode:1\r\n",
+            406,
+        ),
+        (Role::Stream, 0, "", 406),
+        (Role::RemoteMonitor, 0, "", 406),
+    ] {
+        let f = crate::state::test_support::Fixture::new();
+        let h = f.host.clone();
+        h.codecs.store(0, std::sync::atomic::Ordering::Release);
+        let mut launch = f.launch(f.client(0), role);
+        launch.peer = "127.0.0.1".parse().unwrap();
+        launch.rtsp_encrypted = false;
+        h.sessions.lock().unwrap().queue(launch).unwrap();
+        let media = media_fixture(&f, "");
+        let configs = Arc::default();
+        let sdp = format!(
+            "a=x-nv-video[0].clientViewportWd:1280\r\n\
+             a=x-nv-video[0].clientViewportHt:720\r\n\
+             a=x-nv-video[0].maxFPS:60\r\n\
+             a=x-nv-vqos[0].bitStreamFormat:{codec}\r\n{extra}"
+        );
+        let reply = ask(&h, &media, &configs, "ANNOUNCE", &sdp).await;
+        assert!(
+            reply.starts_with(&format!("RTSP/1.0 {expected} ")),
+            "{role:?} {codec}: {reply}"
+        );
+        assert_eq!(configs.lock().unwrap().len(), usize::from(expected == 200));
+    }
+}
+
 /// A device whose own settings turn HEVC off is offered the other codecs only, and asking for
 /// HEVC anyway is refused with the setting named, not with a missing encoder.
 #[tokio::test]

@@ -620,6 +620,13 @@ async fn connection(
                         Some(message) => launch.warnings.set("stream_unencrypted", message),
                         None => launch.warnings.clear("stream_unencrypted"),
                     }
+                    // Remote Input never opens an encoder. Moonlight's first video
+                    // packet comes from a stored 4:2:0 keyframe if it pings for one.
+                    let stored_frame = launch.role == butterpollo_session::session::Role::InputOnly
+                        && !negotiated.yuv444
+                        && negotiated.chroma_packing == 0
+                        && crate::stream::black_idr(negotiated.codec, negotiated.ten_bit()).is_some();
+                    let available = flags & bit != 0 || stored_frame;
                     if required_encryption
                         && (!launch.rtsp_encrypted || negotiated.encryption & 7 != 7)
                     {
@@ -628,7 +635,7 @@ async fn connection(
                         // The device reads why from `/serverinfo`, as for a refused launch.
                         h.record_launch_failure(&launch.client.uuid, &encryption_refusal(peer));
                     } else if (negotiated.ten_bit() && negotiated.codec == 0)
-                        || flags & bit == 0
+                        || !available
                         || butterpollo_media_policy::codec_support::turned_off(
                             &config,
                             negotiated.codec,
@@ -638,7 +645,7 @@ async fn connection(
                         reason = "Requested codec is unavailable";
                         // The RTSP reason line is fixed text: put the cause in
                         // the log and in the launch warning the console shows.
-                        let detail = if flags & bit != 0 && negotiated.codec != 0 {
+                        let detail = if available && negotiated.codec != 0 {
                             butterpollo_media_policy::codec_support::turned_off_reason(
                                 negotiated.codec,
                             )

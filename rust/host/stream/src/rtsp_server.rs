@@ -373,13 +373,7 @@ async fn connection(
                     // natively. Flag 0x40000000: the driver took the settings for it when the
                     // probe opened the encoder. No loss was tried.
                     let backend = *h.probed_encoder.lock().unwrap();
-                    if flags & 0x40000000 != 0
-                        && (backend == "nvenc"
-                            || (matches!(backend, "amf" | "qsv")
-                                && butterpollo_media_policy::encoder_policy::amf_offers_invalidation(
-                                    &config,
-                                )))
-                    {
+                    if offers_invalidation(flags, backend, &config) {
                         body.extend_from_slice(b"a=x-nv-video[0].refPicInvalidation:1\r\n");
                     }
                     if let Some(custom) = launch.options.get("surroundParams")
@@ -914,6 +908,18 @@ fn ffmpeg_directory(h: &Shared) -> Result<std::path::PathBuf> {
     let _ = h;
     crate::stream::audio_encoder::ffmpeg_directory()
 }
+fn offers_invalidation(
+    flags: u32,
+    backend: &str,
+    config: &butterpollo_config::config::Config,
+) -> bool {
+    flags & 0x40000000 != 0
+        && (backend == "nvenc"
+            || (cfg!(target_os = "linux") && backend == "software")
+            || (matches!(backend, "amf" | "qsv")
+                && butterpollo_media_policy::encoder_policy::amf_offers_invalidation(config)))
+}
+
 /// Whether the host's `DESCRIBE` advertises `0x5538` link notices: only when at least one
 /// host bitrate controller (`link_rate_adaptation` or `congestion_control`) is enabled.
 pub(crate) fn offers_link_notice(config: &butterpollo_config::config::Config) -> bool {

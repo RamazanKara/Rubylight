@@ -505,7 +505,8 @@ impl Encoding {
             recovers = self.encoder.invalidate(lost as i64);
             idr = !recovers;
         }
-        let joined = shared.joined.load(Ordering::Acquire);
+        // Only a whole picture can carry the reference-repair packet type.
+        let joined = recovers || shared.joined.load(Ordering::Acquire);
         let av1 = self.av1;
         let mut whole: Option<Vec<u8>> = None;
         let mut index = 0;

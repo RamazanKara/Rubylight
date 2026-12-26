@@ -633,3 +633,13 @@ async fn a_codec_turned_off_for_the_device_is_neither_described_nor_accepted() {
     );
     let _ = h.sessions.lock().unwrap().pending.remove(&launch_id);
 }
+
+#[test]
+fn software_reference_repair_needs_the_linux_x264_probe() {
+    let config = butterpollo_config::config::Config::default();
+    assert!(!offers_invalidation(0, "software", &config));
+    assert_eq!(
+        offers_invalidation(0x40000000, "software", &config),
+        cfg!(target_os = "linux")
+    );
+}

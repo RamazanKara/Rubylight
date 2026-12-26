@@ -252,7 +252,13 @@ fn open(
         vbv_kbits: vbv(stream.bitrate_kbps, rate, vbv_increase),
         slices,
         threads,
-        references: stream.references.max(1),
+        // Zero means the decoder places no limit. x264 searches one picture,
+        // keeping three older ones for repair after a lost packet.
+        references: if backend == "software" && stream.codec == 0 && stream.references == 0 {
+            4
+        } else {
+            stream.references.max(1)
+        },
         ten_bit: stream.ten_bit(),
         yuv444: stream.yuv444,
         whole_frames: slice_blocks == 0,

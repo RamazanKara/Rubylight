@@ -291,6 +291,40 @@ async fn an_older_nightjar_opens_an_invite_from_outside_and_no_other_pin_does() 
 }
 
 #[tokio::test]
+async fn an_invited_device_that_pairs_with_a_pin_later_stays() {
+    let f = Fixture::new();
+    f.client(ALL);
+    let created = console_invite(&f, None);
+    let (identity, result) = redeem(&f, &created.link, "Friend").await;
+    result.unwrap();
+    let invited = saved(&f, "Friend").unwrap();
+    // Another invite is no pairing the owner approved: the device stays a guest.
+    let again = console_invite(&f, Some(Permission::ControllerKeyboardMouse));
+    redeem(&f, &again.link, "Friend").await.1.unwrap();
+    assert!(invited_guest(&saved(&f, "Friend").unwrap()).is_some());
+
+    let paired = Client {
+        name: "Friend".into(),
+        cert: identity.certificate.clone(),
+        uuid: "another".into(),
+        perm: LIST_APPS | VIEW_STREAMS | LAUNCH_APPS,
+        enabled: true,
+        extra: Default::default(),
+    };
+    f.host
+        .paired
+        .write()
+        .unwrap()
+        .add(&f.host.paired_path, paired.clone())
+        .unwrap();
+    let now = saved(&f, "Friend").unwrap();
+    assert!(invited_guest(&now).is_none());
+    assert_eq!((now.uuid, now.perm), (invited.uuid, paired.perm));
+    butterpollo_stream::invites::sweep(&f.host);
+    assert!(saved(&f, "Friend").is_some());
+}
+
+#[tokio::test]
 async fn an_invited_device_joins_immediately_when_guest_join_is_allow() {
     let s = Setup::new();
     s.host()

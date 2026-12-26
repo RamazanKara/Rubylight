@@ -579,6 +579,17 @@ fn pairing_a_known_certificate_again_keeps_the_device_and_duplicates_load() {
     assert_eq!(s.clients[0].uuid, "a");
     assert_eq!(s.clients[0].perm, 0x071f_1f00);
     assert_eq!(s.clients[0].name, "Phone again");
+    // A device that came by an invite gets the rights of a pairing without one, and loses the end
+    // of its invite.
+    let marker = crate::invites::MARKER;
+    s.clients[0].extra.insert(
+        marker.into(),
+        serde_json::json!({"until": 1, "permission": "view"}),
+    );
+    s.add(&p, client("Phone again", "c")).unwrap();
+    assert_eq!(s.clients[0].uuid, "a");
+    assert_eq!(s.clients[0].perm, 0x0300_0000);
+    assert!(!s.clients[0].extra.contains_key(marker));
     // A Vibepollo profile that lists the certificate twice still loads.
     let mut doubled = s.clone();
     doubled.clients.push(client("Phone", "a"));

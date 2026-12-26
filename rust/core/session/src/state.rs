@@ -650,7 +650,9 @@ impl PairedState {
     /// Pair a device. A certificate that is already paired, as when Moonlight
     /// forgot this host and pairs again, keeps its entry, identity and
     /// permissions; only the name is updated. Refusing it left the device
-    /// unable to pair until someone deleted it in the console.
+    /// unable to pair until someone deleted it in the console. A device that
+    /// came by an invite and now pairs without one, which the owner approved,
+    /// is a guest no longer: it gets this pairing's rights and stays.
     pub fn add(&mut self, path: &Path, client: Client) -> Result<()> {
         if client.uuid.contains(RESERVED_UUID_CHARACTER) {
             bail!("a paired device's UUID can't contain '#'");
@@ -663,6 +665,11 @@ impl PairedState {
             .find(|c| c.der().is_ok_and(|b| crypto::equal(&b, &der)))
         {
             existing.name = client.name;
+            let marker = crate::invites::MARKER;
+            if !client.extra.contains_key(marker) && existing.extra.remove(marker).is_some() {
+                existing.perm = client.perm;
+                existing.extra.extend(client.extra);
+            }
         } else {
             if next.clients.len() >= 256 || next.clients.iter().any(|c| c.uuid == client.uuid) {
                 bail!("duplicate client or paired client limit reached");

@@ -1007,17 +1007,19 @@ impl DeviceGuests {
                     id: r.id,
                     device: r.device.clone(),
                     name: r.name.clone(),
+                    permission: r.permission,
                     seconds_left: APPROVAL_WAIT.saturating_sub(r.asked.elapsed()).as_secs(),
                 })
                 .collect(),
         }
     }
 
-    /// Lets join request `id` in.
+    /// Lets join request `id` in with `permission`, or with what it asked for without one: its
+    /// invite's permission, or the default.
     pub fn approve(
         &self,
         id: u32,
-        permission: Permission,
+        permission: impl Into<Option<Permission>>,
         lifetime: Option<Duration>,
     ) -> Result<(), ActionError> {
         if lifetime.is_some_and(|l| !(policy::MIN_LIFETIME..=policy::MAX_LIFETIME).contains(&l)) {
@@ -1029,11 +1031,7 @@ impl DeviceGuests {
         }
         self.answered.notify_all();
         self.wake_sweeper();
-        tracing::info!(
-            request = id,
-            permission = permission.as_str(),
-            "join approved"
-        );
+        tracing::info!(request = id, "join approved");
         Ok(())
     }
 

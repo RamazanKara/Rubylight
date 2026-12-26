@@ -54,7 +54,7 @@ The link is a secret, like a key to a guest seat: anyone who holds it before you
 
 ## What a guest may do
 
-**Default guest permissions** (`guest_permission`, default `controller`, under **Settings → Games → Play together**) is the permission a guest gets when the owner lets it in without choosing one. The owner can change it for each guest at any time.
+**Default guest permissions** (`guest_permission`, default `controller`, under **Settings → Games → Play together**) is the permission a guest gets when the owner lets it in without choosing one. A device that came by an invite gets the invite's instead. The owner can change it for each guest at any time.
 
 | Permission | The guest gets |
 | --- | --- |

@@ -8,9 +8,7 @@ use axum::{
     http::{Method, StatusCode},
     response::{IntoResponse, Response},
 };
-use butterpollo_session::multiclient::{
-    MAX_LIFETIME, MIN_LIFETIME, Permission, default_permission,
-};
+use butterpollo_session::multiclient::{MAX_LIFETIME, MIN_LIFETIME, Permission};
 use butterpollo_stream::{multiclient::ActionError, state::Shared};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -57,9 +55,9 @@ pub(super) fn handle(h: &Shared, method: &Method, path: &str, data: &Value) -> R
                 return missing_id();
             };
             let permission = match data.get("permission") {
-                None | Some(Value::Null) => default_permission(&h.config_snapshot()),
+                None | Some(Value::Null) => None,
                 Some(_) => match permission(data) {
-                    Some(permission) => permission,
+                    Some(permission) => Some(permission),
                     None => return bad_permission(),
                 },
             };

@@ -226,11 +226,25 @@ async fn an_invited_device_only_joins_the_game_being_played_and_the_player_lets_
         !s.host().device_guests.view(s.host()).waiting.is_empty()
     })
     .await;
-    let request = s.host().device_guests.view(s.host()).waiting[0].id;
-    s.host()
-        .device_guests
-        .approve(request, Permission::ControllerKeyboardMouse, None)
-        .unwrap();
+    // The console offers what the invite promises, and Nightjar's Let in, which names no
+    // permission, gives it: not the default for guests, a controller.
+    let view = s.host().device_guests.view(s.host());
+    assert_eq!(
+        view.waiting[0].permission,
+        Permission::ControllerKeyboardMouse
+    );
+    let request = view.waiting[0].id;
+    let reply = send(
+        &s.f,
+        true,
+        &s.connection,
+        "POST",
+        &format!("{PREFIX}/session/guests/approve"),
+        Some("application/json"),
+        format!(r#"{{"id":{request}}}"#),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
     assert_eq!(
         waiting.await.unwrap().unwrap(),
         Gate::Guest {

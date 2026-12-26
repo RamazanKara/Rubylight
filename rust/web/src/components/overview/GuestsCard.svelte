@@ -5,7 +5,7 @@
   import Button from '../Button.svelte';
   import Panel from '../Panel.svelte';
   import Select from '../Select.svelte';
-  import { api, type GuestPermission, type SessionGuestsStatus } from '../../lib/api';
+  import { api, type GuestPermission, type JoinWaiting, type SessionGuestsStatus } from '../../lib/api';
   import { confirm, failed } from '../../lib/feedback.svelte';
   import { PERMISSIONS, STAYS, endsIn, guestLine, staySeconds, usesKeyboardMouse } from '../../lib/session-guests';
 
@@ -42,10 +42,10 @@
     }
   }
 
-  const approve = (id: number, name: string) =>
+  const approve = ({ id, name, permission }: JoinWaiting) =>
     run(
       `approve:${id}`,
-      () => api.sessionGuests.approve(id, chosen[id] ?? status.default_permission, staySeconds(stays[id] ?? 'game')),
+      () => api.sessionGuests.approve(id, chosen[id] ?? permission, staySeconds(stays[id] ?? 'game')),
       `Couldn’t let ${name} in`,
     );
   const deny = (id: number, name: string) =>
@@ -90,7 +90,7 @@
               <span class="controls">
                 <Select
                   aria-label="What {request.name} may do"
-                  value={chosen[request.id] ?? status.default_permission}
+                  value={chosen[request.id] ?? request.permission}
                   options={[...PERMISSIONS]}
                   onchange={(value) => (chosen[request.id] = value as GuestPermission)}
                 />
@@ -104,7 +104,7 @@
                   size="sm"
                   busy={running === `approve:${request.id}`}
                   disabled={running !== null}
-                  onclick={() => approve(request.id, request.name)}>Let in</Button
+                  onclick={() => approve(request)}>Let in</Button
                 >
                 <Button
                   size="sm"

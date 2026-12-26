@@ -73,6 +73,8 @@ export interface DeviceGuest {
 export interface JoinWaiting {
   id: number;
   name: string;
+  /** What it may do unless the answer says otherwise: its invite's permission, or the default. */
+  permission: GuestPermission;
   /** Until the join gives up. */
   seconds_left: number;
 }

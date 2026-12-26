@@ -2,7 +2,7 @@
   // Global banner for waiting guest join requests on pages outside Home (issue #246):
   // when a game is started from Library, the player still sees and answers join requests
   // without switching back to Home.
-  import { api, type GuestPermission, type SessionGuestsStatus } from '../lib/api';
+  import { api, type GuestPermission, type JoinWaiting, type SessionGuestsStatus } from '../lib/api';
   import { failed, notify } from '../lib/feedback.svelte';
   import { PERMISSIONS, STAYS, staySeconds } from '../lib/session-guests';
   import { refreshGuests, session } from '../lib/session.svelte';
@@ -31,10 +31,10 @@
     }
   }
 
-  const approve = (id: number, name: string) =>
+  const approve = ({ id, name, permission }: JoinWaiting) =>
     run(
       `approve:${id}`,
-      () => api.sessionGuests.approve(id, chosen[id] ?? status.default_permission, staySeconds(stays[id] ?? 'game')),
+      () => api.sessionGuests.approve(id, chosen[id] ?? permission, staySeconds(stays[id] ?? 'game')),
       `${name} joined`,
       `Couldn’t let ${name} in`,
     );
@@ -56,7 +56,7 @@
     <span class="controls">
       <Select
         aria-label="What {first.name} may do"
-        value={chosen[first.id] ?? status.default_permission}
+        value={chosen[first.id] ?? first.permission}
         options={[...PERMISSIONS]}
         onchange={(value) => (chosen[first.id] = value as GuestPermission)}
       />
@@ -71,7 +71,7 @@
         size="sm"
         busy={running === `approve:${first.id}`}
         disabled={running !== null}
-        onclick={() => approve(first.id, first.name)}>Let in</Button
+        onclick={() => approve(first)}>Let in</Button
       >
       <Button
         variant="ghost"

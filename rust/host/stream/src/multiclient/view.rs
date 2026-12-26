@@ -51,6 +51,9 @@ pub struct WaitingView {
     #[serde(skip)]
     pub device: String,
     pub name: String,
+    /// What it gets when the answer names nothing else.
+    #[serde(serialize_with = "permission_text")]
+    pub permission: Permission,
     pub seconds_left: u64,
 }
 

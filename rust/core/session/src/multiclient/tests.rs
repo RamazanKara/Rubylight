@@ -75,6 +75,41 @@ fn a_join_waits_for_the_owner_and_streams_once_let_in() {
 }
 
 #[test]
+fn an_answer_that_names_no_permission_gives_what_the_device_was_promised() {
+    let start = Instant::now();
+    for promised in [
+        Permission::View,
+        Permission::Controller,
+        Permission::ControllerKeyboardMouse,
+    ] {
+        let mut guests = playing();
+        let ask = |guests: &mut Guests, permission| match guests.admit(
+            "friend",
+            "Friend",
+            JoinPolicy::Ask,
+            permission,
+            NOW,
+            start,
+        ) {
+            Admission::Waiting { id } => id,
+            other => panic!("{other:?}"),
+        };
+        // The same device asking again, by another invite, is promised that one's.
+        ask(&mut guests, Permission::ControllerKeyboardMouse);
+        let id = ask(&mut guests, promised);
+        assert_eq!(guests.waiting().next().unwrap().permission, promised);
+        assert!(guests.approve(id, None, None, NOW));
+        assert_eq!(
+            guests.outcome(id, start),
+            Admission::Granted {
+                id,
+                permission: promised
+            }
+        );
+    }
+}
+
+#[test]
 fn a_denied_or_unanswered_join_is_refused() {
     let start = Instant::now();
     let mut guests = playing();

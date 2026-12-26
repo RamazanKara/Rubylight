@@ -127,6 +127,8 @@ pub struct Request {
     pub id: u32,
     pub device: String,
     pub name: String,
+    /// What it gets when the answer names nothing else: its invite's permission, or the default.
+    pub permission: Permission,
     pub asked: Instant,
     answer: Option<Answer>,
     answered: Option<Instant>,
@@ -391,6 +393,7 @@ impl Guests {
                     .find(|r| r.device == device && r.answer.is_none())
                 {
                     request.name = name.to_owned();
+                    request.permission = permission;
                     return Admission::Waiting { id: request.id };
                 }
                 if self.waiting().count() >= MAX_REQUESTS {
@@ -401,6 +404,7 @@ impl Guests {
                     id,
                     device: device.to_owned(),
                     name: name.to_owned(),
+                    permission,
                     asked: instant,
                     answer: None,
                     answered: None,
@@ -494,13 +498,14 @@ impl Guests {
         }
     }
 
-    /// The owner lets request `id` in with `permission`, for `lifetime` or until the game ends.
+    /// The owner lets request `id` in with `permission`, or with what it asked for without one, for
+    /// `lifetime` or until the game ends.
     /// False when nothing waits under that id, the request already expired after [`APPROVAL_WAIT`],
     /// the session is full or the lifetime is out of bounds.
     pub fn approve(
         &mut self,
         id: u32,
-        permission: Permission,
+        permission: impl Into<Option<Permission>>,
         lifetime: Option<Duration>,
         now: u64,
     ) -> bool {
@@ -512,7 +517,7 @@ impl Guests {
     pub fn approve_at(
         &mut self,
         id: u32,
-        permission: Permission,
+        permission: impl Into<Option<Permission>>,
         lifetime: Option<Duration>,
         now: u64,
         instant: Instant,
@@ -535,6 +540,7 @@ impl Guests {
             return false;
         }
         let name = self.requests[index].name.clone();
+        let permission = permission.into().unwrap_or(self.requests[index].permission);
         self.requests[index].answer = Some(Answer::Approved);
         self.requests[index].answered = Some(instant);
         self.grant(

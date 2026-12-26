@@ -330,7 +330,7 @@ Only asking for the game shares: `/resume`, or a `/launch` of a Resume tile. Any
 | Method | Path | Body | Result |
 |---|---|---|---|
 | GET | `/session/guests` | | SessionGuests |
-| POST | `/session/guests/approve` | `{"id", "permission"?, "seconds"?}` | SessionGuests. `permission` defaults to `guest_permission`; `seconds` is 300 to 604800, or absent until the game ends |
+| POST | `/session/guests/approve` | `{"id", "permission"?, "seconds"?}` | SessionGuests. `permission` defaults to the invite's for a device that came by one, else to `guest_permission`; `seconds` is 300 to 604800, or absent until the game ends |
 | POST | `/session/guests/deny` | `{"id"}` | SessionGuests |
 | POST | `/session/guests/kick` | `{"id"}` | SessionGuests. Ends the guest's stream; it may ask again |
 | POST | `/session/guests/revoke` | `{"id"}` | SessionGuests. Ends the guest's stream and refuses that device's joins until the game ends |

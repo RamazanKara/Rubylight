@@ -152,8 +152,18 @@ fn wave<const CHANNELS: usize>(sines: [(f64, f64); CHANNELS]) -> Vec<u8> {
     file
 }
 
+struct Player(std::process::Child);
+impl Drop for Player {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// Plays `file` on the test's own PipeWire until the value drops.
-fn play(directory: &Path, sink: &str, file: &Path) -> Option<Server> {
+fn play(directory: &std::path::Path, sink: &str, file: &std::path::Path) -> Option<Player> {
+    use std::process::{Command, Stdio};
+
     let player = Command::new("pw-cat")
         .args(["--playback", "--target", sink])
         // Only the fronts play, whatever this PipeWire would make of stereo.
@@ -167,7 +177,7 @@ fn play(directory: &Path, sink: &str, file: &Path) -> Option<Server> {
         .stderr(Stdio::null())
         .spawn();
     match player {
-        Ok(player) => Some(Server(vec![player])),
+        Ok(player) => Some(Player(player)),
         Err(error) => {
             eprintln!("levels not measured: pw-cat: {error}");
             None

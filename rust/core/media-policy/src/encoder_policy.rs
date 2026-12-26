@@ -156,8 +156,8 @@ impl Property {
         if self.required {
             return Err(error).with_context(|| format!("AMF setting {}", self.name));
         }
-        // Older drivers can expose adaptive quantization as read-only, even
-        // when asked to switch it off. Only an explicit opt-in needs it.
+        // Older drivers can expose tuning controls as read-only, even
+        // when asked to switch adaptive quantization off.
         if matches!(
             self.name.as_str(),
             "EnableVBAQ" | "HevcEnableVBAQ" | "Av1AQMode"
@@ -166,6 +166,12 @@ impl Property {
             return Ok(None);
         }
         tracing::warn!(%error, setting=%self.name, "AMF setting unavailable; retaining driver default. Check the named setting and update the AMD driver if quality or cadence differs");
+        if self.name.ends_with("QualityPreset") {
+            return Ok(Some(
+                "the driver kept its own quality preset, so encoding may take a little longer"
+                    .into(),
+            ));
+        }
         Ok(Some(format!("{} ({error:#})", self.name)))
     }
 }
@@ -609,7 +615,7 @@ pub fn amf(config: &Config, stream: &Negotiated) -> Result<Vec<Property>> {
         add(
             format!("{prefix}QualityPreset"),
             Value::Integer(value),
-            true,
+            config.values.contains_key("amd_quality"),
         );
     }
     let requested_rc = match unquote(config.get("amd_rc", "vbr_latency")) {

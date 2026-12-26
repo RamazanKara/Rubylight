@@ -1,0 +1,1 @@
+- If an AMD driver refuses the default speed preset, you can still stream using the driver's preset. A quality preset you choose yourself still has to work.

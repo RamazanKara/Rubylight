@@ -1406,6 +1406,208 @@ fn linux_hidraw_uevent_and_ioctl_helpers_parse_sc26_entries() {
     assert_eq!(linux_hidiocgfeature(65), 0xC041_4807);
 }
 
+/// The report descriptor of a Steam Controller (2026) on its cable (`28de:1302`, firmware
+/// `0x0307`), 372 bytes from its one USB interface, number 0: a mouse, a keyboard and the vendor
+/// collection. Captured for `Nonary/libvirtualgamepad` (`captures/sc26-report-descriptor-1.hex`).
+const WIRED_REPORT_DESCRIPTOR_HEX: &str = concat!(
+    "05010902a10185400901a10005091901290215002501750195028102750695018101050109300931",
+    "1581257f750895028106950109388106050c0a380295018106c0c005010906a1018541050719e029",
+    "e71500250175019508810281011900296515002565750895068100c00600ff0901a1018542150026",
+    "ff0075089535094281028544150026ff0075089505094481028579150026ff007508950109798102",
+    "8543150026ff007508950e09438102857b150026ff007508950c097b81028545150026ff00750895",
+    "2d094581028580150026ff0075089509098091028581150026ff0075089507098191028582150026",
+    "ff0075089503098291028583150026ff0075089509098391028584150026ff007508950809849102",
+    "8585150026ff0075089503098591028586150026ff0075089503098691028587150026ff00750895",
+    "3f098791028589150026ff007508953f098991028588150026ff007508953f098891028501953f09",
+    "01b1028502953f0901b102c0",
+);
+
+fn hex_bytes(hex: &str) -> Vec<u8> {
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+#[test]
+fn report_descriptor_scan_finds_only_a_top_level_vendor_collection() {
+    let wired = hex_bytes(WIRED_REPORT_DESCRIPTOR_HEX);
+    assert_eq!(wired.len(), 372);
+    assert!(report_descriptor_has_vendor_collection(&wired));
+    assert_eq!(linux_hidraw_usage_page(Some(&wired)), HID_VENDOR_USAGE_PAGE);
+
+    // Its mouse and keyboard collections alone (the first 108 bytes) are not the controller.
+    assert!(!report_descriptor_has_vendor_collection(&wired[..108]));
+    assert_eq!(linux_hidraw_usage_page(Some(&wired[..108])), 0);
+    // Cut off inside the vendor collection's Usage Page item: nothing found, nothing read past
+    // the end.
+    assert!(!report_descriptor_has_vendor_collection(&wired[..110]));
+    assert!(report_descriptor_has_vendor_collection(&wired[..115]));
+    for len in 0..wired.len() {
+        let _ = report_descriptor_has_vendor_collection(&wired[..len]);
+    }
+
+    // A vendor page inside a keyboard collection does not make the node a controller.
+    let nested = [
+        0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, // Generic Desktop, Keyboard, Collection
+        0x06, 0x00, 0xFF, 0x09, 0x01, 0xA1, 0x00, // Vendor 0xFF00, Usage 1, Collection
+        0xC0, 0xC0,
+    ];
+    assert!(!report_descriptor_has_vendor_collection(&nested));
+    // After that collection closes, the page still in effect makes the next one a vendor one.
+    let mut then_top_level = nested.to_vec();
+    then_top_level.extend_from_slice(&[0x09, 0x01, 0xA1, 0x01, 0xC0]);
+    assert!(report_descriptor_has_vendor_collection(&then_top_level));
+
+    // Pop brings back the page that Push saved.
+    let popped = [
+        0x05, 0x01, 0xA4, // Generic Desktop, Push
+        0x06, 0x00, 0xFF, 0xB4, // Vendor 0xFF00, Pop
+        0x09, 0x02, 0xA1, 0x01, 0xC0, // Mouse, Collection
+    ];
+    assert!(!report_descriptor_has_vendor_collection(&popped));
+    // A four-byte Usage names its own page; a long item is stepped over.
+    let extended = [
+        0x05, 0x01, // Generic Desktop
+        0xFE, 0x02, 0x10, 0xA1, 0x01, // long item whose data looks like a Collection
+        0x0B, 0x01, 0x00, 0x00, 0xFF, 0xA1, 0x01, 0xC0, // Usage 0xFF00:1, Collection
+    ];
+    assert!(report_descriptor_has_vendor_collection(&extended));
+    // Only the first Usage before a Collection names it.
+    let second_usage = [
+        0x05, 0x01, 0x09, 0x02, // Generic Desktop, Mouse
+        0x0B, 0x01, 0x00, 0x00, 0xFF, 0xA1, 0x01, 0xC0, // Usage 0xFF00:1, Collection
+    ];
+    assert!(!report_descriptor_has_vendor_collection(&second_usage));
+
+    assert!(!report_descriptor_has_vendor_collection(&[]));
+    assert_eq!(linux_hidraw_usage_page(None), 0);
+    assert_eq!(linux_hidraw_usage_page(Some(&[])), 0);
+}
+
+#[test]
+fn linux_accepts_a_wired_controller_on_its_only_interface() {
+    const WIRED: u16 = SC26_USB_PRODUCT_ID;
+    const BLE: u16 = 0x1303;
+    const PUCK: u16 = SC26_PUCK_PRODUCT_ID;
+    let linux = |pid: u16, usage_page: u16, interface_number: i32| {
+        is_sc26_hid_ids_for_os(VALVE_VENDOR_ID, pid, usage_page, interface_number, false)
+    };
+    let macos = |pid: u16, usage_page: u16, interface_number: i32| {
+        is_sc26_hid_ids_for_os(VALVE_VENDOR_ID, pid, usage_page, interface_number, true)
+    };
+    let wired_descriptor = hex_bytes(WIRED_REPORT_DESCRIPTOR_HEX);
+    let read = linux_hidraw_usage_page(Some(&wired_descriptor));
+    let unread = linux_hidraw_usage_page(None);
+    // A keyboard-only node: read, and not the controller.
+    let keyboard = linux_hidraw_usage_page(Some(&wired_descriptor[67..108]));
+    assert_eq!((read, unread, keyboard), (HID_VENDOR_USAGE_PAGE, 0, 0));
+
+    // The controller on its cable has one interface, number 0.
+    assert!(linux(WIRED, read, 0));
+    assert!(linux(WIRED, unread, 0));
+    assert!(linux(WIRED, unread, -1));
+    assert!(!linux(WIRED, unread, 1));
+    // What was accepted before still is.
+    assert!(linux(WIRED, unread, 2));
+
+    // A puck's interfaces 0 and 1 are not controllers, 2 to 5 are.
+    for interface_number in [-1, 0, 1] {
+        assert!(!linux(PUCK, unread, interface_number));
+        assert!(!linux(PUCK, keyboard, interface_number));
+    }
+    for interface_number in 2..=5 {
+        assert!(linux(PUCK, unread, interface_number));
+        assert!(linux(PUCK, read, interface_number));
+    }
+
+    // Bluetooth is as before: one node without a USB interface.
+    assert!(linux(BLE, unread, -1));
+    assert!(linux(BLE, unread, 0));
+    assert!(!linux(BLE, unread, 1));
+    assert!(linux(BLE, read, -1));
+
+    // Windows and macOS name each collection's page: only the vendor one is the controller.
+    for interface_number in [-1, 0, 2] {
+        assert!(linux(WIRED, HID_VENDOR_USAGE_PAGE, interface_number));
+        assert!(macos(WIRED, HID_VENDOR_USAGE_PAGE, interface_number));
+        assert!(!linux(WIRED, 0x0001, interface_number));
+        assert!(!macos(WIRED, 0x0001, interface_number));
+        assert!(!linux(PUCK, 0x0001, interface_number));
+        assert!(!macos(PUCK, 0x0001, interface_number));
+    }
+    assert!(!linux(BLE, 0x0001, -1));
+    assert!(macos(BLE, 0x0001, -1));
+    // Other Valve devices never match.
+    assert!(!linux(0x1205, unread, 0));
+    assert!(!linux(0x1205, read, 0));
+}
+
+#[test]
+fn linux_wired_controller_on_interface_0_opens_as_one_controller() {
+    let wired_descriptor = hex_bytes(WIRED_REPORT_DESCRIPTOR_HEX);
+    for usage_page in [
+        linux_hidraw_usage_page(Some(&wired_descriptor)),
+        linux_hidraw_usage_page(None),
+    ] {
+        let state = Arc::new(Mutex::new(MockState {
+            devices: vec![HidDeviceInfo {
+                path: "/dev/hidraw3".into(),
+                vid: VALVE_VENDOR_ID,
+                pid: SC26_USB_PRODUCT_ID,
+                usage_page,
+                interface_number: 0,
+                busid: Some("1-5".into()),
+            }],
+            ..Default::default()
+        }));
+        let registry = Registry::new();
+        let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state.clone())));
+        let _ = mgr.scan(&registry, &[], false, 16, true);
+        assert_eq!(
+            (mgr.open_count(), mgr.count()),
+            (1, 1),
+            "usage page {usage_page:#06x}"
+        );
+    }
+}
+
+#[test]
+fn interface_0_without_a_usage_page_is_the_last_choice_on_a_wired_controller() {
+    let node = |path: &str, usage_page: u16, interface_number: i32| HidDeviceInfo {
+        path: path.into(),
+        vid: VALVE_VENDOR_ID,
+        pid: SC26_USB_PRODUCT_ID,
+        usage_page,
+        interface_number,
+        busid: Some("1-5".into()),
+    };
+    let chosen = |devices: &[HidDeviceInfo]| -> Vec<String> {
+        select_sc26_interfaces(devices.to_vec())
+            .into_iter()
+            .map(|d| d.path)
+            .collect()
+    };
+    // Alone, it is the controller.
+    assert_eq!(chosen(&[node("/dev/hidraw0", 0, 0)]), ["/dev/hidraw0"]);
+    // A node that was chosen before interface 0 counted stays chosen, in either order.
+    let numbered = [node("/dev/hidraw0", 0, 0), node("/dev/hidraw2", 0, 2)];
+    assert_eq!(chosen(&numbered), ["/dev/hidraw2"]);
+    let reversed = [node("/dev/hidraw2", 0, 2), node("/dev/hidraw0", 0, 0)];
+    assert_eq!(chosen(&reversed), ["/dev/hidraw2"]);
+    let vendor = [
+        node("/dev/hidraw0", 0, 0),
+        node("/dev/hidraw2", HID_VENDOR_USAGE_PAGE, 2),
+    ];
+    assert_eq!(chosen(&vendor), ["/dev/hidraw2"]);
+    // Interface 0 with the vendor collection read from its descriptor is no last choice.
+    let read = [
+        node("/dev/hidraw0", HID_VENDOR_USAGE_PAGE, 0),
+        node("/dev/hidraw2", 0, 2),
+    ];
+    assert_eq!(chosen(&read), ["/dev/hidraw0"]);
+}
+
 #[test]
 fn assign_slots_avoids_sdl_collisions_and_enforces_host_limit() {
     let state = Arc::new(Mutex::new(MockState {

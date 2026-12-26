@@ -2,8 +2,9 @@
 //! Bluetooth LE (`28de:1303`, HID-over-GATT), and its wireless puck (`28de:1304`) across Windows,
 //! Linux, and macOS.
 //!
-//! Claims the vendor HID interface (`usage_page == 0xFF00` on Windows/macOS, or the controller
-//! hidraw node on Linux), reads hardware firmware attributes (`0x5500_0008`), announces
+//! Claims the vendor HID interface (`usage_page == 0xFF00` on Windows/macOS and, read from the
+//! report descriptor, on Linux, or else the controller hidraw node by its interface number),
+//! reads hardware firmware attributes (`0x5500_0008`), announces
 //! `LI_CTYPE_STEAM` with full SC26 capabilities, streams buttons/sticks/triggers/dual-trackpad/
 //! motion/battery reports (`0x42`, `0x45`, `0x47`), forwards host `0x5504` (`SteamHaptic`) and
 //! `0x5505` (`SteamSettings`, filtering link-owned registers on BLE) directly back to hardware,
@@ -40,7 +41,8 @@ pub use backend::LinuxHidrawBackend;
 pub use backend::SdlHidBackend;
 #[cfg(test)]
 pub(crate) use backend::{
-    linux_hidiocgfeature, linux_hidiocsfeature, parse_hex_interface, parse_hid_id_uevent,
+    linux_hidiocgfeature, linux_hidiocsfeature, linux_hidraw_usage_page, parse_hex_interface,
+    parse_hid_id_uevent, report_descriptor_has_vendor_collection,
 };
 pub(crate) use controller::Sc26Controller;
 pub use controller::{

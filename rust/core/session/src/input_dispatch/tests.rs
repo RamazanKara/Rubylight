@@ -69,7 +69,10 @@ impl Target for Recorder {
             let route = forced.or_else(|| routes.get(i).copied());
             if route == Some(MouseRoute::Virtual) {
                 if start < i {
-                    assert_eq!((self.inject)(&inputs[start..i]), i - start);
+                    let sent = (self.inject)(&inputs[start..i]);
+                    if sent < i - start {
+                        return (start + sent, Some("refused".into()));
+                    }
                 }
                 if self.reject_virtual && matches!(input, Record::Button { down: true, .. }) {
                     return (i, Some("absent mouse".into()));

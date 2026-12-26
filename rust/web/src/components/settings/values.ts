@@ -15,6 +15,7 @@ import {
   type Aliases,
   type Setting,
 } from '../../lib/settings-types';
+import { covered } from '../../lib/stream-presets';
 import { percent } from '../../lib/i18n';
 import { linuxHost } from '../../lib/platform';
 import { readFolders, storedFolders } from '../../lib/shared-folders';
@@ -260,10 +261,19 @@ export function normalise(setting: Setting, value: ConfigValue | undefined): Con
   }
 }
 
+// Explicit choices can pin a preset value, disable wired FEC or lost-connection
+// adjustments, or require a driver property even when the displayed value matches.
+export const explicitSettings: ReadonlySet<string> = new Set([
+  ...covered, 'fec_percentage', 'pyrowave_critical_fec_percentage', 'dd_config_revert_delay', 'amd_rc', 'amd_enforce_hrd',
+]);
+
 /** The edited value, else the stored one, else the default. */
 export function effective(setting: Setting, edits: Edits, stored: Config): ConfigValue {
-  if (has(edits, setting.key)) return edits[setting.key] ?? setting.default;
-  return stored[setting.key] ?? setting.default;
+  const value = has(edits, setting.key) ? edits[setting.key] : stored[setting.key];
+  if (setting.key === 'pyrowave_critical_fec_percentage' && value == null) {
+    return (has(edits, 'fec_percentage') ? edits.fec_percentage : stored.fec_percentage) ?? setting.default;
+  }
+  return value ?? setting.default;
 }
 
 /** Every value as the host would see it after saving, defaults filled in; for visibleWhen. */
@@ -518,7 +528,7 @@ export function computeChanges(
   settings: ReadonlyMap<string, Setting>,
   edits: Edits,
   stored: Config,
-  explicit: ReadonlySet<string> = new Set(),
+  explicit: ReadonlySet<string> = explicitSettings,
 ): Config {
   const changes: Config = {};
   for (const [key, edit] of Object.entries(edits)) {

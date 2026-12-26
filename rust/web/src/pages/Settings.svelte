@@ -142,7 +142,7 @@
   // Encoder, NVIDIA and virtual display settings follow what this PC can run.
   const values = $derived(withHostGates(currentValues(described, edits, config), session.metadata));
   const hasCoverApiKey = $derived(Boolean(String(values.steamgriddb_api_key ?? '').trim()));
-  const changes = $derived(stored ? computeChanges(defaults, edits, stored, new Set(covered)) : {});
+  const changes = $derived(stored ? computeChanges(defaults, edits, stored) : {});
   const presetProblem = $derived(presetNotice(has(edits, PRESET) ? edits[PRESET] : config[PRESET]));
   /** Settings the preset covers that have a value of their own, even one equal to the preset's. */
   const handSet = $derived(

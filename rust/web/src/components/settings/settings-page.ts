@@ -16,7 +16,7 @@ import {
 } from '../../lib/settings-schema';
 import type { Setting } from '../../lib/settings-types';
 import { matchesWords, settingRank } from './search';
-import { differsFromDefault, effective, has, normalise, NOT_SETTINGS, toText, type Edits } from './values';
+import { differsFromDefault, effective, explicitSettings, has, isSet, normalise, NOT_SETTINGS, toText, type Edits } from './values';
 
 // Configuration keys are for people editing the settings file or following
 // a guide; the choice is remembered in this browser.
@@ -170,7 +170,8 @@ export function buildRowModel(
     stored: has(config, setting.key) || (!!part && has(config, part.key)),
     changed: has(changes, setting.key) || (!!part && has(changes, part.key)),
     resetting: edits[setting.key] === null && has(config, setting.key),
-    differs: differsFromDefault(setting, edits, config) || (!!part && differsFromDefault(part, edits, config)),
+    differs: (explicitSettings.has(setting.key) && isSet(setting, edits, config))
+      || differsFromDefault(setting, edits, config) || (!!part && differsFromDefault(part, edits, config)),
     fixed: fixedSetting
       ? {
           setting: fixedSetting,

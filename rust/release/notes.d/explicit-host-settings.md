@@ -1,0 +1,1 @@
+- Choosing 20% error correction or a three-second display restore delay now saves that exact choice. Reset restores automatic behavior even when the saved number matches the default. PyroWave shows the error correction it inherits, and encoder choices that match a preset can be reset too.

@@ -154,6 +154,7 @@ async fn webrtc_co_op_launches_take_seats_and_answer_refusals() -> Result<()> {
             height: 720,
             fps: 60,
             hdr: false,
+            audio_channels: 2,
         };
         let host = h.h.clone();
         tokio::task::spawn_blocking(move || {

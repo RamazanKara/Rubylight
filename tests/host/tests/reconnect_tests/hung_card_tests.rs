@@ -103,6 +103,7 @@ async fn a_browser_stream_on_a_hung_card_is_refused_with_the_same_words() -> Res
         height: 720,
         fps: 60,
         hdr: false,
+        audio_channels: 2,
     };
     let host = h.h.clone();
     let refused = tokio::task::spawn_blocking(move || launch_webrtc(&host, request)).await?;

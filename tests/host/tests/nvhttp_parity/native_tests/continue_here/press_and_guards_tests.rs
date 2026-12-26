@@ -407,6 +407,7 @@ async fn a_failed_launch_ends_the_press_at_once() {
             height: 720,
             fps: 60,
             hdr: false,
+            audio_channels: 2,
         },
     );
     assert_eq!(refused.err(), Some(WebRtcLaunchError::InvalidApplication));

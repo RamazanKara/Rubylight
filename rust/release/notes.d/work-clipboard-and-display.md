@@ -1,0 +1,3 @@
+- Clearing the clipboard in Work no longer prevents the next paste.
+- Copying the same text again on the PC keeps an earlier file transfer from replacing it on the clipboard.
+- Windows now keeps a drawing interval you set after an interrupted Work session, even when it matches the other rate Rubylight uses.

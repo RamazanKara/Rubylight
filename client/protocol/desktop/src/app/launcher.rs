@@ -175,8 +175,8 @@ pub(crate) fn drain_work_intents(
     work.drain_intents(launcher, hosts, client_display)
 }
 
-/// Whether the pass egui asked for, `wait` from now, belongs to this turn of the loop. iPhone Duo's
-/// turns come `once_per_refresh`, and each looks a moment earlier after the last pass than a whole
+/// Whether the pass egui asked for, `wait` from now, belongs to this turn of the loop. iPhone Duo's and
+/// Apple TV's turns come `once_per_refresh`, and each looks a moment earlier after the last pass than a whole
 /// `frame`: held to the full frame it would skip to the next turn at random, and a page coasting
 /// after a flick moved by one and two refreshes in turn, which shook. There less than half a frame
 /// early is now.
@@ -1892,11 +1892,12 @@ impl App {
             }
             return;
         }
+        let once_per_refresh = cfg!(target_os = "tvos") || ios_bridge::known_foldable();
         let repaint_due = animations_seen_now && {
             let frame = Duration::from_secs_f32(1.0 / display_of(self.window).refresh_hz.max(30.0));
             self.gui
                 .repaint_in(frame)
-                .is_some_and(|wait| repaint_is_due(wait, frame, ios_bridge::known_foldable()))
+                .is_some_and(|wait| repaint_is_due(wait, frame, once_per_refresh))
         };
         if !should_run_launcher_ui(LauncherUiGate {
             shown: shown_now,

@@ -86,10 +86,11 @@ fn surround_shortfall(
     };
     let (wanted, got) = (name(requested), name(applied));
     // Up to 7.1 a fresh start gives the game this client's layout.
-    let game_keeps = private_game && applied < requested.min(8);
-    Some(if game_keeps && guest {
+    let available = requested.min(8);
+    Some(if private_game && (guest || applied >= available) {
         format!("The game started with {got} sound and keeps it while it runs.")
-    } else if game_keeps {
+    } else if private_game {
+        let wanted = name(available);
         format!(
             "The game started with {got} sound and keeps it while it runs. End it and start it from this device to get {wanted}."
         )
@@ -1116,11 +1117,19 @@ mod tests {
             surround_shortfall(6, 2, 6, true, true).unwrap(),
             "The game started with stereo sound and keeps it while it runs."
         );
-        // Starting it again would give a 7.1.4 client no heights either.
-        assert_eq!(
-            surround_shortfall(12, 8, 12, true, false),
-            surround_shortfall(12, 8, 12, false, false)
-        );
+        // The private sink has no height channels, even after a fresh start.
+        for applied in [2, 6] {
+            assert_eq!(
+                surround_shortfall(12, applied, 12, true, false),
+                surround_shortfall(8, applied, 8, true, false)
+            );
+        }
+        for guest in [false, true] {
+            assert_eq!(
+                surround_shortfall(12, 8, 12, true, guest).unwrap(),
+                "The game started with 7.1 sound and keeps it while it runs."
+            );
+        }
     }
     #[test]
     fn retiring_a_capture_counts_the_audio_the_kernel_still_holds() {

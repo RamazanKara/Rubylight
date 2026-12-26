@@ -813,3 +813,50 @@ fn a_tv_draws_the_next_row_down_to_the_screens_bottom() {
     });
     assert!(drawn, "no cover reaches the screen's bottom");
 }
+
+/// A PC's list opens at its top while its first line fits there. Under the card of a first pairing it goes down
+/// only until that line shows whole, and Up brings it back to the same place.
+#[test]
+fn a_tv_opens_a_pcs_list_at_its_top() {
+    use crate::config::CardSize;
+    for size in [CardSize::Small, CardSize::Medium, CardSize::Large] {
+        for card in [false, true] {
+            let mut f = on_an_apple_tv();
+            f.l.settings.home_card_size = size;
+            let id = f.hosts.list[0].id;
+            f.l.settings.setup_card_host = card.then_some(id);
+            f.l.open(Screen::Apps(id));
+            rest(&mut f);
+            let page = frame::page_rect(&f.ctx);
+            let room = page.with_min_y(frame::bar_end(&f.ctx));
+            let key = f.l.focused_key.clone();
+            let at = rect_of(&f, focused(&f).expect("a focus"));
+            let scrolled = f.l.page_scrolled;
+            let what = format!("{size:?}, card {card}: {key:?} {at:?} {room:?}, {scrolled}");
+            assert!(
+                key.as_deref().is_some_and(|key| key.starts_with("app:")),
+                "{what}"
+            );
+            assert!(
+                at.top() >= room.top() && at.bottom() <= room.bottom(),
+                "{what}"
+            );
+            let least = (at.bottom() + scrolled - page.bottom()).max(0.0);
+            assert!(scrolled <= least + 10.0, "{what}");
+            if !card {
+                assert!(scrolled < 1.0, "{what}");
+            }
+            // From a second line of large covers egui's own Up finds the bar first.
+            if size == CardSize::Large {
+                continue;
+            }
+            f.press(Key::ArrowDown);
+            rest(&mut f);
+            assert_ne!(f.l.focused_key, key, "{what}");
+            f.press(Key::ArrowUp);
+            rest(&mut f);
+            assert_eq!(f.l.focused_key, key, "{what}");
+            assert!((f.l.page_scrolled - scrolled).abs() < 1.0, "{what}");
+        }
+    }
+}

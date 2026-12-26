@@ -165,7 +165,7 @@ impl Launcher {
                         );
                     }
                 });
-                self.centre_line(ui, before.as_deref(), None);
+                self.centre_page_line(ui, before.as_deref(), row == 0);
             },
         );
         if list.any_hidden {

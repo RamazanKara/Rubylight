@@ -417,7 +417,7 @@ fn update_state(line: console::UpdateLine) -> &'static str {
 /// The words under a cover: its name, then how it stands on its PC. A whole row keeps the same room for them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Caption {
-    /// None on a TV, where the stage or the page's heading names the focused game.
+    /// None on a TV's page whose heading names the focused game.
     pub lines: u8,
 }
 

@@ -356,7 +356,7 @@ impl Launcher {
                         self.game_cover(ui, view, &item, caption, width, first, commands);
                     }
                 });
-                self.centre_line(ui, before.as_deref(), None);
+                self.centre_page_line(ui, before.as_deref(), row == 0);
             },
         );
         ui.add_space(space::L);

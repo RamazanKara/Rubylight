@@ -387,7 +387,7 @@ impl Launcher {
                     ui,
                     tr("Loading the games…"),
                     1,
-                    !self.tv,
+                    true,
                     self.shelf_cover(&ctx),
                 );
             }

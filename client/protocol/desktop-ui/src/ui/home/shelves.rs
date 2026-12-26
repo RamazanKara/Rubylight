@@ -259,6 +259,16 @@ impl Launcher {
             centre(ui, row.with_min_y(head.unwrap_or(row.top())));
         }
     }
+
+    /// [`Self::centre_line`] for a page of one grid. What stands over its first line (`leads`) can be taller
+    /// than the room, so there the page keeps its top, or goes down only until the line shows whole.
+    pub(in crate::ui) fn centre_page_line(&self, ui: &Ui, before: Option<&str>, leads: bool) {
+        if !leads {
+            self.centre_line(ui, before, None);
+        } else if self.tv && self.focused_key.as_deref() != before {
+            ui.scroll_to_rect(ui.min_rect(), Some(Align::BOTTOM));
+        }
+    }
 }
 
 /// Brings `row` to the middle of the room under the bar. The page's own ends stop it at the first and last row.

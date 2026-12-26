@@ -46,3 +46,25 @@ export function matching(apps: readonly AppEntry[], query: string): readonly App
   const words = plain(query).split(/\s+/).filter(Boolean);
   return words.length ? apps.filter((app) => words.every((word) => plain(app.title).includes(word))) : apps;
 }
+
+/** Share the signalling socket with launch. Only the latest visible tiles wait behind a request. */
+export function coverQueue(load: (app: AppEntry) => Promise<void>) {
+  let pending = new Map<string, AppEntry>();
+  let busy = false;
+  async function drain() {
+    busy = true;
+    try {
+      while (pending.size) {
+        const app = pending.values().next().value!;
+        pending.delete(app.id);
+        await load(app);
+      }
+    } finally {
+      busy = false;
+    }
+  }
+  return (tiles: AppEntry[]) => {
+    pending = new Map(tiles.filter(app => app.artworkAvailable).map(app => [app.id, app]));
+    if (!busy) void drain();
+  };
+}

@@ -18,7 +18,7 @@
   import PlayScreenPad from './PlayScreenPad.svelte';
   import PlayStatsCapsule from './PlayStatsCapsule.svelte';
   import PlayTypeText from './PlayTypeText.svelte';
-  import { loadRecent, recentFirst, savePlayed } from './play-library';
+  import { coverQueue, loadRecent, recentFirst, savePlayed } from './play-library';
   import { activePad, firstSource, hints, keySource, onTv, padFamily, pointerSource, type HintContext, type InputSource } from './play-input-source';
   import {
     applyAutoplayUnmute,
@@ -421,18 +421,19 @@
     await tick();
     if (gone || stream !== from || libraryRun !== run || phase !== 'library') return;
     focusFirst();
-    for (const app of apps) {
-      if (gone || stream !== from || libraryRun !== run || phase !== 'library') return;
-      if (!app.artworkAvailable || covers[app.id]) continue;
-      try {
-        const cover = await from.artwork(app.id);
-        if (gone || stream !== from || libraryRun !== run || phase !== 'library') return;
-        if (cover) covers = { ...covers, [app.id]: cover };
-      } catch (error) {
-        console.error(`The cover of ${app.title} did not load:`, error);
-      }
-    }
   }
+
+  const requestCovers = coverQueue(async app => {
+    const from = stream;
+    const run = libraryRun;
+    if (gone || !from || phase !== 'library' || covers[app.id]) return;
+    try {
+      const cover = await from.artwork(app.id);
+      if (cover && !gone && stream === from && libraryRun === run && phase === 'library') covers[app.id] = cover;
+    } catch (error) {
+      console.error(`The cover of ${app.title} did not load:`, error);
+    }
+  });
 
   function setCodec(codec: Choice['codec']) {
     if (!choice) return;
@@ -1150,7 +1151,7 @@
     {:else if phase === 'library' && replacing}
       <PlayReplaceCard next={replacing.app.title} running={replacing.running.title} onkeep={keepRunning} onreplace={(gesture) => replacing && start(replacing.app, true, gesture, replacing.running.id)} />
     {:else if phase === 'library'}
-      <PlayLibrary {apps} {covers} {loading} locked={access.launch ? '' : HOW_TO_PLAY} onstart={(app, gesture) => start(app, true, gesture)} />
+      <PlayLibrary oncovers={requestCovers} {apps} {covers} {loading} locked={access.launch ? '' : HOW_TO_PLAY} onstart={(app, gesture) => start(app, true, gesture)} />
     {:else if phase === 'error'}
       <PlayErrorCard {message} onretry={connect} />
     {/if}

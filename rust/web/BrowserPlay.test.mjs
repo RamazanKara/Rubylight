@@ -1131,3 +1131,19 @@ test('a Nintendo pad presses the letters on its buttons once the player asks for
   assert.match(render(Dock, { props: { ...dock, source: 'nintendo', nintendoLayout: true } }).body, /aria-pressed="true"[^>]*>(?:(?!<\/button>)[\s\S])*>Nintendo button layout</);
   assert.doesNotMatch(render(Dock, { props: { ...dock, source: 'xbox' } }).body, /Nintendo/);
 });
+
+test('cover requests follow search and focus while one old cover is in flight', async () => {
+  const games = Array.from({ length: 500 }, (_, id) => ({ id: String(id), artworkAvailable: true }));
+  const requests = [];
+  let release;
+  const queue = library.coverQueue(async app => {
+    requests.push(app.id);
+    if (app.id === '0') await new Promise(resolve => { release = resolve; });
+  });
+  queue(games.slice(0, 24));
+  queue([games[499], games[498], games[499]]);
+  assert.deepEqual(requests, ['0']);
+  release();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requests, ['0', '499', '498']);
+});

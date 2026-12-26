@@ -247,10 +247,12 @@ fn scan_evdev(scan: u16, extended: bool) -> Option<u16> {
 
 impl Devices {
     fn new(backend: Backend) -> Self {
+        let mut text = Text::default();
+        text.discover(matches!(backend, Backend::Uinput { .. }));
         Self {
             backend,
             notches: Mutex::default(),
-            text: Mutex::default(),
+            text: Mutex::new(text),
             held: AtomicU8::new(0),
         }
     }
@@ -306,9 +308,8 @@ impl Devices {
         let Some(events) = text.events(c, self.held.load(Ordering::Relaxed)) else {
             return Ok(());
         };
-        if let Some(typed) = text.own(&events) {
-            return typed;
-        }
+        // Use the same device as ordinary keys so a release stays ordered
+        // without waiting for the compositor to acknowledge each character.
         if keyboard.is_some() {
             // Each press and each release is a report of its own.
             text.make_room(events.len() * 2);
@@ -507,6 +508,43 @@ mod tests {
         ]);
         assert_eq!(sent, 1);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn a_stalled_layout_query_cannot_hold_up_a_key_release() {
+        let (keyboard, recorded) = Device::recording();
+        let sink = || Device::test_file(tempfile::tempfile().unwrap());
+        let devices = Devices::new(Backend::Uinput {
+            keyboard,
+            mouse: sink(),
+            tablet: sink(),
+        });
+        let _pending = devices.text.lock().unwrap().stall_discovery();
+        let (sent, received) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let records = [
+                Record::Unicode {
+                    unit: b'a'.into(),
+                    down: true,
+                },
+                Record::virtual_key(0x08, false),
+            ];
+            sent.send(devices.inject(&records).0).unwrap();
+        });
+        assert_eq!(
+            received
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap(),
+            2
+        );
+        worker.join().unwrap();
+        let keys: Vec<_> = recorded
+            .events()
+            .into_iter()
+            .filter(|e| e.0 == EV_KEY)
+            .map(|e| (e.1, e.2))
+            .collect();
+        assert_eq!(keys, [(30, 1), (30, 0), (14, 0)]);
     }
 
     /// A client on a PC with a German keyboard sends a long text at once, with a key in between.

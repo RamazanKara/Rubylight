@@ -1,5 +1,5 @@
 //! Text as key presses, on the keyboard layout the desktop uses.
-use super::{uinput, wayland, wayland::Virtual};
+use super::{uinput, wayland};
 use crate::keylayout::{Keymap, Source};
 use anyhow::{Context, Result};
 use rubylight_linux_desktop as desktop;
@@ -330,13 +330,17 @@ fn in_use() -> Result<Source> {
     Ok(Source::Text { keymap, group })
 }
 
+struct Discovery {
+    ibus: bool,
+    layout: Result<Option<(Source, Keys)>>,
+}
+
 /// How this host types text.
 pub(super) struct Text {
     keys: Keys,
     source: Option<Source>,
     asked: Option<Instant>,
-    /// The compositor's virtual keyboard, which has a US layout whatever the user's one is.
-    own: Option<Virtual>,
+    pending: Option<std::sync::mpsc::Receiver<Discovery>>,
     /// IBus is there to take a character by its number.
     ibus: bool,
     pub(super) caps: bool,
@@ -352,7 +356,7 @@ impl Default for Text {
             keys: Keys::us(),
             source: None,
             asked: None,
-            own: None,
+            pending: None,
             ibus: false,
             caps: false,
             surrogate: None,
@@ -377,45 +381,67 @@ impl Text {
         };
         char::decode_utf16(units.iter().copied()).flatten().next()
     }
-    /// Follows the desktop to the layout it uses now. `keyboard` is the uinput one, which has the
-    /// user's layout; the virtual keyboards of compositors have a US one.
+    // A desktop may stop answering with its socket still open. Keep at most
+    // one query outstanding and never put that socket on the input thread.
+    pub(super) fn discover(&mut self, desktop_keys: bool) {
+        if self.pending.is_some() || self.asked.is_some_and(|at| at.elapsed() < ASK) {
+            return;
+        }
+        let previous = self.source.clone();
+        let (send, receive) = std::sync::mpsc::channel();
+        self.asked = Some(Instant::now());
+        self.pending = Some(receive);
+        let _ = std::thread::Builder::new()
+            .name("keyboard layout".into())
+            .spawn(move || {
+                let layout = if desktop_keys {
+                    in_use().and_then(|source| {
+                        if previous.as_ref() == Some(&source) {
+                            return Ok(None);
+                        }
+                        let keys = Keys::of(&source)?;
+                        Ok(Some((source, keys)))
+                    })
+                } else {
+                    Ok(None)
+                };
+                let ibus = crate::dbus::session()
+                    .is_ok_and(|bus| crate::dbus::running(&bus, "org.freedesktop.IBus"));
+                let _ = send.send(Discovery { ibus, layout });
+            });
+    }
+
     pub(super) fn follow(&mut self, keyboard: Option<&uinput::Device>) {
         while let Some(event) = keyboard.and_then(uinput::Device::read) {
             if (event.type_, event.code) == (uinput::EV_LED, uinput::LED_CAPSL) {
                 self.caps = event.value != 0;
             }
         }
-        if self.asked.is_some_and(|asked| asked.elapsed() < ASK) {
-            return;
-        }
-        let first = self.asked.replace(Instant::now()).is_none();
-        self.ibus = crate::dbus::session()
-            .is_ok_and(|bus| crate::dbus::running(&bus, "org.freedesktop.IBus"));
-        if keyboard.is_none() || self.own.is_some() {
-            return;
-        }
-        if first && let Ok(own) = Virtual::open() {
-            self.own = Some(own);
-            return;
-        }
-        let used = in_use().and_then(|source| {
-            if self.source.as_ref() != Some(&source) {
-                self.keys = Keys::of(&source)?;
-                self.source = Some(source);
+        if let Some(pending) = &self.pending {
+            match pending.try_recv() {
+                Ok(answer) => {
+                    self.ibus = answer.ibus;
+                    match answer.layout {
+                        Ok(Some((source, keys))) => {
+                            self.keys = keys;
+                            self.source = Some(source);
+                        }
+                        Err(error) if self.source.is_none() => {
+                            tracing::debug!(error = %format!("{error:#}"), "the desktop's keyboard layout is unknown; text is typed as on a US one");
+                        }
+                        _ => {}
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
             }
-            Ok(())
-        });
-        if let Err(error) = used
-            && first
-        {
-            tracing::warn!(error = %format!("{error:#}"), "the desktop's keyboard layout is unknown; text is typed as on a US one");
+            self.pending = None;
         }
+        self.discover(keyboard.is_some());
     }
     /// The key presses that type `c`, `None` when there are none.
     pub(super) fn events(&mut self, c: char, held: u8) -> Option<Events> {
-        // What the client holds is held on another keyboard than the compositor's virtual one.
-        let held = if self.own.is_some() { 0 } else { held };
-        let caps = self.caps && self.own.is_none();
+        let caps = self.caps;
         let mut strokes = self.keys.strokes(c, caps);
         if strokes.is_none() && self.ibus {
             strokes = self.keys.number(c, caps);
@@ -428,16 +454,6 @@ impl Text {
             );
         }
         Some(self.keys.events(&strokes?, held))
-    }
-    /// Types on the compositor's virtual keyboard, if text goes there.
-    pub(super) fn own(&mut self, events: &[(u16, bool)]) -> Option<Result<()>> {
-        let typed = self.own.as_ref()?.text(events);
-        if typed.is_err() {
-            // The compositor may have started again: the next text looks for it.
-            self.own = None;
-            self.asked = None;
-        }
-        Some(typed)
     }
     /// Waits until the kernel has room for `events` more.
     pub(super) fn make_room(&mut self, events: usize) {
@@ -454,6 +470,12 @@ impl Text {
 
 #[cfg(test)]
 impl Text {
+    pub(super) fn stall_discovery(&mut self) -> impl Sized + use<> {
+        let (send, receive) = std::sync::mpsc::channel();
+        self.pending = Some(receive);
+        send
+    }
+
     /// Types on `layout`, which stays as it is for the test.
     pub(super) fn on(layout: &str, options: &str) -> Option<Self> {
         let (layout, variant) = layout.split_once('+').unwrap_or((layout, ""));
@@ -541,7 +563,8 @@ mod tests {
                 // Whatever the client holds at the moment.
                 for held in [&[][..], &[42], &[54], &[42, 100]] {
                     // Caps Lock takes some of a layout's own letters away.
-                    for what in if caps { &[ASCII][..] } else { &[ASCII, own] } {
+                    let samples = [ASCII, own];
+                    for what in if caps { &samples[..1] } else { &samples[..] } {
                         assert_eq!(
                             typed(&mut text, what, held),
                             *what,

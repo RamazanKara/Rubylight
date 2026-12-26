@@ -80,7 +80,7 @@ pub(super) struct Virtual {
     keyboard: ZwpVirtualKeyboardV1,
     held: Mutex<Held>,
     started: Instant,
-    queue: Mutex<EventQueue<State>>,
+    _queue: Mutex<EventQueue<State>>,
 }
 impl Virtual {
     pub(super) fn open() -> Result<Self> {
@@ -123,7 +123,7 @@ impl Virtual {
                 num: false,
             }),
             started: Instant::now(),
-            queue: Mutex::new(queue),
+            _queue: Mutex::new(queue),
         })
     }
     fn time(&self) -> u32 {
@@ -135,7 +135,10 @@ impl Virtual {
             .context("the compositor's connection for input ended")
     }
     pub(super) fn caps(&self) -> bool {
-        self.held.lock().unwrap_or_else(PoisonError::into_inner).caps
+        self.held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .caps
     }
     pub(super) fn keys(&self, events: &[(u16, bool)]) -> Result<()> {
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
@@ -210,18 +213,6 @@ impl Virtual {
             }
         }
         self.send()
-    }
-}
-impl Virtual {
-    /// Types and waits until the compositor has read it: what follows may come from another
-    /// device, which it reads by itself.
-    pub(super) fn text(&self, events: &[(u16, bool)]) -> Result<()> {
-        self.keys(events)?;
-        let mut queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
-        queue
-            .roundtrip(&mut State)
-            .context("the compositor's connection for input ended")?;
-        Ok(())
     }
 }
 impl Drop for Virtual {

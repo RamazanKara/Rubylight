@@ -422,6 +422,14 @@ impl Copier {
         }
     }
 
+    /// Only this worker submits. While full, leave the latest surface with IddCx
+    /// so that even a final static update can still be acquired.
+    pub fn full(&self) -> bool {
+        let done = self.lists[self.next].done;
+        // SAFETY: a read of our queue's own fence. Removal reports u64::MAX.
+        done != 0 && unsafe { self.fence.GetCompletedValue() } < done
+    }
+
     /// Copy each `(destination, source)` pair (same size and format) on the queue, then
     /// signal `signal` on it. Nothing is submitted on [`CopyError::Busy`] or command-list
     /// recording failure; if fence signaling fails after submission, the list and its

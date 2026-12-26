@@ -368,7 +368,7 @@ public class SteamControllerBleDriverTest {
                 SteamController2026Driver.SETTING_STEAM_WATCHDOG_ENABLE, 1, 0,
         };
         assertArrayEquals(new byte[] {45, 0x34, 0x12},
-                SteamController2026Driver.filterBleSettingsTriples(mixed));
+                SteamController2026Driver.filterHostSettingsTriples(mixed));
 
         byte[] linkSetup = SteamControllerBleDriver.buildLinkSettingsCommand(true, true);
         assertArrayEquals(new byte[] {

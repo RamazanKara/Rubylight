@@ -12,7 +12,10 @@
  * <p>Report layouts, button masks, IMU scaling, and feature commands follow Valve's Steam
  * Controller (2026) HID protocol as captured in {@code Nonary/libvirtualgamepad}
  * ({@code include/libvirtualgamepad/sc26_usb.h}, MIT) and {@code Nonary/Vibepollo}
- * ({@code src/steam_controller_protocol.h}, GPL-3.0).
+ * ({@code src/steam_controller_protocol.h}, GPL-3.0). Keeping the link's own settings from the
+ * host's writes and resets, and the IMU mode in the keep-alive, follow
+ * {@code jlobue10/moonlight-android} ({@code SteamControllerBle.java} and
+ * {@code SteamControllerUsb.java}, GPL-3.0).
  */
 package com.limelight.binding.input.driver;
 
@@ -26,6 +29,7 @@ import android.os.SystemClock;
 import com.limelight.LimeLog;
 import com.limelight.nvstream.input.ControllerPacket;
 import com.limelight.nvstream.jni.MoonBridge;
+import com.limelight.nvstream.jni.NightjarInputJni;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -154,15 +158,6 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
     public static final byte SETTING_RIGHT_TRACKPAD_CLICK_PRESSURE = 53;
     public static final byte SETTING_STEAM_WATCHDOG_ENABLE = 71;
     public static final int IMU_MODE_GYRO_ACCEL = 0x0018;
-
-    private static final int[] HOST_SETTINGS_RESERVED = {
-            SETTING_LIZARD_MODE,
-            SETTING_IMU_MODE,
-            SETTING_STEAM_WATCHDOG_ENABLE,
-            SETTING_WIRELESS_PACKET_VERSION,
-            SETTING_LEFT_TRACKPAD_CLICK_PRESSURE,
-            SETTING_RIGHT_TRACKPAD_CLICK_PRESSURE,
-    };
 
     public static final int STEAM_ATTRIBUTES_MAGIC = 0x5500_0008;
     public static final int STEAM_ATTRIBUTES_BYTES = 84;
@@ -328,18 +323,17 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
         return LI_SCATTR_TRANSPORT_USB;
     }
 
-    /** Returns whether {@code settingId} is owned by a BLE link and filtered from host {@code 0x5505} writes. */
+    /**
+     * Returns whether Nightjar's link owns {@code settingId}, so that a host's {@code 0x5505} write of
+     * it is left out over USB, the wireless puck and Bluetooth alike. The list is the one desktop
+     * Nightjar uses ({@code nightjar_policy::sc26_hid::HOST_SETTINGS_RESERVED}).
+     */
     public static boolean isHostSettingReserved(int settingId) {
-        for (int reserved : HOST_SETTINGS_RESERVED) {
-            if (reserved == settingId) {
-                return true;
-            }
-        }
-        return false;
+        return NightjarInputJni.sc26HostSettingReserved(settingId);
     }
 
-    /** Filters {@link #HOST_SETTINGS_RESERVED} triples out of a host {@code 0x5505} payload. */
-    public static byte[] filterBleSettingsTriples(byte[] triples) {
+    /** Filters the triples {@link #isHostSettingReserved} names out of a host {@code 0x5505} payload. */
+    public static byte[] filterHostSettingsTriples(byte[] triples) {
         if (triples == null || triples.length < 3) {
             return new byte[0];
         }
@@ -584,6 +578,29 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
             System.arraycopy(payload, 0, out, 3, len);
         }
         return out;
+    }
+
+    /**
+     * Builds the 64-byte {@code 0x87} feature report of this link's own settings: lizard mode off
+     * and the IMU on or off. The firmware's Steam watchdog ({@code 71}) is left as it is.
+     */
+    static byte[] buildLinkSettingsReport(boolean imuEnabled) {
+        int mode = imuEnabled ? IMU_MODE_GYRO_ACCEL : 0;
+        return buildFeatureRequest(
+                CMD_SET_SETTINGS_VALUES,
+                SETTING_LIZARD_MODE, (byte) 0, (byte) 0,
+                SETTING_IMU_MODE, (byte) (mode & 0xFF), (byte) ((mode >> 8) & 0xFF));
+    }
+
+    /**
+     * Builds the once-a-second keep-alive, as {@code sc26_hid::build_link_keepalive_request} does on
+     * desktop: lizard mode off, and the IMU mode with it while the stream wants motion, so the gyro
+     * comes back by itself whatever switched it off.
+     */
+    static byte[] buildLinkKeepAliveReport(boolean imuEnabled) {
+        return imuEnabled
+                ? buildLinkSettingsReport(true)
+                : buildFeatureRequest(CMD_SET_SETTINGS_VALUES, SETTING_LIZARD_MODE, (byte) 0, (byte) 0);
     }
 
     /**
@@ -995,12 +1012,12 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
         byte[] hapticScratch = new byte[FEATURE_REPORT_SIZE];
         while (!stopped && !Thread.currentThread().isInterrupted()) {
             // The firmware's Steam watchdog brings keyboard and mouse input back unless lizard mode
-            // is turned off again and again. The IMU mode the host set stays as it is.
+            // is turned off again and again. While the stream wants motion the IMU mode goes with
+            // it, so a gyro that something switched off comes back within a second.
             long watchdogNs = Math.max(1L, watchdogRefreshMs) * 1_000_000L;
             if (linked && System.nanoTime() - lastWatchdogNs >= watchdogNs) {
                 lastWatchdogNs = System.nanoTime();
-                sendFeatureReport(buildFeatureRequest(
-                        CMD_SET_SETTINGS_VALUES, SETTING_LIZARD_MODE, (byte) 0, (byte) 0));
+                sendFeatureReport(buildLinkKeepAliveReport(imuActive));
             }
             Runnable next = null;
             int hapticLen = 0;
@@ -1212,15 +1229,33 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
         }
     }
 
+    /**
+     * A host's Steam settings write. The settings this link owns are left out, as over Bluetooth, so
+     * the host can neither bring the firmware's mouse and keyboard back nor stop the gyro, and a
+     * reset to the defaults ({@code 0x8E}) is followed by this link's own settings.
+     */
     @Override
     public void steamSettings(byte command, byte[] triples) {
         if (stopped || !linked) {
             return;
         }
-        byte[] feature = encodeSettingsFeatureReport(command, triples);
-        if (feature != null) {
-            enqueueOutput(() -> sendFeatureReport(feature), false);
+        if (encodeSettingsFeatureReport(command, triples) == null) {
+            return;
         }
+        if (command == CMD_LOAD_DEFAULT_SETTINGS) {
+            enqueueOutput(() -> {
+                if (sendFeatureReport(buildFeatureRequest(CMD_LOAD_DEFAULT_SETTINGS))) {
+                    sendFeatureReport(buildLinkSettingsReport(imuActive));
+                }
+            }, false);
+            return;
+        }
+        byte[] kept = filterHostSettingsTriples(triples);
+        if (kept.length == 0) {
+            return;
+        }
+        byte[] feature = encodeSettingsFeatureReport(command, kept);
+        enqueueOutput(() -> sendFeatureReport(feature), false);
     }
 
     @Override

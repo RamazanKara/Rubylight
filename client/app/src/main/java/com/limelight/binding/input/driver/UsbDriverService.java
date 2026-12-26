@@ -524,6 +524,28 @@ public class UsbDriverService extends Service implements UsbDriverListener {
         return false;
     }
 
+    /**
+     * Whether one of our drivers has the Steam Controller (2026) with these ids, on a cable or behind its wireless
+     * puck. The driver takes the controller's own interface alone, so Android keeps the keyboard and the mouse the
+     * firmware plays, and their events still arrive whenever that mode comes back for a moment. The stream drops
+     * them, as {@code jlobue10/moonlight-android} ({@code Game.java}, GPL-3.0) does.
+     */
+    public static boolean drivesSteamController(int vendorId, int productId) {
+        if (vendorId != SteamController2026Driver.VALVE_VENDOR_ID
+                || (productId != SteamController2026Driver.PRODUCT_ID_USB
+                        && productId != SteamController2026Driver.PRODUCT_ID_PUCK)) {
+            return false;
+        }
+        for (UsbDriverService service : activeServices) {
+            for (AbstractController controller : service.controllers) {
+                if (controller instanceof SteamController2026Driver && controller.getProductId() == productId) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static boolean isControllerForDevice(AbstractController controller, UsbDevice device) {
         return (controller instanceof SteamController2026Driver &&
                 ((SteamController2026Driver)controller).getUsbDeviceId() == device.getDeviceId()) ||

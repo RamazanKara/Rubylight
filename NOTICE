@@ -460,6 +460,11 @@ output framing, 1 s lizard/watchdog keep-alive, and reserved host settings filte
 jlobue10/moonlight-android (SteamControllerBle.java and SteamControllerBleManager.java, GPL-3.0),
 jlobue10/moonlight-qt (steamcontrollerprotocol.h and steamcontrollerlink.cpp, GPL-3.0), Linux
 hid-steam (GPL-2.0+), SDL's SDL_hidapi_steam_triton.c (zlib), and SteamController-Android (MIT).
+The same filtering of host settings, the link settings after a host's reset and the IMU mode in
+the keep-alive over USB and the wireless puck, and Android's dropping of the controller's own
+keyboard and mouse events while its USB driver holds it, follow jlobue10/moonlight-android
+(SteamControllerBle.java, SteamControllerUsb.java, Game.java and docs/STEAM_CONTROLLER.md,
+GPL-3.0).
 
 DualShock 4 on ViGEmBus
 

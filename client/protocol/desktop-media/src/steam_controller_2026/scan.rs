@@ -55,8 +55,8 @@ impl Sc26Manager {
                         imu_enabled,
                     ));
                 } else {
-                    let _ =
-                        device.send_feature_report(&sc26_hid::build_disable_lizard_mode_request());
+                    let _ = device
+                        .send_feature_report(&sc26_hid::build_link_keepalive_request(imu_enabled));
                 }
             }
         }

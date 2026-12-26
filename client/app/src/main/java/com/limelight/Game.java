@@ -746,8 +746,14 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     }
 
     boolean isSteamControllerLizardEvent(InputDevice device) {
-        return device != null
-                && steamControllerBleManager != null
+        if (device == null) {
+            return false;
+        }
+        // On a cable or the puck Android keeps the keyboard and mouse the controller's firmware plays.
+        if (UsbDriverService.drivesSteamController(device.getVendorId(), device.getProductId())) {
+            return true;
+        }
+        return steamControllerBleManager != null
                 && steamControllerBleManager.hasLiveLink()
                 && ((device.getVendorId() == com.limelight.binding.input.driver.SteamController2026Driver.VALVE_VENDOR_ID
                         && device.getProductId() == com.limelight.binding.input.driver.SteamController2026Driver.PRODUCT_ID_BLE)

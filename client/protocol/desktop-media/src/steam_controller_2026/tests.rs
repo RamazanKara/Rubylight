@@ -351,8 +351,7 @@ fn streams_input_dual_trackpad_battery_motion_and_forwards_0x5504_0x5505() {
     // Forward 0x5504 haptic and 0x5505 settings back to hardware.
     let haptic = SteamHaptic::new(0, &[0x82, 0, 2, 0xFA]).unwrap();
     assert!(mgr.handle_haptic(&haptic));
-    let settings =
-        SteamSettings::new(0, STEAM_SETTINGS_SET_VALUES, &[[SETTING_LIZARD_MODE, 0, 0]]).unwrap();
+    let settings = SteamSettings::new(0, STEAM_SETTINGS_SET_VALUES, &[[45, 0x34, 0x12]]).unwrap();
     assert!(mgr.handle_settings(&settings));
 
     let st = state.lock().unwrap();
@@ -361,10 +360,237 @@ fn streams_input_dual_trackpad_battery_motion_and_forwards_0x5504_0x5505() {
         Some([0x82, 0, 2, 0xFA].as_slice())
     );
     assert!(
-        st.sent_features
-            .last()
-            .is_some_and(|f| f[0] == 0x01 && f[1] == 0x87 && f[2] == 3)
+        st.sent_features.last().is_some_and(|f| f[0] == 0x01
+            && f[1] == 0x87
+            && f[2] == 3
+            && f[3..6] == [45, 0x34, 0x12])
     );
+}
+
+/// The settings triples of a `0x87` feature report.
+fn written_settings(feature: &[u8]) -> &[[u8; 3]] {
+    if feature.len() < 3 || feature[1] != STEAM_SETTINGS_SET_VALUES {
+        return &[];
+    }
+    feature[3..3 + usize::from(feature[2])].as_chunks::<3>().0
+}
+
+/// A host's `0x5505` write of every setting the link owns, and one of a setting it does not.
+fn link_owned_and_mixed_settings() -> (SteamSettings, SteamSettings) {
+    use nightjar_policy::sc26_hid::{
+        SETTING_LEFT_TRACKPAD_CLICK_PRESSURE, SETTING_RIGHT_TRACKPAD_CLICK_PRESSURE,
+        SETTING_STEAM_WATCHDOG_ENABLE, SETTING_WIRELESS_PACKET_VERSION,
+    };
+    let owned = SteamSettings::new(
+        0,
+        STEAM_SETTINGS_SET_VALUES,
+        &[
+            [SETTING_LIZARD_MODE, 1, 0],
+            [SETTING_IMU_MODE, 0, 0],
+            [SETTING_STEAM_WATCHDOG_ENABLE, 0, 0],
+            [SETTING_WIRELESS_PACKET_VERSION, 2, 0],
+            [SETTING_LEFT_TRACKPAD_CLICK_PRESSURE, 0xFF, 0xFF],
+            [SETTING_RIGHT_TRACKPAD_CLICK_PRESSURE, 0xFF, 0xFF],
+        ],
+    )
+    .unwrap();
+    let mixed = SteamSettings::new(
+        0,
+        STEAM_SETTINGS_SET_VALUES,
+        &[
+            [SETTING_LIZARD_MODE, 1, 0],
+            [45, 0x34, 0x12],
+            [SETTING_IMU_MODE, 0, 0],
+        ],
+    )
+    .unwrap();
+    (owned, mixed)
+}
+
+#[test]
+fn usb_and_puck_keep_the_links_settings_from_host_writes_resets_and_in_the_keepalive() {
+    // What the link sets for itself stays the link's on a cable and on the puck as over Bluetooth:
+    // a host that could write lizard mode or the IMU mode brought the firmware's mouse and
+    // keyboard back, or stopped the gyro, under the stream.
+    use nightjar_policy::sc26_hid::{
+        SETTING_STEAM_WATCHDOG_ENABLE, WIRELESS_EVENT_CONNECT, WIRELESS_EVENT_REPORT_ID,
+    };
+    use rubylight_protocol::steam_controller::STEAM_SETTINGS_LOAD_DEFAULTS;
+
+    for pid in [SC26_USB_PRODUCT_ID, SC26_PUCK_PRODUCT_ID] {
+        let state = Arc::new(Mutex::new(MockState {
+            devices: vec![sc26_info(pid, "1-12")],
+            // A puck has no controller until one links.
+            in_reports: if pid == SC26_PUCK_PRODUCT_ID {
+                VecDeque::from([vec![WIRELESS_EVENT_REPORT_ID, WIRELESS_EVENT_CONNECT]])
+            } else {
+                VecDeque::new()
+            },
+            ..Default::default()
+        }));
+        let registry = Registry::new();
+        let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state.clone())));
+        let mut q = sunshine_queue();
+        mgr.scan(&registry, &[], false, 16, true);
+        assert_eq!(mgr.count(), 1, "{pid:04x}");
+        mgr.announce_all(mgr.active_mask(), true, &mut q);
+        let t0 = Instant::now();
+        let sent_from = |from: usize| state.lock().unwrap().sent_features[from..].to_vec();
+        let sent_len = || state.lock().unwrap().sent_features.len();
+        let lizard_off = [[SETTING_LIZARD_MODE, 0, 0]];
+        let lizard_off_imu_on = [[SETTING_LIZARD_MODE, 0, 0], [SETTING_IMU_MODE, 0x18, 0]];
+
+        // No motion wanted: the keep-alive is lizard mode off alone, and a reset is followed by
+        // lizard mode off with the IMU off.
+        let before = sent_len();
+        let _ = mgr.drain_reports_at(true, t0 + Duration::from_secs(2));
+        let keepalive = sent_from(before);
+        assert_eq!(keepalive.len(), 1, "{pid:04x}");
+        assert_eq!(written_settings(&keepalive[0]), lizard_off, "{pid:04x}");
+
+        let defaults = SteamSettings::new(0, STEAM_SETTINGS_LOAD_DEFAULTS, &[]).unwrap();
+        let before = sent_len();
+        assert!(mgr.handle_settings(&defaults));
+        let reset = sent_from(before);
+        assert_eq!(reset.len(), 2, "{pid:04x}");
+        assert_eq!(reset[0][1], STEAM_SETTINGS_LOAD_DEFAULTS);
+        assert_eq!(
+            written_settings(&reset[1]),
+            [[SETTING_LIZARD_MODE, 0, 0], [SETTING_IMU_MODE, 0, 0]],
+            "{pid:04x}"
+        );
+
+        // The host asks for motion: the IMU is on.
+        mgr.set_motion(0, motion_type::GYRO, 250, true);
+
+        // A host's write of what the link owns never reaches the controller.
+        let (owned, mixed) = link_owned_and_mixed_settings();
+        let before = sent_len();
+        assert!(mgr.handle_settings(&owned));
+        assert_eq!(sent_len(), before, "{pid:04x}");
+        assert!(mgr.handle_settings(&mixed));
+        let kept = sent_from(before);
+        assert_eq!(kept.len(), 1, "{pid:04x}");
+        assert_eq!(written_settings(&kept[0]), [[45, 0x34, 0x12]], "{pid:04x}");
+
+        // A reset is followed at once by the link's own settings, the IMU mode among them.
+        let before = sent_len();
+        assert!(mgr.handle_settings(&defaults));
+        let reset = sent_from(before);
+        assert_eq!(reset.len(), 2, "{pid:04x}");
+        assert_eq!(reset[0][1], STEAM_SETTINGS_LOAD_DEFAULTS);
+        assert_eq!(written_settings(&reset[1]), lizard_off_imu_on, "{pid:04x}");
+
+        // And the keep-alive carries the IMU mode while motion is wanted, never the watchdog.
+        let before = sent_len();
+        let _ = mgr.drain_reports_at(true, t0 + Duration::from_secs(4));
+        let keepalive = sent_from(before);
+        assert_eq!(keepalive.len(), 1, "{pid:04x}");
+        assert_eq!(
+            written_settings(&keepalive[0]),
+            lizard_off_imu_on,
+            "{pid:04x}"
+        );
+        assert!(
+            sent_from(0)
+                .iter()
+                .flat_map(|f| written_settings(f).to_vec())
+                .all(|t| t[0] != SETTING_STEAM_WATCHDOG_ENABLE),
+            "{pid:04x}: the watchdog setting is written only when the controller is let go"
+        );
+    }
+}
+
+#[test]
+fn worker_keeps_the_links_settings_over_usb_from_host_writes_resets_and_in_the_keepalive() {
+    use rubylight_protocol::steam_controller::STEAM_SETTINGS_LOAD_DEFAULTS;
+
+    let state = Arc::new(Mutex::new(MockState {
+        devices: vec![sc26_info(SC26_USB_PRODUCT_ID, "1-13")],
+        ..Default::default()
+    }));
+    let registry = Registry::new();
+    let mut mgr = Sc26Manager::with_worker_backend_intervals(
+        Arc::new(MockBackend(Arc::clone(&state))),
+        Duration::from_millis(20),
+        Duration::from_millis(25),
+    );
+    let mut q = sunshine_queue();
+    let wait_for = |what: &str, done: &mut dyn FnMut() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(Instant::now() < deadline, "timed out: {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    wait_for("open", &mut || {
+        let _ = mgr.scan(&registry, &[], false, 16, false);
+        mgr.count() == 1
+    });
+    mgr.announce_all(mgr.active_mask(), true, &mut q);
+    let settings_sent = || -> Vec<Vec<[u8; 3]>> {
+        let st = state.lock().unwrap();
+        st.sent_features
+            .iter()
+            .filter(|f| f[1] == STEAM_SETTINGS_SET_VALUES)
+            .map(|f| written_settings(f).to_vec())
+            .collect()
+    };
+    let lizard_off = vec![[SETTING_LIZARD_MODE, 0, 0]];
+    let lizard_off_imu_on = vec![[SETTING_LIZARD_MODE, 0, 0], [SETTING_IMU_MODE, 0x18, 0]];
+
+    // No motion wanted: the keep-alive is lizard mode off alone.
+    wait_for("keep-alive without motion", &mut || {
+        settings_sent().iter().filter(|s| **s == lizard_off).count() >= 2
+    });
+    assert!(!settings_sent().contains(&lizard_off_imu_on));
+
+    // The host asks for motion: the keep-alive carries the IMU mode from then on.
+    mgr.set_motion(0, motion_type::GYRO, 250, true);
+    wait_for("keep-alive with motion", &mut || {
+        settings_sent()
+            .iter()
+            .filter(|s| **s == lizard_off_imu_on)
+            .count()
+            >= 2
+    });
+
+    // A host's write of what the link owns is absorbed, the rest of it goes through.
+    let (owned, mixed) = link_owned_and_mixed_settings();
+    assert!(mgr.handle_settings(&owned));
+    assert!(mgr.handle_settings(&mixed));
+    wait_for("host setting", &mut || {
+        settings_sent().contains(&vec![[45, 0x34, 0x12]])
+    });
+
+    // A reset is followed at once by the link's own settings.
+    let defaults = SteamSettings::new(0, STEAM_SETTINGS_LOAD_DEFAULTS, &[]).unwrap();
+    assert!(mgr.handle_settings(&defaults));
+    wait_for("reset", &mut || {
+        let st = state.lock().unwrap();
+        st.sent_features
+            .iter()
+            .position(|f| f[1] == STEAM_SETTINGS_LOAD_DEFAULTS)
+            .is_some_and(|at| {
+                st.sent_features
+                    .get(at + 1)
+                    .is_some_and(|next| written_settings(next) == lizard_off_imu_on)
+            })
+    });
+
+    // Nothing the host sent switched lizard mode on, the IMU off, or touched the other settings
+    // the link owns.
+    let allowed = [
+        lizard_off.clone(),
+        lizard_off_imu_on.clone(),
+        vec![[SETTING_LIZARD_MODE, 0, 0], [SETTING_IMU_MODE, 0, 0]],
+        vec![[SETTING_IMU_MODE, 0x18, 0]],
+        vec![[45, 0x34, 0x12]],
+    ];
+    for sent in settings_sent() {
+        assert!(allowed.contains(&sent), "{sent:?}");
+    }
+    mgr.shutdown();
 }
 
 #[test]

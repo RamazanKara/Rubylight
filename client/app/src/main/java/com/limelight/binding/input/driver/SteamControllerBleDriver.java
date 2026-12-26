@@ -2124,7 +2124,7 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
             if (command != SteamController2026Driver.CMD_SET_SETTINGS_VALUES) {
                 return;
             }
-            byte[] filtered = SteamController2026Driver.filterBleSettingsTriples(copy);
+            byte[] filtered = SteamController2026Driver.filterHostSettingsTriples(copy);
             if (filtered.length == 0) {
                 return;
             }

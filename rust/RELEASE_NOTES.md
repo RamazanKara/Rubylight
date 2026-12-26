@@ -29,6 +29,11 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 #### Fixes
 
+**Less work for the PC**
+
+- While a stream has no sound device to read, Rubylight looks for one 100 times a second instead of 500.
+- On Linux, Rubylight sleeps until a game opens its first window. Before, it looked for a picture a thousand times a second.
+
 **Picture and smoothness**
 
 - **H.264 on older Radeon cards.** Some drivers refused to turn adaptive quantization off or to use the default speed preset. Rubylight now keeps the driver’s setting in those cases. This also applies to HEVC and AV1. A quality preset you choose yourself still has to work, as does adaptive quantization if you turn it on.

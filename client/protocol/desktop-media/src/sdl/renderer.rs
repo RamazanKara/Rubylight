@@ -475,7 +475,12 @@ pub fn create_renderer_with(window: *mut SDL_Window, shaders: bool, _: bool) -> 
             SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, c"metal".as_ptr());
             SDL_SetBooleanProperty(props, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_MSL_BOOLEAN, true);
         }
-        if HDR_STREAM.load(std::sync::atomic::Ordering::Relaxed) {
+        let hdr = HDR_STREAM.load(std::sync::atomic::Ordering::Relaxed);
+        // Apple TV: HDR goes out of the Metal renderer alone, on a TV that can show it; anything
+        // else asks for SDR output.
+        #[cfg(target_os = "tvos")]
+        let hdr = super::tv_hdr::prepare(window, !shaders && hdr);
+        if hdr {
             SDL_SetNumberProperty(props, SDL_PROP_RENDERER_CREATE_OUTPUT_COLORSPACE_NUMBER, SDL_COLORSPACE_SRGB_LINEAR.0.into());
         }
         // iPhone Duo: an HDR stream keeps its white at full brightness and only its highlights bend
@@ -488,6 +493,8 @@ pub fn create_renderer_with(window: *mut SDL_Window, shaders: bool, _: bool) -> 
         SDL_SetBooleanProperty(SDL_GetWindowProperties(window), HIGHLIGHT_SHOULDER.as_ptr(), shoulder);
         let mut renderer = SDL_CreateRendererWithProperties(props);
         if renderer.is_null() && !shaders {
+            #[cfg(target_os = "tvos")]
+            let _ = super::tv_hdr::prepare(window, false);
             eprintln!("nightjar: Metal renderer unavailable ({}); trying SDL's default SDR renderer", super::error());
             SDL_ClearProperty(props, SDL_PROP_RENDERER_CREATE_OUTPUT_COLORSPACE_NUMBER);
             SDL_ClearProperty(props, SDL_PROP_RENDERER_CREATE_NAME_STRING);

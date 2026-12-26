@@ -1180,7 +1180,7 @@ impl App {
         }
         #[cfg(target_os = "linux")]
         self.apply_renderer_choice();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "tvos"))]
         self.leave_hdr_after_stream();
         #[cfg(windows)]
         self.apply_graphics_card();

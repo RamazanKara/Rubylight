@@ -11,7 +11,11 @@
 #if TARGET_OS_IPHONE
 
 #import <AVFoundation/AVFoundation.h>
+#if TARGET_OS_TV
+#import <AVKit/AVKit.h>
+#endif
 #import <CoreHaptics/CoreHaptics.h>
+#import <CoreMedia/CoreMedia.h>
 #if !TARGET_OS_TV
 #import <CoreMotion/CoreMotion.h>
 #import <CoreSpotlight/CoreSpotlight.h>
@@ -604,6 +608,51 @@ void nj_ios_request_orientation(void *ui_window, int32_t mode) {
     (void)mode;
 }
 #endif // !TARGET_OS_TV
+
+// ---------------------------------------------------------------------------
+// Apple TV: the HDR display mode
+// ---------------------------------------------------------------------------
+
+#if TARGET_OS_TV
+void nj_tv_display(void *ui_window, bool *eligible, bool *matching, float *headroom) {
+    UIWindow *window = (__bridge UIWindow *)ui_window;
+    *eligible = AVPlayer.eligibleForHDRPlayback;
+    *matching = window.avDisplayManager.isDisplayCriteriaMatchingEnabled;
+    *headroom = (float)window.screen.currentEDRHeadroom;
+}
+
+// Asks for HDR10 at the rate the screen runs now, or gives the mode back. tvOS honors it only as
+// its Match Content settings allow.
+void nj_tv_set_hdr(void *ui_window, bool hdr) {
+    UIWindow *window = (__bridge UIWindow *)ui_window;
+    if (!window) {
+        return;
+    }
+    if (!hdr) {
+        window.avDisplayManager.preferredDisplayCriteria = nil;
+        return;
+    }
+    NSDictionary *colour = @{
+        (__bridge id)kCMFormatDescriptionExtension_ColorPrimaries :
+            (__bridge id)kCMFormatDescriptionColorPrimaries_ITU_R_2020,
+        (__bridge id)kCMFormatDescriptionExtension_TransferFunction :
+            (__bridge id)kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ,
+        (__bridge id)kCMFormatDescriptionExtension_YCbCrMatrix :
+            (__bridge id)kCMFormatDescriptionYCbCrMatrix_ITU_R_2020,
+    };
+    CMVideoFormatDescriptionRef format = NULL;
+    OSStatus status = CMVideoFormatDescriptionCreate(kCFAllocatorDefault, kCMVideoCodecType_HEVC, 3840, 2160,
+                                                     (__bridge CFDictionaryRef)colour, &format);
+    if (status != noErr) {
+        fprintf(stderr, "nightjar: Apple TV HDR: no format description (%d)\n", (int)status);
+        return;
+    }
+    window.avDisplayManager.preferredDisplayCriteria =
+        [[AVDisplayCriteria alloc] initWithRefreshRate:(float)window.screen.maximumFramesPerSecond
+                                     formatDescription:format];
+    CFRelease(format);
+}
+#endif // TARGET_OS_TV
 
 // ---------------------------------------------------------------------------
 // AVAudioSession, Mic Permission, Interruption & Route Change Tracking

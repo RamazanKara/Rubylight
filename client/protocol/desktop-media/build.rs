@@ -244,6 +244,10 @@ fn main() {
         if !ios_sim {
             println!("cargo:rustc-link-lib=framework=MetalFX");
         }
+        // The TV's HDR display mode (`AVDisplayManager`).
+        if tvos {
+            println!("cargo:rustc-link-lib=framework=AVKit");
+        }
         // Device motion (the gyro fallback for controllers without one) and Spotlight are iPhone
         // and iPad only.
         if !tvos {

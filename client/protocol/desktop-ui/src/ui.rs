@@ -599,6 +599,60 @@ impl Launcher {
         }
     }
 
+    fn keep_tv_focus(&mut self, ctx: &egui::Context, focus_before: Option<Id>) {
+        // Its keys act on the measurement itself, with nothing focused (as in `controller_key`).
+        if self.screen == Screen::HdrCalibration {
+            return;
+        }
+        let last_id = Id::unique("tv-last-focus");
+        match focus_before {
+            // A page's or the chrome's item, not a list's option or a menu's row: those are
+            // gone once it closes, and focus goes back to what opened it.
+            Some(id)
+                if ctx
+                    .read_response(id)
+                    .is_some_and(|r| r.layer_id.order <= egui::Order::Middle) =>
+            {
+                ctx.data_mut(|d| d.insert_temp(last_id, id));
+            }
+            Some(_) => {}
+            None => {
+                let pressed = ctx.input(|i| {
+                    i.events.iter().any(|e| {
+                        matches!(
+                            e,
+                            egui::Event::Key {
+                                key: Key::ArrowUp
+                                    | Key::ArrowDown
+                                    | Key::ArrowLeft
+                                    | Key::ArrowRight
+                                    | Key::Enter,
+                                pressed: true,
+                                ..
+                            }
+                        )
+                    })
+                });
+                let last = ctx
+                    .data(|d| d.get_temp::<Id>(last_id))
+                    .filter(|id| ctx.read_response(*id).is_some());
+                if !egui::Popup::is_any_open(ctx) && (pressed || last.is_some()) {
+                    // Back at once on what opened the list or menu that closed; a press
+                    // with that gone puts it on the page's or dialog's first item.
+                    match last {
+                        Some(id) => ctx.memory_mut(|m| {
+                            m.request_focus(id);
+                            m.move_focus(egui::FocusDirection::None);
+                        }),
+                        None if matches!(self.dialog, Dialog::None) => self.focus_screen = true,
+                        None => self.focus_dialog = true,
+                    }
+                    ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
+                }
+            }
+        }
+    }
+
     pub fn ui(&mut self, ui: &mut Ui, view: View<'_>) -> Vec<Command> {
         let mut commands = Vec::new();
         let ctx = ui.ctx().clone();
@@ -622,53 +676,7 @@ impl Launcher {
         // that gone, a press puts it on the page's or dialog's first item, and does only that (a
         // controller's first press does the same, `controller_key`).
         if cfg!(target_os = "tvos") {
-            let last_id = Id::unique("tv-last-focus");
-            match focus_before {
-                // A page's or the chrome's item, not a list's option or a menu's row: those are
-                // gone once it closes, and focus goes back to what opened it.
-                Some(id)
-                    if ctx
-                        .read_response(id)
-                        .is_some_and(|r| r.layer_id.order <= egui::Order::Middle) =>
-                {
-                    ctx.data_mut(|d| d.insert_temp(last_id, id));
-                }
-                Some(_) => {}
-                None => {
-                    let pressed = ctx.input(|i| {
-                        i.events.iter().any(|e| {
-                            matches!(
-                                e,
-                                egui::Event::Key {
-                                    key: Key::ArrowUp
-                                        | Key::ArrowDown
-                                        | Key::ArrowLeft
-                                        | Key::ArrowRight
-                                        | Key::Enter,
-                                    pressed: true,
-                                    ..
-                                }
-                            )
-                        })
-                    });
-                    let last = ctx
-                        .data(|d| d.get_temp::<Id>(last_id))
-                        .filter(|id| ctx.read_response(*id).is_some());
-                    if !egui::Popup::is_any_open(&ctx) && (pressed || last.is_some()) {
-                        // Back at once on what opened the list or menu that closed; a press
-                        // with that gone puts it on the page's or dialog's first item.
-                        match last {
-                            Some(id) => ctx.memory_mut(|m| {
-                                m.request_focus(id);
-                                m.move_focus(egui::FocusDirection::None);
-                            }),
-                            None if matches!(self.dialog, Dialog::None) => self.focus_screen = true,
-                            None => self.focus_dialog = true,
-                        }
-                        ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
-                    }
-                }
-            }
+            self.keep_tv_focus(&ctx, focus_before);
         }
         if self.screen == Screen::HdrCalibration {
             self.hdr_calibration_overlay(&ctx, &mut commands);

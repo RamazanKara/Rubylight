@@ -49,6 +49,10 @@ sdl_patches=(
   "$here"/../vendor/sdl3-src/patches/metal-command-queue.patch
   "$here"/../vendor/sdl3-src/patches/ios-dualsense-triggers.patch
 )
+if [[ "$sdk" == appletv* ]]; then
+  # HDR10 out of the Metal renderer: tvOS has no extended-range layer.
+  sdl_patches+=("$here"/../vendor/sdl3-src/patches/tvos-pq-present.patch)
+fi
 if [[ "$cmake_sys" == iOS ]]; then
   sdl_patches+=(
     "$here"/../vendor/sdl3-src/patches/metal-highlight-shoulder.patch

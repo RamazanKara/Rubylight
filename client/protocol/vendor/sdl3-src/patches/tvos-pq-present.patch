@@ -1,0 +1,143 @@
+--- a/src/render/metal/SDL_render_metal.m	2026-12-26 15:14:41
++++ b/src/render/metal/SDL_render_metal.m	2026-12-26 15:14:42
+@@ -130,6 +130,11 @@
+ @property(nonatomic, retain) id<MTLRenderCommandEncoder> mtlcmdencoder;
+ @property(nonatomic, retain) id<MTLLibrary> mtllibrary;
+ @property(nonatomic, retain) id<CAMetalDrawable> mtlbackbuffer;
++#ifdef SDL_PLATFORM_TVOS
++/* Nightjar (tvos-pq-present.patch): linear output is drawn here and written to the drawable as PQ. */
++@property(nonatomic, retain) id<MTLTexture> mtlpqframe;
++@property(nonatomic, retain) id<MTLRenderPipelineState> mtlpqpipeline;
++#endif
+ @property(nonatomic, retain) NSMutableDictionary<NSNumber *, id<MTLSamplerState>> *mtlsamplers;
+ @property(nonatomic, retain) id<MTLBuffer> mtlbufconstants;
+ @property(nonatomic, retain) id<MTLBuffer> mtlbufquadindices;
+@@ -438,8 +443,68 @@
+     }
+ 
+     return MakePipelineState(data, cache, [NSString stringWithFormat:@" (blend=custom 0x%x)", blendmode], blendmode);
++}
++
++#ifdef SDL_PLATFORM_TVOS
++/* Nightjar: tvOS has no wantsExtendedDynamicRangeContent. HDR goes out as HDR10: the frame is drawn in
++   linear BT.709 (1.0 = 203 nits, SDL's PQ reference white) and one pass writes it as BT.2020 PQ. */
++static NSString *const NJ_PQ_SOURCE =
++    @"#include <metal_stdlib>\n"
++     "using namespace metal;\n"
++     "vertex float4 nj_pq_vertex(uint id [[vertex_id]]) {\n"
++     "    float2 uv = float2((id << 1) & 2, id & 2);\n"
++     "    return float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);\n"
++     "}\n"
++     "fragment float4 nj_pq_fragment(float4 at [[position]], texture2d<float, access::read> frame [[texture(0)]]) {\n"
++     "    float3 c = frame.read(uint2(at.xy)).rgb;\n"
++     "    float3 wide = float3(dot(c, float3(0.6274040, 0.3292820, 0.0433136)),\n"
++     "                         dot(c, float3(0.0690970, 0.9195400, 0.0113612)),\n"
++     "                         dot(c, float3(0.0163916, 0.0880132, 0.8955950)));\n"
++     "    float3 y = pow(saturate(wide * (203.0 / 10000.0)), 0.1593017578125);\n"
++     "    return float4(pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), 78.84375), 1.0);\n"
++     "}\n";
++
++static id<MTLRenderPipelineState> METAL_MakePQPipeline(id<MTLDevice> device, MTLPixelFormat format, NSError **err)
++{
++    id<MTLLibrary> library = [device newLibraryWithSource:NJ_PQ_SOURCE options:nil error:err];
++    if (library == nil) {
++        return nil;
++    }
++    MTLRenderPipelineDescriptor *desc = [[MTLRenderPipelineDescriptor alloc] init];
++    desc.vertexFunction = [library newFunctionWithName:@"nj_pq_vertex"];
++    desc.fragmentFunction = [library newFunctionWithName:@"nj_pq_fragment"];
++    desc.colorAttachments[0].pixelFormat = format;
++    return [device newRenderPipelineStateWithDescriptor:desc error:err];
+ }
+ 
++static id<MTLTexture> METAL_PQFrame(SDL3METAL_RenderData *data, id<MTLTexture> drawable)
++{
++    if (data.mtlpqframe == nil || data.mtlpqframe.width != drawable.width || data.mtlpqframe.height != drawable.height) {
++        MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
++                                                                                        width:drawable.width
++                                                                                       height:drawable.height
++                                                                                    mipmapped:NO];
++        desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
++        desc.storageMode = MTLStorageModeShared; /* RenderReadPixels */
++        data.mtlpqframe = [data.mtldevice newTextureWithDescriptor:desc];
++    }
++    return data.mtlpqframe;
++}
++
++static void METAL_WritePQ(SDL3METAL_RenderData *data)
++{
++    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
++    pass.colorAttachments[0].texture = data.mtlbackbuffer.texture;
++    pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
++    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
++    id<MTLRenderCommandEncoder> encoder = [data.mtlcmdbuffer renderCommandEncoderWithDescriptor:pass];
++    [encoder setRenderPipelineState:data.mtlpqpipeline];
++    [encoder setFragmentTexture:data.mtlpqframe atIndex:0];
++    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
++    [encoder endEncoding];
++}
++#endif
++
+ static bool METAL_ActivateRenderCommandEncoder(SDL_Renderer *renderer, MTLLoadAction load, MTLClearColor *clear_color, id<MTLBuffer> vertex_buffer)
+ {
+     SDL3METAL_RenderData *data = (__bridge SDL3METAL_RenderData *)renderer->internal;
+@@ -463,6 +528,11 @@
+             }
+             if (data.mtlbackbuffer != nil) {
+                 mtltexture = data.mtlbackbuffer.texture;
++#ifdef SDL_PLATFORM_TVOS
++                if (data.mtlpqpipeline != nil) {
++                    mtltexture = METAL_PQFrame(data, mtltexture);
++                }
++#endif
+             }
+         }
+ 
+@@ -2031,6 +2101,11 @@
+         //  But we'll still try to commit the command buffer in case it was already enqueued.
+         if (ready) {
+             SDL_assert(data.mtlbackbuffer != nil);
++#ifdef SDL_PLATFORM_TVOS
++            if (data.mtlpqpipeline != nil) {
++                METAL_WritePQ(data);
++            }
++#endif
+             /* Nightjar: tell the app about each drawable, which asks it when it was shown. */
+             void (*presenting)(void *) = (void (*)(void *))SDL_GetPointerProperty(SDL_GetGlobalProperties(), "SDL.metal.presenting", NULL);
+             if (presenting) {
+@@ -2224,6 +2299,8 @@
+         if (@available(macos 10.11, iOS 16.0, *)) {
+             scRGB_supported = true;
+         }
++#else
++        scRGB_supported = SDL_GetBooleanProperty(SDL_GetWindowProperties(window), "SDL.window.metal.pq_present", false);
+ #endif
+         if (renderer->output_colorspace != SDL_COLORSPACE_SRGB) {
+             if (renderer->output_colorspace == SDL_COLORSPACE_SRGB_LINEAR && scRGB_supported) {
+@@ -2301,6 +2378,26 @@
+             layer.colorspace = colorspace;
+             CGColorSpaceRelease(colorspace);
+         }
++#else
++        if (renderer->output_colorspace == SDL_COLORSPACE_SRGB_LINEAR) {
++            data.mtlpqpipeline = METAL_MakePQPipeline(mtldevice, MTLPixelFormatBGR10A2Unorm, &err);
++            if (data.mtlpqpipeline == nil) {
++                return SDL_SetError("The PQ present: %s", err.localizedDescription.UTF8String);
++            }
++        }
++        {
++            /* The layer outlives the renderer: SDR sets it back. */
++            const bool pq = data.mtlpqpipeline != nil;
++            CGColorSpaceRef colorspace = pq ? CGColorSpaceCreateWithName(kCGColorSpaceITUR_2100_PQ) : NULL;
++            layer.pixelFormat = pq ? MTLPixelFormatBGR10A2Unorm : MTLPixelFormatBGRA8Unorm;
++            layer.colorspace = colorspace;
++            CGColorSpaceRelease(colorspace);
++#if __TV_OS_VERSION_MAX_ALLOWED >= 260000
++            if (@available(tvOS 26.0, *)) {
++                layer.preferredDynamicRange = pq ? CADynamicRangeHigh : CADynamicRangeStandard;
++            }
++#endif
++        }
+ #endif // !SDL_PLATFORM_TVOS
+ 
+         layer.device = mtldevice;

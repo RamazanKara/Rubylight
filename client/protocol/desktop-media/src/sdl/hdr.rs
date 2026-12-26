@@ -36,8 +36,19 @@ fn the_headroom_patch_has_the_property_asked_for_and_is_built_for_macos() {
     assert!(include_str!("../../macos-deps.sh").contains("texture-headroom.patch"));
 }
 
+/// Apple TV: the app left the foreground, so what was known of the TV's output may no longer hold.
+#[cfg(target_os = "tvos")]
+pub fn forget_tv_hdr() {
+    super::tv_hdr::forget();
+}
+
 /// Whether the window's display has HDR on: SDL's display property, read without a renderer.
 pub fn window_display_hdr(window: *mut SDL_Window) -> bool {
+    // SDL's display report stays SDR there; the TV is asked (`tv_hdr`).
+    #[cfg(target_os = "tvos")]
+    if super::tv_hdr::can_show_hdr(window) {
+        return true;
+    }
     // SAFETY: a live window and its display; SDL's video is initialized on this thread.
     unsafe {
         let display = SDL_GetDisplayForWindow(window);
@@ -352,11 +363,15 @@ pub fn any_display_hdr() -> bool {
 /// [`any_display_hdr`] for what `window` can show or could show elsewhere. Windows' stock SDL keeps
 /// what each display had when it was added, so DXGI is asked there ([`windows_display_hdr_for`]).
 fn any_display_hdr_for(window: *mut SDL_Window) -> bool {
+    #[cfg(target_os = "tvos")]
+    {
+        window_display_hdr(window)
+    }
     #[cfg(windows)]
     {
         windows_display_hdr_for(compositor_window_hdr(window), hdr_monitors(window))
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "tvos")))]
     {
         let _ = window;
         any_display_hdr()

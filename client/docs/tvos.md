@@ -14,6 +14,12 @@ Settings lists each section separately. Apple TV leaves out Workstation Mode, to
 
 Nightjar looks for a new stable release when it starts, at most every 12 hours, and says so. Download and sign it on your computer as before. Turn this off under Settings › App › **Check for updates automatically**.
 
+## HDR
+
+Turn on **Settings › Video and Audio › Match Content › Match Dynamic Range** on the Apple TV, or set **Format** to a 4K HDR one. Nightjar then switches the TV to HDR10 for HDR streams and the HDR calibration, and back afterwards. The TV can go black for a moment while it switches. PyroWave, 4:4:4 and shader upscaling stream in SDR on Apple TV.
+
+In the HDR calibration, adjust with the clickpad, press **Select** for the next step and **Menu** to go back, and hold **Select** to reset the step.
+
 ## Where settings are kept
 
 tvOS can clear `Library/Caches/Nightjar` when storage runs low. Nightjar keeps copies of the pairing identity and paired PC list in the Keychain and backs up small preference files in the app’s defaults. At startup it restores missing files. **Anyone using Nightjar on the same Apple TV can use its paired PCs**, including after switching Apple TV profiles.

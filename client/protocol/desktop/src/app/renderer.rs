@@ -718,9 +718,10 @@ impl App {
             let _ = self.teardown_kms_hdr_calibration();
         }
         let swapchain_hdr = sdl::swapchain_takes_hdr(self.renderer);
+        // Apple TV shows HDR from the Metal renderer alone.
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
         let (display_hdr, can_use_hdr_backend, target_gpu_for_hdr, vulkan_video) =
-            (sdl::window_display_hdr(self.window), true, is_gpu, false);
+            (sdl::window_display_hdr(self.window), true, is_gpu && !cfg!(target_os = "tvos"), false);
         #[cfg(target_os = "linux")]
         let (display_hdr, can_use_hdr_backend, target_gpu_for_hdr, vulkan_video) = (
             handheld::hdr_display(handheld::gamescope(), sdl::display_hdr_for(self.window)),
@@ -808,8 +809,11 @@ impl App {
                 && (settings.hdr || settings.sdr_10bit))
             || (settings.hdr && stream::hlg_requested())
             || has_lut;
+        // Apple TV has no HDR renderer for a stream that needs shaders or a TV that can't show it.
+        let hdr = settings.hdr
+            && (!cfg!(target_os = "tvos") || (!shaders && sdl::window_display_hdr(self.window)));
         let wanted = (sdl::renderer_name(self.renderer) == "gpu") != shaders
-            || sdl::swapchain_takes_hdr(self.renderer) != settings.hdr;
+            || sdl::swapchain_takes_hdr(self.renderer) != hdr;
         if wanted {
             // As on Linux: wait for the session still stopping, and refuse the start when it does
             // not end in time rather than skip the switch silently.
@@ -818,7 +822,7 @@ impl App {
                 return;
             }
             self.gpu_failure = self
-                .rebuild_renderer(shaders, settings.hdr, true, false, "the stream format")
+                .rebuild_renderer(shaders, hdr, true, false, "the stream format")
                 .err()
                 .map(|error| error.text().to_owned());
         }
@@ -873,6 +877,40 @@ impl App {
             self.store.dir(),
         ) {
             self.running = false;
+        }
+    }
+
+    /// Back in the launcher on Apple TV, the renderer made for an HDR stream is made again for
+    /// SDR, which gives the TV's display mode back (`sdl::create_renderer_with`).
+    #[cfg(target_os = "tvos")]
+    pub(crate) fn leave_hdr_after_stream(&mut self) {
+        let hdr = self.launcher.screen != Screen::HdrCalibration
+            && sdl::renderer_name(self.renderer) == "metal"
+            && sdl::swapchain_takes_hdr(self.renderer);
+        if !hdr || self.hdr_leave_retry.is_some_and(|at| Instant::now() < at) {
+            return;
+        }
+        // A start on its way, or one that waits for an answer, keeps the mode it was made for.
+        let busy = self.network_launch.is_some()
+            || self.stream_holds_renderer()
+            || self.pending_replace.is_some()
+            || self.attempts.is_connecting()
+            || self.attempts.is_busy()
+            || self.probe.is_some()
+            || !self.ending_probes.is_empty()
+            || self.teardowns_busy();
+        if busy {
+            self.hdr_leave_retry = Some(Instant::now() + Duration::from_secs(1));
+            return;
+        }
+        self.hdr_leave_retry = None;
+        match self.rebuild_renderer(false, false, false, false, "the launcher in SDR") {
+            Ok(()) => {}
+            Err(Rebuild::Busy(_)) => self.hdr_leave_retry = Some(Instant::now() + Duration::from_secs(1)),
+            Err(error @ Rebuild::Failed(_)) => eprintln!(
+                "nightjar: the SDR renderer after an HDR stream could not be made: {}",
+                error.text()
+            ),
         }
     }
 

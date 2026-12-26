@@ -206,6 +206,7 @@ impl Painter {
 /// SDL's Metal renderer tone map the pattern: both levels then land below the screen's limit and the
 /// inner square never disappears. iPhone Duo claims none, so the screen itself clips the pattern,
 /// and takes the stream's SDR white, so the step ends at the brightest level a stream can show.
+/// Apple TV claims none either: the TV maps the PQ it is sent.
 const fn pattern_reference(duo: bool) -> (f32, f32) {
     if duo { (203.0, 1.0) } else { (80.0, 125.0) }
 }
@@ -239,7 +240,7 @@ fn create_swatch_texture(
             i64::from(space.0),
         );
         if mode == TextureMode::Pq10 {
-            let (white, headroom) = pattern_reference(crate::ios_bridge::known_foldable());
+            let (white, headroom) = pattern_reference(crate::ios_bridge::known_foldable() || cfg!(target_os = "tvos"));
             SDL_SetFloatProperty(props, SDL_PROP_TEXTURE_CREATE_SDR_WHITE_POINT_FLOAT, white);
             SDL_SetFloatProperty(props, SDL_PROP_TEXTURE_CREATE_HDR_HEADROOM_FLOAT, headroom);
         }

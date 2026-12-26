@@ -295,7 +295,7 @@ struct App {
     renderer_choice_retry: Option<Instant>,
     /// When the SDR renderer after an HDR stream (`leave_hdr_after_stream`) that found the device
     /// still in use asks again.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "tvos"))]
     hdr_leave_retry: Option<Instant>,
     /// The stream start that waits for the PIN screen.
     pin_pending: Option<PinPending>,
@@ -505,6 +505,8 @@ mod ios_main {
             }
             SDL_EVENT_DID_ENTER_BACKGROUND => {
                 state.backgrounded.store(true, Ordering::SeqCst);
+                #[cfg(target_os = "tvos")]
+                sdl::forget_tv_hdr();
                 SDL_APP_CONTINUE
             }
             SDL_EVENT_WILL_ENTER_FOREGROUND => SDL_APP_CONTINUE,
@@ -1431,7 +1433,7 @@ fn init_app_inner(
         renderer_choice_blocked: None,
         #[cfg(target_os = "linux")]
         renderer_choice_retry: None,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "tvos"))]
         hdr_leave_retry: None,
         pin_pending: None,
         select_read: SelectRead::default(),

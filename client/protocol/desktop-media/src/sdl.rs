@@ -12,6 +12,8 @@ mod gpu_present;
 mod hdr;
 mod latency;
 mod renderer;
+#[cfg(any(target_os = "tvos", test))]
+mod tv_hdr;
 
 pub use gpu_present::*;
 pub use hdr::*;

@@ -227,7 +227,7 @@ pub struct Launcher {
     queued: std::collections::VecDeque<Dialog>,
     /// What Add a PC held when "Paste link" closed it, for when the clipboard has no link.
     typed_address: String,
-    settings_return: Screen,
+    settings_return: navigation::SettingsReturn,
     /// Where Back goes: the screens left by moving forward, with the item that had focus.
     trail: Vec<(Screen, Option<String>)>,
     /// The item with focus on the current screen, by its key.
@@ -516,7 +516,10 @@ impl Launcher {
             sleep_asks: 0,
             queued: Default::default(),
             typed_address: String::new(),
-            settings_return: Screen::Hosts,
+            settings_return: navigation::SettingsReturn {
+                screen: Screen::Hosts,
+                row: None,
+            },
             trail: Vec::new(),
             focused_key: None,
             menu_anchor: Anchor::Center,

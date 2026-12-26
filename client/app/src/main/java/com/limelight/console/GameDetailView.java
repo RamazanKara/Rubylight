@@ -77,13 +77,14 @@ final class GameDetailView {
         activity.findViewById(R.id.detail_back).setOnClickListener(v -> activity.getOnBackPressedDispatcher().onBackPressed());
         picture = new StagePicture(stage, () -> activity.quiet() ? null : activity.covers, uuid -> shownComputer);
         bindStage(onEnd, onFavourite, onUpdate);
-        rows = new GameDetailRows(activity, activity.findViewById(R.id.detail_rows), () -> openStreamOptions(activity.model), this::chooseProfile);
+        rows = new GameDetailRows(activity, activity.findViewById(R.id.detail_rows), focusKey -> openStreamOptions(activity.model, focusKey), this::chooseProfile);
         about = new GameAbout(activity.findViewById(R.id.detail_about));
         bindHints(activity.findViewById(R.id.detail_hints));
         frame.setSafeAreaListener(this::place);
         scroll.setOnScrolled(frame::setScroll);
         stage.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> scroll.setFirst(b - t));
         clearGameActions();
+        if (!metrics.phone()) holdBar(true);
     }
 
     private void bindStage(Runnable onEnd, Runnable onFavourite, Runnable onUpdate) {
@@ -176,12 +177,25 @@ final class GameDetailView {
 
     /** Whoever uses the page has chosen where the focus is: a Play that becomes possible later does not take it. */
     void onInteraction() {
+        holdBar(false);
         if (stoodIn) activity.focusPending = false;
         stoodIn = false;
     }
 
     /** With keys something has the focus from the start: Play, or while the game cannot start what stands beside it. */
     private void focusStart() {
+        takeFocus();
+        if (!activity.focusPending || stoodIn || loading.getVisibility() != View.VISIBLE) holdBar(false);
+    }
+
+    /** A page that still loads has nothing to press: Android would give the bar the focus until Play is there. A key has it at once. */
+    private void holdBar(boolean hold) {
+        if (frame.topRow() instanceof ViewGroup) {
+            ((ViewGroup) frame.topRow()).setDescendantFocusability(hold ? ViewGroup.FOCUS_BLOCK_DESCENDANTS : ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+        }
+    }
+
+    private void takeFocus() {
         if (!activity.focusPending || play.isInTouchMode()) return;
         if (play.isEnabled()) {
             activity.focusPending = false;
@@ -398,15 +412,15 @@ final class GameDetailView {
                 && (m.appId > 0 || m.source != null && !TextUtils.isEmpty(m.source.appUuid));
     }
 
-    private void openStreamOptions(GameDetailModel m) {
+    private void openStreamOptions(GameDetailModel m, String focusKey) {
         if (activity.model != m || !configurable(m) || activity.isFinishing() || activity.isDestroyed()) return;
         ComputerDetails current = activity.currentHost();
         // A PC that was removed meanwhile has no settings to open.
         if (!options.isEnabled() || current != null && !HostFeed.samePc(shownComputer, current)) return;
         if (m.source != null && !TextUtils.isEmpty(m.source.appUuid)) {
-            HostStreamSettings.showGame(activity, m.hostUuid, m.hostName, m.source.appUuid, m.appId, m.title);
+            HostStreamSettings.showGame(activity, m.hostUuid, m.hostName, m.source.appUuid, m.appId, m.title, focusKey);
         } else {
-            HostStreamSettings.showLibraryGame(activity, m.hostUuid, m.hostName, activity.listedUuid, m.appId, m.title);
+            HostStreamSettings.showLibraryGame(activity, m.hostUuid, m.hostName, activity.listedUuid, m.appId, m.title, focusKey);
         }
     }
 
@@ -422,7 +436,7 @@ final class GameDetailView {
         }
         if (configurable(m)) {
             labels.add(text(R.string.game_settings_action));
-            actions.add(() -> openStreamOptions(activity.model));
+            actions.add(() -> openStreamOptions(activity.model, null));
             String key = m.source == null ? "" : m.source.stableId();
             labels.add(OpenPlay.menuLabel(activity, m.hostUuid, m.appId, key));
             actions.add(() -> OpenPlay.toggle(activity, m.hostUuid, m.hostName, m.appId, key, m.title));

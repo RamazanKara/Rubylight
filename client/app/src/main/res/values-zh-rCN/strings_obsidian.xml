@@ -8,7 +8,6 @@
     <string name="game_info_ratings_count">%1$s 条评分</string>
     <string name="detail_stream_controls">串流与控制</string>
     <string name="detail_quit_on_leave">离开时退出游戏</string>
-    <string name="detail_every_game">适用于所有游戏</string>
     <string name="detail_active_profile">当前配置</string>
     <string name="detail_about">关于</string>
     <string name="game_info_reviews_count">%1$s 篇评测</string>

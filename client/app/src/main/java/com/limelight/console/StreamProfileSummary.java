@@ -5,7 +5,9 @@ import android.content.Context;
 import com.limelight.R;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.preferences.ControllerMapLayers;
+import com.limelight.preferences.HostStreamProfile;
 import com.limelight.preferences.PreferenceConfiguration;
+import com.limelight.preferences.StreamLayers;
 import com.limelight.preferences.StreamLayersText;
 
 import java.util.Locale;
@@ -17,10 +19,13 @@ import java.util.Locale;
 public final class StreamProfileSummary {
     public final String values;
     public final String layers;
+    /** Whose controller settings and remaps apply, as {@link #layersOrMain} says it of all values. */
+    public final String controller;
 
-    private StreamProfileSummary(String values, String layers) {
+    private StreamProfileSummary(String values, String layers, String controller) {
         this.values = values;
         this.layers = layers;
+        this.controller = controller;
     }
 
     public static StreamProfileSummary of(Context context, ComputerDetails host, String appUuid, int appId) {
@@ -31,20 +36,32 @@ public final class StreamProfileSummary {
         PreferenceConfiguration config = PreferenceConfiguration.readPreferences(context, host.uuid, host.caps,
                 appUuid, stableId, appId, null, null);
         String layers = config.layers == null ? null : StreamLayersText.applied(context, config.layers);
+        // Controller remaps are the game's or PC's own as well, though no stream value.
+        boolean gameRemaps = ControllerMapLayers.remaps(context, ControllerMapLayers.Scope.game(host.uuid, appUuid, stableId, appId));
+        boolean pcRemaps = ControllerMapLayers.remaps(context, ControllerMapLayers.Scope.pc(host.uuid));
         if (config.layers != null) {
-            // Controller remaps are the game's or PC's own as well, though no stream value.
-            if (config.layers.gameApplied || ControllerMapLayers.remaps(context,
-                    ControllerMapLayers.Scope.game(host.uuid, appUuid, stableId, appId))) {
+            if (config.layers.gameApplied || gameRemaps) {
                 String own = context.getString(R.string.game_uses_overrides);
                 // Keep network decisions, PC layers and mobile data limits visible when combined.
                 layers = config.layers.pcApplied || config.layers.profileName != null || config.layers.bitrateLimited
                         ? context.getString(R.string.settings_joined, own, layers) : own;
-            } else if ((config.layers.pcApplied || ControllerMapLayers.remaps(context, ControllerMapLayers.Scope.pc(host.uuid)))
+            } else if ((config.layers.pcApplied || pcRemaps)
                     && config.layers.profileName == null && !config.layers.bitrateLimited) {
                 layers = context.getString(R.string.game_uses_pc);
             }
         }
-        return new StreamProfileSummary(values(context, config.width, config.height, config.fps, config.bitrate), layers);
+        return new StreamProfileSummary(values(context, config.width, config.height, config.fps, config.bitrate), layers,
+                controller(context, config.layers, gameRemaps, pcRemaps));
+    }
+
+    private static String controller(Context context, StreamLayers.Result layers, boolean gameRemaps, boolean pcRemaps) {
+        StreamLayers.Source source = layers == null ? StreamLayers.Source.MAIN
+                : layers.source(HostStreamProfile.Field.EMULATED_CONTROLLER);
+        if (gameRemaps || source == StreamLayers.Source.GAME) return context.getString(R.string.game_uses_overrides);
+        if (pcRemaps || source == StreamLayers.Source.PC) return context.getString(R.string.game_uses_pc);
+        return source == StreamLayers.Source.PROFILE
+                ? context.getString(R.string.layers_applied, StreamLayersText.profile(context, layers))
+                : context.getString(R.string.game_uses_defaults);
     }
 
     static String values(Context context, int width, int height, int fps, int bitrateKbps) {

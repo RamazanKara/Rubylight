@@ -48,8 +48,8 @@ enum RowAct {
     Update {
         app: u32,
     },
-    /// Settings' Controller section, the controller editor every game shares.
-    ControllerEditor,
+    /// The Controller section of the game's settings.
+    ControllerEditor(nightjar_policy::http::App),
     Nothing,
 }
 

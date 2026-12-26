@@ -95,7 +95,7 @@ impl Launcher {
     }
 
     /// What the page above is called, for the way back to it.
-    fn back_words(&self, view: &View<'_>) -> String {
+    pub(in crate::ui) fn back_words(&self, view: &View<'_>) -> String {
         let pc = |id: u64| {
             view.hosts
                 .get(id)
@@ -106,9 +106,12 @@ impl Launcher {
         if self.searching() && !self.search_pushed {
             return tr("All games").to_owned();
         }
-        let above = match self.trail.last() {
-            Some((screen, _)) => *screen,
-            None => match self.screen {
+        let above = match (self.screen, self.trail.last()) {
+            (Screen::HostSettings(_) | Screen::AppSettings(_) | Screen::ProfileSettings(_), _) => {
+                self.settings_return.screen
+            }
+            (_, Some((screen, _))) => *screen,
+            (_, None) => match self.screen {
                 Screen::Game { .. } | Screen::AllGames | Screen::SplitScreen => Screen::Home,
                 Screen::Apps(_) | Screen::HostDetails(_) | Screen::Files(_) => Screen::Hosts,
                 _ => Screen::Settings,
@@ -119,6 +122,7 @@ impl Launcher {
             Screen::AllGames => tr("All games").to_owned(),
             Screen::Hosts => tr("PCs").to_owned(),
             Screen::Help => tr("Help").to_owned(),
+            Screen::Profiles => tr("Profiles").to_owned(),
             Screen::Apps(id) | Screen::HostDetails(id) | Screen::Files(id) => pc(id),
             Screen::Game { host, app } => view
                 .hosts

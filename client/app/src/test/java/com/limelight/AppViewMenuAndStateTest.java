@@ -65,6 +65,53 @@ public class AppViewMenuAndStateTest {
         }
     }
 
+    /** Controller in a game's menu opens that game's settings, as Stream settings beside it does. */
+    @Test
+    public void controllerInAGamesMenuOpensTheGamesOwnSettings() {
+        Intent intent = new Intent(RuntimeEnvironment.getApplication(), AppViewLifecycleTest.Library.class)
+                .putExtra(AppView.UUID_EXTRA, "menu-host")
+                .putExtra(AppView.NAME_EXTRA, "MenuHost");
+        try (ActivityController<AppViewLifecycleTest.Library> controller =
+                     Robolectric.buildActivity(AppViewLifecycleTest.Library.class, intent).setup()) {
+            AppViewLifecycleTest.Library activity = controller.get();
+            ComputerDetails computer = new ComputerDetails();
+            computer.uuid = "menu-host";
+            computer.name = "MenuHost";
+            computer.state = ComputerDetails.State.ONLINE;
+            ReflectionHelpers.setField(activity, "computer", computer);
+            ReflectionHelpers.setField(activity, "uuidString", "menu-host");
+            ReflectionHelpers.setField(activity, "appGridAdapter", new AppGridAdapter(activity, computer, "u", false));
+            AppViewMenu menu = ReflectionHelpers.getField(activity, "viewMenu");
+            menu.showAppMenu(new AppView.AppObject(new NvApp("Halo", 101, false)), new View(activity));
+            ActionSheet sheet = ReflectionHelpers.getField(menu, "activeSheet");
+            java.util.ArrayList<View> rows = new java.util.ArrayList<>();
+            sheet.getWindow().getDecorView().findViewsWithText(rows, activity.getString(R.string.settings_section_controller),
+                    View.FIND_VIEWS_WITH_TEXT);
+            assertEquals(1, rows.size());
+            assertTrue(((android.widget.TextView) rows.get(0)).getText().toString()
+                    .contains(activity.getString(R.string.game_uses_defaults)));
+            while (Shadows.shadowOf(activity).getNextStartedActivity() != null) { }
+            assertTrue(rows.get(0).performClick());
+            Intent next = Shadows.shadowOf(activity).getNextStartedActivity();
+            assertEquals(com.limelight.preferences.HostStreamSettings.class.getName(), next.getComponent().getClassName());
+            assertEquals("GAME", next.getStringExtra("mode"));
+            assertEquals("menu-host", next.getStringExtra("host_uuid"));
+            assertEquals(101, next.getIntExtra("app_id", -1));
+            assertEquals("emulated_controller", next.getStringExtra("focus_key"));
+
+            // Resume stands for whichever game runs: nothing to set up, and never the main settings.
+            menu.dismiss();
+            menu.showAppMenu(new AppView.AppObject(new NvApp("Resume", 99, false) {
+                @Override public Control getControl() { return Control.RESUME; }
+            }), new View(activity));
+            ActionSheet resume = ReflectionHelpers.getField(menu, "activeSheet");
+            rows.clear();
+            resume.getWindow().getDecorView().findViewsWithText(rows, activity.getString(R.string.settings_section_controller),
+                    View.FIND_VIEWS_WITH_TEXT);
+            assertTrue(rows.isEmpty());
+        }
+    }
+
     @Test
     public void appViewMenuPreservesSuspendGridUpdatesAcrossProfilePickerTransitionAndDismissesOnDestroy() {
         Intent intent = new Intent(RuntimeEnvironment.getApplication(), AppViewLifecycleTest.Library.class)

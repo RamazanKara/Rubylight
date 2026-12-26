@@ -38,7 +38,7 @@ pub(in crate::ui) struct SettingsView {
     /// The section the main settings last showed ("" before their first visit), and whether a
     /// PC's, game's or profile's settings showed since.
     pub(super) main_section: &'static str,
-    pub(super) from_layered: bool,
+    pub(in crate::ui) from_layered: bool,
     /// Another section was opened: its rows start at the top.
     pub(in crate::ui) to_top: bool,
     /// Reset all (or Clear all on a PC's, game's or profile's settings) waits for its confirmation.
@@ -58,6 +58,8 @@ pub(in crate::ui) struct SettingsView {
     /// section's page is open in place of the list.
     pub(in crate::ui) stacked: bool,
     pub(in crate::ui) page_open: bool,
+    /// A game's page linked to the open section: Back returns there, not to the list.
+    pub(in crate::ui) page_linked: bool,
     /// The rows the last frame drew, by id (a setting's first key, an action's name), each with
     /// whether it sits behind its section's fold.
     pub(in crate::ui) drawn: Vec<(&'static str, bool)>,
@@ -115,6 +117,7 @@ impl SettingsView {
         }
         self.section = section;
         self.page_open = true;
+        self.page_linked = false;
         self.query.clear();
         self.confirm_reset = false;
     }

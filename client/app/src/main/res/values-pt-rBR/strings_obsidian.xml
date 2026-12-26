@@ -8,7 +8,6 @@
     <string name="game_info_ratings_count">%1$s avaliações</string>
     <string name="detail_stream_controls">Transmissão e controles</string>
     <string name="detail_quit_on_leave">Fechar o jogo ao sair</string>
-    <string name="detail_every_game">Vale para todos os jogos</string>
     <string name="detail_active_profile">Perfil ativo</string>
     <string name="detail_about">Sobre</string>
     <string name="game_info_reviews_count">%1$s análises</string>

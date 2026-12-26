@@ -384,12 +384,12 @@ pub(crate) use choices::closest_fullscreen_mode;
 pub(super) use choices::vrr_choice_where;
 pub use choices::{DISPLAY_CHOICES, FullscreenMode, overlay_size_list, pick_display_choice};
 pub(super) use choices::{
-    Preview, VrrChoice, apply_preset, codec_name, display_choice, display_choice_name,
-    display_scale_gate, display_scale_name, emulated_controller_name, enhancement_name,
-    error_correction_name, fractional_vsync_applies, fractional_vsync_display_reason,
-    hdr_format_name, host_display_name, overlay_size_name, preset_current, preset_key,
-    preset_label, preset_section, preset_value, reset_to_defaults, set_vrr_choice, sharp_color,
-    video_driver, vrr_choice, vrr_tear_free_applies,
+    Preview, VrrChoice, apply_preset, codec_name, controller_source, display_choice,
+    display_choice_name, display_scale_gate, display_scale_name, emulated_controller_name,
+    enhancement_name, error_correction_name, fractional_vsync_applies,
+    fractional_vsync_display_reason, hdr_format_name, host_display_name, overlay_size_name,
+    preset_current, preset_key, preset_label, preset_section, preset_value, reset_to_defaults,
+    set_vrr_choice, sharp_color, video_driver, vrr_choice, vrr_tear_free_applies,
 };
 #[cfg(test)]
 pub(super) use rows::{
@@ -588,7 +588,13 @@ impl Launcher {
             view.to_top = true;
             return true;
         }
-        if view.stacked && view.page_open {
+        // A section that a game's page linked to leads back to that page.
+        if view.page_linked {
+            // Closed on the way out, so the main settings open on their list again.
+            (view.page_linked, view.page_open) = (false, false);
+            return false;
+        }
+        if view.stacked && view.page_open && !view.page_linked {
             self.leave_section();
             return true;
         }
@@ -607,7 +613,7 @@ impl Launcher {
         // the search and focus in the main settings, even if a different setting was edited.
         if let Screen::ProfileSettings(id) = self.screen {
             if self.settings_view.profile_editor.is_none()
-                && self.settings_return == Screen::Profiles
+                && self.settings_return.screen == Screen::Profiles
             {
                 self.settings_view.profile_editor =
                     Some((id, std::mem::take(&mut self.settings_view.query)));
@@ -664,8 +670,10 @@ impl Launcher {
             view.query.clear();
             view.open_previews.clear();
             view.scope_open = false;
-            // A PC's, game's or profile's settings start on the list where there is one.
-            view.page_open &= !(layered && view.stacked);
+            // A PC's, game's or profile's settings start on the list where there is one, unless a game's
+            // page linked to the section.
+            view.page_linked &= view.focus_rows;
+            view.page_open &= !(layered && view.stacked) || view.page_linked;
             (view.confirm_reset, view.to_top) = (false, true);
             view.hdr_probed = false;
         }
@@ -728,6 +736,16 @@ impl Launcher {
         }
         // A window made narrow keeps the page it shows.
         self.settings_view.page_open |= wide;
+        // The Controller section's first row stands under a tall card: with the focus there the page would
+        // open scrolled, its way back out of sight. The focus waits at the top instead.
+        let land = layered
+            && self.focus_screen
+            && self.restore_key.is_none()
+            && self.settings_view.page_open
+            && self.settings_view.section == en("Controller");
+        if land {
+            (self.focus_screen, self.settings_view.focus_rows) = (false, false);
+        }
         let page = ui.available_rect_before_wrap();
         // The list's right edge and the rows' left one: there, the two sides of the fold.
         let (list_right, rows_left) = fold.map_or(
@@ -875,6 +893,11 @@ impl Launcher {
                     .find(|&&(name, _)| name == self.settings_view.section)
             {
                 ui.memory_mut(|m| m.request_focus(entry));
+            }
+            if land {
+                let entry = entries.iter().find(|&&(name, _)| name == en("Controller"));
+                let at = entry.map_or(Id::unique("back"), |&(_, entry)| entry);
+                ui.memory_mut(|m| m.request_focus(at));
             }
             self.keep_to_values(ui);
             if wide {
@@ -1626,9 +1649,16 @@ impl Launcher {
         commands.push(Command::SaveSettings);
     }
 
-    /// Settings at one of its sections with the focus on its rows: a game's page opens the controller editor so.
+    /// Settings at one of its sections with the focus on its rows: leaving a stream for the controller editor opens it so.
     pub fn open_settings_section(&mut self, section: &'static str) {
         self.open_settings();
+        // The main settings' own section would come back in its place.
+        self.settings_view.from_layered = false;
+        self.show_settings_section(section);
+    }
+
+    /// The settings just opened, the main ones or a PC's or game's, at one of their sections with the focus on its rows.
+    pub(super) fn show_settings_section(&mut self, section: &'static str) {
         self.settings_view.open(section);
         self.settings_view.focus_rows = true;
     }

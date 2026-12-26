@@ -9,6 +9,7 @@ import android.widget.Toast;
 
 import com.google.android.material.snackbar.Snackbar;
 import com.limelight.computers.GameAction;
+import com.limelight.console.StreamProfileSummary;
 import com.limelight.grid.assets.CachedAppAssetLoader;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.HostCapabilities;
@@ -118,11 +119,12 @@ final class AppViewMenu {
         }
         if (selectedApp.app.getControl() == NvApp.Control.NONE) {
             addGameSettingsAction(sheet, selectedApp);
+            addControllerAction(sheet, selectedApp);
         } else if (selectedApp.app.getControl() == NvApp.Control.MONITOR ||
                 (selectedApp.app.getControl() == NvApp.Control.RESUME && selectedApp.app.getRole() == NvApp.Role.REMOTE_MONITOR)) {
             addGameSettingsAction(sheet, selectedApp);
+            addControllerAction(sheet, selectedApp);
         }
-        addControllerEditorAction(sheet);
         if (selectedApp.app.getRole() != NvApp.Role.REMOTE_MONITOR) {
             sheet.addAction(R.drawable.ic_touch_controls, view.getString(R.string.library_import_controls),
                     view.getString(R.string.library_import_controls_note)).setOnClickListener(v -> {
@@ -237,19 +239,24 @@ final class AppViewMenu {
                 view.getString(R.string.game_settings_note_none) :
                 view.getResources().getQuantityString(R.plurals.game_settings_note_own, own, own)).setOnClickListener(v -> {
             sheet.dismiss();
-            HostStreamSettings.showGame(view, view.uuidString, view.getIntent().getStringExtra(AppView.NAME_EXTRA), appUuid, appId,
-                    monitor ? view.getString(R.string.stream_monitor_title) : app.app.getAppName());
+            showGameSettings(app, null);
         });
     }
 
-    /** Settings' Controller section, the controller editor: its settings hold for every game that has none of its own. */
-    private void addControllerEditorAction(ActionSheet sheet) {
-        sheet.addAction(R.drawable.ic_gamepad, view.getString(R.string.settings_section_controller),
-                view.getString(R.string.controller_editor_summary)).setOnClickListener(v -> {
+    /** This game's own values at their Controller rows; the note says whose controller settings it plays with. */
+    private void addControllerAction(ActionSheet sheet, AppView.AppObject app) {
+        String whose = StreamProfileSummary.of(view, view.computer, AppStreamSettings.profileUuid(app.app),
+                AppStreamSettings.profileStableId(app.app), AppStreamSettings.profileId(app.app)).controller;
+        sheet.addAction(R.drawable.ic_gamepad, view.getString(R.string.settings_section_controller), whose).setOnClickListener(v -> {
             sheet.dismiss();
-            com.limelight.preferences.StreamSettings.open(view,
-                    com.limelight.preferences.StreamSettings.CONTROLLER_SECTION, null);
+            showGameSettings(app, HostStreamSettings.CONTROLLER_ROW);
         });
+    }
+
+    private void showGameSettings(AppView.AppObject app, String focusKey) {
+        HostStreamSettings.showGame(view, view.uuidString, view.getIntent().getStringExtra(AppView.NAME_EXTRA),
+                AppStreamSettings.profileUuid(app.app), AppStreamSettings.profileId(app.app),
+                app.app.getRole() == NvApp.Role.REMOTE_MONITOR ? view.getString(R.string.stream_monitor_title) : app.app.getAppName(), focusKey);
     }
 
     /**

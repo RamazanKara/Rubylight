@@ -74,6 +74,8 @@ public class HostStreamSettings extends NightjarActivity {
     static final String EXTRA_FOCUS_KEY = "focus_key";
     /** The first of the network tests, as Settings' Network tests row opens them. */
     static final String NETWORK_TESTS_ROW = "connection_test";
+    /** The first row under Controller, as the Controller row of a game's page and menu opens them. */
+    public static final String CONTROLLER_ROW = "emulated_controller";
     private static final String STATE_DETAILS_OPEN = "details_open";
     private static final String STATE_MORE_VIDEO = "more_video";
     private static final String STATE_CLEAR_REMAPS = "clear_remaps";
@@ -167,7 +169,14 @@ public class HostStreamSettings extends NightjarActivity {
     /** One game's values on one PC. */
     public static void showGame(Activity activity, String hostUuid, String hostName, String appUuid, int appId,
                                 String appName) {
-        activity.startActivity(intentForGame(activity, hostUuid, hostName, appUuid, appId, appName));
+        showGame(activity, hostUuid, hostName, appUuid, appId, appName, null);
+    }
+
+    /** As above, opened at the row {@code focusKey}, or at the top for null. */
+    public static void showGame(Activity activity, String hostUuid, String hostName, String appUuid, int appId,
+                                String appName, String focusKey) {
+        activity.startActivity(intentForGame(activity, hostUuid, hostName, appUuid, appId, appName)
+                .putExtra(EXTRA_FOCUS_KEY, focusKey));
     }
 
     /**
@@ -175,9 +184,9 @@ public class HostStreamSettings extends NightjarActivity {
      * gives it. Earlier versions saved such a game under its numeric ID alone, so that is read until the next Save.
      */
     public static void showLibraryGame(Activity activity, String hostUuid, String hostName, String listedUuid,
-                                       int appId, String appName) {
+                                       int appId, String appName, String focusKey) {
         activity.startActivity(intentForGame(activity, hostUuid, hostName, null, appId, appName)
-                .putExtra(EXTRA_APP_STABLE_ID, listedUuid));
+                .putExtra(EXTRA_APP_STABLE_ID, listedUuid).putExtra(EXTRA_FOCUS_KEY, focusKey));
     }
 
     static Intent intentForGame(android.content.Context context, String hostUuid, String hostName, String appUuid,
@@ -857,7 +866,7 @@ public class HostStreamSettings extends NightjarActivity {
             row(audio, "mute_audio", R.string.title_checkbox_mute_audio,
                     () -> showSwitch("mute_audio", R.string.title_checkbox_mute_audio));
             PreferenceCategory controller = category(screen, R.string.settings_section_controller);
-            row(controller, "emulated_controller", R.string.title_list_emulated_controller, this::showEmulatedController);
+            row(controller, CONTROLLER_ROW, R.string.title_list_emulated_controller, this::showEmulatedController);
             if (activity.mapScope() != null) {
                 row(controller, "controller_buttons", R.string.controller_mapping_title, activity::showRemaps);
             }

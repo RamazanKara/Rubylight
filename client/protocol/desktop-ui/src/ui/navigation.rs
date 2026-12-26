@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// The rows of a game's page that open its settings, by key.
+const SETTINGS_ROWS: [&str; 2] = ["settings", "controller-editor"];
+
+/// Where Back leads from a PC's, game's or profile's settings: the page they opened from, and the row of a
+/// game's page that did. Play has the focus there otherwise, and one more press would start the game.
+#[derive(Clone, Copy)]
+pub(super) struct SettingsReturn {
+    pub(super) screen: Screen,
+    pub(super) row: Option<&'static str>,
+}
+
 impl Launcher {
     /// Brings egui's style, the zoom and the language in line with the settings. Cheap when
     /// nothing changed: the style is rebuilt only for a new palette or motion setting.
@@ -93,7 +104,16 @@ impl Launcher {
             screen,
             Screen::HostSettings(_) | Screen::AppSettings(_) | Screen::ProfileSettings(_)
         ) {
-            self.settings_return = self.screen;
+            let row = match self.screen {
+                Screen::Game { .. } => SETTINGS_ROWS
+                    .into_iter()
+                    .find(|row| self.focused_key.as_deref() == Some(row)),
+                _ => None,
+            };
+            self.settings_return = SettingsReturn {
+                screen: self.screen,
+                row,
+            };
         }
         if self.screen == Screen::Settings && screen != Screen::Settings && self.settings_dirty {
             self.settings_dirty = false;
@@ -753,7 +773,9 @@ impl Launcher {
                 }
                 Screen::HostSettings(_) | Screen::AppSettings(_) | Screen::ProfileSettings(_) => {
                     commands.extend(self.screen.save_command());
-                    self.go(self.settings_return);
+                    let back = self.settings_return;
+                    self.go(back.screen);
+                    self.restore_key = back.row.map(str::to_owned);
                 }
                 // A network or screen rule sends the game's profile row here. Back returns to
                 // that row, even if a pointer opened it while Play still had keyboard focus.

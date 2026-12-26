@@ -108,16 +108,41 @@ impl Launcher {
             };
             rows.insert(0, row);
         }
-        // The controller's settings hold for every game, so its editor opens in Settings.
+        // Whose controller settings the game plays with; the row opens the game's. Until the PC's app list
+        // identifies the game there is nothing to say or open: the main settings would change every game.
+        let whose = classic.map(|app| {
+            use crate::config::Source as Layer;
+            let layer = if remapped(host.record.game_maps(&app.uuid, app.id)) {
+                Layer::Game
+            } else {
+                let profile = self.profiles.profile(kind);
+                match crate::ui::settings::controller_source(
+                    profile,
+                    host.record.settings.as_ref(),
+                    own,
+                ) {
+                    Layer::Main | Layer::Profile(_) if remapped(host.record.pc_maps()) => Layer::Pc,
+                    layer => layer,
+                }
+            };
+            match layer {
+                Layer::Game => tr("Custom overrides for this game").to_owned(),
+                Layer::Pc => tr("Uses settings for this PC").to_owned(),
+                Layer::Profile(name) => trf("From profile {}", &[&name]),
+                Layer::Main => tr("Uses the default settings").to_owned(),
+            }
+        });
         let parts = tr("Sticks, triggers, motion, vibration and buttons");
         rows.push(GameRow {
             key: "controller-editor".into(),
             label: tr("Controller").to_owned(),
-            sub: Some((tr("Applies to every game").to_owned(), *ON_SURFACE_VARIANT)),
+            said: whose
+                .as_ref()
+                .map(|whose| format!("{whose} \u{b7} {parts}")),
+            sub: whose.map(|whose| (whose, *ON_SURFACE_VARIANT)),
             brief: None,
-            said: Some(format!("{} \u{b7} {parts}", tr("Applies to every game"))),
-            enabled: true,
-            act: RowAct::ControllerEditor,
+            enabled: classic.is_some(),
+            act: classic.map_or(RowAct::Nothing, |app| RowAct::ControllerEditor(app.clone())),
         });
         if !self.profiles.entries.is_empty() {
             // A profile kept for this screen decides as a network choice does.
@@ -369,7 +394,16 @@ impl Launcher {
         for row in rows {
             let response = self.paint_row(ui, row);
             self.focus_item(&response, &row.key, false);
+            // Back came for a row that is off by now: Play takes the focus as on a new page.
+            if !row.enabled && self.restore_key.as_deref() == Some(&row.key) {
+                self.restore_key = None;
+            }
             if response.clicked() {
+                // Back returns to the row, also when a pointer pressed it and the focus was elsewhere.
+                if matches!(row.act, RowAct::Settings(_) | RowAct::ControllerEditor(_)) {
+                    response.request_focus();
+                    self.focused_key = Some(row.key.clone());
+                }
                 self.press_row(ui.ctx(), row, host, commands);
             }
             if matches!(row.act, RowAct::Profile { decided: false }) {
@@ -546,7 +580,11 @@ impl Launcher {
                     self.open(Screen::Profiles);
                 }
             }
-            RowAct::ControllerEditor => self.open_settings_section(en("Controller")),
+            RowAct::ControllerEditor(app) => {
+                self.open_app_settings(host.id, host, app.clone());
+                self.show_settings_section(en("Controller"));
+                self.settings_view.page_linked = true;
+            }
             RowAct::Nothing => {}
         }
     }

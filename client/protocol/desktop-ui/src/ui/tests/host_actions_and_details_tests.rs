@@ -2016,40 +2016,241 @@ fn multiple_copies_on_same_or_other_pc_get_distinct_click_targets_and_labels() {
     );
 }
 
-/// The controller editor is reachable from a game's page: its Controller row opens Settings at the Controller section.
-#[test]
-fn a_games_page_opens_the_controller_editor() {
-    use rubylight_native_api::library::{Artwork, Game, Library};
-    let mut f = home_with_games(1);
+/// The page of the second of two games whose PC's app list is here, in a window of `size`.
+fn listed_game_page(size: Vec2) -> (Frames, u64, Screen) {
+    let mut f = home_with_games(2);
+    f.size = size;
     let pc = f.hosts.list[0].id;
-    f.hosts.list[0].native.library = Some(std::sync::Arc::new(Library {
-        revision: "r1".into(),
-        games: vec![Game {
-            install_id: "install-100".into(),
-            app_id: 100,
-            title: "Game A".into(),
-            game_id: None,
-            store: None,
-            installed: Some(true),
-            running: false,
-            artwork: Artwork {
-                cover: None,
-                hero: None,
-                version: String::new(),
-            },
-            last_played: None,
-            playtime_minutes: None,
-            collections: Vec::new(),
-            update: None,
-        }],
-    }));
-    f.l.go(Screen::Game { host: pc, app: 100 });
+    let page = Screen::Game {
+        host: pc,
+        app: 1001,
+    };
+    f.hosts.list[0].apps = Apps::Loaded(Arc::new(
+        (0..2)
+            .map(|n| nightjar_policy::http::App {
+                name: format!("Game {n:02}"),
+                uuid: format!("install-{n}"),
+                ..game(1000 + n)
+            })
+            .collect(),
+    ));
+    f.l.go(page);
     f.settle();
-    assert!(shows(&f, "Applies to every game"), "{:?}", f.drawn);
+    (f, pc, page)
+}
+
+/// The Controller row of a game's page opens that game's settings at their Controller section, on a wide
+/// window and on a phone, where it goes past the list of sections. One Back returns to the row: with the
+/// focus on Play another press would start the game.
+#[test]
+fn a_games_page_opens_that_games_controller_settings() {
+    for (size, pointer) in [
+        (vec2(1280.0, 1600.0), true),
+        (vec2(1280.0, 1600.0), false),
+        (vec2(390.0, 1600.0), true),
+        (vec2(390.0, 1600.0), false),
+    ] {
+        let (mut f, pc, page) = listed_game_page(size);
+        if pointer {
+            click_text(&mut f, "Controller");
+        } else {
+            f.l.restore_key = Some("controller-editor".into());
+            f.settle();
+            f.press(Key::Enter);
+        }
+        f.settle();
+        assert_eq!(f.l.screen, Screen::AppSettings(pc), "{size:?}");
+        assert_eq!(
+            f.l.editing_app.as_ref().map(|app| app.uuid.as_str()),
+            Some("install-1")
+        );
+        assert_eq!(f.l.settings_view.section, "Controller");
+        assert!(
+            shows(&f, "Button remapping"),
+            "{size:?}: its rows show: {:?}",
+            f.drawn
+        );
+        f.press(Key::Escape);
+        assert_eq!(f.l.screen, page, "{size:?}: one Back");
+        assert_eq!(f.l.focused_key.as_deref(), Some("controller-editor"));
+        let commands = f.press(Key::Enter);
+        assert!(!commands.iter().any(|c| matches!(c, Command::Launch { .. })));
+        assert_eq!(f.l.screen, Screen::AppSettings(pc), "the row again");
+    }
+}
+
+/// Stream settings go the same way back, from the list of sections on a phone, also after another
+/// game's Controller section was open.
+#[test]
+fn back_from_a_games_stream_settings_returns_to_their_row() {
+    for size in [vec2(1280.0, 1600.0), vec2(390.0, 1600.0)] {
+        let (mut f, pc, page) = listed_game_page(size);
+        click_text(&mut f, "Controller");
+        f.settle();
+        f.press(Key::Escape);
+        f.l.restore_key = Some("play".into());
+        f.settle();
+        let row = last_text_at(&f, "Stream settings");
+        let commands = f.click_at(row, egui::PointerButton::Primary);
+        let app = commands
+            .into_iter()
+            .find_map(|c| match c {
+                Command::AppSettings { app, .. } => Some(app),
+                _ => None,
+            })
+            .expect("the row asks for the game's settings");
+        f.l.open_app_settings(pc, &f.hosts.list[0], app);
+        f.settle();
+        assert_eq!(f.l.settings_view.page_open, size.x > 500.0, "{size:?}");
+        f.press(Key::Escape);
+        assert_eq!(f.l.screen, page);
+        assert_eq!(f.l.focused_key.as_deref(), Some("settings"), "{size:?}");
+    }
+}
+
+/// Leaving a linked section closes it: on a phone the main settings then open on their list.
+#[test]
+fn the_main_settings_open_on_their_list_after_a_games_controller_settings() {
+    let (mut f, _, page) = listed_game_page(vec2(390.0, 844.0));
     click_text(&mut f, "Controller");
+    f.settle();
+    f.press(Key::Escape);
+    assert_eq!(f.l.screen, page);
+    f.l.go(Screen::Settings);
+    f.settle();
+    assert!(!f.l.settings_view.page_open);
+}
+
+/// The page opens at its top, whatever the window's height, and its way back is there and names the game.
+#[test]
+fn a_games_controller_settings_open_at_the_top_with_the_way_back_to_the_game() {
+    for size in [
+        vec2(1210.0, 834.0),
+        vec2(1280.0, 800.0),
+        vec2(1280.0, 720.0),
+        vec2(700.0, 700.0),
+        vec2(390.0, 700.0),
+    ] {
+        let (mut f, _, page) = listed_game_page(size);
+        f.l.restore_key = Some("controller-editor".into());
+        f.settle();
+        f.press(Key::Enter);
+        for _ in 0..30 {
+            f.frame(Vec::new());
+        }
+        assert_eq!(f.l.page_scrolled, 0.0, "{size:?}");
+        let back = back_rect(&f).unwrap_or_else(|| panic!("{size:?}: a way back"));
+        assert!(back.top() >= 0.0 && back.bottom() < size.y, "{size:?}");
+        if size.x > 500.0 {
+            let words = f
+                .placed
+                .iter()
+                .find(|(_, r, _)| back.contains(r.center()))
+                .map(|(t, ..)| t.as_str());
+            assert_eq!(words, Some("Game 01"), "{size:?}");
+        }
+        assert!(
+            f.ctx.memory(|m| m.focused()).is_some(),
+            "{size:?}: a controller has somewhere to start"
+        );
+        f.click_at(back.center(), egui::PointerButton::Primary);
+        f.settle();
+        assert_eq!(f.l.screen, page, "{size:?}");
+    }
+}
+
+/// Leaving a stream for Controller settings opens them, though a game's settings showed since the main
+/// ones were on another section.
+#[test]
+fn a_link_to_a_section_of_the_main_settings_holds_after_a_games() {
+    let (mut f, _, page) = listed_game_page(vec2(1280.0, 1600.0));
+    f.l.open_settings_section("Audio");
+    f.settle();
+    f.l.go(page);
+    f.settle();
+    click_text(&mut f, "Controller");
+    f.settle();
+    f.press(Key::Escape);
+    f.l.open_settings_section("Controller");
     f.settle();
     assert_eq!(f.l.screen, Screen::Settings);
     assert_eq!(f.l.settings_view.section, "Controller");
+}
+
+/// While the PC's app list does not identify the game its Controller row is off, as Stream settings is:
+/// the main settings would change every game.
+#[test]
+fn an_unknown_games_controller_row_opens_nothing() {
+    let (mut f, _, page) = listed_game_page(vec2(1280.0, 1600.0));
+    f.hosts.list[0].apps = Apps::NotLoaded;
+    f.settle();
+    for row in ["Controller", "Stream settings"] {
+        let at = last_text_at(&f, row);
+        let commands = f.click_at(at, egui::PointerButton::Primary);
+        f.settle();
+        let opens = |c: &Command| matches!(c, Command::AppSettings { .. });
+        assert!(!commands.iter().any(opens), "{row}");
+        assert_eq!(f.l.screen, page, "{row}");
+    }
+}
+
+/// The row's line says whose controller settings the game plays with; what is no controller setting
+/// does not count.
+#[test]
+fn a_games_controller_row_says_whose_settings_apply() {
+    use crate::config::{Overrides, Settings};
+    let set = |key: &str| {
+        let mut values = Overrides::default();
+        values.capture(&Settings::default(), &[key]);
+        values
+    };
+    let remapped = || {
+        let mut maps = crate::controller_layers::ScopeMaps::new();
+        maps.entry("pad".into()).or_default().set_button(
+            0,
+            Some(nightjar_policy::controller::map_layers::Target::To(0)),
+        );
+        maps
+    };
+    let mut f = home_with_games(1);
+    f.size = vec2(1280.0, 1600.0);
+    let pc = f.hosts.list[0].id;
+    f.l.go(Screen::Game {
+        host: pc,
+        app: 1000,
+    });
+    f.hosts.list[0].apps = Apps::Loaded(Arc::new(vec![nightjar_policy::http::App {
+        name: "Game 00".into(),
+        uuid: "install-0".into(),
+        ..game(1000)
+    }]));
+    let says = |f: &mut Frames, line: &str| {
+        f.settle();
+        // The whole line: the Stream settings row goes on after it.
+        assert!(shows(f, line), "{line}: {:?}", f.drawn);
+    };
+    says(&mut f, "Uses the default settings");
+    let profile = f.l.profiles.create("Couch", set("deadzone")).unwrap();
+    f.l.profiles.active = Some(profile);
+    says(&mut f, "From profile Couch");
+    f.l.profiles.active = None;
+    f.hosts.list[0].record.settings = Some(set("fps"));
+    says(&mut f, "Uses the default settings");
+    f.hosts.list[0].record.settings = Some(set("deadzone"));
+    says(&mut f, "Uses settings for this PC");
+    f.hosts.list[0].record.settings = None;
+    f.hosts.list[0].record.save_pc_maps(remapped());
+    says(&mut f, "Uses settings for this PC");
+    let record = &mut f.hosts.list[0].record;
+    record.save_app_settings("install-0", 1000, set("fps"));
+    says(&mut f, "Uses settings for this PC");
+    let record = &mut f.hosts.list[0].record;
+    record.save_app_settings("install-0", 1000, set("deadzone"));
+    says(&mut f, "Custom overrides for this game");
+    let record = &mut f.hosts.list[0].record;
+    record.save_app_settings("install-0", 1000, Overrides::default());
+    record.save_game_maps("install-0", 1000, remapped());
+    says(&mut f, "Custom overrides for this game");
 }
 
 #[test]

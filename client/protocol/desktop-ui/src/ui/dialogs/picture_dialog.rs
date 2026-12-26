@@ -133,6 +133,7 @@ impl Launcher {
     fn open_cover_key(&mut self, of: PictureOf) {
         let page = self.screen;
         self.open_settings();
+        self.settings_view.from_layered = false;
         self.settings_view.open_whole(en("Advanced"));
         self.restore_key = Some(settings::COVER_KEY_LINK.to_owned());
         self.picture_waits = Some((page, of));

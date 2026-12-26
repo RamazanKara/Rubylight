@@ -98,6 +98,17 @@ pub(in crate::ui) fn preset_section(section: &str) -> bool {
         })
 }
 
+/// The highest layer that sets anything of the Controller section, whose rows the page of a game's
+/// settings shows. Controller remaps are kept apart from these.
+pub(in crate::ui) fn controller_source(
+    profile: Option<&crate::config::Profile>,
+    pc: Option<&Overrides>,
+    game: Option<&Overrides>,
+) -> crate::config::Source {
+    let keys = SECTION_KEYS[section_index(en("Controller"))].concat();
+    crate::config::source(&keys, profile, pc, game)
+}
+
 /// What a preset sets, Android's `StreamPreset.apply` on the desktop's settings. The codec, HDR
 /// and 4:4:4 choices stay as they are.
 pub(in crate::ui) fn apply_preset(s: &mut Settings, preset: Preset) {

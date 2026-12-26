@@ -45,6 +45,24 @@ point() {
 	mv -T "$base/$1.next" "$base/$1"
 }
 
+# Takes the copy $1 into use and keeps the one before for `back`. That one waits as previous.next
+# until the switch is made: a run that is interrupted on the way loses neither.
+use() {
+	ln -sfn "$(readlink "$app")" "$base/previous.next"
+	point app "$1"
+	settle
+}
+
+# Finishes or forgets the switch that previous.next was made for.
+settle() {
+	[ -L "$base/previous.next" ] || return 0
+	if [ "$(readlink "$base/previous.next")" = "$(readlink "$app")" ]; then
+		rm "$base/previous.next"
+	else
+		mv -T "$base/previous.next" "$base/previous"
+	fi
+}
+
 update() {
 	new=$(mktemp -d "$base/copy.XXXXXX")
 	next=$new/lib/rubylight/rubylight-home
@@ -62,13 +80,15 @@ switch() {
 	new=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd -P)
 	version=$(sed 's/^[^ ]* //' "$new/lib/rubylight/package")
 	printf 'home %s\n' "$version" >"$new/lib/rubylight/package"
-	# The same version once more doesn't push out the one before.
-	if [ -e "$app" ] && ! grep -qx "home $version" "$app/lib/rubylight/package"; then
-		point previous "$(readlink "$app")"
-	fi
+	settle
 	# A PC that loses its power right after this starts from complete files.
 	sync -f "$new"
-	point app "${new##*/}"
+	# The same version once more doesn't push out the one before.
+	if [ -e "$app" ] && ! grep -qx "home $version" "$app/lib/rubylight/package"; then
+		use "${new##*/}"
+	else
+		point app "${new##*/}"
+	fi
 	register
 	for copy in "$base"/copy.*; do
 		case ${copy##*/} in
@@ -79,14 +99,18 @@ switch() {
 }
 
 back() {
-	[ -e "$base/previous" ] || stop 'There is no version before this one.'
-	now=$(readlink "$app")
-	point app "$(readlink "$base/previous")"
-	point previous "$now"
+	settle
+	# An update of an earlier version that was interrupted can have left both on the same copy.
+	if [ ! -e "$base/previous" ] || [ "$(readlink "$base/previous")" = "$(readlink "$app")" ]; then
+		stop 'There is no version before this one.'
+	fi
+	use "$(readlink "$base/previous")"
 	register
 	# After a version that kept failing, systemd wouldn't start any.
 	systemctl --user reset-failed rubylight.service || true
-	if systemctl --user --quiet is-enabled rubylight.service; then
+	# One that doesn't start with the desktop may run all the same.
+	if systemctl --user --quiet is-enabled rubylight.service ||
+		systemctl --user --quiet is-active rubylight.service; then
 		systemctl --user restart rubylight.service
 	fi
 	printf 'This is Rubylight %s again.\n' "$(sed 's/^home //' "$app/lib/rubylight/package")"

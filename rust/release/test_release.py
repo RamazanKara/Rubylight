@@ -1080,8 +1080,8 @@ class Signing(unittest.TestCase):
             (commands / 'bsdtar').symlink_to(shutil.which('tar'))
             env = {'HOME': str(home), 'PATH': f'{commands}:/usr/bin:/bin'}
 
-            def run(script, *arguments):
-                return subprocess.run([script, *arguments], env=env, capture_output=True, text=True)
+            def run(script, *arguments, **more):
+                return subprocess.run([script, *arguments], env=env | more, capture_output=True, text=True)
 
             def package(version):
                 tree = pathlib.Path(folder) / version / 'usr'
@@ -1121,15 +1121,46 @@ class Signing(unittest.TestCase):
             self.assertEqual(len(list(base.glob('copy.*'))), 2)
             # A package that can't be unpacked, as on a full disk, changes nothing and leaves nothing.
             whole = newer.read_bytes()
-            for size in (len(whole) // 3, 3000):
+            # Cut inside a file: between two, GNU tar takes it for the end.
+            for size in (whole.index(b'[Desktop Entry]') + 20, 3000):
                 newer.write_bytes(whole[:size])
                 broken = run(command, 'update', newer)
                 self.assertNotEqual(broken.returncode, 0)
                 self.assertIn('Check the free space', broken.stderr)
                 self.assertEqual(marker.read_text(), 'home 9.2.0\n')
                 self.assertEqual(len(list(base.glob('copy.*'))), 2)
-            self.assertEqual(run(command, 'back').returncode, 0)
-            self.assertEqual(marker.read_text(), 'home 9.1.0\n')
+            # The host restarts into the version before if it runs or starts with the desktop, and
+            # whether it does the latter stays as it was.
+            calls = pathlib.Path(folder) / 'calls'
+            (commands / 'systemctl').write_text(
+                f'#!/bin/sh\necho "$*" >>{calls}\ncase "$*" in *is-*) case " $STATES " in *" ${{3#is-}} "*) ;; *) exit 1 ;; esac ;; esac\n')
+            current, older = '9.2.0', '9.1.0'
+            for states in ('enabled active', 'enabled', 'active', ''):
+                calls.write_text('')
+                self.assertEqual(run(command, 'back', STATES=states).returncode, 0)
+                current, older = older, current
+                self.assertEqual(marker.read_text(), f'home {current}\n')
+                self.assertEqual('restart rubylight.service' in calls.read_text(), states != '', states)
+                self.assertNotRegex(calls.read_text(), ' (enable|disable|start|stop) ')
+            # An update that is interrupted after any of its steps costs no version to return to.
+            for name in ('ln', 'mv', 'sync'):
+                (commands / name).write_text(
+                    f'#!/bin/sh\n{shutil.which(name)} "$@" || exit\n[ -n "$STOP_AFTER" ] || exit 0\n'
+                    f'echo >>{calls}\n[ "$(wc -l <{calls})" != "$STOP_AFTER" ] || kill -9 "$PPID"\n')
+                (commands / name).chmod(0o755)
+            for step in range(1, 40):
+                (commands / 'systemctl').write_text('#!/bin/sh\n')
+                calls.write_text('')
+                newest = f'9.3.{step}'
+                finished = run(command, 'update', package(newest), STOP_AFTER=str(step)).returncode == 0
+                switched = marker.read_text() == f'home {newest}\n'
+                self.assertTrue(switched or marker.read_text() == f'home {current}\n', step)
+                self.assertEqual(run(command, 'back').returncode, 0, step)
+                current, older = (current, newest) if switched else (older, current)
+                self.assertEqual(marker.read_text(), f'home {current}\n', step)
+                if finished:
+                    break
+            self.assertTrue(finished and step > 5)
             (home / '.config/rubylight').mkdir(parents=True)
             self.assertEqual(run(command, 'remove').returncode, 0)
             left = [path.relative_to(home) for path in home.rglob('*') if not path.is_dir() or path.is_symlink()]

@@ -1,0 +1,1 @@
+- **Windows privacy curtain.** Changing a monitor’s resolution or position during a stream could leave part of the desktop visible. The curtain now follows the new layout.

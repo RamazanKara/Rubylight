@@ -21,7 +21,11 @@ use butterpollo_session::privacy_curtain::{
 use std::{
     ffi::c_void,
     mem::size_of,
-    sync::{Arc, mpsc},
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+        mpsc,
+    },
     thread,
     time::Duration,
 };
@@ -48,9 +52,9 @@ use windows::{
                 PM_REMOVE, PeekMessageW, QS_ALLINPUT, RegisterClassW, SW_SHOWNOACTIVATE,
                 SWP_NOACTIVATE, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetTimer,
                 SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-                WDA_EXCLUDEFROMCAPTURE, WM_ERASEBKGND, WM_HOTKEY, WM_NCHITTEST, WM_PAINT, WM_QUIT,
-                WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-                WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+                WDA_EXCLUDEFROMCAPTURE, WM_DISPLAYCHANGE, WM_ERASEBKGND, WM_HOTKEY, WM_NCHITTEST,
+                WM_PAINT, WM_QUIT, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
             },
         },
     },
@@ -146,7 +150,7 @@ struct PaintState {
 /// window before returning.
 pub struct CurtainHandle {
     shutdown: Option<Arc<ShutdownEvent>>,
-    monitors_covered: u32,
+    monitors_covered: Arc<AtomicU32>,
     worker: Option<thread::JoinHandle<()>>,
 }
 
@@ -169,7 +173,7 @@ pub(crate) fn desktop_is_switched(start: Option<&str>, current: Option<&str>) ->
 impl CurtainHandle {
     /// Number of physical monitors currently covered by this curtain handle.
     pub fn monitors_covered(&self) -> u32 {
-        self.monitors_covered
+        self.monitors_covered.load(Ordering::Relaxed)
     }
 
     /// Raise privacy curtains over all eligible physical monitors.
@@ -194,14 +198,14 @@ impl CurtainHandle {
         if targets.is_empty() {
             return Ok(Self {
                 shutdown: None,
-                monitors_covered: 0,
+                monitors_covered: Default::default(),
                 worker: None,
             });
         }
 
         let shutdown = Arc::new(ShutdownEvent::new()?);
         let worker_shutdown = Arc::clone(&shutdown);
-        let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<u32, String>>(1);
+        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let paint_state = Arc::new(PaintState {
             mode: spec.mode,
             poster: spec.poster,
@@ -222,15 +226,11 @@ impl CurtainHandle {
             .context("starting privacy curtain thread")?;
 
         match ready_rx.recv_timeout(STARTUP_TIMEOUT) {
-            Ok(Ok(monitors_covered)) => Ok(Self {
+            Ok(monitors_covered) => Ok(Self {
                 shutdown: Some(shutdown),
                 monitors_covered,
                 worker: Some(worker),
             }),
-            Ok(Err(message)) => {
-                let _ = worker.join();
-                anyhow::bail!("{message}");
-            }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 // The curtain thread never reported in. It may only be slow,
                 // in which case it will still paint its windows once it gets
@@ -286,30 +286,71 @@ impl Drop for CurtainHandle {
 
 /// Enumerate active Windows monitors with desktop coordinates and virtual-display flags.
 pub fn current_monitor_rects() -> Result<Vec<MonitorRect>> {
-    crate::desktop::on_input_desktop(|| {
-        let monitors = crate::display::basic_monitors()?;
-        Ok(monitors
-            .into_iter()
-            .filter_map(|monitor| {
-                let mode = crate::display::mode(&monitor.display_name).ok()?;
-                if mode.dmPelsWidth == 0 || mode.dmPelsHeight == 0 {
-                    return None;
-                }
-                // SAFETY: `mode` is a display DEVMODEW whose union holds `dmPosition`.
-                let position = unsafe { mode.Anonymous1.Anonymous2.dmPosition };
-                let is_virtual = monitor.is_rubylight();
-                Some(MonitorRect {
-                    device_id: monitor.device_id,
-                    display_name: monitor.display_name,
-                    x: position.x,
-                    y: position.y,
-                    width: mode.dmPelsWidth,
-                    height: mode.dmPelsHeight,
-                    is_virtual,
-                })
+    crate::desktop::on_input_desktop(|| monitor_rects(&[]))
+}
+
+fn monitor_rects(previous: &[(HWND, MonitorRect)]) -> Result<Vec<MonitorRect>> {
+    let monitors = crate::display::basic_monitors()?;
+    Ok(monitors
+        .into_iter()
+        .filter_map(|monitor| {
+            let Some(mode) = crate::display::mode(&monitor.display_name)
+                .ok()
+                .filter(|mode| mode.dmPelsWidth > 0 && mode.dmPelsHeight > 0)
+            else {
+                // A mode change can briefly leave an active monitor without
+                // a readable size. Keep its curtain until the next check.
+                return previous
+                    .iter()
+                    .find(|(_, old)| {
+                        !monitor.is_rubylight()
+                            && old.device_id == monitor.device_id
+                            && old.display_name == monitor.display_name
+                    })
+                    .map(|(_, old)| old.clone());
+            };
+            // SAFETY: `mode` is a display DEVMODEW whose union holds `dmPosition`.
+            let position = unsafe { mode.Anonymous1.Anonymous2.dmPosition };
+            let is_virtual = monitor.is_rubylight();
+            Some(MonitorRect {
+                device_id: monitor.device_id,
+                display_name: monitor.display_name,
+                x: position.x,
+                y: position.y,
+                width: mode.dmPelsWidth,
+                height: mode.dmPelsHeight,
+                is_virtual,
             })
-            .collect())
-    })
+        })
+        .collect())
+}
+
+thread_local! {
+    // Windows sends the change to every popup. Read the new layout once, outside the callback.
+    static DISPLAY_CHANGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn arrange<T>(
+    windows: &mut Vec<(T, MonitorRect)>,
+    targets: Vec<MonitorRect>,
+    mut create: impl FnMut(&MonitorRect) -> Option<T>,
+    mut close: impl FnMut(T),
+) {
+    let mut previous = std::mem::take(windows);
+    for monitor in targets {
+        let existing = previous.iter().position(|(_, old)| {
+            old.device_id == monitor.device_id && old.display_name == monitor.display_name
+        });
+        if let Some(window) = existing
+            .map(|i| previous.swap_remove(i).0)
+            .or_else(|| create(&monitor))
+        {
+            windows.push((window, monitor));
+        }
+    }
+    for (window, _) in previous {
+        close(window);
+    }
 }
 
 fn run_curtain_thread(
@@ -317,7 +358,7 @@ fn run_curtain_thread(
     captured_output: Option<String>,
     paint_state: Arc<PaintState>,
     shutdown: Arc<ShutdownEvent>,
-    ready_tx: mpsc::SyncSender<Result<u32, String>>,
+    ready_tx: mpsc::SyncSender<Arc<AtomicU32>>,
     on_emergency_dismiss: impl Fn(),
 ) {
     // Atomically verify the active input desktop is `"Default"` and attach this
@@ -327,7 +368,7 @@ fn run_curtain_thread(
         tracing::info!(
             "non-default, secure, or unattachable input desktop active; refusing to raise privacy curtain"
         );
-        let _ = ready_tx.send(Ok(0));
+        let _ = ready_tx.send(Default::default());
         return;
     };
 
@@ -367,7 +408,7 @@ fn run_curtain_thread(
         let state_ptr = Arc::as_ptr(&paint_state) as isize;
         let mut windows: Vec<(HWND, MonitorRect)> = Vec::with_capacity(targets.len());
 
-        for monitor in targets {
+        let create = |monitor: &MonitorRect| {
             let Ok(hwnd) = CreateWindowExW(
                 ex_style,
                 class_name,
@@ -386,7 +427,7 @@ fn run_curtain_thread(
                     display = %monitor.display_name,
                     "failed to create privacy curtain window"
                 );
-                continue;
+                return None;
             };
             let _ = SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr);
             let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
@@ -403,7 +444,7 @@ fn run_curtain_thread(
                         "SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE) failed on captured or unknown display; skipping curtain to avoid blacking out the stream"
                     );
                     let _ = DestroyWindow(hwnd);
-                    continue;
+                    return None;
                 }
                 tracing::debug!(
                     %error,
@@ -422,20 +463,27 @@ fn run_curtain_thread(
                 monitor.height as i32,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
-            windows.push((hwnd, monitor));
-        }
+            Some(hwnd)
+        };
+        let close = |hwnd| {
+            let _ = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            let _ = DestroyWindow(hwnd);
+        };
+        arrange(&mut windows, targets, create, close);
 
         let covered = windows.len() as u32;
         if covered == 0 {
             if hotkey_ok {
                 let _ = UnregisterHotKey(None, EMERGENCY_HOTKEY_ID);
             }
-            let _ = ready_tx.send(Ok(0));
+            let _ = ready_tx.send(Default::default());
             return;
         }
 
+        let count = Arc::new(AtomicU32::new(covered));
+        let exclude = supports_exclude_from_capture(crate::display::windows_build());
         let timer_id = SetTimer(None, 0, DESKTOP_CHECK_INTERVAL_MS, None);
-        let _ = ready_tx.send(Ok(covered));
+        let _ = ready_tx.send(count.clone());
 
         let mut dismissed_locally = false;
         // Drain queued messages (including initial WM_PAINT from ShowWindow)
@@ -446,6 +494,7 @@ fn run_curtain_thread(
             if WaitForSingleObject(shutdown.0, 0) == WAIT_OBJECT_0 {
                 break;
             }
+            let mut check = false;
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).0 != 0 {
                 if msg.message == WM_QUIT {
                     break 'message_loop;
@@ -466,25 +515,37 @@ fn run_curtain_thread(
                         dismissed_locally = true;
                         break 'message_loop;
                     }
-                    // Re-assert topmost z-order without stealing focus, keeping each HWND paired
-                    // with its own monitor geometry.
-                    for (hwnd, monitor) in &windows {
-                        let _ = SetWindowPos(
-                            *hwnd,
-                            Some(HWND_TOPMOST),
-                            monitor.x,
-                            monitor.y,
-                            monitor.width as i32,
-                            monitor.height as i32,
-                            SWP_NOACTIVATE,
-                        );
-                    }
+                    check = true;
                     continue;
                 }
                 let _ = DispatchMessageW(&msg);
             }
             if dismissed_locally {
                 break;
+            }
+            let changed = DISPLAY_CHANGED.replace(false);
+            if changed || check {
+                // A monitor can move or grow without a new stream. The timer also
+                // catches missed broadcasts and retries while Windows changes modes.
+                if let Ok(monitors) = monitor_rects(&windows) {
+                    let targets =
+                        select_target_monitors(&monitors, captured_output.as_deref(), exclude);
+                    arrange(&mut windows, targets, create, close);
+                    count.store(windows.len() as u32, Ordering::Relaxed);
+                }
+                for (hwnd, monitor) in &windows {
+                    let _ = SetWindowPos(
+                        *hwnd,
+                        Some(HWND_TOPMOST),
+                        monitor.x,
+                        monitor.y,
+                        monitor.width as i32,
+                        monitor.height as i32,
+                        SWP_NOACTIVATE,
+                    );
+                }
+                // New popups may already have paint messages waiting.
+                continue;
             }
             let waited =
                 MsgWaitForMultipleObjects(Some(&[shutdown.0]), false, INFINITE, QS_ALLINPUT);
@@ -500,9 +561,9 @@ fn run_curtain_thread(
         if timer_id != 0 {
             let _ = KillTimer(None, timer_id);
         }
+        count.store(0, Ordering::Relaxed);
         for (hwnd, _) in windows {
-            let _ = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-            let _ = DestroyWindow(hwnd);
+            close(hwnd);
         }
         if hotkey_ok {
             let _ = UnregisterHotKey(None, EMERGENCY_HOTKEY_ID);
@@ -523,6 +584,10 @@ unsafe extern "system" fn curtain_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
+        WM_DISPLAYCHANGE => {
+            DISPLAY_CHANGED.set(true);
+            LRESULT(0)
+        }
         WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
@@ -639,6 +704,35 @@ mod tests {
         assert_eq!(aspect_fit_rect(1920, 1080, 1000, 2000), (690, 0, 540, 1080));
         // Ultrawide 2000x500 into 1920x1080 -> 1920x480 centered at y=300.
         assert_eq!(aspect_fit_rect(1920, 1080, 2000, 500), (0, 300, 1920, 480));
+    }
+
+    #[test]
+    fn curtains_follow_a_larger_moved_screen_and_replace_only_departed_monitors() {
+        let screen = |name: &str| MonitorRect {
+            device_id: name.into(),
+            display_name: name.into(),
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+            is_virtual: false,
+        };
+        let mut windows = vec![(1, screen("one")), (2, screen("two"))];
+        let moved = MonitorRect {
+            x: -3840,
+            width: 3840,
+            height: 2160,
+            ..screen("two")
+        };
+        let mut closed = Vec::new();
+        arrange(
+            &mut windows,
+            vec![moved.clone(), screen("three")],
+            |_| Some(3),
+            |id| closed.push(id),
+        );
+        assert_eq!(windows, [(2, moved), (3, screen("three"))]);
+        assert_eq!(closed, [1]);
     }
 
     #[test]

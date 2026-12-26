@@ -4795,6 +4795,7 @@
 "The clip could not be written to the clips folder. Check that the folder exists and its drive is connected.": "Klip, klipler klasörüne yazılamadı. Klasörün var olduğunu ve sürücüsünün bağlı olduğunu kontrol edin.",
 "The clip saved {createdUnixMs} is deleted from this PC. This cannot be undone.": "Şu tarihte kaydedilen klip bu bilgisayardan silinir: {createdUnixMs}. Bu geri alınamaz.",
 "The clip was not saved: {failure}": "Klip kaydedilmedi: {failure}",
+"The clipboard changed or is unavailable.": "Pano içeriği değişti veya panoya erişilemiyor.",
 "The clips folder could not be opened on the PC's desktop: {e}": "Klipler klasörü bilgisayarın masaüstünde açılamadı: {e}",
 "The clips folder could not be written. Check the folder in Rubylight's settings.": "Klipler klasörüne yazılamadı. Rubylight ayarlarında klasörü kontrol edin.",
 "The co-op handlers didn’t load": "Co-op işleyicileri yüklenemedi",

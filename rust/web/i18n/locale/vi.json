@@ -4713,6 +4713,7 @@
 "The clip could not be written to the clips folder. Check that the folder exists and its drive is connected.": "Không ghi được clip vào thư mục clip. Hãy kiểm tra xem thư mục có tồn tại và ổ đĩa đã được kết nối chưa.",
 "The clip saved {createdUnixMs} is deleted from this PC. This cannot be undone.": "Clip lưu {createdUnixMs} sẽ bị xóa khỏi PC này. Không thể hoàn tác.",
 "The clip was not saved: {failure}": "Không lưu được clip: {failure}",
+"The clipboard changed or is unavailable.": "Nội dung bảng nhớ tạm đã thay đổi hoặc bảng nhớ tạm không khả dụng.",
 "The clips folder could not be opened on the PC's desktop: {e}": "Không mở được thư mục clip trên màn hình của PC: {e}",
 "The clips folder could not be written. Check the folder in Rubylight's settings.": "Không ghi được vào thư mục clip. Hãy kiểm tra thư mục trong cài đặt của Rubylight.",
 "The co-op handlers didn’t load": "Các handler co-op không được nạp",

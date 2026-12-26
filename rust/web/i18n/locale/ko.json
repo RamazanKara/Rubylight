@@ -4717,6 +4717,7 @@
 "The clip could not be written to the clips folder. Check that the folder exists and its drive is connected.": "클립 폴더에 클립을 쓸 수 없습니다. 폴더가 있고 드라이브가 연결되어 있는지 확인하세요.",
 "The clip saved {createdUnixMs} is deleted from this PC. This cannot be undone.": "{createdUnixMs}에 저장한 클립이 이 PC에서 삭제됩니다. 이 작업은 되돌릴 수 없습니다.",
 "The clip was not saved: {failure}": "클립을 저장하지 못했습니다: {failure}",
+"The clipboard changed or is unavailable.": "클립보드 내용이 변경되었거나 클립보드를 사용할 수 없습니다.",
 "The clips folder could not be opened on the PC's desktop: {e}": "PC 데스크톱에서 클립 폴더를 열 수 없습니다: {e}",
 "The clips folder could not be written. Check the folder in Rubylight's settings.": "클립 폴더에 쓸 수 없습니다. Rubylight 설정에서 폴더를 확인하세요.",
 "The co-op handlers didn’t load": "협동 플레이 핸들러를 불러오지 못했습니다",

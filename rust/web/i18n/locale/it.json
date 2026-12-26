@@ -4688,6 +4688,7 @@
 "The clip could not be written to the clips folder. Check that the folder exists and its drive is connected.": "Impossibile scrivere la clip nella cartella delle clip. Controlla che la cartella esista e che la sua unità sia collegata.",
 "The clip saved {createdUnixMs} is deleted from this PC. This cannot be undone.": "La clip salvata {createdUnixMs} verrà eliminata da questo PC. Non è possibile annullare questa operazione.",
 "The clip was not saved: {failure}": "La clip non è stata salvata: {failure}",
+"The clipboard changed or is unavailable.": "Il contenuto degli appunti è cambiato o non è disponibile.",
 "The clips folder could not be opened on the PC's desktop: {e}": "Impossibile aprire la cartella delle clip sul desktop del PC: {e}",
 "The clips folder could not be written. Check the folder in Rubylight's settings.": "Impossibile scrivere nella cartella delle clip. Controlla la cartella nelle impostazioni di Rubylight.",
 "The co-op handlers didn’t load": "I profili di gioco co-op non sono stati caricati",

@@ -4705,6 +4705,7 @@
 "The clip could not be written to the clips folder. Check that the folder exists and its drive is connected.": "Le clip n’a pas pu être écrit dans le dossier des clips. Vérifiez que le dossier existe et que son lecteur est connecté.",
 "The clip saved {createdUnixMs} is deleted from this PC. This cannot be undone.": "Le clip enregistré le {createdUnixMs} est supprimé de ce PC. Cette action est irréversible.",
 "The clip was not saved: {failure}": "Le clip n’a pas été enregistré : {failure}",
+"The clipboard changed or is unavailable.": "Le contenu du presse-papiers a changé ou le presse-papiers est indisponible.",
 "The clips folder could not be opened on the PC's desktop: {e}": "Le dossier des clips n’a pas pu être ouvert sur le bureau du PC : {e}",
 "The clips folder could not be written. Check the folder in Rubylight's settings.": "Impossible d’écrire dans le dossier des clips. Vérifiez le dossier dans les paramètres de Rubylight.",
 "The co-op handlers didn’t load": "Impossible de charger les gestionnaires de coop",

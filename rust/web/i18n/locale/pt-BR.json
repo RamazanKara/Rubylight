@@ -4710,6 +4710,7 @@
 "The clip could not be written to the clips folder. Check that the folder exists and its drive is connected.": "Não foi possível gravar o clipe na pasta de clipes. Verifique se a pasta existe e se a unidade dela está conectada.",
 "The clip saved {createdUnixMs} is deleted from this PC. This cannot be undone.": "O clipe salvo {createdUnixMs} é excluído deste PC. Isso não pode ser desfeito.",
 "The clip was not saved: {failure}": "O clipe não foi salvo: {failure}",
+"The clipboard changed or is unavailable.": "O conteúdo da área de transferência mudou ou não está disponível.",
 "The clips folder could not be opened on the PC's desktop: {e}": "Não foi possível abrir a pasta de clipes na área de trabalho do PC: {e}",
 "The clips folder could not be written. Check the folder in Rubylight's settings.": "Não foi possível gravar na pasta de clipes. Verifique a pasta nas configurações do Rubylight.",
 "The co-op handlers didn’t load": "Os handlers de co-op não carregaram",

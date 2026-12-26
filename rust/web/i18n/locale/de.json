@@ -4693,6 +4693,7 @@
 "The clip could not be written to the clips folder. Check that the folder exists and its drive is connected.": "Der Clip konnte nicht in den Clip-Ordner geschrieben werden. Prüfe, ob der Ordner existiert und sein Laufwerk verbunden ist.",
 "The clip saved {createdUnixMs} is deleted from this PC. This cannot be undone.": "Der Clip vom {createdUnixMs} wird von diesem PC gelöscht. Das lässt sich nicht rückgängig machen.",
 "The clip was not saved: {failure}": "Der Clip wurde nicht gespeichert: {failure}",
+"The clipboard changed or is unavailable.": "Die Zwischenablage hat sich geändert oder ist nicht verfügbar.",
 "The clips folder could not be opened on the PC's desktop: {e}": "Der Clip-Ordner ließ sich auf dem Desktop des PCs nicht öffnen: {e}",
 "The clips folder could not be written. Check the folder in Rubylight's settings.": "In den Clip-Ordner konnte nicht geschrieben werden. Prüfe den Ordner in den Einstellungen von Rubylight.",
 "The co-op handlers didn’t load": "Die Koop-Handler wurden nicht geladen",

@@ -4713,6 +4713,7 @@
 "The clip could not be written to the clips folder. Check that the folder exists and its drive is connected.": "No se pudo escribir el clip en la carpeta de clips. Comprueba que la carpeta exista y que su unidad esté conectada.",
 "The clip saved {createdUnixMs} is deleted from this PC. This cannot be undone.": "El clip guardado {createdUnixMs} se elimina de este PC. No se puede deshacer.",
 "The clip was not saved: {failure}": "No se guardó el clip: {failure}",
+"The clipboard changed or is unavailable.": "El portapapeles ha cambiado o no está disponible.",
 "The clips folder could not be opened on the PC's desktop: {e}": "No se pudo abrir la carpeta de clips en el escritorio del PC: {e}",
 "The clips folder could not be written. Check the folder in Rubylight's settings.": "No se pudo escribir en la carpeta de clips. Revisa la carpeta en los ajustes de Rubylight.",
 "The co-op handlers didn’t load": "No se cargaron los handlers cooperativos",

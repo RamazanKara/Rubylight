@@ -4736,6 +4736,7 @@
 "The clip could not be written to the clips folder. Check that the folder exists and its drive is connected.": "Не удалось записать клип в папку клипов. Проверьте, что папка существует и её диск подключён.",
 "The clip saved {createdUnixMs} is deleted from this PC. This cannot be undone.": "Клип, сохранённый {createdUnixMs}, будет удалён с этого ПК. Отменить это нельзя.",
 "The clip was not saved: {failure}": "Клип не сохранён: {failure}",
+"The clipboard changed or is unavailable.": "Содержимое буфера обмена изменилось или буфер обмена недоступен.",
 "The clips folder could not be opened on the PC's desktop: {e}": "Не удалось открыть папку клипов на рабочем столе ПК: {e}",
 "The clips folder could not be written. Check the folder in Rubylight's settings.": "Не удалось записать в папку клипов. Проверьте папку в настройках Rubylight.",
 "The co-op handlers didn’t load": "Обработчики кооператива не загрузились",

@@ -4725,6 +4725,7 @@
 "The clip could not be written to the clips folder. Check that the folder exists and its drive is connected.": "クリップをクリップフォルダーに書き込めませんでした。フォルダーが存在し、ドライブが接続されているか確認してください。",
 "The clip saved {createdUnixMs} is deleted from this PC. This cannot be undone.": "{createdUnixMs} に保存したクリップを、この PC から削除します。この操作は元に戻せません。",
 "The clip was not saved: {failure}": "クリップを保存できませんでした: {failure}",
+"The clipboard changed or is unavailable.": "クリップボードの内容が変更されたか、クリップボードを使用できません。",
 "The clips folder could not be opened on the PC's desktop: {e}": "PC のデスクトップでクリップフォルダーを開けませんでした: {e}",
 "The clips folder could not be written. Check the folder in Rubylight's settings.": "クリップフォルダーに書き込めませんでした。Rubylight の設定でフォルダーを確認してください。",
 "The co-op handlers didn’t load": "協力プレイのハンドラーを読み込めませんでした",

@@ -4712,6 +4712,7 @@
 "The clip could not be written to the clips folder. Check that the folder exists and its drive is connected.": "Nie udało się zapisać klipu w folderze klipów. Sprawdź, czy folder istnieje i czy jego dysk jest podłączony.",
 "The clip saved {createdUnixMs} is deleted from this PC. This cannot be undone.": "Klip zapisany {createdUnixMs} zostanie usunięty z tego komputera. Tej operacji nie można cofnąć.",
 "The clip was not saved: {failure}": "Nie zapisano klipu: {failure}",
+"The clipboard changed or is unavailable.": "Zawartość schowka zmieniła się lub schowek jest niedostępny.",
 "The clips folder could not be opened on the PC's desktop: {e}": "Nie udało się otworzyć folderu klipów na pulpicie komputera: {e}",
 "The clips folder could not be written. Check the folder in Rubylight's settings.": "Nie udało się zapisać w folderze klipów. Sprawdź folder w ustawieniach Rubylight.",
 "The co-op handlers didn’t load": "Nie wczytano plików obsługi co-op",

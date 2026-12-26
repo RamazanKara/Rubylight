@@ -4725,6 +4725,7 @@
 "The clip could not be written to the clips folder. Check that the folder exists and its drive is connected.": "无法将片段写入片段文件夹。请检查该文件夹是否存在，以及其所在磁盘是否已连接。",
 "The clip saved {createdUnixMs} is deleted from this PC. This cannot be undone.": "{createdUnixMs} 保存的片段将从此电脑中删除。此操作无法撤销。",
 "The clip was not saved: {failure}": "片段未保存：{failure}",
+"The clipboard changed or is unavailable.": "剪贴板内容已更改或剪贴板不可用。",
 "The clips folder could not be opened on the PC's desktop: {e}": "无法在电脑桌面上打开片段文件夹：{e}",
 "The clips folder could not be written. Check the folder in Rubylight's settings.": "无法写入片段文件夹。请在 Rubylight 设置中检查该文件夹。",
 "The co-op handlers didn’t load": "合作处理程序未能加载",

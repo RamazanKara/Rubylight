@@ -13,7 +13,7 @@
 use super::{
     drivers::{
         DriverStepOutcome, display_step_outcome, driver_lock, gamepad_step_outcome,
-        limit_usb_driver, turned_off_text,
+        limit_usb_driver, tell_restart, turned_off_text,
     },
     probe, profile,
     side_by_side::{ensure_idle_positive, serverinfo},
@@ -344,18 +344,19 @@ pub(crate) fn repair_drivers_in(
         ));
         return Ok(DriverRepair::default());
     }
-    let repaired = run_repair_steps(
-        &path,
-        &due,
-        record,
-        version,
-        now,
-        |driver, notes| match driver {
+    let repaired = run_repair_steps(&path, &due, record, version, now, |driver, notes| {
+        let outcome = match driver {
             Driver::Display => display_step_outcome(install, progress, notes),
             Driver::Gamepad => gamepad_step_outcome(install, progress, notes),
-        },
-    );
-    limit_after(run, repaired, limit_usb_driver)
+        };
+        tell_restart(outcome.restart);
+        outcome
+    });
+    limit_after(run, repaired, || {
+        let restart = limit_usb_driver();
+        tell_restart(restart);
+        restart
+    })
 }
 
 /// What a repair `repaired`, once `--repair` has limited the USB driver too, also after a driver

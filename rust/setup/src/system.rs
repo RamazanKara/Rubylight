@@ -17,7 +17,7 @@ pub(crate) use pending_renames::{prune_pending_rename_words, rename_aside_for_de
 pub use pending_renames::{prune_pending_renames, remove_file_later};
 pub use registry::{
     Value, delete_empty_keys, delete_key, delete_value, registry_dword, registry_string,
-    registry_string_view, save_key, subkeys, values, write_key,
+    registry_string_view, save_key, subkeys, values, write_key, write_key_until_restart,
 };
 pub(crate) use security::ScopedPrivileges;
 #[cfg(test)]

@@ -3727,6 +3727,7 @@
 "Restart Windows if setup asked for it, or run Rubylight's setup again to reinstall the driver.": "Reinicia Windows si la instalación lo pidió, o vuelve a ejecutar la instalación de Rubylight para reinstalar el controlador.",
 "Restart Windows to finish activating the USB/IP virtual controller.": "Reinicia Windows para terminar de activar el controlador virtual USB/IP.",
 "Restart Windows to finish installing the USB driver": "Reinicia Windows para terminar de instalar el controlador USB",
+"Restart Windows to finish setting up the drivers of Rubylight {version}. Until then, the virtual display or controllers may not work.": "Reinicia Windows para terminar de instalar los controladores de Rubylight {version}. Hasta entonces, puede que la pantalla virtual o los mandos no funcionen.",
 "Restart Windows to finish setup": "Reinicia Windows para terminar la configuración",
 "Restart and shut down PC: from this device while nothing is running": "Reiniciar y apagar PC: desde este dispositivo mientras no haya nada en ejecución",
 "Restart ends streams and applies settings that need it. Quit stops Rubylight until it is started again.": "Reiniciar termina las transmisiones y aplica los ajustes que lo necesitan. Cerrar detiene Rubylight hasta que se vuelva a iniciar.",

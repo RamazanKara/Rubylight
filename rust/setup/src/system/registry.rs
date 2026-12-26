@@ -235,6 +235,19 @@ pub enum Value<'a> {
     Number(u32),
 }
 pub fn write_key(root: HKEY, path: &str, values: &[(&str, Value)]) -> Result<()> {
+    write_key_as(root, path, values, REG_OPTION_NON_VOLATILE)
+}
+/// [`write_key`] for a key that Windows keeps only until it restarts. Hibernating, as shutting down
+/// with fast startup does, is no restart.
+pub fn write_key_until_restart(root: HKEY, path: &str, values: &[(&str, Value)]) -> Result<()> {
+    write_key_as(root, path, values, REG_OPTION_VOLATILE)
+}
+fn write_key_as(
+    root: HKEY,
+    path: &str,
+    values: &[(&str, Value)],
+    kept: REG_OPEN_CREATE_OPTIONS,
+) -> Result<()> {
     let path = wide(path);
     let mut key = HKEY::default();
     // SAFETY: `path` is NUL-terminated UTF-16, `key` is a valid out-pointer and each value buffer outlives its write.
@@ -244,7 +257,7 @@ pub fn write_key(root: HKEY, path: &str, values: &[(&str, Value)]) -> Result<()>
             PCWSTR(path.as_ptr()),
             None,
             PCWSTR::null(),
-            REG_OPTION_NON_VOLATILE,
+            kept,
             KEY_WRITE | KEY_WOW64_64KEY,
             None,
             &mut key,

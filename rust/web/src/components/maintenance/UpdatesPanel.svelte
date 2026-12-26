@@ -131,6 +131,7 @@
           {:else}The last update did not report that it finished. If Installed above still shows the old version, install it again.{/if}
         </p>
       {/if}
+      {#if updates.restart}<p class="notice warn" role="status">{updates.restart}</p>{/if}
       {#if updates.phase === 'failed' || lastInstall?.error}
         <p class="muted">If it keeps failing, <a href="/help" use:link>get the support bundle from Help</a> and attach it to a bug report.</p>
       {/if}

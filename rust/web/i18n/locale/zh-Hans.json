@@ -3738,6 +3738,7 @@
 "Restart Windows if setup asked for it, or run Rubylight's setup again to reinstall the driver.": "如果安装程序要求重启，请重启 Windows，或重新运行 Rubylight 安装程序以重新安装驱动程序。",
 "Restart Windows to finish activating the USB/IP virtual controller.": "请重启 Windows 以完成 USB/IP 虚拟控制器的启用。",
 "Restart Windows to finish installing the USB driver": "请重启 Windows 以完成 USB 驱动程序的安装",
+"Restart Windows to finish setting up the drivers of Rubylight {version}. Until then, the virtual display or controllers may not work.": "请重启 Windows 以完成 Rubylight {version} 驱动程序的设置。在此之前，虚拟显示器或控制器可能无法正常工作。",
 "Restart Windows to finish setup": "请重启 Windows 以完成设置",
 "Restart and shut down PC: from this device while nothing is running": "重启和关闭电脑：没有任何内容运行时，允许从此设备执行",
 "Restart ends streams and applies settings that need it. Quit stops Rubylight until it is started again.": "“重启”会结束串流，并应用需要重启的设置。“退出”会停止 Rubylight，直到再次启动它。",

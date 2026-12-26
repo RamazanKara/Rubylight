@@ -3730,6 +3730,7 @@
 "Restart Windows if setup asked for it, or run Rubylight's setup again to reinstall the driver.": "Hãy khởi động lại Windows nếu trình cài đặt yêu cầu, hoặc chạy lại trình cài đặt của Rubylight để cài lại trình điều khiển.",
 "Restart Windows to finish activating the USB/IP virtual controller.": "Khởi động lại Windows để kích hoạt xong bộ điều khiển USB/IP ảo.",
 "Restart Windows to finish installing the USB driver": "Khởi động lại Windows để cài xong trình điều khiển USB",
+"Restart Windows to finish setting up the drivers of Rubylight {version}. Until then, the virtual display or controllers may not work.": "Khởi động lại Windows để hoàn tất thiết lập trình điều khiển Rubylight {version}. Trước đó, màn hình ảo hoặc tay cầm có thể không hoạt động.",
 "Restart Windows to finish setup": "Khởi động lại Windows để hoàn tất thiết lập",
 "Restart and shut down PC: from this device while nothing is running": "Khởi động lại và tắt PC: từ thiết bị này khi không có gì đang chạy",
 "Restart ends streams and applies settings that need it. Quit stops Rubylight until it is started again.": "“Khởi động lại” kết thúc các stream và áp dụng những cài đặt cần khởi động lại. “Thoát” dừng Rubylight cho đến khi được khởi động lại.",

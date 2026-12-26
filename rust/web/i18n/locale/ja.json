@@ -3736,6 +3736,7 @@
 "Restart Windows if setup asked for it, or run Rubylight's setup again to reinstall the driver.": "セットアップで求められていた場合は Windows を再起動するか、Rubylight のセットアップをもう一度実行してドライバーをインストールし直してください。",
 "Restart Windows to finish activating the USB/IP virtual controller.": "USB/IP の仮想コントローラーを有効にするには、Windows を再起動してください。",
 "Restart Windows to finish installing the USB driver": "USB ドライバーのインストールを完了するには、Windows を再起動してください",
+"Restart Windows to finish setting up the drivers of Rubylight {version}. Until then, the virtual display or controllers may not work.": "Windows を再起動して Rubylight {version} のドライバー設定を完了してください。それまでは仮想ディスプレイやコントローラーが動作しない場合があります。",
 "Restart Windows to finish setup": "セットアップを完了するには、Windows を再起動してください",
 "Restart and shut down PC: from this device while nothing is running": "PC の再起動とシャットダウン: 何も実行していないときに、このデバイスから行う",
 "Restart ends streams and applies settings that need it. Quit stops Rubylight until it is started again.": "「再起動」は、ストリームを終了し、再起動が必要な設定を適用します。「終了」は、次に起動するまで Rubylight を停止します。",

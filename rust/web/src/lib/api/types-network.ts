@@ -293,6 +293,8 @@ export interface UpdatesState {
   downloaded_bytes?: number;
   download_size?: number;
   error?: string | null;
+  /** Why Windows must restart before the drivers setup just installed work; null once it has. */
+  restart?: string | null;
   last_install?: {
     version: string;
     phase: string;

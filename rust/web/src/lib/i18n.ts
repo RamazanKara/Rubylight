@@ -258,7 +258,7 @@ export function hostText(message: string): string {
 const SAID = new Set([
   'error', 'message', 'title', 'detail', 'summary', 'explanation', 'fix', 'reason', 'warnings', 'hint', 'note', 'steps', 'skipped',
   'next_step', 'unavailable_reason', 'repair_blocked_reason', 'current_mismatch_reason', 'throttle_reason', 'gpu_limit_reason',
-  'block_reason', 'gpu_error', 'audio_error', 'check_error', 'catalog_error', 'last_error', 'setup_message', 'errors', 'label', 'end_detail',
+  'block_reason', 'gpu_error', 'audio_error', 'check_error', 'catalog_error', 'last_error', 'setup_message', 'errors', 'label', 'end_detail', 'restart',
 ]);
 
 /** Translate the sentences in an answer from the host, in place, and return it. */

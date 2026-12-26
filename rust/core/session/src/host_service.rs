@@ -16,6 +16,11 @@ use std::path::{Path, PathBuf};
 pub const KEY: &str = "SOFTWARE\\Rubylight";
 /// The record's value. Absent in a normal installation.
 pub const VALUE: &str = "ServiceName";
+/// Under HKLM and only in memory, so that it goes with the restart it asks for: setup writes it when
+/// Windows must restart to finish the drivers, and the host tells it until then.
+pub const RESTART_KEY: &str = "SOFTWARE\\Rubylight\\RestartPending";
+/// The Rubylight version whose drivers asked for it.
+pub const RESTART_VALUE: &str = "Version";
 /// The service of a normal installation.
 pub const DEFAULT: &str = "ApolloService";
 /// The service of a side-by-side installation.

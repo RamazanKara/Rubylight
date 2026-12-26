@@ -186,6 +186,32 @@ fn a_driver_that_was_not_updated_is_told_once_and_until_it_is_repaired() -> Resu
     }
     Ok(())
 }
+/// Setup's own answer that Windows must restart reaches nobody after an update from the console.
+#[test]
+fn a_restart_the_drivers_need_is_told_until_windows_restarted() -> Result<()> {
+    let f = Fixture::new();
+    let told = || crate::host_warnings::problem(&f.directory, &f.host.warnings).map(|p| p.text);
+    let text = restart_warning("8.1.5");
+    assert!(
+        text.starts_with("Restart Windows to finish setting up the drivers of Rubylight 8.1.5.")
+    );
+    tell_restart(&f.host, Some(text.clone()));
+    assert_eq!(
+        told().as_deref(),
+        Some("Needs a look: Restart Windows to finish setup")
+    );
+    // Dismissed, it stays away, until another version needs a restart.
+    crate::host_warnings::dismiss(&f.directory, &f.host.warnings, RESTART_WINDOWS)?;
+    tell_restart(&f.host, Some(text));
+    assert_eq!(told(), None);
+    tell_restart(&f.host, Some(restart_warning("8.1.6")));
+    assert!(told().is_some());
+    tell_restart(&f.host, None);
+    assert_eq!(told(), None);
+    // The Updates panel has it from the same place, and nothing is due on this PC.
+    assert!(status(&f.host).as_object().unwrap().contains_key("restart"));
+    Ok(())
+}
 /// The service rolled back an update that was cut off in the driver step
 /// (`set_up_drivers` in rust/setup/src/update.rs).
 #[test]

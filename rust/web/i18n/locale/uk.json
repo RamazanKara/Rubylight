@@ -3801,6 +3801,7 @@
 "Restart Windows if setup asked for it, or run Rubylight's setup again to reinstall the driver.": "Перезавантажте Windows, якщо про це просило встановлення, або запустіть встановлення Rubylight ще раз, щоб перевстановити драйвер.",
 "Restart Windows to finish activating the USB/IP virtual controller.": "Щоб завершити ввімкнення віртуального контролера USB/IP, перезавантажте Windows.",
 "Restart Windows to finish installing the USB driver": "Щоб завершити встановлення драйвера USB, перезавантажте Windows",
+"Restart Windows to finish setting up the drivers of Rubylight {version}. Until then, the virtual display or controllers may not work.": "Перезапустіть Windows, щоб завершити налаштування драйверів Rubylight {version}. До цього віртуальний екран або контролери можуть не працювати.",
 "Restart Windows to finish setup": "Щоб завершити налаштування, перезавантажте Windows",
 "Restart and shut down PC: from this device while nothing is running": "Перезавантаження й вимкнення ПК: з цього пристрою, коли нічого не запущено",
 "Restart ends streams and applies settings that need it. Quit stops Rubylight until it is started again.": "«Перезапустити» завершує трансляції та застосовує налаштування, які цього потребують. «Вийти» зупиняє Rubylight, доки його не запустять знову.",

@@ -3800,6 +3800,7 @@
 "Restart Windows if setup asked for it, or run Rubylight's setup again to reinstall the driver.": "Kurulum istediyse Windows’u yeniden başlatın veya sürücüyü yeniden yüklemek için Rubylight kurulumunu yeniden çalıştırın.",
 "Restart Windows to finish activating the USB/IP virtual controller.": "USB/IP sanal denetleyicisinin etkinleşmesi için Windows’u yeniden başlatın.",
 "Restart Windows to finish installing the USB driver": "USB sürücüsünün yüklenmesini bitirmek için Windows’u yeniden başlatın",
+"Restart Windows to finish setting up the drivers of Rubylight {version}. Until then, the virtual display or controllers may not work.": "Rubylight {version} sürücülerinin kurulumunu tamamlamak için Windows’u yeniden başlatın. O zamana kadar sanal ekran veya oyun kumandaları çalışmayabilir.",
 "Restart Windows to finish setup": "Kurulumu bitirmek için Windows’u yeniden başlatın",
 "Restart and shut down PC: from this device while nothing is running": "Bilgisayarı yeniden başlatma ve kapatma: hiçbir şey çalışmıyorken bu cihazdan",
 "Restart ends streams and applies settings that need it. Quit stops Rubylight until it is started again.": "“Yeniden başlat”, yayınları bitirir ve bunu gerektiren ayarları uygular. “Çık”, yeniden başlatılana kadar Rubylight’ı durdurur.",

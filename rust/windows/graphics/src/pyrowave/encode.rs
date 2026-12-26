@@ -258,7 +258,13 @@ impl Encoder {
                     .map(|ready| (ready.fence.as_raw() as usize, ready.value)),
                 cursor: image.pointer(),
             }
-            .candidate(self.luminance, self.overlay.as_ref(), kbps);
+            .candidate(self.luminance, self.overlay.as_ref(), kbps)
+            .with_peak(butterpollo_media_policy::hdr::color::tone_map_peak(
+                crate::gpu_color::source_max_nits(
+                    self.config.sdr_tone_map && !self.config.hdr,
+                    image,
+                ),
+            ));
             let pending_match = self.flights.queue.iter().any(|flight| {
                 flight
                     .cache_repeat

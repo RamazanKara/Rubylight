@@ -116,16 +116,27 @@ pub fn people_redactor(h: &Host) -> Redactor {
     redactor
 }
 
+/// Positions the reader at the requested byte and reports whether it cuts a line.
+pub fn seek_log_start(file: &mut (impl Read + Seek), start: u64) -> std::io::Result<bool> {
+    file.seek(SeekFrom::Start(start.saturating_sub(1)))?;
+    if start == 0 {
+        return Ok(false);
+    }
+    let mut previous = [0];
+    file.read_exact(&mut previous)?;
+    Ok(previous[0] != b'\n')
+}
+
 /// The last `max` bytes of the log at `path`, from a whole line on; empty when it
 /// cannot be read.
 pub fn log_end(path: &Path, max: u64) -> String {
     let read = || -> std::io::Result<Vec<u8>> {
         let mut file = std::fs::File::open(path)?;
         let start = file.metadata()?.len().saturating_sub(max);
-        file.seek(SeekFrom::Start(start))?;
+        let cut = seek_log_start(&mut file, start)?;
         let mut reader = BufReader::new(file.take(max));
         let mut bytes = Vec::new();
-        if start > 0 {
+        if cut {
             reader.read_until(b'\n', &mut bytes)?;
             bytes.clear();
         }
@@ -143,10 +154,10 @@ fn copy_redacted(source: &Path, writer: &mut impl Write, redactor: &Redactor) ->
     };
     let length = file.metadata()?.len();
     let start = length.saturating_sub(LOG_TAIL);
-    file.seek(SeekFrom::Start(start))?;
+    let cut = seek_log_start(&mut file, start)?;
     let mut reader = BufReader::new(file.take(LOG_TAIL));
     let mut line = Vec::new();
-    if start > 0 {
+    if cut {
         reader.read_until(b'\n', &mut line)?;
     }
     loop {
@@ -566,6 +577,15 @@ library_recent_games=12"#,
             std::fs::remove_file(&dump).unwrap();
         }
         assert_eq!(last(), Value::Null);
+    }
+
+    #[test]
+    fn a_window_beginning_at_a_new_line_keeps_that_line() {
+        let f = Fixture::new();
+        let path = f.host.directory.join("window.log");
+        std::fs::write(&path, "old\nfirst\nlast\n").unwrap();
+        assert_eq!(log_end(&path, 11), "first\nlast\n");
+        assert_eq!(log_end(&path, 10), "last\n");
     }
 
     #[test]

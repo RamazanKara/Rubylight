@@ -90,9 +90,9 @@
           : null,
   );
 
-  /** The chunk began partway through the file, so its first line is cut. */
-  function startsMidFile(chunk: LogChunk) {
-    return chunk.offset > new TextEncoder().encode(chunk.text).length;
+  /** Older hosts only report the offset, so assume a partial line after a seek. */
+  function startsMidLine(chunk: LogChunk) {
+    return chunk.starts_mid_line ?? (chunk.offset > new TextEncoder().encode(chunk.text).length);
   }
 
   async function read() {
@@ -108,7 +108,7 @@
         base = [];
         carry = '';
         head = chunk.head ?? '';
-        if (startsMidFile(chunk)) {
+        if (startsMidLine(chunk)) {
           const nl = text.indexOf('\n');
           text = nl >= 0 ? text.slice(nl + 1) : '';
         }

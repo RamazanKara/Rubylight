@@ -5,7 +5,7 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
-use butterpollo_stream::state::Shared;
+use butterpollo_stream::{maintenance::seek_log_start, state::Shared};
 use serde_json::{Value, json};
 
 /// Whether a support bundle request asks for the crash memory dump (`include_dump=1`): left out
@@ -45,7 +45,7 @@ pub(super) async fn export_crash(h: &Shared, include_dump: bool) -> Response {
         {
             let file = std::fs::File::open(&path);
             std::fs::remove_file(path)?;
-            file
+            file.map_err(Into::into)
         }
         #[cfg(windows)]
         match std::fs::OpenOptions::new()
@@ -127,7 +127,12 @@ pub(super) fn tail(h: &Shared, uri: &axum::http::Uri) -> Response {
         } else {
             offset as u64
         };
-        file.seek(std::io::SeekFrom::Start(start))?;
+        let cut = if reset {
+            seek_log_start(&mut file, start)?
+        } else {
+            file.seek(std::io::SeekFrom::Start(start))?;
+            false
+        };
         let mut bytes = vec![];
         file.take(max).read_to_end(&mut bytes)?;
         // End on a line break so no line is split between two reads.
@@ -141,6 +146,7 @@ pub(super) fn tail(h: &Shared, uri: &axum::http::Uri) -> Response {
             "offset": start + bytes.len() as u64,
             "size": size,
             "reset": reset,
+            "starts_mid_line": cut,
             "head": head,
             "text": String::from_utf8_lossy(&bytes),
         }))
@@ -170,7 +176,7 @@ pub(super) async fn analysis(h: &Shared) -> Response {
 }
 
 fn analyze_file(path: &std::path::Path, max: u64) -> std::io::Result<Value> {
-    use std::io::{Read, Seek};
+    use std::io::Read;
     let mut file = match std::fs::File::open(path) {
         Ok(file) => file,
         // A host that has not written its log yet has nothing to report.
@@ -182,15 +188,15 @@ fn analyze_file(path: &std::path::Path, max: u64) -> std::io::Result<Value> {
         Err(e) => return Err(e),
     };
     let start = file.metadata()?.len().saturating_sub(max);
-    file.seek(std::io::SeekFrom::Start(start))?;
+    let cut = seek_log_start(&mut file, start)?;
     let mut bytes = vec![];
     file.take(max).read_to_end(&mut bytes)?;
     // Skip the line the window cuts into.
     let text = String::from_utf8_lossy(&bytes);
-    let text = match (start, text.find('\n')) {
-        (0, _) => &text[..],
-        (_, Some(end)) => &text[end + 1..],
-        (_, None) => "",
+    let text = if cut {
+        text.split_once('\n').map_or("", |(_, rest)| rest)
+    } else {
+        &text
     };
     let analysis = butterpollo_session::log_analysis::analyze(text);
     Ok(json!({
@@ -319,6 +325,8 @@ mod tests {
             ),
             "{link}"
         );
+        let exact = analyze_file(&path, timeout.len() as u64).unwrap();
+        assert_eq!(exact["findings"][0]["id"], "client_timeout");
         // A window that starts inside the second hang line counts only the whole lines after it.
         let cut = analyze_file(&path, (hang.len() + timeout.len() - 10) as u64).unwrap();
         assert_eq!(cut["findings"].as_array().unwrap().len(), 1);
@@ -357,6 +365,16 @@ mod tests {
         assert_eq!(after["reset"], true);
         assert_ne!(after["head"].as_str().unwrap(), head);
         assert!(after["text"].as_str().unwrap().contains("new_log"));
+
+        std::fs::write(&path, format!("old\n{}\n", "x".repeat(1023))).unwrap();
+        assert_eq!(
+            read_tail("/api/logs/tail?max=1024")["starts_mid_line"],
+            false
+        );
+        assert_eq!(
+            read_tail("/api/logs/tail?max=1025")["starts_mid_line"],
+            true
+        );
     }
 
     fn futures_block(body: axum::body::Body) -> Vec<u8> {

@@ -350,6 +350,7 @@ export interface LogChunk {
   size: number;
   /** The log was rotated or truncated since `offset`; `text` starts afresh. */
   reset: boolean;
+  starts_mid_line?: boolean;
   /** Optional fingerprint of the log head to detect rotation even past `offset`. */
   head?: string;
   text: string;

@@ -1,0 +1,1 @@
+- **Logs.** Help, the log viewer and support downloads now keep the first complete line when the size limit falls exactly between two messages.

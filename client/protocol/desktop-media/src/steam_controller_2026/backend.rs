@@ -1,9 +1,12 @@
 //! OS-specific Steam Controller (2026) HID backends: cross-platform `SDL_hid_*` (Windows and
-//! macOS) and native Linux `/sys/class/hidraw` + `/dev/hidraw*`.
+//! macOS) and native Linux `/sys/class/hidraw` + `/dev/hidraw*`, which reads a node's usage page
+//! from its report descriptor.
 
 use std::ffi::{CStr, CString};
 
-use nightjar_policy::sc26_hid::VALVE_VENDOR_ID;
+#[cfg(target_os = "linux")]
+use nightjar_policy::sc26_hid::is_sc26;
+use nightjar_policy::sc26_hid::{HID_VENDOR_USAGE_PAGE, VALVE_VENDOR_ID};
 use sdl3_sys::everything::*;
 
 use crate::usb_arbitration;
@@ -139,6 +142,87 @@ pub(crate) fn parse_hid_id_uevent(uevent: &str) -> Option<(u16, u16)> {
 #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
 pub(crate) fn parse_hex_interface(text: &str) -> Option<i32> {
     i32::from_str_radix(text.trim(), 16).ok()
+}
+
+/// Returns whether a HID report descriptor has a top-level collection on the vendor usage page
+/// `0xFF00`, the one the controller's own reports belong to. The controller on its cable has one
+/// USB interface whose descriptor lists a mouse, a keyboard and that vendor collection.
+///
+/// Reads HID short items only as far as needed: the Usage Page in effect (with Push and Pop), the
+/// first Usage before a Collection (four bytes carry their own page) and how deep the collections
+/// nest. A descriptor that ends in the middle of an item counts up to there.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+pub(crate) fn report_descriptor_has_vendor_collection(descriptor: &[u8]) -> bool {
+    const LONG_ITEM: u8 = 0xFE;
+    const USAGE_PAGE: u8 = 0x04;
+    const USAGE: u8 = 0x08;
+    const COLLECTION: u8 = 0xA0;
+    const END_COLLECTION: u8 = 0xC0;
+    const PUSH: u8 = 0xA4;
+    const POP: u8 = 0xB4;
+
+    let mut usage_page = 0u32;
+    let mut pushed_pages: Vec<u32> = Vec::new();
+    // The page the first Usage since the last main item names itself, if it names one.
+    let mut first_usage: Option<Option<u32>> = None;
+    let mut depth = 0u32;
+    let mut at = 0usize;
+    while let Some(&prefix) = descriptor.get(at) {
+        if prefix == LONG_ITEM {
+            let Some(&size) = descriptor.get(at + 1) else {
+                break;
+            };
+            at += 3 + usize::from(size);
+            continue;
+        }
+        let size = match prefix & 0x03 {
+            3 => 4,
+            n => usize::from(n),
+        };
+        let Some(data) = descriptor.get(at + 1..at + 1 + size) else {
+            break;
+        };
+        let value = data
+            .iter()
+            .rev()
+            .fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte));
+        match prefix & 0xFC {
+            USAGE_PAGE => usage_page = value,
+            PUSH => pushed_pages.push(usage_page),
+            POP => usage_page = pushed_pages.pop().unwrap_or(usage_page),
+            USAGE if first_usage.is_none() => {
+                first_usage = Some((size == 4).then_some(value >> 16));
+            }
+            COLLECTION => {
+                let page = first_usage.flatten().unwrap_or(usage_page);
+                if depth == 0 && page == u32::from(HID_VENDOR_USAGE_PAGE) {
+                    return true;
+                }
+                depth += 1;
+            }
+            END_COLLECTION => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if prefix & 0x0C == 0 {
+            // A main item uses up the usages named before it.
+            first_usage = None;
+        }
+        at += 1 + size;
+    }
+    false
+}
+
+/// The usage page the Linux backend reports for a hidraw node: `0xFF00` when its report
+/// descriptor (`/sys/class/hidraw/hidrawN/device/report_descriptor`) has the vendor collection,
+/// otherwise 0 for "not known", which leaves the choice to the interface number as before.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+pub(crate) fn linux_hidraw_usage_page(report_descriptor: Option<&[u8]>) -> u16 {
+    match report_descriptor {
+        Some(descriptor) if report_descriptor_has_vendor_collection(descriptor) => {
+            HID_VENDOR_USAGE_PAGE
+        }
+        _ => 0,
+    }
 }
 
 /// Encodes Linux `HIDIOCSFEATURE(len)` (`_IOC(_IOC_WRITE|_IOC_READ, 'H', 0x06, len)`).
@@ -286,6 +370,14 @@ impl HidBackend for LinuxHidrawBackend {
             let Some((vid, pid)) = parse_hid_id_uevent(&uevent) else {
                 continue;
             };
+            if !is_sc26(vid, pid) {
+                continue;
+            }
+            let usage_page = linux_hidraw_usage_page(
+                std::fs::read(sys_dev.join("report_descriptor"))
+                    .ok()
+                    .as_deref(),
+            );
             let interface_number =
                 std::fs::read_to_string(sys_dev.join("..").join("bInterfaceNumber"))
                     .ok()
@@ -295,7 +387,7 @@ impl HidBackend for LinuxHidrawBackend {
                 &mut found,
                 vid,
                 pid,
-                0,
+                usage_page,
                 interface_number,
                 || Some(format!("/dev/{name}")),
                 usb_arbitration::busid_of_path,

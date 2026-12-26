@@ -7,6 +7,8 @@ use butterpollo_webrtc::{
 };
 use str0m::{
     Event, Input, Output, Rtc,
+    channel::ChannelId,
+    media::{KeyframeRequestKind, Mid},
     net::{Protocol, Receive},
 };
 use tokio::net::UdpSocket;
@@ -17,6 +19,8 @@ struct Browser {
     generation: u64,
     udp: UdpSocket,
     client: Rtc,
+    control: Option<ChannelId>,
+    video: Option<Mid>,
 }
 
 impl Drop for Browser {
@@ -88,7 +92,56 @@ impl Browser {
             generation,
             udp,
             client,
+            control: None,
+            video: None,
         }
+    }
+
+    /// The page's "Refresh picture".
+    fn refresh(&mut self) {
+        let control = self.control.expect("the control channel is open");
+        let mut channel = self.client.channel(control).unwrap();
+        assert!(
+            channel
+                .write(false, br#"{"type":"request-keyframe"}"#)
+                .unwrap()
+        );
+    }
+
+    /// What a browser sends on its own once it can't decode any more.
+    fn lose_picture(&mut self) {
+        let video = self.video.expect("video arrived");
+        self.client
+            .writer(video)
+            .unwrap()
+            .request_keyframe(None, KeyframeRequestKind::Pli)
+            .unwrap();
+    }
+
+    /// Gets the picture of a window that never changes, whichever way it asks for it.
+    async fn sees_a_window_at_rest(&mut self, source: &SyntheticVideo) {
+        // The window's only picture is gone before the browser is connected.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while source.encoded() == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the window was captured");
+        let first = self.frame_after(0).await;
+        self.lose_picture();
+        let second = self.frame_after(first).await;
+        // Asking again and again brings one picture a second at most.
+        let (drawn, since) = (source.refreshes.load(Ordering::Acquire), Instant::now());
+        let mut last = second;
+        for _ in 0..3 {
+            for _ in 0..5 {
+                self.refresh();
+            }
+            last = self.frame_after(last).await;
+        }
+        let drawn = source.refreshes.load(Ordering::Acquire) - drawn;
+        assert!(drawn as u64 <= since.elapsed().as_secs() + 1, "{drawn}");
     }
 
     async fn frame_after(&mut self, after: u64) -> u64 {
@@ -112,7 +165,11 @@ impl Browser {
                         };
                         self.client.handle_input(input).unwrap();
                     }
+                    Output::Event(Event::ChannelOpen(id, label)) if label == "work-control" => {
+                        self.control = Some(id);
+                    }
                     Output::Event(Event::MediaData(data)) => {
+                        self.video = Some(data.mid);
                         if let Some(marker) = data.data.windows(24).find(|bytes| bytes.starts_with(b"rl-frame")) {
                             let number = u64::from_str_radix(std::str::from_utf8(&marker[8..]).unwrap(),16).unwrap();
                             if number > after {break number;}
@@ -260,4 +317,54 @@ async fn native_and_browser_viewers_share_the_surviving_track_after_publisher_so
         .send(json!({"version":2,"type":"work-disconnect","generation":browser.generation}))
         .await;
     released(&second).await;
+}
+
+fn window_at_rest() -> Arc<SyntheticVideo> {
+    Arc::new(SyntheticVideo {
+        still: true,
+        ..SyntheticVideo::new(42)
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_browser_alone_sees_a_window_at_rest() {
+    let source = window_at_rest();
+    let (s, _services) = setup_video_stub(vec![source.clone()]);
+    let ticket = start_video_controller(&s).await;
+    let mut browser = Browser::attach(&s, &ticket, "viewer").await;
+    browser.sees_a_window_at_rest(&source).await;
+    assert_eq!(source.opened(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_browser_beside_the_owner_and_after_them_sees_a_window_at_rest() {
+    let source = window_at_rest();
+    let (s, _services) = setup_video_stub(vec![source.clone()]);
+    let ticket = start_video_controller(&s).await;
+    let mut publisher = WorkClient::connect(s.host(), &ticket, &s.host().identity).unwrap();
+    let track = publisher.subscribe_video(1).unwrap();
+    publisher.frame_on(track, 0);
+    let publisher = publisher.keep_receiving();
+    let (mut viewer, _, _) = join_viewer(&s, &ticket).await;
+    let track = viewer.subscribe_video(1).unwrap();
+    viewer.frame_on(track, 0);
+    let viewer = viewer.keep_receiving();
+    let mut browser = Browser::attach(&s, &ticket, "viewer").await;
+    browser.sees_a_window_at_rest(&source).await;
+
+    drop(publisher.finish());
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while !status_json(&s, &s.connection).await["controller"].is_null() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the owner left");
+    // Whatever the handover drew is through.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let last = browser.frame_after(0).await;
+    browser.refresh();
+    assert!(browser.frame_after(last).await > last);
+    assert_eq!(source.opened(), 1);
+    drop(viewer.finish());
 }

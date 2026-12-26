@@ -68,6 +68,10 @@ pub trait BrowserPeers: Send + Sync {
         message: &Value,
     ) -> anyhow::Result<Option<Value>>;
     fn video(&self, member: &Attachment, unit: &AccessUnit) -> bool;
+    /// A connected browser needs a picture that stands alone, whether the window changes or not.
+    fn waiting(&self, _member: &Attachment) -> bool {
+        false
+    }
     fn pending(&self, member: &Attachment) -> bool;
     fn alive(&self, _visit: u64) -> bool {
         false
@@ -2148,6 +2152,9 @@ impl Services for DesktopServices {
             })
             .unwrap_or_else(|| m.clone());
         self.can_stream(&issuer, app) && self.browser.video(&issuer, unit)
+    }
+    fn browser_waiting(&self, m: &Attachment, app: u64) -> bool {
+        self.browser.waiting(m) && self.browser_target() == Some(app) && self.can_stream(m, app)
     }
     fn browser_alive(&self, visit: u64) -> bool {
         self.browser.alive(visit)

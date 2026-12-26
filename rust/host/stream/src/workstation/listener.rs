@@ -75,6 +75,19 @@ fn wait_for_feeds<S: WindowSource>(feeds: &[Feed<S>]) {
     }
 }
 
+/// A picture tells the feed that a browser needs a keyframe. A window at rest has none to tell it
+/// with, so a browser that joined after the last one, or lost it, is asked about here.
+fn refresh_for_browser<S: WindowSource>(
+    services: &dyn Services,
+    owner: &Attachment,
+    app: u64,
+    feed: &mut Feed<S>,
+) {
+    if feed.may_refresh() && services.browser_waiting(owner, app) {
+        feed.request_keyframe();
+    }
+}
+
 fn listener_poll_timeout_ms(now: Instant, next_tick: Instant) -> i32 {
     let remaining = next_tick
         .saturating_duration_since(now)
@@ -727,6 +740,7 @@ where
                         subscriber = expected_subscriber;
                         feed.request_keyframe();
                     }
+                    refresh_for_browser(services.as_ref(), &owner, active_id, &mut feed);
                     match feed.advance_unlocked(&*coordinator, u32::MAX) {
                         Ok(true) => {
                             let mut key = false;
@@ -2846,6 +2860,11 @@ fn serve_loop_inner<
                                     *browser_member = None;
                                 }
                             }
+                        }
+                        if browser.is_some()
+                            && let Some(feed) = workers[i].feed_mut()
+                        {
+                            refresh_for_browser(services.as_ref(), &m, ids[i], feed);
                         }
                     }
                 }

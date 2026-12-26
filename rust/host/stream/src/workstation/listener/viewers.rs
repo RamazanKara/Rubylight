@@ -334,6 +334,11 @@ pub(super) fn continue_viewers<D, S>(
                 if relay.stopping() || services.browser_driver_stop_requested(&owner, token) {
                     break 'stream BrowserExit::Stopped;
                 }
+                if browser.as_ref().is_some_and(|(track, ..)| *track == index)
+                    && let Some(&app) = ids.get(index)
+                {
+                    refresh_for_browser(services.as_ref(), &owner, app, feed);
+                }
                 match feed.advance_unlocked(&*coordinator, u32::MAX) {
                     Ok(false) => continue,
                     Ok(true) => {}

@@ -330,6 +330,11 @@ pub trait Services: Recovery + Send + Sync {
     ) -> bool {
         false
     }
+    /// A connected browser needs a picture of `app` that stands alone and can't wait for the
+    /// window to change.
+    fn browser_waiting(&self, _member: &Attachment, _app: u64) -> bool {
+        false
+    }
     fn browser_alive(&self, _visit: u64) -> bool {
         true
     }

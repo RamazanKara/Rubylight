@@ -412,6 +412,18 @@ impl<S: WindowSource> Feed<S> {
         }
     }
 
+    /// Whether the window rests and may be drawn again for a viewer that waits for a picture. A
+    /// drawing window gets time to supply the next one, and repeated joins cannot force a
+    /// restart loop.
+    pub fn may_refresh(&self) -> bool {
+        let now = Instant::now();
+        self.pending.is_none()
+            && now.saturating_duration_since(self.after) >= Duration::from_millis(100)
+            && self
+                .last_refresh
+                .is_none_or(|last| now.saturating_duration_since(last) >= Duration::from_secs(1))
+    }
+
     pub fn retire(&mut self) {
         self.saved_application = None;
         self.input = None;
@@ -616,15 +628,8 @@ impl<S: WindowSource> Feed<S> {
         self.validate_live(&mut host)?;
         self.recheck_isolation_periodic(&mut host)?;
         // A static window may have painted its only frame before the receiver
-        // joined. Give a drawing window time to supply the next frame, then
-        // request a new sample. Repeated joins cannot force a restart loop.
-        let now = Instant::now();
-        if self.request_key
-            && now.saturating_duration_since(self.after) >= Duration::from_millis(100)
-            && self
-                .last_refresh
-                .is_none_or(|last| now.saturating_duration_since(last) >= Duration::from_secs(1))
-        {
+        // joined. Request a new sample then.
+        if self.request_key && self.may_refresh() {
             drop(host);
             let source = self.source.as_mut().ok_or_else(stale)?;
             self.opening
@@ -1099,10 +1104,12 @@ mod tests {
         feed.after = floor;
         assert!(!feed.advance(&mut host, 6000).unwrap());
         assert_eq!(feed.source.as_ref().unwrap().1, 0);
+        assert!(feed.may_refresh());
         feed.request_keyframe();
         *queued.lock().unwrap() = Some((floor, 3));
         assert!(!feed.advance(&mut host, 6000).unwrap());
         assert_eq!(feed.source.as_ref().unwrap().1, 1);
+        assert!(!feed.may_refresh(), "one refresh a second at most");
         assert_eq!(feed.after, floor);
         feed.request_keyframe();
         assert!(!feed.advance(&mut host, 6000).unwrap());

@@ -443,6 +443,9 @@ impl Services for EpochServices {
     ) -> bool {
         self.inner.browser_video(member, app, picture)
     }
+    fn browser_waiting(&self, member: &Attachment, app: u64) -> bool {
+        self.inner.browser_waiting(member, app)
+    }
     fn browser_alive(&self, visit: u64) -> bool {
         self.inner.browser_alive(visit)
     }

@@ -301,6 +301,9 @@ impl worker::Services for Stub {
     fn browser_pending_visits(&self, member: &host::Attachment) -> Vec<u64> {
         self.peers.pending_visits(member)
     }
+    fn browser_waiting(&self, member: &host::Attachment, app: u64) -> bool {
+        self.browser_video_app() == Some(app) && self.peers.waiting(member)
+    }
     fn browser_alive(&self, visit: u64) -> bool {
         self.peers.alive(visit)
     }

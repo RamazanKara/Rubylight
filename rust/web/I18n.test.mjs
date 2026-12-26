@@ -164,6 +164,17 @@ test('the plural form comes from the language, not from English', () => {
   }
 });
 
+test('a count of 21 still shows the viewer count or device names in the singular form', () => {
+  for (const language of ['ru', 'uk']) {
+    const texts = readLocale(language);
+    for (const name of ['viewers', 'viewerCount', 'names']) {
+      const key = Object.keys(texts).find((key) => key.includes(' || ') && key.split(' || ')[1].includes(`{${name}}`));
+      assert.ok(key, name);
+      assert.ok(texts[key].one.includes(`{${name}}`), `${language}: ${key}`);
+    }
+  }
+});
+
 test('elements move with the sentence, and a value cannot bring its own', () => {
   assert.deepEqual(i18n.rich('In <a>Einstellungen</a> <left/> lang'), [
     { tag: '', text: 'In ' }, { tag: 'a', text: 'Einstellungen' }, { tag: '', text: ' ' }, { tag: 'left', text: '' }, { tag: '', text: ' lang' },
@@ -408,6 +419,16 @@ test('every translation can be shown: placeholders, tags and plural forms', () =
   for (const language of LANGUAGES) {
     const wrong = Object.entries(readLocale(language)).flatMap(([key, value]) => flaws(language, key, value).map((flaw) => `${language}: ${flaw}: ${key}`));
     assert.deepEqual(wrong, []);
+  }
+});
+
+test('the Quick Suspend refusal names the setting and its group in every language', () => {
+  const why = "Quick Suspend is off on this PC. Turn it on in the host's settings, under App behavior, to pause games.";
+  for (const language of LANGUAGES) {
+    const texts = readLocale(language);
+    for (const name of ['Quick Suspend', 'App behavior']) {
+      assert.ok(texts[why].toLowerCase().includes(texts[name].toLowerCase()), `${language}: ${name}`);
+    }
   }
 });
 

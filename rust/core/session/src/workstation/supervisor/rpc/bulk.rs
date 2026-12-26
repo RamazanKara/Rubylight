@@ -85,6 +85,16 @@ impl Payload {
             data,
         })
     }
+    /// Announces files the clipboard gets next: the worker takes a list only after this.
+    pub fn pending() -> Self {
+        Self {
+            kind: Kind::Files,
+            width: 0,
+            height: 0,
+            size: 0,
+            data: Bytes::default(),
+        }
+    }
     pub fn pending_files(&self) -> bool {
         self.kind == Kind::Files && self.size == 0 && self.data.0.is_empty()
     }

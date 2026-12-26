@@ -15,6 +15,12 @@ const MAX_FILE: u64 = 64 << 20;
 const MAX_TRANSFERS: usize = 4;
 const MAX_STAGED: u64 = 128 << 20;
 const CLIPBOARD_POLL: Duration = Duration::from_millis(500);
+/// Where files for the clipboard are saved, as the page names it.
+const UPLOADS: &str = if cfg!(windows) {
+    r"Downloads\Workstation"
+} else {
+    "Documents"
+};
 pub type Response = (Value, Vec<u8>);
 
 #[derive(Clone)]
@@ -81,12 +87,15 @@ impl BrowserAccess {
             offers: Offers::default(),
             next_poll: Instant::now(),
             uploads: HashMap::new(),
+            copied: Copied::default(),
             downloads: HashMap::new(),
         })
     }
 }
 struct Upload {
     revision: u64,
+    /// For the clipboard: the drop it came with.
+    batch: Option<String>,
     file: File,
     output: Destination,
     chunk: u64,
@@ -188,6 +197,31 @@ fn upload_target(msg: &Value, rights: &wire::CallerStatus, path: &str) -> Result
     }
 }
 
+/// The files of one drop that are on the workstation's clipboard so far.
+#[derive(Default)]
+struct Copied {
+    batch: String,
+    paths: Vec<PathBuf>,
+}
+impl Copied {
+    /// Writes the drop again with one more file, so Paste gives all that have arrived.
+    fn add(
+        &mut self,
+        batch: &str,
+        path: PathBuf,
+        revision: u32,
+        write: impl Fn(u32, Payload) -> Result<u32>,
+    ) -> Result<u32> {
+        if self.batch != batch {
+            self.batch = batch.into();
+            self.paths.clear();
+        }
+        self.paths.push(path);
+        let files = bulk::paths(&self.paths)?;
+        write(write(revision, Payload::pending())?, files)
+    }
+}
+
 fn upload_available(count: usize, reserved: u64, size: u64) -> bool {
     count < MAX_TRANSFERS && size <= MAX_FILE && reserved <= MAX_STAGED - size
 }
@@ -225,6 +259,7 @@ pub struct BrowserChannel {
     offers: Offers,
     next_poll: Instant,
     uploads: HashMap<String, Upload>,
+    copied: Copied,
     downloads: HashMap<String, Download>,
 }
 impl Drop for BrowserChannel {
@@ -529,7 +564,10 @@ impl BrowserChannel {
                 let expected_user = p
                     .expected_user(&s)
                     .map_err(|_| anyhow::anyhow!("user identity unavailable"))?;
-                let output = match upload_target(msg, &rights, path)? {
+                let target = upload_target(msg, &rights, path)?;
+                let batch = (target == UploadTarget::Clipboard)
+                    .then(|| msg["batch"].as_str().unwrap_or(token).to_owned());
+                let output = match target {
                     UploadTarget::Share => Destination::new(root()?, path, name, &expected_user)?,
                     UploadTarget::Clipboard => {
                         p.clipboard_files(&s, &expected_user)?.destination(name)?
@@ -541,6 +579,7 @@ impl BrowserChannel {
                     token.into(),
                     Upload {
                         revision,
+                        batch,
                         file,
                         output,
                         chunk,
@@ -584,10 +623,21 @@ impl BrowserChannel {
                         && number(msg, "total_chunks")? == entry.size.div_ceil(entry.chunk)
                         && msg["sha256"] == digest
                 );
-                let staged = entry.output.stage(entry.file, &allowed)?;
+                let mut staged = entry.output.stage(entry.file, &allowed)?;
                 ensure!(allowed());
-                staged.finish()?;
-                json!({"type":"file_transfer_complete","transfer_id":token,"sha256":digest,"total_bytes":entry.size})
+                let mut reply = json!({"type":"file_transfer_complete","transfer_id":token,"sha256":digest,"total_bytes":entry.size});
+                if let Some(batch) = entry.batch {
+                    let path = staged.publish()?;
+                    // Saved, whatever becomes of the clipboard: another program may hold it.
+                    staged.upload.keep_published();
+                    let copied =
+                        rights.clipboard_write && self.copy(&p, &s, &batch, path, &allowed);
+                    reply["clipboard"] = json!(copied);
+                    reply["folder"] = json!(UPLOADS);
+                } else {
+                    staged.finish()?;
+                }
+                reply
             }
             "file_download_request" => {
                 ensure!(rights.files_read && number(msg, "generation")? == generation);
@@ -625,6 +675,33 @@ impl BrowserChannel {
         };
         ensure!(allowed());
         Ok(Some((answer, data)))
+    }
+
+    /// Puts an upload on the workstation's clipboard. False when it did not take it.
+    fn copy(
+        &mut self,
+        p: &DesktopServices,
+        s: &ProviderSession,
+        batch: &str,
+        path: PathBuf,
+        allowed: &dyn Fn() -> bool,
+    ) -> bool {
+        let write = |before, data| match p.rpc(s, Operation::Write(before, data), allowed) {
+            Ok(Answer::Revision(now, _)) if now > before => Ok(now),
+            _ => bail!("the clipboard was not written"),
+        };
+        let written = p
+            .revision(s)
+            .map_err(|_| anyhow::anyhow!("clipboard unavailable"))
+            .and_then(|now| self.copied.add(batch, path, now.get().try_into()?, write));
+        match written {
+            // Not offered back to the browser that sent it.
+            Ok(now) => self.offers.revision = clipboard::Revision::new(now.into()),
+            Err(ref error) => {
+                tracing::warn!(error = %format!("{error:#}"), "an uploaded file is not on the Work clipboard");
+            }
+        }
+        written.is_ok()
     }
 
     // One transfer ID per file so consent and stream verification are
@@ -820,6 +897,45 @@ mod tests {
         let mut downloads = HashMap::new();
         assert!(start_download(&mut downloads, 1, "expired", candidate(), &|| false).is_err());
         assert!(downloads.is_empty());
+    }
+    /// The worker's rules: a write names the current revision, and paths follow the marker.
+    #[test]
+    fn a_drop_of_several_files_is_on_the_clipboard_as_a_whole() {
+        let board = std::cell::RefCell::new((7, None::<Vec<PathBuf>>));
+        let write = |before: u32, data: Payload| {
+            let mut board = board.borrow_mut();
+            ensure!(board.0 == before);
+            let marked = board.1.as_ref().is_some_and(Vec::is_empty);
+            board.1 = Some(if data.pending_files() {
+                vec![]
+            } else {
+                ensure!(marked);
+                bulk::into_paths(data)?
+            });
+            board.0 += 1;
+            Ok(board.0)
+        };
+        let file = |name: &str| {
+            #[cfg(windows)]
+            let folder = std::path::Path::new(r"C:\Users\me\Downloads\Workstation");
+            #[cfg(target_os = "linux")]
+            let folder = std::path::Path::new(bulk::DOCUMENTS);
+            folder.join(name)
+        };
+        let now = || board.borrow().0;
+        let mut copied = Copied::default();
+        copied.add("first", file("a.txt"), now(), write).unwrap();
+        assert_eq!(board.borrow().1, Some(vec![file("a.txt")]));
+        copied.add("first", file("b.txt"), now(), write).unwrap();
+        assert_eq!(board.borrow().1, Some(vec![file("a.txt"), file("b.txt")]));
+        // The next drop replaces it.
+        copied.add("second", file("c.txt"), now(), write).unwrap();
+        assert_eq!(board.borrow().1, Some(vec![file("c.txt")]));
+        // More than a clipboard holds: the files that fit stay on it.
+        for n in 0..128 {
+            let _ = copied.add("second", file(&n.to_string()), now(), write);
+        }
+        assert_eq!(board.borrow().1.as_ref().unwrap().len(), 128);
     }
     #[test]
     fn limits_include_outstanding_reservations() {

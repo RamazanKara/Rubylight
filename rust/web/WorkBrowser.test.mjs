@@ -860,6 +860,7 @@ test('work-control datachannel pins single host channel, requires work-ready, ve
           if (p.state === 'verifying') reachedVerifying();
         },
         1024,
+        { batch: 'drop-1' },
       )
       .then((res) => {
         resolved = true;
@@ -879,6 +880,8 @@ test('work-control datachannel pins single host channel, requires work-ready, ve
     assert.equal(uploadFrames[0].generation, 5);
     assert.equal(uploadFrames[0].total_chunks, 3);
     assert.equal(uploadFrames[0].size, 2500);
+    // Names the drop, so the workstation's clipboard gets all its files together.
+    assert.equal(uploadFrames[0].batch, 'drop-1');
 
     // Reassemble chunks from base64 and verify byte-exact integrity.
     const reassembled = [];
@@ -905,8 +908,13 @@ test('work-control datachannel pins single host channel, requires work-ready, ve
       transfer_id: tid,
       total_bytes: 2500,
       sha256: expectedSha,
+      clipboard: false,
+      folder: 'Documents',
     });
     const sendResult = await sendPromise;
+    // Saved without the clipboard is not the same as copied: the page says where the file is.
+    assert.equal(sendResult.clipboard, false);
+    assert.equal(sendResult.folder, 'Documents');
     assert.equal(resolved, true);
     assert.equal(sendResult.totalBytes, 2500);
     assert.equal(sendResult.totalChunks, 3);

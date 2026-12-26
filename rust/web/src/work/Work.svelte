@@ -1574,6 +1574,7 @@
     file: File,
     shareId: number | null,
     path: string,
+    batch: string,
   ): Promise<boolean> {
     if (!isAttachmentCurrent(myId, mySignal) || stream !== activeStream || !effectiveCaps?.filesWrite || !grant) {
       return false;
@@ -1618,7 +1619,7 @@
         {
           transferId,
           signal: controller.signal,
-          ...(shareId !== null ? { shareId, path } : {}),
+          ...(shareId !== null ? { shareId, path } : { batch }),
         },
       );
       if (!isAttachmentCurrent(myId, mySignal) || stream !== activeStream) return false;
@@ -1629,8 +1630,17 @@
         state: 'completed',
         bytesTransferred: result.totalBytes,
         totalBytes: result.totalBytes,
+        message:
+          result.clipboard === false && result.folder
+            ? `The workstation’s clipboard did not take it. Find it there in ${result.folder}.`
+            : undefined,
       });
-      tell('files', `"${neutral(result.name)}" is saved on the workstation.`);
+      tell(
+        'files',
+        result.clipboard
+          ? `"${neutral(result.name)}" is on the workstation’s clipboard.`
+          : `"${neutral(result.name)}" is saved on the workstation.`,
+      );
       return true;
     } catch (error) {
       if (!isAttachmentCurrent(myId, mySignal) || stream !== activeStream) return false;
@@ -1669,6 +1679,7 @@
       say(destination.allowed ? 'You may not upload files here.' : destination.reason, true);
       return;
     }
+    const batch = `drop-${localTransferSeq + 1}`;
     for (const file of files) {
       if (!isAttachmentCurrent(myId, mySignal) || stream !== activeStream || phase !== 'streaming') {
         break;
@@ -1680,6 +1691,7 @@
         file,
         destination.shareId,
         destination.path,
+        batch,
       );
       if (!keepGoing) break;
     }

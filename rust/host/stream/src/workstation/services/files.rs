@@ -313,6 +313,18 @@ pub(super) struct Staged {
     destination: Destination,
 }
 impl Staged {
+    /// Gives a file for the clipboard its name, and says where the workstation's programs find it.
+    /// Dropped, it goes again, until its upload is kept.
+    fn publish(&mut self) -> anyhow::Result<PathBuf> {
+        self.destination.user.verify()?;
+        let name = self.upload.publish_pending()?;
+        self.destination.user.verify()?;
+        #[cfg(windows)]
+        let folder = self.destination.folder.path();
+        #[cfg(target_os = "linux")]
+        let folder = std::path::Path::new(bulk::DOCUMENTS);
+        Ok(folder.join(name))
+    }
     fn finish(self) -> anyhow::Result<()> {
         let Self {
             upload,
@@ -372,13 +384,7 @@ impl PendingFiles {
             .context("missing file")?;
         let mut paths = Vec::new();
         for entry in &mut staged {
-            entry.destination.user.verify()?;
-            let name = entry.upload.publish_pending()?;
-            entry.destination.user.verify()?;
-            #[cfg(windows)]
-            paths.push(entry.destination.folder.path().join(name));
-            #[cfg(target_os = "linux")]
-            paths.push(std::path::Path::new(bulk::DOCUMENTS).join(name));
+            paths.push(entry.publish()?);
         }
         Ok(Published {
             revision: self.revision,

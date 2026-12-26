@@ -217,7 +217,9 @@ impl Copied {
             self.paths.clear();
         }
         self.paths.push(path);
-        let files = bulk::paths(&self.paths)?;
+        let files = bulk::paths(&self.paths).inspect_err(|_| {
+            self.paths.pop();
+        })?;
         write(write(revision, Payload::pending())?, files)
     }
 }
@@ -936,6 +938,7 @@ mod tests {
             let _ = copied.add("second", file(&n.to_string()), now(), write);
         }
         assert_eq!(board.borrow().1.as_ref().unwrap().len(), 128);
+        assert_eq!(copied.paths.len(), 128);
     }
     #[test]
     fn limits_include_outstanding_reservations() {

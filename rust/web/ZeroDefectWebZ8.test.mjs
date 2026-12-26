@@ -210,7 +210,7 @@ test('PlayStream.disconnect releases attached virtual gamepads before tearing do
   );
 });
 
-test('GuestStream deduplicates repeated streaming signals and closes socket before join-timeout probe', async () => {
+test('GuestStream deduplicates repeated streaming signals and closes the socket at the deadline despite an outstanding probe', async () => {
   // 1. Repeated streaming signal must not open a second input channel.
   let sock;
   const open = (url, protos) => (sock = new FakeSignalSocket(url, protos));
@@ -260,7 +260,10 @@ test('GuestStream deduplicates repeated streaming signals and closes socket befo
     );
     timed.onended = (why) => ended.push(why);
     assert.equal(typeof capturedTimeoutCb, 'function');
+    timedSock.onerror(new Event('error'));
+    assert.equal(typeof resolveProbe, 'function');
     capturedTimeoutCb();
+    assert.deepEqual(ended.map((why) => why.code), ['timeout']);
     assert.equal(timedSock.closed, true, 'timed-out unopened socket must close immediately before probe');
     assert.equal(timedSock.onopen, null, 'onopen must be detached before probe');
     // Late open must NOT send join.
@@ -269,7 +272,7 @@ test('GuestStream deduplicates repeated streaming signals and closes socket befo
     resolveProbe(200);
     await new Promise((r) => realSetTimeout(r, 0));
     assert.equal(ended.length, 1);
-    assert.equal(ended[0].code, 'refused');
+    assert.equal(ended[0].code, 'timeout', 'a late diagnostic must not replace the timeout');
   } finally {
     globalThis.setTimeout = realSetTimeout;
   }

@@ -616,8 +616,16 @@ fn large_png_uses_kind_ref_and_files_offer_honors_permissions() {
     fs::create_dir_all(&tmp_dir).unwrap();
     let fpath = tmp_dir.join("note.txt");
     fs::write(&fpath, b"hello file").unwrap();
-    fake.copy_files(vec![fpath]);
+    fake.copy_files(vec![fpath.clone()]);
     let file_frames = watch.poll_frames().unwrap();
+    fs::write(&fpath, b"other file").unwrap();
+    fake.copy_files(vec![fpath]);
+    let updated = watch.poll_frames().unwrap();
+    assert_eq!(updated.len(), 1);
+    assert_ne!(
+        FileOffer::decode_json(&updated[0].payload).unwrap().id,
+        FileOffer::decode_json(&file_frames[0].payload).unwrap().id
+    );
     let _ = fs::remove_dir_all(&tmp_dir);
     assert_eq!(file_frames.len(), 1);
     assert_eq!(file_frames[0].kind, KIND_FILES);
@@ -767,6 +775,24 @@ mod sync_fix_tests {
             // Neither write-only (`Err(Unread)`) nor read-enabled clients must re-walk or warn.
             assert!(watch.poll_frames().unwrap().is_empty());
         }
+    }
+
+    #[test]
+    fn local_copy_before_the_next_poll_supersedes_staged_files() {
+        let fake = Fake::default();
+        let mut watch = Watch::new(fake.clone(), super::ALL);
+        let offer = sample_offer(&"ab".repeat(32), 0);
+        let guard = StagingGuard::create("sess-new-copy", &offer.id).unwrap();
+        let dir = guard.root().to_owned();
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Ok((guard, vec![dir.join("clip.bin")]))).unwrap();
+        let item = Item::Files(offer);
+        watch.last = Some(item.clone());
+        watch.pending_files = Some(PendingFiles { rx, resolved: item });
+        fake.copy("newer");
+        watch.apply_materialized();
+        assert_eq!(fake.read().unwrap(), "newer");
+        assert!(!dir.exists());
     }
 
     #[test]

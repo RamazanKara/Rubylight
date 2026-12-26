@@ -14,8 +14,8 @@ use butterpollo_session::session::Warnings;
 use rubylight_protocol::clipboard_sync::{
     DEFAULT_FILE_CHUNK_BYTES, FileChunkRequest, FileOffer, Frame, INLINE_THRESHOLD_BYTES,
     KIND_FILE_CHUNK_REQ, KIND_FILES, KIND_PNG, KIND_REF, KIND_TEXT, MAX_BLOB_BYTES,
-    MAX_PAYLOAD_BYTES, MIME_FILE_OFFER, MIME_PNG, content_hash_bytes, content_hash_file_offer,
-    content_hash_rgba, content_hash_text,
+    MAX_PAYLOAD_BYTES, MIME_FILE_OFFER, MIME_PNG, content_hash_bytes, content_hash_rgba,
+    content_hash_text,
 };
 
 use super::super::clipboard_blobs::{CLIPBOARD_BLOBS, StagingGuard};
@@ -230,8 +230,7 @@ impl<C: Clipboard> Watch<C> {
                     bail!("invalid clipboard file offer");
                 }
                 self.cancel_pending_files();
-                self.recent_hashes
-                    .record(content_hash_file_offer(offer), now);
+
                 // Materializing pulls chunk after chunk from the device, however
                 // slowly it answers: on its own thread, so text and image copies
                 // keep flowing behind it instead of queueing for hours. The poll
@@ -288,15 +287,13 @@ impl<C: Clipboard> Watch<C> {
             Ok(Ok((guard, top_paths))) => {
                 let pending = self.pending_files.take().expect("checked above");
                 self.pending_files_cancel = None;
-                if self.last.as_ref() == Some(&pending.resolved) {
+                if self.last.as_ref() == Some(&pending.resolved)
+                    && self.clipboard.sequence() == self.seen
+                {
                     match self.clipboard.write_files(&top_paths) {
                         Ok(()) => {
                             self.staging = Some(guard);
                             self.seen = self.clipboard.sequence();
-                            if let Item::Files(offer) = &pending.resolved {
-                                self.recent_hashes
-                                    .record(content_hash_file_offer(offer), Instant::now());
-                            }
                         }
                         Err(e) => tracing::warn!(
                             client = %self.device_uuid,
@@ -343,15 +340,16 @@ impl<C: Clipboard> Watch<C> {
             let files = self.clipboard.read_files()?;
             if !files.is_empty() {
                 self.seen = sequence;
-                let (offer, offer_paths) = CLIPBOARD_BLOBS.collect_host_offer(&files)?;
-                let hash = content_hash_file_offer(&offer);
-                let same_last = matches!(
-                    self.last.as_ref(),
-                    Some(Item::Files(prev)) if content_hash_file_offer(prev) == hash
-                );
-                if self.recent_hashes.contains(hash, now) || same_last {
+                // A new sequence can carry new bytes under the same name and size.
+                // Only our own materialized files are echoes.
+                if self
+                    .staging
+                    .as_ref()
+                    .is_some_and(|guard| files.iter().any(|p| p.starts_with(guard.root())))
+                {
                     return Ok(Vec::new());
                 }
+                let (offer, offer_paths) = CLIPBOARD_BLOBS.collect_host_offer(&files)?;
                 CLIPBOARD_BLOBS.store_host_offer(&self.device_uuid, &offer, offer_paths);
                 self.last = Some(Item::Files(offer.clone()));
                 let json = offer.encode_json().unwrap_or_default().into_bytes();

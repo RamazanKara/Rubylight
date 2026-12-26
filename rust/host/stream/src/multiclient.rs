@@ -1186,7 +1186,7 @@ pub use view::{ActionError, GuestView, View, WaitingView};
 #[cfg(test)]
 mod regression_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 mod wake_tests {

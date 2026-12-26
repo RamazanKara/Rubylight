@@ -3620,7 +3620,9 @@ dependencies = [
 name = "rubylight-linux-screencast"
 version = "8.1.4"
 dependencies = [
+ "async-io",
  "cc",
+ "futures-lite",
  "libc",
  "pkg-config",
  "rubylight-linux-desktop",

@@ -104,9 +104,16 @@ const REFUSED = 'The host refused this page’s connection.';
 /** What the host says of a link that opens nothing; its guest port answers 404 once no link works. */
 const INVALID_LINK = 'This invite link does not work: it expired, the host withdrew it, or it was copied incompletely. Ask the host for a new one.';
 
+const TIMED_OUT: Ending = {
+  code: 'timeout',
+  message: 'The host did not send its stream in time. Check your network and join again.',
+  wait: true,
+  final: false,
+};
+
 /** The status the guest page's own address answers with now. */
-type Probe = () => Promise<number>;
-const pageStatus: Probe = () => fetch(location.pathname, { method: 'HEAD', cache: 'no-store' }).then((response) => response.status);
+type Probe = (signal: AbortSignal) => Promise<number>;
+const pageStatus: Probe = (signal) => fetch(location.pathname, { method: 'HEAD', cache: 'no-store', signal }).then((response) => response.status);
 
 /** The host's `error` or `ended` message as the page shows it. */
 export function ending(message: { type?: unknown; code?: unknown; reason?: unknown; message?: unknown }): Ending {
@@ -181,6 +188,7 @@ export class GuestStream {
     () => this.input?.bufferedAmount ?? 0,
     motionClock(),
   );
+  private readonly diagnostic = new AbortController();
   private joinTimer: ReturnType<typeof setTimeout> | undefined;
   private inputTimer: ReturnType<typeof setTimeout> | undefined;
   private over = false;
@@ -222,7 +230,7 @@ export class GuestStream {
             ? { code: 'invalid-link', message: INVALID_LINK, wait: false, final: true }
             : { code: 'refused', message: REFUSED, wait: false, final: false },
         );
-      probe().then(end, () => end());
+      probe(stream.diagnostic.signal).then(end, () => end());
     };
     ws.onerror = () => {
       if (!opened) notOpened();
@@ -253,19 +261,8 @@ export class GuestStream {
         stream.end(ending(message));
       }
     };
-    // A socket that never opens (or opens and hears nothing) is given up on: the same probe
-    // mapping as a refused socket says why, and an opened-but-silent socket ends as a timeout
-    // the page retries with backoff while the token still works.
-    stream.joinTimer = setTimeout(() => {
-      if (stream.over) return;
-      if (!opened) {
-        ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
-        ws.close();
-        notOpened();
-      } else {
-        stream.end({ code: 'timeout', message: 'The host did not send its stream in time. Check your network and join again.', wait: true, final: false });
-      }
-    }, JOIN_TIMEOUT_MS);
+    // A pending diagnostic HEAD must not extend the join deadline.
+    stream.joinTimer = setTimeout(() => stream.end(TIMED_OUT), JOIN_TIMEOUT_MS);
     return stream;
   }
 
@@ -335,6 +332,7 @@ export class GuestStream {
 
   /** The picture connected: open the `input` channel when the invite allows keyboard and mouse. */
   private async streaming() {
+    this.diagnostic.abort();
     clearTimeout(this.joinTimer);
     if (this.input || this.over || !this.pc || !this.joined || !keyboardMouse(this.joined.permission)) return;
     const input = this.pc.createDataChannel(INPUT_LABEL, INPUT_OPTIONS);
@@ -460,6 +458,7 @@ export class GuestStream {
   private end(why: Ending) {
     if (this.over) return;
     this.over = true;
+    this.diagnostic.abort();
     clearTimeout(this.joinTimer);
     clearTimeout(this.inputTimer);
     this.inputTimer = undefined;

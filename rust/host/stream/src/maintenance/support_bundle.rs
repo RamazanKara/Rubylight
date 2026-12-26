@@ -17,9 +17,22 @@ use std::{
 const LOG_TAIL: u64 = 8 * 1024 * 1024;
 /// A larger dump is left out.
 const MAX_DUMP: u64 = 512 * 1024 * 1024;
-/// Settings whose values the bundle never shows.
+/// Excluded games can be absent from both the library and stream history. Folder
+/// lists and emulator arguments can also name games, people and network shares.
 const SECRET_SETTINGS: &[&str] = &[
-    "password", "token", "key", "secret", "command", "cmd", "webhook",
+    "password",
+    "token",
+    "key",
+    "secret",
+    "command",
+    "cmd",
+    "webhook",
+    "_exclude_games",
+    "library_local_folders",
+    "library_local_exclude",
+    "library_rom_profiles",
+    "shared_folders",
+    "internet_play_stun_servers",
 ];
 
 /// The bundle's parts and their estimated size; the dump counts only when it is included.
@@ -395,6 +408,27 @@ mod tests {
         assert_eq!(diagnostics["config"]["server_cmd"], "[redacted]");
         assert_eq!(manifest(&f.host, false)["include_dump"], false);
         let _ = dump;
+    }
+
+    #[test]
+    fn private_lists_are_hidden_even_for_games_never_played() {
+        let (f, _) = fixture();
+        *f.host.config.write().unwrap() = butterpollo_config::config::Config::parse(
+            r#"steam_exclude_games=[{"name":"Private Adventure"}]
+epic_exclude_games=[{"name":"Private Quest"}]
+library_local_folders=["/games/Private Collection"]
+library_local_exclude=["Private Game"]
+library_rom_profiles=[{"args":"--profile PrivatePlayer {rom}"}]
+shared_folders=[{"name":"Private Documents","path":"/mnt/private"}]
+internet_play_stun_servers=private.example:3478
+library_recent_games=12"#,
+        )
+        .unwrap();
+        let files = entries(&bundle(&f.host, false).unwrap());
+        let diagnostics: Value = serde_json::from_str(&files.last().unwrap().1).unwrap();
+        assert_eq!(diagnostics["config"]["library_recent_games"], "12");
+        assert_eq!(diagnostics["config"]["steam_exclude_games"], "[redacted]");
+        assert!(!diagnostics.to_string().to_lowercase().contains("private"));
     }
 
     #[test]

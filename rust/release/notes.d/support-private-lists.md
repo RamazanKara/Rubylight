@@ -1,0 +1,1 @@
+- **Support bundle.** Diagnostics now hide excluded game titles, game and shared folder lists, emulator profiles and custom STUN server addresses.

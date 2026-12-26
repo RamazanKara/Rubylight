@@ -64,6 +64,7 @@ struct rl_pw {
 	struct pw_registry *registry;
 	struct pw_metadata *metadata;
 	uint32_t metadata_id, cookie;
+	uint64_t metadata_generation;
 	struct spa_hook core_listener, registry_listener, metadata_listener;
 	struct spa_list nodes, clients;
 	// Current and user-configured default sink and source names.
@@ -315,6 +316,7 @@ static void drop_metadata(struct rl_pw *pw)
 		spa_hook_remove(&pw->metadata_listener);
 		pw_proxy_destroy((struct pw_proxy *)pw->metadata);
 		pw->metadata = NULL;
+		pw->metadata_generation++;
 		for (int i = 0; i < 4; i++) {
 			free(pw->defaults[i]);
 			pw->defaults[i] = NULL;
@@ -576,6 +578,37 @@ int rl_pw_has_defaults(struct rl_pw *pw)
 	int has = pw->metadata != NULL;
 	pw_thread_loop_unlock(pw->loop);
 	return has;
+}
+// A missing configured choice is legitimate only in a complete snapshot.
+int rl_pw_restore_needed(uint64_t before, uint64_t after, const char *current,
+                         const char *configured, const char *applied)
+{
+	if (before != after || (!current && !configured))
+		return -EAGAIN;
+	return configured && !strcmp(configured, applied);
+}
+
+// Synchronize the initial metadata events, then compare and enqueue under
+// one lock. A round trip drops the lock and can outlive the session manager.
+int rl_pw_restore_default(struct rl_pw *pw, int source, const char *applied, const char *value)
+{
+	pw_thread_loop_lock(pw->loop);
+	uint64_t generation = pw->metadata_generation;
+	int result = pw->metadata ? round_trip(pw) : -EAGAIN;
+	if (!result)
+		result = rl_pw_restore_needed(generation, pw->metadata_generation,
+		                              pw->defaults[source], pw->defaults[source + 2], applied);
+	if (result > 0) {
+		const char *key = source ? "default.configured.audio.source" : "default.configured.audio.sink";
+		result = pw_metadata_set_property(pw->metadata, PW_ID_CORE, key,
+		                                  value ? "Spa:String:JSON" : NULL, value);
+		if (result >= 0)
+			result = round_trip(pw);
+		if (!result && generation != pw->metadata_generation)
+			result = -EAGAIN;
+	}
+	pw_thread_loop_unlock(pw->loop);
+	return result;
 }
 // Enqueue only if no new user choice or recycled node displaced the snapshot.
 int rl_pw_set_metadata(struct rl_pw *pw, uint32_t subject, uint64_t serial, uint64_t target_revision,

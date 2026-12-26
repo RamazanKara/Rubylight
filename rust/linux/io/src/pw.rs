@@ -47,6 +47,20 @@ unsafe extern "C" {
         user: *mut c_void,
     );
     fn rl_pw_default(pw: *mut c_void, which: c_int) -> *mut c_char;
+    fn rl_pw_restore_default(
+        pw: *mut c_void,
+        source: c_int,
+        applied: *const c_char,
+        value: *const c_char,
+    ) -> c_int;
+    #[cfg(test)]
+    fn rl_pw_restore_needed(
+        before: u64,
+        after: u64,
+        current: *const c_char,
+        configured: *const c_char,
+        applied: *const c_char,
+    ) -> c_int;
     fn rl_pw_has_defaults(pw: *mut c_void) -> c_int;
     fn rl_pw_set_metadata(
         pw: *mut c_void,
@@ -489,6 +503,27 @@ impl Connection {
         )?;
         self.flush_metadata()
     }
+    pub(crate) fn restore_default(
+        &self,
+        source: bool,
+        applied: &str,
+        previous: Option<&str>,
+    ) -> Result<()> {
+        let applied = text(applied)?;
+        let value = previous
+            .map(|name| text(&serde_json::json!({ "name": name }).to_string()))
+            .transpose()?;
+        // SAFETY: the connection and strings live through the synchronous call.
+        check("restoring the PipeWire default", unsafe {
+            rl_pw_restore_default(
+                self.0.as_ptr(),
+                i32::from(source),
+                applied.as_ptr(),
+                value.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
+            )
+        })
+    }
+
     /// Queue a move or restore, conditional on the node and its target still matching.
     pub(crate) fn move_stream(&self, node: &Node, target: Option<&Target>) -> Result<()> {
         self.metadata(
@@ -729,6 +764,24 @@ impl Drop for Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_waits_for_one_complete_metadata_generation() {
+        let current = c"desktop".as_ptr();
+        let applied = c"stream".as_ptr();
+        let missing = std::ptr::null();
+        // SAFETY: the snapshot contains only static C strings or absent properties.
+        let needed =
+            |after, now, chosen| unsafe { rl_pw_restore_needed(7, after, now, chosen, applied) };
+        // A restart while waiting for the initial snapshot, with current
+        // arriving before the configured choice, must leave the journal.
+        assert_eq!(needed(8, current, missing), -libc::EAGAIN);
+        assert_eq!(needed(8, current, applied), -libc::EAGAIN);
+        assert_eq!(needed(7, missing, missing), -libc::EAGAIN);
+        assert_eq!(needed(7, current, applied), 1);
+        assert_eq!(needed(7, current, current), 0);
+        assert_eq!(needed(7, current, missing), 0);
+    }
 
     #[test]
     fn speaker_masks_follow_the_channel_order() {

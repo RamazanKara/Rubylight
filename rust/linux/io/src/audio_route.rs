@@ -105,21 +105,7 @@ fn restore(directory: &Path, file: &str, source: bool) -> Result<()> {
         return forget(directory, file);
     };
     let connection = pw::connect()?;
-    let (current, configured) = if source {
-        (pw::Default::Source, pw::Default::ConfiguredSource)
-    } else {
-        (pw::Default::Sink, pw::Default::ConfiguredSink)
-    };
-    let configured = connection.default(configured);
-    // A session manager that restarts takes both along and brings them back one after the other.
-    // Until then nothing says what the user chose, and the journal stays for the next look.
-    ensure!(
-        configured.is_some() || connection.default(current).is_some(),
-        "PipeWire's session manager has not named the default device yet"
-    );
-    if configured.as_deref() == Some(&*journal.applied) {
-        connection.set_default(source, journal.configured.as_deref())?;
-    }
+    connection.restore_default(source, &journal.applied, journal.configured.as_deref())?;
     forget(directory, file)
 }
 

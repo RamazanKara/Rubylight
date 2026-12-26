@@ -91,6 +91,174 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 </details>
 
+<details><summary>All fixes</summary>
+
+All 129 fixes since 8.1.4, each with its change in the source code.
+
+**Picture, encoding and displays**
+
+- What somebody set themselves is not put back ([25ec3501](https://github.com/RamazanKara/Rubylight/commit/25ec3501ac51b57ab70b76f0591a6958682f17b0))
+- Keep the stream refresh and protect other owners on GPU changes ([e23bf540](https://github.com/RamazanKara/Rubylight/commit/e23bf540e57c5795f1a3e2cb85d954117f5e6403))
+- Report the applied bitrate and use coded dimensions for rate limits ([df5a3f57](https://github.com/RamazanKara/Rubylight/commit/df5a3f572117cb9cce15df321431cde9251b830b))
+- Stop dependent pictures after gaps and avoid orphan output threads ([a03d681f](https://github.com/RamazanKara/Rubylight/commit/a03d681f52894c05271b183e129823197fabb7d6))
+- Bound output worker shutdown before device loss is reported ([edf47e10](https://github.com/RamazanKara/Rubylight/commit/edf47e10d8324ba73f262dc63e261c8e3dae39f4))
+- Refresh repeated pictures when HDR peak brightness changes ([204115ae](https://github.com/RamazanKara/Rubylight/commit/204115aea1c7dbde43e53d053beed8a9cc70d756))
+- Keep the previous mode until the encoder returns a keyframe ([9296af92](https://github.com/RamazanKara/Rubylight/commit/9296af92156bb53303f47b274c141fe4c3a15f3f))
+- Rearm fullscreen recovery and reserve time for first-picture fallback ([ec774f9f](https://github.com/RamazanKara/Rubylight/commit/ec774f9f6b1f58fe89156b1d5a6111c2d17d98af))
+- Leave the latest surface queued while the D3D12 copier is full ([8546998b](https://github.com/RamazanKara/Rubylight/commit/8546998b604bc80b8c612e4e26bc06441673d434))
+- Restore interrupted driver changes and preserve local profile edits ([88a33e05](https://github.com/RamazanKara/Rubylight/commit/88a33e05858cca9f959e30373c789189187efc74))
+- Limit HDR offers to the codecs enabled for the device ([ed843222](https://github.com/RamazanKara/Rubylight/commit/ed8432220f5ef982fcfbb30a6a5dbced46e40da5))
+- Report source timing against the display refresh at stream end ([1fedadff](https://github.com/RamazanKara/Rubylight/commit/1fedadfff86b81c15a18ac9f2af79f1716b52074))
+- Keep H.264 when the driver refuses to turn VBAQ off ([a3169536](https://github.com/RamazanKara/Rubylight/commit/a3169536f0ae24e29f2ad7296a0c9c6e09d2f857))
+- Let the driver keep its preset when it refuses the default speed ([4777699b](https://github.com/RamazanKara/Rubylight/commit/4777699b166bb213e63f00bd855c82f35f6f1c58))
+- Real monitors keep their refresh rate when a stream ends ([79ee3d6c](https://github.com/RamazanKara/Rubylight/commit/79ee3d6c9d749a0d7e1c6826db9758a7daa77ba4))
+
+**Sound**
+
+- Poll less often while the stream has no device to read ([9f7ae3ad](https://github.com/RamazanKara/Rubylight/commit/9f7ae3ad128e077f735f5b9aed2f4f07ca85082d))
+- Stereo games keep their level on a surround output ([6b2810b1](https://github.com/RamazanKara/Rubylight/commit/6b2810b1d6318478636904800f8de189d8740bc5))
+- A private game's layout is told right, and loud games are not clipped ([59a08769](https://github.com/RamazanKara/Rubylight/commit/59a0876936b59f96dd937c0f8cb5311b2c90767c))
+- Only promise the layout a private game can start with ([a7dce9e3](https://github.com/RamazanKara/Rubylight/commit/a7dce9e3796c2def095535d636565af4f4688539))
+
+**Controllers, mouse and keyboard**
+
+- No mouse button stays down after a guest loses the mouse ([43fedbfe](https://github.com/RamazanKara/Rubylight/commit/43fedbfe0121193d4be53dc6b8102260c7c2fbf2))
+- A refused press does not swallow the releases behind it ([48a74e63](https://github.com/RamazanKara/Rubylight/commit/48a74e63f3e6abdff721bc0da7cab4684dc1f9e1))
+- Give simultaneous ViGEm DS4 contacts distinct tracking numbers ([f0e1a327](https://github.com/RamazanKara/Rubylight/commit/f0e1a3271d179a3c11cfc0e246a62a1f2b00791b))
+- Wait for forced USB controllers at game launch ([81479c80](https://github.com/RamazanKara/Rubylight/commit/81479c80b5173f99792bf4984a1c15d8764094cf))
+- Leave earlier rumble behind when taking a seat ([c008b885](https://github.com/RamazanKara/Rubylight/commit/c008b88513d939d820efca56cda264dd08d09cae))
+- Let Remote Input connect without a live video encoder ([485bca41](https://github.com/RamazanKara/Rubylight/commit/485bca41b6e264a895fe96d4967447103cbd717d))
+
+**Games and library**
+
+- A save never undoes an edit it has not seen ([fba0eed6](https://github.com/RamazanKara/Rubylight/commit/fba0eed6b6089d438664ae95a6107675bc899d64))
+- Distinguish inaccessible library metadata from a missing file ([38f51562](https://github.com/RamazanKara/Rubylight/commit/38f51562ec7f1dd4fc761439e0eec5944baf933c))
+- Revalidate older loaded pages on refresh ([81c4ba06](https://github.com/RamazanKara/Rubylight/commit/81c4ba0675121196c5c58cf6b10d8ef86d0ab10a))
+- Load the focused and nearby covers first ([470a6e7a](https://github.com/RamazanKara/Rubylight/commit/470a6e7aee4fcad65ee2dbe3c7c54c0038b5e09a))
+- Keep co-op games open during reconnect grace ([e5854ea4](https://github.com/RamazanKara/Rubylight/commit/e5854ea486f9aaa82cd6ef97d7dfa0f51087c16c))
+- Keep games after partial reads and refresh temporary covers ([302426e6](https://github.com/RamazanKara/Rubylight/commit/302426e663111916460dbdbdb369cda01aae135a))
+- Defer desktop state commands until sign-in ([449c1933](https://github.com/RamazanKara/Rubylight/commit/449c1933ee6150b046d792d3c502990bcdf9c334))
+- Restrict launcher tracking to the player and refresh on quit ([71f8a1d0](https://github.com/RamazanKara/Rubylight/commit/71f8a1d0db86746342f293f84f6facc2fb96c7be))
+- Discard refused buffers and announce when recording is disabled ([472fa74d](https://github.com/RamazanKara/Rubylight/commit/472fa74d8f1c776411f0fb493a8e06626be8c4f5))
+
+**Work and clipboard**
+
+- Files dropped on the clipboard in the browser are on the clipboard ([39c14ed5](https://github.com/RamazanKara/Rubylight/commit/39c14ed5adc8d3c6d55d57e52cfc9c8088faa1b7))
+- A folder is not called empty while more pages follow ([0dce938e](https://github.com/RamazanKara/Rubylight/commit/0dce938e8a2fff6cb1fd1d2ce5f0b3f607a2cfab))
+- Bound the file selection retained for a clipboard drop ([7656bfc1](https://github.com/RamazanKara/Rubylight/commit/7656bfc17e1deb9276d7d9459ce2eb9f7ab7b466))
+- Keep the newest copy and distinguish updated files ([77114f3f](https://github.com/RamazanKara/Rubylight/commit/77114f3f2dc4638a351b15a146298ef0c282b704))
+- Wake idle capture for a browser waiting for a picture ([a0b74b6e](https://github.com/RamazanKara/Rubylight/commit/a0b74b6e9e36f63e4381e6c828c617f09071ad53))
+- Keep slow Linux clipboard owners off the media loop ([44baa45f](https://github.com/RamazanKara/Rubylight/commit/44baa45f45c252952ad1daf36aa992374fea8ee5))
+- Hear a new picture after an empty idle capture ([8c874ca2](https://github.com/RamazanKara/Rubylight/commit/8c874ca2061ce901e572ad129d7fc6b9d7f66e4a))
+- Wait for outstanding game packets before polling another picture ([b5a842b7](https://github.com/RamazanKara/Rubylight/commit/b5a842b7377e987dec60f0bd5a62442f0c0e5e94))
+- Keep Windows feeds ready for input between video deadlines ([d1746928](https://github.com/RamazanKara/Rubylight/commit/d174692841084a516dc3a967b53dadde04f89236))
+- Files copied from OneDrive reach the device ([5fdfc95f](https://github.com/RamazanKara/Rubylight/commit/5fdfc95f44ae64534685b4375d1ed673588deeaf))
+- Release pending browser requests when a window moves ([53dfa004](https://github.com/RamazanKara/Rubylight/commit/53dfa0049a58da64ad05b1ba07b179a1ed2aad84))
+- Keep the paste destination when the clipboard is cleared ([2fda2487](https://github.com/RamazanKara/Rubylight/commit/2fda24871fb85e1c5222dc37913fc9318704a3ac))
+- Keep newer clipboard copies ahead of file downloads ([2a6d794e](https://github.com/RamazanKara/Rubylight/commit/2a6d794ec1a67e0ded89c7d85577f48935e08792))
+- Restore only the drawing interval set by this session ([de5a1591](https://github.com/RamazanKara/Rubylight/commit/de5a1591fdefe0c50f623739060b94aa11b826b4))
+
+**Browser players and guests**
+
+- Ctrl+Alt+Del is not offered where it logs out ([a7a3aac9](https://github.com/RamazanKara/Rubylight/commit/a7a3aac9883f201b7f6255459e2019753c49e119))
+- The sharper picture tells a slow card from a hitch ([9b5078c6](https://github.com/RamazanKara/Rubylight/commit/9b5078c6757f13ba7ede9afc075abfd3f27ec96f))
+- A picture left to the browser costs the card nothing ([b9e5bfa9](https://github.com/RamazanKara/Rubylight/commit/b9e5bfa94c65602eecec7ff0d2b7d95c7fb31f51))
+- Late offers, old browsers, touchpad drags and an undo during a save ([4a496ae0](https://github.com/RamazanKara/Rubylight/commit/4a496ae0ac6078dab61783479094a7d41deedf7e))
+- End a stalled diagnostic at the join deadline ([bd07a6f6](https://github.com/RamazanKara/Rubylight/commit/bd07a6f68cbb6a4542de941ce94053851003d3e8))
+- Play and the console open in a browser that blocks site data ([b96bcd80](https://github.com/RamazanKara/Rubylight/commit/b96bcd80a83c2efaf433d0268a8d1a12a814e7aa))
+- Apply console codec overrides to rooms and their picker ([fc5e7361](https://github.com/RamazanKara/Rubylight/commit/fc5e7361a71403604eb306dc0b8c3ad1af35deb4))
+- Retry a recovery request refused during keyframe backoff ([63b4c4d9](https://github.com/RamazanKara/Rubylight/commit/63b4c4d9faecceb5542539351326599a7071d7d2))
+- Keep listening for ICE after an answered check ([69d01da1](https://github.com/RamazanKara/Rubylight/commit/69d01da11106a2c2a35f1ed6b0717d969195f6d6))
+- Open the console under the PC's router, tailnet and IPv6 names ([0afb6661](https://github.com/RamazanKara/Rubylight/commit/0afb6661e76c4ea2c00914ac8373c4e3f7524784))
+- A friend gets the rights the invite promises ([1127d73c](https://github.com/RamazanKara/Rubylight/commit/1127d73c25f8db47ac920ee7f727edc707b4593b))
+
+**Connection and pairing**
+
+- An old picture after a reconnect, leftover Gamescope programs, late displays ([516a7f0a](https://github.com/RamazanKara/Rubylight/commit/516a7f0a164e0cc3552223def812549b00f393bd))
+- Keep streaming when Linux rejects UDP segmentation ([f9c3407e](https://github.com/RamazanKara/Rubylight/commit/f9c3407e3c0bb9ad73d4db5d11fabc9a0ebf9802))
+- Wake on client activity or shutdown ([88e5f962](https://github.com/RamazanKara/Rubylight/commit/88e5f96260fcfb22db8a5a4c2a50d8f55e2eb682))
+- Wake reconnects when the last stream releases capture ([b9d9f979](https://github.com/RamazanKara/Rubylight/commit/b9d9f979d98cabd0aaf52c4a92a960d36973903b))
+- Sound packets of one pass share one wait for a busy network card ([a9015ef3](https://github.com/RamazanKara/Rubylight/commit/a9015ef384d4a62c1240f3911b70f0eb70c47e84))
+- Only pictures that left the PC count as sent ([c5feb860](https://github.com/RamazanKara/Rubylight/commit/c5feb860fbefadbc06d5486e94683ca98675b35a))
+- Warn once when UDP segmentation keeps failing ([dbe65b8f](https://github.com/RamazanKara/Rubylight/commit/dbe65b8f5d67c24a4e517bf2d8d8664e4558b6dd))
+- Use the WANIPConnection version the router advertised ([06b3af11](https://github.com/RamazanKara/Rubylight/commit/06b3af11c59817a93fc2da286a08ff68e320e4d5))
+- An older Nightjar can use an invite from outside again ([d2b7cfe9](https://github.com/RamazanKara/Rubylight/commit/d2b7cfe937e7dda47c5bebd6f268bacedd2a09b2))
+- A friend who pairs with a PIN later stays ([381970fc](https://github.com/RamazanKara/Rubylight/commit/381970fcbda3f72adf78bb97dd71f57ee1b4bd36))
+- Say that the clocks differ when that stops play over the internet ([a516fb39](https://github.com/RamazanKara/Rubylight/commit/a516fb39831f603b86e02c3e15ace43231adec21))
+- A start with a wrong clock keeps the console's certificate ([23e00dd5](https://github.com/RamazanKara/Rubylight/commit/23e00dd5473e553e6afe8426cb1d99ef08c5ba1d))
+- Finish startup on the first delivered keyframe ([727df21f](https://github.com/RamazanKara/Rubylight/commit/727df21f105de39d7ef5b05786063b8b2ecf1fc8))
+
+**Console**
+
+- A translated console does not rename games ([4d75c890](https://github.com/RamazanKara/Rubylight/commit/4d75c890297a54b79c3b1acd3b1ec8df1c671d8b))
+- Quit only the launch shown in the confirmation ([a94baab3](https://github.com/RamazanKara/Rubylight/commit/a94baab3e51936a755477ed407eff35f2c51321a))
+- Fetch one device list and one power inventory per refresh ([4abcf680](https://github.com/RamazanKara/Rubylight/commit/4abcf6801c9d5e14d5c0294ec340ac6f4a54e33d))
+- Hide dynamic HDR metadata on Linux ([f929326e](https://github.com/RamazanKara/Rubylight/commit/f929326e9cc2c0bde84a2deb2c3e5a00565971d0))
+- Distinguish explicit stream choices from automatic defaults ([a13bbf47](https://github.com/RamazanKara/Rubylight/commit/a13bbf47dd11fd1bea42cec522284d6b7aa3fcca))
+- Edit the game setting that actually wins at launch ([43a01a64](https://github.com/RamazanKara/Rubylight/commit/43a01a646e144c53297d456bf69e8dfa400b3a8c))
+- Respect and clear legacy device phase lock ([36e8508c](https://github.com/RamazanKara/Rubylight/commit/36e8508c54a0e948915607c140b2c3212c134774))
+- Show the host limit for display restore delay ([36559aac](https://github.com/RamazanKara/Rubylight/commit/36559aac0c500aaf1b831781bb2533fd06d4a834))
+- Keep the confirmed backup choice through download ([f370eb5c](https://github.com/RamazanKara/Rubylight/commit/f370eb5cd57c124493ecaf5c23f672bb9a39e4a1))
+- Keep webhook edits and secret labels with their receiver ([96e42c77](https://github.com/RamazanKara/Rubylight/commit/96e42c77b46e7325fc5e522fc2fec4040e01ad26))
+- Preserve display selection while tabbing to Make primary ([4bce3149](https://github.com/RamazanKara/Rubylight/commit/4bce3149ea99bac562ac9ed75fa4a894290a1709))
+- Check the game revision again after confirming a replacement ([9e2aa36e](https://github.com/RamazanKara/Rubylight/commit/9e2aa36e22189938dd789e42183a860b59bf2142))
+- Fetch bursts of new clips in pages during refresh ([d1bd3fe0](https://github.com/RamazanKara/Rubylight/commit/d1bd3fe099f93e26180e14d9844b950d5f43e6ae))
+- Translate the clipboard unavailable message ([b5e74992](https://github.com/RamazanKara/Rubylight/commit/b5e74992dbd436877ec706492208cbc31822165f))
+- Respect the browser’s explicit Chinese script ([2ed5089d](https://github.com/RamazanKara/Rubylight/commit/2ed5089d18d28385571ce944d6425b1e949595b0))
+- Complete the language tables and keep counts and names visible ([8b6a8512](https://github.com/RamazanKara/Rubylight/commit/8b6a8512df81b32873ee5050a325a00cef4f62d5))
+- Explain which clients match the Work display automatically ([da04cda5](https://github.com/RamazanKara/Rubylight/commit/da04cda5c8ff39d95199be871b37adb305b04cdb))
+- Keep a game draft when a conflict reload finds it deleted ([826b5f9d](https://github.com/RamazanKara/Rubylight/commit/826b5f9da83a81e29be06c9bff4926d26551c70d))
+
+**Linux**
+
+- Steam games show their picture in a private Gamescope display ([6ba04de0](https://github.com/RamazanKara/Rubylight/commit/6ba04de0ade5992a4e847be321e9f120058e2e84))
+- Going back to the version before works on SteamOS in two more cases ([7cf8a29e](https://github.com/RamazanKara/Rubylight/commit/7cf8a29eb5e7dd35683dc0487829a797e037f6af))
+- Reopen a missing codec before submitting memory frames ([6712fb38](https://github.com/RamazanKara/Rubylight/commit/6712fb38d647ebc3a1b0f1d9ce360c9064aaf283))
+- Restore displays enabled only for a stream after a crash ([2a86d855](https://github.com/RamazanKara/Rubylight/commit/2a86d855bbb4f893053316ac589599db26ccbbdf))
+- Keep unmarked children in the launch session ([122d3c30](https://github.com/RamazanKara/Rubylight/commit/122d3c30341e1ac0febad77bfd3a85cdca030b7f))
+- Keep Quick Suspend recovery after inspection errors ([278bb7b9](https://github.com/RamazanKara/Rubylight/commit/278bb7b943af1ad5322299e8b7d06e1c684f8657))
+- Verify a slow Work login reply again before allowing media ([9b6c21eb](https://github.com/RamazanKara/Rubylight/commit/9b6c21eb92b447a12456ef101cce36f155aa70f8))
+- Release the wake inhibitor during explicit sleep requests ([b35a6fda](https://github.com/RamazanKara/Rubylight/commit/b35a6fda637f14bf8ad73004b8e65277dfb43a00))
+- Map native touch and pen to the streamed window ([30cf1010](https://github.com/RamazanKara/Rubylight/commit/30cf10102778c720c484c6caab6cbdd2147b45d9))
+- Type client text using the active desktop layout ([60dfc183](https://github.com/RamazanKara/Rubylight/commit/60dfc1832abf69f4c880bc2019c3057bdd9faf28))
+- Cancel unanswered portal waits and retain validated grants ([b2eae4f6](https://github.com/RamazanKara/Rubylight/commit/b2eae4f614f353894f1897866d0d25660eb27bd0))
+- Negotiate x264 reference recovery and join repaired pictures ([71e5f037](https://github.com/RamazanKara/Rubylight/commit/71e5f037324d34c1bc6062a13cd36b9f88a66500))
+- Preserve fine lines and colour when shrinking Vulkan pictures ([dbece64a](https://github.com/RamazanKara/Rubylight/commit/dbece64a5a95ccadef158572c487e82a1f151507))
+- Ignore X11 damage outside the selected monitor ([cb9a57fc](https://github.com/RamazanKara/Rubylight/commit/cb9a57fc86f9f7fe7dc3172eb197eba94e9a8ebb))
+- Wait for the next window instead of polling an empty capture ([bcbb85bb](https://github.com/RamazanKara/Rubylight/commit/bcbb85bb1ace025b53562832091184fee128e2ac))
+- Retry a missing Vulkan frame limit after startup ([75eb2744](https://github.com/RamazanKara/Rubylight/commit/75eb27447be1243337ab196685908ebf93a27da5))
+- Capture surround channels in speaker mask order ([ea196aa5](https://github.com/RamazanKara/Rubylight/commit/ea196aa5c540647eb1a65852786052b793b1caed))
+- Honor the selected PipeWire route through device changes ([54eff549](https://github.com/RamazanKara/Rubylight/commit/54eff5497740fc78351ffbd40a495bc2b35191c9))
+- The right number for image compression properties ([cd2491b4](https://github.com/RamazanKara/Rubylight/commit/cd2491b40e289ff01bc2c873d851bc6b5562caab))
+- Preserve Gamescope startup and shutdown grace periods ([08893e40](https://github.com/RamazanKara/Rubylight/commit/08893e40b8e3b8bda60d73faa6f3085c169f7382))
+- Report non-I/O failures reading menu entries ([6151dbfb](https://github.com/RamazanKara/Rubylight/commit/6151dbfbf50533732cda9218c2ab14f256bf6e17))
+- Respect Wayland Caps Lock when typing text ([46c71484](https://github.com/RamazanKara/Rubylight/commit/46c714841d2571ec37d0ceaf0ad1cb29739ece7a))
+- Keep input moving when the desktop stops answering ([b0f2e6af](https://github.com/RamazanKara/Rubylight/commit/b0f2e6af9867dcd8bd52b15e3bf4bc757243c69f))
+- Restore audio defaults within one metadata generation ([0227a28a](https://github.com/RamazanKara/Rubylight/commit/0227a28ac8d51f4ddaebc41697e7b9b87cc553e8))
+- Type with the mapped physical level-three key ([b0071ffa](https://github.com/RamazanKara/Rubylight/commit/b0071ffa31092b702558aabb8914fc9c11bf19c4))
+- Sample pointer and menu colours after composition ([824cf00b](https://github.com/RamazanKara/Rubylight/commit/824cf00b73cac878c2790fcbb5a7f5c0397e2806))
+
+**Setup and updates**
+
+- A file still in use during an update goes at the next restart ([725a142e](https://github.com/RamazanKara/Rubylight/commit/725a142e8b2cb225b6d472a0001b82279981086f))
+- Verify driver backups before removing competing packages ([5598620b](https://github.com/RamazanKara/Rubylight/commit/5598620bb62c11fcdc93ac10123fbfa575d058c8))
+- Keep the Windows restart notice across host restarts ([b00f8bd5](https://github.com/RamazanKara/Rubylight/commit/b00f8bd5c4341dbb74241b41a163b198bf8434b8))
+- Register the version of the installed program during repair ([b92937bc](https://github.com/RamazanKara/Rubylight/commit/b92937bc2a6b16607d7df6363c2069e383beb4a2))
+- Defer uninstaller cleanup until the last dialog closes ([58cd53f0](https://github.com/RamazanKara/Rubylight/commit/58cd53f09e8c5277ab848113cb9f0467ab61aec3))
+- Keep the maintenance check scoped to open games and Work ([4a503cfa](https://github.com/RamazanKara/Rubylight/commit/4a503cfa97d473338c05969e5b2089b0a260bb7a))
+- Drop replaced processes from session snapshots ([5b783508](https://github.com/RamazanKara/Rubylight/commit/5b783508861c3c738898c77d7bb94d4262299125))
+
+**Privacy, support and logs**
+
+- Keep one history bucket per elapsed second ([4d649e5a](https://github.com/RamazanKara/Rubylight/commit/4d649e5a2b4c39147cf7faf387f9cecac7b33309))
+- Hide private library and network lists in diagnostics ([ea96802c](https://github.com/RamazanKara/Rubylight/commit/ea96802cb809890326c50437328bb663d92a5f6b))
+- Unlink Linux support archives before streaming ([9c3b5751](https://github.com/RamazanKara/Rubylight/commit/9c3b57518aee553b2b2860d0f6d4ff869d8790ad))
+- Keep a complete first line at the tail boundary ([82c17636](https://github.com/RamazanKara/Rubylight/commit/82c17636cf642f5a5298145837184b2fe8a318a2))
+- Stop retrying when the last poll delay consumes the wait ([0384f955](https://github.com/RamazanKara/Rubylight/commit/0384f9556cc6ef016dd8c204260d4321e4a094e2))
+- Follow display changes while the Windows curtain is up ([6c2a32b3](https://github.com/RamazanKara/Rubylight/commit/6c2a32b384e1185d9b769c737cdfdaa7168666f3))
+
+</details>
+
 ## New in 8.1.4
 
 **The picture of virtual displays takes a faster way through your graphics card. The console is calmer and shows only the settings that do something, and controllers come back sooner when their driver restarts.** It works with the Nightjar you have.

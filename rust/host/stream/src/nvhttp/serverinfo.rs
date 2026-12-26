@@ -377,7 +377,12 @@ pub fn serverinfo_response(
         (
             "RustHostApplicationActive",
             if local {
-                u8::from(crate::power_action::left_open(h).is_some()).to_string()
+                u8::from(
+                    game.is_some()
+                        || crate::power_action::open_coop(h).is_some()
+                        || h.workstation_busy(),
+                )
+                .to_string()
             } else {
                 String::new()
             },

@@ -1,7 +1,7 @@
 //! Settings shared by the native encoders. Property names and enum values follow
 //! the retained AMF SDK, rather than assuming all codec names share a prefix.
 use crate::rtsp::Negotiated;
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use butterpollo_config::config::{Config, number_text, parse_boolean, unquote};
 
 /// Apollo's and Vibepollo's names for AMD's encoder are AMF, for NVIDIA's
@@ -145,6 +145,31 @@ pub struct Property {
     pub value: Value,
     pub required: bool,
 }
+
+impl Property {
+    /// Apply a startup setting, returning a player-facing warning only for
+    /// optional settings whose refusal needs attention.
+    pub fn apply_amf(&self, write: impl FnOnce(&Self) -> Result<()>) -> Result<Option<String>> {
+        let Err(error) = write(self) else {
+            return Ok(None);
+        };
+        if self.required {
+            return Err(error).with_context(|| format!("AMF setting {}", self.name));
+        }
+        // Older drivers can expose adaptive quantization as read-only, even
+        // when asked to switch it off. Only an explicit opt-in needs it.
+        if matches!(
+            self.name.as_str(),
+            "EnableVBAQ" | "HevcEnableVBAQ" | "Av1AQMode"
+        ) {
+            tracing::info!(%error, setting=%self.name, "AMF kept the driver default");
+            return Ok(None);
+        }
+        tracing::warn!(%error, setting=%self.name, "AMF setting unavailable; retaining driver default. Check the named setting and update the AMD driver if quality or cadence differs");
+        Ok(Some(format!("{} ({error:#})", self.name)))
+    }
+}
+
 pub(crate) fn tristate(config: &Config, key: &str, default: Option<bool>) -> Option<bool> {
     match unquote(config.get(key, "").trim()) {
         "" => default,
@@ -652,10 +677,11 @@ pub fn amf(config: &Config, stream: &Negotiated) -> Result<Vec<Property>> {
         tristate(config, "amd_vbaq", Some(codec != 0))
     };
     if let Some(on) = vbaq {
+        let required = on && config.boolean("amd_vbaq", false);
         if codec == 2 {
-            add("Av1AQMode".into(), Value::Integer(i64::from(on)), true);
+            add("Av1AQMode".into(), Value::Integer(i64::from(on)), required);
         } else {
-            add(format!("{prefix}EnableVBAQ"), Value::Boolean(on), true);
+            add(format!("{prefix}EnableVBAQ"), Value::Boolean(on), required);
         }
     }
     add(

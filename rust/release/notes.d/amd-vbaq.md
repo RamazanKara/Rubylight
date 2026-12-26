@@ -1,0 +1,1 @@
+- **H.264 on older Radeon cards.** Some AMD drivers refused to turn adaptive quantization off, so H.264 disappeared even with the default settings. Rubylight now keeps the driver's setting unless you explicitly turn adaptive quantization on. This also applies to HEVC and AV1. Thanks to **@luchoarielramirez** for [the report](https://github.com/RamazanKara/Rubylight/issues/383).

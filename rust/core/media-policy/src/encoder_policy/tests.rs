@@ -327,20 +327,49 @@ fn amf_preanalysis_and_quality_rc_require_eight_bit_sdr() {
     }
 }
 #[test]
+fn amf_refused_vbaq_only_blocks_an_explicit_opt_in() {
+    for (codec, name) in [(0, "EnableVBAQ"), (1, "HevcEnableVBAQ"), (2, "Av1AQMode")] {
+        let stream = Negotiated {
+            codec,
+            ..Default::default()
+        };
+        for (settings, fatal) in [
+            ("", false),
+            ("amd_vbaq=disabled", false),
+            ("amd_vbaq=enabled", true),
+            ("amd_vbaq=enabled\namd_rc=cqp", false),
+        ] {
+            let config = Config::parse(settings).unwrap();
+            let property = amf(&config, &stream)
+                .unwrap()
+                .into_iter()
+                .find(|p| p.name == name)
+                .unwrap();
+            let result = property.apply_amf(|_| bail!("AMF_ACCESS_DENIED"));
+            if fatal {
+                assert!(result.unwrap_err().to_string().contains(name));
+            } else {
+                assert!(result.unwrap().is_none());
+            }
+        }
+    }
+}
+
+#[test]
 fn amf_default_policy_disables_preanalysis_without_setting_lookahead() {
     // Full ordered policy, including requiredness, for SDR, HDR and ten-bit SDR.
     for (codec, expected) in [
         (
             0,
-            "Usage=Integer(1):true\nQualityPreset=Integer(1):true\nRateControlMethod=Integer(3):false\nEnablePreAnalysis=Boolean(false):false\nEnableVBAQ=Boolean(false):true\nEnforceHRD=Boolean(false):false\nRateControlSkipFrameEnable=Boolean(false):false\nProfile=Integer(100):true\nBPicturesPattern=Integer(0):false\n",
+            "Usage=Integer(1):true\nQualityPreset=Integer(1):true\nRateControlMethod=Integer(3):false\nEnablePreAnalysis=Boolean(false):false\nEnableVBAQ=Boolean(false):false\nEnforceHRD=Boolean(false):false\nRateControlSkipFrameEnable=Boolean(false):false\nProfile=Integer(100):true\nBPicturesPattern=Integer(0):false\n",
         ),
         (
             1,
-            "HevcUsage=Integer(1):true\nHevcQualityPreset=Integer(10):true\nHevcRateControlMethod=Integer(1):false\nHevcEnablePreAnalysis=Boolean(false):false\nHevcEnableVBAQ=Boolean(true):true\nHevcEnforceHRD=Boolean(false):false\nHevcRateControlSkipFrameEnable=Boolean(false):false\n",
+            "HevcUsage=Integer(1):true\nHevcQualityPreset=Integer(10):true\nHevcRateControlMethod=Integer(1):false\nHevcEnablePreAnalysis=Boolean(false):false\nHevcEnableVBAQ=Boolean(true):false\nHevcEnforceHRD=Boolean(false):false\nHevcRateControlSkipFrameEnable=Boolean(false):false\n",
         ),
         (
             2,
-            "Av1Usage=Integer(2):true\nAv1QualityPreset=Integer(100):true\nAv1RateControlMethod=Integer(1):false\nAv1EnablePreAnalysis=Boolean(false):false\nAv1AQMode=Integer(1):true\nAv1EnforceHRD=Boolean(false):false\nAv1RateControlSkipFrameEnable=Boolean(false):false\nAv1BPicturesPattern=Integer(0):false\n",
+            "Av1Usage=Integer(2):true\nAv1QualityPreset=Integer(100):true\nAv1RateControlMethod=Integer(1):false\nAv1EnablePreAnalysis=Boolean(false):false\nAv1AQMode=Integer(1):false\nAv1EnforceHRD=Boolean(false):false\nAv1RateControlSkipFrameEnable=Boolean(false):false\nAv1BPicturesPattern=Integer(0):false\n",
         ),
     ] {
         for (hdr, sdr_10bit) in [(false, false), (true, false), (false, true)] {

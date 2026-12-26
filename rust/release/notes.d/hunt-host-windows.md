@@ -4,3 +4,4 @@
 - **A turned monitor gets its resolution back.** When Windows could not turn the monitor back right after a stream, its earlier resolution was forgotten.
 - **Playing together: no stuck mouse button.** Taking the mouse back at the moment a guest clicked could leave that button held down.
 - **No stuck key when the virtual mouse goes away.** A key you let go of at that moment could stay pressed.
+- **Old files go after an update.** A file that was still in use during an update stayed in the installation folder for good. It is now gone after the next restart of Windows.

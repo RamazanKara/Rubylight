@@ -156,7 +156,6 @@ pub fn legacy_start_menu_link() -> PathBuf {
 /// After an in-place update: the firewall rule and Start menu entry under
 /// the current name, replacing Butterpollo's once the new one exists.
 pub fn refresh_entries(install: &Path, notes: &mut Vec<String>) {
-    system::prune_pending_renames(install);
     match system::firewall_allow(FIREWALL_RULE, &install.join("butterpollo.exe")) {
         Ok(()) => system::firewall_remove(LEGACY_FIREWALL_RULE),
         Err(error) => notes.push(format!(
@@ -324,9 +323,9 @@ fn install_with(
 
     if updating {
         std::fs::create_dir_all(&profile)?;
-        // Hold `update.lock` before mutating SCM or pending file renames so a
-        // concurrent setup cannot race with this in-place update. Drop it right
-        // before `update::run`, which re-acquires `update.lock` exclusively.
+        // Hold `update.lock` before mutating SCM so a concurrent setup cannot race
+        // with this in-place update. Drop it right before `update::run`, which
+        // re-acquires `update.lock` exclusively.
         let update_lock =
             open_update_lock(&profile).context("Another update is already running")?;
         // Before changing the service; update::run checks again before stopping.
@@ -342,7 +341,6 @@ fn install_with(
             SERVICE_DESCRIPTION,
             &install.join("butterpollo-service.exe"),
         )?;
-        system::prune_pending_renames(&install);
         drop(update_lock);
         crate::update::run(
             &install,

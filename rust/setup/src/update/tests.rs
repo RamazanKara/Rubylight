@@ -1049,3 +1049,37 @@ fn open_lock_retries_brief_sharing_violations() -> Result<()> {
     releaser.join().unwrap();
     Ok(())
 }
+
+/// Windows' list for the next restart is the PC's own, so the order is read from the source: what
+/// an update could not delete yet goes on the list last, and nothing after that clears it.
+#[test]
+fn an_update_clears_old_deletions_before_the_files_and_never_its_own() {
+    let update = include_str!("../update.rs").replace("\r\n", "\n");
+    let install = include_str!("../install.rs").replace("\r\n", "\n");
+    let main = include_str!("../main.rs").replace("\r\n", "\n");
+    let body = |source: &str, from: &str| {
+        let rest = source
+            .split(from)
+            .nth(1)
+            .unwrap_or_else(|| panic!("{from}"));
+        rest.split("\n}\n").next().unwrap().to_owned()
+    };
+    const PRUNE: &str = "system::prune_pending_renames(";
+
+    let run = body(&update, "pub fn run(");
+    let at = |needle: &str| run.find(needle).unwrap_or_else(|| panic!("{needle}"));
+    assert!(at(PRUNE) < at("replace_package("));
+    assert!(at("replace_package(") < at("finish_update("));
+    assert_eq!(update.matches(PRUNE).count(), 1);
+    assert!(body(&update, "fn finish_update(").contains("system::remove_file_later("));
+
+    // Both ways into an update call this after it.
+    assert!(!body(&install, "pub fn refresh_entries(").contains(PRUNE));
+    assert!(!main.contains(PRUNE));
+    let updating = install
+        .split("if updating {")
+        .nth(1)
+        .and_then(|rest| rest.split("if let Target::Move(old) = &target").next())
+        .unwrap();
+    assert!(updating.contains("crate::update::run(") && !updating.contains(PRUNE));
+}

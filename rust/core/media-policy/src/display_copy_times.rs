@@ -74,12 +74,17 @@ impl SlowCopies {
             return None;
         }
         let last = self.last.replace((now, count));
+        if last.is_some_and(|(_, last)| last > count) {
+            // A new start of the driver's queue: its first copies are slow again, and what the one
+            // before it did says nothing about it.
+            self.seen = 0;
+            self.window.clear();
+        }
         self.seen += 1;
         if self.seen <= FIRST {
             return None;
         }
-        // A lower number is a new start of the driver's queue.
-        let (before, first) = last.filter(|(_, last)| *last < count)?;
+        let (before, first) = last?;
         let time = now.saturating_duration_since(before);
         let busy = ran.as_secs_f64() * f64::from(count - first) >= time.as_secs_f64() * SHARE;
         let slow = ran > limit && busy;
@@ -311,6 +316,28 @@ mod tests {
             let ran = Duration::from_millis(9);
             let count = 1000 - look;
             assert_eq!(slow.see(start + EVERY * look, count, ran, SLOW), None);
+        }
+    }
+
+    /// Windows gave the display another swap chain, and with it a new queue, while the old one was
+    /// close to being called slow.
+    #[test]
+    fn a_new_queue_is_judged_by_its_own_copies() {
+        let mut slow = SlowCopies::default();
+        let start = Instant::now();
+        let old = (0..FIRST).map(|_| 0.4).chain((0..19).map(|n| {
+            // One look short of the number that would do.
+            if n < MANY - 1 { 28. } else { 0.4 }
+        }));
+        let looks = old
+            .zip(1u32..)
+            .map(|(ms, look)| (ms, 1_000 + look * 15))
+            // The new one: its first copies are slow, as after every start.
+            .chain((1..100).map(|look| (if look < 4 { 800. } else { 0.4 }, look * 15)));
+        for (look, (ms, count)) in looks.enumerate() {
+            let ran = Duration::from_secs_f64(ms / 1000.);
+            let at = start + EVERY * look as u32;
+            assert_eq!(slow.see(at, count, ran, SLOW), None, "look {look}");
         }
     }
 

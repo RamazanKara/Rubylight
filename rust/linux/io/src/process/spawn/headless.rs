@@ -23,10 +23,20 @@ const GPU: &str = "Check Vulkan, GPU render-node access and visibility of /dev/d
 const PIPEWIRE: &str =
     "Check that PipeWire is running in this login and Gamescope supports PipeWire.";
 
+/// How long an X display that gamescope has not named yet is waited for once its video is there. The
+/// curtain before a game's first window hangs on it.
+const LATE: Duration = Duration::from_secs(1);
+
+/// The PipeWire node, the Wayland and the X display.
+type Endpoints = (u32, String, Option<String>);
+
 /// Read only gamescope's startup messages. Bound malformed lines as well as total startup
 /// output, then drain the pipe for the compositor's lifetime without logging game output.
-/// The last of the PipeWire node, the Wayland and the X display may be missing.
-fn endpoints(output: &mut impl Read) -> Result<(u32, String, Option<String>), &'static str> {
+/// `found` hears of the PipeWire node and the Wayland display as soon as both are there, without the X
+/// display where that is not named yet, and then once more with it. Gamescope's versions differ in the
+/// order.
+fn endpoints(output: &mut impl Read, mut found: impl FnMut(Endpoints)) -> Result<(), &'static str> {
+    let mut told = false;
     let (mut node, mut display, mut x11) = (None, None, None);
     let mut remedy = None;
     for line in BufReader::new(output.take(256 * 1024))
@@ -70,9 +80,18 @@ fn endpoints(output: &mut impl Read) -> Result<(u32, String, Option<String>), &'
         if let Some((_, number)) = line.split_once("Starting Xwayland on :") {
             x11 = number.trim().parse::<u32>().ok().map(|n| format!(":{n}"));
         }
-        if let (Some(node), Some(display)) = (node, &display) {
-            return Ok((node, display.clone(), x11));
+        if let (Some(node), Some(display)) = (node, &display)
+            && (!told || x11.is_some())
+        {
+            found((node, display.clone(), x11.clone()));
+            told = true;
+            if x11.is_some() {
+                return Ok(());
+            }
         }
+    }
+    if told {
+        return Ok(());
     }
     Err(remedy.unwrap_or(if display.is_some() { PIPEWIRE } else { GPU }))
 }
@@ -232,16 +251,25 @@ impl Process {
             Stdio::null,
         )?;
         let mut output = output.context("Missing gamescope startup pipe")?;
-        let (send, receive) = mpsc::sync_channel(1);
+        let (send, receive) = mpsc::sync_channel(2);
         std::thread::Builder::new()
             .name("gamescope-log".into())
             .stack_size(128 * 1024)
             .spawn(move || {
-                let _ = send.send(endpoints(&mut output));
+                let found = |found| {
+                    let _ = send.send(Ok(found));
+                };
+                if let Err(remedy) = endpoints(&mut output, found) {
+                    let _ = send.send(Err(remedy));
+                }
                 let _ = std::io::copy(&mut output, &mut std::io::sink());
             })?;
         let deadline = Instant::now() + Duration::from_secs(15);
+        let mut early: Option<(Endpoints, Instant)> = None;
         let (node, display, x11) = loop {
+            if let Some((found, _)) = early.take_if(|(_, until)| Instant::now() >= *until) {
+                break found;
+            }
             ensure!(
                 !cancel.is_some_and(CommandCancellation::requested),
                 "Gamescope launch cancelled"
@@ -251,7 +279,8 @@ impl Process {
                 "Gamescope did not start in time. {PIPEWIRE}"
             );
             match receive.recv_timeout(Duration::from_millis(50)) {
-                Ok(Ok(endpoints)) => break endpoints,
+                Ok(Ok(found)) if found.2.is_some() => break found,
+                Ok(Ok(found)) => early = Some((found, Instant::now() + LATE)),
                 Ok(Err(remedy)) => bail!("Gamescope did not expose a private stream. {remedy}"),
                 Err(mpsc::RecvTimeoutError::Timeout) if child.exit_code()?.is_none() => continue,
                 _ => bail!("Gamescope exited before the game started. {GPU}"),
@@ -278,19 +307,42 @@ impl Process {
 
 #[test]
 fn gamescope_requires_both_endpoints_on_a_local_display() {
-    let mut log =
-        &b"stream available on node ID: 37\nRunning compositor on wayland display 'gamescope-1'\n"
-            [..];
-    assert_eq!(endpoints(&mut log), Ok((37, "gamescope-1".into(), None)));
-    let mut log = &b"Running compositor on wayland display 'gamescope-0'\n\
-        [xwayland/server.c:108] Starting Xwayland on :2\nstream available on node ID: 44\n"[..];
-    let x11 = Some(":2".to_owned());
-    assert_eq!(endpoints(&mut log), Ok((44, "gamescope-0".into(), x11)));
-    let mut bad =
-        &b"Running compositor on wayland display '../desk'\nstream available on node ID: 9\n"[..];
-    assert_eq!(endpoints(&mut bad), Err(GPU));
-    let mut error = &b"PipeWire error: private argument\n"[..];
-    assert_eq!(endpoints(&mut error), Err(PIPEWIRE));
+    let read = |log: &str| {
+        let mut all = Vec::new();
+        endpoints(&mut log.as_bytes(), |found| all.push(found)).map(|()| all)
+    };
+    let video = "stream available on node ID: 44\n";
+    let wayland = "Running compositor on wayland display 'gamescope-0'\n";
+    let x11 = "[xwayland/server.c:108] Starting Xwayland on :2\n";
+    let with = |x11: Option<&str>| (44, "gamescope-0".to_owned(), x11.map(str::to_owned));
+    // Whichever comes last, the X display is heard of, and the video never waits for it here.
+    for log in [
+        [wayland, x11, video],
+        [x11, wayland, video],
+        [x11, video, wayland],
+        [video, x11, wayland],
+    ] {
+        assert_eq!(read(&log.concat()), Ok(vec![with(Some(":2"))]), "{log:?}");
+    }
+    for log in [[video, wayland, x11], [wayland, video, x11]] {
+        let late = [&log[..2], &["a game's line\n"], &log[2..]]
+            .concat()
+            .concat();
+        assert_eq!(
+            read(&late),
+            Ok(vec![with(None), with(Some(":2"))]),
+            "{log:?}"
+        );
+    }
+    assert_eq!(
+        read(&[video, wayland, "more\n"].concat()),
+        Ok(vec![with(None)])
+    );
+    assert_eq!(
+        read(&["Running compositor on wayland display '../desk'\n", video].concat()),
+        Err(GPU)
+    );
+    assert_eq!(read("PipeWire error: private argument\n"), Err(PIPEWIRE));
 }
 
 #[test]

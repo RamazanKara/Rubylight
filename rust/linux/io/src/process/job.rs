@@ -277,11 +277,8 @@ impl Job {
                 },
                 compositor: None,
             };
-            if old.signal(libc::SIGTERM) {
-                tracing::warn!("closing the private gamescope left by a previous host");
-            }
             ensure!(
-                old.wait_empty(Duration::from_secs(5)),
+                old.retire(Duration::from_secs(5)),
                 "The previous gamescope session has not stopped"
             );
         }
@@ -291,6 +288,20 @@ impl Job {
         file.write_all(job.group.marker.as_bytes())?;
         job.compositor = Some(file);
         Ok(job)
+    }
+    /// End what a crashed host left running, as a normal stop does: asked first, and forced when it is
+    /// still there after `grace`. A launcher that ignores the request would otherwise keep every later
+    /// game from starting.
+    fn retire(&self, grace: Duration) -> bool {
+        if self.signal(libc::SIGTERM) {
+            tracing::warn!("closing the private gamescope left by a previous host");
+        }
+        if self.wait_empty(grace) {
+            return true;
+        }
+        tracing::warn!("a program of the previous host's gamescope did not close; ending it");
+        self.kill();
+        self.wait_empty(Duration::from_secs(5))
     }
     /// The file a child writes its own id to before it becomes the program.
     pub fn procs_file(&mut self) -> Option<File> {
@@ -417,5 +428,40 @@ mod tests {
         ] {
             assert_eq!(has_marker(raw, "7.a.1"), found, "{:?}", raw.escape_ascii());
         }
+    }
+
+    /// A host that crashed left a launcher that ignores the request to close.
+    #[test]
+    fn what_a_crashed_host_left_is_ended_even_when_it_ignores_the_request() {
+        let marker = format!("gamescope-test.{}", std::process::id());
+        let start = |marker: &str| {
+            let mut child = std::process::Command::new("/bin/sh")
+                .args(["-c", "trap '' TERM; echo; while :; do sleep 0.1; done"])
+                .env(MARKER, marker)
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            // It ignores the signal from here on.
+            let mut ready = [0];
+            let mut output = child.stdout.take().unwrap();
+            output.read_exact(&mut ready).unwrap();
+            (child, output)
+        };
+        let since = super::super::inspect::now().saturating_sub(10_000_000);
+        let ((mut left, _left), (mut other, _other)) = (start(&marker), start("somebody else's"));
+        let old = Job {
+            group: Group {
+                marker,
+                leader: None,
+                cgroup: None,
+                since,
+            },
+            compositor: None,
+        };
+        assert!(old.retire(Duration::from_millis(200)));
+        assert!(!left.wait().unwrap().success());
+        assert!(other.try_wait().unwrap().is_none(), "not the host's");
+        other.kill().unwrap();
+        other.wait().unwrap();
     }
 }

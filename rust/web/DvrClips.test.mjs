@@ -306,31 +306,23 @@ test('the Clips page draws its title, live panel and list without a host', () =>
   assert.match(out, /Loading the saved clips…/);
 });
 
-test('page-1 poll merges new clips into the head without dropping older loaded pages or cursor', () => {
-  const c = (id, ts) => clip({ id, created_unix_ms: ts });
-  const existing = [c('clip-5', 500), c('clip-4', 400), c('clip-3', 300), c('clip-2', 200)];
-  // New clip arrives at head; page 1 now returns [6, 5] with cursor pointing after 5.
-  const added = view.mergeFirstPage(existing, '200.clip-2', true, [c('clip-6', 600), c('clip-5', 500)], '500.clip-5');
-  assert.deepEqual(
-    added.clips.map((item) => item.id),
-    ['clip-6', 'clip-5', 'clip-4', 'clip-3', 'clip-2'],
-  );
-  assert.equal(added.cursor, '200.clip-2');
-  assert.equal(added.paginated, true);
-
-  // Head clip deleted externally; page 1 returns [5, 4] and older pages stay intact.
-  const headDeleted = view.mergeFirstPage(existing, '200.clip-2', true, [c('clip-4', 400), c('clip-3', 300)], '300.clip-3');
-  assert.deepEqual(
-    headDeleted.clips.map((item) => item.id),
-    ['clip-4', 'clip-3', 'clip-2'],
-  );
-  assert.equal(headDeleted.cursor, '200.clip-2');
-
-  // When host now fits everything on page 1 (firstCursor === null), older stale tail is cleared.
-  const singlePage = view.mergeFirstPage(existing, '200.clip-2', true, [c('clip-5', 500)], null);
-  assert.deepEqual(singlePage.clips.map((item) => item.id), ['clip-5']);
-  assert.equal(singlePage.cursor, null);
-  assert.equal(singlePage.paginated, false);
+test('a refresh reconciles the loaded range after additions and deletions on either page', async () => {
+  const c = n => clip({ id: String(n), created_unix_ms: n });
+  const refresh = async (ids) => {
+    const read = async cursor => {
+      const start = Number(cursor ?? 0);
+      return { clips: ids.slice(start, start + 2).map(c), next_cursor: start + 2 < ids.length ? String(start + 2) : null };
+    };
+    return view.refreshClips([5, 4, 3, 2].map(c), read, () => true);
+  };
+  const added = await refresh([6, 5, 4, 3, 2]);
+  assert.deepEqual(added.clips.map(item => item.id), ['6', '5', '4', '3', '2']);
+  assert.equal(added.next_cursor, null);
+  const deleted = await refresh([5, 4, 2, 1, 0]);
+  assert.deepEqual(deleted.clips.map(item => item.id), ['5', '4', '2', '1']);
+  assert.equal(deleted.next_cursor, '4');
+  assert.deepEqual((await refresh([4, 3, 2])).clips.map(item => item.id), ['4', '3', '2']);
+  assert.deepEqual((await refresh([5])).clips.map(item => item.id), ['5']);
 
   // Clips.svelte guards loadClips and loadMore with a shared sequence counter.
   const page = source('pages/Clips.svelte');

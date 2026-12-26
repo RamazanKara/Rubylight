@@ -3,6 +3,7 @@
  * section 5.2), the live state's word and status, what each button may do now, and how a clip and
  * the quota read. The Svelte parts only lay these out, so DvrClips.test.mjs checks them directly.
  */
+import type { ClipList } from '../../lib/api/dvr';
 import type { Status } from '../StatusPill.svelte';
 import { ApiError, type ClipSummary, type ConsoleDvrStatus, type DvrReason, type DvrStatus } from '../../lib/api';
 import { errorMessage } from '../../lib/errors';
@@ -172,34 +173,26 @@ export function savedNotice(clip: Pick<ClipSummary, 'duration_ms' | 'size_bytes'
   return `${clip.kind === 'manual' ? 'Recording saved' : 'Clip saved'} (${clipLength(clip.duration_ms)}, ${size(clip.size_bytes)}).`;
 }
 
-/**
- * Merges a fresh page-1 poll into an already-paginated clips list without dropping older pages or
- * resetting the pagination cursor. Clips newer than the page-1 tail reflect the fresh head; clips
- * strictly older than the page-1 tail remain appended in descending `(created_unix_ms, id)` order.
- */
-export function mergeFirstPage(
-  existing: readonly ClipSummary[] | null,
-  existingCursor: string | null,
-  paginated: boolean,
-  firstPage: ClipSummary[],
-  firstCursor: string | null,
-): { clips: ClipSummary[]; cursor: string | null; paginated: boolean } {
-  if (!existing || !paginated) {
-    return { clips: firstPage, cursor: firstCursor, paginated: false };
+/** Refresh through the oldest loaded clip, even when new recordings pushed it onto another page. */
+export async function refreshClips(
+  loaded: readonly ClipSummary[] | null,
+  read: (cursor?: string | null, limit?: number) => Promise<ClipList>,
+  current: () => boolean,
+) {
+  const oldest = loaded?.at(-1);
+  const count = loaded?.length ?? 0;
+  let page = await read(null, count ? Math.min(count, 200) : undefined);
+  const clips = [...page.clips];
+  const seen = new Set(clips.map(clip => clip.id));
+  while (oldest && page.next_cursor && current()) {
+    const tail = clips.at(-1);
+    if (!tail || tail.created_unix_ms < oldest.created_unix_ms ||
+        (tail.created_unix_ms === oldest.created_unix_ms && tail.id <= oldest.id)) break;
+    page = await read(page.next_cursor, Math.min(200, Math.max(1, count - clips.length)));
+    for (const clip of page.clips) {
+      if (!seen.has(clip.id)) clips.push(clip);
+      seen.add(clip.id);
+    }
   }
-  if (!firstPage.length || firstCursor === null) {
-    return { clips: firstPage, cursor: null, paginated: false };
-  }
-  const tail = firstPage[firstPage.length - 1]!;
-  const headIds = new Set(firstPage.map((clip) => clip.id));
-  const older = existing.filter(
-    (clip) =>
-      !headIds.has(clip.id) &&
-      (clip.created_unix_ms < tail.created_unix_ms ||
-        (clip.created_unix_ms === tail.created_unix_ms && clip.id < tail.id)),
-  );
-  if (!older.length) {
-    return { clips: firstPage, cursor: firstCursor, paginated: false };
-  }
-  return { clips: [...firstPage, ...older], cursor: existingCursor, paginated: true };
+  return { ...page, clips };
 }

@@ -774,9 +774,17 @@ async fn nucleus_session_in_reconnect_grace_refuses_sleep() {
         "End all applications and sessions before requesting sleep"
     );
     assert_eq!(fake.suspends.load(Ordering::SeqCst), 0);
+    // Setup asks the same before it stops the service.
+    let open = async || {
+        let info = crate::nvhttp::serverinfo_xml(&f.host, None).await;
+        assert!(info.contains("<RustHostSessionCount>0</RustHostSessionCount>"));
+        info.contains("<RustHostApplicationActive>1</RustHostApplicationActive>")
+    };
+    assert!(open().await, "a quiet update would close the game");
 
     // Once the Nucleus session itself ends, sleep proceeds.
     f.host.nucleus.end(seat.session);
+    assert!(!open().await);
     assert_eq!(sleep(&f, &token).await.status, StatusCode::ACCEPTED);
     wait_for_gate(&f);
     assert_eq!(fake.suspends.load(Ordering::SeqCst), 1);

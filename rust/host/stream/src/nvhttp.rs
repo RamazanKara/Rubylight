@@ -91,6 +91,8 @@ pub use quit::{
 pub use serverinfo::ServerInfoCache;
 #[cfg(any(test, feature = "test-support"))]
 pub use serverinfo::serverinfo_response;
+#[cfg(test)]
+pub(crate) use serverinfo::tests::serverinfo_xml;
 use serverinfo::*;
 
 pub type Args = HashMap<String, String>;

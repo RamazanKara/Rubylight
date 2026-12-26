@@ -377,7 +377,7 @@ pub fn serverinfo_response(
         (
             "RustHostApplicationActive",
             if local {
-                u8::from(game.is_some() || h.workstation_busy()).to_string()
+                u8::from(crate::power_action::left_open(h).is_some()).to_string()
             } else {
                 String::new()
             },
@@ -499,7 +499,7 @@ pub fn serverinfo_response(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use axum::body::to_bytes;
 
@@ -532,7 +532,7 @@ mod tests {
         String::from_utf8(bytes.to_vec()).unwrap()
     }
 
-    async fn serverinfo_xml(h: &Shared, client: Option<&Client>) -> String {
+    pub(crate) async fn serverinfo_xml(h: &Shared, client: Option<&Client>) -> String {
         let mut headers = axum::http::HeaderMap::new();
         headers.insert(axum::http::header::HOST, "127.0.0.1:47984".parse().unwrap());
         serverinfo_xml_with_headers(h, &headers, client).await

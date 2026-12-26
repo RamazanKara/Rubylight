@@ -247,13 +247,20 @@ pub fn idle_or_busy(h: &Shared) -> Result<MutexGuard<'_, ()>, Busy> {
 /// What [`busy_beside_gate`] and [`crate::updater::busy`] share without gating on
 /// an in-progress update install itself.
 pub(crate) fn busy_excluding_install(h: &Shared) -> Option<Busy> {
-    if let Some(busy) = streaming(h, None) {
-        return Some(busy);
-    }
-    let ending = !h.sessions.lock().unwrap().teardown.is_empty();
+    streaming(h, None).or_else(|| left_open(h)).or_else(|| {
+        let ending = !h.sessions.lock().unwrap().teardown.is_empty()
+            || h.has_displays_to_release()
+            || crate::display_session::displays_settling();
+        ending.then_some(Busy::Ending)
+    })
+}
+/// What stopping the host would end although no stream is counted. Setup asks for this before it
+/// stops the service (`RustHostApplicationActive` in serverinfo).
+pub(crate) fn left_open(h: &Shared) -> Option<Busy> {
     if let Some(app) = h.current_app.lock().unwrap().as_ref() {
         return Some(Busy::App(app.name.clone()));
     }
+    // Also while its last player may still come back.
     if let Some(coop) = h
         .nucleus
         .sessions()
@@ -271,19 +278,13 @@ pub(crate) fn busy_excluding_install(h: &Shared) -> Option<Busy> {
             .unwrap_or_else(|| "A co-op game".to_owned());
         return Some(Busy::App(name));
     }
-    if ending || h.has_displays_to_release() || crate::display_session::displays_settling() {
-        return Some(Busy::Ending);
-    }
     if !h.webrtc_links.is_empty() {
         return Some(Busy::Guest);
     }
     if h.controller_sessions.in_use() {
         return Some(Busy::Controller);
     }
-    if h.workstation_busy() {
-        return Some(Busy::Work);
-    }
-    None
+    h.workstation_busy().then_some(Busy::Work)
 }
 
 /// What [`idle_or_busy`] checks once it holds the gate. Browser guests and

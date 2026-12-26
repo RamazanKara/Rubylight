@@ -264,16 +264,21 @@ pub(crate) struct Stat {
     pub started: u64,
 }
 pub(crate) fn stat(pid: u32) -> Option<Stat> {
+    read_stat(pid).ok()
+}
+
+pub(super) fn read_stat(pid: u32) -> std::io::Result<Stat> {
+    let mut text = Vec::with_capacity(512);
+    std::fs::File::open(format!("/proc/{pid}/stat"))?.read_to_end(&mut text)?;
+    parse_stat(&text).ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidData))
+}
+
+fn parse_stat(text: &[u8]) -> Option<Stat> {
     static HERTZ: LazyLock<u64> = LazyLock::new(|| {
         // SAFETY: sysconf has no preconditions.
         (unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).max(1) as u64
     });
-    let mut text = Vec::with_capacity(512);
-    std::fs::File::open(format!("/proc/{pid}/stat"))
-        .ok()?
-        .read_to_end(&mut text)
-        .ok()?;
-    let text = String::from_utf8_lossy(&text);
+    let text = String::from_utf8_lossy(text);
     let (open, close) = (text.find('(')?, text.rfind(')')?);
     let name = text[open + 1..close].to_owned();
     // The fields are state (3), parent (4), user/system ticks (14, 15) and start (22).

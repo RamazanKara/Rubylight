@@ -216,6 +216,22 @@ fn a_lost_picture_is_left_out_without_a_keyframe() {
     assert!(encode(&mut encoder, 20, false)[0].2);
 }
 #[test]
+fn memory_input_recovers_after_a_failed_codec_reopen() {
+    let s = settings(Codec::Hevc, 640, 360);
+    let mut encoder = Encoder::open(&s).unwrap();
+    draw(&mut encoder, &s, 0);
+    assert!(encode(&mut encoder, 0, true)[0].2);
+    draw(&mut encoder, &s, 1);
+    let Inner::Av(av) = encoder.inner else {
+        unreachable!()
+    };
+    // SAFETY: this live encoder is idle. Leave it exactly as a failed reopen does.
+    unsafe { ffi::rl_av_close_codec(av.as_ptr()) };
+    encoder.set_bitrate(2_000, 50).unwrap();
+    assert!(encode(&mut encoder, 1, false)[0].2);
+}
+
+#[test]
 fn the_bitrate_changes_while_encoding() {
     for codec in [Codec::H264, Codec::Hevc] {
         let s = settings(codec, 1280, 720);

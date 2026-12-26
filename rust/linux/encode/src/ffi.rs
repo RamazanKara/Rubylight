@@ -179,6 +179,8 @@ unsafe extern "C" {
         error: *mut c_char,
         room: usize,
     ) -> c_int;
+    #[cfg(test)]
+    pub fn rl_av_close_codec(e: *mut Av);
     pub fn rl_av_bitrate(
         e: *mut Av,
         kbps: i32,

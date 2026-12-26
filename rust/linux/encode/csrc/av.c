@@ -828,6 +828,8 @@ int rl_av_encode(struct rl_av *e, const struct rl_dmabuf *image, int64_t number,
 			ret = fail(error, room, "no picture was given", AVERROR(EINVAL));
 			goto done;
 		}
+		/* A failed bitrate change left the input planes but closed the codec. */
+		if (!e->ctx && (ret = open_codec(e, e->upload, error, room)) < 0) goto done;
 		if (e->upload) {
 			ret = av_hwframe_get_buffer(e->upload, frame, 0);
 			if (ret >= 0) ret = av_hwframe_transfer_data(frame, e->input, 0);
@@ -882,6 +884,11 @@ done:
 	return ret;
 }
 
+void rl_av_close_codec(struct rl_av *e)
+{
+	avcodec_free_context(&e->ctx);
+}
+
 int rl_av_bitrate(struct rl_av *e, int32_t kbps, int32_t vbv_kbits, char *error, size_t room)
 {
 	AVBufferRef *frames;
@@ -899,7 +906,7 @@ int rl_av_bitrate(struct rl_av *e, int32_t kbps, int32_t vbv_kbits, char *error,
 		return 1;
 	}
 	frames = e->ctx->hw_frames_ctx ? av_buffer_ref(e->ctx->hw_frames_ctx) : NULL;
-	avcodec_free_context(&e->ctx);
+	rl_av_close_codec(e);
 	ret = open_codec(e, frames, error, room);
 	av_buffer_unref(&frames);
 	if (ret < 0) avcodec_free_context(&e->ctx);

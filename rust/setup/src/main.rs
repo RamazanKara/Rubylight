@@ -876,6 +876,9 @@ fn run_uninstall(args: &Arguments) -> i32 {
                     None,
                 );
             }
+            if let Some(itself) = removed.itself {
+                itself.remove();
+            }
             if removed.restart { 3010 } else { 0 }
         }
         Err(error) => failed(args.quiet, "Rubylight could not be removed", &error),

@@ -14,7 +14,8 @@ pub use links::followed;
 #[cfg(test)]
 pub(crate) use links::junction;
 #[cfg(test)]
-pub(crate) use pending_renames::{prune_pending_rename_words, rename_aside_for_delete};
+pub(crate) use pending_renames::prune_pending_rename_words;
+pub(crate) use pending_renames::rename_aside_for_delete;
 pub use pending_renames::{prune_pending_renames, remove_file_later};
 pub use program_version::file_version;
 pub use registry::{

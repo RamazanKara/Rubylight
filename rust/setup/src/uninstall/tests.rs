@@ -221,3 +221,55 @@ fn a_steam_still_in_a_devices_account_is_told_and_only_then() {
     let note = steam_account_note(profile.path()).unwrap();
     assert!(note.contains("Steam"), "{note}");
 }
+/// The last window can stay open for as long as somebody reads it.
+#[test]
+fn the_uninstaller_goes_once_it_ended_and_a_new_installation_keeps_its_own() {
+    // Its end comes after the one try at two seconds that there was before.
+    let stand_in = |folder: &Path| {
+        let program = folder.join("uninstall.exe");
+        std::fs::copy(system::system32("ping.exe"), &program).unwrap();
+        std::process::Command::new(&program)
+            .args(["127.0.0.1", "-n", "7"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let wait = |gone: &dyn Fn() -> bool| {
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        while !gone() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        gone()
+    };
+    let root = tempfile::tempdir().unwrap();
+    // As under Program Files (x86), for the command's quotes and brackets.
+    let folders = ["Ruby & light (x86)", "Installed again"].map(|name| root.path().join(name));
+    let mut running = Vec::new();
+    for folder in &folders {
+        std::fs::create_dir(folder).unwrap();
+        running.push(stand_in(folder));
+        let program = system::rename_aside_for_delete(&folder.join("uninstall.exe"))
+            .expect("Windows renames a program that runs");
+        Itself {
+            program,
+            folder: folder.clone(),
+        }
+        .remove();
+    }
+    write(&folders[1].join("uninstall.exe"), "the new one");
+    assert!(wait(&|| !folders[0].exists()));
+    let names = || {
+        std::fs::read_dir(&folders[1])
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<Vec<_>>()
+    };
+    assert!(wait(&|| names() == ["uninstall.exe"]), "{:?}", names());
+    for mut program in running {
+        program.wait().unwrap();
+    }
+    // Only when nobody reads any more: the tries end after a minute.
+    let main = include_str!("../main.rs");
+    let window = main.find("\"Rubylight was removed\",").unwrap();
+    assert!(window < main.find("itself.remove();").unwrap());
+}

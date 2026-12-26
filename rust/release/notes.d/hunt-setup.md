@@ -1,0 +1,2 @@
+- Quiet updates wait while co-op players can still reconnect. The console now tells you when Windows needs a restart to finish installing drivers.
+- Setup backs up the old display and controller drivers before replacing them. Repair keeps the installed version in Windows Apps, and leaving the last uninstall window open no longer strands the uninstaller.

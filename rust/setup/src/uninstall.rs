@@ -40,6 +40,8 @@ pub struct Removed {
     /// Windows must restart to finish removing the drivers (a driver
     /// script exited 3010 or reported `RESTART_REQUIRED`).
     pub restart: bool,
+    /// This program, if it runs from the removed folder.
+    pub itself: Option<Itself>,
 }
 /// The installation to remove: the one the service runs from first (as
 /// [`detect::Found::current`] resolves it), else the registered one, else
@@ -315,6 +317,7 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     detect::forget_service();
     crate::install::forget_turned_off_told();
     detect::forget_installed_by();
+    system::delete_key(HKEY_LOCAL_MACHINE, host_service::RESTART_KEY);
     // Drivers that stay keep their records there, and the key with them.
     system::delete_empty_keys(HKEY_LOCAL_MACHINE, host_service::KEY, host_service::KEY);
     let install_safe = match own_folder() {
@@ -366,27 +369,16 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
             notes.push(note);
         }
     }
-    // This program may run from the folder being removed: delete it once it
-    // has exited, then the folder if nothing else is left in it (rd without
-    // /s refuses a folder that is not empty). Skip queuing it for reboot
-    // deletion above so an immediate reinstall does not lose its uninstall.exe.
-    if let Some(exe) = self_exe {
-        let cmd_exe = system::system32("cmd.exe");
-        let ping_exe = system::system32("ping.exe");
-        let work_dir = Path::new(&cmd_exe)
-            .parent()
-            .unwrap_or_else(|| Path::new(r"C:\Windows\System32"));
-        let command = "\"%RL_PING%\" 127.0.0.1 -n 3 > nul & del /f /q \"%RL_UNINSTALL_EXE%\" & rd \"%RL_UNINSTALL_DIR%\"";
-        use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new(&cmd_exe)
-            .current_dir(work_dir)
-            .env("RL_PING", &ping_exe)
-            .env("RL_UNINSTALL_EXE", &exe)
-            .env("RL_UNINSTALL_DIR", &install)
-            .raw_arg(system::cmd_line(command))
-            .creation_flags(0x0800_0000 | 0x0000_0008)
-            .spawn();
-    } else if install_safe {
+    // This program may run from the folder being removed: it goes once it has ended ([`Itself`]).
+    // Under a name of its own until then, so that an installation that follows at once keeps
+    // its uninstall.exe.
+    let itself = self_exe
+        .and_then(|exe| system::rename_aside_for_delete(&exe))
+        .map(|program| Itself {
+            program,
+            folder: install.clone(),
+        });
+    if itself.is_none() && install_safe {
         let _ = std::fs::remove_dir(&install);
     }
     if restart_needed {
@@ -395,7 +387,35 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     Ok(Removed {
         notes,
         restart: restart_needed,
+        itself,
     })
+}
+/// The running uninstaller in the folder it removed.
+pub struct Itself {
+    program: PathBuf,
+    folder: PathBuf,
+}
+impl Itself {
+    /// Has Windows delete the program once it has ended, then the folder if nothing else is left in
+    /// it (rd without /s refuses a folder that is not empty). To be called last: it is tried every
+    /// two seconds for a minute, and a window somebody still reads can stay open for longer.
+    pub fn remove(self) {
+        let cmd_exe = system::system32("cmd.exe");
+        let ping_exe = system::system32("ping.exe");
+        let work_dir = Path::new(&cmd_exe)
+            .parent()
+            .unwrap_or_else(|| Path::new(r"C:\Windows\System32"));
+        let command = "for /l %i in (1,1,30) do @(\"%RL_PING%\" 127.0.0.1 -n 3 > nul & del /f /q \"%RL_UNINSTALL_EXE%\" & if not exist \"%RL_UNINSTALL_EXE%\" (rd \"%RL_UNINSTALL_DIR%\" & exit))";
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new(&cmd_exe)
+            .current_dir(work_dir)
+            .env("RL_PING", &ping_exe)
+            .env("RL_UNINSTALL_EXE", &self.program)
+            .env("RL_UNINSTALL_DIR", &self.folder)
+            .raw_arg(system::cmd_line(command))
+            .creation_flags(0x0800_0000 | 0x0000_0008)
+            .spawn();
+    }
 }
 
 /// The note for a driver removal that failed: it exited with an error,

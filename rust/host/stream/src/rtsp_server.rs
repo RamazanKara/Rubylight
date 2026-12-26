@@ -322,10 +322,7 @@ async fn connection(
                     let config = crate::stream::effective_config(&h, &launch)?;
                     // HEVC or AV1 turned off for this device or game is not offered, so the
                     // client takes the next codec it knows.
-                    let flags = butterpollo_media_policy::codec_support::allowed(
-                        h.codecs.load(std::sync::atomic::Ordering::Acquire),
-                        &config,
-                    );
+                    let flags = crate::extensions::offered_codecs(&h, &config);
                     let encryption_mode = crate::network::encryption_mode(&config, peer);
                     let input_capabilities = butterpollo_win_io::input::capabilities(&config);
                     #[cfg(windows)]

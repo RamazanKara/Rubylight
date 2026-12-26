@@ -26,6 +26,16 @@ impl InjectCache {
         })
     }
 
+    /// The answers of a stream and of one window's screen, which do not grow old during a test.
+    #[cfg(test)]
+    pub(crate) fn streaming_hdr(window: usize, active: bool) -> Self {
+        let mut cache = Self::default();
+        let later = Instant::now() + Duration::from_secs(3600);
+        cache.store_stream(later, active);
+        cache.store_window(later, window, true);
+        cache
+    }
+
     fn store_stream(&mut self, now: Instant, active: bool) {
         self.stream_active = Some((now, active));
     }

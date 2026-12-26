@@ -219,6 +219,10 @@ impl Listing {
                 };
                 // Another process may have taken the ID between the list and the open: only a
                 // time that is the listed one is remembered for the listed process.
+                if session.is_some() && started != 0 && started != listed.created {
+                    // The replacement did not supply the session or parent in this snapshot.
+                    return None;
+                }
                 if started != 0 && started == listed.created {
                     live.insert(key);
                 }
@@ -316,6 +320,8 @@ mod tests {
         assert_eq!(list[0].started, 999);
         listing.resolve(vec![listed(10, 100)], None, started);
         assert_eq!(*opened.borrow(), 2);
+        let mine = listing.resolve(vec![listed(10, 100)], Some(1), started);
+        assert!(mine.is_empty());
     }
 
     #[test]

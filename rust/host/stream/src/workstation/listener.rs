@@ -1414,6 +1414,17 @@ struct FeedWorker<S: WindowSource<Encoded = AccessUnit> + Send + 'static> {
 
 const WORKER_TEARDOWN_TIMEOUT: Duration = Duration::from_millis(1500);
 
+// Keep the window available to input between captures. Only a synchronous
+// Linux microphone block needs a head start. Let the worker handle errors.
+fn advance_due(deadline: Result<Instant, CoordinatorError>, now: Instant, mic: bool) -> bool {
+    let lead = if mic {
+        Duration::from_millis(5)
+    } else {
+        Duration::ZERO
+    };
+    !deadline.is_ok_and(|at| at > now + lead)
+}
+
 impl<S: WindowSource<Encoded = AccessUnit> + Send + 'static> FeedWorker<S> {
     fn new(feed: Feed<S>) -> Self {
         Self {
@@ -1438,23 +1449,10 @@ impl<S: WindowSource<Encoded = AccessUnit> + Send + 'static> FeedWorker<S> {
         live: &Arc<Mutex<Live<D>>>,
         mic: bool,
     ) -> Result<(), Error> {
-        // Leave the feed available for input between picture deadlines. A Linux
-        // microphone delivery can hold the coordinator for one 5 ms audio block.
-        // Hand off ahead of that block. The feed still enforces the capture rate.
-        if cfg!(target_os = "linux")
-            && let Some(feed) = &mut self.feed
+        if let Some(feed) = &mut self.feed
+            && !advance_due(feed.next_tick_or_news(), Instant::now(), mic)
         {
-            let lead = if mic {
-                Duration::from_millis(5)
-            } else {
-                Duration::ZERO
-            };
-            if feed
-                .next_tick_or_news()
-                .is_ok_and(|at| at > Instant::now() + lead)
-            {
-                return Ok(());
-            }
+            return Ok(());
         }
         let Some(feed) = self.feed.take() else {
             return Ok(());
@@ -2892,9 +2890,14 @@ fn serve_loop_inner<
             engine.in_front(&m);
             front = Some(Instant::now());
         }
-        let any_advancing = workers.iter().any(FeedWorker::is_advancing);
+        // Keep the Windows video loop on its 1 ms clock even between handoffs.
+        let video_poll = if cfg!(windows) {
+            !workers.is_empty()
+        } else {
+            workers.iter().any(FeedWorker::is_advancing)
+        };
         if !drained && !video_work && !clip_progressed {
-            butterpollo_win_graphics::timing::wait(if has_active_rt || any_advancing {
+            butterpollo_win_graphics::timing::wait(if has_active_rt || video_poll {
                 Duration::from_millis(1)
             } else {
                 Duration::from_millis(3)
@@ -3010,6 +3013,19 @@ mod tests {
         provider::{ProviderFrame, ProviderSession},
     };
     use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn windows_stay_available_for_input_until_their_picture_or_poll_is_due() {
+        let start = Instant::now();
+        let due = start + Duration::from_millis(8);
+        for ms in 0..=8 {
+            let now = start + Duration::from_millis(ms);
+            assert_eq!(super::advance_due(Ok(due), now, false), ms == 8);
+            assert_eq!(super::advance_due(Ok(due), now, true), ms >= 3);
+        }
+        let failed = CoordinatorError::Provider(ProviderError::Unavailable);
+        assert!(super::advance_due(Err(failed), start, false));
+    }
 
     #[test]
     fn browser_video_only_uses_the_granted_track() {

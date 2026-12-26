@@ -358,9 +358,6 @@ impl InlineSender {
         let (frame_bytes, wire_bytes) =
             super::attempted_wire_bytes(sent_packets, packet_bytes, peer);
         crate::video_send::report_oversized(ctx.s, &self.batch, drops_before.oversized);
-        if ctx.s.stats.frames.fetch_add(1, Ordering::Relaxed) == 0 {
-            crate::stream::first_picture::sent(ctx.s);
-        }
         let sent = Instant::now();
         crate::video_send::recovery::report(
             ctx.s,
@@ -401,17 +398,21 @@ impl InlineSender {
         }
         {
             let mut performance = ctx.s.stats.performance.lock().unwrap();
-            performance.record_timing(
-                sent,
-                butterpollo_media_policy::performance::Timing {
-                    period: ctx.stream_period,
-                    encode: latency,
-                    host: processing,
-                    age,
-                    sent: micros(sent.saturating_duration_since(claimed)),
-                },
-                frame_bytes,
-            );
+            if unrecoverable {
+                performance.record_given_up(sent_bytes as u64);
+            } else {
+                performance.record_timing(
+                    sent,
+                    butterpollo_media_policy::performance::Timing {
+                        period: ctx.stream_period,
+                        encode: latency,
+                        host: processing,
+                        age,
+                        sent: micros(sent.saturating_duration_since(claimed)),
+                    },
+                    sent_bytes as u64,
+                );
+            }
             // A frame abandoned on send never had its last packet sent.
             if let Some(claim) = claim.filter(|_| !unrecoverable) {
                 let stamps =

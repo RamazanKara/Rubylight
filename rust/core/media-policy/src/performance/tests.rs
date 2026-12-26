@@ -271,6 +271,24 @@ fn stamped(start: Instant, stages: [u64; 9]) -> Stamps {
 mod stages;
 mod stutter;
 
+/// A picture the socket refused part way is no frame of the stream, while what it put on the wire
+/// still belongs to the bitrate.
+#[test]
+fn a_picture_given_up_adds_its_bytes_but_no_frame() {
+    let start = Instant::now();
+    let mut p = Performance::default();
+    p.record_given_up(500);
+    assert_eq!(p.snapshot(start)["sample_frames"], 0);
+    p.record(start, 0, 1_000);
+    p.record_given_up(125_000);
+    p.record_given_up(0);
+    p.record(start + Duration::from_secs(1), 0, 125_000);
+    let snapshot = p.snapshot(start + Duration::from_secs(1));
+    assert_eq!(snapshot["sample_frames"], 2);
+    assert_eq!(snapshot["fps"], 1.);
+    assert_eq!(snapshot["bitrate_mbps"], 2.);
+    assert_eq!(snapshot["history"][0]["bitrate_mbps"], 0.012);
+}
 #[test]
 fn out_of_order_timestamps_never_panic_in_record_timing_window_or_snapshot() {
     let mut p = Performance::default();

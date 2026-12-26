@@ -45,7 +45,8 @@ pub(crate) struct FrameDrop {
 
 /// Account for frame-level send drops at the end of a frame: avoid keyframe-loss pacing latches
 /// and congestion warnings when drops came only from an unreachable network route, and request
-/// one recovery keyframe once a non-keyframe delivers after the route returns.
+/// one recovery keyframe once a non-keyframe delivers after the route returns. Only a picture
+/// the client can decode counts as sent, and as the stream's first one.
 pub(crate) fn finish_frame_drops(
     session: &Session,
     send_loss: &mut SendLossRecovery,
@@ -61,6 +62,10 @@ pub(crate) fn finish_frame_drops(
     } = frame;
     let unrecoverable = non_route_unrecoverable || drops.route_unavailable > 0;
     if unrecoverable {
+        session
+            .stats
+            .frames_abandoned
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if !non_route_unrecoverable {
             session.keyframe_abandoned_route(wire_frame, reached_socket);
             send_loss.route_unavailable();
@@ -79,8 +84,18 @@ pub(crate) fn finish_frame_drops(
                 "video frame lost on send; the rest of it was not sent"
             );
         }
-    } else if drops.route_unavailable == 0 && send_loss.delivered(idr) {
-        session.request_host_keyframe();
+    } else {
+        if session
+            .stats
+            .frames
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            == 0
+        {
+            crate::stream::first_picture::sent(session);
+        }
+        if send_loss.delivered(idr) {
+            session.request_host_keyframe();
+        }
     }
     if drops.refused > 0 && (non_route_unrecoverable || drops.route_unavailable == 0) {
         session.launch.warnings.event(

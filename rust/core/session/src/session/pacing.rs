@@ -581,7 +581,7 @@ impl<P, A> Session<P, A> {
         pacing.tick_step(
             now,
             butterpollo_media_policy::adaptive_pacing::Traffic {
-                frames: self.stats.frames.load(Ordering::Relaxed),
+                frames: self.stats.frames_offered(),
                 bytes: self.stats.bytes.load(Ordering::Relaxed),
                 packets: self.stats.packets.load(Ordering::Relaxed),
                 send_losses: self.stats.send_loss_recoveries.load(Ordering::Relaxed),

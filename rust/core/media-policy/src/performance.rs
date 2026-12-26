@@ -385,6 +385,8 @@ pub struct Performance {
     stutter_counted: u64,
     /// Each sent frame's gap against the frame period, for the 5 s timing log.
     pub send_gaps: crate::send_gaps::SendGaps,
+    /// Bytes that pictures the sender gave up on had put on the wire, for the next one sent.
+    given_up_bytes: u64,
 }
 /// The client's FEC report totals since the stream started.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -514,7 +516,13 @@ impl Performance {
             bytes,
         );
     }
+    /// A picture the sender gave up on part way: none was sent, but what left of it was traffic.
+    pub fn record_given_up(&mut self, bytes: u64) {
+        self.given_up_bytes += bytes;
+    }
+    /// A picture that was sent; `bytes` is what the socket took of it.
     pub fn record_timing(&mut self, now: Instant, timing: Timing, bytes: u64) {
+        let bytes = bytes + std::mem::take(&mut self.given_up_bytes);
         let Timing {
             period,
             encode: latency,

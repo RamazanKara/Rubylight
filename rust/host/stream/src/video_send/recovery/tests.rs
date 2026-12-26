@@ -880,6 +880,60 @@ fn wired_auto_configures_loss_handoff_and_reports_adaptive_loss_reason() {
     }
 }
 
+/// Pictures the socket refused are not sent ones, but they were traffic: adaptive pacing still
+/// slows down when nothing else was offered since it last looked.
+#[test]
+fn adaptive_pacing_slows_down_when_every_picture_was_refused() {
+    use std::sync::atomic::Ordering;
+
+    let fixture = crate::state::test_support::Fixture::new();
+    let session = Session::new(
+        fixture.launch(fixture.client(0), Role::Stream),
+        butterpollo_media_policy::rtsp::Negotiated {
+            codec: 1,
+            client_wireless: true,
+            bitrate_kbps: 40_000,
+            ..Default::default()
+        },
+    );
+    configure(&session, &Config::default());
+    assert!(session.automatic_pacing_enabled());
+    session.video_pacing_bps(800_000_000, 50_000_000);
+    let start = Instant::now();
+    session.tick_automatic_pacing_step(start, Duration::from_millis(2));
+    let mut send_loss = SendLossRecovery::default();
+    for wire_frame in 10..=12 {
+        finish_frame_drops(
+            &session,
+            &mut send_loss,
+            FrameDrop {
+                wire_frame,
+                idr: false,
+                non_route_unrecoverable: true,
+                reached_socket: true,
+                abandoned: 3,
+                drops: BatchDropDelta {
+                    dropped: 5,
+                    refused: 5,
+                    ..Default::default()
+                },
+            },
+        );
+    }
+    session.stats.packets.store(30, Ordering::Relaxed);
+    session.stats.video_frame.store(13, Ordering::Release);
+    for frame in 10..=12 {
+        session.record_fec_status(&loss_fec_report(frame));
+    }
+    assert_eq!(session.stats.frames.load(Ordering::Relaxed), 0);
+    assert_eq!(session.stats.frames_abandoned.load(Ordering::Relaxed), 3);
+    assert!(
+        session
+            .tick_automatic_pacing_step(start + Duration::from_secs(1), Duration::from_millis(2))
+            .is_some()
+    );
+}
+
 #[test]
 fn small_client_recv_buf_caps_wired_and_adaptive_pacing_while_large_buf_is_untouched() {
     let fixture = crate::state::test_support::Fixture::new();

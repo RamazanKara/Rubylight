@@ -7,6 +7,9 @@
     <string name="settings_show_details">Show details</string>
     <string name="settings_hide_details">Hide details</string>
     <string name="settings_essentials">Essentials</string>
+    <string name="settings_customized">Customized settings</string>
+    <string name="settings_customized_empty">All settings are at their defaults</string>
+    <string name="settings_customized_empty_help">Settings you change from their defaults appear here.</string>
     <string name="settings_only_changes">Only settings you change here override your defaults.</string>
     <string name="settings_overrides">Overrides &amp; profiles</string>
     <string name="settings_reset_overrides">Reset overrides</string>

@@ -53,6 +53,9 @@ final class StreamSettingsSearchAndSummaries {
         String section = StreamSettings.normalizeSection(
                 fragment.getArguments() == null ? null : fragment.getArguments().getString(StreamSettingsFragment.ARG_SECTION));
         boolean essentials = SettingsEssentials.showing(activity);
+        boolean customized = SettingsCustomized.showing(activity);
+        // Its rows show the settings' values, as results do.
+        if (customized) fragment.prepareSearchSummaries();
         String[] categories = StreamSettings.SECTIONS.get(section);
         int resultCount = 0;
         if (!query.isEmpty() && SettingsSearch.matches(query, fragment.getString(R.string.stream_presets),
@@ -85,6 +88,8 @@ final class StreamSettingsSearchAndSummaries {
             for (PreferenceCategory group : fragment.essentialGroups()) {
                 if (group.getPreferenceCount() > 0) screen.addPreference(group);
             }
+        } else if (customized) {
+            SettingsCustomized.fill(fragment, screen);
         } else if (query.isEmpty()) {
             for (PreferenceCategory category : fragment.searchCategories.keySet()) {
                 // A group whose rows are all folded waits for its More row (showGroups).
@@ -109,7 +114,7 @@ final class StreamSettingsSearchAndSummaries {
                 if (page != null && !query.isEmpty() && !fragment.hidden.contains(key)) screen.addPreference(link(fragment, page));
             }
         }
-        if (!query.isEmpty()) StreamSettingsChrome.stylePreferences(screen);
+        if (!query.isEmpty() || customized) StreamSettingsChrome.stylePreferences(screen);
         StreamSettingsChrome.spaceGroups(screen);
         // Attach/detach header views (Controller Studio card) before binding the new PreferenceScreen adapter.
         fragment.syncStudioCard();
@@ -159,7 +164,7 @@ final class StreamSettingsSearchAndSummaries {
     }
 
     /** The section and group a result stands under. */
-    private static CharSequence heading(StreamSettingsFragment fragment, PreferenceCategory category) {
+    static CharSequence heading(StreamSettingsFragment fragment, PreferenceCategory category) {
         String section = StreamSettings.sectionOf(category.getKey());
         if (section == null) return category.getTitle();
         String title = fragment.getString(StreamSettings.sectionTitle(section));
@@ -206,7 +211,7 @@ final class StreamSettingsSearchAndSummaries {
     }
 
     /** A row that leads to the original setting, so its dependencies and dialog stay as they are. */
-    private static Preference link(StreamSettingsFragment fragment, Preference pref) {
+    static Preference link(StreamSettingsFragment fragment, Preference pref) {
         Preference link = new Preference(fragment.getActivity());
         PreferenceGroup home = fragment.homes.get(pref.getKey());
         String section = home == null ? null : StreamSettings.sectionOf(home.getKey());

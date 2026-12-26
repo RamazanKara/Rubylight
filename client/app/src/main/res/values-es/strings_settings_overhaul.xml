@@ -7,6 +7,9 @@
     <string name="settings_show_details">Mostrar detalles</string>
     <string name="settings_hide_details">Ocultar detalles</string>
     <string name="settings_essentials">Lo esencial</string>
+    <string name="settings_customized">Ajustes cambiados</string>
+    <string name="settings_customized_empty">Todos los ajustes tienen sus valores predeterminados</string>
+    <string name="settings_customized_empty_help">Aquí aparecen los ajustes que cambias respecto a su valor predeterminado.</string>
     <string name="settings_only_changes">Solo los ajustes que cambies aquí sustituyen los valores predeterminados.</string>
     <string name="settings_overrides">Excepciones y perfiles</string>
     <string name="settings_reset_overrides">Restablecer excepciones</string>

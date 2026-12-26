@@ -7,6 +7,9 @@
     <string name="settings_show_details">세부 정보 표시</string>
     <string name="settings_hide_details">세부 정보 숨기기</string>
     <string name="settings_essentials">기본 설정</string>
+    <string name="settings_customized">사용자 지정한 설정</string>
+    <string name="settings_customized_empty">모든 설정이 기본값입니다</string>
+    <string name="settings_customized_empty_help">기본값에서 변경한 설정이 여기에 표시됩니다.</string>
     <string name="settings_only_changes">여기서 변경한 설정만 기본값보다 우선합니다.</string>
     <string name="settings_overrides">개별 설정 및 프로필</string>
     <string name="settings_reset_overrides">개별 설정 초기화</string>

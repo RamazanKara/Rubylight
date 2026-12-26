@@ -104,7 +104,8 @@ fn profile_choice(
 
 impl Launcher {
     pub(super) fn profiles_match_search(&self) -> bool {
-        if !self.settings_view.searching() {
+        // Profiles is no setting, so "Customized only" leaves it out.
+        if !self.settings_view.searching() || self.settings_view.customized_only {
             return false;
         }
         let mut labels = vec![
@@ -150,8 +151,9 @@ impl Launcher {
             .settings_view
             .profile_editor
             .take()
-            .map(|(id, query)| {
+            .map(|(id, query, customized)| {
                 self.settings_view.query = query;
+                self.settings_view.set_customized_only(customized);
                 id
             })
             .filter(|&id| self.profiles.entries.iter().any(|p| p.id == id));

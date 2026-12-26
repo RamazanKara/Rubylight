@@ -24,7 +24,8 @@ pub(super) fn draw_video_sections(
     let gpu_probe =
         move |ui: &Ui| run_gpu_probe(ui, probe_device, gpu_mode, ten_bit, auto_renderer);
     let screen = ctx.screen;
-    if !ctx.layered && (open == en("Recommended") || rows.searching()) {
+    // "Customized only" lists the settings these choices write, in their own sections.
+    if !ctx.layered && !rows.customized_only() && (open == en("Recommended") || rows.searching()) {
         rows.section(ui, en("Recommended"));
         if !ctx.hdr_probed {
             if let Some(probe) = ctx.hdr_display_probe {

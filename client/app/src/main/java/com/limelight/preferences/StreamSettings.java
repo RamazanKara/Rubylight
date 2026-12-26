@@ -352,12 +352,14 @@ public class StreamSettings extends NightjarActivity {
     static String normalizeSection(String section) {
         // Restore navigation saved by versions that placed these controls in a separate section.
         if ("developer".equals(section)) return "advanced";
-        return section != null && (SettingsEssentials.SECTION.equals(section) || SECTIONS.containsKey(section)) ? section : null;
+        return section != null && (SettingsEssentials.SECTION.equals(section) || SettingsCustomized.SECTION.equals(section)
+                || SECTIONS.containsKey(section)) ? section : null;
     }
 
     static int sectionTitle(String section) {
         switch (section) {
             case SettingsEssentials.SECTION: return R.string.settings_essentials;
+            case SettingsCustomized.SECTION: return R.string.settings_customized;
             case "simple": return R.string.settings_section_simple;
             case "video": return R.string.settings_section_video;
             case "display": return R.string.settings_section_display;

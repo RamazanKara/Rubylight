@@ -7,6 +7,9 @@
     <string name="settings_show_details">詳細を表示</string>
     <string name="settings_hide_details">詳細を隠す</string>
     <string name="settings_essentials">基本設定</string>
+    <string name="settings_customized">カスタマイズした設定</string>
+    <string name="settings_customized_empty">すべての設定がデフォルトです</string>
+    <string name="settings_customized_empty_help">デフォルトから変更した設定がここに表示されます。</string>
     <string name="settings_only_changes">ここで変更した項目だけがデフォルト設定よりも優先されます。</string>
     <string name="settings_overrides">個別設定とプロファイル</string>
     <string name="settings_reset_overrides">個別設定をリセット</string>

@@ -4,7 +4,8 @@
 //! Android's `settings_tiers.xml` lists them, then a "More settings" fold over the
 //! rest in their groups. A row shows its value; its one-line hint shows while the pointer is over
 //! it or focus is in it. A row that another setting or this device rules out is not drawn. A search
-//! finds rows in every section, folded or not. A PC's, game's or profile's settings show the same
+//! finds rows in every section, folded or not, and "Customized only" lists those changed from their
+//! defaults. A PC's, game's or profile's settings show the same
 //! rows, where an edit or Keep this value stores a choice for that layer.
 
 use super::*;
@@ -411,7 +412,7 @@ pub(super) use widgets::setting_row;
 use choices::{
     EMULATED_CONTROLLER_BASE, EMULATED_CONTROLLER_EXTENDED, NoResults, back_button_name,
     controllers_name, decoder_name, emulated_controller_matches, enhancement_choice,
-    lower_bitrate_name, mouse_name, no_results, not_used_with,
+    lower_bitrate_name, mouse_name, no_results, not_used_with, nothing_customized,
     offers_extended_emulated_controllers, picked_keys, roaming_name, scrolling_name,
     sharp_color_name, short_edge_name, system_keys_name, video_position_name, vrr_choice_name,
     window_name,
@@ -544,7 +545,7 @@ impl Launcher {
     }
 
     /// Escape or B dismisses one layer at a time: the menu of who the settings are for, an inline
-    /// confirmation, the search field, its results, then on a narrow window a section's page for the
+    /// confirmation, the search field, its results, "Customized only", then on a narrow window a section's page for the
     /// list. True when the page stays.
     pub(super) fn escape_search(&mut self) -> bool {
         // A row's "…" menu, whose button takes the focus back.
@@ -587,6 +588,11 @@ impl Launcher {
             view.to_top = true;
             return true;
         }
+        if view.customized_only {
+            view.set_customized_only(false);
+            view.focus_rows = true;
+            return true;
+        }
         if view.stacked && view.page_open {
             self.leave_section();
             return true;
@@ -608,16 +614,19 @@ impl Launcher {
             if self.settings_view.profile_editor.is_none()
                 && self.settings_return == Screen::Profiles
             {
-                self.settings_view.profile_editor =
-                    Some((id, std::mem::take(&mut self.settings_view.query)));
+                self.settings_view.profile_editor = Some((
+                    id,
+                    std::mem::take(&mut self.settings_view.query),
+                    self.settings_view.customized_only,
+                ));
             }
         } else {
             self.settings_view.profile_editor = None;
         }
         // Debug only on request, while one of its settings is changed (here or in the layer being
-        // edited), while it is open (a link led there) or while a search looks everywhere.
+        // edited), while it is open (a link led there) or while the rows come from every section.
         let debug = self.settings_view.section == en("Debug")
-            || self.settings_view.searching()
+            || self.settings_view.listing()
             || debug_listed(&self.settings, layered.then_some(&self.edit_overrides));
         let sections: Vec<&'static str> = (!layered)
             .then_some(ESSENTIALS)
@@ -661,6 +670,7 @@ impl Launcher {
         if self.focus_screen && self.restore_key.is_none() {
             let view = &mut self.settings_view;
             view.query.clear();
+            view.set_customized_only(false);
             view.open_previews.clear();
             view.scope_open = false;
             // A PC's, game's or profile's settings start on the list where there is one.
@@ -714,7 +724,7 @@ impl Launcher {
         let screen = self.screen;
         // A page of one section, in place of the list, leads back to it instead.
         let page_of = self.settings_view.stacked && self.settings_view.page_open;
-        if !page_of || self.settings_view.searching() {
+        if !page_of || self.settings_view.listing() {
             self.header(ui, view, commands);
         }
         let fold = safe_area::duo_column_gap(ui.ctx(), ui.ctx().content_rect());
@@ -739,7 +749,7 @@ impl Launcher {
         let mut entries: Vec<(&'static str, Id)> = Vec::new();
         let mut side_bottom = page.top();
         let mut profiles = false;
-        // On a narrow window the list and a search's results stand alone.
+        // On a narrow window the list and the rows of a search or "Customized only" stand alone.
         let mut rows_shown = true;
         let rows_rect = if wide {
             let height_id = Id::unique("settings-side-height");
@@ -762,6 +772,7 @@ impl Launcher {
                     .layout(Layout::top_down(Align::Min)),
             );
             self.settings_search(&mut side);
+            self.customized_switch(&mut side);
             side.add_space(space::S);
             (entries, profiles) =
                 self.section_list(&mut side, sections, layered, ListPlace::Side, commands);
@@ -780,11 +791,11 @@ impl Launcher {
                 Pos2::new(right, page.bottom()),
             )
         } else {
-            if self.settings_view.page_open && !self.settings_view.searching() {
+            if self.settings_view.page_open && !self.settings_view.listing() {
                 self.section_way_back(ui, view, layered, commands);
             } else {
                 (entries, profiles) = self.section_page(ui, view, sections, layered, commands);
-                rows_shown = self.settings_view.searching();
+                rows_shown = self.settings_view.listing();
             }
             let rest = ui.available_rect_before_wrap();
             Rect::from_min_max(rest.min, page.max)
@@ -828,7 +839,7 @@ impl Launcher {
         }
         if layered {
             self.layer_header(&mut column);
-        } else if !self.settings_view.searching() {
+        } else if !self.settings_view.listing() {
             manage |= self.active_profile_notice(&mut column);
         }
         if manage {
@@ -838,8 +849,8 @@ impl Launcher {
             return;
         }
         // Android's Presets, under the section's title and above the rows they change; a PC's,
-        // game's or profile's settings and a search have none.
-        if !layered && !self.settings_view.searching() && preset_section(self.settings_view.section)
+        // game's or profile's settings, a search and "Customized only" have none.
+        if !layered && !self.settings_view.listing() && preset_section(self.settings_view.section)
         {
             self.presets_row(&mut column);
             // A card of its own: the rows' group would otherwise join it.
@@ -1140,7 +1151,11 @@ impl Launcher {
         commands: &mut Vec<Command>,
     ) -> bool {
         if !self.settings_view.searching() {
-            let words = tr(self.settings_view.section);
+            let words = if self.settings_view.customized_only {
+                tr("Customized settings")
+            } else {
+                tr(self.settings_view.section)
+            };
             if self.settings_view.stacked {
                 // The control stands above, beside the way back.
                 heading(ui, words, ui.available_width());
@@ -1208,7 +1223,7 @@ impl Launcher {
         ui.add_space(space::S);
     }
 
-    /// The open section's rows, or every row the search finds.
+    /// The open section's rows, or every row the search finds or "Customized only" lists.
     fn settings_rows(
         &mut self,
         ui: &mut Ui,
@@ -1220,7 +1235,7 @@ impl Launcher {
         let (screen_keyboard, wayland) = (self.screen_keyboard, self.wayland);
         let taps_kept = self.taps_kept;
         let layered = self.screen != Screen::Settings;
-        let searching = self.settings_view.searching();
+        let (searching, listing) = (self.settings_view.searching(), self.settings_view.listing());
         let open = self.settings_view.section;
         let mut links: Vec<(&str, Response)> = Vec::new();
         let inherited = &self.inherited_settings;
@@ -1286,6 +1301,8 @@ impl Launcher {
             preview_override: None,
             preview_matched: false,
             open_previews: &mut self.settings_view.open_previews,
+            customized: (self.settings_view.customized_only)
+                .then_some(&mut self.settings_view.customized_kept),
             tv: self.tv,
             ios: self.ios,
             touch_screen: self.touch_screen,
@@ -1475,6 +1492,8 @@ impl Launcher {
 
             if searching && !profile_result && rows.found.iter().sum::<usize>() == 0 {
                 instead = no_results(ui, self.settings_view.query.trim());
+            } else if listing && !searching && rows.drawn.is_empty() {
+                nothing_customized(ui, layered);
             }
             ui.add_space(space::XL);
         }
@@ -1527,7 +1546,7 @@ impl Launcher {
         let found = rows.found;
         let (drawn, actions) = (rows.drawn, rows.actions);
         let focus_first = rows.focus_first;
-        if searching && found != self.settings_view.found {
+        if listing && found != self.settings_view.found {
             ui.ctx().request_repaint();
         }
         self.settings_view.found = found;

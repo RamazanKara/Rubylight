@@ -16,12 +16,18 @@ pub(in crate::ui) struct SettingsView {
     /// The "…" button whose menu is open (`row_menu`), and one whose menu Escape closed.
     pub(super) row_menu: Option<Id>,
     pub(super) row_menu_left: Option<Id>,
-    /// The edited profile and the main settings search that led to Profiles.
-    pub(super) profile_editor: Option<(u64, String)>,
+    /// The edited profile, and the main settings search and "Customized only" that led to Profiles.
+    pub(super) profile_editor: Option<(u64, String, bool)>,
     /// The section shown while not searching; empty for the first.
     pub(in crate::ui) section: &'static str,
     /// The search, as typed.
     pub(in crate::ui) query: String,
+    /// "Customized only" is on: the rows are the settings changed from their defaults (on a PC's,
+    /// game's or profile's page, those set there), from every section. It lasts as a search does.
+    pub(in crate::ui) customized_only: bool,
+    /// The rows that list has shown since it was turned on. One set back to its default stays until
+    /// then, so it does not go from under the pointer or the focus.
+    pub(super) customized_kept: Vec<&'static str>,
     /// The search the rows showed last frame: another one starts its results at the top.
     pub(super) shown_query: String,
     /// The rows the search found last frame, per section.
@@ -105,8 +111,20 @@ impl SettingsView {
         !self.query.trim().is_empty()
     }
 
+    /// Whether the rows come from every section (a search or "Customized only"), not the open one.
+    pub(super) fn listing(&self) -> bool {
+        self.searching() || self.customized_only
+    }
+
+    pub(in crate::ui) fn set_customized_only(&mut self, on: bool) {
+        self.customized_only = on;
+        self.customized_kept.clear();
+        self.to_top = true;
+        self.confirm_reset = false;
+    }
+
     pub(super) fn open(&mut self, section: &'static str) {
-        if self.section != section || self.searching() {
+        if self.section != section || self.listing() {
             self.to_top = true;
             self.open_previews.clear();
         }
@@ -116,6 +134,9 @@ impl SettingsView {
         self.section = section;
         self.page_open = true;
         self.query.clear();
+        if self.customized_only {
+            self.set_customized_only(false);
+        }
         self.confirm_reset = false;
     }
 
@@ -134,9 +155,9 @@ pub(super) fn search_id() -> Id {
 
 impl SettingsView {
     /// Whether the main settings' list shows what is behind "More settings": it was chosen, a
-    /// search looks everywhere, or the open section is one of them (a link or a result led there).
+    /// search or "Customized only" looks everywhere, or the open section is one of them (a link or a result led there).
     pub(in crate::ui) fn rail_open(&self) -> bool {
-        self.rail_more || self.searching() || rail_folded(self.section)
+        self.rail_more || self.listing() || rail_folded(self.section)
     }
 
     /// "More settings" was chosen. Closing it while a section behind it is open goes back to the

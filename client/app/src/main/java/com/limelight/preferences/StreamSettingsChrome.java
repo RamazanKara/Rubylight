@@ -155,7 +155,9 @@ final class StreamSettingsChrome {
         boolean topLevel = activity.fromShell && activity.returnSearchQuery == null && (activity.twoPane ? activity.searchQuery.isEmpty() : root);
         View back = activity.findViewById(R.id.settings_back);
         back.setVisibility(topLevel ? View.GONE : View.VISIBLE);
-        back.setContentDescription(activity.getString(activity.returnSearchQuery != null ? R.string.settings_back_to_search
+        // Back from a setting that Customized settings led to returns there, with no search to name.
+        back.setContentDescription(activity.getString(activity.returnSearchQuery != null
+                ? activity.returnSearchQuery.isEmpty() ? R.string.settings_back_to_overview : R.string.settings_back_to_search
                 : root || (activity.twoPane && !searching) ? R.string.settings_navigate_up : R.string.settings_back_to_overview));
         activity.findViewById(R.id.settings_scope).setVisibility(root || searching ? View.GONE : View.VISIBLE);
         linkLists();

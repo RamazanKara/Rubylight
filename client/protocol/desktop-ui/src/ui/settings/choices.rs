@@ -175,6 +175,31 @@ pub(super) fn no_results(ui: &mut Ui, query: &str) -> Option<NoResults> {
     .inner
 }
 
+/// What "Customized only" says with nothing to list. A PC's, game's or profile's page says above
+/// that it uses the main settings.
+pub(super) fn nothing_customized(ui: &mut Ui, layered: bool) {
+    ui.add_space(space::XXL);
+    ui.vertical_centered(|ui| {
+        if !layered {
+            ui.label(
+                RichText::new(tr("All settings are at their defaults"))
+                    .font(semibold(text::CARD_TITLE))
+                    .color(ON_SURFACE),
+            );
+            ui.add_space(space::XS);
+        }
+        ui.label(
+            RichText::new(if layered {
+                tr("Settings you change here appear in this list.")
+            } else {
+                tr("Settings you change from their defaults appear here.")
+            })
+            .font(regular(text::LABEL))
+            .color(ON_SURFACE_VARIANT),
+        );
+    });
+}
+
 /// Whether a PC's own settings offer PC display scaling, as Android's per-PC "dpi" row: not on a
 /// host whose capabilities say it doesn't read `rlDisplayScale`. The main settings and a PC not
 /// reached yet offer it; the launch sends it only to hosts with `Feature::DisplayScale`.

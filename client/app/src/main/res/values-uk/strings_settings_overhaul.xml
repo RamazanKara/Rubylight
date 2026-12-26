@@ -7,6 +7,9 @@
     <string name="settings_show_details">Показати подробиці</string>
     <string name="settings_hide_details">Сховати подробиці</string>
     <string name="settings_essentials">Основні</string>
+    <string name="settings_customized">Змінені налаштування</string>
+    <string name="settings_customized_empty">Усі налаштування стандартні</string>
+    <string name="settings_customized_empty_help">Тут з’являються налаштування, які ви змінили.</string>
     <string name="settings_only_changes">Лише змінені тут налаштування замінюють типові значення.</string>
     <string name="settings_overrides">Окремі налаштування й профілі</string>
     <string name="settings_reset_overrides">Скинути окремі налаштування</string>

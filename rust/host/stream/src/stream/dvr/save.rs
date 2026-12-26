@@ -493,6 +493,11 @@ impl Recording {
         self.recorder.discontinuity();
     }
 
+    /// A refused buffer must never become the finish fragment. Keep the last flushed checkpoint.
+    pub(super) fn reject_tail(&self, reason: Reason) {
+        self.shared.set_error(reason);
+    }
+
     /// Finishes the file and joins the writer thread without a deadline.
     pub(super) fn finish(self) -> RecordingFinish {
         self.finish_at(None)

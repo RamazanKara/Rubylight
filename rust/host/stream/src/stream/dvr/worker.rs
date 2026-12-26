@@ -152,10 +152,10 @@ impl Worker {
             }
             self.poll_job(false);
             if !self.tick(Instant::now()) {
-                break;
+                return self.finish(Reason::Disabled);
             }
         }
-        self.finish();
+        self.finish(Reason::NotStreaming);
     }
 
     fn pts(&self, at: Instant) -> u64 {
@@ -853,6 +853,7 @@ impl Worker {
                     buffered_bytes = buffered,
                     "stream dvr: recording stopped because buffered bytes exceeded quota"
                 );
+                recording.reject_tail(reason);
                 self.auto_stop_recording(reason);
             }
         }
@@ -905,7 +906,7 @@ impl Worker {
         true
     }
 
-    fn finish(mut self) {
+    fn finish(mut self, reason: Reason) {
         // Bounded by the same budget the stream end waits: a writer thread stuck on disk must
         // not keep this worker (and with it the replay buffer's registration) alive forever.
         let deadline = Instant::now() + super::END_WAIT;
@@ -915,7 +916,7 @@ impl Worker {
         for command in self.shared.close() {
             match command {
                 Command::StopRecord { reply } if stop.is_none() => stop = Some(reply),
-                Command::Query { request_id } => self.post_finished_state(request_id),
+                Command::Query { request_id } => self.post_finished_state(request_id, reason),
                 Command::SaveClip { reply, .. }
                 | Command::StartRecord { reply }
                 | Command::StopRecord { reply } => {
@@ -928,11 +929,14 @@ impl Worker {
         self.poll_job_until(true, Some(deadline));
         self.shared.set_live(|live| {
             live.state = State::Off;
-            live.reason = Reason::NotStreaming;
+            live.reason = reason;
             live.recording_since = None;
         });
         if let Some(s) = self.session.upgrade() {
             s.dvr.disarm();
+            if reason == Reason::Disabled && self.shared.client_speaks.load(Ordering::Acquire) {
+                self.post_finished_state(0, reason);
+            }
         }
         self.h.dvr.unregister(&self.shared.session_id, &self.shared);
         tracing::info!(tap_drops = self.drops_seen, "stream dvr ended");
@@ -940,11 +944,11 @@ impl Worker {
     }
 
     /// The state a query gets from a worker that is finishing: off, nothing streaming.
-    fn post_finished_state(&mut self, request_id: u32) {
+    fn post_finished_state(&self, request_id: u32, reason: Reason) {
         self.post(Message::State(HostState {
             request_id,
             state: State::Off,
-            reason: Reason::NotStreaming,
+            reason,
             ring_buffered_secs: 0,
             ring_capacity_secs: self.shared.capacity_secs(),
             recording_elapsed_secs: 0,

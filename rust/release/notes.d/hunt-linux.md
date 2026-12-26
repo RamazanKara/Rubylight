@@ -1,6 +1,6 @@
 # Faults found on Linux
 - **SteamOS: going back really goes back.** With the start at sign-in turned off, `rubylight-home back` named the older version while the newer one kept running. And an update that was interrupted at the wrong moment no longer costs you the version to return to.
-- **Linux: text arrives as you wrote it.** Text from the device's own keyboard came out with wrong letters when the PC uses another layout than the US one: z and y swapped on a German one, more on a French one. It now uses the PC's layout, and long pasted text keeps all its letters.
+- **Linux: typing on a PC with a different keyboard layout.** When the desktop reports its layout, Rubylight uses it to type text from your device. This fixes swapped letters such as Y and Z on a German keyboard. Rubylight also slows down long pastes to reduce dropped letters.
 - **Linux: touch and pen hit the right spot in a streamed window.** They landed somewhere else as soon as the window did not fill its display.
 - **Linux: a monitor that was off goes off again after a crash.** When Rubylight ended unexpectedly while it streamed a monitor it had switched on, the monitor stayed on.
 - **Linux: an unanswered question to share the screen leaves nothing behind.** Each one kept a small part of Rubylight waiting until it was restarted.

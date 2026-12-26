@@ -474,7 +474,7 @@ fn spawn_watcher(
 }
 
 /// Capabilities JSON for the guest room picker (`GET /api/guests`).
-pub(crate) fn capabilities_json(h: &Shared) -> Value {
+pub(crate) fn capabilities_json(h: &Shared, username: Option<&str>) -> Value {
     let enabled = h.config.read().unwrap().webrtc_server();
     if !enabled {
         return json!({ "enabled": false, "capabilities": Value::Null });
@@ -482,7 +482,25 @@ pub(crate) fn capabilities_json(h: &Shared) -> Value {
     h.request_codec_probe();
     let probe = server::host_probe(h);
     let offer = server::frame_rate_offer(&h.config.read().unwrap());
-    let caps = HostCapabilities::new(probe, offer).capabilities();
+    // Listing a room must not create a console device.
+    let device = username.and_then(|name| {
+        h.paired
+            .read()
+            .unwrap()
+            .clients
+            .iter()
+            .find(|c| c.console() == Some(name))
+            .cloned()
+    });
+    let allowed: Vec<_> = Codec::ALL
+        .into_iter()
+        .filter(|&codec| {
+            device
+                .as_ref()
+                .is_none_or(|client| server::codec_refusal(h, client, codec, false).is_none())
+        })
+        .collect();
+    let caps = HostCapabilities::new(probe, offer).capabilities_for(&allowed);
     json!({
         "enabled": true,
         "capabilities": caps,
@@ -552,25 +570,8 @@ pub(crate) fn start(
     let settings = capabilities
         .validate(&video, &audio)
         .map_err(|invalid| GuestRoomError::BadRequest(invalid.message))?;
-
-    let codecs = h.codecs.load(Ordering::Acquire);
-    let codec_check = butterpollo_media_policy::codec_support::Codec {
-        id: match settings.codec {
-            Codec::H264 => 0,
-            Codec::Hevc => 1,
-            Codec::Av1 => 2,
-        },
-        hdr: false,
-        yuv444: false,
-    };
-    if codecs & codec_check.bit() == 0 {
-        let detail = butterpollo_media_policy::codec_support::refusal_for(
-            &h.codec_missing.lock().unwrap(),
-            codec_check.id,
-            false,
-            false,
-        );
-        return Err(GuestRoomError::BadRequest(detail));
+    if let Some(refusal) = server::codec_refusal(h, &client, settings.codec, false) {
+        return Err(GuestRoomError::BadRequest(refusal));
     }
 
     let output = request

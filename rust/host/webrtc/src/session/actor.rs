@@ -7,7 +7,7 @@ use super::{
 use crate::{guests::OwnerGuard, media::CandidateSender, server};
 use anyhow::anyhow;
 use butterpollo_session::webrtc::{
-    capabilities::{Codec, HostCapabilities, StreamSettings},
+    capabilities::{HostCapabilities, StreamSettings},
     protocol::{ErrorCode, HostSessionState, ServerMessage, SessionState},
 };
 use butterpollo_stream::{
@@ -320,43 +320,14 @@ impl Actor {
                 "This device may not start streams",
             ));
         }
-        let codecs = self.h.codecs.load(Ordering::Acquire);
         let offer = server::frame_rate_offer(&self.h.config.read().unwrap());
         let capabilities = HostCapabilities::new(server::host_probe(&self.h), offer);
         let settings = capabilities
             .validate(&request.video, &request.audio)
             .map_err(|invalid| Box::new(invalid.into_message(kind)))?;
-        // The codec, in the bit depth asked for, must be there now (the AMF probe found it), not
-        // only in the protocol's table. AV1 and HDR are refused when it is not, never streamed
-        // as something else.
-        let unsupported = |message: &str| error(kind, ErrorCode::UnsupportedSettings, message);
-        let codec = butterpollo_media_policy::codec_support::Codec {
-            id: match settings.codec {
-                Codec::H264 => 0,
-                Codec::Hevc => 1,
-                Codec::Av1 => 2,
-            },
-            hdr: settings.hdr,
-            yuv444: false,
-        };
-        // The device's own HEVC or AV1 Off, which its launch would also stream by.
-        if codecs & codec.bit() != 0
-            && butterpollo_stream::stream::device_config(&self.h, &client).is_ok_and(|config| {
-                butterpollo_media_policy::codec_support::turned_off(&config, codec.id)
-            })
+        if let Some(refusal) = server::codec_refusal(&self.h, &client, settings.codec, settings.hdr)
         {
-            return Err(unsupported(
-                &butterpollo_media_policy::codec_support::turned_off_reason(codec.id),
-            ));
-        }
-        if codecs & codec.bit() == 0 {
-            let detail = butterpollo_media_policy::codec_support::refusal_for(
-                &self.h.codec_missing.lock().unwrap(),
-                codec.id,
-                settings.hdr,
-                false,
-            );
-            return Err(unsupported(&detail));
+            return Err(error(kind, ErrorCode::UnsupportedSettings, &refusal));
         }
         let app_id = request.app_id.parse::<u32>().map_err(|_| {
             error(

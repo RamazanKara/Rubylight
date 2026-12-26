@@ -26,9 +26,10 @@ use axum::{
 };
 use butterpollo_session::{
     catalog,
+    state::Client,
     webrtc::{
         auth::PAIRING_LIFETIME,
-        capabilities::{Access, EncoderProbe, FrameRateOffer, HostCapabilities},
+        capabilities::{Access, Codec, EncoderProbe, FrameRateOffer, HostCapabilities},
         protocol::{AppEntry, ServerMessage},
     },
 };
@@ -570,6 +571,33 @@ pub(super) fn host_probe(h: &Host) -> EncoderProbe {
         h.codecs.load(Acquire),
         std::array::from_fn(|i| h.encoder_mb_rates[i].load(Acquire)),
     )
+}
+
+/// Why `client` is not streamed `codec`, None when it may be: its own HEVC or AV1 Off, which its
+/// launch would also stream by, or an encoder the probe did not find. The capabilities know
+/// neither, and AV1 and HDR are refused then, never streamed as something else.
+pub(super) fn codec_refusal(
+    h: &Shared,
+    client: &Client,
+    codec: Codec,
+    hdr: bool,
+) -> Option<String> {
+    use butterpollo_media_policy::codec_support;
+    let id = match codec {
+        Codec::H264 => 0,
+        Codec::Hevc => 1,
+        Codec::Av1 => 2,
+    };
+    if h.codecs.load(std::sync::atomic::Ordering::Acquire)
+        & codec_support::Codec::new(id, hdr, false).bit()
+        == 0
+    {
+        let missing = h.codec_missing.lock().unwrap();
+        return Some(codec_support::refusal_for(&missing, id, hdr, false));
+    }
+    butterpollo_stream::stream::device_config(h, client)
+        .is_ok_and(|config| codec_support::turned_off(&config, id))
+        .then(|| codec_support::turned_off_reason(id))
 }
 
 /// The frame rates offered per mode. `webrtc_frame_rates = 30,60,90,120` replaces them for every

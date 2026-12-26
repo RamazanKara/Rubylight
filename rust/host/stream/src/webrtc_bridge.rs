@@ -381,7 +381,7 @@ pub trait WebRtcWebService: Send + Sync {
         local: SocketAddr,
     ) -> Response;
     fn guests_status(&self) -> Value;
-    fn guests_room_options(&self, _h: &Shared) -> Value {
+    fn guests_room_options(&self, _h: &Shared, _username: Option<&str>) -> Value {
         Value::Null
     }
     fn guests_start_room(

@@ -934,6 +934,9 @@ mod tests {
         type Image = u64;
         type Encoded = u64;
 
+        fn arrived(&mut self) -> Result<Option<bool>, ProviderError> {
+            Ok(Some(self.0.lock().unwrap().is_some()))
+        }
         fn capture_lead(&self) -> Duration {
             Duration::from_millis(2)
         }
@@ -963,6 +966,38 @@ mod tests {
         fn poll(&mut self) -> Result<Output<Self::Encoded>, ProviderError> {
             Ok(Output::Pending)
         }
+    }
+
+    #[test]
+    fn news_after_an_empty_idle_look_wakes_a_deadline_driven_stream() {
+        let TestHost {
+            pres,
+            mut host,
+            owner,
+            ..
+        } = TestHost::start();
+        let queued = Arc::new(Mutex::new(None));
+        let surface = Surface::open(&mut host, &owner, pres).unwrap();
+        let mut feed = Feed::paced(
+            surface,
+            QueuedSource(queued.clone(), 0),
+            test_video_format(),
+        );
+        feed.request_key = false;
+        let start = feed.next_tick().unwrap();
+        for ms in [0, 250, 500] {
+            let at = start + Duration::from_millis(ms);
+            let tick = feed.tick(&mut host, at, Default::default()).unwrap();
+            assert_eq!(tick.state, TickState::Idle);
+        }
+        let last = start + Duration::from_millis(500);
+        assert_eq!(
+            feed.next_tick_or_news().unwrap(),
+            last + Duration::from_millis(250)
+        );
+        *queued.lock().unwrap() = Some((Instant::now(), 1));
+        let due = feed.next_tick_or_news().unwrap();
+        assert!(due > last && due <= last + Duration::from_millis(17));
     }
 
     #[test]

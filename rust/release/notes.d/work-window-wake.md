@@ -1,0 +1,1 @@
+- **Background games.** After a still scene, the first change could take a quarter of a second to appear. The stream now picks it up as soon as the frame rate allows.

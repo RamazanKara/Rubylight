@@ -222,3 +222,123 @@ mod tests {
         assert_eq!(ids, [2147483501, 1, 3, 4, 5]);
     }
 }
+
+#[cfg(test)]
+mod device_lists {
+    use super::super::{Extension, State, applist};
+    use super::Config;
+    use crate::state::test_support::Fixture;
+    use serde_json::json;
+
+    async fn response_xml(f: &Fixture, der: &[u8]) -> String {
+        let mut connection = f.connection(true);
+        connection.certificate = Some(der.to_vec());
+        let response = applist(State(f.host.clone()), Extension(connection)).await;
+        let body = axum::body::to_bytes(response.into_body(), 65536)
+            .await
+            .unwrap();
+        String::from_utf8(body.to_vec()).unwrap()
+    }
+
+    async fn refresh(f: &Fixture, der: &[u8]) -> Vec<String> {
+        let xml = response_xml(f, der).await;
+        assert!(xml.contains("status_code=\"200\""), "{xml}");
+        xml.split("<App>")
+            .skip(1)
+            .map(|app| app.split_once("</App>").unwrap().0.to_owned())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn paired_refresh_preserves_indices_and_respects_zero_and_permissions() {
+        let f = Fixture::new();
+        let mut client = f.client(u32::MAX);
+        let library = json!({"apps": [
+            {"name":"First","synced-by":"steam"},
+            {"name":"Second","synced-by":"steam"},
+            {"name":"Third","synced-by":"playnite"},
+            {"name":"Fourth","synced-by":"playnite"},
+            {"name":"Manual"}
+        ]});
+        std::fs::write(&f.host.apps_path, library.to_string()).unwrap();
+        let full = refresh(&f, &f.host.identity.der).await;
+        for title in ["First", "Second", "Third", "Fourth", "Manual"] {
+            assert!(
+                full.iter()
+                    .any(|entry| entry.contains(&format!("<AppTitle>{title}</AppTitle>"))),
+                "{full:?}"
+            );
+        }
+        let mut capped = full.clone();
+        capped.retain(|entry| !entry.contains(">Second<") && !entry.contains(">Fourth<"));
+        let limits = Config::parse("library_limit_steam = 1\nlibrary_limit_total = 2").unwrap();
+        *f.host.config.write().unwrap() = limits.clone();
+        assert_eq!(refresh(&f, &f.host.identity.der).await, capped);
+        let second = butterpollo_crypto::crypto::Identity::from_pem(
+            include_str!("../../../../core/crypto/testdata/test-client.pem").into(),
+            include_str!("../../../../core/crypto/testdata/test-client.key").into(),
+        )
+        .unwrap();
+        let mut other = client.clone();
+        other.cert = second.certificate;
+        other.uuid = "other-device".into();
+        other.name = "Other".into();
+        other
+            .extra
+            .insert("config_overrides".into(), json!({"library_limit_total":0}));
+        f.host
+            .paired
+            .write()
+            .unwrap()
+            .add(&f.host.paired_path, other)
+            .unwrap();
+        // Zero clears only the total. Source limits remain host-wide.
+        let mut source_only = full.clone();
+        source_only.retain(|entry| !entry.contains(">Second<"));
+        assert_eq!(refresh(&f, &second.der).await, source_only);
+        assert_eq!(refresh(&f, &f.host.identity.der).await, capped);
+        f.host
+            .paired
+            .write()
+            .unwrap()
+            .clients
+            .iter_mut()
+            .find(|c| c.uuid == "other-device")
+            .unwrap()
+            .extra
+            .remove("config_overrides");
+        assert_eq!(refresh(&f, &second.der).await, capped);
+        *f.host.config.write().unwrap() = Config::default();
+        assert_eq!(refresh(&f, &f.host.identity.der).await, full);
+
+        for perm in [0, 1 << 25, 1 << 24] {
+            client.perm = perm;
+            if perm == 1 << 24 {
+                client.extra.insert(
+                    "invited_guest".into(),
+                    json!({"until":u64::MAX,"permission":"view"}),
+                );
+            }
+            *f.host
+                .paired
+                .write()
+                .unwrap()
+                .clients
+                .iter_mut()
+                .find(|c| c.uuid == client.uuid)
+                .unwrap() = client.clone();
+            *f.host.config.write().unwrap() = Config::default();
+            if perm == 0 {
+                let denied = response_xml(&f, &f.host.identity.der).await;
+                assert!(denied.contains("status_code=\"401\"") && !denied.contains("<App>"));
+                *f.host.config.write().unwrap() = limits.clone();
+                assert_eq!(response_xml(&f, &f.host.identity.der).await, denied);
+                continue;
+            }
+            let restricted = refresh(&f, &f.host.identity.der).await;
+            assert!(restricted.iter().all(|entry| !entry.contains(">First<")));
+            *f.host.config.write().unwrap() = limits.clone();
+            assert_eq!(refresh(&f, &f.host.identity.der).await, restricted);
+        }
+    }
+}

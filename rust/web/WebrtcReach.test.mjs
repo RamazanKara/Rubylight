@@ -344,7 +344,7 @@ test('what the host offers later counts for the page and for the next start', as
 
 test('both stream pages take up a later offer, but leave a running stream’s picture alone', async () => {
   for (const [file, left] of [['src/play/Play.svelte', /function pictures\([^)]*\) \{\n.*\n.*\n    if \(live\) return;/], ['src/pages/Stream.svelte', /function pictures\([^)]*\) \{\n.*\n    if \(!live\) choice = /]]) {
-    const page = readFileSync(new URL(file, import.meta.url), 'utf8');
+    const page = readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     assert.match(page, left, file);
     assert.match(page, /opened\.oncapabilities = \(\) => stream === opened && !gone && pictures\(opened\);/, file);
   }

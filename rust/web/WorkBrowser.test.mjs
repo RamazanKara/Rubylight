@@ -2513,6 +2513,22 @@ test('WorkFilesPanel and WorkStream.sendFile enforce destination-specific upload
   assert.match(writableShareHtml, /Choose files…/);
   assert.match(writableShareHtml, /put them in Projects/);
 
+  // The PC can leave out a whole page of a folder: the next one stays in reach, and only the last page says empty.
+  const emptyPage = (nextCursor) => render(WorkFilesPanel, {
+    props: {
+      ...baseFilesProps,
+      onloadmore: () => {},
+      capabilities: baseCaps,
+      sharedFolders: [{ id: 1, name: 'Projects', readOnly: false }],
+      activeShareId: 1,
+      listing: { shareId: 1, path: '', entries: [], ...(nextCursor ? { nextCursor } : {}) },
+    },
+  }).body;
+  assert.match(emptyPage('page-2'), /Load more/);
+  assert.doesNotMatch(emptyPage('page-2'), /This folder is empty/);
+  assert.match(emptyPage(), /This folder is empty/);
+  assert.doesNotMatch(emptyPage(), /Load more/);
+
   // Read-only share active + clipboardWrite=false -> picker & dropzone hidden with clear explanation.
   const readOnlyHtml = visible(render(WorkFilesPanel, {
     props: {

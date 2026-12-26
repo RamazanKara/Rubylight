@@ -268,34 +268,37 @@
 
         {#if loadingFolder}
           <p class="quiet" role="status">Loading…</p>
-        {:else if !listing || listing.shareId !== activeShare.id || listing.entries.length === 0}
+        {:else if !listing || listing.shareId !== activeShare.id || (listing.entries.length === 0 && !listing.nextCursor)}
           <p class="quiet">This folder is empty.</p>
         {:else}
-          <ul class="rows" aria-label="In this folder">
-            {#each listing.entries as entry (entry.path)}
-              <li>
-                {#if entry.kind === 'directory'}
-                  <button type="button" class="folder" onclick={() => onbrowse(activeShare.id, entry.path)}>
-                    <Icon name="folder" size={18} />
-                    <span class="name">{entry.name}</span>
-                    <Icon name="chevron" size={16} />
-                  </button>
-                {:else}
-                  <span class="mark"><Icon name="file" size={18} /></span>
-                  <div class="what">
-                    <span class="name">{entry.name}</span>
-                    <span class="fact num">{formatTransferBytes(entry.size)}</span>
-                  </div>
-                  <WorkButton
-                    variant="ghost"
-                    icon="download"
-                    label="Download {entry.name}"
-                    onclick={() => ondownload(activeShare.id, entry)}
-                  />
-                {/if}
-              </li>
-            {/each}
-          </ul>
+          <!-- A page can be empty and not the last one: the PC leaves out what it may not share. -->
+          {#if listing.entries.length > 0}
+            <ul class="rows" aria-label="In this folder">
+              {#each listing.entries as entry (entry.path)}
+                <li>
+                  {#if entry.kind === 'directory'}
+                    <button type="button" class="folder" onclick={() => onbrowse(activeShare.id, entry.path)}>
+                      <Icon name="folder" size={18} />
+                      <span class="name">{entry.name}</span>
+                      <Icon name="chevron" size={16} />
+                    </button>
+                  {:else}
+                    <span class="mark"><Icon name="file" size={18} /></span>
+                    <div class="what">
+                      <span class="name">{entry.name}</span>
+                      <span class="fact num">{formatTransferBytes(entry.size)}</span>
+                    </div>
+                    <WorkButton
+                      variant="ghost"
+                      icon="download"
+                      label="Download {entry.name}"
+                      onclick={() => ondownload(activeShare.id, entry)}
+                    />
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
 
           {#if listing.nextCursor && onloadmore}
             <div class="buttons">

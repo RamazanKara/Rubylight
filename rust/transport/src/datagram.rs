@@ -83,8 +83,18 @@ pub(super) enum SegmentedFailure {
     Fatal,
 }
 
+/// Errors that a segmented send meets and its datagrams one by one don't.
+pub(super) const UNSEGMENTED: &[Code] = &[
+    INVALID,
+    NO_OPTION,
+    UNSUPPORTED,
+    TOO_LARGE,
+    #[cfg(target_os = "linux")]
+    NO_OFFLOAD,
+];
+
 pub(super) fn classify_segmented_error(error: Code) -> SegmentedFailure {
-    if [INVALID, NO_OPTION, UNSUPPORTED, TOO_LARGE].contains(&error) {
+    if UNSEGMENTED.contains(&error) {
         SegmentedFailure::DisableOffload
     } else if matches!(error, NO_BUFFER | WOULD_BLOCK) {
         // When the kernel send buffer can accept individual 1-1.4 KB datagrams but not an

@@ -34,6 +34,8 @@ mod posix {
     pub(crate) const HOST_DOWN: Code = Code(libc::EHOSTDOWN);
     pub(crate) const UNSUPPORTED: Code = Code(libc::EOPNOTSUPP);
     pub(crate) const NO_OPTION: Code = Code(libc::ENOPROTOOPT);
+    /// A segmented send over a device without checksum offload (Linux before 6.11) or IPsec.
+    pub(crate) const NO_OFFLOAD: Code = Code(libc::EIO);
     // An earlier ICMP port-unreachable arrives as a refused connection on Linux.
     pub(crate) const PORT_UNREACHABLE: Code = Code(libc::ECONNREFUSED);
 }

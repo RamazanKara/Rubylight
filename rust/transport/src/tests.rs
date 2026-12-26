@@ -934,3 +934,20 @@ fn an_oversized_datagram_is_counted_as_oversized_but_still_dropped() {
     assert_eq!(batch.dropped, 2);
     assert_eq!(batch.oversized, 2);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn checksum_offload_failure_is_remembered_for_the_peer_across_frames() {
+    let peer = "127.0.0.1:1234".parse().unwrap();
+    let mut batch = Batch::default();
+    assert_eq!(
+        classify_segmented_error(Code(libc::EIO)),
+        SegmentedFailure::DisableOffload
+    );
+    batch.segmentation_refused(peer, NO_OFFLOAD);
+    batch.begin_frame(std::time::Duration::ZERO);
+    assert!(!batch.segments(peer));
+    assert!(batch.segments("127.0.0.1:1235".parse().unwrap()));
+    batch.unsegmented.as_mut().unwrap().1 -= super::batch::UNSEGMENTED_FOR;
+    assert!(batch.segments(peer));
+}

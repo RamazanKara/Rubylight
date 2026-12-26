@@ -1,8 +1,8 @@
 //! UDP segmentation offload (`segmented send`) batches, runs, and ancillary control buffers.
 use super::{
     datagram::{
-        SegmentedFailure, WaitBudget, WritableWaits, buffer_available, classify_segmented_error,
-        route_unavailable, send_one, send_with_retry, transient,
+        SegmentedFailure, UNSEGMENTED, WaitBudget, WritableWaits, buffer_available,
+        classify_segmented_error, route_unavailable, send_one, send_with_retry, transient,
     },
     reply::ReplySocket,
 };
@@ -41,9 +41,15 @@ impl BatchDropDelta {
     }
 }
 
+/// How long a peer whose link refused a segmented send gets single datagrams. The next try
+/// notices a new route; one that is refused again loses nothing but its system call.
+pub(super) const UNSEGMENTED_FOR: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Per-message segmentation leaves the shared socket's options untouched.
 pub struct Batch {
     pub(super) offload: bool,
+    /// The peer whose link refused a segmented send, and when.
+    pub(super) unsegmented: Option<(SocketAddr, std::time::Instant)>,
     pub system_calls: u64,
     /// Datagrams lost to transient send errors (full buffer, route unavailable, oversized).
     pub dropped: u64,
@@ -79,6 +85,7 @@ impl Default for Batch {
     fn default() -> Self {
         Self {
             offload: true,
+            unsegmented: None,
             system_calls: 0,
             dropped: 0,
             last_sent: 0,
@@ -114,9 +121,32 @@ impl Batch {
         wait: std::time::Duration,
         enobufs_wait: std::time::Duration,
     ) {
-        // A transient segmentation failure disables offload only for this frame.
         self.offload = true;
         self.frame = Some(FrameRetryBudget::new(wait, enobufs_wait));
+    }
+
+    /// Whether batches to `peer` go out as segmented sends.
+    pub(super) fn segments(&self, peer: SocketAddr) -> bool {
+        self.offload
+            && self
+                .unsegmented
+                .is_none_or(|(refused, at)| refused != peer || at.elapsed() >= UNSEGMENTED_FOR)
+    }
+
+    /// The link to `peer` refused a segmented send. Said once: it stays so for most streams.
+    pub(super) fn segmentation_refused(&mut self, peer: SocketAddr, error: Code) {
+        self.offload = false;
+        let before = self.unsegmented;
+        #[cfg(target_os = "linux")]
+        if error == NO_OFFLOAD {
+            self.unsegmented = Some((peer, std::time::Instant::now()));
+        }
+        if before.is_none_or(|(refused, _)| refused != peer) {
+            tracing::warn!(
+                code = error.0,
+                "UDP segmentation unavailable or this batch could not be segmented; using individual datagrams with more CPU overhead. Update the network driver or lower bitrate if sending stalls"
+            );
+        }
     }
 
     /// The frame is over: a later batch outside a frame gets its own wait.
@@ -222,7 +252,7 @@ impl Batch {
         source: &mut Option<IpAddr>,
         budget: &mut WaitBudget<'_>,
     ) -> Result<usize> {
-        if self.offload && count > 1 && count <= 64 && slab.len() <= 65507 {
+        if count > 1 && count <= 64 && slab.len() <= 65507 && self.segments(peer) {
             let result;
             (result, *source) = socket.send_pinned(peer, *source, |source| {
                 self.send_segmented_contiguous(socket, slab, stride, peer, source, budget)
@@ -239,11 +269,7 @@ impl Batch {
                 }
                 Err(error) => match classify_segmented_error(error) {
                     SegmentedFailure::DisableOffload => {
-                        self.offload = false;
-                        tracing::warn!(
-                            code = error.0,
-                            "UDP segmentation unavailable or this batch could not be segmented; using individual datagrams with more CPU overhead. Update the network driver or lower bitrate if sending stalls"
-                        );
+                        self.segmentation_refused(peer, error);
                     }
                     SegmentedFailure::FallbackDatagrams => {}
                     SegmentedFailure::DropBatch => {
@@ -427,14 +453,14 @@ impl Batch {
         source: &mut Option<IpAddr>,
         budget: &mut WaitBudget<'_>,
     ) -> Result<usize> {
-        if self.offload
-            && packets.len() > 1
+        if packets.len() > 1
             && packets.len() <= 64
             && !packets[0].is_empty()
             && packets[..packets.len() - 1]
                 .iter()
                 .all(|p| p.len() == packets[0].len())
             && (1..=packets[0].len()).contains(&packets.last().unwrap().len())
+            && self.segments(peer)
         {
             let result;
             (result, *source) = socket.send_pinned(peer, *source, |source| {
@@ -452,15 +478,11 @@ impl Batch {
                 }
                 Err(error) => match classify_segmented_error(error) {
                     // TOO_LARGE here can be the offload's own limit, not the
-                    // path's MTU: turn segmentation off and send the datagrams one
+                    // path's MTU: stop segmenting for a while and send the datagrams one
                     // by one, where an oversized one is counted as such. Dropping
                     // the batch would leave every later batch dropped as well.
                     SegmentedFailure::DisableOffload => {
-                        self.offload = false;
-                        tracing::warn!(
-                            code = error.0,
-                            "UDP segmentation unavailable or this batch could not be segmented; using individual datagrams with more CPU overhead. Update the network driver or lower bitrate if sending stalls"
-                        );
+                        self.segmentation_refused(peer, error);
                     }
                     // Transient ENOBUFS on a multi-packet GSO buffer can still
                     // leave room for individual datagrams; keep offload enabled
@@ -673,7 +695,7 @@ impl Segments {
                             Some(std::io::Error::other("the socket sent part of a UDP batch"));
                         continue;
                     }
-                    Err(error) if [INVALID, NO_OPTION, UNSUPPORTED, TOO_LARGE].contains(&error) => {
+                    Err(error) if UNSEGMENTED.contains(&error) => {
                         self.offload = false;
                         tracing::warn!(
                             code = error.0,

@@ -147,6 +147,7 @@ impl Launcher {
             |row| cover_height(grid.width) + caption(row).height(),
             &pinned,
             |ui, row| {
+                let before = self.focused_key.clone();
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = grid.gap;
                     for at in grid.row(row, shown.len()) {
@@ -164,6 +165,7 @@ impl Launcher {
                         );
                     }
                 });
+                self.centre_line(ui, before.as_deref(), None);
             },
         );
         if list.any_hidden {

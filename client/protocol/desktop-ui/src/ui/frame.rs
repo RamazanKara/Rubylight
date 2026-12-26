@@ -163,6 +163,12 @@ pub(super) fn hints_at(ctx: &Context) -> Option<f32> {
     (keep && !has_bottom_bar(ctx)).then(|| safe_area::safe_area(ctx).bottom.max(HINTS_AT) + 10.0)
 }
 
+/// Whether the page is drawn on beneath the button hints to the window's bottom. A TV's overscan makes their
+/// room so high that a page ending over it looks cut off. High contrast keeps plain ground under them.
+pub(super) fn runs_under_hints(ctx: &Context) -> bool {
+    Form::of(ctx) == Form::Tv && hints_at(ctx).is_some() && !crate::theme::high_contrast()
+}
+
 /// What is fixed at the window's bottom: a phone's destinations, or the button hints.
 pub(crate) fn foot(ctx: &Context) -> f32 {
     let safe = safe_area::safe_area(ctx).bottom;

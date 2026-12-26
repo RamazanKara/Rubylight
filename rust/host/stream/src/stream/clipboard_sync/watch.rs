@@ -63,6 +63,7 @@ impl HashEchoCache {
 pub(super) struct PendingFiles {
     pub(super) rx: std::sync::mpsc::Receiver<Result<(StagingGuard, Vec<PathBuf>)>>,
     pub(super) resolved: Item,
+    pub(super) sequence: u32,
 }
 
 /// The worker's view of the clipboard.
@@ -84,8 +85,7 @@ pub(super) struct Watch<C> {
     /// A file offer still downloading on its own thread; at most one at a time.
     pub(super) pending_files: Option<PendingFiles>,
     /// Per-offer cancel flag paired with [`Self::pending_files`], set immediately when a newer
-    /// text, image, or file offer supersedes the in-flight download. Kept on `Watch` so
-    /// [`PendingFiles`] keeps its existing struct literal shape.
+    /// text, image, or file offer supersedes the in-flight download.
     pending_files_cancel: Option<Arc<AtomicBool>>,
     /// Set by `Mailbox::drop` so background chunk downloads abort immediately.
     pub(super) closed: Arc<AtomicBool>,
@@ -228,6 +228,7 @@ impl<C: Clipboard> Watch<C> {
                 }
                 self.cancel_pending_files();
 
+                let sequence = self.clipboard.sequence();
                 // Materializing pulls chunk after chunk from the device, however
                 // slowly it answers: on its own thread, so text and image copies
                 // keep flowing behind it instead of queueing for hours. The poll
@@ -261,11 +262,15 @@ impl<C: Clipboard> Watch<C> {
                 self.pending_files = Some(PendingFiles {
                     rx,
                     resolved: resolved.clone(),
+                    sequence,
                 });
             }
             Item::BlobRef { .. } => unreachable!(),
         }
-        self.seen = self.clipboard.sequence();
+        self.seen = self
+            .pending_files
+            .as_ref()
+            .map_or_else(|| self.clipboard.sequence(), |pending| pending.sequence);
         self.last = Some(resolved);
         Ok(())
     }
@@ -285,7 +290,7 @@ impl<C: Clipboard> Watch<C> {
                 let pending = self.pending_files.take().expect("checked above");
                 self.pending_files_cancel = None;
                 if self.last.as_ref() == Some(&pending.resolved)
-                    && self.clipboard.sequence() == self.seen
+                    && self.clipboard.sequence() == pending.sequence
                 {
                     match self.clipboard.write_files(&top_paths) {
                         Ok(()) => {

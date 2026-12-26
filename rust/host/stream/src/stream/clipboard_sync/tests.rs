@@ -818,7 +818,11 @@ mod sync_fix_tests {
             tx.send(Ok((guard, top))).unwrap();
             let item = Item::Files(offer.clone());
             watch.last = Some(item.clone());
-            watch.pending_files = Some(PendingFiles { rx, resolved: item });
+            watch.pending_files = Some(PendingFiles {
+                rx,
+                resolved: item,
+                sequence: fake.sequence(),
+            });
 
             let before = fake.sequence();
             watch.apply_materialized();
@@ -842,11 +846,40 @@ mod sync_fix_tests {
         tx.send(Ok((guard, vec![dir.join("clip.bin")]))).unwrap();
         let item = Item::Files(offer);
         watch.last = Some(item.clone());
-        watch.pending_files = Some(PendingFiles { rx, resolved: item });
+        watch.pending_files = Some(PendingFiles {
+            rx,
+            resolved: item,
+            sequence: fake.sequence(),
+        });
         fake.copy("newer");
         watch.apply_materialized();
         assert_eq!(fake.read().unwrap(), "newer");
         assert!(!dir.exists());
+    }
+
+    #[test]
+    fn polling_a_recent_text_copy_does_not_authorize_an_older_download() {
+        let fake = Fake::default();
+        let mut watch = Watch::new(fake.clone(), super::ALL);
+        watch.write(Item::Text("again".into()), None, None).unwrap();
+        let offer = sample_offer(&"ac".repeat(32), 0);
+        let guard = StagingGuard::create("sess-polled-copy", &offer.id).unwrap();
+        let path = guard.root().join("clip.bin");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let item = Item::Files(offer);
+        watch.last = Some(item.clone());
+        watch.pending_files = Some(PendingFiles {
+            rx,
+            resolved: item,
+            sequence: fake.sequence(),
+        });
+
+        fake.copy("again");
+        watch.apply_materialized();
+        assert!(watch.poll_frames().unwrap().is_empty());
+        tx.send(Ok((guard, vec![path]))).unwrap();
+        watch.apply_materialized();
+        assert_eq!(fake.text(), "again");
     }
 
     #[test]

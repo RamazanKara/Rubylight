@@ -156,6 +156,21 @@ function oldPeer() {
   return pc;
 }
 
+for (const state of ['connected', 'failed']) {
+  test(`an older browser reports ICE ${state} after a check saw an answered pair`, async (t) => {
+    const wait = clock(t);
+    const pc = oldPeer();
+    const seen = watching(pc);
+    pc.ice('checking');
+    pc.pairs = [{ state: 'in-progress', responsesReceived: 1 }];
+    await wait(5);
+    assert.deepEqual(seen, { connected: 0, failed: [] });
+    pc.ice(state);
+    await wait(5);
+    assert.deepEqual(seen, state === 'connected' ? { connected: 1, failed: [] } : { connected: 0, failed: ['no-handshake'] });
+  });
+}
+
 test('a browser without connectionState connects by its media path, once, and is told when it drops', async () => {
   const pc = oldPeer();
   const seen = watching(pc);
@@ -334,6 +349,20 @@ test('both stream pages take up a later offer, but leave a running stream’s pi
     assert.match(page, /opened\.oncapabilities = \(\) => stream === opened && !gone && pictures\(opened\);/, file);
   }
 });
+
+test('Settings keeps the submitted edits available to undo while saving', () => {
+  const page = readFileSync(new URL('src/pages/Settings.svelte', import.meta.url), 'utf8');
+  assert.match(page, /const submitted = \$state\.snapshot\(edits\) as Edits;\s+sending = submitted;\s+saving = true;/);
+});
+
+for (const [file, refresh] of [
+  ['src/play/Play.svelte', /phase = 'library';\s+pictures\(from\);/],
+  ['src/pages/Stream.svelte', /async function refreshApps\(\) \{\s+const current = stream;\s+if \(!current\) return;\s+pictures\(current\);/],
+]) {
+  test(`${file} refreshes picture choices on return to the app list`, () => {
+    assert.match(readFileSync(new URL(file, import.meta.url), 'utf8'), refresh);
+  });
+}
 
 test('a guest’s page says why too, and offers to join again', async () => {
   browserGlobals();

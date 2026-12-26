@@ -141,7 +141,7 @@ export function watchConnection(pc: Watched, connected: () => void, failed: (why
       if (answered) answeredAt ||= Date.now();
       // Without connectionState an answer is as far as this can see until the browser says more, and
       // a stream that may be playing isn't ended on a guess.
-      if (answered && typeof pc.connectionState !== 'string') return stop();
+      if (answered && typeof pc.connectionState !== 'string') return;
       if (answered ? Date.now() - answeredAt >= handshakeMs : Date.now() - started >= ms) return fail();
       timer = setTimeout(tick, every);
     });

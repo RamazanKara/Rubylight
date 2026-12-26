@@ -119,7 +119,9 @@ impl Keys {
         map.typed(
             false,
             &[],
-            (1..=127).rev().chain([RIGHT_ALT]),
+            // evdev keycode 92 (84 before XKB's offset) is the virtual <LVL3>,
+            // not a key that can be pressed on the physical keyboard.
+            (1..=127).rev().filter(|&key| key != 84).chain([RIGHT_ALT]),
             |key, keysym, _| {
                 if keysym == ISO_LEVEL3_SHIFT {
                     third = Some(key);

@@ -1432,6 +1432,7 @@
     "close_game": "게임 종료",
     "run": "실행",
     "next_stream": "다음 스트림부터 적용",
+    "next_game_start": "다음 게임 시작부터 적용",
     "confirm": "5초 이내에 다시 눌러 확인",
     "working": "작업 중...",
     "failed": "실패: ",

@@ -1432,6 +1432,7 @@
     "close_game": "Ukončit hru",
     "run": "Spustit",
     "next_stream": "Platí od dalšího streamu",
+    "next_game_start": "Platí od dalšího spuštění hry",
     "confirm": "Potvrďte dalším stisknutím do 5 s",
     "working": "Pracuje se...",
     "failed": "Selhalo: ",

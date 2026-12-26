@@ -99,28 +99,54 @@ fn the_hosts_sink_delivers_one_packet_per_cycle() {
         assert_eq!(owner.warning(true), None);
         hears_the_game(&mut capture, 2, &format!("{starts} on the PC"));
     }
+
+    // A game may play 7.1 into a stereo output all the same, and PipeWire adds its channels up.
+    std::fs::write(&file, loud_surround_game()).unwrap();
+    let reservation = rubylight_linux_io::process::gamescope::reserve(1).unwrap();
+    let route = Route::gamescope(&config, directory.path(), Some(false), 2, &reservation).unwrap();
+    let name = route.capture_sink(&config).unwrap();
+    let Some(_player) = play(directory.path(), &name, &file) else {
+        return;
+    };
+    let mut stream = route.open_capture(2, 48_000, &name, false).unwrap();
+    hears_a_clean_tone(&mut stream);
 }
 
 /// The game's level on each side, in dB below full scale.
 const PLAYED: [f64; 2] = [6., 12.];
 
-/// Ten seconds of a stereo game as a WAV file: 440 Hz on the left, 550 Hz on the right.
+/// Ten seconds of a stereo game: 440 Hz on the left, 550 Hz on the right.
 fn stereo_game() -> Vec<u8> {
+    wave([(440., PLAYED[0]), (550., PLAYED[1])].map(|(hz, below)| {
+        // The level is an RMS, and a sine's peak is 3 dB above it.
+        (hz, 10f64.powf(-below / 20.) * std::f64::consts::SQRT_2)
+    }))
+}
+
+/// Ten seconds of the same tone in all eight channels of a game.
+fn loud_surround_game() -> Vec<u8> {
+    wave([(LOUD_HZ, 0.9); 8])
+}
+const LOUD_HZ: f64 = 110.;
+
+/// Ten seconds as a WAV file, with a sine of this frequency and peak in each channel.
+fn wave<const CHANNELS: usize>(sines: [(f64, f64); CHANNELS]) -> Vec<u8> {
     let samples = (0..480_000).flat_map(|at| {
-        [(440., PLAYED[0]), (550., PLAYED[1])].map(|(hz, below)| {
+        sines.map(|(hz, peak)| {
             let phase = std::f64::consts::TAU * hz * f64::from(at) / 48_000.;
-            // The level is an RMS, and a sine's peak is 3 dB above it.
-            let peak = 10f64.powf(-below / 20.) * std::f64::consts::SQRT_2;
             (phase.sin() * peak * 32767.) as i16
         })
     });
     let data: Vec<u8> = samples.flat_map(i16::to_le_bytes).collect();
+    let frame = CHANNELS as u16 * 2;
     let mut file = b"RIFF".to_vec();
     file.extend((36 + data.len() as u32).to_le_bytes());
-    file.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+    file.extend(b"WAVEfmt \x10\0\0\0\x01\0");
+    file.extend((CHANNELS as u16).to_le_bytes());
     file.extend(48_000u32.to_le_bytes());
-    file.extend((48_000u32 * 4).to_le_bytes());
-    file.extend(b"\x04\0\x10\0data");
+    file.extend((48_000 * u32::from(frame)).to_le_bytes());
+    file.extend(frame.to_le_bytes());
+    file.extend(b"\x10\0data");
     file.extend((data.len() as u32).to_le_bytes());
     file.extend(data);
     file
@@ -179,4 +205,37 @@ fn hears_the_game(capture: &mut Loopback, channels: usize, name: &str) {
         }
     }
     panic!("{name}: {level:.2?} dB, played at -{PLAYED:?}");
+}
+
+/// [`loud_surround_game`] arrives in stereo at full scale and is still a sine.
+fn hears_a_clean_tone(capture: &mut Loopback) {
+    let mut packet = Vec::new();
+    let mut heard = String::new();
+    let until = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < until {
+        // 200 ms of the left side, which hold 22 whole waves.
+        let mut left: Vec<f64> = Vec::new();
+        while left.len() < 9600 && Instant::now() < until {
+            capture.wait(Duration::from_millis(50));
+            while left.len() < 9600 && capture.read_into(240, &mut packet).unwrap() {
+                left.extend(packet.iter().step_by(2).map(|v| f64::from(*v)));
+            }
+        }
+        let peak = left.iter().fold(0f64, |peak, v| peak.max(v.abs()));
+        let (mut sine, mut cosine, mut power) = (0., 0., 0.);
+        for (at, sample) in left.iter().enumerate() {
+            let phase = std::f64::consts::TAU * LOUD_HZ * at as f64 / 48_000.;
+            sine += sample * phase.sin();
+            cosine += sample * phase.cos();
+            power += sample * sample;
+        }
+        let tone = 2. * (sine * sine + cosine * cosine) / left.len() as f64;
+        let rest = (1. - tone / power).max(0.).sqrt();
+        heard = format!("peak {peak:.3}, {:.2} % is not the tone", rest * 100.);
+        if (0.99..=1.).contains(&peak) && rest < 0.01 {
+            println!("7.1 into stereo: {heard}");
+            return;
+        }
+    }
+    panic!("7.1 into stereo: {heard}");
 }

@@ -1432,6 +1432,7 @@
     "close_game": "Avsluta spel",
     "run": "Kör",
     "next_stream": "Gäller från nästa ström",
+    "next_game_start": "Gäller nästa gång spelet startas",
     "confirm": "Bekräfta: tryck igen inom 5 s",
     "working": "Arbetar...",
     "failed": "Fel: ",

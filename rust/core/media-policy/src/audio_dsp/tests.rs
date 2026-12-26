@@ -83,6 +83,7 @@ fn each_inactive_reason_is_set_for_its_case() {
         muted: false,
         capture_channels: 8,
         source_surround: Some(true),
+        stereo_game: false,
     };
     let table = [
         (active, None, None),
@@ -140,6 +141,25 @@ fn each_inactive_reason_is_set_for_its_case() {
             None,
             Some(Inactive::StereoEndpoint),
         ),
+        // Turned on while the game runs, and after a reconnect that captures surround for it.
+        (
+            Conditions {
+                capture_channels: 2,
+                stereo_game: true,
+                ..active
+            },
+            None,
+            Some(Inactive::NextGameStart),
+        ),
+        (
+            Conditions {
+                source_surround: Some(false),
+                stereo_game: true,
+                ..active
+            },
+            None,
+            Some(Inactive::NextGameStart),
+        ),
     ];
     for (conditions, night, surround) in table {
         assert_eq!(conditions.reason(Key::NightMode), night, "{conditions:?}");
@@ -155,6 +175,10 @@ fn each_inactive_reason_is_set_for_its_case() {
     assert_eq!(
         Inactive::NextStream.message(Key::HeadphoneSurround),
         "Headphone surround applies from the next stream."
+    );
+    assert_eq!(
+        Inactive::NextGameStart.message(Key::HeadphoneSurround),
+        "Headphone surround applies the next time you start the game."
     );
 }
 
@@ -174,6 +198,7 @@ fn the_report_warns_only_for_a_setting_that_is_on_and_clears_it() {
         muted: false,
         capture_channels: 2,
         source_surround: None,
+        stereo_game: false,
     };
     let codes = |warnings: &crate::TestWarnings| {
         warnings

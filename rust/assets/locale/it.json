@@ -1432,6 +1432,7 @@
     "close_game": "Chiudi gioco",
     "run": "Avvia",
     "next_stream": "Attivo dal prossimo stream",
+    "next_game_start": "Attivo dal prossimo avvio",
     "confirm": "Ripremi entro 5 s per confermare",
     "working": "In corso...",
     "failed": "Errore: ",

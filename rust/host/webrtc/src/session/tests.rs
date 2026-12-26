@@ -51,6 +51,31 @@ fn the_audio_layout_is_the_answered_one_at_the_bitrate_the_video_budget_paid_for
     assert!(audio_layout(4, None).is_err());
 }
 
+/// A game in Gamescope keeps the sound layout its launch asks for.
+#[test]
+fn the_launch_asks_for_the_requests_channels() {
+    use butterpollo_session::webrtc::capabilities::{Codec, StreamSettings};
+    let f = Fixture::new();
+    for audio_channels in [2, 6, 8] {
+        let checked = super::actor::Checked {
+            client: f.client(u32::MAX),
+            settings: StreamSettings {
+                width: 1920,
+                height: 1080,
+                fps: 60,
+                codec: Codec::H264,
+                bitrate_kbps: 20_000,
+                hdr: false,
+                audio_channels,
+            },
+            app_id: 7,
+        };
+        let launch = checked.launch("127.0.0.1".parse().unwrap(), false);
+        assert_eq!(launch.audio_channels, audio_channels);
+        assert!(!launch.guest_room);
+    }
+}
+
 fn bridge() -> (Arc<Bridge>, UnboundedReceiver<Event>) {
     let (events, received) = unbounded_channel();
     (Bridge::new(events), received)

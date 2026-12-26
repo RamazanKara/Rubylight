@@ -1,10 +1,14 @@
 //! Captured samples on their way to the encoder.
+use butterpollo_media_policy::audio::{Limiter, Resampler, SpeakerMix};
 
 /// PCM queued across PipeWire buffers: the Windows host's own bounding and drift rules.
 pub(super) struct CaptureSamples {
-    pub(super) resampler: butterpollo_media_policy::audio::Resampler,
+    pub(super) resampler: Resampler,
     pub(super) output_rate: u32,
-    pub(super) mix: butterpollo_media_policy::audio::SpeakerMix,
+    /// For what arrives. PipeWire adds up programs, and the channels an output lacks, without a
+    /// limit: a game that plays 7.1 into a stereo output can come at three times full scale.
+    pub(super) arriving: Limiter,
+    pub(super) mix: SpeakerMix,
     pub(super) input: Vec<f32>,
     pub(super) output: Vec<f32>,
     /// Frames, at the resampler's input rate, this host discarded from the queue since
@@ -21,10 +25,9 @@ impl CaptureSamples {
         self.resampler.queued() as u64 * 48_000 / u64::from(rate)
     }
     pub(super) fn push_packet(&mut self, samples: &[f32]) {
-        self.input.resize(samples.len(), 0.);
-        for (d, v) in self.input.iter_mut().zip(samples) {
-            *d = clamp_sample(*v);
-        }
+        self.input.clear();
+        self.input.extend_from_slice(samples);
+        self.arriving.process(&mut self.input, self.mix.inputs());
         let mixed = self.mix.apply(&self.input, &mut self.output);
         self.trimmed += self.resampler.push_slice_clamped(mixed) as u64;
     }
@@ -53,25 +56,18 @@ impl CaptureSamples {
         read
     }
 }
-#[inline]
-fn clamp_sample(v: f32) -> f32 {
-    // Mask non-finite lanes to +0.0 branchlessly so LLVM can auto-vectorize
-    // float capture while preserving exact NaN/Inf -> +0.0 and -0.0 semantics.
-    let finite = (v.to_bits() & 0x7FFF_FFFF) < 0x7F80_0000;
-    let clamped = v.clamp(-1.0, 1.0);
-    f32::from_bits(clamped.to_bits() & (finite as u32).wrapping_neg())
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use butterpollo_media_policy::audio::{Resampler, SpeakerMix, mix_matrix};
+    use butterpollo_media_policy::audio::mix_matrix;
 
     fn capture(channels: usize) -> CaptureSamples {
         let matrix = mix_matrix(channels, 0, channels).unwrap();
         CaptureSamples {
             resampler: Resampler::with_output_rate(48_000, 48_000, channels).unwrap(),
             output_rate: 48_000,
+            arriving: Limiter::new(48_000),
             mix: SpeakerMix::new(matrix, 48_000),
             input: Vec::new(),
             output: Vec::new(),
@@ -104,6 +100,47 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_game_louder_than_full_scale_is_turned_down_instead_of_clipped() {
+        let wave = |peak: f32| -> Vec<f32> {
+            (0..4800)
+                .flat_map(|at| {
+                    let phase = std::f32::consts::TAU * 110. * at as f32 / 48_000.;
+                    [phase.sin() * peak, phase.sin() * -peak]
+                })
+                .collect()
+        };
+        let through = |input: &[f32]| {
+            let (mut samples, mut out, mut all) = (capture(2), Vec::new(), Vec::new());
+            for packet in input.chunks(256 * 2) {
+                samples.push_packet(packet);
+                while samples.read_into(240, &mut out, false) {
+                    all.extend_from_slice(&out);
+                }
+            }
+            all
+        };
+        // What a 110 Hz tone at 0.9 in all eight channels of a game comes to in stereo.
+        let input = wave(3.13);
+        let heard = through(&input);
+        assert_eq!(heard.len(), input.len());
+        assert!(heard.iter().all(|v| v.abs() <= 1.));
+        // From the first peak on, a quarter of a wave in, it is the same tone.
+        for (heard, played) in heard.iter().zip(&input).skip(2 * 110) {
+            assert!((heard - played / 3.13).abs() < 1e-3, "{heard} of {played}");
+        }
+        // Up to full scale every bit stays.
+        let quiet = wave(1.);
+        assert_eq!(
+            through(&quiet)
+                .iter()
+                .map(|v| v.to_bits())
+                .collect::<Vec<_>>(),
+            quiet.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+        );
+        assert_eq!(through(&[f32::NAN; 480]), [0.; 480]);
     }
 
     #[test]

@@ -81,15 +81,17 @@ pub enum Inactive {
     StereoEndpoint,
     Muted,
     NextStream,
+    NextGameStart,
 }
 
 impl Inactive {
-    const ALL: [Inactive; 5] = [
+    const ALL: [Inactive; 6] = [
         Self::ClientSurround,
         Self::GameOnlyAudio,
         Self::StereoEndpoint,
         Self::Muted,
         Self::NextStream,
+        Self::NextGameStart,
     ];
 
     pub fn message(self, key: Key) -> &'static str {
@@ -110,6 +112,9 @@ impl Inactive {
                 "Headphone surround doesn't apply: the PC's playback device is stereo."
             }
             (Self::NextStream, _) => "Headphone surround applies from the next stream.",
+            (Self::NextGameStart, _) => {
+                "Headphone surround applies the next time you start the game."
+            }
         }
     }
 
@@ -129,6 +134,8 @@ pub struct Conditions {
     pub capture_channels: usize,
     /// Whether the capture endpoint has surround speakers, once it is open.
     pub source_surround: Option<bool>,
+    /// The endpoint is a private game's own and stereo, which it stays while the game runs.
+    pub stereo_game: bool,
 }
 
 impl Conditions {
@@ -156,6 +163,7 @@ impl Conditions {
             Key::NightMode => None,
             Key::HeadphoneSurround if self.client_channels != 2 => Some(Inactive::ClientSurround),
             Key::HeadphoneSurround if self.game_audio => Some(Inactive::GameOnlyAudio),
+            Key::HeadphoneSurround if self.stereo_game => Some(Inactive::NextGameStart),
             Key::HeadphoneSurround if self.capture_channels != SURROUND_CHANNELS => {
                 Some(Inactive::NextStream)
             }

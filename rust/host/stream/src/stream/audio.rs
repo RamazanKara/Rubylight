@@ -64,12 +64,13 @@ fn retain_app_audio(h: &Shared, s: &Session, route: &Arc<Route>) {
 /// than the capture `requested`. They differ from the client's own layout only
 /// for headphone surround, which captures surround for a stereo client.
 /// `private_game`: the device is a game's own in Gamescope, laid out for the
-/// client that started it.
+/// client that started it. A `guest` can neither end nor start it.
 fn surround_shortfall(
     requested: usize,
     applied: usize,
     client: usize,
     private_game: bool,
+    guest: bool,
 ) -> Option<String> {
     if applied >= requested {
         return None;
@@ -85,7 +86,10 @@ fn surround_shortfall(
     };
     let (wanted, got) = (name(requested), name(applied));
     // Up to 7.1 a fresh start gives the game this client's layout.
-    Some(if private_game && applied < requested.min(8) {
+    let game_keeps = private_game && applied < requested.min(8);
+    Some(if game_keeps && guest {
+        format!("The game started with {got} sound and keeps it while it runs.")
+    } else if game_keeps {
         format!(
             "The game started with {got} sound and keeps it while it runs. End it and start it from this device to get {wanted}."
         )
@@ -665,6 +669,7 @@ impl Media {
                                     device,
                                     client_channels,
                                     private_game,
+                                    s.launch.guest().is_some(),
                                 ) {
                                     Some(message) => {
                                         s.launch.warnings.set("audio_surround", message)
@@ -1072,30 +1077,30 @@ mod tests {
     fn a_smaller_layout_than_requested_is_warned_about_and_names_both() {
         for requested in [2, 6, 8, 12] {
             assert_eq!(
-                surround_shortfall(requested, requested, requested, false),
+                surround_shortfall(requested, requested, requested, false, false),
                 None
             );
         }
         // Another stream on the shared sink asked for more.
-        assert_eq!(surround_shortfall(6, 8, 6, false), None);
+        assert_eq!(surround_shortfall(6, 8, 6, false, false), None);
         assert_eq!(
-            surround_shortfall(12, 6, 12, false).unwrap(),
+            surround_shortfall(12, 6, 12, false, false).unwrap(),
             "The PC's audio device took 5.1 instead of 7.1.4; the client hears 5.1. Pick a device or driver that takes 7.1.4, or choose 5.1."
         );
         assert!(
-            surround_shortfall(12, 8, 12, false)
+            surround_shortfall(12, 8, 12, false, false)
                 .unwrap()
                 .contains("took 7.1 instead of 7.1.4")
         );
         // Headphone surround: the client is stereo, so it never hears 5.1.
         assert_eq!(
-            surround_shortfall(8, 6, 2, false).unwrap(),
+            surround_shortfall(8, 6, 2, false, false).unwrap(),
             "The PC's audio device took 5.1 instead of 7.1; headphone surround mixes from 5.1. Pick a device or driver that takes 7.1."
         );
         // A device the host does not format reports any count in its mix format.
         for (device, got) in [(1, "mono"), (4, "4 channels")] {
             assert_eq!(
-                surround_shortfall(6, device, 6, false).unwrap(),
+                surround_shortfall(6, device, 6, false, false).unwrap(),
                 format!(
                     "The PC's audio device took {got} instead of 5.1; the client hears {got}. Pick a device or driver that takes 5.1."
                 )
@@ -1103,14 +1108,18 @@ mod tests {
         }
         // A stereo client started the game, and a 7.1 one went on with it.
         assert_eq!(
-            surround_shortfall(8, 2, 8, true).unwrap(),
+            surround_shortfall(8, 2, 8, true, false).unwrap(),
             "The game started with stereo sound and keeps it while it runs. End it and start it from this device to get 7.1."
         );
-        assert_eq!(surround_shortfall(2, 8, 2, true), None);
+        assert_eq!(surround_shortfall(2, 8, 2, true, false), None);
+        assert_eq!(
+            surround_shortfall(6, 2, 6, true, true).unwrap(),
+            "The game started with stereo sound and keeps it while it runs."
+        );
         // Starting it again would give a 7.1.4 client no heights either.
         assert_eq!(
-            surround_shortfall(12, 8, 12, true),
-            surround_shortfall(12, 8, 12, false)
+            surround_shortfall(12, 8, 12, true, false),
+            surround_shortfall(12, 8, 12, false, false)
         );
     }
     #[test]

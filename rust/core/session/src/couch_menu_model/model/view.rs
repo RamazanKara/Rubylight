@@ -165,10 +165,11 @@ fn line(s: &Strings, state: &State, row: &Row) -> Line {
     };
     Line {
         label: row.label.to_owned(),
-        note: row
-            .setting
-            .filter(|setting| setting.applies == Applies::NextStream)
-            .map(|_| s.next_stream.clone()),
+        note: row.setting.and_then(|setting| match setting.applies {
+            Applies::Live => None,
+            Applies::NextStream => Some(s.next_stream.clone()),
+            Applies::NextGameStart => Some(s.next_game_start.clone()),
+        }),
         value,
         widget,
         locked: row.locked.map(str::to_owned),

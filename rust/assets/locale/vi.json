@@ -1432,6 +1432,7 @@
     "close_game": "Thoát trò chơi",
     "run": "Chạy",
     "next_stream": "Áp dụng từ stream tiếp theo",
+    "next_game_start": "Áp dụng từ lần mở game sau",
     "confirm": "Nhấn lại trong vòng 5 giây để xác nhận",
     "working": "Đang xử lý...",
     "failed": "Thất bại: ",

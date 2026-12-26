@@ -22,6 +22,8 @@ pub(super) struct CouchAudio<'a> {
     conditions: Conditions,
     chain: Chain,
     report: Report,
+    /// The endpoint is a game's own in Gamescope and keeps its layout while the game runs.
+    private_game: bool,
     /// The endpoint layout the chain was last given.
     source: Option<(usize, u32)>,
 }
@@ -70,6 +72,7 @@ impl<'a> CouchAudio<'a> {
         )?;
         audio.memory = Some((memory, client, app));
         audio.options = s.launch.options.clone();
+        audio.private_game = crate::gamescope::held(&s.launch);
         Ok(audio)
     }
 
@@ -106,9 +109,11 @@ impl<'a> CouchAudio<'a> {
                 muted,
                 capture_channels,
                 source_surround: None,
+                stereo_game: false,
             },
             chain: Chain::new(capture_channels, client_channels)?,
             report: Report::default(),
+            private_game: false,
             source: None,
         })
     }
@@ -130,6 +135,7 @@ impl<'a> CouchAudio<'a> {
             self.chain.set_source(source.0, source.1)?;
             self.source = Some(source);
             self.conditions.source_surround = self.chain.source_surround();
+            self.conditions.stereo_game = self.private_game && source.0 == 2;
         }
         Ok(())
     }

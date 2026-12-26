@@ -1432,6 +1432,7 @@
     "close_game": "Zamknij grę",
     "run": "Uruchom",
     "next_stream": "Obowiązuje od następnego streamu",
+    "next_game_start": "Od następnego uruchomienia gry",
     "confirm": "Naciśnij ponownie w ciągu 5 s, aby potwierdzić",
     "working": "Praca...",
     "failed": "Niepowodzenie: ",

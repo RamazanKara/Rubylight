@@ -360,6 +360,36 @@ fn turned_on_mid_stream_without_surround_capture_it_applies_next_stream() {
 }
 
 #[test]
+fn a_private_stereo_game_takes_headphone_surround_at_its_next_start() {
+    let surround = Key::HeadphoneSurround;
+    // The game's own output, and the reason: before and after a reconnect.
+    for (source, live, reconnected) in [
+        (
+            (2, 3),
+            Some(Inactive::NextGameStart),
+            Some(Inactive::NextGameStart),
+        ),
+        (SEVEN_ONE, Some(Inactive::NextStream), None),
+    ] {
+        for (start, reason) in [(OFF, live), (SURROUND, reconnected)] {
+            let controls = Controls::default();
+            let warnings = Warnings::default();
+            let mut audio = CouchAudio::new(&controls, start, 2, false, false).unwrap();
+            audio.private_game = true;
+            audio.set_source(source).unwrap();
+            controls.set(surround, true);
+            let mut packet = audio.silence(240);
+            audio.process(&controls, &warnings, &mut packet);
+            assert_eq!(controls.reason(surround), reason, "{source:?} {start:?}");
+            assert_eq!(
+                warning(&warnings, surround).as_deref(),
+                reason.map(|reason| reason.message(surround))
+            );
+        }
+    }
+}
+
+#[test]
 fn each_inactive_reason_becomes_a_session_warning() {
     let surround = Key::HeadphoneSurround;
     for (start, client, game_audio, muted, source, key, reason) in [

@@ -40,10 +40,29 @@ pub(super) struct Live {
 }
 
 /// A checked request.
-struct Checked {
-    client: butterpollo_session::state::Client,
-    settings: StreamSettings,
-    app_id: u32,
+pub(super) struct Checked {
+    pub(super) client: butterpollo_session::state::Client,
+    pub(super) settings: StreamSettings,
+    pub(super) app_id: u32,
+}
+
+impl Checked {
+    /// What it asks the launch for, from a browser at `peer`.
+    pub(super) fn launch(self, peer: std::net::IpAddr, this_pc: bool) -> WebRtcLaunch {
+        WebRtcLaunch {
+            client: self.client,
+            peer,
+            this_pc,
+            app_id: self.app_id,
+            width: self.settings.width,
+            height: self.settings.height,
+            fps: self.settings.fps,
+            hdr: self.settings.hdr,
+            audio_channels: self.settings.audio_channels,
+            guest_room: false,
+            output: None,
+        }
+    }
 }
 
 /// What the actor does after a request.
@@ -569,23 +588,8 @@ impl Actor {
     }
 
     async fn start_checked(&mut self, checked: Checked, kind: &'static str, host_op: bool) -> Flow {
-        let Checked {
-            client,
-            settings,
-            app_id,
-        } = checked;
-        let request = WebRtcLaunch {
-            client,
-            peer: self.peer.ip(),
-            this_pc: self.this_pc,
-            app_id,
-            width: settings.width,
-            height: settings.height,
-            fps: settings.fps,
-            hdr: settings.hdr,
-            guest_room: false,
-            output: None,
-        };
+        let settings = checked.settings;
+        let request = checked.launch(self.peer.ip(), self.this_pc);
         let h = self.h.clone();
         let launched =
             tokio::task::spawn_blocking(move || nvhttp::launch_webrtc(&h, request)).await;

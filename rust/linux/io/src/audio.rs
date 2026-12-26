@@ -84,7 +84,8 @@ pub struct Loopback {
     input: Input,
     others: Vec<Input>,
     mix: Vec<f32>,
-    /// For the sum of several streams; one alone passes as it is.
+    /// For the sum of several streams. It runs for one alone too, so the gain a sum needed ends
+    /// gradually, and never waits for the next sum.
     limiter: Limiter,
     drained: Option<Instant>,
     process: Option<Arc<process::Selection>>,
@@ -265,9 +266,7 @@ impl Loopback {
                 }
             }
         }
-        if !self.others.is_empty() {
-            self.limiter.process(out, self.input.samples.mix.outputs());
-        }
+        self.limiter.process(out, self.input.samples.mix.outputs());
         Ok(true)
     }
 }
@@ -308,6 +307,7 @@ impl Input {
             samples: CaptureSamples {
                 resampler,
                 output_rate: output_rate.max(1),
+                arriving: Limiter::new(48_000),
                 mix: SpeakerMix::new(matrix, 48_000),
                 input: Vec::with_capacity(limit),
                 output: Vec::with_capacity(limit / channels * output_channels),
@@ -377,3 +377,6 @@ impl Input {
 
 mod process;
 pub use process::{ProcessActivation, ProcessFollower};
+
+#[cfg(test)]
+mod tests;

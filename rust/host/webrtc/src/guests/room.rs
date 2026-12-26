@@ -591,6 +591,7 @@ pub(crate) fn start(
             height: settings.height,
             fps: settings.fps,
             hdr: false,
+            audio_channels: 2,
             guest_room: true,
             output: output.clone(),
         },

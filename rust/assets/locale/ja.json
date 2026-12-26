@@ -1432,6 +1432,7 @@
     "close_game": "ゲームを終了",
     "run": "実行",
     "next_stream": "次のストリームから適用",
+    "next_game_start": "次のゲーム起動から適用",
     "confirm": "5 秒以内に再押下して確認",
     "working": "処理中...",
     "failed": "失敗: ",

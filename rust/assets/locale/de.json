@@ -1435,6 +1435,7 @@
     "close_game": "Spiel beenden",
     "run": "Ausführen",
     "next_stream": "Gilt ab dem nächsten Stream",
+    "next_game_start": "Gilt ab dem nächsten Spielstart",
     "confirm": "Binnen 5 s erneut drücken",
     "working": "Läuft...",
     "failed": "Fehler: ",

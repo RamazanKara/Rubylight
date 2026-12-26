@@ -1432,6 +1432,7 @@
     "close_game": "結束遊戲",
     "run": "執行",
     "next_stream": "從下一次串流開始生效",
+    "next_game_start": "下次啟動遊戲時生效",
     "confirm": "在 5 秒內再按一次以確認",
     "working": "處理中...",
     "failed": "失敗：",

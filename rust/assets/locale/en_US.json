@@ -1437,6 +1437,7 @@
     "close_game": "Quit game",
     "run": "Run",
     "next_stream": "Applies from the next stream",
+    "next_game_start": "Applies at the next game start",
     "confirm": "Press again within 5 s to confirm",
     "working": "Working...",
     "failed": "Failed: ",

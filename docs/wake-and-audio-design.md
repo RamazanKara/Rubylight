@@ -273,7 +273,7 @@ Changes:
 `Stream::audio` (`rust/host/src/stream.rs`, starting at line 3006):
 
 - It runs `effective_config` and opens the route: `Route::acquire(&config, &h.directory, s.launch.host_audio, s.config.audio_channels)`, then `route.set_channels(audio_channels)` and `Loopback::new_sink(audio_channels, &sink)`.
-- `Loopback` (`rust/windows/src/audio.rs`) maps the endpoint's mix format to `audio_channels` with `mix_matrix`. The stereo downmix drops LFE. Its gains are fixed, and `SpeakerMix` (`rust/core/media-policy/src/audio/mix.rs`) limits a sum above full scale without delay. It then resamples to 48 kHz with `Resampler`, which handles 2, 6 or 8 channels.
+- `Loopback` (`rust/windows/src/audio.rs`) maps the endpoint's mix format to `audio_channels` with `mix_matrix`. The stereo downmix drops LFE. Its gains are fixed, and `SpeakerMix` (`rust/core/media-policy/src/audio/mix.rs`) limits a sum above full scale without delay. On Linux the same limiter runs on what arrives too, because PipeWire adds up programs and channels without one. It then resamples to 48 kHz with `Resampler`, which handles 2, 6 or 8 channels.
 - `audio_sink::collect` returns whole packets of `48 * audio_packet_ms` frames. A packet is 5, 10 or 20 ms, 5 ms by default. Silence is `vec![0.; frames * audio_channels]`.
 - Each packet then goes through `opus.encode(samples)` and `output.send`, which feeds both GameStream and WebRTC.
 - The Opus layout is chosen from the client's channel count (`OpusLayout::select`). Game-only audio is captured in stereo, since process loopback is fixed at 48 kHz float stereo.
@@ -367,6 +367,7 @@ All of these must hold:
 | `stereo_endpoint` | The PC's playback device is stereo. |
 | `muted` | Audio isn't being streamed. |
 | `next_stream` | It was turned on mid-stream without 8-channel capture. |
+| `next_game_start` | The game runs in a private Gamescope display that started in stereo, and keeps it while it runs. |
 
 Each reason becomes a session warning (`s.launch.warnings`), a log line and a state in the native API.
 

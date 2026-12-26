@@ -649,6 +649,7 @@ GET /api/native/v1/audio
 | `stereo_endpoint` | The PC's playback device is stereo (headphone surround only) |
 | `muted` | Audio isn't being streamed |
 | `next_stream` | Turned on mid-stream without 8-channel capture: it applies from the next stream. Clients show "Applies next stream" |
+| `next_game_start` | The game started in stereo in a private Gamescope display and keeps that while it runs: it applies the next time the player starts the game (headphone surround only) |
 
 Clients show a reason they don't know by `message`.
 

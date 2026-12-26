@@ -11,8 +11,10 @@ impl super::Host {
     /// An error while the library file holds what the host has not read. One that is gone holds
     /// nothing to lose.
     pub(super) fn check_apps_read(&self) -> Result<()> {
-        let Some(current) = super::file_stamp(&self.apps_path) else {
-            return Ok(());
+        let current = match std::fs::metadata(&self.apps_path) {
+            Ok(meta) => (meta.modified()?, meta.len()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.into()),
         };
         let file = self.apps_path.display();
         if let Some(reason) = self.apps_reload_failed_for(Some(current)) {

@@ -1,0 +1,1 @@
+- **Co-op controllers.** Joining a game no longer replays vibrations from before you took your seat.

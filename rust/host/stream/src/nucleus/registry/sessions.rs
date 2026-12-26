@@ -3,6 +3,25 @@
 use super::super::*;
 use super::{Registry, stop};
 
+impl super::Entry {
+    // Drain and distribute under the same lock as admission. Two streams
+    // polling together must not put an older rumble after its stop.
+    pub(super) fn take_feedback(&mut self, player: usize) -> Vec<PadReport> {
+        for (slot, report) in self.instance.feedback() {
+            if let Some(kept) = self.feedback.get_mut(slot) {
+                if kept.len() == FEEDBACK_KEPT {
+                    kept.remove(0);
+                }
+                kept.push(report);
+            }
+        }
+        self.feedback
+            .get_mut(player)
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+}
+
 impl Registry {
     /// `seat`'s player plays the game on the PC too, or only on the client:
     /// their instance's device follows. What they should know, if anything.
@@ -23,27 +42,11 @@ impl Registry {
     /// the pads serves every slot; each slot keeps the last
     /// [`FEEDBACK_KEPT`] reports until its stream takes them.
     pub fn feedback(&self, seat: Seat) -> Vec<PadReport> {
-        let Some(instance) = self.instance(seat.session) else {
-            return Vec::new();
-        };
-        let reports = instance.feedback();
         let mut state = self.lock();
         let Some(entry) = state.sessions.get_mut(&seat.session) else {
             return Vec::new();
         };
-        for (slot, report) in reports {
-            if let Some(kept) = entry.feedback.get_mut(slot) {
-                if kept.len() == FEEDBACK_KEPT {
-                    kept.remove(0);
-                }
-                kept.push(report);
-            }
-        }
-        entry
-            .feedback
-            .get_mut(seat.slot)
-            .map(std::mem::take)
-            .unwrap_or_default()
+        entry.take_feedback(seat.slot)
     }
 
     /// The stream of `launch` ended or its pending launch expired: the device

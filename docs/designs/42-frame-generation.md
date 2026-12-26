@@ -152,6 +152,7 @@ Both know the camera. While Frame Warp's model is locked, it moves the camera an
 - A chosen search that is wrong, missing or too slow gives way to the other kind, with a notice. Off only when neither fits. The two that are tried only for **Graphics chip's own** never stand in.
 - The overlay and the stream menu name the search in use and its size. The overlay shows the shown rate beside the stream's, and never counts generated pictures as received ones.
 - On the desktop another choice in the stream menu works at once (`frame_gen/setting.rs`): what ran is let go of and the searches are tried again. A stream that began without it may lack the renderer for it, and the menu offers to reconnect.
+- On Android another way to find the motion works at once too. Off and back on take a new connection (`MediaCodecVulkanHelper.frameGenerationReconnects`), and the menu names the choices that do: the HDR format, the renderer in place of an upscaler, the spare swapchain images and the refresh rate vote are all picked for it at the start, and Off has to leave none of them behind.
 - **Pacing.** It is not used with **Low latency** and **Ultra low latency** (`FrameGen::rest`): those show every picture at once and wait for no refresh. A stream with both says so once and names **Balanced**. The switch is offered in the setting and in the stream menu, as one action, and never made silently. With VRR in charge the pacing is not asked.
 
 ## Searches

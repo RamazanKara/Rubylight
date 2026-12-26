@@ -57,8 +57,11 @@ let patterns: { test: RegExp; start: string; to: string; names: string[] }[] | n
 /** The language of a browser's preference, when the console speaks it. */
 export function supported(tag: string): string | null {
   const lower = tag.toLowerCase();
-  const [primary] = lower.split('-');
-  if (primary === 'zh') return /-(hant|tw|hk|mo)\b/.test(lower) ? 'zh-Hant' : 'zh-Hans';
+  const [primary, scriptOrRegion = ''] = lower.split('-');
+  if (primary === 'zh') {
+    // An explicit script takes precedence over the region, as in Nightjar.
+    return ['hant', 'tw', 'hk', 'mo'].includes(scriptOrRegion) ? 'zh-Hant' : 'zh-Hans';
+  }
   if (primary === 'pt') return 'pt-BR';
   return LANGUAGES.find((language) => language.id === primary)?.id ?? null;
 }

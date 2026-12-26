@@ -211,6 +211,10 @@ test('the browser decides the language until somebody chooses one', () => {
   assert.equal(i18n.browserLanguage(['nl', 'pt-PT']), 'pt-BR');
   assert.equal(i18n.browserLanguage(['zh-TW']), 'zh-Hant');
   assert.equal(i18n.browserLanguage(['zh-CN']), 'zh-Hans');
+  assert.equal(i18n.browserLanguage(['zh-Hans-HK']), 'zh-Hans');
+  assert.equal(i18n.browserLanguage(['zh-Hant-CN']), 'zh-Hant');
+  assert.equal(i18n.browserLanguage(['zh-MO']), 'zh-Hant');
+  assert.equal(i18n.browserLanguage(['zh-CN-u-rg-twzzzz']), 'zh-Hans');
   assert.equal(i18n.browserLanguage(['sv', 'nl']), 'en');
   assert.deepEqual(i18n.LANGUAGES.map(({ id }) => id).sort(), ['en', ...LANGUAGES].sort());
 });

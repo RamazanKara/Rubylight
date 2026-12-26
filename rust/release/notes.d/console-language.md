@@ -1,0 +1,1 @@
+- The console follows your browser’s choice of Simplified or Traditional Chinese even when the region normally uses the other script.

@@ -21,12 +21,14 @@ pub(super) enum RepairDrop {
     Off,
     Dropping {
         last_dropped_pts: i64,
+        headers_failed: bool,
     },
 }
 impl RepairDrop {
     pub(super) fn fail(&mut self, pts: i64) {
         *self = Self::Dropping {
             last_dropped_pts: pts,
+            headers_failed: true,
         };
     }
     /// Returns true when the unit for `pts` may pass through; clears the gate
@@ -35,13 +37,17 @@ impl RepairDrop {
     pub(super) fn allow(&mut self, pts: i64, requested_keyframe: bool) -> bool {
         match *self {
             Self::Off => true,
-            Self::Dropping { last_dropped_pts } => {
+            Self::Dropping {
+                last_dropped_pts,
+                headers_failed,
+            } => {
                 if requested_keyframe && pts != last_dropped_pts {
                     *self = Self::Off;
                     true
                 } else {
                     *self = Self::Dropping {
                         last_dropped_pts: pts,
+                        headers_failed,
                     };
                     false
                 }
@@ -59,7 +65,14 @@ fn retire_unreturned_state(
     warnings: &dyn WarningSink,
     probe: bool,
     recover: &mut bool,
+    dropping: &mut RepairDrop,
 ) {
+    if *dropping == RepairDrop::Off {
+        *dropping = RepairDrop::Dropping {
+            last_dropped_pts: stale_pts,
+            headers_failed: false,
+        };
+    }
     if units.forget(stale_pts) {
         *frame_bytes = 0;
     }
@@ -138,6 +151,7 @@ impl Encoder {
                     self.warnings.as_ref(),
                     self.probe,
                     &mut self.recover,
+                    &mut self.repair_dropping,
                 );
             }
         }
@@ -346,6 +360,7 @@ impl Encoder {
                         self.warnings.as_ref(),
                         self.probe,
                         &mut self.recover,
+                        &mut self.repair_dropping,
                     );
                 },
             );
@@ -421,7 +436,14 @@ impl Encoder {
                 pts,
                 std::slice::from_raw_parts(raw_slice_ptr, size),
                 skipped,
-                idr && requested_idr,
+                idr && (requested_idr
+                    || matches!(
+                        self.repair_dropping,
+                        RepairDrop::Dropping {
+                            headers_failed: false,
+                            ..
+                        }
+                    )),
             ) else {
                 release_raw(raw_buffer);
                 if let Some(bytes) = extracted_bytes.take() {
@@ -884,6 +906,7 @@ mod output_tests {
         assert!(references.enabled());
         let warnings = butterpollo_media_policy::RecordedWarnings::default();
         let mut recover = false;
+        let mut dropping = RepairDrop::Off;
         let mut retired_pts = Vec::new();
 
         // AMF skips pts 10 and 11 and returns whole frame pts 12 (position = 2).
@@ -897,10 +920,16 @@ mod output_tests {
                 &warnings,
                 false,
                 &mut recover,
+                &mut dropping,
             );
         });
 
         assert_eq!(retired_pts, vec![10, 11]);
+        let mut dependent = dropping;
+        assert!(!dependent.allow(12, false));
+        assert!(!dependent.allow(12, true));
+        assert!(dependent.allow(13, true));
+        assert!(dropping.allow(12, true));
         assert_eq!(frame_bytes, 0, "forgetting open pts 10 resets frame_bytes");
         assert!(units.open_pts().is_none());
         assert!(

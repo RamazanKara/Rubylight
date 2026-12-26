@@ -2,7 +2,7 @@
 use super::inspect::{creation_time, environment, pidfd, pids, signal, stat, wait_fd};
 use anyhow::{Context, Result, ensure};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     io::{Read, Seek, Write},
     os::{
@@ -50,6 +50,7 @@ pub struct Group {
     pub(super) marker: String,
     pub(super) leader: Option<(u32, Arc<OwnedFd>)>,
     pub(super) cgroup: Option<PathBuf>,
+    children: Arc<Mutex<BTreeMap<u32, OwnedFd>>>,
     since: u64,
 }
 
@@ -170,8 +171,7 @@ impl Group {
 
     /// Whether `pid` is the command's, or None while it shows no environment.
     fn look(&self, pid: u32) -> Option<bool> {
-        // A launcher may discard its environment entirely. The original pidfd still identifies
-        // that one process.
+        // A launcher may discard its environment entirely.
         if self
             .leader
             .as_ref()
@@ -179,9 +179,34 @@ impl Group {
         {
             return Some(true);
         }
-        environment(pid)
+        let marked = environment(pid)
             .filter(|raw| !raw.is_empty())
-            .map(|raw| has_marker(&raw, &self.marker))
+            .map(|raw| has_marker(&raw, &self.marker));
+        if marked == Some(true) {
+            return marked;
+        }
+        let Some((id, leader)) = &self.leader else {
+            return marked;
+        };
+        // Keep a pin for an unmarked child: signalling its parent first may
+        // otherwise make the session unverifiable halfway through shutdown.
+        let mut children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
+        if children.get(&pid).is_some_and(super::inspect::alive) {
+            return Some(true);
+        }
+        // SAFETY: getsid only reads a process's session. Recheck after pinning
+        // and verify the original leader last, before trusting the session id.
+        let belongs = || unsafe { libc::getsid(pid as i32) } == *id as i32;
+        if belongs()
+            && let Ok(handle) = pidfd(pid)
+            && belongs()
+            && super::inspect::alive(leader)
+        {
+            children.retain(|_, fd| super::inspect::alive(fd));
+            children.insert(pid, handle);
+            return Some(true);
+        }
+        marked
     }
 }
 
@@ -231,6 +256,7 @@ impl Job {
             group: Group {
                 marker,
                 leader: None,
+                children: Default::default(),
                 cgroup,
                 // /proc rounds the process start down to a clock tick. Leave one second.
                 since: super::inspect::now().saturating_sub(10_000_000),
@@ -272,6 +298,7 @@ impl Job {
                 group: Group {
                     marker: prior,
                     leader: None,
+                    children: Default::default(),
                     cgroup,
                     since: started,
                 },
@@ -453,6 +480,7 @@ mod tests {
             group: Group {
                 marker,
                 leader: None,
+                children: Default::default(),
                 cgroup: None,
                 since,
             },

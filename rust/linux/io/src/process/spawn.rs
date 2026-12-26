@@ -195,7 +195,9 @@ impl Process {
                 {
                     return Err(std::io::Error::last_os_error());
                 }
-                libc::setsid();
+                if libc::setsid() < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
                 let mut none: libc::sigset_t = std::mem::zeroed();
                 libc::sigemptyset(&mut none);
                 libc::sigprocmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
@@ -425,6 +427,27 @@ mod tests {
         assert_eq!(process.process_ids().unwrap(), [process.pid]);
         process.stop().unwrap();
         assert!(!group.contains(process.pid));
+    }
+
+    #[test]
+    fn an_environment_free_child_belongs_to_the_launch_session() {
+        let process = Process::shell("env -i /bin/sleep 47 & wait", None, false, &none()).unwrap();
+        let other = Process::shell("exec env -i /bin/sleep 47", None, false, &none()).unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        let child = loop {
+            if let Some(pid) = process.process_ids().unwrap().into_iter().find(|pid| {
+                *pid != process.pid
+                    && super::super::inspect::environment(*pid).is_some_and(|v| v.is_empty())
+            }) {
+                break pid;
+            }
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        process.stop().unwrap();
+        assert_eq!(super::super::creation_time(child), 0);
+        assert!(other.group().contains(other.pid));
+        other.stop().unwrap();
     }
 
     #[test]

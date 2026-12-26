@@ -267,6 +267,30 @@ async fn an_invited_device_only_joins_the_game_being_played_and_the_player_lets_
 }
 
 #[tokio::test]
+async fn an_older_nightjar_opens_an_invite_from_outside_and_no_other_pin_does() {
+    let f = Fixture::new();
+    f.client(ALL);
+    let created = console_invite(&f, None);
+    let (pin, _) = pin_of(&created.link);
+    let outside = "203.0.113.7".parse().unwrap();
+    let ask = |pin: &str| {
+        let request = device_request(&test_client_identity(), "Friend", Some((pin, "invite")));
+        let host = f.host.clone();
+        async move { do_pair(host, &request, outside).await }
+    };
+    let refused = ask("1234").await.unwrap_err().to_string();
+    assert!(refused.contains("only on its own network"), "{refused}");
+    let answer = ask(&pin).await.unwrap();
+    assert!(answer.iter().any(|(k, _)| k == "plaincert"), "{answer:?}");
+    // Without an invite the PC still pairs new devices on its own network only.
+    let plain = device_request(&test_other_identity(), "Stranger", None);
+    let refused = do_pair(f.host.clone(), &plain, outside).await.unwrap_err();
+    assert!(refused.to_string().contains("only on its own network"));
+    assert!(butterpollo_stream::invites::revoke(&f.host, created.id));
+    assert!(ask(&pin).await.is_err(), "a link that was taken back");
+}
+
+#[tokio::test]
 async fn an_invited_device_joins_immediately_when_guest_join_is_allow() {
     let s = Setup::new();
     s.host()

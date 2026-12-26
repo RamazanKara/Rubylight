@@ -367,17 +367,28 @@
         syncAudio();
       }
     };
-    const receivable = receivableCodecs(RTCRtpReceiver.getCapabilities?.('video'));
-    options = streamOptions(opened.capabilities, receivable);
-    bitratesKbps = opened.capabilities.bitratesKbps;
-    const preferred = await hardwareCodecs(receivable);
+    opened.oncapabilities = () => stream === opened && !gone && pictures(opened);
+    const preferred = await hardwareCodecs(receivableCodecs(RTCRtpReceiver.getCapabilities?.('video')));
     if (gone || stream !== opened) return;
     preferredCodecs = preferred;
-    const saved = savedChoice();
-    hasSavedChoice = saved !== null;
-    choice = defaultChoice(options, preferred, saved);
+    hasSavedChoice = savedChoice() !== null;
+    choice = null;
+    pictures(opened);
     if (!choice) return failed(new Error('This browser cannot play any picture the PC sends. Update it or try another browser.'));
     await library();
+  }
+
+  /**
+   * What the PC streams by now: its encoder check may end, or the console change the frame rates,
+   * while this page is open. The player's choice is taken up as soon as the PC can do it; a stream
+   * that runs keeps the picture it started with, and its end brings this up to date.
+   */
+  function pictures(from: PlayStream) {
+    options = streamOptions(from.capabilities, receivableCodecs(RTCRtpReceiver.getCapabilities?.('video')));
+    bitratesKbps = from.capabilities.bitratesKbps;
+    if (live) return;
+    const wanted = hasSavedChoice ? (savedChoice() ?? choice) : null;
+    choice = defaultChoice(options, preferredCodecs, wanted) ?? choice;
   }
 
   /**
@@ -390,6 +401,7 @@
     const run = ++libraryRun;
     replacing = null;
     phase = 'library';
+    pictures(from);
     loading = true;
     try {
       const list = await from.apps();
@@ -1164,7 +1176,7 @@
       onpointerrawupdate={pointer}
       onpointerdown={pointer}
       onpointerup={pointer}
-      onpointercancel={(event) => event.isPrimary && pressed(0)}
+      onpointercancel={surfaceInput.cancelled}
       onwheel={wheel}
       oncontextmenu={(event) => event.preventDefault()}
       onblur={surfaceBlurred}

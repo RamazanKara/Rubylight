@@ -221,10 +221,46 @@ test('a second finger neither moves the pointer nor lets go of a drag', (t) => {
   touch('pointerup', 1, 200, 0);
   assert.deepEqual(sent.filter((message) => message.type === 'mouse-position').map((message) => message.x), [0.1, 0.2, 0.2]);
   assert.deepEqual(sent.filter((message) => message.type === 'mouse-button').map((message) => message.down), [true, false]);
-  // Nor does a second finger the browser takes away.
-  for (const file of ['./src/pages/Stream.svelte', './src/guest/Guest.svelte', './src/play/Play.svelte']) {
-    assert.match(readFileSync(new URL(file, import.meta.url), 'utf8'), /onpointercancel=\{\(event\) => event\.isPrimary && pressed\(0\)\}/, file);
+  // Nor does a second finger the browser takes away; losing the first one does.
+  sent.length = 0;
+  const cancel = (finger) => controls.cancelled({ type: 'pointercancel', pointerType: 'touch', pointerId: finger, isPrimary: finger === 1 });
+  touch('pointerdown', 1, 100, 1);
+  cancel(2);
+  assert.deepEqual(sent.filter((message) => message.type === 'mouse-button').map((message) => message.down), [true]);
+  cancel(1);
+  assert.deepEqual(sent.filter((message) => message.type === 'mouse-button').map((message) => message.down), [true, false]);
+  for (const file of ['./src/pages/Stream.svelte', './src/guest/Guest.svelte', './src/play/Play.svelte', './src/work/Work.svelte']) {
+    assert.match(readFileSync(new URL(file, import.meta.url), 'utf8'), /onpointercancel=\{surfaceInput\.cancelled\}/, file);
   }
+});
+
+test('any finger the browser takes from the touchpad ends its drag', (t) => {
+  const page = globalThis.document;
+  t.after(() => (page === undefined ? delete globalThis.document : (globalThis.document = page)));
+  const surface = { focus() {}, setPointerCapture() {} };
+  globalThis.document = { activeElement: surface };
+  const sent = [];
+  const controls = createSurfaceInput({
+    isActive: () => true,
+    getSurface: () => surface,
+    getVideo: () => ({ videoWidth: 1000, videoHeight: 1000 }),
+    getStream: () => ({ send: (message) => sent.push(message), releaseAll() {} }),
+    getTrackpad: () => true,
+    appleKeyboard: false,
+  });
+  const touch = (type, finger, timeStamp) =>
+    controls.pointer({ type, pointerType: 'touch', pointerId: finger, isPrimary: finger === 1, clientX: 100, clientY: 100, timeStamp, buttons: 1, preventDefault() {} });
+  // A tap and a finger down again drags; a second finger joins and the browser takes that one.
+  touch('pointerdown', 1, 0);
+  touch('pointerup', 1, 50);
+  touch('pointerdown', 1, 150);
+  touch('pointerdown', 2, 200);
+  sent.length = 0;
+  controls.cancelled({ type: 'pointercancel', pointerType: 'touch', pointerId: 2, isPrimary: false });
+  assert.deepEqual(sent.map((message) => [message.type, message.down]), [['mouse-button', false]]);
+  // The finger that stays does nothing more, and the next one is a gesture of its own.
+  touch('pointerup', 1, 900);
+  assert.equal(sent.length, 1);
 });
 
 test('a game’s controller is read every 4 ms, but only what changed is sent', (t) => {

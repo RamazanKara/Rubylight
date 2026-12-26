@@ -7,7 +7,7 @@ import { hostWords } from '../i18n';
 import { Pads, rumble, stopRumble, type PadSnapshot } from './gamepad';
 import { browserOffer, stereoAnswer } from './client';
 import { Held, INPUT_LABEL, INPUT_OPTIONS, motionClock, MoveQueue, type InputMessage } from './input';
-import { guestFailure, offeredAddress, watchConnection } from './reach';
+import { guestFailure, offeredAddress, reaches, watchConnection } from './reach';
 
 export const GUEST_PROTOCOL = 'rubylight.guest.v1';
 
@@ -307,7 +307,7 @@ export class GuestStream {
         event.channel.binaryType = 'arraybuffer';
         event.channel.onmessage = (message) => {
           if (typeof message.data === 'string') {
-            rumble(message.data, () => pc.connectionState !== 'disconnected' && pc.connectionState !== 'failed');
+            rumble(message.data, () => reaches(pc));
           } else if (message.data instanceof ArrayBuffer) {
             this.oncursor?.(message.data);
           } else if (ArrayBuffer.isView(message.data)) {

@@ -100,6 +100,9 @@
   /** What both this browser and the host can stream, and what the page asks for. */
   let options = $state.raw<StreamOption[]>([]);
   let choice = $state<Choice | null>(null);
+  /** The choice made on this page, now or on an earlier visit; the PC may be unable to do it right now. */
+  let wanted: Choice | null = null;
+  let preferredCodecs: Codec[] = [];
   const surfaceInput = createSurfaceInput({
     isActive: () => phase === 'streaming',
     getSurface: () => surface,
@@ -137,7 +140,7 @@
   }
   function choose(next: Choice | null) {
     if (!next) return;
-    choice = next;
+    choice = wanted = next;
     try {
       localStorage.setItem(CHOICE_KEY, JSON.stringify(next));
     } catch {
@@ -243,12 +246,13 @@
         const names = receivable.map(codecName).join(', ') || 'none';
         throw new Error(`This PC offers no format this browser receives over WebRTC (this browser: ${names}).`);
       }
-      const preferred = await hardwareCodecs(receivable);
+      preferredCodecs = await hardwareCodecs(receivable);
       apps = await opened.apps();
       if (stream !== opened) return;
-      options = offered;
-      choice = defaultChoice(offered, preferred, savedChoice());
+      wanted = savedChoice() ?? wanted;
       phase = 'ready';
+      pictures(opened);
+      opened.oncapabilities = () => stream === opened && !gone && pictures(opened);
     } catch (cause) {
       stream?.close();
       stream = null;
@@ -259,6 +263,16 @@
       // A lapsed sign-in gets an anonymous token, which the host refuses.
       if (refused) signedOut = !(await api.auth.status().catch(() => ({ authenticated: true }))).authenticated;
     }
+  }
+
+  /**
+   * What the PC streams by now: its encoder check may end, or Settings change the frame rates, while
+   * this page is open. A stream that runs keeps the picture it started with, and its end brings this
+   * up to date.
+   */
+  function pictures(from: ConsoleStream) {
+    options = streamOptions(from.capabilities, receivableCodecs(RTCRtpReceiver.getCapabilities?.('video')));
+    if (!live) choice = defaultChoice(options, preferredCodecs, wanted) ?? choice;
   }
 
   /** The stream ended on its own; `closed` when the socket went with it. */
@@ -283,6 +297,7 @@
   async function refreshApps() {
     const current = stream;
     if (!current) return;
+    pictures(current);
     try {
       apps = await current.apps();
     } catch (cause) {
@@ -556,7 +571,7 @@
       onpointerrawupdate={pointer}
       onpointerdown={pointer}
       onpointerup={pointer}
-      onpointercancel={(event) => event.isPrimary && pressed(0)}
+      onpointercancel={surfaceInput.cancelled}
       onwheel={wheel}
       oncontextmenu={(event) => event.preventDefault()}
       onblur={blurred}

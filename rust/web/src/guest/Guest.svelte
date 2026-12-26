@@ -674,7 +674,7 @@
         onpointerrawupdate={pointer}
         onpointerdown={pointer}
         onpointerup={pointer}
-        onpointercancel={(event) => event.isPrimary && pressed(0)}
+        onpointercancel={surfaceInput.cancelled}
         onwheel={wheel}
         oncontextmenu={(event) => event.preventDefault()}
         onblur={surfaceBlurred}

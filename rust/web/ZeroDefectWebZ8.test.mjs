@@ -459,8 +459,8 @@ test('api.auth.logout treats an already-expired 401 session as cleanly signed ou
 
 test('Work.svelte preserves held keys across pointer clicks, pauses stats while hidden, untracks media effects, and cleans up timers on unmount', () => {
   const src = readSrc('work/Work.svelte');
-  assert.match(src, /onpointercancel=\{\(\) => surfaceInput\.pressed\(0\)\}/);
-  assert.match(src, /onlostpointercapture=\{\(\) => surfaceInput\.pressed\(0\)\}/);
+  assert.match(src, /onpointercancel=\{surfaceInput\.cancelled\}/);
+  assert.match(src, /onlostpointercapture=\{surfaceInput\.cancelled\}/);
   assert.doesNotMatch(src, /onlostpointercapture=\{\(\) => releaseHeldInputOnly\(\)\}/);
   assert.match(src, /if \(typeof document !== 'undefined' && document\.hidden\)\s*\{\s*statsLook = null;/);
   assert.match(src, /untrack\(\(\) => syncAudioElements\(\)\)/);

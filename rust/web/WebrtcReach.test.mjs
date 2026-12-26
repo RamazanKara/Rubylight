@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createTestServer } from './test-server.mjs';
 
@@ -142,6 +143,42 @@ test('a browser that never reports the connection state is not ended by the hand
   assert.deepEqual(seen, []);
 });
 
+/** Firefox before 113: no `connectionState`, only how the media path stands. */
+function oldPeer() {
+  const pc = new FakePeer();
+  pc.connectionState = undefined;
+  pc.iceConnectionState = 'new';
+  pc.oniceconnectionstatechange = null;
+  pc.ice = (state) => {
+    pc.iceConnectionState = state;
+    pc.oniceconnectionstatechange?.();
+  };
+  return pc;
+}
+
+test('a browser without connectionState connects by its media path, once, and is told when it drops', async () => {
+  const pc = oldPeer();
+  const seen = watching(pc);
+  pc.ice('checking');
+  assert.equal(seen.connected, 0);
+  pc.ice('connected');
+  pc.ice('completed');
+  assert.deepEqual([seen.connected, reach.transportState(pc), reach.reaches(pc)], [1, 'connected', true]);
+  pc.ice('disconnected');
+  assert.deepEqual([seen.failed, reach.reaches(pc)], [[], false], 'a short gap ends nothing');
+  pc.ice('failed');
+  assert.deepEqual(seen.failed, ['lost']);
+  const refused = oldPeer();
+  const heard = watching(refused);
+  refused.ice('failed');
+  await settle();
+  assert.deepEqual([heard.connected, heard.failed], [0, ['no-try']]);
+});
+
+test('the media path’s state is not asked where connectionState tells more', () => {
+  assert.equal(reach.transportState({ connectionState: 'connecting', iceConnectionState: 'connected' }), 'connecting');
+});
+
 test('the handshake limit counts from the first answer and spares one that connects in time', async (t) => {
   const wait = clock(t);
   const pc = new FakePeer();
@@ -269,6 +306,33 @@ test('the Stream page says why, tells the host to stop, and leaves the reason in
   assert.ok(types.includes('stop-session'), types.join());
   const log = socket.sent.find((message) => message.type === 'client-log');
   assert.match(log.lines[0], /connection failed: no-try, offered 127\.0\.0\.1:8001/);
+});
+
+test('what the host offers later counts for the page and for the next start', async () => {
+  const { stream, socket } = await consoleStream();
+  let told = 0;
+  stream.oncapabilities = () => told++;
+  const receivable = ['h264'];
+  assert.equal(client.optionFor(client.streamOptions(stream.capabilities, receivable), { codec: 'h264', width: 1920, height: 1080, fps: 120 }), undefined);
+  // The console put 120 fps on offer while the page was open.
+  const [mode] = CAPABILITIES.videoModes;
+  socket.receive({ ...CAPABILITIES, videoModes: [{ ...mode, frameRates: [60, 120] }] });
+  assert.equal(told, 1);
+  const choice = { codec: 'h264', width: 1920, height: 1080, fps: 120 };
+  assert.ok(client.optionFor(client.streamOptions(stream.capabilities, receivable), choice));
+  const started = stream.start('7', choice, { play: async () => {}, srcObject: null }, () => {});
+  await settle(0);
+  assert.equal(socket.sent.find((message) => message.type === 'start-session').video.fps, 120);
+  stream.disconnect();
+  await assert.rejects(started, /was stopped/);
+});
+
+test('both stream pages take up a later offer, but leave a running stream’s picture alone', async () => {
+  for (const [file, left] of [['src/play/Play.svelte', /function pictures\([^)]*\) \{\n.*\n.*\n    if \(live\) return;/], ['src/pages/Stream.svelte', /function pictures\([^)]*\) \{\n.*\n    if \(!live\) choice = /]]) {
+    const page = readFileSync(new URL(file, import.meta.url), 'utf8');
+    assert.match(page, left, file);
+    assert.match(page, /opened\.oncapabilities = \(\) => stream === opened && !gone && pictures\(opened\);/, file);
+  }
 });
 
 test('a guest’s page says why too, and offers to join again', async () => {

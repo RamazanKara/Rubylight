@@ -62,10 +62,24 @@ export function guestFailure(why: Failure, offered: Offered | null): string {
 
 /** The part of a peer connection the watch reads; a test passes a fake. */
 export type Watched = {
-  connectionState: string;
+  connectionState?: string;
+  iceConnectionState?: string;
   onconnectionstatechange: ((event: Event) => void) | null;
+  oniceconnectionstatechange?: ((event: Event) => void) | null;
   getStats(): Promise<{ forEach(visit: (stat: { type?: string; state?: string; responsesReceived?: number }) => void): void }>;
 };
+
+/**
+ * How a peer connection stands, in `connectionState`'s words. A browser without that (Firefox
+ * before 113) tells it by its media path, which is up a moment before the encryption.
+ */
+export function transportState(pc: { connectionState?: string; iceConnectionState?: string }): string {
+  if (typeof pc.connectionState === 'string') return pc.connectionState;
+  return pc.iceConnectionState === 'completed' ? 'connected' : (pc.iceConnectionState ?? '');
+}
+
+/** Whether the path is up, as far as the browser says. */
+export const reaches = (pc: { connectionState?: string; iceConnectionState?: string }) => !['disconnected', 'failed'].includes(transportState(pc));
 
 /**
  * Watches a peer connection from its answer on, until it closes. `connected` runs when it
@@ -99,30 +113,34 @@ export function watchConnection(pc: Watched, connected: () => void, failed: (why
     clearTimeout(timer);
   };
   const fail = () => {
-    if (over || pc.connectionState === 'closed') return stop();
+    if (over || transportState(pc) === 'closed') return stop();
     stop();
     failed(up ? 'lost' : answered ? 'no-handshake' : tried ? 'no-answer' : 'no-try');
   };
 
-  pc.onconnectionstatechange = () => {
+  const changed = () => {
     if (over) return;
-    if (pc.connectionState === 'connected') {
+    const state = transportState(pc);
+    if (state === 'connected') {
+      if (up) return;
       up = true;
       clearTimeout(timer);
       connected();
-    } else if (pc.connectionState === 'failed') {
+    } else if (state === 'failed') {
       if (up) return fail();
       void look().then(fail);
-    } else if (pc.connectionState === 'closed') stop();
+    } else if (state === 'closed') stop();
   };
+  if (typeof pc.connectionState === 'string') pc.onconnectionstatechange = changed;
+  else pc.oniceconnectionstatechange = changed;
   // getStats asks the browser, so nothing here reaches the host.
   const tick = () => {
-    if (pc.connectionState === 'closed') return stop();
+    if (transportState(pc) === 'closed') return stop();
     void look().then(() => {
       if (over || up) return;
       if (answered) answeredAt ||= Date.now();
-      // A browser without connectionState never says the connection is up, so an answer is as far
-      // as this can see, and a stream that may be playing isn't ended on a guess.
+      // Without connectionState an answer is as far as this can see until the browser says more, and
+      // a stream that may be playing isn't ended on a guess.
       if (answered && typeof pc.connectionState !== 'string') return stop();
       if (answered ? Date.now() - answeredAt >= handshakeMs : Date.now() - started >= ms) return fail();
       timer = setTimeout(tick, every);

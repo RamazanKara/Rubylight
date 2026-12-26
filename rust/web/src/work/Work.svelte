@@ -2056,8 +2056,8 @@
         onpointerup={(e) => {
           if (inputCaptured) surfaceInput.pointer(e);
         }}
-        onpointercancel={() => surfaceInput.pressed(0)}
-        onlostpointercapture={() => surfaceInput.pressed(0)}
+        onpointercancel={surfaceInput.cancelled}
+        onlostpointercapture={surfaceInput.cancelled}
         onwheel={(e) => {
           if (inputCaptured) surfaceInput.wheel(e);
         }}

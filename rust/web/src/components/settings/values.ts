@@ -543,6 +543,15 @@ export function computeChanges(
 }
 
 /**
+ * Takes the edit of `key` back, in place. A save may have it on its way (`sending`), and the host
+ * may store it before the page hears so: going back is then an edit of its own.
+ */
+export function undoEdit(edits: Edits, key: string, stored: Config, sending: Edits | null) {
+  if (sending && has(sending, key)) edits[key] = has(stored, key) ? stored[key]! : null;
+  else delete edits[key];
+}
+
+/**
  * Whether the host would use something other than the default once the
  * edits are saved. A cleared or unreadable value falls back to the default.
  */

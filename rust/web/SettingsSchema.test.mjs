@@ -218,6 +218,16 @@ test('a saved alias is written back only when the edit means something else', ()
   assert.deepEqual(computeChanges(settings, { encoder: 'amf' }, { encoder: 'amdvce' }), {});
   assert.deepEqual(computeChanges(settings, { encoder: 'nvenc' }, { encoder: 'amdvce' }), { encoder: 'nvenc' });
   assert.deepEqual(computeChanges(settings, { encoder: null }, { encoder: 'amdvce' }), { encoder: null });
+  // Undone while a save has it on its way: once that is stored, going back is still to be saved.
+  const undone = (stored, sending) => {
+    const edits = { encoder: 'nvenc' };
+    values.undoEdit(edits, 'encoder', stored, sending);
+    return [computeChanges(settings, edits, stored), computeChanges(settings, edits, { ...stored, ...sending })];
+  };
+  assert.deepEqual(undone({ encoder: 'amdvce' }, null), [{}, {}]);
+  assert.deepEqual(undone({ encoder: 'amdvce' }, { encoder: 'nvenc' }), [{}, { encoder: 'amdvce' }]);
+  assert.deepEqual(undone({}, { encoder: 'nvenc' }), [{}, { encoder: null }]);
+  assert.deepEqual(undone({ encoder: 'amdvce' }, { capture: 'wgc' }), [{}, {}], 'the save carries something else');
   assert.equal(differsFromDefault(settings.get('encoder'), {}, { encoder: 'amdvce' }), true);
   const vbaq = settings.get('amd_vbaq');
   // Choosing the option the alias already means sends nothing.

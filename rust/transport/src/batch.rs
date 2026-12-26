@@ -162,7 +162,7 @@ impl Batch {
     /// into the next batch, even when the last retry succeeded.
     fn with_budget(
         &mut self,
-        send: impl FnOnce(&mut Self, &mut WaitBudget<'_>) -> Result<usize>,
+        send: impl FnOnce(&mut Self, &mut WaitBudget) -> Result<usize>,
     ) -> Result<usize> {
         let mut budget = WaitBudget {
             frame: self.frame.take(),
@@ -250,7 +250,7 @@ impl Batch {
         count: usize,
         peer: SocketAddr,
         source: &mut Option<IpAddr>,
-        budget: &mut WaitBudget<'_>,
+        budget: &mut WaitBudget,
     ) -> Result<usize> {
         if count > 1 && count <= 64 && slab.len() <= 65507 && self.segments(peer) {
             let result;
@@ -299,7 +299,7 @@ impl Batch {
         stride: usize,
         peer: SocketAddr,
         source: Option<IpAddr>,
-        budget: &mut WaitBudget<'_>,
+        budget: &mut WaitBudget,
     ) -> Result<std::result::Result<usize, Code>> {
         let size = u32::try_from(stride)?;
         let segmented = Segmented::prepare(&mut self.segmented, peer, size, source);
@@ -451,7 +451,7 @@ impl Batch {
         packets: &[Vec<u8>],
         peer: SocketAddr,
         source: &mut Option<IpAddr>,
-        budget: &mut WaitBudget<'_>,
+        budget: &mut WaitBudget,
     ) -> Result<usize> {
         if packets.len() > 1
             && packets.len() <= 64
@@ -515,7 +515,7 @@ impl Batch {
         packets: impl ExactSizeIterator<Item = &'a [u8]> + Clone,
         peer: SocketAddr,
         source: &mut Option<IpAddr>,
-        budget: &mut WaitBudget<'_>,
+        budget: &mut WaitBudget,
     ) -> Result<usize> {
         let count = packets.len();
         #[cfg(target_os = "linux")]
@@ -567,7 +567,7 @@ impl Batch {
         packets: &[Vec<u8>],
         peer: SocketAddr,
         source: Option<IpAddr>,
-        budget: &mut WaitBudget<'_>,
+        budget: &mut WaitBudget,
     ) -> Result<std::result::Result<usize, Code>> {
         let size = u32::try_from(packets[0].len())?;
         // Rebuild the address and control data only when they changed, then

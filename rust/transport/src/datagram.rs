@@ -171,128 +171,59 @@ pub(super) const WRITABLE_RETRY_DELAY: std::time::Duration = std::time::Duration
 /// Default shared transient `NO_BUFFER` retry budget for one audio send pass.
 pub const AUDIO_ENOBUFS_WAIT: std::time::Duration = std::time::Duration::from_millis(12);
 
-/// Shared retry deadline across one datagram send pass (such as all audio
-/// packets captured in one pass) so a congested socket does not multiply waits
-/// per packet beyond one audio interval.
-pub struct DatagramPass {
-    until: std::time::Instant,
-    enobufs_until: std::time::Instant,
-    pub(super) deadline: Option<std::time::Instant>,
-    pub(super) enobufs_deadline: Option<std::time::Instant>,
-    pub(super) backoff_timer: Option<crate::Timer>,
-}
-
-impl std::fmt::Debug for DatagramPass {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DatagramPass")
-            .field("until", &self.until)
-            .field("enobufs_until", &self.enobufs_until)
-            .field("deadline", &self.deadline)
-            .field("enobufs_deadline", &self.enobufs_deadline)
-            .field("has_backoff_timer", &self.backoff_timer.is_some())
-            .finish()
-    }
-}
+/// The wait for socket space that all datagrams of one send pass share (such as
+/// the audio packets captured in one pass), counted as for the batches of a
+/// video frame: a packet that got through does not give the next one a new wait.
+#[derive(Default)]
+pub struct DatagramPass(pub(super) WaitBudget);
 
 impl DatagramPass {
     /// Start a pass capped at [`WRITABLE_WAIT`] for `WOULD_BLOCK` and
     /// `enobufs_wait` for `NO_BUFFER`.
     pub fn new(enobufs_wait: std::time::Duration) -> Self {
-        let now = std::time::Instant::now();
-        Self {
-            until: now + WRITABLE_WAIT,
-            enobufs_until: now + enobufs_wait,
-            deadline: None,
-            enobufs_deadline: None,
-            backoff_timer: None,
-        }
+        let mut pass = Self::default();
+        pass.reset(enobufs_wait);
+        pass
     }
 
     /// Start a new pass reusing any previously allocated backoff timer handle.
     pub fn reset(&mut self, enobufs_wait: std::time::Duration) {
-        let now = std::time::Instant::now();
-        self.until = now + WRITABLE_WAIT;
-        self.enobufs_until = now + enobufs_wait;
-        self.deadline = None;
-        self.enobufs_deadline = None;
+        self.0.frame = Some(FrameRetryBudget::new(WRITABLE_WAIT, enobufs_wait));
     }
 }
 
 /// The writable wait left to one send call, started at its first full buffer.
 #[derive(Default)]
-pub(super) struct WaitBudget<'a> {
-    /// Video counts only time blocked inside `buffer_available`. Audio
-    /// passes and standalone datagrams keep their absolute deadlines below.
+pub(super) struct WaitBudget {
+    /// A video frame and an audio pass count only time blocked inside
+    /// `buffer_available`. Standalone datagrams keep the absolute deadline below.
     pub(super) frame: Option<FrameRetryBudget>,
     pub(super) deadline: Option<std::time::Instant>,
-    /// Absolute deadline of an audio send pass, if one is active.
-    pub(super) pass_until: Option<std::time::Instant>,
-    /// Optional wider window for transient driver pressure on audio sends.
-    pub(super) enobufs_deadline: Option<std::time::Instant>,
-    pub(super) enobufs_until: Option<std::time::Instant>,
     /// Full-buffer refusals seen by this send call.
     pub(super) refusals: u32,
-    /// Borrowed reusable timer owned by [`DatagramPass`].
-    pub(super) backoff_timer: Option<&'a mut Option<crate::Timer>>,
-    /// Owned timer, returned to [`super::Batch`] for reuse after each video send.
+    /// Reused by the next send: [`super::Batch`] takes it back, a [`DatagramPass`] keeps it.
     pub(super) owned_timer: Option<crate::Timer>,
 }
-impl<'a> WaitBudget<'a> {
-    /// The absolute deadlines and reusable timer of an audio send pass.
-    pub(super) fn for_pass(
-        until: Option<std::time::Instant>,
-        deadline: Option<std::time::Instant>,
-        enobufs_until: Option<std::time::Instant>,
-        enobufs_deadline: Option<std::time::Instant>,
-        backoff_timer: Option<&'a mut Option<crate::Timer>>,
-    ) -> Self {
-        Self {
-            deadline,
-            pass_until: until,
-            enobufs_deadline,
-            enobufs_until,
-            backoff_timer,
-            ..Default::default()
-        }
-    }
+impl WaitBudget {
     fn timer(&mut self) -> Option<&crate::Timer> {
-        let slot = match &mut self.backoff_timer {
-            Some(slot) => &mut **slot,
-            None => &mut self.owned_timer,
-        };
-        if slot.is_none() {
-            *slot = crate::Timer::new().ok();
+        if self.owned_timer.is_none() {
+            self.owned_timer = crate::Timer::new().ok();
         }
-        slot.as_ref()
+        self.owned_timer.as_ref()
     }
     #[cfg(test)]
     pub(super) fn has_timer(&self) -> bool {
-        match &self.backoff_timer {
-            Some(slot) => slot.is_some(),
-            None => self.owned_timer.is_some(),
-        }
-    }
-    /// Standalone datagrams get one short wait from the first refusal.
-    fn deadline_at(&mut self, now: std::time::Instant) -> std::time::Instant {
-        let wait = now + WRITABLE_WAIT;
-        *self
-            .deadline
-            .get_or_insert(self.pass_until.map_or(wait, |until| until.max(wait)))
+        self.owned_timer.is_some()
     }
     pub(super) fn deadline_for(
         &mut self,
         now: std::time::Instant,
         enobufs: bool,
     ) -> std::time::Instant {
-        if let Some(frame) = &mut self.frame {
-            frame.deadline(now, enobufs)
-        } else if enobufs && (self.enobufs_until.is_some() || self.enobufs_deadline.is_some()) {
-            let wait = now + WRITABLE_WAIT;
-            *self
-                .enobufs_deadline
-                .get_or_insert(self.enobufs_until.map_or(wait, |until| until.max(wait)))
-        } else {
-            self.deadline_at(now)
+        match &mut self.frame {
+            Some(frame) => frame.deadline(now, enobufs),
+            // Standalone datagrams get one short wait from the first refusal.
+            None => *self.deadline.get_or_insert(now + WRITABLE_WAIT),
         }
     }
     /// Count a full-buffer refusal; true from the second on, when the retry
@@ -395,7 +326,7 @@ pub struct WritableWaits {
 pub(super) fn buffer_available(
     socket: &UdpSocket,
     error: Code,
-    budget: &mut WaitBudget<'_>,
+    budget: &mut WaitBudget,
     mut trace: Option<&mut WritableWaits>,
 ) -> bool {
     if let Some(trace) = trace.as_mut() {
@@ -418,7 +349,7 @@ pub(super) fn buffer_available(
 
 /// Wait [`BUFFER_RETRY_DELAY`] if the budget leaves time for a retry after
 /// it; false when it does not.
-fn pause(budget: &mut WaitBudget<'_>, enobufs: bool, trace: Option<&mut WritableWaits>) -> bool {
+fn pause(budget: &mut WaitBudget, enobufs: bool, trace: Option<&mut WritableWaits>) -> bool {
     let started = std::time::Instant::now();
     let Some(retry_at) = budget.backoff_for(started, enobufs) else {
         return false;
@@ -458,7 +389,7 @@ pub(super) fn send_with_retry<T>(
 /// is injected as a test seam so a delayed timer wake past the deadline can be
 /// simulated without sleeping past the budget.
 pub(super) fn writable_tail(
-    budget: &mut WaitBudget<'_>,
+    budget: &mut WaitBudget,
     mut now: std::time::Instant,
     mut remaining: std::time::Duration,
     mut clock: impl FnMut() -> std::time::Instant,
@@ -487,7 +418,7 @@ pub(super) fn writable_tail(
 
 pub(super) fn writable(
     socket: &UdpSocket,
-    budget: &mut WaitBudget<'_>,
+    budget: &mut WaitBudget,
     trace: Option<&mut WritableWaits>,
 ) -> bool {
     let now = std::time::Instant::now();
@@ -525,7 +456,7 @@ pub(super) fn send_one(
     packet: &[u8],
     peer: SocketAddr,
     source: Option<IpAddr>,
-    budget: &mut WaitBudget<'_>,
+    budget: &mut WaitBudget,
     trace: Option<&mut WritableWaits>,
 ) -> Result<std::result::Result<(), Code>> {
     let send = || send_from(socket, packet, peer, source);
@@ -549,7 +480,7 @@ fn send_datagram_budget(
     socket: &ReplySocket,
     packet: &[u8],
     peer: SocketAddr,
-    budget: &mut WaitBudget<'_>,
+    budget: &mut WaitBudget,
 ) -> Result<DatagramSend> {
     let (result, _) = socket.send_pinned(peer, socket.source(peer), |source| {
         send_one(socket, packet, peer, source, budget, None)
@@ -564,7 +495,7 @@ fn send_datagram_budget(
 
 /// Shared wait budget across a group of datagrams sent via [`send_datagram_with_wait`].
 #[derive(Default)]
-pub struct DatagramWait(WaitBudget<'static>);
+pub struct DatagramWait(WaitBudget);
 
 /// One datagram, from the address `peer` reached, sharing `wait` so a stalled
 /// socket blocks at most [`WRITABLE_WAIT`] across the whole group; `Ok(false)`
@@ -604,18 +535,7 @@ pub fn send_datagram_pass_outcome(
     peer: SocketAddr,
     pass: &mut DatagramPass,
 ) -> Result<DatagramSend> {
-    let mut budget = WaitBudget::for_pass(
-        Some(pass.until),
-        pass.deadline,
-        Some(pass.enobufs_until),
-        pass.enobufs_deadline,
-        Some(&mut pass.backoff_timer),
-    );
-    let outcome = send_datagram_budget(socket, packet, peer, &mut budget)?;
-    let ok = outcome.is_sent();
-    let deadline = budget.deadline;
-    let enobufs_deadline = budget.enobufs_deadline;
-    pass.deadline = deadline.filter(|_| !ok);
-    pass.enobufs_deadline = enobufs_deadline.filter(|_| !ok);
-    Ok(outcome)
+    // Pauses between retries grow anew for each packet; the wait they share does not.
+    pass.0.refusals = 0;
+    send_datagram_budget(socket, packet, peer, &mut pass.0)
 }

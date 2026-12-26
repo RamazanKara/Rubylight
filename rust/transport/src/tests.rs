@@ -71,7 +71,7 @@ fn persistent_pressure_and_an_expired_budget_do_not_loop_or_hide_errors() {
     }
 }
 
-fn video_budget(wait: std::time::Duration, enobufs: std::time::Duration) -> WaitBudget<'static> {
+fn video_budget(wait: std::time::Duration, enobufs: std::time::Duration) -> WaitBudget {
     WaitBudget {
         frame: Some(FrameRetryBudget::new(wait, enobufs)),
         ..Default::default()
@@ -673,31 +673,67 @@ fn enobufs_budget_gives_wider_recovery_window_without_changing_wouldblock_or_def
 }
 
 #[test]
-fn datagram_pass_shares_enobufs_deadline_across_packets() -> Result<()> {
+fn a_healthy_datagram_pass_waits_for_nothing_and_a_spent_one_no_longer() -> Result<()> {
     let sender = ReplySocket::bind("127.0.0.1:0")?;
     let receiver = UdpSocket::bind("127.0.0.1:0")?;
     let peer = receiver.local_addr()?;
 
-    // Healthy sends succeed without allocating any refusal deadline.
+    // Healthy sends succeed without spending or allocating anything.
     let mut pass = DatagramPass::new(AUDIO_ENOBUFS_WAIT);
     assert!(send_datagram_pass(&sender, &[1, 2, 3], peer, &mut pass)?);
-    assert!(pass.deadline.is_none());
-    assert!(pass.enobufs_deadline.is_none());
-    assert!(pass.backoff_timer.is_none());
+    assert_eq!(pass.0.refusals, 0);
+    assert!(!pass.0.has_timer());
+    let now = std::time::Instant::now();
+    assert_eq!(pass.0.remaining(now, true), AUDIO_ENOBUFS_WAIT);
+    pass.0.frame.as_mut().unwrap().finish_wait(now);
+    assert_eq!(pass.0.remaining(now, false), WRITABLE_WAIT);
 
-    // Once a pass exhausts its shared ENOBUFS deadline, subsequent packets retry
-    // non-blockingly without sleeping again.
-    let past = std::time::Instant::now() - std::time::Duration::from_millis(1);
-    let mut expired = WaitBudget::for_pass(Some(past), Some(past), Some(past), Some(past), None);
-    let socket = UdpSocket::bind("127.0.0.1:0")?;
+    // Once a pass has spent its wait, subsequent packets are tried without sleeping again.
+    let mut spent = DatagramPass::new(std::time::Duration::ZERO);
     let mut waits = WritableWaits::default();
     assert!(!buffer_available(
-        &socket,
+        &sender,
         NO_BUFFER,
-        &mut expired,
+        &mut spent.0,
         Some(&mut waits)
     ));
     assert_eq!(waits.count, 0);
+    assert!(send_datagram_pass(&sender, &[4], peer, &mut spent)?);
+    Ok(())
+}
+
+/// The socket fills up again and again, and each packet gets through after a wait. Every one of
+/// them had a new wait of its own, so a pass catching up after a stall fell further behind.
+#[test]
+fn a_packet_that_got_through_does_not_renew_the_wait_of_its_pass() -> Result<()> {
+    let ms = std::time::Duration::from_millis;
+    let sender = ReplySocket::bind("127.0.0.1:0")?;
+    let receiver = UdpSocket::bind("127.0.0.1:0")?;
+    let peer = receiver.local_addr()?;
+    let start = std::time::Instant::now();
+    let mut pass = DatagramPass::new(AUDIO_ENOBUFS_WAIT);
+    // When the packet is refused, by a full buffer or by the driver, the wait it may still have,
+    // and how much of that it takes. The pauses between packets are the pacing's and free.
+    for (at, enobufs, left, waited) in [
+        (0, false, 4, 3),
+        (20, false, 1, 1),
+        (40, false, 0, 0),
+        (60, true, 8, 3),
+        (80, true, 5, 3),
+        (100, true, 2, 2),
+        (120, true, 0, 0),
+    ] {
+        let now = start + ms(at);
+        assert_eq!(pass.0.remaining(now, enobufs), ms(left), "at {at} ms");
+        pass.0
+            .frame
+            .as_mut()
+            .expect("a pass keeps count of its wait")
+            .finish_wait(now + ms(waited));
+        assert!(send_datagram_pass(&sender, &[1], peer, &mut pass)?);
+    }
+    pass.reset(AUDIO_ENOBUFS_WAIT);
+    assert_eq!(pass.0.remaining(start, false), WRITABLE_WAIT);
     Ok(())
 }
 
@@ -722,77 +758,48 @@ fn batch_tracks_sent_mask_and_wait_budget_reuses_caller_backoff_timer() -> Resul
     assert_eq!(batch.sent_packets(), 0);
     assert_eq!(batch.last_sent_mask(), 0);
 
-    // A borrowed timer slot on DatagramPass is populated once on congestion
-    // and reused across subsequent WaitBudgets without recreating the kernel timer.
-    let mut pass = DatagramPass::new(AUDIO_ENOBUFS_WAIT);
-    assert!(pass.backoff_timer.is_none());
+    // The timer of a DatagramPass is made once on congestion and serves its
+    // later packets without recreating the kernel timer.
+    let mut pass = DatagramPass::new(std::time::Duration::from_secs(1));
+    assert!(!pass.0.has_timer());
     let socket = UdpSocket::bind("127.0.0.1:0")?;
-    {
-        let future = std::time::Instant::now() + std::time::Duration::from_millis(20);
-        let mut budget = WaitBudget::for_pass(
-            Some(future),
-            None,
-            Some(future),
-            None,
-            Some(&mut pass.backoff_timer),
-        );
-        assert!(buffer_available(&socket, NO_BUFFER, &mut budget, None));
-    }
+    assert!(buffer_available(&socket, NO_BUFFER, &mut pass.0, None));
     let first_timer_ptr = pass
-        .backoff_timer
+        .0
+        .owned_timer
         .as_ref()
-        .expect("congested pause populates reusable timer") as *const _;
-    {
-        let future = std::time::Instant::now() + std::time::Duration::from_millis(20);
-        let mut budget = WaitBudget::for_pass(
-            Some(future),
-            None,
-            Some(future),
-            None,
-            Some(&mut pass.backoff_timer),
-        );
-        assert!(buffer_available(&socket, NO_BUFFER, &mut budget, None));
-    }
+        .expect("congested pause makes the reusable timer") as *const _;
+    assert!(send_datagram_pass(&sender, &[1], peer, &mut pass)?);
+    assert!(buffer_available(&socket, NO_BUFFER, &mut pass.0, None));
     assert_eq!(
-        pass.backoff_timer.as_ref().unwrap() as *const _,
+        pass.0.owned_timer.as_ref().unwrap() as *const _,
         first_timer_ptr
     );
     Ok(())
 }
 
 #[test]
-fn datagram_pass_reset_clears_deadlines_and_preserves_backoff_timer() -> Result<()> {
-    let mut pass = DatagramPass::new(AUDIO_ENOBUFS_WAIT);
+fn datagram_pass_reset_restores_the_wait_and_preserves_backoff_timer() -> Result<()> {
+    let wait = std::time::Duration::from_secs(1);
+    let mut pass = DatagramPass::new(wait);
     let socket = UdpSocket::bind("127.0.0.1:0")?;
-    {
-        let future = std::time::Instant::now() + std::time::Duration::from_millis(20);
-        let mut budget = WaitBudget::for_pass(
-            Some(future),
-            None,
-            Some(future),
-            None,
-            Some(&mut pass.backoff_timer),
-        );
-        assert!(buffer_available(&socket, NO_BUFFER, &mut budget, None));
-        pass.deadline = Some(future);
-        pass.enobufs_deadline = budget.enobufs_deadline;
-    }
-    assert!(pass.deadline.is_some());
-    assert!(pass.enobufs_deadline.is_some());
+    assert!(buffer_available(&socket, NO_BUFFER, &mut pass.0, None));
+    let now = std::time::Instant::now();
+    assert!(pass.0.remaining(now, true) < wait);
     let timer_before = pass
-        .backoff_timer
+        .0
+        .owned_timer
         .as_ref()
-        .expect("congested pass populates reusable timer") as *const _;
+        .expect("congested pass makes the reusable timer") as *const _;
 
-    pass.reset(AUDIO_ENOBUFS_WAIT);
-    assert!(pass.deadline.is_none());
-    assert!(pass.enobufs_deadline.is_none());
-    assert!(
-        pass.backoff_timer.is_some(),
-        "reset must preserve the allocated backoff timer across audio passes"
-    );
+    pass.reset(wait);
+    assert_eq!(pass.0.remaining(now, true), wait);
     assert_eq!(
-        pass.backoff_timer.as_ref().unwrap() as *const _,
+        pass.0
+            .owned_timer
+            .as_ref()
+            .expect("reset must preserve the backoff timer across audio passes")
+            as *const _,
         timer_before
     );
     Ok(())

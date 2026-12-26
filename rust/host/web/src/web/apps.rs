@@ -115,12 +115,14 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             let mut apps = h.apps.write().unwrap();
             let mut next = apps.clone();
             if let Some(expected) = expected.as_ref().and_then(Value::as_str) {
-                let saved = next
-                    .iter()
-                    .find(|a| a.extra.get("uuid") == Some(&uuid))
-                    .ok_or(Stale::Deleted)?;
-                if listed(saved)?[REVISION] != expected {
-                    return Err(Stale::Changed.into());
+                // A confirmed re-add expects the UUID still to be absent.
+                let saved = next.iter().find(|a| a.extra.get("uuid") == Some(&uuid));
+                match saved {
+                    None if expected != "absent" => return Err(Stale::Deleted.into()),
+                    Some(app) if listed(app)?[REVISION] != expected => {
+                        return Err(Stale::Changed.into());
+                    }
+                    _ => {}
                 }
             }
             // Only a sync stamps an app. A synced app saved here becomes the user's, so no sync

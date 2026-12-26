@@ -32,7 +32,7 @@ export function isRunningApp(status: SessionStatus | null, app: { uuid?: string;
  * Saves `record` over the version it was opened from. When somebody else has changed or deleted the
  * app since, asks first; null means it was not saved. `onchanged` fetches a newer version that exists.
  */
-export async function saveApp(record: App, onchanged: () => Promise<void>) {
+export async function saveApp(record: App, onchanged: () => Promise<string | undefined>) {
   try {
     return await api.apps.save(record, record.revision);
   } catch (error) {
@@ -40,7 +40,8 @@ export async function saveApp(record: App, onchanged: () => Promise<void>) {
     const name = record.name.trim();
     const deleted = error.reason === 'deleted';
     // Not after a deletion: the page would leave with the edits.
-    if (!deleted) await onchanged();
+    const expected = deleted ? 'absent' : await onchanged();
+    if (!expected) throw error;
     const wanted = await confirm(
       deleted
         ? {
@@ -55,7 +56,7 @@ export async function saveApp(record: App, onchanged: () => Promise<void>) {
             danger: true,
           },
     );
-    return wanted ? await api.apps.save(record) : null;
+    return wanted ? await api.apps.save(record, expected) : null;
   }
 }
 

@@ -946,7 +946,11 @@ fn a_save_from_an_outdated_editor_is_refused() {
     let error = post(&edit(&left_open, "cmd", "back.exe")).unwrap_err();
     assert!(matches!(error.downcast_ref(), Some(Stale::Deleted)));
     assert!(stored(&f, "game").is_none());
-    post(&left_open).unwrap();
+    let mut restore = left_open.clone();
+    restore["expected-revision"] = json!("absent");
+    post(&restore).unwrap();
+    let error = post(&restore).unwrap_err();
+    assert!(matches!(error.downcast_ref(), Some(Stale::Changed)));
     assert!(stored(&f, "game").is_some());
 }
 

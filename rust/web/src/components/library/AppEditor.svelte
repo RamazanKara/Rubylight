@@ -177,6 +177,8 @@
       const result = await saveApp(record, async () => {
         outdated = true;
         await onsaved(String(record.uuid), false);
+        await tick();
+        return app?.revision;
       });
       if (!result) return;
       const id = record.uuid ?? result.uuid;

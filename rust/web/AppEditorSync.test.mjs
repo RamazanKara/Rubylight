@@ -118,7 +118,7 @@ test('a save of an outdated editor asks before it undoes what somebody else save
     if (path !== '/api/apps') return json(200, { csrf_token: 'x' });
     const body = JSON.parse(options.body);
     sent.push(body);
-    if (refusal && body['expected-revision']) {
+    if (refusal && body['expected-revision'] === 'r2') {
       return json(409, { status: false, error: `This game was ${refusal} elsewhere after you opened it.`, reason: refusal });
     }
     return json(200, { status: true, uuid: 'a', revision: 'r2' });
@@ -128,7 +128,7 @@ test('a save of an outdated editor asks before it undoes what somebody else save
     return dialog.current;
   };
   let fetched = 0;
-  const newer = async () => { fetched += 1; };
+  const newer = async () => { fetched += 1; return 'r3'; };
 
   // Nobody else: saved as opened, and the next save starts from the answer.
   const draft = new AppDraft({ name: 'Portal 2', cmd: '', 'working-dir': '', 'prep-cmd': [], uuid: 'a', revision: 'r1' });
@@ -149,11 +149,11 @@ test('a save of an outdated editor asks before it undoes what somebody else save
   question.resolve(false);
   assert.equal(await saving, null);
   assert.equal(sent.length, count + 1);
-  // Replace it: the same record, without the check.
+  // Replace it: replace only the version fetched before the question.
   saving = saveApp(draft.record(), newer);
   (await asked()).resolve(true);
   assert.equal((await saving).revision, 'r2');
-  assert.equal(sent.at(-1)['expected-revision'], undefined);
+  assert.equal(sent.at(-1)['expected-revision'], 'r3');
   assert.equal(sent.at(-1).cmd, 'new.exe');
 
   // Deleted elsewhere: it comes back only when asked for, and the page stays with the edits.
@@ -167,6 +167,10 @@ test('a save of an outdated editor asks before it undoes what somebody else save
   assert.equal(await saving, null);
   assert.equal(sent.length, count + 1);
   assert.equal(fetched, 0);
+  saving = saveApp(draft.record(), newer);
+  (await asked()).resolve(true);
+  await saving;
+  assert.equal(sent.at(-1)['expected-revision'], 'absent');
   // Discard after a conflict goes to the newer version, not to the one this form was opened with.
   assert.match(source, /draft\.reset\(outdated && app \? app : draft\.saved\);/);
 });

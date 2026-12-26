@@ -660,6 +660,13 @@ async fn rom_profiles_config_and_library_api_round_trip_and_sync() {
     assert_eq!(rom_games.len(), 1);
     assert_eq!(rom_games[0]["name"], "Chrono Trigger");
 
+    // Exercise launcher sync even when the test PC has the Playnite plugin.
+    f.host
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("playnite_enabled".into(), "false".into());
     // POST /api/library/sync adds the discovered ROM into the library.
     let sync_resp = super::library(&f.host, &axum::http::Method::POST, "sync", &json!({})).await;
     assert_eq!(sync_resp.status(), axum::http::StatusCode::OK);

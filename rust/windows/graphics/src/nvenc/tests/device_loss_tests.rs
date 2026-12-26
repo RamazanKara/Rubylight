@@ -308,6 +308,20 @@ fn a_drain_ends_with_the_device_instead_of_its_full_time() -> Result<()> {
 
 #[test]
 fn an_output_thread_stuck_in_the_driver_does_not_hold_up_the_close() -> Result<()> {
+    stuck_close(Some(true))
+}
+
+#[test]
+fn a_stuck_worker_before_device_removal_also_keeps_its_session() -> Result<()> {
+    stuck_close(Some(false))
+}
+
+#[test]
+fn a_stuck_worker_during_device_removal_also_keeps_its_session() -> Result<()> {
+    stuck_close(None)
+}
+
+fn stuck_close(removed: Option<bool>) -> Result<()> {
     reset();
     let stuck = Arc::new(AtomicBool::new(true));
     state(|d| {
@@ -325,11 +339,21 @@ fn an_output_thread_stuck_in_the_driver_does_not_hold_up_the_close() -> Result<(
         assert!(submitted.elapsed() < Duration::from_secs(10));
         std::thread::sleep(Duration::from_millis(1));
     }
-    state(|d| d.removed = true);
+    state(|d| d.removed = removed.unwrap_or(false));
+    let removal = removed.is_none().then(|| {
+        let driver = current_driver();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(10));
+            driver.lock().unwrap().removed = true;
+        })
+    });
     let started = Instant::now();
     assert!(!encoder.close_with_wait(Duration::from_millis(50)));
     assert!(started.elapsed() < Duration::from_millis(1000));
     drop(encoder);
+    if let Some(thread) = removal {
+        thread.join().unwrap();
+    }
     // The worker still uses the session: nothing of it was released.
     state(|d| {
         assert!(d.after_removal.is_empty(), "{:?}", d.after_removal);

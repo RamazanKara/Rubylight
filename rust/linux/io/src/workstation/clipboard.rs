@@ -18,6 +18,13 @@ use x11rb::{
 };
 
 mod owner;
+mod pending;
+use pending::Pending;
+
+enum Selection {
+    Offer(Option<Kind>),
+    Data(Payload),
+}
 mod read;
 use owner::{Change, Offer, Owner};
 
@@ -59,6 +66,7 @@ pub struct Bridge {
     owner: Arc<Owner>,
     writer: std::thread::JoinHandle<()>,
     lease: u64,
+    pending: Option<Pending<(u32, Option<Kind>), Selection>>,
     seen: Option<(u32, Option<Kind>)>,
 }
 
@@ -78,6 +86,7 @@ impl Bridge {
             writer,
             lease,
             seen: None,
+            pending: None,
         };
         bridge.check()?;
         Ok(bridge)
@@ -93,20 +102,36 @@ impl Bridge {
     pub fn revision(&mut self) -> Result<(u32, Option<Kind>)> {
         self.check()?;
         let (n, window) = self.owner.current()?;
+        // An explicit browser read can precede the first poll. Do not
+        // replace it with a metadata query, or burn native copy retries.
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|job| job.reading(n, self.seen.is_some_and(|(at, _)| at == n)))
+        {
+            return Ok((n, None));
+        }
         if let Some(seen) = self.seen
             && seen.0 == n
         {
             return Ok(seen);
         }
-        // An unresponsive owner cannot prevent streaming. Only inspect the
-        // offered types once per change, never the contents while polling.
+        // A missing format while TARGETS is outstanding leaves the listener's
+        // previous revision intact. Only a successful inspection is cached.
         let kind = if window == 0 || window == self.owner.window {
             None
         } else {
-            read::offer(&self.owner, window)
-                .ok()
-                .flatten()
-                .map(|(kind, _)| kind)
+            let owner = self.owner.clone();
+            let Ok(Some(Selection::Offer(kind))) =
+                Pending::poll(&mut self.pending, (n, None), move || {
+                    Ok(Selection::Offer(
+                        read::offer(&owner, window)?.map(|(kind, _)| kind),
+                    ))
+                })
+            else {
+                return Ok((n, None));
+            };
+            kind
         };
         self.check()?;
         let (now, _) = self.owner.current()?;
@@ -124,19 +149,27 @@ impl Bridge {
         expected: u32,
         kind: Kind,
         allowed: &dyn Fn() -> bool,
-    ) -> Result<Payload> {
+    ) -> Result<Option<Payload>> {
         self.check()?;
         let (n, window) = self.owner.current()?;
         ensure!(n == expected && window != 0 && window != self.owner.window);
-        let (offered, target) =
-            read::offer(&self.owner, window)?.context("no public clipboard format")?;
-        ensure!(offered == kind && self.owner.current()? == (n, window) && allowed());
-        self.check()?;
-        ensure!(self.owner.current()? == (n, window));
-        let result = read::copy(&self.owner, window, kind, target)?;
+        // Both starting a conversion and collecting it require a live grant.
+        ensure!(allowed() && !fenced());
+        let owner = self.owner.clone();
+        let Some(Selection::Data(result)) =
+            Pending::poll(&mut self.pending, (n, Some(kind)), move || {
+                let (offered, target) =
+                    read::offer(&owner, window)?.context("no public clipboard format")?;
+                ensure!(offered == kind && owner.current()? == (n, window) && !fenced());
+                owner.check()?;
+                Ok(Selection::Data(read::copy(&owner, window, kind, target)?))
+            })?
+        else {
+            return Ok(None);
+        };
         self.check()?;
         ensure!(!fenced() && self.owner.current()? == (n, window));
-        Ok(result)
+        Ok(Some(result))
     }
 
     pub fn paste(
@@ -194,6 +227,9 @@ impl Bridge {
     /// The fence arrives before the supervisor decides which upload can
     /// resume. A pending marker has no data and answers no selection request.
     pub fn revoke(&mut self) -> Result<()> {
+        if let Some(job) = &self.pending {
+            job.cancel();
+        }
         self.owner
             .replace(Change::Revoke)
             .inspect_err(|_| self.owner.stop())?;
@@ -201,6 +237,9 @@ impl Bridge {
     }
 
     pub fn clear_except_pending(&mut self, pending: Option<u32>) -> Result<()> {
+        if let Some(job) = &self.pending {
+            job.cancel();
+        }
         self.owner.replace(Change::Clear(pending))?;
         self.check()
     }
@@ -208,6 +247,9 @@ impl Bridge {
 
 impl Drop for Bridge {
     fn drop(&mut self) {
+        if let Some(job) = &self.pending {
+            job.cancel();
+        }
         self.owner.stop();
     }
 }

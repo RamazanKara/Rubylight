@@ -86,6 +86,7 @@ impl BrowserAccess {
             cursors: Cursors::default(),
             offers: Offers::default(),
             next_poll: Instant::now(),
+            reading: None,
             uploads: HashMap::new(),
             copied: Copied::default(),
             downloads: HashMap::new(),
@@ -260,6 +261,7 @@ pub struct BrowserChannel {
     cursors: Cursors<(u64, u64, String, usize)>,
     offers: Offers,
     next_poll: Instant,
+    reading: Option<(clipboard::Revision, clipboard::Format, Instant)>,
     uploads: HashMap<String, Upload>,
     copied: Copied,
     downloads: HashMap<String, Download>,
@@ -335,6 +337,7 @@ impl BrowserChannel {
             return Ok(false);
         }
         self.offers = Offers::default();
+        self.reading = None;
         self.cursors.clear();
         self.downloads.clear();
         self.uploads.clear();
@@ -417,7 +420,7 @@ impl BrowserChannel {
                 .context("unknown share")
         };
         let path = msg["path"].as_str().unwrap_or("");
-        let mut data = vec![];
+
         let answer = match kind {
             "work-switch-presentation" | "switch_presentation" => {
                 let h = p.host.upgrade().context("host stopped")?;
@@ -446,31 +449,8 @@ impl BrowserChannel {
                     .clipboard_revision(&s)
                     .ok()
                     .context("clipboard unavailable")?;
-                let mut item = p
-                    .copy(&s, rev, format, &allowed)
-                    .ok()
-                    .and_then(|v| v.ok())
-                    .context("clipboard changed")?;
-                match &mut item {
-                    clipboard::Item::Text(text) => json!({"type":"clipboard_text","text":text}),
-                    clipboard::Item::Image {
-                        width,
-                        height,
-                        rgba,
-                    } => {
-                        let mut image = Image {
-                            width: *width,
-                            height: *height,
-                            rgba: std::mem::take(rgba),
-                        };
-                        let result = encode_png(&image);
-                        *rgba = std::mem::take(&mut image.rgba);
-                        data = result?;
-                        ensure!(data.len() <= 8 << 20);
-                        json!({"type":"clipboard_image","mime":"image/png","byte_length":data.len()})
-                    }
-                    _ => bail!("invalid format"),
-                }
+                ensure!(self.reading.is_none());
+                return self.read_clipboard(rev, format);
             }
             "clipboard_write" | "clipboard_write_image" => {
                 ensure!(rights.clipboard_write);
@@ -632,8 +612,16 @@ impl BrowserChannel {
                     let path = staged.publish()?;
                     // Saved, whatever becomes of the clipboard: another program may hold it.
                     staged.upload.keep_published();
-                    let copied =
-                        rights.clipboard_write && self.copy(&p, &s, &batch, path, &allowed);
+                    let copied = rights.clipboard_write
+                        && Self::copy(
+                            &mut self.copied,
+                            &mut self.offers,
+                            &p,
+                            &s,
+                            &batch,
+                            path,
+                            &allowed,
+                        );
                     reply["clipboard"] = json!(copied);
                     reply["folder"] = json!(UPLOADS);
                 } else {
@@ -676,12 +664,66 @@ impl BrowserChannel {
             _ => bail!("unsupported Work control"),
         };
         ensure!(allowed());
+        Ok(Some((answer, vec![])))
+    }
+
+    fn read_clipboard(
+        &mut self,
+        rev: clipboard::Revision,
+        format: clipboard::Format,
+    ) -> Result<Option<Response>> {
+        let (p, s, rights) = self.access.check()?;
+        ensure!(s == self.session && rights.clipboard_read);
+        let allowed = || {
+            self.access
+                .check()
+                .is_ok_and(|(_, session, r)| session == s && r.clipboard_read)
+                && p.policy
+                    .lock()
+                    .is_ok_and(|policy| policy.0 == self.policy_revision)
+        };
+        let op = Operation::Read(rev.get().try_into()?, format.into());
+        let reply = p
+            .rpc(&s, op, &allowed)
+            .ok()
+            .context("clipboard unavailable")?;
+        let mut item = match reply {
+            Answer::Reading => {
+                self.reading = Some((rev, format, Instant::now() + Duration::from_millis(25)));
+                return Ok(None);
+            }
+            Answer::Data(data) if data.kind == format.into() && allowed() => data.into_item()?,
+            _ => bail!("clipboard changed"),
+        };
+        let mut data = vec![];
+        let answer = match &mut item {
+            clipboard::Item::Text(text) => json!({"type":"clipboard_text","text":text}),
+            clipboard::Item::Image {
+                width,
+                height,
+                rgba,
+            } => {
+                let mut image = Image {
+                    width: *width,
+                    height: *height,
+                    rgba: std::mem::take(rgba),
+                };
+                let result = encode_png(&image);
+                *rgba = std::mem::take(&mut image.rgba);
+                data = result?;
+                ensure!(data.len() <= 8 << 20);
+                json!({"type":"clipboard_image","mime":"image/png","byte_length":data.len()})
+            }
+            _ => bail!("invalid format"),
+        };
+        ensure!(allowed());
         Ok(Some((answer, data)))
     }
 
     /// Puts an upload on the workstation's clipboard. False when it did not take it.
     fn copy(
-        &mut self,
+        copied: &mut Copied,
+        offers: &mut Offers,
         p: &DesktopServices,
         s: &ProviderSession,
         batch: &str,
@@ -695,10 +737,10 @@ impl BrowserChannel {
         let written = p
             .revision(s)
             .map_err(|_| anyhow::anyhow!("clipboard unavailable"))
-            .and_then(|now| self.copied.add(batch, path, now.get().try_into()?, write));
+            .and_then(|now| copied.add(batch, path, now.get().try_into()?, write));
         match written {
             // Not offered back to the browser that sent it.
-            Ok(now) => self.offers.revision = clipboard::Revision::new(now.into()),
+            Ok(now) => offers.revision = clipboard::Revision::new(now.into()),
             Err(ref error) => {
                 tracing::warn!(error = %format!("{error:#}"), "an uploaded file is not on the Work clipboard");
             }
@@ -726,6 +768,9 @@ impl BrowserChannel {
             return Ok(None);
         };
         let previous = self.offers.revision.replace(revision);
+        if format.is_none() && previous.is_some() {
+            self.offers.revision = previous;
+        }
         if previous != Some(revision) {
             self.offers.items.clear();
         }
@@ -744,8 +789,13 @@ impl BrowserChannel {
                     && p.worker.observe(&s)?.session.target == s.identity
             );
             let op = Operation::Read(revision.get().try_into()?, clipboard::Format::Files.into());
-            let Ok(Answer::Data(data)) = p.rpc(&s, op, &allowed) else {
-                return Ok(None);
+            let data = match p.rpc(&s, op, &allowed) {
+                Ok(Answer::Data(data)) => data,
+                Ok(Answer::Reading) => {
+                    self.offers.revision = previous;
+                    return Ok(None);
+                }
+                _ => return Ok(None),
             };
             let paths = bulk::into_paths(data)?;
             if paths.len() > MAX_TRANSFERS {
@@ -778,6 +828,11 @@ impl BrowserChannel {
     }
 
     pub fn next_download(&mut self) -> Result<Option<Response>> {
+        if let Some((rev, format, _)) = self.reading.take_if(|(_, _, due)| Instant::now() >= *due) {
+            return self.read_clipboard(rev, format).or_else(|_| Ok(Some((
+                json!({"type":"work-error","message":"The clipboard changed or is unavailable."}), vec![]
+            ))));
+        }
         let Some(token) = self.downloads.keys().next().cloned() else {
             return self.poll_offers();
         };

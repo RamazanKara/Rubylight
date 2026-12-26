@@ -148,6 +148,8 @@ pub enum Answer {
     },
     Frame(u64),
     Revision(u32, Option<Kind>),
+    /// A private selection conversion is running. Poll Read again with the same revision.
+    Reading,
     Data(Payload),
     Audio(Vec<PlaybackPacket>),
     /// `None` unless the session has exactly one controller.

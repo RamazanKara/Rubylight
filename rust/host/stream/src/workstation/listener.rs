@@ -1132,8 +1132,11 @@ impl<L: Copy + PartialEq> ClipboardLoopState<L> {
         format: Option<clipboard::Format>,
     ) -> Option<clipboard::Format> {
         self.last_clip_poll = Some(at);
-        let previous = self.cached_destination.replace(revision)?;
+        // Bind to the initial revision even if its format is still unknown.
+        // Later selections may need several polls before TARGETS arrives.
+        let previous = *self.cached_destination.get_or_insert(revision);
         let format = format?;
+        self.cached_destination = Some(revision);
         let retry = self.refused.as_mut().is_some_and(|refused| {
             refused.revision == revision && refused.due.take_if(|due| at >= *due).is_some()
         });
@@ -3165,6 +3168,7 @@ mod tests {
         state.on_event(Some(ClipboardEvent::Received), Some(1));
         state.cached_destination = Some(pasted);
         assert_eq!(state.sampled(next, pasted, text), None);
+        assert_eq!(state.sampled(next, changed, None), None);
         assert_eq!(state.sampled(next, changed, text), text);
         assert_eq!(state.sampled(next, changed, text), None);
         state.copy_pending = Some(1);

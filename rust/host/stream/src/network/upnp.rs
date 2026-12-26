@@ -13,11 +13,13 @@ const LIMIT: usize = 256 * 1024;
 const MAX_XML_EVENTS: usize = 16_384;
 /// The service igd-next names in every request it writes.
 const IP_SERVICE: &str = "urn:schemas-upnp-org:service:WANIPConnection:1";
+const IP_SERVICE_V2: &str = "urn:schemas-upnp-org:service:WANIPConnection:2";
 /// The same actions on a router whose internet connection is a PPP one, as KPN's Box 12.
 /// It answers 400 to a request that names any other service (#344).
 const PPP_SERVICE: &str = "urn:schemas-upnp-org:service:WANPPPConnection:1";
 /// Marks the control address of such a router: the address is all [`Bounded`] gets to see.
 const PPP_MARK: &str = "ppp";
+const IP_V2_MARK: &str = "ip2";
 
 /// Rejects DTD declarations (`<!DOCTYPE`, `<!ENTITY`, etc.) and NUL bytes (which
 /// could smuggle UTF-16/UTF-32 DTDs past ASCII scanning) before invoking `xml-rs`,
@@ -130,6 +132,7 @@ impl Provider for Bounded {
         let (url, mark) = url.split_once('#').unwrap_or((url, ""));
         let named = |request: &str| match mark {
             PPP_MARK => request.replacen(IP_SERVICE, PPP_SERVICE, 1),
+            IP_V2_MARK => request.replacen(IP_SERVICE, IP_SERVICE_V2, 1),
             _ => request.to_owned(),
         };
         let request = async {
@@ -155,12 +158,8 @@ fn text(node: &Element, name: &str) -> Option<String> {
 }
 fn service(node: &Element) -> Option<&Element> {
     if node.name == "service"
-        && text(node, "serviceType").is_some_and(|value| {
-            matches!(
-                value.as_str(),
-                IP_SERVICE | "urn:schemas-upnp-org:service:WANIPConnection:2" | PPP_SERVICE
-            )
-        })
+        && text(node, "serviceType")
+            .is_some_and(|value| matches!(value.as_str(), IP_SERVICE | IP_SERVICE_V2 | PPP_SERVICE))
     {
         return Some(node);
     }
@@ -211,8 +210,11 @@ async fn from_location(
         &text(service, "controlURL").context("UPnP control URL missing")?,
         &location,
     )?;
-    let ppp = text(service, "serviceType").as_deref() == Some(PPP_SERVICE);
-    control.set_fragment(ppp.then_some(PPP_MARK));
+    control.set_fragment(match text(service, "serviceType").as_deref() {
+        Some(PPP_SERVICE) => Some(PPP_MARK),
+        Some(IP_SERVICE_V2) => Some(IP_V2_MARK),
+        _ => None,
+    });
     let schema = endpoint(
         &base,
         &text(service, "SCPDURL").context("UPnP schema URL missing")?,
@@ -386,7 +388,7 @@ mod tests {
 
     #[tokio::test]
     async fn requests_name_the_service_the_router_has() {
-        for service in [IP_SERVICE, PPP_SERVICE] {
+        for service in [IP_SERVICE, IP_SERVICE_V2, PPP_SERVICE] {
             let (gateway, server) = strict_router(service).await;
             assert_eq!(
                 gateway.get_external_ip().await.unwrap().to_string(),

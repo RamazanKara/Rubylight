@@ -46,3 +46,9 @@ test('secrets are off until chosen, warned about, and confirmed before the downl
   assert.match(panel, /title: 'Include secrets\?'/);
   assert.doesNotMatch(panel, /Experimental|beta|preview/i);
 });
+
+test('the filename uses the same choice as the export across a slow download', async () => {
+  const panel = await readFile(new URL('./src/components/maintenance/BackupPanel.svelte', import.meta.url), 'utf8');
+  assert.match(panel, /const includeSecrets = secrets;\s*if \(includeSecrets\)/);
+  assert.match(panel, /await api.backup.export\(includeSecrets\)[\s\S]*backupFileName\(includeSecrets\)/);
+});

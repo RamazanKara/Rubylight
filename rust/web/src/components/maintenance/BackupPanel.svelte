@@ -23,7 +23,8 @@
   onDestroy(() => (alive = false));
 
   async function download() {
-    if (secrets) {
+    const includeSecrets = secrets;
+    if (includeSecrets) {
       const ok = await confirm({
         title: 'Include secrets?',
         message:
@@ -35,11 +36,11 @@
     }
     exporting = true;
     try {
-      const blob = await api.backup.export(secrets);
+      const blob = await api.backup.export(includeSecrets);
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = backupFileName(secrets);
+      link.download = backupFileName(includeSecrets);
       document.body.append(link);
       link.click();
       link.remove();
@@ -118,6 +119,7 @@
   {/snippet}
   <Toggle
     bind:checked={secrets}
+    disabled={exporting}
     label="Include pairing identity and sign-in"
     hint="Secrets: this PC’s pairing certificate and key, paired devices, console sign-in, API tokens and webhook secrets. Without them, a restore keeps this PC’s own."
   />

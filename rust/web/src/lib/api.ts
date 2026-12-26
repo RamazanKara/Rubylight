@@ -500,7 +500,7 @@ export const api = {
       clients: Client[];
       sleep_unavailable?: string | null;
       hibernate_unavailable?: string | null;
-    }>('/api/clients/list'),
+    }>('/api/clients/list?compact=1'),
     pending: () => get<{ status: true; requests: PendingPairing[] }>('/api/clients/pending'),
     denyPending: (uniqueid: string, request_id: string) =>
       post<Ok>('/api/clients/pending/deny', { uniqueid, request_id }),

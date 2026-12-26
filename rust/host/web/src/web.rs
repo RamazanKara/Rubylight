@@ -649,7 +649,11 @@ pub(crate) async fn api(
             | ("POST", "/api/apps/reorder")
             | ("POST", "/api/apps/close")
             | ("POST", "/api/apps/launch") => apps::handle(&h, method.as_str(), path, &data)?,
-            ("GET", "/api/clients/list") => clients::handle(&h, method.as_str(), path, &data)?,
+            ("GET", "/api/clients/list") => {
+                let compact = url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes())
+                    .any(|(key, value)| key == "compact" && value == "1");
+                clients::handle(&h, method.as_str(), path, &json!({"compact":compact}))?
+            }
             ("GET", "/api/clients/hdr-profiles") => {
                 displays::handle(&h, method.as_str(), &uri, &data)?
             }

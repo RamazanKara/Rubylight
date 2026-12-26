@@ -702,9 +702,10 @@ async fn a_modern_standby_only_pc_offers_and_allows_no_sleep() {
 
 #[test]
 fn unreadable_power_capabilities_make_sleep_unavailable() {
-    struct Unreadable;
+    struct Unreadable(AtomicUsize);
     impl Backend for Unreadable {
         fn states(&self) -> Result<SleepStates> {
+            self.0.fetch_add(1, Ordering::Relaxed);
             anyhow::bail!("could not read this PC's power capabilities: denied")
         }
         fn suspend(&self) -> Result<()> {
@@ -715,7 +716,11 @@ fn unreadable_power_capabilities_make_sleep_unavailable() {
         }
     }
     let f = Fixture::new();
-    f.host.power.set_backend(Arc::new(Unreadable));
+    let backend = Arc::new(Unreadable(AtomicUsize::new(0)));
+    f.host.power.set_backend(backend.clone());
+    let (sleep, hibernate) = f.host.power.availability();
+    assert!(sleep.is_some() && hibernate.is_some());
+    assert_eq!(backend.0.load(Ordering::Relaxed), 1);
     assert!(!f.host.power.supported());
     assert_eq!(
         f.host.power.unavailable().as_deref(),

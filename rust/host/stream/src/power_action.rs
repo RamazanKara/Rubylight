@@ -153,6 +153,11 @@ impl PowerActions {
     pub fn hibernate_unavailable(&self) -> Option<String> {
         hibernate_unavailable(&self.backend().states())
     }
+    /// Both reasons shown together in Devices, from one inventory of the PC.
+    pub fn availability(&self) -> (Option<String>, Option<String>) {
+        let states = self.backend().states();
+        (unavailable(&states), hibernate_unavailable(&states))
+    }
     /// Once at startup: whether Sleep PC and Hibernate PC are available, and why not.
     pub fn log_availability(&self) {
         match self.backend().states() {

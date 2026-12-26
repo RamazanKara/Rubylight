@@ -23,6 +23,16 @@ fn device_secrets_never_leave_in_the_client_list_and_cannot_be_planted() {
         );
     }
     let listed = handle(&f.host, "GET", "/api/clients/list", &json!({})).unwrap();
+    let compact = handle(
+        &f.host,
+        "GET",
+        "/api/clients/list",
+        &json!({"compact":true}),
+    )
+    .unwrap();
+    assert_eq!(listed["named_certs"], listed["clients"]);
+    assert_eq!(compact["clients"], listed["clients"]);
+    assert!(compact.get("named_certs").is_none());
     let text = listed.to_string();
     assert!(!text.contains("planted-rendezvous-secret"), "{text}");
     assert!(!text.contains("planted-webrtc-secret"), "{text}");

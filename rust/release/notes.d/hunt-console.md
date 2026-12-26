@@ -4,3 +4,7 @@
 - **Games keep their names.** A game called "Game folders", "ROM folders" or "Microsoft Store and Xbox" was renamed for good when you saved it in a console in another language.
 - **Work in the browser: files reach the clipboard.** Files dropped on the workstation's clipboard were only saved there. Now you can paste them, several at once too.
 - **Work in the browser: no folder is empty by mistake.** A shared folder that begins with many links or other files Work leaves out was shown as empty, with no way to the rest.
+- **Quit game** leaves a newer game running if the one you confirmed has ended, even when someone started the same title again. Workstations also keeps the background game and session up to date.
+- **Workstations** accepts the suggested 30-minute idle timeout and other whole minutes. Checking the PC again no longer lets an older draft overwrite a change from another tab.
+- Guest connections retry on time when the host stops answering. Clips removes deleted recordings from older pages, and live charts show how long a pause in the picture lasted.
+- Browser Play loads nearby covers first, and Devices receives each paired device only once per refresh.

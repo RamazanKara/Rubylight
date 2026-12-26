@@ -21,11 +21,23 @@ use crate::protocol::{
 use crate::report_pump::{MAX_REPORT_BYTES, ReportKind};
 
 impl DeviceState {
+    /// Takes the next report for VHF and numbers it. With `hold_sc26_state` (see
+    /// [`ControllerSlot::sc26_holds_state`]) a queued Steam Controller state report,
+    /// and whatever is queued behind it, stays for the keep-alive tick. A state report
+    /// that leaves marks the clock the keep-alive goes by, and its own microsecond
+    /// clock gets the same time: a button or touch edge is encoded when the client's
+    /// packet arrives and may wait for the tick, and Steam measures gyro and trackpad
+    /// travel against the differences of that field.
     pub(super) fn take_and_stamp(
         slot: &mut ControllerSlot,
         now_us: u64,
+        hold_sc26_state: bool,
     ) -> Option<(u8, u32, VhfHandleToken, bool)> {
-        let taken = slot.pump.take()?;
+        let taken = if hold_sc26_state {
+            slot.pump.take_unless(steam_controller::INPUT_REPORT_ID)?
+        } else {
+            slot.pump.take()?
+        };
         let is_sc26_input = taken.report_id == steam_controller::INPUT_REPORT_ID
             && taken.length > 1
             && slot.selected_profile.is_some_and(is_steam_controller);
@@ -33,6 +45,12 @@ impl DeviceState {
             taken.data[1] = slot.sc26_wire_sequence;
             slot.sc26_wire_sequence = slot.sc26_wire_sequence.wrapping_add(1);
             slot.sc26.last_report_us = now_us;
+            slot.sc26_report_owed = false;
+            let stamp = steam_controller::INPUT_TIMESTAMP_OFFSET
+                ..steam_controller::INPUT_TIMESTAMP_OFFSET + 4;
+            if taken.length as usize >= stamp.end {
+                taken.data[stamp].copy_from_slice(&(now_us as u32).to_le_bytes());
+            }
         }
         let vhf = slot.vhf?;
         slot.submits_in_flight += 1;
@@ -53,7 +71,8 @@ impl DeviceState {
     }
 
     /// Enqueues an encoded report on `controller_id` if callbacks are admitted and takes
-    /// the next ready report if VHF is currently ready.
+    /// the next ready report if VHF is currently ready. While the keep-alive tick paces
+    /// a Steam Controller slot a queued state report stays queued here.
     pub fn pump_enqueue_and_take(
         &mut self,
         controller_id: u32,
@@ -61,8 +80,22 @@ impl DeviceState {
         now_us: u64,
         rearm_keepalive: bool,
     ) -> Result<Option<PendingSubmit>, DriverStatus> {
+        self.pump_enqueue_and_take_due(controller_id, data, now_us, rearm_keepalive, false)
+    }
+
+    /// [`Self::pump_enqueue_and_take`]; with `sc26_state_due` the take is unrestricted,
+    /// for the report that starts the keep-alive cadence.
+    fn pump_enqueue_and_take_due(
+        &mut self,
+        controller_id: u32,
+        data: Option<(&[u8], u8, ReportKind)>,
+        now_us: u64,
+        rearm_keepalive: bool,
+        sc26_state_due: bool,
+    ) -> Result<Option<PendingSubmit>, DriverStatus> {
         let stopping = self.stopping;
         let powered = self.powered;
+        let worker_paces = self.sc26_worker_paces();
         let slot = self
             .slots
             .get_mut(controller_id as usize)
@@ -73,7 +106,8 @@ impl DeviceState {
         if let Some((bytes, report_id, kind)) = data {
             let _ = slot.pump.enqueue(bytes, report_id, kind);
         }
-        if let Some((report_id, length, vhf, is_sc26)) = Self::take_and_stamp(slot, now_us) {
+        let hold = !sc26_state_due && slot.sc26_holds_state(worker_paces);
+        if let Some((report_id, length, vhf, is_sc26)) = Self::take_and_stamp(slot, now_us, hold) {
             Ok(Some(PendingSubmit {
                 controller_id,
                 vhf,
@@ -93,6 +127,7 @@ impl DeviceState {
     ) -> (Option<PendingSubmit>, bool) {
         let stopping = self.stopping;
         let powered = self.powered;
+        let timer_running = self.sc26_timer_running;
         let timer_parked = self.sc26_timer_parked;
         let Some(slot) = self.slots.get_mut(controller_id as usize) else {
             return (None, false);
@@ -101,8 +136,20 @@ impl DeviceState {
             return (None, false);
         }
         slot.pump.set_ready();
+        let unpark_keepalive = timer_parked
+            && slot.have_last_input
+            && slot.selected_profile.is_some_and(is_steam_controller);
+        // A Steam Controller state report the keep-alive tick paces stays queued for the
+        // tick. That includes the read that unparks the worker: the caller arms the
+        // timer again because of `unpark_keepalive`, so the tick comes. Without it an
+        // update that arrived while the worker was parked would leave on this read,
+        // right behind the state report this read took from VHF (the worker also parks
+        // on an early wake that finds the last state report still with VHF). A report
+        // the parking tick left owed still goes at once, and a slot that does not
+        // unpark is not held, since nobody would arm the timer for it.
+        let hold = slot.sc26_holds_state(timer_running && (!timer_parked || unpark_keepalive));
         let pending =
-            Self::take_and_stamp(slot, now_us).map(|(report_id, length, vhf, is_sc26)| {
+            Self::take_and_stamp(slot, now_us, hold).map(|(report_id, length, vhf, is_sc26)| {
                 PendingSubmit {
                     controller_id,
                     vhf,
@@ -111,9 +158,6 @@ impl DeviceState {
                     rearm_keepalive: is_sc26,
                 }
             });
-        let unpark_keepalive = timer_parked
-            && slot.have_last_input
-            && slot.selected_profile.is_some_and(is_steam_controller);
         if unpark_keepalive {
             self.sc26_timer_parked = false;
         }
@@ -231,11 +275,15 @@ impl DeviceState {
             Profile::Xbox360 => return Err(DriverStatus::NotSupported),
         };
 
-        let submit = self.pump_enqueue_and_take(
+        // The report that starts the cadence is its first one and goes out now: the
+        // worker is claimed above but not started yet, and if it cannot be started
+        // nothing else would send a report held for its tick.
+        let submit = self.pump_enqueue_and_take_due(
             req.controller_id,
             Some((&buf[..len], report_id, kind)),
             now_us,
             true,
+            start_keepalive,
         )?;
         Ok((submit, start_keepalive))
     }
@@ -301,6 +349,18 @@ impl DeviceState {
             Profile::SteamController => {
                 steam_controller::sc26_tick(&mut slot.sc26, now_us);
                 let r = steam_controller::encode_input(&slot.last_input, &mut slot.sc26);
+                // The pad-touch bits are part of what the next input state is compared
+                // against, and a touch changes them here. Without this record the first
+                // input state after every touch or lift would be an edge of its own,
+                // though the touch report already carried the change, and each edge
+                // takes a tick.
+                let enc_btns = u32::from_le_bytes([r[2], r[3], r[4], r[5]]);
+                let cls_btns = steam_controller::classify_buttons(&slot.sc26.device, enc_btns);
+                let _ = slot.pump.classify(
+                    cls_btns,
+                    slot.last_input.left_trigger,
+                    slot.last_input.right_trigger,
+                );
                 buf[..r.len()].copy_from_slice(&r);
                 (r.len(), steam_controller::INPUT_REPORT_ID)
             }

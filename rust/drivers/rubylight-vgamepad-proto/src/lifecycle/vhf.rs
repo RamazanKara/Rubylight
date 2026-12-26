@@ -430,6 +430,7 @@ impl DeviceState {
         let mut any_active = false;
         let mut any_ready = false;
 
+        let worker_paces = self.sc26_worker_paces();
         if !self.stopping {
             for idx in 0..MAX_CONTROLLERS as usize {
                 let slot = &mut self.slots[idx];
@@ -442,6 +443,16 @@ impl DeviceState {
                 }
                 any_active = true;
                 if !slot.pump.ready() {
+                    // VHF has no read pending: move the cadence clock so the first
+                    // resend after the reader returns is due a tick later, not at once.
+                    // A state report that was due is owed: the readiness callback or
+                    // the next update may send what is queued without waiting for
+                    // another tick.
+                    if now_us >= slot.sc26.last_report_us
+                        && now_us - slot.sc26.last_report_us >= SC26_RESEND_AFTER_US
+                    {
+                        slot.sc26_report_owed = true;
+                    }
                     slot.sc26.last_report_us = now_us;
                     continue;
                 }
@@ -464,15 +475,32 @@ impl DeviceState {
                 }
                 if resend_due {
                     steam_controller::sc26_tick(&mut slot.sc26, now_us);
-                    let report = steam_controller::encode_input(&slot.last_input, &mut slot.sc26);
-                    let _ = slot.pump.enqueue(
-                        &report,
-                        steam_controller::INPUT_REPORT_ID,
-                        ReportKind::Continuous,
-                    );
+                    // A queued edge is this tick's report. The tick's own snapshot would
+                    // stay behind it as the latest state, and a lift before the next tick
+                    // would promote it: the touched report twice, the lift a tick late.
+                    // A move that already waits as the latest state stays as it is.
+                    if !slot.pump.edge_waiting() {
+                        let report =
+                            steam_controller::encode_input(&slot.last_input, &mut slot.sc26);
+                        let _ = slot.pump.enqueue(
+                            &report,
+                            steam_controller::INPUT_REPORT_ID,
+                            ReportKind::Continuous,
+                        );
+                    }
                 }
-                if let Some((report_id, length, vhf, is_sc26)) = Self::take_and_stamp(slot, now_us)
+                // With a state report due the take is unrestricted: a button or touch
+                // edge that waited for this tick goes first, the snapshot just encoded
+                // otherwise. A battery-only tick leaves queued state reports alone.
+                let hold = !resend_due && slot.sc26_holds_state(worker_paces);
+                if let Some((report_id, length, vhf, is_sc26)) =
+                    Self::take_and_stamp(slot, now_us, hold)
                 {
+                    if resend_due && !is_sc26 {
+                        // An aside was next in line. The state report follows on VHF's
+                        // readiness callback instead of losing this tick.
+                        slot.sc26_report_owed = true;
+                    }
                     pending[count] = Some(PendingSubmit {
                         controller_id: idx as u32,
                         vhf,

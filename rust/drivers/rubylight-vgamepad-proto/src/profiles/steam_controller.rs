@@ -46,6 +46,10 @@ pub const OUTPUT_REPORT_FIRST_ID: u8 = HAPTIC_RUMBLE_ID;
 pub const OUTPUT_REPORT_LAST_ID: u8 = 0x89;
 
 pub const INPUT_REPORT_SIZE: usize = 54;
+/// Where the state report's microsecond clock (`imu_timestamp`, 4 bytes little endian)
+/// sits, for the lifecycle to stamp a queued report with the time it leaves rather
+/// than the time it was built.
+pub const INPUT_TIMESTAMP_OFFSET: usize = 30;
 pub const BATTERY_REPORT_SIZE: usize = 15;
 pub const FEATURE_REPORT_SIZE: usize = 64;
 pub const HAPTIC_REPORT_SIZE: usize = 10;

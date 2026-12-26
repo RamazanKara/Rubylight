@@ -49,11 +49,10 @@ const DISPLAYS: Entry = {
 };
 const BUNDLE = ACTIONS.find((entry) => entry.action === 'bundle')!;
 
-/** Reads saved MRU entry ids from site storage. */
-export function readRecent(storage: Pick<Storage, 'getItem'> | null = typeof localStorage === 'undefined' ? null : localStorage): string[] {
-  if (!storage) return [];
+/** Reads saved MRU entry ids from site storage. `localStorage` itself throws where it is blocked. */
+export function readRecent(storage?: Pick<Storage, 'getItem'>): string[] {
   try {
-    const parsed = JSON.parse(storage.getItem(RECENT_KEY) ?? '[]');
+    const parsed = JSON.parse((storage ?? localStorage).getItem(RECENT_KEY) ?? '[]');
     return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string').slice(0, 6) : [];
   } catch {
     return [];
@@ -61,13 +60,10 @@ export function readRecent(storage: Pick<Storage, 'getItem'> | null = typeof loc
 }
 
 /** Prepends `id` to MRU storage and returns the updated list. */
-export function recordRecent(
-  id: string,
-  storage: Pick<Storage, 'getItem' | 'setItem'> | null = typeof localStorage === 'undefined' ? null : localStorage,
-): string[] {
+export function recordRecent(id: string, storage?: Pick<Storage, 'getItem' | 'setItem'>): string[] {
   const next = [id, ...readRecent(storage).filter((existing) => existing !== id)].slice(0, 6);
   try {
-    storage?.setItem(RECENT_KEY, JSON.stringify(next));
+    (storage ?? localStorage).setItem(RECENT_KEY, JSON.stringify(next));
   } catch {
     // Ignore blocked storage.
   }

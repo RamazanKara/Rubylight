@@ -6,3 +6,4 @@
 - **Stream in the browser over IPv6 at home.** A browser on your network with a public IPv6 address could sign in to the console, but not stream.
 - **Copied files from OneDrive reach your device.** Files and folders copied from OneDrive were left out without a word. A OneDrive picture works as the privacy poster too.
 - **Clipboard warnings stay visible.** When something you copied on the PC did not reach the device, the warning under the stream disappeared at once. It now stays until a later copy goes through, and copied files that can't be sent say why.
+- **Play over the internet names wrong clocks.** When the clocks of the PC and the device were more than two minutes apart, connecting failed without a reason. The console and the log now say so.

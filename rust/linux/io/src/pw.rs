@@ -47,6 +47,7 @@ unsafe extern "C" {
         user: *mut c_void,
     );
     fn rl_pw_default(pw: *mut c_void, which: c_int) -> *mut c_char;
+    fn rl_pw_has_defaults(pw: *mut c_void) -> c_int;
     fn rl_pw_set_metadata(
         pw: *mut c_void,
         subject: u32,
@@ -431,6 +432,11 @@ impl Connection {
             Some(name).filter(|name| !name.is_empty())
         }
     }
+    /// Whether there is a session manager. It keeps the default devices and takes them along.
+    pub(crate) fn has_defaults(&self) -> bool {
+        // SAFETY: the connection is open.
+        unsafe { rl_pw_has_defaults(self.0.as_ptr()) != 0 }
+    }
     fn metadata(
         &self,
         node: Option<&Node>,
@@ -653,7 +659,7 @@ impl Drop for VirtualSink {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// What plays on the sink `target`, or on the default one.
+    /// What plays on the sink `target`, until it goes away.
     SinkCapture = 0,
     Play = 1,
     /// A microphone other programs record from, named `target`.

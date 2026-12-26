@@ -72,20 +72,21 @@ struct rl_pw {
 	// A Work lease must notice even a default that changed and changed back.
 	atomic_uint_fast64_t topology;
 	bool isolated;
-	struct spa_list waits;
+	struct spa_list waits, streams;
 	atomic_bool broken;
 	rl_changed changed;
 	void *user;
 };
 
 struct rl_stream {
+	struct spa_list link;
 	struct rl_pw *pw;
 	struct pw_stream *stream;
 	struct spa_hook listener;
 	rl_data data;
 	rl_state state;
 	void *user;
-	uint32_t channels, rate;
+	uint32_t channels, rate, sink;
 	bool playback;
 	bool private_capture;
 };
@@ -328,6 +329,12 @@ static void global_remove(void *data, uint32_t id)
 	struct rl_pw *pw = data;
 	struct node *node;
 	struct client *client;
+	struct rl_stream *stream;
+	// The session manager links such a stream to the default output next, whose sound may
+	// not be meant for the client. Which sink follows is the audio route's decision.
+	spa_list_for_each(stream, &pw->streams, link)
+		if (stream->sink == id)
+			stream->state(stream->user, PW_STREAM_STATE_ERROR, "the audio output went away");
 	spa_list_for_each(node, &pw->nodes, link)
 		if (node->id == id) {
 			if (endpoint(node->class))
@@ -422,6 +429,7 @@ struct rl_pw *rl_pw_open(rl_changed changed, void *user, int *error, int fd)
 	atomic_init(&pw->topology, 0);
 	pw->isolated = fd >= 0;
 	spa_list_init(&pw->waits);
+	spa_list_init(&pw->streams);
 	pw->loop = pw_thread_loop_new("rubylight-audio", NULL);
 	pw->context = pw_context_new(pw_thread_loop_get_loop(pw->loop), NULL, 0);
 	if (!pw->context || pw_thread_loop_start(pw->loop) < 0) {
@@ -560,6 +568,14 @@ char *rl_pw_default(struct rl_pw *pw, int which)
 	char *name = copy(pw->defaults[which]);
 	pw_thread_loop_unlock(pw->loop);
 	return name;
+}
+// Whether there is a session manager, which keeps the default devices and takes them along.
+int rl_pw_has_defaults(struct rl_pw *pw)
+{
+	pw_thread_loop_lock(pw->loop);
+	int has = pw->metadata != NULL;
+	pw_thread_loop_unlock(pw->loop);
+	return has;
 }
 // Enqueue only if no new user choice or recycled node displaced the snapshot.
 int rl_pw_set_metadata(struct rl_pw *pw, uint32_t subject, uint64_t serial, uint64_t target_revision,
@@ -731,8 +747,18 @@ static const struct pw_stream_events stream_events = {
 	.process = stream_process,
 };
 
+static uint32_t sink_id(struct rl_pw *pw, const char *name)
+{
+	struct node *node;
+	spa_list_for_each(node, &pw->nodes, link)
+		if (name && node->name && node->class && !strcmp(node->name, name) &&
+		    (!strcmp(node->class, "Audio/Sink") || !strcmp(node->class, "Audio/Duplex")))
+			return node->id;
+	return PW_ID_ANY;
+}
+
 // Opens a stream of interleaved 32-bit float samples.
-//   kind 0: capture what plays on the sink `target` (or the default sink when null)
+//   kind 0: capture what plays on the sink `target`, until that sink goes away
 //   kind 1: play to the sink `target`
 //   kind 2: a virtual microphone other programs record from; `target` is its node name
 //   kind 3: capture what one program's output stream plays; `target` is its serial
@@ -783,7 +809,7 @@ struct rl_stream *rl_pw_stream(struct rl_pw *pw, int kind, const char *target, c
 	pw_properties_setf(props, PW_KEY_NODE_LATENCY, "%u/%u", latency_frames, rate);
 	if (kind == 0 || kind == 4)
 		pw_properties_set(props, PW_KEY_STREAM_CAPTURE_SINK, "true");
-	if (kind == 3 || kind == 4) {
+	if (kind == 0 || kind == 3 || kind == 4) {
 		pw_properties_set(props, "node.dont-fallback", "true");
 		pw_properties_set(props, "node.dont-move", "true");
 		pw_properties_set(props, PW_KEY_NODE_DONT_RECONNECT, "true");
@@ -802,18 +828,25 @@ struct rl_stream *rl_pw_stream(struct rl_pw *pw, int kind, const char *target, c
 		pw_properties_set(props, PW_KEY_TARGET_OBJECT, target);
 	}
 	pw_thread_loop_lock(pw->loop);
-	stream->stream = pw_stream_new(pw->core, name, props);
+	stream->sink = kind == 0 ? sink_id(pw, target) : PW_ID_ANY;
+	if (kind == 0 && stream->sink == PW_ID_ANY) {
+		pw_properties_free(props);
+		errno = ENOENT;
+	} else {
+		stream->stream = pw_stream_new(pw->core, name, props);
+	}
 	if (!stream->stream) {
 		*error = -errno;
 		pw_thread_loop_unlock(pw->loop);
 		free(stream);
 		return NULL;
 	}
+	spa_list_append(&pw->streams, &stream->link);
 	pw_stream_add_listener(stream->stream, &stream->listener, &stream_events, stream);
 	enum pw_stream_flags flags = PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS;
 	if (kind != 2)
 		flags |= PW_STREAM_FLAG_AUTOCONNECT;
-	if (kind == 3 || kind == 4)
+	if (kind == 0 || kind == 3 || kind == 4)
 		flags |= PW_STREAM_FLAG_DONT_RECONNECT;
 	*error = pw_stream_connect(stream->stream,
 				   stream->playback ? PW_DIRECTION_OUTPUT : PW_DIRECTION_INPUT,
@@ -842,6 +875,7 @@ struct rl_stream *rl_pw_stream(struct rl_pw *pw, int kind, const char *target, c
 void rl_pw_stream_close(struct rl_stream *stream)
 {
 	pw_thread_loop_lock(stream->pw->loop);
+	spa_list_remove(&stream->link);
 	spa_hook_remove(&stream->listener);
 	pw_stream_destroy(stream->stream);
 	pw_thread_loop_unlock(stream->pw->loop);

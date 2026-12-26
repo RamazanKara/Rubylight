@@ -1,84 +1,15 @@
 //! The host's virtual sink on a PipeWire of the test's own: no device, no desktop sound.
 //! Skips, saying so, where PipeWire or WirePlumber is not installed.
 #![cfg(target_os = "linux")]
+mod pipewire;
 use rubylight_linux_io::{audio::Loopback, audio_route::Route};
-use std::{
-    path::Path,
-    process::{Child, Command, Stdio},
-    time::{Duration, Instant},
-};
-
-struct Server(Vec<Child>);
-impl Drop for Server {
-    fn drop(&mut self) {
-        for child in self.0.iter_mut().rev() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-/// PipeWire and a session manager without hardware, reached only through `directory`.
-fn serve(directory: &Path) -> Option<Server> {
-    // WirePlumber 0.4 (Ubuntu 24.04) uses Lua and otherwise requires logind and the
-    // desktop's portal. 0.5 reads the profile instead. Keep both off the real seat.
-    let configure = |name: &str, body: &str| {
-        let file = directory.join("wireplumber").join(name);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, body).unwrap();
-    };
-    configure(
-        "wireplumber.conf.d/80-no-hardware.conf",
-        "wireplumber.profiles = { main = { hardware.audio = disabled, hardware.bluetooth = disabled, \
-         hardware.video-capture = disabled, support.logind = disabled, support.reserve-device = disabled } }\n",
-    );
-    configure(
-        "main.lua.d/80-no-hardware.lua",
-        "alsa_monitor.enabled = false\nlibcamera_monitor.enabled = false\nv4l2_monitor.enabled = false\n\
-         default_access.properties['enable-flatpak-portal'] = false\n",
-    );
-    configure(
-        "bluetooth.lua.d/80-no-hardware.lua",
-        "bluez_monitor.enabled = false\nif bluez_midi_monitor then bluez_midi_monitor.enabled = false end\n",
-    );
-    let mut server = Server(Vec::new());
-    for program in ["pipewire", "wireplumber"] {
-        let child = Command::new(program)
-            .env("XDG_RUNTIME_DIR", directory)
-            .env("PIPEWIRE_RUNTIME_DIR", directory)
-            .env("XDG_CONFIG_HOME", directory)
-            .env("XDG_STATE_HOME", directory)
-            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
-            .env_remove("PIPEWIRE_REMOTE")
-            .env_remove("DISPLAY")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
-        match child {
-            Ok(child) => server.0.push(child),
-            Err(error) => {
-                eprintln!("not run: {program}: {error}");
-                return None;
-            }
-        }
-        let until = Instant::now() + Duration::from_secs(5);
-        while !directory.join("pipewire-0").exists() && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-    Some(server)
-}
+use std::time::{Duration, Instant};
 
 #[test]
 fn the_hosts_sink_delivers_one_packet_per_cycle() {
     let directory = tempfile::tempdir().unwrap();
     // SAFETY: the only test of this process, before it makes a thread that reads them.
-    unsafe {
-        std::env::set_var("XDG_RUNTIME_DIR", directory.path());
-        std::env::set_var("PIPEWIRE_RUNTIME_DIR", directory.path());
-        std::env::remove_var("PIPEWIRE_REMOTE");
-    }
-    let Some(_server) = serve(directory.path()) else {
+    let Some(_server) = (unsafe { pipewire::serve(directory.path()) }) else {
         return;
     };
     let config = butterpollo_config::config::Config::parse("").unwrap();

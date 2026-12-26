@@ -31,6 +31,7 @@ impl MicrophoneRoute {
         let mut users = USERS.lock().unwrap_or_else(PoisonError::into_inner);
         if *users == 0 {
             let connection = pw::connect()?;
+            session_manager(&connection)?;
             let pending = read(directory, JOURNAL);
             let journal = Journal {
                 configured: match &pending {

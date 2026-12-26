@@ -91,17 +91,32 @@ fn forget(directory: &Path, file: &str) -> Result<()> {
         _ => Ok(()),
     }
 }
+/// What the user chose can only be saved while somebody keeps it.
+fn session_manager(connection: &Connection) -> Result<()> {
+    ensure!(
+        connection.has_defaults(),
+        "PipeWire's session manager is not running"
+    );
+    Ok(())
+}
 /// Puts the default device back unless the user has chosen another one since.
 fn restore(directory: &Path, file: &str, source: bool) -> Result<()> {
     let Some(journal) = read(directory, file) else {
         return forget(directory, file);
     };
     let connection = pw::connect()?;
-    let configured = connection.default(if source {
-        pw::Default::ConfiguredSource
+    let (current, configured) = if source {
+        (pw::Default::Source, pw::Default::ConfiguredSource)
     } else {
-        pw::Default::ConfiguredSink
-    });
+        (pw::Default::Sink, pw::Default::ConfiguredSink)
+    };
+    let configured = connection.default(configured);
+    // A session manager that restarts takes both along and brings them back one after the other.
+    // Until then nothing says what the user chose, and the journal stays for the next look.
+    ensure!(
+        configured.is_some() || connection.default(current).is_some(),
+        "PipeWire's session manager has not named the default device yet"
+    );
     if configured.as_deref() == Some(&*journal.applied) {
         connection.set_default(source, journal.configured.as_deref())?;
     }
@@ -184,12 +199,21 @@ pub fn redirects_to_virtual_sink(directory: &Path, physical_endpoint_id: &str) -
     })
 }
 
+/// Whether the stream leaves the desktop's default device alone: when the PC plays along on it, or
+/// when the user wants the chosen output's sound and nothing else.
 fn desired_capture_only(config: &Config, host_audio: bool) -> bool {
-    host_audio || !config.boolean("stream_audio", true)
+    if !config.boolean("stream_audio", true) {
+        return true;
+    }
+    if config.get("audio_sink", "").is_empty() {
+        return host_audio;
+    }
+    config.boolean("audio_sink_capture_only", false)
+        && (host_audio || config.get("virtual_sink", "").is_empty())
 }
 fn desired_sink(config: &Config, host_audio: bool) -> &str {
     config.get(
-        if host_audio {
+        if host_audio || desired_capture_only(config, host_audio) {
             "audio_sink"
         } else {
             "virtual_sink"
@@ -309,7 +333,10 @@ impl Route {
         let id = NEXT_ROUTE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if let Some(active) = slot.as_mut() {
             ensure!(
-                active.directory == directory && active.capture_only == capture_only,
+                active.directory == directory
+                    && active.capture_only == capture_only
+                    && active.requested_sink == requested
+                    && active.host_audio == host_audio,
                 "another active session uses a different audio route"
             );
             // Before the game starts, or it plays on the PC until the stream asks for its sound.
@@ -323,14 +350,14 @@ impl Route {
         }
         let available = endpoints()?;
         let default = connection.default(pw::Default::Sink);
+        // Never another device instead: its sound may not be meant for the client. The stream
+        // sends silence, says why and asks again.
         let named = if requested.is_empty() {
             None
         } else {
-            find(&available, &requested).cloned()
+            let named = find(&available, &requested).cloned();
+            Some(named.with_context(|| format!("the audio device {requested} is not available"))?)
         };
-        if !requested.is_empty() && named.is_none() {
-            tracing::warn!(sink = %requested, "the configured audio device is not available");
-        }
         if capture_only {
             let sink = named
                 .map(|e| e.id)
@@ -350,6 +377,7 @@ impl Route {
             });
             return Ok(route(active, id));
         }
+        session_manager(&connection)?;
         let pending = read(directory, JOURNAL);
         let (sink, virtual_sink, own) = match named {
             Some(sink) => (sink.id, sink.virtual_sink, None),
@@ -398,7 +426,7 @@ impl Route {
     /// Makes the managed virtual speakers the default again when `keep_sink_default` is on and
     /// something else took their place; the new choice is what teardown restores.
     pub fn maintain_default(&self) -> Result<()> {
-        if self.capture_only || !self.keep_default {
+        if self.capture_only || self.host_audio || !self.keep_default {
             return Ok(());
         }
         let slot = active();
@@ -425,25 +453,21 @@ impl Route {
             return Ok(self.sink.clone());
         }
         let connection = pw::connect()?;
-        let nodes = connection.nodes();
-        if self.capture_only && self.requested_sink.is_empty() {
-            // The PC's own output is followed wherever the user moves it.
-            return connection
-                .default(pw::Default::Sink)
-                .context("no audio output is available");
-        }
-        if nodes
+        let present = connection
+            .nodes()
             .iter()
-            .any(|node| node.is_sink() && node.name == self.sink)
+            .any(|node| node.is_sink() && node.name == self.sink);
+        // Only what the PC plays on is followed. Virtual speakers and an output captured on its
+        // own are what the user chose, and are waited for.
+        let chosen = !self.host_audio || !self.requested_sink.is_empty();
+        if !chosen
+            && config.boolean("auto_capture_sink", true)
+            && let Some(default) = connection.default(pw::Default::Sink)
         {
-            return Ok(self.sink.clone());
+            return Ok(default);
         }
-        if config.boolean("auto_capture_sink", true) && !self.virtual_sink {
-            return connection
-                .default(pw::Default::Sink)
-                .context("no audio output is available");
-        }
-        bail!("the streaming audio device {} is gone", self.sink)
+        ensure!(present, "the streaming audio device {} is gone", self.sink);
+        Ok(self.sink.clone())
     }
     /// Gives the host's sink room for `channels` and returns the channels it now has: more when
     /// another stream on it needs them.

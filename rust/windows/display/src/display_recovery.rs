@@ -24,13 +24,13 @@ mod watcher;
 
 pub use dpi::{DpiBaseline, join_pending_restore, settle_scale, while_leasing};
 pub use hooks::{RecoveryHooks, initialize_with, set_hooks, wait_and_recover_with};
-pub(crate) use restore::restore_mode_needed;
 #[cfg(test)]
 use restore::{
-    ABSENT_EXPIRY_GRACE, expired_absent, restore_scale_needed, restored, restored_all,
+    ABSENT_EXPIRY_GRACE, expired_absent, restore_turned, restored, restored_all,
     retain_drifted_baseline,
 };
 use restore::{RecoverScope, recover, recover_with_scope};
+pub(crate) use restore::{restore_mode_needed, restore_scale_needed};
 pub use watcher::wait_and_recover;
 #[cfg(test)]
 use watcher::{KILLED_WATCH_EXIT_MS, stop_watch, wait_for_watch, watch_done};
@@ -424,14 +424,32 @@ fn change(id: &str, output: &str, update: impl FnOnce(&mut Entry)) -> Result<()>
     })
 }
 
-/// Claim an existing pending recovery entry for `id` in the live host so
-/// deferred `recover_pending()` passes do not revert settings a new stream
-/// adopted without issuing a new mutation.
-pub fn adopt(id: &str, output: &str) -> Result<()> {
+/// Take over the entry an earlier stream left for `id`, before a new stream changes the
+/// display: deferred `recover_pending()` passes leave it to that stream, and of what was
+/// `found` only what is `left` stays. A setting somebody changed since is theirs, and as
+/// an entry's original wins over a newer one, it would come back over that change.
+pub fn adopt(id: &str, output: &str, found: &Pending, left: &Pending) -> Result<()> {
     if PATH.get().is_none() {
         return Ok(());
     }
-    change(id, output, |_| {})
+    change(id, output, |e| forget_changed(e, found, left))
+}
+
+fn forget_changed(e: &mut Entry, found: &Pending, left: &Pending) {
+    if found.hdr != left.hdr {
+        e.hdr = None;
+    }
+    if found.mode != left.mode {
+        e.mode_rate = None;
+        e.mode_rate_requested = false;
+    }
+    if found.rotation != left.rotation {
+        e.rotation = None;
+    }
+    if found.scale.is_some() && left.scale.is_none() {
+        e.scale = None;
+        e.scale_requested = false;
+    }
 }
 
 /// Mark `id` as a Rubylight virtual display, so recovery expires its entry
@@ -716,20 +734,22 @@ pub fn reset() -> Result<()> {
 }
 
 /// What a kept entry holds for a display, which was away when a stream
-/// ended and still has what that stream applied: the original values, and
-/// for the mode also the one applied.
+/// ended: of each setting the original value and the one that stream
+/// applied, which tells whether somebody changed it since.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Pending {
-    pub hdr: Option<bool>,
-    /// (original, applied) width, height and refresh in millihertz.
+    pub hdr: Option<(bool, bool)>,
+    /// Width, height and refresh in millihertz.
     pub mode: Option<(Mode, Mode)>,
     /// Whether `mode`'s applied value was recorded before `set_mode_rate` finished.
     pub mode_requested: bool,
-    pub profile: Option<Option<String>>,
-    /// The original `DISPLAYCONFIG_ROTATION`.
-    pub rotation: Option<u32>,
-    /// The original Windows scale, in percent.
-    pub scale: Option<u32>,
+    pub profile: Option<(Option<String>, String)>,
+    /// `DISPLAYCONFIG_ROTATION`s.
+    pub rotation: Option<(u32, u32)>,
+    /// Windows scales, in percent.
+    pub scale: Option<(u32, u32)>,
+    /// Whether `scale`'s applied value was recorded before the scale was set.
+    pub scale_requested: bool,
 }
 
 /// What an earlier stream left to restore on a display. A stream that takes
@@ -754,15 +774,16 @@ pub(crate) fn pending_in(path: &Path, id: &str) -> Result<Pending> {
         .entries
         .get(id)
         .map(|entry| Pending {
-            hdr: entry.hdr.map(|(original, _)| original),
+            hdr: entry.hdr,
             mode: entry.mode_rate,
             mode_requested: entry.mode_rate_requested,
             profile: entry
                 .profile
                 .as_ref()
-                .map(|(original, ..)| original.clone()),
-            rotation: entry.rotation.map(|(original, _)| original),
-            scale: entry.scale.map(|(original, _)| original),
+                .map(|(original, applied, _)| (original.clone(), applied.clone())),
+            rotation: entry.rotation,
+            scale: entry.scale,
+            scale_requested: entry.scale_requested,
         })
         .unwrap_or_default())
 }
@@ -847,6 +868,8 @@ pub fn release_position(id: &str) -> Result<()> {
     Ok(())
 }
 
+/// `before` is the profile to put back: [`crate::hdr_profile`] tells one an earlier
+/// stream left on the display from one somebody chose since.
 pub fn profile(
     id: &str,
     output: &str,
@@ -859,11 +882,7 @@ pub fn profile(
         entry.output = output.into();
         entry.profile_stale = Some(false);
         entry.absent_since_unix_ms = None;
-        let original = entry
-            .profile
-            .take()
-            .map_or(before, |(original, ..)| original);
-        entry.profile = Some((original, applied.into(), system));
+        entry.profile = Some((before, applied.into(), system));
     })
 }
 
@@ -882,11 +901,7 @@ pub fn defer_profile(
         entry.output = output.into();
         entry.profile_stale = Some(true);
         entry.absent_since_unix_ms = None;
-        let original = entry
-            .profile
-            .take()
-            .map_or(before, |(original, ..)| original);
-        entry.profile = Some((original, applied.into(), system));
+        entry.profile = Some((before, applied.into(), system));
     })
 }
 

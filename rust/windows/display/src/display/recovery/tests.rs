@@ -76,7 +76,7 @@ fn a_pending_original_comes_back_rather_than_being_cleared() -> Result<()> {
         &mut settings,
         &monitor("tv", 1, true),
         Some(true),
-        pending.hdr,
+        leftovers(&pending, true).hdr,
         |_, _| panic!("nothing to journal"),
         unchanged,
     )?;
@@ -150,7 +150,7 @@ fn a_stream_that_changes_a_setting_restores_the_pending_original() -> Result<()>
         &mut settings,
         &monitor("tv", 1, true),
         Some(false),
-        Some(false),
+        Some((false, true)),
         |before, applied| {
             journaled = Some((before, applied));
             Ok(())
@@ -163,11 +163,191 @@ fn a_stream_that_changes_a_setting_restores_the_pending_original() -> Result<()>
     assert_eq!((journaled, set), (Some((true, false)), Some(false)));
     let (_, previous, applied) = settings.color.unwrap();
     assert_eq!((previous, applied), (false, false));
-    // Left as it is: the original wins, unless the display has it.
-    assert_eq!(adopt(Some(false), true), Some((false, true)));
-    assert_eq!(adopt(Some(false), false), None);
-    assert_eq!(adopt(None, true), None);
     Ok(())
+}
+/// [`still_left`] of a display with only an HDR entry.
+fn leftovers(found: &Pending, hdr: bool) -> Pending {
+    still_left(
+        found,
+        hdr,
+        || panic!("no mode recorded"),
+        || panic!("no rotation recorded"),
+        || panic!("no scale recorded"),
+    )
+}
+#[test]
+fn what_somebody_changed_since_an_earlier_stream_is_theirs() {
+    let (desk, stream) = ((2560, 1440, 60000), (1920, 1080, 120000));
+    let found = Pending {
+        hdr: Some((false, true)),
+        mode: Some((desk, stream)),
+        rotation: Some((1, 2)),
+        scale: Some((100, 125)),
+        ..Default::default()
+    };
+    let on_return = |hdr, mode, rotation, scale| {
+        still_left(&found, hdr, || Ok(mode), || Ok(rotation), || Ok(scale))
+    };
+    // As the stream left them, the mode in the shape the display has since it turned.
+    assert_eq!(on_return(true, (1080, 1920, 120000), 2, 125), found);
+    // 150 % and 270° were set by hand, HDR turned off and another resolution chosen.
+    assert_eq!(
+        on_return(false, (3840, 2160, 60000), 4, 150),
+        Pending::default()
+    );
+    // Each on its own.
+    let left = on_return(true, (1080, 1920, 120000), 2, 150);
+    assert_eq!(
+        left,
+        Pending {
+            scale: None,
+            ..found.clone()
+        }
+    );
+    // Not readable for the moment: the end of the stream compares it again.
+    let busy = || bail!("busy");
+    let unread = still_left(&found, true, || bail!("busy"), busy, busy);
+    assert_eq!(unread, found);
+    // An entry that names no change has nothing to put back.
+    let none = Pending {
+        hdr: Some((false, false)),
+        ..Default::default()
+    };
+    assert_eq!(leftovers(&none, true), Pending::default());
+    assert_eq!(leftovers(&none, false), Pending::default());
+    // Cut off inside the apply, Windows may have landed on a scale of its own.
+    let cut_off = Pending {
+        scale: Some((100, 225)),
+        scale_requested: true,
+        ..Default::default()
+    };
+    let left = still_left(
+        &cut_off,
+        false,
+        || panic!("no mode recorded"),
+        || panic!("no rotation recorded"),
+        || Ok(200),
+    );
+    assert_eq!(left.scale, Some((100, 200)));
+}
+#[test]
+fn a_mode_is_recorded_in_the_shape_from_before_the_turn() {
+    let portrait = (1080, 1920, 60000);
+    for (turn, recorded) in [
+        (None, portrait),
+        (Some((1, 2)), (1920, 1080, 60000)),
+        (Some((4, 1)), (1920, 1080, 60000)),
+        (Some((1, 3)), portrait),
+    ] {
+        assert_eq!(before_turn(portrait, turn), recorded, "{turn:?}");
+    }
+}
+/// HDR is switched on in Windows, and a fullscreen SDR game holds it back.
+fn held_back(id: &str) -> Monitor {
+    let mut display = monitor(id, 1, false);
+    display.hdr_requested = true;
+    display
+}
+#[test]
+fn hdr_a_fullscreen_game_holds_back_stays_the_persons() {
+    for taken in [true, false] {
+        let set = |_: &Monitor, enabled: bool| -> Result<()> {
+            assert!(enabled);
+            if taken { Ok(()) } else { bail!("timed out") }
+        };
+        // Nothing journaled, so there is nothing to replay after a crash either.
+        let no_journal = |_, _| -> Result<()> { panic!("not the stream's change") };
+        let mut at_start = Settings {
+            users: 1,
+            ..Default::default()
+        };
+        let started = lease_hdr(
+            &mut at_start,
+            &held_back("tv"),
+            Some(true),
+            None,
+            no_journal,
+            set,
+        );
+        assert_eq!(started.unwrap(), taken);
+        let mut live = Settings {
+            users: 1,
+            ..Default::default()
+        };
+        let switched = switch_hdr(&mut live, &held_back("tv"), Some(true), no_journal, set);
+        assert_eq!(switched.is_ok(), taken);
+        for settings in [at_start, live] {
+            for now in [held_back("tv"), monitor("tv", 1, true)] {
+                assert!(restore_settings(
+                    &settings,
+                    "tv",
+                    "TV",
+                    false,
+                    Some(&[now]),
+                    |_, _| panic!("the person's HDR was changed"),
+                    |_, _| panic!("no mode recorded"),
+                    |_, _| panic!("no rotation recorded"),
+                    |_, _| panic!("no scale recorded"),
+                ));
+            }
+        }
+    }
+    // A stream that wants SDR turns it off, and its end back on.
+    let mut settings = Settings {
+        users: 1,
+        ..Default::default()
+    };
+    let shown = monitor("tv", 1, true);
+    lease_hdr(
+        &mut settings,
+        &shown,
+        Some(false),
+        None,
+        |_, _| Ok(()),
+        |_, _| Ok(()),
+    )
+    .unwrap();
+    let (_, previous, applied) = settings.color.unwrap();
+    assert_eq!((previous, applied), (true, false));
+}
+#[test]
+fn an_earlier_streams_hdr_is_taken_back_although_a_fullscreen_game_holds_it_back() {
+    let found = Pending {
+        hdr: Some((false, true)),
+        ..Default::default()
+    };
+    for requested in [None, Some(false), Some(true)] {
+        let mut settings = Settings {
+            users: 1,
+            ..Default::default()
+        };
+        let display = held_back("tv");
+        let left = leftovers(&found, hdr_switch(&display));
+        lease_hdr(
+            &mut settings,
+            &display,
+            requested,
+            left.hdr,
+            |_, _| Ok(()),
+            |_, _| Ok(()),
+        )
+        .unwrap();
+        let (_, previous, applied) = settings.color.expect("the earlier stream's change");
+        assert_eq!((previous, applied), (false, true), "{requested:?}");
+    }
+}
+#[test]
+fn a_saved_layout_keeps_hdr_a_fullscreen_game_holds_back() {
+    let displays = [
+        held_back("tv"),
+        monitor("desk", 1, false),
+        monitor("side", 1, true),
+    ];
+    let saved = snapshot::hdr_switches(&displays);
+    assert_eq!(
+        (saved["tv"], saved["desk"], saved["side"]),
+        (true, false, true)
+    );
 }
 /// The launch failed with "HDR transition timed out" instead of streaming in SDR.
 #[test]
@@ -321,7 +501,7 @@ fn a_displays_sole_stream_turns_and_scales_it_and_teardown_turns_it_back_first()
     ))?);
     assert_eq!(kept, None);
     // An original an earlier stream left pending wins over the current value.
-    let mut adopted = adopt(Some(1), 4);
+    let mut adopted = Some((1, 4));
     assert!(lease_setting(
         1,
         &mut adopted,

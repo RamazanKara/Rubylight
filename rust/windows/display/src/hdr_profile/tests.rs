@@ -367,13 +367,43 @@ fn mhc2_peak_reads_calibration_and_rejects_truncated_or_negative_tags() {
 }
 #[test]
 fn a_pending_original_profile_wins_over_the_one_left_on_the_display() {
-    let left = Some("hdr.icm".to_string());
-    assert_eq!(previous_profile(Some(None), left.clone()), None);
+    let entry = |original: Option<&str>| Some((original.map(str::to_owned), "hdr.icm".to_owned()));
+    for original in [None, Some("calibrated.icm")] {
+        assert_eq!(
+            still_left(entry(original), Some("HDR.icm")),
+            entry(original)
+        );
+        // Another one, or none, was chosen on the PC since: that one is put back.
+        assert_eq!(still_left(entry(original), Some("mine.icm")), None);
+        assert_eq!(still_left(entry(original), None), None);
+    }
+    assert_eq!(still_left(None, Some("hdr.icm")), None);
+}
+#[test]
+fn a_profile_chosen_since_an_earlier_stream_comes_back_after_the_next() {
+    let display = monitor("tv", false);
+    let fake = Fake::default().with(&display, true, "mine.icm");
+    let journal = RefCell::new(None);
+    let mut held = None;
+    acquire_state(
+        &mut held,
+        &display,
+        "stream.icm".into(),
+        true,
+        || Ok(&fake),
+        |before, applied| {
+            *journal.borrow_mut() = Some((before, applied.to_owned()));
+            Ok(())
+        },
+        || Some((Some("old.icm".into()), "earlier-stream.icm".into())),
+        || Ok(()),
+    )
+    .unwrap();
+    assert_eq!(held.unwrap().previous.as_deref(), Some("mine.icm"));
     assert_eq!(
-        previous_profile(Some(Some("calibrated.icm".into())), left.clone()),
-        Some("calibrated.icm".into())
+        journal.into_inner(),
+        Some((Some("mine.icm".to_owned()), "stream.icm".to_owned()))
     );
-    assert_eq!(previous_profile(None, left.clone()), left);
 }
 #[test]
 fn installed_profile_selection_cannot_escape_the_color_directory() {
@@ -418,7 +448,7 @@ fn a_refused_acquire_keeps_a_pending_crash_recovery_journal_entry() {
             *entry = Some((original, applied.to_owned()));
             Ok(())
         },
-        || journal.borrow().as_ref().map(|(orig, _)| orig.clone()),
+        || journal.borrow().clone(),
         || {
             *journal.borrow_mut() = None;
             Ok(())
@@ -449,7 +479,7 @@ fn a_refused_acquire_keeps_a_pending_crash_recovery_journal_entry() {
             *entry = Some((original, applied.to_owned()));
             Ok(())
         },
-        || journal.borrow().as_ref().map(|(orig, _)| orig.clone()),
+        || journal.borrow().clone(),
         || {
             *journal.borrow_mut() = None;
             Ok(())
@@ -622,7 +652,7 @@ mod w24_tests {
                 *recorded.borrow_mut() = Some((before, applied.to_owned()));
                 Ok(())
             },
-            || Some(Some("orig.icm".into())),
+            || Some((Some("orig.icm".into()), "crashed-cal.icm".into())),
             || Ok(()),
         )
         .unwrap();

@@ -7,8 +7,8 @@ use super::super::virtual_display::{
 };
 use super::super::*;
 use super::{
-    Plan, SETTINGS, adopt, choose, lease_hdr, lease_setting, plan, restore_mode_rate_with,
-    restore_settings, rotation, set_rotation,
+    Pending, Plan, SETTINGS, before_turn, choose, hdr_switch, lease_hdr, lease_setting, plan,
+    restore_mode_rate_with, restore_settings, rotation, set_rotation, still_left,
 };
 
 /// The driver's view of a virtual display while a stream waits for its first
@@ -193,26 +193,52 @@ impl Guard {
         };
         let result = (|| -> Result<bool> {
             let settings = &mut commit.local;
+            let current_mode = || -> Result<_> {
+                let now = mode(&guard.output)?;
+                let rate = Topology::query()?.refresh(&guard.identity)?;
+                Ok((now.dmPelsWidth, now.dmPelsHeight, rate.0))
+            };
             // The first user takes over what an earlier stream left pending
             // on this display, so that its original values come back.
-            let pending = if settings.users == 1 {
+            let found = if settings.users == 1 {
                 crate::display_recovery::pending(&guard.identity)
             } else {
                 Default::default()
             };
-            let mut journaled = false;
-            let mut adopted = false;
+            let found = if guard.virtual_display.is_some() {
+                // Its mode and scale entries are this stream's own by now.
+                Pending {
+                    hdr: found.hdr,
+                    ..Default::default()
+                }
+            } else {
+                Pending {
+                    profile: None,
+                    ..found
+                }
+            };
+            let left = still_left(
+                &found,
+                hdr_switch(&chosen),
+                current_mode,
+                || rotation(&guard.identity),
+                || dpi_scale(&chosen),
+            );
+            if found != Pending::default() {
+                crate::display_recovery::adopt(&guard.identity, &guard.output, &found, &left)?;
+            }
             if (physical_resolution.is_some() || physical_refresh.is_some())
                 && guard.virtual_display.is_none()
             {
-                let previous = mode(&guard.output)?;
-                let previous_rate = Topology::query()?.refresh(&guard.identity)?;
-                let current = (previous.dmPelsWidth, previous.dmPelsHeight, previous_rate.0);
+                let current = current_mode()?;
                 let supported = supported_modes(&guard.output);
                 let requested = if supported.is_empty() {
-                    let (width, height) = physical_resolution
-                        .unwrap_or((previous.dmPelsWidth, previous.dmPelsHeight));
-                    (width, height, physical_refresh.unwrap_or(previous_rate).0)
+                    let (width, height) = physical_resolution.unwrap_or((current.0, current.1));
+                    (
+                        width,
+                        height,
+                        physical_refresh.map_or(current.2, |rate| rate.0),
+                    )
                 } else {
                     butterpollo_media_policy::display_policy::physical_mode(
                         &supported,
@@ -245,15 +271,16 @@ impl Guard {
                         );
                     }
                 } else {
-                    let original = pending.mode.map_or(current, |(original, _)| original);
-                    journaled = true;
+                    // A display an earlier stream left turned is turned back before its mode.
+                    let upright = |mode| before_turn(mode, left.rotation);
+                    let original = left.mode.map_or(upright(current), |(original, _)| original);
                     crate::display_recovery::mode_rate_requested(
                         &guard.identity,
                         &guard.output,
-                        current,
-                        requested,
+                        original,
+                        upright(requested),
                     )?;
-                    settings.mode = Some((original, requested));
+                    settings.mode = Some((original, upright(requested)));
                     settings.mode_requested = true;
                     let applied = Topology::set_mode_rate(
                         &guard.output,
@@ -265,16 +292,14 @@ impl Guard {
                     // was refused: a TV can take the resolution and keep
                     // its old rate, and teardown restores only the mode
                     // it finds recorded.
-                    let actual = mode(&guard.output)?;
-                    let actual_rate = Topology::query()?.refresh(&guard.identity)?;
-                    let actual_mode = (actual.dmPelsWidth, actual.dmPelsHeight, actual_rate.0);
+                    let actual_mode = current_mode()?;
                     crate::display_recovery::mode_rate(
                         &guard.identity,
                         &guard.output,
-                        current,
-                        actual_mode,
+                        original,
+                        upright(actual_mode),
                     )?;
-                    settings.mode = Some((original, actual_mode));
+                    settings.mode = Some((original, upright(actual_mode)));
                     settings.mode_requested = false;
                     if let Err(error) = applied {
                         // A physical monitor that only exposes nominal 60.00/120.00 Hz
@@ -301,40 +326,18 @@ impl Guard {
             // A stream that leaves the mode as it is, or requests none, takes
             // the earlier stream's change over: its end restores the original
             // if the display still has that change, as recovery would.
-            if settings.mode.is_none() && guard.virtual_display.is_none() {
-                settings.mode = pending
-                    .mode
-                    .filter(|(original, applied)| original != applied);
-                if settings.mode.is_some() {
-                    settings.mode_requested = pending.mode_requested;
-                    adopted = true;
-                }
+            if settings.mode.is_none() && left.mode.is_some() {
+                settings.mode = left.mode;
+                settings.mode_requested = left.mode_requested;
             }
-            // The same for a rotation and a scale an earlier stream left: the
-            // display is read only when one is pending.
-            if guard.virtual_display.is_none() {
-                if settings.rotation.is_none()
-                    && let Some(original) = pending.rotation
-                {
-                    settings.rotation = adopt(Some(original), rotation(&guard.identity)?);
-                    adopted |= settings.rotation.is_some();
-                }
-                if settings.scale.is_none()
-                    && let Some(original) = pending.scale
-                {
-                    settings.scale = adopt(Some(original), dpi_scale(&chosen)?);
-                    adopted |= settings.scale.is_some();
-                }
-            }
-            let mut hdr_journaled = false;
+            settings.rotation = settings.rotation.or(left.rotation);
+            settings.scale = settings.scale.or(left.scale);
             let hdr_taken = lease_hdr(
                 settings,
                 &chosen,
                 effective_hdr,
-                pending.hdr,
+                left.hdr,
                 |before, applied| {
-                    hdr_journaled = true;
-                    journaled = true;
                     crate::display_recovery::hdr(&guard.identity, &guard.output, before, applied)?;
                     if guard.virtual_display.is_some() {
                         crate::display_recovery::mark_virtual(&guard.identity)?;
@@ -343,12 +346,6 @@ impl Guard {
                 },
                 |m, enabled| change_hdr(guard.virtual_display.as_ref(), m, enabled),
             )?;
-            if !hdr_journaled && pending.hdr.is_some() && settings.color.is_some() {
-                adopted = true;
-            }
-            if adopted && !journaled {
-                crate::display_recovery::adopt(&guard.identity, &guard.output)?;
-            }
             Ok(hdr_taken)
         })();
         drop(commit);
@@ -859,15 +856,16 @@ fn restore_recovered(
             }
         }
         if chosen.hdr_enabled != hdr {
-            crate::display_recovery::hdr(identity, &chosen.display_name, chosen.hdr_enabled, hdr)?;
-            crate::display_recovery::mark_virtual(identity)?;
-            {
+            let on = hdr_switch(&chosen);
+            if on != hdr {
+                crate::display_recovery::hdr(identity, &chosen.display_name, on, hdr)?;
+                crate::display_recovery::mark_virtual(identity)?;
                 let mut settings = crate::lock_unpoisoned(&SETTINGS);
                 let state = settings
                     .get_mut(identity)
                     .context("recovered display has no settings lease")?;
                 if state.color.is_none() {
-                    state.color = Some((chosen.clone(), chosen.hdr_enabled, hdr));
+                    state.color = Some((chosen.clone(), on, hdr));
                 }
             }
             display.set_hdr(&chosen, hdr)?;

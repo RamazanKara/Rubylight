@@ -1,7 +1,15 @@
 //! Display topology snapshot capture, serialization, and restoration.
 
+use super::super::hdr::hdr_switch;
 use super::super::*;
 
+/// Each display's HDR as the person set it, also while a fullscreen SDR game holds it back.
+pub(super) fn hdr_switches(monitors: &[Monitor]) -> std::collections::BTreeMap<String, bool> {
+    monitors
+        .iter()
+        .map(|m| (m.device_id.clone(), hdr_switch(m)))
+        .collect()
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Snapshot {
     pub version: u32,
@@ -156,10 +164,7 @@ impl Snapshot {
         Ok(Self {
             version: 1,
             nodes: topology.nodes_of(monitors.clone())?,
-            hdr: monitors
-                .iter()
-                .map(|m| (m.device_id.clone(), m.hdr_enabled))
-                .collect(),
+            hdr: hdr_switches(&monitors),
             rotation: topology.rotations_of(&monitors),
             sources: monitors
                 .iter()
@@ -298,7 +303,10 @@ impl Snapshot {
             ) {
                 mode_failures.insert(n.device_id.clone());
             }
-            if let Some(enabled) = self.hdr.get(&n.device_id) {
+            // A switch that is on already needs no wait for HDR a fullscreen game holds back.
+            if let Some(enabled) = self.hdr.get(&n.device_id)
+                && *enabled != hdr_switch(m)
+            {
                 step(&format!("HDR {enabled}"), set_hdr(m, *enabled));
             }
             if let Some(percent) = saved_scale {

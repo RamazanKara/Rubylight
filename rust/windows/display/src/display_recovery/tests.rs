@@ -387,6 +387,109 @@ fn completed_journal_wakes_watcher_while_host_is_alive() -> Result<()> {
     Ok(())
 }
 #[test]
+fn a_display_that_cannot_be_turned_back_yet_keeps_the_desktops_mode() {
+    let (desk, stream) = ((2560, 1440, 60000), (1920, 1080, 120000));
+    let entry = Entry {
+        mode: Some(((2560, 1440, 60), (1920, 1080, 120))),
+        mode_rate: Some((desk, stream)),
+        rotation: Some((1, 2)),
+        scale: Some((100, 150)),
+        ..Default::default()
+    };
+    // The host crashed with the display in portrait, and Windows refuses the first turn back.
+    let mut pending = entry.display_settings();
+    let mut failed = Vec::new();
+    restore_turned(
+        &entry,
+        &mut pending,
+        |_, _| bail!("busy"),
+        |_, _| panic!("read in the turned shape"),
+        |_, _| panic!("read in the turned shape"),
+        |setting, result| {
+            if result.is_err() {
+                failed.push(setting.to_owned());
+            }
+        },
+    );
+    assert_eq!(failed, ["rotation"]);
+    assert_eq!(pending.rotation, entry.rotation);
+    assert_eq!(
+        (pending.mode, pending.mode_rate),
+        (entry.mode, entry.mode_rate)
+    );
+    // The next pass turns it back, and then its resolution and refresh.
+    let entry: Entry = serde_json::from_slice(&serde_json::to_vec(&pending).unwrap()).unwrap();
+    let mut pending = entry.display_settings();
+    let mut set = Vec::new();
+    restore_turned(
+        &entry,
+        &mut pending,
+        |previous, _| {
+            assert_eq!(previous, 1);
+            Ok(())
+        },
+        |_, _| Ok(()),
+        |previous, applied| {
+            // Upright again, the display shows what the stream set.
+            if restore_mode_needed(false, stream, applied, previous) {
+                set.push(previous);
+            }
+            Ok(())
+        },
+        |_, result| result.unwrap(),
+    );
+    assert_eq!(set, [desk]);
+    assert!(pending.rotation.is_none() && pending.mode.is_none() && pending.mode_rate.is_none());
+    assert_eq!(pending.scale, entry.scale, "not its to restore");
+}
+#[test]
+fn a_setting_somebody_changed_since_leaves_the_entry_when_a_stream_takes_it_over() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("display-recovery.json");
+    let entry = Entry {
+        output: r"\\.\DISPLAY2".into(),
+        hdr: Some((false, true)),
+        mode_rate: Some(((3840, 2160, 60000), (1920, 1080, 120000))),
+        mode_rate_requested: true,
+        rotation: Some((1, 2)),
+        scale: Some((100, 125)),
+        scale_requested: true,
+        profile: Some((None, "hdr.icm".into(), false)),
+        ..Default::default()
+    };
+    let journal = Journal {
+        entries: BTreeMap::from([("tv".into(), entry.clone())]),
+        ..Default::default()
+    };
+    butterpollo_session::state::write_json(&path, &journal)?;
+    let found = pending_in(&path, "tv")?;
+    // Taken over whole, it stays as it is; Windows' own landed scale is no change.
+    let mut kept = entry.clone();
+    let landed = Pending {
+        scale: Some((100, 150)),
+        ..found.clone()
+    };
+    forget_changed(&mut kept, &found, &landed);
+    assert_eq!(serde_json::to_value(&kept)?, serde_json::to_value(&entry)?);
+    // 150 % and 270° by hand: a crash of the next stream must not bring 100 % and 0° back.
+    let left = Pending {
+        rotation: None,
+        scale: None,
+        ..found.clone()
+    };
+    forget_changed(&mut kept, &found, &left);
+    assert!(kept.rotation.is_none() && kept.scale.is_none() && !kept.scale_requested);
+    assert_eq!((kept.hdr, kept.mode_rate), (entry.hdr, entry.mode_rate));
+    assert!(kept.mode_rate_requested);
+    forget_changed(&mut kept, &found, &Pending::default());
+    assert!(!kept.guard_pending() && !kept.mode_rate_requested);
+    assert!(
+        kept.profile.is_some(),
+        "the colour profile has its own lease"
+    );
+    Ok(())
+}
+#[test]
 fn a_kept_entry_gives_its_originals_until_released() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("display-recovery.json");
@@ -409,12 +512,13 @@ fn a_kept_entry_gives_its_originals_until_released() -> Result<()> {
     assert_eq!(
         pending_in(&path, "tv")?,
         Pending {
-            hdr: Some(false),
+            hdr: Some((false, true)),
             mode: Some(((3840, 2160, 60000), (1920, 1080, 120000))),
             mode_requested: false,
-            profile: Some(None),
-            rotation: Some(1),
-            scale: Some(100),
+            profile: Some((None, "hdr.icm".into())),
+            rotation: Some((1, 2)),
+            scale: Some((100, 150)),
+            scale_requested: false,
         }
     );
     assert_eq!(pending_in(&path, "monitor")?, Pending::default());
@@ -423,7 +527,7 @@ fn a_kept_entry_gives_its_originals_until_released() -> Result<()> {
     assert_eq!(
         pending_in(&path, "tv")?,
         Pending {
-            profile: Some(None),
+            profile: Some((None, "hdr.icm".into())),
             ..Default::default()
         }
     );
@@ -716,7 +820,10 @@ fn releasing_a_display_clears_its_requested_scale() {
         },
     );
     butterpollo_session::state::write_json(&path, &journal).unwrap();
-    assert_eq!(pending_in(&path, "primary").unwrap().scale, Some(150));
+    assert_eq!(
+        pending_in(&path, "primary").unwrap().scale,
+        Some((150, 100))
+    );
     release_in(&path, "primary").unwrap();
     let journal: Journal = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert!(journal.entries.is_empty());

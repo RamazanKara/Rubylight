@@ -256,7 +256,12 @@ fn power_blocking(
         serde_json::json!({"device": h.webhook_device(&client.uuid)}),
     );
     let backend = h.power.backend();
-    match backend.power_off(action) {
+    let result = if matches!(action, Action::Hibernate) {
+        h.wake.explicit_sleep(|| backend.power_off(action))
+    } else {
+        backend.power_off(action)
+    };
+    match result {
         Ok(()) => {
             let native = backend.native();
             tracing::warn!(what, client = name, %peer, native, "power: Windows took the request");

@@ -443,7 +443,7 @@ fn sleep_blocking(
         tracing::warn!(client, %peer, busy, "Sleep PC: the PC got busy before the suspend; not sleeping");
         return;
     }
-    match backend.suspend() {
+    match h.wake.explicit_sleep(|| backend.suspend()) {
         Ok(()) => tracing::warn!(client, %peer, "Sleep PC suspend call returned"),
         Err(error) => {
             tracing::warn!(client, %peer, error = %format!("{error:#}"), "Sleep PC failed")

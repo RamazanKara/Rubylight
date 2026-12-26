@@ -133,7 +133,7 @@ impl CursorPolicyCache {
         // Trackpad mode (`client_cursor == false`) must keep the OS cursor composited in WGC
         // even if `wgc_cursor_capture = false`, unless Nucleus explicitly owns cursor hiding.
         let wgc_cursor_capture =
-            (!self.client_cursor_active && self.nucleus_is_none) || self.config_wgc_cursor_capture;
+            self.nucleus_is_none && (!self.client_cursor_active || self.config_wgc_cursor_capture);
         CursorPolicy {
             idd_hardware_cursor,
             wgc_cursor_capture,
@@ -1119,6 +1119,13 @@ mod tests {
         );
         assert_eq!(cache.refresh(&session, &config, 0), None);
 
+        for client in [false, true] {
+            cache.nucleus_is_none = false;
+            cache.client_cursor_active = client;
+            cache.config_wgc_cursor_capture = true;
+            assert!(!cache.desired().wgc_cursor_capture);
+        }
+        let mut cache = CursorPolicyCache::new(&session, &config, 0);
         // Live client-cursor state changes the desired WGC compositing policy.
         let enable = CursorShapeRequest {
             enabled: true,

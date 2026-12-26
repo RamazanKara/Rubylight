@@ -85,13 +85,36 @@ fn rings_that_keep_failing_before_a_frame_send_the_monitor_to_wgc() {
         driver_pid: 40,
         adapter: (7, 0),
     };
+    let start = Instant::now();
+    for early in [false, true] {
+        let mut rings = Failures::default();
+        if early {
+            rings.failed(scope, start, start + FENCE_HANDOFF_TIMEOUT);
+        }
+        let since = rings.since(
+            scope,
+            if early {
+                start + Duration::from_secs(3)
+            } else {
+                start
+            },
+        );
+        assert_eq!(since, start);
+        let expired = since + FIRST_FRAME_TIMEOUT;
+        rings.failed(scope, since, expired);
+        assert!(rings.excluded(scope).is_some());
+        assert!(expired + Duration::from_secs(2) < start + Duration::from_secs(10));
+    }
     let other_gpu = FenceScope {
         adapter: (8, 0),
         ..scope
     };
-    assert_eq!(failures.failed(scope), 1);
+    assert_eq!(failures.failed(scope, Instant::now(), Instant::now()), 1);
     assert_eq!(failures.excluded(scope), None, "the first failure retries");
-    assert_eq!(failures.failed(scope), FAILURES_BEFORE_WGC);
+    assert_eq!(
+        failures.failed(scope, Instant::now(), Instant::now()),
+        FAILURES_BEFORE_WGC
+    );
     assert_eq!(failures.excluded(scope), Some(FAILURES_BEFORE_WGC));
     let other_monitor = FenceScope {
         session: 2,
@@ -100,9 +123,12 @@ fn rings_that_keep_failing_before_a_frame_send_the_monitor_to_wgc() {
     assert_eq!(failures.excluded(other_monitor), None, "another monitor");
     assert_eq!(failures.excluded(other_gpu), None, "another GPU retries");
     // Failing on another GPU starts the count again.
-    assert_eq!(failures.failed(other_gpu), 1);
+    assert_eq!(
+        failures.failed(other_gpu, Instant::now(), Instant::now()),
+        1
+    );
     assert_eq!(failures.excluded(scope), None);
-    failures.failed(other_gpu);
+    failures.failed(other_gpu, Instant::now(), Instant::now());
     assert!(failures.excluded(other_gpu).is_some());
     failures.delivered(1);
     assert_eq!(
@@ -123,7 +149,7 @@ fn a_recreated_display_or_restarted_driver_gets_its_frame_ring_back() {
         adapter: (7, 0),
     };
     for _ in 0..FAILURES_BEFORE_WGC {
-        failures.failed(scope);
+        failures.failed(scope, Instant::now(), Instant::now());
     }
     assert!(failures.excluded(scope).is_some(), "reopening keeps WGC");
     for fresh in [
@@ -139,7 +165,7 @@ fn a_recreated_display_or_restarted_driver_gets_its_frame_ring_back() {
         assert_eq!(failures.excluded(fresh), None);
         // A failure there counts from one.
         let mut again = Failures(failures.0.clone());
-        assert_eq!(again.failed(fresh), 1);
+        assert_eq!(again.failed(fresh, Instant::now(), Instant::now()), 1);
         assert_eq!(again.excluded(scope), None);
     }
 }

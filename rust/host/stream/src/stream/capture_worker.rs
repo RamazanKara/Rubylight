@@ -46,6 +46,11 @@ pub(super) fn finish_worker(worker: thread::JoinHandle<()>, name: &str) {
     }
 }
 
+// A failed DDX open can leave WGC running. It still used this game's attempt.
+fn fullscreen_attempt_ended(tried: &mut bool, away: Duration) -> bool {
+    away >= butterpollo_media_policy::capture_policy::FULLSCREEN_EXIT && std::mem::take(tried)
+}
+
 /// Keep a lost capture alive until every consumer of its latest frame has
 /// released its encoder and images ([`Latest::consumers_released`]), then
 /// return it for the caller to drop before a replacement is opened. A consumer
@@ -711,8 +716,8 @@ impl Media {
                             );
                         }
                         let return_to_wgc = return_to_wgc || retry_wgc;
-                        let exit_duplication_to_wgc = if switched_to_duplication
-                            && current_backend == "ddx"
+                        let exit_duplication_to_wgc = if duplication_tried
+                            && matches!(current_backend, "ddx" | "wgc")
                             && !matches!(kind.as_str(), "ddx" | "dxgi")
                             && fullscreen_probe_due(now, &mut exit_probe)
                         {
@@ -728,15 +733,12 @@ impl Media {
                                     != butterpollo_media_policy::capture_policy::InFront::Covering
                             {
                                 let since = *fullscreen_exited_since.get_or_insert(now);
-                                butterpollo_media_policy::capture_policy::return_to_wgc_from_duplication(
-                                    switched_to_duplication,
-                                    current_backend,
-                                    &kind,
-                                    exclusive,
-                                    in_front,
-                                    now.saturating_duration_since(since),
-                                    false,
-                                )
+                                if fullscreen_attempt_ended(&mut duplication_tried, now.saturating_duration_since(since)) {
+                                    fullscreen_exited_since = None;
+                                    switched_to_duplication && current_backend == "ddx"
+                                } else {
+                                    false
+                                }
                             } else {
                                 fullscreen_exited_since = None;
                                 false

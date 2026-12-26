@@ -80,6 +80,7 @@ pub struct Session {
     started: bool,
     reshapes: u32,
     opened: Instant,
+    startup: Instant,
     next_check: Instant,
     counted: (Instant, Counters),
     copy_times: copy_times::Sampler,
@@ -209,6 +210,10 @@ impl Session {
             gpu.refresh_hz(),
             compute.shares_memory(),
         );
+        let startup = FAILURES
+            .lock()
+            .unwrap()
+            .since(FenceScope::new(&monitor, adapter), now);
         let mut session = Self {
             gpu,
             control,
@@ -228,6 +233,7 @@ impl Session {
             started: false,
             reshapes: 0,
             opened: now,
+            startup,
             next_check: now,
             counted: (now, Counters::default()),
             copy_times,
@@ -320,10 +326,11 @@ impl Session {
                         .report(self.monitor.registration, Event::DeviceLost);
                 }
                 if !self.started && !lost {
-                    let failures = FAILURES
-                        .lock()
-                        .unwrap()
-                        .failed(FenceScope::new(&self.monitor, self.adapter));
+                    let failures = FAILURES.lock().unwrap().failed(
+                        FenceScope::new(&self.monitor, self.adapter),
+                        self.startup,
+                        now,
+                    );
                     tracing::warn!(error = %format!("{error:#}"), failures, "the Rubylight frame ring failed before its first frame");
                 }
                 return Err(error);

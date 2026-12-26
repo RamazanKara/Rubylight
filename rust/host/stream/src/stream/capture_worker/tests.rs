@@ -670,3 +670,15 @@ fn an_exclusive_fullscreen_app_postpones_the_attempt_until_it_left() {
     );
     assert!(!retry(at + REFUSED_WGC_RETRY * 2, false), "once only");
 }
+
+#[test]
+fn failed_duplication_rearms_after_leaving_fullscreen() {
+    let mut tried = true;
+    assert!(!fullscreen_attempt_ended(
+        &mut tried,
+        Duration::from_secs(1)
+    ));
+    assert!(tried);
+    assert!(fullscreen_attempt_ended(&mut tried, Duration::from_secs(2)));
+    assert!(!tried);
+}

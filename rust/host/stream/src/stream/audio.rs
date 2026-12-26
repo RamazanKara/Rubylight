@@ -517,7 +517,7 @@ impl Media {
                         now,
                         pace.due(),
                         check,
-                        (!muted).then_some(audio_sink::READ_POLL),
+                        audio_sink::poll(muted, capture.is_some(), game_capture.is_some()),
                     ),
                 ),
             }

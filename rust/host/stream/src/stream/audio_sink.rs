@@ -433,10 +433,23 @@ pub(super) fn reopen_check(check: Instant, opened: Instant) -> Instant {
 /// shared mode delivers in periods, and the read takes whatever is queued, so
 /// no packet waits longer for its read than this.
 pub(super) const READ_POLL: Duration = Duration::from_millis(2);
+/// How often the audio thread looks for another sink while it has no capture to read.
+pub(super) const SINK_POLL: Duration = Duration::from_millis(10);
+
+/// The longest wait of an audio thread that no event wakes. A `game`'s capture is handed over
+/// without one, so it is looked for as often as a capture is read.
+pub(super) fn poll(muted: bool, capturing: bool, game: bool) -> Option<Duration> {
+    let poll = if capturing || game {
+        READ_POLL
+    } else {
+        SINK_POLL
+    };
+    (!muted).then_some(poll)
+}
 
 /// How long the audio thread waits before its next pass: until the earliest of
 /// the next packet deadline `due` and the next housekeeping deadline `check`,
-/// never longer than `poll` (how often a capture without events is read) and
+/// never longer than `poll` (see [`poll`]) and
 /// never less than 1 ms, so an expired deadline cannot spin the loop. Stop
 /// stays prompt: every pass reads the stop flag, and no packet deadline sits
 /// further out than the 50 ms silence threshold, so the wait never does either.

@@ -1,2 +1,12 @@
 # Faults found on Linux
 - **SteamOS: going back really goes back.** With the start at sign-in turned off, `rubylight-home back` named the older version while the newer one kept running. And an update that was interrupted at the wrong moment no longer costs you the version to return to.
+- **Linux: text arrives as you wrote it.** Text from the device's own keyboard came out with wrong letters when the PC uses another layout than the US one: z and y swapped on a German one, more on a French one. It now uses the PC's layout, and long pasted text keeps all its letters.
+- **Linux: touch and pen hit the right spot in a streamed window.** They landed somewhere else as soon as the window did not fill its display.
+- **Linux: a monitor that was off goes off again after a crash.** When Rubylight ended unexpectedly while it streamed a monitor it had switched on, the monitor stayed on.
+- **Linux: an unanswered question to share the screen leaves nothing behind.** Each one kept a small part of Rubylight waiting until it was restarted.
+- **Linux streams can start on more networks.** On some VPNs and older kernels, the first picture could end the stream. Rubylight now sends packets individually when the network requires it.
+- **Changing bitrate is safer on Linux.** If the encoder failed to restart, the next picture could close Rubylight and disconnect everyone.
+- **Linux Work tolerates a slow login check.** One delayed reply could close the desktop and its open apps.
+- **Screen sharing remembers your choice.** A Linux desktop that needed a second capture attempt could ask for permission twice.
+- **Sleep PC works just after waking.** On Linux, Rubylight could keep the PC awake even when you asked it to sleep or hibernate.
+- **Ending and resuming games on Linux.** End could leave a game running when its launcher cleared the environment. Quick Suspend now keeps its recovery record if it cannot check a process during resume.

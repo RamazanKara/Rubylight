@@ -7,4 +7,4 @@
 - **Copied files from OneDrive reach your device.** Files and folders copied from OneDrive were left out without a word. A OneDrive picture works as the privacy poster too.
 - **Clipboard warnings stay visible.** When something you copied on the PC did not reach the device, the warning under the stream disappeared at once. It now stays until a later copy goes through, and copied files that can't be sent say why.
 - **Play over the internet names wrong clocks.** When the clocks of the PC and the device were more than two minutes apart, connecting failed without a reason. The console and the log now say so.
-- **A wrong clock no longer costs the PC its certificate.** When the PC started with its clock set to the past, Rubylight replaced the console's certificate, and browsers warned again.
+- **Rubylight keeps the console certificate when the PC clock resets.** If the clock goes back to before the host program was last written to disk, Rubylight now keeps an otherwise valid certificate until the clock catches up.

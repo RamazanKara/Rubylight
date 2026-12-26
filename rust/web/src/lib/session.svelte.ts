@@ -159,7 +159,7 @@ export function fetchSessionStatus(): Promise<SessionStatus> {
     .then((status) => {
       if (!current()) return status;
       lastStatusAt = Date.now();
-      session.live = { streams: status.activeSessions, app: status.appRunning ? status.appName : '' };
+      session.live = { streams: status.activeSessions, app: status.appRunning ? status.appName : '', ...(status.launch ? { launch: status.launch } : {}) };
       session.assistantWaiting = status.assistantWaiting === true;
       session.assistantAccess = status.assistantAccess === true;
       return status;
@@ -185,7 +185,7 @@ export async function refreshLive(force = false) {
     const status = await marked(() => api.sessions.status());
     if (!current()) return;
     lastStatusAt = Date.now();
-    session.live = { streams: status.activeSessions, app: status.appRunning ? status.appName : '' };
+    session.live = { streams: status.activeSessions, app: status.appRunning ? status.appName : '', ...(status.launch ? { launch: status.launch } : {}) };
     session.assistantWaiting = status.assistantWaiting === true;
     session.assistantAccess = status.assistantAccess === true;
   } catch {

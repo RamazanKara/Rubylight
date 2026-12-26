@@ -1047,6 +1047,7 @@ test('IdlePolicyPanel defaults to preserve indefinitely and renders timeout and 
   assert.match(autoDetach, /Detach idle attachments after \(minutes\)/);
   assert.match(autoDetach, /Auto-detach after 45 min · Disconnect on lock/);
   assert.match(autoDetach, /Save idle policy/);
+  assert.match(autoDetach, /min="1"[^>]*max="1440"[^>]*step="1"/);
 });
 
 test('ProcessesPanel renders workstation-scoped PID + start time and enforces verified termination payload', async (t) => {
@@ -2547,4 +2548,13 @@ test('a blocked enabled setup can retry verification, and its repair is offered 
   }).body;
   assert.doesNotMatch(readyHtml, /Save changes|Retry verification/);
   assert.match(readyHtml, /Turn off Workstation Mode/);
+});
+
+test('Check again retains the base of a custom profile that another tab edited', () => {
+  const base = { profile: 'custom', revision: 1, custom_profile: { cpu_percent: 30, max_fps: 60 }, devices: [] };
+  const draft = { profile: true, idlePolicy: false, devices: [] };
+  const next = { ...base, revision: 2, custom_profile: { ...base.custom_profile, max_fps: 90 } };
+  assert.equal(workstations.accessDraftOutdated(base, next, draft), true);
+  assert.equal(workstations.accessDraftOutdated(base, next, { ...draft, profile: false }), false);
+  assert.equal(workstations.accessDraftOutdated(base, { ...base, revision: 2 }, draft), false);
 });

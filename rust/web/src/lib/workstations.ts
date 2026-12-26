@@ -357,6 +357,8 @@ export interface IsolatedGame {
   app?: string;
   /** It doesn't close by itself any more. */
   stuck?: boolean;
+  /** Names this start of a game, for ending that one and no later one. */
+  launch?: string;
 }
 
 export interface WorkstationStatus {
@@ -1325,6 +1327,32 @@ export function normalizeProfileCapabilities(raw: unknown): WorkstationProfileCa
         ? neutral(entry.gpu_limit_reason.trim())
         : null,
   };
+}
+
+/**
+ * Whether somebody else has changed what a kept draft was made from: then its save must still name
+ * the old revision, for the host to refuse it.
+ */
+export function accessDraftOutdated(
+  base: WorkstationAccess,
+  next: WorkstationAccess,
+  drafts: { profile: boolean; idlePolicy: boolean; devices: string[] },
+): boolean {
+  const grant = (access: WorkstationAccess, id: string) => access.devices.find((device) => device.id === id)?.grant;
+  return (
+    (drafts.profile &&
+      (base.profile !== next.profile ||
+        !customProfilesEqual(base.custom_profile, next.custom_profile))) ||
+    (drafts.idlePolicy &&
+      !idlePoliciesEqual(
+        normalizeIdlePolicy(base.idle_policy) ?? DEFAULT_IDLE_POLICY,
+        normalizeIdlePolicy(next.idle_policy) ?? DEFAULT_IDLE_POLICY,
+      )) ||
+    drafts.devices.some((id) => {
+      const [before, now] = [grant(base, id), grant(next, id)];
+      return before && now ? !grantsEqual(before, now) : before !== now;
+    })
+  );
 }
 
 export function normalizeIdlePolicy(raw: unknown): WorkstationIdlePolicy | undefined {
@@ -2871,13 +2899,14 @@ const ISOLATED_STEPS: readonly string[] = ['starting', 'connecting', 'playing', 
 
 function normalizeIsolatedGame(raw: unknown): IsolatedGame | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const { step, device, app, stuck } = raw as Record<string, unknown>;
+  const { step, device, app, stuck, launch } = raw as Record<string, unknown>;
   if (typeof step !== 'string' || !ISOLATED_STEPS.includes(step)) return undefined;
   return {
     step: step as IsolatedGame['step'],
     ...(typeof device === 'string' && device.trim() ? { device: device.trim() } : {}),
     ...(typeof app === 'string' && app.trim() ? { app: app.trim() } : {}),
     ...(stuck === true ? { stuck: true } : {}),
+    ...(typeof launch === 'string' && launch ? { launch } : {}),
   };
 }
 
@@ -3090,8 +3119,9 @@ export function workstationsEndpoints(call: WorkstationsCall) {
           repair_id: repairId,
         }),
       ),
-    stopBackgroundGame: async (): Promise<void> => {
-      await call<unknown>('POST', '/api/workstations', { action: 'stop_background_game' });
+    /** With `launch`, the host refuses with 409 when another game runs by now. */
+    stopBackgroundGame: async (launch?: string): Promise<void> => {
+      await call<unknown>('POST', '/api/workstations', { action: 'stop_background_game', launch: launch ?? '' });
     },
     agentAction: async (
       action: 'pause_agent' | 'takeover_agent' | 'approve_agent' | 'deny_agent' | 'reset_agent',

@@ -461,7 +461,10 @@ fn the_pcs_owner_ends_the_game_and_its_device_hears_who_did() {
     let launch = test.open(test.launch()).unwrap();
     let stream = test.connect(&launch);
     stream.plays();
-    test.games.stop(End::Interrupted);
+    let play = test.games.play().unwrap();
+    assert!(!test.games.stop_play("previous", End::Interrupted));
+    assert!(test.games.busy());
+    assert!(test.games.stop_play(&play, End::Interrupted));
     assert!(!test.games.busy());
     assert!(test.games.status().is_none());
     let told = stream.over(&test.fixture.host).unwrap_err();

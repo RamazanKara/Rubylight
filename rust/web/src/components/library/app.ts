@@ -79,10 +79,10 @@ export function confirmClose(name: string): Promise<boolean> {
   });
 }
 
-/** Ask with confirmClose() first. */
-export async function closeApp(name: string): Promise<boolean> {
+/** Ask with confirmClose() first. `launch` is the one that was running when it asked. */
+export async function closeApp(launch: string | null | undefined): Promise<boolean> {
   try {
-    await api.apps.close();
+    await api.apps.close(launch);
     return true;
   } catch (error) {
     failed('Quitting the game failed', error);

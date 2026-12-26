@@ -18,17 +18,20 @@ const REVISION: &str = "revision";
 /// Its own key, so that a script which sends a listed app back as it is asks for no check.
 const EXPECTED: &str = "expected-revision";
 
-/// A save made from an app that somebody else has changed or deleted since: answered as a 409.
+/// A request about an app or a launch that is another by now: answered as a 409.
 #[derive(Debug)]
 pub(super) enum Stale {
     Changed,
     Deleted,
+    /// Another game runs than the one to close.
+    Replaced,
 }
 impl Stale {
     pub(super) fn reason(&self) -> &'static str {
         match self {
             Self::Changed => "changed",
             Self::Deleted => "deleted",
+            Self::Replaced => "replaced",
         }
     }
 }
@@ -37,6 +40,7 @@ impl std::fmt::Display for Stale {
         f.write_str(match self {
             Self::Changed => "This game was changed elsewhere after you opened it.",
             Self::Deleted => "This game was deleted elsewhere after you opened it.",
+            Self::Replaced => "That game ended. The new game is still running.",
         })
     }
 }
@@ -198,6 +202,14 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
         }
         ("POST", "/api/apps/close") => {
             let _transition = h.launch_transition.lock().unwrap();
+            // The launch the console showed when it asked. No other can begin from here on.
+            if let Some(launch) = data.get("launch").and_then(Value::as_str) {
+                match h.current_app.lock().unwrap().as_ref() {
+                    None => return Ok(json!({"status":true})),
+                    Some(app) if app.generation != launch => return Err(Stale::Replaced.into()),
+                    Some(_) => {}
+                }
+            }
             // While the stream a move waited for still runs: see `Host::stop_app`.
             h.settle_move();
             let canceled = h.sessions.lock().unwrap().stop_host_streams();

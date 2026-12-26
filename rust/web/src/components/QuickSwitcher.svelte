@@ -209,9 +209,9 @@
     } else if (action === 'stop') {
       await stopStreams();
     } else if (action === 'quit') {
-      const appName = session.live?.app || 'the game';
-      if (!(await confirmClose(appName))) return;
-      await closeApp(appName);
+      const { app, launch } = session.live ?? {};
+      if (!(await confirmClose(app || 'the game'))) return;
+      await closeApp(launch);
       await refreshLive();
     } else if (action === 'theme-light' || action === 'theme-dark' || action === 'theme-system') {
       ontheme?.(action === 'theme-light' ? 'light' : action === 'theme-dark' ? 'dark' : 'system');

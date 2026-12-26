@@ -200,10 +200,10 @@
   }
 
   async function close() {
-    const name = running;
-    if (!(await confirmClose(name))) return;
+    const launch = status?.launch;
+    if (!(await confirmClose(running))) return;
     busy = 'close';
-    await closeApp(name);
+    await closeApp(launch);
     busy = '';
     onstatus();
   }

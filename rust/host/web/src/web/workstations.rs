@@ -1,6 +1,6 @@
 //! Signed-in console setup and Work permissions. Discovery has no path to a
 //! settings write, a sign-in prompt or a workstation attachment.
-use super::{error, response};
+use super::{apps::Stale, error, response};
 use axum::{
     body::Bytes,
     http::{Method, StatusCode},
@@ -563,9 +563,17 @@ fn attach_agent_hud(h: &Shared, value: &mut Value) {
 }
 
 /// The request that ends the background game in its own Windows session.
-fn ends_background_game(body: &[u8]) -> bool {
-    serde_json::from_slice::<Value>(body)
-        .is_ok_and(|value| value == json!({ "action": "stop_background_game" }))
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EndBackgroundGame {
+    action: EndBackgroundGameAction,
+    /// The game it means, as `background_game` names it. Without one, whichever runs.
+    launch: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum EndBackgroundGameAction {
+    StopBackgroundGame,
 }
 
 /// Whether a game can start in the background on this PC, and why not. The console locks the
@@ -583,9 +591,11 @@ fn attach_background_game(h: &Shared, value: &mut Value) {
         return;
     };
     value["background_isolated"] = json!(true);
+    // Asked first: should another game begin right now, ending this one is refused.
+    let launch = games.play();
     let Some(now) = games.status() else {
         if games.busy() {
-            value["background_game"] = json!({ "step": "starting" });
+            value["background_game"] = json!({ "step": "starting", "launch": launch });
         }
         return;
     };
@@ -597,8 +607,7 @@ fn attach_background_game(h: &Shared, value: &mut Value) {
         let apps = h.apps.read().ok()?;
         Some(apps.iter().find(|app| app.id() == id)?.name.clone())
     });
-    value["background_game"] =
-        json!({ "device": device, "app": app, "step": now.step, "stuck": now.stuck });
+    value["background_game"] = json!({ "device": device, "app": app, "step": now.step, "stuck": now.stuck, "launch": launch });
 }
 
 fn repair(kind: SetupRepairKind, blocker: Option<StartupBlocker>) -> Value {
@@ -952,17 +961,30 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
         method = Method::GET;
         body = Bytes::new();
     }
-    if method == Method::POST && body.len() <= 1024 && ends_background_game(&body) {
+    if method == Method::POST
+        && body.len() <= 1024
+        && let Ok(EndBackgroundGame {
+            launch,
+            action: EndBackgroundGameAction::StopBackgroundGame,
+        }) = serde_json::from_slice(&body)
+    {
         let host = h.clone();
         // Closing waits for the game and its Windows session.
         let ended = tokio::task::spawn_blocking(move || {
-            if let Some(games) = host.background_games.get() {
+            let Some(games) = host.background_games.get() else {
+                return true;
+            };
+            let Some(launch) = launch else {
                 games.stop(End::Interrupted);
-            }
+                return true;
+            };
+            games.stop_play(&launch, End::Interrupted) || !games.busy()
         })
         .await;
-        if ended.is_err() {
-            return refused(AccessError::Unavailable);
+        match ended {
+            Ok(true) => {}
+            Ok(false) => return error(StatusCode::CONFLICT, &Stale::Replaced.to_string()),
+            Err(_) => return refused(AccessError::Unavailable),
         }
         method = Method::GET;
         body = Bytes::new();
@@ -1505,6 +1527,9 @@ mod tests {
                 self.told.lock().unwrap().push(why);
                 *self.now.lock().unwrap() = None;
             }
+            fn play(&self) -> Option<String> {
+                Some("one".into())
+            }
             fn busy(&self) -> bool {
                 true
             }
@@ -1523,7 +1548,10 @@ mod tests {
         assert!(f.host.background_games.set(games).is_ok());
         attach_background_game(&f.host, &mut value);
         assert_eq!(value["background_isolated"], true);
-        assert_eq!(value["background_game"], json!({ "step": "starting" }));
+        assert_eq!(
+            value["background_game"],
+            json!({ "step": "starting", "launch": "one" })
+        );
 
         *playing.now.lock().unwrap() = Some(Status {
             device: "gone since".into(),
@@ -1534,11 +1562,16 @@ mod tests {
         attach_background_game(&f.host, &mut value);
         assert_eq!(
             value["background_game"],
-            json!({ "device": null, "app": null, "step": "closing", "stuck": true })
+            json!({ "device": null, "app": null, "step": "closing", "stuck": true, "launch": "one" })
         );
 
+        let ends_background_game =
+            |bytes: &[u8]| serde_json::from_slice::<EndBackgroundGame>(bytes).is_ok();
         assert!(ends_background_game(
             br#"{"action":"stop_background_game"}"#
+        ));
+        assert!(ends_background_game(
+            br#"{"action":"stop_background_game","launch":"one"}"#
         ));
         for other in [
             &br#"{"action":"stop_background_game","device":"a"}"#[..],

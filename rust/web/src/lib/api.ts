@@ -443,7 +443,8 @@ export const api = {
     /** Has a game that offers HDR only on a real HDR display play on this PC's, or not any more. */
     hdrDisplay: (uuid: string, action: 'play' | 'undo' | 'hdr10' | 'windows') => post<Ok>('/api/apps/hdr-display', { uuid, action }),
     launch: (uuid: string) => post<Ok>('/api/apps/launch', { uuid }, SLOW_TIMEOUT_MS),
-    close: () => post<Ok>('/api/apps/close', {}, SLOW_TIMEOUT_MS),
+    /** With the `launch` of a session status, the host refuses with 409 when another game runs by now. */
+    close: (launch?: string | null) => post<Ok>('/api/apps/close', { launch: launch ?? '' }, SLOW_TIMEOUT_MS),
     coverUrl: (uuid: string, version = '') => `/api/apps/${encodeURIComponent(uuid)}/cover${version ? `?v=${version}` : ''}`,
     /**
      * What SteamGridDB has: the games of a `name` (`steam`: the app's Steam number) with the first

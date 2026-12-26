@@ -77,8 +77,15 @@ pub struct Adapter<D, S, P> {
     kept: AtomicBool,
     /// The start under way. Never held across a wait.
     starting: Mutex<Option<Starting>>,
-    /// The device of the last start. Nobody else can have a game here.
-    player: Mutex<String>,
+    /// The last start of a game. Nobody else can have one here.
+    player: Mutex<Player>,
+}
+
+#[derive(Default)]
+struct Player {
+    device: String,
+    /// Names this one game to the console. A device that comes back to it keeps it.
+    play: String,
 }
 
 struct Starting {
@@ -179,7 +186,7 @@ where
         self.starting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn player(&self) -> MutexGuard<'_, String> {
+    fn player(&self) -> MutexGuard<'_, Player> {
         self.player.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -491,6 +498,12 @@ where
         let returning = {
             let plays = self.plays();
             plays.check(&want)?;
+            if !plays.busy() {
+                *self.player() = Player {
+                    device: want.device.clone(),
+                    play: uuid::Uuid::new_v4().to_string(),
+                };
+            }
             plays.busy()
         };
         if !returning {
@@ -537,9 +550,7 @@ where
             if returning && !plays.busy() {
                 // The game exited meanwhile, so this is a start like any other.
                 (self.vet)(&app, &exe)?;
-            }
-            if !plays.busy() {
-                (*self.player()).clone_from(&want.device);
+                self.player().play = uuid::Uuid::new_v4().to_string();
             }
             plays.desk().order(Order { exe, size, config });
             let started = plays.begin(want, &launch.id, &|| stands() && permitted(h, &client));
@@ -613,7 +624,7 @@ where
             return mine;
         }
         // Without waiting for somebody else's game to close.
-        let mine = *self.player() == device_uuid(client);
+        let mine = self.player().device == device_uuid(client);
         mine && self.plays().quit(device_uuid(client))
     }
 
@@ -629,6 +640,27 @@ where
         // Delivery ends now, even if a start still holds the lock.
         self.gate.stop();
         self.plays().stop(why);
+    }
+
+    fn play(&self) -> Option<String> {
+        let play = self.player().play.clone();
+        (self.busy() && !play.is_empty()).then_some(play)
+    }
+
+    fn stop_play(&self, play: &str, why: End) -> bool {
+        {
+            let player = self.player();
+            if play.is_empty() || player.play != play {
+                return false;
+            }
+            self.gate.stop();
+        }
+        let mut plays = self.plays();
+        // It may have ended by itself while this waited, and another one begun.
+        if self.player().play == play {
+            plays.stop(why);
+        }
+        true
     }
 
     fn status(&self) -> Option<Status> {

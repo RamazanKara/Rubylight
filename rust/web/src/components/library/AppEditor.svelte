@@ -323,9 +323,10 @@
   }
 
   async function close() {
+    const launch = status?.launch;
     if (!(await confirmClose(running))) return;
     busy = 'close';
-    await closeApp(running);
+    await closeApp(launch);
     busy = '';
     onstatus();
   }

@@ -4590,6 +4590,7 @@
 "That did not work": "操作未成功",
 "That executable is already in your approved applications list.": "该可执行文件已在你的已批准应用程序列表中。",
 "That file transfer is already active or cancelled.": "该文件传输已在进行或已取消。",
+"That game ended. The new game is still running.": "该游戏已结束。新游戏仍在运行。",
 "That guest is not watching.": "该访客没有在观看。",
 "That host file offer is no longer available.": "主机提供的该文件已不可用。",
 "That pairing request ended. Check for a new request before entering a PIN.": "该配对请求已结束。请先检查有没有新请求，再输入 PIN 码。",

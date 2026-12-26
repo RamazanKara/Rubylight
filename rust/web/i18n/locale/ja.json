@@ -4590,6 +4590,7 @@
 "That did not work": "うまくいきませんでした",
 "That executable is already in your approved applications list.": "この実行ファイルは、すでに許可するアプリの一覧にあります。",
 "That file transfer is already active or cancelled.": "そのファイル転送はすでに実行中か、キャンセル済みです。",
+"That game ended. The new game is still running.": "そのゲームは終了しました。新しいゲームは実行中です。",
 "That guest is not watching.": "そのゲストは視聴していません。",
 "That host file offer is no longer available.": "ホストから提供されたそのファイルは、もう利用できません。",
 "That pairing request ended. Check for a new request before entering a PIN.": "そのペアリング要求は終了しました。PIN を入力する前に、新しい要求がないか確認してください。",

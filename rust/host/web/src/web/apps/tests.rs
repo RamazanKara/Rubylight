@@ -949,3 +949,40 @@ fn a_save_from_an_outdated_editor_is_refused() {
     post(&left_open).unwrap();
     assert!(stored(&f, "game").is_some());
 }
+
+#[test]
+fn a_quit_confirmation_cannot_end_another_launch_of_the_same_game() {
+    let f = Fixture::new();
+    let launch = || {
+        butterpollo_stream::process::RunningApp::with_environment(
+            &butterpollo_session::state::App::desktop(),
+            Default::default(),
+        )
+        .unwrap()
+    };
+    let previous = launch().generation.clone();
+    let current = launch();
+    let expected = current.generation.clone();
+    *f.host.current_app.lock().unwrap() = Some(current);
+    let error = handle(
+        &f.host,
+        "POST",
+        "/api/apps/close",
+        &json!({"launch": previous}),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<super::Stale>(),
+        Some(super::Stale::Replaced)
+    ));
+    assert_eq!(
+        f.host
+            .current_app
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .generation,
+        expected
+    );
+}

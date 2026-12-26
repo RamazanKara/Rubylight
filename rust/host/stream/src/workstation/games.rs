@@ -66,6 +66,14 @@ pub trait BackgroundGames: Send + Sync {
     /// The PC's owner or the stopping host ends whatever runs. `why` is what
     /// its device is told.
     fn stop(&self, _why: End) {}
+    /// Names the game that runs, starts or closes. Every start of a game gets a new name.
+    fn play(&self) -> Option<String> {
+        None
+    }
+    /// [`Self::stop`] for the game named `play` alone. False when that is not the last one here.
+    fn stop_play(&self, _play: &str, _why: End) -> bool {
+        false
+    }
     /// A game that starts or closes right now has no status yet.
     fn busy(&self) -> bool {
         false
@@ -99,6 +107,8 @@ pub trait PrivateGames: Send + Sync {
     fn quit(&self, client: &str) -> bool;
     fn stop_start(&self, may: &dyn Fn(&str) -> bool) -> bool;
     fn stop(&self, why: End);
+    fn play(&self) -> Option<String>;
+    fn stop_play(&self, play: &str, why: End) -> bool;
     fn status(&self) -> Option<Status>;
     /// Stop delivery at once, from any thread and without waiting.
     fn interrupt(&self);
@@ -326,6 +336,13 @@ impl BackgroundGames for Registered {
     }
     fn stop(&self, why: End) {
         self.with(|_, games| games.stop(why));
+    }
+    fn play(&self) -> Option<String> {
+        self.with(|_, games| games.play()).flatten()
+    }
+    fn stop_play(&self, play: &str, why: End) -> bool {
+        self.with(|_, games| games.stop_play(play, why))
+            .unwrap_or(false)
     }
     fn busy(&self) -> bool {
         self.with(|_, games| games.busy()).unwrap_or(false)

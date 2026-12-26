@@ -134,6 +134,10 @@ impl StillRequests {
             .is_none_or(|at| now.saturating_duration_since(at) >= Self::SETTLED)
         {
             self.last = None;
+            // Movement ends the backoff for a request already waiting, too.
+            if self.due.is_some() {
+                self.due = Some(now);
+            }
             self.wait = Self::FIRST_WAIT;
         }
     }

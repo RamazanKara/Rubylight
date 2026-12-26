@@ -55,6 +55,15 @@ pub fn poll_interval_for_rate_limit(max_actions_per_sec: Option<u32>) -> Duratio
     Duration::from_millis(spaced_ms.max(MIN_POLL_INTERVAL_MS))
 }
 
+/// A short remaining wait must not start another bridge request at the deadline.
+async fn wait_for_poll(deadline: Instant, interval: Duration) -> bool {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if !remaining.is_zero() {
+        tokio::time::sleep(interval.min(remaining)).await;
+    }
+    Instant::now() < deadline
+}
+
 /// IPC request order is local and monotonic even if the bridge resets its
 /// frame counter, repeats a hash, or switches to an equally sized display.
 #[derive(Clone)]
@@ -989,11 +998,9 @@ impl RubylightMcpServer {
                     break pair;
                 }
                 Err(err) if err.is_rate_limited() => {
-                    if Instant::now() >= deadline {
+                    if !wait_for_poll(deadline, current_backoff).await {
                         return tool_err(err.to_string());
                     }
-                    let remaining = deadline.saturating_duration_since(Instant::now());
-                    tokio::time::sleep(current_backoff.min(remaining)).await;
                     let next_ms = (current_backoff.as_millis() as u64)
                         .saturating_mul(2)
                         .min(MAX_RATE_LIMIT_BACKOFF_MS);
@@ -1094,12 +1101,7 @@ impl RubylightMcpServer {
         let mut last_seq = first.frame_seq;
         let mut last_ts = initial_decoded.timestamp_ms;
 
-        while Instant::now() < deadline {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            tokio::time::sleep(current_backoff.min(remaining)).await;
-            if Instant::now() >= deadline {
-                break;
-            }
+        while wait_for_poll(deadline, current_backoff).await {
             // A wait retired while asleep must not consume a capture from
             // the new selection or spend its rate-limit budget.
             if first.request_id <= self.ipc.retired_captures() {
@@ -1659,11 +1661,9 @@ impl RubylightMcpServer {
                 Err(err) => return tool_err(err.to_string()),
             }
 
-            if Instant::now() >= deadline {
+            if !wait_for_poll(deadline, backoff).await {
                 break;
             }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            tokio::time::sleep(backoff.min(remaining)).await;
         }
 
         json_ok(&serde_json::json!({

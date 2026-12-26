@@ -12,7 +12,7 @@ pub(crate) use buttons::{
     Face, Size, button, button_at_least, button_in, button_with, clicked_for, danger_button,
     pin_key, primary_button, quiet_button, round_button, segments,
 };
-pub(super) use buttons::{cover_page, link_button, quiet_icon, text_button};
+pub(super) use buttons::{cover_page, link_button, quiet_icon, quiet_icon_inset, text_button};
 pub(crate) use rows::{Sharing, WordLine, name_width, row, words_and_control};
 pub(super) use words::cut_after_a_word;
 

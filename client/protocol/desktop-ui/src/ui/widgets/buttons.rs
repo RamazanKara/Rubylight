@@ -509,14 +509,28 @@ pub(in crate::ui) fn quiet_icon(
     label: &str,
     enabled: bool,
 ) -> Response {
-    contextual_icon(ui, rect, id, glyph, label, enabled, true)
+    contextual_icon(ui, rect, 0.0, id, glyph, label, enabled, true)
+}
+
+/// [`quiet_icon`] with no room around it: its focus ring goes round `rect` less `inset`.
+pub(in crate::ui) fn quiet_icon_inset(
+    ui: &mut Ui,
+    rect: Rect,
+    inset: f32,
+    id: Id,
+    glyph: Icon,
+    label: &str,
+) -> Response {
+    contextual_icon(ui, rect, inset, id, glyph, label, true, true)
 }
 
 /// A contextual action remains in the tab order and accessibility tree while its parent is at rest.
 /// Pointer, touch and keyboard always reveal the target.
+#[allow(clippy::too_many_arguments)]
 fn contextual_icon(
     ui: &mut Ui,
     rect: Rect,
+    inset: f32,
     id: Id,
     glyph: Icon,
     label: &str,
@@ -554,7 +568,7 @@ fn contextual_icon(
     let at = Rect::from_center_size(rect.center(), Vec2::splat(21.0));
     shapes.extend(icons::shapes(glyph, at, ink));
     ui.painter().extend(shapes);
-    focus_ring(ui, rect, &response, radius::CONTROL);
+    focus_ring(ui, rect.shrink(inset), &response, radius::CONTROL);
     response
 }
 

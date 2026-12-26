@@ -214,7 +214,8 @@ fn plan(ctx: &egui::Context) -> Plan {
             height * 0.511,
             12.0,
             low(&[DISPLAY, HERO, LARGE]),
-            (2.0, 4.0, 16.0),
+            // The focus ring round the title stays clear of the lines over and under it.
+            (8.0, 8.0, 16.0),
         ),
         Form::Handheld => (
             (height * 0.474).clamp(230.0, 420.0),

@@ -1,1 +1,0 @@
-- The app list and Nightjar’s HDR options now respect HEVC and AV1 settings for each device.

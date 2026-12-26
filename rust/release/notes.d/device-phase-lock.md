@@ -1,1 +1,0 @@
-- Devices paired with an older host now show their saved display phase lock in the device and game editors. Choosing Inherit clears the older value too.

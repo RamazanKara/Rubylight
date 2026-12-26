@@ -1,1 +1,0 @@
-- **Webhooks.** Deleting a receiver closes its edit form. Saving a new path keeps the displayed secret beside the updated URL, and edits no longer disappear while a save is in progress.

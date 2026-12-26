@@ -1,1 +1,0 @@
-- If someone deletes a game while the console checks a conflicting edit, your draft stays open. Save again to add the game back with your changes.

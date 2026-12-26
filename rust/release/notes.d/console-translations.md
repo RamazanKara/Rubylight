@@ -1,1 +1,0 @@
-- More console settings and hints appear in your language. Russian and Ukrainian confirmations keep device names when disconnecting 21 devices, and Russian sharing notices keep the viewer count.

@@ -568,6 +568,7 @@ class ReleasePrepUnitTests(unittest.TestCase):
         self.assertEqual(found(files=("client/a.rs", "rust/a.rs"), author=bob),
                          [("Bob Example", "Nightjar"), ("Bob Example", "Rubylight")])
         for assistant in ("Copilot <223556219+Copilot@users.noreply.github.com>", "Codex <codex@openai.com>",
+                          "GPT-6.3 Astra <noreply@openai.com>",
                           "Cursor <cursoragent@cursor.com>", "Claude <noreply@anthropic.com>",
                           "Connector <199175422+chatgpt-codex-connector[bot]@users.noreply.github.com>"):
             self.assertEqual(found(f"Co-authored-by: {assistant}"), [], assistant)

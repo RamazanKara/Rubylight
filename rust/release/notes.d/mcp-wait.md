@@ -1,1 +1,0 @@
-- **MCP waits.** Waiting for a state or a rate-limited first picture no longer sends an extra request after the timeout expires.

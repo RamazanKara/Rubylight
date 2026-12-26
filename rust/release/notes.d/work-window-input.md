@@ -1,1 +1,0 @@
-- **Work on Windows.** Between pictures, each window stays ready for keyboard and mouse input instead of waiting on the video worker.

@@ -1,1 +1,0 @@
-- **Settings backup.** A backup containing pairing and sign-in details keeps “with-secrets” in its filename even if the download takes a while.

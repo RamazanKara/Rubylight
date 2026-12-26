@@ -1,10 +1,90 @@
-# Rubylight 8.1.4 for Windows and Linux
+# Rubylight 8.1.5 for Windows and Linux
 
 [Documentation](../docs/README.md) · [Install and migrate](../docs/getting-started.md) · [Configuration](../docs/configuration.md) · [Features](../docs/features.md)
 
-**Release history:** [8.1.4](#new-in-814) · [8.1.3](#new-in-813) · [8.1.2](#new-in-812) · [8.1.1](#new-in-811) · [8.1.0](#new-in-810) · [8.0.2](#new-in-802) · [8.0.1](#new-in-801) · [8.0.0](#new-in-800) · [7.9.6](#new-in-796) · [7.9.5](#new-in-795) · [7.9.4](#new-in-794) · [7.9.3](#new-in-793) · [7.9.2](#new-in-792) · [7.9.1](#new-in-791) · [7.9.0](#new-in-790) · [7.8.10](#new-in-7810) · [7.8.9](#new-in-789) · [7.8.8](#new-in-788) · [7.8.7](#new-in-787) · [7.8.6](#new-in-786) · [7.8.5](#new-in-785) · [7.8.4](#new-in-784) · [7.8.3](#new-in-783) · [7.8.2](#new-in-782) · [7.8.1](#new-in-781) · [7.8.0](#new-in-780) · [7.7.1](#new-in-771) · [7.7.0](#new-in-770) · [7.6.0](#new-in-760) · [7.5.1](#new-in-751) · [7.5.0](#new-in-750) · [7.4.2](#new-in-742) · [7.4.1](#new-in-741) · [7.4.0](#new-in-740) · [7.3.2](#new-in-732) · [7.3.1](#new-in-731) · [7.3.0](#new-in-730) · [7.2.0](#new-in-720) · [7.1.2](#new-in-712) · [7.1.1](#new-in-711) · [7.1.0](#new-in-710) · [7.0.4](#new-in-704) · [7.0.3](#new-in-703) · [7.0.2](#new-in-702) · [7.0.1](#new-in-701) · [7.0.0](#new-in-700) · [older versions](RELEASE_NOTES_OLD.md)
+**Release history:** [8.1.5](#new-in-815) · [8.1.4](#new-in-814) · [8.1.3](#new-in-813) · [8.1.2](#new-in-812) · [8.1.1](#new-in-811) · [8.1.0](#new-in-810) · [8.0.2](#new-in-802) · [8.0.1](#new-in-801) · [8.0.0](#new-in-800) · [7.9.6](#new-in-796) · [7.9.5](#new-in-795) · [7.9.4](#new-in-794) · [7.9.3](#new-in-793) · [7.9.2](#new-in-792) · [7.9.1](#new-in-791) · [7.9.0](#new-in-790) · [7.8.10](#new-in-7810) · [7.8.9](#new-in-789) · [7.8.8](#new-in-788) · [7.8.7](#new-in-787) · [7.8.6](#new-in-786) · [7.8.5](#new-in-785) · [7.8.4](#new-in-784) · [7.8.3](#new-in-783) · [7.8.2](#new-in-782) · [7.8.1](#new-in-781) · [7.8.0](#new-in-780) · [7.7.1](#new-in-771) · [7.7.0](#new-in-770) · [7.6.0](#new-in-760) · [7.5.1](#new-in-751) · [7.5.0](#new-in-750) · [7.4.2](#new-in-742) · [7.4.1](#new-in-741) · [7.4.0](#new-in-740) · [7.3.2](#new-in-732) · [7.3.1](#new-in-731) · [7.3.0](#new-in-730) · [7.2.0](#new-in-720) · [7.1.2](#new-in-712) · [7.1.1](#new-in-711) · [7.1.0](#new-in-710) · [7.0.4](#new-in-704) · [7.0.3](#new-in-703) · [7.0.2](#new-in-702) · [7.0.1](#new-in-701) · [7.0.0](#new-in-700) · [older versions](RELEASE_NOTES_OLD.md)
 
-Rubylight, called Butterpollo until rc.29, is written in Rust: host, native helpers, service and setup, with a Svelte web console. The 8.1.4 installer is named `rubylight-setup-8.1.4.exe` and upgrades an existing Vibepollo or Butterpollo installation in place, keeping settings, paired devices, the app library and covers. Codec SDKs and Windows drivers remain external components; the setup installs the drivers.
+Rubylight, called Butterpollo until rc.29, is written in Rust: host, native helpers, service and setup, with a Svelte web console. The 8.1.5 installer is named `rubylight-setup-8.1.5.exe` and upgrades an existing Vibepollo or Butterpollo installation in place, keeping settings, paired devices, the app library and covers. Codec SDKs and Windows drivers remain external components; the setup installs the drivers.
+
+## New in 8.1.5
+
+**You can now set Work to 4K at 120 fps on Windows and Linux.** You can sharpen a game in the browser, and Steam games that started with a black screen in Gamescope now show up.
+
+#### Thank you!
+
+- **@luchoarielramirez** reported that [H.264 was missing on older Radeon cards and Remote Input couldn’t connect](https://github.com/RamazanKara/Rubylight/issues/383).
+- **@Felitendo** asked for a sharper, smoother [Linux desktop in Work](https://github.com/RamazanKara/Rubylight/issues/305#issuecomment-8076340362), tracked down why [Steam games stayed black](https://github.com/RamazanKara/Rubylight/issues/375) and measured how much quieter [stereo games](https://github.com/RamazanKara/Rubylight/issues/379) sounded.
+- Nightjar gains [split screen search](https://github.com/RamazanKara/Rubylight/pull/369) from **@karsyboy** and a [Mac mouse setting](https://github.com/RamazanKara/Rubylight/pull/371) from **@lennybakkalian**. On Windows, it avoids a green flash and [can start streams sooner](https://github.com/RamazanKara/Rubylight/pull/376). Thanks to **Don** (@donny110, [Rubylight #372](https://github.com/RamazanKara/Rubylight/pull/372)). Welcome, Don!
+
+#### What's new
+
+- **Choose the size and speed of Work.** Open **Workstations → Setup** and pick a resolution from 720p to 4K and a frame rate of 30, 60 or 120 fps. The frame rate you get depends on your PC. With **Match device** and Nightjar 8.1.5, Work follows your screen size when the open windows fit.
+- **Smoother, sharper windows on Linux.** Work can now draw the desktop and encode the stream on the graphics card, leaving more of the processor free for your apps. If the card can’t do both jobs, the processor takes over where needed. Rubylight’s start page tells you why.
+- **Sharper picture in the browser.** When a game fills a screen larger than the stream, turn on **Sharper picture** in the stream menu to bring out fine detail. Guests have the switch in their bar too. It’s off by default and appears in browsers with WebGPU support.
+- **Send Ctrl+Alt+Del to Windows.** If the sign-in screen asks for it, open **Keys** in the browser’s stream menu or choose **Security screen** in Nightjar. The PC needs Rubylight’s input driver.
+
+#### Different after updating
+
+**Work starts at 1080p and 60 fps**, including on existing setups. Text is sharper and scrolling looks smoother, at the cost of more bandwidth and more work for the PC. If it can’t keep up, Work sends fewer pictures at the same size. You can still choose the old 720p at 30 fps.
+
+#### Fixes
+
+**Picture and smoothness**
+
+- **H.264 on older Radeon cards.** Some drivers refused to turn adaptive quantization off or to use the default speed preset. Rubylight now keeps the driver’s setting in those cases. This also applies to HEVC and AV1. A quality preset you choose yourself still has to work, as does adaptive quantization if you turn it on.
+- **Remote Input** now connects even when the graphics card can’t encode the requested video format. Rubylight sends a stored black frame to clients that need one.
+- If a new resolution or frame rate leaves the picture frozen, Rubylight goes back to the last one that worked. With **Max encode resolution**, the smaller picture now counts when choosing a frame rate.
+- Reconnecting to a still desktop now shows the latest picture. A second fullscreen game can recover even if the first one couldn’t switch capture methods.
+- On Windows, your monitors keep their refresh rates when a stream ends, even if you extended the desktop for the stream.
+- Starting or ending a stream with a fullscreen SDR game open leaves Windows HDR on if you had it on. Rotated monitors get their resolution back, and the privacy curtain follows changes to the screen layout.
+
+**Sound**
+
+- Stereo games could play up to 10 dB too quietly on a stereo device when the PC used surround. They now play at their own level. A private Gamescope session keeps the first device’s speaker layout, up to 7.1, until you restart the game.
+- On Linux, sound meant for the rear speakers no longer comes from the center speaker and subwoofer. If your chosen output disappears, the stream goes quiet until it returns.
+- Sound falls behind less when the PC’s network connection is busy.
+
+**Controllers, co-op and games**
+
+- Games find more controllers connected over USB/IP. Two fingers on a DualShock 4 touchpad now register separately.
+- Taking back control from a guest no longer leaves the mouse button down. Joining a game won’t replay old vibrations.
+- Guests get the permissions on their invite unless you change them. A device you pair later stays paired when the invite expires. Older versions of Nightjar can use invites outside your home network again.
+- **Quit game** leaves another person’s copy of the game alone. It also leaves a new game running if the one you confirmed has already ended.
+- Large ROM folders and a partial Battle.net scan no longer make installed games disappear.
+
+**Work and browser play**
+
+- If Work won’t reopen after its Linux desktop crashes, choose **Retry cleanup** in the console. It clears what’s left of the old desktop so you can start a new one.
+- Clearing the clipboard in Work no longer blocks the next paste. Copying the same text again on the PC keeps an earlier file transfer from replacing it.
+- A window that hasn’t changed appears when you join. On Windows, you can type and move the mouse between pictures, and background games respond sooner after a still scene.
+- Files dropped on the Work clipboard in the browser are ready to paste. Shared folders with links at the top no longer look empty. On Linux, copying from a slow app keeps video and sound moving.
+- Blocking site data no longer leaves Play at “Connecting”. Lifting a second finger in Work no longer drops what you’re dragging with the first.
+
+**Linux**
+
+- Steam games and Steam’s questions now appear in a private Gamescope display. A slow start can still show black until the first window opens.
+- Thin lines and colors survive better when streaming at a smaller size. Games opened before Rubylight now pick up the Vulkan frame limit.
+- Touch and pen land in the right place in a single window. Typing follows the PC’s keyboard layout when the desktop reports it.
+- A slow sign-in check no longer closes your Work apps. SteamOS can go back to the previous version even with automatic startup off.
+
+**Console, setup and connecting**
+
+- If Rubylight crashes while changing a Radeon frame limit on Windows, it restores your old limit on restart.
+- Two tabs editing the same game no longer overwrite each other’s changes. If someone deletes the game during a conflict check, your draft stays open. Save again to add it back.
+- Undo during a save counts, and changing a game setting replaces the old imported value.
+- Recordings stop at the storage limit and keep the completed part. Deleted clips disappear from older pages too.
+- You can sign in using more router and VPN names and play over IPv6 at home. Internet Play tells you when the clocks disagree.
+- Setup backs up the old display and controller drivers before replacing them. Quiet updates wait while co-op players can reconnect. The console tells you if Windows needs a restart.
+
+<details><summary>Under the hood</summary>
+
+- Linux Work needs Xwayland 23.1 or later to draw on the graphics card. Windows keeps a drawing interval you set after an interrupted Work session.
+- The WebGPU option uses FSR 1 to enlarge and sharpen the picture. The original video takes over if processing falls behind.
+- After an AMD encoder skips a picture, playback resumes at a keyframe. A stalled NVIDIA encoder can no longer block a reconnect indefinitely.
+- The stream reports the bitrate the encoder accepted. Statistics leave out pictures that never went out.
+- Support bundles hide excluded titles, game and shared folder lists, emulator profiles and custom STUN servers.
+
+</details>
 
 ## New in 8.1.4
 

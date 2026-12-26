@@ -27,6 +27,10 @@ const PIPEWIRE: &str =
 /// curtain before a game's first window hangs on it.
 const LATE: Duration = Duration::from_secs(1);
 
+fn x11_deadline(now: Instant, deadline: Instant) -> Instant {
+    (now + LATE).min(deadline)
+}
+
 /// The PipeWire node, the Wayland and the X display.
 type Endpoints = (u32, String, Option<String>);
 
@@ -267,7 +271,8 @@ impl Process {
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut early: Option<(Endpoints, Instant)> = None;
         let (node, display, x11) = loop {
-            if let Some((found, _)) = early.take_if(|(_, until)| Instant::now() >= *until) {
+            let now = Instant::now();
+            if let Some((found, _)) = early.take_if(|(_, until)| now >= *until) {
                 break found;
             }
             ensure!(
@@ -275,12 +280,12 @@ impl Process {
                 "Gamescope launch cancelled"
             );
             ensure!(
-                Instant::now() < deadline,
+                now < deadline,
                 "Gamescope did not start in time. {PIPEWIRE}"
             );
             match receive.recv_timeout(Duration::from_millis(50)) {
                 Ok(Ok(found)) if found.2.is_some() => break found,
-                Ok(Ok(found)) => early = Some((found, Instant::now() + LATE)),
+                Ok(Ok(found)) => early = Some((found, x11_deadline(Instant::now(), deadline))),
                 Ok(Err(remedy)) => bail!("Gamescope did not expose a private stream. {remedy}"),
                 Err(mpsc::RecvTimeoutError::Timeout) if child.exit_code()?.is_none() => continue,
                 _ => bail!("Gamescope exited before the game started. {GPU}"),
@@ -303,6 +308,15 @@ impl Process {
         child.gamescope = Some(reservation);
         Ok(child)
     }
+}
+
+#[test]
+fn waiting_for_x11_never_costs_a_ready_stream_its_start() {
+    let now = Instant::now();
+    let deadline = now + Duration::from_secs(15);
+    assert_eq!(x11_deadline(now, deadline), now + LATE);
+    let late = now + Duration::from_millis(14_500);
+    assert_eq!(x11_deadline(late, deadline), deadline);
 }
 
 #[test]

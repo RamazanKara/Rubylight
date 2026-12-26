@@ -234,6 +234,9 @@ fn ours(pid: u32) -> bool {
     i32::try_from(pid).is_ok_and(|pid| pid > 0 && unsafe { libc::kill(pid, 0) } == 0)
 }
 
+// The lease has no app settings. Allow the normal exit_timeout default before forcing a stop.
+const CRASH_GRACE: Duration = Duration::from_secs(10);
+
 impl Job {
     /// `grouped`: the command joins a cgroup of its own where the host can make one. One started
     /// in a systemd scope is found by its marker instead.
@@ -268,6 +271,10 @@ impl Job {
     /// A crashed host can leave Steam running in an unreachable private compositor.
     /// Retire only that exact job on the next launch. Never stop a desktop client by name.
     pub fn gamescope() -> Result<Self> {
+        Self::gamescope_at(&crate::runtime_dir()?.join("gamescope-owner"))
+    }
+
+    fn gamescope_at(lease: &Path) -> Result<Self> {
         let mut file = File::options()
             .read(true)
             .write(true)
@@ -275,7 +282,7 @@ impl Job {
             .truncate(false)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(crate::runtime_dir()?.join("gamescope-owner"))?;
+            .open(lease)?;
         let meta = file.metadata()?;
         ensure!(
             meta.is_file() && meta.nlink() == 1,
@@ -305,7 +312,7 @@ impl Job {
                 compositor: None,
             };
             ensure!(
-                old.retire(Duration::from_secs(5)),
+                old.retire(CRASH_GRACE),
                 "The previous gamescope session has not stopped"
             );
         }
@@ -316,9 +323,7 @@ impl Job {
         job.compositor = Some(file);
         Ok(job)
     }
-    /// End what a crashed host left running, as a normal stop does: asked first, and forced when it is
-    /// still there after `grace`. A launcher that ignores the request would otherwise keep every later
-    /// game from starting.
+    /// Give the previous session time to save before forcing a stuck launcher to exit.
     fn retire(&self, grace: Duration) -> bool {
         if self.signal(libc::SIGTERM) {
             tracing::warn!("closing the private gamescope left by a previous host");
@@ -439,6 +444,38 @@ fn collect(cgroup: &Path, found: &mut Vec<u32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crash_recovery_allows_the_default_time_to_save() {
+        assert_eq!(CRASH_GRACE, Duration::from_secs(10));
+    }
+
+    #[test]
+    fn relaunch_waits_for_a_game_saving_past_five_seconds() {
+        let directory = tempfile::tempdir().unwrap();
+        let lease = directory.path().join("gamescope-owner");
+        let started = super::super::inspect::now().saturating_sub(10_000_000);
+        let marker = format!("gamescope-{}.{started:x}.{}", u32::MAX, std::process::id());
+        std::fs::write(&lease, &marker).unwrap();
+        let mut game = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                "trap 'exec sleep 6' TERM; echo; while :; do sleep 0.1; done",
+            ])
+            .env(MARKER, marker)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        game.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
+        let relaunched = Job::gamescope_at(&lease);
+        let status = game.try_wait().unwrap();
+        if status.is_none() {
+            let _ = game.kill();
+            game.wait().unwrap();
+        }
+        let _owner = relaunched.unwrap();
+        assert!(status.is_some_and(|exit| exit.success()));
+    }
 
     #[test]
     fn the_marker_is_found_whole_and_while_a_shell_reads_it() {

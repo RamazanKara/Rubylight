@@ -67,6 +67,7 @@ windows = { version = "0.62.2", features = [
 ] }
 
 [dev-dependencies]
+butterpollo-session = { path = "../../core/session", features = ["test-internals"] }
 butterpollo-win-io = { path = "../../windows/io", features = ["test-devices", "test-folder", "test-route", "test-session-lock"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 

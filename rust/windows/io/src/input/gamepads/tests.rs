@@ -737,6 +737,40 @@ fn forced_dualsense_remembers_only_the_latest_state_while_attaching() {
     assert!(pads.attaching.is_empty());
 }
 
+/// The two types only USB/IP has. A launch starts its game once nothing is unstarted.
+#[test]
+fn a_forced_usb_pad_is_unstarted_until_it_is_attached_and_failed_when_it_is_not() {
+    use butterpollo_input_policy::input_policy::{USBIP_DUALSENSE, USBIP_SWITCH2};
+    use butterpollo_session::gamepad_thread::testing::arrival;
+    for profile in [USBIP_DUALSENSE, USBIP_SWITCH2] {
+        let mut pads = scripted_pads();
+        pads.profile = profile;
+        let (go, gate) = std::sync::mpsc::channel::<()>();
+        let gate = std::sync::Mutex::new(gate);
+        pads.test_attach_hook = Some(std::sync::Arc::new(move |_, _| {
+            let _ = gate.lock().unwrap().recv();
+            Ok(())
+        }));
+        pads.apply(&arrival(3, 2, 0)).unwrap();
+        assert_eq!((pads.unstarted(), pads.failed()), (0b1000, 0), "{profile}");
+        go.send(()).unwrap();
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        while !pads.attach_ready() && Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(pads.finish_attaches().is_err(), "the hook attaches nothing");
+        assert_eq!(
+            (pads.unstarted(), pads.failed()),
+            (0b1000, 0b1000),
+            "{profile}"
+        );
+    }
+    // Any other type is there at once.
+    let mut pads = scripted_pads();
+    pads.apply(&arrival(3, 1, 0)).unwrap();
+    assert_eq!((pads.unstarted(), pads.failed()), (0, 0));
+}
+
 #[test]
 fn forced_dualsense_still_reports_a_failed_attach() {
     let mut pads = scripted_pads();

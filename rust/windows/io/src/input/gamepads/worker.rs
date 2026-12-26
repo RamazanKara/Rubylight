@@ -114,6 +114,9 @@ impl Pads<WaitSource> for Gamepads {
     fn unstarted(&self) -> u16 {
         Gamepads::unstarted(self)
     }
+    fn failed(&self) -> u16 {
+        Gamepads::failed(self)
+    }
     fn start_failure(&self) -> Option<(Instant, String)> {
         Gamepads::start_failure(self)
     }

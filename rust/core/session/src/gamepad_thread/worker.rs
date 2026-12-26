@@ -151,8 +151,9 @@ pub(super) fn run<D: Driver, P: Pads<D::Source>>(
     let mut waiting = 0u16;
     let mut told = None;
     let stopping = || shared.stop.load(Ordering::Acquire);
-    let now_ready = |controllers: u16| {
-        shared.ready.fetch_or(controllers, Ordering::Release);
+    // Tells a waiting launch which controllers are `ready`, or have `failed`.
+    let tell = |outcome: &AtomicU16, controllers: u16| {
+        outcome.fetch_or(controllers, Ordering::Release);
         drop(shared.queue.lock());
         shared.wake.notify_all();
     };
@@ -474,6 +475,12 @@ pub(super) fn run<D: Driver, P: Pads<D::Source>>(
                         continue;
                     }
                     shared.warnings.lock().unwrap().event("input_gamepad_injection", "Controller input failed; some controls may not work. Check the selected gamepad profile and virtual driver.", EVENT_PERIOD);
+                    if let Event::Arrival { id, .. } = event
+                        && id < 16
+                        && pads_now.failed() & (1 << id) != 0
+                    {
+                        tell(&shared.failed, 1 << id);
+                    }
                 }
                 Ok(()) => {
                     if losses.warned && losses.recovered(Instant::now()) {
@@ -498,7 +505,7 @@ pub(super) fn run<D: Driver, P: Pads<D::Source>>(
                                 told = None;
                             } else {
                                 waiting &= !bit;
-                                now_ready(bit);
+                                tell(&shared.ready, bit);
                             }
                         }
                         Event::Controller { id, active, .. } => {
@@ -582,21 +589,6 @@ pub(super) fn run<D: Driver, P: Pads<D::Source>>(
                 .store(pads.steam_pads(), Ordering::Release);
             let feedback = pads.feedback();
             let drained = pads.feedback_drained();
-            // The poll above took in the pads that started aside meanwhile.
-            waiting &= known_controllers;
-            if waiting != 0 {
-                let there = waiting & !pads.unstarted();
-                if there != 0 {
-                    waiting &= !there;
-                    now_ready(there);
-                }
-                if let Some((at, why)) = pads.start_failure()
-                    && told != Some(at)
-                {
-                    told = Some(at);
-                    tell_start_failure(shared, &why);
-                }
-            }
             // Anchor the next poll deadline after `refresh()` and `feedback()` finish so a
             // stalled driver call (e.g. WUDFHost under CPU load) cannot leave `poll_at`
             // already expired and trigger back-to-back blocking polls with no cooldown.
@@ -624,6 +616,27 @@ pub(super) fn run<D: Driver, P: Pads<D::Source>>(
                 // The last pad left: the next line covers only the next pads.
                 stats = Stats::default();
             }
+        }
+        // The input or the poll above took in the pads that started aside meanwhile.
+        waiting &= known_controllers;
+        if waiting != 0
+            && let Some(pads) = &pads
+        {
+            if let Some((at, why)) = pads.start_failure()
+                && told != Some(at)
+            {
+                told = Some(at);
+                tell_start_failure(shared, &why);
+            }
+            let there = waiting & !pads.unstarted();
+            if there != 0 {
+                tell(&shared.ready, there);
+            }
+            let failed = waiting & pads.failed();
+            if failed != 0 {
+                tell(&shared.failed, failed);
+            }
+            waiting &= !(there | failed);
         }
         // Forward DualSense speaker/haptics frames immediately when produced
         // instead of waiting for the next 8 ms feedback poll tick.

@@ -787,3 +787,29 @@ fn a_tv_keeps_the_focused_line_of_all_games_in_the_middle() {
         f.l.page_scrolled
     );
 }
+
+/// The page goes on beneath the button hints to the screen's bottom, and the focus still rests over them.
+#[test]
+fn a_tv_draws_the_next_row_down_to_the_screens_bottom() {
+    use crate::config::HomeLayout;
+    let mut f = on_an_apple_tv();
+    f.l.settings.home_layout = HomeLayout::Grid;
+    rest(&mut f);
+    for _ in 0..3 {
+        f.press(Key::ArrowDown);
+        rest(&mut f);
+    }
+    let page = frame::page_rect(&f.ctx);
+    assert!(page.bottom() < f.size.y, "the hints have their room");
+    let at = rect_of(&f, focused(&f).expect("a focus"));
+    assert!(at.bottom() <= page.bottom(), "{at:?} {page:?}");
+    let drawn = f.shapes.iter().any(|clipped| {
+        let seen = clipped.shape.visual_bounding_rect();
+        clipped.clip_rect.bottom() >= f.size.y
+            && seen.top() > at.bottom()
+            && seen.top() < page.bottom()
+            && seen.bottom() > f.size.y
+            && seen.width() < at.width() * 1.5
+    });
+    assert!(drawn, "no cover reaches the screen's bottom");
+}

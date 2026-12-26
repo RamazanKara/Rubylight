@@ -523,7 +523,7 @@ POST /api/native/v1/radeon/settings
 **Restore on session end.** Writes are global to the driver, and the journal ties them to the session:
 
 - The host restores at End session, Close game, grace expiry, unpair or disable of the owner, host shutdown, on `POST /radeon/restore`, and at the next host start if a journal survived a crash. It does **not** restore at Disconnect: a suspended session keeps its settings through a resume, and they are restored when the session ends.
-- A journaled setting is restored only if its current value still equals the value the host wrote. If someone changed it on the PC in the meantime, the local change wins, and the host drops the entry and logs it.
+- A journaled setting is restored only if its current value still equals the value the host wrote (or, after a write the host died during, the value before it). For NVIDIA the same holds for each driver key behind a value. If someone changed it on the PC in the meantime, the local change wins, and the host drops the entry and logs it.
 - A restore that fails is loud: it goes into the host log with the setting id, the entry stays in the journal, the host retries at the next start, and `GET /radeon` keeps showing `restore` with `message`.
 - While a change is pending, `restore: { "original", "written" }` is present, so the overlay can say "Goes back to 120 fps when you end the session".
 

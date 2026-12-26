@@ -126,6 +126,8 @@ impl<B: RadeonBackend> Controller<B> {
         let before = self.backend.read(gpu).map_err(unavailable)?;
         validate(&before, changes)?;
         let mut journal = saved.clone();
+        // The keys as this request found them, which is what undoing it goes back to.
+        let mut found: Vec<(&str, RawSettingKeys)> = vec![];
         let original = |id: &str| find(&before, id).and_then(|s| s.value.clone());
         for change in changes {
             let orig = original(&change.id).ok_or_else(|| {
@@ -148,13 +150,15 @@ impl<B: RadeonBackend> Controller<B> {
                 change.value.clone(),
                 false,
             );
+            if let Some(keys) = &raw {
+                found.push((&change.id, keys.clone()));
+            }
             entry.raw = raw;
             journal.record(entry);
         }
         // The partners the driver is expected to switch off go in too. If it does not switch one,
         // the entry is harmless: restore finds it already at its original.
-        let predicted = predicted_effects(&before, changes);
-        for partner in predicted.iter().cloned() {
+        for partner in predicted_effects(&before, changes) {
             journal.record(Entry::new(
                 user.clone(),
                 gpu,
@@ -173,7 +177,8 @@ impl<B: RadeonBackend> Controller<B> {
             if let Err(e) = self.backend.write(gpu, &change.id, &change.value) {
                 let failure = error(ErrorKind::DriverRejected, Some(&change.id), e.0);
                 return Err(self.undo(
-                    session, &user, gpu, &before, changes, &applied, &saved, &journal, failure,
+                    session, &user, gpu, &before, changes, &applied, &found, &saved, &journal,
+                    failure,
                 ));
             }
             applied.push(change);
@@ -183,7 +188,8 @@ impl<B: RadeonBackend> Controller<B> {
             Err(e) => {
                 let failure = error(ErrorKind::Unavailable, None, e.0);
                 return Err(self.undo(
-                    session, &user, gpu, &before, changes, &applied, &saved, &journal, failure,
+                    session, &user, gpu, &before, changes, &applied, &found, &saved, &journal,
+                    failure,
                 ));
             }
         };
@@ -200,7 +206,8 @@ impl<B: RadeonBackend> Controller<B> {
                     ),
                 );
                 return Err(self.undo(
-                    session, &user, gpu, &before, changes, &applied, &saved, &journal, failure,
+                    session, &user, gpu, &before, changes, &applied, &found, &saved, &journal,
+                    failure,
                 ));
             }
         }
@@ -230,11 +237,13 @@ impl<B: RadeonBackend> Controller<B> {
                     ),
                 );
                 return Err(self.undo(
-                    session, &user, gpu, &before, changes, &applied, &saved, &journal, failure,
+                    session, &user, gpu, &before, changes, &applied, &found, &saved, &journal,
+                    failure,
                 ));
             }
         }
         // What the driver changed on its own is journaled too, so restore can undo it.
+        let prepared = journal.clone();
         let requested: HashSet<&str> = changes.iter().map(|c| c.id.as_str()).collect();
         let mut effects = false;
         for setting in &before {
@@ -260,37 +269,34 @@ impl<B: RadeonBackend> Controller<B> {
                 ));
             }
         }
-        // If a predicted partner stayed `true` and previously belonged to a
-        // host-enabled entry (`original = false, written = true`), restore
-        // `written = true` so a later restore does not drop it as ChangedElsewhere.
-        for partner in &predicted {
-            let stayed_true = find(&before, partner).and_then(|s| s.value.as_ref())
-                == Some(&Value::Bool(true))
-                && find(&after, partner).and_then(|s| s.value.as_ref()) == Some(&Value::Bool(true));
-            if stayed_true
-                && let Some(prev) = saved
-                    .entries
-                    .iter()
-                    .find(|e| e.is(&user, gpu, partner))
-                    .filter(|e| e.original == Value::Bool(false) && e.written == Value::Bool(true))
-                && let Some(current) = journal
-                    .entries
-                    .iter_mut()
-                    .find(|e| e.is(&user, gpu, partner))
+        // What the read-back shows is confirmed. A predicted partner the driver did not switch
+        // (as far as it shows) keeps `before`: the driver may apply the switch after the read.
+        for entry in &mut journal.entries {
+            if entry.user == user
+                && entry.gpu == gpu
+                && find(&after, &entry.id).and_then(|s| s.value.as_ref()) == Some(&entry.written)
             {
-                current.written = prev.written.clone();
-                effects = true;
+                entry.before = None;
             }
         }
-        // A predicted partner the driver did not switch (as far as this read-back shows) stays
-        // journaled too. The driver may apply the switch after the read, and a restore finds the
-        // partner at its original, which costs nothing.
-        let saved_again = if effects {
+        for (id, _) in &found {
+            if let Ok(Some(keys)) = self.backend.snapshot_keys(gpu, id)
+                && let Some(entry) = journal.entries.iter_mut().find(|e| e.is(&user, gpu, id))
+            {
+                entry.raw_left = keys;
+            }
+        }
+        let saved_again = if journal != prepared {
             journal.save(&self.journal)
         } else {
             Ok(())
         };
         if let Err(e) = saved_again {
+            if !effects {
+                // The entries on disk still cover the request.
+                tracing::warn!(error = format!("{e:#}"), "confirm the Radeon journal");
+                return Ok(after);
+            }
             tracing::error!(
                 error = format!("{e:#}"),
                 "journal the driver's side effects; undoing the request"
@@ -303,7 +309,7 @@ impl<B: RadeonBackend> Controller<B> {
                 ),
             );
             return Err(self.undo(
-                session, &user, gpu, &before, changes, &applied, &saved, &journal, failure,
+                session, &user, gpu, &before, changes, &applied, &found, &saved, &journal, failure,
             ));
         }
         Ok(after)
@@ -320,22 +326,19 @@ impl<B: RadeonBackend> Controller<B> {
         before: &[Setting],
         changes: &[Change],
         applied: &[&Change],
+        found: &[(&str, RawSettingKeys)],
         saved: &Journal,
         prepared: &Journal,
         mut failure: WriteError,
     ) -> WriteError {
         let mut failed_raw: Vec<String> = vec![];
-        fn revert_one<B: RadeonBackend>(
-            backend: &mut B,
-            prepared: &Journal,
-            failed_raw: &mut Vec<String>,
-            user: &str,
-            gpu: i32,
-            id: &str,
-            fallback: Option<&Value>,
-        ) {
+        let mut revert_one = |backend: &mut B, id: &str, fallback: Option<&Value>| {
             if let Some(pe) = prepared.entries.iter().find(|e| e.is(user, gpu, id)) {
-                match backend.restore_raw(pe) {
+                let mut pe = pe.clone();
+                if let Some((_, keys)) = found.iter().find(|(key, _)| *key == id) {
+                    pe.raw = Some(keys.clone());
+                }
+                match backend.restore_raw(&pe) {
                     Ok(true) => return,
                     Ok(false) => {}
                     Err(_) => {
@@ -348,7 +351,7 @@ impl<B: RadeonBackend> Controller<B> {
             if let Some(value) = fallback {
                 let _ = backend.write(gpu, id, value);
             }
-        }
+        };
         // Revert dependent non-toggle settings before switching `.enabled` toggles off,
         // so ADLX does not reject writes to fields that require their feature to be ON.
         if let Ok(now) = self.backend.read(gpu) {
@@ -360,29 +363,13 @@ impl<B: RadeonBackend> Controller<B> {
                 if let (Some(was), Some(current)) = (&setting.value, current)
                     && was != current
                 {
-                    revert_one(
-                        &mut self.backend,
-                        prepared,
-                        &mut failed_raw,
-                        user,
-                        gpu,
-                        setting.id,
-                        Some(was),
-                    );
+                    revert_one(&mut self.backend, setting.id, Some(was));
                 }
             }
         }
         for change in applied.iter().rev() {
             let fallback = find(before, &change.id).and_then(|s| s.value.as_ref());
-            revert_one(
-                &mut self.backend,
-                prepared,
-                &mut failed_raw,
-                user,
-                gpu,
-                &change.id,
-                fallback,
-            );
+            revert_one(&mut self.backend, &change.id, fallback);
         }
         // The driver may have switched other settings as a consequence; those go back too.
         if let Ok(now) = self.backend.read(gpu) {
@@ -391,15 +378,7 @@ impl<B: RadeonBackend> Controller<B> {
                 if let (Some(was), Some(current)) = (&setting.value, current)
                     && was != current
                 {
-                    revert_one(
-                        &mut self.backend,
-                        prepared,
-                        &mut failed_raw,
-                        user,
-                        gpu,
-                        setting.id,
-                        Some(was),
-                    );
+                    revert_one(&mut self.backend, setting.id, Some(was));
                 }
             }
         }
@@ -733,26 +712,27 @@ impl<B: RadeonBackend> Controller<B> {
             Err(e) => return (RestoreResult::Failed(e.0), vec![], vec![]),
         };
         if now == entry.original {
-            if startup {
-                match self.backend.restore_raw(entry) {
-                    Ok(true) => {
-                        read_cache.remove(&entry.gpu);
-                    }
-                    Ok(false) => {
+            // The keys behind a value can differ from the originals while it reads the same.
+            match self.backend.restore_raw(entry) {
+                Ok(true) => {
+                    read_cache.remove(&entry.gpu);
+                }
+                Ok(false) => {
+                    if startup {
                         if let Err(e) = self.backend.write(entry.gpu, &entry.id, &entry.original) {
                             tracing::debug!(setting = %entry.id, error = %e, "startup write-back of the original");
                         } else {
                             read_cache.remove(&entry.gpu);
                         }
                     }
-                    Err(e) => {
-                        return (RestoreResult::Failed(e.0), vec![], vec![]);
-                    }
+                }
+                Err(e) => {
+                    return (RestoreResult::Failed(e.0), vec![], vec![]);
                 }
             }
             return (RestoreResult::AlreadyOriginal, vec![], vec![]);
         }
-        if now != entry.written {
+        if !entry.holds(&now) {
             return (
                 RestoreResult::ChangedElsewhere {
                     current: now,

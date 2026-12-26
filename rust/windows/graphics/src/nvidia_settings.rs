@@ -131,14 +131,25 @@ pub fn snapshot_keys(
 pub fn restore_raw_keys(store: &mut impl Store, entry: &Entry) -> Result<bool, BackendError> {
     let fail = |e: anyhow::Error| BackendError(format!("{e:#}"));
     if let Some(keys) = &entry.raw {
+        let mut changed = Vec::new();
         for &(key, original) in keys {
+            let now = store.get_own(key).map_err(fail)?;
+            // A key that no longer holds what the host left was changed on the PC: it stays.
+            let theirs = entry.raw_left.iter().any(|&(k, v)| k == key && v != now);
+            if now == original || theirs {
+                continue;
+            }
             match original {
                 Some(raw) => store.set(key, raw).map_err(fail)?,
                 None => store.delete(key).map_err(fail)?,
             }
+            changed.push((key, original));
+        }
+        if changed.is_empty() {
+            return Ok(true);
         }
         store.save().map_err(fail)?;
-        for &(key, expected) in keys {
+        for (key, expected) in changed {
             let actual = store.get_own(key).map_err(fail)?;
             if actual != expected {
                 return Err(BackendError(format!(

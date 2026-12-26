@@ -10,6 +10,8 @@ struct Fake {
     /// Another program has the settings open. The driver refuses only the save, and the next
     /// session then reads the old values: here nothing changes to begin with.
     locked: bool,
+    /// The driver refuses this one key.
+    refuses: Option<u32>,
 }
 
 impl Store for Fake {
@@ -18,6 +20,7 @@ impl Store for Fake {
     }
     fn set(&mut self, id: u32, value: u32) -> Result<()> {
         anyhow::ensure!(!self.locked, "the driver settings are locked");
+        anyhow::ensure!(self.refuses != Some(id), "the driver refuses the key");
         self.stored.insert(id, value);
         Ok(())
     }
@@ -370,6 +373,8 @@ fn restore_deletes_absent_keys_and_preserves_companions_raw_frl_and_machine_scop
         side_effect: false,
         user: "S-1-5-21-old-user".into(),
         raw: None,
+        before: None,
+        raw_left: Vec::new(),
     };
     store.lock().unwrap().stored.insert(FRL_FPS, 120);
     let mut legacy_journal = crate::radeon::Journal::default();
@@ -385,6 +390,91 @@ fn restore_deletes_absent_keys_and_preserves_companions_raw_frl_and_machine_scop
         store.lock().unwrap().stored.get(&FRL_FPS).copied(),
         Some(1440)
     );
+}
+
+/// Switched there and back during a stream, the profile is as it was, key for key.
+#[test]
+fn a_setting_switched_there_and_back_leaves_no_keys_behind() {
+    use crate::radeon::{Change, Controller, Scope};
+    for (id, there, back) in [
+        (
+            "nvidia_anisotropic_filtering.mode",
+            Value::Choice("16x".into()),
+            Value::Choice("application".into()),
+        ),
+        (
+            "nvidia_smooth_motion.enabled",
+            Value::Bool(true),
+            Value::Bool(false),
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = std::sync::Arc::new(std::sync::Mutex::new(Fake::default()));
+        let mut host = Controller::new(Backend(store.clone()), dir.path().join(JOURNAL_FILE))
+            .with_machine_scope(true);
+        for value in [there, back] {
+            let change = Change {
+                id: id.into(),
+                value,
+            };
+            host.apply("s1", 0, &[change]).unwrap();
+        }
+        let report = host.restore(Scope::Session("s1")).unwrap();
+        assert!(report.is_clean(), "{report:?}");
+        assert_eq!(store.lock().unwrap().stored, HashMap::new(), "{id}");
+    }
+}
+
+/// An API mask the user narrows while Smooth Motion is on stays, also when the host writes again.
+#[test]
+fn a_key_the_user_changes_during_a_stream_stays() {
+    use crate::radeon::{Change, Controller, Scope};
+    for writes_again in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = std::sync::Arc::new(std::sync::Mutex::new(Fake::default()));
+        let mut host = Controller::new(Backend(store.clone()), dir.path().join(JOURNAL_FILE))
+            .with_machine_scope(true);
+        let on = Change {
+            id: "nvidia_smooth_motion.enabled".into(),
+            value: Value::Bool(true),
+        };
+        host.apply("s1", 0, std::slice::from_ref(&on)).unwrap();
+        store.lock().unwrap().stored.insert(SMOOTH_MOTION_APIS, 2);
+        if writes_again {
+            host.apply("s1", 0, &[on]).unwrap();
+        }
+        host.restore(Scope::Session("s1")).unwrap();
+        assert_eq!(
+            store.lock().unwrap().stored,
+            HashMap::from([(SMOOTH_MOTION_APIS, 2)]),
+            "written again: {writes_again}"
+        );
+    }
+}
+
+/// A refused request leaves the stream's earlier change in place instead of the user's value.
+#[test]
+fn a_refused_change_goes_back_to_what_the_request_found() {
+    use crate::radeon::{Change, Controller, Scope};
+    let dir = tempfile::tempdir().unwrap();
+    let store = std::sync::Arc::new(std::sync::Mutex::new(Fake::default()));
+    let mut host = Controller::new(Backend(store.clone()), dir.path().join(JOURNAL_FILE))
+        .with_machine_scope(true);
+    let limit = |fps| Change {
+        id: FRAME_LIMIT.into(),
+        value: Value::Int(fps),
+    };
+    host.apply("s1", 0, &[limit(60)]).unwrap();
+    store.lock().unwrap().refuses = Some(VSYNCMODE);
+    let vsync = Change {
+        id: "nvidia_vsync.mode".into(),
+        value: Value::Choice("on".into()),
+    };
+    let error = host.apply("s1", 0, &[limit(120), vsync]).unwrap_err();
+    assert!(!error.message.contains("could not put back"), "{error}");
+    assert_eq!(store.lock().unwrap().stored[&FRL_FPS], 60);
+    host.restore(Scope::Session("s1")).unwrap();
+    assert_eq!(store.lock().unwrap().stored, HashMap::new());
 }
 
 /// What a stream's frame limit leaves behind when its host dies, and what the crash watcher or
@@ -453,6 +543,30 @@ fn a_streams_frame_limit_goes_back_after_a_crash() {
             "{case}"
         );
     }
+}
+
+/// The host died while it changed the limit's rate: the driver still holds the earlier one.
+#[test]
+fn a_frame_limit_a_crash_left_between_two_rates_goes_back() {
+    use super::frame_limit::put_back;
+    use crate::radeon::{Change, Controller, Journal};
+    let dir = tempfile::tempdir().unwrap();
+    let journal = dir.path().join(JOURNAL_FILE);
+    let store = std::sync::Arc::new(std::sync::Mutex::new(Fake::default()));
+    let mut host =
+        Controller::new(Backend(store.clone()), journal.clone()).with_machine_scope(true);
+    let limit = Change {
+        id: FRAME_LIMIT.into(),
+        value: Value::Int(60),
+    };
+    host.apply(FRAME_LIMIT_SESSION, 0, &[limit]).unwrap();
+    let mut left = Journal::load(&journal).unwrap();
+    let mut next = left.entries[0].clone();
+    (next.original, next.written) = (Value::Int(60), Value::Int(120));
+    left.record(next);
+    left.save(&journal).unwrap();
+    put_back(Backend(store.clone()), &journal).unwrap();
+    assert_eq!(store.lock().unwrap().stored, HashMap::new());
 }
 
 /// A profile that refuses the original keeps the journal, and the caller hears of it.

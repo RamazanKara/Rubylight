@@ -1029,3 +1029,83 @@ mod adoption_tests {
         Ok(())
     }
 }
+
+#[test]
+fn replay_uses_the_ordinary_result_when_any_shortcut_read_fails_or_differs() -> Result<()> {
+    use crate::display::Snapshot;
+    use std::cell::RefCell;
+    let saved = Snapshot::decode(&serde_json::json!({
+        "topology": [["A"], ["B"]], "primary": "A",
+        "modes": {"A":{"w":5120,"h":1440,"num":240,"den":1},
+                  "B":{"w":1920,"h":1080,"num":120,"den":1}}
+    }))?;
+    for (fault, expected) in [
+        (0, "keep read settings read"),
+        (1, "keep activate settings"),
+        (2, "keep read activate settings"),
+        (3, "keep read settings read activate settings"),
+    ] {
+        for error in [false, true] {
+            for refused in [false, true] {
+                let mut journal = Journal::default();
+                let pending = journal.entries.entry("desktop".into()).or_default();
+                pending.baseline = Some((saved.clone(), vec![]));
+                let calls = RefCell::new(Vec::new());
+                let targets = ["A".to_owned(), "B".to_owned()];
+                let mut step = 1;
+                let result = pending.passes.run(
+                    &saved,
+                    false,
+                    || None,
+                    || {
+                        saved.restore_checked(
+                            &targets,
+                            || {
+                                calls.borrow_mut().push("keep");
+                                anyhow::ensure!(fault != 1 || !error, "lookup");
+                                Ok(fault != 1)
+                            },
+                            || {
+                                calls.borrow_mut().push("read");
+                                step += 1;
+                                let mut active = saved.nodes.clone();
+                                if fault == step {
+                                    // Source B can become unreadable at the very last
+                                    // check even though both target names still resolve.
+                                    anyhow::ensure!(!error, "cannot read source name B");
+                                    if step == 2 {
+                                        active.pop();
+                                    } else {
+                                        // A retained virtual display switched back on.
+                                        let mut extra = active[0].clone();
+                                        extra.device_id = "virtual".into();
+                                        active.push(extra);
+                                    }
+                                }
+                                Ok(active)
+                            },
+                            |ids, activate| {
+                                if activate {
+                                    assert_eq!(ids, ["A", "B"]);
+                                    calls.borrow_mut().push("activate");
+                                }
+                                calls.borrow_mut().push("settings");
+                                anyhow::ensure!(!activate || !refused, "original failure");
+                                Ok(())
+                            },
+                        )
+                    },
+                );
+                let result = restored(&mut pending.baseline, result);
+                assert_eq!(calls.borrow().join(" "), expected);
+                let failed = refused && fault != 0;
+                assert_eq!(pending.baseline.is_some(), failed);
+                assert_eq!(
+                    result.err().map(|e| e.to_string()),
+                    failed.then(|| "original failure".to_owned())
+                );
+            }
+        }
+    }
+    Ok(())
+}

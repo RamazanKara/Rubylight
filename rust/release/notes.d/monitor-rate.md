@@ -1,0 +1,1 @@
+- Your second monitor keeps its refresh rate when an extended stream ends.

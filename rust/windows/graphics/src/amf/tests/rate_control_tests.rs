@@ -711,3 +711,33 @@ fn a_raise_stops_at_the_bitrate_the_driver_takes() {
     let state = rate_control::State::new(20_000, true).with_ceiling(Some(30_000_000));
     assert_eq!(state.raise_limit(), Some(30_000));
 }
+
+/// What the client hears of a bitrate is what the driver runs at, not what it was asked for.
+#[test]
+fn a_bitrate_the_driver_holds_or_refuses_is_named_as_it_runs() {
+    use butterpollo_media_policy::rate_change::Settled;
+    let warnings = butterpollo_media_policy::RecordedWarnings::default();
+    let mut driver = FakeRateProperties::new(2);
+    let mut state = rate_control::State::new(1_000_000, true).with_ceiling(Some(800_000_000));
+    assert_eq!(state.settled(1_000_000), Some(Settled::Lowered(800_000)));
+    driver.apply(&mut state, 2, 400_000, &warnings);
+    assert_eq!(state.settled(400_000), Some(Settled::AsAsked));
+    // Not before the picture that carries it.
+    assert_eq!(state.settled(1_200_000), None);
+    driver.apply(&mut state, 2, 1_200_000, &warnings);
+    assert_eq!(state.settled(1_200_000), Some(Settled::Lowered(800_000)));
+
+    driver.rejected.insert("Av1TargetBitrate".into());
+    driver.apply(&mut state, 2, 300_000, &warnings);
+    assert_eq!(state.settled(300_000), Some(Settled::Refused(800_000)));
+    driver.rejected.clear();
+    driver.apply(&mut state, 2, 200_000, &warnings);
+    assert_eq!(state.settled(200_000), Some(Settled::AsAsked));
+
+    // A small rise waits for its turn, and a single picture's own bitrate is not the stream's.
+    driver.apply(&mut state, 2, 201_000, &warnings);
+    assert_eq!(state.settled(201_000), None);
+    state.raised = true;
+    driver.apply(&mut state, 2, 300_000, &warnings);
+    assert_eq!(state.settled(201_000), Some(Settled::AsAsked));
+}

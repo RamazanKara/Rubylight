@@ -56,6 +56,7 @@ use butterpollo_media_policy::{
     encoder_focus::{self, Reason},
     encoder_policy::KeyframeCapScale,
     nvenc::{ApiVersion, Budget, RateControl, Recovery, References, SPLIT_DISABLED, Tuning},
+    rate_change::Settled,
     recorded_warnings,
     rtsp::Negotiated,
 };

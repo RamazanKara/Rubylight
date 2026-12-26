@@ -94,28 +94,58 @@ fn the_rate_ceiling_follows_the_encoder_probe_at_the_stream_size() {
     let mbs_1080p = 120 * 68;
     // 1080p at exactly 240 fps, and the rounding of a 1366-wide picture.
     assert_eq!(
-        fps_ceiling_millihz(mbs_1080p * 240, 1920, 1080, 60_000, 60_000),
+        fps_ceiling_millihz(mbs_1080p * 240, (1920, 1080), None, 60_000, 60_000),
         240_000
     );
     assert_eq!(
-        fps_ceiling_millihz(86 * 48 * 100, 1366, 768, 60_000, 60_000),
+        fps_ceiling_millihz(86 * 48 * 100, (1366, 768), None, 60_000, 60_000),
         100_000
     );
     // The same encoder at 4K: under a quarter of it.
     assert_eq!(
-        fps_ceiling_millihz(mbs_1080p * 240, 3840, 2160, 30_000, 30_000),
+        fps_ceiling_millihz(mbs_1080p * 240, (3840, 2160), None, 30_000, 30_000),
         60_444
     );
-    // Never below the running rate, never above the protocol's.
-    assert_eq!(fps_ceiling_millihz(1, 3840, 2160, 120_000, 60_000), 120_000);
+    // Coded at 1080p for a 4K display, and one that turned: the coded picture counts.
+    for size in [(3840, 2160), (2160, 3840)] {
+        assert_eq!(
+            fps_ceiling_millihz(mbs_1080p * 240, size, Some((1920, 1920)), 30_000, 30_000),
+            240_000
+        );
+    }
+    // A cap above the size changes nothing.
     assert_eq!(
-        fps_ceiling_millihz(u64::MAX, 640, 480, 60_000, 60_000),
+        fps_ceiling_millihz(
+            mbs_1080p * 240,
+            (1920, 1080),
+            Some((3840, 2160)),
+            30_000,
+            30_000
+        ),
+        240_000
+    );
+    // Never below the running rate, never above the protocol's.
+    assert_eq!(
+        fps_ceiling_millihz(1, (3840, 2160), None, 120_000, 60_000),
+        120_000
+    );
+    assert_eq!(
+        fps_ceiling_millihz(u64::MAX, (640, 480), None, 60_000, 60_000),
         MAX_FPS_MILLIHZ
     );
     // Unknown throughput: 60 fps, or the launch rate if that was higher.
-    assert_eq!(fps_ceiling_millihz(0, 1920, 1080, 30_000, 30_000), 60_000);
-    assert_eq!(fps_ceiling_millihz(0, 1920, 1080, 60_000, 120_000), 120_000);
-    assert_eq!(fps_ceiling_millihz(0, 1920, 1080, 90_000, 30_000), 90_000);
+    assert_eq!(
+        fps_ceiling_millihz(0, (1920, 1080), None, 30_000, 30_000),
+        60_000
+    );
+    assert_eq!(
+        fps_ceiling_millihz(0, (1920, 1080), None, 60_000, 120_000),
+        120_000
+    );
+    assert_eq!(
+        fps_ceiling_millihz(0, (1920, 1080), None, 90_000, 30_000),
+        90_000
+    );
 }
 
 #[test]
@@ -766,6 +796,41 @@ fn an_answer_names_the_bitrate_the_encoder_really_runs_at() {
         assert_eq!(session.changes.take(), None);
         assert!(!session.changes.queued());
     }
+}
+
+/// AMD's and NVIDIA's encoders take a bitrate with a picture: none above their highest, and a
+/// driver may keep the one before.
+#[test]
+fn a_bitrate_taken_with_a_picture_is_named_once_the_driver_had_it() {
+    let applied = |asked, held, applied, tried| {
+        let mut session = Session::new();
+        session.changes.encoder_settles(true);
+        session.ask(1, asked, 0);
+        let settled = Settled::with_picture(asked, held, applied, tried, false)?;
+        session.changes.settled(asked, asked, settled, stock());
+        let answer = session.changes.take().unwrap();
+        Some((answer.bitrate_kbps, answer.bitrate))
+    };
+    let limited = Outcome::clamped(Reason::EncoderLimit);
+    let failed = Outcome::clamped(Reason::EncoderFailed);
+    assert_eq!(
+        applied(90_000, 90_000, 90_000, true),
+        Some((90_000, Outcome::APPLIED))
+    );
+    assert_eq!(
+        applied(90_000, 60_000, 60_000, true),
+        Some((60_000, limited))
+    );
+    assert_eq!(
+        applied(90_000, 60_000, 20_000, true),
+        Some((20_000, failed))
+    );
+    // No picture has carried it yet, or a small rise waits for its turn.
+    assert_eq!(applied(90_000, 90_000, 20_000, false), None);
+    // What a slow game's picture gets on top is not the stream's bitrate.
+    let raised = |held, applied| Settled::with_picture(20_000, held, applied, false, true);
+    assert_eq!(raised(20_000, 40_000), Some(Settled::AsAsked));
+    assert_eq!(raised(20_000, 10_000), None);
 }
 
 /// A stream may start at one of those, before its client has asked for any.

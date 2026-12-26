@@ -524,6 +524,10 @@ impl Encoder {
     pub fn set_raised(&mut self, raised: bool) {
         self.session.raised = raised;
     }
+    /// See [`crate::encoder::Encoder::settled`].
+    pub fn settled(&self, bitrate: u32) -> Option<Settled> {
+        self.session.settled(bitrate)
+    }
     pub fn frame_cap(&self) -> Option<u64> {
         self.session.frame_cap()
     }

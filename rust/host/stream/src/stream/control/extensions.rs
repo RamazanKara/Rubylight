@@ -233,8 +233,8 @@ fn handle_rate_change(h: &Shared, p: &mut ControlPeer, s: &Arc<Session>, payload
                 requested,
                 fps_ceiling_millihz: rate_change::fps_ceiling_millihz(
                     mb_rate,
-                    requested.width,
-                    requested.height,
+                    (requested.width, requested.height),
+                    config.max_stream_resolution(),
                     current,
                     s.config.fps_millihz(),
                 ),
@@ -468,5 +468,64 @@ mod tests {
             None
         );
         assert!(guest_at.is_none());
+    }
+
+    /// The host codes a 4K display at 1080p: the encoder has the rate for that picture, and the
+    /// display's size held it at 60 fps.
+    #[test]
+    fn a_resolution_cap_leaves_the_encoder_the_rate_of_the_smaller_picture() {
+        use crate::state::test_support::Fixture;
+        use butterpollo_media_policy::{
+            display_policy::MAX_STREAM_RESOLUTION,
+            rate_change::{LAUNCH_PARAMETER, RateChangeRequest},
+            reconfigure::Mode,
+            rtsp::Negotiated,
+        };
+        use butterpollo_session::session::Role;
+
+        for (cap, fps_millihz) in [("1920x1080", 120_000), ("native", 60_000)] {
+            let f = Fixture::new();
+            // 4K at exactly 60 fps, which is 1080p at more than 120.
+            f.host.encoder_mb_rates[1].store(240 * 135 * 60, Ordering::Release);
+            (f.host.config.write().unwrap().values)
+                .insert(MAX_STREAM_RESOLUTION.into(), cap.into());
+            let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
+            launch.options.insert(LAUNCH_PARAMETER.into(), "1".into());
+            let session = Session::new(
+                launch,
+                Negotiated {
+                    width: 1920,
+                    height: 1080,
+                    display_width: 3840,
+                    display_height: 2160,
+                    fps: 60,
+                    codec: 1,
+                    ..Default::default()
+                },
+            );
+            let mut peer = ControlPeer::new(
+                &f.host,
+                &session.launch,
+                PeerID(0),
+                Some(session.clone()),
+                &ControlSeqMemory::default(),
+            );
+            let request = RateChangeRequest {
+                serial: 1,
+                bitrate_kbps: 0,
+                fps_millihz: 120_000,
+            };
+            handle_rate_change(&f.host, &mut peer, &session, &request.encode());
+            let queued = session.reconfigure.lock().unwrap().requested();
+            assert_eq!(
+                queued,
+                Mode {
+                    width: 3840,
+                    height: 2160,
+                    fps_millihz
+                },
+                "{cap}"
+            );
+        }
     }
 }

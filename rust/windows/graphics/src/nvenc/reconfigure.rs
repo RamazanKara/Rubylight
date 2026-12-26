@@ -195,6 +195,17 @@ impl Session {
     pub(super) fn raise_limit(&self) -> Option<u32> {
         (self.dynamic_bitrate && !self.raise_refused).then_some(self.rate_limit)
     }
+    /// See [`crate::encoder::Encoder::settled`].
+    pub(super) fn settled(&self, bitrate: u32) -> Option<Settled> {
+        let held = bitrate.min(self.rate_limit);
+        Settled::with_picture(
+            bitrate,
+            held,
+            self.stream.bitrate_kbps,
+            self.bitrate_requested == Some(held),
+            self.raised,
+        )
+    }
     /// Find the highest bitrate the codec allows and hold the stream's own to
     /// it. The driver picks the level by itself (autoselect), so the highest it
     /// reports decides, in its highest tier. A driver asked for more than that

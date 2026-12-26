@@ -28,6 +28,7 @@ use butterpollo_media_policy::encoder_backlog::{
     AMF_SURFACE_LIMIT, AmfBacklog, OUTPUT_THREAD_QUERY_TIMEOUT, QUERY_TIMEOUT,
 };
 use butterpollo_media_policy::encoder_policy::KeyframeCapScale;
+use butterpollo_media_policy::rate_change::Settled;
 use butterpollo_win_abi::amf::*;
 #[cfg(test)]
 use create::{OutputRange, PreanalysisGuard, matrix_coefficients, transfer_characteristic};

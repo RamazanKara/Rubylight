@@ -13,7 +13,7 @@
 //! switch in [`crate::reconfigure::Reconfiguration`], applied by the session loop like a
 //! 0x5532 request. [`RateChanges`] holds a switching rate's answer until the session loop
 //! ran it or went back, and every answer until the control thread sends it. The answer to a
-//! bitrate also waits a moment for an encoder that opens again for it ([`Settled`]), and then
+//! bitrate also waits a moment for an encoder that may not run at it ([`Settled`]), and then
 //! names the one the encoder really runs at. A stream that
 //! never launched with `rlRateChange` takes none and answers none.
 use std::collections::{BTreeMap, VecDeque};
@@ -35,9 +35,9 @@ pub use rubylight_protocol::rate_change::{
 /// A throughput the encoder does not report allows this rate, as WebRTC's offer does.
 const UNKNOWN_THROUGHPUT_MILLIHZ: u32 = 60_000;
 
-/// How long the answer to a new bitrate waits for an encoder that has to open again for it
-/// ([`RateChanges::settled`]). After that it names the bitrate as set, as for other encoders: a
-/// client may hold its next change, a step down after a loss included, until it has the answer.
+/// How long the answer to a new bitrate waits for the encoder to take it, or to open again for it
+/// ([`RateChanges::settled`]). After that it names the bitrate as set: a client may hold its next
+/// change, a step down after a loss included, until it has the answer.
 const ENCODER_WAIT: Duration = Duration::from_millis(300);
 
 /// The client's `rlRateChange` launch choice: off when it sent none, an error for a value
@@ -50,17 +50,19 @@ pub fn launch_choice(options: &BTreeMap<String, String>) -> Result<bool> {
     }
 }
 
-/// The highest rate the encoder takes in real time at `width` x `height`, in millihertz:
+/// The highest rate the encoder takes in real time at `size`, in millihertz:
 /// `mb_rate` is its 16x16 macroblocks per second for the stream's codec (0 when the driver
-/// reports none). The rate the stream runs at is always allowed, and so is the launch rate
-/// when the throughput is unknown.
+/// reports none). `cap` is the host's `max_stream_resolution`: the display keeps `size`, but the
+/// encoder gets no larger picture than that. The rate the stream runs at is always allowed, and
+/// so is the launch rate when the throughput is unknown.
 pub fn fps_ceiling_millihz(
     mb_rate: u64,
-    width: u32,
-    height: u32,
+    size: (u32, u32),
+    cap: Option<(u32, u32)>,
     current_millihz: u32,
     launch_millihz: u32,
 ) -> u32 {
+    let (width, height) = crate::display_policy::capped_encode_size(size, cap);
     let macroblocks = u64::from(width.div_ceil(16)) * u64::from(height.div_ceil(16));
     let measured = if mb_rate == 0 || macroblocks == 0 {
         UNKNOWN_THROUGHPUT_MILLIHZ.max(launch_millihz)
@@ -236,8 +238,31 @@ pub enum Settled {
     Raised(u32),
     /// It runs at the highest its pictures can hold, which is less: this, in Kbps.
     Lowered(u32),
-    /// It did not open at it and stays at the one before: this, in Kbps.
+    /// It did not take it and stays at the one before: this, in Kbps.
     Refused(u32),
+}
+impl Settled {
+    /// For an encoder that takes a bitrate with a picture and none above a highest one: it was
+    /// asked for `asked`, may take `held` of it and runs at `applied`. `tried`: the driver was
+    /// given it; a small rise waits before that. `raised`: this picture alone runs higher than
+    /// the stream ([`crate::stream_policy::BitrateShare`]).
+    pub fn with_picture(
+        asked: u32,
+        held: u32,
+        applied: u32,
+        tried: bool,
+        raised: bool,
+    ) -> Option<Self> {
+        if applied == held || raised && applied > held {
+            Some(if held < asked {
+                Self::Lowered(held)
+            } else {
+                Self::AsAsked
+            })
+        } else {
+            tried.then_some(Self::Refused(applied))
+        }
+    }
 }
 
 /// One session's rate changes: the switch a request queued, the one the session loop runs,
@@ -250,8 +275,7 @@ pub struct RateChanges {
     /// change, and cleared under it by `take` when the last answer is taken,
     /// so an answer cannot land behind the clear.
     queued: AtomicBool,
-    /// The encoder opens again for a new bitrate and may not run at it: such an answer waits
-    /// for [`RateChanges::settled`].
+    /// The encoder may not run at a new bitrate: its answer waits for [`RateChanges::settled`].
     encoder_settles: AtomicBool,
     /// The encoder's part of the bitrate that [`RateChanges::settled`] was last told about; 0 for
     /// none in this mode.

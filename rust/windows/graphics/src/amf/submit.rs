@@ -348,6 +348,10 @@ impl Encoder {
     pub fn set_raised(&mut self, raised: bool) {
         self.rate_control.raised = raised;
     }
+    /// See [`crate::encoder::Encoder::settled`].
+    pub fn settled(&self, bitrate: u32) -> Option<Settled> {
+        self.rate_control.settled(bitrate)
+    }
     fn set_bitrate(&mut self, bitrate: u32) -> Result<()> {
         let component = self.component;
         let updated = self.rate_control.update(

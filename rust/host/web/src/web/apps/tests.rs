@@ -827,3 +827,125 @@ async fn covers_come_only_from_the_two_services_and_no_key_asks_nobody() {
     }
     assert!(!f.host.directory.join("covers").exists());
 }
+
+/// Somebody edits `apps.json` by hand and leaves a mistake in it: no save puts the list in memory
+/// over it, and the message names the file and the mistake.
+#[test]
+fn a_library_file_that_cannot_be_read_is_never_saved_over() {
+    let f = Fixture::new();
+    let post = |path: &str, body: serde_json::Value| handle(&f.host, "POST", path, &body);
+    post("/api/apps", json!({"name": "First", "uuid": "first"})).unwrap();
+    let edited = br#"{"apps":[{"name":"First","uuid":"first"} {"name":"By hand","uuid":"hand"}]}"#;
+    std::fs::write(&f.host.apps_path, edited).unwrap();
+    for (path, body) in [
+        (
+            "/api/apps",
+            json!({"name": "First", "uuid": "first", "cmd": "a.exe"}),
+        ),
+        ("/api/apps/reorder", json!({"order": ["first"]})),
+        ("/api/apps/delete", json!({"uuid": "first"})),
+    ] {
+        let error = post(path, body).unwrap_err().to_string();
+        assert!(error.contains("can't be read"), "{path}: {error}");
+        assert!(error.contains("line 1 column"), "{path}: {error}");
+        assert!(
+            error.contains(&f.host.apps_path.display().to_string()),
+            "{path}: {error}"
+        );
+        assert_eq!(std::fs::read(&f.host.apps_path).unwrap(), edited, "{path}");
+    }
+    // The games stay listed meanwhile, as they were.
+    let list = handle(&f.host, "GET", "/api/apps", &json!({})).unwrap();
+    assert!(
+        list["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["uuid"] == "first" && a["cmd"] == "")
+    );
+    // Corrected, the next save builds on it.
+    std::fs::write(
+        &f.host.apps_path,
+        br#"{"apps":[{"name":"First","uuid":"first"},{"name":"By hand","uuid":"hand"}]}"#,
+    )
+    .unwrap();
+    post(
+        "/api/apps",
+        json!({"name": "First", "uuid": "first", "cmd": "a.exe"}),
+    )
+    .unwrap();
+    assert_eq!(stored(&f, "first").unwrap()["cmd"], "a.exe");
+    assert!(stored(&f, "hand").is_some());
+    // Deleted, as the message offers, the file is written anew from the games listed.
+    std::fs::write(&f.host.apps_path, b"{").unwrap();
+    post("/api/apps", json!({"name": "Third", "uuid": "third"})).unwrap_err();
+    std::fs::remove_file(&f.host.apps_path).unwrap();
+    post("/api/apps", json!({"name": "Third", "uuid": "third"})).unwrap();
+    let written: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&f.host.apps_path).unwrap()).unwrap();
+    assert_eq!(written["apps"].as_array().unwrap().len(), 3);
+}
+
+/// Two consoles open on one game: the second save neither undoes the first nor brings back a
+/// deleted game. A script that sends no expected revision saves as before.
+#[test]
+fn a_save_from_an_outdated_editor_is_refused() {
+    use super::Stale;
+    let f = Fixture::new();
+    let post = |body: &serde_json::Value| handle(&f.host, "POST", "/api/apps", body);
+    let open = || {
+        let list = handle(&f.host, "GET", "/api/apps", &json!({})).unwrap();
+        let apps = list["apps"].as_array().unwrap();
+        apps.iter()
+            .find(|app| app["uuid"] == "game")
+            .unwrap()
+            .clone()
+    };
+    let edit = |app: &serde_json::Value, key: &str, value: &str| {
+        let mut app = app.clone();
+        app[key] = json!(value);
+        app["expected-revision"] = app["revision"].clone();
+        app
+    };
+    post(&json!({"name": "Game", "uuid": "game", "cmd": "old.exe"})).unwrap();
+    let (first, second) = (open(), open());
+    let saved = post(&edit(&first, "cmd", "new.exe")).unwrap();
+    let error = post(&edit(&second, "display-output", "tv")).unwrap_err();
+    assert!(matches!(error.downcast_ref(), Some(Stale::Changed)));
+    let now = stored(&f, "game").unwrap();
+    assert_eq!(now["cmd"], "new.exe");
+    assert!(now.get("display-output").is_none());
+    assert!(now.get("revision").is_none() && now.get("expected-revision").is_none());
+    // The answer to a save is what the same editor's next one is made from.
+    assert_eq!(saved["revision"], open()["revision"]);
+    let mut again = edit(&first, "cmd", "newer.exe");
+    again["expected-revision"] = saved["revision"].clone();
+    post(&again).unwrap();
+    // A new order is no change to the game.
+    let before = open();
+    handle(
+        &f.host,
+        "POST",
+        "/api/apps/reorder",
+        &json!({"order": ["game"]}),
+    )
+    .unwrap();
+    assert_eq!(open()["revision"], before["revision"]);
+    // A listed app sent back as it is asks for no check, however old.
+    post(&first).unwrap();
+    assert_eq!(stored(&f, "game").unwrap()["cmd"], "old.exe");
+
+    let left_open = open();
+    handle(
+        &f.host,
+        "POST",
+        "/api/apps/delete",
+        &json!({"uuid": "game"}),
+    )
+    .unwrap();
+    let error = post(&edit(&left_open, "cmd", "back.exe")).unwrap_err();
+    assert!(matches!(error.downcast_ref(), Some(Stale::Deleted)));
+    assert!(stored(&f, "game").is_none());
+    post(&left_open).unwrap();
+    assert!(stored(&f, "game").is_some());
+}

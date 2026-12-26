@@ -369,6 +369,7 @@ export class AppDraft {
   markSaved(record: App) {
     this.#saved = $state.snapshot(record) as App;
     if (record.uuid) this.app.uuid = record.uuid;
+    this.app.revision = record.revision;
     this.cascadeInvalid = {};
     this.#baseline = stable(normalise(record));
   }

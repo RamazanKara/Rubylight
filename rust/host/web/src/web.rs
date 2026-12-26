@@ -712,7 +712,13 @@ pub(crate) async fn api(
                 StatusCode::from_u16(refusal.status).unwrap_or(StatusCode::BAD_REQUEST),
                 &refusal.message,
             ),
-            None => error(StatusCode::BAD_REQUEST, &e.to_string()),
+            None => match e.downcast_ref::<apps::Stale>() {
+                Some(stale) => response(
+                    StatusCode::CONFLICT,
+                    json!({"status":false,"error":stale.to_string(),"reason":stale.reason()}),
+                ),
+                None => error(StatusCode::BAD_REQUEST, &e.to_string()),
+            },
         },
     }
 }

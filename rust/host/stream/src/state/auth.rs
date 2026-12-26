@@ -25,11 +25,12 @@ static CREDENTIALS_RELOAD_AT: LazyLock<Mutex<HashMap<PathBuf, Instant>>> =
 static APPS_RELOAD_AT: LazyLock<Mutex<HashMap<PathBuf, Instant>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Stamp of the most recent failed `reload_apps` attempt per library path so
+/// Stamp of the most recent failed `reload_apps` attempt per library path, and why it failed, so
 /// callers such as `retry_legacy_cleanup` never mistake a negative-cached
 /// failed reload for a freshly synchronized library.
-static APPS_RELOAD_FAILED_STAMP: LazyLock<Mutex<HashMap<PathBuf, Option<FileStamp>>>> =
+static APPS_RELOAD_FAILED: LazyLock<Mutex<HashMap<PathBuf, FailedReload>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+type FailedReload = (Option<FileStamp>, String);
 
 /// Whether `err` (or any [`std::io::Error`] in its causal chain) represents a
 /// transient Windows sharing/lock violation (`ERROR_SHARING_VIOLATION` = 32,
@@ -50,7 +51,10 @@ pub(crate) fn is_transient_sharing_error(err: &anyhow::Error) -> bool {
 impl Host {
     /// Write the app library and remember the file as written, so [`Host::reload_apps`] does
     /// not read the host's own save back. Call it with [`Host::apps`] write-locked.
+    /// Refused while the file holds what the host has not read: somebody's edit with a mistake in
+    /// it, or one made since the last reload. Saving would replace it with the list in memory.
     pub fn save_apps(&self, document: &Value) -> Result<()> {
+        self.check_apps_read()?;
         butterpollo_session::state::write_json(&self.apps_path, document)?;
         self.note_apps_persisted(file_stamp(&self.apps_path));
         Ok(())
@@ -86,23 +90,26 @@ impl Host {
         cache.insert(path.clone(), now);
     }
 
-    fn record_failed_apps_reload(path: &PathBuf, stamp: Option<FileStamp>) {
-        let mut failed = APPS_RELOAD_FAILED_STAMP.lock().unwrap();
+    fn record_failed_apps_reload(path: &PathBuf, stamp: Option<FileStamp>, reason: String) {
+        let mut failed = APPS_RELOAD_FAILED.lock().unwrap();
         if failed.len() >= CREDENTIALS_RELOAD_CACHE_MAX && !failed.contains_key(path) {
             failed.retain(|p, _| p.exists());
             if failed.len() >= CREDENTIALS_RELOAD_CACHE_MAX {
                 failed.clear();
             }
         }
-        failed.insert(path.clone(), stamp);
+        failed.insert(path.clone(), (stamp, reason));
     }
 
-    fn apps_reload_failed_for(&self, stamp: Option<FileStamp>) -> bool {
-        APPS_RELOAD_FAILED_STAMP
+    /// Why the library file with this `stamp` could not be read; `None` when it was, or was not
+    /// tried yet.
+    pub(super) fn apps_reload_failed_for(&self, stamp: Option<FileStamp>) -> Option<String> {
+        APPS_RELOAD_FAILED
             .lock()
             .unwrap()
             .get(&self.apps_path)
-            == Some(&stamp)
+            .filter(|(failed, _)| *failed == stamp)
+            .map(|(_, reason)| reason.clone())
     }
 
     /// Record the file stamp after `apps.json` was written (e.g. through an
@@ -112,10 +119,7 @@ impl Host {
     pub(super) fn note_apps_persisted(&self, stamp: Option<FileStamp>) {
         *self.apps_stamp.lock().unwrap() = stamp;
         APPS_RELOAD_AT.lock().unwrap().remove(&self.apps_path);
-        APPS_RELOAD_FAILED_STAMP
-            .lock()
-            .unwrap()
-            .remove(&self.apps_path);
+        APPS_RELOAD_FAILED.lock().unwrap().remove(&self.apps_path);
     }
 
     /// Take up an app library another program changed on disk (ApolloSync, MoonDeckBuddy or a
@@ -149,7 +153,7 @@ impl Host {
     ) -> Result<()> {
         let current = file_stamp(&self.apps_path);
         if *self.apps_stamp.lock().unwrap() == current {
-            if self.apps_reload_failed_for(current) {
+            if self.apps_reload_failed_for(current).is_some() {
                 anyhow::bail!(
                     "the app library {} could not be read on its last reload",
                     self.apps_path.display()
@@ -173,7 +177,7 @@ impl Host {
         if *seen == read_stamp {
             drop(seen);
             drop(apps);
-            if self.apps_reload_failed_for(read_stamp) {
+            if self.apps_reload_failed_for(read_stamp).is_some() {
                 anyhow::bail!(
                     "the app library {} could not be read on its last reload",
                     self.apps_path.display()
@@ -279,10 +283,7 @@ impl Host {
                     self.note_apps_persisted(stamp);
                     drop(handle);
                 } else {
-                    APPS_RELOAD_FAILED_STAMP
-                        .lock()
-                        .unwrap()
-                        .remove(&self.apps_path);
+                    APPS_RELOAD_FAILED.lock().unwrap().remove(&self.apps_path);
                     let mut seen = self.apps_stamp.lock().unwrap();
                     if *seen == before {
                         *seen = read_stamp;
@@ -299,8 +300,11 @@ impl Host {
             }
             Err(error) => {
                 if concurrent_change || is_transient_sharing_error(&error) {
-                    let mut failed = APPS_RELOAD_FAILED_STAMP.lock().unwrap();
-                    if failed.get(&self.apps_path) == Some(&read_stamp) {
+                    let mut failed = APPS_RELOAD_FAILED.lock().unwrap();
+                    if failed
+                        .get(&self.apps_path)
+                        .is_some_and(|(stamp, _)| *stamp == read_stamp)
+                    {
                         failed.remove(&self.apps_path);
                     }
                     drop(failed);
@@ -311,7 +315,11 @@ impl Host {
                         *seen = read_stamp;
                     }
                     drop(seen);
-                    Self::record_failed_apps_reload(&self.apps_path, read_stamp);
+                    Self::record_failed_apps_reload(
+                        &self.apps_path,
+                        read_stamp,
+                        format!("{error:#}"),
+                    );
                 }
                 drop(apps);
                 tracing::warn!(
@@ -817,8 +825,8 @@ mod tests {
                 "transient initial-read error must not advance apps_stamp"
             );
             assert!(
-                !h.apps_reload_failed_for(stamp),
-                "transient initial-read error must not populate APPS_RELOAD_FAILED_STAMP"
+                h.apps_reload_failed_for(stamp).is_none(),
+                "transient initial-read error must not populate APPS_RELOAD_FAILED"
             );
 
             // Exact same stamp on disk (file untouched): immediate retry succeeds!
@@ -860,7 +868,7 @@ mod tests {
                 .unwrap_err();
             assert!(is_transient_sharing_error(&err), "{err:#}");
             assert_eq!(*h.apps_stamp.lock().unwrap(), stamp_before);
-            assert!(!h.apps_reload_failed_for(stamp));
+            assert!(h.apps_reload_failed_for(stamp).is_none());
 
             // Exact same stamp on disk: immediate retry opens exclusively and persists UUID!
             assert_eq!(file_stamp(&h.apps_path), stamp);
@@ -897,7 +905,7 @@ mod tests {
                 .unwrap_err();
             assert!(is_transient_sharing_error(&err), "{err:#}");
             assert_eq!(*h.apps_stamp.lock().unwrap(), stamp_before);
-            assert!(!h.apps_reload_failed_for(stamp));
+            assert!(h.apps_reload_failed_for(stamp).is_none());
             assert_eq!(file_stamp(&h.apps_path), stamp);
             h.reload_apps_checked_with(|p| std::fs::read(p), TestExclusiveHandle::open)
                 .unwrap();
@@ -921,7 +929,7 @@ mod tests {
                 .unwrap_err();
             assert!(is_transient_sharing_error(&err), "{err:#}");
             assert_eq!(*h.apps_stamp.lock().unwrap(), stamp_before);
-            assert!(!h.apps_reload_failed_for(stamp));
+            assert!(h.apps_reload_failed_for(stamp).is_none());
             h.reload_apps_checked_with(|p| std::fs::read(p), TestExclusiveHandle::open)
                 .unwrap();
             assert_eq!(h.apps.read().unwrap()[0].name, "Rewrite Retry App");
@@ -937,7 +945,7 @@ mod tests {
                 .is_err()
         );
         assert_eq!(*h.apps_stamp.lock().unwrap(), corrupt_stamp);
-        assert!(h.apps_reload_failed_for(corrupt_stamp));
+        assert!(h.apps_reload_failed_for(corrupt_stamp).is_some());
         assert!(
             h.reload_apps_checked_with(
                 |_| panic!("negative-cached corrupt apps.json must not be re-read"),
@@ -967,7 +975,7 @@ mod tests {
             .unwrap_err();
         assert!(!is_transient_sharing_error(&acl_err));
         assert_eq!(*h.apps_stamp.lock().unwrap(), acl_stamp);
-        assert!(h.apps_reload_failed_for(acl_stamp));
+        assert!(h.apps_reload_failed_for(acl_stamp).is_some());
         assert!(
             h.reload_apps_checked_with(
                 |_| panic!("negative-cached ACL-denied apps.json must not be re-read"),

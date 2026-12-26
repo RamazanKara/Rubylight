@@ -425,8 +425,12 @@ export const api = {
   },
   apps: {
     list: () => get<AppsDocument>('/api/apps'),
-    /** Replaces the whole record; start from the object returned by list(). */
-    save: (app: App) => post<{ status: true; uuid: string }>('/api/apps', app),
+    /**
+     * Replaces the whole record; start from the object returned by list(). With its `revision`, the
+     * host refuses with 409 and `reason` `changed` or `deleted` when somebody else was faster.
+     */
+    save: (app: App, revision?: string) =>
+      post<{ status: true; uuid: string; revision: string }>('/api/apps', { ...app, 'expected-revision': revision }),
     remove: (uuid: string) => json<Ok>('DELETE', `/api/apps/${encodeURIComponent(uuid)}`),
     /** Several apps in one save; uuids already gone are skipped. */
     removeMany: (uuids: string[]) =>

@@ -12,6 +12,51 @@ use butterpollo_stream::{library::legacy_cleanup, state::Shared};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
+/// Names the state of a listed app. An editor sends it back as [`EXPECTED`]. Never stored.
+const REVISION: &str = "revision";
+/// The [`REVISION`] a save was made from. A save without one, as scripts send it, always counts.
+/// Its own key, so that a script which sends a listed app back as it is asks for no check.
+const EXPECTED: &str = "expected-revision";
+
+/// A save made from an app that somebody else has changed or deleted since: answered as a 409.
+#[derive(Debug)]
+pub(super) enum Stale {
+    Changed,
+    Deleted,
+}
+impl Stale {
+    pub(super) fn reason(&self) -> &'static str {
+        match self {
+            Self::Changed => "changed",
+            Self::Deleted => "deleted",
+        }
+    }
+}
+impl std::fmt::Display for Stale {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Changed => "This game was changed elsewhere after you opened it.",
+            Self::Deleted => "This game was deleted elsewhere after you opened it.",
+        })
+    }
+}
+impl std::error::Error for Stale {}
+
+/// An app as the console lists it: without what only the host uses, and with its [`REVISION`],
+/// which covers all the rest.
+fn listed(app: &App) -> anyhow::Result<Value> {
+    use sha2::{Digest, Sha256};
+    let mut value = serde_json::to_value(app)?;
+    if let Some(fields) = value.as_object_mut() {
+        for (key, _) in legacy_cleanup::RECORDS {
+            fields.remove(key);
+        }
+        fields.remove(butterpollo_session::card_hdr::BEFORE);
+    }
+    value[REVISION] = json!(hex::encode(Sha256::digest(serde_json::to_vec(&value)?)));
+    Ok(value)
+}
+
 pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Result<Value> {
     // A library another program changed on disk is what the console lists and changes.
     h.reload_apps();
@@ -62,13 +107,24 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
                     .insert("uuid".into(), json!(uuid::Uuid::new_v4().to_string()));
             }
             let uuid = app.extra["uuid"].clone();
+            let expected = app.extra.remove(EXPECTED);
             let mut apps = h.apps.write().unwrap();
             let mut next = apps.clone();
+            if let Some(expected) = expected.as_ref().and_then(Value::as_str) {
+                let saved = next
+                    .iter()
+                    .find(|a| a.extra.get("uuid") == Some(&uuid))
+                    .ok_or(Stale::Deleted)?;
+                if listed(saved)?[REVISION] != expected {
+                    return Err(Stale::Changed.into());
+                }
+            }
             // Only a sync stamps an app. A synced app saved here becomes the user's, so no sync
             // renames or removes it again.
             app.extra.remove(butterpollo_session::library::SYNCED_BY);
             app.extra.remove(butterpollo_session::native::NOT_INSTALLED);
             app.extra.remove(LAST_PLAYED);
+            app.extra.remove(REVISION);
             app.extra.remove(butterpollo_session::card_hdr::VIEW);
             butterpollo_session::card_hdr::keep(
                 next.iter().find(|a| a.extra.get("uuid") == Some(&uuid)),
@@ -87,6 +143,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
                 butterpollo_session::library::hand_over(&mut value, sync);
                 app = serde_json::from_value(value)?;
             }
+            let revision = listed(&app)?[REVISION].take();
             if let Some(i) = next.iter().position(|a| a.extra.get("uuid") == Some(&uuid)) {
                 // Pending removal records are host-owned. Never accept them from an editor.
                 for (key, _) in legacy_cleanup::RECORDS {
@@ -106,7 +163,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             *h.app_document.write().unwrap() = doc;
             h.config_version
                 .fetch_add(1, std::sync::atomic::Ordering::Release);
-            json!({"status":true,"uuid":uuid})
+            json!({"status":true,"uuid":uuid,REVISION:revision})
         }
         ("POST", "/api/apps/hdr-display") => crate::card_hdr::console(h, data)?,
         ("POST", "/api/apps/delete") => {
@@ -788,13 +845,7 @@ fn apps_with_install_state(h: &Shared) -> anyhow::Result<Value> {
     // Asked of Windows only when a game in the library needs it.
     let mut screens = None;
     for app in apps.iter() {
-        let mut value = serde_json::to_value(app)?;
-        if let Some(fields) = value.as_object_mut() {
-            for (key, _) in legacy_cleanup::RECORDS {
-                fields.remove(key);
-            }
-            fields.remove(butterpollo_session::card_hdr::BEFORE);
-        }
+        let mut value = listed(app)?;
         if scan
             .as_ref()
             .and_then(|scan| butterpollo_session::native::installed(app, scan))

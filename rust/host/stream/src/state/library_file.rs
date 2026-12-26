@@ -8,6 +8,25 @@ use std::{
 };
 
 impl super::Host {
+    /// An error while the library file holds what the host has not read. One that is gone holds
+    /// nothing to lose.
+    pub(super) fn check_apps_read(&self) -> Result<()> {
+        let Some(current) = super::file_stamp(&self.apps_path) else {
+            return Ok(());
+        };
+        let file = self.apps_path.display();
+        if let Some(reason) = self.apps_reload_failed_for(Some(current)) {
+            anyhow::bail!(
+                "The game library file {file} was edited and can't be read: {reason}. Nothing was saved, so that edit is not lost. Correct the file, or delete it to keep the games as they are listed here, then save again."
+            );
+        }
+        anyhow::ensure!(
+            *self.apps_stamp.lock().unwrap() == Some(current),
+            "Another program changed the game library file {file} just now. Nothing was saved. Save again."
+        );
+        Ok(())
+    }
+
     /// Changes the library's app `uuid` with `change` and saves the library, as one save in the
     /// console does. The app stays its sync's: a sync writes only its own fields.
     pub fn change_app<T>(
@@ -15,6 +34,8 @@ impl super::Host {
         uuid: &str,
         change: impl FnOnce(&mut App) -> Result<T>,
     ) -> Result<T> {
+        // The save builds on what another program wrote to the library since.
+        self.reload_apps();
         let mut apps = self.apps.write().unwrap_or_else(PoisonError::into_inner);
         let mut next = apps.clone();
         let app = next

@@ -214,6 +214,8 @@ export interface App {
   'device-overrides'?: Record<string, Record<string, unknown>>;
   /** When Steam or Playnite last saw its game played, in seconds since the epoch; listed, never saved. */
   'last-played'?: number;
+  /** Changes with every change to the app; listed, never saved. */
+  revision?: string;
   [extra: string]: unknown;
 }
 /** A game SteamGridDB finds for a name. */

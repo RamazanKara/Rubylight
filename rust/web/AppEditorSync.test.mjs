@@ -104,3 +104,69 @@ test('the game header truthfully names local PC launch and organizes stream vs a
   // No custom cover hides the disabled Remove cover action.
   assert.doesNotMatch(saved, /Remove cover/);
 });
+
+test('a save of an outdated editor asks before it undoes what somebody else saved', async (t) => {
+  const { saveApp } = await server.ssrLoadModule('/src/components/library/app.ts');
+  const { AppDraft } = await server.ssrLoadModule('/src/components/library/draft.svelte.ts');
+  const { dialog } = await server.ssrLoadModule('/src/lib/feedback.svelte.ts');
+  const real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; });
+  const sent = [];
+  let refusal = null;
+  const json = (status, body) => new Response(JSON.stringify(body), { status });
+  globalThis.fetch = async (path, options) => {
+    if (path !== '/api/apps') return json(200, { csrf_token: 'x' });
+    const body = JSON.parse(options.body);
+    sent.push(body);
+    if (refusal && body['expected-revision']) {
+      return json(409, { status: false, error: `This game was ${refusal} elsewhere after you opened it.`, reason: refusal });
+    }
+    return json(200, { status: true, uuid: 'a', revision: 'r2' });
+  };
+  const asked = async () => {
+    while (!dialog.current) await new Promise((resolve) => setTimeout(resolve, 0));
+    return dialog.current;
+  };
+  let fetched = 0;
+  const newer = async () => { fetched += 1; };
+
+  // Nobody else: saved as opened, and the next save starts from the answer.
+  const draft = new AppDraft({ name: 'Portal 2', cmd: '', 'working-dir': '', 'prep-cmd': [], uuid: 'a', revision: 'r1' });
+  draft.app.cmd = 'new.exe';
+  const saved = await saveApp(draft.record(), newer);
+  assert.equal(sent.at(-1)['expected-revision'], 'r1');
+  draft.markSaved({ ...draft.record(), revision: saved.revision });
+  assert.equal(draft.changed, false);
+  assert.equal(draft.record().revision, 'r2');
+
+  // Changed elsewhere: Cancel sends nothing more, and the newer version is there for Discard.
+  refusal = 'changed';
+  let count = sent.length;
+  let saving = saveApp(draft.record(), newer);
+  let question = await asked();
+  assert.match(question.message, /changed elsewhere .*undoes that change/);
+  assert.equal(fetched, 1);
+  question.resolve(false);
+  assert.equal(await saving, null);
+  assert.equal(sent.length, count + 1);
+  // Replace it: the same record, without the check.
+  saving = saveApp(draft.record(), newer);
+  (await asked()).resolve(true);
+  assert.equal((await saving).revision, 'r2');
+  assert.equal(sent.at(-1)['expected-revision'], undefined);
+  assert.equal(sent.at(-1).cmd, 'new.exe');
+
+  // Deleted elsewhere: it comes back only when asked for, and the page stays with the edits.
+  refusal = 'deleted';
+  fetched = 0;
+  count = sent.length;
+  saving = saveApp(draft.record(), newer);
+  question = await asked();
+  assert.match(question.title, /Add Portal 2 again\?/);
+  question.resolve(false);
+  assert.equal(await saving, null);
+  assert.equal(sent.length, count + 1);
+  assert.equal(fetched, 0);
+  // Discard after a conflict goes to the newer version, not to the one this form was opened with.
+  assert.match(source, /draft\.reset\(outdated && app \? app : draft\.saved\);/);
+});

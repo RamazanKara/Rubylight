@@ -30,8 +30,31 @@ fn window_target(output: &str) -> bool {
 /// lifetime of the exact window. Dropping its channels discards any outstanding answer.
 pub(super) struct WindowLookup {
     request: async_channel::Sender<()>,
-    result: async_channel::Receiver<Option<(RECT, RECT)>>,
+    result: async_channel::Receiver<Option<Found>>,
     pending: bool,
+}
+
+/// A streamed window's place on the desktop.
+pub(super) struct Found {
+    window: RECT,
+    desktop: RECT,
+    /// The display most of the window is on.
+    on: (String, RECT),
+}
+impl Found {
+    fn new(window: RECT, outputs: &[rubylight_linux_desktop::Output]) -> Option<Self> {
+        let shown = |on: RECT| {
+            let width = window.right.min(on.right) - window.left.max(on.left);
+            let height = window.bottom.min(on.bottom) - window.top.max(on.top);
+            i64::from(width.max(0)) * i64::from(height.max(0))
+        };
+        let on = outputs.iter().max_by_key(|o| shown(o.rect))?;
+        (shown(on.rect) > 0).then(|| Self {
+            window,
+            desktop: rubylight_linux_desktop::bounds(outputs),
+            on: (on.name.clone(), on.rect),
+        })
+    }
 }
 
 impl WindowLookup {
@@ -42,17 +65,8 @@ impl WindowLookup {
             .name("input window".into())
             .spawn(move || {
                 while read.recv_blocking().is_ok() && !send.is_closed() {
-                    let found = current_rect(&output).and_then(|rect| {
-                        let outputs = rubylight_linux_desktop::outputs().ok()?;
-                        outputs
-                            .iter()
-                            .any(|o| {
-                                rect.left < o.rect.right
-                                    && rect.right > o.rect.left
-                                    && rect.top < o.rect.bottom
-                                    && rect.bottom > o.rect.top
-                            })
-                            .then(|| (rect, rubylight_linux_desktop::bounds(&outputs)))
+                    let found = current_rect(&output).and_then(|window| {
+                        Found::new(window, &rubylight_linux_desktop::outputs().ok()?)
                     });
                     if send.send_blocking(found).is_err() {
                         break;
@@ -337,6 +351,7 @@ impl Injector {
         self.input.policy.mouse = false;
         self.rect = None;
         self.virtual_screen = None;
+        self.window_on = None;
         self.input.absolute = false;
         self.absolute_at = None;
     }
@@ -400,14 +415,16 @@ impl Injector {
                 Ok(found) => {
                     worker.pending = false;
                     // A late answer may predate a suspension or a window replacement.
-                    if let Some((rect, screen)) = found
+                    if let Some(found) = found
                         && !expired
                     {
-                        if self.rect != Some(rect) || self.virtual_screen != Some(screen) {
+                        let (rect, screen) = (Some(found.window), Some(found.desktop));
+                        if self.rect != rect || self.virtual_screen != screen {
                             self.absolute_at = None;
                         }
-                        self.rect = Some(rect);
-                        self.virtual_screen = Some(screen);
+                        self.rect = rect;
+                        self.virtual_screen = screen;
+                        self.window_on = Some(found.on);
                         self.resume_input();
                     } else {
                         self.pause_input();
@@ -564,11 +581,16 @@ fn window_input_waits_for_a_live_target_and_releases_on_loss() {
         bottom: 100,
         ..RECT::default()
     };
+    let display = rubylight_linux_desktop::Output {
+        rect,
+        ..Default::default()
+    };
+    let found = || Found::new(rect, std::slice::from_ref(&display));
     let mut last = 0;
     for closed in [true, false] {
         assert!(i.apply_all(&events).is_empty());
         assert_eq!(SENT.get(), last);
-        send.try_send(Some((rect, rect))).unwrap();
+        send.try_send(found()).unwrap();
         i.refresh().unwrap();
         assert!(i.apply_all(&events).is_empty());
         assert!(i.input.held_counts() == (1, 1));
@@ -584,12 +606,13 @@ fn window_input_waits_for_a_live_target_and_releases_on_loss() {
             reads.try_recv().unwrap();
         } else {
             // A successful reply for the previous window cannot revive it.
-            send.try_send(Some((rect, rect))).unwrap();
+            send.try_send(found()).unwrap();
             i.set_output(WAITING);
             assert!(send.is_closed());
         }
         assert!(i.input.held_counts() == (0, 0));
         assert!(i.rect.is_none() && i.virtual_screen.is_none() && i.absolute_at.is_none());
+        assert!(i.window_on.is_none());
         last = SENT.get();
         assert_eq!(last, held + 2);
     }
@@ -600,4 +623,100 @@ fn window_input_waits_for_a_live_target_and_releases_on_loss() {
     assert!(i.apply_all(&events).is_empty());
     assert_eq!(SENT.get(), last);
     assert!(i.lookup.is_none() && i.window_lookup.is_none());
+}
+
+/// A window doesn't fill the display it is on, and the display need not be the whole desktop.
+#[test]
+fn touch_and_pen_land_in_the_streamed_window_wherever_it_is() {
+    use rubylight_linux_desktop::Output;
+    let area = |left, top, width, height| RECT {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+    };
+    let display = |name: &str, rect| Output {
+        name: name.into(),
+        rect,
+        ..Default::default()
+    };
+    let (first, second) = (area(0, 0, 1920, 1080), area(1920, 0, 1280, 720));
+    let one = [display("one", first)];
+    let two = [display("one", first), display("two", second)];
+    // Windows of a single display and of two; the last one reaches from one display to the other
+    // and further down than it.
+    for (outputs, window, on) in [
+        (&one[..], area(0, 0, 960, 540), first),
+        (&one[..], area(900, 500, 960, 540), first),
+        (&two[..], area(100, 200, 640, 480), first),
+        (&two[..], area(1700, 300, 1280, 720), second),
+    ] {
+        let found = Found::new(window, outputs).unwrap();
+        assert_eq!(found.on.1, on);
+        for kept in [touch_pen::Place::Output, touch_pen::Place::Desktop] {
+            let covers = match kept {
+                touch_pen::Place::Output => found.on.1,
+                touch_pen::Place::Desktop => found.desktop,
+            };
+            let mut i = Injector::new(WAITING, "auto").unwrap();
+            i.set_output("window:0x10010/1234@first");
+            i.resume_input();
+            i.rect = Some(found.window);
+            i.virtual_screen = Some(found.desktop);
+            i.window_on = Some(found.on.clone());
+            let recorded = i.record_contacts(&found.on.0, kept);
+            for (x, y) in [(0., 0.), (0.5, 0.5), (1., 1.)] {
+                let contact = |event| Event::Touch {
+                    event,
+                    id: 1,
+                    x,
+                    y,
+                    pressure: 0.5,
+                    major: 0.,
+                    minor: 0.,
+                    rotation: u16::MAX,
+                };
+                let stroke = |event| Event::Pen {
+                    event,
+                    tool: 1,
+                    buttons: 0,
+                    x,
+                    y,
+                    pressure: 0.5,
+                    rotation: u16::MAX,
+                    tilt: u8::MAX,
+                    roll: u16::MAX,
+                };
+                let events = [contact(1), contact(2), stroke(1), stroke(2)];
+                assert!(i.apply_all(&events).is_empty());
+                let on_desktop = |at: f32, from: i32, to: i32, first: i32, last: i32| {
+                    let at = from as f32 + at * (to - from - 1) as f32;
+                    at.clamp(first as f32, (last - 1) as f32)
+                };
+                let wanted = [
+                    on_desktop(x, window.left, window.right, covers.left, covers.right),
+                    on_desktop(y, window.top, window.bottom, covers.top, covers.bottom),
+                ];
+                for (device, recorded) in ["touch", "pen"].into_iter().zip(&recorded) {
+                    let last = |axis| {
+                        let events = recorded.events().into_iter().rev();
+                        let mut axes = events.filter(|event| (event.0, event.1) == (3, axis));
+                        axes.next().unwrap().2
+                    };
+                    let (at_x, at_y) = (last(0), last(1));
+                    let at = |axis: i32, first: i32, last: i32| {
+                        first as f32 + axis as f32 / 65535. * (last - first) as f32
+                    };
+                    let got = [
+                        at(at_x, covers.left, covers.right),
+                        at(at_y, covers.top, covers.bottom),
+                    ];
+                    assert!(
+                        (0..2).all(|n| (got[n] - 0.5 - wanted[n]).abs() < 1.),
+                        "{device} {kept:?} in {window:?} at {x}, {y}: {got:?}, not {wanted:?}"
+                    );
+                }
+            }
+        }
+    }
 }

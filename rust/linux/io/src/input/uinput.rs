@@ -17,6 +17,7 @@ pub(super) const EV_MSC: u16 = 4;
 pub(super) const EV_LED: u16 = 0x11;
 pub(super) const EV_FF: u16 = 0x15;
 pub(super) const EV_UINPUT: u16 = 0x101;
+pub(super) const LED_CAPSL: u16 = 1;
 pub(super) const UI_FF_UPLOAD: u16 = 1;
 pub(super) const UI_FF_ERASE: u16 = 2;
 pub(super) const FF_RUMBLE: u16 = 0x50;
@@ -152,10 +153,36 @@ fn open() -> std::io::Result<File> {
 pub(super) struct Device {
     file: File,
 }
+#[cfg(test)]
+pub(super) struct Recorded(File);
+#[cfg(test)]
+impl Recorded {
+    pub(super) fn events(&self) -> Vec<Emit> {
+        use std::os::unix::fs::FileExt;
+        let mut bytes = vec![0; self.0.metadata().unwrap().len() as usize];
+        self.0.read_exact_at(&mut bytes, 0).unwrap();
+        bytes
+            .as_chunks::<{ size_of::<libc::input_event>() }>()
+            .0
+            .iter()
+            .map(|event| {
+                // SAFETY: the device wrote whole events, which have no invalid bit patterns.
+                let event = unsafe { event.as_ptr().cast::<libc::input_event>().read_unaligned() };
+                Emit(event.type_, event.code, event.value)
+            })
+            .collect()
+    }
+}
 impl Device {
     #[cfg(test)]
     pub(super) fn test_file(file: File) -> Self {
         Self { file }
+    }
+    /// A device whose reports go to a file, and that file.
+    #[cfg(test)]
+    pub(super) fn recording() -> (Self, Recorded) {
+        let file = tempfile::tempfile().unwrap();
+        (Self::test_file(file.try_clone().unwrap()), Recorded(file))
     }
     pub(super) fn create(description: Description<'_>) -> Result<Self> {
         let file = open().context(

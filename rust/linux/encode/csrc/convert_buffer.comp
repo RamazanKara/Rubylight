@@ -102,7 +102,9 @@ void main()
 	}
 	if (FULL_CHROMA || corner.y >= p.height) return;
 	// The sample lies on the left column, between the rows: 1 2 1 across, 1 1 down.
-	if (SHRINK) {
+	// A pointer or menu is composited per pixel, after sampling the desktop.
+	// Filter those composited pixels even at the desktop's native size.
+	if (SHRINK || (p.flags & (CURSOR | MENU)) != 0u) {
 		// Of this picture's pixels, as in convert.comp
 		vec2 left = vec2(max(corner.x, 1u), corner.y) + vec2(-.5, .5);
 		first += (rgb(left) + rgb(left + vec2(0, 1))) * .125;

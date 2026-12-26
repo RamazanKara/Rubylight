@@ -57,3 +57,12 @@ test('a poll tick waits for the status load in flight, and a slow load never ove
   assert.equal(failed.length, 1);
   assert.deepEqual(applied, ['newer']);
 });
+
+test('webhook edits stay tied to the saved receiver while changes are pending', () => {
+  const page = readFileSync('src/pages/Webhooks.svelte', 'utf8');
+  assert.match(page, /await api.webhooks.remove\(hook.url\);[\s\S]*if \(editing === hook.url\) editing = null;/);
+  assert.match(page, /else if \(secret\?\.url === editing\) secret = \{ \.\.\.secret, url: target \}/);
+  assert.match(page, /type="url" disabled=\{busy\}/);
+  assert.match(page, /<fieldset disabled=\{busy\}>/);
+  assert.match(page, /disabled=\{busy\} onclick=\{\(\) => edit\(null\)\}/);
+});

@@ -45,7 +45,15 @@ pub(super) fn discover(games: &mut Vec<Game>, errors: &mut Vec<String>) {
             if !id.ends_with(".desktop") || !seen.insert(id.to_owned()) {
                 continue;
             }
-            if let Some(game) = bytes(&path, 256 * 1024)
+            let text = bytes(&path, 256 * 1024).map_err(|error| {
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|error| error.kind() != std::io::ErrorKind::NotFound)
+                {
+                    errors.push(format!("Reading {}: {error:#}", path.display()));
+                }
+            });
+            if let Some(game) = text
                 .ok()
                 .and_then(|text| menu_entry(&path, &String::from_utf8_lossy(&text)))
                 && !catalogued.contains(&game.name.to_lowercase())

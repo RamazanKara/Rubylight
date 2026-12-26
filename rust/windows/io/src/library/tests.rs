@@ -42,7 +42,10 @@ fn only_a_store_application_id_launches_through_the_shell() {
         r"shell:AppsFolder\..\..\Windows\System32\cmd.exe",
         r"shell:AppsFolder\Contoso.Racing_8wekyb3d8bbwe!Game & calc",
     ] {
-        let error = try_launch(uri).unwrap_err().to_string();
+        let Err(error) = try_launch(uri) else {
+            panic!("unexpectedly accepted {uri}");
+        };
+        let error = error.to_string();
         assert!(error.contains("Microsoft Store or Xbox"), "{uri}: {error}");
     }
 }
@@ -325,6 +328,55 @@ fn a_folder_spelled_differently_is_the_same_game_folder() {
             PathBuf::from(r"D:\Games\EA Games\Battlefield 2042\"),
         ]
     );
+}
+
+#[test]
+fn a_rom_folder_too_big_to_read_whole_says_so() {
+    let temp = tempfile::tempdir().unwrap();
+    let emu = temp.path().join("emu.exe");
+    std::fs::write(&emu, b"mz").unwrap();
+    let rom_dir = temp.path().join("roms");
+    std::fs::create_dir_all(&rom_dir).unwrap();
+    for n in 0..=100 {
+        std::fs::write(rom_dir.join(format!("Game {n:03}.nsp")), b"rom").unwrap();
+    }
+    let settings = library::Settings {
+        rom_profiles: vec![library::RomProfile {
+            id: "switch".into(),
+            name: "Switch".into(),
+            emulator: emu,
+            args: "{rom}".into(),
+            rom_dir,
+            extensions: vec![".nsp".into()],
+            recursive: false,
+        }],
+        ..Default::default()
+    };
+    let (mut games, mut errors) = (vec![], vec![]);
+    super::roms(&settings, &mut games, &mut errors);
+    assert_eq!(games.len(), 100);
+    // The source then counts as read in part, and the sync removes none of its games.
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("first 100"), "{errors:?}");
+}
+
+#[test]
+fn a_battlenet_history_that_cannot_be_read_is_no_empty_history() {
+    let temp = tempfile::tempdir().unwrap();
+    let config = temp.path().join("Battle.net.config");
+    let read = |needed| {
+        let mut errors = vec![];
+        let played = super::launchers::battlenet_history(Some(config.clone()), needed, &mut errors);
+        (played.len(), errors.len())
+    };
+    // Missing, then cut off in the middle of a write.
+    assert_eq!(read(true), (0, 1));
+    std::fs::write(&config, br#"{"Games":{"wow":{"LastPl"#).unwrap();
+    assert_eq!(read(true), (0, 1));
+    // With every installed game synced nothing depends on it.
+    assert_eq!(read(false), (0, 0));
+    std::fs::write(&config, br#"{"Games":{}}"#).unwrap();
+    assert_eq!(read(true), (0, 0));
 }
 
 #[test]

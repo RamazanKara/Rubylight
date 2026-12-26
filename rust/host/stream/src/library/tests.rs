@@ -214,6 +214,13 @@ fn a_launchers_cover_reaches_a_new_app_and_an_app_without_one_but_never_replaces
             json!({"name": "Mine", "uuid": "mine", "launcher-source": "ubisoft",
             "launcher-id": "2", "cmd": "uplay://launch/2", "image-path": "D:/mine.png"}),
         );
+        // One whose cover from SteamGridDB stands in until the launcher has its own.
+        let standing = "C:/profile/covers/sgdb_standing.png";
+        apps.push(
+            json!({"name": "Standing", "uuid": "standing", "launcher-source": "ubisoft",
+            "launcher-id": "3", "cmd": "uplay://launch/3", "image-path": standing,
+            butterpollo_session::steamgriddb::COVER_FIELD: standing}),
+        );
         true
     })
     .unwrap();
@@ -229,6 +236,7 @@ fn a_launchers_cover_reaches_a_new_app_and_an_app_without_one_but_never_replaces
         (bare, "13504"),
         (epic, "ns:item:App"),
         (bare_with("2"), "2"),
+        (bare_with("3"), "3"),
     ] {
         game.id = id.into();
         let converted = covers.join(format!("launcher_{}.png", game.uuid()));
@@ -241,7 +249,7 @@ fn a_launchers_cover_reaches_a_new_app_and_an_app_without_one_but_never_replaces
         games.push(game);
     }
     let change = sync_games(&f.host, &settings, games.clone(), &all).unwrap();
-    assert_eq!((change.added, change.covered), (1, 1));
+    assert_eq!((change.added, change.covered), (1, 2));
     let apps: Vec<Value> = f
         .host
         .apps
@@ -267,6 +275,13 @@ fn a_launchers_cover_reaches_a_new_app_and_an_app_without_one_but_never_replaces
     assert_eq!(image("Mirage"), png(&games[0]));
     assert_eq!(image("Fresh"), png(&games[1]));
     assert_eq!(image("Mine"), "D:/mine.png");
+    assert_eq!(image("Standing"), png(&games[3]));
+    let standing = apps.iter().find(|app| app["name"] == "Standing").unwrap();
+    assert!(
+        standing
+            .get(butterpollo_session::steamgriddb::COVER_FIELD)
+            .is_none()
+    );
 }
 fn bare_with(id: &str) -> library::Game {
     library::ubisoft(id, Path::new("F:/Games/Mine"), "Mine").unwrap()

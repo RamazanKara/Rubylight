@@ -251,7 +251,7 @@ fn hidden_folder(folder: &Path) -> bool {
 }
 
 /// Maximum filesystem entries inspected for a single ROM profile before stopping.
-const ROM_PROFILE_ENTRIES: usize = 10_000;
+const ROM_PROFILE_ENTRIES: usize = if cfg!(test) { 100 } else { 10_000 };
 /// Maximum subdirectory nesting scanned when a ROM profile enables recursive scanning.
 const ROM_MAX_DEPTH: usize = 6;
 /// Maximum per-profile skip warnings emitted into `butterpollo.log` so unreadable trees do not spam.
@@ -382,6 +382,7 @@ fn roms(settings: &library::Settings, games: &mut Vec<Game>, errors: &mut Vec<St
         let mut seen = 0usize;
         let mut skipped_warnings = 0usize;
         let mut cut_short = false;
+        let mut unread = false;
         while let Some((dir, depth)) = pending.pop_front() {
             for path in files(&dir, errors) {
                 seen += 1;
@@ -393,6 +394,7 @@ fn roms(settings: &library::Settings, games: &mut Vec<Game>, errors: &mut Vec<St
                 let metadata = match std::fs::symlink_metadata(os_path.as_ref()) {
                     Ok(metadata) => metadata,
                     Err(error) => {
+                        unread |= error.kind() != std::io::ErrorKind::NotFound;
                         warn_rom_skip(
                             &mut skipped_warnings,
                             &profile.name,
@@ -416,6 +418,8 @@ fn roms(settings: &library::Settings, games: &mut Vec<Game>, errors: &mut Vec<St
                 ) {
                     Ok(kind) => kind,
                     Err(error) => {
+                        // A link to nothing is a game that is gone, anything else was not read.
+                        unread |= error.kind() != std::io::ErrorKind::NotFound;
                         warn_rom_skip(
                             &mut skipped_warnings,
                             &profile.name,
@@ -483,12 +487,20 @@ fn roms(settings: &library::Settings, games: &mut Vec<Game>, errors: &mut Vec<St
                 "suppressed additional ROM folder scan warnings"
             );
         }
+        // An error keeps the sync from removing the games the scan did not get to.
         if cut_short {
-            tracing::warn!(
-                profile = %profile.name,
-                folder = %profile.rom_dir.display(),
-                "the ROM folder scan read only its first {ROM_PROFILE_ENTRIES} entries"
-            );
+            errors.push(format!(
+                "{}: Only the first {ROM_PROFILE_ENTRIES} entries of {} were read",
+                profile.name,
+                profile.rom_dir.display()
+            ));
+        }
+        if unread {
+            errors.push(format!(
+                "{}: Some entries of {} could not be read",
+                profile.name,
+                profile.rom_dir.display()
+            ));
         }
     }
 }
@@ -614,6 +626,9 @@ pub fn discover(settings: &library::Settings) -> Discovery {
                 &installs,
                 &program_folders,
                 &program_data,
+                settings
+                    .options(source)
+                    .is_some_and(|options| !options.sync_all_installed),
                 &mut games,
                 &mut errors,
             ),

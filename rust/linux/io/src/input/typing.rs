@@ -339,7 +339,7 @@ pub(super) struct Text {
     own: Option<Virtual>,
     /// IBus is there to take a character by its number.
     ibus: bool,
-    caps: bool,
+    pub(super) caps: bool,
     /// The first half of a surrogate pair.
     surrogate: Option<u16>,
     unread: usize,

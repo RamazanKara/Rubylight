@@ -300,6 +300,9 @@ impl Devices {
             _ => None,
         };
         text.follow(keyboard);
+        if let Backend::Wayland(wayland) = &self.backend {
+            text.caps = wayland.caps();
+        }
         let Some(events) = text.events(c, self.held.load(Ordering::Relaxed)) else {
             return Ok(());
         };

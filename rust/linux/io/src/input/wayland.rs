@@ -134,6 +134,9 @@ impl Virtual {
             .flush()
             .context("the compositor's connection for input ended")
     }
+    pub(super) fn caps(&self) -> bool {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner).caps
+    }
     pub(super) fn keys(&self, events: &[(u16, bool)]) -> Result<()> {
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         for &(code, down) in events {

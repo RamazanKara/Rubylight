@@ -113,8 +113,10 @@ final class SettingsCustomized {
                 return !StartScreenChoice.HOME.equals(StartScreenChoice.read(prefs));
             case PreferenceConfiguration.LANGUAGE_PREF_STRING:
                 // Android keeps an app's language itself from 13 on (LanguagePreference).
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) break;
-                return !context.getSystemService(android.app.LocaleManager.class).getApplicationLocales().isEmpty();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    return !context.getSystemService(android.app.LocaleManager.class).getApplicationLocales().isEmpty();
+                }
+                break;
             case "gpu_driver":
                 return GpuDriverStore.selected(context) != null;
             case "game_info_steamgriddb":

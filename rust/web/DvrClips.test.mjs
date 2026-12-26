@@ -324,6 +324,18 @@ test('a refresh reconciles the loaded range after additions and deletions on eit
   assert.deepEqual((await refresh([4, 3, 2])).clips.map(item => item.id), ['4', '3', '2']);
   assert.deepEqual((await refresh([5])).clips.map(item => item.id), ['5']);
 
+  // A single new clip needs one extra row. A burst should not cost one request per clip.
+  const limits = [];
+  const ids = Array.from({ length: 40 }, (_, i) => 41 - i);
+  const burst = await view.refreshClips([5, 4, 3, 2].map(c), async (cursor, limit) => {
+    limits.push(limit);
+    const start = Number(cursor ?? 0);
+    const end = start + limit;
+    return { clips: ids.slice(start, end).map(c), next_cursor: end < ids.length ? String(end) : null };
+  }, () => true);
+  assert.deepEqual(limits, [4, 1, 50]);
+  assert.equal(burst.clips.length, ids.length);
+
   // Clips.svelte guards loadClips and loadMore with a shared sequence counter.
   const page = source('pages/Clips.svelte');
   assert.match(page, /let clipsSeq = 0;/);

@@ -188,7 +188,7 @@ export async function refreshClips(
     const tail = clips.at(-1);
     if (!tail || tail.created_unix_ms < oldest.created_unix_ms ||
         (tail.created_unix_ms === oldest.created_unix_ms && tail.id <= oldest.id)) break;
-    page = await read(page.next_cursor, Math.min(200, Math.max(1, count - clips.length)));
+    page = await read(page.next_cursor, Math.min(200, Math.max(clips.length > count ? 50 : 1, count - clips.length)));
     for (const clip of page.clips) {
       if (!seen.has(clip.id)) clips.push(clip);
       seen.add(clip.id);

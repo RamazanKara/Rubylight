@@ -1,0 +1,1 @@
+- **Background games.** Rubylight uses less CPU when the next picture is due while the previous one is still being sent.

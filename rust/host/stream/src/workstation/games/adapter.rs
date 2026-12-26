@@ -292,7 +292,7 @@ where
                 }
             }
             outbox.send(now, |packet| media.send_media(false, packet, screen));
-            let due = reel.due().ok_or_else(|| {
+            let due = outbox.next_due(|| reel.due()).ok_or_else(|| {
                 tracing::warn!("the background game's next picture has no time");
                 Refusal::Picture
             })?;
@@ -306,9 +306,8 @@ where
                 outbox.fill(packets.drain(..), Instant::now(), spread);
                 continue;
             }
-            let next = due.min(outbox.next.unwrap_or(due));
             butterpollo_win_graphics::timing::wait(
-                next.saturating_duration_since(Instant::now()).min(NAP),
+                due.saturating_duration_since(Instant::now()).min(NAP),
             );
         }
         Ok(())
@@ -390,6 +389,12 @@ struct Outbox {
 }
 
 impl Outbox {
+    // Until the last packet goes out we cannot take another picture. An overdue
+    // capture would keep the loop spinning between packets.
+    fn next_due(&self, picture: impl FnOnce() -> Option<Instant>) -> Option<Instant> {
+        self.next.or_else(picture)
+    }
+
     fn fill(&mut self, packets: impl Iterator<Item = Vec<u8>>, now: Instant, spread: Duration) {
         self.packets.extend(packets);
         self.gap = spread / u32::try_from(self.packets.len()).unwrap_or(u32::MAX).max(1);

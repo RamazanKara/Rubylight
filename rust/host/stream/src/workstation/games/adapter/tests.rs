@@ -765,3 +765,19 @@ fn a_picture_leaves_spread_out_and_catches_up_when_late() {
     outbox.fill(std::iter::empty(), start, ms(8));
     assert!(outbox.next.is_none());
 }
+
+#[test]
+fn a_late_picture_waits_for_the_last_packet_without_polling_the_game() {
+    let now = Instant::now();
+    let mut outbox = Outbox::default();
+    outbox.fill(
+        [vec![1], vec![2]].into_iter(),
+        now,
+        Duration::from_millis(4),
+    );
+    outbox.send(now, |_| {});
+    let last = now + Duration::from_millis(2);
+    assert_eq!(outbox.next_due(|| panic!("still sending")), Some(last));
+    outbox.send(last, |_| {});
+    assert_eq!(outbox.next_due(|| Some(now)), Some(now));
+}

@@ -514,6 +514,17 @@ test('activating a virtual display is offered only where it changes the stream',
   assert.ok(activate.inactiveHint);
 });
 
+test('client list limits are optional whole numbers independent of recent imports', () => {
+  for (const source of ['total', 'steam', 'epic', 'battlenet', 'ea', 'ubisoft', 'gog', 'microsoft', 'local', 'rom', 'playnite']) {
+    const key = `library_limit_${source}`;
+    const setting = settings.get(key);
+    assert.equal(setting.group, 'Game list limits', key);
+    assert.equal(setting.default, 0, key);
+    for (const valid of ['0', '1', '10000']) assert.equal(numberError(setting, valid), '', key);
+    for (const invalid of ['-1', '1.5', '10001']) assert.ok(numberError(setting, invalid), key);
+  }
+});
+
 test('library counts and time limits reject fractions instead of saving values the host would ignore', () => {
   // These are Config::integer inputs in core/src/steam.rs and core/src/playnite.rs.
   for (const key of [
@@ -1198,7 +1209,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 282);
+  assert.equal(parts.length, 293);
 });
 
 test('D3D12 for virtual displays is Automatic, keeps a saved switch and warns only when On', () => {

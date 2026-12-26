@@ -12,8 +12,7 @@
 //! take each other's value for the PC's own.
 
 use std::{
-    fs::OpenOptions,
-    io::{self, Write},
+    io,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
 };
@@ -31,11 +30,16 @@ pub const FAST_INTERVAL_MS: u32 = 8;
 /// The note's name in the host's folder. It stands there as long as the value may be ours.
 pub const NOTE: &str = "session-rate-recovery.json";
 
+// Keep the 8.1.3 and 8.1.4 note for 17 ms. Setup reads the same three records.
+const NORMAL_NOTE: &[u8] = b"{\"before\":null}\n";
+const FAST_NOTE: &[u8] = b"{\"before\":null,\"interval_ms\":8}\n";
+const PROMOTING: &[u8] = b"{\"before\":null,\"interval_ms\":8,\"previous_ms\":17}\n";
+
 /// What stands in the registry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stands {
     Nothing,
-    Ours,
+    Interval(u32),
     /// Another number, or something that is no number.
     Theirs,
 }
@@ -73,7 +77,7 @@ impl<V: Value> SessionRate<V> {
     pub fn recover(&self) -> io::Result<()> {
         let openings = self.openings();
         if openings.0 == 0 {
-            self.put_back()?;
+            self.put_back(None)?;
         }
         Ok(())
     }
@@ -85,18 +89,20 @@ impl<V: Value> SessionRate<V> {
     pub fn raise(&self, interval_ms: u32) -> io::Result<Raised<'_, V>> {
         let mut openings = self.openings();
         if openings.0 > 0 {
-            if interval_ms < openings.1 && self.value.stands()? == Stands::Ours {
+            if interval_ms < openings.1 && self.value.stands()? == Stands::Interval(openings.1) {
+                // A crash during promotion can leave either write in the registry.
+                self.write_note(interval_ms, true)?;
                 self.value.set(interval_ms)?;
                 openings.1 = interval_ms;
             }
         } else {
-            self.put_back()?;
+            self.put_back(None)?;
             if self.value.stands()? != Stands::Nothing {
                 return Ok(Raised(None));
             }
-            self.write_note()?;
+            self.write_note(interval_ms, false)?;
             if let Err(error) = self.value.set(interval_ms) {
-                let _ = self.put_back();
+                let _ = self.put_back(Some(interval_ms));
                 return Err(error);
             }
             openings.1 = interval_ms;
@@ -105,22 +111,32 @@ impl<V: Value> SessionRate<V> {
         Ok(Raised(Some(self)))
     }
 
-    fn write_note(&self) -> io::Result<()> {
-        let mut note = OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .open(&self.note)?;
-        // Ours is only ever set where nothing stood, so that is what goes back.
-        note.write_all(b"{\"before\":null}\n")?;
-        note.sync_all()
+    fn write_note(&self, interval_ms: u32, promoting: bool) -> io::Result<()> {
+        let note = if promoting {
+            PROMOTING
+        } else if interval_ms == FAST_INTERVAL_MS {
+            FAST_NOTE
+        } else {
+            NORMAL_NOTE
+        };
+        crate::state::atomic_write(&self.note, note).map_err(io::Error::other)
     }
 
-    fn put_back(&self) -> io::Result<()> {
+    fn put_back(&self, live: Option<u32>) -> io::Result<()> {
         if !self.note.try_exists()? {
             return Ok(());
         }
-        if self.value.stands()? == Stands::Ours {
+        if let Stands::Interval(ms) = self.value.stands()?
+            && match live {
+                Some(expected) => ms == expected,
+                None => match std::fs::read(&self.note)?.as_slice() {
+                    NORMAL_NOTE => ms == INTERVAL_MS,
+                    FAST_NOTE => ms == FAST_INTERVAL_MS,
+                    PROMOTING => matches!(ms, INTERVAL_MS | FAST_INTERVAL_MS),
+                    _ => false,
+                },
+            }
+        {
             self.value.remove()?;
         }
         // A power cut before Windows has saved this brings our value back. Without the note it
@@ -142,7 +158,7 @@ impl<V: Value> Drop for Raised<'_, V> {
         let mut openings = rate.openings();
         openings.0 -= 1;
         if openings.0 == 0
-            && let Err(error) = rate.put_back()
+            && let Err(error) = rate.put_back(Some(openings.1))
         {
             // The note stays: the next opening or the next start tries again.
             tracing::warn!(%error, "Windows' drawing rate for new remote sessions could not be put back yet");
@@ -165,8 +181,8 @@ mod tests {
         /// Whether the note was on disk each time the value was set.
         noted: Vec<bool>,
     }
-    const OURS: u32 = 3;
-    const FAST: u32 = 1;
+    const OURS: u32 = INTERVAL_MS;
+    const FAST: u32 = FAST_INTERVAL_MS;
     const GUIDE: u32 = 2;
 
     struct Fake(Arc<Mutex<Registry>>, PathBuf);
@@ -187,7 +203,7 @@ mod tests {
         fn stands(&self) -> io::Result<Stands> {
             Ok(match self.0.lock().unwrap().stands {
                 None => Stands::Nothing,
-                Some(OURS | FAST) => Stands::Ours,
+                Some(ms @ (OURS | FAST)) => Stands::Interval(ms),
                 Some(_) => Stands::Theirs,
             })
         }
@@ -288,6 +304,30 @@ mod tests {
             pc.set(theirs);
             drop(raised);
             assert_eq!((pc.stands(), pc.noted()), (theirs, false));
+        }
+    }
+
+    #[test]
+    fn only_the_interval_we_set_goes_back() {
+        for (ours, theirs) in [(OURS, FAST), (FAST, OURS)] {
+            let pc = Pc::new(None);
+            let host = pc.host();
+            let raised = host.raise(ours).unwrap();
+            pc.set(Some(theirs));
+            drop(raised);
+            assert_eq!(pc.stands(), Some(theirs));
+
+            pc.set(None);
+            std::mem::forget(host.raise(ours).unwrap());
+            pc.set(Some(theirs));
+            pc.host().recover().unwrap();
+            assert_eq!(pc.stands(), Some(theirs));
+        }
+        for ms in [OURS, FAST] {
+            let pc = Pc::new(Some(ms));
+            std::fs::write(pc.directory.path().join(NOTE), PROMOTING).unwrap();
+            pc.host().recover().unwrap();
+            assert_eq!(pc.stands(), None);
         }
     }
 

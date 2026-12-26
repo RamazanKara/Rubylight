@@ -74,7 +74,11 @@ impl Value for Registry {
         let ours = kind == REG_DWORD
             && len == 4
             && [INTERVAL_MS, FAST_INTERVAL_MS].contains(&u32::from_ne_bytes(data));
-        Ok(if ours { Stands::Ours } else { Stands::Theirs })
+        Ok(if ours {
+            Stands::Interval(u32::from_ne_bytes(data))
+        } else {
+            Stands::Theirs
+        })
     }
 
     fn set(&self, interval_ms: u32) -> io::Result<()> {
@@ -184,7 +188,7 @@ mod tests {
         assert_eq!(registry.stands().unwrap(), Stands::Nothing);
         for ours in [INTERVAL_MS, FAST_INTERVAL_MS] {
             registry.set(ours).unwrap();
-            assert_eq!(registry.stands().unwrap(), Stands::Ours);
+            assert_eq!(registry.stands().unwrap(), Stands::Interval(ours));
         }
         registry.remove().unwrap();
         registry.save().unwrap();
@@ -210,7 +214,10 @@ mod tests {
         };
         let rate = SessionRate::new(machine, folder.path());
         let raised = rate.raise(FAST_INTERVAL_MS).unwrap();
-        assert_eq!(scratch.0.stands().unwrap(), Stands::Ours);
+        assert_eq!(
+            scratch.0.stands().unwrap(),
+            Stands::Interval(FAST_INTERVAL_MS)
+        );
         drop(raised);
         assert_eq!(scratch.0.stands().unwrap(), Stands::Nothing);
         assert_eq!(folder.path().read_dir().unwrap().count(), 0);

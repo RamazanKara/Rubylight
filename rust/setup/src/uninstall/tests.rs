@@ -45,15 +45,22 @@ fn a_drawing_rate_that_a_crash_left_goes_and_somebody_elses_stays() {
     let profile = tempfile::tempdir().unwrap();
     let scratch = format!("Software\\RubylightUninstallRate-{}", std::process::id());
     let root = windows::Win32::System::Registry::HKEY_CURRENT_USER;
-    for (stands, noted, after) in [
-        (ours[0], true, None),
-        (ours[1], true, None),
-        (ours[0], false, Some(ours[0])),
-        (ours[0] + 1, true, Some(ours[0] + 1)),
+    let normal = "{\"before\":null}\n";
+    let fast = "{\"before\":null,\"interval_ms\":8}\n";
+    let both = "{\"before\":null,\"interval_ms\":8,\"previous_ms\":17}\n";
+    for (stands, record, after) in [
+        (ours[0], Some(normal), None),
+        (ours[1], Some(fast), None),
+        (ours[1], Some(normal), Some(ours[1])),
+        (ours[0], Some(fast), Some(ours[0])),
+        (ours[0], Some(both), None),
+        (ours[1], Some(both), None),
+        (ours[0], None, Some(ours[0])),
+        (ours[0] + 1, Some(normal), Some(ours[0] + 1)),
     ] {
         system::write_key(root, &scratch, &[(name, system::Value::Number(stands))]).unwrap();
-        if noted {
-            std::fs::write(profile.path().join(note), "{}").unwrap();
+        if let Some(record) = record {
+            std::fs::write(profile.path().join(note), record).unwrap();
         }
         put_back_session_rate(root, &scratch, profile.path());
         assert_eq!(

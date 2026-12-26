@@ -111,8 +111,19 @@ fn put_back_session_rate(root: HKEY, key: &str, profile: &Path) {
     let (note, _, name, ours) = SESSION_RATE;
     let note = profile.join(note);
     if note.is_file() {
+        // A pre-8.1.5 note can only stand for 17 ms. Only an interrupted
+        // change from 17 to 8 can leave either number behind.
+        let Ok(record) = std::fs::read(&note) else {
+            return;
+        };
+        let expected = match record.as_slice() {
+            b"{\"before\":null}\n" => &ours[..1],
+            b"{\"before\":null,\"interval_ms\":8}\n" => &ours[1..],
+            b"{\"before\":null,\"interval_ms\":8,\"previous_ms\":17}\n" => &ours[..],
+            _ => &[],
+        };
         if system::registry_dword(root, key, name, KEY_WOW64_64KEY)
-            .is_some_and(|number| ours.contains(&number))
+            .is_some_and(|number| expected.contains(&number))
         {
             system::delete_value(root, key, name, KEY_WOW64_64KEY);
         }

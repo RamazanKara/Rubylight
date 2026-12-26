@@ -61,7 +61,7 @@ Browser sign-in takes `username`, `password` and optional `remember_me`. `POST /
 
 For requests that change state:
 
-- If an `Origin` header is present, it must match the host's HTTPS origin or an entry in `csrf_allowed_origins`. A CSRF token does not override a rejected origin.
+- If an `Origin` header is present, it must match the host's HTTPS origin or an entry in `csrf_allowed_origins`. The host's own names are `localhost`, its private, link-local and Tailscale addresses, and the PC's name, alone or with `.local`. For a browser on the local network or Tailscale that connects directly, they are also the PC's name with `.fritz.box`, `.home.arpa`, `.lan`, `.home`, `.internal`, `.localdomain` or `.<tailnet>.ts.net`, and the global IPv6 address it connected to. Behind a reverse proxy, any other name needs its entry. A CSRF token does not override a rejected origin.
 - Session authentication, whether through a cookie or a Bearer access token, requires `X-CSRF-Token` on protected routes. Read the session's token from `GET /api/csrf-token` using the same session.
 - Basic authentication and valid scoped API tokens do not require a session CSRF token. Origin checks still apply. A Basic-authenticated request without `Origin` is refused with `403` when it has a form content type (`application/x-www-form-urlencoded`, `multipart/form-data`, `text/plain`) or `Sec-Fetch-Site` other than `same-origin` or `none`: send JSON or no body.
 - Before browser sign-in or first-time account creation, fetch `/api/csrf-token`, retain its anonymous cookie, and send the returned token as `X-CSRF-Token`. If that cookie is present, the host requires a matching header.

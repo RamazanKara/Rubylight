@@ -33,7 +33,7 @@ mod workstations;
 #[cfg(test)]
 use auth::{BASIC_CACHE, BasicCache, SignIns};
 pub(crate) use auth::{access, authenticated, cookie};
-use auth::{basic_auth_cross_site, origin_allowed, token_authenticated};
+use auth::{basic_auth_cross_site, origin_allowed, origin_refused, token_authenticated};
 use axum::{
     Extension, Json, Router,
     body::Bytes,
@@ -276,15 +276,13 @@ async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Respons
     if !matches!(method, Method::GET | Method::HEAD | Method::OPTIONS) {
         if request.headers().contains_key(header::ORIGIN) {
             let mut origins = request.headers().get_all(header::ORIGIN).iter();
-            let allowed = match (origins.next(), origins.next()) {
-                (Some(origin), None) => origin
-                    .to_str()
-                    .ok()
-                    .is_some_and(|origin| origin_allowed(&h, request.headers(), origin)),
-                _ => false,
+            let origin = match (origins.next(), origins.next()) {
+                (Some(origin), None) => origin.to_str().ok(),
+                _ => None,
             };
-            if !allowed {
-                return error(StatusCode::FORBIDDEN, "request origin is not allowed");
+            let connection = request.extensions().get::<Connection>();
+            if !origin.is_some_and(|o| origin_allowed(&h, connection, request.headers(), o)) {
+                return origin_refused(connection, request.headers(), origin.unwrap_or_default());
             }
         }
         if !request.headers().contains_key(header::ORIGIN)

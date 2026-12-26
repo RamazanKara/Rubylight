@@ -59,7 +59,7 @@ pub(super) async fn webrtc_signal(
     if !headers
         .get(header::ORIGIN)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|origin| origin_allowed(&h, &headers, origin))
+        .is_some_and(|origin| origin_allowed(&h, Some(&connection), &headers, origin))
     {
         return error(StatusCode::FORBIDDEN, "request origin is not allowed");
     }
@@ -82,7 +82,7 @@ pub(super) async fn webrtc_signal(
     }
     // Loopback counts as the local network, so behind a reverse proxy on this PC every browser
     // passes, as with origin_web_ui_allowed in `guard`.
-    if !network::local_network(connection.peer.ip()) {
+    if network::peer_reach(connection.peer) > network::Reach::Lan {
         tracing::info!(peer = %connection.peer, "console stream refused: the browser is outside the local network");
         return error(
             StatusCode::FORBIDDEN,
@@ -292,7 +292,7 @@ pub(super) async fn play_signal(
     if !headers
         .get(header::ORIGIN)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|origin| origin_allowed(&h, &headers, origin))
+        .is_some_and(|origin| origin_allowed(&h, Some(&connection), &headers, origin))
     {
         return error(StatusCode::FORBIDDEN, "request origin is not allowed");
     }

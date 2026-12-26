@@ -12,27 +12,17 @@ const ANOTHER_DEVICE_PAIRING_MSG: &str =
     "another device is pairing with this PC; finish or cancel that first";
 
 /// Whether a legacy `/pair` initiation may start from `peer` on `local`:
-/// from this PC or the local network only, judged as the console judges reach
-/// ([`crate::network::peer_reach`]). The legacy handshake derives its PIN key
-/// from the salt it sends in the clear, so a passive observer who captures a
-/// pairing started from the internet can recover the 4-digit PIN offline and
-/// finish it; a LAN-only start keeps that oracle off the internet. SPAKE2
-/// (`/access/v1/pake/*`) is untouched, and a stock LAN pairing is unaffected.
-///
-/// A shared-space (100.64/10) peer only counts as local when it reached a
-/// shared-space address of this PC too — the [`crate::network::play_refusal`]
-/// predicate: a CGNAT neighbour's address arrives on the LAN address (a
-/// forwarded guest port, or a router behind the ISP's NAT handing over its
-/// LAN address), and that peer is on the internet side of the NAT, not a
-/// Tailscale/LAN peer. Real Tailscale traffic arrives on the Tailscale
-/// address, so it is unaffected.
+/// from this PC or the local network only ([`crate::network::peer_at_home`]).
+/// The legacy handshake derives its PIN key from the salt it sends in the clear,
+/// so a passive observer who captures a pairing started from the internet can
+/// recover the 4-digit PIN offline and finish it; a LAN-only start keeps that
+/// oracle off the internet. SPAKE2 (`/access/v1/pake/*`) is untouched, and a
+/// stock LAN pairing is unaffected.
 pub(super) fn pairing_initiation_allowed(
     peer: std::net::SocketAddr,
     local: std::net::SocketAddr,
 ) -> bool {
-    crate::network::peer_reach(peer) <= crate::network::Reach::Lan
-        && !(crate::network::shared_address_space(peer.ip())
-            && !crate::network::shared_address_space(local.ip()))
+    crate::network::peer_at_home(peer, local)
 }
 
 pub(super) async fn pair(

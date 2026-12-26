@@ -1,0 +1,1 @@
+- **Display arrangement.** With the keyboard, select a display with Enter or Space and tab to Make primary. Passing another display now keeps your selection.

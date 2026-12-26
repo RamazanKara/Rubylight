@@ -66,3 +66,12 @@ test('webhook edits stay tied to the saved receiver while changes are pending', 
   assert.match(page, /<fieldset disabled=\{busy\}>/);
   assert.match(page, /disabled=\{busy\} onclick=\{\(\) => edit\(null\)\}/);
 });
+
+test('tabbing past other displays to Make primary keeps the activated display selected', () => {
+  const canvas = readFileSync('src/components/devices/DisplayTopologyCanvas.svelte', 'utf8');
+  const tile = canvas.slice(canvas.indexOf('class="tile interactive"'), canvas.indexOf('{@render screen(tile)}'));
+  assert.match(tile, /onfocus=\{\(\) => \(lit = tile.id\)\}/);
+  assert.match(tile, /onclick=.*selected = tile.id/);
+  assert.match(canvas, /event.key === 'Enter' \|\| event.key === ' '[\s\S]*?selected = tile.id/);
+  assert.match(canvas, /function makePrimary[^]*?setPrimaryBox\(boxes, id\);[^]*?void focusTile\(\);/);
+});

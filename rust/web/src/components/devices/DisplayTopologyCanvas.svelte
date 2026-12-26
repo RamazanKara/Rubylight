@@ -199,6 +199,7 @@
     draftBoxes = setPrimaryBox(boxes, id);
     const tile = map?.tiles.find((t) => t.id === id);
     if (tile) announcement = `${tile.name} will be the primary display. Apply the arrangement to keep this change.`;
+    void focusTile();
   }
 
   function reset() {
@@ -207,7 +208,7 @@
     announcement = 'Display arrangement reset.';
   }
 
-  /** Apply and Reset go once there is nothing left to apply: the focus returns to the display. */
+  /** When an action removes its own button, return focus to the display. */
   async function focusTile() {
     await tick();
     if (document.activeElement && document.activeElement !== document.body) return;
@@ -302,7 +303,8 @@
               onpointercancel={endDrag}
               onpointerenter={() => (lit = tile.id)}
               onpointerleave={() => { if (!drag) lit = ''; }}
-              onfocus={() => { selected = tile.id; lit = tile.id; }}
+              onfocus={() => (lit = tile.id)}
+              onclick={() => { if (!applying) selected = tile.id; }}
               onblur={() => { if (lit === tile.id && !drag) lit = ''; }}
               onkeydown={(event) => handleTileKeydown(event, tile)}
             >

@@ -836,13 +836,15 @@ fn a_segmentation_failure_disables_offload_only_until_the_next_frame() {
         classify_segmented_error(TOO_LARGE),
         SegmentedFailure::DisableOffload
     );
-    let mut batch = Batch {
-        offload: false,
-        ..Default::default()
-    };
+    let mut batch = Batch::default();
+    assert!(!batch.warned_offload);
+    batch.disable_offload(TOO_LARGE);
+    assert!(!batch.offload && batch.warned_offload);
     batch.begin_frame(std::time::Duration::from_millis(20));
     assert!(batch.offload, "segmentation re-engages at the next frame");
-    batch.offload = false;
+    assert!(batch.warned_offload, "the next frame must not warn again");
+    batch.disable_offload(UNSUPPORTED);
+    assert!(!batch.offload && batch.warned_offload);
     batch.begin_frame_with_enobufs(
         std::time::Duration::from_millis(20),
         std::time::Duration::from_millis(30),

@@ -50,6 +50,7 @@ pub struct Batch {
     pub(super) offload: bool,
     /// The peer whose link refused a segmented send, and when.
     pub(super) unsegmented: Option<(SocketAddr, std::time::Instant)>,
+    pub(super) warned_offload: bool,
     pub system_calls: u64,
     /// Datagrams lost to transient send errors (full buffer, route unavailable, oversized).
     pub dropped: u64,
@@ -86,6 +87,7 @@ impl Default for Batch {
         Self {
             offload: true,
             unsegmented: None,
+            warned_offload: false,
             system_calls: 0,
             dropped: 0,
             last_sent: 0,
@@ -110,6 +112,17 @@ pub(super) fn segmented_retries_in_place(error: Code) -> bool {
 }
 
 impl Batch {
+    pub(super) fn disable_offload(&mut self, error: Code) {
+        self.offload = false;
+        // Warn only once for this sender.
+        if !std::mem::replace(&mut self.warned_offload, true) {
+            tracing::warn!(
+                code = error.0,
+                "UDP segmentation unavailable or this batch could not be segmented; using individual datagrams with more CPU overhead. Update the network driver or lower bitrate if sending stalls"
+            );
+        }
+    }
+
     /// All batches of one video frame share a cumulative wait for socket space.
     pub fn begin_frame(&mut self, wait: std::time::Duration) {
         self.begin_frame_with_enobufs(wait, wait);
@@ -134,19 +147,12 @@ impl Batch {
     }
 
     /// The link to `peer` refused a segmented send. Said once: it stays so for most streams.
-    pub(super) fn segmentation_refused(&mut self, peer: SocketAddr, error: Code) {
-        self.offload = false;
-        let before = self.unsegmented;
+    pub(super) fn segmentation_refused(&mut self, _peer: SocketAddr, error: Code) {
         #[cfg(target_os = "linux")]
         if error == NO_OFFLOAD {
-            self.unsegmented = Some((peer, std::time::Instant::now()));
+            self.unsegmented = Some((_peer, std::time::Instant::now()));
         }
-        if before.is_none_or(|(refused, _)| refused != peer) {
-            tracing::warn!(
-                code = error.0,
-                "UDP segmentation unavailable or this batch could not be segmented; using individual datagrams with more CPU overhead. Update the network driver or lower bitrate if sending stalls"
-            );
-        }
+        self.disable_offload(error);
     }
 
     /// The frame is over: a later batch outside a frame gets its own wait.

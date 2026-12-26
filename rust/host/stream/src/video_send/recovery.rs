@@ -45,8 +45,8 @@ pub(crate) struct FrameDrop {
 
 /// Account for frame-level send drops at the end of a frame: avoid keyframe-loss pacing latches
 /// and congestion warnings when drops came only from an unreachable network route, and request
-/// one recovery keyframe once a non-keyframe delivers after the route returns. Only a picture
-/// the client can decode counts as sent, and as the stream's first one.
+/// one recovery keyframe once a non-keyframe delivers after the route returns. Count complete sends,
+/// and finish startup on the first successful keyframe.
 pub(crate) fn finish_frame_drops(
     session: &Session,
     send_loss: &mut SendLossRecovery,
@@ -85,12 +85,13 @@ pub(crate) fn finish_frame_drops(
             );
         }
     } else {
-        if session
+        session
             .stats
             .frames
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            == 0
-        {
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // A P-frame can be the first successful send after a lost opening IDR.
+        // The launch timeline itself finishes only once.
+        if idr {
             crate::stream::first_picture::sent(session);
         }
         if send_loss.delivered(idr) {

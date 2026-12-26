@@ -38,6 +38,38 @@ fn route_drop_frame(
 }
 
 #[test]
+fn a_dependent_picture_after_a_lost_opening_keyframe_does_not_finish_startup() {
+    let fixture = crate::state::test_support::Fixture::new();
+    for recovered in [false, true] {
+        let session = fixture.session(fixture.client(0), Role::Stream);
+        let mut loss = SendLossRecovery::default();
+        let route = BatchDropDelta {
+            dropped: 1,
+            route_unavailable: 1,
+            ..Default::default()
+        };
+        finish_frame_drops(
+            &session,
+            &mut loss,
+            route_drop_frame(1, true, false, false, 1, route),
+        );
+        finish_frame_drops(
+            &session,
+            &mut loss,
+            route_drop_frame(2, false, false, true, 0, Default::default()),
+        );
+        if recovered {
+            finish_frame_drops(
+                &session,
+                &mut loss,
+                route_drop_frame(3, true, false, true, 0, Default::default()),
+            );
+        }
+        assert_eq!(session.launch.timeline.finish().is_none(), recovered);
+    }
+}
+
+#[test]
 fn route_unavailable_drops_avoid_keyframe_storms_and_buffer_congestion_warnings() {
     use butterpollo_win_io::net::BatchDropDelta;
     use std::sync::atomic::Ordering;

@@ -1084,6 +1084,103 @@ fn a_pcs_own_settings_count_each_game_once_and_clear_to_the_layers_below() {
 }
 
 #[test]
+fn a_games_controller_remaps_are_kept_beside_its_settings() {
+    use crate::controller_layers::{ControlLayer, ScopeMaps};
+    use nightjar_policy::controller::map_layers::Target;
+    const KEY: &str = "usb:1532:0717";
+    let paddle = |target| -> ScopeMaps {
+        let mut layer = ControlLayer::default();
+        layer.set_name("Pad");
+        layer.set_button(16, target);
+        BTreeMap::from([(KEY.to_owned(), layer)])
+    };
+    let mut host: HostRecord = serde_json::from_str(r#"{"address":"pc.local"}"#).unwrap();
+    assert!(host.mapping_layers("a", 1).is_empty());
+    host.save_pc_maps(paddle(Some(Target::To(0x1000))));
+    host.save_game_maps("a", 1, paddle(Some(Target::Own)));
+    host.save_game_maps("", 2, paddle(Some(Target::To(0))));
+    assert_eq!(host.own_settings(), (true, 2));
+
+    let host: HostRecord = serde_json::from_value(serde_json::to_value(&host).unwrap()).unwrap();
+    let paddle1 = |uuid: &str, id| host.mapping_layers(uuid, id).resolve(KEY, None).buttons[16];
+    assert_eq!(paddle1("a", 1), None, "Default button in the game");
+    assert_eq!(
+        paddle1("", 1),
+        None,
+        "found by its number where the UUID is not known"
+    );
+    assert_eq!(
+        paddle1("b", 1),
+        Some(0x1000),
+        "a number used again for another game"
+    );
+    assert_eq!(paddle1("", 2), Some(0));
+    assert_eq!(paddle1("", 0), Some(0x1000), "the PC's");
+
+    // "Resume" and "Running Game" play the game the PC runs; every other tile plays its own.
+    use nightjar_policy::http::{App, AppControl, ServerInfo};
+    let tile = |uuid: &str, id, control| App {
+        name: "Tile".into(),
+        id,
+        hdr_supported: false,
+        uuid: uuid.into(),
+        host_index: None,
+        art_version: String::new(),
+        control,
+        monitor_resume: false,
+    };
+    let runs = |uuid: &str, id| ServerInfo::synthetic(true, id, uuid, false, false, false, None);
+    let plays = |app: &App, info: Option<&ServerInfo>| {
+        host.stream_layers(app, info).resolve(KEY, None).buttons[16]
+    };
+    for control in [AppControl::Resume, AppControl::RunningGame] {
+        let resume = tile("", 2, control);
+        assert_eq!(plays(&resume, Some(&runs("a", 1))), None, "{control:?}");
+        assert_eq!(plays(&resume, Some(&runs("b", 1))), Some(0x1000));
+        assert_eq!(plays(&resume, Some(&runs("", 0))), Some(0));
+        assert_eq!(plays(&resume, None), Some(0));
+    }
+    for control in [AppControl::None, AppControl::Input, AppControl::Monitor] {
+        let own = tile("", 2, control);
+        assert_eq!(plays(&own, Some(&runs("a", 1))), Some(0), "{control:?}");
+    }
+    let monitor = App {
+        monitor_resume: true,
+        ..tile("", 2, AppControl::Resume)
+    };
+    assert_eq!(plays(&monitor, Some(&runs("a", 1))), Some(0));
+
+    // Nothing set any more leaves nothing behind, a controller's name neither.
+    let mut cleared = host.clone();
+    cleared.save_game_maps("a", 1, paddle(None));
+    assert_eq!(cleared.own_settings(), (true, 1));
+    cleared.clear_own_settings();
+    assert_eq!(cleared.own_settings(), (false, 0));
+    assert!(cleared.controller_maps.is_empty());
+}
+
+#[test]
+fn unreadable_controller_remaps_cost_neither_the_pc_nor_the_others() {
+    let maps = |maps: serde_json::Value| -> HostRecord {
+        serde_json::from_value(serde_json::json!({"address": "pc.local", "controller_maps": maps}))
+            .unwrap()
+    };
+    for bad in [
+        serde_json::json!(null),
+        serde_json::json!([1]),
+        serde_json::json!("x"),
+    ] {
+        assert!(maps(bad).controller_maps.is_empty());
+    }
+    let host = maps(serde_json::json!({
+        "pc": 3,
+        "id:1": {"usb:1:2": [], "usb:1:3": {"b16": 1, "later": {"x": 1}}},
+    }));
+    let kept = serde_json::json!({"id:1": {"usb:1:3": {"b16": 1, "later": {"x": 1}}}});
+    assert_eq!(serde_json::to_value(&host.controller_maps).unwrap(), kept);
+}
+
+#[test]
 fn a_setting_names_the_layer_it_comes_from() {
     let profile = Profile::new(
         1,

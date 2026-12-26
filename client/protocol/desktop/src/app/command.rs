@@ -450,6 +450,7 @@ impl App {
                 if let Some(host) = self.hosts.get_mut(id) {
                     host.record.settings = (!self.launcher.edit_overrides.is_empty())
                         .then(|| self.launcher.edit_overrides.clone());
+                    host.record.save_pc_maps(self.launcher.edit_maps.clone());
                     self.save_hosts();
                     self.refresh_tip();
                 }
@@ -468,6 +469,8 @@ impl App {
                         app.id,
                         self.launcher.edit_overrides.clone(),
                     );
+                    let maps = self.launcher.edit_maps.clone();
+                    host.record.save_game_maps(&app.uuid, app.id, maps);
                     self.save_hosts();
                 }
             }
@@ -578,25 +581,20 @@ impl App {
             }
             Command::ControllerSettings => {
                 self.command(Command::SaveSettings);
-                self.launcher.open(Screen::Controllers);
-                if self.launcher.controller_key.is_empty()
-                    && let Some(pad) = self.pads.pads.first()
-                {
-                    self.command(Command::EditController {
-                        key: pad.key.clone(),
-                        name: pad.name.clone(),
-                    });
-                }
+                let pads = self.pads.view();
+                self.launcher
+                    .open_controllers(ui::ControllerScope::Main, &pads);
             }
             Command::EditController { key, name } => {
                 self.command(Command::SaveControllerMapping);
-                self.launcher.controller_mapping =
-                    self.pads.mappings.get(&key).cloned().unwrap_or_default();
-                self.launcher.controller_mapping.name = name;
-                self.launcher.controller_key = key;
+                let main = self.pads.mappings.get(&key).cloned();
+                self.launcher.edit_controller(key, name, main);
             }
             Command::SaveControllerMapping => {
-                if !self.launcher.controller_key.is_empty() {
+                // A PC's or game's remaps are saved with its settings, never as the main mapping.
+                if let Some(save) = self.launcher.controller_scope.save_command() {
+                    self.command(save);
+                } else if !self.launcher.controller_key.is_empty() {
                     let key = &self.launcher.controller_key;
                     let mapping = &self.launcher.controller_mapping;
                     self.pads.apply_pad_mapping(key, mapping);

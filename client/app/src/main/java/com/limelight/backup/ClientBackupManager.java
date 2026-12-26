@@ -98,6 +98,7 @@ public final class ClientBackupManager {
             "open_play",
             "ControllerButtonMaps",
             "ControllerAxisMaps",
+            "ControllerMapLayers",
             "nightjar_gyro_mapping",
             GamepadStickCalibration.PREFS_NAME
     ));
@@ -109,14 +110,16 @@ public final class ClientBackupManager {
     ));
 
     /**
-     * Profile stores backups up to 8.0.1 left out: a PC's Adaptive quality and display choices and the
-     * game chosen for Startup screen. They are written even when empty, so that a backup without one is
-     * an older one, whose restore leaves this device's values alone.
+     * Profile stores that older backups left out: up to 8.0.1 a PC's Adaptive quality and display choices
+     * and the game chosen for Startup screen, up to 8.1.4 a PC's and a game's controller remaps. They are
+     * written even when empty, so that a backup without one is an older one, whose restore leaves this
+     * device's values alone.
      */
     private static final Set<String> STORES_NEWER_THAN_801 = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "AdaptiveQuality",
             "HostDisplayChoices",
-            "open_play"
+            "open_play",
+            "ControllerMapLayers"
     )));
 
     /** Keys excluded from default SharedPreferences export (transient/device-only). */

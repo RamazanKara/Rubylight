@@ -81,6 +81,21 @@ public final class SteamControllerBleManager {
     }
 
     /**
+     * Whether {@code device} is how Android sees a Bluetooth Steam Controller: a mouse and keyboard, no gamepad. One
+     * without USB numbers goes by its name; with others it is not this one (a controller on USB has the same name).
+     */
+    public static boolean isSteamControllerInputDevice(InputDevice device) {
+        if (device == null || device.isVirtual()) {
+            return false;
+        }
+        if (device.getVendorId() == 0 && device.getProductId() == 0) {
+            return looksLikeSteamControllerName(device.getName());
+        }
+        return device.getVendorId() == SteamController2026Driver.VALVE_VENDOR_ID
+                && device.getProductId() == SteamController2026Driver.PRODUCT_ID_BLE;
+    }
+
+    /**
      * Checks whether Android currently sees a Bluetooth Steam Controller's lizard-mode
      * {@link InputDevice} (used to avoid prompting for {@code BLUETOOTH_CONNECT} when no Steam
      * Controller is connected).
@@ -166,6 +181,23 @@ public final class SteamControllerBleManager {
             return intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice.class);
         }
         return intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+    }
+
+    /** The name of a Steam Controller connected over Bluetooth that Android may show no {@link InputDevice} for, or null. */
+    @SuppressLint("MissingPermission")
+    public static String connectedName(Context context) {
+        BluetoothManager manager = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
+        BluetoothAdapter adapter = manager == null || !hasPermission(context) ? null : manager.getAdapter();
+        if (adapter == null || !adapter.isEnabled()) return null;
+        try {
+            Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+            if (bonded == null) return null;
+            for (BluetoothDevice device : bonded) {
+                if (looksLikeSteamController(device) && isGattConnected(manager, device)) return device.getName();
+            }
+        } catch (SecurityException ignored) {
+        }
+        return null;
     }
 
     @SuppressLint("MissingPermission")

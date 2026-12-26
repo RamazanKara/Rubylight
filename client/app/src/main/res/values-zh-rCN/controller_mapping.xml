@@ -24,4 +24,10 @@
     <string name="controller_connect_as_automatic">自动</string>
     <string name="controller_connect_as_xbox_summary">Xbox（无体感和触摸板）</string>
     <string name="controller_button_scan">额外按键 %1$s</string>
+    <string name="controller_remaps_summary">仅在此处重映射手柄的按键、背键、摇杆和扳机。其余设置沿用主设置。更改将在下次串流开始时生效。</string>
+    <string name="controller_remaps_main_only">“连接为”、死区和体感沿用主设置。要更改游戏在此处看到的手柄类型，请使用“模拟的手柄”。</string>
+    <string name="controller_remaps_default">默认按键</string>
+    <string name="controller_remaps_from_pc">为此电脑设置</string>
+    <string name="controller_mapping_buttons">按键</string>
+    <string name="controller_mapping_choose_device">选择手柄</string>
 </resources>

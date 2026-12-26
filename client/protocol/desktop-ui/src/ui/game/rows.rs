@@ -55,13 +55,19 @@ impl Launcher {
             summary.push_str(" \u{b7} ");
             summary.push_str(&from);
         }
-        let scope = if own.is_some_and(|values| !values.is_empty()) {
+        let remapped = |maps: Option<&crate::controller_layers::ScopeMaps>| {
+            maps.is_some_and(crate::controller_layers::remaps)
+        };
+        let scope = if own.is_some_and(|values| !values.is_empty())
+            || remapped(classic.and_then(|a| host.record.game_maps(&a.uuid, a.id)))
+        {
             Some(tr("Custom overrides for this game"))
         } else if host
             .record
             .settings
             .as_ref()
             .is_some_and(|values| !values.is_empty())
+            || remapped(host.record.pc_maps())
         {
             Some(tr("Uses settings for this PC"))
         } else if self.profiles.profile(kind).is_none() {

@@ -1919,6 +1919,8 @@ mod device_loss_tests {
             gamepad_mask: 0,
             playstation_mask: 0,
             prepared_controllers: String::new(),
+            prepared_for_games: Vec::new(),
+            controller_layers: Default::default(),
             controllers_from: Default::default(),
             microphone_muted: false,
             bitrate_limit_kbps: 0,

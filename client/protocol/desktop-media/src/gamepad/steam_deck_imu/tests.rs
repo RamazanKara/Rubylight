@@ -412,6 +412,63 @@ fn refresh_deck_imu_backs_off_failed_probes_until_cooldown_or_change() {
         assert_eq!(probes, 4, "connect_as change invalidates backoff");
         assert!(pads.pads[0].has_deck_imu());
 
+        // The grips and the trackpad's click are buttons of the mapping like any other.
+        pads.pads[0].mapping.buttons[16] = Some(button::A);
+        pads.pads[0].mapping.buttons[17] = Some(0);
+        pads.pads[0].mapping.buttons[20] = Some(button::MISC);
+        let grips = button::PADDLE1 | button::PADDLE2 | button::PADDLE3 | button::TOUCHPAD;
+        let sent = pads.pads[0].report_with_extra(grips).buttons;
+        assert_eq!(sent, button::A | button::PADDLE3 | button::MISC);
+        let (_, arrives, _) = super::super::protocol::describe(&pads.pads[0]);
+        assert_eq!(arrives & (button::PADDLE1 | button::PADDLE2 | button::TOUCHPAD), 0);
+        assert_eq!(arrives & (sent | button::PADDLE4), sent | button::PADDLE4);
+
+        // Under Automatic the Deck is read for a remapped grip alone: no other grip, no motion and
+        // no trackpad, and not at all once nothing is remapped.
+        let attached = |pads: &mut Gamepads| {
+            pads.deck_imu_probe.reset();
+            pads.refresh_deck_imu_with(t1, || Some(PathBuf::from("test-deck-hidraw")));
+            pads.pads[0].has_deck_imu()
+        };
+        pads.pads[0].mapping = Mapping::default();
+        assert!(!attached(&mut pads));
+        for (to, read) in [(button::A, true), (0, false), (button::PADDLE1, false)] {
+            pads.pads[0].mapping.buttons[16] = Some(to);
+            assert_eq!(attached(&mut pads), read, "grip as {to:#x}");
+        }
+        for connect_as in [CTYPE_UNKNOWN, CTYPE_XBOX] {
+            pads.pads[0].mapping.connect_as = connect_as;
+            pads.pads[0].mapping.buttons[16] = Some(button::MISC);
+            assert!(attached(&mut pads));
+            pads.set_deck_imu_sending(true);
+            let shared = pads.pads[0].deck_imu.as_ref().unwrap().shared.clone();
+            let (_, _, caps) = super::super::protocol::describe(&pads.pads[0]);
+            use nightjar_core::input::packets::capability;
+            assert_eq!(caps & (capability::GYRO | capability::ACCEL | capability::TOUCHPAD), 0);
+            let grips = pads.pads[0].deck_imu.as_ref().unwrap();
+            assert!(grips.wants_reader());
+            assert_eq!(grips.grips(&pads.pads[0].mapping), button::PADDLE1);
+            let packet = full_deck_packet(
+                DECK_BTN_L_RIGHT_PAD_TOUCH | DECK_BTN_L_RIGHT_PAD_CLICK | DECK_BTN_L_L5,
+                DECK_BTN_H_R4,
+                (0, 0, 0),
+                (16384, 8192, 20000),
+                [100, 200, 300],
+                [400, 500, 600],
+            );
+            let (mut ag, mut gg) = (RateGate::default(), RateGate::default());
+            let mut touches = DeckTouchTracker::default();
+            shared.gyro_rate_hz.store(250, Ordering::Release);
+            let hid = shared.prepare_hid(&packet, 0, &mut ag, &mut gg, &mut touches);
+            assert!(hid.is_none());
+            assert_eq!(shared.extra_buttons.load(Ordering::Acquire), button::PADDLE1);
+        }
+        // The PC asked for motion in one stream; the next starts with the grip alone again.
+        pads.pads[0].mapping.connect_as = CTYPE_UNKNOWN;
+        assert!(pads.attach_deck_imu_on_demand_with(0, t1, || None));
+        pads.reset();
+        assert!(!pads.pads[0].deck_imu.as_ref().unwrap().is_host_requested());
+
         pads.close_all();
         SDL_DetachVirtualJoystick(second_id);
         SDL_DetachVirtualJoystick(deck_id);

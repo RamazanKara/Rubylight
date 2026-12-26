@@ -13,8 +13,8 @@ esac
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # Nightjar's changes to FFmpeg on macOS (VideoToolbox into Metal-compatible buffers, Nightjar issue
 # 141) and SDL3 (Metal shared MTLCommandQueue for MetalFX, cross-thread event-wakeup race fix for
-# Cocoa_WaitEventTimeout, live display HDR property updates, and a video texture's headroom read on
-# each draw); any changed patch selects a new
+# Cocoa_WaitEventTimeout, live display HDR property updates, a video texture's headroom read on
+# each draw, and the back buttons Apple's framework names); any changed patch selects a new
 # prefix, as a changed script does.
 ffmpeg_patches=("$here"/ffmpeg-patches/macos/*.patch)
 sdl_patches=(
@@ -23,6 +23,7 @@ sdl_patches=(
   "$here"/../vendor/sdl3-src/patches/display-hdr-state.patch
   "$here"/../vendor/sdl3-src/patches/texture-headroom.patch
   "$here"/../vendor/sdl3-src/patches/gamesir-hid.patch
+  "$here"/../vendor/sdl3-src/patches/mfi-back-buttons.patch
 )
 inputs=("$0" "${ffmpeg_patches[@]}")
 if [[ ${NIGHTJAR_PYROWAVE_METAL:-0} == 1 ]]; then

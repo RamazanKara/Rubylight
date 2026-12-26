@@ -500,6 +500,7 @@ impl<'a> App<'a> {
             self.restore_pads();
         }
         // Last, so a save that fails is said beside the card of the stream that ended.
+        self.save_open_page();
         if std::mem::take(&mut self.launcher.settings_dirty) {
             self.save_settings();
         }

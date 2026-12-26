@@ -113,6 +113,8 @@ impl App {
             cli.streaming_began();
         }
         let settings = connecting.settings.clone();
+        self.pads
+            .set_layers(connecting.plan().controller_layers.clone());
         self.pads.configure(&settings);
         self.pads.set_shortcuts(self.launcher.combo_shortcuts());
         let display = display_of(self.window);
@@ -698,6 +700,8 @@ impl App {
         let Some((mut streaming, _timer)) = self.streaming.take() else {
             return;
         };
+        // The launcher, and a stream after this one, play with the main mappings again.
+        self.pads.set_layers(Default::default());
         // Chosen in the pass that ended the stream, as a step that reconnects is.
         if streaming.keep_menu_changes(&mut self.launcher.settings) {
             let disk_io = &mut self.overlay.disk_io;

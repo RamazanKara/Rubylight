@@ -29,6 +29,7 @@ pub(super) fn draw_controller_section(
     s: &mut Settings,
     rows: &mut Rows<'_>,
     layered: bool,
+    layers: &crate::controller_layers::MappingLayers,
     links: &mut Vec<(&'static str, Response)>,
     style: crate::glyphs::Style,
     commands: &mut Vec<Command>,
@@ -45,6 +46,7 @@ pub(super) fn draw_controller_section(
             pads,
             pad_rumble_support,
             layered,
+            layers,
             &studio_labels(),
         ) {
             commands.push(Command::TestControllerRumble { pad_key });
@@ -75,15 +77,38 @@ pub(super) fn draw_controller_section(
             response
         },
     );
-    if !layered {
+    // A profile has no remaps of its own.
+    if !matches!(screen, Screen::ProfileSettings(_)) {
+        use crate::controller_layers::remaps;
+        let game = matches!(screen, Screen::AppSettings(_));
         rows.action("controller_buttons");
+        if layered {
+            let source = if remaps(&layers.game) {
+                tr("For this game")
+            } else if remaps(&layers.pc) && game {
+                tr("Set for this PC")
+            } else if remaps(&layers.pc) {
+                tr("For this PC")
+            } else {
+                tr("From main settings")
+            };
+            rows.note(source.to_owned(), *ON_SURFACE_VARIANT);
+        }
         setting_row(
             ui,
             s,
             rows,
             &[],
             "Button remapping",
-            "Remap buttons and sticks or change the controller type reported to the PC when games show the wrong button icons.",
+            if layered {
+                en(
+                    "Remap the buttons, back paddles, sticks and triggers of a controller here only. The rest follows the main settings. Changes apply when the next stream starts.",
+                )
+            } else {
+                en(
+                    "Remap buttons and sticks or change the controller type reported to the PC when games show the wrong button icons.",
+                )
+            },
             |ui, _| {
                 let button = quiet_button(ui, "Button remapping");
                 if button.clicked() {
@@ -93,6 +118,8 @@ pub(super) fn draw_controller_section(
                 button
             },
         );
+    }
+    if !layered {
         rows.action("controller_test");
         setting_row(
             ui,

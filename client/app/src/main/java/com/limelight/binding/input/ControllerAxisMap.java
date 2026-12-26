@@ -101,6 +101,11 @@ public final class ControllerAxisMap {
     public static ControllerAxisMap load(Context context, String key) {
         return deserialize(context.getSharedPreferences("ControllerAxisMaps", Context.MODE_PRIVATE).getString(key, null));
     }
+    /** The models that have a map, which can be one that changes nothing. */
+    public static java.util.Set<String> savedModels(Context context) {
+        return new java.util.HashSet<>(context.getSharedPreferences("ControllerAxisMaps", Context.MODE_PRIVATE).getAll().keySet());
+    }
+
     public void save(Context context, String key) {
         context.getSharedPreferences("ControllerAxisMaps", Context.MODE_PRIVATE).edit().putString(key, serialize()).apply();
     }

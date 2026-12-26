@@ -5,6 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::{Overrides, Profile, Settings};
+use crate::controller_layers::{
+    MappingLayers, PC_SCOPE, ScopeMaps, lenient_maps, remaps, without_empty,
+};
+
+use nightjar_policy::http::{App, ServerInfo};
 
 pub use nightjar_policy::hosts::{
     ALIAS_MAX_CHARS, IdentityFile as Identity, NOTICE_FRAME_WARP_UNAVAILABLE,
@@ -52,6 +57,10 @@ pub struct HostRecord {
     pub manual: bool,
     pub settings: Option<Overrides>,
     pub app_settings: BTreeMap<String, Overrides>,
+    /// The PC's own controller remaps under `pc` and its games' under `app_settings`' keys, over
+    /// the main ones ([`crate::controller_layers`]).
+    #[serde(deserialize_with = "lenient_maps")]
+    pub controller_maps: BTreeMap<String, ScopeMaps>,
     /// The games whose stream quits them on the PC when the player leaves it, kept as Android's
     /// `AppQuitOnLeave` does: under `uuid:<uuid>` and `id:<id>`.
     pub quit_on_leave: BTreeSet<String>,
@@ -163,14 +172,15 @@ impl HostRecord {
     /// What this PC keeps over the main settings and profiles: whether it has settings of its
     /// own, and for how many games (each saved under `id:`, and `uuid:` when it has one).
     pub fn own_settings(&self) -> (bool, usize) {
-        let count = |prefix: &str| {
-            self.app_settings
-                .iter()
-                .filter(|(key, own)| key.starts_with(prefix) && !own.is_empty())
-                .count()
-        };
+        let settings = self.app_settings.iter().filter(|(_, own)| !own.is_empty());
+        let maps = self.controller_maps.iter().filter(|(_, own)| remaps(own));
+        let scopes: BTreeSet<&str> = settings
+            .map(|(key, _)| key.as_str())
+            .chain(maps.map(|(key, _)| key.as_str()))
+            .collect();
+        let count = |prefix: &str| scopes.iter().filter(|key| key.starts_with(prefix)).count();
         (
-            self.settings.as_ref().is_some_and(|own| !own.is_empty()),
+            self.settings.as_ref().is_some_and(|own| !own.is_empty()) || scopes.contains(PC_SCOPE),
             count("id:").max(count("uuid:")),
         )
     }
@@ -179,6 +189,79 @@ impl HostRecord {
     pub fn clear_own_settings(&mut self) {
         self.settings = None;
         self.app_settings.clear();
+        self.controller_maps.clear();
+    }
+
+    /// The PC's own controller remaps, None without any.
+    pub fn pc_maps(&self) -> Option<&ScopeMaps> {
+        self.controller_maps.get(PC_SCOPE)
+    }
+
+    /// The game's own controller remaps, found as [`Self::app_settings`] are.
+    pub fn game_maps(&self, uuid: &str, id: i32) -> Option<&ScopeMaps> {
+        if uuid.is_empty() && id <= 0 {
+            return None;
+        }
+        self.controller_maps.get(&app_key(uuid, id))
+    }
+
+    /// The remaps a stream of the game plays with, over the main ones.
+    pub fn mapping_layers(&self, uuid: &str, id: i32) -> MappingLayers {
+        MappingLayers {
+            pc: self.pc_maps().cloned().unwrap_or_default(),
+            game: self.game_maps(uuid, id).cloned().unwrap_or_default(),
+        }
+    }
+
+    /// The remaps a stream of `app` plays with: of the game it leads to, which for "Resume" and
+    /// "Running Game" is the one `info` reports running.
+    pub fn stream_layers(&self, app: &App, info: Option<&ServerInfo>) -> MappingLayers {
+        let running = info.map_or((0, None), |info| {
+            (info.current_game, info.current_game_uuid.as_deref())
+        });
+        let (id, uuid) = app.played(running.0, running.1);
+        self.mapping_layers(uuid, id)
+    }
+
+    /// Every other set of remaps a stream of `app` may turn out to play with, once the PC says anew
+    /// what it runs: none for a game's own tile.
+    pub fn possible_layers(&self, app: &App) -> Vec<MappingLayers> {
+        if !app.stands_in() {
+            return Vec::new();
+        }
+        let games = self.controller_maps.iter();
+        let games = games.filter(|(scope, _)| *scope != PC_SCOPE);
+        let mut possible = vec![ScopeMaps::new()];
+        for (_, maps) in games {
+            if !possible.contains(maps) {
+                possible.push(maps.clone());
+            }
+        }
+        let pc = self.pc_maps().cloned().unwrap_or_default();
+        let layers = |game| MappingLayers {
+            pc: pc.clone(),
+            game,
+        };
+        possible.into_iter().map(layers).collect()
+    }
+
+    pub fn save_pc_maps(&mut self, maps: ScopeMaps) {
+        self.save_maps(vec![PC_SCOPE.to_owned()], maps);
+    }
+
+    pub fn save_game_maps(&mut self, uuid: &str, id: i32, maps: ScopeMaps) {
+        self.save_maps(app_keys(uuid, id), maps);
+    }
+
+    fn save_maps(&mut self, keys: Vec<String>, maps: ScopeMaps) {
+        let maps = without_empty(maps);
+        for key in keys {
+            if maps.is_empty() {
+                self.controller_maps.remove(&key);
+            } else {
+                self.controller_maps.insert(key, maps.clone());
+            }
+        }
     }
 
     pub fn app_settings(&self, uuid: &str, id: i32) -> Option<&Overrides> {
@@ -189,14 +272,7 @@ impl HostRecord {
     }
 
     pub fn save_app_settings(&mut self, uuid: &str, id: i32, settings: Overrides) {
-        let mut keys = Vec::new();
-        if !uuid.is_empty() {
-            keys.push(app_key(uuid, id));
-        }
-        if id > 0 {
-            keys.push(app_key("", id));
-        }
-        for key in keys {
+        for key in app_keys(uuid, id) {
             if settings.is_empty() {
                 self.app_settings.remove(&key);
             } else {
@@ -215,14 +291,7 @@ impl HostRecord {
     }
 
     pub fn set_quit_on_leave(&mut self, uuid: &str, id: i32, enabled: bool) {
-        let mut keys = Vec::new();
-        if !uuid.is_empty() {
-            keys.push(app_key(uuid, id));
-        }
-        if id > 0 {
-            keys.push(app_key("", id));
-        }
-        for key in keys {
+        for key in app_keys(uuid, id) {
             if enabled {
                 self.quit_on_leave.insert(key);
             } else {
@@ -414,6 +483,18 @@ fn app_key(uuid: &str, id: i32) -> String {
     } else {
         format!("uuid:{uuid}")
     }
+}
+
+/// The keys a game's own values are saved under: a known UUID decides alone when they are read.
+fn app_keys(uuid: &str, id: i32) -> Vec<String> {
+    let mut keys = Vec::new();
+    if !uuid.is_empty() {
+        keys.push(app_key(uuid, id));
+    }
+    if id > 0 {
+        keys.push(app_key("", id));
+    }
+    keys
 }
 
 /// The part of a manual address to correct before trying to reach the PC.

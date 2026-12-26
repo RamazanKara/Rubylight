@@ -7,19 +7,17 @@ use nightjar_core::input::InputQueue;
 use nightjar_core::input::packets::motion_type;
 use nightjar_policy::sc26_hid::{self, FEATURE_REPORT_SIZE};
 use rubylight_protocol::steam_controller::{
-    LI_CTYPE_STEAM, STEAM_SETTINGS_LOAD_DEFAULTS, SteamHaptic, SteamSettings,
+    STEAM_SETTINGS_LOAD_DEFAULTS, SteamHaptic, SteamSettings,
 };
 
 use crate::gamepad::pad::Guide;
-use crate::gamepad_types::{
-    CTYPE_UNKNOWN, MAX_PADS, drops_motion_and_touchpad_for, effective_connect_as,
-};
+use crate::gamepad_types::{CTYPE_UNKNOWN, MAX_PADS, drops_motion_and_touchpad_for};
 
 use super::controller::{Sc26Drained, Sc26PointerEvent, Sc26QueuedEvent};
 use super::manager::{Sc26Driver, Sc26Manager};
 use super::scan::SyncDrainOutcome;
 use super::worker::{RUMBLE_LIMIT, WorkerCmd, WorkerEvent, WorkerReport};
-use super::{sc26_arrival_spec, sc26_joystick_id, synth_removed_event};
+use super::{sc26_joystick_id, synth_removed_event};
 
 impl Sc26Manager {
     /// Drains non-blocking HID reports from all open SC26 controllers outside `InputQueue` locks.
@@ -253,25 +251,25 @@ impl Sc26Manager {
         if !send_live {
             return drained.removed_slots;
         }
-        let (kind, caps, allowed_buttons) = sc26_arrival_spec(forced_ctype, motion);
-        let drop_touch_motion = drops_motion_and_touchpad_for(kind);
         let has_identity = queue.controller_identity();
         for ev in drained.events {
             match ev {
                 Sc26QueuedEvent::Input {
                     index: _,
                     slot,
-                    decoded,
+                    mut decoded,
+                    play,
                     touches,
                     send_accel,
                     send_gyro,
                 } => {
-                    let buttons = sc26_hid::filter_button_flags(
-                        kind,
-                        caps,
-                        decoded.buttons & allowed_buttons,
-                        has_identity,
-                    );
+                    let play = play.unwrap_or_default();
+                    let (kind, caps, _, physical) = play.arrival_spec(forced_ctype, motion);
+                    let drop_touch_motion = drops_motion_and_touchpad_for(kind);
+                    decoded.buttons &= physical;
+                    let decoded = play.apply(decoded);
+                    let buttons =
+                        sc26_hid::filter_button_flags(kind, caps, decoded.buttons, has_identity);
                     // Emit trackpad MOVE/UP before send_controller so simultaneous stick/button
                     // updates never emit a stale-coordinate HID report ~50 us before the new
                     // touch sample or release (nightjar#395). Keep DOWN after send_controller so
@@ -505,12 +503,7 @@ impl Sc26Manager {
 
     /// Applies host motion rate updates (`0x5501`) and enables/disables hardware IMU streaming.
     pub fn set_motion(&mut self, index: u16, kind: u8, rate_hz: u16, motion_enabled: bool) {
-        let allow_motion = motion_enabled
-            && !drops_motion_and_touchpad_for(effective_connect_as(
-                LI_CTYPE_STEAM,
-                self.forced_ctype,
-            ));
-        let effective = if allow_motion { rate_hz } else { 0 };
+        let forced_ctype = self.forced_ctype;
         let worker = match &self.driver {
             Sc26Driver::Async { worker, .. } => worker.as_ref(),
             Sc26Driver::Sync(_) => None,
@@ -519,6 +512,11 @@ impl Sc26Manager {
             if !c.linked || u16::from(c.sent_as) != index {
                 continue;
             }
+            let connect_as = c.play.as_ref().map_or(forced_ctype, |play| {
+                play.mapping.effective_connect_as(forced_ctype)
+            });
+            let allow_motion = motion_enabled && !drops_motion_and_touchpad_for(connect_as);
+            let effective = if allow_motion { rate_hz } else { 0 };
             match kind {
                 motion_type::ACCEL => {
                     c.accel_rate_hz = effective;

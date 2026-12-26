@@ -10,7 +10,7 @@ use nightjar_core::input::InputQueue;
 use nightjar_policy::sc26_hid::{self, AttributesBuilder, InputReport, TrackpadTracker};
 use sdl3_sys::everything::*;
 
-use crate::gamepad_types::{BUTTON_MAP, CTYPE_PS, CTYPE_UNKNOWN, MAX_PADS};
+use crate::gamepad_types::{BUTTON_MAP, CTYPE_PS, CTYPE_UNKNOWN, MAX_PADS, Mapping, PadSettings};
 use crate::pads_view::{PadBrand, PadEntry};
 use crate::usb_arbitration::{self, PadIdentity, Registry};
 
@@ -22,8 +22,8 @@ use super::controller::Sc26Drained;
 use super::hid::{HidBackend, OpenFailureTracker};
 use super::worker::{Sc26Waker, Sc26Worker, WorkerCmd, WorkerEvent, WorkerReport};
 use super::{
-    BLE_KEEPALIVE_INTERVAL, RESCAN_INTERVAL, Sc26ChordState, Sc26Controller, UNASSIGNED_SLOT,
-    sc26_arrival_spec, sc26_joystick_id, synth_removed_event,
+    BLE_KEEPALIVE_INTERVAL, RESCAN_INTERVAL, Sc26ChordState, Sc26Controller, Sc26Play,
+    UNASSIGNED_SLOT, sc26_joystick_id, synth_removed_event,
 };
 
 pub(super) enum Sc26Driver {
@@ -465,10 +465,12 @@ impl Sc26Manager {
             .fold(0, |m, c| m | (1 << c.index))
     }
 
+    /// The launch list's entries, with each controller's mapping for that stream from `mapping`.
     pub fn launch_controllers(
         &self,
         settings: &crate::config::Settings,
         listed: &mut u16,
+        mapping: impl Fn(&str) -> Mapping,
     ) -> Vec<String> {
         let players = nightjar_policy::controllers::Controllers::from_saved(
             settings.controllers,
@@ -478,8 +480,6 @@ impl Sc26Manager {
             &settings.emulated_controller,
             false,
         );
-        let (kind, caps, supported_buttons) =
-            sc26_arrival_spec(forced_ctype, settings.controller_motion);
         self.controllers
             .iter()
             .filter(|c| c.linked && usize::from(c.index) < MAX_PADS)
@@ -489,21 +489,25 @@ impl Sc26Manager {
                     return None;
                 }
                 *listed |= 1 << sent;
+                let play = Sc26Play::new(mapping(&c.key()), PadSettings::from(settings));
+                let (kind, caps, supported_buttons, _) =
+                    play.arrival_spec(forced_ctype, settings.controller_motion);
                 Some(format!("{sent}:{kind}:{caps}:{supported_buttons}"))
             })
             .collect()
     }
 
-    /// PlayStation bitmask contribution for linked SC26 controllers when `emulated_controller`
-    /// overrides them to PlayStation (`psmap`).
-    pub fn launch_playstation_mask(&self, settings: &crate::config::Settings) -> u32 {
+    /// PlayStation bitmask contribution for linked SC26 controllers when `emulated_controller` or
+    /// their own Connect as makes them PlayStation controllers (`psmap`).
+    pub fn launch_playstation_mask(
+        &self,
+        settings: &crate::config::Settings,
+        mapping: impl Fn(&str) -> Mapping,
+    ) -> u32 {
         let (_, forced_ctype) = nightjar_policy::controller::resolve_emulated_controller(
             &settings.emulated_controller,
             false,
         );
-        if forced_ctype != CTYPE_PS {
-            return 0;
-        }
         let players = nightjar_policy::controllers::Controllers::from_saved(
             settings.controllers,
             settings.multi_controller,
@@ -511,6 +515,7 @@ impl Sc26Manager {
         self.controllers
             .iter()
             .filter(|c| c.linked && usize::from(c.index) < MAX_PADS)
+            .filter(|c| mapping(&c.key()).effective_connect_as(forced_ctype) == CTYPE_PS)
             .fold(0, |mask, c| match players.sent_index(c.index) {
                 Some(sent) if sent < 16 => mask | (1 << sent),
                 _ => mask,
@@ -631,21 +636,22 @@ impl Sc26Manager {
         if c.refused || !c.announced {
             return;
         }
-        let (kind, caps, allowed_buttons) = sc26_arrival_spec(forced_ctype, motion);
-        let buttons = sc26_hid::filter_button_flags(
-            kind,
-            caps,
-            (buttons_override & !c.suppressed_pad_clicks) & allowed_buttons,
-            queue.controller_identity(),
-        );
+        let play = c.play.clone().unwrap_or_default();
+        let (kind, caps, _, physical) = play.arrival_spec(forced_ctype, motion);
+        let sent = play.apply(InputReport {
+            buttons: buttons_override & !c.suppressed_pad_clicks & physical,
+            ..c.last_input
+        });
+        let identity = queue.controller_identity();
+        let buttons = sc26_hid::filter_button_flags(kind, caps, sent.buttons, identity);
         let _ = queue.send_controller(
             u16::from(c.sent_as),
             active_mask,
             buttons,
-            c.last_input.left_trigger,
-            c.last_input.right_trigger,
-            c.last_input.left_stick,
-            c.last_input.right_stick,
+            sent.left_trigger,
+            sent.right_trigger,
+            sent.left_stick,
+            sent.right_stick,
         );
     }
 

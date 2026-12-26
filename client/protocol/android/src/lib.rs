@@ -15,6 +15,7 @@ pub mod collections;
 pub mod color_lut;
 pub mod connect;
 pub mod console;
+pub mod controller_maps;
 pub mod display_profile;
 pub mod doctor_v2;
 pub mod echo;

@@ -3441,3 +3441,7 @@
 ["no refreshes to fill", "không có lần làm mới trống"]
 ["{} fps shown, {} from the PC ({})", "hiển thị {0} fps, {1} từ PC ({2})"]
 ["{} fps shown, {} from the PC, {} repeats moved on ({})", "hiển thị {0} fps, {1} từ PC, {2} khung lặp được dịch tiếp ({3})"]
+["Default button", "Nút mặc định"]
+["Remap the buttons, back paddles, sticks and triggers of a controller here only. The rest follows the main settings. Changes apply when the next stream starts.", "Chỉ gán lại các nút, nút lưng, cần analog và cò của tay cầm tại đây. Phần còn lại theo cài đặt chính. Thay đổi có hiệu lực khi bắt đầu lần phát trực tuyến tiếp theo."]
+["Press a back paddle, Share or the touchpad on the controller to jump to its row.", "Nhấn một nút lưng, Share hoặc bàn di chuột trên tay cầm để chuyển đến hàng của nút đó."]
+["Connect as, dead zones and motion follow the main settings. To change the controller type games see here, use Emulated controller.", "Kết nối dưới dạng, vùng chết và chuyển động theo cài đặt chính. Để đổi loại tay cầm mà trò chơi nhận thấy tại đây, hãy dùng Tay cầm mô phỏng."]

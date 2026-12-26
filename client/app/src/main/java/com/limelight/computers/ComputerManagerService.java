@@ -44,6 +44,7 @@ import com.limelight.nvstream.wol.WakeTargetsPoll;
 import com.limelight.preferences.AppQuitOnLeave;
 import com.limelight.preferences.AppStreamSettings;
 import com.limelight.preferences.AutoBitrateChoice;
+import com.limelight.preferences.ControllerMapLayers;
 import com.limelight.preferences.HostDisplayChoice;
 import com.limelight.preferences.HostStreamProfile;
 import com.limelight.preferences.PreferenceConfiguration;
@@ -546,6 +547,7 @@ public class ComputerManagerService extends Service {
         PinnedAddresses.set(this, computer.uuid, null);
         AppQuitOnLeave.forget(this, computer.uuid);
         AppStreamSettings.forget(this, computer.uuid);
+        ControllerMapLayers.forget(this, computer.uuid);
         AutoBitrateChoice.forget(this, computer.uuid);
         getSharedPreferences("AdaptiveQuality", Context.MODE_PRIVATE).edit().remove(computer.uuid).apply();
         getSharedPreferences(AppView.HIDDEN_APPS_PREF_FILENAME, Context.MODE_PRIVATE).edit()

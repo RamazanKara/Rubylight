@@ -24,4 +24,10 @@
     <string name="controller_connect_as_automatic">Automatico</string>
     <string name="controller_connect_as_xbox_summary">Xbox (senza sensori di movimento né touchpad)</string>
     <string name="controller_button_scan">Pulsante extra %1$s</string>
+    <string name="controller_remaps_summary">Rimappa pulsanti, palette posteriori, stick e grilletti di un controller solo qui. Il resto segue le impostazioni principali. Le modifiche valgono dall’avvio del prossimo streaming.</string>
+    <string name="controller_remaps_main_only">“Connetti come”, le zone morte e il movimento seguono le impostazioni principali. Per cambiare il tipo di controller visto dai giochi qui, usa “Controller emulato”.</string>
+    <string name="controller_remaps_default">Pulsante predefinito</string>
+    <string name="controller_remaps_from_pc">Impostato per questo PC</string>
+    <string name="controller_mapping_buttons">Pulsanti</string>
+    <string name="controller_mapping_choose_device">Scegli un controller</string>
 </resources>

@@ -1,6 +1,7 @@
 //! Per-controller Steam Controller (2026) state, input/battery report decoding, motion pacing,
 //! trackpad contact cancellation, and host arrival announcement.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nightjar_core::input::InputQueue;
@@ -18,7 +19,7 @@ use super::mapping::{
     init_and_probe, restore_lizard_mode, synth_axis_event, synth_button_event,
     trigger_u8_to_sdl_i16,
 };
-use super::{Sc26ChordState, moonlight_buttons_to_sdl_mask, sc26_arrival_spec, sc26_joystick_id};
+use super::{Sc26ChordState, Sc26Play, moonlight_buttons_to_sdl_mask, sc26_joystick_id};
 
 pub(crate) struct Sc26Controller {
     pub(super) info: HidDeviceInfo,
@@ -52,6 +53,8 @@ pub(crate) struct Sc26Controller {
     /// gameplay; masked out of forwarded gameplay reports until physically released (`nightjar#418`).
     pub(super) suppressed_pad_clicks: u32,
     pub(crate) chord: Sc26ChordState,
+    /// None until [`crate::gamepad::Gamepads`] has looked up its mapping.
+    pub(crate) play: Option<Arc<Sc26Play>>,
 }
 
 impl Drop for Sc26Controller {
@@ -114,7 +117,9 @@ pub enum Sc26QueuedEvent {
     Input {
         index: u8,
         slot: u8,
+        /// The physical state, before `play`'s mapping.
         decoded: InputReport,
+        play: Option<Arc<Sc26Play>>,
         touches: [Option<sc26_hid::TrackpadEvent>; 2],
         send_accel: bool,
         send_gyro: bool,
@@ -343,7 +348,7 @@ impl Sc26Controller {
         )
     }
 
-    pub(super) fn key(&self) -> String {
+    pub(crate) fn key(&self) -> String {
         if self.is_ble() {
             format!("ble:{:04x}:{:04x}", self.info.vid, self.info.pid)
         } else {
@@ -396,7 +401,8 @@ impl Sc26Controller {
             return;
         }
         let slot = self.sent_as;
-        let (kind, caps, supported_buttons) = sc26_arrival_spec(forced_ctype, motion);
+        let play = self.play.clone().unwrap_or_default();
+        let (kind, caps, supported_buttons, _) = play.arrival_spec(forced_ctype, motion);
         let _ = queue.send_controller_identity(slot, self.info.vid, self.info.pid);
         if kind == LI_CTYPE_STEAM {
             let attrs = self.attributes.build_for_slot(slot);
@@ -561,6 +567,7 @@ impl Sc26Controller {
                 index: self.index,
                 slot: self.sent_as,
                 decoded: live_decoded,
+                play: self.play.clone(),
                 touches,
                 send_accel,
                 send_gyro,

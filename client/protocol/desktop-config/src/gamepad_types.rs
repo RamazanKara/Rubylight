@@ -148,6 +148,12 @@ pub fn arrival_capabilities_for(caps: u16, connect_as: u8) -> u16 {
     caps & !(capability::ACCEL | capability::GYRO | capability::TOUCHPAD | capability::DUAL_TOUCHPAD)
 }
 
+/// Whether the output axis `index` can have `source` ([`Mapping::axes`]): a stick's axis any stick
+/// axis, also inverted, a trigger either trigger.
+pub fn valid_axis_source(index: usize, source: i8) -> bool {
+    source == 0 || if index < 4 { (1..=4).contains(&source.unsigned_abs()) } else { (5..=6).contains(&source) }
+}
+
 impl Default for Mapping {
     fn default() -> Self {
         Self {
@@ -269,9 +275,7 @@ impl Mapping {
             && self.stick_outer_deadzone <= MAX_STICK_OUTER_DEADZONE
             && self.trigger_deadzone <= MAX_TRIGGER_DEADZONE
             && self.buttons.iter().flatten().all(|b| *b == 0 || BUTTON_MAP.contains(b))
-            && self.axes.iter().enumerate().all(|(i, source)| {
-                *source == 0 || if i < 4 { (1..=4).contains(&source.unsigned_abs()) } else { (5..=6).contains(source) }
-            })
+            && self.axes.iter().enumerate().all(|(i, source)| valid_axis_source(i, *source))
             && self.gyro_axes.iter().all(|s| (1..=3).contains(&s.unsigned_abs()))
             && (1..=3).all(|axis| self.gyro_axes.iter().any(|s| s.unsigned_abs() == axis))
             && (MIN_GYRO_SPEED..=MAX_GYRO_SPEED).contains(&self.gyro_yaw)
@@ -325,6 +329,18 @@ impl Mapping {
         self.buttons.iter().enumerate().filter(|(i, _)| raw & (1 << i) != 0).fold(0, |buttons, (i, target)| {
             buttons | target.unwrap_or(BUTTON_MAP[if swap && i < 4 { i ^ 1 } else { i }])
         })
+    }
+
+    /// Physical buttons given as Moonlight flags, as the drivers beside SDL read them (a Steam Deck's
+    /// grips, a Steam Controller), as the PC gets them. A flag that is no button of [`BUTTON_MAP`],
+    /// such as a grip touch, stays.
+    pub fn map_flags(&self, flags: u32, swap: bool) -> u32 {
+        let (mut raw, mut rest) = (0, flags);
+        for (i, flag) in BUTTON_MAP.iter().enumerate().filter(|(_, flag)| flags & **flag != 0) {
+            raw |= 1 << i;
+            rest &= !flag;
+        }
+        rest | self.map_buttons(raw, swap)
     }
 
     /// The dead zones this mapping streams with: its own, and `defaults` (the settings') where it

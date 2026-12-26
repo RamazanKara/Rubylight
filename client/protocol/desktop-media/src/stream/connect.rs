@@ -521,6 +521,7 @@ pub(super) fn rejoin(mut plan: LaunchPlan, role: AppRole) -> Option<LaunchPlan> 
         plan.app.uuid = plan.info.current_game_uuid.clone().unwrap_or_default();
         plan.app.control = nightjar_core::http::AppControl::None;
     }
+    plan.follow_running_game();
     Some(plan)
 }
 

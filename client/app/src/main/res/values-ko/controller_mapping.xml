@@ -24,4 +24,10 @@
     <string name="controller_connect_as_automatic">자동</string>
     <string name="controller_connect_as_xbox_summary">Xbox (모션 센서 및 터치패드 없음)</string>
     <string name="controller_button_scan">추가 버튼 %1$s</string>
+    <string name="controller_remaps_summary">컨트롤러의 버튼, 후면 패들, 스틱, 트리거를 여기에서만 다시 지정합니다. 나머지는 기본 설정을 따릅니다. 변경 사항은 다음 스트림을 시작할 때 적용됩니다.</string>
+    <string name="controller_remaps_main_only">연결 유형, 데드존, 모션은 기본 설정을 따릅니다. 여기에서 게임에 표시되는 컨트롤러 유형을 바꾸려면 에뮬레이트된 컨트롤러를 사용하세요.</string>
+    <string name="controller_remaps_default">기본 버튼</string>
+    <string name="controller_remaps_from_pc">이 PC에 설정됨</string>
+    <string name="controller_mapping_buttons">버튼</string>
+    <string name="controller_mapping_choose_device">컨트롤러 선택</string>
 </resources>

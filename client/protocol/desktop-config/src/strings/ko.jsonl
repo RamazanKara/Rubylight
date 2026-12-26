@@ -3441,3 +3441,7 @@
 ["no refreshes to fill", "남는 새로 고침 없음"]
 ["{} fps shown, {} from the PC ({})", "{0} fps 표시, PC에서 {1} ({2})"]
 ["{} fps shown, {} from the PC, {} repeats moved on ({})", "{0} fps 표시, PC에서 {1}, 반복 {2}개 이어 움직임 ({3})"]
+["Default button", "기본 버튼"]
+["Remap the buttons, back paddles, sticks and triggers of a controller here only. The rest follows the main settings. Changes apply when the next stream starts.", "컨트롤러의 버튼, 후면 패들, 스틱, 트리거를 여기에서만 다시 지정합니다. 나머지는 기본 설정을 따릅니다. 변경 사항은 다음 스트림을 시작할 때 적용됩니다."]
+["Press a back paddle, Share or the touchpad on the controller to jump to its row.", "컨트롤러의 후면 패들, Share 또는 터치패드를 누르면 해당 행으로 이동합니다."]
+["Connect as, dead zones and motion follow the main settings. To change the controller type games see here, use Emulated controller.", "연결 유형, 데드존, 모션은 기본 설정을 따릅니다. 여기에서 게임에 표시되는 컨트롤러 유형을 바꾸려면 에뮬레이트된 컨트롤러를 사용하세요."]

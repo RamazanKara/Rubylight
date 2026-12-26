@@ -47,7 +47,10 @@ final class SettingsScope {
                     if (pc.serverCert == null) continue;
                     pcs.add(pc);
                     for (NvApp app : games(context, pc)) {
-                        if (AppStreamSettings.raw(context, pc.uuid, AppStreamSettings.profileUuid(app), app.getAppId()) != null) games.add(new Game(pc, app));
+                        if (AppStreamSettings.raw(context, pc.uuid, AppStreamSettings.profileUuid(app), app.getAppId()) != null
+                                || ControllerMapLayers.remaps(context, ControllerMapLayers.Scope.of(pc.uuid, app))) {
+                            games.add(new Game(pc, app));
+                        }
                     }
                 }
             } catch (RuntimeException e) {

@@ -24,4 +24,10 @@
     <string name="controller_connect_as_automatic">Автоматически</string>
     <string name="controller_connect_as_xbox_summary">Xbox (без датчиков движения и тачпада)</string>
     <string name="controller_button_scan">Дополнительная кнопка %1$s</string>
+    <string name="controller_remaps_summary">Переназначает кнопки, задние лепестки, стики и триггеры контроллера только здесь. Остальное берётся из основных настроек. Изменения вступят в силу при запуске следующего стрима.</string>
+    <string name="controller_remaps_main_only">«Подключать как», мёртвые зоны и движение берутся из основных настроек. Чтобы изменить здесь тип контроллера, который видят игры, используйте «Эмулируемый контроллер».</string>
+    <string name="controller_remaps_default">Исходная кнопка</string>
+    <string name="controller_remaps_from_pc">Задано для этого ПК</string>
+    <string name="controller_mapping_buttons">Кнопки</string>
+    <string name="controller_mapping_choose_device">Выберите контроллер</string>
 </resources>

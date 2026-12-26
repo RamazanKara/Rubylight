@@ -72,6 +72,8 @@ pub(super) static HOSTS: Kind = Kind {
             named: &[
                 ("settings", SETTINGS_RULE),
                 ("app_settings", Rule::Each(&SETTINGS_RULE)),
+                // As in controllers.json, a scope's remap of a controller is one choice.
+                ("controller_maps", Rule::Emptied(&Rule::Each(&SCOPE_MAPS))),
                 ("quit_on_leave", NAMES),
                 ("notices", NAMES),
                 ("server_certificate", Rule::Given),
@@ -254,6 +256,9 @@ pub(super) static OSC_PORTRAIT: Kind = Kind {
     stored: None,
     check: None,
 };
+
+/// A PC's or game's controller remaps, which are written only while there are any.
+const SCOPE_MAPS: Rule = Rule::Emptied(&FIELDS);
 
 /// Every field a choice of its own.
 const FIELDS: Rule = Rule::Fields {

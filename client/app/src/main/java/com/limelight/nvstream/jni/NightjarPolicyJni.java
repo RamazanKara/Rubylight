@@ -555,6 +555,13 @@ public final class NightjarPolicyJni {
     public static native String displayProfile(String request);
 
     /**
+     * A PC's and a game's controller remaps over the main ones ({@code protocol/android/src/controller_maps.rs}):
+     * {@code {"layers":[{"b96":99,"b97":100},{},{"b96":"own"}]}}, from the main mapping up, answers
+     * {@code {"controls":{"b96":{"to":"own","layer":2},"b97":{"to":100,"layer":0}}}}.
+     */
+    public static native String controllerMapLayers(String request);
+
+    /**
      * Split screen's shared rules ({@code protocol/android/src/split_screen.rs},
      * {@code nightjar_policy::split_screen::json}): {@code {"op":"rects","window":[2400,1080],
      * "layout":"side_by_side"}} answers each side's rectangle, {@code "side"} one side's stream size

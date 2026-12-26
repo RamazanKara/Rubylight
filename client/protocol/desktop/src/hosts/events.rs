@@ -1105,6 +1105,9 @@ impl Hosts {
                 for (key, settings) in dropped.app_settings {
                     kept.app_settings.entry(key).or_insert(settings);
                 }
+                for (key, maps) in dropped.controller_maps {
+                    kept.controller_maps.entry(key).or_insert(maps);
+                }
                 kept.quit_on_leave.extend(dropped.quit_on_leave);
                 for a in std::iter::once(dropped.address).chain(dropped.other_addresses) {
                     if a != kept.address && !kept.other_addresses.contains(&a) {

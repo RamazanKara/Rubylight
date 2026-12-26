@@ -66,6 +66,14 @@ either (libsdl-org/SDL issue 10876; pull request 14157 adds no Vulkan path).
   the framework's controller in the joystick property `SDL.joystick.ios.gc_controller` while it is
   connected. SDL sends no controller effects there, so Nightjar sets a DualSense's trigger effects
   on the framework's own object (`desktop-media/src/ios_bridge.m`).
+- `patches/mfi-back-buttons.patch` (Apple's GameController driver; iOS and tvOS via
+  `desktop-media/ios-deps.sh`, macOS via `desktop-media/macos-deps.sh`; dated 2026-12-26, by
+  Nightjar) gives a controller without Xbox paddles its back buttons as SDL's paddles. SDL 3.4.20
+  knows only the names Apple gives Xbox paddles (`Paddle 1` to `Paddle 4`). Since iOS 17.4 and macOS
+  14.4 others are named `Back Left Button 0`, `Back Right Button 0` (paddles 2 and 1), the same with
+  1 (paddles 4 and 3), and `Left Bumper` and `Right Bumper` for buttons between a shoulder button
+  and the middle (paddles 4 and 3 where no second back button has them). A bumper is taken only
+  beside a shoulder button of its own, and a controller with an Xbox paddle is left as it was.
 - `patches/metal-command-queue.patch` (Metal renderer and Metal GPU backend; macOS, iOS and tvOS)
   puts the renderer's `MTLCommandQueue` in its property `SDL.renderer.metal.command_queue`, for
   MetalFX and a connected monitor. Changed 2026-12-22: it also calls the function in the global

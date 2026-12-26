@@ -181,6 +181,14 @@ public class WiredXboxRumbleTest {
         map.put(android.view.KeyEvent.KEYCODE_BUTTON_C, android.view.KeyEvent.KEYCODE_BUTTON_X);
         map.save(app, key);
         assertFalse(applies(pad));
+
+        new ControllerButtonMap().save(app, key);
+        assertTrue(applies(pad));
+        android.content.SharedPreferences layers = app.getSharedPreferences("ControllerMapLayers", Context.MODE_PRIVATE);
+        layers.edit().putString("pc/uuid:game", "{\"" + key + "\":{\"b" + android.view.KeyEvent.KEYCODE_BUTTON_C + "\":"
+                + android.view.KeyEvent.KEYCODE_BUTTON_X + "}}").commit();
+        assertFalse("one game's remap needs Android's way too", applies(pad));
+        layers.edit().clear().commit();
     }
 
     @Test

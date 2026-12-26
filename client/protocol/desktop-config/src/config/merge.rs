@@ -20,6 +20,9 @@ pub(super) enum Rule {
     },
     /// Every field by the same rule.
     Each(&'static Rule),
+    /// By the rule given, for fields that are written only while they hold something: one that is not
+    /// there is an empty one. So a window that takes its last entry away leaves another window's.
+    Emptied(&'static Rule),
     /// A list whose entries are told apart by their ID, each by the same rule.
     Entries {
         id: fn(&Value) -> String,
@@ -53,6 +56,12 @@ pub(super) fn merge(
     if now == was {
         return saved.cloned();
     }
+    if let Rule::Emptied(rule) = rule {
+        let empty = Value::Object(Map::new());
+        let or_empty = |value| Some(Option::unwrap_or(value, &empty));
+        return merge(rule, was, or_empty(now), or_empty(saved))
+            .filter(|merged| !merged.as_object().is_some_and(Map::is_empty));
+    }
     let (Some(new), Some(saved)) = (now, saved) else {
         return now.cloned();
     };
@@ -82,6 +91,8 @@ pub(super) fn merge(
             new.as_object(),
             saved.as_object(),
         ),
+        // Taken apart above.
+        Rule::Emptied(_) => None,
         Rule::Entries {
             id,
             entry,

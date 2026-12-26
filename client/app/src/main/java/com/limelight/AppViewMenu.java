@@ -17,6 +17,7 @@ import com.limelight.nvstream.http.PairingManager;
 import com.limelight.nvstream.jni.NightjarPolicyJni;
 import com.limelight.preferences.AppQuitOnLeave;
 import com.limelight.preferences.AppStreamSettings;
+import com.limelight.preferences.ControllerMapLayers;
 import com.limelight.preferences.HostStreamSettings;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.ui.ActionSheet;
@@ -230,7 +231,8 @@ final class AppViewMenu {
         boolean monitor = app.app.getRole() == NvApp.Role.REMOTE_MONITOR;
         String appUuid = AppStreamSettings.profileUuid(app.app);
         int appId = AppStreamSettings.profileId(app.app);
-        int own = AppStreamSettings.load(view, view.uuidString, appUuid, appId).count();
+        int own = AppStreamSettings.load(view, view.uuidString, appUuid, appId).count()
+                + (ControllerMapLayers.remaps(view, ControllerMapLayers.Scope.of(view.uuidString, app.app)) ? 1 : 0);
         sheet.addAction(R.drawable.ic_tune, view.getString(monitor ? R.string.console_detail_profile : R.string.game_settings_action), own == 0 ?
                 view.getString(R.string.game_settings_note_none) :
                 view.getResources().getQuantityString(R.plurals.game_settings_note_own, own, own)).setOnClickListener(v -> {
@@ -240,7 +242,7 @@ final class AppViewMenu {
         });
     }
 
-    /** Settings' Controller section, the controller editor: its settings hold for every game. */
+    /** Settings' Controller section, the controller editor: its settings hold for every game that has none of its own. */
     private void addControllerEditorAction(ActionSheet sheet) {
         sheet.addAction(R.drawable.ic_gamepad, view.getString(R.string.settings_section_controller),
                 view.getString(R.string.controller_editor_summary)).setOnClickListener(v -> {

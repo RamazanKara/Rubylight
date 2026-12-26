@@ -34,6 +34,7 @@ pub(super) fn draw_controls_sections(
         s,
         rows,
         layered,
+        ctx.layers,
         links,
         style,
         commands,

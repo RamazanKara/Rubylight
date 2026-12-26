@@ -79,7 +79,18 @@ impl Launcher {
                 &self.edit_name
             }
             Screen::Profiles => tr("Profiles"),
-            Screen::Controllers => tr("Button remapping"),
+            Screen::Controllers => {
+                let title = tr("Button remapping");
+                let whose = match self.controller_scope {
+                    ControllerScope::Main => return Some(title.to_owned()),
+                    ControllerScope::Pc(id) => pc(id),
+                    ControllerScope::Game(_) => self
+                        .editing_app
+                        .as_ref()
+                        .map_or("", |app| app.name.as_str()),
+                };
+                return Some(format!("{title}: {whose}"));
+            }
             Screen::Shortcuts => tr("Keyboard shortcuts"),
             Screen::StreamHotkeys => tr("Stream hotkeys"),
             Screen::WheelPlaces => tr("Places on the wheel"),

@@ -20,6 +20,7 @@ import com.limelight.binding.input.haptics.GameSirRumbleChoice;
 import com.limelight.binding.input.haptics.WaveformBackendRegistry;
 import com.limelight.binding.usb.UsbForwarding;
 import com.limelight.nvstream.jni.MoonBridge;
+import com.limelight.preferences.ControllerMapLayers;
 import com.limelight.preferences.PreferenceConfiguration;
 
 import java.util.ArrayList;
@@ -173,8 +174,8 @@ public final class WiredXboxRumble {
         }
         return !MoonBridge.guessControllerHasPaddles(device.getVendorId(), device.getProductId())
                 && !losesShare(device)
-                && ControllerButtonMap.load(context, ControllerButtonMap.deviceKey(
-                        device.getVendorId(), device.getProductId(), null)).worksOverUsbReports();
+                && ControllerMapLayers.allWorkOverUsbReports(context, ControllerButtonMap.deviceKey(
+                        device.getVendorId(), device.getProductId(), null));
     }
 
     private static boolean losesShare(UsbDevice device) {

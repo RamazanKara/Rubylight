@@ -261,4 +261,67 @@ public class ControllerButtonMapTest {
         assertEquals(PADDLE4_FLAG, ControllerTestModel.buttonFlag(0, 0x2c1, restored));
         assertEquals(0, ControllerTestModel.buttonFlag(0, 0x2c0, null));
     }
+
+    private static final int SCAN = ControllerButtonMap.SCAN_SOURCE_FLAG;
+    private static final int[] PADDLES = {PADDLE1_FLAG, PADDLE2_FLAG, PADDLE3_FLAG, PADDLE4_FLAG};
+
+    /** One stored mapping plays on both paths: a USB report's paddle is the button Android has a scan code for. */
+    @Test
+    public void usbPaddlesUseTheMappingOfTheirScanCodes() {
+        for (int i = 0; i < PADDLES.length; i++) {
+            int source = ControllerButtonMap.sourceForKey(0, 0x2c4 + i);
+            assertEquals(i + 1, ControllerButtonMap.paddleNumber("usb:28de:1302", source));
+            ControllerButtonMap map = new ControllerButtonMap("usb:28de:1302");
+            map.put(source, B);
+            assertEquals(B, map.map(source));
+            for (boolean flip : new boolean[] {false, true}) {
+                assertEquals(B_FLAG, map.mapButtonFlags(PADDLES[i], flip));
+                int others = (PADDLE1_FLAG | PADDLE2_FLAG | PADDLE3_FLAG | PADDLE4_FLAG) & ~PADDLES[i];
+                assertEquals("the others stay paddles", others, map.mapButtonFlags(others, flip));
+            }
+            map.put(source, ControllerButtonMap.DISABLED);
+            assertEquals(0, map.mapButtonFlags(PADDLES[i], false));
+        }
+    }
+
+    /** hid-playstation numbers the Edge's paddles below its USB report's two: BTN_TRIGGER_HAPPY3 and 4. */
+    @Test
+    public void dualSenseEdgePaddlesUseTheirOwnScanCodes() {
+        String edge = ControllerButtonMap.deviceKey(0x054c, 0x0df2, null);
+        ControllerButtonMap map = new ControllerButtonMap(edge);
+        map.put(SCAN | 0x2c2, A);
+        map.put(SCAN | 0x2c3, X);
+        map.put(SCAN | 0x2c4, Y);
+        assertEquals(A_FLAG, map.mapButtonFlags(PADDLE1_FLAG, false));
+        assertEquals(X_FLAG, map.mapButtonFlags(PADDLE2_FLAG, false));
+        assertEquals("it has no third", PADDLE3_FLAG, map.mapButtonFlags(PADDLE3_FLAG, false));
+        assertEquals(1, ControllerButtonMap.paddleNumber(edge, SCAN | 0x2c2));
+        assertEquals(2, ControllerButtonMap.paddleNumber(edge, SCAN | 0x2c3));
+        assertEquals(0, ControllerButtonMap.paddleNumber(edge, SCAN | 0x2c4));
+
+        ControllerButtonMap restored = ControllerButtonMap.deserialize(map.serialize(), edge);
+        assertEquals(A_FLAG, restored.mapButtonFlags(PADDLE1_FLAG, false));
+        // Another model's button of that number is no paddle.
+        ControllerButtonMap other = ControllerButtonMap.deserialize(map.serialize());
+        assertEquals(Y_FLAG, other.mapButtonFlags(PADDLE1_FLAG, false));
+    }
+
+    @Test
+    public void thePaddlesAreOfferedLastAndOnlyWhereTheModelHasThem() {
+        int[] four = ControllerButtonMap.sources("usb:28de:1302"), two = ControllerButtonMap.sources("usb:054c:0df2");
+        assertEquals(four.length - 2, two.length);
+        assertEquals(SCAN | 0x2c7, four[four.length - 1]);
+        assertEquals(SCAN | 0x2c3, two[two.length - 1]);
+        for (int source : four) assertTrue(ControllerButtonMap.isRemappableSource(source));
+        for (int source : two) assertTrue(ControllerButtonMap.isRemappableSource(source));
+    }
+
+    @Test
+    public void aPaddleMappingDoesNotPlayOverOurXboxDrivers() {
+        ControllerButtonMap map = new ControllerButtonMap();
+        map.put(A, B);
+        assertTrue(map.worksOverUsbReports());
+        map.put(SCAN | 0x2c4, A);
+        assertFalse(map.worksOverUsbReports());
+    }
 }

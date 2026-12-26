@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use nightjar_core::input::InputQueue;
 use nightjar_core::input::packets::{button, capability, motion_type, mouse_button, touch_event};
 use nightjar_desktop_config::config::{AnalogScrolling, GamepadMenuCombo, Settings};
+use nightjar_desktop_config::controller_layers::MappingLayers;
 use nightjar_desktop_config::gamepad_types::{
     CTYPE_NINTENDO, CTYPE_PS, CTYPE_UNKNOWN, CTYPE_XBOX, MAX_PADS, Mapping, PadSettings, Report,
     arrival_capabilities_for, clickpad, drops_motion_and_touchpad_for, host_buttons, menu_also_mask,
@@ -380,6 +381,8 @@ pub struct Pads {
     pads: BTreeMap<i32, Pad>,
     /// The Controller buttons page's mappings, by controller model.
     pub mappings: BTreeMap<String, Mapping>,
+    /// The PC's and the game's remaps of the stream, over `mappings` ([`Self::set_layers`]).
+    layers: MappingLayers,
     settings: PadSettings,
     controllers: Controllers,
     quit: u32,
@@ -410,6 +413,7 @@ impl Default for Pads {
         Self {
             pads: BTreeMap::new(),
             mappings: BTreeMap::new(),
+            layers: MappingLayers::default(),
             settings: PadSettings::default(),
             controllers: Controllers::PlayerEach,
             quit: 0,
@@ -465,11 +469,22 @@ impl Pads {
 
     /// Takes the saved mappings; each controller streams with its model's.
     pub fn set_mappings(&mut self, mappings: BTreeMap<String, Mapping>) {
+        self.mappings = mappings;
+        self.map_pads();
+    }
+
+    /// The PC's and the game's remaps, over the saved mappings from here on, for the controllers
+    /// connected and those that come. Set as a stream starts, empty when it is over.
+    pub fn set_layers(&mut self, layers: MappingLayers) {
+        self.layers = layers;
+        self.map_pads();
+    }
+
+    fn map_pads(&mut self) {
         for pad in self.pads.values_mut() {
-            pad.mapping = mappings.get(&pad.key).cloned().unwrap_or_default();
+            pad.mapping = self.layers.resolve(&pad.key, self.mappings.get(&pad.key));
             pad.connect_as = pad.mapping.effective_connect_as(self.forced_ctype);
         }
-        self.mappings = mappings;
     }
 
     /// The controllers for the launcher's Controller pages.
@@ -521,7 +536,7 @@ impl Pads {
         );
         let name = controller.name.clone();
         let instance_id = controller.instance_id;
-        let mapping = self.mappings.get(&key).cloned().unwrap_or_default();
+        let mapping = self.layers.resolve(&key, self.mappings.get(&key));
         let connect_as = mapping.effective_connect_as(self.forced_ctype);
         let sent_as = if self.controllers == Controllers::OnePlayer { 0 } else { index };
         self.pads.insert(
@@ -697,12 +712,7 @@ impl Pads {
         };
         let c = &pad.controller;
         let kind = pad.arrival_kind();
-        let mut supported = 0u32;
-        for (i, flag) in nightjar_desktop_config::gamepad_types::BUTTON_MAP.iter().enumerate() {
-            if c.buttons & (1 << i) != 0 {
-                supported |= pad.mapping.buttons[i].unwrap_or(*flag);
-            }
-        }
+        let supported = pad.mapping.map_buttons(c.buttons, self.settings.swap);
         let mut caps = 0u16;
         if c.triggers {
             caps |= capability::ANALOG_TRIGGERS;
@@ -1274,6 +1284,28 @@ mod tests {
         assert_eq!(kind(&pads), CTYPE_NINTENDO);
         pads.set_mappings(BTreeMap::new());
         assert_eq!(kind(&pads), CTYPE_XBOX, "its own kind");
+    }
+
+    #[test]
+    fn a_games_remaps_last_until_the_stream_ends() {
+        use nightjar_desktop_config::controller_layers::ControlLayer;
+        use nightjar_policy::controller::map_layers::Target;
+        const PADDLE1: usize = 16;
+        let mut pads = Pads::default();
+        pads.pads.insert(1, test_pad(1, 0, 0));
+        let mut main = Mapping::default();
+        main.buttons[PADDLE1] = Some(button::A);
+        main.connect_as = CTYPE_NINTENDO;
+        pads.set_mappings(BTreeMap::from([("test:1".to_owned(), main.clone())]));
+        let mut layer = ControlLayer::default();
+        layer.set_button(PADDLE1, Some(Target::Own));
+        let game = BTreeMap::from([("test:1".to_owned(), layer)]);
+        pads.set_layers(MappingLayers { game, ..Default::default() });
+        assert_eq!(pads.pads[&1].mapping.buttons[PADDLE1], None);
+        assert_eq!(pads.pads[&1].arrival_kind(), CTYPE_NINTENDO, "Connect as is the main one's");
+        assert_eq!(pads.mappings["test:1"], main);
+        pads.set_layers(MappingLayers::default());
+        assert_eq!(pads.pads[&1].mapping, main);
     }
 
     #[test]

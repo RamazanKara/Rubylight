@@ -8,6 +8,7 @@
 //! combos and the stream menu's controller mouse switch are ported from Moonlight V+ PC
 //! (qiin2333/moonlight-qt).
 
+use crate::controller_layers::MappingLayers;
 use crate::pads_view::{PadEntry, PadsView};
 use crate::strings::{en, trf};
 use nightjar_core::input::InputQueue;
@@ -77,7 +78,10 @@ pub struct Gamepads {
     /// iPhone and iPad: the device's own gyro stands in for player one's ("Use device motion
     /// sensors" with Motion controls).
     device_motion: bool,
+    /// The main mappings, by controller model. A stream's own are over them in `layers`.
     pub mappings: std::collections::BTreeMap<String, Mapping>,
+    /// The PC's and the game's remaps of the stream these controllers play ([`Self::set_layers`]).
+    layers: MappingLayers,
     back_opens_menu: bool,
     quit_combo: crate::config::GamepadQuitCombo,
     /// The settings' "Buttons to show/hide the Control Center" (Start+Back unless chosen otherwise).
@@ -391,9 +395,41 @@ impl Gamepads {
         self.sc26_elsewhere = elsewhere;
     }
 
-    /// A set of controllers for split screen's second side, none in it yet. This set keeps the
-    /// Steam Controllers (2026). The sides change places, so the new set can be the app's own once
-    /// split screen is over: it gets the waker that lets those controllers wake the launcher too.
+    /// The PC's and the game's remaps, over the main mappings from here on, for the controllers
+    /// connected and those that come. Set as a stream begins; empty when it is over, so none of
+    /// them reaches the launcher or the next game.
+    pub fn set_layers(&mut self, layers: MappingLayers) {
+        if self.layers == layers {
+            return;
+        }
+        self.layers = layers;
+        for pad in &mut self.pads {
+            pad.mapping = self.layers.resolve(&pad.key, self.mappings.get(&pad.key));
+        }
+        self.map_sc26(true);
+        // The Steam Deck's own reader has a copy of the mapping, and may be needed only now.
+        self.deck_imu_probe.reset();
+        self.refresh_deck_imu();
+    }
+
+    /// Gives the Steam Controllers (2026) their mapping: those that just came, or `all`.
+    pub(crate) fn map_sc26(&mut self, all: bool) {
+        let settings = self.pad_settings();
+        for sc in self.sc26.controllers_mut() {
+            if all || sc.play.is_none() {
+                let key = sc.key();
+                let mapping = self.layers.resolve(&key, self.mappings.get(&key));
+                sc.play = Some(std::sync::Arc::new(
+                    crate::steam_controller_2026::Sc26Play::new(mapping, settings),
+                ));
+            }
+        }
+    }
+
+    /// A set of controllers for split screen's second side, none in it yet and without remaps of its
+    /// own until its stream begins. This set keeps the Steam Controllers (2026). The sides change
+    /// places, so the new set can be the app's own once split screen is over: it gets the waker that
+    /// lets those controllers wake the launcher too.
     pub fn for_second_side(&self, settings: &crate::config::Settings) -> Self {
         let mut pads = Self {
             mappings: self.mappings.clone(),
@@ -460,6 +496,7 @@ impl Gamepads {
         );
         self.forced_ctype = forced_ctype;
         self.sc26.set_forced_ctype(forced_ctype);
+        self.map_sc26(true);
         self.assign_slots();
         self.guide_hold = (settings.guide_hold_ms > 0)
             .then(|| std::time::Duration::from_millis(u64::from(settings.guide_hold_ms)));
@@ -643,7 +680,7 @@ impl Gamepads {
             format!("name:{}", sdl_name.as_deref().unwrap_or(UNNAMED))
         };
         let name = sdl_name.unwrap_or_else(|| crate::strings::tr(UNNAMED).to_owned());
-        let mapping = self.mappings.get(&key).cloned().unwrap_or_default();
+        let mapping = self.layers.resolve(&key, self.mappings.get(&key));
         // SAFETY: the gamepad opened above; read-only queries.
         let has_touchpad_click = unsafe {
             matches!(

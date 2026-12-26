@@ -582,3 +582,16 @@ fn the_gamesir_driver_is_wired_for_macos_too() {
     assert!(patch.contains("+++ b/src/joystick/hidapi/SDL_hidapi_gamesir.c"));
     assert!(include_str!("../../macos-deps.sh").contains("gamesir-hid.patch"));
 }
+
+/// A Kishi V3 Pro's back buttons reach the app on an iPad and a Mac only through this patch.
+#[test]
+fn apples_back_buttons_are_wired_for_ios_and_macos() {
+    let patch = include_str!("../../../vendor/sdl3-src/patches/mfi-back-buttons.patch");
+    assert!(patch.contains("+++ b/src/joystick/apple/SDL_mfijoystick.m"));
+    for script in [
+        include_str!("../../ios-deps.sh"),
+        include_str!("../../macos-deps.sh"),
+    ] {
+        assert!(script.contains("mfi-back-buttons.patch"));
+    }
+}

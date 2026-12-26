@@ -65,14 +65,17 @@ public final class AppStreamSettings {
     public static String raw(Context context, String pcUuid, String appUuid, String stableId, int appId) {
         if (pcUuid == null) return null;
         SharedPreferences prefs = prefs(context);
+        String key = storedKey(prefs, pcUuid, appUuid, stableId, appId);
+        return key == null ? null : prefs.getString(key, null);
+    }
+
+    /** Where {@code prefs}, stored like this class's, has the game's entry; null when nothing identifies the game. */
+    static String storedKey(SharedPreferences prefs, String pcUuid, String appUuid, String stableId, int appId) {
         if ((appUuid == null || appUuid.isEmpty()) && stableId != null && !stableId.isEmpty()) {
             String stableKey = pcUuid + "/uuid:" + stableId;
-            if (prefs.contains(stableKey)) {
-                return prefs.getString(stableKey, null);
-            }
+            if (prefs.contains(stableKey)) return stableKey;
         }
-        String key = lookupKey(pcUuid, appUuid, appId);
-        return key == null ? null : prefs.getString(key, null);
+        return lookupKey(pcUuid, appUuid, appId);
     }
 
     /** The game's values; skips only corrupt fields so one bad entry does not wipe the rest. */
@@ -107,7 +110,11 @@ public final class AppStreamSettings {
      */
     public static void adoptIdOnly(Context context, String pcUuid, String appUuid, int appId) {
         if (pcUuid == null || appUuid == null || appUuid.isEmpty() || appId <= 0) return;
-        SharedPreferences prefs = prefs(context);
+        adoptIdOnly(prefs(context), pcUuid, appUuid, appId);
+        adoptIdOnly(ControllerMapLayers.prefs(context), pcUuid, appUuid, appId);
+    }
+
+    private static void adoptIdOnly(SharedPreferences prefs, String pcUuid, String appUuid, int appId) {
         String own = prefs.getString(pcUuid + "/id:" + appId, null);
         if (own == null || prefs.contains(pcUuid + "/uuid:" + appUuid)) return;
         prefs.edit().putString(pcUuid + "/uuid:" + appUuid, own).apply();

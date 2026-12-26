@@ -3441,3 +3441,7 @@
 ["no refreshes to fill", "boş yenileme yok"]
 ["{} fps shown, {} from the PC ({})", "{0} fps gösterildi, {1} PC’den ({2})"]
 ["{} fps shown, {} from the PC, {} repeats moved on ({})", "{0} fps gösterildi, {1} PC’den, {2} tekrar ilerletildi ({3})"]
+["Default button", "Varsayılan düğme"]
+["Remap the buttons, back paddles, sticks and triggers of a controller here only. The rest follows the main settings. Changes apply when the next stream starts.", "Bir kumandanın düğmelerini, arka tuşlarını, çubuklarını ve tetiklerini yalnızca burada yeniden eşler. Geri kalanı ana ayarları izler. Değişiklikler sonraki yayın başladığında uygulanır."]
+["Press a back paddle, Share or the touchpad on the controller to jump to its row.", "Satırına gitmek için kumandadaki bir arka tuşa, Paylaş düğmesine veya dokunmatik yüzeye basın."]
+["Connect as, dead zones and motion follow the main settings. To change the controller type games see here, use Emulated controller.", "Bağlantı türü, ölü bölgeler ve hareket ana ayarları izler. Oyunların burada gördüğü kumanda türünü değiştirmek için Öykünülen kumanda ayarını kullanın."]

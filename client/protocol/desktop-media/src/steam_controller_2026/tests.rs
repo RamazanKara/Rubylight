@@ -23,7 +23,7 @@ use rubylight_protocol::steam_controller::{
     SteamSettings,
 };
 
-use crate::gamepad_types::MAX_PADS;
+use crate::gamepad_types::{MAX_PADS, Mapping};
 use crate::usb_arbitration::{self, Registry};
 
 use super::hid::{
@@ -1750,10 +1750,13 @@ fn emulated_controller_override_retypes_sc26_and_scopes_capabilities() {
     // Under "auto", SC26 keeps LI_CTYPE_STEAM and Steam attributes/capabilities.
     let auto = Settings::default();
     let mut listed = 0u16;
-    let auto_entries = mgr.launch_controllers(&auto, &mut listed);
+    let auto_entries = mgr.launch_controllers(&auto, &mut listed, |_| Mapping::default());
     assert_eq!(auto_entries.len(), 1);
     assert_eq!(auto_entries[0].split(':').nth(1).unwrap(), "4");
-    assert_eq!(mgr.launch_playstation_mask(&auto), 0);
+    assert_eq!(
+        mgr.launch_playstation_mask(&auto, |_| Mapping::default()),
+        0
+    );
 
     // Under Xbox override, SC26 announces as Xbox without SteamAttributes or motion/touchpad caps.
     let xbox = Settings {
@@ -1761,7 +1764,7 @@ fn emulated_controller_override_retypes_sc26_and_scopes_capabilities() {
         ..Settings::default()
     };
     let mut listed = 0u16;
-    let xbox_entries = mgr.launch_controllers(&xbox, &mut listed);
+    let xbox_entries = mgr.launch_controllers(&xbox, &mut listed, |_| Mapping::default());
     let xbox_parts: Vec<&str> = xbox_entries[0].split(':').collect();
     assert_eq!(xbox_parts[1], "1");
     let xbox_caps: u16 = xbox_parts[2].parse().unwrap();
@@ -1776,7 +1779,10 @@ fn emulated_controller_override_retypes_sc26_and_scopes_capabilities() {
                 | capability::DUAL_TOUCHPAD),
         0
     );
-    assert_eq!(mgr.launch_playstation_mask(&xbox), 0);
+    assert_eq!(
+        mgr.launch_playstation_mask(&xbox, |_| Mapping::default()),
+        0
+    );
 
     let mut q = sunshine_queue();
     mgr.set_forced_ctype(CTYPE_XBOX);
@@ -1801,7 +1807,7 @@ fn emulated_controller_override_retypes_sc26_and_scopes_capabilities() {
         ..Settings::default()
     };
     let mut listed = 0u16;
-    let ps_entries = mgr.launch_controllers(&ps, &mut listed);
+    let ps_entries = mgr.launch_controllers(&ps, &mut listed, |_| Mapping::default());
     let ps_parts: Vec<&str> = ps_entries[0].split(':').collect();
     assert_eq!(ps_parts[1], "2");
     let ps_caps: u16 = ps_parts[2].parse().unwrap();
@@ -1809,7 +1815,7 @@ fn emulated_controller_override_retypes_sc26_and_scopes_capabilities() {
         ps_caps & (LI_CCAP_STEAM_ATTRIBUTES | LI_CCAP_STEAM_HAPTIC | LI_CCAP_STEAM_SETTINGS),
         0
     );
-    assert_eq!(mgr.launch_playstation_mask(&ps), 1);
+    assert_eq!(mgr.launch_playstation_mask(&ps, |_| Mapping::default()), 1);
 
     mgr.reset();
     assert_eq!(mgr.forced_ctype(), CTYPE_UNKNOWN);
@@ -2373,6 +2379,7 @@ fn sc26_flush_orders_trackpad_move_and_up_before_controller_state_and_down_after
                     left_stick: (left_stick_x, 0),
                     ..Default::default()
                 },
+                play: None,
                 touches,
                 send_accel: false,
                 send_gyro: false,
@@ -2472,7 +2479,7 @@ fn sc26_flush_orders_trackpad_move_and_up_before_controller_state_and_down_after
 
 #[test]
 fn sc26_puck_preview_raw_maps_buttons_and_sticks_to_sdl_convention_for_controller_test() {
-    use crate::gamepad_types::{Mapping, PadSettings, sdl_button_index};
+    use crate::gamepad_types::{PadSettings, sdl_button_index};
     use nightjar_policy::gamepad_constants::button;
 
     let state = Arc::new(Mutex::new(MockState {
@@ -3333,4 +3340,78 @@ fn sc26_guide_tap_and_release_never_leak_suppressed_pad_clicks() {
         0,
         "Guide release after fresh gameplay pad click must preserve the legitimate pad click"
     );
+}
+
+/// The controller's mapping changes what the PC gets and hears of, never what the trackpads, grip
+/// touches and the launcher see.
+#[test]
+fn sc26_plays_with_its_mapping() {
+    use crate::gamepad_types::{CTYPE_XBOX, DeadZones, PadSettings};
+    use nightjar_core::input::packets::button;
+    use nightjar_policy::sc26_hid::InputReport;
+
+    let mut mapping = Mapping::default();
+    mapping.buttons[16] = Some(button::A);
+    mapping.buttons[17] = Some(button::TOUCHPAD);
+    mapping.buttons[18] = Some(0);
+    let play = Sc26Play::new(mapping.clone(), true.into());
+    let (kind, _, sent, physical) = play.arrival_spec(0, true);
+    assert_eq!(kind, LI_CTYPE_STEAM);
+    assert_eq!(physical & button::TOUCHPAD, 0);
+    assert_eq!(sent & button::TOUCHPAD, button::TOUCHPAD);
+    assert_eq!(
+        sent & (button::PADDLE1 | button::PADDLE2 | button::PADDLE3),
+        0
+    );
+    assert_eq!(sent & LEFT_GRIP_TOUCH_FLAG, LEFT_GRIP_TOUCH_FLAG);
+
+    let report = InputReport {
+        buttons: button::PADDLE1
+            | button::PADDLE2
+            | button::PADDLE3
+            | button::PADDLE4
+            | button::X
+            | LEFT_GRIP_TOUCH_FLAG,
+        left_trigger: 1,
+        right_trigger: 200,
+        left_stick: (i16::MIN, i16::MIN),
+        right_stick: (100, -7),
+        ..Default::default()
+    };
+    let got = play.apply(report);
+    let expected =
+        button::A | button::TOUCHPAD | button::PADDLE4 | button::Y | LEFT_GRIP_TOUCH_FLAG;
+    assert_eq!(got.buttons, expected);
+    let untouched = InputReport {
+        buttons: report.buttons,
+        ..got
+    };
+    assert_eq!(untouched, report, "sticks and triggers nothing maps");
+
+    mapping.axes = [3, 4, 1, 2, 6, 5];
+    mapping.connect_as = CTYPE_XBOX;
+    let play = Sc26Play::new(mapping, PadSettings::default());
+    assert_eq!(play.arrival_spec(0, true).0, CTYPE_XBOX);
+    let got = play.apply(report);
+    assert_eq!((got.left_trigger, got.right_trigger), (200, 1));
+    assert_eq!(got.left_stick, (100, -7));
+    for v in 0..=255 {
+        let report = InputReport {
+            left_trigger: v,
+            ..Default::default()
+        };
+        assert_eq!(play.apply(report).right_trigger, v);
+    }
+    let zones = DeadZones {
+        stick: 50,
+        ..Default::default()
+    };
+    let play = Sc26Play::new(
+        Mapping::default(),
+        PadSettings {
+            dead_zones: zones,
+            ..Default::default()
+        },
+    );
+    assert_eq!(play.apply(report).right_stick, (0, 0));
 }

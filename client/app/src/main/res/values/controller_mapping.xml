@@ -27,4 +27,12 @@
     <string name="controller_connect_as_nintendo" translatable="false">Nintendo</string>
     <string name="controller_connect_as_steam" translatable="false">Steam Controller</string>
     <string name="controller_button_scan">Extra button %1$s</string>
+    <string name="controller_remaps_summary">Remap the buttons, back paddles, sticks and triggers of a controller here only. The rest follows the main settings. Changes apply when the next stream starts.</string>
+    <string name="controller_remaps_main_only">Connect as, dead zones and motion follow the main settings. To change the controller type games see here, use Emulated controller.</string>
+    <string name="controller_remaps_default">Default button</string>
+    <string name="controller_remaps_from_pc">Set for this PC</string>
+    <string name="controller_mapping_buttons">Buttons</string>
+    <string name="controller_mapping_choose_device">Choose a controller</string>
+    <string name="controller_remaps_title" translatable="false">%1$s: %2$s</string>
+    <string name="controller_remaps_inherit" translatable="false">%1$s (%2$s)</string>
 </resources>

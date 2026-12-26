@@ -48,6 +48,7 @@ ffmpeg_patches=("$here"/ffmpeg-patches/macos/*.patch)
 sdl_patches=(
   "$here"/../vendor/sdl3-src/patches/metal-command-queue.patch
   "$here"/../vendor/sdl3-src/patches/ios-dualsense-triggers.patch
+  "$here"/../vendor/sdl3-src/patches/mfi-back-buttons.patch
 )
 if [[ "$cmake_sys" == iOS ]]; then
   sdl_patches+=(

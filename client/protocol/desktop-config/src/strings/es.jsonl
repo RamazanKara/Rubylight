@@ -3441,3 +3441,7 @@
 ["no refreshes to fill", "sin refrescos libres"]
 ["{} fps shown, {} from the PC ({})", "{0} fps mostrados, {1} del PC ({2})"]
 ["{} fps shown, {} from the PC, {} repeats moved on ({})", "{0} fps mostrados, {1} del PC, {2} repetidos en movimiento ({3})"]
+["Default button", "Botón predeterminado"]
+["Remap the buttons, back paddles, sticks and triggers of a controller here only. The rest follows the main settings. Changes apply when the next stream starts.", "Reasigna los botones, las paletas traseras, los sticks y los gatillos de un mando solo aquí. Lo demás sigue los ajustes principales. Los cambios se aplican al iniciar la próxima transmisión."]
+["Press a back paddle, Share or the touchpad on the controller to jump to its row.", "Pulsa una paleta trasera, Compartir o el panel táctil del mando para ir a su fila."]
+["Connect as, dead zones and motion follow the main settings. To change the controller type games see here, use Emulated controller.", "«Conectar como», las zonas muertas y el movimiento siguen los ajustes principales. Para cambiar el tipo de mando que ven los juegos aquí, usa «Mando emulado»."]

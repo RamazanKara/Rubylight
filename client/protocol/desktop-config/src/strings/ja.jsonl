@@ -3441,3 +3441,7 @@
 ["no refreshes to fill", "空いたリフレッシュなし"]
 ["{} fps shown, {} from the PC ({})", "表示 {0} fps、PC から {1} ({2})"]
 ["{} fps shown, {} from the PC, {} repeats moved on ({})", "表示 {0} fps、PC から {1}、繰り返し {2} を補間 ({3})"]
+["Default button", "本来のボタン"]
+["Remap the buttons, back paddles, sticks and triggers of a controller here only. The rest follows the main settings. Changes apply when the next stream starts.", "コントローラーのボタン、背面ボタン、スティック、トリガーをここだけで割り当て直します。それ以外はメイン設定に従います。変更は次のストリーム開始時に適用されます。"]
+["Press a back paddle, Share or the touchpad on the controller to jump to its row.", "コントローラーの背面ボタン、Share、タッチパッドを押すと、その行に移動します。"]
+["Connect as, dead zones and motion follow the main settings. To change the controller type games see here, use Emulated controller.", "「接続時の種類」、デッドゾーン、モーションはメイン設定に従います。ここでゲームに見えるコントローラーの種類を変えるには「エミュレートするコントローラー」を使ってください。"]

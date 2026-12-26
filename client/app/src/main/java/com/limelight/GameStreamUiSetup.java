@@ -59,6 +59,7 @@ import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.nvstream.jni.NightjarPolicyJni;
 import com.limelight.preferences.EmulatedControllerPolicy;
 import com.limelight.preferences.HdrFormatChoice;
+import com.limelight.preferences.ControllerMapLayers;
 import com.limelight.preferences.ControllersChoice;
 import com.limelight.preferences.GlPreferences;
 import com.limelight.preferences.AppStreamSettings;
@@ -526,7 +527,8 @@ final class GameStreamUiSetup {
         game.streamRecovery.restoreMicrophoneMute();
         game.lifecycle.startCallAudioWatch();
         game.conn.setMicrophoneNoticeListener(() -> game.runOnUiThread(game.menuActions::showMicrophoneNotice));
-        game.controllerHandler = new ControllerHandler(game, game.conn, game, game.prefConfig);
+        game.controllerHandler = new ControllerHandler(game, game.conn, game, game.prefConfig,
+                ControllerMapLayers.Scope.of(game.getIntent().getStringExtra(Game.EXTRA_PC_UUID), game.app));
         game.controllerHandler.setControllerAddedListener(() -> game.sayControllersOff(1));
         game.controllerHandler.setPresenceListener(game::setPhysicalControllerConnected);
         game.physicalControllerConnected = game.controllerHandler.hasExternalControllers();
@@ -536,7 +538,12 @@ final class GameStreamUiSetup {
             @Override public boolean takesPadShortcuts() { return game.keyboardInput.takesPadShortcuts(); }
             @Override public void sendPadShortcut(int[] keys) { game.keyboardInput.sendPadShortcut(keys); }
         });
-        game.conn.setControllerPreparation(game.controllerHandler::prepareControllersForLaunch);
+        game.conn.setControllerPreparation(() -> {
+            // The PC has just said what it runs, which a Resume tile goes back to.
+            game.controllerHandler.setMapScope(ControllerMapLayers.Scope.played(
+                    game.getIntent().getStringExtra(Game.EXTRA_PC_UUID), game.app, game.conn.getHostDetails()));
+            return game.controllerHandler.prepareControllersForLaunch();
+        });
         ((android.hardware.display.DisplayManager) game.getSystemService(Context.DISPLAY_SERVICE))
                 .registerDisplayListener(game.inputDisplayListener, game.bitrateHandler);
         game.videoOutput.registerExternalDisplayListener();

@@ -3441,3 +3441,7 @@
 ["no refreshes to fill", "没有空闲的刷新"]
 ["{} fps shown, {} from the PC ({})", "显示 {0} fps，来自电脑 {1} ({2})"]
 ["{} fps shown, {} from the PC, {} repeats moved on ({})", "显示 {0} fps，来自电脑 {1}，重复帧推进 {2} ({3})"]
+["Default button", "默认按键"]
+["Remap the buttons, back paddles, sticks and triggers of a controller here only. The rest follows the main settings. Changes apply when the next stream starts.", "仅在此处重映射手柄的按键、背键、摇杆和扳机。其余设置沿用主设置。更改将在下次串流开始时生效。"]
+["Press a back paddle, Share or the touchpad on the controller to jump to its row.", "按下手柄上的背键、Share 或触摸板，即可跳转到对应的行。"]
+["Connect as, dead zones and motion follow the main settings. To change the controller type games see here, use Emulated controller.", "“连接为”、死区和体感沿用主设置。要更改游戏在此处看到的手柄类型，请使用“模拟的手柄”。"]

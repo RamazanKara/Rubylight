@@ -24,4 +24,10 @@
     <string name="controller_connect_as_automatic">自動</string>
     <string name="controller_connect_as_xbox_summary">Xbox（モーションセンサーとタッチパッドなし）</string>
     <string name="controller_button_scan">拡張ボタン %1$s</string>
+    <string name="controller_remaps_summary">コントローラーのボタン、背面ボタン、スティック、トリガーをここだけで割り当て直します。それ以外は基本設定に従います。変更は次のストリーム開始時に適用されます。</string>
+    <string name="controller_remaps_main_only">「接続時の種類」、デッドゾーン、モーションは基本設定に従います。ここでゲームに見えるコントローラーの種類を変えるには「エミュレートするコントローラー」を使ってください。</string>
+    <string name="controller_remaps_default">本来のボタン</string>
+    <string name="controller_remaps_from_pc">このPC用に設定</string>
+    <string name="controller_mapping_buttons">ボタン</string>
+    <string name="controller_mapping_choose_device">コントローラーを選択</string>
 </resources>

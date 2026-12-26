@@ -47,18 +47,22 @@ public final class SubPage {
 
     /** Shows a page with the frame's bar and returns the area under its head. {@code up} runs for the way back. */
     public static FrameLayout inFrame(AppCompatActivity activity, @StringRes int title, Runnable up) {
-        return show(activity, R.layout.activity_sub_page, title, up);
+        return show(activity, R.layout.activity_sub_page, activity.getString(title), up);
     }
 
     /** The same without the bar. */
     public static FrameLayout alone(AppCompatActivity activity, @StringRes int title, Runnable up) {
+        return alone(activity, activity.getString(title), up);
+    }
+
+    static FrameLayout alone(AppCompatActivity activity, String title, Runnable up) {
         return show(activity, R.layout.activity_sub_page_alone, title, up);
     }
 
-    private static FrameLayout show(AppCompatActivity activity, @LayoutRes int layout, @StringRes int title, Runnable up) {
+    private static FrameLayout show(AppCompatActivity activity, @LayoutRes int layout, String title, Runnable up) {
         activity.setContentView(layout);
         activity.setTitle(title);
-        MaterialToolbar head = TopAppBar.configure(activity, R.id.page_toolbar, activity.getString(title), 0);
+        MaterialToolbar head = TopAppBar.configure(activity, R.id.page_toolbar, title, 0);
         TopAppBar.setUpNavigation(head, R.id.page_navigate_up, view -> up.run());
         place(activity, head, Runnable::run);
         return activity.findViewById(R.id.page_content);

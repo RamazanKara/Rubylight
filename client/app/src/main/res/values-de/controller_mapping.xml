@@ -24,4 +24,10 @@
     <string name="controller_connect_as_automatic">Automatisch</string>
     <string name="controller_connect_as_xbox_summary">Xbox (ohne Bewegungssensoren und Touchpad)</string>
     <string name="controller_button_scan">Zusatztaste %1$s</string>
+    <string name="controller_remaps_summary">Belegt Tasten, Rücktasten, Sticks und Trigger eines Controllers nur hier neu. Der Rest folgt den Haupteinstellungen. Änderungen gelten ab dem Start des nächsten Streams.</string>
+    <string name="controller_remaps_main_only">„Verbinden als“, Totzonen und Bewegung folgen den Haupteinstellungen. Den Controllertyp, den Spiele hier sehen, änderst du mit „Emulierter Controller“.</string>
+    <string name="controller_remaps_default">Standardtaste</string>
+    <string name="controller_remaps_from_pc">Für diesen PC gesetzt</string>
+    <string name="controller_mapping_buttons">Tasten</string>
+    <string name="controller_mapping_choose_device">Controller auswählen</string>
 </resources>

@@ -12,8 +12,9 @@ impl Launcher {
         pads: &crate::pads_view::PadsView,
         commands: &mut Vec<Command>,
     ) {
+        use super::controller_remaps::{Remaps, axis_rows, button_rows};
         use crate::gamepad_types::{
-            AXIS_NAMES, BUTTON_MAP, BUTTON_NAMES, CONNECT_AS, GYRO_AXIS_NAMES, MAX_GYRO_SPEED,
+            BUTTON_MAP, BUTTON_NAMES, CONNECT_AS, GYRO_AXIS_NAMES, MAX_GYRO_SPEED,
             MAX_TRIGGER_DEADZONE, MIN_GYRO_SPEED, Mapping,
         };
         if self.controller_test {
@@ -27,6 +28,13 @@ impl Launcher {
             self.test_exit_hold = None;
         }
         self.close_row_menu_on_arrival();
+        let find = self.pressed_to_find(ui, pads, commands);
+        // "For this PC" or "For this game", None in the main settings.
+        let own = match self.controller_scope {
+            ControllerScope::Main => None,
+            ControllerScope::Pc(_) => Some(en("For this PC")),
+            ControllerScope::Game(_) => Some(en("For this game")),
+        };
         let selected = if self.controller_key.is_empty() {
             tr("Choose a controller")
         } else {
@@ -76,6 +84,24 @@ impl Launcher {
                                     });
                                 }
                             }
+                            // Those only remapped here.
+                            for (key, layer) in self.edit_maps.iter().filter(|(key, _)| {
+                                own.is_some()
+                                    && !pads.mappings.contains_key(*key)
+                                    && !pads.pads.iter().any(|p| &p.key == *key)
+                            }) {
+                                let name = layer.name().unwrap_or(key);
+                                let line = trf("{} (disconnected)", &[&name]);
+                                if ui
+                                    .selectable_label(*key == self.controller_key, line)
+                                    .clicked()
+                                {
+                                    commands.push(Command::EditController {
+                                        key: key.clone(),
+                                        name: name.to_owned(),
+                                    });
+                                }
+                            }
                         })
                 });
                 let name = &self.controller_mapping.name;
@@ -106,15 +132,47 @@ impl Launcher {
         if let Some(more) = more
             && self.row_menu(ui, &more, &acts).is_some()
         {
-            self.controller_mapping = Mapping {
-                name: self.controller_mapping.name.clone(),
-                ..Default::default()
-            };
+            if own.is_some() {
+                self.edit_maps.remove(&self.controller_key);
+            } else {
+                self.controller_mapping = Mapping {
+                    name: self.controller_mapping.name.clone(),
+                    ..Default::default()
+                };
+            }
         }
         ui.add_space(space::S);
         // Rows whose label says it all: the list beside each names what it is set to.
         const NO_HINT: &str = "";
-        let mapping = &mut self.controller_mapping;
+        let connected = pads.pads.iter().any(|p| p.key == self.controller_key);
+        let finds_paddles = |ui: &mut Ui| {
+            if connected {
+                ui.label(
+                    RichText::new(tr(
+                        "Press a back paddle, Share or the touchpad on the controller to jump to its row.",
+                    ))
+                    .font(regular(text::LABEL))
+                    .color(*ON_SURFACE_VARIANT),
+                );
+            }
+        };
+        let mut found = None;
+        // In a PC's or game's remaps, what the controller plays with there; the lists change `layer`.
+        let mut layer = self
+            .edit_maps
+            .get(&self.controller_key)
+            .cloned()
+            .unwrap_or_default();
+        let before = layer.clone();
+        let mut merged = own.map(|_| {
+            self.edit_layers()
+                .resolve(&self.controller_key, Some(&self.controller_mapping))
+        });
+        let settings = match own {
+            Some(_) => &self.edit_settings,
+            None => &self.settings,
+        };
+        let mapping = merged.as_mut().unwrap_or(&mut self.controller_mapping);
         column(ui, SETTINGS_W, |ui| {
             // While it is on, the controller's input shows here instead of moving the focus.
             row(
@@ -132,7 +190,7 @@ impl Launcher {
                 if connected.is_empty() {
                     let _ = controller_studio::test_pad(
                         ui,
-                        &self.settings,
+                        settings,
                         None,
                         mapping,
                         &self.pad_rumble_support,
@@ -144,7 +202,7 @@ impl Launcher {
                         .push_id(pad.index, |ui| {
                             controller_studio::test_pad(
                                 ui,
-                                &self.settings,
+                                settings,
                                 Some(pad),
                                 mapping,
                                 &self.pad_rumble_support,
@@ -154,7 +212,7 @@ impl Launcher {
                     {
                         commands.push(Command::TestControllerRumble { pad_key });
                     }
-                    let report = pad.preview(mapping, &self.settings);
+                    let report = pad.preview(mapping, settings);
                     let held = BUTTON_MAP
                         .iter()
                         .zip(BUTTON_NAMES)
@@ -185,6 +243,9 @@ impl Launcher {
                     ));
                 }
                 ui.separator();
+            }
+            if own.is_some() {
+                return;
             }
             let selected = CONNECT_AS
                 .iter()
@@ -254,40 +315,7 @@ impl Launcher {
                 },
             );
             section(ui, "Axes");
-            for (i, name) in AXIS_NAMES.iter().enumerate() {
-                let source = mapping.axes[i];
-                let axis = tr(AXIS_NAMES[source.unsigned_abs().max(1) as usize - 1]);
-                let selected = if source == 0 {
-                    tr("Disabled").to_owned()
-                } else if source < 0 {
-                    trf("{} (inverted)", &[&axis])
-                } else {
-                    axis.to_owned()
-                };
-                row(ui, name, NO_HINT, |ui| {
-                    Combo::from_id_salt(("axis-mapping", i))
-                        .selected_text(selected)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut mapping.axes[i], 0, tr("Disabled"));
-                            let range = if i < 4 { 0..4 } else { 4..6 };
-                            for j in range {
-                                ui.selectable_value(
-                                    &mut mapping.axes[i],
-                                    (j + 1) as i8,
-                                    tr(AXIS_NAMES[j]),
-                                );
-                                if i < 4 {
-                                    ui.selectable_value(
-                                        &mut mapping.axes[i],
-                                        -((j + 1) as i8),
-                                        trf("{} (inverted)", &[&tr(AXIS_NAMES[j])]),
-                                    );
-                                }
-                            }
-                        })
-                        .response
-                });
-            }
+            axis_rows(ui, &mut Remaps::Main(mapping));
             section(ui, "Motion");
             const SOURCES: [&str; 3] = ["X", "Y", "Z"];
             let source_text = |source: i8| {
@@ -340,33 +368,59 @@ impl Launcher {
                 )
             });
             section(ui, "Buttons");
-            for (i, name) in BUTTON_NAMES.iter().enumerate() {
-                let selected = match mapping.buttons[i] {
-                    None => tr("Default"),
-                    Some(0) => tr("Disabled"),
-                    Some(flag) => tr(BUTTON_NAMES[BUTTON_MAP
-                        .iter()
-                        .position(|b| *b == flag)
-                        .expect("validated button")]),
-                };
-                row(ui, name, NO_HINT, |ui| {
-                    Combo::from_id_salt(("button-mapping", i))
-                        .selected_text(selected)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut mapping.buttons[i], None, tr("Default"));
-                            ui.selectable_value(&mut mapping.buttons[i], Some(0), tr("Disabled"));
-                            for (target, label) in BUTTON_MAP.iter().zip(BUTTON_NAMES) {
-                                ui.selectable_value(
-                                    &mut mapping.buttons[i],
-                                    Some(*target),
-                                    tr(label),
-                                );
-                            }
-                        })
-                        .response
-                });
-            }
+            finds_paddles(ui);
+            found = button_rows(ui, &mut Remaps::Main(mapping), find);
         });
+        if let Some(own) = own {
+            // The layers under this one.
+            let mut under = self.edit_layers();
+            let pc = match self.controller_scope {
+                ControllerScope::Game(_) => {
+                    under.game.clear();
+                    under.pc.get(&self.controller_key).cloned()
+                }
+                _ => {
+                    under.pc.clear();
+                    None
+                }
+            };
+            let inherited = under.resolve(&self.controller_key, Some(&self.controller_mapping));
+            let mut remaps = Remaps::Scope {
+                layer: &mut layer,
+                inherited: &inherited,
+                pc: pc.as_ref(),
+                own,
+            };
+            column(ui, SETTINGS_W, |ui| {
+                section(ui, "Buttons");
+                finds_paddles(ui);
+                found = button_rows(ui, &mut remaps, find);
+                section(ui, "Axes");
+                axis_rows(ui, &mut remaps);
+                ui.add_space(space::S);
+                ui.label(
+                    RichText::new(tr(
+                        "Connect as, dead zones and motion follow the main settings. To change the controller type games see here, use Emulated controller.",
+                    ))
+                    .font(regular(text::LABEL))
+                    .color(*ON_SURFACE_VARIANT),
+                );
+            });
+            if layer != before {
+                let key = self.controller_key.clone();
+                if layer.is_empty() {
+                    self.edit_maps.remove(&key);
+                } else {
+                    layer.set_name(&self.controller_mapping.name);
+                    self.edit_maps.insert(key, layer);
+                }
+            }
+        }
+        // A paddle was pressed: its row, ready to open.
+        if let Some(found) = found {
+            found.request_focus();
+            self.reveal(&found);
+        }
     }
 
     /// A PC's details: its host software, its web UI where it has one, and the remote access

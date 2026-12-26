@@ -16,8 +16,8 @@ use nightjar_desktop_ui::hosts_model::{
     Apps, Host as UiHost, LaunchApp, Reach, launch_target, running_app_unlisted,
 };
 use nightjar_desktop_ui::ui::{
-    ABOUT_SOURCE, Command, ConnectingView, Dialog, GUIDES, Screen, asked_start, join_target,
-    playing_elsewhere, settings_line,
+    ABOUT_SOURCE, Command, ConnectingView, ControllerScope, Dialog, GUIDES, Screen, asked_start,
+    join_target, playing_elsewhere, settings_line,
 };
 use nightjar_policy::continue_here::joins_after_read;
 use nightjar_policy::game_info::names::is_no_game;
@@ -176,6 +176,14 @@ impl<'a> App<'a> {
             self.launcher.toast(text);
         }
         self.dirty = true;
+    }
+
+    /// Saves what the open page edits, as leaving it does: a TV can end an app that is behind another
+    /// one, or being closed, without another word.
+    pub(super) fn save_open_page(&mut self) {
+        if let Some(save) = self.launcher.screen.save_command() {
+            self.command(save);
+        }
     }
 
     pub(super) fn save_settings(&mut self) {
@@ -505,23 +513,19 @@ impl<'a> App<'a> {
             Command::Tip(action) => self.tip_action(action),
             Command::ControllerSettings => {
                 self.command(Command::SaveSettings);
-                self.launcher.open(Screen::Controllers);
-                if self.launcher.controller_key.is_empty()
-                    && let Some(pad) = self.pads_view.pads.first()
-                {
-                    let (key, name) = (pad.key.clone(), pad.name.clone());
-                    self.command(Command::EditController { key, name });
-                }
+                self.launcher
+                    .open_controllers(ControllerScope::Main, &self.pads_view);
             }
             Command::EditController { key, name } => {
                 self.command(Command::SaveControllerMapping);
-                self.launcher.controller_mapping =
-                    self.pads.mappings.get(&key).cloned().unwrap_or_default();
-                self.launcher.controller_mapping.name = name;
-                self.launcher.controller_key = key;
+                let main = self.pads.mappings.get(&key).cloned();
+                self.launcher.edit_controller(key, name, main);
             }
             Command::SaveControllerMapping => {
-                if !self.launcher.controller_key.is_empty() {
+                // A PC's or game's remaps are saved with its settings, never as the main mapping.
+                if let Some(save) = self.launcher.controller_scope.save_command() {
+                    self.command(save);
+                } else if !self.launcher.controller_key.is_empty() {
                     let mut mappings = self.pads.mappings.clone();
                     mappings.insert(
                         self.launcher.controller_key.clone(),
@@ -819,6 +823,7 @@ impl<'a> App<'a> {
                 let overrides = &self.launcher.edit_overrides;
                 if let Some(h) = self.model.get_mut(host) {
                     h.record.settings = (!overrides.is_empty()).then(|| overrides.clone());
+                    h.record.save_pc_maps(self.launcher.edit_maps.clone());
                 }
                 self.tip_due.now = true;
             }
@@ -831,6 +836,8 @@ impl<'a> App<'a> {
                         app.id,
                         self.launcher.edit_overrides.clone(),
                     );
+                    let maps = self.launcher.edit_maps.clone();
+                    h.record.save_game_maps(&app.uuid, app.id, maps);
                 }
             }
             Command::SetQuitOnLeave {
@@ -984,6 +991,8 @@ impl<'a> App<'a> {
             options.bitrate_kbps,
         );
         // The controllers and mouse/keyboard modes follow this PC's and game's own settings.
+        self.pads
+            .set_layers(h.record.stream_layers(&app, h.info.as_ref()));
         self.pads.configure(&settings);
         self.stream_mouse_mode = settings.mouse_mode;
         self.stream_mouse_speed = crate::input::MouseSpeed::new(settings.mouse_speed);

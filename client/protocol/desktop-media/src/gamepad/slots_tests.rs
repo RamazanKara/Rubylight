@@ -237,7 +237,7 @@ fn one_player_sends_every_controller_as_player_one() {
             "each keeps its slot, both are player 1"
         );
         assert_eq!((pads.active_mask(), pads.launch_mask(&one)), (1, 1));
-        let listed = pads.launch_controllers(&one);
+        let listed = pads.launch_controllers(&one, &Default::default());
         assert!(
             listed.starts_with("0:") && !listed.contains(','),
             "{listed}"
@@ -254,7 +254,7 @@ fn one_player_sends_every_controller_as_player_one() {
         pads.configure(&each);
         assert_eq!(numbers(&pads), [(0, 0), (1, 1)]);
         assert_eq!((pads.active_mask(), pads.launch_mask(&each)), (3, 3));
-        let listed = pads.launch_controllers(&each);
+        let listed = pads.launch_controllers(&each, &Default::default());
         assert!(
             listed.starts_with("0:") && listed.contains(",1:"),
             "{listed}"
@@ -268,7 +268,7 @@ fn one_player_sends_every_controller_as_player_one() {
         assert_eq!(
             (
                 pads.launch_mask(&off),
-                pads.launch_controllers(&off).as_str()
+                pads.launch_controllers(&off, &Default::default()).as_str()
             ),
             (0, "")
         );
@@ -565,7 +565,10 @@ fn idle_sc26_puck_yields_player_one_to_real_gamepad_and_announces_on_link() {
         assert!(!pads.has_sc26());
         assert_eq!(pads.launch_mask(&each), 0);
         assert_eq!(pads.active_mask(), 0);
-        assert!(pads.launch_controllers(&each).is_empty());
+        assert!(
+            pads.launch_controllers(&each, &Default::default())
+                .is_empty()
+        );
         pads.announce_all(&mut queue);
         assert!(
             drain_pkts(&mut queue).is_empty(),
@@ -666,6 +669,257 @@ fn idle_sc26_puck_yields_player_one_to_real_gamepad_and_announces_on_link() {
 
         pads.close_all();
         SDL_DetachVirtualJoystick(pad_id);
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    }
+}
+
+/// A PC's and a game's remaps play for their stream alone: in the launch's list, on the controllers
+/// there are and one that comes meanwhile, and not on split screen's other side or afterwards.
+#[test]
+fn a_games_remaps_last_for_its_stream() {
+    use crate::config::Settings;
+    use crate::controller_layers::{ControlLayer, MappingLayers};
+    use nightjar_core::input::packets::button;
+    use nightjar_policy::controller::map_layers::Target;
+    const PADDLE1: usize = 16;
+    let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+    // SAFETY: SDL calls on this test's thread; the descriptor outlives the attaches.
+    unsafe {
+        assert!(SDL_Init(SDL_INIT_GAMEPAD), "{}", crate::sdl::error());
+        let mut desc: SDL_VirtualJoystickDesc = std::mem::zeroed();
+        desc.version = std::mem::size_of::<SDL_VirtualJoystickDesc>() as u32;
+        desc.r#type = SDL_JOYSTICK_TYPE_GAMEPAD.0 as u16;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT.0 as u16;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT.0 as u16;
+        desc.button_mask = (1u32 << SDL_GAMEPAD_BUTTON_COUNT.0) - 1;
+        desc.axis_mask = (1u32 << SDL_GAMEPAD_AXIS_COUNT.0) - 1;
+        desc.name = c"Nightjar test pad".as_ptr();
+        let ids = [0; 3].map(|_| SDL_AttachVirtualJoystick(&desc));
+        let settings = Settings::default();
+        let mut pads = Gamepads::default();
+        pads.configure(&settings);
+        pads.added(ids[0]).unwrap();
+        let key = pads.pads[0].key.clone();
+        let mut main = Mapping::default();
+        main.buttons[PADDLE1] = Some(button::A);
+        pads.apply_pad_mapping(&key, &main);
+
+        let remap = |target| {
+            let mut layer = ControlLayer::default();
+            layer.set_button(PADDLE1, Some(target));
+            std::collections::BTreeMap::from([(key.clone(), layer)])
+        };
+        let layers = MappingLayers {
+            pc: remap(Target::To(i64::from(button::B))),
+            game: remap(Target::Own),
+        };
+        let buttons = |list: String| -> u32 {
+            let first = list.split(',').next().unwrap();
+            first.split(':').nth(3).unwrap().parse().unwrap()
+        };
+        let plain = buttons(pads.launch_controllers(&settings, &Default::default()));
+        let game = buttons(pads.launch_controllers(&settings, &layers));
+        assert_eq!(plain & button::PADDLE1, 0, "the main mapping makes it A");
+        assert_eq!(game & button::PADDLE1, button::PADDLE1);
+        assert_eq!(pads.pads[0].mapping, main, "the list changes nothing yet");
+
+        pads.set_layers(layers.clone());
+        pads.added(ids[1]).unwrap();
+        assert!(
+            pads.pads
+                .iter()
+                .all(|p| p.mapping.buttons[PADDLE1].is_none())
+        );
+        assert_eq!(pads.mappings[&key], main, "the main mapping stays as saved");
+
+        // The other side has the main mapping until its own stream begins.
+        let mut second = pads.for_second_side(&settings);
+        second.added(ids[2]).unwrap();
+        assert_eq!(second.pads[0].mapping, main);
+        second.set_layers(MappingLayers {
+            pc: layers.pc,
+            ..Default::default()
+        });
+        assert_eq!(second.pads[0].mapping.buttons[PADDLE1], Some(button::B));
+        // The first side plays on, and has the other's controller with its own remaps.
+        pads.take_back(second, |pads, id| pads.added(id).unwrap());
+        assert_eq!(pads.pads.len(), 3);
+        assert!(
+            pads.pads
+                .iter()
+                .all(|p| p.mapping.buttons[PADDLE1].is_none())
+        );
+
+        pads.set_layers(Default::default());
+        assert!(pads.pads.iter().all(|p| p.mapping == main));
+        pads.close_all();
+        for id in ids {
+            SDL_DetachVirtualJoystick(id);
+        }
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    }
+}
+
+/// A Steam Controller (2026) is read beside SDL: a game's remaps reach it as they do SDL's, in the
+/// launch's list, on arrival and in play, and are gone after the stream.
+#[test]
+fn a_steam_controller_plays_with_a_games_remaps() {
+    use crate::config::Settings;
+    use crate::controller_layers::{ControlLayer, MappingLayers};
+    use crate::steam_controller_2026::{HidBackend, HidDevice, HidDeviceInfo, Sc26Manager};
+    use nightjar_core::control::negotiation::HostCapabilities;
+    use nightjar_core::input::packets::{button, magic};
+    use nightjar_policy::controller::map_layers::Target;
+    use nightjar_policy::sc26_hid::{
+        HID_VENDOR_USAGE_PAGE, INPUT_REPORT_ID, INPUT_REPORT_SIZE, SC26_USB_PRODUCT_ID,
+        VALVE_VENDOR_ID, sc26_btn,
+    };
+    use std::sync::{Arc, Mutex};
+    type Reports = Arc<Mutex<Vec<Vec<u8>>>>;
+    struct Device(Reports);
+    impl HidDevice for Device {
+        fn read_timeout(&mut self, buf: &mut [u8], _: i32) -> Result<usize, String> {
+            let mut reports = self.0.lock().unwrap();
+            if reports.is_empty() {
+                return Ok(0);
+            }
+            let report = reports.remove(0);
+            buf[..report.len()].copy_from_slice(&report);
+            Ok(report.len())
+        }
+        fn write_output(&mut self, report: &[u8]) -> Result<usize, String> {
+            Ok(report.len())
+        }
+        fn send_feature_report(&mut self, report: &[u8]) -> Result<usize, String> {
+            Ok(report.len())
+        }
+        fn get_feature_report(&mut self, _: &mut [u8]) -> Result<usize, String> {
+            Ok(0)
+        }
+    }
+    struct Backend(Reports);
+    impl HidBackend for Backend {
+        fn enumerate_sc26(&self) -> Vec<HidDeviceInfo> {
+            vec![HidDeviceInfo {
+                path: "/dev/hidraw-usb".into(),
+                vid: VALVE_VENDOR_ID,
+                pid: SC26_USB_PRODUCT_ID,
+                usage_page: HID_VENDOR_USAGE_PAGE,
+                interface_number: 2,
+                busid: Some("1-1".into()),
+            }]
+        }
+        fn open(&self, _: &str) -> Result<Box<dyn HidDevice>, String> {
+            Ok(Box::new(Device(Arc::clone(&self.0))))
+        }
+    }
+
+    const PADDLE1: usize = 16;
+    let key = format!("usb:{VALVE_VENDOR_ID:04x}:{SC26_USB_PRODUCT_ID:04x}");
+    let settings = Settings::default();
+    let reports = Reports::default();
+    let mut pads = Gamepads {
+        sc26: Sc26Manager::with_backend(Arc::new(Backend(Arc::clone(&reports)))),
+        ..Default::default()
+    };
+    let mut main = Mapping::default();
+    main.buttons[PADDLE1] = Some(button::A);
+    pads.apply_pad_mapping(&key, &main);
+    let mut layer = ControlLayer::default();
+    layer.set_button(PADDLE1, Some(Target::To(i64::from(button::B))));
+    let layers = MappingLayers {
+        game: std::collections::BTreeMap::from([(key.clone(), layer)]),
+        ..Default::default()
+    };
+    pads.prepare_sc26_announce();
+    assert!(pads.has_sc26());
+    let paddle_is_sent = |list: String| {
+        let sent: u32 = list.split(':').nth(3).unwrap().parse().unwrap();
+        sent & button::PADDLE1 != 0
+    };
+    let mut kept = MappingLayers::default();
+    let mut own = ControlLayer::default();
+    own.set_button(PADDLE1, Some(Target::Own));
+    kept.game.insert(key, own);
+    assert!(!paddle_is_sent(pads.launch_controllers(&settings, &layers)));
+    assert!(paddle_is_sent(pads.launch_controllers(&settings, &kept)));
+
+    let mut queue = InputQueue::new(&HostCapabilities {
+        app_version: [7, 1, 431, -1],
+        ..Default::default()
+    });
+    let packets = |queue: &mut InputQueue, wanted: u32| -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        queue.poll(std::time::Instant::now(), false, &mut out);
+        out.into_iter()
+            .map(|p| p.data)
+            .filter(|p| u32::from_le_bytes([p[4], p[5], p[6], p[7]]) == wanted)
+            .collect()
+    };
+    let press = |pads: &mut Gamepads, queue: &mut InputQueue| -> u32 {
+        for bits in [sc26_btn::R4, 0] {
+            let mut report = vec![0; INPUT_REPORT_SIZE];
+            report[0] = INPUT_REPORT_ID;
+            report[2..6].copy_from_slice(&bits.to_le_bytes());
+            reports.lock().unwrap().push(report);
+        }
+        pads.poll_sc26(Some(queue), true);
+        packets(queue, magic::MULTI_CONTROLLER)
+            .iter()
+            .map(|p| {
+                let word = |at: usize| u32::from(u16::from_le_bytes([p[at], p[at + 1]]));
+                word(30) << 16 | word(16)
+            })
+            .fold(0, |all, buttons| all | buttons)
+    };
+    pads.configure(&settings);
+    pads.sc26_disabled = false;
+    pads.prepare_sc26_announce();
+    pads.announce_all(&mut queue);
+    assert_eq!(press(&mut pads, &mut queue), button::A, "the main mapping");
+    pads.set_layers(layers);
+    assert_eq!(press(&mut pads, &mut queue), button::B, "the game's");
+    pads.set_layers(Default::default());
+    assert_eq!(press(&mut pads, &mut queue), button::A, "over again");
+}
+
+/// What a controller arrives with is what it sends, also with the Nintendo layout.
+#[test]
+fn the_nintendo_layout_counts_for_the_buttons_a_controller_arrives_with() {
+    use crate::config::Settings;
+    use nightjar_core::input::packets::button;
+    let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+    // SAFETY: SDL calls on this test's thread; the descriptor outlives the attach.
+    unsafe {
+        assert!(SDL_Init(SDL_INIT_GAMEPAD), "{}", crate::sdl::error());
+        let mut desc: SDL_VirtualJoystickDesc = std::mem::zeroed();
+        desc.version = std::mem::size_of::<SDL_VirtualJoystickDesc>() as u32;
+        desc.r#type = SDL_JOYSTICK_TYPE_GAMEPAD.0 as u16;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT.0 as u16;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT.0 as u16;
+        desc.button_mask = (1u32 << SDL_GAMEPAD_BUTTON_COUNT.0) - 1;
+        desc.axis_mask = (1u32 << SDL_GAMEPAD_AXIS_COUNT.0) - 1;
+        desc.name = c"Nightjar test pad".as_ptr();
+        let id = SDL_AttachVirtualJoystick(&desc);
+        let mut pads = Gamepads::default();
+        pads.added(id).unwrap();
+        let key = pads.pads[0].key.clone();
+        let mut mapping = Mapping::default();
+        mapping.buttons[1] = Some(button::X);
+        pads.apply_pad_mapping(&key, &mapping);
+        for (swap, never) in [(false, button::B), (true, button::A)] {
+            let settings = Settings {
+                swap_face_buttons: swap,
+                ..Settings::default()
+            };
+            let every = mapping.map_buttons((1 << BUTTON_MAP.len()) - 1, swap);
+            assert_eq!(every & never, 0);
+            let list = pads.launch_controllers(&settings, &Default::default());
+            let sent: u32 = list.split(':').nth(3).unwrap().parse().unwrap();
+            assert_eq!(sent, every, "swap {swap}");
+        }
+        pads.close_all();
+        SDL_DetachVirtualJoystick(id);
         SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     }
 }

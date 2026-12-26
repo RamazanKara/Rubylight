@@ -66,12 +66,18 @@ impl Launcher {
             .keys()
             .filter(|key| !rows.clone().any(|keys| keys.contains(key)))
             .count();
-        let set = in_rows + without_row;
+        let remapped = !matches!(screen, Screen::ProfileSettings(_))
+            && crate::controller_layers::remaps(&self.edit_maps);
+        let set = in_rows + without_row + usize::from(remapped);
+        // A game follows its PC's remaps as it does its settings.
+        let pc_remaps = matches!(screen, Screen::AppSettings(_))
+            && crate::controller_layers::remaps(&self.inherited_maps);
         let count = match set {
-            0 if self
-                .inherited_from
-                .iter()
-                .all(|(layer, _)| layer.is_empty()) =>
+            0 if !pc_remaps
+                && self
+                    .inherited_from
+                    .iter()
+                    .all(|(layer, _)| layer.is_empty()) =>
             {
                 tr("Using main settings").to_owned()
             }
@@ -140,6 +146,9 @@ impl Launcher {
         if cleared {
             self.edit_overrides = Overrides::default();
             self.edit_settings = self.inherited_settings.clone();
+            if remapped {
+                self.edit_maps.clear();
+            }
             // The scope has no Clear all button left to take focus.
             self.settings_view.focus_rows = true;
         }

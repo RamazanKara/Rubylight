@@ -15,6 +15,7 @@ import com.limelight.binding.input.ControllerButtonMap;
 import com.limelight.binding.input.ControllerTestModel;
 import com.limelight.binding.input.GamepadStickCalibration;
 import com.limelight.nvstream.jni.NightjarInputJni;
+import com.limelight.preferences.ControllerMapLayers;
 
 import java.util.HashSet;
 import java.util.Objects;
@@ -35,6 +36,8 @@ final class ControllerStudioInput {
     private boolean hasAxes;
     private InputDevice activeDevice;
     private String key;
+    /** The PC or game whose own remaps go over the main mapping, or null. */
+    ControllerMapLayers.Scope mapScope;
     final ControllerAxisMap.Report output = new ControllerAxisMap.Report();
     float stickTravel;
     /** Raw pre-deadzone stick coordinates (`-1..1`, Y positive down matching Android/touch) and triggers (`0..1`). */
@@ -68,8 +71,14 @@ final class ControllerStudioInput {
     }
 
     void reload() {
-        buttons = key == null ? new ControllerButtonMap() : ControllerButtonMap.load(context, key);
-        axes = key == null ? new ControllerAxisMap() : ControllerAxisMap.load(context, key);
+        if (key == null) {
+            buttons = new ControllerButtonMap();
+            axes = new ControllerAxisMap();
+        } else {
+            ControllerMapLayers.Maps maps = ControllerMapLayers.forStream(context, mapScope, key);
+            buttons = maps.buttons;
+            axes = maps.axes;
+        }
         if (activeDevice != null) {
             calibration = GamepadStickCalibration.load(context, activeDevice.getVendorId(),
                     activeDevice.getProductId(), activeDevice.getName(), activeDevice.getDescriptor());

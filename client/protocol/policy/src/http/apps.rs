@@ -88,6 +88,21 @@ impl App {
             _ => running_id != 0 && self.id == running_id,
         }
     }
+
+    /// The ID and UUID of the game a stream of this tile plays. "Resume" and "Running Game" stand for
+    /// the game the host reports running; a monitor or input-only tile stands for itself.
+    pub fn played<'a>(&'a self, running_id: i32, running_uuid: Option<&'a str>) -> (i32, &'a str) {
+        if self.stands_in() && running_id != 0 {
+            return (running_id, running_uuid.unwrap_or_default());
+        }
+        (self.id, &self.uuid)
+    }
+
+    /// Whether a stream of this tile plays whichever game the host runs.
+    pub fn stands_in(&self) -> bool {
+        matches!(self.control, AppControl::Resume | AppControl::RunningGame)
+            && self.role(false) == AppRole::Stream
+    }
 }
 
 /// Reserved identities mean something only on hosts that give them that meaning.

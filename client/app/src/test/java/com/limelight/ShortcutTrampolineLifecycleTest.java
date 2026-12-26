@@ -142,10 +142,32 @@ public class ShortcutTrampolineLifecycleTest {
 
     @Test
     public void successfulShortcutLaunchReleasesItsBindingOnlyOnce() throws Exception {
-        ActivityController<Trampoline> controller = Robolectric.buildActivity(Trampoline.class, intent())
+        launch(intent(), new ComputerDetails());
+    }
+
+    /** The game's own stream values stay those kept under its number; the stream finds its remaps by the UUID itself. */
+    @Test
+    public void aShortcutToTheRunningGameKeepsTheStreamValuesOfItsNumber() throws Exception {
+        for (String number : new String[] {null, "7"}) {
+            ComputerDetails computer = new ComputerDetails();
+            computer.activeAddress = new ComputerDetails.AddressTuple("192.0.2.1", 47989);
+            computer.runningGameId = 7;
+            computer.runningGameUuid = "game-uuid";
+            Intent intent = intent();
+            if (number != null) intent.putExtra(Game.EXTRA_APP_ID, number);
+            Intent[] started = launch(intent, computer);
+            Intent game = started[started.length - 1];
+            assertEquals(Game.class.getName(), game.getComponent().getClassName());
+            assertEquals(7, game.getIntExtra(Game.EXTRA_APP_ID, 0));
+            String uuid = game.getStringExtra(Game.EXTRA_APP_UUID);
+            assertTrue(uuid, uuid == null || uuid.isEmpty());
+        }
+    }
+
+    private Intent[] launch(Intent intent, ComputerDetails computer) throws Exception {
+        ActivityController<Trampoline> controller = Robolectric.buildActivity(Trampoline.class, intent)
                 .create().start().resume();
         Trampoline activity = controller.get();
-        ComputerDetails computer = new ComputerDetails();
         computer.uuid = intent().getStringExtra(AppView.UUID_EXTRA);
         computer.name = "PC";
         computer.state = ComputerDetails.State.ONLINE;
@@ -166,6 +188,7 @@ public class ShortcutTrampolineLifecycleTest {
         assertEquals(1, activity.launches);
         controller.pause().stop().destroy();
         assertEquals(1, activity.unbinds);
+        return activity.started;
     }
 
     // The wake plan's resend interval and wait (WakeLaunch).

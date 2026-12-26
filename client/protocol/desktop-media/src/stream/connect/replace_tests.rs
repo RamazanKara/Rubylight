@@ -50,6 +50,8 @@ pub(super) fn launch_plan() -> LaunchPlan {
         gamepad_mask: 0,
         playstation_mask: 0,
         prepared_controllers: String::new(),
+        prepared_for_games: Vec::new(),
+        controller_layers: Default::default(),
         controllers_from: Default::default(),
         microphone_muted: false,
         bitrate_limit_kbps: 0,
@@ -70,6 +72,48 @@ pub(super) fn launch_plan() -> LaunchPlan {
         resume_bitrate_kbps: None,
         resume_quality: None,
     }
+}
+
+// The PC says on the connecting thread that it runs another game than the launch thought: what the
+// launch tells it about the controllers is that game's too, and nothing where it is not asked.
+#[test]
+fn the_launch_describes_the_controllers_of_the_game_the_pc_runs() {
+    use crate::controller_layers::{ControlLayer, ScopeMaps};
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?><root status_code="200"><hostname>PC</hostname><uniqueid>uid</uniqueid><HttpsPort>47984</HttpsPort><ExternalPort>47989</ExternalPort><PairStatus>1</PairStatus><currentgame>7</currentgame><state>SUNSHINE_SERVER_BUSY</state><RustHostVersion>3.0.0</RustHostVersion><Permission>119480064</Permission><ControllerPreparation>1</ControllerPreparation></root>"#;
+    let mut plan = launch_plan();
+    for (game, to) in [(7, 0x1000), (9, 0x2000)] {
+        let layer: ControlLayer =
+            serde_json::from_value(serde_json::json!({ "b16": to })).expect("a layer");
+        let maps = ScopeMaps::from([("usb:1532:0717".to_owned(), layer)]);
+        plan.record.save_game_maps("", game, maps);
+    }
+    plan.app.control = nightjar_core::http::AppControl::Resume;
+    let possible = plan.record.possible_layers(&plan.app);
+    assert_eq!(possible.len(), 3, "no game, 7 and 9");
+    plan.prepared_for_games = (0..)
+        .zip(possible)
+        .map(|(mask, layers)| crate::stream::types::PreparedControllers {
+            layers,
+            playstation_mask: mask,
+            list: format!("list {mask}"),
+        })
+        .collect();
+    let described = |plan: &LaunchPlan, role| {
+        let mut request = LaunchRequest::default();
+        run::describe_controllers(&mut request, plan, role);
+        (request.playstation_mask, request.prepared_controllers)
+    };
+    let without = plan.info.clone();
+    plan.info = ServerInfo::parse(xml, 47989).expect("the answer parses");
+    for (running, mask) in [(7, 1), (9, 2), (8, 0)] {
+        plan.info.current_game = running;
+        plan.follow_running_game();
+        let list = format!("list {mask}");
+        assert_eq!(described(&plan, AppRole::Stream), (mask, list), "{running}");
+    }
+    assert_eq!(described(&plan, AppRole::RemoteMonitor).1, "");
+    plan.info = without;
+    assert_eq!(described(&plan, AppRole::Stream).1, "", "not a host's");
 }
 
 // The review's regression: video showed, the network dropped, and the first reconnect had no

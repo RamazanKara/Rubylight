@@ -45,6 +45,20 @@ pub(super) fn read_the_list(
     Ok(())
 }
 
+/// Tells the PC about the controllers as they will play, once it is known which game that is.
+pub(super) fn describe_controllers(request: &mut LaunchRequest, plan: &LaunchPlan, role: AppRole) {
+    let capabilities = &plan.info.capabilities;
+    request.playstation_mask = plan.playstation_mask;
+    if role != AppRole::RemoteMonitor
+        && capabilities.has(Feature::ControllerPreparation)
+        && capabilities.has_permission(nightjar_core::http::PERMISSION_CONTROLLER)
+    {
+        request
+            .prepared_controllers
+            .clone_from(&plan.prepared_controllers);
+    }
+}
+
 pub(crate) fn connect(
     plan: &mut LaunchPlan,
     shared: Arc<Shared>,
@@ -113,20 +127,8 @@ pub(crate) fn connect(
         play_local_audio: settings.play_audio_on_host,
         sops: false,
         gamepad_mask: plan.gamepad_mask,
-        playstation_mask: plan.playstation_mask,
         persist_gamepads: crate::gamepad::one_player(settings),
         confirm_replace: plan.confirm_replace,
-        prepared_controllers: if role != AppRole::RemoteMonitor
-            && plan.info.capabilities.has(Feature::ControllerPreparation)
-            && plan
-                .info
-                .capabilities
-                .has_permission(nightjar_core::http::PERMISSION_CONTROLLER)
-        {
-            plan.prepared_controllers.clone()
-        } else {
-            String::new()
-        },
         virtual_display: settings.virtual_display,
         virtual_display_scale: settings.virtual_display_scale,
         virtual_display_dpi: settings.virtual_display_dpi,
@@ -177,7 +179,10 @@ pub(crate) fn connect(
         }
         plan.info = info;
         crate::hosts_types::merge_native(&mut plan.info, plan.native.as_ref());
+        plan.follow_running_game();
     }
+    describe_controllers(&mut request, plan, role);
+    let settings = &plan.settings;
     if plan.start_or_resume {
         plan.resume = plan.app.matches_running_app(
             plan.info.current_game,

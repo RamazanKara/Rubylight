@@ -109,6 +109,7 @@ impl<'a> App<'a> {
     /// Restores the launcher's global controller settings (undoing any per-PC/per-game override
     /// applied while launching or streaming) and refreshes the UI's controller view.
     pub(super) fn restore_pads(&mut self) {
+        self.pads.set_layers(Default::default());
         self.pads.configure(&self.launcher.settings);
         self.pads_view = self.pads.view();
     }

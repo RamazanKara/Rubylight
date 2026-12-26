@@ -24,4 +24,10 @@
     <string name="controller_connect_as_automatic">Otomatik</string>
     <string name="controller_connect_as_xbox_summary">Xbox (hareket sensörü ve dokunmatik yüzey yok)</string>
     <string name="controller_button_scan">Ek düğme %1$s</string>
+    <string name="controller_remaps_summary">Bir kumandanın düğmelerini, arka tuşlarını, çubuklarını ve tetiklerini yalnızca burada yeniden eşler. Geri kalanı ana ayarları izler. Değişiklikler sonraki yayın başladığında uygulanır.</string>
+    <string name="controller_remaps_main_only">Bağlantı türü, ölü bölgeler ve hareket ana ayarları izler. Oyunların burada gördüğü kumanda türünü değiştirmek için Öykünülen kumanda ayarını kullanın.</string>
+    <string name="controller_remaps_default">Varsayılan düğme</string>
+    <string name="controller_remaps_from_pc">Bu bilgisayar için ayarlı</string>
+    <string name="controller_mapping_buttons">Düğmeler</string>
+    <string name="controller_mapping_choose_device">Kumanda seçin</string>
 </resources>

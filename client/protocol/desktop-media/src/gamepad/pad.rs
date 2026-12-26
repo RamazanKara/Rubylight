@@ -314,9 +314,10 @@ impl Pad {
         self.report_with_extra(deck_extra)
     }
 
+    /// `deck_extra` are the physical buttons read from a Steam Deck beside Steam's gamepad.
     pub(super) fn report_with_extra(&self, deck_extra: u32) -> Report {
         Report {
-            buttons: self.buttons | deck_extra,
+            buttons: self.buttons | self.mapping.map_flags(deck_extra, false),
             lt: self.lt,
             rt: self.rt,
             ls: self.ls,

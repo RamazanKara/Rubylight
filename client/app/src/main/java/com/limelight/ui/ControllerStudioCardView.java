@@ -30,6 +30,7 @@ import androidx.core.graphics.ColorUtils;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.color.MaterialColors;
 import com.limelight.R;
+import com.limelight.preferences.ControllerMapLayers;
 import com.limelight.binding.input.ControllerAxisMap;
 import com.limelight.binding.input.ControllerTestModel;
 import com.limelight.nvstream.input.ControllerPacket;
@@ -271,6 +272,11 @@ public final class ControllerStudioCardView extends FrameLayout {
         input.selectUsb(vendorId, productId);
         refreshRumbleButtonState();
         updateInput();
+    }
+
+    /** Previews what a stream of this PC or game gets, instead of the main mapping. */
+    public void setMapScope(ControllerMapLayers.Scope scope) {
+        input.mapScope = scope;
     }
 
     public void showMappings(String deviceKey) {

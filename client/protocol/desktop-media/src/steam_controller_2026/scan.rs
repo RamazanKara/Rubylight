@@ -313,6 +313,7 @@ impl Sc26Manager {
                 prev_local_pad_clicks: 0,
                 suppressed_pad_clicks: 0,
                 chord: Sc26ChordState::default(),
+                play: None,
             };
             let pos = self.controllers.len();
             self.controllers.push(controller);
@@ -515,6 +516,7 @@ impl Sc26Manager {
                         prev_local_pad_clicks: 0,
                         suppressed_pad_clicks: 0,
                         chord: Sc26ChordState::default(),
+                        play: None,
                     };
                     if linked && let Some(decoded) = initial_input {
                         let mut discarded = Sc26Drained::default();

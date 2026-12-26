@@ -24,4 +24,10 @@
     <string name="controller_connect_as_automatic">Tự động</string>
     <string name="controller_connect_as_xbox_summary">Xbox (không có cảm biến chuyển động và bàn di chuột)</string>
     <string name="controller_button_scan">Nút phụ %1$s</string>
+    <string name="controller_remaps_summary">Chỉ gán lại các nút, nút lưng, cần analog và cò của tay cầm tại đây. Phần còn lại theo cài đặt chính. Thay đổi có hiệu lực khi bắt đầu lần phát trực tuyến tiếp theo.</string>
+    <string name="controller_remaps_main_only">Kết nối dưới dạng, vùng chết và chuyển động theo cài đặt chính. Để đổi loại tay cầm mà trò chơi nhận thấy tại đây, hãy dùng Tay cầm mô phỏng.</string>
+    <string name="controller_remaps_default">Nút mặc định</string>
+    <string name="controller_remaps_from_pc">Đặt cho PC này</string>
+    <string name="controller_mapping_buttons">Nút</string>
+    <string name="controller_mapping_choose_device">Chọn tay cầm</string>
 </resources>

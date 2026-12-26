@@ -389,6 +389,29 @@ pub enum Command {
     },
 }
 
+/// Whose controller remaps the controller page edits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ControllerScope {
+    /// Every stream's (`controllers.json`).
+    #[default]
+    Main,
+    /// A PC's own.
+    Pc(u64),
+    /// Those of the game of this PC whose settings are open (`Launcher::editing_app`).
+    Game(u64),
+}
+
+impl ControllerScope {
+    /// Saves what the page changed, for a PC or game with its other settings. None: the main mapping.
+    pub fn save_command(self) -> Option<Command> {
+        match self {
+            Self::Main => None,
+            Self::Pc(id) => Some(Command::SaveHostSettings(id)),
+            Self::Game(id) => Some(Command::SaveAppSettings(id)),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Screen {
     /// Games to continue, the merged library and the PCs.

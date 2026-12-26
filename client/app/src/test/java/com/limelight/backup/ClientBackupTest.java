@@ -661,18 +661,25 @@ public class ClientBackupTest {
         JSONObject stores = root.getJSONObject("sections").getJSONObject("profileStores");
         display.edit().putString("pc-1", "EXCLUSIVE").commit();
         own.edit().putString("pc-1", "keep").commit();
+        SharedPreferences remaps = context.getSharedPreferences("ControllerMapLayers", Context.MODE_PRIVATE);
+        remaps.edit().putString("pc-1", "{\"usb:28de:1302\":{\"b96\":97}}").commit();
 
         // As this version writes it, an empty store says that there is no choice.
         assertTrue(stores.has("HostDisplayChoices"));
-        for (String store : new String[] {"HostDisplayChoices", "AdaptiveQuality", "open_play"}) stores.remove(store);
+        for (String store : new String[] {"HostDisplayChoices", "AdaptiveQuality", "open_play", "ControllerMapLayers"}) {
+            assertTrue(store, stores.has(store));
+            stores.remove(store);
+        }
         String older = BackupCrypto.encrypt(root.toString().getBytes(StandardCharsets.UTF_8),
                 "pass".toCharArray(), FAST_TEST_ITERATIONS);
         manager.restoreEncrypted(older, "pass".toCharArray(), false);
         assertEquals("EXCLUSIVE", display.getString("pc-1", null));
+        assertTrue(remaps.contains("pc-1"));
         assertFalse(own.contains("pc-1"));
 
         manager.restoreEncrypted(empty, "pass".toCharArray(), false);
         assertFalse(display.contains("pc-1"));
+        assertFalse(remaps.contains("pc-1"));
     }
 
     @Test

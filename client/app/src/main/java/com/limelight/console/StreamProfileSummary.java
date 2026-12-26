@@ -4,6 +4,7 @@ import android.content.Context;
 
 import com.limelight.R;
 import com.limelight.nvstream.http.ComputerDetails;
+import com.limelight.preferences.ControllerMapLayers;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.preferences.StreamLayersText;
 
@@ -31,12 +32,15 @@ public final class StreamProfileSummary {
                 appUuid, stableId, appId, null, null);
         String layers = config.layers == null ? null : StreamLayersText.applied(context, config.layers);
         if (config.layers != null) {
-            if (config.layers.gameApplied) {
+            // Controller remaps are the game's or PC's own as well, though no stream value.
+            if (config.layers.gameApplied || ControllerMapLayers.remaps(context,
+                    ControllerMapLayers.Scope.game(host.uuid, appUuid, stableId, appId))) {
                 String own = context.getString(R.string.game_uses_overrides);
                 // Keep network decisions, PC layers and mobile data limits visible when combined.
                 layers = config.layers.pcApplied || config.layers.profileName != null || config.layers.bitrateLimited
                         ? context.getString(R.string.settings_joined, own, layers) : own;
-            } else if (config.layers.pcApplied && config.layers.profileName == null && !config.layers.bitrateLimited) {
+            } else if ((config.layers.pcApplied || ControllerMapLayers.remaps(context, ControllerMapLayers.Scope.pc(host.uuid)))
+                    && config.layers.profileName == null && !config.layers.bitrateLimited) {
                 layers = context.getString(R.string.game_uses_pc);
             }
         }

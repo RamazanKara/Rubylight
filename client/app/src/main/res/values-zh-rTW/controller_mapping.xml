@@ -24,4 +24,10 @@
     <string name="controller_connect_as_automatic">自動</string>
     <string name="controller_connect_as_xbox_summary">Xbox（無體感與觸控板）</string>
     <string name="controller_button_scan">額外按鍵 %1$s</string>
+    <string name="controller_remaps_summary">僅在此處重新對應控制器的按鍵、背鍵、搖桿和扳機。其餘設定沿用主要設定。變更會在下次串流開始時生效。</string>
+    <string name="controller_remaps_main_only">「模擬為」、死區和體感沿用主要設定。若要變更遊戲在此處看到的控制器類型，請使用「模擬控制器」。</string>
+    <string name="controller_remaps_default">預設按鍵</string>
+    <string name="controller_remaps_from_pc">為此電腦設定</string>
+    <string name="controller_mapping_buttons">按鈕</string>
+    <string name="controller_mapping_choose_device">選擇控制器</string>
 </resources>

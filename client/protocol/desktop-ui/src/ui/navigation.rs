@@ -121,6 +121,11 @@ impl Launcher {
     pub fn open_settings(&mut self) {
         match self.screen {
             Screen::Settings => {}
+            // Its way back leads to the PC's or game's settings.
+            Screen::Controllers if self.scoped_controllers() => {
+                self.trail.pop();
+                self.go(Screen::Settings);
+            }
             Screen::Profiles
             | Screen::Controllers
             | Screen::Shortcuts
@@ -178,9 +183,16 @@ impl Launcher {
     }
 
     /// Back from a Settings page (Profiles, Controllers, Shortcuts) to the Settings row that
-    /// opened it.
+    /// opened it, in the main settings or a PC's or game's.
     pub(super) fn leave_subpage(&mut self) {
-        if self
+        if self.scoped_controllers()
+            && let Some(&(screen, _)) = self.trail.last()
+        {
+            // Opening the settings again would make this page their way back.
+            let back = self.settings_return;
+            self.pop(screen);
+            self.settings_return = back;
+        } else if self
             .trail
             .last()
             .is_some_and(|(screen, _)| *screen == Screen::Settings)
@@ -446,8 +458,82 @@ impl Launcher {
             .profile(self.network.kind(&self.profiles.home_wifi))
     }
 
+    /// Whether the controller page is open over a PC's or game's settings.
+    fn scoped_controllers(&self) -> bool {
+        self.screen == Screen::Controllers
+            && self.controller_scope != ControllerScope::Main
+            && matches!(
+                self.trail.last(),
+                Some((Screen::HostSettings(_) | Screen::AppSettings(_), _))
+            )
+    }
+
+    /// Opens the controller page for `scope`, on the controller chosen there last, else the first
+    /// one connected.
+    pub fn open_controllers(&mut self, scope: ControllerScope, pads: &crate::pads_view::PadsView) {
+        self.controller_scope = scope;
+        self.controller_held.clear();
+        self.controller_find = None;
+        self.open(Screen::Controllers);
+        let chosen = if self.controller_key.is_empty() {
+            pads.pads.first().map(|p| (p.key.clone(), p.name.clone()))
+        } else {
+            Some((
+                self.controller_key.clone(),
+                self.controller_mapping.name.clone(),
+            ))
+        };
+        if let Some((key, name)) = chosen {
+            let main = pads.mappings.get(&key).cloned();
+            self.edit_controller(key, name, main);
+        }
+    }
+
+    /// Puts a controller model on the controller page. `main` is its main mapping, if it has one.
+    pub fn edit_controller(
+        &mut self,
+        key: String,
+        name: String,
+        main: Option<crate::gamepad_types::Mapping>,
+    ) {
+        self.controller_mapping = main.unwrap_or_default();
+        self.controller_mapping.name = name;
+        self.controller_key = key;
+    }
+
+    /// The remaps of the open PC or game over the main ones, on its settings page and the
+    /// controller page opened from there.
+    pub(super) fn edit_layers(&self) -> crate::controller_layers::MappingLayers {
+        let (pc, game) = match (self.screen, self.controller_scope) {
+            (Screen::AppSettings(_), _) | (Screen::Controllers, ControllerScope::Game(_)) => {
+                (&self.inherited_maps, Some(&self.edit_maps))
+            }
+            (Screen::HostSettings(_), _) | (Screen::Controllers, ControllerScope::Pc(_)) => {
+                (&self.edit_maps, None)
+            }
+            _ => return Default::default(),
+        };
+        crate::controller_layers::MappingLayers {
+            pc: pc.clone(),
+            game: game.cloned().unwrap_or_default(),
+        }
+    }
+
+    /// Takes the controller remaps of the PC or game whose settings open now. A controller page of
+    /// the ones before has nothing to save any more.
+    fn open_maps(
+        &mut self,
+        own: Option<&crate::controller_layers::ScopeMaps>,
+        pc: Option<&crate::controller_layers::ScopeMaps>,
+    ) {
+        self.edit_maps = own.cloned().unwrap_or_default();
+        self.inherited_maps = pc.cloned().unwrap_or_default();
+        self.controller_scope = ControllerScope::Main;
+    }
+
     /// A PC's own settings, over the profile in use and the main settings.
     pub fn open_host_settings(&mut self, id: u64, host: &Host) {
+        self.open_maps(host.record.pc_maps(), None);
         self.inherited_settings = self
             .profiles
             .settings(&self.settings, self.network.kind(&self.profiles.home_wifi));
@@ -460,6 +546,8 @@ impl Launcher {
 
     /// A game's own settings, over its PC's, the profile in use and the main settings.
     pub fn open_app_settings(&mut self, id: u64, host: &Host, app: nightjar_policy::http::App) {
+        let own = host.record.game_maps(&app.uuid, app.id);
+        self.open_maps(own, host.record.pc_maps());
         self.inherited_settings = host.record.settings(
             &self
                 .profiles

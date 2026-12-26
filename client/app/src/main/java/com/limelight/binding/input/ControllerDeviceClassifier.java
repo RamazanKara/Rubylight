@@ -18,6 +18,7 @@ import com.limelight.binding.input.driver.AbstractController;
 import com.limelight.binding.input.driver.UsbDriverService;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.nvstream.jni.NightjarInputJni;
+import com.limelight.preferences.ControllerMapLayers;
 import com.limelight.preferences.PreferenceConfiguration;
 
 import java.lang.reflect.InvocationTargetException;
@@ -607,6 +608,21 @@ final class ControllerDeviceClassifier {
         return ControllerHandler.looksLikeHandheldControls(device.getName(), device.getVendorId(), gamepads == 1, attachedUsb);
     }
 
+    /** What the controller plays with in the stream's PC and game. */
+    void loadMaps(ControllerHandler.UsbDeviceContext context) {
+        ControllerMapLayers.Maps maps = ControllerMapLayers.forStream(handler.activityContext, handler.mapScope,
+                ControllerButtonMap.deviceKey(context.vendorId, context.productId, null));
+        context.buttonMap = maps.buttons;
+        context.axisMap = maps.axes;
+    }
+
+    void loadMaps(ControllerHandler.InputDeviceContext context) {
+        ControllerMapLayers.Maps maps = ControllerMapLayers.forStream(handler.activityContext, handler.mapScope,
+                ControllerButtonMap.deviceKey(context.vendorId, context.productId, context.name));
+        context.buttonMap = maps.buttons;
+        context.axisMap = maps.axes;
+    }
+
     ControllerHandler.UsbDeviceContext createUsbDeviceContextForDevice(AbstractController device) {
         ControllerHandler.UsbDeviceContext context = handler.new UsbDeviceContext();
 
@@ -616,10 +632,7 @@ final class ControllerDeviceClassifier {
 
         context.vendorId = device.getVendorId();
         context.productId = device.getProductId();
-        context.buttonMap = ControllerButtonMap.load(handler.activityContext,
-                ControllerButtonMap.deviceKey(context.vendorId, context.productId, null));
-        context.axisMap = ControllerAxisMap.load(handler.activityContext,
-                ControllerButtonMap.deviceKey(context.vendorId, context.productId, null));
+        loadMaps(context);
         context.stickCalibration = GamepadStickCalibration.load(handler.activityContext,
                 context.vendorId, context.productId, null, null);
         context.gyroMapping = GyroMappingPreferences.transformerForModel(handler.activityContext,
@@ -650,10 +663,7 @@ final class ControllerDeviceClassifier {
         context.vendorId = dev.getVendorId();
         context.productId = dev.getProductId();
         context.joyCon = JoyConMapping.DeviceState.create(context.vendorId, context.productId, true);
-        context.buttonMap = ControllerButtonMap.load(handler.activityContext,
-                ControllerButtonMap.deviceKey(context.vendorId, context.productId, devName));
-        context.axisMap = ControllerAxisMap.load(handler.activityContext,
-                ControllerButtonMap.deviceKey(context.vendorId, context.productId, devName));
+        loadMaps(context);
         context.stickCalibration = GamepadStickCalibration.load(handler.activityContext,
                 context.vendorId, context.productId, devName, dev.getDescriptor());
 

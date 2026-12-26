@@ -347,6 +347,7 @@ fn response_curve_points(dz_anim: f32, outer_anim: f32) -> Vec<(f32, f32)> {
 /// Renders the Visual Controller Studio card at the top of `Controls` / `Controller`.
 /// Returns `Some(pad_key)` when the user triggers the Rumble Test button for a connected
 /// controller that supports hardware rumble.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::ui) fn show(
     ui: &mut Ui,
     s: &Settings,
@@ -354,16 +355,16 @@ pub(in crate::ui) fn show(
     pads: &PadsView,
     pad_rumble_support: &std::collections::BTreeMap<String, bool>,
     layered: bool,
+    layers: &crate::controller_layers::MappingLayers,
     labels: &Labels<'_>,
 ) -> Option<Option<String>> {
     let pad = pads.pads.first();
-    let default = Mapping::default();
-    let map = pad
-        .and_then(|p| pads.mappings.get(&p.key))
-        .unwrap_or(&default);
+    let map = pad.map_or_else(Mapping::default, |p| {
+        layers.resolve(&p.key, pads.mappings.get(&p.key))
+    });
     let layout = StudioLayout::detect(pad, style);
     let rumble_supported = pad.map(|p| pad_rumble_support.get(&p.key).copied().unwrap_or(true));
-    studio(ui, s, pad, map, layout, rumble_supported, layered, labels)
+    studio(ui, s, pad, &map, layout, rumble_supported, layered, labels)
 }
 
 /// The test page previews unsaved changes for the selected controller, including saved
@@ -1984,7 +1985,16 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    let _ = show(ui, &settings, Style::Xbox, &pads, &support, false, &labels);
+                    let _ = show(
+                        ui,
+                        &settings,
+                        Style::Xbox,
+                        &pads,
+                        &support,
+                        false,
+                        &Default::default(),
+                        &labels,
+                    );
                 },
             );
             out.textures_delta.clear();
@@ -2014,9 +2024,16 @@ mod tests {
                         ..Default::default()
                     },
                     |ui| {
-                        if let Some(r) =
-                            show(ui, &settings, Style::Xbox, &pads, &support, false, &labels)
-                        {
+                        if let Some(r) = show(
+                            ui,
+                            &settings,
+                            Style::Xbox,
+                            &pads,
+                            &support,
+                            false,
+                            &Default::default(),
+                            &labels,
+                        ) {
                             req = Some(r);
                         }
                     },
@@ -2074,6 +2091,7 @@ mod tests {
                                 &PadsView::default(),
                                 &std::collections::BTreeMap::new(),
                                 false,
+                                &Default::default(),
                                 &test_labels(),
                             );
                             next = ui.label("the next row").rect;
@@ -2119,6 +2137,7 @@ mod tests {
                         &pads,
                         &std::collections::BTreeMap::new(),
                         false,
+                        &Default::default(),
                         &labels,
                     );
                 });
@@ -2310,6 +2329,7 @@ mod tests {
                                     &pads,
                                     &std::collections::BTreeMap::new(),
                                     false,
+                                    &Default::default(),
                                     &labels,
                                 );
                             });

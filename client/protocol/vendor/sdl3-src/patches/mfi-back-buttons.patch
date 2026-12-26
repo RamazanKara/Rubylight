@@ -1,0 +1,50 @@
+--- a/src/joystick/apple/SDL_mfijoystick.m
++++ b/src/joystick/apple/SDL_mfijoystick.m
+@@ -1629,6 +1629,38 @@
+     }
+ 
+     numjoysticks = 0;
++}
++
++/* Nightjar: the paddle for a back button or a bumper beside the shoulder button, as controllers without Xbox paddles
++ * report them since iOS 17.4 and macOS 14.4 (GCInputBackLeftButton, GCInputLeftBumper and their right counterparts;
++ * position 0 is the one under the finger). The names are written out because the constants need those versions. */
++static SDL_InputMapping *GetExtraPaddleMapping(NSString *key, NSDictionary<NSString *, GCControllerElement *> *elements, SDL_GamepadMapping *out)
++{
++    if (elements[@"Paddle 1"] || elements[@"Paddle 2"] || elements[@"Paddle 3"] || elements[@"Paddle 4"]) {
++        // The same buttons may have both names
++        return NULL;
++    }
++    if ([key isEqualToString:@"Back Right Button 0"]) {
++        return &out->right_paddle1;
++    } else if ([key isEqualToString:@"Back Left Button 0"]) {
++        return &out->left_paddle1;
++    } else if ([key isEqualToString:@"Back Right Button 1"]) {
++        return &out->right_paddle2;
++    } else if ([key isEqualToString:@"Back Left Button 1"]) {
++        return &out->left_paddle2;
++    } else if ([key isEqualToString:@"Right Bumper"]) {
++        GCControllerElement *shoulder = elements[@"Right Shoulder"];
++        // Not the ordinary shoulder button under another name, and no second back button has the paddle
++        if (shoulder && shoulder != elements[key] && !elements[@"Back Right Button 1"]) {
++            return &out->right_paddle2;
++        }
++    } else if ([key isEqualToString:@"Left Bumper"]) {
++        GCControllerElement *shoulder = elements[@"Left Shoulder"];
++        if (shoulder && shoulder != elements[key] && !elements[@"Back Left Button 1"]) {
++            return &out->left_paddle2;
++        }
++    }
++    return NULL;
+ }
+ 
+ static bool IOS_JoystickGetGamepadMapping(int device_index, SDL_GamepadMapping *out)
+@@ -1755,6 +1787,8 @@
+                 mapping = &out->touchpad;
+             } else if ([(NSString *)key isEqualToString:@"Button Center"]) {
+                 mapping = &out->a;
++            } else {
++                mapping = GetExtraPaddleMapping((NSString *)key, device->controller.physicalInputProfile.elements, out);
+             }
+             if (mapping && mapping->kind == EMappingKind_None) {
+                 mapping->kind = EMappingKind_Button;

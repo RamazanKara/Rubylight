@@ -360,12 +360,16 @@ impl Launcher {
                 _ => None,
             };
             let own = |o: Option<&crate::config::Overrides>| o.is_some_and(|o| !o.is_empty());
-            if let Some(game) =
-                game.filter(|game| own(host.record.app_settings(&game.uuid, game.id)))
-            {
+            let remapped = |maps: Option<&crate::controller_layers::ScopeMaps>| {
+                maps.is_some_and(crate::controller_layers::remaps)
+            };
+            if let Some(game) = game.filter(|game| {
+                own(host.record.app_settings(&game.uuid, game.id))
+                    || remapped(host.record.game_maps(&game.uuid, game.id))
+            }) {
                 return self.open_app_settings(host.id, host, game.clone());
             }
-            if own(host.record.settings.as_ref()) {
+            if own(host.record.settings.as_ref()) || remapped(host.record.pc_maps()) {
                 return self.open_host_settings(host.id, host);
             }
         }

@@ -24,4 +24,10 @@
     <string name="controller_connect_as_automatic">Automatycznie</string>
     <string name="controller_connect_as_xbox_summary">Xbox (bez czujników ruchu i touchpada)</string>
     <string name="controller_button_scan">Dodatkowy przycisk %1$s</string>
+    <string name="controller_remaps_summary">Zmienia przypisanie przycisków, tylnych łopatek, drążków i spustów kontrolera tylko tutaj. Reszta korzysta z ustawień głównych. Zmiany działają od rozpoczęcia następnego strumienia.</string>
+    <string name="controller_remaps_main_only">„Połącz jako”, martwe strefy i ruch korzystają z ustawień głównych. Aby zmienić typ kontrolera widziany tutaj przez gry, użyj opcji „Emulowany kontroler”.</string>
+    <string name="controller_remaps_default">Domyślny przycisk</string>
+    <string name="controller_remaps_from_pc">Ustawione dla tego komputera</string>
+    <string name="controller_mapping_buttons">Przyciski</string>
+    <string name="controller_mapping_choose_device">Wybierz kontroler</string>
 </resources>

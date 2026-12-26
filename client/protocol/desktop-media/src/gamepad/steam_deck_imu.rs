@@ -19,7 +19,7 @@ use nightjar_core::session::{InputHandle, now_us};
 use sdl3_sys::everything::*;
 
 use crate::gamepad_types::{
-    CTYPE_NINTENDO, CTYPE_PS, CTYPE_STEAM, Mapping, drops_motion_and_touchpad_for,
+    BUTTON_MAP, CTYPE_NINTENDO, CTYPE_PS, CTYPE_STEAM, Mapping, drops_motion_and_touchpad_for,
 };
 
 use super::Gamepads;
@@ -228,6 +228,16 @@ pub(super) fn is_steam_deck_pad(usb_id: (u16, u16), name: &str) -> bool {
 /// (#221). Motion engages when explicitly pinned to PlayStation, Nintendo, or Steam Controller.
 pub(super) fn wants_steam_deck_motion(connect_as: u8) -> bool {
     matches!(connect_as, CTYPE_PS | CTYPE_NINTENDO | CTYPE_STEAM)
+}
+
+/// The back grips `mapping` makes another button of. Steam's gamepad has no grips, so these are read
+/// from the Deck under every "Connect as", where the others stay as they were.
+pub(super) fn remapped_grips(mapping: &Mapping) -> u32 {
+    let grips = button::PADDLE1 | button::PADDLE2 | button::PADDLE3 | button::PADDLE4;
+    let buttons = BUTTON_MAP.iter().zip(&mapping.buttons);
+    buttons
+        .filter(|(own, to)| *own & grips != 0 && to.is_some_and(|to| to != 0 && to != **own))
+        .fold(0, |all, (own, _)| all | own)
 }
 
 pub(super) fn is_deck_imu_candidate(usb_id: (u16, u16), name: &str, has_sdl_sensors: bool) -> bool {
@@ -625,7 +635,7 @@ impl DeckImuShared {
             .update(sample.own_buttons, sample.extra_buttons, now_us);
         self.wake_for_grips(now_us);
         let active = self.sending.load(Ordering::Acquire) && !self.refused.load(Ordering::Acquire);
-        let (allowed, touch_allowed, mapped_gyro) = {
+        let (allowed, touch_allowed, mapped_gyro, grips) = {
             let mapping = self.mapping.lock().unwrap_or_else(|p| p.into_inner());
             let allowed = active && self.allows_input(&mapping);
             let touch_allowed = active && self.allows_touchpads(&mapping);
@@ -634,7 +644,8 @@ impl DeckImuShared {
             let gyro = (allowed
                 && gyro_gate.should_emit(now_us, self.gyro_rate_hz.load(Ordering::Acquire)))
             .then(|| mapping.map_gyro(sample.gyro_dps));
-            (allowed, touch_allowed, (accel_wanted, gyro))
+            let grips = if active { remapped_grips(&mapping) } else { 0 };
+            (allowed, touch_allowed, (accel_wanted, gyro), grips)
         };
         let extra = if allowed {
             if touch_allowed {
@@ -643,7 +654,7 @@ impl DeckImuShared {
                 sample.extra_buttons & !button::TOUCHPAD
             }
         } else {
-            0
+            sample.extra_buttons & grips
         };
         if allowed {
             self.watch_sensor(&sample, now_us);
@@ -856,6 +867,16 @@ impl DeckImu {
         *self.shared.waker.lock().unwrap_or_else(|p| p.into_inner()) = Some(waker);
     }
 
+    /// The grips that go to the PC with `mapping`: all of them, or only the remapped ones where
+    /// nothing else is read from the Deck.
+    pub(super) fn grips(&self, mapping: &Mapping) -> u32 {
+        if self.shared.allows_input(mapping) {
+            button::PADDLE1 | button::PADDLE2 | button::PADDLE3 | button::PADDLE4
+        } else {
+            remapped_grips(mapping)
+        }
+    }
+
     /// Whether the hidraw reader should stay active (for trackpads, back grips, or IMU).
     pub(super) fn wants_reader(&self) -> bool {
         let mapping = self
@@ -864,7 +885,7 @@ impl DeckImu {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
-        self.shared.allows_input(&mapping)
+        self.grips(&mapping) != 0
     }
 
     /// Synchronously cancels any active hidraw trackpad touches on `queue` (e.g. when the stream
@@ -1038,8 +1059,9 @@ impl Gamepads {
         for pad in &mut self.pads {
             let effective = pad.mapping.effective_connect_as(forced_ctype);
             let keep = pad.deck_imu.as_ref().is_some_and(|imu| {
-                !drops_motion_and_touchpad_for(effective)
-                    && (wants_steam_deck_motion(effective) || imu.is_host_requested())
+                remapped_grips(&pad.mapping) != 0
+                    || !drops_motion_and_touchpad_for(effective)
+                        && (wants_steam_deck_motion(effective) || imu.is_host_requested())
             });
             if !keep && pad.deck_imu.take().is_some() {
                 pad.motion_rates[0].set(0);
@@ -1049,7 +1071,8 @@ impl Gamepads {
         }
         if !self.pads.iter().any(|p| p.deck_imu.is_some()) {
             let candidate_idx = self.pads.iter().position(|p| {
-                wants_steam_deck_motion(p.mapping.effective_connect_as(forced_ctype))
+                (wants_steam_deck_motion(p.mapping.effective_connect_as(forced_ctype))
+                    || remapped_grips(&p.mapping) != 0)
                     && is_deck_imu_candidate(p.usb_id, &p.name, p.has_sdl_sensors())
             });
             if let Some(idx) = candidate_idx {
@@ -1236,12 +1259,11 @@ impl Gamepads {
     }
 
     pub fn apply_pad_mapping(&mut self, key: &str, mapping: &Mapping) {
-        for pad in &mut self.pads {
-            if pad.key == key {
-                pad.mapping = mapping.clone();
-            }
-        }
         self.mappings.insert(key.to_owned(), mapping.clone());
+        for pad in self.pads.iter_mut().filter(|pad| pad.key == key) {
+            pad.mapping = self.layers.resolve(key, Some(mapping));
+        }
+        self.map_sc26(true);
         self.deck_imu_probe.reset();
         self.refresh_deck_imu();
     }

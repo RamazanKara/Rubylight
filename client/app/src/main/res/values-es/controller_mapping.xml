@@ -24,4 +24,10 @@
     <string name="controller_connect_as_automatic">Automático</string>
     <string name="controller_connect_as_xbox_summary">Xbox (sin sensores de movimiento ni panel táctil)</string>
     <string name="controller_button_scan">Botón adicional %1$s</string>
+    <string name="controller_remaps_summary">Reasigna los botones, las paletas traseras, los sticks y los gatillos de un mando solo aquí. Lo demás sigue los ajustes principales. Los cambios se aplican al iniciar la próxima transmisión.</string>
+    <string name="controller_remaps_main_only">«Conectar como», las zonas muertas y el movimiento siguen los ajustes principales. Para cambiar el tipo de mando que ven los juegos aquí, usa «Mando emulado».</string>
+    <string name="controller_remaps_default">Botón predeterminado</string>
+    <string name="controller_remaps_from_pc">Fijado para este PC</string>
+    <string name="controller_mapping_buttons">Botones</string>
+    <string name="controller_mapping_choose_device">Elige un mando</string>
 </resources>

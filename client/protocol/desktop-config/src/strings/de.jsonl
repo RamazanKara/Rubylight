@@ -3441,3 +3441,7 @@
 ["no refreshes to fill", "keine freien Bildwiederholungen"]
 ["{} fps shown, {} from the PC ({})", "{0} fps gezeigt, {1} vom PC ({2})"]
 ["{} fps shown, {} from the PC, {} repeats moved on ({})", "{0} fps gezeigt, {1} vom PC, {2} Wiederholungen weiterbewegt ({3})"]
+["Default button", "Standardtaste"]
+["Remap the buttons, back paddles, sticks and triggers of a controller here only. The rest follows the main settings. Changes apply when the next stream starts.", "Belegt Tasten, Rücktasten, Sticks und Trigger eines Controllers nur hier neu. Der Rest folgt den Haupteinstellungen. Änderungen gelten ab dem Start des nächsten Streams."]
+["Press a back paddle, Share or the touchpad on the controller to jump to its row.", "Drücke am Controller ein Paddle, Share oder das Touchpad, um zur passenden Zeile zu springen."]
+["Connect as, dead zones and motion follow the main settings. To change the controller type games see here, use Emulated controller.", "„Verbinden als“, Totzonen und Bewegung folgen den Haupteinstellungen. Den Controllertyp, den Spiele hier sehen, änderst du mit „Emulierter Controller“."]

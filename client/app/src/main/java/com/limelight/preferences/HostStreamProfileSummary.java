@@ -197,9 +197,11 @@ final class HostStreamProfileSummary {
             if (own.isEmpty()) preset.setChoice(activity.getString(R.string.game_settings_note_none), null);
             else preset.setChoice(activity.getString(current.title), activity.getString(current.summary));
         }
-        fragment.findPreference("reset").setEnabled(!own.isEmpty());
+        boolean remaps = activity.mapScope() != null && activity.remaps();
+        boolean nothing = own.isEmpty() && !remaps;
+        fragment.findPreference("reset").setEnabled(!nothing);
         boolean pc = activity.mode == HostStreamSettings.Mode.PC;
-        fragment.findPreference("reset").setSummary(own.isEmpty() ?
+        fragment.findPreference("reset").setSummary(nothing ?
                 activity.getString(pc ? R.string.host_profile_status_global : R.string.layers_status_empty) :
                 activity.getString(pc ? R.string.host_profile_status_custom : R.string.layers_status_custom));
         fragment.setting("mute_audio").setValue(Field.MUTE_AUDIO, onOff(activity, config.muteAudio),
@@ -208,6 +210,12 @@ final class HostStreamProfileSummary {
                 activity.getString(R.string.hint_host_audio));
         fragment.setting("emulated_controller").setValue(Field.EMULATED_CONTROLLER,
                 emulatedControllerText(activity, config.emulatedController), activity.getString(R.string.summary_list_emulated_controller));
+        HostStreamRow buttons = fragment.setting("controller_buttons");
+        if (buttons != null) {
+            boolean fromPc = !pc && ControllerMapLayers.remaps(activity, ControllerMapLayers.Scope.pc(activity.hostUuid));
+            buttons.setChoice(activity.getString(remaps ? R.string.settings_custom : fromPc ? R.string.controller_remaps_from_pc :
+                    R.string.settings_from_main), activity.getString(R.string.controller_remaps_summary));
+        }
 
         HostDisplayChoice displayChoice = pc && activity.caps.mayHave(HostCapabilities.Feature.HOST_DISPLAY_MODES) ?
                 HostDisplayChoice.load(activity, activity.hostUuid) : HostDisplayChoice.HOST_DEFAULT;

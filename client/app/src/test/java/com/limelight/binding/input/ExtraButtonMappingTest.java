@@ -606,4 +606,43 @@ public class ExtraButtonMappingTest {
             assertTrue(dialog.isShowing());
         }
     }
+
+    /** A Steam Controller's driver reports its back paddles; a game's remap of them goes over the main mapping. */
+    @Test
+    public void aUsbPadsPaddlesFollowTheGamesRemaps() {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            String model = ControllerButtonMap.deviceKey(0x045e, 0x028e, null);
+            int first = ControllerButtonMap.sourceForKey(0, 0x2c4), second = ControllerButtonMap.sourceForKey(0, 0x2c5);
+            ControllerButtonMap stored = new ControllerButtonMap();
+            stored.put(first, KeyEvent.KEYCODE_BUTTON_X);
+            stored.put(second, KeyEvent.KEYCODE_BUTTON_X);
+            stored.save(activity.get(), model);
+            activity.get().getSharedPreferences("ControllerMapLayers", Context.MODE_PRIVATE).edit().putString("pc/uuid:game",
+                    "{\"" + model + "\":{\"b" + first + "\":" + KeyEvent.KEYCODE_BUTTON_B + ",\"b" + second + "\":\"own\"}}").commit();
+            PreferenceConfiguration preferences = new PreferenceConfiguration();
+            preferences.multiController = true;
+            com.limelight.preferences.ControllerMapLayers.Scope game =
+                    com.limelight.preferences.ControllerMapLayers.Scope.game("pc", "game", null, 7);
+            try {
+                for (com.limelight.preferences.ControllerMapLayers.Scope scope :
+                        new com.limelight.preferences.ControllerMapLayers.Scope[] {null, game}) {
+                    Connection connection = new Connection();
+                    ControllerHandler handler = new ControllerHandler(activity.get(), connection, null, preferences, scope);
+                    try {
+                        handler.deviceAdded(new XboxPad());
+                        handler.reportControllerState(42, ControllerPacket.PADDLE1_FLAG, 0, 0, 0, 0, 0, 0);
+                        assertEquals(scope == null ? ControllerPacket.X_FLAG : ControllerPacket.B_FLAG, connection.last());
+                        handler.reportControllerState(42, ControllerPacket.PADDLE2_FLAG, 0, 0, 0, 0, 0, 0);
+                        assertEquals(scope == null ? ControllerPacket.X_FLAG : ControllerPacket.PADDLE2_FLAG, connection.last());
+                    } finally {
+                        handler.destroy();
+                    }
+                }
+            } finally {
+                for (String store : new String[] {"ControllerButtonMaps", "ControllerMapLayers"}) {
+                    activity.get().getSharedPreferences(store, Context.MODE_PRIVATE).edit().clear().commit();
+                }
+            }
+        }
+    }
 }

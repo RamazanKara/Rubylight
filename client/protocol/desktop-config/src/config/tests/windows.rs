@@ -748,6 +748,78 @@ fn controllers_mapped_in_two_windows_are_all_kept() {
 }
 
 #[test]
+fn games_remapped_in_two_windows_are_all_kept() {
+    use crate::controller_layers::{ControlLayer, ScopeMaps};
+    let (dir, launcher, stream) = windows("controller-maps");
+    let maps = |json: serde_json::Value| -> ScopeMaps {
+        let layer: ControlLayer = serde_json::from_value(json).unwrap();
+        BTreeMap::from([("usb:1532:0717".to_owned(), layer)])
+    };
+    let pc = HostRecord {
+        unique_id: "pc".into(),
+        address: "10.0.0.2".into(),
+        ..HostRecord::default()
+    };
+    launcher.save_hosts(std::slice::from_ref(&pc)).unwrap();
+    let (mut ours, mut theirs) = (launcher.hosts(), stream.hosts());
+    ours[0].save_game_maps("a", 1, maps(json!({"b16": 1})));
+    launcher.save_hosts(&ours).unwrap();
+    theirs[0].save_pc_maps(maps(json!({"b17": 2})));
+    stream.save_hosts(&theirs).unwrap();
+    let saved = &Store::at(dir.clone()).unwrap().hosts()[0];
+    let scopes: Vec<&str> = saved.controller_maps.keys().map(String::as_str).collect();
+    assert_eq!(scopes, ["id:1", "pc", "uuid:a"]);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_controller_remapped_in_one_window_stays_when_the_other_resets_its_last_one() {
+    use crate::controller_layers::{ControlLayer, ScopeMaps};
+    let (dir, launcher, stream) = windows("controller-maps-reset");
+    let layer = |to: u32| -> ControlLayer { serde_json::from_value(json!({"b16": to})).unwrap() };
+    let maps = |entries: &[(&str, u32)]| -> ScopeMaps {
+        let entries = entries.iter();
+        entries
+            .map(|(k, to)| ((*k).to_owned(), layer(*to)))
+            .collect()
+    };
+    let mut pc = HostRecord {
+        unique_id: "pc".into(),
+        address: "10.0.0.2".into(),
+        ..HostRecord::default()
+    };
+    pc.save_pc_maps(maps(&[("kishi", 1)]));
+    pc.save_game_maps("a", 1, maps(&[("kishi", 1)]));
+    launcher.save_hosts(std::slice::from_ref(&pc)).unwrap();
+    let (mut ours, mut theirs) = (launcher.hosts(), stream.hosts());
+    theirs[0].save_pc_maps(maps(&[("kishi", 1), ("elite", 2)]));
+    theirs[0].save_game_maps("a", 1, maps(&[("kishi", 1), ("elite", 2)]));
+    stream.save_hosts(&theirs).unwrap();
+    // Every scope loses its last controller here, so the record holds no remaps at all.
+    ours[0].save_pc_maps(ScopeMaps::new());
+    ours[0].save_game_maps("a", 1, ScopeMaps::new());
+    launcher.save_hosts(&ours).unwrap();
+    let saved = &Store::at(dir.clone()).unwrap().hosts()[0];
+    let elite = maps(&[("elite", 2)]);
+    assert_eq!(saved.pc_maps(), Some(&elite));
+    assert_eq!(saved.game_maps("a", 1), Some(&elite));
+    assert_eq!(saved.game_maps("", 1), Some(&elite));
+
+    // The other window resets that one too: nothing is left.
+    let mut theirs = stream.hosts();
+    theirs[0].save_pc_maps(ScopeMaps::new());
+    theirs[0].save_game_maps("a", 1, ScopeMaps::new());
+    stream.save_hosts(&theirs).unwrap();
+    let saved = &Store::at(dir.clone()).unwrap().hosts()[0];
+    assert!(
+        saved.controller_maps.is_empty(),
+        "{:?}",
+        saved.controller_maps
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn games_starred_and_hidden_in_two_windows_are_all_kept() {
     let (dir, launcher, stream) = windows("games");
     let titles = |games: Vec<Favourite>| -> Vec<String> {

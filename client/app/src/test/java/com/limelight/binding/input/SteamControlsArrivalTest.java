@@ -82,6 +82,7 @@ public class SteamControlsArrivalTest {
             type = MoonBridge.LI_CTYPE_XBOX;
             supportedButtonFlags = ControllerPacket.A_FLAG | ControllerPacket.B_FLAG;
         }
+        void supportFaceButtons() { supportedButtonFlags |= ControllerPacket.X_FLAG | ControllerPacket.Y_FLAG; }
         @Override public boolean start() { return true; }
         @Override public void stop() { }
         @Override public void rumble(short low, short high) { }
@@ -145,6 +146,70 @@ public class SteamControlsArrivalTest {
                 ctx.destroy();
             } finally {
                 handler.destroy();
+            }
+        }
+    }
+
+    /** The stream turns out to play another game than the tile it started from: a connected pad takes that game's remaps. */
+    @Test
+    public void aConnectedPadTakesTheRemapsOfTheGameThatIsPlayed() throws Exception {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            activity.get().getSharedPreferences("ControllerMapLayers", android.content.Context.MODE_PRIVATE).edit()
+                    .putString("pc-1", "{\"usb:045e:028e\":{\"b96\":" + ControllerButtonMap.TARGET_PADDLE1 + "}}").commit();
+            Connection connection = new Connection() {
+                @Override public boolean canSendControllerInput() { return true; }
+            };
+            PreferenceConfiguration preferences = new PreferenceConfiguration();
+            preferences.multiController = true;
+            ControllerHandler handler = new ControllerHandler(activity.get(), connection, null, preferences);
+            try {
+                handler.deviceAdded(new PlainPad());
+                handler.reportControllerState(42, ControllerPacket.A_FLAG, 0, 0, 0, 0, 0, 0);
+                assertEquals(ControllerPacket.A_FLAG, connection.last());
+                handler.setMapScope(com.limelight.preferences.ControllerMapLayers.Scope.pc("pc-1"));
+                handler.reportControllerState(42, ControllerPacket.A_FLAG | ControllerPacket.B_FLAG, 0, 0, 0, 0, 0, 0);
+                assertEquals(ControllerPacket.PADDLE1_FLAG | ControllerPacket.B_FLAG, connection.last());
+                handler.resendControllerArrivals();
+                assertEquals(ControllerPacket.PADDLE1_FLAG, connection.arrivalButtons & ControllerPacket.PADDLE1_FLAG);
+            } finally {
+                handler.destroy();
+            }
+        }
+    }
+
+    /** A remapped USB pad arrives with every button it sends, in the Nintendo layout too; one it has no more use for may stay. */
+    @Test
+    public void aRemappedUsbPadArrivesWithEveryButtonItSends() throws Exception {
+        int a = ControllerPacket.A_FLAG, b = ControllerPacket.B_FLAG, x = ControllerPacket.X_FLAG, y = ControllerPacket.Y_FLAG;
+        for (boolean nintendo : new boolean[] {false, true}) {
+            try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+                activity.get().getSharedPreferences("ControllerMapLayers", android.content.Context.MODE_PRIVATE).edit()
+                        .putString("pc-1", "{\"usb:045e:028e\":{\"b97\":" + android.view.KeyEvent.KEYCODE_BUTTON_X + "}}").commit();
+                Connection connection = new Connection() {
+                    @Override public boolean canSendControllerInput() { return true; }
+                };
+                PreferenceConfiguration preferences = new PreferenceConfiguration();
+                preferences.multiController = true;
+                preferences.flipFaceButtons = nintendo;
+                ControllerHandler handler = new ControllerHandler(activity.get(), connection, null, preferences,
+                        com.limelight.preferences.ControllerMapLayers.Scope.pc("pc-1"));
+                try {
+                    PlainPad pad = new PlainPad();
+                    pad.supportFaceButtons();
+                    handler.deviceAdded(pad);
+                    int sent = 0;
+                    for (int button : new int[] {a, b, x, y}) {
+                        handler.reportControllerState(42, button, 0, 0, 0, 0, 0, 0);
+                        sent |= connection.last();
+                    }
+                    assertEquals(nintendo ? b | x | y : a | x | y, sent);
+                    assertEquals("on connecting, Nintendo " + nintendo, 0, sent & ~connection.arrivalButtons);
+                    connection.arrivalButtons = 0;
+                    handler.resendControllerArrivals();
+                    assertEquals("again, Nintendo " + nintendo, 0, sent & ~connection.arrivalButtons);
+                } finally {
+                    handler.destroy();
+                }
             }
         }
     }

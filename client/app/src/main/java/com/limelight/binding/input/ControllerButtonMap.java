@@ -3,6 +3,7 @@ package com.limelight.binding.input;
 import android.content.Context;
 import static com.limelight.nvstream.input.ControllerPacket.*;
 
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
@@ -56,6 +57,24 @@ public final class ControllerButtonMap {
             BUTTON_THUMBL, BUTTON_THUMBR, BUTTON_START, BUTTON_SELECT, BUTTON_MODE, MEDIA_RECORD
     };
 
+    /** Back paddles 1 to 4 in a USB driver report. */
+    private static final int[] PADDLE_FLAGS = {PADDLE1_FLAG, PADDLE2_FLAG, PADDLE3_FLAG, PADDLE4_FLAG};
+
+    /**
+     * The scan codes Android's own path has for back paddles 1 to 4 (BTN_TRIGGER_HAPPY5 to 8), in the order
+     * nightjar_policy's key_code_to_controller_flag passes them on. A paddle in a USB report is stored under the
+     * same source, so one stored mapping works over both paths.
+     */
+    private static final int[] PADDLE_SOURCES = {SCAN_SOURCE_FLAG | 0x2c4, SCAN_SOURCE_FLAG | 0x2c5,
+            SCAN_SOURCE_FLAG | 0x2c6, SCAN_SOURCE_FLAG | 0x2c7};
+
+    /**
+     * A DualSense Edge has two, which Linux's hid-playstation reports as BTN_TRIGGER_HAPPY3 (left) and 4 (right);
+     * its USB report has them in the same order.
+     */
+    private static final String DUALSENSE_EDGE = "usb:054c:0df2";
+    private static final int[] EDGE_PADDLE_SOURCES = {SCAN_SOURCE_FLAG | 0x2c2, SCAN_SOURCE_FLAG | 0x2c3};
+
     /**
      * The type a pad connects as, equal to MoonBridge's LI_CTYPE_* values. Automatic keeps the
      * detected type and the rules that change it.
@@ -77,14 +96,17 @@ public final class ControllerButtonMap {
     private final TreeMap<Integer, Integer> mappings = new TreeMap<>();
     private byte connectAs = CONNECT_AS_AUTOMATIC;
 
+    /** {@link #FLAG_SOURCES} and this model's paddles, in the order of {@link #FLAG_SOURCE_BITS}. */
+    private final int[] flagSources;
+
     // Primitive lookup tables kept in sync with mappings so hot input loops allocate zero boxed Integers.
-    private static final int[] FLAG_SOURCE_BITS = new int[FLAG_SOURCES.length];
+    private static final int[] FLAG_SOURCE_BITS = new int[FLAG_SOURCES.length + PADDLE_FLAGS.length];
     private static final int FLAG_SOURCES_CLEAR_MASK;
 
     static {
         int clear = 0;
-        for (int i = 0; i < FLAG_SOURCES.length; i++) {
-            int bit = buttonFlag(FLAG_SOURCES[i]);
+        for (int i = 0; i < FLAG_SOURCE_BITS.length; i++) {
+            int bit = i < FLAG_SOURCES.length ? buttonFlag(FLAG_SOURCES[i]) : PADDLE_FLAGS[i - FLAG_SOURCES.length];
             FLAG_SOURCE_BITS[i] = bit;
             clear |= bit;
         }
@@ -108,7 +130,35 @@ public final class ControllerButtonMap {
     private volatile FastTables fastTables;
 
     public ControllerButtonMap() {
+        this(null);
+    }
+
+    /** An empty map for one controller model, whose paddles it knows. */
+    public ControllerButtonMap(String deviceKey) {
+        flagSources = sources(deviceKey);
         rebuildFastTables();
+    }
+
+    /** The sources of a model's back paddles 1 and up, on both paths. */
+    private static int[] paddleSources(String deviceKey) {
+        return DUALSENSE_EDGE.equals(deviceKey) ? EDGE_PADDLE_SOURCES : PADDLE_SOURCES;
+    }
+
+    /** The buttons to choose from without pressing one, back paddles last. A controller may lack some of them. */
+    public static int[] sources(String deviceKey) {
+        int[] paddles = paddleSources(deviceKey);
+        int[] sources = Arrays.copyOf(FLAG_SOURCES, FLAG_SOURCES.length + paddles.length);
+        System.arraycopy(paddles, 0, sources, FLAG_SOURCES.length, paddles.length);
+        return sources;
+    }
+
+    /** Which back paddle of the model {@code source} is, from 1, or 0. */
+    public static int paddleNumber(String deviceKey, int source) {
+        int[] paddles = paddleSources(deviceKey);
+        for (int i = 0; i < paddles.length; i++) {
+            if (paddles[i] == source) return i + 1;
+        }
+        return 0;
     }
 
     private void rebuildFastTables() {
@@ -121,19 +171,20 @@ public final class ControllerButtonMap {
             vals[idx] = entry.getValue();
             idx++;
         }
-        int[] normal = new int[FLAG_SOURCES.length];
-        int[] flippedTargets = new int[FLAG_SOURCES.length];
-        for (int i = 0; i < FLAG_SOURCES.length; i++) {
-            int source = FLAG_SOURCES[i];
+        int[] normal = new int[FLAG_SOURCE_BITS.length];
+        int[] flippedTargets = new int[FLAG_SOURCE_BITS.length];
+        for (int i = 0; i < FLAG_SOURCE_BITS.length; i++) {
+            // A model with fewer paddles leaves the last ones as they are.
+            int source = i < flagSources.length ? flagSources[i] : DISABLED;
             int target = mapFast(source, keys, vals);
             if (target == UNMAPPED) {
-                normal[i] = buttonFlag(source);
+                normal[i] = FLAG_SOURCE_BITS[i];
                 int flipped = source;
                 if (source == BUTTON_A) flipped = BUTTON_B;
                 else if (source == BUTTON_B) flipped = BUTTON_A;
                 else if (source == BUTTON_X) flipped = BUTTON_Y;
                 else if (source == BUTTON_Y) flipped = BUTTON_X;
-                flippedTargets[i] = buttonFlag(flipped);
+                flippedTargets[i] = flipped == source ? FLAG_SOURCE_BITS[i] : buttonFlag(flipped);
             } else {
                 int flag = buttonFlag(target);
                 normal[i] = flag;
@@ -285,7 +336,10 @@ public final class ControllerButtonMap {
         }
     }
 
-    /** Whether every mapped button also comes in a USB driver's reports, so the mapping plays the same there. */
+    /**
+     * Whether every mapped button also comes in the reports of our Xbox drivers, so the mapping plays the same
+     * there. Those have no paddles.
+     */
     public boolean worksOverUsbReports() {
         for (int source : mappings.keySet()) {
             if (buttonFlag(source) == 0) return false;
@@ -340,7 +394,11 @@ public final class ControllerButtonMap {
 
     /** Ignores malformed or unsupported entries so a bad value can never block input. */
     public static ControllerButtonMap deserialize(String value) {
-        ControllerButtonMap map = new ControllerButtonMap();
+        return deserialize(value, null);
+    }
+
+    static ControllerButtonMap deserialize(String value, String deviceKey) {
+        ControllerButtonMap map = new ControllerButtonMap(deviceKey);
         if (value == null || value.isEmpty()) {
             return map;
         }
@@ -366,7 +424,12 @@ public final class ControllerButtonMap {
 
     public static ControllerButtonMap load(Context context, String deviceKey) {
         return deserialize(context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
-                .getString(deviceKey, null));
+                .getString(deviceKey, null), deviceKey);
+    }
+
+    /** The models that have a map. */
+    public static java.util.Set<String> savedModels(Context context) {
+        return new java.util.HashSet<>(context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getAll().keySet());
     }
 
     public void save(Context context, String deviceKey) {

@@ -30,8 +30,9 @@ pub(crate) struct Sc26Controller {
     pub(crate) settings: PadSettings,
     pub(crate) index: u8,
     pub(crate) sent_as: u8,
-    /// `true` for wired USB (`0x1302`), BLE (`0x1303`), and wireless pucks (`0x1304`) with an
-    /// active linked Steam Controller; `false` for an idle wireless puck receiver.
+    /// `true` while the controller behind this handle sends state reports, over the cable
+    /// (`0x1302`), Bluetooth (`0x1303`) or a wireless puck (`0x1304`); `false` for a handle
+    /// nothing reports on: an idle puck, a sleeping Bluetooth controller, one that fell silent.
     pub(crate) linked: bool,
     pub(crate) refused: bool,
     pub(crate) announced: bool,
@@ -55,14 +56,70 @@ pub(crate) struct Sc26Controller {
     /// gameplay; masked out of forwarded gameplay reports until physically released (`nightjar#418`).
     pub(super) suppressed_pad_clicks: u32,
     pub(crate) chord: Sc26ChordState,
+    /// How long the controller has sent no state report (synchronous mode; the worker counts for
+    /// its own handles).
+    pub(super) silence: StateSilence,
+    /// Lizard mode was turned off on this handle and comes back when it closes.
+    pub(super) lizard_off: bool,
+    /// The handle was set up and its attributes read as it opened, a moment ago.
+    pub(super) fresh_probe: bool,
 }
 
 impl Drop for Sc26Controller {
     fn drop(&mut self) {
-        if self.linked
+        if self.lizard_off
             && let Some(device) = self.device.as_deref_mut()
         {
             restore_lizard_mode(device);
+        }
+    }
+}
+
+/// Counts how long the controller behind a handle has sent no state report, by
+/// [`sc26_hid::state_silence_step`]. Its firmware sends them all the time, so a linked controller
+/// that stops for [`STATE_SILENCE`](super::STATE_SILENCE) is gone, whatever the system still
+/// lists: asleep or out of range over Bluetooth, or off without a word from its puck.
+pub(super) struct StateSilence {
+    silent_ms: u32,
+    polled_at: Instant,
+}
+
+impl StateSilence {
+    pub(super) fn new(now: Instant) -> Self {
+        Self {
+            silent_ms: 0,
+            polled_at: now,
+        }
+    }
+
+    /// Takes one pass of reads that ended at `now`. `true` when the linked controller sent no
+    /// state report for `timeout` and is to be released as if unplugged.
+    pub(super) fn poll(
+        &mut self,
+        got_state: bool,
+        linked: bool,
+        now: Instant,
+        timeout: Duration,
+    ) -> bool {
+        if got_state || !linked {
+            self.silent_ms = 0;
+            self.polled_at = now;
+            return false;
+        }
+        let millis = |d: Duration| u32::try_from(d.as_millis()).unwrap_or(u32::MAX);
+        let waited_ms = millis(now.saturating_duration_since(self.polled_at));
+        // Whole milliseconds are counted: the rest stays for the next pass.
+        self.polled_at += Duration::from_millis(u64::from(waited_ms));
+        match sc26_hid::state_silence_step(self.silent_ms, waited_ms, millis(timeout)) {
+            Some(silent_ms) => {
+                self.silent_ms = silent_ms;
+                false
+            }
+            None => {
+                self.silent_ms = 0;
+                self.polled_at = now;
+                true
+            }
         }
     }
 }
@@ -279,7 +336,8 @@ pub struct Sc26Drained {
     pub events: Vec<Sc26QueuedEvent>,
     pub local_events: Vec<SDL_Event>,
     pub local_pointer: Vec<Sc26PointerEvent>,
-    /// True when an idle wireless puck transitioned to linked during this drain.
+    /// True when a controller began to send state reports during this drain: on an idle wireless
+    /// puck, or on a handle that was silent.
     pub linked_any: bool,
 }
 
@@ -357,6 +415,22 @@ impl Sc26Controller {
 
     pub(super) fn name(&self) -> String {
         sc26_hid::product_name(self.info.pid).to_owned()
+    }
+
+    /// Turns lizard mode off and reads the firmware attributes for a controller whose state
+    /// reports just began (synchronous mode). `None` when the handle opened a moment ago and
+    /// that was done then.
+    pub(super) fn probe_for_link(&mut self) -> Option<AttributesBuilder> {
+        if std::mem::take(&mut self.fresh_probe) {
+            return None;
+        }
+        let pid = self.info.pid;
+        let attributes = self
+            .device
+            .as_deref_mut()
+            .map(|device| init_and_probe(device, pid));
+        self.lizard_off |= attributes.is_some();
+        attributes
     }
 
     pub(super) fn sync_imu(&mut self, want: bool) -> bool {

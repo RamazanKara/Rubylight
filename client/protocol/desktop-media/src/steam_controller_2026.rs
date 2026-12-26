@@ -10,6 +10,10 @@
 //! maintains the BLE lizard/watchdog keep-alive, and yields/resumes cleanly under
 //! [`crate::usb_arbitration`].
 //!
+//! A controller counts as connected from its first state report and is released after three
+//! seconds without one, as in `jlobue10/moonlight-qt` (`steamcontrollerlink.cpp`, GPL-3.0) and
+//! `jlobue10/moonlight-android` (`SteamControllerUsb.java`, GPL-3.0).
+//!
 //! Bluetooth LE HID-over-GATT enumeration, `0x45`/`0x47` state handling, keep-alive, and reserved
 //! settings filtering follow `jlobue10/moonlight-qt` (`steamcontrollerlink.cpp`, GPL-3.0).
 //!
@@ -63,6 +67,17 @@ pub(crate) use mapping::{
 const RESCAN_INTERVAL: Duration = Duration::from_secs(1);
 /// How often a Bluetooth LE SC26 link refreshes lizard-off / IMU settings.
 const BLE_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(1);
+/// How long a controller may send no state report before it is released as if unplugged, over
+/// every connection. It is announced again with the next one.
+///
+/// The crate's test doubles send a state report only when a test queues one, so in tests the rule
+/// is off for a manager unless the test sets the time (`with_state_silence`): no test depends on
+/// how fast its machine is.
+const STATE_SILENCE: Duration = if cfg!(test) {
+    Duration::MAX
+} else {
+    Duration::from_millis(nightjar_policy::sc26_hid::STATE_SILENCE_TIMEOUT_MS as u64)
+};
 /// Upper bound on HID reports drained per tick so a flood never starves the event loop.
 const MAX_REPORTS_PER_TICK: usize = 32;
 /// Upper bound on buffered worker input reports if the UI/render loop stalls (lifecycle events are
@@ -70,8 +85,8 @@ const MAX_REPORTS_PER_TICK: usize = 32;
 const MAX_QUEUED_INPUT_EVENTS: usize = 128;
 /// Upper bound on queued haptic output writes so slow links never build an unbounded backlog.
 const MAX_QUEUED_HAPTIC_CMDS: usize = 32;
-/// Sentinel slot index for an open wireless puck receiver with no linked controller (or an
-/// over-capacity controller beyond `MAX_PADS`).
+/// Sentinel slot index for an open handle no controller reports on, such as a wireless puck
+/// receiver with no linked controller (or an over-capacity controller beyond `MAX_PADS`).
 const UNASSIGNED_SLOT: u8 = u8::MAX;
 
 fn macos_input_monitoring_notice() -> String {
@@ -79,6 +94,38 @@ fn macos_input_monitoring_notice() -> String {
         "Allow Nightjar in System Settings › Privacy & Security › Input Monitoring, then reopen Nightjar to use your Steam Controller.",
     )
     .to_owned()
+}
+
+/// For test doubles across the crate: `device` as the handle of a controller that is there, with
+/// the first of the state reports its firmware sends all the time waiting to be read. On a handle
+/// without one no controller counts as connected.
+#[cfg(test)]
+pub(crate) fn reporting_for_test(device: impl HidDevice) -> Box<dyn HidDevice> {
+    use nightjar_policy::sc26_hid::{INPUT_REPORT_ID, INPUT_REPORT_SIZE};
+
+    struct Reporting<D>(D, bool);
+    impl<D: HidDevice> HidDevice for Reporting<D> {
+        fn read_timeout(&mut self, buf: &mut [u8], timeout_ms: i32) -> Result<usize, String> {
+            if std::mem::replace(&mut self.1, true) {
+                return self.0.read_timeout(buf, timeout_ms);
+            }
+            // The state report of a controller nobody touches.
+            let len = INPUT_REPORT_SIZE.min(buf.len());
+            buf[..len].fill(0);
+            buf[0] = INPUT_REPORT_ID;
+            Ok(len)
+        }
+        fn write_output(&mut self, report: &[u8]) -> Result<usize, String> {
+            self.0.write_output(report)
+        }
+        fn send_feature_report(&mut self, report: &[u8]) -> Result<usize, String> {
+            self.0.send_feature_report(report)
+        }
+        fn get_feature_report(&mut self, buf: &mut [u8]) -> Result<usize, String> {
+            self.0.get_feature_report(buf)
+        }
+    }
+    Box::new(Reporting(device, false))
 }
 
 #[cfg(test)]

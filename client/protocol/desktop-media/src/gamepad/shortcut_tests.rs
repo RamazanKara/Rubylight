@@ -430,7 +430,9 @@ fn a_steam_controller_read_directly_follows_the_same_rules() {
             }]
         }
         fn open(&self, _path: &str) -> Result<Box<dyn HidDevice>, String> {
-            Ok(Box::new(Dev(Arc::clone(&self.0))))
+            Ok(crate::steam_controller_2026::reporting_for_test(Dev(
+                Arc::clone(&self.0),
+            )))
         }
     }
 

@@ -17,6 +17,7 @@ use nightjar_policy::sc26_hid::{
 use crate::gamepad_types::MAX_PADS;
 use crate::usb_arbitration::{self, PadIdentity, Registry};
 
+use super::controller::StateSilence;
 use super::hid::{
     HidBackend, HidDevice, HidDeviceInfo, OpenFailureTracker, select_sc26_interfaces,
 };
@@ -240,6 +241,10 @@ struct WorkerDevice {
     rumble: Option<Rumble>,
     /// The host sends `0x5504` haptics, so its standard rumble would be a second copy of them.
     steam_haptic_active: bool,
+    /// How long the controller has sent no state report.
+    silence: StateSilence,
+    /// Lizard mode was turned off on this handle and comes back when it closes.
+    lizard_off: bool,
 }
 
 impl WorkerDevice {
@@ -291,6 +296,26 @@ impl WorkerDevice {
         sc26_hid::is_sc26_puck(self.info.vid, self.info.pid)
     }
 
+    /// A controller began to send state reports on this handle: turns lizard mode off and reads
+    /// its firmware attributes for the arrival.
+    fn link(&mut self) -> AttributesBuilder {
+        self.linked = true;
+        self.lizard_off = true;
+        let pid = self.info.pid;
+        init_and_probe(self.device.as_mut(), pid)
+    }
+
+    /// The controller left: its puck said so, or it sent no state report for too long. The
+    /// handle stays open for the next one. A rumble ends by itself once it is not written again.
+    fn unlink(&mut self) {
+        self.linked = false;
+        self.imu_enabled = false;
+        self.rumble = None;
+        self.steam_haptic_active = false;
+        // A puck's controller left with its settings. One on its own handle may only be silent.
+        self.lizard_off &= !self.is_puck();
+    }
+
     fn sync_imu(&mut self, want: bool) {
         if !self.linked {
             self.imu_enabled = false;
@@ -307,7 +332,7 @@ impl WorkerDevice {
 
 impl Drop for WorkerDevice {
     fn drop(&mut self) {
-        if self.linked {
+        if self.lizard_off {
             restore_lizard_mode(self.device.as_mut());
         }
     }
@@ -328,6 +353,7 @@ impl Sc26Worker {
         epoch: u64,
         rescan_interval: Duration,
         ble_keepalive_interval: Duration,
+        state_silence: Duration,
         waker: Option<Sc26Waker>,
     ) -> Option<Self> {
         let shared = Arc::new(WorkerShared::default());
@@ -342,6 +368,7 @@ impl Sc26Worker {
                     epoch,
                     rescan_interval,
                     ble_keepalive_interval,
+                    state_silence,
                     worker_shared,
                 );
             }) {
@@ -461,12 +488,14 @@ struct InitialWorkerReports {
     initial_battery: Option<sc26_hid::BatteryReport>,
 }
 
+/// Reads what a handle has waiting as it opens. A controller is there (`linked`) when a state
+/// report is among it, over every connection: the system may list a handle nothing reports on.
 fn drain_initial_worker_reports(
     dev: &mut dyn HidDevice,
     is_puck: bool,
 ) -> Option<InitialWorkerReports> {
     let mut buf = [0u8; FEATURE_REPORT_SIZE];
-    let mut linked = !is_puck;
+    let mut linked = false;
     let mut initial_input = None;
     let mut initial_battery = None;
     for _ in 0..MAX_REPORTS_PER_TICK {
@@ -497,7 +526,7 @@ fn drain_initial_worker_reports(
         if let Some(decoded) = sc26_hid::decode_input_report(report) {
             linked = true;
             initial_input = Some(decoded);
-        } else if linked
+        } else if (linked || !is_puck)
             && len >= BATTERY_REPORT_SIZE
             && report[0] == BATTERY_REPORT_ID
             && let Some(battery) = sc26_hid::decode_battery_report(report)
@@ -564,6 +593,7 @@ impl DeviceActor {
         shared: Arc<WorkerShared>,
         epoch: u64,
         ble_keepalive_interval: Duration,
+        state_silence: Duration,
     ) -> Option<Self> {
         let info = dev.info.clone();
         let seen_generation = dev.seen_generation;
@@ -573,7 +603,14 @@ impl DeviceActor {
         match std::thread::Builder::new()
             .name("nightjar-sc26".into())
             .spawn(move || {
-                run_device_actor(dev, shared, thread_actor, epoch, ble_keepalive_interval);
+                run_device_actor(
+                    dev,
+                    shared,
+                    thread_actor,
+                    epoch,
+                    ble_keepalive_interval,
+                    state_silence,
+                );
             }) {
             Ok(thread) => Some(Self {
                 info,
@@ -662,6 +699,7 @@ fn run_device_actor(
     actor: Arc<ActorShared>,
     epoch: u64,
     ble_keepalive_interval: Duration,
+    state_silence: Duration,
 ) {
     let mut buf = [0u8; FEATURE_REPORT_SIZE];
     let path_arc: Arc<str> = Arc::from(dev.info.path.as_str());
@@ -748,6 +786,8 @@ fn run_device_actor(
         let read_started = Instant::now();
         let mut timed_out_fast = false;
         let mut disconnected = false;
+        let mut got_state = false;
+        let was_linked = dev.linked;
         for iter in 0..MAX_REPORTS_PER_TICK {
             let timeout_ms = match iter {
                 0 if dev.linked => blocking_ms,
@@ -772,10 +812,7 @@ fn run_device_actor(
                 Some(WirelessEvent::Disconnected) => {
                     if dev.is_puck() {
                         if dev.linked {
-                            dev.linked = false;
-                            dev.imu_enabled = false;
-                            dev.rumble = None;
-                            dev.steam_haptic_active = false;
+                            dev.unlink();
                             push_worker_event(
                                 &shared,
                                 WorkerEvent::Unlinked {
@@ -791,9 +828,7 @@ fn run_device_actor(
                 }
                 Some(WirelessEvent::Connected) => {
                     if dev.is_puck() && !dev.linked {
-                        dev.linked = true;
-                        let pid = dev.info.pid;
-                        let attributes = init_and_probe(dev.device.as_mut(), pid);
+                        let attributes = dev.link();
                         push_worker_event(
                             &shared,
                             WorkerEvent::Linked {
@@ -808,10 +843,12 @@ fn run_device_actor(
                 None => {}
             }
             if let Some(decoded) = sc26_hid::decode_input_report(report) {
-                if dev.is_puck() && !dev.linked {
-                    dev.linked = true;
-                    let pid = dev.info.pid;
-                    let attributes = init_and_probe(dev.device.as_mut(), pid);
+                got_state = true;
+                // The first state report is what says a controller is there, over every
+                // connection: a puck's handle is open without one, and so is a sleeping
+                // Bluetooth controller's.
+                if !dev.linked {
+                    let attributes = dev.link();
                     push_worker_event(
                         &shared,
                         WorkerEvent::Linked {
@@ -846,6 +883,31 @@ fn run_device_actor(
             }
         }
 
+        // After the reads, so that reports which waited during a slow write count. The time
+        // before a link that began in this pass is not the controller's silence.
+        if !disconnected
+            && dev.silence.poll(
+                got_state,
+                was_linked && dev.linked,
+                Instant::now(),
+                state_silence,
+            )
+        {
+            eprintln!(
+                "nightjar: SC26 {}: no state report for {} ms, released until the next one",
+                dev.info.path,
+                state_silence.as_millis()
+            );
+            dev.unlink();
+            push_worker_event(
+                &shared,
+                WorkerEvent::Unlinked {
+                    epoch,
+                    path: dev.info.path.clone(),
+                },
+            );
+        }
+
         if disconnected {
             let path = dev.info.path.clone();
             actor.self_disconnected.store(true, Ordering::Release);
@@ -874,6 +936,7 @@ fn run_sc26_worker(
     mut epoch: u64,
     rescan_interval: Duration,
     ble_keepalive_interval: Duration,
+    state_silence: Duration,
     shared: Arc<WorkerShared>,
 ) {
     let mut actors: Vec<DeviceActor> = Vec::new();
@@ -1204,12 +1267,15 @@ fn run_sc26_worker(
                     imu_enabled: false,
                     rumble: None,
                     steam_haptic_active: false,
+                    silence: StateSilence::new(Instant::now()),
+                    lizard_off: !is_puck || initial.linked,
                 };
                 let Some(actor) = DeviceActor::spawn(
                     worker_dev,
                     Arc::clone(&shared),
                     epoch,
                     ble_keepalive_interval,
+                    state_silence,
                 ) else {
                     continue;
                 };
@@ -1326,6 +1392,8 @@ mod outbox_tests {
             imu_enabled: false,
             rumble: None,
             steam_haptic_active: false,
+            silence: StateSilence::new(start),
+            lizard_off: true,
         };
         let on = sc26_hid::build_rumble_report(0x1234, 0xABCD).to_vec();
         let off = sc26_hid::build_rumble_report(0, 0).to_vec();

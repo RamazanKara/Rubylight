@@ -45,6 +45,8 @@ struct Entry {
     priority: i32,
     pid: usize,
     parent: usize,
+    handles: u32,
+    session: u32,
 }
 
 #[link(name = "ntdll")]
@@ -64,6 +66,8 @@ struct Listed {
     parent: u32,
     /// Creation time, 100 ns since 1601.
     created: u64,
+    /// The Windows session it runs in.
+    session: u32,
     name: String,
 }
 
@@ -129,6 +133,7 @@ fn parse(buffer: &[u64], length: usize) -> Vec<Listed> {
                 pid: entry.pid as u32,
                 parent: entry.parent as u32,
                 created: entry.created.max(0) as u64,
+                session: entry.session,
                 name: name(&entry, buffer, length),
             });
         }
@@ -171,25 +176,43 @@ pub(super) struct Listing {
 }
 
 impl Listing {
-    /// Every running process with its parent, start time and program name. `started` opens a
-    /// process for its creation time (0 when it may not be opened); it is asked only for a
-    /// process not yet known to be readable. `None` when Windows gives no list.
-    pub(super) fn processes(&mut self, started: impl Fn(u32) -> u64) -> Option<Vec<Process>> {
+    /// Every running process with its parent, start time and program name, or only those of one
+    /// Windows `session`. `started` opens a process for its creation time (0 when it may not be
+    /// opened); it is asked only for a listed process not yet known to be readable. `None` when
+    /// Windows gives no list.
+    pub(super) fn processes(
+        &mut self,
+        session: Option<u32>,
+        started: impl Fn(u32) -> u64,
+    ) -> Option<Vec<Process>> {
         let length = read(&mut self.buffer)?;
         let listed = parse(&self.buffer, length);
         if listed.is_empty() {
             return None;
         }
-        Some(self.resolve(listed, started))
+        Some(self.resolve(listed, session, started))
     }
 
-    fn resolve(&mut self, listed: Vec<Listed>, started: impl Fn(u32) -> u64) -> Vec<Process> {
+    fn resolve(
+        &mut self,
+        listed: Vec<Listed>,
+        session: Option<u32>,
+        started: impl Fn(u32) -> u64,
+    ) -> Vec<Process> {
         let mut live = HashSet::with_capacity(listed.len());
         let list = listed
             .into_iter()
-            .map(|listed| {
+            .filter_map(|listed| {
                 let key = (listed.pid, listed.created);
-                let started = if listed.created != 0 && self.readable.contains(&key) {
+                let readable = listed.created != 0 && self.readable.contains(&key);
+                if session.is_some_and(|session| session != listed.session) {
+                    // Left out, but still known to a list of every session.
+                    if readable {
+                        live.insert(key);
+                    }
+                    return None;
+                }
+                let started = if readable {
                     listed.created
                 } else {
                     started(listed.pid)
@@ -199,12 +222,12 @@ impl Listing {
                 if started != 0 && started == listed.created {
                     live.insert(key);
                 }
-                Process {
+                Some(Process {
                     pid: listed.pid,
                     parent: listed.parent,
                     started,
                     name: listed.name,
-                }
+                })
             })
             .collect();
         // Processes that are gone are forgotten with the list they are missing from.
@@ -223,6 +246,7 @@ mod tests {
             pid,
             parent: 4,
             created,
+            session: 1,
             name: format!("{pid}.exe"),
         }
     }
@@ -239,6 +263,7 @@ mod tests {
         };
         let first = listing.resolve(
             vec![listed(10, 100), listed(20, 200), listed(30, 300)],
+            None,
             started,
         );
         assert_eq!(
@@ -250,6 +275,7 @@ mod tests {
         // The same processes again: only the unreadable one is tried.
         let again = listing.resolve(
             vec![listed(10, 100), listed(20, 200), listed(30, 300)],
+            None,
             started,
         );
         assert_eq!(
@@ -260,7 +286,7 @@ mod tests {
 
         // 20 exited and its ID went to a new process: that one is opened.
         times.borrow_mut().insert(20, 250);
-        let reused = listing.resolve(vec![listed(10, 100), listed(20, 250)], started);
+        let reused = listing.resolve(vec![listed(10, 100), listed(20, 250)], None, started);
         assert_eq!(
             reused
                 .iter()
@@ -271,9 +297,9 @@ mod tests {
         assert_eq!(std::mem::take(&mut *opened.borrow_mut()), [20]);
 
         // 10 was missing from a list: it is not taken for readable from an older one.
-        listing.resolve(vec![listed(20, 250)], started);
+        listing.resolve(vec![listed(20, 250)], None, started);
         opened.borrow_mut().clear();
-        listing.resolve(vec![listed(10, 100), listed(20, 250)], started);
+        listing.resolve(vec![listed(10, 100), listed(20, 250)], None, started);
         assert_eq!(std::mem::take(&mut *opened.borrow_mut()), [10]);
     }
 
@@ -286,10 +312,35 @@ mod tests {
             *opened.borrow_mut() += 1;
             999
         };
-        let list = listing.resolve(vec![listed(10, 100)], started);
+        let list = listing.resolve(vec![listed(10, 100)], None, started);
         assert_eq!(list[0].started, 999);
-        listing.resolve(vec![listed(10, 100)], started);
+        listing.resolve(vec![listed(10, 100)], None, started);
         assert_eq!(*opened.borrow(), 2);
+    }
+
+    #[test]
+    fn a_list_of_one_session_leaves_the_others_out_and_opens_none_of_them() {
+        let elsewhere = |pid, created| Listed {
+            session: 2,
+            ..listed(pid, created)
+        };
+        // The same game, started by two people signed in to this PC.
+        let both = || vec![listed(10, 100), elsewhere(20, 200)];
+        let mut listing = Listing::default();
+        let opened = RefCell::new(vec![]);
+        let started = |pid: u32| {
+            opened.borrow_mut().push(pid);
+            u64::from(pid) * 10
+        };
+        let mine = listing.resolve(both(), Some(1), started);
+        assert_eq!(mine.iter().map(|p| p.pid).collect::<Vec<_>>(), [10]);
+        assert_eq!(std::mem::take(&mut *opened.borrow_mut()), [10]);
+        // Between two lists of everything, one of a session makes nothing be opened again.
+        assert_eq!(listing.resolve(both(), None, started).len(), 2);
+        listing.resolve(both(), Some(1), started);
+        opened.borrow_mut().clear();
+        listing.resolve(both(), None, started);
+        assert!(opened.borrow().is_empty());
     }
 
     /// Lay out entries as Windows does: each followed by its name, the last with `next` 0.
@@ -323,6 +374,8 @@ mod tests {
                     priority: 8,
                     pid: *pid,
                     parent: *parent,
+                    handles: 7,
+                    session: 3,
                 });
             }
             at += next;
@@ -345,12 +398,14 @@ mod tests {
                     pid: 4,
                     parent: 0,
                     created: 10,
+                    session: 3,
                     name: "System".into()
                 },
                 Listed {
                     pid: 1234,
                     parent: 4,
                     created: 20,
+                    session: 3,
                     name: "spiel.exe".into()
                 },
             ]
@@ -388,7 +443,7 @@ mod tests {
         let me = std::process::id();
         let mut listing = Listing::default();
         let kernel = listing
-            .processes(crate::process::creation_time)
+            .processes(None, crate::process::creation_time)
             .expect("the kernel lists processes");
         let snapshot = crate::process::snapshot_processes().unwrap();
         let mine = kernel.iter().find(|p| p.pid == me).unwrap();
@@ -416,7 +471,7 @@ mod tests {
         // The second list opens this process no more.
         let opened = RefCell::new(vec![]);
         let again = listing
-            .processes(|pid| {
+            .processes(None, |pid| {
                 opened.borrow_mut().push(pid);
                 crate::process::creation_time(pid)
             })

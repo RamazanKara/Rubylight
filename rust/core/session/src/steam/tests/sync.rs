@@ -376,7 +376,12 @@ fn the_paths_an_update_asks_for_are_the_ones_listed_before_it() {
         "C:\\Games\\Portal",
         std::time::Duration::from_secs(15),
     );
-    let images = |pid| (pid == 3).then(|| "c:\\games\\portal\\portal.exe".to_owned());
+    let images = |pid| {
+        Some(match pid {
+            3 => "c:\\games\\portal\\portal.exe".to_owned(),
+            _ => "c:\\windows\\other.exe".to_owned(),
+        })
+    };
     let rounds = [
         vec![
             process(1, 0, 10, "explorer.exe"),
@@ -652,4 +657,109 @@ fn the_installers_in_a_games_folder_are_not_the_game() {
         Tracked::Running
     );
     assert_eq!(tracker.update(&[], |_| None), Tracked::Exited);
+}
+
+/// A running program named after its id, which also is its start time.
+fn started(pid: u32, parent: u32) -> Process {
+    Process {
+        pid,
+        parent,
+        started: u64::from(pid),
+        name: format!("{pid}.exe"),
+    }
+}
+#[test]
+fn a_game_whose_path_could_not_be_read_at_first_is_found_later() {
+    let mut tracker = Tracker::new(&[], r"C:\Games\Sample", std::time::Duration::from_secs(60));
+    let now = [started(10, 1), started(20, 1)];
+    // 20 never shows its path.
+    let mut asked = vec![];
+    assert_eq!(tracker.update(&now, |_| None), Tracked::Waiting);
+    assert_eq!(tracker.unchecked(&now), [10, 20]);
+    let game = |pid| (pid == 10).then(|| r"C:\Games\Sample\game.exe".to_owned());
+    assert_eq!(tracker.update(&now, game), Tracked::Running);
+    assert_eq!(tracker.tracked.keys().copied().collect::<Vec<_>>(), [10]);
+    // Its tries grow rarer: an hour of looks costs a handful of reads.
+    for look in 0..3600 {
+        asked.extend(tracker.unchecked(&now).iter().map(|pid| (look, *pid)));
+        tracker.update(&now, |_| None);
+    }
+    assert!(asked.iter().all(|(_, pid)| *pid == 20), "{asked:?}");
+    assert!((3..=12).contains(&asked.len()), "{asked:?}");
+}
+#[test]
+fn programs_that_ended_are_forgotten_while_the_game_runs() {
+    let mut tracker = Tracker::new(&[], r"C:\Games\Sample", std::time::Duration::from_secs(60));
+    let path = |pid| match pid {
+        10 => Some(r"C:\Games\Sample\game.exe".to_owned()),
+        pid if pid % 2 == 0 => Some(r"C:\Windows\other.exe".to_owned()),
+        _ => None,
+    };
+    for look in 0..2000 {
+        let passing = 100 + look * 3;
+        let now = [
+            started(10, 1),
+            started(passing, 1),
+            started(passing + 1, 1),
+            started(passing + 2, 1),
+        ];
+        assert_eq!(tracker.update(&now, path), Tracked::Running);
+        assert!(tracker.checked.len() <= now.len(), "look {look}");
+    }
+}
+#[test]
+fn a_rom_is_its_emulator_and_what_that_starts_never_the_programs_beside_it() {
+    let mut tracker = Tracker::new(&[started(5, 1)], "", std::time::Duration::from_secs(60))
+        .with_exit_grace(std::time::Duration::ZERO);
+    tracker.seed(10, 10, r"D:\Tools\Emulator\emulator.exe");
+    // 11 is the emulator's own; 20 was opened by somebody from the same folder.
+    let image = |_| Some(r"D:\Tools\Emulator\any.exe".to_owned());
+    let now = [
+        started(5, 1),
+        started(10, 1),
+        started(11, 10),
+        started(20, 1),
+    ];
+    assert_eq!(tracker.update(&now, image), Tracked::Running);
+    assert_eq!(
+        tracker.tracked.keys().copied().collect::<Vec<_>>(),
+        [10, 11]
+    );
+    // The program beside it does not keep the ROM running.
+    let left = [started(5, 1), started(20, 1)];
+    assert_eq!(tracker.update(&left, image), Tracked::Exited);
+}
+#[test]
+fn an_emulator_that_hands_over_and_ends_between_two_looks_still_runs() {
+    let new = || {
+        let mut tracker = Tracker::new(&[], "", std::time::Duration::from_secs(60))
+            .with_exit_grace(std::time::Duration::ZERO);
+        tracker.seed(10, 10, r"D:\Emulator\starter.exe");
+        tracker
+    };
+    let mut tracker = new();
+    // The starter was gone before the first look; 21 is what its program started.
+    let now = [started(20, 10), started(21, 20), started(30, 1)];
+    assert_eq!(tracker.update(&now, |_| None), Tracked::Running);
+    assert_eq!(
+        tracker.tracked.keys().copied().collect::<Vec<_>>(),
+        [20, 21]
+    );
+    assert_eq!(tracker.update(&[started(30, 1)], |_| None), Tracked::Exited);
+
+    // The starter's id went to another program at 15: what started after that is not the
+    // starter's, nor is anything while that program's own start cannot be read.
+    for (heir, expected) in [(15, vec![12]), (0, vec![])] {
+        let mut tracker = new();
+        let heir = Process {
+            started: heir,
+            ..started(10, 1)
+        };
+        let now = [heir, started(12, 10), started(20, 10)];
+        tracker.update(&now, |_| None);
+        assert_eq!(
+            tracker.tracked.keys().copied().collect::<Vec<_>>(),
+            expected
+        );
+    }
 }

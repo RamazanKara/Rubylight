@@ -214,7 +214,8 @@ fn alive(watched: &Watched, started: u64, listed: impl FnOnce() -> bool) -> bool
 
 /// Whether `process` is verifiably the recorded process itself: its id still has the
 /// creation time recorded with it. Unlike [`still_running`], a process that cannot be opened is
-/// not taken for it: adoption lets a client quit that process, so only a certain identity counts.
+/// not taken for it: adoption lets a client quit that process, so only a certain identity counts,
+/// and never a game in another person's Windows session.
 fn process_verified_running(process: &Watched) -> bool {
     #[cfg(test)]
     {
@@ -223,7 +224,10 @@ fn process_verified_running(process: &Watched) -> bool {
     #[cfg(not(test))]
     {
         use butterpollo_win_io::process;
-        process.started != 0 && process::creation_time(process.pid) == process.started
+        process.started != 0
+            && process::creation_time(process.pid) == process.started
+            && process::process_session(process.pid)
+                .is_ok_and(|session| process::current_session().is_ok_and(|own| own == session))
     }
 }
 

@@ -573,7 +573,7 @@ fn launched_programs_do_not_receive_sw_hide_startup_info() {
         "RUBYLIGHT_TEST_STARTUP_PROBE_OUT".to_owned(),
         lib_out.to_string_lossy().into_owned(),
     )]);
-    let pid = crate::library::launch(
+    let launched = crate::library::launch(
         &butterpollo_session::library::Launch::Program {
             program: exe.to_string_lossy().into_owned(),
             arguments: probe_args.into(),
@@ -583,7 +583,7 @@ fn launched_programs_do_not_receive_sw_hide_startup_info() {
         &env,
     )
     .unwrap();
-    assert_ne!(pid, 0);
+    assert_ne!(launched.started(), 0);
     let (has_show, _show_val, visible) = wait_probe(&lib_out);
     assert!(
         !has_show && visible,

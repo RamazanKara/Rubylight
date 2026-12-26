@@ -1,5 +1,5 @@
 //! Which process tree is the game Steam launched.
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 /// A process as the Steam tracker sees it.
 #[derive(Clone, Debug)]
@@ -29,7 +29,11 @@ pub struct Tracker {
     deadline: std::time::Instant,
     /// pid → creation time.
     pub tracked: BTreeMap<u32, u64>,
-    checked: BTreeSet<(u32, u64)>,
+    /// The running processes whose program was looked at. A number is the look at which its path
+    /// could not be read for the first time.
+    pub(super) checked: HashMap<(u32, u64), Option<u32>>,
+    /// How often [`Self::update`] ran.
+    looks: u32,
     seen: bool,
     /// Since when no tracked process is left, and how long that may last:
     /// a game that restarts itself through Steam has none for a moment.
@@ -137,14 +141,16 @@ const INSTALLERS: &[&str] = &[
     "redists",
 ];
 impl Tracker {
-    /// `before` is the process list taken just before the launch.
+    /// `before` is the process list taken just before the launch. Without an `install_dir` only
+    /// what is seeded counts, and what that starts.
     pub fn new(before: &[Process], install_dir: &str, wait: std::time::Duration) -> Self {
         Self {
             baseline: before.iter().map(|p| (p.pid, p.started)).collect(),
             install_dir: normalized(install_dir),
             deadline: std::time::Instant::now() + wait,
             tracked: BTreeMap::new(),
-            checked: BTreeSet::new(),
+            checked: HashMap::new(),
+            looks: 0,
             seen: false,
             empty_since: None,
             grace: std::time::Duration::from_secs(10),
@@ -167,24 +173,57 @@ impl Tracker {
         self.tracked.insert(pid, started);
     }
     /// The processes in `now` whose program path the next [`Self::update`]
-    /// may ask for: new ones that are not Steam's and not looked at yet. A
-    /// caller reads their paths before it takes whatever guards the tracker.
+    /// asks for. A caller reads their paths before it takes whatever guards
+    /// the tracker.
     pub fn unchecked(&self, now: &[Process]) -> Vec<u32> {
         now.iter()
-            .filter(|process| {
-                if process.pid == 0 || process.started == 0 {
-                    return false;
-                }
-                self.tracked.get(&process.pid) != Some(&process.started)
-                    && self.baseline.get(&process.pid) != Some(&process.started)
-                    && !self.checked.contains(&(process.pid, process.started))
-                    && !ignored(&process.name)
-            })
+            .filter(|process| self.asks(process))
             .map(|process| process.pid)
             .collect()
     }
+    /// Whether the path of `process` is wanted: once, or until it can be read. The tries grow
+    /// rarer: one failed read must not hide a game for good, and a program that never shows
+    /// its path must not cost one every second.
+    fn asks(&self, process: &Process) -> bool {
+        let due = match self.checked.get(&(process.pid, process.started)) {
+            None => true,
+            Some(None) => false,
+            Some(Some(missed)) => (self.looks - missed).is_power_of_two(),
+        };
+        due && self.may_be_new(process)
+    }
+    /// Whether `process` started after the launch, is not followed yet and is no store client.
+    fn may_be_new(&self, process: &Process) -> bool {
+        process.pid != 0
+            && process.started != 0
+            && self.tracked.get(&process.pid) != Some(&process.started)
+            && self.baseline.get(&process.pid) != Some(&process.started)
+            && !ignored(&process.name)
+    }
+    /// Whether the program at `path` belongs to the game's folder.
+    fn inside(&self, path: &str) -> bool {
+        let path = normalized(path);
+        let separator = if self.install_dir.starts_with('/') {
+            '/'
+        } else {
+            '\\'
+        };
+        !self.install_dir.is_empty()
+            && path
+                .strip_prefix(&self.install_dir)
+                .and_then(|tail| tail.strip_prefix(separator))
+                .is_some_and(|tail| {
+                    !tail.is_empty()
+                        && !tail.split(separator).any(|folder| {
+                            folder == ".."
+                                || INSTALLERS
+                                    .iter()
+                                    .any(|skip| folder.eq_ignore_ascii_case(skip))
+                        })
+                })
+    }
     /// Update from the current process list; `image` gives a process's full
-    /// program path (asked once per new process).
+    /// program path, for the processes [`Self::unchecked`] names.
     pub fn update(
         &mut self,
         now: &[Process],
@@ -195,57 +234,60 @@ impl Tracker {
             .filter(|p| p.pid != 0 && p.started != 0)
             .map(|p| (p.pid, p.started))
             .collect();
-        self.tracked
-            .retain(|pid, started| alive.get(pid) == Some(started));
+        let mut ended = BTreeMap::new();
+        self.tracked.retain(|&pid, &mut started| {
+            let runs = alive.get(&pid) == Some(&started);
+            if !runs {
+                ended.insert(pid, started);
+            }
+            runs
+        });
+        self.checked
+            .retain(|(pid, started), _| alive.get(pid) == Some(started));
+        for process in now {
+            if !self.asks(process) {
+                continue;
+            }
+            let key = (process.pid, process.started);
+            if let Some(path) = image(process.pid) {
+                self.checked.insert(key, None);
+                if self.inside(&path) {
+                    self.tracked.insert(process.pid, process.started);
+                }
+            } else {
+                self.checked.entry(key).or_insert(Some(self.looks));
+            }
+        }
+        self.looks += 1;
+        // Without a folder to find it in, the program a starter handed over to between two looks
+        // is known by that starter alone. An id that went to another process since proves only
+        // the children older than that process.
+        let handed_over = |process: &Process| {
+            self.install_dir.is_empty()
+                && ended
+                    .get(&process.parent)
+                    .is_some_and(|&parent| process.started >= parent)
+                && now
+                    .iter()
+                    .find(|p| p.pid == process.parent)
+                    .is_none_or(|heir| process.started < heir.started)
+        };
         loop {
-            let mut added = false;
+            let mut added = vec![];
             for process in now {
-                if process.pid == 0 || process.started == 0 {
-                    continue;
-                }
-                let key = (process.pid, process.started);
-                if self.tracked.contains_key(&process.pid)
-                    || self.baseline.get(&process.pid) == Some(&process.started)
-                    || ignored(&process.name)
-                {
-                    continue;
-                }
                 let child = self
                     .tracked
                     .get(&process.parent)
-                    .is_some_and(|&parent_started| process.started >= parent_started);
-                let inside = !child && !self.checked.contains(&key) && {
-                    self.checked.insert(key);
-                    image(process.pid).is_some_and(|path| {
-                        let path = normalized(&path);
-                        let separator = if self.install_dir.starts_with('/') {
-                            '/'
-                        } else {
-                            '\\'
-                        };
-                        !self.install_dir.is_empty()
-                            && path
-                                .strip_prefix(&self.install_dir)
-                                .and_then(|tail| tail.strip_prefix(separator))
-                                .is_some_and(|tail| {
-                                    !tail.is_empty()
-                                        && !tail.split(separator).any(|folder| {
-                                            folder == ".."
-                                                || INSTALLERS
-                                                    .iter()
-                                                    .any(|skip| folder.eq_ignore_ascii_case(skip))
-                                        })
-                                })
-                    })
-                };
-                if child || inside {
-                    self.tracked.insert(process.pid, process.started);
-                    added = true;
+                    .is_some_and(|&parent| process.started >= parent)
+                    || handed_over(process);
+                if child && self.may_be_new(process) {
+                    added.push((process.pid, process.started));
                 }
             }
-            if !added {
+            if added.is_empty() {
                 break;
             }
+            self.tracked.extend(added);
         }
         if !self.tracked.is_empty() {
             self.seen = true;

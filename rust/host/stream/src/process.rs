@@ -144,25 +144,11 @@ pub struct RunningApp {
     focus: Option<Focus>,
 }
 /// The processes of this host's user session, among which a running app's
-/// game processes are found. Listing them takes milliseconds: list them
-/// before locking `current_app`, which console and launch requests wait on.
-pub fn session_processes() -> Result<Vec<butterpollo_session::steam::Process>> {
-    #[cfg(target_os = "linux")]
-    {
-        // The Linux process list already checked the uid. Avoid a second stat of every pid.
-        butterpollo_win_io::process::session_processes()
-    }
-    #[cfg(windows)]
-    {
-        let session = butterpollo_win_io::process::current_session()?;
-        let mut processes = butterpollo_win_io::process::processes()?;
-        // A launcher may report the same executable in several signed-in
-        // sessions. Game ownership never crosses this host's user session.
-        processes
-            .retain(|p| butterpollo_win_io::process::process_session(p.pid).ok() == Some(session));
-        Ok(processes)
-    }
-}
+/// game processes are found: a launcher may run the same program for several
+/// people signed in, and game ownership never crosses this session. Listing
+/// them takes milliseconds: list them before locking `current_app`, which
+/// console and launch requests wait on.
+pub use butterpollo_win_io::process::session_processes;
 impl RunningApp {
     /// Take the place of the placeholder a launch before sign-in left, as the same
     /// session: its generation, and the display the game's stream is on.
@@ -615,12 +601,20 @@ impl RunningApp {
                 .as_deref()
                 .or_else(|| running.marker.is_some().then_some(""))
         };
+        // A ROM's folder is its emulator's, which may hold any other program too: only the
+        // emulator started here and what that starts are the game.
+        #[cfg(windows)]
+        let folder = folder.map(|folder| {
+            let rom = butterpollo_session::library::Source::Rom.key();
+            let source = app.extra.get("launcher-source");
+            if source.and_then(serde_json::Value::as_str) == Some(rom) {
+                ""
+            } else {
+                folder
+            }
+        });
         if let Some(folder) = folder {
-            #[cfg(target_os = "linux")]
-            let before = session_processes();
-            #[cfg(windows)]
-            let before = butterpollo_win_io::process::processes();
-            match before {
+            match session_processes() {
                 Ok(before) => {
                     running.steam = Some(
                         butterpollo_session::steam::Tracker::new(
@@ -736,7 +730,7 @@ impl RunningApp {
             }
             #[cfg(windows)]
             {
-                let pid = butterpollo_win_io::library::launch(
+                let started = butterpollo_win_io::library::launch(
                     &action,
                     directory(&running.working),
                     app_bool(app, "elevated", false),
@@ -746,8 +740,7 @@ impl RunningApp {
                     && focus::watches_program(program)
                     && let Some(tracker) = running.steam.as_mut()
                 {
-                    let started = butterpollo_win_io::process::creation_time(pid);
-                    tracker.seed(pid, started, program);
+                    tracker.seed(started.pid, started.started(), program);
                 }
             }
         } else if !app.cmd.is_empty() {

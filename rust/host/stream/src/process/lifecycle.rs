@@ -1,12 +1,12 @@
 //! Running application exit polling, game-settings process watching, menu undo, and teardown.
 
-use super::RunningApp;
 use super::commands::{MenuRun, directory, expand};
 use super::focus::{
     ExitAction, ProcessLookup, ProcessScan, SETTINGS_WATCH, exit_action, watches_program,
 };
+use super::{RunningApp, session_processes};
 use anyhow::Result;
-use butterpollo_session::{session::session_return::Owner, state::App};
+use butterpollo_session::{session::session_return::Owner, state::App, steam::Tracked};
 use butterpollo_win_io::process::Process;
 use std::{collections::HashMap, time::Duration};
 
@@ -165,7 +165,26 @@ impl RunningApp {
     pub fn leave_foreign_running(&mut self) {
         self.keep_foreign = true;
     }
+    /// A store starts its game itself: one that appeared since the last look, up to a second
+    /// ago, is closed with the app too. An app that ended by itself closes nothing new.
+    fn look_for_game(&mut self) {
+        if self.steam.is_none() || self.keep_foreign {
+            return;
+        }
+        match session_processes() {
+            Ok(processes) => {
+                let scan = self
+                    .unlooked(&processes)
+                    .read(processes, butterpollo_win_io::process::image_path);
+                self.track(&scan);
+            }
+            Err(error) => {
+                tracing::warn!(%error, "a game that has just started may stay open");
+            }
+        }
+    }
     pub fn stop(&mut self) {
+        self.look_for_game();
         // What runs now is what the files wait for, should it outlive the stop below.
         self.watch_game();
         self.state_events.take();
@@ -179,7 +198,17 @@ impl RunningApp {
         if self.child.as_ref().is_some_and(Process::is_gamescope) {
             self.steam = None;
         }
-        if let Some(tracker) = self.steam.take() {
+        if let Some(mut tracker) = self.steam.take() {
+            // A seed may come from outside the session-filtered scan.
+            let own = butterpollo_win_io::process::current_session();
+            tracker.tracked.retain(|&pid, _| {
+                own.as_ref().is_ok_and(|session| {
+                    butterpollo_win_io::process::process_session(pid)
+                        .as_ref()
+                        .ok()
+                        == Some(session)
+                })
+            });
             butterpollo_win_io::process::stop_processes(&tracker.tracked, self.exit_timeout);
         }
         let foreign = std::mem::take(&mut self.foreign);
@@ -398,6 +427,19 @@ impl RunningApp {
         self.exited_after_watch(scan)
     }
 
+    /// Follow the store's game in `scan`; none for an app without one.
+    fn track(&mut self, scan: &ProcessScan) -> Option<Tracked> {
+        let tracker = self.steam.as_mut()?;
+        #[cfg(target_os = "linux")]
+        for process in &scan.processes {
+            if scan.marked.contains(&process.pid) {
+                tracker.seed(process.pid, process.started, &process.name);
+            }
+        }
+        // Every path the tracker asks for was read with the scan.
+        let path = |pid| scan.paths.get(&pid).cloned().flatten();
+        Some(tracker.update(&scan.processes, path))
+    }
     fn exited_after_watch(&mut self, scan: Option<&ProcessScan>) -> Result<bool> {
         #[cfg(target_os = "linux")]
         if let Some(child) = self.child.as_ref().filter(|child| child.is_gamescope())
@@ -408,24 +450,13 @@ impl RunningApp {
         if let Some(launch) = &self.playnite {
             return Ok(launch.finished());
         }
-        if let Some(tracker) = &mut self.steam {
-            use butterpollo_session::steam::Tracked;
+        if self.steam.is_some() {
             let Some(scan) = scan.filter(|_| self.steam_check.elapsed() >= Duration::from_secs(1))
             else {
                 return Ok(false);
             };
             self.steam_check = std::time::Instant::now();
-            #[cfg(target_os = "linux")]
-            if !scan.marked.is_empty() {
-                for process in &scan.processes {
-                    if scan.marked.contains(&process.pid) {
-                        tracker.seed(process.pid, process.started, &process.name);
-                    }
-                }
-            }
-            // Every path the tracker asks for was read with the scan.
-            let path = |pid| scan.paths.get(&pid).cloned().flatten();
-            match tracker.update(&scan.processes, path) {
+            match self.track(scan).unwrap_or(Tracked::Waiting) {
                 Tracked::Waiting => return Ok(false),
                 Tracked::Running => {
                     self.game_seen = true;

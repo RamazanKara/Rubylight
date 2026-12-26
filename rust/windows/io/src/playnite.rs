@@ -59,12 +59,7 @@ fn in_session(
 }
 /// Processes in the streaming user's session, including games handed off
 /// to a store client rather than started as Playnite children.
-pub fn session_processes() -> Result<Vec<butterpollo_session::steam::Process>> {
-    // SAFETY: GetCurrentProcessId takes no arguments and cannot fail.
-    let current =
-        session(unsafe { GetCurrentProcessId() }).context("reading the host's Windows session")?;
-    Ok(in_session(crate::process::processes()?, current, session))
-}
+pub use crate::process::session_processes;
 /// The running Playnite process (id and program), if any.
 pub fn running() -> Option<(u32, PathBuf)> {
     // SAFETY: GetCurrentProcessId takes no arguments and cannot fail.

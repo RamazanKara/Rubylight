@@ -687,7 +687,7 @@ pub fn launch(
     directory: Option<&Path>,
     elevated: bool,
     environment: &std::collections::BTreeMap<String, String>,
-) -> Result<u32> {
+) -> Result<crate::process::Process> {
     use crate::process::{Process, Target, quote};
     let (program, arguments) = match action {
         Launch::Uri { uri } => {
@@ -723,7 +723,7 @@ pub fn launch(
     // Windows override the child's first `ShowWindow()` call, leaving Qt
     // emulators (such as Eden) and standalone games running with audio but no
     // visible window.
-    let process = Process::spawn_command(
+    Process::spawn_command(
         &program,
         &line,
         directory,
@@ -731,8 +731,7 @@ pub fn launch(
         environment,
         false,
         true,
-    )?;
-    Ok(process.pid)
+    )
 }
 
 #[cfg(test)]

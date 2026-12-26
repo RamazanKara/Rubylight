@@ -1,0 +1,1 @@
+- **Desktop keeps its pause and resume commands.** When you opened Desktop at the Windows sign-in screen and signed in from there, commands set for pausing and resuming did not run until the next start.

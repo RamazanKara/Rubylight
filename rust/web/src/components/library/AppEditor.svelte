@@ -46,6 +46,7 @@
     status,
     reordering = false,
     onsaved,
+    onconflict,
     onmove,
     ondeleted,
     onstatus,
@@ -58,6 +59,7 @@
     /** An order change from the grid is still being saved. */
     reordering?: boolean;
     onsaved: (uuid: string, created: boolean) => Promise<void>;
+    onconflict?: (uuid: string) => Promise<string | undefined>;
     onmove: (uuid: string, delta: -1 | 1) => Promise<void>;
     ondeleted: (uuid: string) => void;
     onstatus: () => void;
@@ -176,9 +178,7 @@
     try {
       const result = await saveApp(record, async () => {
         outdated = true;
-        await onsaved(String(record.uuid), false);
-        await tick();
-        return app?.revision;
+        return onconflict?.(String(record.uuid));
       });
       if (!result) return;
       const id = record.uuid ?? result.uuid;

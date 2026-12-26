@@ -41,7 +41,7 @@ async function onPhone(page) {
 }
 
 async function fixture(t, intercept = async () => false) {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1440, height: 900 } });
   page.setDefaultTimeout(10000);
   const errors = [], writes = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -794,6 +794,31 @@ test('API tokens can select every offered permission beyond 64 paths, clear and 
   assert.equal(await page.title(), 'API tokens · Rubylight');
   assert.equal(await page.locator('vite-error-overlay').count(), 0);
   assert.deepEqual(consoleErrors, []);
+});
+
+test('deletion during a conflict refresh keeps the draft for the next save', async t => {
+  let saves = 0;
+  const { page } = await fixture(t, async (route, url, request) => {
+    if (url.pathname !== '/api/apps') return false;
+    if (request.method() === 'GET') {
+      await route.fulfill({ json: { apps: saves ? [] : [{ uuid: 'one', name: 'One', revision: 'r1' }] } });
+    } else {
+      const reason = ++saves === 1 ? 'changed' : 'deleted';
+      await route.fulfill({ status: 409, json: { status: false, error: 'Changed elsewhere', reason } });
+    }
+    return true;
+  });
+  await page.goto(base + '/library/one');
+  const name = page.getByLabel('Name', { exact: true });
+  await name.fill('Keep this draft');
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  await save.click();
+  await page.getByText(/Saving the app failed/).first().waitFor();
+  assert.equal(await name.count(), 1, 'the conflict refresh must leave the editor mounted');
+  assert.equal(await name.inputValue(), 'Keep this draft');
+  await save.click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Add it again' }).waitFor();
+  assert.equal(saves, 2);
 });
 
 test('deleting an app with unsaved edits returns to the library without a second question', async t => {

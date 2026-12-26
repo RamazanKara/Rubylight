@@ -135,7 +135,9 @@ fn for_cpu(config: &Config) -> bool {
 pub enum Capture {
     Driver(Box<driver::Session>),
     Compositor(Box<compositor::Session>),
-    Waiting(Option<Box<GpuImage>>),
+    /// One black picture until the app has a window, which opens as another capture. The signal is
+    /// never set: with it the host waits, where it would poll a capture that has none.
+    Waiting(Option<Box<GpuImage>>, crate::timing::Signal),
     /// Holds nothing: the place of a lost capture while a new one is made.
     Closed,
 }
@@ -171,7 +173,7 @@ impl Capture {
     pub fn backend(&self) -> &'static str {
         match self {
             Self::Driver(_) => "idd-push",
-            Self::Compositor(_) | Self::Waiting(_) => "wgc",
+            Self::Compositor(_) | Self::Waiting(..) => "wgc",
             Self::Closed => "closed",
         }
     }
@@ -188,7 +190,8 @@ impl Capture {
         match self {
             Self::Driver(session) => Some(session.signal()),
             Self::Compositor(session) => Some(session.signal()),
-            Self::Closed | Self::Waiting(_) => None,
+            Self::Waiting(_, never) => Some(never),
+            Self::Closed => None,
         }
     }
     /// Both captures announce every picture, so nothing is polled.
@@ -254,11 +257,11 @@ impl Capture {
                 config.get("adapter_name", ""),
                 config.get("adapter_pnp_id", ""),
             )?;
-            return Ok(Self::Waiting(Some(Box::new(GpuImage::new(
-                device,
-                Picture::blank(),
-                Pixel::Bgra8,
-            )))));
+            let blank = GpuImage::new(device, Picture::blank(), Pixel::Bgra8);
+            return Ok(Self::Waiting(
+                Some(Box::new(blank)),
+                crate::timing::Signal::new()?,
+            ));
         }
         compositor::Session::open(name, hdr, config)
             .map(|session| Self::Compositor(Box::new(session)))
@@ -317,7 +320,7 @@ impl Capture {
         let image = match self {
             Self::Driver(session) => session.take(origin),
             Self::Compositor(session) => session.take(origin),
-            Self::Waiting(first) => Ok(first.take().map(|mut frame| {
+            Self::Waiting(first, _) => Ok(first.take().map(|mut frame| {
                 frame.origin = origin;
                 *frame
             })),
@@ -338,4 +341,22 @@ impl Capture {
 fn instant(ns: u64, now: Instant) -> Option<Instant> {
     let age = rubylight_linux_wlcapture::monotonic_ns().checked_sub(ns)?;
     (ns != 0 && age < 2_000_000_000).then(|| now.checked_sub(Duration::from_nanos(age)))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_app_without_a_window_is_not_polled_for_pictures() {
+        let mut waiting = Capture::Waiting(None, crate::timing::Signal::new().unwrap());
+        assert!(waiting.next_gpu(1).unwrap().is_none());
+        // Only a capture without a signal is asked every millisecond.
+        assert!(waiting.frame_signal().is_some());
+        let timer = crate::timing::Timer::new().unwrap();
+        let wait = waiting.wait_interval(Duration::ZERO, Duration::from_micros(500));
+        let begun = Instant::now();
+        waiting.wait_until(&timer, begun + wait).unwrap();
+        assert!(begun.elapsed() >= Duration::from_millis(10));
+    }
 }

@@ -191,6 +191,21 @@ test("the host's messages are found by their sentence, with their values, only i
   }
 });
 
+test('a game named like a launcher keeps its name in a translated console', async (t) => {
+  const { api } = await server.ssrLoadModule('/src/lib/api.ts');
+  const real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; inEnglish(); });
+  const names = ['Game folders', 'ROM folders', 'Microsoft Store and Xbox'];
+  i18n.useLanguage('de', { texts: Object.fromEntries(names.map((name) => [textId(name), `${name} auf Deutsch`])), host: [] });
+  const listed = names.map((name) => ({ name, id: name, source: 'local' }));
+  globalThis.fetch = async () => new Response(JSON.stringify({ status: true, apps: listed, games: listed, sources: listed }));
+  assert.deepEqual((await api.apps.list()).apps.map((app) => app.name), names);
+  const found = await api.library.discovery();
+  assert.deepEqual(found.games.map((game) => game.name), names);
+  // The host's own list of launchers is still translated.
+  assert.deepEqual(found.sources.map((source) => source.name), names.map((name) => `${name} auf Deutsch`));
+});
+
 test('the browser decides the language until somebody chooses one', () => {
   assert.equal(i18n.browserLanguage(['de-AT', 'en']), 'de');
   assert.equal(i18n.browserLanguage(['nl', 'pt-PT']), 'pt-BR');

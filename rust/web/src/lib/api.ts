@@ -1,7 +1,7 @@
 // Typed client for the Rubylight admin API (/api on the console port).
 // Sessions live in HttpOnly cookies; writes carry the session's CSRF token.
 import { polled } from './format';
-import { hostWords } from './i18n';
+import { hostWords, t } from './i18n';
 import type {
   ApiToken,
   App,
@@ -457,7 +457,12 @@ export const api = {
   /** The Radeon settings this PC's GPU supports, for a game's Radeon controls. */
   radeon: () => get<RadeonPanel>('/api/radeon'),
   library: {
-    discovery: () => get<LibraryDiscovery>('/api/library/discovery', ACTION_TIMEOUT_MS),
+    async discovery() {
+      const found = await get<LibraryDiscovery>('/api/library/discovery', ACTION_TIMEOUT_MS);
+      // Some launchers' names are words. Translated in this list only: a game may have the same name.
+      for (const source of found.sources) source.name = t(source.name);
+      return found;
+    },
     import: (games: { source: LibrarySource; id: string }[]) =>
       post<{ status: true; results: LibraryImportResult[] }>('/api/library/import', { games }, ACTION_TIMEOUT_MS),
     /** The launcher sync now: every installed game of the launchers that are on. */

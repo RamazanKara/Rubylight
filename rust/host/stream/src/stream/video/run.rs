@@ -1006,6 +1006,10 @@ impl SessionThread<'_> {
                 Picture::Resend => still.resent(begin),
             }
             if picture == Picture::New {
+                let hz = raw_image.gpu.refresh_hz();
+                if !pacing.extends_picture {
+                    timings.source_picture(&raw_image, hz);
+                }
                 advance_pacing(
                     s,
                     latest,
@@ -1024,7 +1028,7 @@ impl SessionThread<'_> {
                         desktop_updated: raw_image.desktop_updated,
                     },
                     &pacing,
-                    raw_image.gpu.refresh_hz(),
+                    hz,
                 );
             } else if submitted {
                 s.phase_sync.lock().unwrap().resent(begin);

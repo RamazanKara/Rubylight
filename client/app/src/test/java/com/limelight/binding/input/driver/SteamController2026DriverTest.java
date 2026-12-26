@@ -18,6 +18,7 @@ import android.hardware.usb.UsbInterface;
 import android.hardware.usb.UsbManager;
 import android.os.Looper;
 import android.os.Parcelable;
+import android.view.InputDevice;
 
 import com.limelight.nvstream.NvConnectionListener;
 import com.limelight.nvstream.input.ControllerPacket;
@@ -34,6 +35,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowInputDevice;
 import org.robolectric.shadows.ShadowUsbManager;
 import org.robolectric.util.ReflectionHelpers;
 
@@ -104,6 +106,35 @@ public class SteamController2026DriverTest {
         UsbInterface controllerIf = hidInterface(2, 0, 0, intEndpoint(0x83, 64), intEndpoint(0x03, 64));
         ReflectionHelpers.setField(dev, "mInterfaces", new UsbInterface[]{bootMouse, controllerIf});
         return dev;
+    }
+
+    private static int countSent(byte[] featureReport) {
+        int count = 0;
+        for (byte[] sent : UsbPads.Connection.controlOuts) {
+            if (java.util.Arrays.equals(sent, featureReport)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static boolean writesSetting(byte[] featureReport, byte settingId) {
+        if (featureReport.length < 3 || featureReport[1] != SteamController2026Driver.CMD_SET_SETTINGS_VALUES) {
+            return false;
+        }
+        for (int at = 3; at + 3 <= 3 + featureReport[2] && at + 3 <= featureReport.length; at += 3) {
+            if (featureReport[at] == settingId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static InputDevice inputDevice(String name, int vendorId, int productId) {
+        InputDevice device = ShadowInputDevice.makeInputDeviceNamed(name);
+        ReflectionHelpers.setField(device, "mVendorId", vendorId);
+        ReflectionHelpers.setField(device, "mProductId", productId);
+        return device;
     }
 
     private static byte[] buildInputReport(int rawButtons, short lt, short rt,
@@ -412,9 +443,12 @@ public class SteamController2026DriverTest {
             assertEquals(1, UsbPads.Connection.outputs.size());
 
             // 0x5505 settings write dispatches HID feature SET_REPORT asynchronously on outputThread.
+            byte[] hostSetting = {45, 0x34, 0x12};
             MoonBridge.bridgeClSteamSettings((short) 0, SteamController2026Driver.CMD_SET_SETTINGS_VALUES,
-                    new byte[]{SteamController2026Driver.SETTING_LIZARD_MODE, 0, 0});
+                    hostSetting);
             UsbPads.await(() -> UsbPads.Connection.controlsEnded.get() > controlsBefore);
+            UsbPads.await(() -> countSent(SteamController2026Driver.encodeSettingsFeatureReport(
+                    SteamController2026Driver.CMD_SET_SETTINGS_VALUES, hostSetting)) == 1);
 
             // setMotionEventState queues IMU mode enable asynchronously off the caller thread.
             int controlsBeforeMotion = UsbPads.Connection.controlsEnded.get();
@@ -1004,6 +1038,196 @@ public class SteamController2026DriverTest {
             driver.stop();
             UsbPads.await(() -> UsbPads.Connection.closes.get() == 1);
         }
+    }
+
+    // What the link sets for itself stays the link's on a cable and on the puck too: a host that could write
+    // these brought the firmware's mouse and keyboard back, or stopped the gyro, under the stream.
+    @Test
+    public void hostSettingsWritesOverUsbAndThePuckLeaveOutWhatTheLinkOwns() throws Exception {
+        for (int productId : new int[]{SteamController2026Driver.PRODUCT_ID_USB, SteamController2026Driver.PRODUCT_ID_PUCK}) {
+            UsbPads.Connection.reset();
+            UsbDevice pad = sc26Device("/dev/bus/usb/001/06" + (productId & 0xF), productId);
+            UsbDeviceConnection conn = Shadow.newInstanceOf(UsbDeviceConnection.class);
+            SteamController2026Driver driver = new SteamController2026Driver(pad, conn, 10, listener);
+            // Out of the way: only the host's writes are counted here.
+            driver.watchdogRefreshMs = 60_000L;
+            UsbPads.Connection.readGate = new java.util.concurrent.CountDownLatch(1);
+            assertTrue(driver.start());
+            try {
+                UsbPads.await(UsbPads.Connection.readHeld::get);
+                driver.handleReport(new byte[]{
+                        SteamController2026Driver.WIRELESS_EVENT_REPORT_ID,
+                        SteamController2026Driver.WIRELESS_EVENT_CONNECT
+                }, 2);
+                assertTrue(driver.isLinked());
+                int before = UsbPads.Connection.controlOuts.size();
+
+                // Every setting the link owns, and one it does not, which comes last and so shows the rest is done.
+                driver.steamSettings(SteamController2026Driver.CMD_SET_SETTINGS_VALUES, new byte[]{
+                        SteamController2026Driver.SETTING_LIZARD_MODE, 1, 0,
+                        SteamController2026Driver.SETTING_IMU_MODE, 0, 0,
+                        SteamController2026Driver.SETTING_STEAM_WATCHDOG_ENABLE, 0, 0});
+                driver.steamSettings(SteamController2026Driver.CMD_SET_SETTINGS_VALUES, new byte[]{
+                        SteamController2026Driver.SETTING_WIRELESS_PACKET_VERSION, 2, 0,
+                        SteamController2026Driver.SETTING_LEFT_TRACKPAD_CLICK_PRESSURE, (byte) 0xFF, (byte) 0xFF,
+                        SteamController2026Driver.SETTING_RIGHT_TRACKPAD_CLICK_PRESSURE, (byte) 0xFF, (byte) 0xFF});
+                driver.steamSettings(SteamController2026Driver.CMD_SET_SETTINGS_VALUES, new byte[]{
+                        SteamController2026Driver.SETTING_LIZARD_MODE, 1, 0,
+                        45, 0x34, 0x12,
+                        SteamController2026Driver.SETTING_IMU_MODE, 0, 0});
+                byte[] kept = SteamController2026Driver.encodeSettingsFeatureReport(
+                        SteamController2026Driver.CMD_SET_SETTINGS_VALUES, new byte[]{45, 0x34, 0x12});
+                UsbPads.await(() -> countSent(kept) == 1);
+                assertEquals("only the setting the link does not own reaches the controller",
+                        before + 1, UsbPads.Connection.controlOuts.size());
+            } finally {
+                UsbPads.releaseReads();
+                driver.stop();
+                UsbPads.await(() -> UsbPads.Connection.closes.get() == 1);
+            }
+        }
+    }
+
+    // Steam resets the controller when it lets go of it. Without the link's settings after that, the
+    // firmware's mouse and keyboard were back and the gyro was off.
+    @Test
+    public void aHostResetOverUsbIsFollowedByTheLinksOwnSettings() throws Exception {
+        UsbDevice pad = sc26Device("/dev/bus/usb/001/043", SteamController2026Driver.PRODUCT_ID_USB);
+        UsbDeviceConnection conn = Shadow.newInstanceOf(UsbDeviceConnection.class);
+        SteamController2026Driver driver = new SteamController2026Driver(pad, conn, 11, listener);
+        driver.watchdogRefreshMs = 60_000L;
+        UsbPads.Connection.readGate = new java.util.concurrent.CountDownLatch(1);
+        assertTrue(driver.start());
+        try {
+            UsbPads.await(UsbPads.Connection.readHeld::get);
+            byte[] reset = SteamController2026Driver.buildFeatureRequest(SteamController2026Driver.CMD_LOAD_DEFAULT_SETTINGS);
+
+            // The stream wants no motion: lizard mode off, the IMU off.
+            int before = UsbPads.Connection.controlOuts.size();
+            driver.steamSettings(SteamController2026Driver.CMD_LOAD_DEFAULT_SETTINGS, new byte[0]);
+            UsbPads.await(() -> UsbPads.Connection.controlOuts.size() >= before + 2);
+            assertArrayEquals(reset, UsbPads.Connection.controlOuts.get(before));
+            assertArrayEquals(SteamController2026Driver.buildLinkSettingsReport(false),
+                    UsbPads.Connection.controlOuts.get(before + 1));
+
+            // The stream wants motion: the IMU is on again right after the reset.
+            driver.setMotionEventState(MoonBridge.LI_MOTION_TYPE_GYRO, (short) 250);
+            UsbPads.await(() -> UsbPads.Connection.controlOuts.size() >= before + 3);
+            driver.steamSettings(SteamController2026Driver.CMD_LOAD_DEFAULT_SETTINGS, new byte[0]);
+            UsbPads.await(() -> UsbPads.Connection.controlOuts.size() >= before + 5);
+            assertArrayEquals(reset, UsbPads.Connection.controlOuts.get(before + 3));
+            byte[] withImu = UsbPads.Connection.controlOuts.get(before + 4);
+            assertArrayEquals(SteamController2026Driver.buildLinkSettingsReport(true), withImu);
+            assertArrayEquals(new byte[]{
+                    SteamController2026Driver.FEATURES_REPORT_ID, SteamController2026Driver.CMD_SET_SETTINGS_VALUES, 6,
+                    SteamController2026Driver.SETTING_LIZARD_MODE, 0, 0,
+                    SteamController2026Driver.SETTING_IMU_MODE, 0x18, 0}, java.util.Arrays.copyOf(withImu, 9));
+            assertEquals(before + 5, UsbPads.Connection.controlOuts.size());
+        } finally {
+            UsbPads.releaseReads();
+            driver.stop();
+            UsbPads.await(() -> UsbPads.Connection.closes.get() == 1);
+        }
+    }
+
+    // The once-a-second refresh sent lizard mode off alone, so a gyro that anything switched off stayed off.
+    @Test
+    public void theRefreshPutsTheImuModeBackWhileTheStreamWantsMotion() throws Exception {
+        UsbDevice pad = sc26Device("/dev/bus/usb/001/045", SteamController2026Driver.PRODUCT_ID_USB);
+        UsbDeviceConnection conn = Shadow.newInstanceOf(UsbDeviceConnection.class);
+        SteamController2026Driver driver = new SteamController2026Driver(pad, conn, 12, listener);
+        driver.watchdogRefreshMs = 15L;
+        UsbPads.Connection.readGate = new java.util.concurrent.CountDownLatch(1);
+        assertTrue(driver.start());
+        try {
+            UsbPads.await(UsbPads.Connection.readHeld::get);
+            byte[] lizardOff = SteamController2026Driver.buildFeatureRequest(
+                    SteamController2026Driver.CMD_SET_SETTINGS_VALUES,
+                    SteamController2026Driver.SETTING_LIZARD_MODE, (byte) 0, (byte) 0);
+            byte[] lizardOffImuOn = SteamController2026Driver.buildLinkSettingsReport(true);
+            assertArrayEquals(lizardOff, SteamController2026Driver.buildLinkKeepAliveReport(false));
+            assertArrayEquals(lizardOffImuOn, SteamController2026Driver.buildLinkKeepAliveReport(true));
+
+            // No motion wanted: lizard mode off alone, and the IMU mode is not written at all.
+            int idleFrom = UsbPads.Connection.controlOuts.size();
+            UsbPads.await(() -> UsbPads.Connection.controlOuts.size() >= idleFrom + 3);
+            for (byte[] report : UsbPads.Connection.controlOuts.subList(idleFrom, idleFrom + 3)) {
+                assertArrayEquals(lizardOff, report);
+            }
+
+            driver.setMotionEventState(MoonBridge.LI_MOTION_TYPE_GYRO, (short) 250);
+            int sentWithImu = countSent(lizardOffImuOn);
+            UsbPads.await(() -> countSent(lizardOffImuOn) >= sentWithImu + 3);
+            for (byte[] report : UsbPads.Connection.controlOuts) {
+                assertFalse("the refresh never writes the Steam watchdog",
+                        writesSetting(report, SteamController2026Driver.SETTING_STEAM_WATCHDOG_ENABLE));
+            }
+
+            // Motion off again: back to lizard mode off alone.
+            driver.setMotionEventState(MoonBridge.LI_MOTION_TYPE_GYRO, (short) 0);
+            int sentAlone = countSent(lizardOff);
+            UsbPads.await(() -> countSent(lizardOff) >= sentAlone + 3);
+            int withImuAfter = countSent(lizardOffImuOn);
+            Thread.sleep(60);
+            assertEquals(withImuAfter, countSent(lizardOffImuOn));
+        } finally {
+            UsbPads.releaseReads();
+            driver.stop();
+            UsbPads.await(() -> UsbPads.Connection.closes.get() == 1);
+        }
+    }
+
+    // The driver takes the controller's own interface. Android keeps the boot mouse and keyboard beside it, and
+    // what they send whenever the firmware plays them for a moment went to the PC as a second mouse.
+    @Test
+    public void theStreamDropsKeyboardAndMouseEventsOfAControllerTheUsbDriverHolds() throws Exception {
+        for (int productId : new int[]{SteamController2026Driver.PRODUCT_ID_USB, SteamController2026Driver.PRODUCT_ID_PUCK}) {
+            int otherProductId = productId == SteamController2026Driver.PRODUCT_ID_USB
+                    ? SteamController2026Driver.PRODUCT_ID_PUCK : SteamController2026Driver.PRODUCT_ID_USB;
+            UsbPads.Connection.reset();
+            UsbPads.Connection.readGate = new java.util.concurrent.CountDownLatch(1);
+            UsbDevice pad = sc26Device("/dev/bus/usb/001/07" + (productId & 0xF), productId);
+            usbManager().addOrUpdateUsbDevice(pad, true);
+            com.limelight.Game game = Robolectric.buildActivity(com.limelight.Game.class).get();
+            InputDevice lizard = inputDevice("Valve Software Steam Controller Mouse",
+                    SteamController2026Driver.VALVE_VENDOR_ID, productId);
+
+            // Without the driver the controller is a mouse and keyboard on purpose.
+            assertFalse(UsbDriverService.drivesSteamController(SteamController2026Driver.VALVE_VENDOR_ID, productId));
+            assertFalse(isLizardEvent(game, lizard));
+
+            service = Robolectric.buildService(UsbDriverService.class).create();
+            UsbDriverService.UsbDriverBinder binder =
+                    (UsbDriverService.UsbDriverBinder) service.get().onBind(new Intent());
+            binder.setListener(listener);
+            binder.start();
+            UsbPads.await(UsbPads.Connection.readHeld::get);
+
+            assertTrue(UsbDriverService.drivesSteamController(SteamController2026Driver.VALVE_VENDOR_ID, productId));
+            assertTrue(isLizardEvent(game, lizard));
+            // Only that controller: not the other connection, not Bluetooth without its link, not another maker.
+            assertFalse(isLizardEvent(game, inputDevice("other", SteamController2026Driver.VALVE_VENDOR_ID, otherProductId)));
+            assertFalse(isLizardEvent(game, inputDevice("other", SteamController2026Driver.VALVE_VENDOR_ID,
+                    SteamController2026Driver.PRODUCT_ID_BLE)));
+            assertFalse(isLizardEvent(game, inputDevice("other", 0x045E, productId)));
+            assertFalse(isLizardEvent(game, null));
+
+            // Given up, for USB forwarding here: the controller is Android's mouse and keyboard again.
+            UsbDriverService.releaseActiveDevice(pad);
+            UsbPads.releaseReads();
+            assertTrue(UsbDriverService.awaitDeviceRelease(pad, 5000));
+            assertFalse(UsbDriverService.drivesSteamController(SteamController2026Driver.VALVE_VENDOR_ID, productId));
+            assertFalse(isLizardEvent(game, lizard));
+
+            usbManager().removeUsbDevice(pad);
+            service.destroy();
+            service = null;
+        }
+    }
+
+    private static boolean isLizardEvent(com.limelight.Game game, InputDevice device) {
+        return ReflectionHelpers.callInstanceMethod(game, "isSteamControllerLizardEvent",
+                from(InputDevice.class, device));
     }
 
     @Test

@@ -475,13 +475,16 @@ impl Sc26Manager {
     }
 
     /// Routes host `0x5505` (`SteamSettings`) directly to matching SC26 hardware via HID feature
-    /// report, filtering link-owned registers on Bluetooth LE and restoring link settings after
-    /// `LOAD_DEFAULT_SETTINGS` (`0x8E`).
+    /// report. On every transport the registers the link owns are filtered out
+    /// ([`sc26_hid::HOST_SETTINGS_RESERVED`]) and the link settings follow a
+    /// `LOAD_DEFAULT_SETTINGS` (`0x8E`), so a host can neither bring the firmware's mouse and
+    /// keyboard back nor stop the gyro.
     pub fn handle_settings(&mut self, settings: &SteamSettings) -> bool {
-        let Some(raw_report) = sc26_hid::encode_settings_feature_report(settings) else {
+        if sc26_hid::encode_settings_feature_report(settings).is_none() {
             return false;
-        };
+        }
         let filtered_report = sc26_hid::encode_filtered_settings_feature_report(settings);
+        let reapply_link = settings.command == STEAM_SETTINGS_LOAD_DEFAULTS;
         let mut delivered = false;
         let worker = match &self.driver {
             Sc26Driver::Async { worker, .. } => worker.as_ref(),
@@ -491,44 +494,27 @@ impl Sc26Manager {
             if !c.linked || c.refused || u16::from(c.sent_as) != settings.controller {
                 continue;
             }
-            let is_ble = c.is_ble();
+            let Some(report) = filtered_report else {
+                // Every triple of the 0x87 was link-owned: absorbed without a hardware write.
+                delivered = true;
+                continue;
+            };
             let imu_enabled = c.imu_enabled;
             if let Some(device) = c.device.as_deref_mut() {
-                if is_ble {
-                    if let Some(report) = filtered_report.as_ref() {
-                        if device.send_feature_report(report).is_ok() {
-                            delivered = true;
-                            if settings.command == STEAM_SETTINGS_LOAD_DEFAULTS {
-                                let _ = device.send_feature_report(
-                                    &sc26_hid::build_link_settings_request(true, imu_enabled),
-                                );
-                            }
-                        }
-                    } else {
-                        // All triples in 0x87 were BLE-reserved; cleanly absorbed without hardware write.
-                        delivered = true;
-                    }
-                } else if device.send_feature_report(&raw_report).is_ok() {
+                if device.send_feature_report(&report).is_ok() {
                     delivered = true;
-                }
-            } else if is_ble {
-                if let Some(report) = filtered_report {
-                    if let Some(w) = worker {
-                        w.send(WorkerCmd::SendSettings {
-                            path: c.info.path.clone(),
-                            report,
-                            reapply_ble_link: settings.command == STEAM_SETTINGS_LOAD_DEFAULTS,
-                        });
-                        delivered = true;
+                    if reapply_link {
+                        let _ = device.send_feature_report(&sc26_hid::build_link_settings_request(
+                            true,
+                            imu_enabled,
+                        ));
                     }
-                } else {
-                    delivered = true;
                 }
             } else if let Some(w) = worker {
                 w.send(WorkerCmd::SendSettings {
                     path: c.info.path.clone(),
-                    report: raw_report,
-                    reapply_ble_link: false,
+                    report,
+                    reapply_link,
                 });
                 delivered = true;
             }

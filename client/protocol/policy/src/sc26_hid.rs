@@ -7,7 +7,8 @@
 //! settings filtering, and feature commands follow Valve's Steam Controller (2026) HID protocol as
 //! documented in `Nonary/libvirtualgamepad` (`include/libvirtualgamepad/sc26_usb.h`, MIT),
 //! `Nonary/Vibepollo` (`src/steam_controller_protocol.h`, GPL-3.0), `jlobue10/moonlight-qt`
-//! (`steamcontrollerprotocol.h`/`steamcontrollerlink.cpp`, GPL-3.0), Linux `hid-steam` (GPL-2.0+),
+//! (`steamcontrollerprotocol.h`/`steamcontrollerlink.cpp`, GPL-3.0), `jlobue10/moonlight-android`
+//! (`SteamControllerBle.java`/`SteamControllerUsb.java`, GPL-3.0), Linux `hid-steam` (GPL-2.0+),
 //! and SDL's `SDL_hidapi_steam_triton.c` (zlib).
 
 use rubylight_protocol::controller_identity::BUTTON_C;
@@ -92,8 +93,15 @@ pub const SETTING_WIRELESS_PACKET_VERSION: u8 = 49;
 pub const SETTING_LEFT_TRACKPAD_CLICK_PRESSURE: u8 = 52;
 pub const SETTING_RIGHT_TRACKPAD_CLICK_PRESSURE: u8 = 53;
 pub const SETTING_STEAM_WATCHDOG_ENABLE: u8 = 71;
-/// Setting IDs owned by the BLE link (keep-alive / report framing / click bits); host `0x5505`
-/// writes must not overwrite these over Bluetooth LE.
+/// Setting IDs the client's link owns while it drives the controller, over USB, the wireless puck
+/// and Bluetooth LE alike; host `0x5505` writes never reach the controller with them:
+/// - lizard mode, the IMU mode and the Steam watchdog are what the link sets and keeps alive
+///   itself, so a host write would bring the firmware's mouse and keyboard back or stop the gyro;
+/// - the wireless packet version chooses the framing of the state reports that
+///   [`decode_input_report`] parses, which is the client's to know and not the host's;
+/// - the pad click pressures decide whether the firmware reports the pad click bits at all
+///   (Steam raises them to `0xFFFF` and reads clicks from the pressure), and those bits are what
+///   the client's own menus and the host get.
 pub const HOST_SETTINGS_RESERVED: [u8; 6] = [
     SETTING_LIZARD_MODE,
     SETTING_IMU_MODE,
@@ -102,7 +110,8 @@ pub const HOST_SETTINGS_RESERVED: [u8; 6] = [
     SETTING_LEFT_TRACKPAD_CLICK_PRESSURE,
     SETTING_RIGHT_TRACKPAD_CLICK_PRESSURE,
 ];
-/// Returns whether `setting_id` is reserved for the BLE link and filtered from host `0x5505` writes.
+/// Returns whether `setting_id` is reserved for the client's link and filtered from host `0x5505`
+/// writes on every transport.
 pub const fn is_host_setting_reserved(setting_id: u8) -> bool {
     let mut i = 0;
     while i < HOST_SETTINGS_RESERVED.len() {
@@ -791,7 +800,7 @@ pub fn encode_settings_feature_report(
 }
 
 /// Encodes a host `0x5505` (`SteamSettings`) message into a 64-byte SC26 HID feature report
-/// (`0x01`), stripping [`HOST_SETTINGS_RESERVED`] triples owned by a Bluetooth LE link.
+/// (`0x01`), stripping [`HOST_SETTINGS_RESERVED`] triples owned by the client's link.
 /// Returns `None` if `STEAM_SETTINGS_SET_VALUES` leaves zero non-reserved triples to write.
 pub fn encode_filtered_settings_feature_report(
     settings: &SteamSettings,
@@ -903,6 +912,17 @@ pub fn build_link_settings_request(active: bool, imu_enabled: bool) -> [u8; FEAT
                 0,
             ],
         )
+    }
+}
+
+/// Builds the once-a-second keep-alive of a USB or wireless puck link: lizard mode off, and the
+/// IMU mode with it while the stream wants motion, so the gyro comes back by itself whatever
+/// switched it off. `SETTING_STEAM_WATCHDOG_ENABLE` (`71`) is left as it is.
+pub fn build_link_keepalive_request(imu_enabled: bool) -> [u8; FEATURE_REPORT_SIZE] {
+    if imu_enabled {
+        build_link_settings_request(true, true)
+    } else {
+        build_disable_lizard_mode_request()
     }
 }
 
@@ -1612,5 +1632,30 @@ mod tests {
                 0
             ]
         );
+    }
+
+    #[test]
+    fn usb_and_puck_keepalive_resends_the_imu_mode_only_while_motion_is_wanted() {
+        // Motion off: lizard mode off alone, as before.
+        assert_eq!(
+            build_link_keepalive_request(false),
+            build_disable_lizard_mode_request()
+        );
+
+        // Motion on: the IMU mode goes with it, so a gyro something switched off comes back.
+        let with_imu = build_link_keepalive_request(true);
+        assert_eq!(with_imu[1], CMD_SET_SETTINGS_VALUES);
+        assert_eq!(with_imu[2], 6);
+        assert_eq!(
+            &with_imu[3..9],
+            &[SETTING_LIZARD_MODE, 0, 0, SETTING_IMU_MODE, 0x18, 0]
+        );
+
+        // Neither writes the Steam watchdog.
+        for report in [build_link_keepalive_request(false), with_imu] {
+            for triple in report[3..3 + usize::from(report[2])].as_chunks::<3>().0 {
+                assert_ne!(triple[0], SETTING_STEAM_WATCHDOG_ENABLE);
+            }
+        }
     }
 }

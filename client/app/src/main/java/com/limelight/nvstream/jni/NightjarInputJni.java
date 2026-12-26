@@ -112,6 +112,13 @@ public final class NightjarInputJni {
 
     public static native boolean dropsMotionAndTouchpad(byte connectAs);
 
+    /**
+     * Whether the link Nightjar holds to a Steam Controller (2026) owns this firmware setting, over
+     * USB, the wireless puck and Bluetooth alike, so that a host's write of it is left out
+     * ({@code nightjar_policy::sc26_hid::HOST_SETTINGS_RESERVED}, policy_input/sc26.rs).
+     */
+    public static native boolean sc26HostSettingReserved(int settingId);
+
     public static native short arrivalCapabilities(short capabilities, byte connectAs);
 
     public static native boolean takesDeviceMotion(

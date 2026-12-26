@@ -61,7 +61,7 @@ pub(super) enum WorkerCmd {
     SendSettings {
         path: String,
         report: [u8; FEATURE_REPORT_SIZE],
-        reapply_ble_link: bool,
+        reapply_link: bool,
     },
     SetImu {
         path: String,
@@ -524,7 +524,7 @@ enum ActorCmd {
     },
     SendSettings {
         report: [u8; FEATURE_REPORT_SIZE],
-        reapply_ble_link: bool,
+        reapply_link: bool,
     },
     SetImu(bool),
     Reset {
@@ -690,9 +690,9 @@ fn run_device_actor(
                 ActorCmd::Rumble { low, high, lasts } => dev.set_rumble(low, high, lasts),
                 ActorCmd::SendSettings {
                     report,
-                    reapply_ble_link,
+                    reapply_link,
                 } => {
-                    if dev.device.send_feature_report(&report).is_ok() && reapply_ble_link {
+                    if dev.device.send_feature_report(&report).is_ok() && reapply_link {
                         let _ =
                             dev.device
                                 .send_feature_report(&sc26_hid::build_link_settings_request(
@@ -728,8 +728,8 @@ fn run_device_actor(
             && now.saturating_duration_since(dev.last_keepalive_at) >= ble_keepalive_interval
         {
             dev.last_keepalive_at = now;
+            let imu_enabled = dev.imu_enabled;
             if dev.is_ble() {
-                let imu_enabled = dev.imu_enabled;
                 let _ = dev
                     .device
                     .send_feature_report(&sc26_hid::build_clear_digital_mappings_request());
@@ -738,10 +738,11 @@ fn run_device_actor(
                     .send_feature_report(&sc26_hid::build_link_settings_request(true, imu_enabled));
             } else {
                 // USB and Wireless Puck also keep SETTING_STEAM_WATCHDOG_ENABLE armed so a
-                // crash recovers lizard mode; pet the watchdog without altering host-set IMU.
+                // crash recovers lizard mode; pet the watchdog, and put the IMU mode back with
+                // it while the stream wants motion.
                 let _ = dev
                     .device
-                    .send_feature_report(&sc26_hid::build_disable_lizard_mode_request());
+                    .send_feature_report(&sc26_hid::build_link_keepalive_request(imu_enabled));
             }
         }
 
@@ -1043,12 +1044,12 @@ fn run_sc26_worker(
                 WorkerCmd::SendSettings {
                     path,
                     report,
-                    reapply_ble_link,
+                    reapply_link,
                 } => {
                     if let Some(actor) = actors.iter().find(|a| a.info.path == path) {
                         actor.send(ActorCmd::SendSettings {
                             report,
-                            reapply_ble_link,
+                            reapply_link,
                         });
                     }
                 }

@@ -22,8 +22,8 @@ use super::controller::Sc26Drained;
 use super::hid::{HidBackend, OpenFailureTracker};
 use super::worker::{Sc26Waker, Sc26Worker, WorkerCmd, WorkerEvent, WorkerReport};
 use super::{
-    BLE_KEEPALIVE_INTERVAL, RESCAN_INTERVAL, Sc26ChordState, Sc26Controller, UNASSIGNED_SLOT,
-    sc26_joystick_id, synth_removed_event,
+    BLE_KEEPALIVE_INTERVAL, RESCAN_INTERVAL, STATE_SILENCE, Sc26ChordState, Sc26Controller,
+    UNASSIGNED_SLOT, sc26_joystick_id, synth_removed_event,
 };
 
 pub(super) enum Sc26Driver {
@@ -55,6 +55,8 @@ pub struct Sc26Manager {
     pub(super) one_player: bool,
     pub(super) limit: u8,
     pub(super) forced_ctype: u8,
+    /// How long a linked controller may send no state report before it is released.
+    pub(super) state_silence: Duration,
 }
 
 impl Default for Sc26Manager {
@@ -87,6 +89,7 @@ impl Sc26Manager {
             one_player: false,
             limit: MAX_PADS as u8,
             forced_ctype: CTYPE_UNKNOWN,
+            state_silence: STATE_SILENCE,
         }
     }
 
@@ -94,6 +97,14 @@ impl Sc26Manager {
     /// output/feature writes, and BLE close cleanup run on a dedicated `nightjar-sc26` thread.
     pub fn with_worker_backend(backend: Arc<dyn HidBackend>) -> Self {
         Self::with_worker_backend_intervals(backend, RESCAN_INTERVAL, BLE_KEEPALIVE_INTERVAL)
+    }
+
+    /// The same manager with `state_silence` as the time after which a controller without state
+    /// reports is released. To be set before the first scan.
+    #[cfg(test)]
+    pub(super) fn with_state_silence(mut self, state_silence: Duration) -> Self {
+        self.state_silence = state_silence;
+        self
     }
 
     pub(super) fn with_worker_backend_intervals(
@@ -124,6 +135,7 @@ impl Sc26Manager {
             one_player: false,
             limit: MAX_PADS as u8,
             forced_ctype: CTYPE_UNKNOWN,
+            state_silence: STATE_SILENCE,
         }
     }
 
@@ -176,7 +188,8 @@ impl Sc26Manager {
         self.forced_ctype
     }
 
-    /// True when no SC26 HID handles (linked controllers or idle wireless pucks) are open.
+    /// True when no SC26 HID handles (linked controllers, idle wireless pucks or silent ones) are
+    /// open.
     pub fn is_empty(&self) -> bool {
         self.controllers.is_empty()
     }
@@ -333,6 +346,9 @@ impl Sc26Manager {
             drained.removed_slots.push(c.sent_as);
         }
         c.linked = false;
+        // A puck's controller left with its settings. One on its own handle may only be silent.
+        c.lizard_off &= !c.is_puck();
+        c.fresh_probe = false;
         c.index = UNASSIGNED_SLOT;
         c.sent_as = UNASSIGNED_SLOT;
         c.refused = false;

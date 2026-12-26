@@ -114,7 +114,7 @@ impl Sc26Manager {
                             .iter()
                             .position(|c| c.info.path.as_str() == path.as_ref())
                         {
-                            if self.controllers[pos].is_puck() && !self.controllers[pos].linked {
+                            if !self.controllers[pos].linked {
                                 self.link_controller(pos, None, &mut drained);
                             }
                             self.controllers[pos].apply_input_report(

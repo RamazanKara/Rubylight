@@ -783,6 +783,117 @@ public class SteamController2026DriverTest {
         }
     }
 
+    private static byte[] wirelessState(int buttons) {
+        byte[] report = new byte[SteamController2026Driver.INPUT_REPORT_WIRELESS_SIZE];
+        report[0] = SteamController2026Driver.INPUT_REPORT_WIRELESS_ID;
+        ByteBuffer.wrap(report, 2, 4).order(ByteOrder.LITTLE_ENDIAN).putInt(buttons);
+        return report;
+    }
+
+    @Test
+    public void puckControllerThatStopsReportingIsReleasedAndAnnouncedAgainWhenItReports() throws Exception {
+        UsbDevice puck = sc26Device("/dev/bus/usb/001/038", SteamController2026Driver.PRODUCT_ID_PUCK);
+        UsbDeviceConnection conn = Shadow.newInstanceOf(UsbDeviceConnection.class);
+        SteamController2026Driver driver = new SteamController2026Driver(puck, conn, 8, listener);
+        // The test is the reader: the driver's own stays held in its first read.
+        UsbPads.Connection.readGate = new java.util.concurrent.CountDownLatch(1);
+        assertTrue(driver.start());
+        try {
+            UsbPads.await(UsbPads.Connection.readHeld::get);
+            byte[] held = wirelessState(SteamController2026Driver.SC26_BTN_A);
+            byte[] nothing = new byte[SteamController2026Driver.INPUT_REPORT_WIRELESS_SIZE];
+            driver.onRead(held, held.length, 4);
+            assertTrue(driver.isLinked());
+            assertEquals(1, listener.count("added"));
+
+            // A stream with reads that expire in between, and one read that came a minute late
+            // (the device slept): it stays.
+            for (int i = 0; i < 50; i++) {
+                driver.onRead(nothing, 0, 1000);
+                driver.onRead(nothing, 0, 1000);
+                driver.onRead(held, held.length, 4);
+            }
+            driver.onRead(nothing, 0, 60_000);
+            driver.onRead(nothing, 0, 1000);
+            driver.onRead(held, held.length, 4);
+            assertTrue(driver.isLinked());
+            assertFalse(listener.has("removed"));
+
+            // Its reports stop and the puck says nothing. Until three seconds have passed it
+            // stays, then it is released as when the puck says so: removed, handle open.
+            driver.onRead(nothing, 0, 1000);
+            driver.onRead(nothing, 0, 1000);
+            driver.onRead(nothing, 0, 999);
+            assertTrue(driver.isLinked());
+            assertFalse(listener.has("removed"));
+            driver.onRead(nothing, 0, 1);
+            assertFalse(driver.isLinked());
+            assertEquals(1, listener.count("removed"));
+            assertTrue(driver.isPuckStillOpen());
+            assertEquals(0, UsbPads.Connection.closes.get());
+
+            // It stays released while it is silent, and its next state report announces it
+            // again, with lizard mode turned off again.
+            for (int i = 0; i < 10; i++) {
+                driver.onRead(nothing, 0, 1000);
+            }
+            assertEquals(1, listener.count("removed"));
+            assertEquals(1, listener.count("added"));
+            int probes = UsbPads.Connection.controlOuts.size();
+            driver.onRead(held, held.length, 4);
+            assertTrue(driver.isLinked());
+            assertEquals(2, listener.count("added"));
+            assertTrue(UsbPads.Connection.controlOuts.size() >= probes + 2);
+
+            // What the puck says still counts at once, in both directions.
+            byte[] left = {SteamController2026Driver.WIRELESS_EVENT_REPORT_ID,
+                    SteamController2026Driver.WIRELESS_EVENT_DISCONNECT};
+            byte[] back = {SteamController2026Driver.WIRELESS_EVENT_ALT_REPORT_ID,
+                    SteamController2026Driver.WIRELESS_EVENT_CONNECT};
+            driver.onRead(left, left.length, 4);
+            assertFalse(driver.isLinked());
+            assertEquals(2, listener.count("removed"));
+            driver.onRead(back, back.length, 4);
+            assertTrue(driver.isLinked());
+            assertEquals(3, listener.count("added"));
+
+            // One the puck announced that never sends a state report is released too.
+            driver.onRead(nothing, 0, 1000);
+            driver.onRead(nothing, 0, 1000);
+            assertTrue(driver.isLinked());
+            driver.onRead(nothing, 0, 1000);
+            assertFalse(driver.isLinked());
+            assertEquals(3, listener.count("removed"));
+        } finally {
+            UsbPads.releaseReads();
+            driver.stop();
+            UsbPads.await(() -> UsbPads.Connection.closes.get() == 1);
+        }
+    }
+
+    @Test
+    public void controllerOnItsCableIsNotReleasedByReadsThatExpire() throws Exception {
+        UsbDevice wired = sc26Device("/dev/bus/usb/001/039", SteamController2026Driver.PRODUCT_ID_USB);
+        UsbDeviceConnection conn = Shadow.newInstanceOf(UsbDeviceConnection.class);
+        SteamController2026Driver driver = new SteamController2026Driver(wired, conn, 9, listener);
+        UsbPads.Connection.readGate = new java.util.concurrent.CountDownLatch(1);
+        assertTrue(driver.start());
+        try {
+            UsbPads.await(UsbPads.Connection.readHeld::get);
+            assertTrue(driver.isLinked());
+            // A cable says when it is pulled: the read fails at once.
+            for (int i = 0; i < 10; i++) {
+                driver.onRead(new byte[SteamController2026Driver.INPUT_REPORT_SIZE], 0, 1000);
+            }
+            assertTrue(driver.isLinked());
+            assertFalse(listener.has("removed"));
+        } finally {
+            UsbPads.releaseReads();
+            driver.stop();
+            UsbPads.await(() -> UsbPads.Connection.closes.get() == 1);
+        }
+    }
+
     @Test
     public void idlePuckStopDoesNotNotifyRemovedOrRestoreLizardMode() throws Exception {
         UsbDevice puck = sc26Device("/dev/bus/usb/001/033", SteamController2026Driver.PRODUCT_ID_PUCK);

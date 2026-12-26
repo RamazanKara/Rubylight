@@ -13,6 +13,10 @@
  * Controller (2026) HID protocol as captured in {@code Nonary/libvirtualgamepad}
  * ({@code include/libvirtualgamepad/sc26_usb.h}, MIT) and {@code Nonary/Vibepollo}
  * ({@code src/steam_controller_protocol.h}, GPL-3.0).
+ *
+ * <p>That a controller on a puck which sends no state report for three seconds is released until
+ * its next one follows {@code jlobue10/moonlight-android} ({@code SteamControllerUsb.java},
+ * GPL-3.0).
  */
 package com.limelight.binding.input.driver;
 
@@ -26,6 +30,7 @@ import android.os.SystemClock;
 import com.limelight.LimeLog;
 import com.limelight.nvstream.input.ControllerPacket;
 import com.limelight.nvstream.jni.MoonBridge;
+import com.limelight.nvstream.jni.NightjarInputJni;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -258,6 +263,8 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
     private boolean readLoopActive;
     private boolean closeOnReadExit;
     private boolean restoreLizardOnClose;
+    /** How long the linked controller on a puck has sent no state report. Read thread only. */
+    private int stateSilentMs;
     private short rumbleLow;
     private short rumbleHigh;
     private boolean rumblePending;
@@ -1281,14 +1288,14 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
             while (!stopped && !Thread.currentThread().isInterrupted()) {
                 long before = SystemClock.uptimeMillis();
                 int len = connection.bulkTransfer(in, buffer, buffer.length, READ_TIMEOUT_MS);
+                long waitedMs = SystemClock.uptimeMillis() - before;
                 if (len <= 0) {
                     // A fast failure indicates USB disconnect/error; an expired read can be retried.
-                    if (SystemClock.uptimeMillis() - before < FAST_FAIL_THRESHOLD_MS) {
+                    if (waitedMs < FAST_FAIL_THRESHOLD_MS) {
                         break;
                     }
-                    continue;
                 }
-                handleReport(buffer, len);
+                onRead(buffer, len, waitedMs);
             }
         } finally {
             boolean shouldClose;
@@ -1306,6 +1313,35 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
             }
             stop();
         }
+    }
+
+    /**
+     * Takes what one read of {@code waitedMs} brought: a report of {@code len} bytes, or nothing
+     * ({@code len <= 0}) when it expired.
+     *
+     * <p>A controller on a puck sends state reports all the time, so one that stops for three
+     * seconds is gone: switched off, out of reach or out of power, which its puck does not always
+     * say. It is released as when the puck says so, and its next state report announces it again.
+     * Only time in which this device ran counts ({@link SystemClock#uptimeMillis()}), and of one
+     * read half of the three seconds at most, so a sleeping device or a late reader releases
+     * nothing. The rule is shared with the desktop apps
+     * ({@link NightjarInputJni#sc26StateSilenceStep}).
+     */
+    void onRead(byte[] report, int len, long waitedMs) {
+        if ((len > 0 && handleReport(report, len)) || !isPuck() || !linked) {
+            stateSilentMs = 0;
+            return;
+        }
+        int silentMs = NightjarInputJni.sc26StateSilenceStep(
+                stateSilentMs, (int) Math.max(0L, Math.min(waitedMs, Integer.MAX_VALUE)));
+        if (silentMs >= 0) {
+            stateSilentMs = silentMs;
+            return;
+        }
+        stateSilentMs = 0;
+        LimeLog.info("Steam Controller (2026) on its puck sent no state report for too long:"
+                + " released until the next one");
+        onWirelessDisconnect();
     }
 
     private void onWirelessConnect() {
@@ -1335,6 +1371,7 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
             linked = true;
             added = true;
             restoreLizardOnClose = true;
+            stateSilentMs = 0;
             notify = true;
         }
         if (notify) {
@@ -1362,6 +1399,7 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
             added = false;
             restoreLizardOnClose = false;
             cachedAttributes = null;
+            stateSilentMs = 0;
         }
         synchronized (outputLock) {
             accelIntervalNs = 0L;
@@ -1384,14 +1422,18 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
         }
     }
 
-    /** Decodes one raw HID input ({@code 0x42}/{@code 0x45}/{@code 0x47}), battery ({@code 0x43}), or wireless event ({@code 0x46}/{@code 0x79}) report. */
-    void handleReport(byte[] report, int len) {
-        handleReportAt(report, len, SystemClock.elapsedRealtimeNanos());
+    /**
+     * Decodes one raw HID input ({@code 0x42}/{@code 0x45}/{@code 0x47}), battery ({@code 0x43}), or wireless event ({@code 0x46}/{@code 0x79}) report.
+     *
+     * @return whether it was a state report of a linked controller.
+     */
+    boolean handleReport(byte[] report, int len) {
+        return handleReportAt(report, len, SystemClock.elapsedRealtimeNanos());
     }
 
-    void handleReportAt(byte[] report, int len, long nowNs) {
+    boolean handleReportAt(byte[] report, int len, long nowNs) {
         if (len <= 0) {
-            return;
+            return false;
         }
         byte reportId = report[0];
         if ((reportId == WIRELESS_EVENT_REPORT_ID || reportId == WIRELESS_EVENT_ALT_REPORT_ID) && len >= 2) {
@@ -1401,7 +1443,7 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
             } else if (event == WIRELESS_EVENT_DISCONNECT) {
                 onWirelessDisconnect();
             }
-            return;
+            return false;
         }
         boolean isWiredInput = reportId == INPUT_REPORT_ID && len >= INPUT_REPORT_SIZE;
         boolean isWirelessInput = (reportId == INPUT_REPORT_WIRELESS_ID || reportId == INPUT_REPORT_TIMESTAMPED_ID)
@@ -1412,11 +1454,13 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
             }
             if (linked) {
                 handleInputPayload(report, 1, reportId == INPUT_REPORT_TIMESTAMPED_ID, nowNs);
+                return true;
             }
         } else if (len >= BATTERY_REPORT_SIZE && reportId == BATTERY_REPORT_ID) {
             if (linked) {
                 handleBatteryPayload(report, 1);
             }
         }
+        return false;
     }
 }

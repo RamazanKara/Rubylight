@@ -262,7 +262,9 @@ fn sc26_disabled_when_controllers_off_never_opens_hid_or_disables_lizard_mode() 
         }
         fn open(&self, _path: &str) -> Result<Box<dyn HidDevice>, String> {
             self.0.lock().unwrap().opens += 1;
-            Ok(Box::new(CountingDev(Arc::clone(&self.0))))
+            Ok(crate::steam_controller_2026::reporting_for_test(
+                CountingDev(Arc::clone(&self.0)),
+            ))
         }
     }
 
@@ -377,7 +379,9 @@ fn sc26_unplug_while_send_live_false_flushes_removal_and_cancelled_touches() {
             }
         }
         fn open(&self, _path: &str) -> Result<Box<dyn HidDevice>, String> {
-            Ok(Box::new(MockDev(Arc::clone(&self.0))))
+            Ok(crate::steam_controller_2026::reporting_for_test(MockDev(
+                Arc::clone(&self.0),
+            )))
         }
     }
 
@@ -520,7 +524,9 @@ fn sc26_local_nav_curtain_guide_hold_back_and_quit_chords() {
             }]
         }
         fn open(&self, _path: &str) -> Result<Box<dyn HidDevice>, String> {
-            Ok(Box::new(MockDev(Arc::clone(&self.0))))
+            Ok(crate::steam_controller_2026::reporting_for_test(MockDev(
+                Arc::clone(&self.0),
+            )))
         }
     }
 
@@ -960,7 +966,9 @@ fn arbitrate_syncs_sc26_worker_even_after_sc26_disabled_toggle() {
         }
         fn open(&self, _path: &str) -> Result<Box<dyn HidDevice>, String> {
             self.0.lock().unwrap().opens += 1;
-            Ok(Box::new(Dev(Arc::clone(&self.0))))
+            Ok(crate::steam_controller_2026::reporting_for_test(Dev(
+                Arc::clone(&self.0),
+            )))
         }
     }
 
@@ -1067,7 +1075,9 @@ fn slow_sc26_worker_does_not_stall_main_thread_or_mark_applied_before_handle_clo
         }
         fn open(&self, _path: &str) -> Result<Box<dyn HidDevice>, String> {
             self.0.lock().unwrap().opens += 1;
-            Ok(Box::new(SlowDev(Arc::clone(&self.0))))
+            Ok(crate::steam_controller_2026::reporting_for_test(SlowDev(
+                Arc::clone(&self.0),
+            )))
         }
     }
 
@@ -1181,8 +1191,13 @@ fn sc26_suppresses_steam_virtual_gamepad_and_reports_connected_names() {
         fn enumerate_sc26(&self) -> Vec<HidDeviceInfo> {
             self.0.lock().unwrap().clone()
         }
-        fn open(&self, _path: &str) -> Result<Box<dyn HidDevice>, String> {
-            Ok(Box::new(MockDev))
+        fn open(&self, path: &str) -> Result<Box<dyn HidDevice>, String> {
+            // A controller on its own handle sends state reports; an idle puck has none.
+            Ok(if path.starts_with("puck") {
+                Box::new(MockDev)
+            } else {
+                crate::steam_controller_2026::reporting_for_test(MockDev)
+            })
         }
     }
 
@@ -1547,7 +1562,9 @@ fn unfocused_sc26_background_forwarding_skips_local_chords_and_clears_curtain_st
             }]
         }
         fn open(&self, _path: &str) -> Result<Box<dyn HidDevice>, String> {
-            Ok(Box::new(MockDev(Arc::clone(&self.0))))
+            Ok(crate::steam_controller_2026::reporting_for_test(MockDev(
+                Arc::clone(&self.0),
+            )))
         }
     }
 

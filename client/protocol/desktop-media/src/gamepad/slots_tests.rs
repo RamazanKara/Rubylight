@@ -793,8 +793,18 @@ fn idle_sc26_puck_yields_player_one_to_real_gamepad_and_announces_on_link() {
         fn enumerate_sc26(&self) -> Vec<HidDeviceInfo> {
             self.0.lock().unwrap().devices.clone()
         }
-        fn open(&self, _path: &str) -> Result<Box<dyn HidDevice>, String> {
-            Ok(Box::new(MockDev(Arc::clone(&self.0))))
+        fn open(&self, path: &str) -> Result<Box<dyn HidDevice>, String> {
+            // A controller on its own handle sends state reports; an idle puck has none.
+            let puck =
+                self.0.lock().unwrap().devices.iter().any(|d| {
+                    d.path == path && nightjar_policy::sc26_hid::is_sc26_puck(d.vid, d.pid)
+                });
+            let device = MockDev(Arc::clone(&self.0));
+            Ok(if puck {
+                Box::new(device)
+            } else {
+                crate::steam_controller_2026::reporting_for_test(device)
+            })
         }
     }
 

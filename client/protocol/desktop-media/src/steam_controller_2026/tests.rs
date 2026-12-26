@@ -43,6 +43,18 @@ struct MockState {
     next_feature_reply: Option<[u8; FEATURE_REPORT_SIZE]>,
     fw_build_time: u32,
     unit_serial: &'static str,
+    /// The controllers send nothing by themselves: asleep, or gone without a word.
+    silent: bool,
+    /// The controllers send an idle state report whenever no other report waits, as real ones do.
+    streaming: bool,
+}
+
+/// The state report of a controller nobody touches. Its firmware sends one every 4 ms, and the
+/// first is what says that a controller is there.
+fn idle_state_report() -> Vec<u8> {
+    let mut report = vec![0u8; INPUT_REPORT_SIZE];
+    report[0] = INPUT_REPORT_ID;
+    report
 }
 
 struct MockHidDevice {
@@ -52,8 +64,14 @@ struct MockHidDevice {
 impl HidDevice for MockHidDevice {
     fn read_timeout(&mut self, buf: &mut [u8], _timeout_ms: i32) -> Result<usize, String> {
         let mut st = self.state.lock().unwrap();
-        let Some(pkt) = st.in_reports.pop_front() else {
-            return Ok(0);
+        let pkt = match st.in_reports.pop_front() {
+            Some(pkt) => pkt,
+            None if st.streaming => {
+                drop(st);
+                std::thread::sleep(Duration::from_millis(1));
+                idle_state_report()
+            }
+            None => return Ok(0),
         };
         let len = pkt.len().min(buf.len());
         buf[..len].copy_from_slice(&pkt[..len]);
@@ -142,11 +160,23 @@ impl HidBackend for MockBackend {
             .collect()
     }
 
-    fn open(&self, _path: &str) -> Result<Box<dyn HidDevice>, String> {
-        self.0.lock().unwrap().open_count += 1;
-        Ok(Box::new(MockHidDevice {
+    fn open(&self, path: &str) -> Result<Box<dyn HidDevice>, String> {
+        let mut st = self.0.lock().unwrap();
+        st.open_count += 1;
+        // A controller on its own handle is sending state reports when the handle opens, unless
+        // the test says it is silent. A puck's handle has none until a controller links.
+        let own_handle = st
+            .devices
+            .iter()
+            .any(|d| d.path == path && !nightjar_policy::sc26_hid::is_sc26_puck(d.vid, d.pid));
+        let device = MockHidDevice {
             state: Arc::clone(&self.0),
-        }))
+        };
+        Ok(if own_handle && !st.silent {
+            reporting_for_test(device)
+        } else {
+            Box::new(device)
+        })
     }
 }
 
@@ -565,7 +595,7 @@ fn skips_empty_attributes_probe_and_paces_motion_below_250hz() {
             self.0.lock().unwrap().devices.clone()
         }
         fn open(&self, _path: &str) -> Result<Box<dyn HidDevice>, String> {
-            Ok(Box::new(EmptyProbeDev(Arc::clone(&self.0))))
+            Ok(reporting_for_test(EmptyProbeDev(Arc::clone(&self.0))))
         }
     }
 
@@ -1071,7 +1101,7 @@ fn worker_runs_hid_io_keepalive_arbitration_and_ble_drop_off_main_thread() {
             let mut st = self.0.lock().unwrap();
             st.note_thread();
             st.open_count += 1;
-            Ok(Box::new(WorkerMockDev(Arc::clone(&self.0))))
+            Ok(reporting_for_test(WorkerMockDev(Arc::clone(&self.0))))
         }
     }
 
@@ -1736,6 +1766,392 @@ fn worker_idle_puck_links_on_input_and_unlinks_without_closing_handle() {
     mgr.shutdown();
 }
 
+/// A state report with `buttons` held, as it comes over the connection of product `pid`.
+fn state_report(pid: u16, buttons: u32) -> Vec<u8> {
+    use nightjar_policy::sc26_hid::{INPUT_REPORT_WIRELESS_ID, INPUT_REPORT_WIRELESS_SIZE};
+
+    let mut report = if pid == SC26_USB_PRODUCT_ID {
+        idle_state_report()
+    } else {
+        let mut report = vec![0u8; INPUT_REPORT_WIRELESS_SIZE];
+        report[0] = INPUT_REPORT_WIRELESS_ID;
+        report
+    };
+    report[2..6].copy_from_slice(&buttons.to_le_bytes());
+    // Where the finger is on the left pad, for a report that says it is touched.
+    report[22..24].copy_from_slice(&20000u16.to_le_bytes());
+    report
+}
+
+/// The time the shared rule gives a silent controller.
+fn state_silence_of_the_rule() -> Duration {
+    Duration::from_millis(u64::from(
+        nightjar_policy::sc26_hid::STATE_SILENCE_TIMEOUT_MS,
+    ))
+}
+
+#[test]
+fn a_controller_that_stops_reporting_is_released_and_announced_again_when_it_reports() {
+    use nightjar_policy::sc26_hid::SC26_BLE_PRODUCT_ID;
+    use rubylight_protocol::steam_controller::LI_SCATTR_TRANSPORT_BLE;
+
+    assert_eq!(state_silence_of_the_rule(), Duration::from_secs(3));
+    for (pid, transport) in [
+        (SC26_USB_PRODUCT_ID, LI_SCATTR_TRANSPORT_USB),
+        (SC26_BLE_PRODUCT_ID, LI_SCATTR_TRANSPORT_BLE),
+        (SC26_PUCK_PRODUCT_ID, LI_SCATTR_TRANSPORT_PUCK),
+    ] {
+        let state = Arc::new(Mutex::new(MockState {
+            devices: vec![sc26_info(pid, "1-20")],
+            fw_build_time: 0x6A4D_85E3,
+            unit_serial: "QUIET1",
+            ..Default::default()
+        }));
+        let push = |report: Vec<u8>| state.lock().unwrap().in_reports.push_back(report);
+        let registry = Registry::new();
+        let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state.clone())))
+            .with_state_silence(state_silence_of_the_rule());
+        let mut q = sunshine_queue();
+        mgr.scan(&registry, &[], false, 16, true);
+        let mut now = Instant::now();
+
+        // Its state reports arrive: it is announced, then A is held and a finger is on the left
+        // pad.
+        push(state_report(pid, 0));
+        let _ = mgr.drain_reports_at(true, now);
+        assert_eq!(mgr.count(), 1, "{pid:#06x}");
+        mgr.announce_new(mgr.active_mask(), true, &mut q);
+        let held = sc26_btn::A | sc26_btn::LEFT_PAD_TOUCH;
+        now += Duration::from_millis(4);
+        push(state_report(pid, held));
+        let first = mgr.drain_reports_at(true, now);
+        Sc26Manager::flush_drained(first, mgr.active_mask(), true, &mut q);
+        let pkts = drain(&mut q);
+        assert!(
+            pkts.iter()
+                .any(|p| pkt_magic(p) == magic::CONTROLLER_ARRIVAL && p[8] == 0),
+            "{pid:#06x}"
+        );
+        assert!(
+            pkts.iter()
+                .any(|p| pkt_magic(p) == magic::CONTROLLER_TOUCH && p[8] == 0),
+            "{pid:#06x}: the finger reached the PC"
+        );
+
+        // Ten seconds and more of a stream that is read at an uneven pace: it stays.
+        for step in 0..100 {
+            now += Duration::from_millis(if step % 10 == 0 { 900 } else { 40 });
+            push(state_report(pid, held));
+            let drained = mgr.drain_reports_at(true, now);
+            assert!(drained.removed_slots.is_empty(), "{pid:#06x} step {step}");
+            assert!(!drained.linked_any, "{pid:#06x} step {step}");
+            assert_eq!(mgr.count(), 1, "{pid:#06x} step {step}");
+        }
+
+        // The reports stop, and nothing says why. Until three seconds have passed it stays.
+        for wait_ms in [1000, 1000, 999] {
+            now += Duration::from_millis(wait_ms);
+            let drained = mgr.drain_reports_at(true, now);
+            assert!(drained.removed_slots.is_empty(), "{pid:#06x}");
+            assert_eq!(mgr.count(), 1, "{pid:#06x}");
+        }
+        // Then it is released as if unplugged: its slot is free, its finger is lifted, and the
+        // handle stays open for its next report.
+        now += Duration::from_millis(1);
+        let released = mgr.drain_reports_at(true, now);
+        assert_eq!(released.removed_slots, vec![0], "{pid:#06x}");
+        assert!(
+            released
+                .cancelled_touches
+                .iter()
+                .any(|(slot, _)| *slot == 0),
+            "{pid:#06x}: the finger on the pad is lifted"
+        );
+        assert_eq!(mgr.count(), 0, "{pid:#06x}");
+        assert_eq!(mgr.active_mask(), 0, "{pid:#06x}");
+        assert_eq!(mgr.launch_mask(), 0, "{pid:#06x}");
+        assert!(mgr.used_indices().next().is_none(), "{pid:#06x}");
+        assert_eq!(mgr.open_count(), 1, "{pid:#06x}");
+        assert_eq!(state.lock().unwrap().close_count, 0, "{pid:#06x}");
+        assert_eq!(
+            Sc26Manager::flush_drained(released, mgr.active_mask(), true, &mut q),
+            vec![0],
+            "{pid:#06x}"
+        );
+        let _ = drain(&mut q);
+
+        // It stays released for as long as it is silent.
+        now += Duration::from_secs(600);
+        let quiet = mgr.drain_reports_at(true, now);
+        assert!(quiet.is_empty(), "{pid:#06x}");
+        assert!(quiet.removed_slots.is_empty(), "{pid:#06x}");
+        assert!(!mgr.has_unannounced(), "{pid:#06x}");
+
+        // Its next state report brings it back the way a new controller arrives: set up again,
+        // then identity, attributes and arrival.
+        let features_before = state.lock().unwrap().sent_features.len();
+        now += Duration::from_millis(4);
+        push(state_report(pid, sc26_btn::B));
+        let back = mgr.drain_reports_at(true, now);
+        assert!(back.linked_any, "{pid:#06x}");
+        assert_eq!(mgr.count(), 1, "{pid:#06x}");
+        assert_eq!(mgr.active_mask(), 1, "{pid:#06x}");
+        assert!(mgr.has_unannounced(), "{pid:#06x}");
+        assert!(
+            state.lock().unwrap().sent_features[features_before..]
+                .iter()
+                .any(|f| f.len() >= 4 && f[1] == 0x87 && f[3] == SETTING_LIZARD_MODE),
+            "{pid:#06x}: lizard mode is turned off again"
+        );
+        mgr.announce_new(mgr.active_mask(), true, &mut q);
+        let pkts = drain(&mut q);
+        let id = ControllerIdentity::decode(&pkts[0]).expect("identity first");
+        assert_eq!(
+            (id.controller, id.vendor, id.product),
+            (0, VALVE_VENDOR_ID, pid)
+        );
+        let attrs = SteamAttributes::decode(&pkts[1]).expect("attributes before the arrival");
+        assert_eq!(attrs.transport, transport, "{pid:#06x}");
+        assert_eq!(&attrs.unit_serial[..6], b"QUIET1", "{pid:#06x}");
+        assert_eq!(pkt_magic(&pkts[2]), magic::CONTROLLER_ARRIVAL, "{pid:#06x}");
+        assert_eq!((pkts[2][8], pkts[2][9]), (0, LI_CTYPE_STEAM), "{pid:#06x}");
+    }
+}
+
+#[test]
+fn one_late_read_does_not_release_a_controller() {
+    let state = Arc::new(Mutex::new(MockState {
+        devices: vec![sc26_info(SC26_USB_PRODUCT_ID, "1-21")],
+        ..Default::default()
+    }));
+    let registry = Registry::new();
+    let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state.clone())))
+        .with_state_silence(state_silence_of_the_rule());
+    mgr.scan(&registry, &[], false, 16, true);
+    assert_eq!(mgr.count(), 1);
+    let mut now = Instant::now();
+    let _ = mgr.drain_reports_at(true, now);
+
+    // Nothing was read for a minute: the computer slept, or the app stood still. That read
+    // counts as half of the three seconds at most, however late it is.
+    now += Duration::from_secs(60);
+    assert!(mgr.drain_reports_at(true, now).removed_slots.is_empty());
+    now += Duration::from_millis(1499);
+    let _ = mgr.drain_reports_at(true, now);
+    assert_eq!(mgr.count(), 1);
+
+    // A state report starts the count again.
+    now += Duration::from_millis(4);
+    state
+        .lock()
+        .unwrap()
+        .in_reports
+        .push_back(state_report(SC26_USB_PRODUCT_ID, sc26_btn::A));
+    let _ = mgr.drain_reports_at(true, now);
+    for wait_ms in [1500, 1499] {
+        now += Duration::from_millis(wait_ms);
+        let _ = mgr.drain_reports_at(true, now);
+        assert_eq!(mgr.count(), 1);
+    }
+    now += Duration::from_millis(1);
+    let _ = mgr.drain_reports_at(true, now);
+    assert_eq!(mgr.count(), 0);
+    assert_eq!(mgr.open_count(), 1);
+}
+
+#[test]
+fn a_puck_still_says_at_once_that_its_controller_left_or_came_back() {
+    use nightjar_policy::sc26_hid::{
+        WIRELESS_EVENT_ALT_REPORT_ID, WIRELESS_EVENT_CONNECT, WIRELESS_EVENT_DISCONNECT,
+        WIRELESS_EVENT_REPORT_ID,
+    };
+
+    let state = Arc::new(Mutex::new(MockState {
+        devices: vec![sc26_info(SC26_PUCK_PRODUCT_ID, "1-22")],
+        ..Default::default()
+    }));
+    let push = |report: Vec<u8>| state.lock().unwrap().in_reports.push_back(report);
+    let registry = Registry::new();
+    let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state.clone())))
+        .with_state_silence(state_silence_of_the_rule());
+    let mut q = sunshine_queue();
+    mgr.scan(&registry, &[], false, 16, true);
+    let now = Instant::now();
+
+    push(state_report(SC26_PUCK_PRODUCT_ID, sc26_btn::A));
+    let _ = mgr.drain_reports_at(true, now);
+    assert_eq!(mgr.count(), 1);
+    mgr.announce_new(mgr.active_mask(), true, &mut q);
+
+    // No time passes at all between the reads.
+    for event_report in [WIRELESS_EVENT_REPORT_ID, WIRELESS_EVENT_ALT_REPORT_ID] {
+        push(vec![event_report, WIRELESS_EVENT_DISCONNECT]);
+        let left = mgr.drain_reports_at(true, now);
+        assert_eq!(left.removed_slots, vec![0], "{event_report:#04x}");
+        assert_eq!(mgr.count(), 0, "{event_report:#04x}");
+
+        push(vec![event_report, WIRELESS_EVENT_CONNECT]);
+        let back = mgr.drain_reports_at(true, now);
+        assert!(back.linked_any, "{event_report:#04x}");
+        assert_eq!(mgr.count(), 1, "{event_report:#04x}");
+        mgr.announce_new(mgr.active_mask(), true, &mut q);
+    }
+
+    // A controller its puck announced, which then never sends a state report, is released too.
+    let mut later = now;
+    for wait_ms in [1500, 1499] {
+        later += Duration::from_millis(wait_ms);
+        assert!(mgr.drain_reports_at(true, later).removed_slots.is_empty());
+    }
+    later += Duration::from_millis(1);
+    assert_eq!(mgr.drain_reports_at(true, later).removed_slots, vec![0]);
+    assert_eq!(mgr.open_count(), 1);
+}
+
+#[test]
+fn a_listed_controller_is_not_announced_before_its_first_state_report() {
+    use nightjar_policy::sc26_hid::SC26_BLE_PRODUCT_ID;
+
+    // The system lists a paired Bluetooth controller that sleeps, and a handle may open before
+    // the controller behind it sends anything.
+    for pid in [SC26_USB_PRODUCT_ID, SC26_BLE_PRODUCT_ID] {
+        let state = Arc::new(Mutex::new(MockState {
+            devices: vec![sc26_info(pid, "1-23")],
+            fw_build_time: 0x6A4D_85E3,
+            unit_serial: "SLEEP1",
+            silent: true,
+            ..Default::default()
+        }));
+        let registry = Registry::new();
+        let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state.clone())))
+            .with_state_silence(state_silence_of_the_rule());
+        let mut q = sunshine_queue();
+        mgr.scan(&registry, &[], false, 16, true);
+        let mut now = Instant::now();
+        for _ in 0..4 {
+            now += Duration::from_secs(5);
+            let drained = mgr.drain_reports_at(true, now);
+            assert!(drained.is_empty(), "{pid:#06x}");
+            assert!(drained.removed_slots.is_empty(), "{pid:#06x}");
+        }
+        assert_eq!(mgr.open_count(), 1, "{pid:#06x}");
+        assert_eq!(mgr.count(), 0, "{pid:#06x}");
+        assert_eq!(mgr.launch_mask(), 0, "{pid:#06x}");
+        assert_eq!(mgr.active_mask(), 0, "{pid:#06x}");
+        assert!(mgr.pad_entries().is_empty(), "{pid:#06x}");
+        assert!(!mgr.has_unannounced(), "{pid:#06x}");
+        mgr.announce_all(mgr.active_mask(), true, &mut q);
+        assert!(drain(&mut q).is_empty(), "{pid:#06x}");
+
+        state
+            .lock()
+            .unwrap()
+            .in_reports
+            .push_back(state_report(pid, sc26_btn::A));
+        let woke = mgr.drain_reports_at(true, now);
+        assert!(woke.linked_any, "{pid:#06x}");
+        assert_eq!(mgr.count(), 1, "{pid:#06x}");
+        mgr.announce_new(mgr.active_mask(), true, &mut q);
+        let pkts = drain(&mut q);
+        let attrs = SteamAttributes::decode(&pkts[1]).expect("attributes before the arrival");
+        assert_eq!(&attrs.unit_serial[..6], b"SLEEP1", "{pid:#06x}");
+        assert_eq!(pkt_magic(&pkts[2]), magic::CONTROLLER_ARRIVAL, "{pid:#06x}");
+    }
+}
+
+#[test]
+fn worker_releases_a_controller_that_stops_reporting_and_takes_it_back() {
+    use nightjar_policy::sc26_hid::SC26_BLE_PRODUCT_ID;
+
+    for pid in [SC26_USB_PRODUCT_ID, SC26_BLE_PRODUCT_ID] {
+        let state = Arc::new(Mutex::new(MockState {
+            devices: vec![sc26_info(pid, "1-24")],
+            fw_build_time: 0x6A4D_85E3,
+            unit_serial: "QUIET2",
+            streaming: true,
+            ..Default::default()
+        }));
+        let registry = Registry::new();
+        // A short time for the test. The rule's own three seconds are in the tests above.
+        let silence = Duration::from_millis(150);
+        let mut mgr = Sc26Manager::with_worker_backend_intervals(
+            Arc::new(MockBackend(Arc::clone(&state))),
+            Duration::from_millis(15),
+            Duration::from_secs(60),
+        )
+        .with_state_silence(silence);
+        let mut q = sunshine_queue();
+        let mut removed = Vec::new();
+        let poll = |mgr: &mut Sc26Manager, removed: &mut Vec<u8>| {
+            let _ = mgr.scan(&registry, &[], false, 16, false);
+            removed.extend(mgr.drain_reports(true).removed_slots);
+            std::thread::sleep(Duration::from_millis(5));
+        };
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while mgr.count() < 1 {
+            assert!(Instant::now() < deadline, "{pid:#06x}: not linked");
+            poll(&mut mgr, &mut removed);
+        }
+        mgr.announce_all(mgr.active_mask(), true, &mut q);
+        mgr.rumble(Some(0), 0x4000, 0x4000);
+
+        // A controller that keeps reporting stays, for several times the silence it is given,
+        // while the worker writes its rumble again and again.
+        let healthy_until = Instant::now() + silence * 4;
+        while Instant::now() < healthy_until {
+            poll(&mut mgr, &mut removed);
+        }
+        assert!(removed.is_empty(), "{pid:#06x}");
+        assert_eq!(mgr.count(), 1, "{pid:#06x}");
+        assert!(
+            state.lock().unwrap().written_outputs.len() >= 2,
+            "{pid:#06x}: the rumble is written again while it lasts"
+        );
+
+        // Its reports stop: released, handle open, and the rumble is not written any more.
+        state.lock().unwrap().streaming = false;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while removed.is_empty() {
+            assert!(Instant::now() < deadline, "{pid:#06x}: not released");
+            poll(&mut mgr, &mut removed);
+        }
+        assert_eq!(removed, vec![0], "{pid:#06x}");
+        assert_eq!(mgr.count(), 0, "{pid:#06x}");
+        assert_eq!(mgr.open_count(), 1, "{pid:#06x}");
+        assert_eq!(state.lock().unwrap().close_count, 0, "{pid:#06x}");
+        let written = state.lock().unwrap().written_outputs.len();
+        let quiet_until = Instant::now() + Duration::from_millis(150);
+        while Instant::now() < quiet_until {
+            poll(&mut mgr, &mut removed);
+        }
+        assert_eq!(
+            state.lock().unwrap().written_outputs.len(),
+            written,
+            "{pid:#06x}"
+        );
+        assert_eq!(mgr.count(), 0, "{pid:#06x}");
+
+        // Its reports come back: announced again with fresh attributes.
+        let _ = drain(&mut q);
+        state.lock().unwrap().streaming = true;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while mgr.count() < 1 {
+            assert!(Instant::now() < deadline, "{pid:#06x}: not linked again");
+            poll(&mut mgr, &mut removed);
+        }
+        assert!(mgr.has_unannounced(), "{pid:#06x}");
+        mgr.announce_new(mgr.active_mask(), true, &mut q);
+        let pkts = drain(&mut q);
+        let attrs = SteamAttributes::decode(&pkts[1]).expect("attributes before the arrival");
+        assert_eq!(&attrs.unit_serial[..6], b"QUIET2", "{pid:#06x}");
+        assert_eq!(pkt_magic(&pkts[2]), magic::CONTROLLER_ARRIVAL, "{pid:#06x}");
+        assert_eq!(removed, vec![0], "{pid:#06x}");
+
+        mgr.shutdown();
+    }
+}
+
 #[test]
 fn direct_profile_preserves_native_buttons_and_trigger_precision_and_maps_gyro() {
     use crate::gamepad_types::{CTYPE_PS, CTYPE_XBOX};
@@ -1960,7 +2376,7 @@ fn sc26_open_failure_notifies_once_and_rearms_only_on_a_granted_open() {
             if let Some(err) = &st.fail_error {
                 return Err(err.clone());
             }
-            Ok(Box::new(MockHidDevice {
+            Ok(reporting_for_test(MockHidDevice {
                 state: Arc::new(Mutex::new(MockState::default())),
             }))
         }
@@ -2239,7 +2655,7 @@ fn linux_hidraw_permission_denial_notifies_once_without_prompting() {
             if let Some(err) = &st.fail_error {
                 return Err(err.clone());
             }
-            Ok(Box::new(MockHidDevice {
+            Ok(reporting_for_test(MockHidDevice {
                 state: Arc::new(Mutex::new(MockState::default())),
             }))
         }

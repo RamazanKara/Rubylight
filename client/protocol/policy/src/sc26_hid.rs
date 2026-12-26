@@ -8,7 +8,9 @@
 //! documented in `Nonary/libvirtualgamepad` (`include/libvirtualgamepad/sc26_usb.h`, MIT),
 //! `Nonary/Vibepollo` (`src/steam_controller_protocol.h`, GPL-3.0), `jlobue10/moonlight-qt`
 //! (`steamcontrollerprotocol.h`/`steamcontrollerlink.cpp`, GPL-3.0), Linux `hid-steam` (GPL-2.0+),
-//! and SDL's `SDL_hidapi_steam_triton.c` (zlib).
+//! and SDL's `SDL_hidapi_steam_triton.c` (zlib). When a controller that sends no state report is
+//! gone ([`state_silence_step`]) follows `jlobue10/moonlight-qt` (`steamcontrollerlink.cpp`) and
+//! `jlobue10/moonlight-android` (`SteamControllerUsb.java`), both GPL-3.0.
 
 use rubylight_protocol::controller_identity::BUTTON_C;
 use rubylight_protocol::ps_speaker_pcm::{CTYPE_PS, PS_SPEAKER_CAPABILITY};
@@ -234,6 +236,31 @@ pub const fn is_sc26_ble(vid: u16, pid: u16) -> bool {
 /// whose vendor HID collection remains enumerated even when no controller is wirelessly linked.
 pub const fn is_sc26_puck(vid: u16, pid: u16) -> bool {
     vid == VALVE_VENDOR_ID && pid == SC26_PUCK_PRODUCT_ID
+}
+
+/// How long a controller may send no state report before it counts as gone. Its firmware sends
+/// them all the time, moved or not: every 4 ms on its cable, one per connection interval (7.5 to
+/// 15 ms) over Bluetooth. As `STALE_STATE_MS` in `jlobue10/moonlight-qt`
+/// (`steamcontrollerlink.h`, GPL-3.0) and `jlobue10/moonlight-android`
+/// (`SteamControllerUsb.java`, GPL-3.0).
+pub const STATE_SILENCE_TIMEOUT_MS: u32 = 3_000;
+
+/// The silence of a controller after one more wait of `waited_ms` that brought no state report,
+/// or `None` once that reaches `timeout_ms` and the controller is to be released as if unplugged.
+/// A state report starts the count at 0 again.
+///
+/// One wait counts for half the timeout at most. A reader that did not run for a while (the
+/// computer slept, the app was frozen, a write blocked) has not listened either, so it takes a
+/// second wait without a report to release the controller.
+pub const fn state_silence_step(silent_ms: u32, waited_ms: u32, timeout_ms: u32) -> Option<u32> {
+    let most = timeout_ms / 2;
+    let step = if waited_ms > most { most } else { waited_ms };
+    let silent_ms = silent_ms.saturating_add(step);
+    if silent_ms >= timeout_ms {
+        None
+    } else {
+        Some(silent_ms)
+    }
 }
 
 /// Maps a physical SC26 product ID to its `LI_SCATTR_TRANSPORT_*` wire value.
@@ -1088,6 +1115,37 @@ mod tests {
         assert_eq!(transport_for_pid(0x1302), Some(LI_SCATTR_TRANSPORT_USB));
         assert_eq!(transport_for_pid(0x1304), Some(LI_SCATTR_TRANSPORT_PUCK));
         assert_eq!(transport_for_pid(0x1205), None);
+    }
+
+    #[test]
+    fn a_controller_is_gone_after_three_seconds_without_a_state_report() {
+        const T: u32 = STATE_SILENCE_TIMEOUT_MS;
+        assert_eq!(T, 3_000);
+        // A reader that polls every 8 ms: gone with the wait that completes the three seconds.
+        let mut silent = 0;
+        let mut waits = 0;
+        while let Some(next) = state_silence_step(silent, 8, T) {
+            silent = next;
+            waits += 1;
+        }
+        assert_eq!((silent, waits), (2_992, 374));
+        // Android's reads end after one second: gone with the third.
+        assert_eq!(state_silence_step(0, 1_000, T), Some(1_000));
+        assert_eq!(state_silence_step(1_000, 1_000, T), Some(2_000));
+        assert_eq!(state_silence_step(2_000, 1_000, T), None);
+        // A reader that did not run, however long, releases nothing by itself.
+        assert_eq!(state_silence_step(0, 60_000, T), Some(1_500));
+        assert_eq!(state_silence_step(0, u32::MAX, T), Some(1_500));
+        assert_eq!(state_silence_step(1_499, u32::MAX, T), Some(2_999));
+        // A second wait without a report does.
+        assert_eq!(state_silence_step(1_500, 60_000, T), None);
+        assert_eq!(state_silence_step(2_999, 1, T), None);
+        assert_eq!(state_silence_step(2_999, 0, T), Some(2_999));
+        assert_eq!(state_silence_step(u32::MAX, 1, T), None);
+        // Any other timeout works the same way.
+        assert_eq!(state_silence_step(0, 40, 100), Some(40));
+        assert_eq!(state_silence_step(40, 500, 100), Some(90));
+        assert_eq!(state_silence_step(90, 10, 100), None);
     }
 
     #[test]

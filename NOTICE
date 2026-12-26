@@ -460,6 +460,11 @@ output framing, 1 s lizard/watchdog keep-alive, and reserved host settings filte
 jlobue10/moonlight-android (SteamControllerBle.java and SteamControllerBleManager.java, GPL-3.0),
 jlobue10/moonlight-qt (steamcontrollerprotocol.h and steamcontrollerlink.cpp, GPL-3.0), Linux
 hid-steam (GPL-2.0+), SDL's SDL_hidapi_steam_triton.c (zlib), and SteamController-Android (MIT).
+That a controller counts as connected from its first state report on, and is released after three
+seconds without one until its next (state_silence_step in client/protocol/policy/src/sc26_hid.rs,
+the desktop driver, and the puck in SteamController2026Driver.java), follows jlobue10/moonlight-qt
+(steamcontrollerlink.cpp, GPL-3.0) and jlobue10/moonlight-android (SteamControllerUsb.java,
+GPL-3.0).
 
 DualShock 4 on ViGEmBus
 

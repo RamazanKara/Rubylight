@@ -145,3 +145,27 @@ test('game and device previews resolve legacy aliases once, and Reset clears the
   assert.equal(gameOverrides(draft.app).label, '1 custom override');
   assert.equal(draft.record()['rtx-hdr'], undefined);
 });
+
+test('game controls read and replace imported overrides without changing a device profile', async () => {
+  const { gameOverrides, setGameOverride } = await server.ssrLoadModule('/src/components/library/game-overrides.ts');
+  const device = { tv: { 'config-overrides': { gamepad: 'vhf_ds4' } } };
+  const draft = new AppDraft(app({
+    'device-overrides': device, gamepad: 'auto', 'native-pen-touch': true, 'couch-menu-hold-ms': 500,
+    'config-overrides': { gamepad: 'vhf_ds5', native_pen_touch: false, couch_menu_hold_ms: 900, rtx_video_intensity: 0 },
+  }));
+  assert.equal(gameOverrides(draft.app).count, 4);
+  assert.equal(draft.text('gamepad'), 'vhf_ds5');
+  assert.equal(draft.tristate('native-pen-touch'), 'off');
+  assert.equal(draft.number('couch-menu-hold-ms'), 900);
+  assert.equal(draft.number('rtx-video-intensity'), 0);
+  draft.setText('gamepad', 'vhf_xbox');
+  draft.setTristate('native-pen-touch', '');
+  draft.setNumber('couch-menu-hold-ms', 1000);
+  setGameOverride(draft.app, 'rtx_video_intensity', undefined);
+  const saved = draft.record();
+  assert.equal(saved.gamepad, 'vhf_xbox');
+  assert.equal(saved['native-pen-touch'], undefined);
+  assert.equal(saved['couch-menu-hold-ms'], 1000);
+  assert.equal(saved['config-overrides'], undefined);
+  assert.deepEqual(saved['device-overrides'], device);
+});

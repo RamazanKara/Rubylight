@@ -1,6 +1,8 @@
 // The editable copy of an app. The host replaces the whole record on save, so
 // every key it sent is kept, including the ones this editor never shows.
 import type { App, PrepCommand } from '../../lib/api';
+import { OVERRIDE_ALLOWED } from '../../lib/schema/overrides.gen';
+import { toBoolean } from '../settings/values';
 import { coverPath } from './cover-art';
 import { GAME_FILES_KEY, gameFileEntries, gameFileRows, gameFilesError, type GameFileRow } from './gamefiles';
 import { PROFILE_KEY, SETTINGS_KEY, profileError, profileOf, rowsOf, settingsOf, type SettingRow } from './radeon';
@@ -158,6 +160,13 @@ function textRows(value: unknown): TextRow[] {
 /** The app's settings for single devices, by device id: each block holds the app's own keys. */
 export const DEVICES_KEY = 'device-overrides';
 export const CONFIG_KEY = 'config-overrides';
+
+/** The host reads an imported config override after the game's dedicated field. */
+export function gameConfigKey(field: string): string | undefined {
+  const key = field === 'rtx-hdr-peak-brightness' ? 'hdr_peak_brightness' : field.replaceAll('-', '_');
+  return OVERRIDE_ALLOWED.includes(key) ? key : undefined;
+}
+
 /** The general settings the editor offers for one device. */
 export const STREAM_PRESET = 'stream_preset';
 export const FRAME_LIMIT = 'frame_limiter_fps_limit';
@@ -471,9 +480,24 @@ export class AppDraft {
     else this.app[key] = value;
   }
 
+  private streamValue(field: string): unknown {
+    const key = gameConfigKey(field);
+    const value = key && this.app[CONFIG_KEY]?.[key];
+    return value == null || value === '' ? this.app[field] : value;
+  }
+
+  // Write only the dedicated field. Clearing it must return to the inherited value.
+  private clearOverride(field: string) {
+    const overrides = this.app[CONFIG_KEY];
+    const key = gameConfigKey(field);
+    if (!overrides || !key || !(key in overrides)) return;
+    delete overrides[key];
+    if (!Object.keys(overrides).length) delete this.app[CONFIG_KEY];
+  }
+
   /** '' when the host setting applies. */
   tristate(key: TristateKey): '' | 'on' | 'off' {
-    const value = this.app[key];
+    const value = this.streamValue(key);
     if (key === 'lossless-scaling-legacy-auto-detect') {
       // As lossless.rs reads it: a number counts, yes and no too; anything else is the host setting.
       if (typeof value === 'number') return value !== 0 ? 'on' : 'off';
@@ -487,22 +511,18 @@ export class AppDraft {
     if (key === 'terminate-on-pause' && typeof value === 'string') {
       return flagValue(value, false) ? 'on' : 'off';
     }
-    if (value === true || value === 'true' || value === '1' || value === 'on') return 'on';
-    if (value === false || value === 'false' || value === '0' || value === 'off') return 'off';
-    return '';
+    const on = toBoolean(value);
+    return on === null ? '' : on ? 'on' : 'off';
   }
   setTristate(key: TristateKey, value: '' | 'on' | 'off') {
+    this.clearOverride(key);
     if (value === '') delete this.app[key];
     else this.app[key] = value === 'on';
   }
 
   text(key: TextKey): string {
-    // effective_config applies an imported config-overrides value after the app's window fields.
-    if (key.startsWith('capture-window')) {
-      const override = this.app[CONFIG_KEY]?.[key.replaceAll('-', '_')];
-      if (override !== undefined && override !== '') return String(override);
-    }
-    const value = this.app[key];
+    const value = this.streamValue(key);
+    if (value !== this.app[key]) return String(value);
     return typeof value === 'string' ? value : '';
   }
 
@@ -530,12 +550,7 @@ export class AppDraft {
     }
   }
   setText(key: TextKey, value: string) {
-    // Write the editor's spelling only. Clearing it must return to the host's policy.
-    const overrides = this.app[CONFIG_KEY];
-    if (overrides && key.startsWith('capture-window')) {
-      delete overrides[key.replaceAll('-', '_')];
-      if (!Object.keys(overrides).length) delete this.app[CONFIG_KEY];
-    }
+    this.clearOverride(key);
     // What Nightjar's menu would bring back (media-policy's lossless.rs): a choice made here is newer.
     if (key === 'frame-generation-mode') delete this.app['frame-generation-mode-replaced'];
     if (value.trim()) this.app[key] = value;
@@ -543,12 +558,13 @@ export class AppDraft {
   }
 
   number(key: NumberKey): number | undefined {
-    const value = this.app[key];
+    const value = this.streamValue(key);
     if (typeof value === 'number') return value;
     if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) return Number(value);
     return undefined;
   }
   setNumber(key: NumberKey, value: number | null | undefined) {
+    this.clearOverride(key);
     if (value === null || value === undefined || Number.isNaN(value)) delete this.app[key];
     else this.app[key] = value;
   }

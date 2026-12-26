@@ -1,0 +1,1 @@
+- Editing a game’s controller, display, sound, couch menu or RTX settings now replaces an imported override that could silently win over the new choice. Reset clears both copies and keeps per-device choices.

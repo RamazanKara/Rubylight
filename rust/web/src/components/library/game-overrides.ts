@@ -2,24 +2,13 @@
  * rule must never be counted or cleared by resetting the game's defaults. */
 import type { App } from '../../lib/api';
 import { OVERRIDE_ALLOWED } from '../../lib/schema/overrides.gen';
-import { flagValue } from './draft.svelte';
+import { flagValue, gameConfigKey } from './draft.svelte';
 import { isSet } from './override-cascade';
 
 const allowed = new Set(OVERRIDE_ALLOWED);
 
 // The game editor and the per-device preview must resolve the same stored
 // setting, including older apps that spell it out outside config-overrides.
-const aliases = new Map([
-  ['play_audio_on_pc', 'play-audio-on-pc'],
-  ['phase_lock', 'phase-lock'],
-  ['hdr_peak_brightness', 'rtx-hdr-peak-brightness'],
-  ['rtx_hdr', 'rtx-hdr'],
-  ['rtx_hdr_sdr_brightness', 'rtx-hdr-sdr-brightness'],
-  ['rtx_hdr_contrast', 'rtx-hdr-contrast'],
-  ['rtx_hdr_saturation', 'rtx-hdr-saturation'],
-  ['rtx_hdr_middle_gray', 'rtx-hdr-middle-gray'],
-]);
-
 export function gameLayer(app: App) {
   const values: Record<string, unknown> = { ...app['config-overrides'] };
   for (const [key, alias] of aliases) {
@@ -38,6 +27,11 @@ const streamFields = [
   'rtx-hdr', 'rtx-hdr-peak-brightness', 'rtx-hdr-sdr-brightness', 'rtx-hdr-contrast', 'rtx-hdr-saturation',
   'rtx-hdr-middle-gray', 'rtx-video', 'rtx-video-intensity', 'rtx-video-scale',
 ];
+const aliases = new Map<string, string>();
+for (const field of streamFields) {
+  const key = gameConfigKey(field);
+  if (key) aliases.set(key, field);
+}
 const optIns = ['gamescope', 'virtual-display', 'virtual-screen', 'virtual-display-primary', 'use-app-identity', 'per-client-app-identity', 'gen1-framegen-fix'];
 
 export function gameOverrides(app: App) {

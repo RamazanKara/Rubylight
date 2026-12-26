@@ -1,0 +1,1 @@
+- The Linux console no longer offers HDR10+ and HDR Vivid metadata that the Linux encoders cannot send. Static HDR settings stay available.

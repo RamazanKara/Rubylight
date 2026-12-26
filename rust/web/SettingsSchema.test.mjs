@@ -38,6 +38,14 @@ test('Linux keeps shared encoder IDs and window matching, with a private close d
   assert.equal(linux.has('capture_window_frame'), false);
 });
 
+test('Linux offers static HDR controls without promising dynamic metadata', async () => {
+  const { linuxSettings } = await server.ssrLoadModule('/src/lib/schema/linux.ts');
+  const keys = new Set(linuxSettings(parts).map(setting => setting.key));
+  assert.equal(keys.has('hdr_dynamic_metadata'), false);
+  assert.ok(keys.has('hdr_peak_brightness') && keys.has('hdr_sdr_tone_map'));
+  assert.ok(own.has('hdr_dynamic_metadata'));
+});
+
 test('AMF frame caps distinguish automatic, driver default and saved fixed limits', () => {
   const setting = settings.get('amd_max_frame_size');
   assert.equal(setting.default, 'auto');

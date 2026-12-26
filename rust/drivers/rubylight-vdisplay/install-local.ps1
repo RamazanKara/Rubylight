@@ -83,6 +83,28 @@ function Invoke-Restartable([string[]] $arguments, [int[]] $ok = @(0, 3010)) {
 function Get-CurrentPackage {
     (Get-Device | Get-PnpDeviceProperty -KeyName DEVPKEY_Device_DriverInfPath).Data
 }
+# Export every competing package before the first removal. They can all have the same INF name.
+function Save-Packages($packages, $backup) {
+    foreach ($other in $packages) {
+        $folder = Join-Path $backup $other
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        Invoke-Checked pnputil @('/export-driver', $other, $folder)
+        $expected = (Get-FileHash -LiteralPath "$env:SystemRoot\INF\$other").Hash
+        $copy = Get-ChildItem -LiteralPath $folder -Filter '*.inf' -Recurse | Where-Object {
+            (Get-FileHash -LiteralPath $_.FullName).Hash -eq $expected
+        } | Select-Object -First 1
+        if (-not $copy) { throw "Missing driver backup for $other" }
+        $copy.FullName
+    }
+}
+function Restore-Packages($saved) {
+    # A package left in the store need not be the one the device used.
+    $failed = @()
+    foreach ($copy in $saved) {
+        try { Add-Package $copy } catch { $failed += $_ }
+    }
+    if ($failed) { throw ($failed -join '; ') }
+}
 function Add-Package([string] $inf) {
     Invoke-Restartable @('/add-driver', $inf, '/install') @(0, 259, 3010)
 }
@@ -194,7 +216,8 @@ function Install-Package {
     $publisherAdded = $recorded.PublisherAdded
     $addedPublisherNow = $null
     $backup = Join-Path $work 'backup'
-    $exportedBackup = $false
+    $saved = @()
+    $keepBackup = $false
     # What a failed install takes back: the packages and the device it added.
     $before = @(Get-Packages)
     $hadDevice = [bool](Get-Device)
@@ -229,15 +252,9 @@ function Install-Package {
         if ((Get-CurrentPackage) -ne $ours) {
             # A package that ranks higher keeps the device. Export prior packages before deleting them so rollback can restore them if proving `$ours` fails.
             $others = @(Get-Packages | Where-Object { $_ -ne $ours })
-            if ($others.Count -gt 0) {
-                New-Item -ItemType Directory $backup -Force | Out-Null
-                foreach ($other in $others) {
-                    & pnputil /export-driver $other $backup | Out-Null
-                    if ($LASTEXITCODE -eq 0) { $exportedBackup = $true }
-                }
-                foreach ($other in $others) {
-                    Invoke-Restartable @('/delete-driver', $other, '/uninstall', '/force')
-                }
+            $saved = @(Save-Packages $others $backup)
+            foreach ($other in $others) {
+                Invoke-Restartable @('/delete-driver', $other, '/uninstall', '/force')
             }
             Add-Package $inf
             if ($LASTEXITCODE -eq 3010) { $addRestart = $true }
@@ -257,12 +274,8 @@ function Install-Package {
             foreach ($added in @(Get-Packages | Where-Object { $_ -notin $before })) {
                 pnputil /delete-driver $added /uninstall /force | Out-Null
             }
-            if ($exportedBackup -and -not (Get-Packages)) {
-                Get-ChildItem -LiteralPath $backup -Filter '*.inf' -Recurse | ForEach-Object {
-                    pnputil /add-driver $_.FullName /install | Out-Null
-                }
-            }
-        } catch { Write-Host "rolling back the display driver install: $_" }
+            Restore-Packages $saved
+        } catch { $keepBackup = $true; Write-Host "rolling back the display driver install: $_" }
         if ($addedPublisherNow) {
             Get-Item "Cert:\LocalMachine\TrustedPublisher\$addedPublisherNow" -ErrorAction SilentlyContinue | Remove-Item
         }
@@ -274,7 +287,8 @@ function Install-Package {
         }
         throw $failure
     } finally {
-        Remove-Item -Recurse -Force $work
+        if ($keepBackup) { Write-Host "Driver recovery files: $work" }
+        else { Remove-Item -Recurse -Force $work }
     }
     Ensure-StateKey
     # Setup and the service tell an installed driver by this key.

@@ -136,8 +136,9 @@ Review write access separately. Shared folders remain outside the desktop unless
 they are part of Work Documents.
 
 The private desktop runs under your Linux account in separate namespaces with its
-own display, clipboard and optional PipeWire graph. It has no network connection,
-physical devices or access to the rest of your home directory. Use trusted apps.
+own display, clipboard and optional PipeWire graph. It has no network connection, no
+access to the rest of your home directory and no physical device but the graphics card. Use
+trusted apps.
 An approved terminal can run other tools installed under `/usr`.
 
 Work starts at 1920 × 1080 and 60 fps, with a single SDR screen at 100% scale. Choose
@@ -145,10 +146,25 @@ up to 3840 × 2160 and 120 fps under **Resolution** and **Frame rate** in the Wo
 of the screen you connect from.
 The desktop opens at that size. While connected, each dimension can be an even number
 from 240 to 3840 pixels, and Work fits the screen into the chosen resolution. Reduce a
-large window before shrinking the desktop. The processor encodes the stream as H.264,
-so 4K at 120 fps needs a fast one with at least eight cores; Work sends fewer pictures
-where it can't keep up. This choice is independent of the encoder used for games. Pen and security key
-forwarding are unavailable in Linux Work.
+large window before shrinking the desktop. Pen and security key forwarding are
+unavailable in Linux Work.
+
+The graphics card draws the desktop and encodes its stream as H.264, the card and the
+**Encoder** being those in **Settings**. Work's programs reach that card's render node and,
+with NVIDIA's driver, `nvidia-uvm`, `nvidiactl` and the card's own node: they can draw and compute
+with it, but have no node that shows or changes a screen. They share the card with your desktop
+and games, so a program that overloads or hangs it can disturb those too.
+Before each start a sandbox of its own tries the card. What doesn't work there, the processor does.
+Work opens all the same, and Rubylight's start page says why:
+
+- Without Xwayland 23.1 or later, or with a driver it can't draw with, the processor draws the
+  desktop and the card encodes. On NVIDIA this needs the driver's `nvidia-drm.modeset=1`.
+- Without a card that encodes H.264, the processor does everything. 4K at 120 fps then needs a
+  fast one with at least eight cores; Work sends fewer pictures where it can't keep up.
+- With **Software** chosen as the encoder, Work leaves the card alone.
+- When the encoder fails or gives no answer for five seconds while Work is open, that window goes on
+  with the processor. When the X server crashes or gives no answer for eight seconds, for example after
+  the card was reset, Work ends with its programs. Until Rubylight restarts, the processor then draws.
 
 ## Picture and latency
 

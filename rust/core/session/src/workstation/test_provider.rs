@@ -72,6 +72,7 @@ pub(crate) struct FakeProvider {
     pub(crate) fail_observe: Option<Arc<AtomicBool>>,
     pub(crate) fail_effects: usize,
     pub(crate) fail_shutdown: usize,
+    pub(crate) gone: bool,
 }
 
 /// Default workstation worker identity shared by unit tests.
@@ -114,6 +115,7 @@ impl FakeProvider {
             fail_observe: None,
             fail_effects: 0,
             fail_shutdown: 0,
+            gone: false,
         }
     }
 
@@ -188,6 +190,10 @@ impl FakeProvider {
 }
 
 impl WorkstationProvider for FakeProvider {
+    fn gone(&mut self, _: &ProviderSession) -> bool {
+        self.gone
+    }
+
     fn initialize(&mut self, request: &ProviderStart) -> Result<ProviderSession, ProviderError> {
         self.initialize_calls.push(request.clone());
         if let Some(error) = self.init_error.clone() {

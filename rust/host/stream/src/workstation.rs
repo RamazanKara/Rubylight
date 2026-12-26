@@ -292,6 +292,24 @@ impl WindowFactory for WindowOffers {
     fn damage_fd(source: &Self::Source) -> Option<std::os::fd::BorrowedFd<'_>> {
         source.capture.damage_fd()
     }
+    #[cfg(target_os = "linux")]
+    fn try_card(video: &AppVideo) -> Result<()> {
+        let (stream, config) = video.expand()?;
+        let tried = Encoder::rehearse(&stream, &config, &|| false)?;
+        ensure!(
+            tried.is_some_and(|tried| tried.picture.is_some()),
+            "the encoder gave no picture"
+        );
+        Ok(())
+    }
+    #[cfg(target_os = "linux")]
+    fn on_trouble(&mut self, tell: services::card::Tell) {
+        self.local.tell = Some(tell);
+    }
+    #[cfg(target_os = "linux")]
+    fn try_desktop(server: u32, video: &AppVideo) -> Result<()> {
+        ExactWindow::try_desktop(server, &video.expand()?.1)
+    }
     fn configure_video(&mut self, video: AppVideo) -> Result<()> {
         self.local.own_size = video.own_size;
         self.local.video = Some(video.expand()?);
@@ -482,7 +500,8 @@ impl WindowFactory for WindowOffers {
             })
             .map_err(failed(RefusalStep::FeedCapture))?;
         self.local.pictures.borrow_mut().insert(&target);
-        Ok(WindowVideo {
+        #[cfg_attr(windows, expect(unused_mut))]
+        let mut video = WindowVideo {
             bits: self
                 .game
                 .is_none()
@@ -496,7 +515,18 @@ impl WindowFactory for WindowOffers {
             negotiated,
             config,
             capture,
-        })
+            #[cfg(target_os = "linux")]
+            tell: self.local.tell.clone(),
+            #[cfg(target_os = "linux")]
+            asked: None,
+            #[cfg(target_os = "linux")]
+            starting: None,
+        };
+        #[cfg(target_os = "linux")]
+        if let Some(trouble) = video.capture.off_card() {
+            video.on_processor(&trouble);
+        }
+        Ok(video)
     }
 }
 
@@ -678,6 +708,14 @@ pub struct WindowVideo {
     capture: ExactWindow<'static>,
     /// None for a background game, whose pictures all have the stream's own bitrate.
     bits: Option<PictureBits>,
+    #[cfg(target_os = "linux")]
+    tell: Option<services::card::Tell>,
+    /// Since when the graphics card owes a picture.
+    #[cfg(target_os = "linux")]
+    asked: Option<Instant>,
+    /// The graphics card's encoder before it is there.
+    #[cfg(target_os = "linux")]
+    starting: Option<services::card::Starting>,
 }
 
 /// The step for the host's log. A more exact one inside the error wins.
@@ -903,21 +941,76 @@ impl WindowSource for WindowVideo {
                 "window bitrate exceeds the stream budget",
             ));
         }
+        #[cfg(target_os = "linux")]
+        if let Some(trouble) = self.capture.off_card() {
+            let lost = Lost::Encoder(RefusalStep::FeedCapture, trouble);
+            return self.or_without_card(Err(lost), bitrate_kbps);
+        }
+        let done = self.encoded(&image, key, bitrate_kbps);
+        self.or_without_card(done, bitrate_kbps)
+    }
+
+    fn poll(&mut self) -> Result<Output<Vec<u8>>, ProviderError> {
+        #[cfg(target_os = "linux")]
+        if let Some(done) = self.started() {
+            return self.or_without_card(done, self.negotiated.bitrate_kbps);
+        }
+        let encoder = self.encoder.as_mut().ok_or(ProviderError::Unavailable)?;
+        let done = match encoder.poll() {
+            Ok(units) => completion(encoder, units).map_err(Lost::Unusable),
+            Err(error) => Err(Lost::Encoder(RefusalStep::FeedEncode, error)),
+        };
+        // A key frame may have the whole budget. The next picture gets its own bitrate again.
+        self.or_without_card(done, self.negotiated.bitrate_kbps)
+    }
+}
+
+/// Why a picture was not encoded.
+enum Lost {
+    /// The window or its approval is gone.
+    Source(ProviderError),
+    Encoder(RefusalStep, anyhow::Error),
+    /// The encoder's answer was not one whole picture.
+    Unusable(ProviderError),
+}
+impl From<Lost> for ProviderError {
+    fn from(lost: Lost) -> Self {
+        match lost {
+            Lost::Source(error) | Lost::Unusable(error) => error,
+            Lost::Encoder(step, error) => failed(step)(error),
+        }
+    }
+}
+
+impl WindowVideo {
+    fn encoded(
+        &mut self,
+        image: &GpuImage,
+        key: bool,
+        bitrate_kbps: u32,
+    ) -> Result<Output<Vec<u8>>, Lost> {
+        #[cfg(target_os = "linux")]
+        if self.start_on_card(image, key, bitrate_kbps)? {
+            return Ok(Output::Pending);
+        }
         if self.encoder.is_none() {
             self.encoder = Some(
-                Encoder::new_gpu_options(&self.negotiated, &image, &self.config)
-                    .map_err(failed(RefusalStep::FeedEncoderStart))?,
+                Encoder::new_gpu_options(&self.negotiated, image, &self.config)
+                    .map_err(|error| Lost::Encoder(RefusalStep::FeedEncoderStart, error))?,
             );
             // Cold encoder creation can wait before the binding is replaced.
             // Recheck after that wait; warm encodes already hold the worker's
             // full pre/post request checks around this operation.
-            self.recheck()?;
+            self.recheck().map_err(Lost::Source)?;
         }
-        let encoder = self.encoder.as_mut().ok_or(ProviderError::Unavailable)?;
+        let encoder = self
+            .encoder
+            .as_mut()
+            .ok_or(Lost::Source(ProviderError::Unavailable))?;
         let mut kbps = bitrate_kbps;
         if let Some(bits) = &mut self.bits {
-            // The private Linux desktop has x264, which takes a new bitrate with any picture.
-            let limit = if cfg!(target_os = "linux") {
+            // x264 takes a new bitrate with any picture. A graphics card on Linux starts over for it.
+            let limit = if cfg!(target_os = "linux") && encoder.backend() == "software" {
                 Some(u32::MAX)
             } else {
                 encoder.raise_limit()
@@ -926,15 +1019,35 @@ impl WindowSource for WindowVideo {
             encoder.set_raised(kbps > bitrate_kbps);
         }
         let units = encoder
-            .encode_gpu(&image, key, kbps)
-            .map_err(failed(RefusalStep::FeedEncode))?;
-        completion(encoder, units)
+            .encode_gpu(image, key, kbps)
+            .map_err(|error| Lost::Encoder(RefusalStep::FeedEncode, error))?;
+        completion(encoder, units).map_err(Lost::Unusable)
     }
 
-    fn poll(&mut self) -> Result<Output<Vec<u8>>, ProviderError> {
-        let encoder = self.encoder.as_mut().ok_or(ProviderError::Unavailable)?;
-        let units = encoder.poll().map_err(failed(RefusalStep::FeedEncode))?;
-        completion(encoder, units)
+    /// `done`, or on Linux, where Work's graphics card failed, a key frame from the processor.
+    fn or_without_card(
+        &mut self,
+        done: Result<Output<Vec<u8>>, Lost>,
+        bitrate_kbps: u32,
+    ) -> Result<Output<Vec<u8>>, ProviderError> {
+        #[cfg(target_os = "linux")]
+        let done = self.in_time(done);
+        #[cfg(target_os = "linux")]
+        if let Err(lost) = &done {
+            let image = match lost {
+                Lost::Source(_) => None,
+                Lost::Encoder(_, error) => self.leave_card(error),
+                Lost::Unusable(_) => {
+                    self.leave_card(&anyhow::anyhow!("the graphics card gave no whole picture"))
+                }
+            };
+            if let Some(image) = image {
+                return Ok(self.encoded(&image, true, bitrate_kbps)?);
+            }
+        }
+        #[cfg(windows)]
+        let _ = bitrate_kbps;
+        Ok(done?)
     }
 }
 

@@ -1,6 +1,8 @@
 //! Installed Work services. The host holds only authenticated worker pipes,
 //! locally pinned executable approvals and attachment-scoped transport state.
 //! Every Windows capture and input operation runs in the limited child.
+#[cfg(target_os = "linux")]
+pub(super) mod card;
 pub(super) mod child;
 mod displays;
 mod files;
@@ -1167,6 +1169,9 @@ impl Services for DesktopServices {
             self.release(generation, effects.release_input, effects.stop_media)?;
         }
         Ok(())
+    }
+    fn gone(&self, session: &ProviderSession) -> bool {
+        matches!(self.worker.confirm_exit(session), Ok(true))
     }
     fn hung(&self) -> bool {
         self.silence

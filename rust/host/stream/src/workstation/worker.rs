@@ -154,6 +154,10 @@ pub trait Services: Recovery + Send + Sync {
     fn effects(&self, generation: u64, effects: Effects) -> Result<()>;
     /// See [`ChildWorker::hung`].
     fn hung(&self) -> bool;
+    /// The worker's process has exited for certain.
+    fn gone(&self, _session: &ProviderSession) -> bool {
+        false
+    }
     fn shutdown(&self, generation: u64) -> Result<()>;
     fn inventory(&self, session: &ProviderSession) -> Result<Inventory>;
     /// Include every reversible system change, including a partial start.
@@ -530,6 +534,9 @@ impl ChildWorker for Worker {
     }
     fn hung(&self) -> bool {
         self.resources.services.hung()
+    }
+    fn gone(&self, session: &ProviderSession) -> bool {
+        self.resources.services.gone(session)
     }
     fn shutdown(&mut self, generation: u64) -> Result<()> {
         if self

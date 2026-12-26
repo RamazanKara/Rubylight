@@ -262,6 +262,7 @@ const WARNING_TITLES: Record<string, string> = {
   service_restart_limit: 'Rubylight had stopped',
   host_crashed: 'Rubylight had crashed',
   guest_port: 'Guest links don’t work',
+  work_encoder: 'Work uses the processor',
   encoder_crash_focus: 'Static area sharpening is off',
   encoder_crash_codec: 'A codec is left out',
 };

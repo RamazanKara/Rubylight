@@ -18,9 +18,12 @@ use butterpollo_session::workstation::{
 };
 use service::{Answer, Operation, Process};
 
+mod card;
+mod display;
 mod launcher;
 mod owner;
 mod sandbox;
+mod screen;
 pub mod service;
 pub mod setup;
 pub mod share;
@@ -69,6 +72,12 @@ impl ApprovedApplication {
 pub trait WindowFactory: LaunchBackend<WorkerIdentity> {
     type Source: WindowSource<Encoded = Vec<u8>>;
     fn damage_fd(source: &Self::Source) -> Option<std::os::fd::BorrowedFd<'_>>;
+    /// Encodes a picture of this size on the graphics card, in a sandbox like Work's own.
+    fn try_card(video: &AppVideo) -> Result<()>;
+    /// Reads the desktop of this private X server and encodes it, all on the graphics card.
+    fn try_desktop(server: u32, video: &AppVideo) -> Result<()>;
+    /// Hears when the graphics card stops doing its part for a picture.
+    fn on_trouble(&mut self, tell: std::rc::Rc<dyn Fn(service::Trouble)>);
     fn configure_video(&mut self, video: AppVideo) -> Result<()>;
     fn approve(&mut self, id: u64, image: ApprovedExecutable, video: AppVideo) -> Result<()>;
     fn withdraw(&mut self, id: u64);
@@ -133,11 +142,13 @@ fn checked<T>(result: ProviderResult<T>) -> Result<T> {
     result.map_err(|_| anyhow::anyhow!("Work rejected a helper operation"))
 }
 
-pub fn run_helper(factory: impl WindowFactory) -> Option<Result<()>> {
+pub fn run_helper<F: WindowFactory>(factory: F) -> Option<Result<()>> {
     let mut args = std::env::args_os().skip(1);
     let flag = args.next()?;
     match flag.to_str()? {
         sandbox::OWNER if args.next().is_none() => Some(owner::run()),
+        card::TRY if args.next().is_none() => Some(card::answer::<F>()),
+        screen::SCREEN => Some(screen::run(args)),
         sandbox::WORKER => Some((|| {
             let mut pid = || {
                 args.next()

@@ -255,98 +255,179 @@ fn contents(text: &str) -> Result<File> {
     Ok(file)
 }
 
+/// Bubblewrap with this PC's programs and none of its files, devices or networks but `card`, a
+/// graphics card's render node.
+fn empty_desktop(peer: WorkstationMedia, card: Option<&Path>) -> Result<Command> {
+    let mut command = Command::new("/usr/bin/bwrap");
+    command
+        .env_clear()
+        .current_dir("/")
+        .stdin(Stdio::from(peer.into_fd()))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .args([
+            "--die-with-parent",
+            "--new-session",
+            "--unshare-user",
+            "--disable-userns",
+            "--unshare-pid",
+            "--unshare-ipc",
+            "--unshare-uts",
+            "--unshare-net",
+            "--cap-drop",
+            "ALL",
+            "--hostname",
+            "rubylight-work",
+            "--clearenv",
+            "--ro-bind",
+            "/usr",
+            "/usr",
+            "--symlink",
+            "usr/bin",
+            "/bin",
+            "--symlink",
+            "usr/sbin",
+            "/sbin",
+            "--symlink",
+            "usr/lib",
+            "/lib",
+            "--symlink",
+            "usr/lib64",
+            "/lib64",
+            "--dev",
+            "/dev",
+            "--proc",
+            "/proc",
+            "--tmpfs",
+            "/tmp",
+            "--tmpfs",
+            "/run",
+            "--dir",
+            "/var/tmp",
+            "--perms",
+            "0700",
+            "--dir",
+            "/run/work",
+            "--perms",
+            "0700",
+            "--dir",
+            "/home/work",
+            "--dir",
+            "/home/work/.config",
+            "--dir",
+            "/var/lib/dbus",
+            "--symlink",
+            "/etc/machine-id",
+            "/var/lib/dbus/machine-id",
+        ]);
+    for name in [
+        "machine-id",
+        "os-release",
+        "ld.so.cache",
+        "fonts",
+        "localtime",
+        "protocols",
+        "services",
+        "nsswitch.conf",
+        "mime.types",
+        "xdg/openbox",
+        // Where some systems and NVIDIA's packages keep which driver is used.
+        "alternatives",
+        "egl",
+        "glvnd",
+        "vulkan",
+    ] {
+        let path = format!("/etc/{name}");
+        command.args(["--ro-bind-try", &path, &path]);
+    }
+    if let Some(node) = card {
+        command.args(super::card::access(node)?);
+    }
+    for (k, v) in [
+        ("PATH", "/usr/bin:/bin"),
+        ("HOME", "/home/work"),
+        ("USER", "work"),
+        ("LOGNAME", "work"),
+        ("LANG", "C.UTF-8"),
+        ("XDG_RUNTIME_DIR", "/run/work"),
+        ("XDG_CONFIG_HOME", "/home/work/.config"),
+        ("XDG_SESSION_TYPE", "x11"),
+        ("DISPLAY", ":19"),
+        ("XAUTHORITY", "/run/work/Xauthority"),
+        ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/work/bus"),
+        ("PIPEWIRE_REMOTE", "pipewire-0"),
+        ("PULSE_SERVER", "unix:/run/work/pulse/native"),
+        ("LIBGL_ALWAYS_SOFTWARE", "1"),
+    ] {
+        command.args(["--setenv", k, v]);
+    }
+    Ok(command)
+}
+
+/// Gives a sandbox `files` and nothing else that this process has open.
+fn hand_over<const N: usize>(command: &mut Command, files: &[File; N]) {
+    let fds = files.each_ref().map(AsRawFd::as_raw_fd);
+    // SAFETY: the post-fork child only invokes descriptor syscalls. The
+    // explicitly inherited handles stay open until spawn completes.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::syscall(
+                libc::SYS_close_range,
+                3u32,
+                u32::MAX,
+                libc::CLOSE_RANGE_CLOEXEC,
+            ) < 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            for fd in fds {
+                if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+}
+
+/// The one Work desktop's place, taken before anything of it starts.
+pub(super) struct Desk {
+    hold: File,
+    documents: File,
+    pinned: super::share::Documents,
+}
+impl Desk {
+    /// `patience`: for the end of a desktop that was just stopped.
+    pub fn take(profile: &Path, patience: Duration) -> Result<Self> {
+        let (hold, root) = idle(profile, patience)?;
+        let documents = documents(&root)?;
+        Ok(Self {
+            pinned: super::share::Documents::pin(documents.try_clone()?, profile.join(DIRECTORY))?,
+            hold,
+            documents,
+        })
+    }
+}
+
 pub(super) struct Sandbox {
-    pub documents: std::sync::Arc<super::share::Documents>,
+    documents: Option<std::sync::Arc<super::share::Documents>>,
     launcher: OwnedFd,
 }
 
 impl Sandbox {
-    pub fn spawn(profile: &Path, peer: WorkstationMedia) -> Result<Self> {
-        let (hold, root) = idle(profile, Duration::ZERO)?;
-        let documents = documents(&root)?;
-        let pinned = super::share::Documents::pin(documents.try_clone()?, profile.join(DIRECTORY))?;
+    /// `card`: the render node of the graphics card that Work uses, if it uses one.
+    pub fn spawn(desk: Desk, card: Option<&Path>, peer: WorkstationMedia) -> Result<Self> {
+        let Desk {
+            hold,
+            documents,
+            pinned,
+        } = desk;
         let uid = geteuid().as_raw();
         let gid = getegid().as_raw();
         let passwd = contents(&format!("work:x:{uid}:{gid}:Work:/home/work:/bin/sh\n"))?;
         let group = contents(&format!("work:x:{gid}:\n"))?;
         let binary = File::open("/proc/self/exe")?;
-        let mut command = Command::new("/usr/bin/bwrap");
-        command
-            .env_clear()
-            .current_dir("/")
-            .stdin(Stdio::from(peer.into_fd()))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .args([
-                "--die-with-parent",
-                "--new-session",
-                "--unshare-user",
-                "--disable-userns",
-                "--unshare-pid",
-                "--unshare-ipc",
-                "--unshare-uts",
-                "--unshare-net",
-                "--cap-drop",
-                "ALL",
-                "--hostname",
-                "rubylight-work",
-                "--clearenv",
-                "--ro-bind",
-                "/usr",
-                "/usr",
-                "--symlink",
-                "usr/bin",
-                "/bin",
-                "--symlink",
-                "usr/sbin",
-                "/sbin",
-                "--symlink",
-                "usr/lib",
-                "/lib",
-                "--symlink",
-                "usr/lib64",
-                "/lib64",
-                "--dev",
-                "/dev",
-                "--proc",
-                "/proc",
-                "--tmpfs",
-                "/tmp",
-                "--tmpfs",
-                "/run",
-                "--dir",
-                "/var/tmp",
-                "--perms",
-                "0700",
-                "--dir",
-                "/run/work",
-                "--perms",
-                "0700",
-                "--dir",
-                "/home/work",
-                "--dir",
-                "/home/work/.config",
-                "--dir",
-                "/var/lib/dbus",
-                "--symlink",
-                "/etc/machine-id",
-                "/var/lib/dbus/machine-id",
-            ]);
-        for name in [
-            "machine-id",
-            "os-release",
-            "ld.so.cache",
-            "fonts",
-            "localtime",
-            "protocols",
-            "services",
-            "nsswitch.conf",
-            "mime.types",
-            "xdg/openbox",
-        ] {
-            let path = format!("/etc/{name}");
-            command.args(["--ro-bind-try", &path, &path]);
-        }
+        let mut command = empty_desktop(peer, card)?;
         let files = [hold, documents, binary, passwd, group];
         let fds = files.each_ref().map(AsRawFd::as_raw_fd);
         command.args([
@@ -365,24 +446,6 @@ impl Sandbox {
             &fds[4].to_string(),
             "/etc/group",
         ]);
-        for (k, v) in [
-            ("PATH", "/usr/bin:/bin"),
-            ("HOME", "/home/work"),
-            ("USER", "work"),
-            ("LOGNAME", "work"),
-            ("LANG", "C.UTF-8"),
-            ("XDG_RUNTIME_DIR", "/run/work"),
-            ("XDG_CONFIG_HOME", "/home/work/.config"),
-            ("XDG_SESSION_TYPE", "x11"),
-            ("DISPLAY", ":19"),
-            ("XAUTHORITY", "/run/work/Xauthority"),
-            ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/work/bus"),
-            ("PIPEWIRE_REMOTE", "pipewire-0"),
-            ("PULSE_SERVER", "unix:/run/work/pulse/native"),
-            ("LIBGL_ALWAYS_SOFTWARE", "1"),
-        ] {
-            command.args(["--setenv", k, v]);
-        }
         command.args([
             "--chdir",
             super::service::bulk::DOCUMENTS,
@@ -390,27 +453,33 @@ impl Sandbox {
             "/run/rubylight",
             OWNER,
         ]);
-        // SAFETY: the post-fork child only invokes descriptor syscalls. The
-        // five explicitly inherited handles stay open until spawn completes.
-        unsafe {
-            command.pre_exec(move || {
-                if libc::syscall(
-                    libc::SYS_close_range,
-                    3u32,
-                    u32::MAX,
-                    libc::CLOSE_RANGE_CLOEXEC,
-                ) < 0
-                {
-                    return Err(std::io::Error::last_os_error());
-                }
-                for fd in fds {
-                    if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                }
-                Ok(())
-            });
-        }
+        hand_over(&mut command, &files);
+        Ok(Self {
+            launcher: Self::start(command, files)?,
+            documents: Some(std::sync::Arc::new(pinned)),
+        })
+    }
+
+    /// A sandbox with the graphics card and nothing of Work's, to try the card in.
+    pub fn for_trying(card: &Path, peer: WorkstationMedia) -> Result<Self> {
+        let files = [File::open("/proc/self/exe")?];
+        let mut command = empty_desktop(peer, Some(card))?;
+        command.args([
+            "--ro-bind-fd",
+            &files[0].as_raw_fd().to_string(),
+            "/run/rubylight",
+            "--",
+            "/run/rubylight",
+            super::card::TRY,
+        ]);
+        hand_over(&mut command, &files);
+        Ok(Self {
+            launcher: Self::start(command, files)?,
+            documents: None,
+        })
+    }
+
+    fn start<const N: usize>(mut command: Command, files: [File; N]) -> Result<OwnedFd> {
         // PR_SET_PDEATHSIG follows the thread that forks. Keep that thread
         // alive through desktop detach, client reconnect and confirmed end.
         let (ready, rx) = std::sync::mpsc::sync_channel(0);
@@ -434,10 +503,10 @@ impl Sandbox {
                     }
                 }
             })?;
-        Ok(Self {
-            documents: std::sync::Arc::new(pinned),
-            launcher: rx.recv_timeout(Duration::from_secs(5))??,
-        })
+        Ok(rx.recv_timeout(Duration::from_secs(5))??)
+    }
+    pub fn documents(&self) -> Result<&std::sync::Arc<super::share::Documents>> {
+        self.documents.as_ref().context("no Work Documents here")
     }
     pub fn exited(&self, timeout: Duration) -> bool {
         process::wait_fd(&self.launcher, timeout)
@@ -604,11 +673,9 @@ fn folder_in_reach() -> Result<bool> {
 
 pub(super) fn device_lease() -> Result<u64> {
     for path in [
-        "/dev/dri",
         "/dev/input",
         "/dev/uinput",
         "/dev/uhid",
-        "/sys/class",
         "/run/user",
         "/run/dbus/system_bus_socket",
     ] {
@@ -617,6 +684,7 @@ pub(super) fn device_lease() -> Result<u64> {
             "non-private worker environment"
         );
     }
+    super::card::only_one_in_reach()?;
     let status = fs::read_to_string("/proc/self/status")?;
     ensure!(
         status.lines().any(|s| s == "NoNewPrivs:\t1")

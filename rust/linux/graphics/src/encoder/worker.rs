@@ -74,6 +74,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(super) struct Worker {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
+    /// How long the end waits for the thread. None: until it is done.
+    patience: Option<Duration>,
     on_gpu: bool,
 }
 impl Worker {
@@ -168,6 +170,7 @@ impl Worker {
         Ok(Self {
             shared,
             thread: Some(thread),
+            patience: None,
             on_gpu,
         })
     }
@@ -248,6 +251,10 @@ impl Worker {
         }
         self.take()
     }
+    /// The end gives the thread only a moment. A driver may keep it for ever.
+    pub fn leave_behind(&mut self) {
+        self.patience = Some(Duration::from_millis(200));
+    }
     pub fn joined(&self) -> bool {
         self.shared.joined.load(Ordering::Acquire)
     }
@@ -262,9 +269,19 @@ impl Drop for Worker {
         input.jobs.clear();
         drop(input);
         self.shared.work.notify_one();
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+        let Some(thread) = self.thread.take() else {
+            return;
+        };
+        if let Some(patience) = self.patience {
+            let until = Instant::now() + patience;
+            while !thread.is_finished() {
+                if Instant::now() >= until {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
+        let _ = thread.join();
     }
 }
 impl Shared {

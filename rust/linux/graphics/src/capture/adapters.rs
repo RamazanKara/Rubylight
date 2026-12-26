@@ -428,6 +428,16 @@ pub fn stream_gpu(
         .map(|gpu| (gpu.name, gpu.luid))
         .context("this PC has no GPU with a kernel driver")
 }
+/// The render node of the GPU the settings choose for streams.
+pub fn stream_node(config: &Config) -> Result<PathBuf> {
+    stream_choice(
+        config.get("adapter_name", ""),
+        config.get("adapter_pnp_id", ""),
+    )?
+    .context("this PC has no graphics card with a driver")?
+    .node
+    .context("the graphics card's driver offers no access to it")
+}
 pub fn stream_gpu_vendor(config: &Config) -> Option<u32> {
     stream_choice(
         config.get("adapter_name", ""),

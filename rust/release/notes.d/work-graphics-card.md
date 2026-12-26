@@ -1,0 +1,3 @@
+# Work on the graphics card
+- **Work on Linux runs on the graphics card.** The desktop is drawn and its picture encoded there instead of on the processor, which leaves much more of the processor to your programs. Programs with 3D graphics run on the card too. It is made for AMD, Intel and NVIDIA cards and uses the card and encoder chosen in Settings. Install Xwayland if it is missing. If the card can't do it, Work opens as before, and Rubylight's start page says why.
+- **Work on Linux opens again after its desktop crashed.** Retry cleanup in the console now ends what is left of it. It was refused before.

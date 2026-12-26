@@ -93,17 +93,30 @@ async fn desktop() -> Result<()> {
     };
     let mut desktop = Windows::<1>::shown_on(live).await;
     let route = desktop.bind_input(0).await;
-    // Type "touch x" in xterm. Only the private desktop has this working directory.
-    for key in [23, 18, 24, 6, 11, 44, 27, 40] {
-        for down in [true, false] {
-            let live = &mut desktop.live;
-            let event = live.windows.queue_key(key, down).unwrap();
-            live.channels
-                .dispatch(&mut live.windows, &route, event)
-                .unwrap();
-        }
+    // Type "touch XYZa" in xterm: X with Shift, Y with Caps Lock, Z with the right Shift after the
+    // left one came up. Only the private desktop has this working directory.
+    let taps = |keys: &[u32]| -> Vec<_> {
+        (keys.iter())
+            .flat_map(|key| [(*key, true), (*key, false)])
+            .collect()
+    };
+    let mut keys = taps(&[23, 18, 24, 6, 11, 44]);
+    keys.push((225, true));
+    keys.extend(taps(&[27]));
+    keys.push((225, false));
+    keys.extend(taps(&[57, 28, 57]));
+    keys.extend([(225, true), (229, true), (225, false)]);
+    keys.extend(taps(&[29]));
+    keys.push((229, false));
+    keys.extend(taps(&[4, 40]));
+    for (key, down) in keys {
+        let live = &mut desktop.live;
+        let event = live.windows.queue_key(key, down).unwrap();
+        live.channels
+            .dispatch(&mut live.windows, &route, event)
+            .unwrap();
     }
-    let marker = work.join("config/Work Documents/x");
+    let marker = work.join("config/Work Documents/XYZa");
     until("the command arrived", Duration::from_secs(5), || {
         desktop.event();
         marker.is_file()
@@ -177,6 +190,7 @@ async fn desktop() -> Result<()> {
         seen = desktop.frames[0];
         tokio::time::sleep(Duration::from_micros(500)).await;
     }
+    assert!(arrived.len() > 1, "the desktop stands still");
     let mut gaps: Vec<_> = arrived.windows(2).map(|two| two[1] - two[0]).collect();
     gaps.sort();
     let rate = arrived.len() as f64 / 5.;

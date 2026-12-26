@@ -14,7 +14,7 @@ use std::{
 use x11rb::{
     connection::{Connection, RequestConnection},
     protocol::{
-        Event,
+        Event, dri3,
         randr::{self, ConnectionExt as _, NotifyMask, Rotation, SetConfig},
         xproto::ConnectionExt as _,
     },
@@ -30,6 +30,8 @@ struct Server {
     number: u16,
     guard: RustConnection,
     output: String,
+    fps: u32,
+    on_card: bool,
     mode: Mutex<Mode>,
     retired: AtomicBool,
 }
@@ -85,15 +87,15 @@ impl PrivateDisplay {
         // SAFETY: this is the unique owner of the newly opened pidfd.
         let lifetime = unsafe { OwnedFd::from_raw_fd(fd as i32) };
         let (guard, root) = connect(server_pid, number, &lifetime)?;
-        ensure!(guard.extension_information("XWAYLAND")?.is_none());
         Ok((lifetime, number, guard, root))
     }
 
     /// The owner sets the visible size before starting the window manager. Xvfb uses its
     /// boot framebuffer as a hard upper bound and may start with a smaller active CRTC.
-    pub fn initialize(server_pid: u32, desired: Size) -> Result<()> {
+    /// Programs that ask for the screen's rate learn `fps`.
+    pub fn initialize(server_pid: u32, desired: Size, fps: u32) -> Result<()> {
         let (_lifetime, _, server, root) = Self::open(server_pid)?;
-        configure(&server, root, None, desired, None)?;
+        configure(&server, root, None, (desired, fps), None)?;
         Ok(())
     }
 
@@ -116,12 +118,19 @@ impl PrivateDisplay {
             u32::from(screen.height_in_pixels),
         );
         ensure!(!output.name.is_empty() && output.transform == 0 && output.mode == size);
+        let fps = (output.refresh_mhz + 500) / 1000;
+        // Xvfb has no such extension: it draws on the processor.
+        let on_card = guard
+            .extension_information(dri3::X11_EXTENSION_NAME)?
+            .is_some();
         let display = Self(Arc::new(Server {
             pid: server_pid,
             lifetime,
             number,
             guard,
             output: output.name.clone(),
+            fps,
+            on_card,
             mode: Mutex::new(Mode {
                 size,
                 revision: 0,
@@ -148,6 +157,10 @@ impl PrivateDisplay {
 
     pub fn server_pid(&self) -> u32 {
         self.0.pid
+    }
+    /// Whether the X server draws on a graphics card and can share its pictures there.
+    pub fn on_card(&self) -> bool {
+        self.0.on_card
     }
     pub fn root(&self) -> u32 {
         self.0.guard.setup().roots[0].root
@@ -216,7 +229,13 @@ impl PrivateDisplay {
         c.grab_server()?.check()?;
         let change: Result<_> = (|| {
             self.events(false)?;
-            let added = configure(c, self.root(), Some(previous), desired, mode.added)?;
+            let added = configure(
+                c,
+                self.root(),
+                Some(previous),
+                (desired, self.0.fps),
+                mode.added,
+            )?;
             self.events(true)?;
             Ok(added)
         })();
@@ -288,11 +307,20 @@ fn connect(pid: u32, number: u16, lifetime: &OwnedFd) -> Result<(RustConnection,
     Ok((c, root))
 }
 
+/// A mode's pictures a second, rounded.
+fn rate(mode: &randr::ModeInfo) -> u32 {
+    let dots = u64::from(mode.htotal) * u64::from(mode.vtotal);
+    if dots == 0 {
+        return 0;
+    }
+    ((u64::from(mode.dot_clock) + dots / 2) / dots) as u32
+}
+
 fn configure(
     c: &RustConnection,
     root: u32,
     previous: Option<Size>,
-    desired: Size,
+    (desired, fps): (Size, u32),
     old: Option<u32>,
 ) -> Result<Option<u32>> {
     ensure!(PrivateDisplay::supported_size(desired.0, desired.1));
@@ -320,18 +348,20 @@ fn configure(
     }
 
     let (width, height) = (desired.0 as u16, desired.1 as u16);
-    let known = res
-        .modes
-        .iter()
-        .find(|mode| (mode.width, mode.height) == (width, height) && info.modes.contains(&mode.id));
+    let known = res.modes.iter().find(|mode| {
+        (mode.width, mode.height) == (width, height)
+            && info.modes.contains(&mode.id)
+            && rate(mode) == fps
+    });
     let mode = if let Some(mode) = known {
         mode.id
     } else {
-        // Xvfb's synthetic monitor has no dot clock or scanout blanking periods.
+        // A panel that nobody sees has no blanking periods.
         let name = format!("Work-{width}x{height}");
         let mode = randr::ModeInfo {
             width,
             height,
+            dot_clock: u32::from(width) * u32::from(height) * fps,
             hsync_start: width,
             hsync_end: width,
             htotal: width,

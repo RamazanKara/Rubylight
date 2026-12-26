@@ -946,7 +946,7 @@
             ]}
           />
           {#if presentationError}<p class="field-error" role="alert">{presentationError}</p>{/if}
-          <p class="empty-note">{linuxHost ? 'One SDR display, with software H.264 encoding.' : 'The workstation has one display. A device can set its resolution, its scale (100–500%) and its rotation.'}</p>
+          <p class="empty-note">{linuxHost ? 'The workstation has one SDR display.' : 'The workstation has one display. A device can set its resolution, its scale (100–500%) and its rotation.'}</p>
         </div>
       </section>
 

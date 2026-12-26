@@ -89,10 +89,11 @@ pub(crate) fn place_buffers(
         .ok_or_else(|| Error::Buffer("no GPU".into()))?;
     Ok((node, share))
 }
-/// NVIDIA's compressed layouts (`DRM_FORMAT_MOD_NVIDIA_BLOCK_LINEAR_2D`, bits 23 to 25). KWin draws
-/// them with EGL, but NVIDIA's Vulkan, which reads the pictures for NVENC, does not import them.
-fn nvidia_compressed(layout: u64) -> bool {
-    layout >> 56 == 3 && layout & 0x10 != 0 && layout >> 23 & 7 != 0
+/// Whether an encoder can read pictures in this layout. Not NVIDIA's compressed ones
+/// (`DRM_FORMAT_MOD_NVIDIA_BLOCK_LINEAR_2D`, bits 23 to 25): KWin draws them with EGL, but NVIDIA's
+/// Vulkan, which reads the pictures for NVENC, does not import them.
+pub fn readable(layout: u64) -> bool {
+    layout >> 56 != 3 || layout & 0x10 == 0 || layout >> 23 & 7 == 0
 }
 /// The layouts to ask a compositor on the GPU `compositor` for, when the GPU at `reader` reads
 /// its pictures. `None`: they have none in common.
@@ -104,7 +105,7 @@ pub fn shared_layouts(
     let (_, share) = place_buffers(compositor, reader).ok()?;
     layouts(share, offered)
         .map(|mut layouts| {
-            layouts.retain(|layout| !nvidia_compressed(*layout));
+            layouts.retain(|layout| readable(*layout));
             layouts
         })
         .filter(|layouts| !offered.is_empty() && !layouts.is_empty())
@@ -117,11 +118,11 @@ mod tests {
 
     #[test]
     fn only_nvidias_compressed_layouts_are_left_out() {
-        assert!(nvidia_compressed(0x0300_0000_00e0_8014));
-        assert!(!nvidia_compressed(0x0300_0000_0060_6014));
-        assert!(!nvidia_compressed(LINEAR));
+        assert!(!readable(0x0300_0000_00e0_8014));
+        assert!(readable(0x0300_0000_0060_6014));
+        assert!(readable(LINEAR));
         // AMD, with the same low bits.
-        assert!(!nvidia_compressed(0x0200_0000_00e0_8014));
+        assert!(readable(0x0200_0000_00e0_8014));
     }
     #[test]
     fn buffers_live_on_the_compositors_gpu_and_only_two_gpus_need_linear_ones() {

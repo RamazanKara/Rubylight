@@ -33,7 +33,10 @@ use butterpollo_media_policy::{
 };
 pub use check::{Rehearsed, SharedDevice};
 use rubylight_linux_encode as native;
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::{Arc, mpsc},
+    time::{Duration, Instant},
+};
 use worker::{Job, Worker};
 
 /// The visible pointer hotspot in encoded picture coordinates.
@@ -44,6 +47,31 @@ pub fn focus_cursor(image: &GpuImage, target: (u32, u32)) -> Option<(i32, i32)> 
 /// Whether the settings ask for the encoder on the CPU, whose pictures it must be able to read.
 pub(crate) fn software(config: &Config) -> bool {
     encoder_policy::canonical_name(config.get("encoder", "auto")) == "software"
+}
+
+/// Does `work` on a thread of its own, whose result is thrown away where nobody waits for it any more.
+fn aside<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<mpsc::Receiver<Result<T>>> {
+    let (done, wait) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("encoder-start".into())
+        .spawn(move || {
+            let _ = done.send(work());
+        })?;
+    Ok(wait)
+}
+
+/// An encoder that a driver still opens.
+pub struct Starting(mpsc::Receiver<Result<Encoder>>);
+impl Starting {
+    /// None while it isn't there yet.
+    pub fn finished(&self) -> Option<Result<Encoder>> {
+        match self.0.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => None,
+            done => Some(done.unwrap_or_else(|gone| Err(gone.into()))),
+        }
+    }
 }
 
 /// One picture is encoded at a time, and the next claim waits for it: it is then the newest.
@@ -511,6 +539,26 @@ impl Encoder {
     }
     pub fn new_gpu_options(config: &Negotiated, image: &GpuImage, tuning: &Config) -> Result<Self> {
         Self::new_gpu_reported(config, image, tuning, &recorded_warnings())
+    }
+    /// Like [`Self::new_gpu_options`], for a caller with other work to do. A driver that hangs costs
+    /// it nothing here, and next to nothing when the encoder goes.
+    pub fn start(config: &Negotiated, image: &GpuImage, tuning: &Config) -> Result<Starting> {
+        let (config, image, tuning) = (config.clone(), image.clone(), tuning.clone());
+        Ok(Starting(aside(move || {
+            let mut encoder = Self::new_gpu_options(&config, &image, &tuning)?;
+            encoder.worker.leave_behind();
+            Ok(encoder)
+        })?))
+    }
+    /// Like [`Self::start`], and waits for it no longer than `limit`.
+    pub fn new_in_time(
+        config: &Negotiated,
+        image: &GpuImage,
+        tuning: &Config,
+        limit: Duration,
+    ) -> Result<Self> {
+        let starting = Self::start(config, image, tuning)?;
+        (starting.0.recv_timeout(limit)).context("the encoder doesn't start in time")?
     }
     pub fn new_gpu_reported(
         config: &Negotiated,

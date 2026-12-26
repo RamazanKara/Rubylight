@@ -173,6 +173,11 @@ pub(super) fn run<F: WindowFactory>(mut factory: F, display: u32, manager: u32) 
         &control,
         WorkstationMedia::take(fence.context("missing Work fence")?)?,
     )?;
+    let host = channel(&control, "trouble")?;
+    factory.on_trouble(Rc::new(move |trouble| {
+        // Work goes on, whether the host hears of it or not.
+        let _ = host.write(&trouble, Instant::now() + Duration::from_secs(1));
+    }));
     let size = setup.video.desktop_size();
     factory.configure_video(setup.video)?;
     let mut video = Video::new(factory);

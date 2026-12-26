@@ -33,7 +33,7 @@ pub(crate) use adapters::display_rect;
 pub use adapters::{
     Display, Gpu, automatic_switch, display_present, displays, gpu_adapters, gpus,
     missing_gpu_text, primary_display, published_refresh_hz, render_gpu, select_gpu,
-    stream_adapter, stream_gpu, stream_gpu_vendor,
+    stream_adapter, stream_gpu, stream_gpu_vendor, stream_node,
 };
 pub use device::{Device, cursor_at};
 pub use exact::{ExactWindow, SurfaceLoss};

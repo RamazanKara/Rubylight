@@ -517,6 +517,25 @@ impl AppVideo {
         Ok(video)
     }
 
+    /// The same stream encoded by the processor, with none of the settings for a graphics card.
+    #[cfg(target_os = "linux")]
+    pub fn on_processor(&self) -> Result<Self> {
+        let mut video =
+            Self::project(&self.to_negotiated(), &Config::parse("encoder = software")?)?;
+        video.own_size = self.own_size;
+        Ok(video)
+    }
+
+    /// Whether the processor encodes.
+    #[cfg(target_os = "linux")]
+    pub fn in_software(&self) -> bool {
+        self.encoder == EncoderChoice::Software
+    }
+
+    pub fn fps(&self) -> u32 {
+        self.fps
+    }
+
     /// A new hidden desktop's size: the stream's own, or an ordinary one until the device says
     /// how large its screen is.
     pub fn desktop_size(&self) -> (u32, u32) {
@@ -713,6 +732,28 @@ mod tests {
             whole_frames: true,
             ..Negotiated::default()
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_processor_takes_the_stream_over_without_the_cards_settings() {
+        let config = Config::parse(
+            "encoder=nvenc\nadapter_name=Card\nnvenc_preset=4\nnvenc_twopass=full_res",
+        )
+        .unwrap();
+        let mut card = AppVideo::project(&base_negotiated(), &config).unwrap();
+        card.own_size = true;
+        assert!(!card.in_software());
+        let processor = card.on_processor().unwrap();
+        assert!(processor.in_software() && processor.own_size);
+        let (stream, config) = processor.expand().unwrap();
+        let (before, _) = card.expand().unwrap();
+        assert_eq!(
+            (stream.width, stream.height, stream.fps, stream.bitrate_kbps),
+            (before.width, before.height, before.fps, before.bitrate_kbps)
+        );
+        assert_eq!(config.values.len(), 1);
+        assert_eq!(config.get("encoder", ""), "software");
     }
 
     #[test]

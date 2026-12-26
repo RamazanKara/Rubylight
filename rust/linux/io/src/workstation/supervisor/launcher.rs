@@ -1,6 +1,7 @@
 //! Host side of the private desktop. Bind kernel credentials, the actual
 //! session leader, both pidfds and the login before enabling the worker.
 use super::{
+    card::{Report, Trouble},
     sandbox::{Login, Peer, Sandbox},
     service::{Client, WorkerLink},
     *,
@@ -25,6 +26,8 @@ pub(super) struct Private {
     playback: bool,
     microphone: bool,
     needs_one: bool,
+    /// The processor encodes this desktop, whatever the settings say: the graphics card can't.
+    without_card: bool,
 }
 
 /// Both channels refer to the same independently started session. The
@@ -37,6 +40,7 @@ pub(super) struct Session {
     pair: ChildSessions,
     generation: AtomicU64,
     pub lost: AtomicBool,
+    pub(super) report: Option<Report>,
 }
 
 pub(super) struct Handle {
@@ -127,7 +131,16 @@ impl Private {
             playback,
             microphone,
             needs_one,
+            without_card: false,
         })
+    }
+
+    fn video(&self, wanted: &AppVideo) -> Result<AppVideo> {
+        if self.without_card {
+            wanted.on_processor()
+        } else {
+            Ok(wanted.clone())
+        }
     }
 
     fn launch(&mut self) -> Result<(Handle, u32)> {
@@ -142,9 +155,39 @@ impl Private {
             RefusalReason::Application
         );
         let login = Login::current().context(RefusalReason::OwnerConsole)?;
-        let (pipe, peer) = Peer::channel()?;
-        let sandbox = Sandbox::spawn(&self.link.profile, peer)?;
-        let owner = Peer::pin(&pipe, None).context(RefusalReason::OwnerControl)?;
+        let video = self.link.video.as_ref().context("missing Work video")?;
+        // First, so that no other desktop is on the card meanwhile.
+        let mut desk = Some(sandbox::Desk::take(&self.link.profile, Duration::ZERO)?);
+        let mut card = self
+            .link
+            .card
+            .as_ref()
+            .map(|card| (card, card.tried(video)));
+        let node = card.as_ref().and_then(|(_, tried)| tried.node);
+        let ((sandbox, pipe, owner), trouble) = super::card::or_without(node, |node| {
+            let desk = match desk.take() {
+                Some(desk) => desk,
+                None => sandbox::Desk::take(&self.link.profile, Duration::from_secs(1))?,
+            };
+            let (pipe, peer) = Peer::channel()?;
+            let sandbox = Sandbox::spawn(desk, node, peer)?;
+            match Peer::pin(&pipe, None) {
+                Ok(owner) => Ok((sandbox, pipe, owner)),
+                Err(error) => {
+                    sandbox.stop();
+                    sandbox.exited(Duration::from_secs(1));
+                    Err(error.context(RefusalReason::OwnerControl))
+                }
+            }
+        })?;
+        if let Some((_, tried)) = &mut card
+            && let Some(error) = trouble
+        {
+            *tried = super::card::Tried::without(&error);
+        }
+        let node = card.as_ref().and_then(|(_, tried)| tried.node);
+        let draws = card.as_ref().is_some_and(|(_, tried)| tried.draws);
+        self.without_card = node.is_none();
         let pair = ChildSessions {
             parent: login.leader,
             child: owner.session,
@@ -157,11 +200,9 @@ impl Private {
             &(
                 pair.parent,
                 pair.child,
-                self.link
-                    .video
-                    .as_ref()
-                    .context("missing Work video")?
-                    .desktop_size(),
+                video.desktop_size(),
+                video.fps(),
+                node.filter(|_| draws),
             ),
             peer.as_fd(),
             Instant::now() + Duration::from_secs(2),
@@ -174,6 +215,7 @@ impl Private {
             worker: OnceLock::new(),
             generation: AtomicU64::new(0),
             lost: AtomicBool::new(false),
+            report: card.map(|(offer, tried)| Report::new(offer, tried)),
         });
         Ok((
             Handle {
@@ -201,11 +243,14 @@ impl Private {
         let setup = Setup {
             parent: pair.parent,
             child: pair.child,
-            video: self.link.video.clone().context("missing Work video")?,
+            video: self.video(self.link.video.as_ref().context("missing Work video")?)?,
             playback: self.playback,
             microphone: self.microphone,
         };
         let client = self.link.connect(session.clone(), &pipe, &setup)?;
+        if let Some(report) = &session.report {
+            report.opened();
+        }
         let role = Role::Worker {
             _client: client,
             image: Mutex::default(),
@@ -248,12 +293,29 @@ impl Handle {
                         .is_ok()
                 );
                 self.pipe.write(&request, until)?;
+                let trouble = self.pipe.receive::<Option<String>>(until);
+                if let Some(report) = &s.report {
+                    match &trouble {
+                        // It could draw just before, but not now.
+                        Ok(Some(reason)) => report.note(Trouble::Drawing(reason.clone())),
+                        Ok(None) => (),
+                        Err(_) => report.broke("it didn't open in time"),
+                    }
+                }
+                trouble?;
             }
             (Role::Owner(_), Command::End {}) | (Role::Worker { .. }, Command::Stop {}) => {
                 ensure!(s.generation() == generation);
                 match self.role {
                     Role::Worker { .. } => self.pipe.write(&dispatch, until)?,
-                    Role::Owner(_) => self.pipe.write(&request, until)?,
+                    Role::Owner(_) => {
+                        self.pipe.write(&request, until)?;
+                        if let Some(reason) = self.pipe.receive::<Option<String>>(until)?
+                            && let Some(report) = &s.report
+                        {
+                            report.broke(&reason);
+                        }
+                    }
                 }
             }
             _ if s.generation() != generation => anyhow::bail!("stale Work session"),
@@ -397,7 +459,8 @@ impl Launcher for Private {
         let Ok(stamp) = pin.fingerprint() else {
             return Ok(None);
         };
-        let approval = Provision::new(id, (index as u64 + 1) * 4, stamp, app.video.clone())?;
+        let video = private(self.video(&app.video))?;
+        let approval = Provision::new(id, (index as u64 + 1) * 4, stamp, video)?;
         *image.lock().unwrap() = Some(pin.clone());
         Ok(Some(approval))
     }

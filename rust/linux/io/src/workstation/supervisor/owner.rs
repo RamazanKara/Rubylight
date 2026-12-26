@@ -2,20 +2,18 @@
 //! namespace. Only this process may close this desktop. A dropped client
 //! connection never reaches this channel.
 use super::{
-    WorkstationMedia, private,
+    WorkstationMedia,
+    display::{Display, Look, Program, authority},
+    private,
     sandbox::{Hello, WORKER},
 };
 use anyhow::{Context, Result, bail, ensure};
 use butterpollo_session::workstation::supervisor::{Command, Request, Responder, Role, Status};
-use rubylight_linux_desktop::x11::PrivateDisplay;
 use std::{
-    fs::{self, File},
-    io::{Read, Write},
-    os::{
-        fd::{AsRawFd, OwnedFd},
-        unix::fs::OpenOptionsExt,
-    },
-    process::{self, Child, Stdio},
+    fs,
+    os::fd::{AsRawFd, OwnedFd},
+    path::{Path, PathBuf},
+    process::Stdio,
     time::{Duration, Instant},
 };
 use x11rb::{
@@ -23,94 +21,43 @@ use x11rb::{
     protocol::xproto::{AtomEnum, ChangeWindowAttributesAux, ConnectionExt},
 };
 
-const AUTH: &str = "/run/work/Xauthority";
 const CONFIG: &str = "/run/work/openbox.xml";
-
-/// A single private MIT-MAGIC-COOKIE-1 record for this display number.
-fn authority() -> Result<()> {
-    let mut cookie = [0u8; 16];
-    File::open("/dev/urandom")?.read_exact(&mut cookie)?;
-    let mut file = File::options()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(AUTH)?;
-    file.write_all(&u16::MAX.to_be_bytes())?;
-    for field in [b"".as_slice(), b"19", b"MIT-MAGIC-COOKIE-1", &cookie] {
-        file.write_all(&(field.len() as u16).to_be_bytes())?;
-        file.write_all(field)?;
-    }
-    Ok(())
-}
-
-struct Program(Child);
-impl Program {
-    fn start(name: &str, args: &[&str], input: Stdio) -> Result<Self> {
-        Ok(Self(
-            process::Command::new(name)
-                .args(args)
-                .stdin(input)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()?,
-        ))
-    }
-    fn check(&mut self) -> Result<()> {
-        ensure!(
-            self.0.try_wait()?.is_none(),
-            "private Work component exited"
-        );
-        Ok(())
-    }
-    fn wait_ready(&mut self, ready: impl Fn() -> bool) -> Result<()> {
-        let until = Instant::now() + Duration::from_secs(3);
-        loop {
-            self.check()?;
-            if ready() {
-                return Ok(());
-            }
-            ensure!(Instant::now() < until, "private display startup timed out");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-}
-impl Drop for Program {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
 
 struct Desktop {
     worker: Program,
     manager: Program,
-    display: Program,
+    display: Display,
 }
 impl Desktop {
-    fn open(socket: OwnedFd, size: (u32, u32)) -> Result<Self> {
+    /// Also why the graphics card at `card` doesn't draw this desktop, if it should and can't.
+    fn open(socket: OwnedFd, look: Look, card: Option<&Path>) -> Result<(Self, Option<String>)> {
         authority()?;
-        // Xvfb fixes the RandR ceiling at boot. Set the initial landscape
-        // mode before any manager, client or display pin can observe it.
-        let edge = PrivateDisplay::MAX_EDGE;
-        let mut display = Program::start(
-            "/usr/bin/Xvfb",
-            &[
-                ":19",
-                "-screen",
-                "0",
-                &format!("{edge}x{edge}x24"),
-                "-auth",
-                AUTH,
-                "-nolisten",
-                "tcp",
-                "-noreset",
-                "-nolisten",
-                "inet6",
-            ],
-            Stdio::null(),
+        let on_processor = || -> Result<_> {
+            let display = Display::in_memory(look)?;
+            let manager = Self::furnish(&display)?;
+            Ok((display, manager))
+        };
+        let ((display, manager), trouble) =
+            match card.map(|node| Display::on_card(node, look, Self::furnish)) {
+                Some(Ok(both)) => (both, None),
+                Some(Err(error)) => (on_processor()?, Some(super::card::words(&error))),
+                None => (on_processor()?, None),
+            };
+        let worker = Program::start(
+            "/proc/self/exe",
+            &[WORKER, &display.id().to_string(), &manager.id().to_string()],
+            Stdio::from(WorkstationMedia::take(socket)?.into_fd()),
+            display.draws_on_card(),
         )?;
-        display.wait_ready(|| x11rb::connect(None).is_ok())?;
-        PrivateDisplay::initialize(display.0.id(), size)?;
+        let desktop = Self {
+            worker,
+            manager,
+            display,
+        };
+        Ok((desktop, trouble))
+    }
+    /// The window manager and the background.
+    fn furnish(display: &Display) -> Result<Program> {
         // Never load a user's Openbox startup programs or keyboard shortcuts.
         fs::write(
             CONFIG,
@@ -120,6 +67,7 @@ impl Desktop {
             "/usr/bin/openbox",
             &["--sm-disable", "--config-file", CONFIG],
             Stdio::null(),
+            display.draws_on_card(),
         )?;
         let (x, index) = x11rb::connect(None)?;
         let root = x.setup().roots[index].root;
@@ -136,20 +84,7 @@ impl Desktop {
         )?
         .check()?;
         x.clear_area(false, root, 0, 0, 0, 0)?.check()?;
-        let worker = Program::start(
-            "/proc/self/exe",
-            &[
-                WORKER,
-                &display.0.id().to_string(),
-                &manager.0.id().to_string(),
-            ],
-            Stdio::from(WorkstationMedia::take(socket)?.into_fd()),
-        )?;
-        Ok(Self {
-            worker,
-            manager,
-            display,
-        })
+        Ok(manager)
     }
     fn check(&mut self) -> Result<()> {
         self.display.check()?;
@@ -167,7 +102,7 @@ impl Desktop {
             .context("missing pidfd")?
             .trim()
             .parse::<u32>()?;
-        ensure!(pid == self.worker.0.id());
+        ensure!(pid == self.worker.id());
         self.check()
     }
 }
@@ -175,8 +110,10 @@ impl Desktop {
 pub(super) fn run() -> Result<()> {
     let pipe = WorkstationMedia::stdin()?;
     Hello::start(&pipe)?;
-    let ((console, session, size), mut worker, _) =
-        pipe.accept::<(u32, u32, (u32, u32))>(Instant::now() + Duration::from_secs(8))?;
+    let ((console, session, size, fps, card), mut worker, _) =
+        pipe.accept::<(u32, u32, (u32, u32), u32, Option<PathBuf>)>(
+            Instant::now() + Duration::from_secs(8),
+        )?;
     super::sandbox::protect()?;
     let logon = std::os::unix::fs::MetadataExt::ino(&fs::metadata("/proc/self/ns/pid")?);
     let mut desktop = None;
@@ -192,10 +129,18 @@ pub(super) fn run() -> Result<()> {
                         parent,
                         prompt: false,
                     } if parent == console && session != console => {
-                        desktop = Some(Desktop::open(
+                        let opened = Desktop::open(
                             worker.take().context("missing worker channel")?,
-                            size,
-                        )?);
+                            Look { size, fps },
+                            card.as_deref(),
+                        );
+                        // The host reads this before the reply, whatever that is.
+                        let trouble = opened
+                            .as_ref()
+                            .ok()
+                            .and_then(|(_, trouble)| trouble.clone());
+                        pipe.write(&trouble, Instant::now() + Duration::from_secs(2))?;
+                        desktop = Some(opened?.0);
                         Ok(Status::Connected { child: session })
                     }
                     Command::Pin { .. } => {
@@ -210,6 +155,12 @@ pub(super) fn run() -> Result<()> {
                         Ok(Status::Checked {})
                     }
                     Command::End {} => {
+                        // The host reads this before the reply too.
+                        let broke = desktop
+                            .as_mut()
+                            .and_then(|desktop| desktop.display.answers().err())
+                            .map(|error| super::card::words(&error));
+                        pipe.write(&broke, Instant::now() + Duration::from_secs(2))?;
                         drop(desktop.take());
                         Ok(Status::Ended {})
                     }

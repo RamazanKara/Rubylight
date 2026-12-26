@@ -289,3 +289,32 @@ fn x264_focus_tracks_mixed_motion_and_switches_live_without_a_keyframe() {
         assert!(stats.qp_delta.is_some());
     }
 }
+
+#[test]
+fn an_encoder_that_hangs_holds_nobody_up() {
+    let (never, wait) = mpsc::channel::<()>();
+    let hangs = Starting(aside(move || bail!("{:?}", wait.recv())).unwrap());
+    assert!(hangs.finished().is_none());
+    drop(never);
+    assert!(
+        hangs
+            .0
+            .recv_timeout(Duration::from_secs(20))
+            .unwrap()
+            .is_err()
+    );
+    // Its thread is gone.
+    assert!(hangs.finished().unwrap().is_err());
+
+    let device = Device::none();
+    let starting = Encoder::start(&stream(0), &picture(&device, 0), &software_settings()).unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    let encoder = loop {
+        if let Some(encoder) = starting.finished() {
+            break encoder.unwrap();
+        }
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert_eq!(encoder.backend(), "software");
+}

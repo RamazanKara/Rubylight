@@ -279,13 +279,6 @@ macro_rules! frame_value {
             Frame::X11($frame) => $value,
         }
     };
-    ($self:ident, $frame:ident => $value:expr, $x11:expr) => {
-        match $self {
-            Frame::Copy($frame) => $value,
-            Frame::Cast($frame) => $value,
-            Frame::X11(_) => $x11,
-        }
-    };
 }
 impl Frame {
     pub fn width(&self) -> u32 {
@@ -301,7 +294,7 @@ impl Frame {
         frame_value!(self, frame => frame.stride())
     }
     pub fn modifier(&self) -> u64 {
-        frame_value!(self, frame => frame.modifier(), 0)
+        frame_value!(self, frame => frame.modifier())
     }
     pub fn bytes(&self) -> Option<&[u8]> {
         frame_value!(self, frame => frame.bytes())
@@ -314,13 +307,13 @@ impl Frame {
         }
     }
     pub fn on_gpu(&self) -> bool {
-        frame_value!(self, frame => frame.dmabuf().is_some(), false)
+        frame_value!(self, frame => frame.dmabuf().is_some())
     }
     pub fn dmabuf(&self) -> Option<Vec<Plane>> {
         frame_value!(self, frame => frame.dmabuf().map(|planes| {
             planes
                 .map(|(fd, layout)| (fd.as_raw_fd(), layout.offset, layout.stride))
                 .collect()
-        }), None)
+        }))
     }
 }

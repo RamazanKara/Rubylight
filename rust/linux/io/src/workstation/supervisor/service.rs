@@ -15,12 +15,14 @@ use std::{
 };
 use zeroize::{Zeroize, Zeroizing};
 pub mod bulk;
+pub use super::card::Trouble;
 pub use rpc::{Answer, HelperStep, LastWords, Operation, PlaybackPacket, Process, during, fenced};
 
 #[derive(Clone, Default)]
 pub struct WorkerLink {
     pub(super) profile: PathBuf,
     pub(super) video: Option<AppVideo>,
+    pub(super) card: Option<super::card::Offer>,
     missing: Arc<Mutex<Vec<u64>>>,
     current: Arc<Mutex<Weak<Client>>>,
 }
@@ -43,6 +45,31 @@ impl Client {
         self.session.lost.store(true, Ordering::Release);
         // Interrupt an in-flight call even when the cancellation queue is full.
         let _ = rustix::net::shutdown(&self.fence, rustix::net::Shutdown::Both);
+    }
+
+    /// The worker says on a channel of its own when the graphics card stops doing its part.
+    fn hear_of_trouble(&self, control: &WorkstationMedia) -> Result<()> {
+        let (socket, remote) = WorkstationMedia::pair()?;
+        control.transfer(
+            &"trouble",
+            remote.as_fd(),
+            Instant::now() + Duration::from_secs(3),
+        )?;
+        let session = Arc::downgrade(&self.session);
+        std::thread::Builder::new()
+            .name("work-trouble".into())
+            .spawn(move || {
+                // Ends with the worker, whose end of the channel closes then.
+                const YEARS: Duration = Duration::from_secs(10 * 365 * 86_400);
+                while let Ok(trouble) = socket.receive(Instant::now() + YEARS)
+                    && let Some(session) = session.upgrade()
+                {
+                    if let Some(report) = &session.report {
+                        report.tell(trouble);
+                    }
+                }
+            })?;
+        Ok(())
     }
 
     /// The expected identity came from this session's immutable, pinned
@@ -145,6 +172,16 @@ impl WorkerLink {
         self.video = Some(video);
         self
     }
+    /// Lets Work use the graphics card with this render node. Without one, `node` says why. `told`
+    /// hears what the card can't do while Work is open, and `None` when that is over.
+    pub fn with_card(
+        mut self,
+        node: std::result::Result<PathBuf, String>,
+        told: impl Fn(Option<Trouble>) + Send + Sync + 'static,
+    ) -> Self {
+        self.card = Some(super::card::Offer::new(node, Arc::new(told)));
+        self
+    }
     pub fn for_game(self, _app: u32) -> Self {
         self
     }
@@ -179,6 +216,7 @@ impl WorkerLink {
             playback: Line::connect(pipe, "playback")?,
             microphone: Line::connect(pipe, "microphone")?,
         });
+        client.hear_of_trouble(pipe)?;
         let mut current = self.current.lock().unwrap();
         ensure!(current.upgrade().is_none(), "Work already has a worker");
         *current = Arc::downgrade(&client);
@@ -204,7 +242,7 @@ impl WorkerLink {
     pub fn interrupt_keys(&self) {}
     pub fn documents(&self, s: &ProviderSession) -> Result<Arc<super::share::Documents>> {
         let session = self.client(s)?;
-        let docs = &session.session.sandbox.documents;
+        let docs = session.session.sandbox.documents()?;
         docs.verify()?;
         session.recheck(false)?;
         Ok(docs.clone())

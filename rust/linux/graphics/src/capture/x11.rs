@@ -1,10 +1,11 @@
 //! Native X11 capture. A window stream reads only a pinned Composite pixmap.
+//! Work's pictures stay on the graphics card where its X server draws there.
 mod buffer;
 mod cursor;
 
 use anyhow::{Context, Result, ensure};
-use buffer::Buffer;
 pub(super) use buffer::Frame;
+use buffer::{Buffer, Card};
 use cursor::Cursor;
 use rubylight_linux_desktop::{
     self as desktop,
@@ -36,6 +37,7 @@ use rustix::{
 };
 use std::{
     os::fd::{AsFd, BorrowedFd, OwnedFd},
+    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -174,6 +176,7 @@ pub(super) struct Capture {
     damage: u32,
     dirty: bool,
     buffers: Vec<Arc<Buffer>>,
+    card: Option<Card>,
     period: Duration,
     due: Instant,
     timer: OwnedFd,
@@ -191,6 +194,23 @@ impl Capture {
 
     pub(super) fn private(display: &PrivateDisplay, target: Option<(u64, u32)>) -> Result<Self> {
         Self::open_on(Some(display), display.name(), target, false, 0)
+    }
+    pub(super) fn on_card(&self) -> bool {
+        self.card.is_some()
+    }
+    pub(super) fn leave_card(&mut self) {
+        self.card = None;
+        // Pictures on their way to an encoder keep their memory. The X server lets go of it.
+        for buffer in self.buffers.drain(..) {
+            buffer.forget(&self.connection);
+        }
+        self.dirty = true;
+    }
+    /// Pictures stay on the graphics card with the render node `node`, where the encoder reads them.
+    pub(super) fn stay_on(&mut self, node: &Path) -> Result<()> {
+        let c = &self.connection;
+        self.card = Some(Card::open(c, &self.target, node)?);
+        Ok(())
     }
 
     fn open_on(
@@ -233,6 +253,7 @@ impl Capture {
             damage,
             dirty: true,
             buffers: Vec::new(),
+            card: None,
             period: Duration::from_nanos(1_000_000_000_000 / u64::from(rate)),
             due: Instant::now(),
             timer,
@@ -367,7 +388,16 @@ impl Capture {
             if self.buffers.len() == BUFFERS {
                 return Ok(None);
             }
-            self.buffers.push(Arc::new(Buffer::new(c, &self.target)?));
+            match Buffer::new(c, &self.target, self.card.as_mut()) {
+                Ok(Some(buffer)) => self.buffers.push(Arc::new(buffer)),
+                Ok(None) => return Ok(None),
+                // A game may have filled the card's memory. The ones there are go on.
+                Err(error) if self.card.is_some() && !self.buffers.is_empty() => {
+                    tracing::debug!("no more memory for Work's pictures: {error:#}");
+                    return Ok(None);
+                }
+                Err(error) => return Err(error),
+            }
             self.buffers.last_mut().unwrap()
         };
         // Rearm damage before the copy. A redraw during readback will wake the next wait.

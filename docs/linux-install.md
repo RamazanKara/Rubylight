@@ -102,7 +102,8 @@ installation, reboot and check `/dev/uinput` and `/dev/uhid`. Inspect startup er
 - Install `rtkit` to let media threads request real-time scheduling.
 - For a private Work desktop, install `bubblewrap` and `openbox`, plus
   `xvfb` and `dbus-daemon` on Debian or Ubuntu, or `xorg-server-xvfb` and
-  `dbus` on Arch. Work needs unprivileged user namespaces and a current
+  `dbus` on Arch. With Xwayland 23.1 or later (`xwayland`, or `xorg-xwayland` on Arch)
+  the graphics card draws the desktop. Work needs unprivileged user namespaces and a current
   distro package of Bubblewrap with `--bind-fd` and `--ro-bind-fd`.
   Install `xterm` for the terminal. Work audio needs PipeWire,
   `pipewire-pulse` and WirePlumber.

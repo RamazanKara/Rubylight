@@ -22,7 +22,7 @@ optdepends=(
   'gamescope: private game displays, sound and input'
   'libei: input inside private Gamescope sessions'
   'xorg-server: native X11 desktop and window capture'
-  'xorg-xwayland: X11 games inside Gamescope'
+  'xorg-xwayland: X11 games inside Gamescope and a Work desktop drawn by the graphics card'
   'rubylight-vdisplay-dkms: kernel virtual displays'
   'intel-media-driver: hardware encoding on Intel graphics'
   'nvidia-utils: hardware encoding on NVIDIA graphics'

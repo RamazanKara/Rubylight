@@ -109,7 +109,7 @@ This table has the areas whose files are named differently, and what their heade
 | SteamOS' Game Mode | `rust/linux/desktop/src/game_mode.rs` finds its screen and input socket; `packaging/linux/rubylight-home.sh` keeps Rubylight in the home folder there. |
 | Seat change, input and pacing | `rust/linux/io/src/process/seat.rs`, `rust/linux/io/src/input.rs`, `rust/linux/io/src/limiter.rs` and `rust/transport/src/linux.rs`. Text on the desktop's own keyboard layout: `rust/linux/io/src/input/typing.rs`. |
 | Encoder selection and loss | `rust/core/media-policy/src/encoder_policy.rs`, `rust/core/media-policy/src/user_helper.rs`, `rust/linux/graphics/src/encoder.rs`, `rust/linux/graphics/src/device_loss.rs`, `rust/linux/encode/src/lib.rs`. |
-| Private Work desktop | `rust/linux/io/src/workstation/supervisor/`, `rust/linux/desktop/src/x11/private.rs` and [Linux Work checks](linux.md#verification). |
+| Private Work desktop | `rust/linux/io/src/workstation/supervisor/`: `card.rs` for the graphics card it may use, `display.rs` for its X server and `screen.rs` for what Xwayland draws on. `identity/modifiers.rs` holds Shift, Ctrl and Alt under Xwayland. `rust/linux/desktop/src/x11/private.rs`, `rust/linux/graphics/src/capture/x11/buffer.rs` and [Linux Work checks](linux.md#verification). |
 | Packages, installer and updates | `packaging/linux/package.sh`, `packaging/linux/install.sh`, `rust/host/stream/src/updater/package.rs`, `rust/host/src/bin/rubylight-update.rs`; `packaging/linux/check-package.sh` tries a package in a container. |
 | Build and console | `packaging/linux/build.sh`, `packaging/linux/stage.sh`, `rust/web/src/lib/schema/linux.ts` and [Linux installation](linux-install.md). |
 

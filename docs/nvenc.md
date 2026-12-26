@@ -98,6 +98,18 @@ These choices are assumptions, not NVIDIA measurements:
 - We have not run the D3D12 session, its fences and its READBACK output on NVIDIA hardware ([one outside report](#reported-from-an-rtx-2070-super) has). Failures demote to the D3D11 graphics queue, now stickily for NVENC.
 - By default, spatial AQ and quarter-res two-pass are kept in `balanced` and `reference` because NVIDIA recommends them for CBR and low-latency streaming, and disabled in `lowest_latency` to avoid SM/CUDA contention; their exact NVIDIA encode-time cost is not measured here.
 
+Linux Work on the graphics card has not run on an NVIDIA card either. It assumes:
+
+- EGL, GBM and Xwayland draw in Work's sandbox with the render node, `nvidiactl`, `nvidia-uvm` and the card's own node. `nvidia-modeset` stays outside; NVIDIA's container library leaves it out too, unless a container is to use a display.
+- GBM picks a layout that NVIDIA's Vulkan and CUDA import, once the compressed ones are left out.
+- Xwayland without `linux-drm-syncobj` finishes a picture before it presents it, and a finished `GetImage` means that the whole copy before it can be read.
+- `/dev/nvidia-uvm` exists before Work starts, as nothing in the sandbox can create it.
+- The driver needs no more of `/sys` than the card's own folder and the processor's layout.
+- CUDA and NVENC start within the seven seconds the whole rehearsal has.
+- GLX and Vulkan programs find their driver with these nodes. The rehearsal doesn't try them.
+
+Where one of the others is wrong, the rehearsal before each start fails, and Work uses the processor for that part and says why.
+
 ## Checking NVIDIA code
 
 No NVIDIA GPU runs our tests, so NVIDIA code is checked against the vendor's headers and samples and never reported as run on hardware. Check every foreign declaration's parameters and the order of calls, as author and again in review, and give the reviewer the headers' path: NVENC's are vendored (`rust/THIRD_PARTY.md`); the RTX Video SDK is `rtx-video-sdk-1.1.0` in the dependencies folder after `rust\build.ps1 -Nvidia`. The repository does not bundle NVAPI headers. Identify any calls verified only against another host's code.

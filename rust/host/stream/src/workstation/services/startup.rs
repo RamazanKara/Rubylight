@@ -992,9 +992,7 @@ fn install(
     #[cfg(target_os = "linux")]
     let config = {
         native::preflight(policy.playback || policy.microphone)?;
-        // Work owns a private CPU-only display. Never inherit a GPU or
-        // physical display selection from ordinary game streaming.
-        butterpollo_config::config::Config::parse("encoder = software").map_err(|_| CONFIG)?
+        h.config.read().map_err(|_| CONFIG)?.clone()
     };
     let picture = policy.picture.unwrap_or_default();
     let mode = StreamMode::from(picture);
@@ -1008,6 +1006,8 @@ fn install(
         mode.bitrate_kbps,
         2,
     );
+    #[cfg(target_os = "linux")]
+    let (config, card) = super::card::choose(config, &video)?;
     let needs_one = policy.presentation_default == setup::PresentationMode::Apps;
     let mut apps = Approved::new();
     let mut images = vec![];
@@ -1040,6 +1040,15 @@ fn install(
     #[cfg(windows)]
     {
         services.worker = services.worker.drawn(mode.fps);
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(node) = card {
+        let host = Arc::downgrade(h);
+        services.worker = services.worker.with_card(node, move |trouble| {
+            if let Some(h) = host.upgrade() {
+                super::card::told(&h.warnings, trouble);
+            }
+        });
     }
     h.work_setup.revision.fetch_max(1, Ordering::AcqRel);
     services.policy = Mutex::new((provisioning_revision(h), policy.clone()));

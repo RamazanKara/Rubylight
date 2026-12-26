@@ -347,6 +347,46 @@ fn recent_rates_detect_stalls_and_history_is_bounded() {
     assert!(p.frames.len() <= 1024);
     assert_eq!(p.snapshot(now + Duration::from_secs(3))["fps"], 0.);
 }
+/// The console draws the history a second per entry, so a stall has to be as long there as it was.
+#[test]
+fn a_stall_is_as_long_in_the_history_as_it_was() {
+    let start = Instant::now();
+    let at = |ms: u64| start + Duration::from_millis(ms);
+    let fps = |p: &Performance, now: u64| -> Vec<u64> {
+        let history = p.snapshot(at(now))["history"].clone();
+        let history = history.as_array().unwrap();
+        history
+            .iter()
+            .map(|s| s["fps"].as_f64().unwrap().round() as u64)
+            .collect()
+    };
+    let mut p = Performance::default();
+    // 60 fps for five and a half seconds, nothing until 15.2 s, then 60 fps again.
+    let frames = |from: u64, to: u64| {
+        (from * 1000 / 16_667..)
+            .map(|n| n * 16_667 / 1000)
+            .take_while(move |ms| *ms < to)
+    };
+    for ms in frames(0, 5500) {
+        p.record(at(ms), 2000, 10_000);
+    }
+    assert_eq!(fps(&p, 5500), [60; 5]);
+    // During the stall already: the newest entry is the last second, not the last picture's.
+    assert_eq!(fps(&p, 9100), [60, 60, 60, 60, 60, 30, 0, 0, 0]);
+    for ms in frames(15_200, 18_050) {
+        p.record(at(ms), 2000, 10_000);
+    }
+    let now = fps(&p, 18_050);
+    assert_eq!(now.len(), 18);
+    assert_eq!(
+        now[..15],
+        [60, 60, 60, 60, 60, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    );
+    assert!((47..=49).contains(&now[15]), "{now:?}");
+    assert_eq!(now[16..], [60, 60]);
+    // However long: the graph's two minutes, all of them empty.
+    assert_eq!(fps(&p, 3_600_000), [0; 120]);
+}
 #[test]
 fn a_window_is_a_copy_that_frames_recorded_after_it_do_not_change() {
     let start = Instant::now();

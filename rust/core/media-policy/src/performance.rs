@@ -27,8 +27,10 @@ struct Frame {
     interval: Option<u64>,
     bytes: u64,
 }
-/// One second's totals for the history graph.
-#[derive(Clone, Copy)]
+/// The history graph's length in seconds.
+const HISTORY: usize = 120;
+/// One second's totals for the history graph. All zero for a second without a picture.
+#[derive(Clone, Copy, Default)]
 struct Second {
     fps: f64,
     bitrate_mbps: f64,
@@ -353,6 +355,7 @@ pub struct Performance {
     frames: VecDeque<Frame>,
     stages: VecDeque<StageSample>,
     history: VecDeque<Second>,
+    /// The start of the second that is being counted, a whole number of them after the first.
     bucket: Option<Instant>,
     count: u64,
     bytes: u64,
@@ -474,6 +477,30 @@ impl Performance {
             Block::Clean
         })
     }
+    /// The whole seconds since the history's last, and where the next one starts: the second that
+    /// was being counted, then an empty one for each that went by without a picture.
+    fn passed(&self, now: Instant) -> Option<(Instant, impl Iterator<Item = Second> + use<>)> {
+        let start = self.bucket?;
+        let seconds = now.saturating_duration_since(start).as_secs();
+        if seconds == 0 {
+            return None;
+        }
+        let count = self.count.max(1) as f64;
+        let counted = Second {
+            fps: self.count as f64,
+            bitrate_mbps: self.bytes as f64 * 8. / 1_000_000.,
+            encode_mean_ms: self.latency as f64 / count / 1000.,
+            encode_max_ms: self.maximum as f64 / 1000.,
+            host_processing_mean_ms: self.processing as f64 / count / 1000.,
+            host_processing_max_ms: self.processing_maximum as f64 / 1000.,
+            frame_age_mean_ms: self.age as f64 / count / 1000.,
+        };
+        let empty = (seconds - 1).min(HISTORY as u64) as usize;
+        Some((
+            start + Duration::from_secs(seconds),
+            std::iter::once(counted).chain(std::iter::repeat_n(Second::default(), empty)),
+        ))
+    }
     pub fn record(&mut self, now: Instant, latency: u64, bytes: u64) {
         self.record_timing(
             now,
@@ -496,26 +523,14 @@ impl Performance {
             sent,
         } = timing;
         self.send_gaps.period = period;
-        if let Some(start) = self.bucket
-            && now.saturating_duration_since(start) >= Duration::from_secs(1)
-        {
-            let elapsed = now.saturating_duration_since(start).as_secs_f64();
-            let count = self.count.max(1) as f64;
-            if elapsed > 0. {
-                self.history.push_back(Second {
-                    fps: self.count as f64 / elapsed,
-                    bitrate_mbps: self.bytes as f64 * 8. / elapsed / 1_000_000.,
-                    encode_mean_ms: self.latency as f64 / count / 1000.,
-                    encode_max_ms: self.maximum as f64 / 1000.,
-                    host_processing_mean_ms: self.processing as f64 / count / 1000.,
-                    host_processing_max_ms: self.processing_maximum as f64 / 1000.,
-                    frame_age_mean_ms: self.age as f64 / count / 1000.,
-                });
-                if self.history.len() > 120 {
+        if let Some((next, seconds)) = self.passed(now) {
+            for second in seconds {
+                if self.history.len() == HISTORY {
                     self.history.pop_front();
                 }
+                self.history.push_back(second);
             }
-            self.bucket = Some(now);
+            self.bucket = Some(next);
             self.count = 0;
             self.bytes = 0;
             self.latency = 0;
@@ -670,7 +685,15 @@ impl Performance {
                 .filter(|s| now.saturating_duration_since(s.at) <= STAGE_WINDOW)
                 .map(|s| s.micros)
                 .collect(),
-            history: self.history.iter().copied().collect(),
+            history: {
+                let passed = self
+                    .passed(now)
+                    .into_iter()
+                    .flat_map(|(_, seconds)| seconds);
+                let mut history: Vec<_> = self.history.iter().copied().chain(passed).collect();
+                history.drain(..history.len().saturating_sub(HISTORY));
+                history
+            },
             send_stutters: self.send_stutters,
             fec_reports: self.fec_reports,
             fec_invalid_reports: self.fec_invalid_reports,

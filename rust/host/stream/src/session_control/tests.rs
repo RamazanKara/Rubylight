@@ -201,7 +201,9 @@ fn end_session_waits_for_the_stream_worker_to_release_its_resources() {
             std::thread::sleep(Duration::from_millis(2));
         }
         std::thread::sleep(Duration::from_millis(60));
-        host.sessions.lock().unwrap().active.remove(&id);
+        let mut sessions = host.sessions.lock().unwrap();
+        sessions.begin_teardown(&session);
+        sessions.end_teardown(&id);
     });
     // The deadline only reports the session idle; it removes nothing. So an
     // empty map well before it means End session waited for the worker.

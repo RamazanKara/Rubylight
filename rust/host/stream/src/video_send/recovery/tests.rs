@@ -922,7 +922,9 @@ fn adaptive_pacing_slows_down_when_every_picture_was_refused() {
     }
     session.stats.packets.store(30, Ordering::Relaxed);
     session.stats.video_frame.store(13, Ordering::Release);
-    for frame in 10..=12 {
+    // Late feedback for pictures sent before this interval. Abandoned frames
+    // themselves cannot provide evidence of network loss.
+    for frame in 7..=9 {
         session.record_fec_status(&loss_fec_report(frame));
     }
     assert_eq!(session.stats.frames.load(Ordering::Relaxed), 0);

@@ -4794,6 +4794,7 @@
 "The file is empty.": "Die Datei ist leer.",
 "The file is larger than a settings backup can be (512 MiB).": "Die Datei ist größer, als eine Sicherung der Einstellungen sein kann (512 MiB).",
 "The file will hold this PC’s pairing identity, the paired devices’ certificates, the console sign-in, API tokens and webhook secrets. Anyone with the file can pose as this PC to your devices. Keep it somewhere private.": "Die Datei enthält dann die Kopplungsidentität dieses PCs, die Zertifikate der gekoppelten Geräte, die Anmeldung der Web-UI, API-Tokens und Webhook-Secrets. Wer die Datei hat, kann sich gegenüber deinen Geräten als dieser PC ausgeben. Bewahre sie an einem privaten Ort auf.",
+"The files copied on this PC did not reach the device: {e}.": "Die auf diesem PC kopierten Dateien kamen nicht beim Gerät an: {e}.",
 "The first account can only be made on the PC itself. Open the Rubylight console there.": "Das erste Konto lässt sich nur am PC selbst anlegen. Öffne die Web-UI von Rubylight dort.",
 "The first check reads every network adapter and can take half a minute.": "Die erste Prüfung liest jeden Netzwerkadapter und kann eine halbe Minute dauern.",
 "The first device gets Everything. Work access requires separate permission in Workstations.": "Das erste Gerät erhält „Alles“. Der Zugriff auf die Arbeitsstation braucht eine eigene Berechtigung unter „Arbeitsstationen“.",

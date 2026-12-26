@@ -89,10 +89,8 @@ pub(super) struct Watch<C> {
     pending_files_cancel: Option<Arc<AtomicBool>>,
     /// Set by `Mailbox::drop` so background chunk downloads abort immediately.
     pub(super) closed: Arc<AtomicBool>,
-    /// Whether an item too large to send was warned about.
-    warned_large: bool,
-    /// Whether a copy kept back for want of the read permission was warned about.
-    warned_unread: bool,
+    /// The warning under the stream about a copy that was not sent.
+    warned: Option<String>,
 }
 
 impl<C: Clipboard> Watch<C> {
@@ -133,8 +131,7 @@ impl<C: Clipboard> Watch<C> {
             pending_files: None,
             pending_files_cancel: None,
             closed: Arc::new(AtomicBool::new(false)),
-            warned_large: false,
-            warned_unread: false,
+            warned: None,
         }
     }
 
@@ -320,6 +317,15 @@ impl<C: Clipboard> Watch<C> {
         }
     }
 
+    /// Says once under the stream, and in the log, that a copy was not sent.
+    fn warn(&mut self, client: &str, warnings: &Warnings, message: String) {
+        if self.warned.as_ref() != Some(&message) {
+            tracing::warn!(client, "clipboard sync: {message}");
+            warnings.set(WARNING, &message);
+            self.warned = Some(message);
+        }
+    }
+
     /// Polls the PC's clipboard for a new copy and returns 0, 1, or 2 frames (a compound
     /// text+image copy emits `[KIND_TEXT, KIND_PNG|KIND_REF]` sharing one non-zero token).
     pub(super) fn poll_frames(&mut self) -> Result<Vec<Frame>> {
@@ -349,7 +355,9 @@ impl<C: Clipboard> Watch<C> {
                 {
                     return Ok(Vec::new());
                 }
-                let (offer, offer_paths) = CLIPBOARD_BLOBS.collect_host_offer(&files)?;
+                let (offer, offer_paths) = CLIPBOARD_BLOBS
+                    .collect_host_offer(&files)
+                    .map_err(|e| Unsent(format!("{e:#}")))?;
                 CLIPBOARD_BLOBS.store_host_offer(&self.device_uuid, &offer, offer_paths);
                 self.last = Some(Item::Files(offer.clone()));
                 let json = offer.encode_json().unwrap_or_default().into_bytes();
@@ -623,6 +631,16 @@ impl std::fmt::Display for Unread {
 }
 impl std::error::Error for Unread {}
 
+/// Files copied on the PC that are not offered to the device, and why.
+#[derive(Debug)]
+pub(super) struct Unsent(String);
+impl std::fmt::Display for Unsent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Unsent {}
+
 /// The worker: until the peer goes, puts the device's copies on the clipboard and notes the
 /// PC's in `outbox`, waking the control loop.
 pub(super) fn run<C: Clipboard>(
@@ -649,6 +667,7 @@ pub(super) fn run<C: Clipboard>(
             Err(Closed) => return,
         }
         watch.apply_materialized();
+        let seen = watch.seen;
         match watch.poll_frames() {
             Ok(frames) => {
                 if !frames.is_empty() {
@@ -658,36 +677,24 @@ pub(super) fn run<C: Clipboard>(
                     }
                     let _ = wake.send(&[1]);
                 }
-                // A copy read cleanly again: the too-large and unreadable
-                // warnings no longer hold, so they go and may be raised again.
-                if watch.warned_large || watch.warned_unread {
-                    watch.warned_large = false;
-                    watch.warned_unread = false;
+                // A later copy read cleanly: the warning about an earlier one no longer
+                // holds, so it goes and may be raised again.
+                if watch.seen != seen && watch.warned.take().is_some() {
                     warnings.clear(WARNING);
                 }
             }
             Err(e) if e.downcast_ref::<Large>().is_some() => {
-                if !watch.warned_large {
-                    watch.warned_large = true;
-                    tracing::warn!(client, error = %e, "clipboard sync: the PC's copy is too large to send; use the device's clipboard button");
-                    warnings.set(
-                        WARNING,
-                        format!("A copy on this PC did not reach the device: {e}. Larger ones go by the device's clipboard button."),
-                    );
-                }
+                watch.warn(client, warnings, format!("A copy on this PC did not reach the device: {e}. Larger ones go by the device's clipboard button."));
+            }
+            Err(e) if e.downcast_ref::<Unsent>().is_some() => {
+                watch.warn(
+                    client,
+                    warnings,
+                    format!("The files copied on this PC did not reach the device: {e}."),
+                );
             }
             Err(e) if e.downcast_ref::<Unread>().is_some() => {
-                if !watch.warned_unread {
-                    watch.warned_unread = true;
-                    tracing::warn!(
-                        client,
-                        "clipboard sync refused: a copy on this PC was not sent: {e}"
-                    );
-                    warnings.set(
-                        WARNING,
-                        "This PC's copies do not reach the device: it lacks the permission to read the clipboard here.",
-                    );
-                }
+                watch.warn(client, warnings, "This PC's copies do not reach the device: it lacks the permission to read the clipboard here.".into());
             }
             Err(e) if !read_failed => {
                 read_failed = true;

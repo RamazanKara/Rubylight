@@ -376,51 +376,105 @@ fn the_watch_sends_only_the_pcs_new_copies() {
     assert_eq!(write_only.poll().unwrap(), None);
 }
 
+/// A worker on a [`Fake`]'s clipboard, and what its stream's card shows.
+#[cfg(test)]
+struct Worker {
+    items: Mailbox,
+    outbox: Arc<Outbox>,
+    warnings: Arc<Warnings>,
+    thread: std::thread::JoinHandle<()>,
+}
+#[cfg(test)]
+impl Worker {
+    fn start(fake: &Fake, allowed: Allowed) -> Self {
+        let watch = Watch::new(fake.clone(), allowed);
+        let items = Mailbox {
+            inbox: Arc::default(),
+            device_uuid: "test-device".into(),
+        };
+        let outbox = Arc::new(Outbox::default());
+        let wake = Arc::new(UdpSocket::bind("127.0.0.1:0").unwrap());
+        let warnings = Arc::new(Warnings::default());
+        let thread = {
+            let (inbox, outbox) = (items.inbox.clone(), outbox.clone());
+            let warnings = warnings.clone();
+            std::thread::spawn(move || run(watch, inbox, outbox, wake, "phone", &warnings))
+        };
+        Self {
+            items,
+            outbox,
+            warnings,
+            thread,
+        }
+    }
+    fn card(&self) -> Vec<String> {
+        let shown = self.warnings.snapshot().into_iter();
+        shown
+            .filter(|w| w.code == WARNING)
+            .map(|w| w.message)
+            .collect()
+    }
+    /// The card once it shows something, or nothing any more.
+    fn card_when(&self, shows: bool) -> Vec<String> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while self.card().is_empty() == shows && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.card()
+    }
+    fn end(self) {
+        drop(self.items);
+        self.thread.join().unwrap();
+    }
+}
+
 #[test]
 fn a_copy_kept_from_a_device_without_read_is_warned_on_the_stream_card_once() {
     let fake = Fake::default();
-    let watch = Watch::new(fake.clone(), Allowed { read: false, ..ALL });
-    let items = Mailbox {
-        inbox: Arc::default(),
-        device_uuid: "test-device".into(),
-    };
-    let worker = items.inbox.clone();
-    let outbox = Arc::new(Outbox::default());
-    let wake = Arc::new(UdpSocket::bind("127.0.0.1:0").unwrap());
-    let warnings = Arc::new(Warnings::default());
-    let thread = {
-        let (outbox, warnings) = (outbox.clone(), warnings.clone());
-        std::thread::spawn(move || run(watch, worker, outbox, wake, "phone", &warnings))
-    };
-    let card = || {
-        warnings
-            .snapshot()
-            .into_iter()
-            .filter(|w| w.code == WARNING)
-            .map(|w| w.message)
-            .collect::<Vec<_>>()
-    };
+    let worker = Worker::start(&fake, Allowed { read: false, ..ALL });
     std::thread::sleep(POLL * 2);
-    assert!(card().is_empty(), "no copy yet, no warning");
+    assert!(worker.card().is_empty(), "no copy yet, no warning");
     fake.copy("copied on the PC");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while card().is_empty() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let shown = [
+        "This PC's copies do not reach the device: it lacks the permission to read the clipboard here.",
+    ];
+    assert_eq!(worker.card_when(true), shown);
+    std::thread::sleep(POLL * 3);
     assert_eq!(
-        card(),
-        [
-            "This PC's copies do not reach the device: it lacks the permission to read the clipboard here."
-        ]
+        worker.card(),
+        shown,
+        "it stays while nothing else is copied"
     );
     // Warned once: a cleared card stays clear on the next copy.
-    warnings.clear(WARNING);
+    worker.warnings.clear(WARNING);
     fake.copy("another copy");
     std::thread::sleep(POLL * 3);
-    assert!(card().is_empty());
-    assert!(outbox.frames.lock().unwrap().is_empty(), "nothing was sent");
-    drop(items);
-    thread.join().unwrap();
+    assert!(worker.card().is_empty());
+    assert!(
+        worker.outbox.frames.lock().unwrap().is_empty(),
+        "nothing was sent"
+    );
+    worker.end();
+}
+
+#[test]
+fn copied_files_that_are_not_sent_say_why_until_a_later_copy_is() {
+    let fake = Fake::default();
+    let worker = Worker::start(&fake, ALL);
+    fake.copy_files(vec![
+        std::env::temp_dir().join("rubylight-no-such-file.txt"),
+    ]);
+    let card = worker.card_when(true);
+    assert_eq!(card.len(), 1);
+    assert!(
+        card[0].starts_with("The files copied on this PC did not reach the device: "),
+        "{card:?}"
+    );
+    std::thread::sleep(POLL * 3);
+    assert_eq!(worker.card(), card, "it stays while nothing else is copied");
+    fake.copy("text goes through");
+    assert!(worker.card_when(false).is_empty());
+    worker.end();
 }
 
 /// The control loop reads `queued` to skip the outbox's lock; a copy the

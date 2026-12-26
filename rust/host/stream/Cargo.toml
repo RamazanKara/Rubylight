@@ -72,7 +72,7 @@ butterpollo-win-io = { path = "../../windows/io", features = ["test-devices", "t
 proptest = { version = "1", default-features = false, features = ["std"] }
 
 [target.'cfg(windows)'.dev-dependencies]
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Storage_CloudFilters", "Win32_System_IO", "Win32_System_Threading"] }
 
 [lints]
 workspace = true

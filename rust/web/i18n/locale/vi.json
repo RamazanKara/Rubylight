@@ -4814,6 +4814,7 @@
 "The file is empty.": "Tệp trống.",
 "The file is larger than a settings backup can be (512 MiB).": "Tệp lớn hơn giới hạn của bản sao lưu cài đặt (512 MiB).",
 "The file will hold this PC’s pairing identity, the paired devices’ certificates, the console sign-in, API tokens and webhook secrets. Anyone with the file can pose as this PC to your devices. Keep it somewhere private.": "Tệp sẽ chứa danh tính ghép đôi của PC này, chứng chỉ của các thiết bị đã ghép đôi, thông tin đăng nhập trang này, token API và khóa bí mật của webhook. Ai có tệp này đều có thể giả làm PC này với các thiết bị của bạn. Hãy cất tệp ở nơi riêng tư.",
+"The files copied on this PC did not reach the device: {e}.": "Các tệp sao chép trên PC này không đến được thiết bị: {e}.",
 "The first account can only be made on the PC itself. Open the Rubylight console there.": "Chỉ có thể tạo tài khoản đầu tiên ngay trên PC. Hãy mở giao diện web của Rubylight ở đó.",
 "The first check reads every network adapter and can take half a minute.": "Lần kiểm tra đầu tiên đọc mọi bộ điều hợp mạng và có thể mất nửa phút.",
 "The first device gets Everything. Work access requires separate permission in Workstations.": "Thiết bị đầu tiên được cấp “Tất cả”. Quyền dùng Làm việc được cấp riêng trong mục Máy trạm.",

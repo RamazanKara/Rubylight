@@ -4829,6 +4829,7 @@
 "The file is empty.": "檔案是空的。",
 "The file is larger than a settings backup can be (512 MiB).": "檔案超過設定備份的大小上限（512 MiB）。",
 "The file will hold this PC’s pairing identity, the paired devices’ certificates, the console sign-in, API tokens and webhook secrets. Anyone with the file can pose as this PC to your devices. Keep it somewhere private.": "此檔案會包含這部電腦的配對身分、已配對裝置的憑證、網頁 UI 登入資訊、API 權杖和 webhook 密鑰。任何取得此檔案的人，都能對你的裝置冒充這部電腦。請妥善存放在私人位置。",
+"The files copied on this PC did not reach the device: {e}.": "在這部電腦上複製的檔案未能到達裝置：{e}。",
 "The first account can only be made on the PC itself. Open the Rubylight console there.": "第一個帳戶只能在電腦本機上建立。請在那裡開啟 Rubylight 網頁 UI。",
 "The first check reads every network adapter and can take half a minute.": "首次檢查會讀取每張網路卡，可能需要半分鐘。",
 "The first device gets Everything. Work access requires separate permission in Workstations.": "第一部裝置會獲得「全部」。工作站存取權需要在「工作站」中另外授予。",

@@ -4826,6 +4826,7 @@
 "The file is empty.": "ファイルが空です。",
 "The file is larger than a settings backup can be (512 MiB).": "ファイルが、設定のバックアップとして使える大きさ（512 MiB）を超えています。",
 "The file will hold this PC’s pairing identity, the paired devices’ certificates, the console sign-in, API tokens and webhook secrets. Anyone with the file can pose as this PC to your devices. Keep it somewhere private.": "ファイルには、この PC のペアリング用の ID、ペアリング済みデバイスの証明書、コンソールのサインイン情報、API トークン、Webhook のシークレットが含まれます。このファイルを持つ人は、デバイスに対してこの PC になりすませます。他の人の手に渡らない場所に保管してください。",
+"The files copied on this PC did not reach the device: {e}.": "この PC でコピーしたファイルがデバイスに届きませんでした: {e}。",
 "The first account can only be made on the PC itself. Open the Rubylight console there.": "最初のアカウントは PC 本体でのみ作成できます。PC で Rubylight コンソールを開いてください。",
 "The first check reads every network adapter and can take half a minute.": "最初の確認ではすべてのネットワークアダプターを読み取るため、30 秒ほどかかることがあります。",
 "The first device gets Everything. Work access requires separate permission in Workstations.": "最初のデバイスには「すべて」が許可されます。ワークステーションへのアクセスには、「ワークステーション」で別の許可が必要です。",

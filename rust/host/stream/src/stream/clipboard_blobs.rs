@@ -4,7 +4,7 @@
 //!
 //! Security boundaries:
 //! - Every blob, offer, and chunk ticket is strictly scoped to the paired device's UUID.
-//! - Host directory walks skip symlinks, junctions, and NTFS reparse points, and enforce
+//! - Host directory walks skip symlinks and junctions ([`is_link`]), and enforce
 //!   count, depth, and total-byte caps (`MAX_CLIPBOARD_FILES`, `MAX_CLIPBOARD_FILE_TOTAL_BYTES`).
 //! - Incoming client file offers are validated against path traversal, reserved names,
 //!   and size limits, written into a private per-session temp directory, and removed
@@ -18,8 +18,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[cfg(windows)]
-const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
 #[cfg(windows)]
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 #[cfg(windows)]
@@ -79,8 +77,8 @@ pub(crate) enum HostFileOpenError {
     Forbidden,
 }
 
-/// Verifies every component of `path` exists without `..` or any symlink/NTFS reparse point.
-fn has_no_reparse_points(path: &Path) -> bool {
+/// Verifies every component of `path` exists without `..`, a symlink or a junction.
+fn has_no_links(path: &Path) -> bool {
     let mut cur = PathBuf::new();
     for comp in path.components() {
         match comp {
@@ -94,7 +92,7 @@ fn has_no_reparse_points(path: &Path) -> bool {
                 let Ok(meta) = fs::symlink_metadata(&cur) else {
                     return false;
                 };
-                if is_reparse_or_symlink(&meta) {
+                if is_link(&meta) {
                     return false;
                 }
             }
@@ -103,7 +101,7 @@ fn has_no_reparse_points(path: &Path) -> bool {
     !cur.as_os_str().is_empty()
 }
 
-/// Opens `path` as a directory without following reparse points and without delete sharing on
+/// Opens `path` as a directory without following links and without delete sharing on
 /// Windows so it cannot be renamed or swapped for a junction while the returned pin lives.
 fn verify_real_dir_pinned(path: &Path) -> io::Result<Option<fs::File>> {
     #[cfg(windows)]
@@ -115,10 +113,10 @@ fn verify_real_dir_pinned(path: &Path) -> io::Result<Option<fs::File>> {
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
             .open(path)?;
         let meta = handle.metadata()?;
-        if is_reparse_or_symlink(&meta) || !meta.is_dir() {
+        if is_link(&meta) || !meta.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "refusing symlink, reparse point, or non-directory in clipboard path",
+                "refusing symlink, junction, or non-directory in clipboard path",
             ));
         }
         Ok(Some(handle))
@@ -126,7 +124,7 @@ fn verify_real_dir_pinned(path: &Path) -> io::Result<Option<fs::File>> {
     #[cfg(not(windows))]
     {
         let meta = fs::symlink_metadata(path)?;
-        if is_reparse_or_symlink(&meta) || !meta.is_dir() {
+        if is_link(&meta) || !meta.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "refusing symlink or non-directory in clipboard path",
@@ -136,9 +134,9 @@ fn verify_real_dir_pinned(path: &Path) -> io::Result<Option<fs::File>> {
     }
 }
 
-/// Opens a regular file without following reparse points and verifies the opened handle is a
-/// plain non-reparse file.
-fn open_plain_file_no_reparse(path: &Path) -> io::Result<fs::File> {
+/// Opens a regular file without following a link and verifies the opened handle is a plain file.
+/// A cloud file's handle is good for its size and time only ([`open_host_offer_file`]).
+fn open_plain_file(path: &Path) -> io::Result<fs::File> {
     let mut opts = fs::OpenOptions::new();
     opts.read(true);
     #[cfg(windows)]
@@ -149,10 +147,10 @@ fn open_plain_file_no_reparse(path: &Path) -> io::Result<fs::File> {
     }
     let file = opts.open(path)?;
     let meta = file.metadata()?;
-    if is_reparse_or_symlink(&meta) || !meta.is_file() {
+    if is_link(&meta) || !meta.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "refusing symlink, reparse point, or non-regular file",
+            "refusing symlink, junction, or non-regular file",
         ));
     }
     Ok(file)
@@ -165,7 +163,7 @@ pub(crate) fn open_host_offer_file(
     path: &Path,
 ) -> std::result::Result<fs::File, HostFileOpenError> {
     let res = as_clipboard_user(|| {
-        if !has_no_reparse_points(path) {
+        if !has_no_links(path) {
             return match fs::symlink_metadata(path) {
                 Err(err) if err.kind() == io::ErrorKind::NotFound => {
                     Ok(Err(HostFileOpenError::NotFound))
@@ -173,7 +171,7 @@ pub(crate) fn open_host_offer_file(
                 _ => Ok(Err(HostFileOpenError::Forbidden)),
             };
         }
-        let file = match open_plain_file_no_reparse(path) {
+        let file = match open_plain_file(path) {
             Ok(file) => file,
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
                 return Ok(Err(HostFileOpenError::NotFound));
@@ -181,9 +179,17 @@ pub(crate) fn open_host_offer_file(
             Err(_) => return Ok(Err(HostFileOpenError::Forbidden)),
         };
         // Re-check ancestor chain after open as defense in depth against parent junction swaps.
-        if !has_no_reparse_points(path) {
+        if !has_no_links(path) {
             return Ok(Err(HostFileOpenError::Forbidden));
         }
+        #[cfg(windows)]
+        let file = match butterpollo_win_io::user_folder::open_data(file) {
+            Ok(file) => file,
+            Err(error) => {
+                tracing::warn!(%error, "clipboard sync: a copied cloud file could not be read");
+                return Ok(Err(HostFileOpenError::Forbidden));
+            }
+        };
         Ok(Ok(file))
     });
     match res {
@@ -192,9 +198,9 @@ pub(crate) fn open_host_offer_file(
     }
 }
 
-/// Recursively removes a real directory tree without ever following symlinks or NTFS reparse
-/// points (junctions/mount points). Each directory is pinned without delete sharing while its
-/// entries are enumerated, then removed non-recursively once unpinned.
+/// Recursively removes a real directory tree without ever following symlinks or junctions. Each
+/// directory is pinned without delete sharing while its entries are enumerated, then removed
+/// non-recursively once unpinned.
 fn remove_dir_tree_safe(dir: &Path, depth: usize) -> io::Result<()> {
     if depth > 64 {
         return Err(io::Error::new(
@@ -203,15 +209,15 @@ fn remove_dir_tree_safe(dir: &Path, depth: usize) -> io::Result<()> {
         ));
     }
     let pin = verify_real_dir_pinned(dir)?;
-    let mut saw_reparse = false;
+    let mut saw_link = false;
     for entry in fs::read_dir(dir)?.flatten() {
         let child_path = dir.join(entry.file_name());
         let Ok(child_meta) = fs::symlink_metadata(&child_path) else {
             continue;
         };
-        if is_reparse_or_symlink(&child_meta) {
+        if is_link(&child_meta) {
             // Never traverse or follow a planted symlink/junction.
-            saw_reparse = true;
+            saw_link = true;
             continue;
         }
         if child_meta.is_dir() {
@@ -221,10 +227,10 @@ fn remove_dir_tree_safe(dir: &Path, depth: usize) -> io::Result<()> {
         }
     }
     drop(pin);
-    if saw_reparse {
+    if saw_link {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "refused to follow symlink or reparse point during clipboard staging cleanup",
+            "refused to follow symlink or junction during clipboard staging cleanup",
         ));
     }
     fs::remove_dir(dir)
@@ -698,7 +704,7 @@ fn sweep_stale_staging_at(root: &Path, keep_session_dir: &Path, now: SystemTime)
                     let Ok(meta) = fs::symlink_metadata(&path) else {
                         continue;
                     };
-                    if is_reparse_or_symlink(&meta) || !meta.is_dir() {
+                    if is_link(&meta) || !meta.is_dir() {
                         continue;
                     }
                     if staging_is_stale(&meta, now) {
@@ -777,7 +783,7 @@ impl StagingGuard {
         as_clipboard_user(|| {
             if let Some(parent) = base.parent()
                 && !parent.as_os_str().is_empty()
-                && !has_no_reparse_points(parent)
+                && !has_no_links(parent)
             {
                 bail!("refusing symlink or reparse point in clipboard staging base ancestor");
             }
@@ -868,7 +874,7 @@ impl StagingGuard {
             }
             let file = opts.open(&dest)?;
             let meta = file.metadata()?;
-            if is_reparse_or_symlink(&meta) || !meta.is_file() {
+            if is_link(&meta) || !meta.is_file() {
                 bail!("refusing symlink or reparse point in staged clipboard file");
             }
             Ok(file)
@@ -926,7 +932,7 @@ impl Drop for StagingGuard {
             // `remove_dir` fails while another live leaf remains.
             if let Some(parent) = dir.parent()
                 && let Ok(meta) = fs::symlink_metadata(parent)
-                && !is_reparse_or_symlink(&meta)
+                && !is_link(&meta)
                 && meta.is_dir()
             {
                 let _ = fs::remove_dir(parent);
@@ -936,18 +942,10 @@ impl Drop for StagingGuard {
     }
 }
 
-pub(crate) fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use butterpollo_win_io::os::fs::MetadataExt;
-        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-            return true;
-        }
-    }
-    false
+/// Whether `meta` is a symlink or a junction, which lead elsewhere. Windows' other reparse points
+/// don't: a OneDrive file or folder, a compressed or a deduplicated one holds its own data.
+pub(crate) fn is_link(meta: &fs::Metadata) -> bool {
+    meta.file_type().is_symlink()
 }
 
 fn file_mtime(meta: &fs::Metadata) -> i64 {
@@ -969,12 +967,9 @@ fn collect_safe_entries(
         let mut total_size: u64 = 0;
 
         for root in roots {
-            if !has_no_reparse_points(root) {
-                bail!("symlinks and reparse points are not offered over clipboard sync");
-            }
             let meta = fs::symlink_metadata(root)?;
-            if is_reparse_or_symlink(&meta) {
-                bail!("symlinks and reparse points are not offered over clipboard sync");
+            if is_link(&meta) || !has_no_links(root) {
+                bail!("links to other files or folders are not sent");
             }
             let Some(name) = root.file_name().and_then(|n| n.to_str()) else {
                 bail!("clipboard root path has no valid UTF-8 file name");
@@ -983,16 +978,18 @@ fn collect_safe_entries(
                 bail!("clipboard file name is unsafe: {name:?}");
             }
             if meta.is_file() {
-                let handle = open_plain_file_no_reparse(root)?;
+                let handle = open_plain_file(root)?;
                 let handle_meta = handle.metadata()?;
                 if entries.len() >= MAX_CLIPBOARD_FILES {
-                    bail!("clipboard file count exceeds limit ({MAX_CLIPBOARD_FILES})");
+                    bail!("there are more than {MAX_CLIPBOARD_FILES}");
                 }
                 let size = handle_meta.len();
                 total_size = total_size
                     .checked_add(size)
                     .filter(|&s| s <= MAX_CLIPBOARD_FILE_TOTAL_BYTES)
-                    .ok_or_else(|| anyhow::anyhow!("clipboard files exceed total size limit"))?;
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("they are over {MAX_CLIPBOARD_FILE_TOTAL_BYTES} bytes")
+                    })?;
                 entries.push(FileOfferEntry {
                     path: name.to_owned(),
                     size,
@@ -1024,15 +1021,15 @@ fn walk_dir_safe(
             bail!("clipboard directory nesting exceeds depth limit");
         }
         if entries.len() >= MAX_CLIPBOARD_FILES {
-            bail!("clipboard file count exceeds limit ({MAX_CLIPBOARD_FILES})");
+            bail!("there are more than {MAX_CLIPBOARD_FILES}");
         }
         let _dir_pin = verify_real_dir_pinned(dir)?;
         let dir_meta = match &_dir_pin {
             Some(handle) => handle.metadata()?,
             None => fs::symlink_metadata(dir)?,
         };
-        if is_reparse_or_symlink(&dir_meta) || !dir_meta.is_dir() {
-            bail!("symlinks and reparse points are not offered over clipboard sync");
+        if is_link(&dir_meta) || !dir_meta.is_dir() {
+            bail!("links to other files or folders are not sent");
         }
         entries.push(FileOfferEntry {
             path: rel_prefix.to_owned(),
@@ -1049,8 +1046,8 @@ fn walk_dir_safe(
             let Ok(meta) = fs::symlink_metadata(&child_path) else {
                 continue;
             };
-            // Skip nested symlinks / junctions / mount points silently as a security boundary.
-            if is_reparse_or_symlink(&meta) {
+            // Skip nested symlinks and junctions silently as a security boundary.
+            if is_link(&meta) {
                 continue;
             }
             let Some(name) = child.file_name().to_str().map(str::to_owned) else {
@@ -1070,20 +1067,22 @@ fn walk_dir_safe(
                     total_size,
                 )?;
             } else if meta.is_file() {
-                let Ok(handle) = open_plain_file_no_reparse(&child_path) else {
+                let Ok(handle) = open_plain_file(&child_path) else {
                     continue;
                 };
                 let Ok(handle_meta) = handle.metadata() else {
                     continue;
                 };
                 if entries.len() >= MAX_CLIPBOARD_FILES {
-                    bail!("clipboard file count exceeds limit ({MAX_CLIPBOARD_FILES})");
+                    bail!("there are more than {MAX_CLIPBOARD_FILES}");
                 }
                 let size = handle_meta.len();
                 *total_size = total_size
                     .checked_add(size)
                     .filter(|&s| s <= MAX_CLIPBOARD_FILE_TOTAL_BYTES)
-                    .ok_or_else(|| anyhow::anyhow!("clipboard files exceed total size limit"))?;
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("they are over {MAX_CLIPBOARD_FILE_TOTAL_BYTES} bytes")
+                    })?;
                 entries.push(FileOfferEntry {
                     path: wire_rel,
                     size,
@@ -1307,6 +1306,107 @@ mod tests {
             link.display(),
             target.display()
         );
+    }
+
+    /// A folder registered as a cloud provider's, as OneDrive registers its own, until this drops.
+    #[cfg(windows)]
+    struct SyncRoot(windows::core::HSTRING);
+    #[cfg(windows)]
+    impl SyncRoot {
+        fn register(folder: &Path) -> windows::core::Result<Self> {
+            use windows::Win32::Storage::CloudFilters::*;
+            let path = windows::core::HSTRING::from(folder);
+            let registration = CF_SYNC_REGISTRATION {
+                StructSize: size_of::<CF_SYNC_REGISTRATION>() as u32,
+                ProviderName: windows::core::w!("Rubylight test"),
+                ProviderVersion: windows::core::w!("1"),
+                ProviderId: windows::core::GUID::from_u128(
+                    0x5c1d_7c52_08d1_4a5c_9d3a_6a1f_7ce0_2b11,
+                ),
+                ..Default::default()
+            };
+            let policies = CF_SYNC_POLICIES {
+                StructSize: size_of::<CF_SYNC_POLICIES>() as u32,
+                // No provider runs that Windows could ask what the folder holds.
+                Population: CF_POPULATION_POLICY {
+                    Primary: CF_POPULATION_POLICY_ALWAYS_FULL,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            // SAFETY: the path, the registration and the policies live through the call.
+            unsafe { CfRegisterSyncRoot(&path, &registration, &policies, CF_REGISTER_FLAG_NONE)? };
+            Ok(Self(path))
+        }
+        /// Makes `file` in it a cloud file whose data is on this PC.
+        fn convert(&self, file: &Path) -> windows::core::Result<()> {
+            use std::os::windows::io::AsRawHandle;
+            use windows::Win32::{Foundation::HANDLE, Storage::CloudFilters::*};
+            let file = fs::OpenOptions::new().read(true).write(true).open(file)?;
+            // SAFETY: the handle is open for the call, and nothing else is passed.
+            unsafe {
+                CfConvertToPlaceholder(
+                    HANDLE(file.as_raw_handle()),
+                    None,
+                    0,
+                    CF_CONVERT_FLAG_MARK_IN_SYNC,
+                    None,
+                    None,
+                )
+            }
+        }
+    }
+    #[cfg(windows)]
+    impl Drop for SyncRoot {
+        fn drop(&mut self) {
+            use windows::Win32::Storage::CloudFilters::CfUnregisterSyncRoot;
+            // SAFETY: the path lives through the call.
+            let _ = unsafe { CfUnregisterSyncRoot(&self.0) };
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cloud_files_are_offered_and_read_as_their_data() {
+        use std::os::windows::fs::MetadataExt;
+        #[link(name = "ntdll")]
+        unsafe extern "system" {
+            /// Whether this thread sees cloud files as what they are (2) or as plain ones (1).
+            fn RtlSetThreadPlaceholderCompatibilityMode(mode: i8) -> i8;
+        }
+        let tmp = TempDir::new("cloud-files");
+        let folder = tmp.path().join("OneDrive");
+        fs::create_dir(&folder).unwrap();
+        let file = folder.join("picture.png");
+        fs::write(&file, b"from the cloud").unwrap();
+        let root = match SyncRoot::register(&folder) {
+            Ok(root) => root,
+            Err(error) => return eprintln!("skipped: no cloud files on this PC: {error}"),
+        };
+        root.convert(&file).unwrap();
+        let reparse = |path: &Path| fs::symlink_metadata(path).unwrap().file_attributes() & 0x400;
+        for mode in [1, 2] {
+            // SAFETY: only changes how this thread sees cloud files.
+            unsafe { RtlSetThreadPlaceholderCompatibilityMode(mode) };
+            if mode == 2 {
+                assert_ne!(reparse(&file), 0, "shown as the reparse point it is");
+            }
+            for copied in [&file, &folder] {
+                let (offer, paths) = ClipboardBlobs::new()
+                    .collect_host_offer(std::slice::from_ref(copied))
+                    .unwrap();
+                assert_eq!(offer.total_size, 14);
+                let path = paths.iter().flatten().next().unwrap();
+                let mut data = String::new();
+                io::Read::read_to_string(&mut open_host_offer_file(path).unwrap(), &mut data)
+                    .unwrap();
+                assert_eq!(data, "from the cloud");
+            }
+            // The privacy curtain's picture may lie there too.
+            let picture = file.to_str().unwrap();
+            let picture = butterpollo_session::privacy_curtain::validate_image_file(picture);
+            assert!(matches!(picture, Ok(Some(_))), "{picture:?}");
+        }
     }
 
     #[cfg(windows)]

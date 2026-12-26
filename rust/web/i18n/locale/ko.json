@@ -4818,6 +4818,7 @@
 "The file is empty.": "파일이 비어 있습니다.",
 "The file is larger than a settings backup can be (512 MiB).": "파일이 설정 백업의 최대 크기(512 MiB)보다 큽니다.",
 "The file will hold this PC’s pairing identity, the paired devices’ certificates, the console sign-in, API tokens and webhook secrets. Anyone with the file can pose as this PC to your devices. Keep it somewhere private.": "파일에 이 PC의 페어링 ID, 페어링된 기기의 인증서, 웹 UI 로그인 정보, API 토큰, 웹훅 비밀 키가 들어갑니다. 이 파일이 있으면 누구나 기기에 이 PC인 것처럼 가장할 수 있습니다. 안전한 곳에 보관하세요.",
+"The files copied on this PC did not reach the device: {e}.": "이 PC에서 복사한 파일이 기기에 전달되지 않았습니다: {e}.",
 "The first account can only be made on the PC itself. Open the Rubylight console there.": "첫 계정은 PC에서만 만들 수 있습니다. PC에서 Rubylight 웹 UI를 여세요.",
 "The first check reads every network adapter and can take half a minute.": "처음 확인할 때는 모든 네트워크 어댑터를 읽으므로 30초 정도 걸릴 수 있습니다.",
 "The first device gets Everything. Work access requires separate permission in Workstations.": "첫 번째 기기에는 ‘전체 권한’이 부여됩니다. 업무 접근 권한은 ‘워크스테이션’에서 따로 허용해야 합니다.",

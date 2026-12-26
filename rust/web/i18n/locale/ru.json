@@ -4837,6 +4837,7 @@
 "The file is empty.": "Файл пуст.",
 "The file is larger than a settings backup can be (512 MiB).": "Файл больше, чем может быть резервная копия настроек (512 МиБ).",
 "The file will hold this PC’s pairing identity, the paired devices’ certificates, the console sign-in, API tokens and webhook secrets. Anyone with the file can pose as this PC to your devices. Keep it somewhere private.": "В файле будут данные сопряжения этого ПК, сертификаты сопряжённых устройств, данные входа в консоль, токены API и секреты вебхуков. С этим файлом кто угодно сможет выдать себя за этот ПК перед вашими устройствами. Храните его в надёжном месте.",
+"The files copied on this PC did not reach the device: {e}.": "Файлы, скопированные на этом ПК, не дошли до устройства: {e}.",
 "The first account can only be made on the PC itself. Open the Rubylight console there.": "Первую учётную запись можно создать только на самом ПК. Откройте консоль Rubylight там.",
 "The first check reads every network adapter and can take half a minute.": "Первая проверка читает все сетевые адаптеры и может занять полминуты.",
 "The first device gets Everything. Work access requires separate permission in Workstations.": "Первое устройство получает «Всё». Для «Работа» нужно отдельное разрешение на странице «Рабочие станции».",

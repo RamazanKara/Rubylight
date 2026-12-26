@@ -4896,6 +4896,7 @@
 "The file is empty.": "Dosya boş.",
 "The file is larger than a settings backup can be (512 MiB).": "Dosya, bir ayar yedeğinin olabileceğinden büyük (512 MiB).",
 "The file will hold this PC’s pairing identity, the paired devices’ certificates, the console sign-in, API tokens and webhook secrets. Anyone with the file can pose as this PC to your devices. Keep it somewhere private.": "Dosya bu bilgisayarın eşleştirme kimliğini, eşleştirilmiş cihazların sertifikalarını, web arayüzü oturum açma bilgilerini, API belirteçlerini ve webhook gizli anahtarlarını içerir. Dosyayı ele geçiren herkes cihazlarınıza kendini bu bilgisayar olarak gösterebilir. Özel bir yerde saklayın.",
+"The files copied on this PC did not reach the device: {e}.": "Bu bilgisayarda kopyalanan dosyalar cihaza ulaşmadı: {e}.",
 "The first account can only be made on the PC itself. Open the Rubylight console there.": "İlk hesap yalnızca bilgisayarın kendisinde oluşturulabilir. Rubylight web arayüzünü orada açın.",
 "The first check reads every network adapter and can take half a minute.": "İlk denetleme tüm ağ bağdaştırıcılarını okur ve yarım dakika sürebilir.",
 "The first device gets Everything. Work access requires separate permission in Workstations.": "İlk cihaz “Her şey” iznini alır. İş istasyonu erişimi, “İş istasyonları” sayfasında ayrıca izin gerektirir.",

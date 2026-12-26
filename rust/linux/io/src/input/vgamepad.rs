@@ -10,7 +10,7 @@ mod uhid;
 
 use super::gamepad_signal::{self, Signal, WaitSource};
 use rubylight_vgamepad_proto::{
-    lifecycle::{DeviceState, DriverStatus, PendingSubmit, SC26_TICK_MS},
+    lifecycle::{DeviceState, DriverStatus, PendingSubmit},
     profiles,
     protocol::{
         BatteryStateRequest, ControllerIdRequest, CreateControllerRequest, InputStateRequest,
@@ -462,7 +462,13 @@ impl Shared {
             for submit in submits.into_iter().take(count) {
                 let _ = self.flush(&mut state, submit);
             }
-            sooner(Duration::from_millis(u64::from(SC26_TICK_MS)));
+            // This thread is the only sender of a Steam Controller's state reports once
+            // its first one is out, so it wakes a tick after the last report, as the
+            // Windows driver's worker does, however often the kernel's requests wake it
+            // in between.
+            sooner(Duration::from_micros(
+                state.sc26_next_deadline_us(self.now()),
+            ));
         }
         if of(&state, profiles::is_switch) {
             let now = Instant::now();

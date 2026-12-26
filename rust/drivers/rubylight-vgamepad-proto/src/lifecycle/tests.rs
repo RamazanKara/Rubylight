@@ -300,10 +300,17 @@ fn ntstatus_codes_and_keepalive_parking_and_pid_playing_match_contract() {
     assert!(pump_dev.slots[0].pump.ready());
 
     // Mark pump not ready with an in-flight input, then submit battery state: delivers on ready.
+    // The keep-alive worker runs, so the input state waits for its tick, which sends it.
     let (next_in, _) = pump_dev
         .submit_input_state(owner, &input, 3_000, true)
         .unwrap();
-    assert!(next_in.is_some());
+    assert!(next_in.is_none());
+    let (ticked, ticked_count, ..) = pump_dev.sc26_keepalive_collect(6_000);
+    assert_eq!(ticked_count, 1);
+    assert_eq!(
+        ticked[0].unwrap().report_id,
+        crate::profiles::steam_controller::INPUT_REPORT_ID
+    );
     pump_dev.submit_finish(0, true);
     assert!(!pump_dev.slots[0].pump.ready());
     let bat = crate::protocol::BatteryStateRequest {
@@ -312,9 +319,9 @@ fn ntstatus_codes_and_keepalive_parking_and_pid_playing_match_contract() {
         flags: crate::protocol::BatteryState::Discharging as u8,
         ..Default::default()
     };
-    let immediate = pump_dev.submit_battery_state(owner, &bat, 4_000).unwrap();
+    let immediate = pump_dev.submit_battery_state(owner, &bat, 7_000).unwrap();
     assert!(immediate.is_none());
-    let (bat_pending, _) = pump_dev.on_vhf_ready_for_next_report(0, 5_000);
+    let (bat_pending, _) = pump_dev.on_vhf_ready_for_next_report(0, 8_000);
     assert_eq!(
         bat_pending.unwrap().report_id,
         crate::profiles::steam_controller::BATTERY_REPORT_ID

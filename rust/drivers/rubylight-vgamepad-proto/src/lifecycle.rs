@@ -24,6 +24,8 @@ use crate::protocol::{
 use crate::report_pump::{MAX_REPORT_BYTES, ReportBuffer, ReportPump};
 use crate::steam_haptic_queue::{HapticRing, SettingsRing};
 
+#[cfg(test)]
+mod cadence_tests;
 mod input;
 #[cfg(test)]
 mod tests;
@@ -65,7 +67,16 @@ impl DriverStatus {
 }
 
 pub const PID_TICK_MS: u32 = 10;
+/// The Steam Controller (2026) streams its state report at ~250 Hz whether or not
+/// anything changed, and Steam paces its gyro integration and smoothing on that
+/// cadence. While the keep-alive worker runs, it is the only sender of a slot's state
+/// reports: input, touch and motion updates change the state (and queue their button
+/// and touch edges in order), and each tick sends the oldest queued edge or else the
+/// newest state, so two state reports are never closer than a tick (see
+/// [`ControllerSlot::sc26_holds_state`]).
 pub const SC26_TICK_MS: u32 = 4;
+/// The keep-alive is armed for [`SC26_TICK_MS`] after every state report; a tick that
+/// wakes this long after the last one counts as due, which only tolerates an early wake.
 pub const SC26_RESEND_AFTER_US: u64 = 3_000;
 pub const SC26_BATTERY_PERIOD_US: u64 = 3_500_000;
 
@@ -113,6 +124,11 @@ pub struct ControllerSlot {
     pub switch_pro: switch_pro::SwitchState,
     pub sc26: steam_controller::Sc26State,
     pub sc26_wire_sequence: u8,
+    /// The keep-alive tick had a state report due and could not send it: VHF had no
+    /// read pending, or a battery or haptic-ack aside was next in line. The next take
+    /// outside the tick may then send a state report at once. Cleared when a state
+    /// report is taken.
+    pub sc26_report_owed: bool,
 
     pub pump: ReportPump,
     pub pid: PidEngine,
@@ -147,6 +163,7 @@ impl ControllerSlot {
             switch_pro: switch_pro::SwitchState::default(),
             sc26: steam_controller::Sc26State::default(),
             sc26_wire_sequence: 0,
+            sc26_report_owed: false,
             pump: ReportPump::new(),
             pid: PidEngine::new(),
             container_id: 0,
@@ -171,6 +188,27 @@ impl ControllerSlot {
             && device_powered
             && self.vhf.is_some()
             && matches!(self.state, SlotState::Starting | SlotState::Active)
+    }
+
+    /// True while this Steam Controller slot's state reports wait for the keep-alive
+    /// tick (`worker_paces` is [`DeviceState::sc26_worker_paces`]). A streaming client
+    /// delivers its packets in bursts and gaps (a Bluetooth controller's 15 ms interval,
+    /// the network's jitter). A state report per packet put those arrival times on the
+    /// wire: a report a fraction of a millisecond after the previous one carrying a
+    /// whole interval of trackpad travel, which Steam reads as a speed many times the
+    /// finger's and keeps as the trackball's momentum when the finger lifts. The real
+    /// unit never does that: one report per ~4 ms, each with the position of that
+    /// moment. So outside the tick only replies and asides are taken
+    /// ([`ReportPump::take_unless`]) unless the tick left a state report owed. Without
+    /// a worker (no timer, the cadence not started, or parked because nobody reads)
+    /// reports go out as they are queued, and the input state that starts a worker is
+    /// sent at once. The read that unparks a worker counts as paced
+    /// ([`DeviceState::on_vhf_ready_for_next_report`]). Follows jlobue10's
+    /// libvirtualgamepad change (fork PR jlobue10/libvirtualgamepad#53, MIT).
+    pub fn sc26_holds_state(&self, worker_paces: bool) -> bool {
+        worker_paces
+            && self.selected_profile.is_some_and(is_steam_controller)
+            && !self.sc26_report_owed
     }
 
     pub fn inactive_status(&self, owner: OwnerToken) -> DriverStatus {
@@ -239,6 +277,12 @@ impl DeviceState {
             slots: core::array::from_fn(|i| ControllerSlot::new(i as u32)),
             vhid: VhidEndpoints::new(),
         }
+    }
+
+    /// True while the Steam Controller keep-alive worker runs and is not parked, which
+    /// makes it the only sender of state reports (see [`ControllerSlot::sc26_holds_state`]).
+    pub const fn sc26_worker_paces(&self) -> bool {
+        self.sc26_timer_running && !self.sc26_timer_parked
     }
 
     pub fn fill_query_info(&self) -> QueryInfoResponse {

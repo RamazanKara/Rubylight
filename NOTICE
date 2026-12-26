@@ -847,6 +847,15 @@ and rust/drivers/rubylight-vgamepad/LICENSE-MIT:
   (from driver/src/driver.cpp and driver/VibeshineVhfGamepad.inf.in):
   rust/drivers/rubylight-vgamepad/driver/src/{lib,wdf,vhf,keepalive,device,entry}.rs and
   rust/drivers/rubylight-vgamepad/rubylight_vgamepad.inx.
+- Fixed 4 ms Steam Controller state report cadence (while the keep-alive worker runs, state
+  reports leave on its tick only and are stamped as they leave; battery and haptic-ack asides
+  stay immediate), ported on 2026-12-26 from jlobue10's libvirtualgamepad change (fork PR
+  jlobue10/libvirtualgamepad#53, https://github.com/jlobue10/libvirtualgamepad/pull/53, MIT;
+  driver/src/driver.cpp, driver/src/report_pump.{h,cpp} and driver/tests/test_sc26_keepalive.py):
+  rust/drivers/rubylight-vgamepad-proto/src/report_pump.rs,
+  rust/drivers/rubylight-vgamepad-proto/src/lifecycle.rs and
+  rust/drivers/rubylight-vgamepad-proto/src/lifecycle/{input,vhf,cadence_tests}.rs; the Linux
+  host's wake-up a tick after the last report: rust/linux/io/src/input/vgamepad.rs.
 
 XInput pad that works without focus (rubylight-vgamepad and rubylight-vgamepad-proto)
 

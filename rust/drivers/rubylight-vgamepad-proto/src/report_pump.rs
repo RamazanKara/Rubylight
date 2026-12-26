@@ -236,6 +236,31 @@ impl ReportPump {
         None
     }
 
+    /// [`Self::take`], unless the report that would go next carries `held_report_id`:
+    /// then nothing is taken and readiness is kept. For a report that leaves on a
+    /// schedule of its own (the Steam Controller's state report, paced by the
+    /// keep-alive worker) while replies and asides are still served as VHF asks.
+    /// Whatever is queued behind a held report waits with it, so order is kept.
+    pub fn take_unless(&mut self, held_report_id: u8) -> Option<&mut ReportBuffer> {
+        if !self.ready {
+            return None;
+        }
+        // The same order `take` serves.
+        let next = if self.priority_count > 0 {
+            &self.priority[0]
+        } else if self.transition_count > 0 {
+            &self.transitions[usize::from(self.transition_head)]
+        } else if self.have_latest {
+            &self.latest
+        } else {
+            return None;
+        };
+        if next.report_id == held_report_id {
+            return None;
+        }
+        self.take()
+    }
+
     pub const fn ready(&self) -> bool {
         self.ready
     }
@@ -246,6 +271,15 @@ impl ReportPump {
 
     pub const fn transitions_waiting(&self) -> u8 {
         self.transition_count
+    }
+
+    /// True while a transition (a button or touch edge) waits. Asides share its ring
+    /// and do not count, and neither does a priority reply: neither is a state report.
+    pub fn edge_waiting(&self) -> bool {
+        (0..usize::from(self.transition_count)).any(|offset| {
+            !self.transition_aside
+                [(usize::from(self.transition_head) + offset) % TRANSITION_CAPACITY]
+        })
     }
 
     pub const fn dropped_transitions(&self) -> u32 {
@@ -322,6 +356,74 @@ mod tests {
         assert_eq!(pump.classify(1, 1, 0), ReportKind::Transition);
         assert_eq!(pump.classify(1, 200, 0), ReportKind::Continuous);
         assert_eq!(pump.classify(1, 0, 0), ReportKind::Transition);
+    }
+
+    #[test]
+    fn take_unless_serves_asides_and_holds_a_report_with_everything_behind_it() {
+        const HELD: u8 = 0x42;
+        let mut pump = ReportPump::new();
+        // Nothing is taken before VHF grants readiness.
+        assert!(pump.enqueue(&[0x43, 1], 0x43, ReportKind::Aside));
+        assert!(pump.take_unless(HELD).is_none());
+
+        // An aside at the head goes out and uses the readiness up, like `take`.
+        pump.set_ready();
+        assert_eq!(pump.take_unless(HELD).unwrap().data[..2], [0x43, 1]);
+        assert!(!pump.ready());
+
+        // A held continuous snapshot stays, and so does readiness.
+        pump.set_ready();
+        assert!(pump.enqueue(&[HELD, 2], HELD, ReportKind::Continuous));
+        assert!(pump.take_unless(HELD).is_none());
+        assert!(pump.ready());
+        assert!(!pump.empty());
+
+        // An aside behind a held transition waits with it: order is kept.
+        assert!(pump.enqueue(&[HELD, 3], HELD, ReportKind::Transition));
+        assert!(pump.enqueue(&[0x44, 4], 0x44, ReportKind::Aside));
+        assert!(pump.take_unless(HELD).is_none());
+        assert_eq!(pump.transitions_waiting(), 2);
+
+        // A priority reply is ahead of the held report and is served.
+        assert!(pump.enqueue(&[0x21, 5], 0x21, ReportKind::Priority));
+        assert_eq!(pump.take_unless(HELD).unwrap().data[..2], [0x21, 5]);
+
+        // The unrestricted take drains the held report, then the aside behind it.
+        pump.set_ready();
+        assert_eq!(pump.take().unwrap().data[..2], [HELD, 3]);
+        pump.set_ready();
+        assert_eq!(pump.take_unless(HELD).unwrap().data[..2], [0x44, 4]);
+        pump.set_ready();
+        assert!(pump.take_unless(HELD).is_none());
+    }
+
+    #[test]
+    fn edge_waiting_counts_transitions_only_wherever_the_ring_begins() {
+        let mut pump = ReportPump::new();
+        assert!(!pump.edge_waiting());
+        // A continuous snapshot, an aside and a priority reply are no edges.
+        assert!(pump.enqueue(&[0x42, 1], 0x42, ReportKind::Continuous));
+        assert!(pump.enqueue(&[0x43, 2], 0x43, ReportKind::Aside));
+        assert!(pump.enqueue(&[0x21, 3], 0x21, ReportKind::Priority));
+        assert!(!pump.edge_waiting());
+
+        // An edge behind the aside counts until it is taken.
+        assert!(pump.enqueue(&[0x42, 4], 0x42, ReportKind::Transition));
+        assert!(pump.edge_waiting());
+        for expected in [0x21, 0x43] {
+            pump.set_ready();
+            assert_eq!(pump.take().unwrap().report_id, expected);
+            assert!(pump.edge_waiting());
+        }
+        pump.set_ready();
+        assert_eq!(pump.take().unwrap().data[..2], [0x42, 4]);
+        assert!(!pump.edge_waiting());
+
+        // The ring's head has moved by two: an aside, then an edge behind it, is still found.
+        assert!(pump.enqueue(&[0x44, 5], 0x44, ReportKind::Aside));
+        assert!(!pump.edge_waiting());
+        assert!(pump.enqueue(&[0x42, 6], 0x42, ReportKind::Transition));
+        assert!(pump.edge_waiting());
     }
 
     #[test]

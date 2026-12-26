@@ -181,34 +181,19 @@ impl Launcher {
     ) {
         let to_top = self.chrome_to_top();
         let mut first = true;
-        if !self.tv {
-            self.page_scrolled = stage_scroll(ui, "home", to_top, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                self.home_top(ui, view, sources, &data, &mut first, commands);
-                self.home_shelves(ui, view, sources, &data, &mut first, commands);
-            });
-            return;
-        }
-        // A TV names the focused game on the stage and not under its cover, so the stage stays while the
-        // shelves go by beneath it.
-        let page = frame::page_rect(ui.ctx());
-        let (left, right) = frame::margins(ui.ctx());
-        let inside = Rect::from_min_max(
-            pos2(page.left() + left, page.top()),
-            pos2(page.right() - right, page.bottom()),
-        );
-        self.page_scrolled = 0.0;
-        let below = ui
-            .scope_builder(UiBuilder::new().max_rect(inside), |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                self.home_top(ui, view, sources, &data, &mut first, commands);
-                ui.cursor().top()
-            })
-            .inner;
-        self.scroll_inset = shelves::HEAD_H;
-        let area = page.with_min_y(below.min(page.bottom() - 1.0));
-        scroll_area(ui, "home-shelves", to_top, area, 0.0, 0.0, |ui| {
+        self.page_scrolled = stage_scroll(ui, "home", to_top, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
+            let before = self.focused_key.clone();
+            let top = ui.cursor().min;
+            self.home_top(ui, view, sources, &data, &mut first, commands);
+            // On a TV the stage comes back whole with the focus, not just the button that has it.
+            let on_stage = |key: &str| key.starts_with("hero-");
+            if self.tv
+                && self.focused_key != before
+                && self.focused_key.as_deref().is_some_and(on_stage)
+            {
+                ui.scroll_to_rect(Rect::from_min_size(top, Vec2::splat(1.0)), Some(Align::TOP));
+            }
             self.home_shelves(ui, view, sources, &data, &mut first, commands);
         });
     }
@@ -445,7 +430,7 @@ impl Launcher {
         let id = Id::unique(("shelf", heading.key));
         self.shelf_heading(ui, heading, gap);
         let top = ui.cursor().top() - shelves::HEAD_H;
-        let caption = Caption::for_row(self.tv, items.iter().map(|item| item.badge));
+        let caption = Caption::for_row(false, items.iter().map(|item| item.badge));
         let width = self.shelf_cover(ui.ctx());
         let size = vec2(width, cover_height(width) + caption.height());
         let wants_first = std::mem::take(first);
@@ -510,16 +495,18 @@ impl Launcher {
             view: leads,
         };
         let games = || row.game_indices.iter().map(move |&idx| &entries[idx]);
-        if self.settings.home_layout == HomeLayout::Rows || self.tv {
+        if self.settings.home_layout == HomeLayout::Rows {
             let items: Vec<CoverItem<'_>> = games()
                 .map(|entry| CoverItem::of(entry, format!("{}:game:{}", row.key, entry.key)))
                 .collect();
             self.shelf(ui, view, heading, &items, gap, first, commands);
             return;
         }
+        let before = self.focused_key.clone();
         self.shelf_heading(ui, heading, gap);
+        let head = ui.cursor().top() - shelves::HEAD_H;
         let list = self.settings.home_layout == HomeLayout::List;
-        let caption = Caption::for_row(self.tv, games().map(badge_of));
+        let caption = Caption::for_row(false, games().map(badge_of));
         let grid = if list {
             CoverGrid {
                 columns: 1,
@@ -563,12 +550,18 @@ impl Launcher {
                 &pinned,
                 |ui, line| {
                     let shown = &row.game_indices[grid.row(line, count)];
+                    // The first line answers for the heading over it, too.
+                    let was = match line {
+                        0 => before.clone(),
+                        _ => self.focused_key.clone(),
+                    };
                     if list {
                         let entry = &entries[shown[0]];
                         let played = console::last_played(entry, sources, &self.recents);
                         let words = console::list_line(entry, played, now);
                         let takes = wants_first && line == 0;
                         self.library_line(ui, view, &row.key, entry, &words, takes, commands);
+                        self.centre_line(ui, was.as_deref(), (line == 0).then_some(head));
                         return;
                     }
                     ui.horizontal_top(|ui| {
@@ -582,6 +575,7 @@ impl Launcher {
                             self.game_cover(ui, view, &item, caption, width, takes, commands);
                         }
                     });
+                    self.centre_line(ui, was.as_deref(), (line == 0).then_some(head));
                 },
             );
         });

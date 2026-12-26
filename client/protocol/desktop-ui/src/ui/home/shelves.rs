@@ -242,8 +242,27 @@ impl Launcher {
     /// Brings a shelf into view whole, with its heading, when the focus came to something on it.
     pub(super) fn follow_shelf(&self, ui: &mut Ui, before: Option<&str>, shelf: Rect) {
         if self.focused_key.as_deref() != before {
+            if self.tv {
+                centre(ui, shelf);
+                return;
+            }
             let inset = self.scroll_inset;
             ui.scroll_to_rect(shelf.with_min_y(shelf.top() - inset), None);
         }
     }
+
+    /// [`Self::follow_shelf`] for a line of a grid or a list on a TV: `ui` holds the line. The first takes the
+    /// heading over it along, which starts at `head`.
+    pub(in crate::ui) fn centre_line(&self, ui: &Ui, before: Option<&str>, head: Option<f32>) {
+        if self.tv && self.focused_key.as_deref() != before {
+            let row = ui.min_rect();
+            centre(ui, row.with_min_y(head.unwrap_or(row.top())));
+        }
+    }
+}
+
+/// Brings `row` to the middle of the room under the bar. The page's own ends stop it at the first and last row.
+fn centre(ui: &Ui, row: Rect) {
+    let under = frame::bar_end(ui.ctx());
+    ui.scroll_to_rect(row.with_min_y(row.top() - under), Some(Align::Center));
 }

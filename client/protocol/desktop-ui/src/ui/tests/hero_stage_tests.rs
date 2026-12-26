@@ -658,3 +658,132 @@ fn hero_stage_shots(look_name: &str, theme: Theme, high: bool) {
         }
     }
 }
+
+/// The demo on an Apple TV, whose overscan takes from the page.
+fn on_an_apple_tv() -> Frames {
+    use crate::ui::safe_area::{MobileContext, SafeAreaInsets, set_mobile_context};
+    let mut f = demo_frames(vec2(960.0, 540.0));
+    f.native_ppp = 2.0;
+    f.l.tv = true;
+    f.l.input_source = crate::input_source::InputSource::Remote;
+    let safe = SafeAreaInsets {
+        top: 30.0,
+        bottom: 30.0,
+        left: 40.0,
+        right: 40.0,
+    };
+    set_mobile_context(
+        &f.ctx,
+        MobileContext {
+            safe,
+            keyboard_bottom: 0.0,
+            form: nightjar_policy::viewport_scale::FormFactor::Tv,
+            touch_device: false,
+            duo: None,
+        },
+    );
+    f
+}
+
+/// Past every scroll and fade.
+fn rest(f: &mut Frames) {
+    (0..8).for_each(|_| drop(f.settle()));
+}
+
+/// On an Apple TV, whose overscan takes from the page, the focused cover stands whole in the middle of the
+/// room under the bar in every layout, and Up at the end brings the whole stage back.
+#[test]
+fn a_tv_keeps_the_focused_row_in_the_middle() {
+    use crate::config::HomeLayout;
+    for layout in [HomeLayout::Rows, HomeLayout::Grid, HomeLayout::List] {
+        let mut f = on_an_apple_tv();
+        f.l.settings.home_layout = layout;
+        rest(&mut f);
+        let stage = placed(&f).stage;
+        let mut covers = 0;
+        for step in 0..8 {
+            f.press(Key::ArrowDown);
+            rest(&mut f);
+            let room = frame::page_rect(&f.ctx).with_min_y(frame::bar_end(&f.ctx));
+            let at = rect_of(&f, focused(&f).expect("a focus"));
+            let what = format!("{layout:?}, step {step}: {:?} {at:?}", f.l.focused_key);
+            assert!(
+                at.top() >= room.top() && at.bottom() <= room.bottom(),
+                "{what} is cut by {room:?}"
+            );
+            let key = f.l.focused_key.clone().unwrap_or_default();
+            if key.contains(":game:") {
+                covers += 1;
+                // A shelf's or a first line's heading is centred with it.
+                let off = (at.center().y - room.center().y).abs();
+                assert!(off <= 25.0, "{what} is {off} off the middle of {room:?}");
+            }
+        }
+        assert!(covers >= 3, "{layout:?}");
+        let on_stage = |f: &Frames| {
+            let key = f.l.focused_key.as_deref();
+            key.is_some_and(|key| key.starts_with("hero-"))
+        };
+        for _ in 0..20 {
+            if on_stage(&f) {
+                break;
+            }
+            f.press(Key::ArrowUp);
+            rest(&mut f);
+        }
+        assert!(on_stage(&f), "{layout:?}: {:?}", f.l.focused_key);
+        assert_eq!(
+            placed(&f).stage,
+            stage,
+            "{layout:?}: the stage is whole again"
+        );
+    }
+}
+
+/// All games with its search field does as Home: the lines between the first and the last stand in the middle,
+/// and at the first the page is back at its top.
+#[test]
+fn a_tv_keeps_the_focused_line_of_all_games_in_the_middle() {
+    let mut f = on_an_apple_tv();
+    f.l.search_open = true;
+    f.l.go(Screen::AllGames);
+    rest(&mut f);
+    let mut tops = Vec::new();
+    for step in 0..12 {
+        let on_game =
+            f.l.focused_key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("game:"));
+        if on_game {
+            let at = rect_of(&f, focused(&f).expect("a focus"));
+            let room = frame::page_rect(&f.ctx).with_min_y(frame::bar_end(&f.ctx));
+            assert!(
+                at.top() >= room.top() && at.bottom() <= room.bottom(),
+                "{step}: {at:?} {room:?}"
+            );
+            tops.push((
+                f.l.focused_key.clone(),
+                at.center().y - room.center().y,
+                f.l.page_scrolled,
+            ));
+        }
+        f.press(Key::ArrowDown);
+        rest(&mut f);
+    }
+    tops.dedup();
+    assert!(tops.len() >= 4, "{tops:?}");
+    for (key, off, _) in &tops[1..tops.len() - 1] {
+        assert!(off.abs() <= 1.0, "{key:?} is {off} off the middle");
+    }
+    let first = tops[0].clone();
+    for _ in 0..tops.len() - 1 {
+        f.press(Key::ArrowUp);
+        rest(&mut f);
+    }
+    assert_eq!(f.l.focused_key, first.0);
+    assert!(
+        f.l.page_scrolled < 1.0,
+        "the field shows again: {}",
+        f.l.page_scrolled
+    );
+}

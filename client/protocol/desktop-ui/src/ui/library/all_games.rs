@@ -346,6 +346,7 @@ impl Launcher {
             &pinned,
             |ui, row| {
                 let caption = caption(row);
+                let before = self.focused_key.clone();
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = grid.gap;
                     for (column, &n) in line_of(row).iter().enumerate() {
@@ -355,6 +356,7 @@ impl Launcher {
                         self.game_cover(ui, view, &item, caption, width, first, commands);
                     }
                 });
+                self.centre_line(ui, before.as_deref(), None);
             },
         );
         ui.add_space(space::L);

@@ -118,8 +118,6 @@ impl SessionThread<'_> {
             runtime_revision,
             &mut last_cursor_policy,
         );
-        // A mode change being applied: the mode before it, and since when.
-        let mut switching: Option<(butterpollo_media_policy::reconfigure::Mode, Instant)> = None;
         let mut cadence = butterpollo_media_policy::stream_policy::Cadence::new(
             Instant::now(),
             stream_period,
@@ -402,6 +400,9 @@ impl SessionThread<'_> {
                     webrtc_sender,
                 );
             }
+            if let Some((from, started)) = recovery.switched() {
+                timings.on_mode_switched(s, from, started, &stream);
+            }
             // The client's display changed and it asked for another size or
             // rate (0x5532). Its latest request is applied here, between
             // frames: the encoder is rebuilt at the new size and starts it
@@ -418,12 +419,12 @@ impl SessionThread<'_> {
                     &prepared,
                     &mut stream,
                     resolution_cap,
-                    &mut switching,
+                    &mut recovery,
                     &mut rebuild_encoder,
                 );
             }
             if s.screen_changes.asks_picture() {
-                let settled = switching.is_none()
+                let settled = !recovery.switching()
                     && !rebuild_encoder
                     && encoder.is_some()
                     && s.reconfigure.lock().unwrap().settled();
@@ -802,7 +803,6 @@ impl SessionThread<'_> {
                     latest,
                     &mut stream,
                     resolution_cap,
-                    &mut switching,
                     &mut recovery,
                     &mut counted_failures,
                     &mut compute_demotion,
@@ -848,7 +848,6 @@ impl SessionThread<'_> {
                     active,
                     &mut stream,
                     resolution_cap,
-                    &mut switching,
                     &mut rebuild_encoder,
                     &mut applied_luminance,
                     &mut metadata_due,
@@ -973,9 +972,6 @@ impl SessionThread<'_> {
                     }
                     EncodeStep::Continue => continue,
                 };
-            if rebuilt && let Some((from, started)) = switching.take() {
-                timings.on_mode_switched(s, from, started, &stream, &image);
-            }
             let call_latency = begin.elapsed();
             let (slot, pictures, captures) = latest.frame_counts();
             let (pictures, captures) = pipeline_follow.advance(slot, pictures, captures);

@@ -5,7 +5,7 @@ mod setup;
 mod shown_display;
 mod teardown;
 use super::*;
-use butterpollo_media_policy::display_swap_chain::Event;
+use butterpollo_media_policy::{display_swap_chain::Event, reconfigure::Mode};
 use butterpollo_session::session::EncoderFailure;
 pub(super) use shown_display::ShownDisplay;
 
@@ -380,8 +380,29 @@ impl EncoderOutput for Encoder {
     }
 }
 
+/// How many encoders a mode the client asked for gets to return a picture. One alone can miss its
+/// limit under a game that fills the card, and only the third converts on the graphics queue
+/// ([`ComputeDemotion`]).
+const SWITCH_ENCODERS: u32 = 3;
+
+/// A mode the client asked for whose first picture has not come out yet. An encoder that takes a
+/// picture may still never return one, so the stream keeps the mode that worked until then.
+pub(super) struct Switching {
+    from: Mode,
+    since: Instant,
+    /// The encoder is made for the new mode and has not stopped: its pictures and its stop count,
+    /// those of the one before it do not.
+    made: bool,
+    /// The first picture came out.
+    runs: bool,
+    /// Encoders that stopped before that, and what the last one said.
+    stops: u32,
+    error: Option<anyhow::Error>,
+}
+
 #[derive(Default)]
 pub(super) struct EncoderRecovery {
+    pub(super) switching: Option<Switching>,
     pub(super) failing: Option<Instant>,
     /// Counts failure events, not rebuilds: a sequence that fails, rebuilds
     /// and fails again has two epochs even though `failing` never cleared.
@@ -448,6 +469,50 @@ impl EncoderRecovery {
         let since = *self.failing.get_or_insert(now);
         self.failure_epoch = self.failure_epoch.wrapping_add(1);
         since
+    }
+    /// The stream takes a mode the client asked for. One after another without a picture in
+    /// between, the first one's `from` is the mode that worked.
+    pub(super) fn switch(&mut self, from: Mode, now: Instant) {
+        let (from, since) = match self.switching.take() {
+            Some(unfinished) => (unfinished.from, unfinished.since),
+            None => (from, now),
+        };
+        self.switching = Some(Switching {
+            from,
+            since,
+            made: false,
+            runs: false,
+            stops: 0,
+            error: None,
+        });
+    }
+    pub(super) fn switching(&self) -> bool {
+        self.switching.is_some()
+    }
+    /// The mode before a switch whose first picture came out, and when the switch began; once.
+    pub(super) fn switched(&mut self) -> Option<(Mode, Instant)> {
+        let done = self.switching.take_if(|switching| switching.runs)?;
+        Some((done.from, done.since))
+    }
+    /// The mode to go back to when an encoder cannot be made for the new one, or refuses its first
+    /// picture.
+    pub(super) fn switch_refused(&mut self) -> Option<Mode> {
+        self.switching.take().map(|switching| switching.from)
+    }
+    /// The mode to go back to, and why, once [`SWITCH_ENCODERS`] returned nothing at the new one.
+    pub(super) fn switch_failed(&mut self) -> Option<(Mode, anyhow::Error)> {
+        let failed = self
+            .switching
+            .take_if(|switching| switching.stops >= SWITCH_ENCODERS)?;
+        Some((failed.from, failed.error?))
+    }
+    /// The encoder failed or went silent, and another one is made.
+    pub(super) fn stopped(&mut self, error: anyhow::Error) {
+        if let Some(switching) = self.switching.as_mut().filter(|s| s.made && !s.runs) {
+            switching.made = false;
+            switching.stops += 1;
+            switching.error = Some(error);
+        }
     }
     /// Consumes the latched NVENC compute-fallback flag captured before a
     /// failing or device-lost encoder was dropped.
@@ -551,6 +616,14 @@ impl EncoderRecovery {
         // poll_full runs again. Any output ends the previous stall.
         if !output.is_empty() {
             self.full_backlog = None;
+            if let Some(switching) = &mut self.switching {
+                switching.runs |= switching.made
+                    && output.iter().any(|frame| {
+                        frame.idr
+                            && !frame.bytes.is_empty()
+                            && frame.unit == butterpollo_win_graphics::encoder::Unit::Whole
+                    });
+            }
         }
         encoder_progress(&mut self.failing, !output.is_empty(), now())?;
         Ok(output)
@@ -559,6 +632,9 @@ impl EncoderRecovery {
     pub(super) fn recreated(&mut self, session: &Session) {
         #[cfg(any(debug_assertions, test))]
         self.stall.held.clear();
+        if let Some(switching) = &mut self.switching {
+            switching.made = true;
+        }
         session.request_host_keyframe();
     }
     /// Output the encoder has finished. Only failures lasting the recovery
@@ -609,6 +685,7 @@ impl EncoderRecovery {
                 warnings.set("encoder_recovery", format!("Encoder output failed ({error:#}); recreating the same encoder while the picture freezes. Lower game GPU load or update the graphics driver if this repeats."));
                 active.log_stall();
                 *encoder = None;
+                self.stopped(error);
                 Ok(vec![])
             }
         }
@@ -678,6 +755,7 @@ impl EncoderRecovery {
             active.log_stall();
             self.recreations += 1;
             *encoder = None;
+            self.stopped(EncoderFailure("the encoder stopped returning frames").into());
             return Ok(None);
         }
         self.full_backlog = Some(timer);

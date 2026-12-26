@@ -247,7 +247,6 @@ impl TimingsWindow {
         from: butterpollo_media_policy::reconfigure::Mode,
         started: Instant,
         stream: &butterpollo_media_policy::rtsp::Negotiated,
-        image: &GpuImage,
     ) {
         // The new size or rate has its own usual path; the old one
         // would report its first slower windows as a stutter. The
@@ -269,8 +268,6 @@ impl TimingsWindow {
             from = %from,
             to = %butterpollo_media_policy::reconfigure::Mode::of(stream),
             switch_ms = started.elapsed().as_millis() as u64,
-            source_width = image.width,
-            source_height = image.height,
             "reconfigure"
         );
     }

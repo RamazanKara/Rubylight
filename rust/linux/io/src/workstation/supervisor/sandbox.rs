@@ -88,23 +88,58 @@ impl LoginWatch {
         {
             return Ok(true);
         }
-        let began = Instant::now();
-        let status = LoginStatus::read(&mut self.signals)?;
-        ensure!(
-            status.user.0 == login.uid
-                && status.leader == login.leader
-                && status.timestamp_monotonic == login.since
-                && began.elapsed() < PLAYBACK_FENCE_BOUND,
-            "the graphical login changed or stopped responding"
-        );
-        self.verified = status.active.then_some(began);
-        Ok(status.active)
+        self.verified = None;
+        let (active, began) = fresh_login(|| {
+            let status = LoginStatus::read(&mut self.signals)?;
+            ensure!(
+                status.user.0 == login.uid
+                    && status.leader == login.leader
+                    && status.timestamp_monotonic == login.since,
+                "the graphical login changed"
+            );
+            Ok(status.active)
+        })?;
+        self.verified = active.then_some(began);
+        Ok(active)
     }
+}
+
+// A late positive reply cannot authorize media. Ask the same pinned login
+// again, without ever retrying a change of identity or a lost subscription.
+fn fresh_login(mut read: impl FnMut() -> Result<bool>) -> Result<(bool, Instant)> {
+    let began = Instant::now();
+    let active = read()?;
+    if !active || began.elapsed() < PLAYBACK_FENCE_BOUND {
+        return Ok((active, began));
+    }
+    let began = Instant::now();
+    let active = read()?;
+    ensure!(
+        began.elapsed() < PLAYBACK_FENCE_BOUND,
+        "the graphical login stopped responding"
+    );
+    Ok((active, began))
+}
+
+#[test]
+fn a_slow_login_reply_needs_a_fresh_verification() {
+    let mut reads = 0;
+    let (active, _) = fresh_login(|| {
+        reads += 1;
+        if reads == 1 {
+            std::thread::sleep(PLAYBACK_FENCE_BOUND);
+        }
+        Ok(reads == 1)
+    })
+    .unwrap();
+    assert!(!active);
+    assert_eq!(reads, 2);
+    assert!(fresh_login(|| bail!("login removed")).is_err());
 }
 
 impl Login {
     pub fn current() -> Result<Self> {
-        let mut signals = process::SessionSignals::pin_login(PLAYBACK_FENCE_BOUND)?;
+        let mut signals = process::SessionSignals::pin_login(Duration::from_secs(2))?;
         let began = Instant::now();
         let status = LoginStatus::read(&mut signals)?;
         let handle = process::pidfd(status.leader)?;

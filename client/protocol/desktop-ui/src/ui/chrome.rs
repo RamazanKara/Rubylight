@@ -207,13 +207,16 @@ fn sense(blocked: bool) -> Sense {
 }
 
 /// The neutral ground of the current destination, gliding from one to the next.
-fn paint_mark(ui: &Ui, key: Id, rect: Rect, r: f32) {
+/// `slid` is how far the bar itself is up, which the mark follows at once.
+fn paint_mark(ui: &Ui, key: Id, rect: Rect, slid: f32, r: f32) {
     let ctx = ui.ctx();
     let along = |salt: &str, at: f32| spring::glide(ctx, key.with(salt), at);
+    let rect = rect.translate(vec2(0.0, slid));
     let rect = Rect::from_min_max(
         pos2(along("left", rect.left()), along("top", rect.top())),
         pos2(along("right", rect.right()), along("bottom", rect.bottom())),
-    );
+    )
+    .translate(vec2(0.0, -slid));
     let mut out = Vec::new();
     Tone::Selected.paint(&mut out, ctx, rect, r);
     ui.painter().extend(out);
@@ -254,6 +257,10 @@ impl Launcher {
     pub(super) fn paint_ground(&self, page: &Ui) {
         const FADE: f32 = 16.0;
         let ctx = page.ctx();
+        // Nothing passes beneath a bar that goes with the page.
+        if frame::bar_slides(ctx) {
+            return;
+        }
         let end = if Form::of(ctx) == Form::Phone {
             safe_area::safe_area(ctx).top
         } else {
@@ -312,7 +319,8 @@ impl Launcher {
                 (screen.right() - right).max(screen.left() + left + 120.0),
                 screen.top() + band.max,
             ),
-        );
+        )
+        .translate(vec2(0.0, -self.bar_slid(&ctx)));
         egui::Area::new(Id::unique("top-bar"))
             .accessibility_parent(page.unique_id())
             .order(egui::Order::Middle)
@@ -326,6 +334,16 @@ impl Launcher {
                 ui.set_min_size(bar.size());
                 self.wide_bar(ui, bar, form, view, logo, blocked, commands);
             });
+    }
+
+    /// How far the bar is up with the page. It keeps its place over the page's first row wherever that is, so
+    /// Up never finds it before a row in between.
+    fn bar_slid(&self, ctx: &egui::Context) -> f32 {
+        if frame::bar_slides(ctx) {
+            self.page_scrolled
+        } else {
+            0.0
+        }
     }
 
     /// The row on top of a phone's Games and Work, which scrolls with them: the PC picker at the start, Search
@@ -481,7 +499,7 @@ impl Launcher {
             .collect();
         if let Some(slot) = current.map(|n| slots[n]) {
             let key = Id::unique(("bar-mark", fit.words, fit.icons, places.len()));
-            paint_mark(ui, key, slot, t::RADIUS_CONTROL);
+            paint_mark(ui, key, slot, self.bar_slid(ui.ctx()), t::RADIUS_CONTROL);
         }
         for (n, (place, slot)) in places.iter().zip(&slots).enumerate() {
             let on = current == Some(n);

@@ -271,8 +271,8 @@ impl Launcher {
     }
 }
 
-/// Brings `row` to the middle of the room under the bar. The page's own ends stop it at the first and last row.
+/// Brings `row` to the middle of the room the page scrolls in. The page's own ends stop it at the first and last row.
 fn centre(ui: &Ui, row: Rect) {
-    let under = frame::bar_end(ui.ctx());
+    let under = frame::room_top(ui.ctx());
     ui.scroll_to_rect(row.with_min_y(row.top() - under), Some(Align::Center));
 }

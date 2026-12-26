@@ -452,6 +452,7 @@ impl Launcher {
             self.focus_screen = true;
         }
         self.follow_shelf(ui, before.as_deref(), row.with_min_y(top));
+        frame::ends_in_names(ui.ctx(), true);
     }
 
     /// A part of the library: a shelf, or with the player's own layout a grid or a list of all of it.
@@ -506,7 +507,6 @@ impl Launcher {
         self.shelf_heading(ui, heading, gap);
         let head = ui.cursor().top() - shelves::HEAD_H;
         let list = self.settings.home_layout == HomeLayout::List;
-        let caption = Caption::for_row(false, games().map(badge_of));
         let grid = if list {
             CoverGrid {
                 columns: 1,
@@ -517,10 +517,16 @@ impl Launcher {
         } else {
             CoverGrid::on(ui, self.grid_cover(ui.ctx()))
         };
-        let height = if list {
-            LIST_ROW_H
-        } else {
-            cover_height(grid.width) + caption.height()
+        let caption = |line: usize| {
+            let shown = &row.game_indices[grid.row(line, count)];
+            Caption::for_row(false, shown.iter().map(|&idx| badge_of(&entries[idx])))
+        };
+        let height = |line: usize| {
+            if list {
+                LIST_ROW_H
+            } else {
+                cover_height(grid.width) + caption(line).height()
+            }
         };
         let lines = grid.rows(count);
         let wants_first = std::mem::take(first);
@@ -543,42 +549,38 @@ impl Launcher {
                 ui.set_max_width(grid.width);
             }
             ui.spacing_mut().item_spacing.y = grid.row_gap;
-            draw_culled_rows(
-                ui,
-                lines,
-                |_| height,
-                &pinned,
-                |ui, line| {
-                    let shown = &row.game_indices[grid.row(line, count)];
-                    // The first line answers for the heading over it, too.
-                    let was = match line {
-                        0 => before.clone(),
-                        _ => self.focused_key.clone(),
-                    };
-                    if list {
-                        let entry = &entries[shown[0]];
-                        let played = console::last_played(entry, sources, &self.recents);
-                        let words = console::list_line(entry, played, now);
-                        let takes = wants_first && line == 0;
-                        self.library_line(ui, view, &row.key, entry, &words, takes, commands);
-                        self.centre_line(ui, was.as_deref(), (line == 0).then_some(head));
-                        return;
-                    }
-                    ui.horizontal_top(|ui| {
-                        ui.spacing_mut().item_spacing.x = grid.gap;
-                        for (n, &idx) in shown.iter().enumerate() {
-                            let entry = &entries[idx];
-                            let key = format!("{}:game:{}", row.key, entry.key);
-                            let item = CoverItem::of(entry, key);
-                            let takes = wants_first && line == 0 && n == 0;
-                            let width = grid.width;
-                            self.game_cover(ui, view, &item, caption, width, takes, commands);
-                        }
-                    });
+            draw_culled_rows(ui, lines, height, &pinned, |ui, line| {
+                let shown = &row.game_indices[grid.row(line, count)];
+                // The first line answers for the heading over it, too.
+                let was = match line {
+                    0 => before.clone(),
+                    _ => self.focused_key.clone(),
+                };
+                if list {
+                    let entry = &entries[shown[0]];
+                    let played = console::last_played(entry, sources, &self.recents);
+                    let words = console::list_line(entry, played, now);
+                    let takes = wants_first && line == 0;
+                    self.library_line(ui, view, &row.key, entry, &words, takes, commands);
                     self.centre_line(ui, was.as_deref(), (line == 0).then_some(head));
-                },
-            );
+                    return;
+                }
+                let caption = caption(line);
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = grid.gap;
+                    for (n, &idx) in shown.iter().enumerate() {
+                        let entry = &entries[idx];
+                        let key = format!("{}:game:{}", row.key, entry.key);
+                        let item = CoverItem::of(entry, key);
+                        let takes = wants_first && line == 0 && n == 0;
+                        let width = grid.width;
+                        self.game_cover(ui, view, &item, caption, width, takes, commands);
+                    }
+                });
+                self.centre_line(ui, was.as_deref(), (line == 0).then_some(head));
+            });
         });
+        frame::ends_in_names(ui.ctx(), !list);
     }
 
     /// A game as a cover on a shelf or in a grid: pressing it opens its page, its menu offers the rest. True

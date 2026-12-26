@@ -50,7 +50,7 @@ impl Launcher {
                 };
                 if let Some(n) = places.iter().position(|p| Some(*p) == place) {
                     let key = Id::unique(("bottom-mark", places.len()));
-                    paint_mark(ui, key, pill(cell(n)), t::RADIUS_CONTROL);
+                    paint_mark(ui, key, pill(cell(n)), 0.0, t::RADIUS_CONTROL);
                 }
                 for (n, place_here) in places.iter().enumerate() {
                     let on = place == Some(*place_here);
@@ -116,7 +116,7 @@ impl Launcher {
                 };
                 if let Some(n) = places.iter().position(|p| Some(*p) == place) {
                     let key = Id::unique(("rail-mark", places.len()));
-                    paint_mark(ui, key, tab(n), t::RADIUS_CONTROL);
+                    paint_mark(ui, key, tab(n), 0.0, t::RADIUS_CONTROL);
                 }
                 for (n, place_here) in places.iter().enumerate() {
                     let on = place == Some(*place_here);

@@ -800,6 +800,7 @@ impl Launcher {
         }
         self.sync_destination(ui, &view, &mut commands);
         frame::keep_hints(&ctx, self.wants_hints());
+        frame::let_bar_slide(&ctx, self.lets_bar_slide());
         ui.painter().rect_filled(full, 0.0, frame::canvas(&ctx));
         let (left, right) = frame::margins(&ctx);
         let content = Rect::from_min_max(
@@ -830,7 +831,7 @@ impl Launcher {
         self.top_bar(ui, &view, logo, blocked, &mut commands);
         self.settle_play(&ctx, &view, &sources, &mut commands);
         // Every page scrolls whole beneath the bar, so whatever is revealed rests below it.
-        self.scroll_inset = frame::bar_end(&ctx) + space::S;
+        self.scroll_inset = frame::room_top(&ctx) + space::S;
         let drawn_screen = self.screen;
         if drawn_screen != Screen::Home
             && let Some(tip) = &mut self.tip
@@ -1095,6 +1096,14 @@ impl Launcher {
             | Dialog::ListView { .. } => self.menu_anchor == Anchor::Center,
             _ => true,
         }
+    }
+
+    /// Whether the bar scrolls away with the page: a TV's games have the whole screen once the focus is down
+    /// among them. Going back up brings the bar again.
+    fn lets_bar_slide(&self) -> bool {
+        self.tv
+            && self.work_host.is_none()
+            && matches!(self.screen, Screen::Home | Screen::AllGames)
     }
 
     /// Focus that went up into the chrome brings the page back to its top.

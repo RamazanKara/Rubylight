@@ -48,7 +48,7 @@ pub(super) fn discover(games: &mut Vec<Game>, errors: &mut Vec<String>) {
             let text = bytes(&path, 256 * 1024).map_err(|error| {
                 if error
                     .downcast_ref::<std::io::Error>()
-                    .is_some_and(|error| error.kind() != std::io::ErrorKind::NotFound)
+                    .is_none_or(|error| error.kind() != std::io::ErrorKind::NotFound)
                 {
                     errors.push(format!("Reading {}: {error:#}", path.display()));
                 }

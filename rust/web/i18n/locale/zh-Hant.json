@@ -2674,7 +2674,7 @@
 "Match device rotates the streamed display to match portrait or landscape clients automatically. Restores physical monitors after streaming.": "「配合裝置」會自動旋轉串流的顯示器，以配合直向或橫向的用戶端。串流後會還原實體顯示器。",
 "Match device switches the streamed display to the client’s resolution and restores it afterward. Virtual displays always match the device unless fixed.": "「配合裝置」會將串流的顯示器切換到用戶端的解析度，並在之後還原。虛擬顯示器一律配合裝置，除非設為固定解析度。",
 "Match device switches the streamed display to the device's resolution and restores it afterward.": "「配合裝置」會將串流的顯示器切換到裝置的解析度，並在之後還原。",
-"Match device uses the size of the screen you connect from, up to 3840 × 2160, and follows when you change devices.": "「配合裝置」使用你連線時所用螢幕的大小，最大 3840 × 2160，更換裝置時會隨之調整。",
+"Match device uses the size of the screen you connect from, up to 3840 × 2160, and follows when you change devices. Automatic matching requires Nightjar.": "「配合裝置」使用你連線時所用螢幕的大小，最大 3840 × 2160，更換裝置時會隨之調整。自動配合需要 Nightjar。",
 "Match stream": "配合串流",
 "Match stream automatically toggles Windows HDR on for HDR streams and restores it afterward. Force on/off for misbehaving games or devices.": "「配合串流」會為 HDR 串流自動開啟 Windows HDR，並在之後還原。若遊戲或裝置運作異常，可強制開啟或關閉。",
 "Match stream sets the streamed display to the client's requested FPS and restores it afterward.": "「配合串流」會將串流的顯示器設為用戶端要求的 FPS，並在之後還原。",

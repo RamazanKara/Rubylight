@@ -2674,7 +2674,7 @@
 "Match device rotates the streamed display to match portrait or landscape clients automatically. Restores physical monitors after streaming.": "「デバイスに合わせる」は、クライアントの縦向き/横向きに合わせて、ストリーミングするディスプレイを自動で回転します。物理モニターはストリーミング後に元に戻ります。",
 "Match device switches the streamed display to the client’s resolution and restores it afterward. Virtual displays always match the device unless fixed.": "「デバイスに合わせる」は、ストリーミングするディスプレイをクライアントの解像度に切り替え、終わると元に戻します。固定しない限り、仮想ディスプレイは常にデバイスに合わせます。",
 "Match device switches the streamed display to the device's resolution and restores it afterward.": "「デバイスに合わせる」は、ストリーミングするディスプレイをデバイスの解像度に切り替え、終わると元に戻します。",
-"Match device uses the size of the screen you connect from, up to 3840 × 2160, and follows when you change devices.": "「デバイスに合わせる」は、接続元の画面のサイズ（最大 3840 × 2160）を使い、デバイスを替えるとそれに合わせます。",
+"Match device uses the size of the screen you connect from, up to 3840 × 2160, and follows when you change devices. Automatic matching requires Nightjar.": "「デバイスに合わせる」は、接続元の画面のサイズ（最大 3840 × 2160）を使い、デバイスを替えるとそれに合わせます。自動調整には Nightjar が必要です。",
 "Match stream": "ストリームに合わせる",
 "Match stream automatically toggles Windows HDR on for HDR streams and restores it afterward. Force on/off for misbehaving games or devices.": "「ストリームに合わせる」は、HDR ストリームのときに Windows の HDR を自動でオンにし、終わると元に戻します。うまく動かないゲームやデバイスでは、常にオンまたは常にオフにできます。",
 "Match stream sets the streamed display to the client's requested FPS and restores it afterward.": "「ストリームに合わせる」は、ストリーミングするディスプレイをクライアントが要求した FPS に設定し、終わると元に戻します。",

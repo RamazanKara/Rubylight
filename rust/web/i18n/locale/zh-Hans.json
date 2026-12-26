@@ -2674,7 +2674,7 @@
 "Match device rotates the streamed display to match portrait or landscape clients automatically. Restores physical monitors after streaming.": "“与设备匹配”会自动旋转串流的显示器，以匹配竖屏或横屏客户端。串流结束后恢复物理显示器。",
 "Match device switches the streamed display to the client’s resolution and restores it afterward. Virtual displays always match the device unless fixed.": "“与设备匹配”会将串流的显示器切换为客户端的分辨率，并在结束后恢复。除非设为固定值，否则虚拟显示器始终与设备匹配。",
 "Match device switches the streamed display to the device's resolution and restores it afterward.": "“与设备匹配”会将串流的显示器切换为设备的分辨率，并在结束后恢复。",
-"Match device uses the size of the screen you connect from, up to 3840 × 2160, and follows when you change devices.": "“与设备匹配”使用你连接时所用屏幕的大小，最大 3840 × 2160，更换设备时会随之调整。",
+"Match device uses the size of the screen you connect from, up to 3840 × 2160, and follows when you change devices. Automatic matching requires Nightjar.": "“与设备匹配”使用你连接时所用屏幕的大小，最大 3840 × 2160，更换设备时会随之调整。自动匹配需要 Nightjar。",
 "Match stream": "与串流匹配",
 "Match stream automatically toggles Windows HDR on for HDR streams and restores it afterward. Force on/off for misbehaving games or devices.": "“与串流匹配”会在 HDR 串流时自动开启 Windows HDR，并在结束后恢复。如果游戏或设备表现异常，可强制开启或关闭。",
 "Match stream sets the streamed display to the client's requested FPS and restores it afterward.": "“与串流匹配”会将串流的显示器设为客户端请求的 FPS，并在结束后恢复。",

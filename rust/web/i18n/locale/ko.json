@@ -2674,7 +2674,7 @@
 "Match device rotates the streamed display to match portrait or landscape clients automatically. Restores physical monitors after streaming.": "‘기기에 맞춤’은 세로 또는 가로 클라이언트에 맞춰 스트리밍하는 디스플레이를 자동으로 회전합니다. 스트리밍이 끝나면 물리 모니터를 되돌립니다.",
 "Match device switches the streamed display to the client’s resolution and restores it afterward. Virtual displays always match the device unless fixed.": "‘기기에 맞춤’은 스트리밍하는 디스플레이를 클라이언트의 해상도로 바꾸고 끝나면 되돌립니다. 고정하지 않으면 가상 디스플레이는 항상 기기에 맞춥니다.",
 "Match device switches the streamed display to the device's resolution and restores it afterward.": "‘기기에 맞춤’은 스트리밍하는 디스플레이를 기기의 해상도로 바꾸고 끝나면 되돌립니다.",
-"Match device uses the size of the screen you connect from, up to 3840 × 2160, and follows when you change devices.": "‘기기에 맞춤’은 연결하는 기기의 화면 크기를 최대 3840 × 2160까지 사용하고, 기기를 바꾸면 그에 맞춥니다.",
+"Match device uses the size of the screen you connect from, up to 3840 × 2160, and follows when you change devices. Automatic matching requires Nightjar.": "‘기기에 맞춤’은 연결하는 기기의 화면 크기를 최대 3840 × 2160까지 사용하고, 기기를 바꾸면 그에 맞춥니다. 자동 조정에는 Nightjar가 필요합니다.",
 "Match stream": "스트림에 맞춤",
 "Match stream automatically toggles Windows HDR on for HDR streams and restores it afterward. Force on/off for misbehaving games or devices.": "‘스트림에 맞춤’은 HDR 스트림에서 Windows HDR을 자동으로 켜고 끝나면 되돌립니다. 제대로 작동하지 않는 게임이나 기기에는 항상 켜거나 끄세요.",
 "Match stream sets the streamed display to the client's requested FPS and restores it afterward.": "‘스트림에 맞춤’은 스트리밍하는 디스플레이를 클라이언트가 요청한 FPS로 설정하고 끝나면 되돌립니다.",

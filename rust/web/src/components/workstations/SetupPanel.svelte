@@ -834,7 +834,7 @@
               <div class="option-copy">
                 <label for="{uid}-height">Resolution</label>
                 <p id="{uid}-height-hint">The size Work opens with, on your device and in a browser. A larger picture needs a faster network and more of this PC’s processor or graphics card.</p>
-                <p id="{uid}-height-match">Match device uses the size of the screen you connect from, up to 3840 × 2160, and follows when you change devices.</p>
+                <p id="{uid}-height-match">Match device uses the size of the screen you connect from, up to 3840 × 2160, and follows when you change devices. Automatic matching requires Nightjar.</p>
               </div>
               <div class="picture">
                 <Select

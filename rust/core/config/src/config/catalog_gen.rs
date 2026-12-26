@@ -171,6 +171,7 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "privacy_curtain_image",
     "steam_big_picture",
     "steam_account",
+    "library_limit_total",
 ];
 
 /// Settings read only when the host starts (`restart_required`).
@@ -671,6 +672,72 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
             .is_some_and(|n| (0..=3650).contains(&n))
     {
         bail!("library_recent_max_age_days must be between 0 and 3650");
+    }
+    if changed("library_limit_total")
+        && !parse_integer(&next.values["library_limit_total"])
+            .is_some_and(|n| (0..=10000).contains(&n))
+    {
+        bail!("library_limit_total must be between 0 and 10000");
+    }
+    if changed("library_limit_steam")
+        && !parse_integer(&next.values["library_limit_steam"])
+            .is_some_and(|n| (0..=10000).contains(&n))
+    {
+        bail!("library_limit_steam must be between 0 and 10000");
+    }
+    if changed("library_limit_epic")
+        && !parse_integer(&next.values["library_limit_epic"])
+            .is_some_and(|n| (0..=10000).contains(&n))
+    {
+        bail!("library_limit_epic must be between 0 and 10000");
+    }
+    if changed("library_limit_battlenet")
+        && !parse_integer(&next.values["library_limit_battlenet"])
+            .is_some_and(|n| (0..=10000).contains(&n))
+    {
+        bail!("library_limit_battlenet must be between 0 and 10000");
+    }
+    if changed("library_limit_ea")
+        && !parse_integer(&next.values["library_limit_ea"])
+            .is_some_and(|n| (0..=10000).contains(&n))
+    {
+        bail!("library_limit_ea must be between 0 and 10000");
+    }
+    if changed("library_limit_ubisoft")
+        && !parse_integer(&next.values["library_limit_ubisoft"])
+            .is_some_and(|n| (0..=10000).contains(&n))
+    {
+        bail!("library_limit_ubisoft must be between 0 and 10000");
+    }
+    if changed("library_limit_gog")
+        && !parse_integer(&next.values["library_limit_gog"])
+            .is_some_and(|n| (0..=10000).contains(&n))
+    {
+        bail!("library_limit_gog must be between 0 and 10000");
+    }
+    if changed("library_limit_microsoft")
+        && !parse_integer(&next.values["library_limit_microsoft"])
+            .is_some_and(|n| (0..=10000).contains(&n))
+    {
+        bail!("library_limit_microsoft must be between 0 and 10000");
+    }
+    if changed("library_limit_local")
+        && !parse_integer(&next.values["library_limit_local"])
+            .is_some_and(|n| (0..=10000).contains(&n))
+    {
+        bail!("library_limit_local must be between 0 and 10000");
+    }
+    if changed("library_limit_rom")
+        && !parse_integer(&next.values["library_limit_rom"])
+            .is_some_and(|n| (0..=10000).contains(&n))
+    {
+        bail!("library_limit_rom must be between 0 and 10000");
+    }
+    if changed("library_limit_playnite")
+        && !parse_integer(&next.values["library_limit_playnite"])
+            .is_some_and(|n| (0..=10000).contains(&n))
+    {
+        bail!("library_limit_playnite must be between 0 and 10000");
     }
     if changed("playnite_autosync_delete_after_days")
         && !parse_integer(&next.values["playnite_autosync_delete_after_days"])

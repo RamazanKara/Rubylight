@@ -59,7 +59,7 @@ test('the groups most people leave alone fold in place, open when customized', a
     'After a stream', 'Audio devices', 'Battle.net options', 'Bitrate and network', 'Capture', 'Clipboard',
     'Codecs', 'Commands around every app', 'Commands from devices', 'Controllers', 'Couch menu',
     'Covers', 'EA app options', 'Encoder', 'Epic Games options', 'File transfer', 'Frame limiter', 'Frame pacing',
-    'GOG options', 'Game folders', 'HDR', 'Hardware metrics', 'Keyboard', 'Library sync', 'Lossless Scaling',
+    'GOG options', 'Game folders', 'Game list limits', 'HDR', 'Hardware metrics', 'Keyboard', 'Library sync', 'Lossless Scaling',
     'Microsoft Store and Xbox options', 'Mouse, pen and touch', 'Play together', 'Playnite',
     'Privacy', 'ROM folders', 'RTX HDR', 'RTX Video enhancement', 'Remote monitors', 'Resolution and refresh rate', 'Shared folders',
     'Sleep and wake', 'Steam Deck and back grips', 'Steam options', 'Stream DVR and clips', 'Stream tips', 'Streams', 'Tray',
@@ -81,7 +81,7 @@ test('the groups most people leave alone fold in place, open when customized', a
     schema.settings.filter((setting) => setting.group === 'Library sync').map((setting) => setting.key),
     ['library_auto_sync', 'library_autosync_remove_uninstalled', 'library_sync_all_installed', 'library_recent_games', 'library_recent_max_age_days'],
   );
-  for (const group of ['Library sync', 'Steam options', 'Playnite', 'Game folders', 'ROM folders', 'Lossless Scaling']) {
+  for (const group of ['Library sync', 'Game list limits', 'Steam options', 'Playnite', 'Game folders', 'ROM folders', 'Lossless Scaling']) {
     const member = schema.settings.find((setting) => setting.group === group);
     assert.equal(settingsGroup(member.category), 'games', group);
   }

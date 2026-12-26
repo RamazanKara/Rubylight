@@ -787,6 +787,12 @@ Before the first process stops, the host writes `quick-suspend.json` to the prof
 
 While a curtain is up the host looks at the PC four times a second, instead of every 2 seconds, and lifts the curtain once the game's window has been in front for two looks. It brings a minimised game, or one behind its store's window, to the front as before (issue #131), just sooner. A launcher that wants a sign in or an update (Steam, Epic Games, the EA app, Ubisoft Connect, the Xbox app, Battle.net, GOG Galaxy, the Riot Client) and Windows' administrator prompt turn the curtain into a card with **Show PC screen**; the host never clicks or types into them. The curtain always lifts: when the launched app closes, when the device shows the PC's screen, and 45 seconds after the launch whatever the PC shows, with a line saying the game is still starting. A launch that starts no game window (the desktop, a launcher's own window, a Playnite or background launch) and a resume have no curtain.
 
+## Limit the games shown on connection
+
+Under **Settings → Games → Game list limits**, set a maximum for each source and a total across sources. Zero means unlimited. For example, with Steam at 5 and the total at 12, the host skips Steam games after the fifth and keeps filling the list from other sources in host order. Clients may sort the result differently. In a paired device’s **Stream settings**, override the total for that device or choose **Inherit** to follow the host.
+
+These limits apply to the Moonlight app list. They leave discovery, imports, artwork and the host library unchanged. Desktop, Steam Big Picture, manual apps, the running game and session controls such as Remote Input and Remote Monitor do not count. The limits leave existing device permissions and display options unchanged. A star stored on a client cannot keep a game in the host’s list. Raise the limit or set it to zero and refresh the list to see more games. These preferences do not restrict launch permissions.
+
 ## When a Playnite game closes
 
 The stream of a tracked Steam, launcher, or Playnite game ends once no process in the game's folder has run for **Game exit grace delay** (`game_exit_grace_secs`, default `5` seconds, range `0` to `60`, under **Settings → Games → App behavior**). The wait keeps the stream open while a launcher hands over to its game or a game restarts itself; until it is over, the stream shows the desktop. Lower it to leave sooner, or set `0` to end the stream at the first check after the game closed; raise it if a stream ends while a game is still starting. It applies to the next game started.
@@ -1504,6 +1510,17 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Library sync: Sync all installed games | `library_sync_all_installed` | `true` | Import every installed game from supported launchers. Turn off to sync only your most recently played games. |
 | Library sync: Recent games limit | `library_recent_games` | `10` | Maximum number of recently played games to import when Sync all installed games is off (0 disables). |
 | Library sync: Recent games max age | `library_recent_max_age_days` | `30` days | Only import games played within this many days. Set to 0 to include all games regardless of last played date. |
+| Game list limits: Total synced games shown | `library_limit_total` | `0` | Show the first synced games in host order without removing anything from the library. Set to 0 for no total limit. |
+| Game list limits: Steam limit | `library_limit_steam` | `0` | Limit games from Steam in the client list. Set to 0 for no source limit. |
+| Game list limits: Epic Games limit | `library_limit_epic` | `0` | Limit games from Epic Games in the client list. Set to 0 for no source limit. |
+| Game list limits: Battle.net limit | `library_limit_battlenet` | `0` | Limit games from Battle.net in the client list. Set to 0 for no source limit. |
+| Game list limits: EA app limit | `library_limit_ea` | `0` | Limit games from EA app in the client list. Set to 0 for no source limit. |
+| Game list limits: Ubisoft Connect limit | `library_limit_ubisoft` | `0` | Limit games from Ubisoft Connect in the client list. Set to 0 for no source limit. |
+| Game list limits: GOG limit | `library_limit_gog` | `0` | Limit games from GOG in the client list. Set to 0 for no source limit. |
+| Game list limits: Microsoft Store and Xbox limit | `library_limit_microsoft` | `0` | Limit games from Microsoft Store and Xbox in the client list. Set to 0 for no source limit. |
+| Game list limits: Game folders limit | `library_limit_local` | `0` | Limit games from Game folders in the client list. Set to 0 for no source limit. |
+| Game list limits: ROM folders limit | `library_limit_rom` | `0` | Limit games from ROM folders in the client list. Set to 0 for no source limit. |
+| Game list limits: Playnite limit | `library_limit_playnite` | `0` | Limit games from Playnite in the client list. Set to 0 for no source limit. |
 | Playnite: Playnite integration | `playnite_enabled` | `true` | Sync and launch games through Playnite using the Rubylight Playnite plugin. Turning off stops Playnite-linked games from launching. |
 | Playnite: Included categories | `playnite_sync_categories` | none | Additional Playnite categories to sync as a JSON list, e.g. ["Couch", "Racing"]. |
 | Playnite: Excluded games | `playnite_exclude_games` | none | JSON list of Playnite game IDs to exclude from sync. Deleting a game on the Games page also excludes it. |

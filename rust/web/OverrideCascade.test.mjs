@@ -244,6 +244,18 @@ test('each page writes only its own layer, through its own save', () => {
   assert.match(device, /skip=\{DEVICE_CASCADE_SKIP\}/);
 });
 
+test('a device can override the host game limit with zero and reset to inherited', () => {
+  const client = { uuid: 'u', name: 'TV', perm: 0x071f1f00, enabled: true, connected: false };
+  const unlimited = { ...client, config_overrides: { library_limit_total: 0 } };
+  const deviceHtml = render(DeviceEditor, { props: { client: unlimited, sleepUnavailable: null } }).body;
+  assert.equal((deviceHtml.match(/<h4 [^>]*>Total synced games shown<\/h4>/g) ?? []).length, 1);
+  assert.ok(!lib.CASCADE_KEYS.includes('library_limit_total'));
+  const before = device.toDraft(client);
+  const after = device.toDraft(unlimited);
+  assert.deepEqual(device.changes(before, after), { config_overrides: { library_limit_total: 0 } });
+  assert.deepEqual(device.changes(after, before), { config_overrides: null });
+});
+
 test('DeviceEditor does not duplicate play_audio_on_pc and DeviceOverrides surfaces app play-audio-on-pc', () => {
   const deviceHtml = render(DeviceEditor, {
     props: {

@@ -1042,6 +1042,7 @@ struct ClipboardLoopState<L = clipboard::Link> {
     copy_pending: Option<L>,
     last_clip_poll: Option<Instant>,
     cached_destination: Option<clipboard::Revision>,
+    awaiting_format: Option<clipboard::Revision>,
     refused: Option<RefusedCopy>,
     /// The same for a copy from the client that couldn't be put on the clipboard.
     refused_paste: Option<RefusedCopy>,
@@ -1078,6 +1079,7 @@ impl<L> Default for ClipboardLoopState<L> {
             copy_pending: None,
             last_clip_poll: None,
             cached_destination: None,
+            awaiting_format: None,
             refused: None,
             refused_paste: None,
         }
@@ -1090,6 +1092,7 @@ impl<L: Copy + PartialEq> ClipboardLoopState<L> {
         if let Some(kind) = event {
             self.cached_destination = None;
             self.last_clip_poll = None;
+            self.awaiting_format = None;
             self.refused = None;
             self.refused_paste = None;
             if matches!(kind, ClipboardEvent::Stopped | ClipboardEvent::Bound) {
@@ -1132,15 +1135,18 @@ impl<L: Copy + PartialEq> ClipboardLoopState<L> {
         format: Option<clipboard::Format>,
     ) -> Option<clipboard::Format> {
         self.last_clip_poll = Some(at);
-        // Bind to the initial revision even if its format is still unknown.
-        // Later selections may need several polls before TARGETS arrives.
-        let previous = *self.cached_destination.get_or_insert(revision);
+        // A cleared or unsupported selection is still the destination for a new
+        // paste. Remember a change separately while Linux waits for TARGETS.
+        let previous = self.cached_destination.replace(revision)?;
+        if revision != previous {
+            self.awaiting_format = (revision > previous).then_some(revision);
+        }
         let format = format?;
-        self.cached_destination = Some(revision);
+        let changed = self.awaiting_format.take() == Some(revision);
         let retry = self.refused.as_mut().is_some_and(|refused| {
             refused.revision == revision && refused.due.take_if(|due| at >= *due).is_some()
         });
-        (retry || revision > previous).then_some(format)
+        (retry || changed).then_some(format)
     }
 
     fn copy_refused(&mut self, at: Instant, revision: clipboard::Revision) {
@@ -3160,6 +3166,23 @@ mod tests {
         );
         ws.admit("dev-listener", Role::Control, AccessPath::Lan, pres)
             .unwrap()
+    }
+
+    #[test]
+    fn clearing_the_clipboard_updates_the_next_paste_even_without_a_format() {
+        let mut state: ClipboardLoopState<u64> = ClipboardLoopState::default();
+        let now = Instant::now();
+        let initial = clipboard::Revision::new(1).unwrap();
+        let cleared = clipboard::Revision::new(2).unwrap();
+        let text = Some(clipboard::Format::Text);
+        state.on_event(Some(ClipboardEvent::Bound), Some(1));
+        assert_eq!(state.sampled(now, initial, None), None);
+        assert_eq!(state.sampled(now, initial, text), None);
+        assert_eq!(state.sampled(now, cleared, None), None);
+        assert_eq!(state.sampled(now, cleared, None), None);
+        assert_eq!(state.cached_destination, Some(cleared));
+        assert_eq!(state.sampled(now, cleared, text), text);
+        assert_eq!(state.sampled(now, cleared, text), None);
     }
 
     #[test]

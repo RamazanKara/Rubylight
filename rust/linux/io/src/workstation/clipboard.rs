@@ -116,8 +116,8 @@ impl Bridge {
         {
             return Ok(seen);
         }
-        // A missing format while TARGETS is outstanding leaves the listener's
-        // previous revision intact. Only a successful inspection is cached.
+        // The listener tracks the revision while TARGETS is outstanding.
+        // Only a successful inspection is cached.
         let kind = if window == 0 || window == self.owner.window {
             None
         } else {

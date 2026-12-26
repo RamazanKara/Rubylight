@@ -7,6 +7,9 @@
     <string name="settings_show_details">Details anzeigen</string>
     <string name="settings_hide_details">Details ausblenden</string>
     <string name="settings_essentials">Grundlagen</string>
+    <string name="settings_customized">Geänderte Einstellungen</string>
+    <string name="settings_customized_empty">Alle Einstellungen stehen auf Standard</string>
+    <string name="settings_customized_empty_help">Hier erscheinen Einstellungen, die vom Standard abweichen.</string>
     <string name="settings_only_changes">Nur hier geänderte Einstellungen ersetzen deine Standardwerte.</string>
     <string name="settings_overrides">Ausnahmen &amp; Profile</string>
     <string name="settings_reset_overrides">Ausnahmen zurücksetzen</string>

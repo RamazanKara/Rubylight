@@ -203,11 +203,11 @@ public class SettingsStructureTest {
             settle(screen);
             PreferenceScreen root = ((StreamSettings.RootFragment) shown(screen)).getPreferenceScreen();
             // Debug only on request (Show debug settings) or while one of its settings is changed.
-            assertEquals(Arrays.asList("essentials", "simple", "controller", "input", "audio", "app", "more_sections", "stream_presets", "stream_profiles", "video", "display",
+            assertEquals(Arrays.asList("essentials", "customized", "simple", "controller", "input", "audio", "app", "more_sections", "stream_presets", "stream_profiles", "video", "display",
                 "streaming", "advanced"), keys(root));
             prefs().edit().putBoolean(SettingRules.SHOW_DEBUG, true).commit();
             settle(screen);
-            assertEquals(Arrays.asList("essentials", "simple", "controller", "input", "audio", "app", "more_sections", "stream_presets", "stream_profiles", "video", "display",
+            assertEquals(Arrays.asList("essentials", "customized", "simple", "controller", "input", "audio", "app", "more_sections", "stream_presets", "stream_profiles", "video", "display",
                 "streaming", "advanced", "debug"), keys(root));
             assertEquals(screen.getString(R.string.settings_section_display), root.findPreference("display").getTitle());
             assertNotNull(root.findPreference("display").getSummary());

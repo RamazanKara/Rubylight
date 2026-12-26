@@ -286,8 +286,11 @@ final class StreamSettingsNavigation {
 
     /** Moves focus into the right pane, onto the row it was left on or else its first focusable row. */
     void focusContentPane(ListView list) {
-        list.requestFocus();
         android.widget.ListAdapter adapter = list.getAdapter();
+        // Customized settings with nothing changed has no row to stand on: the focus stays where it shows.
+        if (SettingsCustomized.showing(activity) && adapter != null
+                && PaneFocus.target(-1, adapter.getCount(), adapter::isEnabled) < 0) return;
+        list.requestFocus();
         if (adapter == null) return;
         Integer remembered = activity.section == null ? null : paneSelection.get(activity.section);
         int position = PaneFocus.target(remembered == null ? -1 : remembered, adapter.getCount(), adapter::isEnabled);

@@ -94,6 +94,14 @@ fn settings_screenshots() {
             f.l.settings_view.query = "teleport".into();
             shoot(&mut f, "settings-search-nothing");
             f.l.settings_view.query.clear();
+            // Customized only: the changed settings of every section, and with none changed.
+            f.l.settings_view.set_customized_only(true);
+            shoot(&mut f, "settings-customized");
+            let changed = std::mem::take(&mut f.l.settings);
+            f.l.settings_view.set_customized_only(true);
+            shoot(&mut f, "settings-customized-nothing");
+            f.l.settings = changed;
+            f.l.settings_view.set_customized_only(false);
             f.l.settings_view.section = "App";
             f.l.settings_view.confirm_reset = true;
             f.l.settings_view.to_top = true;

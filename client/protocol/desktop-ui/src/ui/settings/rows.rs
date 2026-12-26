@@ -719,7 +719,7 @@ pub(in crate::ui) struct Rows<'a> {
     pub(super) open: &'static str,
     pub(super) section: &'static str,
     pub(super) group: &'static str,
-    /// The heading waiting for the first row drawn under it: the section's while searching
+    /// The heading waiting for the first row drawn under it: the section's while listing them all
     /// (true), a group's title (empty: a gap only).
     pub(super) heading: Option<(bool, &'static str)>,
     /// Each Reset or Keep button drawn, with the control of its row.
@@ -785,6 +785,9 @@ pub(in crate::ui) struct Rows<'a> {
     pub(super) preview_matched: bool,
     /// Previewable row ids whose visual details diagram is currently expanded.
     pub(super) open_previews: &'a mut Vec<&'static str>,
+    /// While "Customized only" is on, the rows it has listed so far
+    /// ([`SettingsView::customized_kept`]).
+    pub(super) customized: Option<&'a mut Vec<&'static str>>,
 }
 
 /// The fold row of the open section, drawn before its first folded row; its words come once the
@@ -806,6 +809,7 @@ impl Rows<'_> {
             self.open,
             self.more,
             self.searching(),
+            self.customized_only(),
         ))
     }
 
@@ -813,9 +817,32 @@ impl Rows<'_> {
         !self.query.is_empty()
     }
 
+    pub(super) fn customized_only(&self) -> bool {
+        self.customized.is_some()
+    }
+
+    /// Whether the rows come from every section (a search or "Customized only"), not the open one.
+    pub(super) fn listing(&self) -> bool {
+        self.searching() || self.customized_only()
+    }
+
+    /// Whether "Customized only", while it is on, leaves the row `id` out. A row it listed once stays.
+    pub(super) fn left_out(&mut self, id: &'static str, customized: bool) -> bool {
+        let Some(kept) = self.customized.as_deref_mut() else {
+            return false;
+        };
+        if kept.contains(&id) {
+            return false;
+        }
+        if customized {
+            kept.push(id);
+        }
+        !customized
+    }
+
     /// Whether this is the page of the essential settings.
     pub(super) fn essentials(&self) -> bool {
-        self.open == ESSENTIALS && !self.searching()
+        self.open == ESSENTIALS && !self.listing()
     }
 
     /// Whether this pass over the sections leaves the row `id` to another one.
@@ -827,7 +854,7 @@ impl Rows<'_> {
     pub(super) fn section(&mut self, ui: &mut Ui, title: &'static str) {
         self.finish(ui);
         (self.section, self.group) = (title, "");
-        self.heading = self.searching().then_some((true, title));
+        self.heading = self.listing().then_some((true, title));
         (self.mains, self.folded, self.past_fold) = (0, 0, false);
         self.always();
     }
@@ -841,7 +868,7 @@ impl Rows<'_> {
             _ => None,
         };
         self.heading = match section {
-            // Searching, with no row of the section drawn yet: the section's heading still comes first.
+            // Listing every section, with no row of this one drawn yet: the section's heading still comes first.
             Some(section) => Some((true, section)),
             None => Some((false, title)),
         };
@@ -936,7 +963,7 @@ impl Rows<'_> {
             && (self.ios
                 || !super::ios::is_ios_only(id)
                 || super::finger_tap_rows::here(id, self.touch_screen))
-            && (self.searching()
+            && (self.listing()
                 || self.section == self.open
                 || (self.open == ESSENTIALS && !self.elsewhere(id)))
     }
@@ -962,7 +989,7 @@ impl Rows<'_> {
         // has none). Customized rows stay outside the fold so they remain easy to see and reset,
         // without masquerading as structural main rows (otherwise a section with no main rows
         // could hide later default rows after a customized row with no fold button to open them).
-        let structural_main = main_row(id) || (self.open == ESSENTIALS && !self.searching());
+        let structural_main = main_row(id) || (self.open == ESSENTIALS && !self.listing());
         let folded = !structural_main && !cfg!(target_os = "tvos") && !pinned;
         // A section without structural main rows here (Advanced on most computers) lists its rows
         // straight away.
@@ -972,7 +999,7 @@ impl Rows<'_> {
         } else if folded {
             self.folded += 1
         }
-        let browsing = !self.searching() && (self.section == self.open || self.open == ESSENTIALS);
+        let browsing = !self.listing() && (self.section == self.open || self.open == ESSENTIALS);
         if behind && !self.past_fold && browsing {
             // The rows it opens follow the main rows in the same card; the fold row ends it.
             self.fold_at = Some(at);
@@ -987,7 +1014,7 @@ impl Rows<'_> {
             self.also = answer.and_then(|answer| answer.hit.also);
             answer.is_some()
         } else {
-            browsing && !(behind && !self.more[at])
+            self.customized_only() || (browsing && !(behind && !self.more[at]))
         };
         if !visible {
             return false;
@@ -1417,6 +1444,7 @@ mod tests {
                 preview_override: None,
                 preview_matched: false,
                 open_previews: &mut open_previews,
+                customized: None,
             };
             // Three non-main rows: default, then customized (pinned), then default.
             assert!(!main_row("mcp_computer_use_enabled"));

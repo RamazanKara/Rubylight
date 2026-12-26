@@ -38,7 +38,7 @@ pub(super) fn draw_controller_section(
 ) {
     let tv = rows.tv;
     rows.section(ui, en("Controller"));
-    if open == en("Controller") && !rows.searching() {
+    if open == en("Controller") && !rows.listing() {
         if let Some(pad_key) = crate::ui::controller_studio::show(
             ui,
             s,

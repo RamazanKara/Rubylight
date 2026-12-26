@@ -200,6 +200,12 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
     void refreshState() {
         // Rules first: a setting that comes back shows the stored value.
         SharedPreferences prefs = getPreferenceManager().getSharedPreferences();
+        if (SettingsCustomized.showing((StreamSettings) getActivity())) {
+            // Which settings are listed follows the stored ones too.
+            searchSummariesStale = true;
+            filterPreferences();
+            return;
+        }
         applySettingRules(prefs);
         StreamSettingsSearchAndSummaries.updateValueSummaries(this, getPreferenceScreen());
         StreamSettingsSearchAndSummaries.showWhenReasons(this, prefs, getPreferenceScreen());
@@ -445,7 +451,9 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
     private void showGroups() {
         String section = StreamSettings.normalizeSection(getArguments() == null ? null : getArguments().getString(ARG_SECTION));
         PreferenceScreen screen = getPreferenceScreen();
-        if (section == null || screen == null || !((StreamSettings) getActivity()).searchQuery.isEmpty()) return;
+        // Customized settings holds rows of its own (SettingsCustomized.fill).
+        if (section == null || screen == null || SettingsCustomized.SECTION.equals(section)
+                || !((StreamSettings) getActivity()).searchQuery.isEmpty()) return;
         List<Preference> groups = new ArrayList<>();
         if (SettingsEssentials.SECTION.equals(section)) groups.addAll(essentialGroups());
         else for (String key : StreamSettings.SECTIONS.get(section)) groups.add(allPreferences.get(key));

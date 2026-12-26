@@ -2450,3 +2450,145 @@ fn work_shortcut_routing_row_appears_under_mouse_and_keyboard() {
         setting_keys(&f)
     );
 }
+
+/// "Customized only" on the page as it is: clicks its line under the search field.
+fn click_customized(f: &mut Frames) {
+    click_text(f, "Customized only");
+}
+
+/// The switch lists what was changed from its default, from every section and out of every fold,
+/// and nothing else. A row set back to its default stays until the switch is turned on again.
+#[test]
+fn customized_only_lists_the_changed_settings_of_every_section() {
+    for width in [1280.0, 800.0] {
+        let mut f = fresh_settings(width);
+        // Frame Warp sits behind its section's fold.
+        f.l.settings = Settings {
+            fps: 120,
+            frame_warp: true,
+            microphone: true,
+            ..Settings::default()
+        };
+        f.settle();
+        click_customized(&mut f);
+        assert_eq!(
+            setting_keys(&f),
+            ["fps", "frame_warp", "microphone"],
+            "at {width}"
+        );
+        assert!(
+            shows(&f, "Customized settings") && shows(&f, "Video") && shows(&f, "Audio"),
+            "at {width}: {:?}",
+            f.drawn
+        );
+        assert_eq!(fold_words(&f), None, "at {width}: the list has no fold");
+        let found = f.l.settings_view.found;
+        assert_eq!(found.iter().sum::<usize>(), 3, "at {width}: {found:?}");
+
+        // Reset leaves the row where it is: only turning the switch on again takes it out.
+        click_text(&mut f, "Reset");
+        assert_eq!(f.l.settings.fps, 0, "at {width}");
+        assert_eq!(setting_keys(&f), ["fps", "frame_warp", "microphone"]);
+        click_customized(&mut f);
+        assert!(!f.l.settings_view.customized_only && !shows(&f, "Customized settings"));
+        click_customized(&mut f);
+        assert_eq!(
+            setting_keys(&f),
+            ["frame_warp", "microphone"],
+            "at {width}"
+        );
+
+        // Escape turns it off and stays in Settings.
+        f.press(Key::Escape);
+        assert!(!f.l.settings_view.customized_only, "at {width}");
+        assert_eq!(f.l.screen, Screen::Settings, "at {width}");
+    }
+}
+
+/// With everything at its default the page says so, on the Controller section too, whose studio
+/// belongs to its own page.
+#[test]
+fn customized_only_says_when_nothing_is_changed() {
+    let mut f = settings_with(Settings::default());
+    f.l.settings_view.section = "Controller";
+    f.settle();
+    click_customized(&mut f);
+    assert!(setting_keys(&f).is_empty(), "{:?}", setting_keys(&f));
+    assert!(
+        shows(&f, "All settings are at their defaults")
+            && shows(&f, "Settings you change from their defaults appear here."),
+        "{:?}",
+        f.drawn
+    );
+    // A section's entry ends the list, as it ends a search.
+    click_text(&mut f, "Audio");
+    assert!(!f.l.settings_view.customized_only && f.l.settings_view.section == "Audio");
+    assert!(shows(&f, "Audio channels"), "{:?}", f.drawn);
+}
+
+/// A search looks only among the changed settings while the switch is on.
+#[test]
+fn customized_only_narrows_a_search() {
+    let mut f = settings_with(Settings {
+        microphone: true,
+        fps: 120,
+        ..Settings::default()
+    });
+    click_customized(&mut f);
+    f.l.settings_view.query = "microphone".into();
+    f.settle();
+    assert_eq!(setting_keys(&f), ["microphone"]);
+    f.l.settings_view.query = "resolution".into();
+    f.settle();
+    assert!(
+        shows(&f, "No settings match “resolution”"),
+        "{:?}",
+        f.drawn
+    );
+    // Escape clears the search first, then the switch.
+    f.press(Key::Escape);
+    assert!(f.l.settings_view.query.is_empty() && f.l.settings_view.customized_only);
+    assert_eq!(setting_keys(&f), ["fps", "microphone"]);
+    f.press(Key::Escape);
+    assert!(!f.l.settings_view.customized_only);
+}
+
+/// The Recommended choices write other sections' settings, so what they changed is listed there
+/// once; the choice itself is not listed beside it.
+#[test]
+fn customized_only_lists_what_recommended_changed_once() {
+    let mut f = settings_with(Settings {
+        hdr: true,
+        ..Settings::default()
+    });
+    f.l.settings_view.section = "Recommended";
+    f.settle();
+    click_customized(&mut f);
+    assert_eq!(setting_keys(&f), ["hdr"], "{:?}", f.drawn);
+}
+
+/// A PC's page lists what the PC sets, not what the main settings changed.
+#[test]
+fn customized_only_on_a_pc_lists_what_it_sets() {
+    let mut f = settings_with(Settings {
+        microphone: true,
+        ..Settings::default()
+    });
+    let pc = f.hosts.list[0].id;
+    f.l.open_host_settings(pc, &f.hosts.list[0]);
+    f.settle();
+    click_customized(&mut f);
+    assert!(setting_keys(&f).is_empty(), "{:?}", setting_keys(&f));
+    assert!(
+        shows(&f, "Settings you change here appear in this list."),
+        "{:?}",
+        f.drawn
+    );
+    // Another page starts without the switch.
+    f.hosts.list[0].record.settings = Some(serde_json::from_str(r#"{"fps":120}"#).unwrap());
+    f.l.open_host_settings(pc, &f.hosts.list[0]);
+    f.settle();
+    assert!(!f.l.settings_view.customized_only);
+    click_customized(&mut f);
+    assert_eq!(setting_keys(&f), ["fps"]);
+}

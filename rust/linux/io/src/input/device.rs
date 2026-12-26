@@ -2,7 +2,10 @@
 use super::{
     Key, Record,
     ei::Ei,
-    uinput::{Axis, Description, Device, EV_ABS, EV_KEY, EV_REL, Emit, Report, SYN, available},
+    typing::{LEVEL_KEYS, Text},
+    uinput::{
+        Axis, Description, Device, EV_ABS, EV_KEY, EV_REL, Emit, LED_CAPSL, Report, SYN, available,
+    },
     wayland::Virtual,
 };
 use anyhow::{Context, Result};
@@ -10,7 +13,10 @@ use rubylight_linux_desktop::{
     game_mode,
     gamescope::{self, Session},
 };
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{
+    Arc, Mutex, PoisonError, Weak,
+    atomic::{AtomicU8, Ordering},
+};
 
 const REL_X: u16 = 0;
 const REL_Y: u16 = 1;
@@ -19,8 +25,6 @@ const REL_WHEEL: u16 = 8;
 const REL_WHEEL_HI_RES: u16 = 11;
 const REL_HWHEEL_HI_RES: u16 = 12;
 const BTN_LEFT: u16 = 0x110;
-const KEY_LEFTSHIFT: u16 = 42;
-const KEY_LEFTCTRL: u16 = 29;
 
 enum Backend {
     Uinput {
@@ -37,8 +41,9 @@ pub(super) struct Devices {
     backend: Backend,
     /// Scroll not yet a whole notch, vertical and horizontal, for `REL_WHEEL`.
     notches: Mutex<[i32; 2]>,
-    /// The first half of a surrogate pair.
-    surrogate: Mutex<Option<u16>>,
+    text: Mutex<Text>,
+    /// The keys of [`LEVEL_KEYS`] that a client holds.
+    held: AtomicU8,
 }
 /// Keeps the shared devices plugged.
 pub(super) struct Lease(Arc<Devices>);
@@ -112,6 +117,8 @@ fn uinput_devices() -> Result<Backend> {
         name: "Rubylight Keyboard",
         // Every key below the buttons, and the few media keys above them.
         keys: &mut (1u16..=0xf8).chain(0x160..=0x1bd).chain(0x1d0..=0x1df),
+        // The desktop tells every keyboard with this light when Caps Lock is on.
+        leds: &[LED_CAPSL],
         ..plain
     })?;
     let mouse = Device::create(Description {
@@ -238,39 +245,13 @@ fn scan_evdev(scan: u16, extended: bool) -> Option<u16> {
     })
 }
 
-/// The US key and shift state that types an ASCII character.
-fn ascii_key(c: char) -> Option<(u16, bool)> {
-    const ROWS: [(&str, &str, u16); 4] = [
-        ("`", "~", 41),
-        ("1234567890-=", "!@#$%^&*()_+", 2),
-        ("qwertyuiop[]", "QWERTYUIOP{}", 16),
-        ("asdfghjkl;'", "ASDFGHJKL:\"", 30),
-    ];
-    let find = |(plain, shifted, first): (&str, &str, u16)| {
-        plain
-            .find(c)
-            .map(|at| (first + at as u16, false))
-            .or_else(|| shifted.find(c).map(|at| (first + at as u16, true)))
-    };
-    match c {
-        '\n' | '\r' => Some((28, false)),
-        '\t' => Some((15, false)),
-        ' ' => Some((57, false)),
-        '\\' => Some((43, false)),
-        '|' => Some((43, true)),
-        _ => ROWS
-            .into_iter()
-            .find_map(find)
-            .or_else(|| find(("zxcvbnm,./", "ZXCVBNM<>?", 44))),
-    }
-}
-
 impl Devices {
     fn new(backend: Backend) -> Self {
         Self {
             backend,
             notches: Mutex::default(),
-            surrogate: Mutex::default(),
+            text: Mutex::default(),
+            held: AtomicU8::new(0),
         }
     }
 
@@ -291,7 +272,7 @@ impl Devices {
                 if let &[(code, down)] = events {
                     return keyboard.emit(&[Emit(EV_KEY, code, i32::from(down)), SYN]);
                 }
-                // A Unicode scalar takes at most 20 transitions. Each key gets a SYN.
+                // Most characters fit in one write. Each key gets a SYN.
                 let mut report = [[SYN; 2]; 20];
                 for chunk in events.chunks(report.len()) {
                     for (pair, &(code, down)) in report.iter_mut().zip(chunk) {
@@ -308,57 +289,28 @@ impl Devices {
                 .keys(events),
         }
     }
-    /// Types a character: with its US key, or as Ctrl+Shift+U and its number, the way GTK, Qt
-    /// with IBus and Chromium take any other one from a keyboard.
-    fn type_character(&self, c: char) -> Result<()> {
-        let mut events = smallvec::SmallVec::<[(u16, bool); 24]>::new();
-        if let Some((key, shift)) = ascii_key(c) {
-            if shift {
-                events.push((KEY_LEFTSHIFT, true));
-            }
-            events.extend([(key, true), (key, false)]);
-            if shift {
-                events.push((KEY_LEFTSHIFT, false));
-            }
-        } else {
-            let held = [KEY_LEFTCTRL, KEY_LEFTSHIFT];
-            events.extend(held.map(|key| (key, true)));
-            events.extend([(22, true), (22, false)]);
-            events.extend(held.map(|key| (key, false)));
-            let value = u32::from(c);
-            for shift in (0..=value.max(1).ilog2() / 4).rev() {
-                let digit = ((value >> (shift * 4)) & 15) as u8;
-                let vk = if digit < 10 {
-                    b'0' + digit
-                } else {
-                    b'A' + digit - 10
-                };
-                let key = u16::from(crate::keylayout::SCANCODES[usize::from(vk)]);
-                events.extend([(key, true), (key, false)]);
-            }
-            events.extend([(57, true), (57, false)]);
+    /// Types the character that `unit` completes.
+    fn unicode(&self, unit: u16) -> Result<()> {
+        let mut text = self.text.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(c) = text.character(unit) else {
+            return Ok(());
+        };
+        let keyboard = match &self.backend {
+            Backend::Uinput { keyboard, .. } => Some(keyboard),
+            _ => None,
+        };
+        text.follow(keyboard);
+        let Some(events) = text.events(c, self.held.load(Ordering::Relaxed)) else {
+            return Ok(());
+        };
+        if let Some(typed) = text.own(&events) {
+            return typed;
+        }
+        if keyboard.is_some() {
+            // Each press and each release is a report of its own.
+            text.make_room(events.len() * 2);
         }
         self.keys(&events)
-    }
-    fn unicode(&self, unit: u16) -> Result<()> {
-        let mut surrogate = self
-            .surrogate
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if (0xd800..0xdc00).contains(&unit) {
-            *surrogate = Some(unit);
-            return Ok(());
-        }
-        let units = [surrogate.take().unwrap_or(unit), unit];
-        let units = if units[0] == unit {
-            &units[1..]
-        } else {
-            &units[..]
-        };
-        for c in char::decode_utf16(units.iter().copied()).flatten() {
-            self.type_character(c)?;
-        }
-        Ok(())
     }
     fn emit(&self, input: Record, out: &mut Report) -> Result<()> {
         match input {
@@ -370,6 +322,13 @@ impl Devices {
                 let code =
                     evdev_key(code, extended).context("the client key has no Linux mapping")?;
                 self.keys(&[(code, down)])?;
+                if let Some(bit) = LEVEL_KEYS.iter().position(|key| *key == code) {
+                    if down {
+                        self.held.fetch_or(1 << bit, Ordering::Relaxed);
+                    } else {
+                        self.held.fetch_and(!(1 << bit), Ordering::Relaxed);
+                    }
+                }
             }
             Record::Unicode { unit, down } => {
                 if down {
@@ -547,6 +506,59 @@ mod tests {
         assert!(result.is_err());
     }
 
+    /// A client on a PC with a German keyboard sends a long text at once, with a key in between.
+    #[test]
+    fn long_text_keeps_its_letters_and_its_order_on_the_desktops_layout() {
+        let Some(text) = Text::on("de", "") else {
+            return;
+        };
+        let (keyboard, recorded) = Device::recording();
+        let sink = || Device::test_file(tempfile::tempfile().unwrap());
+        let devices = Devices::new(Backend::Uinput {
+            keyboard,
+            mouse: sink(),
+            tablet: sink(),
+        });
+        *devices.text.lock().unwrap() = text;
+        let sentence = "Zwölf Boxkämpfer jagen Viktor quer über den Sylter Deich: yz@{[]}~^! ";
+        let units = |down| {
+            let unit = move |unit| Record::Unicode { unit, down };
+            sentence.encode_utf16().map(unit)
+        };
+        let mut records: Vec<_> = units(true)
+            .zip(units(false))
+            .flat_map(<[_; 2]>::from)
+            .collect();
+        records.extend([
+            Record::virtual_key(0x08, true),
+            Record::virtual_key(0x08, false),
+        ]);
+        let started = std::time::Instant::now();
+        assert!(devices.inject(&records).1.is_ok());
+        let took = started.elapsed();
+        let written = recorded.events();
+        let keys: Vec<_> = written
+            .iter()
+            .filter(|event| event.0 == EV_KEY)
+            .map(|event| (event.1, event.2 != 0))
+            .collect();
+        assert_eq!(
+            written.len(),
+            keys.len() * 2,
+            "each key has a report of its own"
+        );
+        assert_eq!(keys[keys.len() - 2..], [(14, true), (14, false)]);
+        let (shown, held) = devices
+            .text
+            .lock()
+            .unwrap()
+            .shown(&keys[..keys.len() - 2], vec![]);
+        assert_eq!((shown.as_str(), held), (sentence, vec![]));
+        // The kernel holds 64 events for the desktop and drops them all when one more comes.
+        let least = std::time::Duration::from_millis(4) * (written.len() as u32 / 64);
+        assert!(took >= least, "{} events in {took:?}", written.len());
+    }
+
     fn scan(code: u16, extended: bool) -> Option<u16> {
         evdev_key(Key::Scan(code), extended)
     }
@@ -562,16 +574,5 @@ mod tests {
         assert_eq!(scan(0x1c, true), Some(96));
         assert_eq!(scan(0x64, false), Some(183));
         assert_eq!(scan(0x76, false), Some(194));
-    }
-    #[test]
-    fn ascii_has_us_keys() {
-        assert_eq!(ascii_key('a'), Some((30, false)));
-        assert_eq!(ascii_key('A'), Some((30, true)));
-        assert_eq!(ascii_key('?'), Some((53, true)));
-        assert_eq!(ascii_key('='), Some((13, false)));
-        assert_eq!(ascii_key('é'), None);
-        for c in ' '..='~' {
-            assert!(ascii_key(c).is_some(), "{c:?} has no key");
-        }
     }
 }

@@ -7,7 +7,7 @@ use rubylight_linux_desktop::{
         Connection, Dispatch, EventQueue, QueueHandle, delegate_noop,
         globals::{GlobalListContents, registry_queue_init},
         protocol::{
-            wl_keyboard::KeymapFormat,
+            wl_keyboard::{self, KeymapFormat, WlKeyboard},
             wl_pointer::{Axis, AxisSource, ButtonState},
             wl_registry::{self, WlRegistry},
             wl_seat::WlSeat,
@@ -80,7 +80,7 @@ pub(super) struct Virtual {
     keyboard: ZwpVirtualKeyboardV1,
     held: Mutex<Held>,
     started: Instant,
-    _queue: Mutex<EventQueue<State>>,
+    queue: Mutex<EventQueue<State>>,
 }
 impl Virtual {
     pub(super) fn open() -> Result<Self> {
@@ -123,7 +123,7 @@ impl Virtual {
                 num: false,
             }),
             started: Instant::now(),
-            _queue: Mutex::new(queue),
+            queue: Mutex::new(queue),
         })
     }
     fn time(&self) -> u32 {
@@ -209,10 +209,67 @@ impl Virtual {
         self.send()
     }
 }
+impl Virtual {
+    /// Types and waits until the compositor has read it: what follows may come from another
+    /// device, which it reads by itself.
+    pub(super) fn text(&self, events: &[(u16, bool)]) -> Result<()> {
+        self.keys(events)?;
+        let mut queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
+        queue
+            .roundtrip(&mut State)
+            .context("the compositor's connection for input ended")?;
+        Ok(())
+    }
+}
 impl Drop for Virtual {
     fn drop(&mut self) {
         self.pointer.destroy();
         self.keyboard.destroy();
         let _ = self.connection.flush();
     }
+}
+
+/// The keymap a compositor gives its programs.
+struct Keyboard(Option<(std::os::fd::OwnedFd, u32)>);
+impl Dispatch<WlRegistry, GlobalListContents> for Keyboard {
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+delegate_noop!(Keyboard: ignore WlSeat);
+impl Dispatch<WlKeyboard, ()> for Keyboard {
+    fn event(
+        keyboard: &mut Self,
+        _: &WlKeyboard,
+        event: wl_keyboard::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_keyboard::Event::Keymap { fd, size, .. } = event {
+            keyboard.0 = Some((fd, size));
+        }
+    }
+}
+/// The keymap of the desktop's keyboard. Its layouts are all in it, not the one in use.
+pub(super) fn keymap() -> Result<Vec<u8>> {
+    use std::os::unix::fs::FileExt;
+    let connection = rubylight_linux_desktop::connect()?;
+    let (globals, mut queue) = registry_queue_init::<Keyboard>(&connection)?;
+    let handle = queue.handle();
+    let seat: WlSeat = globals.bind(&handle, 1..=1, ()).context("no seat")?;
+    seat.get_keyboard(&handle, ());
+    let mut keyboard = Keyboard(None);
+    queue.roundtrip(&mut keyboard)?;
+    let (fd, size) = keyboard.0.context("the compositor gave no keymap")?;
+    anyhow::ensure!(size <= 1 << 20, "the compositor's keymap is too large");
+    let mut keymap = vec![0; size as usize];
+    std::fs::File::from(fd).read_exact_at(&mut keymap, 0)?;
+    Ok(keymap)
 }

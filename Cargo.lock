@@ -3602,6 +3602,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
+ "unicode-normalization",
  "uuid",
  "x11rb",
  "zbus",

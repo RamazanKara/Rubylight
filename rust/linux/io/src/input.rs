@@ -21,6 +21,7 @@ mod gamepad_signal;
 mod gamepads;
 mod mouse_removal;
 mod touch_pen;
+mod typing;
 mod uinput;
 mod usbip_pad;
 mod vgamepad;

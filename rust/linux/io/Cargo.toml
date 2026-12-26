@@ -26,7 +26,7 @@ rubylight-linux-desktop = { path = "../desktop" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rubylight-transport = { path = "../../transport" }
-x11rb = { version = "0.13", features = ["xtest", "res"] }
+x11rb = { version = "0.13", features = ["xtest", "res", "xkb"] }
 rustix = { version = "1", features = ["event", "net", "stdio", "process", "fs", "time"] }
 uuid = { version = "1.18", features = ["v4"] }
 sdl3-sys = { version = "0.7", default-features = false, features = ["no-link"] }
@@ -36,6 +36,7 @@ async-channel = "2"
 async-io = "2"
 futures-lite = "2"
 smallvec = "1"
+unicode-normalization = "0.1"
 rusqlite = { version = "0.37", features = ["hooks", "limits"] }
 serde_yaml_ng = "0.10"
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }

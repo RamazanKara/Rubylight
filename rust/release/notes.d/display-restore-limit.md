@@ -1,0 +1,1 @@
+- The console now flags a display restore delay longer than 30 days before saving. Previously the host silently shortened it.

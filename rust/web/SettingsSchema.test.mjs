@@ -589,6 +589,8 @@ test('integer tuning steps reject fractions without forcing multiples of the arr
     const setting = settings.get(key);
     assert.equal(numberError(setting, '501.5'), 'Enter a whole number.', key);
     assert.equal(numberError(setting, '501'), '', key);
+    assert.equal(numberError(setting, '2592000000'), '', key);
+    assert.notEqual(numberError(setting, '2592000001'), '', key);
   }
   for (const [key, value] of [
     ['key_repeat_frequency', '24.9'],

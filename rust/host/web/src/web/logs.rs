@@ -37,8 +37,17 @@ pub(super) fn handle(
 pub(super) async fn export_crash(h: &Shared, include_dump: bool) -> Response {
     let h = h.clone();
     let result = tokio::task::spawn_blocking(move || -> anyhow::Result<std::fs::File> {
+        #[cfg(windows)]
         use butterpollo_win_io::os::fs::OpenOptionsExt;
         let path = butterpollo_stream::maintenance::bundle(&h, include_dump)?;
+        // Linux keeps the open file readable after unlink, including during a slow download.
+        #[cfg(target_os = "linux")]
+        {
+            let file = std::fs::File::open(&path);
+            std::fs::remove_file(path)?;
+            file
+        }
+        #[cfg(windows)]
         match std::fs::OpenOptions::new()
             .access_mode(0x80000000 | 0x00010000)
             .share_mode(1 | 4)
@@ -231,6 +240,29 @@ pub(super) fn export(h: &Shared, path: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::analyze_file;
+
+    #[tokio::test]
+    async fn support_download_leaves_no_archive_even_if_cancelled() {
+        let f = butterpollo_stream::state::test_support::Fixture::new();
+        for cancel in [false, true] {
+            let response = super::export_crash(&f.host, false).await;
+            assert_eq!(response.status(), axum::http::StatusCode::OK);
+            if cancel {
+                drop(response);
+            } else {
+                let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                    .await
+                    .unwrap();
+                assert!(body.starts_with(b"PK"));
+            }
+            assert_eq!(
+                std::fs::read_dir(f.host.directory.join("support"))
+                    .unwrap()
+                    .count(),
+                0
+            );
+        }
+    }
 
     #[test]
     fn only_an_explicit_request_includes_the_crash_memory_dump() {

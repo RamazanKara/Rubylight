@@ -1,0 +1,1 @@
+- **Linux support downloads.** Downloading a support bundle or cancelling the download no longer leaves a copy on the host until its next restart.

@@ -191,11 +191,23 @@ export const features: Feature[] = [
     area: 'picture',
     name: { en: '60 fps, smoother on 120 Hz', de: '60 fps, flüssiger auf 120 Hz' },
     text: {
-      en: 'Nightjar predicts how the picture moves on and fills your screen’s spare refreshes with it. It works with every game and never waits for the next picture.',
-      de: 'Nightjar sagt voraus, wie sich das Bild weiterbewegt, und füllt damit die freien Bildwechsel deines Bildschirms. Das geht mit jedem Spiel und wartet nie auf das nächste Bild.',
+      en: 'Turn on frame generation in Nightjar to fill the gaps between pictures. It uses more battery and can make mistakes in fast scenes. Your controls respond just as before.',
+      de: 'Schalte die Zwischenbilder in Nightjar ein, damit Bewegungen flüssiger wirken. Das kostet Akku und kann in schnellen Szenen Bildfehler zeigen. Die Steuerung reagiert wie zuvor.',
     },
     on: [...both, 'ios', 'appletv'],
     guide: 'nightjar/video-and-latency/#frame-generation-on-this-device',
+    since: '8.1',
+  },
+  {
+    id: 'browser-sharpening',
+    area: 'picture',
+    name: { en: 'Sharper picture in the browser', de: 'Schärferes Bild im Browser' },
+    text: {
+      en: 'Playing a 1080p stream on a 4K screen? In browsers with WebGPU, turn on sharpening in the stream menu to bring out fine detail. Guests can switch it on in their bar too.',
+      de: 'Du spielst in 1080p auf einem 4K-Bildschirm? In Browsern mit WebGPU kannst du im Stream-Menü feine Details nachschärfen. Gäste können das auch in ihrer Leiste einschalten.',
+    },
+    on: ['browser'],
+    guide: 'webrtc/#sharper-picture',
     since: '8.1',
   },
   {
@@ -353,8 +365,8 @@ export const features: Feature[] = [
     area: 'picture',
     name: { en: 'PyroWave, quick on a Mac', de: 'PyroWave, flott auf dem Mac' },
     text: {
-      en: 'On Apple silicon, the graphics chip now opens the pictures. On an M6 at 4K and 120 fps, a picture was on its way to the screen after 8 ms instead of 29.',
-      de: 'Auf Macs mit Apple-Chip öffnet jetzt der Grafikchip die Bilder. Auf einem M6 mit 4K und 120 fps war ein Bild nach 8 statt 29 ms auf dem Weg zum Bildschirm.',
+      en: 'On Macs with Apple silicon, the graphics chip decodes PyroWave so pictures reach the screen sooner.',
+      de: 'Auf Macs mit Apple-Chip decodiert der Grafikchip PyroWave, damit die Bilder früher auf dem Bildschirm ankommen.',
     },
     on: ['mac'],
     guide: 'nightjar/desktop/#macos',
@@ -1456,6 +1468,18 @@ export const features: Feature[] = [
     on: both,
     guide: 'linux/#work',
     pc: 'linux',
+    since: '8.1',
+  },
+  {
+    id: 'work-resolution',
+    area: 'work',
+    name: { en: 'Work at up to 4K and 120 fps', de: 'Arbeiten mit bis zu 4K und 120 fps' },
+    text: {
+      en: 'On Windows and Linux, Work starts at 1080p and 60 fps. Choose a size or let Work match your screen when the windows fit. Slower PCs may send fewer pictures.',
+      de: 'Unter Windows und Linux startet Work mit 1080p und 60 fps. Wähle die Größe selbst oder lass Work sie an den Bildschirm anpassen, wenn alles passt. Langsamere PCs senden weniger Bilder.',
+    },
+    on: both,
+    guide: 'workstation-mode/',
     since: '8.1',
   },
   {

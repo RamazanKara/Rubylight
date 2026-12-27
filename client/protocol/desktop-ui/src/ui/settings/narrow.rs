@@ -92,6 +92,18 @@ impl Launcher {
         ui.add_space(space::S);
     }
 
+    /// Whether a section's page stands in place of the list, which is then the page above it.
+    pub(in crate::ui) fn section_over_list(&self) -> bool {
+        matches!(
+            self.screen,
+            Screen::Settings
+                | Screen::HostSettings(_)
+                | Screen::AppSettings(_)
+                | Screen::ProfileSettings(_)
+        ) && self.settings_view.stacked
+            && self.settings_view.page_open
+    }
+
     /// Back to the list, on the entry of the section it leaves.
     pub(super) fn leave_section(&mut self) {
         let view = &mut self.settings_view;

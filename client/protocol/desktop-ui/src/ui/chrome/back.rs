@@ -58,7 +58,9 @@ impl Launcher {
     pub(in crate::ui) fn swipe_back(&mut self, ctx: &egui::Context, covered: bool) {
         const EDGE: f32 = 24.0;
         const FAR: f32 = 60.0;
-        if !self.ios || covered || !matches!(self.dialog, Dialog::None) || !self.has_back(ctx) {
+        let section = self.section_over_list();
+        let leads_back = section || self.has_back(ctx);
+        if !self.ios || covered || !matches!(self.dialog, Dialog::None) || !leads_back {
             self.edge_finger = None;
             return;
         }
@@ -85,7 +87,12 @@ impl Launcher {
                 egui::TouchPhase::End => {
                     self.edge_finger = None;
                     if moved.x >= FAR && moved.x > 2.0 * moved.y.abs() {
-                        self.back_pressed = true;
+                        // A section of the settings goes back to their list, as its own button does.
+                        if section {
+                            self.escape_search();
+                        } else {
+                            self.back_pressed = true;
+                        }
                     }
                 }
                 egui::TouchPhase::Cancel => self.edge_finger = None,

@@ -169,6 +169,32 @@ fn only_a_swipe_from_the_left_edge_goes_back() {
     assert_eq!(f.l.screen, Screen::Home);
 }
 
+/// In a section of the settings the swipe goes to their list, and from a PC's list on to the page before.
+#[test]
+fn a_swipe_in_a_settings_section_goes_back_to_the_list() {
+    let (mut f, _) = phone_scrolled(false);
+    let host = f.hosts.list[0].id;
+    let (from, to) = (pos2(4.0, 500.0), pos2(200.0, 500.0));
+    for screen in [Screen::Settings, Screen::HostSettings(host)] {
+        f.l.go(Screen::Home);
+        f.settle();
+        f.l.go(screen);
+        f.settle();
+        f.l.settings_view.page_open = true;
+        f.settle();
+        assert!(f.l.section_over_list(), "{screen:?}");
+        swipe(&mut f, from, to);
+        assert_eq!(f.l.screen, screen);
+        assert!(!f.l.settings_view.page_open, "{screen:?}: the list");
+        swipe(&mut f, from, to);
+        let then = match screen {
+            Screen::Settings => Screen::Settings,
+            _ => Screen::Home,
+        };
+        assert_eq!(f.l.screen, then, "from the list");
+    }
+}
+
 /// Covers arriving change nothing's place: a cover's slot is the same with art, without, and while
 /// it is on its way.
 #[test]

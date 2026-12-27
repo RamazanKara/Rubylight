@@ -51,7 +51,7 @@ fn quick(f: &mut Frames, events: Vec<egui::Event>) {
     f.frame(events);
 }
 
-/// Flicks the page up. On Home the finger starts on a heading: a row of covers would take it.
+/// Flicks the page up.
 fn flick(f: &mut Frames) {
     let from = if f.l.screen == Screen::Home {
         let heading = f.placed.iter().find(|(t, _, _)| t == "EA");
@@ -146,5 +146,66 @@ fn the_tab_bar_takes_a_tap_while_the_page_coasts() {
         .expect("Games in the bar");
     tap(&mut f, home);
     f.settle();
+    assert_eq!(f.l.screen, Screen::Home);
+}
+
+/// Moves a finger that came down at `from` through `by`, without lifting it.
+fn drag(f: &mut Frames, from: Pos2, by: &[Vec2]) {
+    quick(f, finger(from, true));
+    for by in by {
+        quick(f, vec![egui::Event::PointerMoved(from + *by)]);
+    }
+    quick(f, Vec::new());
+}
+
+/// A cover in EA's row, and a place on it.
+fn cover_in_a_row(f: &Frames) -> (String, Pos2) {
+    let screen = f.ctx.content_rect();
+    let found = f
+        .placed
+        .iter()
+        .find(|(t, r, _)| t.starts_with("Game 5") && screen.contains(r.center() - vec2(0.0, 60.0)));
+    let (name, rect, _) = found.expect("a cover in the row");
+    (name.clone(), rect.center() - vec2(0.0, 60.0))
+}
+
+fn left_of(f: &Frames, name: &str) -> f32 {
+    let found = f.placed.iter().find(|(t, _, _)| t == name);
+    found.expect("the cover").1.left()
+}
+
+#[test]
+fn a_swipe_up_that_starts_on_a_row_of_covers_scrolls_the_page() {
+    let mut f = phone(false);
+    let (name, at) = cover_in_a_row(&f);
+    let left = left_of(&f, &name);
+    let up = [20.0, 60.0, 110.0, 170.0].map(|y| vec2(3.0, -y));
+    drag(&mut f, at, &up);
+    let held = f.l.page_scrolled;
+    assert!(held > 100.0, "the page follows the finger: {held}");
+    assert!((left_of(&f, &name) - left).abs() < 4.0, "the row stays");
+    quick(
+        &mut f,
+        vec![egui::Event::PointerMoved(at - vec2(0.0, 240.0))],
+    );
+    quick(&mut f, finger(at - vec2(0.0, 300.0), false));
+    f.settle();
+    assert!(f.l.page_scrolled > held + 100.0, "and coasts on");
+    assert_eq!(f.l.screen, Screen::Home);
+}
+
+/// Once it goes sideways it stays with the row, however it moves on.
+#[test]
+fn a_swipe_along_a_row_of_covers_scrolls_only_the_row() {
+    let mut f = phone(false);
+    let (name, at) = cover_in_a_row(&f);
+    let left = left_of(&f, &name);
+    let along = [vec2(-20.0, -3.0), vec2(-50.0, -20.0), vec2(-60.0, -90.0)];
+    drag(&mut f, at, &along);
+    assert!(left_of(&f, &name) < left - 40.0, "the row follows");
+    assert!(f.l.page_scrolled.abs() < 1.0, "the page stays");
+    quick(&mut f, finger(at + vec2(-60.0, -90.0), false));
+    f.settle();
+    assert!(f.l.page_scrolled.abs() < 1.0, "the page stays");
     assert_eq!(f.l.screen, Screen::Home);
 }

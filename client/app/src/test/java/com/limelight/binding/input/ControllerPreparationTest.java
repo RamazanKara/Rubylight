@@ -1166,9 +1166,9 @@ public class ControllerPreparationTest {
                     for (boolean known : new boolean[] {false, true}) {
                         if (known) handler.setMapScope(game);
                         for (int scan : new int[] {rightScan, leftScan}) {
-                            assertTrue(handler.handleButtonDown(paddle(KeyEvent.ACTION_DOWN, time, scan)));
+                            assertTrue(handler.handleButtonDown(paddle(KeyEvent.ACTION_DOWN, time, time, scan)));
                             assertEquals("input 0 " + (!known ? x : scan == rightScan ? b : y), lastEvent(bluetooth));
-                            assertTrue(handler.handleButtonUp(paddle(KeyEvent.ACTION_UP, time + 200, scan)));
+                            assertTrue(handler.handleButtonUp(paddle(KeyEvent.ACTION_UP, time, time + 200, scan)));
                             time += 1000;
                         }
                     }
@@ -1185,8 +1185,8 @@ public class ControllerPreparationTest {
         return connection.events.get(connection.events.size() - 1);
     }
 
-    private static KeyEvent paddle(int action, long time, int scanCode) {
-        KeyEvent event = new KeyEvent(time, time, action, KeyEvent.KEYCODE_UNKNOWN, 0, 0, 5, scanCode, 0,
+    private static KeyEvent paddle(int action, long downTime, long time, int scanCode) {
+        KeyEvent event = new KeyEvent(downTime, time, action, KeyEvent.KEYCODE_UNKNOWN, 0, 0, 5, scanCode, 0,
                 InputDevice.SOURCE_GAMEPAD);
         org.robolectric.Shadows.shadowOf(event).setDevice(InputDevice.getDevice(5));
         return event;

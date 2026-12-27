@@ -320,6 +320,15 @@ impl App {
         ios_bridge::hold_full_rate(streaming || moving);
     }
 
+    /// In a stream iOS wants a swipe from the screen's edge twice before it leaves the app, so that a
+    /// finger in the game does not. In the launcher the first swipe up goes to the Home Screen.
+    #[cfg(target_os = "ios")]
+    pub(crate) fn hold_edge_swipes(&self) {
+        let hold = if self.streaming.is_some() { c"2" } else { c"0" };
+        // SDL asks iOS again only when the value changes.
+        sdl::set_hint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, hold);
+    }
+
     /// Asks iOS for a connected monitor while a stream starts (`Streaming::follow_monitor` does while
     /// one runs), and gives it back after: iOS mirrors the device then, launcher and all.
     #[cfg(target_os = "ios")]

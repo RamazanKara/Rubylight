@@ -591,6 +591,7 @@ mod ios_main {
         {
             app.phone_step();
             app.pace_display();
+            app.hold_edge_swipes();
             app.follow_monitor_want();
             let window = app.window;
             app.gui.follow_screen_reader(window);

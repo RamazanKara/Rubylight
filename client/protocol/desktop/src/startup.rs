@@ -957,7 +957,8 @@ pub(crate) fn init_sdl() -> Result<(), String> {
     sdl::set_hint(SDL_HINT_TRACKPAD_IS_TOUCH_ONLY, c"1");
     #[cfg(any(target_os = "ios", target_os = "tvos"))]
     {
-        sdl::set_hint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, c"2");
+        // A stream holds back the swipes from the screen's edges (`App::hold_edge_swipes`).
+        sdl::set_hint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, c"0");
         sdl::set_hint(SDL_HINT_ORIENTATIONS, ios_bridge::ANY_ORIENTATION);
         sdl::set_hint(SDL_HINT_RETURN_KEY_HIDES_IME, c"1");
         ios_bridge::start_network_monitor();

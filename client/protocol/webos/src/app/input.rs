@@ -510,6 +510,19 @@ impl<'a> App<'a> {
                         let _ = q.send_keyboard(0x8000 | vk, down, modifiers, 0);
                     });
                 }
+                StreamKey::Mouse(button) => {
+                    // A press that opened in Nightjar's own screens has no release for the PC.
+                    let changed = if down {
+                        self.held_mouse_buttons.insert(button)
+                    } else {
+                        self.held_mouse_buttons.remove(&button)
+                    };
+                    if changed {
+                        self.with_input(|q| {
+                            let _ = q.send_mouse_button(button, down);
+                        });
+                    }
+                }
                 StreamKey::CloseKeyboard => self.close_stream_keyboard(),
                 StreamKey::OpenMenu => self.open_menu(),
                 StreamKey::Nothing => {}

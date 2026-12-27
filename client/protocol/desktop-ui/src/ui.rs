@@ -236,6 +236,11 @@ pub struct Launcher {
     pub game_info_keys: nightjar_policy::game_info::job::Keys,
     /// The item to focus when the screen is drawn again after Back.
     restore_key: Option<String>,
+    /// The item pressed this frame. A finger or the mouse moves no focus, so what it opens has Back
+    /// return here and not to the item that last had it.
+    pressed_key: Option<String>,
+    /// The finger that came down at the window's left edge, and where: moved in from there it goes back.
+    edge_finger: Option<(egui::TouchId, Pos2)>,
     /// The cards a menu's Hide can take off this frame's screen, in the order drawn, with their game.
     cards: Vec<(String, String)>,
     /// Some PC has games to show, so Home has something on it: a native library, or the app list
@@ -509,6 +514,8 @@ impl Launcher {
             tools_below: false,
             game_info_keys: Default::default(),
             restore_key: None,
+            pressed_key: None,
+            edge_finger: None,
             cards: Vec::new(),
             home_ready: false,
             no_pcs: false,
@@ -816,6 +823,7 @@ impl Launcher {
         );
         let ui = &mut child;
         self.cards.clear();
+        self.pressed_key = None;
         let blocked = self.centered_dialog()
             || numpad_open
             || view.connecting.is_some()
@@ -828,6 +836,10 @@ impl Launcher {
         // What stands over the page dims all of it once: it does not fade as switched off besides.
         cover_page(&ctx, blocked);
         self.top_bar(ui, &view, logo, blocked, &mut commands);
+        self.swipe_back(
+            &ctx,
+            blocked || menu_open || popover_open || work_dialog_open,
+        );
         self.settle_play(&ctx, &view, &sources, &mut commands);
         // Every page scrolls whole beneath the bar, so whatever is revealed rests below it.
         self.scroll_inset = frame::bar_end(&ctx) + space::S;

@@ -60,6 +60,115 @@ fn back_from_a_game_restores_the_focus_on_home() {
     assert_eq!(f.ctx.memory(|m| m.focused()), Some(shelf));
 }
 
+/// A phone's Home or All games, scrolled down with nothing but a pointer, and a cover that shows whole there.
+fn phone_scrolled(all_games: bool) -> (Frames, Rect) {
+    let mut f = if all_games {
+        home_with_games(40)
+    } else {
+        let stores = ["steam", "epic", "gog", "xbox", "ubisoft", "ea"];
+        let names: Vec<(String, &str)> = (0..24)
+            .map(|n| (format!("Game {n:02}"), stores[n / 4]))
+            .collect();
+        let games: Vec<_> = names.iter().map(|(n, s)| (n.as_str(), *s, true)).collect();
+        home_with_stores(&games)
+    };
+    f.l.ios = true;
+    f.size = vec2(390.0, 844.0);
+    f.settle();
+    if all_games {
+        f.l.open(Screen::AllGames);
+        f.settle();
+    }
+    f.scroll_to_end();
+    assert!(f.l.page_scrolled > 400.0, "{}", f.l.page_scrolled);
+    let clear = frame::bar_end(&f.ctx) + 260.0..=frame::page_rect(&f.ctx).bottom() - 60.0;
+    let name = f
+        .placed
+        .iter()
+        .find(|(t, r, _)| t.starts_with("Game ") && clear.contains(&r.center().y))
+        .map(|p| p.1)
+        .expect("a cover");
+    (f, name)
+}
+
+fn touch(finger: u64, phase: egui::TouchPhase, pos: Pos2) -> egui::Event {
+    egui::Event::Touch {
+        device_id: egui::TouchDeviceId(0),
+        id: egui::TouchId(finger),
+        phase,
+        pos,
+        force: None,
+    }
+}
+
+/// One finger from `from` to `to` in a few steps.
+fn swipe(f: &mut Frames, from: Pos2, to: Pos2) {
+    f.frame(vec![touch(1, egui::TouchPhase::Start, from)]);
+    for step in 1..=4 {
+        let at = from.lerp(to, step as f32 / 4.0);
+        f.frame(vec![touch(1, egui::TouchPhase::Move, at)]);
+    }
+    f.frame(vec![touch(1, egui::TouchPhase::End, to)]);
+    f.settle();
+}
+
+/// A tap moves no focus, which stays on the stage at the top: Back still returns to the cover tapped,
+/// with the page where it was.
+#[test]
+fn back_from_a_tapped_game_leaves_the_page_where_it_was() {
+    for (all_games, swiped) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (mut f, cover) = phone_scrolled(all_games);
+        let page = f.l.screen;
+        let was = f.l.page_scrolled;
+        f.click_at(cover.center(), egui::PointerButton::Primary);
+        assert!(matches!(f.l.screen, Screen::Game { .. }));
+        if swiped {
+            swipe(&mut f, pos2(4.0, 500.0), pos2(200.0, 520.0));
+        } else {
+            let back = back_rect(&f).expect("Back").center();
+            f.click_at(back, egui::PointerButton::Primary);
+        }
+        for _ in 0..10 {
+            f.settle();
+        }
+        assert_eq!(f.l.screen, page, "swiped {swiped}");
+        assert!(
+            (f.l.page_scrolled - was).abs() < 1.0,
+            "{page:?}, swiped {swiped}: {was} to {}",
+            f.l.page_scrolled
+        );
+    }
+}
+
+/// Only a swipe in from the left edge goes back, and only on an iPhone or iPad.
+#[test]
+fn only_a_swipe_from_the_left_edge_goes_back() {
+    let (mut f, cover) = phone_scrolled(false);
+    f.click_at(cover.center(), egui::PointerButton::Primary);
+    let game = f.l.screen;
+    assert!(matches!(game, Screen::Game { .. }));
+    for (what, from, to) in [
+        ("from the middle", pos2(150.0, 500.0), pos2(350.0, 500.0)),
+        ("too short", pos2(4.0, 500.0), pos2(40.0, 500.0)),
+        ("a scroll", pos2(4.0, 700.0), pos2(80.0, 300.0)),
+    ] {
+        swipe(&mut f, from, to);
+        assert_eq!(f.l.screen, game, "{what}");
+    }
+    let (from, to) = (pos2(4.0, 500.0), pos2(200.0, 500.0));
+    f.frame(vec![touch(1, egui::TouchPhase::Start, from)]);
+    f.frame(vec![touch(2, egui::TouchPhase::Start, pos2(200.0, 300.0))]);
+    f.frame(vec![touch(1, egui::TouchPhase::End, to)]);
+    f.frame(vec![touch(2, egui::TouchPhase::End, to)]);
+    assert_eq!(f.l.screen, game, "two fingers");
+    f.l.ios = false;
+    swipe(&mut f, from, to);
+    assert_eq!(f.l.screen, game, "not an iPhone");
+    f.l.ios = true;
+    swipe(&mut f, from, to);
+    assert_eq!(f.l.screen, Screen::Home);
+}
+
 /// Covers arriving change nothing's place: a cover's slot is the same with art, without, and while
 /// it is on its way.
 #[test]

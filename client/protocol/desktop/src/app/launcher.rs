@@ -192,9 +192,9 @@ pub(crate) fn drain_work_intents(
     work.drain_intents(launcher, hosts, client_display)
 }
 
-/// Whether the pass egui asked for, `wait` from now, belongs to this turn of the loop. iPhone Duo's and
-/// Apple TV's turns come `once_per_refresh`, and each looks a moment earlier after the last pass than a whole
-/// `frame`: held to the full frame it would skip to the next turn at random, and a page coasting
+/// Whether the pass egui asked for, `wait` from now, belongs to this turn of the loop. On iPhone,
+/// iPad and Apple TV the turns come `once_per_refresh`, and each looks a moment earlier after the last pass
+/// than a whole `frame`: held to the full frame it would skip to the next turn at random, and a page coasting
 /// after a flick moved by one and two refreshes in turn, which shook. There less than half a frame
 /// early is now.
 fn repaint_is_due(wait: Duration, frame: Duration, once_per_refresh: bool) -> bool {
@@ -297,9 +297,9 @@ pub(crate) fn refreshes_hdr_display(kind: SDL_EventType) -> bool {
 }
 
 impl App {
-    /// Keeps the screen at its full refresh rate in a stream above 60 fps. iPhone Duo: also while a
-    /// page is under a finger, coasts or animates (the launcher drew within the last moment), and in
-    /// any stream without a display link of its own. Lets it rest while the home screen stands still.
+    /// Keeps the screen at its full refresh rate in a stream above 60 fps, and while a page is under a
+    /// finger, coasts or animates (the launcher drew within the last moment). iPhone Duo: also in any
+    /// stream without a display link of its own. Lets it rest while the home screen stands still.
     #[cfg(target_os = "ios")]
     pub(crate) fn pace_display(&self) {
         let ms_ago = |at: Option<Instant>| at.map(|at| at.elapsed().as_millis() as u64);
@@ -311,10 +311,9 @@ impl App {
         };
         ios_bridge::rest_display(home.rests());
         let duo = ios_bridge::known_foldable();
-        let moving = duo
-            && LAUNCHER_DREW
-                .with(Cell::get)
-                .is_some_and(|drew| drew.elapsed() < Duration::from_millis(500));
+        let moving = LAUNCHER_DREW
+            .with(Cell::get)
+            .is_some_and(|drew| drew.elapsed() < Duration::from_millis(500));
         let streaming = self.streaming.as_ref().is_some_and(|(streaming, _)| {
             streaming.needs_full_rate() || (duo && !streaming.asks_for_full_rate())
         });
@@ -1937,12 +1936,12 @@ impl App {
             }
             return;
         }
+        let once_per_refresh = cfg!(any(target_os = "ios", target_os = "tvos"));
         let repaint_due = animations_seen_now && {
             let frame = Duration::from_secs_f32(1.0 / display_of(self.window).refresh_hz.max(30.0));
-            self.gui.repaint_in(frame).is_some_and(|wait| {
-                let once_per_refresh = cfg!(target_os = "tvos") || ios_bridge::known_foldable();
-                repaint_is_due(wait, frame, once_per_refresh)
-            })
+            self.gui
+                .repaint_in(frame)
+                .is_some_and(|wait| repaint_is_due(wait, frame, once_per_refresh))
         };
         if !should_run_launcher_ui(LauncherUiGate {
             shown: shown_now,
@@ -2442,7 +2441,7 @@ mod idle_gate_tests {
     use std::time::Duration;
 
     #[test]
-    fn a_duo_draws_a_coasting_page_at_every_refresh() {
+    fn a_coasting_page_is_drawn_at_every_refresh() {
         let frame = Duration::from_micros(8_333);
         let early = Duration::from_micros(400);
         assert!(repaint_is_due(early, frame, true));
@@ -2453,7 +2452,7 @@ mod idle_gate_tests {
         );
         assert!(
             !repaint_is_due(early, frame, false),
-            "other devices keep their pace"
+            "a computer keeps its pace"
         );
     }
 

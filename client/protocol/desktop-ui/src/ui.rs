@@ -3,6 +3,7 @@
 mod about;
 mod cards;
 mod chrome;
+mod coast;
 mod color_lut;
 pub mod control_center;
 pub mod control_center_cards;

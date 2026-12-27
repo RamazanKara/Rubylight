@@ -28,7 +28,7 @@ This page lists every feature with a link to its guide. Features available on on
 - **Game shortcuts.** **Create shortcut** on a game's page puts it on the Windows desktop or in the Linux app menu; Android pins games to the home screen.
 - **Share a game.** Choose **Copy link** to share a link that opens the game’s page without starting it. On iPhone and iPad, hold a game and choose **Share** to send the link with the iOS share sheet. [Links to a game](FRONTENDS.md#links-to-a-game)
 - **Launcher integration.** Games start from the Android TV home screen, Beacon, ES-DE, Daijisho, Pegasus and home-screen shortcuts on Android ([launcher integrations](FRONTENDS.md)), and from `nightjar --host … --app …` on Windows and Linux.
-- **Games on your Android home screen.** **Create shortcut** pins a game (Android 8 and later), **Add to home screen** in a PC's settings pins its library, and the **Nightjar PC** widget wakes a PC, opens its library or launches. Phones and tablets. [Shortcuts](controls.md#shortcuts)
+- **Games on your Android home screen.** **Create shortcut** on a game's page or in its Options pins the game (Android 8 and later), **Add to home screen** in a PC's settings pins its library, and the **Nightjar PC** widget wakes a PC, opens its library or launches. Phones and tablets. [Shortcuts](controls.md#shortcuts)
 
 ## Pairing and PCs
 

@@ -615,6 +615,11 @@ public class AllGamesActivity extends LibraryActivity {
             labels.add(getString(R.string.play_link_copy));
             actions.add(() -> PlayLinks.copy(this, linked, card.source, card.appId, card.title));
         }
+        if (GameShortcut.offered(this, linked)) {
+            labels.add(getString(R.string.applist_menu_scut));
+            actions.add(() -> GameShortcut.create(this, linked,
+                    CoverLoaders.appOf(card.title, card.appId, card.source), card.source));
+        }
         if (!copies.isEmpty()) {
             labels.add(hiding);
             actions.add(() -> setHidden(copies, hide));

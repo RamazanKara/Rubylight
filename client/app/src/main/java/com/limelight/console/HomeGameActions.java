@@ -282,6 +282,11 @@ final class HomeGameActions {
             labels.add(activity.getString(R.string.play_link_copy));
             actions.add(() -> PlayLinks.copy(activity, linked, card.source, card.appId, card.title));
         }
+        if (GameShortcut.offered(activity, linked)) {
+            labels.add(activity.getString(R.string.applist_menu_scut));
+            actions.add(() -> GameShortcut.create(activity, linked,
+                    CoverLoaders.appOf(card.title, card.appId, card.source), card.source));
+        }
         if (!copies.isEmpty()) {
             labels.add(hiding);
             actions.add(() -> setHidden(copies, hide));

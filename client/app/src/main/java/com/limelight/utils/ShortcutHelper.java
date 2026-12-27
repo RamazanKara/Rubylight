@@ -7,16 +7,22 @@ import android.content.Intent;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.drawable.Icon;
 import android.os.Build;
 
 import com.limelight.AppView;
 import com.limelight.LimeLog;
 import com.limelight.R;
+import com.limelight.grid.assets.PlaceholderArt;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.outside.GamesOutside;
 
+import java.io.File;
 import java.util.Collections;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -34,6 +40,8 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class ShortcutHelper {
     public static final String CONTINUE_SUFFIX = ":continue";
+    /** An adaptive icon is 108 dp wide, which is 432 px on the sharpest screens. */
+    private static final int ICON_PX = 432;
 
     private final ShortcutManager sm;
     private final Activity context;
@@ -274,6 +282,21 @@ public class ShortcutHelper {
         if (!app.getAppUuid().isEmpty()) return computer.uuid + ":app:" + app.getAppUuid();
         // Keep legacy IDs for plain keys. A numeric app ID must not extend a port.
         return computer.uuid + (computer.uuid.contains("#") ? ":id:" : "") + app.getAppId();
+    }
+
+    /** The middle of the cover, which is taller than an icon; the app's PC icon without one. */
+    public static Icon gameIcon(Context context, File file) {
+        Bitmap cover = PlaceholderArt.isCover(file) ? BitmapFactory.decodeFile(file.getPath()) : null;
+        if (cover == null) return Icon.createWithResource(context, R.mipmap.ic_pc_scut);
+        int side = Math.min(cover.getWidth(), cover.getHeight());
+        int left = (cover.getWidth() - side) / 2;
+        int top = (cover.getHeight() - side) / 2;
+        Bitmap square = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888);
+        new Canvas(square).drawBitmap(cover, new Rect(left, top, left + side, top + side),
+                new Rect(0, 0, ICON_PX, ICON_PX), new Paint(Paint.FILTER_BITMAP_FLAG));
+        cover.recycle();
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? Icon.createWithAdaptiveBitmap(square)
+                : Icon.createWithBitmap(square);
     }
 
     @TargetApi(Build.VERSION_CODES.O)

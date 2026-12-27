@@ -62,13 +62,13 @@ impl Launcher {
     }
 
     /// iPhone Duo's Back: it stands under the rail, in an area over the page.
-    fn rail_back(&mut self, page: &mut Ui, id: Id, said: &str) -> Response {
+    pub(in crate::ui) fn rail_back(&mut self, page: &mut Ui, id: Id, said: &str) -> Response {
         let ctx = page.ctx().clone();
         let screen = ctx.content_rect();
         let duo = safe_area::duo(&ctx).unwrap_or_default();
         let safe = safe_area::safe_area(&ctx);
         let rail = safe_area::nav_rail_rect(screen, safe, duo, self.places().len());
-        let rect = safe_area::rail_back_rect(rail, BACK_SIZE);
+        let rect = safe_area::rail_back_rect(rail, duo, BACK_SIZE);
         let touch = safe_area::rail_touch_rect(screen, rail, rect);
         // The page passes beneath it, and the pointer reaches it first.
         let mut ui = Ui::new(

@@ -250,6 +250,7 @@ pub(crate) fn mobile_context_with_info(
 fn duo_layout(window: *mut SDL_Window, zoom: f32) -> Option<ui::safe_area::Duo> {
     let ui_window = ios_bridge::uikit_window(window);
     ios_bridge::is_foldable(ui_window).then(|| ui::safe_area::Duo {
+        zoom,
         fold: ios_bridge::fold_division(ui_window).map(|f| {
             egui::Rect::from_min_size(egui::pos2(f.x, f.y) / zoom, egui::vec2(f.w, f.h) / zoom)
         }),

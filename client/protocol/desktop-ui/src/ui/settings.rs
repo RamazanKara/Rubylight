@@ -721,7 +721,8 @@ impl Launcher {
     }
 
     /// What scrolls on a settings page. The side list stays in its place below the chrome while the
-    /// rows go by, for as long as the window has the room for all of it.
+    /// rows go by, for as long as the window has the room for all of it. On an open iPhone Duo it always
+    /// stays and scrolls by itself (`own_scroll`): each half of the screen follows the finger on it.
     fn settings_body(
         &mut self,
         ui: &mut Ui,
@@ -733,6 +734,7 @@ impl Launcher {
         let screen = self.screen;
         // A page of one section, in place of the list, leads back to it instead.
         let page_of = self.settings_view.stacked && self.settings_view.page_open;
+        let page_start = ui.available_rect_before_wrap().top();
         if !page_of || self.settings_view.listing() {
             self.header(ui, view, commands);
         }
@@ -784,20 +786,35 @@ impl Launcher {
                 Pos2::new(page.left(), top),
                 Pos2::new(list_right, page.bottom()),
             );
-            let mut side = ui.new_child(
-                UiBuilder::new()
-                    .id_salt("settings-sections")
-                    .max_rect(list)
-                    .layout(Layout::top_down(Align::Min)),
-            );
-            self.settings_search(&mut side);
-            self.customized_switch(&mut side);
-            side.add_space(space::S);
-            (entries, profiles) =
-                self.section_list(&mut side, sections, layered, ListPlace::Side, commands);
-            let drawn = side.min_rect().height();
-            ui.data_mut(|d| d.insert_temp(height_id, drawn));
-            side_bottom = page.top() + drawn;
+            let mut add = |side: &mut Ui| {
+                self.settings_search(side);
+                self.customized_switch(side);
+                side.add_space(space::S);
+                self.section_list(side, sections, layered, ListPlace::Side, commands)
+            };
+            if fold.is_some() {
+                // It goes with the page's own name above it. Without one nothing moves it, not even the
+                // page pulled down past its top.
+                let named = page.top() > page_start + 0.5;
+                let top = if named {
+                    page.top().max(view_top)
+                } else {
+                    view_top
+                };
+                let list = list.with_min_y(top);
+                (entries, profiles) = narrow::own_scroll(ui, screen, list, add);
+            } else {
+                let mut side = ui.new_child(
+                    UiBuilder::new()
+                        .id_salt("settings-sections")
+                        .max_rect(list)
+                        .layout(Layout::top_down(Align::Min)),
+                );
+                (entries, profiles) = add(&mut side);
+                let drawn = side.min_rect().height();
+                ui.data_mut(|d| d.insert_temp(height_id, drawn));
+                side_bottom = page.top() + drawn;
+            }
             // A row wider than this parts a name from its control.
             let right = if cfg!(target_os = "tvos") {
                 page.right()
@@ -1179,7 +1196,7 @@ impl Launcher {
             } else {
                 tr(self.settings_view.section)
             };
-            if self.settings_view.stacked {
+            if self.settings_view.stacked && safe_area::duo(ui.ctx()).is_none() {
                 // The control stands above, beside the way back.
                 heading(ui, words, ui.available_width());
                 ui.add_space(space::S);

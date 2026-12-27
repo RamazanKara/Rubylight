@@ -301,6 +301,27 @@ public class ControllerRemapsEditorTest {
         }
     }
 
+    /** The remaps of a game with a new cover may be under its old number alone, where its page does not see them. */
+    @Test
+    public void aGamesResetCountsForRemapsUnderItsOldNumber() {
+        remap(ControllerMapLayers.Scope.game("pc-1", "", null, 4), ControllerMapLayers.button(A), X);
+        AppStreamSettings.save(app, "pc-1", "game-uuid", 7, HostStreamProfile.deserialize("v2;hdr=true"));
+        Intent intent = HostStreamSettings.intentForGame(app, "pc-1", "Den PC", "game-uuid", 7, "Racer");
+        try (ActivityController<HostStreamSettings> controller =
+                     Robolectric.buildActivity(HostStreamSettings.class, intent).setup()) {
+            HostStreamSettings screen = controller.get();
+            Preference reset = page(screen).findPreference("reset");
+            assertTrue(reset.isEnabled());
+            reset.getOnPreferenceClickListener().onPreferenceClick(reset);
+            idle();
+            dialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            idle();
+            screen.findViewById(R.id.host_profile_save).performClick();
+        }
+        AppStreamSettings.adoptIdOnly(app, "pc-1", "game-uuid", 4);
+        assertFalse(ControllerMapLayers.remaps(app, game));
+    }
+
     /** The editor saves at once, so a reset still waiting for Save takes effect as it opens. Discard takes that back. */
     @Test
     public void discardBringsBackTheRemapsAResetTookFromTheEditor() {

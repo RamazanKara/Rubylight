@@ -1065,6 +1065,15 @@ pub(super) struct DeckSearch {
     worker: JoinHandle<Option<PathBuf>>,
 }
 
+impl DeckSearch {
+    /// Keeps the PC's newest rate for the pad this search is for.
+    pub(super) fn update_rate(&mut self, pad: SDL_JoystickID, slot: usize, rate: u16) {
+        if self.candidate.0 == pad {
+            self.rates[slot] = rate;
+        }
+    }
+}
+
 /// Takes the accelerometer's and the gyroscope's rates the PC asked for during a search.
 fn start_motion(imu: &mut DeckImu, sent: &[Cell<u16>; 2], rates: [u16; 2]) {
     let kinds = [motion_type::ACCEL, motion_type::GYRO];

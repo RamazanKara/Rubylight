@@ -720,6 +720,68 @@ fn on_demand_attach_keeps_xbox_arrival_and_clears_on_reset() {
     }
 }
 
+/// A remapped grip has the Deck read while the search for its motion still runs. What the PC asks
+/// of that reader meanwhile stands when the search ends.
+#[test]
+fn a_finished_search_keeps_the_rates_asked_of_a_grips_reader_since() {
+    let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+    // SAFETY: SDL calls on this test's thread; the descriptor outlives the attach.
+    unsafe {
+        assert!(SDL_Init(SDL_INIT_GAMEPAD), "{}", crate::sdl::error());
+        let mut desc: SDL_VirtualJoystickDesc = std::mem::zeroed();
+        desc.version = std::mem::size_of::<SDL_VirtualJoystickDesc>() as u32;
+        desc.r#type = SDL_JOYSTICK_TYPE_GAMEPAD.0 as u16;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT.0 as u16;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT.0 as u16;
+        desc.button_mask = (1u32 << SDL_GAMEPAD_BUTTON_COUNT.0) - 1;
+        desc.axis_mask = (1u32 << SDL_GAMEPAD_AXIS_COUNT.0) - 1;
+        desc.name = c"Steam Virtual Gamepad".as_ptr();
+        let id = SDL_AttachVirtualJoystick(&desc);
+        assert!(id.0 != 0, "{}", crate::sdl::error());
+
+        // What the PC asks for once the reader is there, and the rates that then hold.
+        for (asked, expected) in [
+            (vec![(motion_type::GYRO, 50)], [100, 50]),
+            (vec![(motion_type::GYRO, 0)], [100, 0]),
+            (
+                vec![(motion_type::ACCEL, 0), (motion_type::GYRO, 0)],
+                [0, 0],
+            ),
+            (vec![], [100, 200]),
+        ] {
+            let mut pads = Gamepads::default();
+            pads.configure(&crate::config::Settings::default());
+            pads.added(id).unwrap();
+            let (send, wait) = std::sync::mpsc::channel::<()>();
+            let probe = move || {
+                let _ = wait.recv_timeout(Duration::from_secs(2));
+                Some(PathBuf::from("test-deck-hidraw"))
+            };
+            assert!(pads.request_deck_motion_with(0, 1, 200, probe));
+            assert!(pads.request_deck_motion_with(0, 0, 100, || panic!("duplicate probe")));
+            pads.pads[0].deck_imu = Some(DeckImu::new(PathBuf::from("test-deck-hidraw")));
+            for (kind, rate) in asked {
+                pads.set_motion(0, kind, rate, None);
+            }
+            send.send(()).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while pads.deck_search.is_some() {
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+                pads.finish_deck_search();
+            }
+            let shared = &pads.pads[0].deck_imu.as_ref().unwrap().shared;
+            let read = [&shared.accel_rate_hz, &shared.gyro_rate_hz];
+            assert_eq!(read.map(|rate| rate.load(Ordering::Acquire)), expected);
+            let known = pads.pads[0].motion_rates.each_ref().map(Cell::get);
+            assert_eq!(known, expected);
+            pads.close_all();
+        }
+        SDL_DetachVirtualJoystick(id);
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    }
+}
+
 #[test]
 fn extra_buttons_preserve_brief_taps_wake_loop_and_cancel_gen_resets_touches() {
     let imu = DeckImu::new(PathBuf::from("test-deck-hidraw"));

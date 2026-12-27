@@ -171,6 +171,30 @@ public class ControllerMapLayersTest {
         assertTrue(play(ControllerMapLayers.Scope.game("pc-1", "", "game-uuid", 4)).buttons.isEmpty());
     }
 
+    /** The same for remaps that were only ever kept under the old ID: the reset has no UUID entry to empty. */
+    @Test
+    public void aResetStaysWhenTheRemapsAreUnderTheOldIdAlone() {
+        ControllerMapLayers.Scope oldId = ControllerMapLayers.Scope.game("pc-1", "", null, 4);
+        ControllerMapLayers.Scope newCover = ControllerMapLayers.Scope.game("pc-1", "game-uuid", null, 5);
+        assertFalse(ControllerMapLayers.mayReturn(app, newCover));
+        remap(oldId, PAD, ControllerMapLayers.button(A), B);
+        assertTrue(ControllerMapLayers.mayReturn(app, newCover));
+        assertFalse("a PC has one name", ControllerMapLayers.mayReturn(app, pc));
+
+        String before = ControllerMapLayers.snapshot(app, newCover);
+        ControllerMapLayers.clear(app, newCover);
+        assertFalse("it was reset", ControllerMapLayers.mayReturn(app, newCover));
+        AppStreamSettings.adoptIdOnly(app, "pc-1", "game-uuid", 4);
+        assertTrue(play(ControllerMapLayers.Scope.game("pc-1", "game-uuid", null, 4)).buttons.isEmpty());
+
+        ControllerMapLayers.restore(app, newCover, before);
+        AppStreamSettings.adoptIdOnly(app, "pc-1", "game-uuid", 4);
+        assertEquals("the reset was taken back", B,
+                play(ControllerMapLayers.Scope.game("pc-1", "game-uuid", null, 4)).buttons.map(A));
+        assertFalse("known as this game's", ControllerMapLayers.mayReturn(app,
+                ControllerMapLayers.Scope.game("pc-1", "other-uuid", null, 6)));
+    }
+
     /** A game keeps its remaps when its number changes, and one chosen by number is found by its UUID later. */
     @Test
     public void aGameIsFoundLikeItsStreamValues() {

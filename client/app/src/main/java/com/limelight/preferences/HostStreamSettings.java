@@ -827,7 +827,8 @@ public class HostStreamSettings extends NightjarActivity {
                     new NavigationDialogBuilder(activity).startOnCancel().setTitle(reset)
                             .setMessage(pc ? R.string.settings_profile_reset_message : R.string.layers_reset_message)
                             .setPositiveButton(reset, (dialog, which) -> {
-                                activity.clearRemaps |= activity.remaps();
+                                activity.clearRemaps |= activity.remaps()
+                                        || ControllerMapLayers.mayReturn(activity, activity.mapScope());
                                 activity.overrides = new HostStreamProfile();
                                 updateSummaries();
                             }).setNegativeButton(android.R.string.cancel, null).create()));

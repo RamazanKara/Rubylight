@@ -3453,7 +3453,7 @@ fn sc26_plays_with_its_mapping() {
             | LEFT_GRIP_TOUCH_FLAG,
         left_trigger: 1,
         right_trigger: 200,
-        left_stick: (i16::MIN, -i16::MAX),
+        left_stick: (i16::MIN, i16::MIN),
         right_stick: (100, -7),
         ..Default::default()
     };
@@ -3464,6 +3464,11 @@ fn sc26_plays_with_its_mapping() {
     let untouched = InputReport {
         buttons: report.buttons,
         ..got
+    };
+    // Y turns around for the mapping and back, which has no -32768: its end is sent as -32767.
+    let report = InputReport {
+        left_stick: (i16::MIN, -i16::MAX),
+        ..report
     };
     assert_eq!(untouched, report, "sticks and triggers nothing maps");
 

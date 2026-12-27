@@ -1005,6 +1005,10 @@ impl Gamepads {
             }
             let pad = &mut self.pads[idx];
             if let Some(deck_imu) = &mut pad.deck_imu {
+                // A grip had the Deck read while the search runs: its end must not bring back the old rate.
+                if let Some(search) = &mut self.deck_search {
+                    search.update_rate(pad.id, slot, wanted_rate);
+                }
                 if on {
                     deck_imu.set_host_requested(true);
                 }

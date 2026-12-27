@@ -284,23 +284,58 @@ public final class ControllerMapLayers {
         store(context, scope, new JSONObject());
     }
 
-    /** All of the scope's own remaps, for {@link #restore}. */
+    /** All that is stored for the scope, also that it was reset, for {@link #restore}. */
     static String snapshot(Context context, Scope scope) {
-        return models(context, scope).toString();
+        SharedPreferences prefs = prefs(context);
+        JSONObject entries = new JSONObject();
+        try {
+            for (String key : scope.keys()) entries.putOpt(key, prefs.getString(key, null));
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+        return entries.toString();
     }
 
     /** Puts back what {@link #snapshot} took, and nothing else. */
     static void restore(Context context, Scope scope, String snapshot) {
-        store(context, scope, read(snapshot));
+        JSONObject entries = read(snapshot);
+        SharedPreferences.Editor editor = prefs(context).edit();
+        for (String key : scope.keys()) {
+            if (entries.has(key)) editor.putString(key, entries.optString(key));
+            else editor.remove(key);
+        }
+        editor.apply();
+        ClientBackupManager.scheduleAutoSyncIfEnabled(context);
+    }
+
+    /**
+     * Whether a number alone has remaps that could be this game's from an earlier cover: nothing says which game they
+     * belong to until {@link AppStreamSettings#adoptIdOnly} sees that cover again. A reset has to count for them too.
+     */
+    static boolean mayReturn(Context context, Scope scope) {
+        if (scope == null || !scope.game) return false;
+        String games = scope.pcUuid + "/uuid:", numbers = scope.pcUuid + "/id:";
+        SharedPreferences prefs = prefs(context);
+        String own = scope.keys().isEmpty() ? "" : scope.keys().get(0);
+        if (!own.startsWith(games) || prefs.contains(own)) return false;
+        java.util.Set<Object> known = new java.util.HashSet<>();
+        Map<String, ?> all = prefs.getAll();
+        for (Map.Entry<String, ?> entry : all.entrySet()) {
+            if (entry.getKey().startsWith(games)) known.add(entry.getValue());
+        }
+        for (Map.Entry<String, ?> entry : all.entrySet()) {
+            if (entry.getKey().startsWith(numbers) && !known.contains(entry.getValue())) return true;
+        }
+        return false;
     }
 
     private static void store(Context context, Scope scope, JSONObject models) {
-        SharedPreferences prefs = prefs(context);
-        SharedPreferences.Editor editor = prefs.edit();
+        SharedPreferences.Editor editor = prefs(context).edit();
         for (String key : scope.keys()) {
             // As in AppStreamSettings#save: an old ID's entry may stay, and the empty UUID entry says the game was reset.
+            // Also without a UUID entry so far: the remaps may be under the old ID alone.
             if (models.length() != 0) editor.putString(key, models.toString());
-            else if (key.startsWith(scope.pcUuid + "/uuid:") && prefs.contains(key)) editor.putString(key, "");
+            else if (key.startsWith(scope.pcUuid + "/uuid:")) editor.putString(key, "");
             else editor.remove(key);
         }
         editor.apply();

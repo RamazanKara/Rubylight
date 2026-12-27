@@ -137,6 +137,22 @@ public final class ConsoleRepository {
                 System::currentTimeMillis, null, null, null, "", false).cached(computers);
     }
 
+    /** Those of {@code apps}, from the PC's own list, that have a star; null when the stars cannot be read. */
+    public static List<NvApp> starred(Context context, String hostUuid, List<NvApp> apps) {
+        long h = openAndMigrate(context.getApplicationContext());
+        if (h == 0L) return null;
+        List<NvApp> starred = new ArrayList<>();
+        try {
+            for (NvApp app : apps) {
+                if (NightjarConsoleJni.repoIsFavourite(h, hostUuid, app.getStableId(), app.getAppId())) starred.add(app);
+            }
+        } catch (RuntimeException | UnsatisfiedLinkError e) {
+            LimeLog.warning("Console starred failed: " + e.getMessage());
+            return null;
+        }
+        return starred;
+    }
+
     private static byte[] derCert(com.limelight.nvstream.http.LimelightCryptoProvider crypto) {
         try {
             return crypto.getClientCertificate().getEncoded();

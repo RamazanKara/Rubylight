@@ -343,6 +343,7 @@ final class HomeGameActions {
                 repo.setFavourite(card.hostUuid, card.hostName, key, card.appId, card.title, starred);
                 HomeModel next = HomeModel.of(repo.cached(hosts), online, HomeModel.launchDenied(hosts), hostFilter).sorted(view);
                 activity.runOnUiThread(() -> {
+                    FrontendSync.favouritesChanged(activity, host.feed().host(card.hostUuid));
                     if (activity.isFinishing() || activity.isDestroyed()) {
                         return;
                     }

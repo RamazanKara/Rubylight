@@ -13,6 +13,7 @@ import com.limelight.grid.assets.CachedAppAssetLoader;
 import com.limelight.grid.assets.ChosenPictures;
 import com.limelight.grid.assets.DiskAssetLoader;
 import com.limelight.grid.assets.NetworkAssetLoader;
+import com.limelight.nativeapi.ConsoleRepository;
 import com.limelight.nativeapi.HiddenStore;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvApp;
@@ -90,6 +91,12 @@ public final class FrontendExporter {
             LimeLog.info("No cached app list for frontend export: " + e.getMessage());
         }
         return apps;
+    }
+
+    /** Those of {@link #loadApps} the player wants in launchers; null when the favourites cannot be read. */
+    public List<NvApp> chosen(List<NvApp> apps) {
+        return FrontendExportStore.onlyFavourites(context, computer.uuid)
+                ? ConsoleRepository.starred(context, computer.uuid, apps) : apps;
     }
 
     /** Fetches covers the app grid never loaded from the PC while exporting. */

@@ -75,12 +75,14 @@ pub(super) fn launch_plan() -> LaunchPlan {
     }
 }
 
+/// A PC that asks for the controllers with the launch, and lets this device use them.
+const PREPARES_CONTROLLERS: &str = r#"<?xml version="1.0" encoding="utf-8"?><root status_code="200"><hostname>PC</hostname><uniqueid>uid</uniqueid><HttpsPort>47984</HttpsPort><ExternalPort>47989</ExternalPort><PairStatus>1</PairStatus><currentgame>7</currentgame><state>SUNSHINE_SERVER_BUSY</state><RustHostVersion>3.0.0</RustHostVersion><Permission>119480064</Permission><ControllerPreparation>1</ControllerPreparation></root>"#;
+
 // The PC says on the connecting thread that it runs another game than the launch thought: what the
 // launch tells it about the controllers is that game's too, and nothing where it is not asked.
 #[test]
 fn the_launch_describes_the_controllers_of_the_game_the_pc_runs() {
     use crate::controller_layers::{ControlLayer, ScopeMaps};
-    let xml = r#"<?xml version="1.0" encoding="utf-8"?><root status_code="200"><hostname>PC</hostname><uniqueid>uid</uniqueid><HttpsPort>47984</HttpsPort><ExternalPort>47989</ExternalPort><PairStatus>1</PairStatus><currentgame>7</currentgame><state>SUNSHINE_SERVER_BUSY</state><RustHostVersion>3.0.0</RustHostVersion><Permission>119480064</Permission><ControllerPreparation>1</ControllerPreparation></root>"#;
     let mut plan = launch_plan();
     for (game, to) in [(7, 0x1000), (9, 0x2000)] {
         let layer: ControlLayer =
@@ -105,7 +107,7 @@ fn the_launch_describes_the_controllers_of_the_game_the_pc_runs() {
         (request.playstation_mask, request.prepared_controllers)
     };
     let without = plan.info.clone();
-    plan.info = ServerInfo::parse(xml, 47989).expect("the answer parses");
+    plan.info = ServerInfo::parse(PREPARES_CONTROLLERS, 47989).expect("the answer parses");
     for (running, mask) in [(7, 1), (9, 2), (8, 0)] {
         plan.info.current_game = running;
         plan.follow_running_game();
@@ -115,6 +117,116 @@ fn the_launch_describes_the_controllers_of_the_game_the_pc_runs() {
     assert_eq!(described(&plan, AppRole::RemoteMonitor).1, "");
     plan.info = without;
     assert_eq!(described(&plan, AppRole::Stream).1, "", "not a host's");
+}
+
+// From hosts.json to the wire on every desktop system: a game's page saved remaps, a "Resume" tile
+// starts the stream, and only the connecting thread hears which game the PC runs. The launch's
+// controller list, the controller's arrival and its paddles all follow that game.
+#[test]
+fn a_saved_games_remaps_reach_the_pc_from_the_launch_to_the_button() {
+    use crate::gamepad::Gamepads;
+    use crate::gamepad_types::Mapping;
+    use nightjar_core::control::HostCapabilities;
+    use nightjar_core::input::{InputQueue, packets::button};
+    use sdl3_sys::everything::*;
+    const PADDLES: [i32; 3] = [16, 17, 18];
+    let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+    // SAFETY: SDL calls on this test's thread; the descriptor outlives the attach.
+    unsafe {
+        assert!(SDL_Init(SDL_INIT_GAMEPAD), "{}", crate::sdl::error());
+        let mut desc: SDL_VirtualJoystickDesc = std::mem::zeroed();
+        desc.version = std::mem::size_of::<SDL_VirtualJoystickDesc>() as u32;
+        desc.r#type = SDL_JOYSTICK_TYPE_GAMEPAD.0 as u16;
+        desc.vendor_id = 0x1532;
+        desc.product_id = 0x0717;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT.0 as u16;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT.0 as u16;
+        desc.button_mask = (1u32 << SDL_GAMEPAD_BUTTON_COUNT.0) - 1;
+        desc.axis_mask = (1u32 << SDL_GAMEPAD_AXIS_COUNT.0) - 1;
+        desc.name = c"Nightjar test pad".as_ptr();
+        let id = SDL_AttachVirtualJoystick(&desc);
+        assert!(id.0 != 0, "{}", crate::sdl::error());
+        let mut pads = Gamepads::default();
+        pads.added(id).unwrap();
+        let key = pads.pads[0].key.clone();
+        let mut main = Mapping::default();
+        main.buttons[16] = Some(button::A);
+        main.buttons[17] = Some(button::A);
+        main.buttons[18] = Some(button::A);
+        pads.apply_pad_mapping(&key, &main);
+
+        // The PC changes the first two paddles; game 7 gives the second back and turns the third off.
+        let mut plan = launch_plan();
+        plan.record = serde_json::from_value(serde_json::json!({
+            "unique_id": "uid", "name": "PC", "address": "192.0.2.1",
+            "controller_maps": {
+                "pc": { key.clone(): { "b16": button::B, "b17": button::B } },
+                "id:7": { key.clone(): { "b17": "own", "b18": 0 } },
+                "id:9": { key.clone(): { "b16": button::X } },
+            },
+        }))
+        .expect("a saved PC");
+        plan.app.control = nightjar_core::http::AppControl::Resume;
+        plan.info = ServerInfo::parse(PREPARES_CONTROLLERS, 47989).expect("the answer parses");
+        plan.info.current_game = 9;
+        plan.follow_running_game();
+        plan.prepare_controllers(&pads);
+        plan.info.current_game = 7;
+        plan.follow_running_game();
+
+        let mut request = LaunchRequest::default();
+        run::describe_controllers(&mut request, &plan, AppRole::Stream);
+        let listed = request.prepared_controllers.rsplit(':').next().unwrap();
+        let listed: u32 = listed.parse().expect("a list with one controller");
+        let paddles = button::PADDLE1 | button::PADDLE2 | button::PADDLE3;
+        assert_eq!(listed & paddles, button::PADDLE2, "the launch's list");
+
+        pads.set_layers(plan.controller_layers.clone());
+        let mut queue = InputQueue::new(&HostCapabilities {
+            app_version: [7, 1, 431, -1],
+            feature_flags: 0x03,
+            ..Default::default()
+        });
+        pads.announce_all(&mut queue);
+        let sent = |queue: &mut InputQueue| {
+            let mut out = Vec::new();
+            queue.poll(std::time::Instant::now(), false, &mut out);
+            out.into_iter().map(|p| p.data).collect::<Vec<_>>()
+        };
+        let arrival = sent(&mut queue);
+        assert!(
+            arrival.iter().any(|p| p
+                .windows(4)
+                .any(|bytes| bytes == listed.to_le_bytes().as_slice())),
+            "the controller arrives with the buttons the launch announced"
+        );
+
+        let joystick = SDL_GetGamepadJoystick(pads.pads[0].handle);
+        let mut held = Vec::new();
+        for paddle in PADDLES {
+            for down in [true, false] {
+                SDL_SetJoystickVirtualButton(joystick, paddle, down);
+                SDL_UpdateJoysticks();
+                let mut event: SDL_Event = std::mem::zeroed();
+                while SDL_PollEvent(&mut event) {
+                    pads.handle(&event, &mut queue);
+                }
+                if down {
+                    let state = sent(&mut queue).into_iter().rfind(|p| p.len() >= 34);
+                    held.push(state.map_or(0, |p| {
+                        let half = |at: usize| u32::from(u16::from_le_bytes([p[at], p[at + 1]]));
+                        half(16) | half(30) << 16
+                    }));
+                }
+            }
+            sent(&mut queue);
+        }
+        assert_eq!(held, [button::B, button::PADDLE2, 0], "what the game gets");
+
+        pads.close_all();
+        SDL_DetachVirtualJoystick(id);
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    }
 }
 
 // The review's regression: video showed, the network dropped, and the first reconnect had no

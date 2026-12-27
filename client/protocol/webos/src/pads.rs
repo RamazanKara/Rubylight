@@ -1366,6 +1366,46 @@ mod tests {
         assert_eq!(pads.pads[&1].mapping, main);
     }
 
+    /// From the TV's saved PC to the button the game gets, through the layers a launch sets.
+    #[test]
+    fn a_saved_games_remaps_decide_the_button_the_pc_gets() {
+        let mut pads = Pads::default();
+        pads.pads.insert(1, test_pad(1, 0, 0));
+        let mut queue = InputQueue::new(&HostCapabilities {
+            app_version: [7, 1, 431, -1],
+            feature_flags: 0x03,
+            ..Default::default()
+        });
+        let record: nightjar_desktop_config::config::HostRecord = serde_json::from_value(serde_json::json!({
+            "unique_id": "uid", "name": "PC", "address": "192.0.2.1",
+            "controller_maps": {
+                "pc": { "test:1": { "b0": button::X, "b1": button::X } },
+                "uuid:game": { "test:1": { "b1": button::Y } },
+            },
+        }))
+        .unwrap();
+        let app = |uuid: &str| nightjar_core::http::App {
+            name: "Game".into(),
+            id: 7,
+            hdr_supported: false,
+            uuid: uuid.into(),
+            host_index: None,
+            art_version: String::new(),
+            control: nightjar_core::http::AppControl::None,
+            monitor_resume: false,
+        };
+        for (uuid, sent) in [("game", [button::X, button::Y]), ("other", [button::X, button::X])] {
+            pads.set_layers(record.stream_layers(&app(uuid), None));
+            for (physical, to) in [pad::A, pad::B].into_iter().zip(sent) {
+                pads.button(&mut queue, 1, physical, true);
+                let down = drain_controller_reports(&mut queue);
+                assert_eq!(down.last().map(|r| u32::from(r.2)), Some(to), "{uuid}");
+                pads.button(&mut queue, 1, physical, false);
+                drain_controller_reports(&mut queue);
+            }
+        }
+    }
+
     #[test]
     fn a_rumble_runs_until_the_pc_ends_it() {
         let limit = Duration::from_millis(u64::from(crate::sdl::RUMBLE_MS));

@@ -494,6 +494,7 @@ public class ClientBackupTest {
                 {"defaultPreferences", null, "theme", "i", "3"},
                 {"defaultPreferences", null, "video_format", "b", "true"},
                 {"profileStores", "HostStreamProfiles", "pc-1", "i", "3"},
+                {"profileStores", "ControllerMapLayers", "pc-1", "i", "3"},
                 {"defaultPreferences", null, "seekbar_deadzone", "i", "\"seven\""},
         };
         for (String[] bad : wrong) {

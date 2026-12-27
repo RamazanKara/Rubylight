@@ -39,6 +39,15 @@ fn button_map_follows_sdl_order() {
         BUTTON_MAP[SDL_GAMEPAD_BUTTON_TOUCHPAD.0 as usize],
         button::TOUCHPAD
     );
+    // The order every platform saves a remapped paddle under, a DualSense Edge's too.
+    for (paddle, flag) in [
+        (SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, button::PADDLE1),
+        (SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, button::PADDLE2),
+        (SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2, button::PADDLE3),
+        (SDL_GAMEPAD_BUTTON_LEFT_PADDLE2, button::PADDLE4),
+    ] {
+        assert_eq!(BUTTON_MAP[paddle.0 as usize], flag);
+    }
 }
 
 #[test]

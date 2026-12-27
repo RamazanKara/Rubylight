@@ -2,6 +2,7 @@
 //! here and comes back on every way the forwarding ends.
 
 use nightjar_core::control::HostCapabilities;
+use nightjar_core::input::packets::button;
 
 use super::super::*;
 use crate::usb_arbitration::{Forwarded, Registry};
@@ -31,6 +32,17 @@ unsafe fn virtual_pad((vid, pid): (u16, u16)) -> SDL_JoystickID {
 
 fn forwarded((vid, pid): (u16, u16)) -> Forwarded {
     Forwarded::new(vid, pid, "1-2")
+}
+
+/// A game's remap of the first paddle to X, for the controller model `key`.
+fn paddle_as_x(key: &str) -> crate::controller_layers::MappingLayers {
+    use nightjar_policy::controller::map_layers::Target;
+    let mut layer = crate::controller_layers::ControlLayer::default();
+    layer.set_button(16, Some(Target::To(i64::from(button::X))));
+    crate::controller_layers::MappingLayers {
+        game: std::collections::BTreeMap::from([(key.to_owned(), layer)]),
+        ..Default::default()
+    }
 }
 
 fn open_ids(pads: &Gamepads) -> Vec<u32> {
@@ -1749,4 +1761,86 @@ fn unfocused_sc26_background_forwarding_skips_local_chords_and_clears_curtain_st
     assert!(!pads.guide_waiting());
     assert!(pads.curtain_button_clean(sc26_id));
     assert!(!pads.guide_tick_mode(Instant::now() + Duration::from_secs(2), true, &mut queue,));
+}
+
+/// Forwarded over USB in the middle of a game and given back, a controller still has that game's
+/// remaps; given back after the stream, the main ones.
+#[test]
+fn a_controller_back_from_forwarding_has_the_remaps_of_the_stream_that_runs() {
+    let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+    // SAFETY: SDL calls on this test's thread.
+    unsafe {
+        assert!(SDL_Init(SDL_INIT_GAMEPAD), "{}", crate::sdl::error());
+        let registry = Registry::new();
+        let mut pads = Gamepads {
+            arbitration: registry.clone(),
+            ..Default::default()
+        };
+        let pad = virtual_pad(XBOX);
+        pads.added(pad).unwrap();
+        let key = pads.pads[0].key.clone();
+        let mut main = Mapping::default();
+        main.buttons[16] = Some(button::B);
+        pads.apply_pad_mapping(&key, &main);
+        pads.set_layers(paddle_as_x(&key));
+        for (ends, to) in [(false, button::X), (true, button::B)] {
+            let claim = registry.claim(registry.owner(), forwarded(XBOX));
+            pads.arbitrate(None, false);
+            assert!(pads.pads.is_empty(), "forwarded");
+            if ends {
+                pads.set_layers(Default::default());
+            }
+            claim.release();
+            pads.arbitrate(None, false);
+            assert_eq!(open_ids(&pads), [pad.0]);
+            assert_eq!(pads.pads[0].mapping.buttons[16], Some(to), "ends: {ends}");
+        }
+        pads.close_all();
+        SDL_DetachVirtualJoystick(pad);
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    }
+}
+
+/// Windows closes every controller and SDL's gamepads while one is handed to USB forwarding. The
+/// others come back as new ones, with the game's remaps.
+#[cfg(windows)]
+#[test]
+fn windows_bystanders_keep_the_games_remaps_while_another_controller_is_forwarded() {
+    let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+    // SAFETY: SDL calls serialized under `TEST_LOCK` on the test thread. The joystick subsystem
+    // stays up throughout, or the virtual controller would go with it.
+    unsafe {
+        assert!(
+            SDL_Init(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD | SDL_INIT_EVENTS),
+            "{}",
+            crate::sdl::error()
+        );
+        let registry = Registry::new();
+        let mut pads = Gamepads {
+            arbitration: registry.clone(),
+            ..Default::default()
+        };
+        let pad = virtual_pad(XBOX);
+        pads.added(pad).unwrap();
+        let key = pads.pads[0].key.clone();
+        let mut main = Mapping::default();
+        main.buttons[16] = Some(button::B);
+        pads.apply_pad_mapping(&key, &main);
+        pads.set_layers(paddle_as_x(&key));
+        let claim =
+            registry.claim_opening(registry.owner(), Forwarded::new(0x28de, 0x1304, "1-2.2"));
+        assert!(pads.arbitrate(None, false).is_empty());
+        assert!(pads.pads.is_empty(), "closed while the other one is opened");
+        claim.finish_opening();
+        assert!(pads.arbitrate(None, false).is_empty());
+        let back = pads.pads.iter().find(|p| p.key == key).expect("reopened");
+        assert_eq!(back.mapping.buttons[16], Some(button::X));
+
+        claim.release();
+        pads.arbitrate(None, false);
+        pads.close_all();
+        SDL_DetachVirtualJoystick(pad);
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+        SDL_QuitSubSystem(SDL_INIT_JOYSTICK);
+    }
 }

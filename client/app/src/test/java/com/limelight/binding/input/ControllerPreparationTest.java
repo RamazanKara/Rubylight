@@ -1120,6 +1120,90 @@ public class ControllerPreparationTest {
         }
     }
 
+    /**
+     * A DualSense Edge's paddles have other scan codes than other pads', left before right. One stored game plays the
+     * same over Android's own path and our USB driver, also when the PC says only later which game it is.
+     */
+    @Test public void anEdgesPaddlesFollowTheGameTheSameOverBluetoothAndUsb() {
+        final int rightScan = 0x2c3, leftScan = 0x2c2;
+        int right = ControllerButtonMap.sourceForKey(0, rightScan), left = ControllerButtonMap.sourceForKey(0, leftScan);
+        com.limelight.preferences.ControllerMapLayers.Scope game =
+                com.limelight.preferences.ControllerMapLayers.Scope.game("pc", "game", null, 7);
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            String model = ControllerButtonMap.deviceKey(0x054c, 0x0df2, null);
+            ControllerButtonMap main = new ControllerButtonMap(model);
+            main.put(right, KeyEvent.KEYCODE_BUTTON_X);
+            main.put(left, KeyEvent.KEYCODE_BUTTON_X);
+            main.save(activity.get(), model);
+            activity.get().getSharedPreferences("ControllerMapLayers", Context.MODE_PRIVATE).edit().putString("pc/uuid:game",
+                    "{\"" + model + "\":{\"b" + right + "\":" + KeyEvent.KEYCODE_BUTTON_B
+                            + ",\"b" + left + "\":" + KeyEvent.KEYCODE_BUTTON_Y + "}}").commit();
+            PreferenceConfiguration prefs = new PreferenceConfiguration();
+            prefs.multiController = true;
+            int x = ControllerPacket.X_FLAG, b = ControllerPacket.B_FLAG, y = ControllerPacket.Y_FLAG;
+            try {
+                Connection usb = new Connection(73);
+                ControllerHandler handler = new ControllerHandler(activity.get(), usb, null, prefs);
+                try {
+                    handler.deviceAdded(new EdgeOverUsb());
+                    for (boolean known : new boolean[] {false, true}) {
+                        if (known) handler.setMapScope(game);
+                        handler.reportControllerState(43, ControllerPacket.PADDLE1_FLAG, 0, 0, 0, 0, 0, 0);
+                        assertEquals("input 0 " + (known ? b : x), lastEvent(usb));
+                        handler.reportControllerState(43, 0, 0, 0, 0, 0, 0, 0);
+                        handler.reportControllerState(43, ControllerPacket.PADDLE2_FLAG, 0, 0, 0, 0, 0, 0);
+                        assertEquals("input 0 " + (known ? y : x), lastEvent(usb));
+                        handler.reportControllerState(43, 0, 0, 0, 0, 0, 0, 0);
+                    }
+                } finally { handler.destroy(); }
+
+                addInputDevice(activity.get(), 5, true, JOYPAD, "DualSense Edge Wireless Controller", 0x054c, 0x0df2);
+                Connection bluetooth = new Connection(73);
+                handler = new ControllerHandler(activity.get(), bluetooth, null, prefs);
+                try {
+                    handler.prepareControllersForLaunch();
+                    long time = 1000;
+                    for (boolean known : new boolean[] {false, true}) {
+                        if (known) handler.setMapScope(game);
+                        for (int scan : new int[] {rightScan, leftScan}) {
+                            assertTrue(handler.handleButtonDown(paddle(KeyEvent.ACTION_DOWN, time, scan)));
+                            assertEquals("input 0 " + (!known ? x : scan == rightScan ? b : y), lastEvent(bluetooth));
+                            assertTrue(handler.handleButtonUp(paddle(KeyEvent.ACTION_UP, time + 200, scan)));
+                            time += 1000;
+                        }
+                    }
+                } finally { handler.destroy(); }
+            } finally {
+                for (String store : new String[] {"ControllerButtonMaps", "ControllerMapLayers"}) {
+                    activity.get().getSharedPreferences(store, Context.MODE_PRIVATE).edit().clear().commit();
+                }
+            }
+        }
+    }
+
+    private static String lastEvent(Connection connection) {
+        return connection.events.get(connection.events.size() - 1);
+    }
+
+    private static KeyEvent paddle(int action, long time, int scanCode) {
+        KeyEvent event = new KeyEvent(time, time, action, KeyEvent.KEYCODE_UNKNOWN, 0, 0, 5, scanCode, 0,
+                InputDevice.SOURCE_GAMEPAD);
+        org.robolectric.Shadows.shadowOf(event).setDevice(InputDevice.getDevice(5));
+        return event;
+    }
+
+    private static final class EdgeOverUsb extends AbstractController {
+        EdgeOverUsb() {
+            super(43, null, 0x054c, 0x0df2);
+            type = MoonBridge.LI_CTYPE_PS;
+            supportedButtonFlags = ControllerPacket.PADDLE1_FLAG | ControllerPacket.PADDLE2_FLAG;
+        }
+        @Override public boolean start() { return true; }
+        @Override public void stop() { }
+        @Override public void rumble(short low, short high) { }
+        @Override public void rumbleTriggers(short left, short right) { }
+    }
+
     @Test public void emulatedControllerOverridesPerControllerConnectAsWhileAutoPreservesIt() {
         try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
             addInputDevice(activity.get(), 2, true, InputDevice.SOURCE_JOYSTICK | InputDevice.SOURCE_GAMEPAD,

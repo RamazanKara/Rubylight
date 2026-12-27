@@ -6,9 +6,12 @@ import android.os.SystemClock;
 
 import com.limelight.GameRecoveryTestSupport.MuteConnection;
 import com.limelight.GameRecoveryTestSupport.RecoveryBridge;
+import com.limelight.binding.input.ControllerHandler;
+import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.nvstream.jni.NightjarPolicyJni;
+import com.limelight.preferences.ControllerMapLayers;
 import com.limelight.preferences.PreferenceConfiguration;
 
 import org.junit.Test;
@@ -590,6 +593,41 @@ public class GameRecoveryLifecycleTest {
             org.robolectric.shadows.ShadowLooper.idleMainLooper();
             assertSame("only the small copy is held while it streams", small, game.streamConnection.connectingCover());
         } finally {
+            cleanupRecovery(game);
+        }
+    }
+
+    /** A Resume tile stands for the game the PC runs, which only the PC's own answer names. */
+    @Config(shadows = PcViewLifecycleTest.NoNativeMoonBridge.class, instrumentedPackages = "com.limelight.nvstream.jni")
+    @Test public void aStartedResumePlaysWithTheRemapsOfTheGameThePcRuns() throws Exception {
+        class Told extends RuntimeException { }
+        java.util.List<ControllerMapLayers.Scope> scopes = new java.util.ArrayList<>();
+        ComputerDetails pc = new ComputerDetails();
+        pc.runningGameId = 7;
+        pc.runningGameUuid = "game-uuid";
+        Game game = establishedGame();
+        try {
+            game.setIntent(new Intent(game, Game.class).putExtra(Game.EXTRA_PC_UUID, "pc-1"));
+            ReflectionHelpers.setField(game, "app", new NvApp("Resume", 99, false) {
+                @Override public Control getControl() { return Control.RESUME; }
+            });
+            ReflectionHelpers.setField(game, "conn", new MuteConnection() {
+                @Override public ComputerDetails getHostDetails() { return pc; }
+            });
+            game.controllerHandler = new ControllerHandler(game, game.conn, null, game.prefConfig) {
+                @Override public synchronized void setMapScope(ControllerMapLayers.Scope scope) {
+                    scopes.add(scope);
+                    // The rest of the start needs the parts of a stream screen that this game has none of.
+                    throw new Told();
+                }
+            };
+            ReflectionHelpers.setField(game, "connecting", true);
+            assertThrows(Told.class, () -> game.streamConnection.connectionStarted());
+            assertEquals(1, scopes.size());
+            assertTrue(ControllerMapLayers.Scope.game("pc-1", "game-uuid", null, 7).sameAs(scopes.get(0)));
+        } finally {
+            if (game.controllerHandler != null) game.controllerHandler.destroy();
+            game.controllerHandler = null;
             cleanupRecovery(game);
         }
     }

@@ -232,6 +232,29 @@ public class ControllerMapLayersTest {
         assertFalse(game.sameAs(ControllerMapLayers.Scope.game("pc-1", "other-uuid", null, 7)));
     }
 
+    /**
+     * Remaps saved under a game's number alone move to its UUID with its stream values. A game that was reset, or has
+     * remaps of its own, does not get the number's back.
+     */
+    @Test
+    public void remapsUnderANumberAloneMoveToTheGamesUuidUnlessItWasReset() {
+        ControllerMapLayers.Scope byNumber = ControllerMapLayers.Scope.game("pc-1", "", null, 7);
+        remap(byNumber, PAD, ControllerMapLayers.button(A), B);
+        assertEquals(ControllerButtonMap.UNMAPPED, play(game).buttons.map(A));
+        AppStreamSettings.adoptIdOnly(app, "pc-1", "game-uuid", 7);
+        assertEquals(B, play(game).buttons.map(A));
+
+        remap(game, PAD, ControllerMapLayers.button(A), null);
+        assertEquals(ControllerButtonMap.UNMAPPED, play(game).buttons.map(A));
+        remap(byNumber, PAD, ControllerMapLayers.button(A), B);
+        AppStreamSettings.adoptIdOnly(app, "pc-1", "game-uuid", 7);
+        assertEquals("it was reset", ControllerButtonMap.UNMAPPED, play(game).buttons.map(A));
+
+        remap(game, PAD, ControllerMapLayers.button(A), X);
+        AppStreamSettings.adoptIdOnly(app, "pc-1", "game-uuid", 7);
+        assertEquals("it has its own", X, play(game).buttons.map(A));
+    }
+
     @Test
     public void removingAPcForgetsItsRemapsAndItsGames() {
         ControllerMapLayers.Scope other = ControllerMapLayers.Scope.pc("pc-10");

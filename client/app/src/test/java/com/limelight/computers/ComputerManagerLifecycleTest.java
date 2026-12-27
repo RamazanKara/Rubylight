@@ -219,7 +219,7 @@ public class ComputerManagerLifecycleTest {
         ComputerDetails computer = new ComputerDetails();
         computer.uuid = "removed-host";
         String[] files = {"HostStreamProfiles", "HostDisplayChoices", "AdaptiveBitrate", "PyroWaveBitrate",
-                "AdaptiveQuality"};
+                "AdaptiveQuality", "ControllerMapLayers"};
         try {
             for (String file : files) {
                 service.getSharedPreferences(file, 0).edit()

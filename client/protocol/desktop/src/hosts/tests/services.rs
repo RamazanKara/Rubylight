@@ -156,6 +156,30 @@ fn a_live_alias_keeps_the_saved_port_and_a_move_preserves_overrides() {
     }
 }
 
+/// Two cards of one PC become one: the kept card's own controller remaps win scope by scope, and the
+/// other card's fill in what it has none for.
+#[test]
+fn cards_that_become_one_keep_the_controller_remaps_of_both() {
+    let remaps = |json| serde_json::from_value(json).unwrap();
+    let mut mine = saved("pc", FIRST);
+    mine.controller_maps = remaps(serde_json::json!({ "pc": { "usb:1": { "b16": 1 } } }));
+    let mut hosts = Hosts::without_discovery(vec![mine], Arc::new(|| {}));
+    let id = hosts.add_manual(OLD, Some(SECOND));
+    let other = &mut hosts.get_mut(id).unwrap().record;
+    other.controller_maps = remaps(serde_json::json!({
+        "pc": { "usb:1": { "b16": 2 } },
+        "uuid:game": { "usb:1": { "b17": 0 } },
+    }));
+    let event = answer(&hosts, id, Some(47984));
+    send(&mut hosts, event);
+    assert_eq!(hosts.list.len(), 1);
+    let kept: std::collections::BTreeMap<_, _> = remaps(serde_json::json!({
+        "pc": { "usb:1": { "b16": 1 } },
+        "uuid:game": { "usb:1": { "b17": 0 } },
+    }));
+    assert_eq!(hosts.list[0].record.controller_maps, kept);
+}
+
 #[test]
 fn copied_pins_follow_established_ports_after_dhcp_and_reject_an_unknown_port() {
     let records = vec![saved("pc", FIRST), saved("pc#48989", SECOND)];

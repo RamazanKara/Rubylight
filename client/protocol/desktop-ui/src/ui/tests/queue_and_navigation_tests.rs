@@ -357,6 +357,50 @@ fn back_returns_to_the_screen_and_the_item_it_left() {
 }
 
 #[test]
+fn back_on_an_apple_tvs_first_page_asks_nothing() {
+    for (home, swapped) in [(true, false), (true, true), (false, false), (false, true)] {
+        let mut l = launcher(home, true);
+        l.back_goes_home = true;
+        l.settings.swap_face_buttons = swapped;
+        l.go(Screen::Hosts);
+        l.open(Screen::Apps(1));
+        let mut commands = Vec::new();
+        assert!(!l.on_first_page(), "home {home}: a PC's games");
+        l.back(&mut commands, true);
+        if home {
+            assert!(!l.on_first_page(), "Back on PCs goes to Home");
+            l.back(&mut commands, true);
+        }
+        assert_eq!(l.screen, if home { Screen::Home } else { Screen::Hosts });
+        assert!(l.on_first_page() && commands.is_empty(), "home {home}");
+        l.back(&mut commands, true);
+        assert!(matches!(l.dialog, Dialog::None), "home {home}: no question");
+        // tvOS leaves by itself with B; it does not know the button that is Back when swapped.
+        assert_eq!(matches!(commands[..], [Command::Quit]), swapped);
+        assert_eq!(commands.len(), usize::from(swapped));
+    }
+}
+
+#[test]
+fn an_apple_tv_leaves_only_from_a_first_page_with_nothing_over_it() {
+    let mut f = demo_frames(vec2(1920.0, 1080.0));
+    f.settle();
+    assert!(!f.l.back_leaves, "not an Apple TV");
+    f.l.back_goes_home = true;
+    f.settle();
+    assert!(f.l.on_first_page() && f.l.back_leaves);
+    f.l.ask(Dialog::ConfirmExit);
+    f.settle();
+    assert!(!f.l.back_leaves, "a dialog takes Back");
+    f.l.close_dialog();
+    f.settle();
+    assert!(f.l.back_leaves);
+    f.l.open_settings();
+    f.settle();
+    assert!(!f.l.back_leaves, "Settings goes back");
+}
+
+#[test]
 fn back_ends_on_home_when_it_is_on_and_on_the_pcs_when_it_is_not() {
     let mut on = launcher(true, true);
     on.go(Screen::Hosts);

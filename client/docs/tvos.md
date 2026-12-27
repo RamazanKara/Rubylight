@@ -7,7 +7,7 @@ Nightjar runs on Apple TV 4K with tvOS 17 or later. It uses the iPhone app’s V
 ## Controls
 
 - Use the Siri Remote’s clickpad to move focus. Press **Select** to open a game or text field. Hold **Select** on a game to see its options.
-- Press **Back** (Menu) to go back. Far down **Games** or **All games**, it first goes to the top of the page. During a stream, press **Play/Pause** to open the Control Center.
+- Press **Back** (Menu) to go back. Far down **Games** or **All games**, it first goes to the top of the page. On the first page it goes to the Home Screen, and Nightjar stays open in the background. During a stream, press **Play/Pause** to open the Control Center.
 - Connect an Xbox, DualSense, DualShock 4 or MFi controller with an extended gamepad profile to play. Nightjar keeps the remote out of the PC’s controller list. Button hints follow the remote, game controller or keyboard you used last.
 
 Settings lists each section separately. Apple TV leaves out Work, touch controls, microphone and clipboard sharing, USB forwarding, file pickers, PIN setup and battery and mobile data options. When a link needs a browser, Nightjar shows the address so you can open it on another device.

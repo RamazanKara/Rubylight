@@ -249,7 +249,7 @@ jobs:
         id: media-cache
         with:
           path: client/protocol/target/ios-native/appletvos-*/prefix
-          key: tvos-media-${{ runner.arch }}-${{ hashFiles('client/protocol/desktop-media/ios-deps.sh', 'client/protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'client/protocol/vendor/sdl3-src/patches/metal-command-queue.patch', 'client/protocol/vendor/sdl3-src/patches/ios-dualsense-triggers.patch', 'client/protocol/vendor/sdl3-src/patches/mfi-back-buttons.patch', 'client/protocol/vendor/sdl3-src/patches/tvos-pq-present.patch') }}
+          key: tvos-media-${{ runner.arch }}-${{ hashFiles('client/protocol/desktop-media/ios-deps.sh', 'client/protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'client/protocol/vendor/sdl3-src/patches/metal-command-queue.patch', 'client/protocol/vendor/sdl3-src/patches/ios-dualsense-triggers.patch', 'client/protocol/vendor/sdl3-src/patches/mfi-back-buttons.patch', 'client/protocol/vendor/sdl3-src/patches/tvos-pq-present.patch', 'client/protocol/vendor/sdl3-src/patches/tvos-back-leaves.patch') }}
       - name: Build and verify the Apple TV .ipa (aarch64-apple-tvos)
         run: |
           python3 desktop/package-ios.py --tvos --ipa

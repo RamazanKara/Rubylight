@@ -169,6 +169,10 @@ pub struct Launcher {
     /// Drawn on a TV (the webOS and Apple TV apps): Settings leaves out what only the desktop app
     /// does (`settings::tv`).
     pub tv: bool,
+    /// Drawn on an Apple TV: Back on the first page goes to its Home Screen and asks nothing.
+    pub back_goes_home: bool,
+    /// Back would leave from what was drawn last: tvOS takes it then (`back_goes_home` only).
+    pub back_leaves: bool,
     /// The size Interface scale's Auto stands for, in percent, where the app knows it better than
     /// the screen's size tells: webOS on a TV or Dynamic Type on iOS. None: `viewport_scale::auto_percent`.
     pub auto_zoom: Option<u32>,
@@ -489,6 +493,8 @@ impl Launcher {
             custom_fps: None,
             controller_key: String::new(),
             tv: cfg!(target_os = "tvos"),
+            back_goes_home: cfg!(target_os = "tvos"),
+            back_leaves: false,
             auto_zoom: None,
             ios: cfg!(target_os = "ios"),
             controller_mapping: crate::gamepad_types::Mapping::default(),
@@ -685,6 +691,7 @@ impl Launcher {
     pub fn ui(&mut self, ui: &mut Ui, view: View<'_>) -> Vec<Command> {
         let mut commands = Vec::new();
         let ctx = ui.ctx().clone();
+        self.back_leaves = false;
         safe_area::set_tv(&ctx, self.tv);
         feedback_hook::set_sounds_enabled(&ctx, self.settings.ui_sounds);
         numpad::set_pad_active(
@@ -1064,6 +1071,14 @@ impl Launcher {
             }
             commands.push(Command::OpenFiles(host));
         }
+        self.back_leaves = self.back_goes_home
+            && self.on_first_page()
+            && !self.panel_is_up(&view)
+            && !egui::Popup::is_any_open(&ctx)
+            && self.library_popover.is_none()
+            && self.split_pick.is_none()
+            && !numpad::is_open(&ctx)
+            && !self.controller_test.running();
         // An Apple TV moves focus by row and column, past what egui's cone reaches. Menus,
         // dialogs, the numpad and open lists keep their own keys.
         if cfg!(target_os = "tvos")

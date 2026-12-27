@@ -783,14 +783,14 @@ impl Launcher {
         }
         match &self.dialog {
             Dialog::None => match self.screen {
-                // The end of the line: Escape or B asks to close Nightjar.
-                Screen::Home => self.ask(Dialog::ConfirmExit),
+                // The end of the line: Escape or B leaves Nightjar.
+                Screen::Home => self.leave_app(commands),
                 Screen::Hosts => {
                     if !self.trail.is_empty() || self.root() == Screen::Home {
                         let root = self.root();
                         self.pop(root);
                     } else {
-                        self.ask(Dialog::ConfirmExit);
+                        self.leave_app(commands);
                     }
                 }
                 Screen::Apps(_)
@@ -850,6 +850,26 @@ impl Launcher {
             }
             _ => self.close_dialog(),
         }
+    }
+
+    /// Back on the first page: everything but an Apple TV asks first. There tvOS leaves for the Home
+    /// Screen itself (`back_leaves`), but knows only B: with the face buttons swapped Nightjar closes.
+    fn leave_app(&mut self, commands: &mut Vec<Command>) {
+        if !self.back_goes_home {
+            self.ask(Dialog::ConfirmExit);
+        } else if self.settings.swap_face_buttons {
+            commands.push(Command::Quit);
+        }
+    }
+
+    /// Whether Back has nowhere left to go in Nightjar.
+    pub(super) fn on_first_page(&self) -> bool {
+        let first = match self.screen {
+            Screen::Home => true,
+            Screen::Hosts => self.trail.is_empty() && self.root() != Screen::Home,
+            _ => false,
+        };
+        first && !(self.lets_bar_slide() && self.page_scrolled >= 1.0)
     }
 
     /// On a TV, Back on games that have scrolled brings them back to their top, with the focus on Games in

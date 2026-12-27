@@ -151,6 +151,7 @@ class Filters(unittest.TestCase):
         self.assertIn('metal-command-queue.patch', shared)
         self.assertIn('mfi-back-buttons.patch', shared)
         self.assertIn('tvos-pq-present.patch', tvos_only)
+        self.assertIn('tvos-back-leaves.patch', tvos_only)
         self.assertTrue(ios_only)
         for wf_path in ('.github/workflows/nightjar-ios.yml', 'client/.github/workflows/ios.yml',
                         'client/.github/workflows/release-apple.yml'):

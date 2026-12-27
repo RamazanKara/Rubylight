@@ -74,6 +74,12 @@ either (libsdl-org/SDL issue 10876; pull request 14157 adds no Vulkan path).
   1 (paddles 4 and 3), and `Left Bumper` and `Right Bumper` for buttons between a shoulder button
   and the middle (paddles 4 and 3 where no second back button has them). A bumper is taken only
   beside a shoulder button of its own, and a controller with an Xbox paddle is left as it was.
+- `patches/tvos-back-leaves.patch` (UIKit, tvOS only) lets Back leave the app for the Home Screen.
+  UIKit does that once the press reaches the application, but SDL 3.4.20's view keeps every press.
+  The number window property `SDL.window.uikit.back_leaves` says whose Back goes on: 0 nobody's, 1 the
+  remote's, 2 also a controller's B. It needs `SDL_HINT_APPLE_TV_CONTROLLER_UI_EVENTS`, with which a
+  controller's buttons arrive as presses too: the view drops those, as SDL reports them as gamepad
+  events. Only a press that began while the property was set leaves (`ios_bridge::back_leaves`).
 - `patches/metal-command-queue.patch` (Metal renderer and Metal GPU backend; macOS, iOS and tvOS)
   puts the renderer's `MTLCommandQueue` in its property `SDL.renderer.metal.command_queue`, for
   MetalFX and a connected monitor. Changed 2026-12-22: it also calls the function in the global

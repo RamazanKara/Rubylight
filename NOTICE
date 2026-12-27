@@ -383,6 +383,14 @@ presentation pass and changed SDR restoration and error handling on 2026-12-27 i
 client/protocol/vendor/sdl3-src/patches/tvos-pq-present.patch. The original notice remains
 in the source and in third-party/licenses/SDL-LICENSE.txt.
 
+SDL (Back on Apple TV in Nightjar)
+
+freender adapted src/video/uikit/SDL_uikitview.m in SDL 3.4.20
+(https://github.com/libsdl-org/SDL, zlib, Copyright (C) 1997-2026 Sam Lantinga) on 2026-12-27.
+Nightjar lets Back go on to tvOS with
+client/protocol/vendor/sdl3-src/patches/tvos-back-leaves.patch. The original notice remains
+in the source and in third-party/licenses/SDL-LICENSE.txt.
+
 DS4Windows and Foundation Sunshine (DSU motion server)
 
 The DSU (cemuhook) motion server (rust/core/input-policy/src/dsu.rs, rust/host/stream/src/dsu.rs) follows

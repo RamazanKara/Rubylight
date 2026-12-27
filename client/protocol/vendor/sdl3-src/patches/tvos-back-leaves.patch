@@ -1,0 +1,156 @@
+--- a/src/video/uikit/SDL_uikitview.m
++++ b/src/video/uikit/SDL_uikitview.m
+@@ -35,6 +35,10 @@
+ #include "SDL_uikitpen.h"
+ #include "SDL_uikitwindow.h"
+ 
++#ifdef SDL_PLATFORM_TVOS
++#import <GameController/GameController.h>
++#endif
++
+ // The maximum number of mouse buttons we support
+ #define MAX_MOUSE_BUTTONS 5
+ 
+@@ -52,6 +56,10 @@
+ #if !defined(SDL_PLATFORM_TVOS)
+     UIPointerInteraction *indirectPointerInteraction API_AVAILABLE(ios(13.4));
+ #endif
++
++#ifdef SDL_PLATFORM_TVOS
++    UIPress *leavingPress;
++#endif
+ }
+ 
+ - (instancetype)initWithFrame:(CGRect)frame
+@@ -556,8 +564,107 @@
+     return SDL_SCANCODE_UNKNOWN;
+ }
+ 
++#ifdef SDL_PLATFORM_TVOS
++/* Nightjar: SDL_HINT_APPLE_TV_CONTROLLER_UI_EVENTS lets Back leave the app, but this view kept every press to itself,
++ * so it never reached the application. The number property SDL.window.uikit.back_leaves says whose Back goes on to it:
++ * 0 nobody's, 1 the remote's, 2 also a controller's B. */
++static bool ControllerHolds(UIPressType type, bool *b)
++{
++    for (GCController *controller in GCController.controllers) {
++        GCExtendedGamepad *pad = controller.extendedGamepad;
++        if (!pad) {
++            continue; // The remote
++        }
++        switch (type) {
++        case UIPressTypeUpArrow:
++            if (pad.dpad.up.pressed || pad.leftThumbstick.up.pressed) {
++                return true;
++            }
++            break;
++        case UIPressTypeDownArrow:
++            if (pad.dpad.down.pressed || pad.leftThumbstick.down.pressed) {
++                return true;
++            }
++            break;
++        case UIPressTypeLeftArrow:
++            if (pad.dpad.left.pressed || pad.leftThumbstick.left.pressed) {
++                return true;
++            }
++            break;
++        case UIPressTypeRightArrow:
++            if (pad.dpad.right.pressed || pad.leftThumbstick.right.pressed) {
++                return true;
++            }
++            break;
++        case UIPressTypeSelect:
++            if (pad.buttonA.pressed) {
++                return true;
++            }
++            break;
++        case UIPressTypePlayPause:
++            if (pad.buttonX.pressed) {
++                return true;
++            }
++            break;
++        case UIPressTypeMenu:
++            if (pad.buttonB.pressed) {
++                *b = true;
++                return true;
++            }
++            if (pad.buttonMenu.pressed) {
++                return true;
++            }
++            break;
++        default:
++            break;
++        }
++    }
++    return false;
++}
++
++/* The presses SDL still handles. A controller's reach the app as gamepad events already. */
++- (NSSet<UIPress *> *)keptPresses:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event
++{
++    const Sint64 leaves = SDL_GetNumberProperty(SDL_GetWindowProperties(sdlwindow), "SDL.window.uikit.back_leaves", 0);
++    if (leaves <= 0 || SDL_TextInputActive(sdlwindow)) {
++        return presses;
++    }
++    NSMutableSet<UIPress *> *kept = [NSMutableSet set];
++    for (UIPress *press in presses) {
++        bool b = false;
++        const bool controller = press.key == nil && ControllerHolds(press.type, &b);
++        if (press.key == nil && press.type == UIPressTypeMenu && (!controller || (b && leaves > 1))) {
++            leavingPress = press;
++            [super pressesBegan:[NSSet setWithObject:press] withEvent:event];
++        } else if (!controller) {
++            [kept addObject:press];
++        }
++    }
++    return kept;
++}
++
++/* The end of a press follows its start: UIKit leaves the app as Back is let go, and one that began on another page must not. */
++- (bool)endLeavingPress:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event cancelled:(bool)cancelled
++{
++    if (!leavingPress || ![presses containsObject:leavingPress]) {
++        return false;
++    }
++    NSSet<UIPress *> *leaving = [NSSet setWithObject:leavingPress];
++    leavingPress = nil;
++    if (cancelled) {
++        [super pressesCancelled:leaving withEvent:event];
++    } else {
++        [super pressesEnded:leaving withEvent:event];
++    }
++    return true;
++}
++#endif
++
+ - (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event
+ {
++#ifdef SDL_PLATFORM_TVOS
++    presses = [self keptPresses:presses withEvent:event];
++#endif
+     if (!SDL_HasKeyboard()) {
+         for (UIPress *press in presses) {
+             SDL_Scancode scancode = [self scancodeFromPress:press];
+@@ -571,6 +678,11 @@
+ 
+ - (void)pressesEnded:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event
+ {
++#ifdef SDL_PLATFORM_TVOS
++    if ([self endLeavingPress:presses withEvent:event cancelled:false] && presses.count == 1) {
++        return;
++    }
++#endif
+     if (!SDL_HasKeyboard()) {
+         for (UIPress *press in presses) {
+             SDL_Scancode scancode = [self scancodeFromPress:press];
+@@ -584,6 +696,11 @@
+ 
+ - (void)pressesCancelled:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event
+ {
++#ifdef SDL_PLATFORM_TVOS
++    if ([self endLeavingPress:presses withEvent:event cancelled:true] && presses.count == 1) {
++        return;
++    }
++#endif
+     if (!SDL_HasKeyboard()) {
+         for (UIPress *press in presses) {
+             SDL_Scancode scancode = [self scancodeFromPress:press];

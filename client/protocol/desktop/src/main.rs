@@ -587,6 +587,12 @@ mod ios_main {
             app.pending_ios_events.append(&mut q);
         }
         app.step();
+        #[cfg(target_os = "tvos")]
+        ios_bridge::back_leaves(
+            app.window,
+            app.launcher.back_leaves && app.streaming.is_none() && !app.start_waits(),
+            !app.launcher.settings.swap_face_buttons,
+        );
         #[cfg(target_os = "ios")]
         {
             app.phone_step();

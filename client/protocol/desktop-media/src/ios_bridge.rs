@@ -436,6 +436,28 @@ pub fn reduces_motion() -> bool {
     }
 }
 
+/// The patched SDL's window property for whose Back goes on to tvOS (`vendor/sdl3-src/patches/tvos-back-leaves.patch`).
+#[cfg(any(target_os = "tvos", test))]
+const BACK_LEAVES: &std::ffi::CStr = c"SDL.window.uikit.back_leaves";
+
+/// Whether Back leaves for an Apple TV's Home Screen now, which tvOS does itself: the remote's when
+/// `remote`, and a controller's B too when `pad`. Main thread only.
+#[cfg(target_os = "tvos")]
+pub fn back_leaves(window: *mut sdl3_sys::everything::SDL_Window, remote: bool, pad: bool) {
+    use sdl3_sys::everything::*;
+    let whose = i64::from(remote) + i64::from(remote && pad);
+    // SAFETY: a live window on the main thread; the names and values are constants.
+    unsafe {
+        let props = SDL_GetWindowProperties(window);
+        if SDL_GetNumberProperty(props, BACK_LEAVES.as_ptr(), 0) == whose {
+            return;
+        }
+        SDL_SetNumberProperty(props, BACK_LEAVES.as_ptr(), whose);
+        let events = if remote { c"1" } else { c"0" };
+        SDL_SetHint(SDL_HINT_APPLE_TV_CONTROLLER_UI_EVENTS, events.as_ptr());
+    }
+}
+
 /// Temporarily boosts screen brightness to 100% during HDR streaming (restoring on `false`).
 pub fn set_hdr_brightness(ui_window: *mut c_void, boost: bool) {
     #[cfg(any(target_os = "ios", target_os = "tvos"))]
@@ -1356,6 +1378,14 @@ mod tests {
         let quit = SDL_Event { r#type: SDL_EVENT_QUIT.0 };
         // SAFETY: only the tag is read for a non-touch event.
         assert_eq!(unsafe { delivered_finger(&quit) }, None);
+    }
+
+    #[test]
+    fn the_back_patch_has_the_property_asked_for_and_is_built_for_apple_tv() {
+        let patch = include_str!("../../vendor/sdl3-src/patches/tvos-back-leaves.patch");
+        assert!(patch.contains(&format!("\"{}\"", BACK_LEAVES.to_str().unwrap())));
+        assert!(include_str!("../ios-deps.sh").contains("tvos-back-leaves.patch"));
+        assert!(!include_str!("../macos-deps.sh").contains("tvos-back-leaves.patch"));
     }
 
     #[test]

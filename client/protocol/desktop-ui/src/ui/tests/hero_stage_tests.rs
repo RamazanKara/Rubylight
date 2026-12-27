@@ -678,8 +678,7 @@ fn on_an_apple_tv() -> Frames {
             safe,
             keyboard_bottom: 0.0,
             form: nightjar_policy::viewport_scale::FormFactor::Tv,
-            touch_device: false,
-            duo: None,
+            ..MobileContext::default()
         },
     );
     f

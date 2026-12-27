@@ -1865,6 +1865,7 @@ fn an_open_duo_scrolls_the_list_and_the_rows_apart() {
             let found = |t: &&(String, Rect, Rect)| t.0 == "Smoothness" && t.1.left() > rows;
             f.placed.iter().find(found).map(|(_, rect, _)| rect.top())
         };
+        // Gives where the list was with the finger still down.
         let drag = |f: &mut Frames, x: f32, by: f32| {
             let from = Pos2::new(x, f.size.y * 0.6);
             let touch = |phase, pos| egui::Event::Touch {
@@ -1896,13 +1897,18 @@ fn an_open_duo_scrolls_the_list_and_the_rows_apart() {
             for _ in 0..20 {
                 f.frame(Vec::new());
             }
+            let held = at(f, "Controller");
             let end = from + vec2(0.0, by);
             f.frame(vec![
                 touch(egui::TouchPhase::End, end),
                 button(end, false),
                 egui::Event::PointerGone,
             ]);
-            f.settle();
+            // What was pulled past its end is back.
+            for _ in 0..40 {
+                f.frame(Vec::new());
+            }
+            held
         };
         let (left, right) = (f.size.x * 0.25, f.size.x * 0.65);
         // egui's areas follow a finger from the second touch on: the first one names the touch screen.
@@ -1951,6 +1957,15 @@ fn an_open_duo_scrolls_the_list_and_the_rows_apart() {
         let last = at(&f, "Expert").expect("the last section");
         assert!(last < f.size.y - 40.0 / zoom, "at {zoom}: {last}");
         assert_eq!(title(&f), moved, "still, at the list's end");
+        // The rows pulled past their top take nothing along either.
+        let list = at(&f, "Controller");
+        let held = drag(&mut f, right, 400.0);
+        assert!(f.l.page_scrolled < 1.0, "at {zoom}");
+        assert_eq!(
+            held, list,
+            "the list stays while the page is pulled at {zoom}"
+        );
+        assert_eq!(at(&f, "Controller"), list, "at {zoom}");
         click_text(&mut f, "Expert");
         assert_eq!(f.l.settings_view.section, "Expert");
     }

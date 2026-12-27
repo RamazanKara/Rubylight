@@ -11,6 +11,7 @@ import android.text.TextUtils;
 import android.view.Display;
 
 import com.limelight.R;
+import com.limelight.binding.input.WheelSlots;
 import com.limelight.binding.input.touch.TouchMode;
 import com.limelight.binding.video.DisplayFrameRatePolicy;
 import com.limelight.binding.video.GpuDriverStore;
@@ -117,6 +118,9 @@ final class SettingsCustomized {
                     return !context.getSystemService(android.app.LocaleManager.class).getApplicationLocales().isEmpty();
                 }
                 break;
+            case "radial_wheel_places":
+                // Saved under the wheel's own key, and only while they are not the usual ones (WheelSlots).
+                return !prefs.getString(WheelSlots.PREF, "").isEmpty();
             case "gpu_driver":
                 return GpuDriverStore.selected(context) != null;
             case "game_info_steamgriddb":

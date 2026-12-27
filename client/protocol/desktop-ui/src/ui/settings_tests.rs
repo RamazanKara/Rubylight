@@ -2567,6 +2567,48 @@ fn customized_only_lists_what_recommended_changed_once() {
     assert_eq!(setting_keys(&f), ["hdr"], "{:?}", f.drawn);
 }
 
+/// The Control Center's four button rows share one key: only the button that was changed is listed.
+#[test]
+fn customized_only_lists_the_one_button_that_changed() {
+    let mut s = Settings::default();
+    s.stream_menu_buttons
+        .insert(nightjar_policy::stream_menu::Hotkey::X, "screenshot".into());
+    let mut f = settings_with(s);
+    click_customized(&mut f);
+    f.settle();
+    assert_eq!(setting_keys(&f), ["stream_menu_buttons"], "{:?}", f.drawn);
+    assert!(
+        shows(&f, "X in the Control Center") && !shows(&f, "Y in the Control Center"),
+        "{:?}",
+        f.drawn
+    );
+    assert_eq!(f.l.settings_view.found.iter().sum::<usize>(), 1);
+}
+
+/// The artwork keys are kept apart from the settings, and are listed once they are set.
+#[test]
+fn customized_only_lists_the_artwork_keys_that_are_set() {
+    let mut f = settings_with(Settings::default());
+    f.l.game_info_keys.steamgriddb = "key".into();
+    f.settle();
+    click_customized(&mut f);
+    assert!(
+        shows(&f, "SteamGridDB API key") && !shows(&f, "IGDB client ID"),
+        "{:?}",
+        f.drawn
+    );
+    click_customized(&mut f);
+    f.l.game_info_keys.steamgriddb.clear();
+    f.l.game_info_keys.igdb_client_id = "id".into();
+    f.settle();
+    click_customized(&mut f);
+    assert!(
+        !shows(&f, "SteamGridDB API key") && shows(&f, "IGDB client ID"),
+        "{:?}",
+        f.drawn
+    );
+}
+
 /// A PC's page lists what the PC sets, not what the main settings changed.
 #[test]
 fn customized_only_on_a_pc_lists_what_it_sets() {

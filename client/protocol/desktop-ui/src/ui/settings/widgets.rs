@@ -523,7 +523,8 @@ pub(in crate::ui) fn setting_row(
         Some((_, overrides)) => !keys.is_empty() && overrides.has(keys),
         None => changed,
     };
-    if rows.left_out(id, customized) {
+    // Rows that share their key (the Control Center's buttons) are told apart by their action.
+    if rows.left_out(action.unwrap_or(id), customized) {
         let _ = rows.preview.take();
         let _ = rows.preview_override.take();
         if in_use_id.is_some() {

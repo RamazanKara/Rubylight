@@ -411,16 +411,17 @@ pub(super) fn draw_controller_section(
             },
         );
     }
-    for (hotkey, label) in [
-        (Hotkey::Y, en("Y in the Control Center")),
-        (Hotkey::X, en("X in the Control Center")),
-        (Hotkey::Lb, en("LB in the Control Center")),
-        (Hotkey::Rb, en("RB in the Control Center")),
+    for (hotkey, row, label) in [
+        (Hotkey::Y, "stream_menu_button_y", en("Y in the Control Center")),
+        (Hotkey::X, "stream_menu_button_x", en("X in the Control Center")),
+        (Hotkey::Lb, "stream_menu_button_lb", en("LB in the Control Center")),
+        (Hotkey::Rb, "stream_menu_button_rb", en("RB in the Control Center")),
     ] {
         let differs =
             s.stream_menu_buttons.get(&hotkey) != rows.defaults.stream_menu_buttons.get(&hotkey);
         rows.defer_reset();
         rows.custom_reset(en("Default"), differs);
+        rows.action(row);
         setting_row(
             ui,
             s,

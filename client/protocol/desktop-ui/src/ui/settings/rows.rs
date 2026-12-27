@@ -826,7 +826,8 @@ impl Rows<'_> {
         self.searching() || self.customized_only()
     }
 
-    /// Whether "Customized only", while it is on, leaves the row `id` out. A row it listed once stays.
+    /// Whether "Customized only", while it is on, leaves the row `id` out. A row it listed once stays,
+    /// so each row needs an `id` of its own.
     pub(super) fn left_out(&mut self, id: &'static str, customized: bool) -> bool {
         let Some(kept) = self.customized.as_deref_mut() else {
             return false;

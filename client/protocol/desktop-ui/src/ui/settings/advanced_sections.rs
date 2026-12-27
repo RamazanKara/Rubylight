@@ -242,6 +242,8 @@ pub(super) fn draw_advanced_sections(
             response
         };
         rows.action("steamgriddb_key");
+        // These keys are kept apart from the settings, which say nothing of them.
+        rows.held = rows.customized_only() && !game_info_keys.steamgriddb.trim().is_empty();
         setting_row(
             ui,
             s,
@@ -256,6 +258,7 @@ pub(super) fn draw_advanced_sections(
             },
         );
         rows.action("igdb_client_id");
+        rows.held = rows.customized_only() && !game_info_keys.igdb_client_id.trim().is_empty();
         setting_row(
             ui,
             s,

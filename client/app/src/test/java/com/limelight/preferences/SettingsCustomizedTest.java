@@ -10,6 +10,7 @@ import android.preference.PreferenceScreen;
 
 import com.limelight.PcViewLifecycleTest;
 import com.limelight.R;
+import com.limelight.binding.input.WheelSlots;
 
 import org.junit.After;
 import org.junit.Before;
@@ -115,6 +116,14 @@ public class SettingsCustomizedTest {
         assertTrue(changed(PreferenceConfiguration.FPS_PREF_STRING));
         assertTrue(changed(PreferenceConfiguration.BITRATE_PREF_STRING));
         assertFalse("the bitrate's row says it", changed(StreamSettings.AUTOMATIC_BITRATE_KEY));
+    }
+
+    /** The wheel's row keeps the player's places under another key, which is there only once they are changed. */
+    @Test
+    public void theWheelsPlacesAreCustomizedOnceSaved() {
+        assertFalse(changed("radial_wheel_places"));
+        prefs.edit().putString(WheelSlots.PREF, "saved places").commit();
+        assertTrue(changed("radial_wheel_places"));
     }
 
     private boolean changed(String key) {

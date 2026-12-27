@@ -365,6 +365,8 @@ pub struct Launcher {
     pub touch_screen: bool,
     /// The launcher's last input was a finger, for the way to the Control Center a stream names.
     pub finger: bool,
+    /// The launcher's last press was a mouse's or a finger's: what has the focus draws no ring.
+    pub clicked: bool,
     /// The system keeps three- and four-finger touches for itself (Windows 11's own gestures).
     pub taps_kept: bool,
     /// SDL runs on a Wayland desktop, for HDR brightness follows the desktop's note.
@@ -598,6 +600,7 @@ impl Launcher {
             screen_keyboard: false,
             touch_screen: false,
             finger: false,
+            clicked: false,
             taps_kept: false,
             wayland: false,
             remote: Default::default(),

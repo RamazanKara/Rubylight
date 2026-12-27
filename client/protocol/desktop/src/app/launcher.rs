@@ -827,6 +827,8 @@ impl App {
         }
         // SAFETY: reading the event type.
         let kind = SDL_EventType(unsafe { event.r#type });
+        // A pointer that only moves takes no ring from the keys.
+        self.launcher.clicked |= kind == SDL_EVENT_MOUSE_BUTTON_DOWN;
         self.note_gamepad_activity(event);
         self.note_render_device(kind);
         self.note_display_colors(kind);
@@ -2127,9 +2129,10 @@ impl App {
             self.gui.ctx.zoom_factor(),
             launcher.settings.duo_rail_right,
         );
-        if let Some(duo) = mobile.duo.as_mut() {
-            duo.finger = launcher.input_source == crate::input_source::InputSource::None;
-        }
+        let pointer = launcher.input_source == crate::input_source::InputSource::None;
+        launcher.clicked &= pointer;
+        mobile.finger = mobile.touch_device && pointer;
+        mobile.clicked = launcher.clicked;
         ui::safe_area::set_mobile_context(&self.gui.ctx, mobile);
         ui::feedback_hook::set_sounds_enabled(&self.gui.ctx, launcher.settings.ui_sounds);
         self.gui.apply_launcher_nav(launcher);

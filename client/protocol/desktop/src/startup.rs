@@ -241,6 +241,9 @@ pub(crate) fn mobile_context_with_info(
             ui::safe_area::classify_form_factor(true, is_pad, width_pt, height_pt)
         },
         touch_device: !cfg!(target_os = "tvos"),
+        // The launcher's own: it knows what the player last used.
+        finger: false,
+        clicked: false,
         duo: duo_layout(window, zoom),
     }
 }
@@ -253,9 +256,8 @@ fn duo_layout(window: *mut SDL_Window, zoom: f32) -> Option<ui::safe_area::Duo> 
         fold: ios_bridge::fold_division(ui_window).map(|f| {
             egui::Rect::from_min_size(egui::pos2(f.x, f.y) / zoom, egui::vec2(f.w, f.h) / zoom)
         }),
-        // Both are the launcher's: the rail's side is set with its room (`with_rail_room`).
+        // The launcher's: set with the rail's room (`with_rail_room`).
         rail_right: false,
-        finger: false,
     })
 }
 

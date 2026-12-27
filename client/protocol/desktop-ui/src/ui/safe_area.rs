@@ -40,6 +40,10 @@ pub struct MobileContext {
     pub keyboard_bottom: f32,
     pub form: FormFactor,
     pub touch_device: bool,
+    /// The launcher on a touch device was last used with a finger, not with a controller or keys.
+    pub finger: bool,
+    /// The launcher was last used with a mouse's button, not with a controller or keys.
+    pub clicked: bool,
     /// Set on iPhone Duo only: every layout made for it asks this, so other devices keep theirs.
     pub duo: Option<Duo>,
 }
@@ -51,8 +55,6 @@ pub struct Duo {
     pub fold: Option<Rect>,
     /// The player wants the launcher's rail at the right edge of the inner screen.
     pub rail_right: bool,
-    /// The launcher was last used with a finger, not with a controller or keys.
-    pub finger: bool,
 }
 
 impl Duo {
@@ -268,11 +270,18 @@ pub fn duo_dialog_room(ctx: &Context, size: Vec2) -> Rect {
     }
 }
 
-/// Whether what has the focus shows it. Not on iPhone Duo while a finger works the launcher: each
-/// page gives its first control the focus for a controller to start from, which drew a ring nobody
-/// asked for around it. The first press of a controller or a key brings the ring back.
+/// Whether what has the focus shows it. Not on iPhone and iPad while a finger works the launcher:
+/// each page gives its first control the focus for a controller to start from, and a closed menu
+/// gives it back to its button, which drew a ring nobody asked for around it. The first press of a controller or a key brings the ring back.
 pub fn shows_focus(ctx: &Context) -> bool {
-    !duo(ctx).is_some_and(|duo| duo.finger)
+    !mobile_context(ctx).finger
+}
+
+/// Whether the focus has its ring: as [`shows_focus`], and not after a click either, which moves no
+/// focus but leaves it on the button of a menu it closed. A text field keeps the ring: a click puts
+/// the focus there to type.
+pub fn shows_ring(ctx: &Context) -> bool {
+    shows_focus(ctx) && (!mobile_context(ctx).clicked || ctx.text_edit_focused())
 }
 
 impl Default for MobileContext {
@@ -282,6 +291,8 @@ impl Default for MobileContext {
             keyboard_bottom: 0.0,
             form: FormFactor::Desktop,
             touch_device: false,
+            finger: false,
+            clicked: false,
             duo: None,
         }
     }
@@ -476,7 +487,6 @@ mod tests {
             Duo {
                 fold: Some(fold),
                 rail_right: true,
-                ..Duo::default()
             },
             4,
         );
@@ -629,12 +639,14 @@ mod tests {
     }
 
     #[test]
-    fn a_finger_on_a_duo_draws_no_focus_ring_and_a_controller_does() {
+    fn a_finger_draws_no_focus_ring_and_a_controller_does() {
         let ctx = Context::default();
-        let rings = |duo: Option<Duo>| {
+        let rings = |finger: bool, duo: Option<Duo>| {
             set_mobile_context(
                 &ctx,
                 MobileContext {
+                    touch_device: true,
+                    finger,
                     duo,
                     ..MobileContext::default()
                 },
@@ -643,12 +655,10 @@ mod tests {
             super::super::glass::focus(&mut out, &ctx, window(100.0, 40.0), 8.0, false);
             !out.is_empty()
         };
-        assert!(!rings(Some(Duo {
-            finger: true,
-            ..Duo::default()
-        })));
-        assert!(rings(Some(Duo::default())));
-        assert!(rings(None), "other devices keep theirs");
+        for duo in [None, Some(Duo::default())] {
+            assert!(!rings(true, duo), "{duo:?}");
+            assert!(rings(false, duo), "{duo:?}");
+        }
     }
 
     #[test]

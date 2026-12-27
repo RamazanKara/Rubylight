@@ -326,12 +326,45 @@ fn is_game() -> bool {
     *GAME.get_or_init(program::is_game)
 }
 
-/// The period in the host's file, mapped once for the life of the process.
+/// The period in the host's file, mapped once for the life of the process. A game may start before
+/// the host's first start has made that file, so until then it is looked for again.
+struct Limit {
+    mapped: OnceLock<&'static AtomicU64>,
+    /// When to look next: not with every frame.
+    next: AtomicU64,
+}
+/// A second between two looks for the file.
+const LOOK: u64 = 1_000_000_000;
+impl Limit {
+    const fn new() -> Self {
+        Self {
+            mapped: OnceLock::new(),
+            next: AtomicU64::new(0),
+        }
+    }
+    fn get(
+        &self,
+        now: u64,
+        file: impl FnOnce() -> Option<std::path::PathBuf>,
+    ) -> Option<&'static AtomicU64> {
+        if let Some(mapped) = self.mapped.get() {
+            return Some(mapped);
+        }
+        let next = self.next.load(Ordering::Relaxed);
+        // One of the game's threads looks, so the file is mapped once.
+        let mine = now >= next
+            && (self.next)
+                .compare_exchange(next, now + LOOK, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok();
+        let found = mine.then(|| map(&file()?)).flatten()?;
+        Some(self.mapped.get_or_init(|| found))
+    }
+}
 fn limit() -> Option<&'static AtomicU64> {
-    static LIMIT: OnceLock<Option<&'static AtomicU64>> = OnceLock::new();
-    *LIMIT.get_or_init(|| {
+    static LIMIT: Limit = Limit::new();
+    LIMIT.get(now(), || {
         let told = std::env::var_os("RUBYLIGHT_LIMITER_FILE").map(std::path::PathBuf::from);
-        map(&told.or_else(file::link)?)
+        told.or_else(file::link)
     })
 }
 fn map(path: &std::path::Path) -> Option<&'static AtomicU64> {
@@ -423,4 +456,30 @@ pub unsafe extern "system" fn vkNegotiateLoaderLayerInterfaceVersion(info: *mut 
     info.device_proc = Some(get_device_proc);
     info.physical_device_proc = None;
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_game_older_than_the_hosts_file_gets_its_limit() {
+        let folder = std::env::temp_dir().join(format!("rubylight-limit-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("frame-limit");
+        let limit = Limit::new();
+        let at = |now| {
+            let period = limit.get(now, || Some(path.clone()))?;
+            Some(period.load(Ordering::Relaxed))
+        };
+        assert_eq!(at(5), None);
+        std::fs::write(&path, file::contents(30_000)).unwrap();
+        std::fs::set_permissions(&path, PermissionsExt::from_mode(0o600)).unwrap();
+        // Not looked for with every frame.
+        assert_eq!(at(5 + LOOK - 1), None);
+        assert_eq!(at(5 + LOOK), Some(33_333_333));
+        std::fs::remove_dir_all(folder).unwrap();
+        assert_eq!(at(6 + LOOK), Some(33_333_333));
+    }
 }

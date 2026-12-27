@@ -7,7 +7,6 @@ import android.content.ContentValues;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
-import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
@@ -15,6 +14,7 @@ import android.webkit.MimeTypeMap;
 
 import androidx.annotation.StringRes;
 
+import com.limelight.files.PickedDownload;
 import com.limelight.nvstream.http.SharedFolders;
 
 import java.io.FilterInputStream;
@@ -105,9 +105,9 @@ final class FolderTransferIo {
     }
 
     /** Opening a document fails on this device, not on the network. */
-    static OutputStream openOutput(ContentResolver resolver, Uri uri) throws SharedFolders.LocalFileException {
+    static OutputStream openOutput(ContentResolver resolver, Uri uri, PickedDownload picked) throws SharedFolders.LocalFileException {
         try {
-            return resolver.openOutputStream(uri, "wt");
+            return picked != null ? picked.stream() : resolver.openOutputStream(uri, "wt");
         } catch (IOException e) {
             throw new SharedFolders.LocalFileException(e);
         }
@@ -217,22 +217,6 @@ final class FolderTransferIo {
         }
     }
 
-    /** Whether {@code uri} already holds content before a download opens it for writing. */
-    static boolean documentHasExistingContent(ContentResolver resolver, Uri uri) {
-        if (resolver == null || uri == null) return false;
-        try (Cursor cursor = resolver.query(uri, new String[] {OpenableColumns.SIZE}, null, null, null)) {
-            if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) {
-                return cursor.getLong(0) > 0;
-            }
-        } catch (RuntimeException ignored) {
-        }
-        try (ParcelFileDescriptor pfd = resolver.openFileDescriptor(uri, "r")) {
-            return pfd != null && pfd.getStatSize() > 0;
-        } catch (IOException | RuntimeException ignored) {
-            return false;
-        }
-    }
-
     /**
      * Deletes what a failed download left: the pending Downloads row, or the document the user picked. Returns
      * null once it is gone, or the name it stays under for the user to delete.
@@ -261,6 +245,8 @@ final class FolderTransferIo {
         } else if (e instanceof SharedFolders.InvalidPathException) {
             error = app.getString(R.string.folders_bad_path, String.valueOf(e.getMessage()));
             canRetry = false;
+        } else if (e.getCause() instanceof PickedDownload.CacheFullException) {
+            error = app.getString(R.string.files_cache_full);
         } else if (e instanceof SharedFolders.LocalFileException || e instanceof SecurityException) {
             error = app.getString(R.string.folders_local_failed, String.valueOf(e.getMessage()));
         } else {

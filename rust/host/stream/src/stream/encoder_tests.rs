@@ -1,6 +1,7 @@
 //! Unit tests for encoder device removal, stall recreation backoff, and recovery harness.
 
 mod hung_card;
+mod mode_switch;
 mod polling_and_demotion;
 
 use super::*;
@@ -602,6 +603,7 @@ fn a_later_stall_starts_again_at_250_ms() -> Result<()> {
 fn output_resets_the_stall_even_if_the_encoder_backlog_stays_full() -> Result<()> {
     let start = Instant::now();
     let mut recovery = EncoderRecovery {
+        switching: None,
         failing: Some(start),
         failure_epoch: 0,
         full_backlog: Some(encoder_backlog::StallTimer::new(start)),

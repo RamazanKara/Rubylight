@@ -53,3 +53,25 @@ test('a phrase is named only where our own texts lack the word', () => {
 test('every search word belongs to a setting the console shows', () => {
   for (const key of Object.keys(SEARCH_WORDS)) assert.ok(settings.has(key), key);
 });
+
+test('explicit defaults save and can be reset when their presence changes the stream', async () => {
+  const { computeChanges, currentValues } = await server.ssrLoadModule('/src/components/settings/values.ts');
+  const { buildRowModel } = await server.ssrLoadModule('/src/components/settings/settings-page.ts');
+  for (const key of ['fec_percentage', 'dd_config_revert_delay', 'amd_rc', 'amd_enforce_hrd', 'nvenc_preset']) {
+    const setting = settings.get(key);
+    const chosen = { [key]: setting.default };
+    assert.deepEqual(computeChanges(settings, chosen, {}), chosen, key);
+    assert.deepEqual(computeChanges(settings, chosen, chosen), {}, key);
+    assert.equal(buildRowModel(setting, settings, {}, chosen, {}, {}, {}, {}).differs, true, key);
+    assert.deepEqual(computeChanges(settings, { [key]: null }, chosen), { [key]: null }, key);
+  }
+  const key = 'pyrowave_critical_fec_percentage';
+  const stored = { fec_percentage: 35, [key]: 20 };
+  const setting = settings.get(key);
+  assert.equal(buildRowModel(setting, settings, {}, stored, {}, {}, {}, {}).differs, true);
+  for (const [edits, config, expected] of [[{}, stored, 20], [{ [key]: null }, stored, 35], [{ fec_percentage: 10 }, {}, 10]]) {
+    const values = currentValues(schema.settings, edits, config);
+    assert.equal(values[key], expected);
+    assert.equal(setting.visibleWhen(values), expected === 20);
+  }
+});

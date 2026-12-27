@@ -41,6 +41,7 @@ use video::Video;
 struct Platform {
     pair: ChildSessions,
     display: u32,
+    size: (u32, u32),
     manager: u32,
     playback: bool,
     microphone: bool,
@@ -63,7 +64,7 @@ impl Routes {
     fn open(platform: &Platform) -> Result<Self> {
         use butterpollo_session::workstation::supervisor::RefusalReason;
         let display = PrivateDisplay::pin(platform.display).context(RefusalReason::ChildDesktop)?;
-        ensure!(display.size() == super::DEFAULT_SIZE);
+        ensure!(display.size() == platform.size);
         let manager = PinnedProcess::open(Identity {
             pid: platform.manager,
             started: process::creation_time(platform.manager),
@@ -172,6 +173,12 @@ pub(super) fn run<F: WindowFactory>(mut factory: F, display: u32, manager: u32) 
         &control,
         WorkstationMedia::take(fence.context("missing Work fence")?)?,
     )?;
+    let host = channel(&control, "trouble")?;
+    factory.on_trouble(Rc::new(move |trouble| {
+        // Work goes on, whether the host hears of it or not.
+        let _ = host.write(&trouble, Instant::now() + Duration::from_secs(1));
+    }));
+    let size = setup.video.desktop_size();
     factory.configure_video(setup.video)?;
     let mut video = Video::new(factory);
     let platform = Platform {
@@ -180,6 +187,7 @@ pub(super) fn run<F: WindowFactory>(mut factory: F, display: u32, manager: u32) 
             child: setup.child,
         },
         display,
+        size,
         manager,
         playback: setup.playback,
         microphone: setup.microphone,

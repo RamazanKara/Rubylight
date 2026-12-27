@@ -863,3 +863,62 @@ fn a_layout_windows_does_not_save_still_switches_the_display_on() {
     assert_eq!(calls, [(true, true), (true, false), (false, true)]);
     assert!(switch_on(&paths, &modes, Recall::Save, |_, _, _| 87).is_err());
 }
+
+#[test]
+fn ending_an_extended_stream_keeps_the_second_screens_exact_timing() {
+    let ids = vec!["main".to_owned(), "tv".to_owned()];
+    let sources = ids.iter().map(|id| (id.clone(), 0)).collect();
+    let mut screens = [
+        monitor("main", 1, false),
+        monitor("tv", 2, false),
+        monitor("stream", 3, false),
+    ];
+    screens[0].primary = true;
+    screens[0].monitor_device_path = "DISPLAY#AAA#1".into();
+    screens[1].monitor_device_path = "DISPLAY#BBB#2".into();
+    screens[2].monitor_device_path = "DISPLAY#RBY#3".into();
+    let mut desktop = Topology {
+        paths: Vec::new(),
+        modes: Vec::new(),
+    };
+    for (i, hz) in [240, 120, 73].into_iter().enumerate() {
+        let mut path = DISPLAYCONFIG_PATH_INFO::default();
+        path.targetInfo.adapterId = screens[i].adapter;
+        path.targetInfo.id = screens[i].target;
+        path.targetInfo.refreshRate = DISPLAYCONFIG_RATIONAL {
+            Numerator: hz,
+            Denominator: 1,
+        };
+        path.sourceInfo.Anonymous.modeInfoIdx = i as u32 * 2;
+        path.targetInfo.Anonymous.modeInfoIdx = i as u32 * 2 + 1;
+        desktop.paths.push(path);
+        desktop
+            .modes
+            .extend([DISPLAYCONFIG_MODE_INFO::default(); 2]);
+    }
+    let mut submitted = false;
+    assert!(desktop.keep_desktop(
+        &screens,
+        &ids,
+        &sources,
+        Some("main"),
+        |paths, modes, flags| {
+            submitted = true;
+            assert_eq!(flags, SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+            assert_eq!(paths.len(), 2);
+            assert_eq!(modes.len(), 4);
+            assert_eq!(paths[1].targetInfo.refreshRate.Numerator, 120);
+            0
+        }
+    ));
+    assert!(submitted);
+    assert!(!desktop.keep_desktop(&screens, &ids, &sources, Some("main"), |_, _, _| 87));
+    desktop.paths.pop();
+    assert!(desktop.keep_desktop(
+        &screens[..2],
+        &ids,
+        &sources,
+        Some("main"),
+        |_, _, _| panic!("already back")
+    ));
+}

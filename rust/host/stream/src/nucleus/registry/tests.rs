@@ -2,8 +2,7 @@
 
 use super::*;
 
-#[test]
-fn registry_leave_releases_held_controller_before_marking_away() {
+fn first_player() -> (Arc<fake::Pc>, Registry, CoopApp, Client, Seat) {
     let pc = Arc::new(fake::Pc::installed());
     let registry = Registry::new(pc.clone());
     let apps = vec![App {
@@ -35,6 +34,47 @@ fn registry_leave_releases_held_controller_before_marking_away() {
             instances: None,
         })
         .unwrap();
+    (pc, registry, coop, client, seat)
+}
+
+#[test]
+fn joining_player_never_gets_rumble_from_before_their_launch() {
+    let (pc, registry, coop, mut client, a) = first_player();
+    let rumble = |n| PadReport::Feedback {
+        id: 0,
+        kind: 0x010b,
+        data: vec![n],
+    };
+    let instance = pc.last();
+    instance.reports.lock().unwrap().push((1, rumble(1)));
+    assert!(registry.feedback(a).is_empty());
+    instance
+        .reports
+        .lock()
+        .unwrap()
+        .extend([(1, rumble(2)), (0, rumble(3))]);
+    client.uuid = "B".into();
+    let b = registry
+        .admit(Admission {
+            launch: "b",
+            client: &client,
+            game: Game::Coop(&coop),
+            size: (1920, 1080),
+            config: &Config::default(),
+            warnings: Default::default(),
+            release_parked: &|| Ok(()),
+            instances: None,
+        })
+        .unwrap();
+    assert_eq!(b.slot, 1);
+    instance.reports.lock().unwrap().push((1, rumble(4)));
+    assert_eq!(registry.feedback(b), [rumble(4)]);
+    assert_eq!(registry.feedback(a), [rumble(3)]);
+}
+
+#[test]
+fn registry_leave_releases_held_controller_before_marking_away() {
+    let (pc, registry, _, _, seat) = first_player();
     let instance = registry.instance(seat.session).unwrap();
     instance
         .input(

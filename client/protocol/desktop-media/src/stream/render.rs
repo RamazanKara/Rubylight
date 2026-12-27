@@ -691,8 +691,9 @@ impl Streaming {
             } else {
                 std::ptr::null_mut()
             };
+            let flipped = cfg!(target_os = "ios") && self.flips_picture();
             self.cursor
-                .draw_overlay(renderer, &dst, input, cursor_state);
+                .draw_overlay(renderer, &dst, input, flipped, cursor_state);
         }
     }
 
@@ -733,7 +734,13 @@ impl Streaming {
         // VRR present with sync interval 1 once Tear-free VRR turned to it, or when the wait would
         // cost the next picture its turn (`scan_sync::ScanWait::Latch`), in the swap chain.
         let mode_tears = self.pacer.mode != PacingMode::Vsync;
+        // And one for the pointer.
+        #[cfg(windows)]
+        let pointer_latches = !probe && self.pointer_refresh.latches();
+        #[cfg(not(windows))]
+        let pointer_latches = false;
         let holds = !mode_tears
+            || pointer_latches
             || self.vrr.distrusted
             || (cfg!(any(
                 target_os = "macos",
@@ -759,7 +766,7 @@ impl Streaming {
         let latch = if probe {
             self.wait_out_scan(renderer, due_us)
         } else {
-            false
+            pointer_latches
         };
         let beam_before = self
             .race_probe
@@ -837,6 +844,8 @@ impl Streaming {
         #[cfg(target_os = "linux")]
         if fills && !late {
             self.glass.request_generated(issued_us);
+        } else if !probe && !fills {
+            self.glass.request_held(issued_us);
         }
         let blank = if late {
             None
@@ -929,7 +938,7 @@ impl Streaming {
             self.flip_guard.last_flip_us = Some(issued_us);
             self.flip_guard.last_flip_latched = latched;
         }
-        if latched {
+        if latched && probe {
             self.scan_tally.latched += 1;
         }
         let returned_us = session::now_us();
@@ -1209,8 +1218,13 @@ impl Streaming {
     fn take_glass_answers(&mut self) {
         self.glass
             .set_refresh_us(self.plan.display.refresh_interval_us());
+        let refresh_us = refresh_period_us(self.active_refresh_hz());
         for shown in self.glass.poll(session::now_us()) {
-            if shown.frame == wl_presentation::GENERATED {
+            self.even_refresh.answered(shown, refresh_us);
+            if matches!(
+                shown.frame,
+                wl_presentation::GENERATED | wl_presentation::HELD
+            ) {
                 continue;
             }
             if self.vrr.check
@@ -1315,6 +1329,13 @@ impl Streaming {
         if self.should_defer_kms_commit(now) {
             return false;
         }
+        #[cfg(target_os = "linux")]
+        {
+            self.sync_turns(renderer);
+            if self.glass_turn_us(now).is_some() {
+                return false;
+            }
+        }
         let overdue = self.skipped.take_due(now);
         #[cfg(target_os = "linux")]
         let kms_late_commit = !self.menu_visible
@@ -1329,6 +1350,10 @@ impl Streaming {
         let (mut picture, replaced) =
             present::take_over_kept(picture, &mut self.skipped_picture, overdue);
         dropped += replaced;
+        #[cfg(target_os = "linux")]
+        if dropped > 0 && self.turns && self.pacer.bridges_gaps() {
+            self.glass.left_out(now);
+        }
         self.window.dropped_pacing += dropped;
         self.shared
             .counters
@@ -1346,8 +1371,41 @@ impl Streaming {
         let kept = !has_picture && !redraw && self.lfc_repeat(now);
         // Or moved on by frame generation, in a refresh no picture is expected for.
         let fills = self.frame_gen_begins(now, !has_picture && !redraw && !kept);
-        if !has_picture && !redraw && !kept && !fills && !self.warp_repeat(now) {
+        let presents = has_picture || redraw || kept || fills || self.warp_repeat(now);
+        // Or for the desktop's pointer, which a VRR screen shows moved only with a present.
+        // Or before such a screen refreshes by itself, for an even rhythm.
+        #[cfg(any(windows, target_os = "linux"))]
+        let for_pointer = {
+            // SAFETY: a live renderer, on the main thread.
+            self.look_at_pointer(unsafe { SDL_GetRenderWindow(renderer) });
+            !presents && self.pointer_refreshes()
+        };
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let for_pointer = false;
+        #[cfg(target_os = "linux")]
+        let for_rhythm = {
+            self.learn_floor();
+            !presents && self.even_due_us(now).is_some_and(|due| now >= due)
+        };
+        #[cfg(not(target_os = "linux"))]
+        let for_rhythm = false;
+        if !presents && !for_pointer && !for_rhythm {
             return false;
+        }
+        // The next answer says whether the desktop makes a picture a refresh one at a time, but for
+        // two that are timed to meet.
+        #[cfg(target_os = "linux")]
+        {
+            let repeat = for_rhythm && !for_pointer;
+            let meets = self.even_refresh.goes_out(repeat);
+            if repeat {
+                self.glass.turn.repeats();
+            }
+            let since = picture.as_ref().map_or(now, |p| p.present_us);
+            (self.glass.turn).since((self.turns && !meets).then_some(since));
+            if let Some(p) = &picture {
+                self.glass.turn.shows(p.decoded.number);
+            }
         }
         // Attach DXGI's frame-latency waitable swapchain unconditionally so `SetMaximumFrameLatency(1)`
         // is always enforced on Windows D3D11 (preventing hidden 3-frame queuing on NoWait fallbacks),
@@ -1506,7 +1564,12 @@ impl Streaming {
         #[cfg(target_os = "linux")]
         let (glass_row, to_glass) = {
             self.take_glass_answers();
-            let row = std::mem::take(&mut self.glass_row);
+            // The timing file has no row for a present without a picture: the next one's takes it.
+            let row = if picture.is_some() {
+                std::mem::take(&mut self.glass_row)
+            } else {
+                crate::timing_csv::Glass::default()
+            };
             (row, self.glass.timing(session::now_us()))
         };
         #[cfg(not(target_os = "linux"))]
@@ -1653,6 +1716,14 @@ impl Streaming {
             self.frame_gen_refused();
             return true;
         }
+        #[cfg(any(windows, target_os = "linux"))]
+        if (for_pointer || for_rhythm) && (flipped.refused || flipped.present_failed) {
+            // Nor was one in a present for the pointer or the rhythm: the pictures' own pacing
+            // learns nothing.
+            self.needs_redraw |= had_redraw;
+            self.pointer_refresh.refused(flipped.returned_us);
+            return true;
+        }
         if flipped.refused {
             if had_redraw {
                 self.needs_redraw = true;
@@ -1675,6 +1746,22 @@ impl Streaming {
                 );
             }
             return true;
+        }
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            let bytes = (picture.as_ref()).map(|p| self.shared.frame_sizes.of(p.decoded.number));
+            self.pointer_refresh.presented(flipped.issued_us, bytes);
+            self.pointer_refresh.count += u64::from(for_pointer);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            if for_rhythm && !for_pointer {
+                self.even_refresh.count += 1;
+                self.even_refresh.repeat(flipped.issued_us);
+            }
+            if let Some(p) = &picture {
+                (self.even_refresh).picture(p.present_us, self.floor_us());
+            }
         }
         // A redraw for the menu or the overlay leaves a kept picture to be shown and counted.
         self.overlay_redraw_at = None;

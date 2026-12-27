@@ -1,6 +1,6 @@
 //! Follow a game's PipeWire playback on the process discovery worker. The packet
 //! sender only receives completed loopbacks and never enumerates processes or nodes.
-use super::{Inbox, Input, Kind, Loopback, Samples, pw};
+use super::{Inbox, Input, Kind, Limiter, Loopback, Samples, pw};
 use crate::process::{AudioProcess, creation_time};
 use anyhow::{Context, Result, ensure};
 use butterpollo_session::audio_scope::{Identity, tree};
@@ -221,6 +221,7 @@ fn open(
         input,
         others,
         mix: Vec::new(),
+        limiter: Limiter::new(rate),
         drained: None,
         process: Some(selection),
     })

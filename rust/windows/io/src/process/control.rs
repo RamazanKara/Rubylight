@@ -1,5 +1,10 @@
 //! Owned child process lifecycle control, job queries, and supervisor stop events.
-use super::{Process, inspect::processes, owned, raw, tokens::token_elevated};
+use super::{
+    Process,
+    inspect::{created, processes},
+    owned, raw,
+    tokens::token_elevated,
+};
 use anyhow::{Context, Result, bail};
 use std::{mem::size_of, os::windows::io::OwnedHandle, time::Duration};
 use windows::{
@@ -99,6 +104,11 @@ impl Process {
             )?;
             Ok(duplicate.0 as u64)
         }
+    }
+    /// When this process was created, as [`super::creation_time`] tells it, also once it has
+    /// exited.
+    pub fn started(&self) -> u64 {
+        created(raw(&self.handle))
     }
     pub fn exit_code(&self) -> Result<Option<u32>> {
         // SAFETY: `self.handle` is an owned process handle that stays open while `self` lives.

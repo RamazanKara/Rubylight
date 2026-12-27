@@ -169,13 +169,15 @@ pub enum TransportEvent {
 /// so it must return quickly.
 #[derive(Clone)]
 pub struct Hooks {
-    pub idr: Arc<dyn Fn(IdrReason) + Send + Sync>,
+    /// False when it came too soon to be passed on: the transport asks again until a keyframe
+    /// leaves.
+    pub idr: Arc<dyn Fn(IdrReason) -> bool + Send + Sync>,
     pub event: Arc<dyn Fn(TransportEvent) + Send + Sync>,
 }
 
 impl Hooks {
     pub fn new(
-        idr: impl Fn(IdrReason) + Send + Sync + 'static,
+        idr: impl Fn(IdrReason) -> bool + Send + Sync + 'static,
         event: impl Fn(TransportEvent) + Send + Sync + 'static,
     ) -> Self {
         Self {

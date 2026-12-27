@@ -51,6 +51,31 @@ fn the_audio_layout_is_the_answered_one_at_the_bitrate_the_video_budget_paid_for
     assert!(audio_layout(4, None).is_err());
 }
 
+/// A game in Gamescope keeps the sound layout its launch asks for.
+#[test]
+fn the_launch_asks_for_the_requests_channels() {
+    use butterpollo_session::webrtc::capabilities::{Codec, StreamSettings};
+    let f = Fixture::new();
+    for audio_channels in [2, 6, 8] {
+        let checked = super::actor::Checked {
+            client: f.client(u32::MAX),
+            settings: StreamSettings {
+                width: 1920,
+                height: 1080,
+                fps: 60,
+                codec: Codec::H264,
+                bitrate_kbps: 20_000,
+                hdr: false,
+                audio_channels,
+            },
+            app_id: 7,
+        };
+        let launch = checked.launch("127.0.0.1".parse().unwrap(), false);
+        assert_eq!(launch.audio_channels, audio_channels);
+        assert!(!launch.guest_room);
+    }
+}
+
 fn bridge() -> (Arc<Bridge>, UnboundedReceiver<Event>) {
     let (events, received) = unbounded_channel();
     (Bridge::new(events), received)
@@ -748,4 +773,111 @@ fn ice_restart_needed_emits_offer_event_for_session_actor() {
         events.try_recv().ok(),
         Some(Event::IceRestartOffer("v=0\r\n".into()))
     );
+}
+
+/// The console's own device can have HEVC or AV1 turned off like any other. The Stream page and a
+/// room for guests both stream as that device, so both say so instead of streaming it anyway.
+#[tokio::test]
+async fn a_codec_turned_off_for_the_console_is_refused_in_the_stream_and_in_a_guest_room() {
+    use butterpollo_session::webrtc::{
+        capabilities::Codec,
+        protocol::{AudioSettings, ErrorCode, ServerMessage, VideoSettings},
+    };
+    use butterpollo_stream::webrtc_bridge::{GuestRoomError, GuestRoomRequest, WebRtcWebService};
+    let f = Fixture::new();
+    let media = test_media(&f);
+    f.host
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("webrtc_server".into(), "enabled".into());
+    f.host.codecs.fetch_or(0x10000, Ordering::AcqRel);
+    let rt = crate::WebRtcRuntime::install(&f.host, Some(media.clone()));
+    let uuid = rt.clients.console_device(&f.host, "owner").unwrap().uuid;
+    f.host
+        .paired
+        .write()
+        .unwrap()
+        .clients
+        .iter_mut()
+        .find(|client| client.uuid == uuid)
+        .unwrap()
+        .extra
+        .insert(
+            "config_overrides".into(),
+            serde_json::json!({"hevc_mode": 1, "av1_mode": 1}),
+        );
+    let device = rt.clients.console_device(&f.host, "owner").unwrap();
+    let options = rt.guests_room_options(&f.host, Some("owner"));
+    assert_eq!(
+        options["capabilities"]["codecs"],
+        serde_json::json!(["h264"])
+    );
+    assert_eq!(
+        crate::server::codec_refusal(&f.host, &device, Codec::H264, false),
+        None
+    );
+
+    let (out_tx, mut out_rx) = tokio::sync::mpsc::channel(8);
+    let commands = spawn(
+        f.host.clone(),
+        media,
+        device.webrtc().unwrap().0.to_owned(),
+        "127.0.0.1:5000".parse().unwrap(),
+        "127.0.0.1".parse().unwrap(),
+        false,
+        out_tx,
+    );
+    for (codec, name) in [("hevc", "HEVC"), ("av1", "AV1")] {
+        let said = format!("{name} is turned off for this device");
+        assert!(commands.send(Command::Start(Request {
+            app_id: "0".into(),
+            video: VideoSettings {
+                width: 1920,
+                height: 1080,
+                fps: 60,
+                codec: codec.into(),
+                bitrate_kbps: 20_000,
+                hdr: false,
+            },
+            audio: AudioSettings {
+                channels: 2,
+                sample_rate: None,
+            },
+        })));
+        let reply = tokio::time::timeout(Duration::from_secs(2), out_rx.recv())
+            .await
+            .expect("timed out waiting for the start-session reply")
+            .expect("actor exited without replying");
+        assert!(
+            matches!(
+                &reply,
+                ServerMessage::Error {
+                    code: ErrorCode::UnsupportedSettings,
+                    message,
+                    ..
+                } if message.starts_with(&said)
+            ),
+            "{codec}: {reply:?}"
+        );
+        let room = rt.guests_start_room(
+            &f.host,
+            "owner",
+            GuestRoomRequest {
+                codec: codec.into(),
+                width: 1920,
+                height: 1080,
+                fps: 60,
+                bitrate_kbps: None,
+                output: None,
+            },
+        );
+        assert!(
+            matches!(&room, Err(GuestRoomError::BadRequest(message)) if message.starts_with(&said)),
+            "{codec}: {room:?}"
+        );
+    }
+    drop(commands);
+    f.host.stop.store(true, Ordering::Release);
 }

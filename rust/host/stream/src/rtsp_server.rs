@@ -322,10 +322,7 @@ async fn connection(
                     let config = crate::stream::effective_config(&h, &launch)?;
                     // HEVC or AV1 turned off for this device or game is not offered, so the
                     // client takes the next codec it knows.
-                    let flags = butterpollo_media_policy::codec_support::allowed(
-                        h.codecs.load(std::sync::atomic::Ordering::Acquire),
-                        &config,
-                    );
+                    let flags = crate::extensions::offered_codecs(&h, &config);
                     let encryption_mode = crate::network::encryption_mode(&config, peer);
                     let input_capabilities = butterpollo_win_io::input::capabilities(&config);
                     #[cfg(windows)]
@@ -373,13 +370,7 @@ async fn connection(
                     // natively. Flag 0x40000000: the driver took the settings for it when the
                     // probe opened the encoder. No loss was tried.
                     let backend = *h.probed_encoder.lock().unwrap();
-                    if flags & 0x40000000 != 0
-                        && (backend == "nvenc"
-                            || (matches!(backend, "amf" | "qsv")
-                                && butterpollo_media_policy::encoder_policy::amf_offers_invalidation(
-                                    &config,
-                                )))
-                    {
+                    if offers_invalidation(flags, backend, &config) {
                         body.extend_from_slice(b"a=x-nv-video[0].refPicInvalidation:1\r\n");
                     }
                     if let Some(custom) = launch.options.get("surroundParams")
@@ -629,6 +620,13 @@ async fn connection(
                         Some(message) => launch.warnings.set("stream_unencrypted", message),
                         None => launch.warnings.clear("stream_unencrypted"),
                     }
+                    // Remote Input never opens an encoder. Moonlight's first video
+                    // packet comes from a stored 4:2:0 keyframe if it pings for one.
+                    let stored_frame = launch.role == butterpollo_session::session::Role::InputOnly
+                        && !negotiated.yuv444
+                        && negotiated.chroma_packing == 0
+                        && crate::stream::black_idr(negotiated.codec, negotiated.ten_bit()).is_some();
+                    let available = flags & bit != 0 || stored_frame;
                     if required_encryption
                         && (!launch.rtsp_encrypted || negotiated.encryption & 7 != 7)
                     {
@@ -637,7 +635,7 @@ async fn connection(
                         // The device reads why from `/serverinfo`, as for a refused launch.
                         h.record_launch_failure(&launch.client.uuid, &encryption_refusal(peer));
                     } else if (negotiated.ten_bit() && negotiated.codec == 0)
-                        || flags & bit == 0
+                        || !available
                         || butterpollo_media_policy::codec_support::turned_off(
                             &config,
                             negotiated.codec,
@@ -647,7 +645,7 @@ async fn connection(
                         reason = "Requested codec is unavailable";
                         // The RTSP reason line is fixed text: put the cause in
                         // the log and in the launch warning the console shows.
-                        let detail = if flags & bit != 0 && negotiated.codec != 0 {
+                        let detail = if available && negotiated.codec != 0 {
                             butterpollo_media_policy::codec_support::turned_off_reason(
                                 negotiated.codec,
                             )
@@ -914,6 +912,18 @@ fn ffmpeg_directory(h: &Shared) -> Result<std::path::PathBuf> {
     let _ = h;
     crate::stream::audio_encoder::ffmpeg_directory()
 }
+fn offers_invalidation(
+    flags: u32,
+    backend: &str,
+    config: &butterpollo_config::config::Config,
+) -> bool {
+    flags & 0x40000000 != 0
+        && (backend == "nvenc"
+            || (cfg!(target_os = "linux") && backend == "software")
+            || (matches!(backend, "amf" | "qsv")
+                && butterpollo_media_policy::encoder_policy::amf_offers_invalidation(config)))
+}
+
 /// Whether the host's `DESCRIBE` advertises `0x5538` link notices: only when at least one
 /// host bitrate controller (`link_rate_adaptation` or `congestion_control`) is enabled.
 pub(crate) fn offers_link_notice(config: &butterpollo_config::config::Config) -> bool {

@@ -459,6 +459,48 @@ fn failed_virtual_mouse_press_stops_batch_without_sticking_trailing_keys() {
 }
 
 #[test]
+fn a_refused_press_does_not_swallow_the_releases_behind_it() {
+    let mut i = recording();
+    i.0.virtual_mouse = true;
+    i.0.reject_virtual = true;
+    // A key held through SendInput, and a virtual mouse that goes away before the next click.
+    i.apply(&key(0x58, true)).unwrap();
+    calls();
+    let errors = i.apply_all(&[
+        click(5, true),
+        Event::Relative { x: 1, y: 1 },
+        key(0x58, false),
+    ]);
+    assert_eq!(errors.len(), 2, "the click and the move are lost");
+    assert_eq!(calls(), [vec![i.key_scan(0x58, false, 0)]]);
+    assert_eq!(held(true, 0x58), None);
+
+    // The other way round: a refused key does not keep a button down, and its route stays.
+    i.0.reject_virtual = false;
+    for virtual_mouse in [false, true] {
+        i.0.virtual_mouse = virtual_mouse;
+        i.apply(&click(5, true)).unwrap();
+        calls();
+        TAKES.set(0);
+        let errors = i.apply_all(&[key(0x58, true), click(5, false)]);
+        TAKES.set(usize::MAX);
+        let sent = calls();
+        if virtual_mouse {
+            assert_eq!(
+                (errors.len(), sent.len()),
+                (1, 1),
+                "let go by the virtual mouse"
+            );
+        } else {
+            assert_eq!(errors.len(), 2, "refused again on its own");
+            assert_eq!(sent[1], [Injector::button(5, false)]);
+        }
+        assert!(i.buttons.is_empty() && i.virtual_buttons.is_empty());
+        assert_eq!(held(true, 0x58), None);
+    }
+}
+
+#[test]
 fn xbox_moonlight_zero_gap_fkey_tap_holds_for_minimum_pulse_and_preserves_chords() {
     let mut injector = recording();
     injector.synthetic_tap_hold = DEFAULT_SYNTHETIC_TAP_HOLD;

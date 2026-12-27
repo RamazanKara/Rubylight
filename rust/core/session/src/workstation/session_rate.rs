@@ -12,8 +12,7 @@
 //! take each other's value for the PC's own.
 
 use std::{
-    fs::OpenOptions,
-    io::{self, Write},
+    io,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
 };
@@ -25,15 +24,22 @@ use std::{
 pub const KEY: &str = r"SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations";
 pub const NAME: &str = "DWMFRAMEINTERVAL";
 pub const INTERVAL_MS: u32 = 17;
+/// Asks for 125 pictures a second, for a stream of up to 120.
+pub const FAST_INTERVAL_MS: u32 = 8;
 
 /// The note's name in the host's folder. It stands there as long as the value may be ours.
 pub const NOTE: &str = "session-rate-recovery.json";
+
+// Keep the 8.1.3 and 8.1.4 note for 17 ms. Setup reads the same three records.
+const NORMAL_NOTE: &[u8] = b"{\"before\":null}\n";
+const FAST_NOTE: &[u8] = b"{\"before\":null,\"interval_ms\":8}\n";
+const PROMOTING: &[u8] = b"{\"before\":null,\"interval_ms\":8,\"previous_ms\":17}\n";
 
 /// What stands in the registry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stands {
     Nothing,
-    Ours,
+    Interval(u32),
     /// Another number, or something that is no number.
     Theirs,
 }
@@ -41,7 +47,7 @@ pub enum Stands {
 /// The one value in the registry.
 pub trait Value {
     fn stands(&self) -> io::Result<Stands>;
-    fn set(&self) -> io::Result<()>;
+    fn set(&self, interval_ms: u32) -> io::Result<()>;
     fn remove(&self) -> io::Result<()>;
     /// Writes what was changed to the disk. Windows does that by itself only some time later.
     fn save(&self) -> io::Result<()>;
@@ -50,8 +56,8 @@ pub trait Value {
 pub struct SessionRate<V: Value> {
     value: V,
     note: PathBuf,
-    /// How many sessions are being opened with our value.
-    openings: Mutex<usize>,
+    /// How many sessions are being opened with our value, and which of ours stands there.
+    openings: Mutex<(usize, u32)>,
 }
 
 impl<V: Value> SessionRate<V> {
@@ -59,58 +65,78 @@ impl<V: Value> SessionRate<V> {
         Self {
             value,
             note: directory.join(NOTE),
-            openings: Mutex::new(0),
+            openings: Mutex::new((0, INTERVAL_MS)),
         }
     }
 
-    fn openings(&self) -> MutexGuard<'_, usize> {
+    fn openings(&self) -> MutexGuard<'_, (usize, u32)> {
         self.openings.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Puts back what a host left that ended while it opened a session.
     pub fn recover(&self) -> io::Result<()> {
         let openings = self.openings();
-        if *openings == 0 {
-            self.put_back()?;
+        if openings.0 == 0 {
+            self.put_back(None)?;
         }
         Ok(())
     }
 
     /// Lets the session that is opened next be drawn faster, until the answer is dropped. After an
     /// error nothing of ours stands there, and the session opens as Windows draws it by itself.
-    pub fn raise(&self) -> io::Result<Raised<'_, V>> {
+    /// Two openings at once share the faster of their rates, which draws the other's session more
+    /// often than it needs.
+    pub fn raise(&self, interval_ms: u32) -> io::Result<Raised<'_, V>> {
         let mut openings = self.openings();
-        if *openings == 0 {
-            self.put_back()?;
+        if openings.0 > 0 {
+            if interval_ms < openings.1 && self.value.stands()? == Stands::Interval(openings.1) {
+                // A crash during promotion can leave either write in the registry.
+                self.write_note(interval_ms, true)?;
+                self.value.set(interval_ms)?;
+                openings.1 = interval_ms;
+            }
+        } else {
+            self.put_back(None)?;
             if self.value.stands()? != Stands::Nothing {
                 return Ok(Raised(None));
             }
-            self.write_note()?;
-            if let Err(error) = self.value.set() {
-                let _ = self.put_back();
+            self.write_note(interval_ms, false)?;
+            if let Err(error) = self.value.set(interval_ms) {
+                let _ = self.put_back(Some(interval_ms));
                 return Err(error);
             }
+            openings.1 = interval_ms;
         }
-        *openings += 1;
+        openings.0 += 1;
         Ok(Raised(Some(self)))
     }
 
-    fn write_note(&self) -> io::Result<()> {
-        let mut note = OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .open(&self.note)?;
-        // Ours is only ever set where nothing stood, so that is what goes back.
-        note.write_all(b"{\"before\":null}\n")?;
-        note.sync_all()
+    fn write_note(&self, interval_ms: u32, promoting: bool) -> io::Result<()> {
+        let note = if promoting {
+            PROMOTING
+        } else if interval_ms == FAST_INTERVAL_MS {
+            FAST_NOTE
+        } else {
+            NORMAL_NOTE
+        };
+        crate::state::atomic_write(&self.note, note).map_err(io::Error::other)
     }
 
-    fn put_back(&self) -> io::Result<()> {
+    fn put_back(&self, live: Option<u32>) -> io::Result<()> {
         if !self.note.try_exists()? {
             return Ok(());
         }
-        if self.value.stands()? == Stands::Ours {
+        if let Stands::Interval(ms) = self.value.stands()?
+            && match live {
+                Some(expected) => ms == expected,
+                None => match std::fs::read(&self.note)?.as_slice() {
+                    NORMAL_NOTE => ms == INTERVAL_MS,
+                    FAST_NOTE => ms == FAST_INTERVAL_MS,
+                    PROMOTING => matches!(ms, INTERVAL_MS | FAST_INTERVAL_MS),
+                    _ => false,
+                },
+            }
+        {
             self.value.remove()?;
         }
         // A power cut before Windows has saved this brings our value back. Without the note it
@@ -130,9 +156,9 @@ impl<V: Value> Drop for Raised<'_, V> {
             return;
         };
         let mut openings = rate.openings();
-        *openings -= 1;
-        if *openings == 0
-            && let Err(error) = rate.put_back()
+        openings.0 -= 1;
+        if openings.0 == 0
+            && let Err(error) = rate.put_back(Some(openings.1))
         {
             // The note stays: the next opening or the next start tries again.
             tracing::warn!(%error, "Windows' drawing rate for new remote sessions could not be put back yet");
@@ -155,7 +181,8 @@ mod tests {
         /// Whether the note was on disk each time the value was set.
         noted: Vec<bool>,
     }
-    const OURS: u32 = 1;
+    const OURS: u32 = INTERVAL_MS;
+    const FAST: u32 = FAST_INTERVAL_MS;
     const GUIDE: u32 = 2;
 
     struct Fake(Arc<Mutex<Registry>>, PathBuf);
@@ -176,12 +203,12 @@ mod tests {
         fn stands(&self) -> io::Result<Stands> {
             Ok(match self.0.lock().unwrap().stands {
                 None => Stands::Nothing,
-                Some(OURS) => Stands::Ours,
+                Some(ms @ (OURS | FAST)) => Stands::Interval(ms),
                 Some(_) => Stands::Theirs,
             })
         }
-        fn set(&self) -> io::Result<()> {
-            self.change(Some(OURS))
+        fn set(&self, interval_ms: u32) -> io::Result<()> {
+            self.change(Some(interval_ms))
         }
         fn remove(&self) -> io::Result<()> {
             self.change(None)
@@ -234,7 +261,7 @@ mod tests {
         let pc = Pc::new(None);
         let host = pc.host();
         for _ in 0..2 {
-            let raised = host.raise().unwrap();
+            let raised = host.raise(OURS).unwrap();
             assert_eq!((pc.stands(), pc.noted()), (Some(OURS), true));
             // The same when the opening fails or runs out of time.
             drop(raised);
@@ -244,12 +271,27 @@ mod tests {
     }
 
     #[test]
+    fn two_openings_at_once_share_the_faster_rate_and_leave_nothing() {
+        for (first, second) in [(OURS, FAST), (FAST, OURS)] {
+            let pc = Pc::new(None);
+            let host = pc.host();
+            let slow = host.raise(first).unwrap();
+            let fast = host.raise(second).unwrap();
+            assert_eq!(pc.stands(), Some(FAST));
+            drop(slow);
+            assert_eq!((pc.stands(), pc.noted()), (Some(FAST), true));
+            drop(fast);
+            assert_eq!((pc.stands(), pc.noted()), (None, false));
+        }
+    }
+
+    #[test]
     fn a_value_somebody_else_set_is_used_and_left_alone() {
         // Our own number without our note is somebody else's as well.
         for theirs in [GUIDE, OURS] {
             let pc = Pc::new(Some(theirs));
             let host = pc.host();
-            drop(host.raise().unwrap());
+            drop(host.raise(OURS).unwrap());
             host.recover().unwrap();
             assert_eq!((pc.stands(), pc.noted()), (Some(theirs), false));
             assert!(pc.registry.lock().unwrap().noted.is_empty());
@@ -258,7 +300,7 @@ mod tests {
         for theirs in [Some(GUIDE), None] {
             let pc = Pc::new(None);
             let host = pc.host();
-            let raised = host.raise().unwrap();
+            let raised = host.raise(OURS).unwrap();
             pc.set(theirs);
             drop(raised);
             assert_eq!((pc.stands(), pc.noted()), (theirs, false));
@@ -266,11 +308,35 @@ mod tests {
     }
 
     #[test]
+    fn only_the_interval_we_set_goes_back() {
+        for (ours, theirs) in [(OURS, FAST), (FAST, OURS)] {
+            let pc = Pc::new(None);
+            let host = pc.host();
+            let raised = host.raise(ours).unwrap();
+            pc.set(Some(theirs));
+            drop(raised);
+            assert_eq!(pc.stands(), Some(theirs));
+
+            pc.set(None);
+            std::mem::forget(host.raise(ours).unwrap());
+            pc.set(Some(theirs));
+            pc.host().recover().unwrap();
+            assert_eq!(pc.stands(), Some(theirs));
+        }
+        for ms in [OURS, FAST] {
+            let pc = Pc::new(Some(ms));
+            std::fs::write(pc.directory.path().join(NOTE), PROMOTING).unwrap();
+            pc.host().recover().unwrap();
+            assert_eq!(pc.stands(), None);
+        }
+    }
+
+    #[test]
     fn two_sessions_opened_at_once_leave_nothing_behind() {
         let pc = Pc::new(None);
         let host = pc.host();
-        let first = host.raise().unwrap();
-        let second = host.raise().unwrap();
+        let first = host.raise(OURS).unwrap();
+        let second = host.raise(OURS).unwrap();
         drop(first);
         assert_eq!((pc.stands(), pc.noted()), (Some(OURS), true));
         host.recover().unwrap();
@@ -284,7 +350,7 @@ mod tests {
                 threads.spawn(|| {
                     together.wait();
                     for _ in 0..50 {
-                        let raised = host.raise().unwrap();
+                        let raised = host.raise(OURS).unwrap();
                         assert_eq!(pc.stands(), Some(OURS));
                         drop(raised);
                     }
@@ -299,16 +365,16 @@ mod tests {
         for (since, after) in [(Some(OURS), None), (Some(GUIDE), Some(GUIDE)), (None, None)] {
             let pc = Pc::new(None);
             let host = pc.host();
-            std::mem::forget(host.raise().unwrap());
+            std::mem::forget(host.raise(OURS).unwrap());
             pc.set(since);
             pc.host().recover().unwrap();
             assert_eq!((pc.stands(), pc.noted()), (after, false));
         }
         // Without a start in between, the next opening does it, and its own value goes as well.
         let pc = Pc::new(None);
-        std::mem::forget(pc.host().raise().unwrap());
+        std::mem::forget(pc.host().raise(OURS).unwrap());
         let host = pc.host();
-        drop(host.raise().unwrap());
+        drop(host.raise(OURS).unwrap());
         assert_eq!((pc.stands(), pc.noted()), (None, false));
     }
 
@@ -317,10 +383,10 @@ mod tests {
         let pc = Pc::new(None);
         let host = pc.host();
         pc.lock(true);
-        assert!(host.raise().is_err());
+        assert!(host.raise(OURS).is_err());
         assert_eq!((pc.stands(), pc.noted()), (None, false));
         pc.lock(false);
-        let raised = host.raise().unwrap();
+        let raised = host.raise(OURS).unwrap();
         pc.lock(true);
         drop(raised);
         assert_eq!((pc.stands(), pc.noted()), (Some(OURS), true));
@@ -334,7 +400,7 @@ mod tests {
         let pc = Pc::new(None);
         let host = pc.host();
         let open = |unwritable| {
-            let raised = host.raise().unwrap();
+            let raised = host.raise(OURS).unwrap();
             {
                 // Windows happens to save its registry while the session opens.
                 let mut registry = pc.registry.lock().unwrap();
@@ -373,7 +439,7 @@ mod tests {
     fn nothing_is_set_that_could_not_be_noted() {
         let pc = Pc::new(None);
         std::fs::create_dir(pc.directory.path().join(NOTE)).unwrap();
-        assert!(pc.host().raise().is_err());
+        assert!(pc.host().raise(OURS).is_err());
         assert_eq!(pc.stands(), None);
         assert!(pc.registry.lock().unwrap().noted.is_empty());
     }

@@ -75,6 +75,19 @@ fn wait_for_feeds<S: WindowSource>(feeds: &[Feed<S>]) {
     }
 }
 
+/// A picture tells the feed that a browser needs a keyframe. A window at rest has none to tell it
+/// with, so a browser that joined after the last one, or lost it, is asked about here.
+fn refresh_for_browser<S: WindowSource>(
+    services: &dyn Services,
+    owner: &Attachment,
+    app: u64,
+    feed: &mut Feed<S>,
+) {
+    if feed.may_refresh() && services.browser_waiting(owner, app) {
+        feed.request_keyframe();
+    }
+}
+
 fn listener_poll_timeout_ms(now: Instant, next_tick: Instant) -> i32 {
     let remaining = next_tick
         .saturating_duration_since(now)
@@ -727,6 +740,7 @@ where
                         subscriber = expected_subscriber;
                         feed.request_keyframe();
                     }
+                    refresh_for_browser(services.as_ref(), &owner, active_id, &mut feed);
                     match feed.advance_unlocked(&*coordinator, u32::MAX) {
                         Ok(true) => {
                             let mut key = false;
@@ -1028,6 +1042,7 @@ struct ClipboardLoopState<L = clipboard::Link> {
     copy_pending: Option<L>,
     last_clip_poll: Option<Instant>,
     cached_destination: Option<clipboard::Revision>,
+    awaiting_format: Option<clipboard::Revision>,
     refused: Option<RefusedCopy>,
     /// The same for a copy from the client that couldn't be put on the clipboard.
     refused_paste: Option<RefusedCopy>,
@@ -1064,6 +1079,7 @@ impl<L> Default for ClipboardLoopState<L> {
             copy_pending: None,
             last_clip_poll: None,
             cached_destination: None,
+            awaiting_format: None,
             refused: None,
             refused_paste: None,
         }
@@ -1076,6 +1092,7 @@ impl<L: Copy + PartialEq> ClipboardLoopState<L> {
         if let Some(kind) = event {
             self.cached_destination = None;
             self.last_clip_poll = None;
+            self.awaiting_format = None;
             self.refused = None;
             self.refused_paste = None;
             if matches!(kind, ClipboardEvent::Stopped | ClipboardEvent::Bound) {
@@ -1118,12 +1135,18 @@ impl<L: Copy + PartialEq> ClipboardLoopState<L> {
         format: Option<clipboard::Format>,
     ) -> Option<clipboard::Format> {
         self.last_clip_poll = Some(at);
+        // A cleared or unsupported selection is still the destination for a new
+        // paste. Remember a change separately while Linux waits for TARGETS.
         let previous = self.cached_destination.replace(revision)?;
+        if revision != previous {
+            self.awaiting_format = (revision > previous).then_some(revision);
+        }
         let format = format?;
+        let changed = self.awaiting_format.take() == Some(revision);
         let retry = self.refused.as_mut().is_some_and(|refused| {
             refused.revision == revision && refused.due.take_if(|due| at >= *due).is_some()
         });
-        (retry || revision > previous).then_some(format)
+        (retry || changed).then_some(format)
     }
 
     fn copy_refused(&mut self, at: Instant, revision: clipboard::Revision) {
@@ -1397,6 +1420,17 @@ struct FeedWorker<S: WindowSource<Encoded = AccessUnit> + Send + 'static> {
 
 const WORKER_TEARDOWN_TIMEOUT: Duration = Duration::from_millis(1500);
 
+// Keep the window available to input between captures. Only a synchronous
+// Linux microphone block needs a head start. Let the worker handle errors.
+fn advance_due(deadline: Result<Instant, CoordinatorError>, now: Instant, mic: bool) -> bool {
+    let lead = if mic {
+        Duration::from_millis(5)
+    } else {
+        Duration::ZERO
+    };
+    !deadline.is_ok_and(|at| at > now + lead)
+}
+
 impl<S: WindowSource<Encoded = AccessUnit> + Send + 'static> FeedWorker<S> {
     fn new(feed: Feed<S>) -> Self {
         Self {
@@ -1421,23 +1455,10 @@ impl<S: WindowSource<Encoded = AccessUnit> + Send + 'static> FeedWorker<S> {
         live: &Arc<Mutex<Live<D>>>,
         mic: bool,
     ) -> Result<(), Error> {
-        // Leave the feed available for input between picture deadlines. A Linux
-        // microphone delivery can hold the coordinator for one 5 ms audio block.
-        // Hand off ahead of that block. The feed still enforces the capture rate.
-        if cfg!(target_os = "linux")
-            && let Some(feed) = &mut self.feed
+        if let Some(feed) = &mut self.feed
+            && !advance_due(feed.next_tick_or_news(), Instant::now(), mic)
         {
-            let lead = if mic {
-                Duration::from_millis(5)
-            } else {
-                Duration::ZERO
-            };
-            if feed
-                .next_tick_or_news()
-                .is_ok_and(|at| at > Instant::now() + lead)
-            {
-                return Ok(());
-            }
+            return Ok(());
         }
         let Some(feed) = self.feed.take() else {
             return Ok(());
@@ -2847,6 +2868,11 @@ fn serve_loop_inner<
                                 }
                             }
                         }
+                        if browser.is_some()
+                            && let Some(feed) = workers[i].feed_mut()
+                        {
+                            refresh_for_browser(services.as_ref(), &m, ids[i], feed);
+                        }
                     }
                 }
                 if workers[i].start_advance(&engine.live, mic).is_err() {
@@ -2870,9 +2896,14 @@ fn serve_loop_inner<
             engine.in_front(&m);
             front = Some(Instant::now());
         }
-        let any_advancing = workers.iter().any(FeedWorker::is_advancing);
+        // Keep the Windows video loop on its 1 ms clock even between handoffs.
+        let video_poll = if cfg!(windows) {
+            !workers.is_empty()
+        } else {
+            workers.iter().any(FeedWorker::is_advancing)
+        };
         if !drained && !video_work && !clip_progressed {
-            butterpollo_win_graphics::timing::wait(if has_active_rt || any_advancing {
+            butterpollo_win_graphics::timing::wait(if has_active_rt || video_poll {
                 Duration::from_millis(1)
             } else {
                 Duration::from_millis(3)
@@ -2988,6 +3019,19 @@ mod tests {
         provider::{ProviderFrame, ProviderSession},
     };
     use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn windows_stay_available_for_input_until_their_picture_or_poll_is_due() {
+        let start = Instant::now();
+        let due = start + Duration::from_millis(8);
+        for ms in 0..=8 {
+            let now = start + Duration::from_millis(ms);
+            assert_eq!(super::advance_due(Ok(due), now, false), ms == 8);
+            assert_eq!(super::advance_due(Ok(due), now, true), ms >= 3);
+        }
+        let failed = CoordinatorError::Provider(ProviderError::Unavailable);
+        assert!(super::advance_due(Err(failed), start, false));
+    }
 
     #[test]
     fn browser_video_only_uses_the_granted_track() {
@@ -3125,6 +3169,23 @@ mod tests {
     }
 
     #[test]
+    fn clearing_the_clipboard_updates_the_next_paste_even_without_a_format() {
+        let mut state: ClipboardLoopState<u64> = ClipboardLoopState::default();
+        let now = Instant::now();
+        let initial = clipboard::Revision::new(1).unwrap();
+        let cleared = clipboard::Revision::new(2).unwrap();
+        let text = Some(clipboard::Format::Text);
+        state.on_event(Some(ClipboardEvent::Bound), Some(1));
+        assert_eq!(state.sampled(now, initial, None), None);
+        assert_eq!(state.sampled(now, initial, text), None);
+        assert_eq!(state.sampled(now, cleared, None), None);
+        assert_eq!(state.sampled(now, cleared, None), None);
+        assert_eq!(state.cached_destination, Some(cleared));
+        assert_eq!(state.sampled(now, cleared, text), text);
+        assert_eq!(state.sampled(now, cleared, text), None);
+    }
+
+    #[test]
     fn idle_clipboard_polls_once_per_interval_and_only_offers_new_content() {
         let mut state: ClipboardLoopState<u64> = ClipboardLoopState::default();
         let start = Instant::now();
@@ -3146,6 +3207,7 @@ mod tests {
         state.on_event(Some(ClipboardEvent::Received), Some(1));
         state.cached_destination = Some(pasted);
         assert_eq!(state.sampled(next, pasted, text), None);
+        assert_eq!(state.sampled(next, changed, None), None);
         assert_eq!(state.sampled(next, changed, text), text);
         assert_eq!(state.sampled(next, changed, text), None);
         state.copy_pending = Some(1);

@@ -330,7 +330,7 @@ Only asking for the game shares: `/resume`, or a `/launch` of a Resume tile. Any
 | Method | Path | Body | Result |
 |---|---|---|---|
 | GET | `/session/guests` | | SessionGuests |
-| POST | `/session/guests/approve` | `{"id", "permission"?, "seconds"?}` | SessionGuests. `permission` defaults to `guest_permission`; `seconds` is 300 to 604800, or absent until the game ends |
+| POST | `/session/guests/approve` | `{"id", "permission"?, "seconds"?}` | SessionGuests. `permission` defaults to the invite's for a device that came by one, else to `guest_permission`; `seconds` is 300 to 604800, or absent until the game ends |
 | POST | `/session/guests/deny` | `{"id"}` | SessionGuests |
 | POST | `/session/guests/kick` | `{"id"}` | SessionGuests. Ends the guest's stream; it may ask again |
 | POST | `/session/guests/revoke` | `{"id"}` | SessionGuests. Ends the guest's stream and refuses that device's joins until the game ends |
@@ -523,7 +523,7 @@ POST /api/native/v1/radeon/settings
 **Restore on session end.** Writes are global to the driver, and the journal ties them to the session:
 
 - The host restores at End session, Close game, grace expiry, unpair or disable of the owner, host shutdown, on `POST /radeon/restore`, and at the next host start if a journal survived a crash. It does **not** restore at Disconnect: a suspended session keeps its settings through a resume, and they are restored when the session ends.
-- A journaled setting is restored only if its current value still equals the value the host wrote. If someone changed it on the PC in the meantime, the local change wins, and the host drops the entry and logs it.
+- A journaled setting is restored only if its current value still equals the value the host wrote (or, after a write the host died during, the value before it). For NVIDIA the same holds for each driver key behind a value. If someone changed it on the PC in the meantime, the local change wins, and the host drops the entry and logs it.
 - A restore that fails is loud: it goes into the host log with the setting id, the entry stays in the journal, the host retries at the next start, and `GET /radeon` keeps showing `restore` with `message`.
 - While a change is pending, `restore: { "original", "written" }` is present, so the overlay can say "Goes back to 120 fps when you end the session".
 
@@ -649,6 +649,7 @@ GET /api/native/v1/audio
 | `stereo_endpoint` | The PC's playback device is stereo (headphone surround only) |
 | `muted` | Audio isn't being streamed |
 | `next_stream` | Turned on mid-stream without 8-channel capture: it applies from the next stream. Clients show "Applies next stream" |
+| `next_game_start` | The game started in stereo in a private Gamescope display and keeps that while it runs: it applies the next time the player starts the game (headphone surround only) |
 
 Clients show a reason they don't know by `message`.
 

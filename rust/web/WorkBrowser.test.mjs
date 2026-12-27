@@ -860,6 +860,7 @@ test('work-control datachannel pins single host channel, requires work-ready, ve
           if (p.state === 'verifying') reachedVerifying();
         },
         1024,
+        { batch: 'drop-1' },
       )
       .then((res) => {
         resolved = true;
@@ -879,6 +880,8 @@ test('work-control datachannel pins single host channel, requires work-ready, ve
     assert.equal(uploadFrames[0].generation, 5);
     assert.equal(uploadFrames[0].total_chunks, 3);
     assert.equal(uploadFrames[0].size, 2500);
+    // Names the drop, so the workstation's clipboard gets all its files together.
+    assert.equal(uploadFrames[0].batch, 'drop-1');
 
     // Reassemble chunks from base64 and verify byte-exact integrity.
     const reassembled = [];
@@ -905,8 +908,13 @@ test('work-control datachannel pins single host channel, requires work-ready, ve
       transfer_id: tid,
       total_bytes: 2500,
       sha256: expectedSha,
+      clipboard: false,
+      folder: 'Documents',
     });
     const sendResult = await sendPromise;
+    // Saved without the clipboard is not the same as copied: the page says where the file is.
+    assert.equal(sendResult.clipboard, false);
+    assert.equal(sendResult.folder, 'Documents');
     assert.equal(resolved, true);
     assert.equal(sendResult.totalBytes, 2500);
     assert.equal(sendResult.totalChunks, 3);
@@ -2504,6 +2512,22 @@ test('WorkFilesPanel and WorkStream.sendFile enforce destination-specific upload
   }).body;
   assert.match(writableShareHtml, /Choose files…/);
   assert.match(writableShareHtml, /put them in Projects/);
+
+  // The PC can leave out a whole page of a folder: the next one stays in reach, and only the last page says empty.
+  const emptyPage = (nextCursor) => render(WorkFilesPanel, {
+    props: {
+      ...baseFilesProps,
+      onloadmore: () => {},
+      capabilities: baseCaps,
+      sharedFolders: [{ id: 1, name: 'Projects', readOnly: false }],
+      activeShareId: 1,
+      listing: { shareId: 1, path: '', entries: [], ...(nextCursor ? { nextCursor } : {}) },
+    },
+  }).body;
+  assert.match(emptyPage('page-2'), /Load more/);
+  assert.doesNotMatch(emptyPage('page-2'), /This folder is empty/);
+  assert.match(emptyPage(), /This folder is empty/);
+  assert.doesNotMatch(emptyPage(), /Load more/);
 
   // Read-only share active + clipboardWrite=false -> picker & dropzone hidden with clear explanation.
   const readOnlyHtml = visible(render(WorkFilesPanel, {

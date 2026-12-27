@@ -164,6 +164,17 @@ test('the plural form comes from the language, not from English', () => {
   }
 });
 
+test('a count of 21 still shows the viewer count or device names in the singular form', () => {
+  for (const language of ['ru', 'uk']) {
+    const texts = readLocale(language);
+    for (const name of ['viewers', 'viewerCount', 'names']) {
+      const key = Object.keys(texts).find((key) => key.includes(' || ') && key.split(' || ')[1].includes(`{${name}}`));
+      assert.ok(key, name);
+      assert.ok(texts[key].one.includes(`{${name}}`), `${language}: ${key}`);
+    }
+  }
+});
+
 test('elements move with the sentence, and a value cannot bring its own', () => {
   assert.deepEqual(i18n.rich('In <a>Einstellungen</a> <left/> lang'), [
     { tag: '', text: 'In ' }, { tag: 'a', text: 'Einstellungen' }, { tag: '', text: ' ' }, { tag: 'left', text: '' }, { tag: '', text: ' lang' },
@@ -191,11 +202,30 @@ test("the host's messages are found by their sentence, with their values, only i
   }
 });
 
+test('a game named like a launcher keeps its name in a translated console', async (t) => {
+  const { api } = await server.ssrLoadModule('/src/lib/api.ts');
+  const real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; inEnglish(); });
+  const names = ['Game folders', 'ROM folders', 'Microsoft Store and Xbox'];
+  i18n.useLanguage('de', { texts: Object.fromEntries(names.map((name) => [textId(name), `${name} auf Deutsch`])), host: [] });
+  const listed = names.map((name) => ({ name, id: name, source: 'local' }));
+  globalThis.fetch = async () => new Response(JSON.stringify({ status: true, apps: listed, games: listed, sources: listed }));
+  assert.deepEqual((await api.apps.list()).apps.map((app) => app.name), names);
+  const found = await api.library.discovery();
+  assert.deepEqual(found.games.map((game) => game.name), names);
+  // The host's own list of launchers is still translated.
+  assert.deepEqual(found.sources.map((source) => source.name), names.map((name) => `${name} auf Deutsch`));
+});
+
 test('the browser decides the language until somebody chooses one', () => {
   assert.equal(i18n.browserLanguage(['de-AT', 'en']), 'de');
   assert.equal(i18n.browserLanguage(['nl', 'pt-PT']), 'pt-BR');
   assert.equal(i18n.browserLanguage(['zh-TW']), 'zh-Hant');
   assert.equal(i18n.browserLanguage(['zh-CN']), 'zh-Hans');
+  assert.equal(i18n.browserLanguage(['zh-Hans-HK']), 'zh-Hans');
+  assert.equal(i18n.browserLanguage(['zh-Hant-CN']), 'zh-Hant');
+  assert.equal(i18n.browserLanguage(['zh-MO']), 'zh-Hant');
+  assert.equal(i18n.browserLanguage(['zh-CN-u-rg-twzzzz']), 'zh-Hans');
   assert.equal(i18n.browserLanguage(['sv', 'nl']), 'en');
   assert.deepEqual(i18n.LANGUAGES.map(({ id }) => id).sort(), ['en', ...LANGUAGES].sort());
 });
@@ -389,6 +419,16 @@ test('every translation can be shown: placeholders, tags and plural forms', () =
   for (const language of LANGUAGES) {
     const wrong = Object.entries(readLocale(language)).flatMap(([key, value]) => flaws(language, key, value).map((flaw) => `${language}: ${flaw}: ${key}`));
     assert.deepEqual(wrong, []);
+  }
+});
+
+test('the Quick Suspend refusal names the setting and its group in every language', () => {
+  const why = "Quick Suspend is off on this PC. Turn it on in the host's settings, under App behavior, to pause games.";
+  for (const language of LANGUAGES) {
+    const texts = readLocale(language);
+    for (const name of ['Quick Suspend', 'App behavior']) {
+      assert.ok(texts[why].toLowerCase().includes(texts[name].toLowerCase()), `${language}: ${name}`);
+    }
   }
 });
 

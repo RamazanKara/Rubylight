@@ -299,6 +299,14 @@ final class ControllerGamepadRouter {
         }
     }
 
+    /** {@code removed} left a slot it shared: the PC goes on with what the others there hold. */
+    void sendInputLeftOnSlot(ControllerHandler.GenericControllerContext removed) {
+        // Their gamepad input, whether or not this one was the mouse
+        removed.mouseEmulationActive = false;
+        fuseAndSendControllerInput(removed, removed.controllerNumber, true, handler.usbDeviceContexts.valuesSnapshot(),
+                false, handler.slots.topologyGeneration());
+    }
+
     private boolean fuseAndSendControllerInput(ControllerHandler.GenericControllerContext originalContext,
                                                short controllerNumber,
                                                boolean physical,
@@ -444,13 +452,8 @@ final class ControllerGamepadRouter {
                 context.rightTriggerAxisUsed,
                 context.hatXAxisUsed,
                 context.hatYAxisUsed,
-                context.inputMap,
-                axisSetOut);
+                context.inputMap, context.leftTrigger, context.rightTrigger, axisSetOut);
         context.inputMap = axisSetOut[0];
-        // The native call starts from zeroed triggers and sticks and only fills the axes this
-        // device has. Keep the current values for the rest, as the Java code before 6.4.0 did:
-        // a pad with digital ZL/ZR (no trigger axes) otherwise has its held trigger cleared by
-        // every stick event until the key repeat sets it again.
         if (hasTriggers) {
             int left = axisSetOut[1], right = axisSetOut[2];
             // A pulled trigger is a button to a Select that waits for a combo: Select goes to the PC first.

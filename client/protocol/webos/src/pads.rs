@@ -282,6 +282,8 @@ struct Pad {
     stick_nav: [i8; 2],
     motors: Motors,
     trigger_motors: Motors,
+    /// A game chose the light's colour ([`Pads::set_led`]).
+    game_light: bool,
 }
 
 /// What a controller's motors were last told. The PC says once that they run and once that they
@@ -356,6 +358,21 @@ impl Pad {
             state.buttons
         };
         self.report = Report { buttons, ..state };
+    }
+
+    /// What it holds down for the PC as a controller: nothing while it is the mouse.
+    fn sent(&self) -> Report {
+        if self.mouse.active {
+            Report::default()
+        } else {
+            self.report
+        }
+    }
+
+    fn mouse_off(&mut self, queue: &mut InputQueue) {
+        self.mouse.release(queue);
+        self.mouse.active = false;
+        self.mouse.from_menu = false;
     }
 
     fn release_mouse_and_touch(&mut self, queue: &mut InputQueue) {
@@ -562,6 +579,7 @@ impl Pads {
                 stick_nav: [0, 0],
                 motors: Motors::default(),
                 trigger_motors: Motors::default(),
+                game_light: false,
             },
         );
         Some((name, instance_id))
@@ -647,9 +665,8 @@ impl Pads {
     }
 
     /// Releases every held button, stick, trigger, controller-mouse button and touchpad contact on
-    /// the PC (when opening the Control Center or ending a stream).
+    /// the PC, and ends a turn of the gyro (when opening the Control Center or ending a stream).
     pub fn release(&mut self, queue: &mut InputQueue) {
-        let (mask, sends) = (self.mask(), self.sends());
         for pad in self.pads.values_mut() {
             pad.release_mouse_and_touch(queue);
             pad.raw_buttons = 0;
@@ -658,7 +675,18 @@ impl Pads {
             pad.back_waiting = false;
             pad.guide = Guide::Up;
             pad.report = Report::default();
-            Self::send(queue, pad, mask, sends);
+        }
+        for (&id, pad) in &self.pads {
+            self.send(queue, id);
+            if self.sends()
+                && self.motion
+                && pad.controller.gyro
+                && !drops_motion_and_touchpad_for(pad.connect_as)
+            {
+                // The sensor's events stop reaching the PC as well: the game would go on turning
+                // with the last one.
+                let _ = queue.send_controller_motion(pad.sent_as, motion_type::GYRO, 0.0, 0.0, 0.0);
+            }
         }
     }
 
@@ -690,18 +718,17 @@ impl Pads {
     /// Announces every controller to a stream that just started.
     pub fn announce_all(&mut self, queue: &mut InputQueue) {
         queue.set_gyro_button(self.gyro_button);
-        let ids: Vec<i32> = self.pads.keys().copied().collect();
-        for id in ids {
-            if let Some(pad) = self.pads.get_mut(&id) {
-                pad.raw_buttons = 0;
-                pad.raw_axes = [0; 6];
-                pad.update(self.settings);
-            }
+        for pad in self.pads.values_mut() {
+            pad.raw_buttons = 0;
+            pad.raw_axes = [0; 6];
+            pad.update(self.settings);
+        }
+        for id in self.pads.keys().copied() {
             self.announce(queue, id);
         }
     }
 
-    pub fn announce(&mut self, queue: &mut InputQueue, instance_id: i32) {
+    pub fn announce(&self, queue: &mut InputQueue, instance_id: i32) {
         if !self.sends() {
             return;
         }
@@ -742,38 +769,45 @@ impl Pads {
         if c.vendor != 0 {
             let _ = queue.send_controller_identity(pad.sent_as, c.vendor, c.product);
         }
-        let _ = queue.send_controller_arrival(pad.sent_as, mask, kind, supported, caps);
+        if self.controllers == Controllers::OnePlayer && self.pads.len() > 1 {
+            let _ = queue.send_controller_capabilities(pad.sent_as, kind, supported, caps);
+            self.send(queue, instance_id);
+        } else {
+            let _ = queue.send_controller_arrival(pad.sent_as, mask, kind, supported, caps);
+        }
     }
 
     pub fn send_removed(&self, queue: &mut InputQueue, number: u8) {
         if !self.sends() {
             return;
         }
-        if self.controllers == Controllers::OnePlayer && !self.pads.is_empty() {
-            // Other controllers share player 1 (`self.mask() == 1`); resend the active (or first
-            // remaining) pad's report so stuck buttons/axes from the disconnected controller clear
-            // immediately without detaching Slot 0.
-            if let Some(pad) = self
-                .pads
-                .values()
-                .find(|p| !p.mouse.active && p.report != Report::default())
-                .or_else(|| self.pads.values().next())
-            {
-                Self::send(queue, pad, self.mask(), true);
-            }
+        if self.controllers == Controllers::OnePlayer
+            && let Some(&id) = self.pads.keys().next()
+        {
+            // The others stay player 1: what they hold stays, what the gone one held goes up.
+            self.send(queue, id);
             return;
         }
         let _ = queue.send_controller(u16::from(number), self.mask(), 0, 0, 0, (0, 0), (0, 0));
     }
 
-    fn send(queue: &mut InputQueue, pad: &Pad, mask: u16, sends: bool) {
-        if !sends {
+    /// The state of controller `instance_id`: with One player that of all of them together, or a
+    /// stick moving on one would let go of what another holds.
+    fn send(&self, queue: &mut InputQueue, instance_id: i32) {
+        let Some(pad) = self.pads.get(&instance_id).filter(|_| self.sends()) else {
             return;
-        }
-        let report = if pad.mouse.active { Report::default() } else { pad.report };
+        };
+        let report = if self.controllers == Controllers::OnePlayer {
+            self.pads
+                .values()
+                .map(Pad::sent)
+                .fold(Report::default(), Report::with)
+        } else {
+            pad.sent()
+        };
         let _ = queue.send_controller(
             u16::from(pad.sent_as),
-            mask,
+            self.mask(),
             host_buttons(report.buttons, queue.controller_identity()),
             report.lt,
             report.rt,
@@ -807,16 +841,16 @@ impl Pads {
 
     /// A button press or release in a stream; what it asks the app to do, if anything.
     pub fn button(&mut self, queue: &mut InputQueue, instance_id: i32, b: u8, down: bool) -> Option<Action> {
-        let (settings, mask, sends) = (self.settings, self.mask(), self.sends());
+        let (settings, sends) = (self.settings, self.sends());
         let (guide_hold, quit, back_opens_menu) = (self.guide_hold, self.quit, self.back_opens_menu);
         let (mouse_emulation, precision, menu) = (self.mouse_emulation, self.precision, self.menu);
         let menu_also = self.menu_also;
-        let pad = self.pads.get_mut(&instance_id)?;
+        let mut pad = self.pads.get_mut(&instance_id)?;
         if b >= 21 {
             return None;
         }
         if self.touchpad_as_mouse && b == pad::TOUCHPAD {
-            pad.touchpad.button(down, queue);
+            pad.touchpad.button(down && sends, queue);
             return None;
         }
         let flag = 1u32 << b;
@@ -830,7 +864,8 @@ impl Pads {
                     if matches!(held, Guide::Tapped(_)) {
                         pad.raw_buttons &= !pad.guide_bit;
                         pad.update(settings);
-                        Self::send(queue, pad, mask, sends);
+                        self.send(queue, instance_id);
+                        pad = self.pads.get_mut(&instance_id)?;
                     }
                     if pad.raw_buttons != 0 {
                         pad.guide = Guide::Passed;
@@ -846,7 +881,7 @@ impl Pads {
                     pad.guide_bit = flag;
                     pad.guide = Guide::Tapped(now);
                     pad.update(settings);
-                    Self::send(queue, pad, mask, sends);
+                    self.send(queue, instance_id);
                     return None;
                 }
                 (false, Guide::Opened | Guide::Tapped(_)) => {
@@ -888,17 +923,22 @@ impl Pads {
             pad.mouse.release(queue);
             pad.touchpad.release(queue);
             pad.update(settings);
-            Self::send(queue, pad, mask, sends);
+            self.send(queue, instance_id);
             return Some(action);
         }
         pad.update(settings);
+        if !sends {
+            // Controllers Off keeps the controller mouse here too; the buttons above stay Nightjar's.
+            pad.mouse_off(queue);
+            return None;
+        }
         let action = pad.mouse.update(pad.report, mouse_emulation, precision, Instant::now(), queue);
-        Self::send(queue, pad, mask, sends);
+        self.send(queue, instance_id);
         action.map(Action::Mouse)
     }
 
     pub fn axis(&mut self, queue: &mut InputQueue, instance_id: i32, axis: u8, value: i16) {
-        let (settings, mask, sends) = (self.settings, self.mask(), self.sends());
+        let settings = self.settings;
         let Some(pad) = self.pads.get_mut(&instance_id) else {
             return;
         };
@@ -907,7 +947,7 @@ impl Pads {
         };
         *slot = value;
         pad.update(settings);
-        Self::send(queue, pad, mask, sends);
+        self.send(queue, instance_id);
     }
 
     /// A finger on a controller's touchpad: the PC's touchpad, or its mouse with the setting.
@@ -916,13 +956,17 @@ impl Pads {
         let Some(pad) = self.pads.get_mut(&event.controller_which()) else {
             return;
         };
+        if !sends {
+            pad.touchpad.release(queue);
+            return;
+        }
         let kind = event.kind();
         let (touchpad, finger, x, y, pressure) = event.controller_touchpad();
         if as_mouse {
             pad.touchpad.touch(kind, (touchpad, finger), x, y, queue);
             return;
         }
-        if !sends || drops_motion_and_touchpad_for(pad.connect_as) {
+        if drops_motion_and_touchpad_for(pad.connect_as) {
             return;
         }
         let contact = (touchpad as u8, finger as u32);
@@ -985,14 +1029,19 @@ impl Pads {
         }
     }
 
-    /// Stops every motion sensor (the stream ended).
-    pub fn stop_motion(&self, sdl: &Sdl) {
-        for pad in self.pads.values() {
+    /// The stream ended: stops every motion sensor and gives the lights back.
+    pub fn stream_ended(&mut self, sdl: &Sdl) {
+        for pad in self.pads.values_mut() {
             if pad.controller.accel {
                 pad.controller.set_sensor(sdl, sdl::SENSOR_ACCEL, false);
             }
             if pad.controller.gyro {
                 pad.controller.set_sensor(sdl, sdl::SENSOR_GYRO, false);
+            }
+            if std::mem::take(&mut pad.game_light) {
+                let player = pad.controller.player(sdl);
+                pad.controller
+                    .set_led(sdl, pad.brand().resting_light(player));
             }
         }
     }
@@ -1000,9 +1049,10 @@ impl Pads {
     /// Holding Guide, on the app's tick: true when a Guide held for the setting's time opens the
     /// Control Center. A short press's release goes out here once the PC has seen it down.
     pub fn guide_tick(&mut self, queue: &mut InputQueue, now: Instant) -> bool {
-        let (settings, mask, sends) = (self.settings, self.mask(), self.sends());
+        let settings = self.settings;
         let mut open = false;
-        for pad in self.pads.values_mut() {
+        let mut let_go = Vec::new();
+        for (&id, pad) in &mut self.pads {
             match pad.guide {
                 Guide::Held(at) if self.guide_hold.is_some_and(|hold| now.duration_since(at) >= hold) => {
                     pad.guide = Guide::Opened;
@@ -1012,10 +1062,13 @@ impl Pads {
                     pad.raw_buttons &= !pad.guide_bit;
                     pad.guide = Guide::Up;
                     pad.update(settings);
-                    Self::send(queue, pad, mask, sends);
+                    let_go.push(id);
                 }
                 _ => {}
             }
+        }
+        for id in let_go {
+            self.send(queue, id);
         }
         open
     }
@@ -1025,36 +1078,39 @@ impl Pads {
     }
 
     /// The Control Center's switch: the controller mouse off for all, or on for the first
-    /// controller. The PC sees the controller let go first.
+    /// controller. The PC sees the controller let go first. Never on with Controllers Off.
     pub fn toggle_mouse(&mut self, queue: &mut InputQueue) -> bool {
-        let (mask, sends) = (self.mask(), self.sends());
+        let sends = self.sends();
         if self.mouse_active() {
             for pad in self.pads.values_mut().filter(|p| p.mouse.active) {
                 pad.mouse.set(false, queue);
-                Self::send(queue, pad, mask, sends);
+            }
+            for &id in self.pads.keys() {
+                self.send(queue, id);
             }
             return false;
         }
-        let Some(pad) = self.pads.values_mut().next() else {
+        let Some((&id, pad)) = self.pads.iter_mut().next().filter(|_| sends) else {
             return false;
         };
         pad.mouse.set(true, queue);
-        Self::send(queue, pad, mask, sends);
+        self.send(queue, id);
         true
     }
 
     /// Every stream starts with the controllers playing, not as a mouse.
     pub fn mouse_off(&mut self, queue: &mut InputQueue) {
         for pad in self.pads.values_mut() {
-            pad.mouse.release(queue);
-            pad.mouse.active = false;
-            pad.mouse.from_menu = false;
+            pad.mouse_off(queue);
             pad.touchpad.release(queue);
         }
     }
 
     /// Every 50 ms while the controller mouse is on: the sticks move and scroll.
     pub fn mouse_tick(&mut self, queue: &mut InputQueue, now: Instant) {
+        if !self.sends() {
+            return;
+        }
         let (scrolling, precision, sensitivity) = (self.analog_scrolling, self.precision, self.mouse_sensitivity);
         for pad in self.pads.values_mut() {
             pad.mouse.tick(pad.report, scrolling, precision, sensitivity, now, queue);
@@ -1156,10 +1212,11 @@ impl Pads {
     }
 
     /// The colour a game gives gamepad `number`'s light.
-    pub fn set_led(&self, sdl: &Sdl, number: u16, rgb: [u8; 3]) {
-        let shown = |p: &&Pad| u16::from(p.sent_as) == number && p.controller.led;
-        for pad in self.pads.values().filter(shown) {
+    pub fn set_led(&mut self, sdl: &Sdl, number: u16, rgb: [u8; 3]) {
+        let shown = |p: &&mut Pad| u16::from(p.sent_as) == number && p.controller.led;
+        for pad in self.pads.values_mut().filter(shown) {
             pad.controller.set_led(sdl, rgb);
+            pad.game_light = true;
         }
     }
 
@@ -1234,6 +1291,7 @@ mod tests {
             stick_nav: [0, 0],
             motors: Motors::default(),
             trigger_motors: Motors::default(),
+            game_light: false,
         }
     }
 
@@ -1390,6 +1448,57 @@ mod tests {
         }
     }
 
+    /// The Control Center opens in the middle of a turn: the sensor's events stop there, and the
+    /// game would go on turning with the last one. The zero that ends it must not be lost.
+    #[test]
+    fn the_control_center_ends_a_turn_of_the_gyro() {
+        let mut pads = Pads {
+            motion: true,
+            ..Default::default()
+        };
+        let mut turning = test_pad(1, 0, 0);
+        turning.controller.gyro = true;
+        pads.pads.insert(1, turning);
+        let mut without = test_pad(2, 1, 0);
+        without.sent_as = 1;
+        pads.pads.insert(2, without);
+        let mut queue = InputQueue::new(&HostCapabilities {
+            app_version: [7, 1, 431, -1],
+            feature_flags: 0x03,
+            ..Default::default()
+        });
+        let _ = queue.send_controller_motion(0, motion_type::GYRO, 0.0, 90.0, 0.0);
+        let mut out = Vec::new();
+        queue.drain(Instant::now(), false, &mut out);
+        out.clear();
+
+        pads.release(&mut queue);
+        queue.drain(Instant::now(), false, &mut out);
+        let zero = queue_zero_gyro(0);
+        let turns: Vec<_> = out
+            .iter()
+            .filter(|packet| packet.data[4..8] == zero[4..8])
+            .collect();
+        assert_eq!(turns.len(), 1, "only the controller with a gyro");
+        assert_eq!(turns[0].data, zero);
+        assert_eq!(
+            turns[0].delivery,
+            nightjar_core::control::Delivery::Reliable
+        );
+    }
+
+    /// The packet of a gyro at rest.
+    fn queue_zero_gyro(number: u8) -> Vec<u8> {
+        nightjar_core::input::packets::InputEvent::ControllerMotion {
+            number,
+            motion_type: motion_type::GYRO,
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        }
+        .encode(true)
+    }
+
     #[test]
     fn a_stream_starts_with_the_chosen_gyro_button() {
         let motion_sent = |gyro_button| {
@@ -1451,6 +1560,72 @@ mod tests {
     }
 
     #[test]
+    fn controllers_off_keeps_the_controller_mouse_and_the_touchpad_here() {
+        let play = |controllers: bool| {
+            let mut pads = Pads::default();
+            pads.pads.insert(1, test_pad(1, 0, 0));
+            pads.configure(&Settings {
+                controllers,
+                controller_mouse: true,
+                gamepad_touchpad_as_mouse: true,
+                ..Settings::default()
+            });
+            let mut queue = InputQueue::new(&HostCapabilities {
+                app_version: [7, 1, 431, -1],
+                feature_flags: 0x03,
+                ..Default::default()
+            });
+            pads.announce_all(&mut queue);
+            let mut out = Vec::new();
+            queue.drain(Instant::now(), false, &mut out);
+            out.clear();
+            // Start held for the controller mouse, then its buttons, a stick and the touchpad.
+            pads.button(&mut queue, 1, pad::START, true);
+            let held = Instant::now() - MOUSE_HOLD;
+            pads.pads.get_mut(&1).unwrap().mouse.start = Some(held);
+            let action = pads.button(&mut queue, 1, pad::START, false);
+            pads.button(&mut queue, 1, pad::A, true);
+            pads.axis(&mut queue, 1, pad::AXIS_LEFTX, 32_000);
+            pads.mouse_tick(&mut queue, Instant::now());
+            pads.button(&mut queue, 1, pad::A, false);
+            for kind in [sdl::CONTROLLERTOUCHPADDOWN, sdl::CONTROLLERTOUCHPADMOTION] {
+                let x = if kind == sdl::CONTROLLERTOUCHPADDOWN {
+                    0.2
+                } else {
+                    0.8
+                };
+                pads.touchpad(&mut queue, &sdl::Event::of_touchpad(kind, 1, x, 0.5));
+            }
+            pads.button(&mut queue, 1, pad::TOUCHPAD, true);
+            pads.button(&mut queue, 1, pad::TOUCHPAD, false);
+            let switched = action.is_some() || pads.mouse_active();
+            let toggled = pads.toggle_mouse(&mut queue) || pads.mouse_active();
+            queue.drain(Instant::now(), false, &mut out);
+            (switched, toggled, out.len())
+        };
+        assert_eq!(play(false), (false, false, 0), "nothing reaches the PC");
+        let (switched, _, packets) = play(true);
+        assert!(
+            switched && packets > 0,
+            "the same hands on a controller that plays"
+        );
+
+        // The Control Center is Nightjar's own and opens all the same.
+        let mut pads = Pads::default();
+        pads.pads.insert(1, test_pad(1, 0, 0));
+        pads.configure(&Settings {
+            controllers: false,
+            ..Settings::default()
+        });
+        let mut queue = InputQueue::new(&HostCapabilities::default());
+        assert_eq!(pads.button(&mut queue, 1, pad::START, true), None);
+        assert_eq!(
+            pads.button(&mut queue, 1, pad::BACK, true),
+            Some(Action::Menu)
+        );
+    }
+
+    #[test]
     fn a_menu_direction_counts_as_held_until_it_is_let_go() {
         use nav_repeat::Input;
         let mut pads = Pads::default();
@@ -1468,6 +1643,75 @@ mod tests {
         pads.stick_nav(1, pad::AXIS_LEFTY, 0);
         assert!(!pads.nav_held(1, Input::Axis(pad::AXIS_LEFTY, true)));
         assert!(!pads.nav_held(2, Input::Button(pad::DPAD_DOWN)));
+    }
+
+    #[test]
+    fn one_player_holds_what_every_controller_holds() {
+        // The last state the PC got: buttons, left trigger, left and right stick to the side.
+        let state = |queue: &mut InputQueue| {
+            let mut out = Vec::new();
+            queue.drain(Instant::now(), false, &mut out);
+            let data = out
+                .into_iter()
+                .rfind(|packet| packet.data.len() >= 28)?
+                .data;
+            let short = |at: usize| i16::from_le_bytes([data[at], data[at + 1]]);
+            Some((u32::from(short(16) as u16), data[18], short(20), short(24)))
+        };
+        let mut queue = InputQueue::new(&HostCapabilities {
+            app_version: [7, 1, 431, -1],
+            feature_flags: 0x03,
+            ..Default::default()
+        });
+        let mut pads = Pads::default();
+        pads.configure(&Settings {
+            controllers: true,
+            multi_controller: false,
+            ..Settings::default()
+        });
+        pads.pads.insert(1, test_pad(1, 0, 0));
+        pads.pads.insert(2, test_pad(2, 1, 0));
+
+        pads.button(&mut queue, 1, pad::A, true);
+        pads.axis(&mut queue, 1, pad::AXIS_LEFTX, 32_000);
+        let (_, _, left, _) = state(&mut queue).unwrap();
+        assert!(left > 20_000);
+        pads.axis(&mut queue, 2, pad::AXIS_RIGHTX, 32_000);
+        pads.axis(&mut queue, 2, pad::AXIS_TRIGGERLEFT, 32_767);
+        let (buttons, trigger, still_left, right) = state(&mut queue).unwrap();
+        assert_eq!(
+            (buttons, trigger, still_left),
+            (button::A, 255, left),
+            "the other's stick moves"
+        );
+        assert!(right > 20_000);
+        pads.button(&mut queue, 2, pad::B, true);
+        assert_eq!(state(&mut queue).unwrap().0, button::A | button::B);
+        pads.button(&mut queue, 1, pad::A, false);
+        assert_eq!(state(&mut queue).unwrap().0, button::B);
+
+        // A third one comes, then the one with the stick goes.
+        pads.pads.insert(3, test_pad(3, 2, 0));
+        pads.announce(&mut queue, 3);
+        assert_eq!(state(&mut queue), Some((button::B, 255, left, right)));
+        pads.pads.remove(&1);
+        pads.send_removed(&mut queue, 0);
+        assert_eq!(state(&mut queue), Some((button::B, 255, 0, right)));
+
+        // One that turns into the mouse lets go of its own alone.
+        pads.button(&mut queue, 3, pad::X, true);
+        pads.toggle_mouse(&mut queue);
+        assert_eq!(state(&mut queue), Some((button::X, 0, 0, 0)));
+
+        // With a player each, each has only its own.
+        pads.mouse_off(&mut queue);
+        pads.configure(&Settings {
+            controllers: true,
+            multi_controller: true,
+            ..Settings::default()
+        });
+        pads.button(&mut queue, 3, pad::Y, true);
+        assert_eq!(state(&mut queue), Some((button::X | button::Y, 0, 0, 0)));
     }
 
     #[test]

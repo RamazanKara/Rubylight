@@ -33,7 +33,7 @@ pub use control::{CommandCancellation, StopSignal};
 use inspect::snapshot_processes;
 pub use inspect::{
     AudioProcess, Usage, command_arguments, command_target, creation_time, image_path, now,
-    processes, shell_command, stop_processes, usage,
+    processes, session_processes, shell_command, stop_processes, usage,
 };
 pub use security::*;
 pub use session::*;

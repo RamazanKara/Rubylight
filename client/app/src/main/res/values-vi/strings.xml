@@ -446,6 +446,7 @@
     <string name="scut_pc_unpaired">Thiết bị này không còn được ghép đôi với PC của lối tắt này. Hãy ghép đôi lại từ mục PC.</string>
     <string name="scut_game_gone">Nightjar không tìm thấy trò chơi này trong các trò chơi của PC. Hãy mở thư viện để chọn lại.</string>
     <string name="scut_unreadable">Không thể đọc lối tắt này. Hãy khởi động trò chơi từ mục PC.</string>
+    <string name="scut_which_pc">PC nào?</string>
     <string name="pair_unverified">PC không vượt qua bước kiểm tra danh tính nên chưa ghép đôi gì cả. Một thiết bị khác trong mạng này có thể đang giả làm PC của bạn: chỉ ghép đôi trên mạng bạn tin cậy.</string>
     <string name="conn_stage_finding">Đang tìm PC</string>
     <string name="conn_stage_setup">Đang thiết lập stream</string>
@@ -1176,5 +1177,6 @@
     <string name="frame_generation_pacing_message">Không tạo khung hình khi dùng “%1$s”. “Cân bằng” bật V-Sync và hiển thị khung hình mới nhất ở mỗi lần làm mới.</string>
     <string name="frame_generation_pacing_switch">Chuyển sang “Cân bằng”</string>
     <string name="frame_generation_pacing_switch_reconnect">Chuyển sang “Cân bằng” và kết nối lại</string>
+    <string name="frame_generation_reconnects">%1$s (stream sẽ kết nối lại)</string>
     <string name="frame_generation_both">PC cũng đang tạo khung hình. Các lỗi nhỏ cộng dồn, nên thường chỉ cần một trong hai.</string>
 </resources>

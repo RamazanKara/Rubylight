@@ -134,6 +134,12 @@ final class StreamRateChanges {
         return serial != 0 ? serial : lastSerial.incrementAndGet();
     }
 
+    // Quality has its own confirmation deadline and must not take over automatic bitrate.
+    int sendQualityRate(int millihz) {
+        int serial = nextSerial();
+        return sender.send(serial, 0, millihz) ? serial : 0;
+    }
+
     // A request from the menu; 0 keeps that value. False when it could not be sent.
     boolean sendManual(int bitrateKbps, int fpsMillihz, long nowMs) {
         int serial = nextSerial();
@@ -181,8 +187,8 @@ final class StreamRateChanges {
         automaticSerial = 0;
     }
 
-    // Automatic bitrate's own cap: the mobile data limit on a mobile network, none elsewhere, as
-    // on desktop (Profiles::bitrate_limit). Its range never exceeds the stream's own bitrate.
+    // This client's cap on the stream's bitrate: the mobile data limit on a mobile network, none
+    // elsewhere, as on desktop (Profiles::bitrate_limit).
     static int clientLimitKbps(StreamLayers.Network network, int mobileLimitKbps) {
         return network == StreamLayers.Network.MOBILE && mobileLimitKbps > 0 ? mobileLimitKbps : 0;
     }

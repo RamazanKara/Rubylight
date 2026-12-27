@@ -3,6 +3,7 @@
 use anyhow::{Context, Result};
 use butterpollo_media_policy::WarningSink as Warnings;
 use butterpollo_media_policy::encoder_policy::Property;
+use butterpollo_media_policy::rate_change::Settled;
 use std::time::Instant;
 
 pub(super) fn frame_cap_name(codec: u8) -> &'static str {
@@ -223,6 +224,17 @@ impl State {
     /// refused one.
     pub(super) fn raise_limit(&self) -> Option<u32> {
         (!self.raise_refused).then(|| held(u32::MAX, self.ceiling))
+    }
+
+    /// See [`crate::encoder::Encoder::settled`].
+    pub(super) fn settled(&self, bitrate: u32) -> Option<Settled> {
+        Settled::with_picture(
+            bitrate,
+            held(bitrate, self.ceiling),
+            self.applied,
+            self.requested == bitrate,
+            self.raised,
+        )
     }
 
     pub(super) fn new(bitrate: u32, scale_frame_cap: bool) -> Self {

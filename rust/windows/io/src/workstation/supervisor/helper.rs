@@ -422,6 +422,11 @@ fn attend<F: WindowFactory>(pipe: &Pipe, args: HelperArgs, mut factory: F) -> Re
     if !owner {
         crate::workstation::identity::detach_process_console();
     }
+    // A game's session gets its size from the device that plays.
+    let size = video
+        .as_ref()
+        .filter(|_| game.is_none())
+        .map(|video| video.desktop_size());
     if !owner && let Some(video) = video {
         ensure!(pipes.is_some());
         factory.configure_video(video)?;
@@ -467,6 +472,7 @@ fn attend<F: WindowFactory>(pipe: &Pipe, args: HelperArgs, mut factory: F) -> Re
             speakers,
             peer_checked: Cell::new(None),
             display,
+            size,
             playback_invalidator: playback_gate.invalidator(),
         },
     );
@@ -619,6 +625,8 @@ fn open_succeeded(reply: &butterpollo_session::workstation::supervisor::Reply) -
 
 struct Windows {
     display: Option<crate::workstation::desktop::resize::DisplayPipe>,
+    /// The hidden desktop's size as it opens.
+    size: Option<(u32, u32)>,
     host: u32,
     control_id: String,
     playback: bool,
@@ -657,6 +665,7 @@ impl HelperPlatform for Windows {
                 speakers,
                 self.microphone,
                 display.clone(),
+                self.size,
             )
             .map_err(|error| crate::workstation::desktop::owner_refusal(&error));
         }

@@ -18,6 +18,7 @@ pub use display::{ChildDisplayPin, ResizeDesktopObservation};
 
 mod input;
 pub use input::{FocusPin, WindowInput, stop_of};
+mod modifiers;
 
 mod window;
 pub use window::{ApplicationWindows, BoundWindow};

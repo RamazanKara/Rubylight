@@ -125,6 +125,9 @@ public class StreamProfilesTest {
         assertEquals(Boolean.TRUE, AppStreamSettings.load(app, "pc2", "game", 7).hdr);
         AppStreamSettings.save(app, "pc2", "game", 7, new HostStreamProfile());
         assertNull(AppStreamSettings.raw(app, "pc2", "game", 7));
+        assertEquals(Collections.singletonMap("pc2/uuid:game", ""),
+                app.getSharedPreferences("AppStreamSettings", Context.MODE_PRIVATE).getAll());
+        AppStreamSettings.forget(app, "pc2");
         assertTrue(app.getSharedPreferences("AppStreamSettings", Context.MODE_PRIVATE).getAll().isEmpty());
     }
 
@@ -451,5 +454,17 @@ public class StreamProfilesTest {
         assertNull("Game vulkan_render cleared on crash reset", gameAfter.vulkanRender);
         assertEquals("Non-video game override preserved", Boolean.TRUE, gameAfter.playHostAudio);
         app.getSharedPreferences("DecoderTombstone", Context.MODE_PRIVATE).edit().clear().commit();
+    }
+
+    @Test
+    public void aFoldablesPanelTakesAProfileWithoutTheOtherPanelLosingTheBuiltInOne() {
+        String both = StreamProfiles.create(app, "Both", values("v2;bitrate=80000"));
+        String inner = StreamProfiles.create(app, "Inner", values("v2;bitrate=90000"));
+        StreamScreen panel = StreamScreen.builtInPanel("2176x1812");
+        StreamScreen cover = StreamScreen.builtInPanel("2316x904");
+        StreamProfiles.keepForScreen(app, StreamScreen.builtIn(), both);
+        StreamProfiles.keepForScreen(app, panel, inner);
+        assertEquals(inner, StreamLayers.screenProfile(StreamProfiles.load(app), panel));
+        assertEquals(both, StreamLayers.screenProfile(StreamProfiles.load(app), cover));
     }
 }

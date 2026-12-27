@@ -348,7 +348,7 @@ public final class WorkSubViews extends LinearLayout {
         WorkStyle.add(displaysPage, displaysList, R.dimen.nj_space_xs);
         MaterialButton matchClient = WorkStyle.button(context,
                 context.getString(R.string.ws_displays_match_client), false);
-        matchClient.setOnClickListener(v -> matchClientDisplay());
+        matchClient.setOnClickListener(v -> state.matchScreenOf(context, true));
         WorkStyle.add(displaysPage, WorkStyle.buttons(context, matchClient), R.dimen.nj_space_m);
         externalDisplayButton = WorkStyle.button(context,
                 context.getString(R.string.ws_displays_map_external), false);
@@ -1165,22 +1165,6 @@ public final class WorkSubViews extends LinearLayout {
         return button;
     }
 
-    private void matchClientDisplay() {
-        DisplayMetrics metrics = getContext().getResources().getDisplayMetrics();
-        int width = Math.max(1, metrics.widthPixels);
-        int height = Math.max(1, metrics.heightPixels);
-        int refreshMillihz = 60000;
-        DisplayManager manager = (DisplayManager) getContext().getSystemService(Context.DISPLAY_SERVICE);
-        if (manager != null) {
-            Display display = manager.getDisplay(Display.DEFAULT_DISPLAY);
-            if (display != null) {
-                float refresh = display.getRefreshRate();
-                if (refresh > 0.5f && refresh < 1000f) refreshMillihz = Math.round(refresh * 1000f);
-            }
-        }
-        state.matchClientDisplay(width, height, refreshMillihz, false);
-    }
-
     private void renderExternalDisplay() {
         List<Display> externals = externalDisplays();
         Context context = getContext();
@@ -1520,8 +1504,11 @@ public final class WorkSubViews extends LinearLayout {
             WorkStyle.addSection(filesPage, WorkRow.heading(context,
                     WorkStyle.sectionTitle(context, trail.toString()), up, refreshFolder));
             if (state.directoryEntries().isEmpty()) {
-                filesPage.addView(WorkStyle.supporting(context,
-                        context.getString(R.string.ws_files_empty)));
+                // A page can be empty before the last one: the PC leaves out links and the like.
+                if (state.nextDirectoryCursor() == null) {
+                    filesPage.addView(WorkStyle.supporting(context,
+                            context.getString(R.string.ws_files_empty)));
+                }
             } else {
                 LinearLayout entries = WorkStyle.group(context);
                 for (NativeWorkstation.FileEntrySummary entry : state.directoryEntries()) {

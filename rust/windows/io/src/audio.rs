@@ -1,6 +1,7 @@
 //! Windows WASAPI system and per-process loopback audio capture.
 
 use anyhow::{Context, Result, bail};
+use butterpollo_media_policy::audio::SpeakerMix;
 use std::{
     ffi::c_void,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
@@ -274,8 +275,7 @@ impl Loopback {
                     float,
                     resampler,
                     output_rate: output_rate.max(1),
-                    identity: butterpollo_media_policy::audio::mix_is_identity(&matrix),
-                    matrix: matrix.into_iter().flatten().collect(),
+                    mix: SpeakerMix::new(matrix, f.nSamplesPerSec),
                     input: vec![0.; f.nChannels as usize],
                     output: vec![0.; output_channels],
                     trimmed: 0,
@@ -367,8 +367,7 @@ impl Loopback {
                     float: true,
                     resampler,
                     output_rate: output_rate.max(1),
-                    identity: butterpollo_media_policy::audio::mix_is_identity(&matrix),
-                    matrix: matrix.into_iter().flatten().collect(),
+                    mix: SpeakerMix::new(matrix, 48_000),
                     input: vec![0.; 2],
                     output: vec![0.; output_channels],
                     trimmed: 0,
@@ -529,12 +528,7 @@ struct CaptureSamples {
     float: bool,
     resampler: butterpollo_media_policy::audio::Resampler,
     output_rate: u32,
-    /// Contiguous output rows, each containing one gain per input channel.
-    matrix: Vec<f32>,
-    /// Whether the matrix only copies each channel to its own output, decided
-    /// once here rather than per sample: such a capture queues its converted
-    /// samples without the mix, and they are clamped already.
-    identity: bool,
+    mix: SpeakerMix,
     input: Vec<f32>,
     output: Vec<f32>,
     /// Frames, at the resampler's input rate, this host discarded from the queue since
@@ -564,6 +558,7 @@ impl CaptureSamples {
         // bounds the entire backlog.
         let silent = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0;
         if silent || data.is_null() {
+            self.mix.silence();
             self.trimmed += self.resampler.push_silence(count) as u64;
             return;
         }
@@ -571,24 +566,9 @@ impl CaptureSamples {
         self.input.resize(total, 0.);
         // SAFETY: `data` holds `total` samples in `(self.float, self.bits)`.
         unsafe { convert_samples(data, self.float, self.bits, &mut self.input) };
-        if self.identity {
-            // Converted samples are already clamped and match output channels 1:1.
-            self.trimmed += self.resampler.push_slice_clamped(&self.input) as u64;
-        } else {
-            let out_channels = self.matrix.len() / self.channels;
-            self.output.resize(count * out_channels, 0.);
-            for (src, dst) in self
-                .input
-                .chunks_exact(self.channels)
-                .zip(self.output.chunks_exact_mut(out_channels))
-            {
-                for (dest, row) in dst.iter_mut().zip(self.matrix.chunks_exact(self.channels)) {
-                    let mixed: f32 = src.iter().zip(row).map(|(v, gain)| v * gain).sum();
-                    *dest = clamp_sample(mixed);
-                }
-            }
-            self.trimmed += self.resampler.push_slice_clamped(&self.output) as u64;
-        }
+        // Converted samples are already clamped.
+        let mixed = self.mix.apply(&self.input, &mut self.output);
+        self.trimmed += self.resampler.push_slice_clamped(mixed) as u64;
     }
     #[cfg(test)]
     fn read(&mut self, frames: usize) -> Option<Vec<f32>> {

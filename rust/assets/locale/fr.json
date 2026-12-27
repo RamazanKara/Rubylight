@@ -1432,6 +1432,7 @@
     "close_game": "Quitter le jeu",
     "run": "Lancer",
     "next_stream": "Actif au prochain stream",
+    "next_game_start": "Actif au prochain lancement du jeu",
     "confirm": "Rappuyez sous 5 s pour confirmer",
     "working": "En cours...",
     "failed": "Échec : ",

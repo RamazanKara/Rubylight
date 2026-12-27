@@ -113,7 +113,31 @@ fn the_session_choice_picks_the_capture_channels_per_client_and_setting() {
             want,
             "{client} channels, {host:?}, {option:?}, game {game_audio}, muted {muted}"
         );
+        // A game that starts before its stream gets the same answer from the launch alone.
+        if !game_audio {
+            let mut host = host.to_owned();
+            if muted {
+                host += "stream_audio = off\n";
+            }
+            assert_eq!(
+                launch_capture_channels(&s.launch, &config(&host), &memory, client.into()),
+                want,
+                "{client} channels, {host:?}, {option:?} at the launch"
+            );
+        }
     }
+    // What the player last chose live for the app counts at the next launch.
+    let launch = f.launch(client_entry, butterpollo_session::session::Role::Stream);
+    let memory = Memory::default();
+    memory.remember(
+        &launch.client.uuid,
+        launch.app_id,
+        Live {
+            headphone_surround: Some(true),
+            ..Default::default()
+        },
+    );
+    assert_eq!(launch_capture_channels(&launch, &config(""), &memory, 2), 8);
     // A live change made before the audio thread starts decides the capture.
     let controls = Controls::default();
     controls.set(Key::HeadphoneSurround, true);
@@ -333,6 +357,36 @@ fn turned_on_mid_stream_without_surround_capture_it_applies_next_stream() {
     controls.set(Key::HeadphoneSurround, false);
     audio.process(&controls, &warnings, &mut input.clone());
     assert_eq!(warning(&warnings, Key::HeadphoneSurround), None);
+}
+
+#[test]
+fn a_private_stereo_game_takes_headphone_surround_at_its_next_start() {
+    let surround = Key::HeadphoneSurround;
+    // The game's own output, and the reason: before and after a reconnect.
+    for (source, live, reconnected) in [
+        (
+            (2, 3),
+            Some(Inactive::NextGameStart),
+            Some(Inactive::NextGameStart),
+        ),
+        (SEVEN_ONE, Some(Inactive::NextStream), None),
+    ] {
+        for (start, reason) in [(OFF, live), (SURROUND, reconnected)] {
+            let controls = Controls::default();
+            let warnings = Warnings::default();
+            let mut audio = CouchAudio::new(&controls, start, 2, false, false).unwrap();
+            audio.private_game = true;
+            audio.set_source(source).unwrap();
+            controls.set(surround, true);
+            let mut packet = audio.silence(240);
+            audio.process(&controls, &warnings, &mut packet);
+            assert_eq!(controls.reason(surround), reason, "{source:?} {start:?}");
+            assert_eq!(
+                warning(&warnings, surround).as_deref(),
+                reason.map(|reason| reason.message(surround))
+            );
+        }
+    }
 }
 
 #[test]

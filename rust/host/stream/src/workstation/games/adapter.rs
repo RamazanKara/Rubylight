@@ -77,8 +77,15 @@ pub struct Adapter<D, S, P> {
     kept: AtomicBool,
     /// The start under way. Never held across a wait.
     starting: Mutex<Option<Starting>>,
-    /// The device of the last start. Nobody else can have a game here.
-    player: Mutex<String>,
+    /// The last start of a game. Nobody else can have one here.
+    player: Mutex<Player>,
+}
+
+#[derive(Default)]
+struct Player {
+    device: String,
+    /// Names this one game to the console. A device that comes back to it keeps it.
+    play: String,
 }
 
 struct Starting {
@@ -179,7 +186,7 @@ where
         self.starting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn player(&self) -> MutexGuard<'_, String> {
+    fn player(&self) -> MutexGuard<'_, Player> {
         self.player.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -285,7 +292,7 @@ where
                 }
             }
             outbox.send(now, |packet| media.send_media(false, packet, screen));
-            let due = reel.due().ok_or_else(|| {
+            let due = outbox.next_due(|| reel.due()).ok_or_else(|| {
                 tracing::warn!("the background game's next picture has no time");
                 Refusal::Picture
             })?;
@@ -299,9 +306,8 @@ where
                 outbox.fill(packets.drain(..), Instant::now(), spread);
                 continue;
             }
-            let next = due.min(outbox.next.unwrap_or(due));
             butterpollo_win_graphics::timing::wait(
-                next.saturating_duration_since(Instant::now()).min(NAP),
+                due.saturating_duration_since(Instant::now()).min(NAP),
             );
         }
         Ok(())
@@ -383,6 +389,12 @@ struct Outbox {
 }
 
 impl Outbox {
+    // Until the last packet goes out we cannot take another picture. An overdue
+    // capture would keep the loop spinning between packets.
+    fn next_due(&self, picture: impl FnOnce() -> Option<Instant>) -> Option<Instant> {
+        self.next.or_else(picture)
+    }
+
     fn fill(&mut self, packets: impl Iterator<Item = Vec<u8>>, now: Instant, spread: Duration) {
         self.packets.extend(packets);
         self.gap = spread / u32::try_from(self.packets.len()).unwrap_or(u32::MAX).max(1);
@@ -491,6 +503,12 @@ where
         let returning = {
             let plays = self.plays();
             plays.check(&want)?;
+            if !plays.busy() {
+                *self.player() = Player {
+                    device: want.device.clone(),
+                    play: uuid::Uuid::new_v4().to_string(),
+                };
+            }
             plays.busy()
         };
         if !returning {
@@ -537,9 +555,7 @@ where
             if returning && !plays.busy() {
                 // The game exited meanwhile, so this is a start like any other.
                 (self.vet)(&app, &exe)?;
-            }
-            if !plays.busy() {
-                (*self.player()).clone_from(&want.device);
+                self.player().play = uuid::Uuid::new_v4().to_string();
             }
             plays.desk().order(Order { exe, size, config });
             let started = plays.begin(want, &launch.id, &|| stands() && permitted(h, &client));
@@ -613,7 +629,7 @@ where
             return mine;
         }
         // Without waiting for somebody else's game to close.
-        let mine = *self.player() == device_uuid(client);
+        let mine = self.player().device == device_uuid(client);
         mine && self.plays().quit(device_uuid(client))
     }
 
@@ -629,6 +645,27 @@ where
         // Delivery ends now, even if a start still holds the lock.
         self.gate.stop();
         self.plays().stop(why);
+    }
+
+    fn play(&self) -> Option<String> {
+        let play = self.player().play.clone();
+        (self.busy() && !play.is_empty()).then_some(play)
+    }
+
+    fn stop_play(&self, play: &str, why: End) -> bool {
+        {
+            let player = self.player();
+            if play.is_empty() || player.play != play {
+                return false;
+            }
+            self.gate.stop();
+        }
+        let mut plays = self.plays();
+        // It may have ended by itself while this waited, and another one begun.
+        if self.player().play == play {
+            plays.stop(why);
+        }
+        true
     }
 
     fn status(&self) -> Option<Status> {

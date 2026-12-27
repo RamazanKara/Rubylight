@@ -194,7 +194,7 @@
     <string name="title_osc_opacity">Opacidade</string>
     <string name="summary_osc_opacity">Opacidade dos controles na tela. Valores menores mostram mais do jogo por baixo.</string>
     <string name="suffix_osc_opacity">%</string>
-    <string name="title_checkbox_enable_pip">Picture-in-picture</string>
+    <string name="title_checkbox_enable_pip">Vídeo em janela</string>
     <string name="summary_checkbox_enable_pip">Mantém a transmissão em uma pequena janela flutuante ao sair do app. Quando desativado, sair do app desconecta.</string>
     <string name="title_language_list">Idioma</string>
     <string name="title_checkbox_small_icon_mode">Grade de jogos compacta</string>
@@ -446,6 +446,7 @@
     <string name="scut_pc_unpaired">Este dispositivo não está mais pareado com o PC deste atalho. Pareie-o novamente pela lista de PCs.</string>
     <string name="scut_game_gone">O Nightjar não encontra este jogo entre os jogos do PC. Abra a biblioteca para escolhê-lo de novo.</string>
     <string name="scut_unreadable">Não é possível ler este atalho. Inicie o jogo pela lista de PCs.</string>
+    <string name="scut_which_pc">Qual PC?</string>
     <string name="pair_unverified">O PC não passou na verificação de identidade, então nada foi pareado. Outro dispositivo nesta rede pode estar se passando pelo seu PC: pareie somente em uma rede confiável.</string>
     <string name="conn_stage_finding">Procurando o PC</string>
     <string name="conn_stage_setup">Configurando a transmissão</string>
@@ -1178,5 +1179,6 @@
     <string name="frame_generation_pacing_message">A geração de quadros não é usada com “%1$s”. “Equilibrado” ativa o V-Sync e mostra o quadro mais recente a cada atualização.</string>
     <string name="frame_generation_pacing_switch">Mudar para “Equilibrado”</string>
     <string name="frame_generation_pacing_switch_reconnect">Mudar para “Equilibrado” e reconectar</string>
+    <string name="frame_generation_reconnects">%1$s (reconecta a transmissão)</string>
     <string name="frame_generation_both">O PC também gera quadros. Os pequenos erros se somam, então geralmente basta uma das duas.</string>
 </resources>

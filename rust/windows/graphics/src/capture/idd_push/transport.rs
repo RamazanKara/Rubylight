@@ -153,6 +153,9 @@ impl Session {
         self.compute = self.ring.fences.compute.clone();
         self.consumer = Consumer::new(layout.generation, layout.slot_count);
         self.opened = Instant::now();
+        if self.started {
+            self.startup = self.opened;
+        }
         self.deliver()
     }
 
@@ -226,7 +229,7 @@ impl Session {
             );
         } else {
             anyhow::ensure!(
-                self.opened.elapsed() < FIRST_FRAME_TIMEOUT,
+                self.startup.elapsed() < FIRST_FRAME_TIMEOUT,
                 "the Rubylight display driver delivered no frame"
             );
         }

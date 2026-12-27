@@ -261,7 +261,8 @@ impl Drop for Object {
     }
 }
 
-pub(crate) struct Allocated {
+/// A picture's memory on the GPU, shared through `fds`.
+pub struct Allocated {
     pub width: u32,
     pub height: u32,
     pub fourcc: u32,
@@ -270,9 +271,26 @@ pub(crate) struct Allocated {
     pub fds: Vec<OwnedFd>,
     object: Object,
 }
+impl Allocated {
+    /// Lets go of the driver's own object. The memory lasts as long as its descriptors do.
+    pub fn export(self) -> Exported {
+        Exported {
+            modifier: self.modifier,
+            planes: self.planes,
+            fds: self.fds,
+        }
+    }
+}
+/// [`Allocated`] memory that no driver has to be asked for any more, not even at its end.
+pub struct Exported {
+    pub modifier: u64,
+    pub planes: Vec<PlaneLayout>,
+    pub fds: Vec<OwnedFd>,
+}
 pub(crate) const MODIFIER_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
 
-pub(crate) struct Gbm(Arc<Device>);
+/// Memory of one GPU, from its driver.
+pub struct Gbm(Arc<Device>);
 impl Gbm {
     /// On `node`, else on the first GPU.
     pub fn open(node: Option<&Path>) -> Result<Self, Error> {

@@ -102,6 +102,7 @@ struct MetaKey {
     origin: u64,
     ready: Option<(usize, u64)>,
     luminance: [u32; 2],
+    peak: u16,
     cursor: Option<CursorKey>,
     overlay: Option<OverlayKey>,
     kbps: u32,
@@ -125,6 +126,14 @@ pub struct Candidate<'a, T> {
     meta: MetaKey,
 }
 
+impl<T> Candidate<'_, T> {
+    /// Windows uses both luminance values for white and linear scale.
+    pub fn with_peak(mut self, peak: u16) -> Self {
+        self.meta.peak = peak;
+        self
+    }
+}
+
 impl<'a, T> Frame<'a, T> {
     pub fn candidate(
         self,
@@ -138,6 +147,7 @@ impl<'a, T> Frame<'a, T> {
             origin: self.origin,
             ready: self.ready,
             luminance: luminance.map(f32::to_bits),
+            peak: 0,
             cursor: self.cursor.as_ref().map(|cursor| CursorKey {
                 position: cursor.position,
                 width: cursor.width,
@@ -432,6 +442,10 @@ mod tests {
         emitted.push(scan_sequence_offsets(&f1)?.0);
         cache.store(key.retain(None), f1.as_slice().into(), flight_offset)?;
         assert!(cache.matches(&key, limit));
+        let bright = candidate(42).with_peak(1000);
+        let dim = candidate(42).with_peak(650);
+        assert!(!bright.retain(None).matches(&dim));
+        assert!(!cache.matches(&dim, limit));
         assert!(!cache.matches(&key, f1.len() - 1));
         let first_ptr = cache.cached.as_ref().unwrap().bytes.as_ptr();
         let first_cap = cache.cached.as_ref().unwrap().bytes.capacity();

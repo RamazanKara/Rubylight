@@ -12,7 +12,7 @@ use rubylight_vdisplay_proto::ring::{self, Counters, Header, Layout};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -28,8 +28,8 @@ pub(super) const RESHAPES_BEFORE_FIRST_FRAME: u32 = 3;
 /// The driver stamps its swap-chain loop every pass (at most 125 ms apart while idle). This
 /// much silence after frames flowed means the loop stopped.
 pub(super) const DRAIN_STALL: Duration = Duration::from_secs(3);
-/// How long a ring may wait for its first frame before the capture gives up.
-pub(super) const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
+/// Across ring attempts, leave three of the video loop’s ten seconds for WGC.
+pub(super) const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(7);
 /// A live producer that acquires frames but cannot publish through fences gets the
 /// standard transport sooner. A display Windows has not started composing keeps its
 /// full startup allowance above.
@@ -72,40 +72,40 @@ impl Drop for Exclusive {
 /// adapter. Session ids alone are persistent client identities, so a recreated display keeps
 /// its id and starts clean only by its new registration.
 #[derive(Default)]
-pub(super) struct Failures(pub(super) Vec<(FenceScope, u32)>);
+pub(super) struct Failures(pub(super) Vec<(FenceScope, u32, Instant)>);
 
 impl Failures {
-    pub(super) fn failed(&mut self, scope: FenceScope) -> u32 {
-        match self
-            .0
-            .iter_mut()
-            .find(|(at, _)| at.session == scope.session)
-        {
-            Some((at, count)) if *at == scope => {
-                *count += 1;
-                *count
-            }
-            Some(entry) => {
-                *entry = (scope, 1);
-                1
-            }
-            None => {
-                self.0.push((scope, 1));
-                1
-            }
-        }
+    pub(super) fn since(&self, scope: FenceScope, now: Instant) -> Instant {
+        self.0
+            .iter()
+            .find(|(at, _, _)| *at == scope)
+            .map_or(now, |entry| entry.2)
+    }
+
+    pub(super) fn failed(&mut self, scope: FenceScope, since: Instant, now: Instant) -> u32 {
+        let count = if now.saturating_duration_since(since) >= FIRST_FRAME_TIMEOUT {
+            FAILURES_BEFORE_WGC
+        } else {
+            self.0
+                .iter()
+                .find(|(at, _, _)| *at == scope)
+                .map_or(1, |entry| entry.1 + 1)
+        };
+        self.delivered(scope.session);
+        self.0.push((scope, count, since));
+        count
     }
 
     pub(super) fn delivered(&mut self, session_id: u64) {
-        self.0.retain(|(at, _)| at.session != session_id);
+        self.0.retain(|(at, _, _)| at.session != session_id);
     }
 
     /// The failures that send this monitor's captures to WGC in `scope`, if it has them.
     pub(super) fn excluded(&self, scope: FenceScope) -> Option<u32> {
         self.0
             .iter()
-            .find(|(at, count)| *at == scope && *count >= FAILURES_BEFORE_WGC)
-            .map(|(_, count)| *count)
+            .find(|(at, count, _)| *at == scope && *count >= FAILURES_BEFORE_WGC)
+            .map(|(_, count, _)| *count)
     }
 }
 

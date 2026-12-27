@@ -4,6 +4,35 @@ use super::*;
 use crate::state::test_support::Fixture;
 use butterpollo_session::{multiclient::LAUNCH_OPTION, session::Role};
 
+/// Guest device `device` in the running game with `permission`, and its stream.
+pub(crate) fn guest_session(
+    f: &Fixture,
+    device: &str,
+    permission: Permission,
+) -> (u32, Arc<Session>) {
+    let guests = &f.host.device_guests;
+    let mut client = f.client(u32::MAX);
+    client.uuid = device.into();
+    let mut launch = f.launch(client, Role::Stream);
+    let Admission::Granted { id, .. } = ({
+        let mut state = locked(&guests.state);
+        let _ = state.follow_game(Some(("game-1", "parity-device")));
+        state.admit(
+            device,
+            device,
+            JoinPolicy::Allow,
+            permission,
+            unix_now(),
+            Instant::now(),
+        )
+    }) else {
+        panic!("expected guest to be admitted");
+    };
+    launch.options.insert(LAUNCH_OPTION.into(), id.to_string());
+    assert!(guests.joined(id, &launch));
+    (id, Session::new(launch, Default::default()))
+}
+
 #[test]
 fn joined_rejects_unknown_or_ended_guests_without_recording_pads() {
     let f = Fixture::new();
@@ -417,28 +446,7 @@ fn shared_keyboard_allows_concurrent_input_while_mouse_handoff_and_revoke_distin
     let owner = f.session(owner_client, Role::Stream);
 
     let guests = &f.host.device_guests;
-    let spawn_guest = |device: &str, permission: Permission| {
-        let mut client = f.client(0);
-        client.uuid = device.into();
-        let mut launch = f.launch(client, Role::Stream);
-        let Admission::Granted { id, .. } = ({
-            let mut state = locked(&guests.state);
-            let _ = state.follow_game(Some(("game-1", "parity-device")));
-            state.admit(
-                device,
-                device,
-                JoinPolicy::Allow,
-                permission,
-                unix_now(),
-                Instant::now(),
-            )
-        }) else {
-            panic!("expected guest to be admitted");
-        };
-        launch.options.insert(LAUNCH_OPTION.into(), id.to_string());
-        assert!(guests.joined(id, &launch));
-        (id, Session::new(launch, Default::default()))
-    };
+    let spawn_guest = |device, permission| guest_session(&f, device, permission);
 
     let (kbm_id, kbm_guest) = spawn_guest("guest-kbm", Permission::ControllerKeyboardMouse);
     let (_pad_id, pad_guest) = spawn_guest("guest-pad", Permission::Controller);

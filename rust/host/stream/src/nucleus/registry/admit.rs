@@ -116,6 +116,9 @@ impl Registry {
                     .session(|s| s.join(&client.uuid, &client.name, client.allows_coop_join()))
                     .map_err(|refused| Refusal::busy(refused.to_string()))?
                     .slot();
+                // The pad stays plugged while the seat is empty. Leave its old
+                // rumble behind, keeping the other players' reports.
+                drop(entry.take_feedback(slot));
                 let holder = entry.holders.get_mut(slot).ok_or_else(|| {
                     Refusal::unavailable(format!("the session has no slot {slot}"))
                 })?;

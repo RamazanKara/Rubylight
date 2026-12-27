@@ -573,6 +573,7 @@ pub fn prepare_best_effort(
         launch,
         value,
         Duration::from_millis(1200),
+        true,
         raise_sign_in_before_plug,
     )
 }
@@ -583,15 +584,19 @@ pub fn prepare(h: &Shared, launch: &Launch, value: &str) -> Result<Option<Prepar
         launch,
         value,
         Duration::from_secs(12),
+        false,
         raise_sign_in_before_plug,
     )
 }
 
+/// `keep_late` leaves pads that are still on their way after `timeout` to the stream, for a launch
+/// that goes on without them: thrown away, they would only start over there.
 fn prepare_with_timeout(
     h: &Shared,
     launch: &Launch,
     value: &str,
     timeout: Duration,
+    keep_late: bool,
     raise_sign_in: impl FnOnce(),
 ) -> Result<Option<PreparedControllers>> {
     let events = arrivals(value)?;
@@ -641,6 +646,7 @@ fn prepare_with_timeout(
         prepared.vhf_xbox = pads.prepared_vhf_xbox(mask);
     }
     let refused = !ready && pads.refused_for_good();
+    let late = !ready && keep_late && pads.may_come(mask);
     pads.park();
     // Release our strong reference before returning an error so dropping `prepared` removes and stops
     // a newly created session instead of seeing `strong_count > 1`.
@@ -648,7 +654,7 @@ fn prepare_with_timeout(
     if refused {
         bail!(NEEDS_ADMINISTRATOR);
     }
-    if !ready {
+    if !ready && !late {
         bail!("{}", not_ready(&launch.warnings.snapshot()));
     }
     Ok(Some(prepared))
@@ -657,13 +663,14 @@ fn prepare_with_timeout(
 /// driver or USB/IP client has raised its own warning by then, and that
 /// warning says what to install: a reconnect alone would only fail the same
 /// way again (#80). The driver that could not be opened comes first, then the
-/// one that keeps refusing the host's handle (#138), the DualSense that needs
+/// one that keeps refusing the host's handle (#138), the types that need
 /// USB/IP, and whatever else refused the controller.
 fn not_ready(warnings: &[Warning]) -> String {
     let reason = [
         "input_gamepad",
         "input_gamepad_driver",
         "input_dualsense",
+        "input_switch2",
         "input_gamepad_injection",
     ]
     .iter()
@@ -934,6 +941,12 @@ mod tests {
         );
         warnings.clear("input_gamepad_driver");
         warnings.clear("input_dualsense");
+        warnings.set("input_switch2", "Check that usbip-win2 works");
+        assert_eq!(
+            not_ready(&warnings.snapshot()),
+            "Controller setup has not finished: Check that usbip-win2 works"
+        );
+        warnings.clear("input_switch2");
         assert_eq!(
             not_ready(&warnings.snapshot()),
             "Controller setup has not finished: input failed"
@@ -1055,7 +1068,7 @@ mod tests {
         let raised = std::cell::Cell::new(0);
         let wait = Duration::from_secs(5);
         let prepare = || {
-            prepare_with_timeout(&f.host, &launch, "0:1:0:0", wait, || {
+            prepare_with_timeout(&f.host, &launch, "0:1:0:0", wait, false, || {
                 raised.set(raised.get() + 1);
                 // Stopped before a controller is sent: they plug nothing in on this PC.
                 assert!(f.host.controller_sessions.evict(&key(&launch)));
@@ -1084,6 +1097,32 @@ mod tests {
         drop(parked);
         ends_not_ready();
         assert_eq!(raised.get(), 1);
+    }
+
+    /// Stock Moonlight's launch goes on after 1.2 s. A pad that USB/IP was still attaching then
+    /// was thrown away and started over with the stream.
+    #[test]
+    fn a_launch_that_goes_on_leaves_late_controllers_to_its_stream() {
+        let f = crate::state::test_support::Fixture::new();
+        let launch = f.launch(f.client(u32::MAX), Role::Stream);
+        let config = crate::stream::effective_config(&f.host, &launch).unwrap();
+        // Its driver calls wait at the gate.
+        let (pads, gate, _) = butterpollo_session::gamepad_thread::testing::fake();
+        f.host.controller_sessions.0.lock().unwrap().insert(
+            key(&launch),
+            Entry {
+                pads: Arc::new(pads),
+                profile: gamepad_profile(config.get("gamepad", "auto")),
+                policy: Policy::resolve(&config).unwrap(),
+                idle: Instant::now(),
+            },
+        );
+        let wait = Duration::from_millis(50);
+        let prepare =
+            |keep_late| prepare_with_timeout(&f.host, &launch, "0:1:0:0", wait, keep_late, || ());
+        assert!(prepare(true).unwrap().is_some());
+        assert!(prepare(false).is_err(), "Nightjar's never goes on without");
+        gate.open();
     }
 
     #[test]

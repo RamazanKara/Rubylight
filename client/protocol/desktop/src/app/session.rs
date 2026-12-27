@@ -94,6 +94,7 @@ impl App {
         // Connection can finish before the next launcher frame. A queued
         // Back press must not escape to the overlay or the returning launcher.
         self.gui.cancel_launcher_nav();
+        self.launcher.stream_takes_controllers();
         self.stick_nav.clear();
         self.trigger_nav.clear();
         self.nav_repeat.clear();
@@ -253,9 +254,6 @@ impl App {
             ios_bridge::configure_audio_session(with_mic, settings.mic_allow_bluetooth);
             streaming.mobile.ios_audio_mic_state = Some((with_mic, settings.mic_allow_bluetooth));
             ios_bridge::request_orientation(ui_win, settings.stream_orientation);
-            if settings.hdr && settings.hdr_max_brightness {
-                ios_bridge::set_hdr_brightness(ui_win, true);
-            }
             if settings.gamepad_motion_fallback && settings.controller_motion {
                 ios_bridge::set_device_motion_enabled(true);
             }
@@ -317,15 +315,9 @@ impl App {
             unsafe { SDL_ShowCursor() };
             self.pointer.shown();
         }
-        let (pyrowave, notices_changed) = match self.hosts.get_mut(streaming.host_id) {
-            Some(host) => stream::pyrowave_notice(
-                &mut host.record,
-                settings.codec.is_pyrowave(),
-                streaming.facts.pyrowave_fallback.as_deref(),
-                streaming.facts.format,
-            ),
-            None => (None, false),
-        };
+        let pyrowave = streaming
+            .plan
+            .pyrowave_notice(streaming.facts.pyrowave_fallback.as_deref());
         let (frame_warp, frame_warp_changed) = match self.hosts.get_mut(streaming.host_id) {
             Some(host) => stream::frame_warp_notice(
                 &mut host.record,
@@ -334,7 +326,7 @@ impl App {
             ),
             None => (None, false),
         };
-        // Color lines once per PC per kind, like PyroWave above: a reconnect from this PC
+        // Color lines once per PC per kind: a reconnect from this PC
         // does not repeat what its first stream already said.
         let (color, color_changed) = match self.hosts.get_mut(streaming.host_id) {
             Some(host) => stream::claimed_color_notice(
@@ -353,7 +345,7 @@ impl App {
             ),
             None => (streaming.facts.hdr_lost.clone(), false),
         };
-        if notices_changed || frame_warp_changed || color_changed || hdr_changed {
+        if frame_warp_changed || color_changed || hdr_changed {
             self.save_hosts();
         }
         let hdr_note = self.hdr_note.take().or(hdr_lost);
@@ -381,7 +373,7 @@ impl App {
             .chain(steamos_vrr_overlay_note.as_deref())
             .chain(dock_vrr_note.as_deref())
             .chain(decoder_notes.iter().map(String::as_str))
-            .chain(pyrowave.as_deref())
+            .chain(pyrowave)
             .chain(streaming.facts.pyrowave_link.as_deref())
             .chain(streaming.facts.pyrowave_minimum.as_deref())
             .chain(streaming.facts.codec_fallback.as_deref())
@@ -438,10 +430,8 @@ impl App {
             (!notices.is_empty()).then_some(notices.as_str()),
             pad,
             source.names_keys(),
-        )
-        // HDR was asked for and is off: said also where the start's notices are hidden.
-        .or(hdr_note)
-        {
+            (hdr_note.as_deref(), pyrowave),
+        ) {
             streaming.show_toast(toast);
         }
         // It is about the player's money: said also where the start's notices are hidden.
@@ -576,9 +566,13 @@ impl App {
                 }),
                 joined,
             );
-            second_screen::pick_display(&window_place::display_bounds(), main)
+            let displays = window_place::display_bounds();
+            second_screen::pick_display(&displays, main)
                 .ok_or_else(|| "no second monitor".to_owned())
                 .and_then(|point| {
+                    let other = window_place::holding(&displays, point)
+                        .filter(|&id| id != main)
+                        .ok_or_else(|| "no separate second monitor".to_owned())?;
                     let (pc, game) = second_screen::target(&host.record, streaming.app(), apps, running)?;
                     // This stream got past the PIN lock: the second screen's does not ask again.
                     let hand_over = match self.launcher.pin.as_ref().map(pin_ui::PinLock::hand_over) {
@@ -590,7 +584,10 @@ impl App {
                         }
                     };
                     second_screen::Companion::start(&pc, &game, point, joined, &hand_over)
-                        .map(|companion| (companion, pc, game, point))
+                        .map(|mut companion| {
+                            companion.monitors = [main.0, other.0];
+                            (companion, pc, game, point)
+                        })
                         .map_err(|e| format!("could not start: {e}"))
                 })
         };
@@ -605,9 +602,18 @@ impl App {
             Err(why) => {
                 eprintln!("nightjar: dual screen: no second screen: {why}");
                 if let Some((streaming, _)) = self.streaming.as_mut() {
-                    streaming.show_toast(tr("The second screen could not be opened."));
+                    streaming.add_toast(tr("The second screen could not be opened."));
                 }
             }
+        }
+    }
+
+    /// A monitor of one of the two streams is gone: the first stays, the second ends.
+    fn second_screen_lost_monitor(&mut self, gone: u32) {
+        if let Some(companion) = self.second_screen.take_if(|c| c.monitors.contains(&gone)) {
+            eprintln!("nightjar: dual screen: a monitor is gone, the second screen ends");
+            companion.end();
+            self.second_screen_gone();
         }
     }
 
@@ -655,7 +661,7 @@ impl App {
         self.second_screen = None;
         self.second_screen_gone();
         if failed && let Some((streaming, _)) = self.streaming.as_mut() {
-            streaming.show_toast(tr("The second screen could not be opened."));
+            streaming.add_toast(tr("The second screen could not be opened."));
         }
     }
 
@@ -962,6 +968,32 @@ impl App {
         self.launcher.refocus();
     }
 
+    /// Puts a friend's request to join the game of the side that presents on screen: its Control
+    /// Center opens on the Guests page.
+    pub(crate) fn show_join_request(&mut self, name: &str) {
+        let window = self.window;
+        let Some((streaming, _)) = self.streaming.as_mut() else {
+            return;
+        };
+        if !streaming.menu_visible {
+            streaming.toggle_menu(window, &mut self.pads);
+        }
+        if streaming.menu_visible
+            && self.overlay.menu.page == stream_menu::Page::Grid
+            && self.overlay.session_page.is_none()
+            && streaming.shortcut_sheet.is_none()
+        {
+            // Who waits to join is on the Control Center's Guests page.
+            self.overlay.menu.center.select(
+                &self.gui.ctx,
+                nightjar_policy::control_center::Module::Guests,
+            );
+            streaming.needs_redraw = true;
+        } else {
+            streaming.show_toast(trf("{} wants to join your game", &[&name]));
+        }
+    }
+
     pub(crate) fn stream_frame(&mut self) {
         let turn_start = Instant::now();
         // A second screen that fails during the stream says so on it; the launcher's frames
@@ -1115,24 +1147,11 @@ impl App {
                 input_source::InputSource::Pad(nightjar_desktop_ui::glyphs::Style::Xbox);
         }
         if let Some(name) = streaming.open_guide_menu(window, &mut self.pads) {
-            if !streaming.menu_visible {
-                streaming.toggle_menu(window, &mut self.pads);
-            }
-            if streaming.menu_visible
-                && self.overlay.menu.page == stream_menu::Page::Grid
-                && self.overlay.session_page.is_none()
-                && streaming.shortcut_sheet.is_none()
-            {
-                // Who waits to join is on the Control Center's Guests page.
-                self.overlay.menu.center.select(
-                    &self.gui.ctx,
-                    nightjar_policy::control_center::Module::Guests,
-                );
-                streaming.needs_redraw = true;
-            } else {
-                streaming.show_toast(trf("{} wants to join your game", &[&name]));
-            }
+            self.show_join_request(&name);
         }
+        let Some((streaming, _)) = self.streaming.as_mut() else {
+            return;
+        };
         for event in &sc26_events {
             note_hand(streaming, &self.pads, event);
         }
@@ -1233,11 +1252,7 @@ impl App {
         // Under a Steam overlay they are still read, and dropped: what is pressed in it must not
         // arrive together once it closes.
         let pad_active = handheld::overlay::has_controllers()
-            || super::controllers_allowed_for(
-                streaming,
-                self.window,
-                self.launcher.settings.background_controllers,
-            );
+            || super::controllers_allowed_for(streaming, self.window);
         self.poll_mcp_bridge_streaming();
         let Some((streaming, _)) = self.streaming.as_mut() else {
             return;
@@ -1366,7 +1381,20 @@ impl App {
             stream::Wait::For(d) => d,
         };
         let before_events = Instant::now();
-        self.wait_stream_events(wait, menu_frame, menu_visible, pad_active, direct_pad_us);
+        let other = self
+            .split
+            .as_ref()
+            .and_then(SplitScreen::other_with_sdl_pads);
+        let (poll_pads, direct_pad_us) = PadPoll::for_sides(
+            (pad_active, direct_pad_us),
+            other.map(|s| {
+                (
+                    super::controllers_allowed_for(s, self.window),
+                    s.direct_motion.last_pad_activity_us(),
+                )
+            }),
+        );
+        self.wait_stream_events(wait, menu_frame, menu_visible, poll_pads, direct_pad_us);
         let after_events = Instant::now();
         self.flush_due_radial_start_tap(after_events);
         self.sync_radial_overlay_isolation();
@@ -2277,6 +2305,10 @@ impl App {
                 s.handle(event, self.window, self.renderer, &mut self.pads);
             }
             return;
+        }
+        if kind == SDL_EVENT_DISPLAY_REMOVED {
+            // SAFETY: a display event's member.
+            self.second_screen_lost_monitor(unsafe { event.display.displayID.0 });
         }
         if self.streaming.is_none() {
             return;
@@ -4669,19 +4701,21 @@ pub(crate) fn kms_no_hdr(work: Option<&'static str>, planes: bool) -> String {
     }
 }
 
-/// Stream-start toast gated on `!hide_warnings` (`Settings::hide_connection_warnings`, on by
-/// default). Returns `None` when warnings/hints are hidden or nothing would be shown.
+/// With warnings hidden, keep only the lines about losing HDR or the chosen PyroWave codec.
+/// Both are already in the full list when warnings are visible.
 pub(crate) fn stream_start_toast(
     hide_warnings: bool,
     warning: Option<&str>,
     color: Option<&str>,
     pad: Option<String>,
     keys: bool,
+    (hdr, pyrowave): (Option<&str>, Option<&str>),
 ) -> Option<String> {
-    if hide_warnings {
-        return None;
-    }
-    let text = start_toast(warning, color, pad, keys);
+    let text = if hide_warnings {
+        start_toast(hdr, pyrowave, None, false)
+    } else {
+        start_toast(warning, color, pad, keys)
+    };
     (!text.is_empty()).then_some(text)
 }
 

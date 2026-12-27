@@ -28,32 +28,46 @@ impl<T: Target> Dispatch<T> {
         let (sent, refused) = self
             .0
             .delivery(&self.pending.inputs, &self.pending.routes, None);
-        self.pending.routes.clear();
-        self.pending.inputs.clear();
         let mut events = std::mem::take(&mut self.pending.events);
-        for (end, press) in events.drain(..) {
+        for (end, staged) in events.drain(..) {
             if end <= sent {
-                if let Some(press) = press {
+                if let Staged::Press(press) = staged {
                     self.hold(press);
                 }
                 continue;
             }
-            if let Some(press) = press
-                && press.counted
-            {
-                let mut held = HELD.lock().unwrap();
-                let identity = (press.keyboard, press.id);
-                match held.get(&identity).copied().unwrap_or(0) {
-                    0 | 1 => held.remove(&identity),
-                    count => held.insert(identity, count - 1),
-                };
+            let mut why = refused.as_deref();
+            let own;
+            match staged {
+                Staged::Press(press) if press.counted => {
+                    let mut held = HELD.lock().unwrap();
+                    let identity = (press.keyboard, press.id);
+                    match held.get(&identity).copied().unwrap_or(0) {
+                        0 | 1 => held.remove(&identity),
+                        count => held.insert(identity, count - 1),
+                    };
+                }
+                // Held up by the refused input before it and never tried. Nothing remembers
+                // the key as held any more, so without this it would stay down for good.
+                Staged::Release if end - 1 > sent => {
+                    let (input, routes) = (end - 1..end, &self.pending.routes);
+                    let route = routes.get(input.clone()).unwrap_or_default();
+                    own = self.0.delivery(&self.pending.inputs[input], route, None).1;
+                    if own.is_none() {
+                        continue;
+                    }
+                    why = own.as_deref();
+                }
+                _ => {}
             }
             self.pending.errors.push(anyhow::anyhow!(
                 "{}",
-                refused.as_deref().unwrap_or("input injection failed")
+                why.unwrap_or("input injection failed")
             ));
         }
         self.pending.events = events;
+        self.pending.routes.clear();
+        self.pending.inputs.clear();
     }
     /// Record a press accepted by the host.
     pub(super) fn hold(&mut self, press: Press) {
@@ -112,7 +126,7 @@ impl<T: Target> Dispatch<T> {
         self.pending
             .events
             .iter()
-            .any(|(_, press)| press.as_ref().is_some_and(|p| p.keyboard == keyboard))
+            .any(|(_, staged)| matches!(staged, Staged::Press(p) if p.keyboard == keyboard))
     }
     pub(super) fn key(key: u16, down: bool, unicode: bool) -> T::Native {
         T::record(if unicode {

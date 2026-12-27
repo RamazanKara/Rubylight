@@ -68,6 +68,7 @@ OLD = {
     '8.1.1': '0f2be5bb8bb6bbfd4ffaf8cc64a1a7a2d47ba9d0e215d55fcd0b8938b4472ca3',
     '8.1.2': 'f4d88c260a5babcb6986e43a65eacd4a466f0a6789933271e93cf73ac2c69191',
     '8.1.3': '43a22cb38fb58ad9ebee3c09099466a6dbd690a4fd556ef9b7d73cf5ecead0c8',
+    '8.1.4': '3fa37698db07238be9370fe183d249a397105dbed9e2d37a1f59b9f8aeb41da2',
 }
 # The workflow's jobs. All of them have to pass.
 PARTS = {'fresh', *(f'update from {old}' for old in OLD)}
@@ -975,6 +976,10 @@ def update(test, old_setup):
         check(f'{old} answers', wait_until(old, host_version, 90) == old, host_version())
         before = wait_until('both drivers', lambda: (d := devices()).keys() == DEVICES.keys() and d, 60, 2)
         check(f'both {old} devices are started', all(d['status'] == 'OK' for d in before.values()), before.values())
+        # build.ps1 numbers the drivers by the hour, so a build soon after a release may bear the release's number.
+        same = [name for name, device in before.items() if device['version'] == test.driver_versions[name]]
+        check(f"the candidate's drivers have another number than {old}'s", not same,
+              f'both were built within the same hour, {test.driver_versions}: build the candidate again')
         driver_signers(test.report.folder, 'old')
         old_publishers = publishers()
     with step('Settings, a pairing and a gamepad choice', needed=True):

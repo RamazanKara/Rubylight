@@ -21,6 +21,7 @@ pub fn inactive_code(reason: Inactive) -> &'static str {
         Inactive::StereoEndpoint => api::reason::STEREO_ENDPOINT,
         Inactive::Muted => api::reason::MUTED,
         Inactive::NextStream => api::reason::NEXT_STREAM,
+        Inactive::NextGameStart => api::reason::NEXT_GAME_START,
     }
 }
 

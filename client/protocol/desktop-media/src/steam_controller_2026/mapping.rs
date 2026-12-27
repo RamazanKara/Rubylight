@@ -4,8 +4,8 @@
 use nightjar_policy::controller::pad_shortcut::Gate;
 use nightjar_policy::sc26_hid::{
     self, AttributesBuilder, CMD_GET_ATTRIBUTES_VALUES, CMD_GET_DEVICE_INFO,
-    CMD_GET_STRING_ATTRIBUTE, FEATURE_REPORT_SIZE, FEATURES_REPORT_ID, InputReport,
-    STRING_ATTR_BOARD_SERIAL, STRING_ATTR_UNIT_SERIAL, SUPPORTED_BUTTON_FLAGS,
+    CMD_GET_STRING_ATTRIBUTE, FEATURE_REPORT_SIZE, FEATURES_REPORT_ID, STRING_ATTR_BOARD_SERIAL,
+    STRING_ATTR_UNIT_SERIAL, SUPPORTED_BUTTON_FLAGS,
 };
 use rubylight_protocol::steam_controller::{
     LEFT_PAD_CLICK_FLAG, LEFT_TRIGGER_CLICK_FLAG, LI_CCAP_GRIP_SENSE, LI_CCAP_SC26_BUTTONS,
@@ -15,10 +15,7 @@ use rubylight_protocol::steam_controller::{
 use sdl3_sys::everything::*;
 
 use crate::gamepad::pad::Guide;
-use crate::gamepad_types::{
-    BUTTON_MAP, DeadZones, Mapping, PadSettings, arrival_capabilities_for, effective_connect_as,
-    invert,
-};
+use crate::gamepad_types::{BUTTON_MAP, arrival_capabilities_for, effective_connect_as};
 
 use super::hid::HidDevice;
 
@@ -45,58 +42,6 @@ pub(crate) fn sc26_arrival_spec(forced_ctype: u8, motion: bool) -> (u8, u16, u32
                 | RIGHT_TRIGGER_CLICK_FLAG)
     };
     (kind, caps, buttons)
-}
-
-/// How a controller plays: its mapping with the PC's and game's remaps in it, and what the settings
-/// change for every controller. The mapping sees the physical buttons, after Nightjar's own combos.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Sc26Play {
-    pub mapping: Mapping,
-    pub settings: PadSettings,
-}
-
-impl Sc26Play {
-    /// "Back button as Guide" is left out: the combos have done it already.
-    pub fn new(mapping: Mapping, settings: PadSettings) -> Self {
-        let settings = PadSettings {
-            back_as_guide: false,
-            ..settings
-        };
-        Self { mapping, settings }
-    }
-
-    /// [`sc26_arrival_spec`] for this controller, with the buttons as the PC gets them. The last
-    /// is the physical buttons it takes them from.
-    pub(crate) fn arrival_spec(&self, forced_ctype: u8, motion: bool) -> (u8, u16, u32, u32) {
-        let connect_as = self.mapping.effective_connect_as(forced_ctype);
-        let (kind, caps, physical) = sc26_arrival_spec(connect_as, motion);
-        let sent = self.mapping.map_flags(physical, self.settings.swap);
-        (kind, caps, sent, physical)
-    }
-
-    /// The report as the PC gets it. The trackpads and the accelerometer stay as they are.
-    pub(crate) fn apply(&self, mut report: InputReport) -> InputReport {
-        report.buttons = self.mapping.map_flags(report.buttons, self.settings.swap);
-        report.gyro_dps = self.mapping.map_gyro(report.gyro_dps);
-        let zones = self.mapping.dead_zones(self.settings.dead_zones);
-        if self.mapping.axes == Mapping::default().axes && zones == DeadZones::default() {
-            return report;
-        }
-        // Rounded up, so that a trigger no dead zone touches comes back as it was.
-        let trigger = |v: u8| ((i32::from(v) * 32767 + 254) / 255) as i16;
-        let axes = [
-            report.left_stick.0,
-            invert(report.left_stick.1),
-            report.right_stick.0,
-            invert(report.right_stick.1),
-            trigger(report.left_trigger),
-            trigger(report.right_trigger),
-        ];
-        let sent = self.mapping.apply(0, axes, self.settings);
-        (report.left_stick, report.right_stick) = (sent.ls, sent.rs);
-        (report.left_trigger, report.right_trigger) = (sent.lt, sent.rt);
-        report
-    }
 }
 
 /// Synthetic `SDL_JoystickID` base assigned to directly claimed physical SC26 devices for local
@@ -132,7 +77,8 @@ pub(crate) fn sdl_button_bit_to_moonlight(sdl_bit: u32) -> u32 {
 }
 
 pub(super) fn trigger_u8_to_sdl_i16(v: u8) -> i16 {
-    ((i32::from(v) * 32767) / 255) as i16
+    // Mapping::apply rounds down on the way back to 8 bits.
+    (u32::from(v) * 32767).div_ceil(255) as i16
 }
 
 pub(super) fn synth_button_event(which: SDL_JoystickID, button: u8, down: bool) -> SDL_Event {
@@ -180,6 +126,8 @@ pub(crate) fn synth_removed_event(which: SDL_JoystickID) -> SDL_Event {
 /// Per-SC26 local chord state mirroring SDL `Pad`'s Guide-hold, Back-menu, and quit-combo fields.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Sc26ChordState {
+    /// Last report after local shortcuts and host capability filtering, for Single player.
+    pub(crate) sent: crate::gamepad_types::Report,
     pub(crate) raw_buttons: u32,
     pub(crate) prev_live_buttons: u32,
     pub(crate) back_waiting: bool,

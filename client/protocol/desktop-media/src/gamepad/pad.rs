@@ -45,7 +45,8 @@ pub struct Pad {
     pub(super) rs: (i16, i16),
     pub(super) announced: bool,
     /// This host has no gamepad slot for it ([`super::Gamepads::set_limit`]): it still drives the
-    /// launcher and Nightjar's own menu, but its state, touch, motion and battery are not sent.
+    /// launcher and Nightjar's own menu, but its state, touch, motion and battery are not sent, nor
+    /// a mouse or keyboard shortcut of it.
     pub(super) refused: bool,
     /// SDL reports a PlayStation pad or a touchpad click button: no Select+LB stand-in.
     pub(super) has_touchpad_click: bool,
@@ -55,6 +56,8 @@ pub struct Pad {
     pub(super) back_waiting: bool,
     /// Physical button bitmask SDL expects `set_motion` not to churn redundantly on repeated state.
     pub(super) motion_rates: [std::cell::Cell<u16>; 2],
+    /// A game chose the light's colour ([`super::Gamepads::set_led`]).
+    pub(super) game_light: std::cell::Cell<bool>,
     /// Holding Guide opens the stream menu: where this pad's Guide press is.
     pub(super) guide: Guide,
     /// The physical button (as `1 << SDL_GamepadButton`) `guide` follows: Guide, or Back with
@@ -229,7 +232,7 @@ impl Pad {
         rules: ShortcutRules,
         now: std::time::Instant,
     ) -> (Option<Combo>, Option<u32>) {
-        let here = rules.here && !self.mouse.active;
+        let here = rules.here && !self.mouse.active && !self.refused;
         let Some(gate) = &mut self.shortcut_gate else {
             return (None, None);
         };
@@ -244,7 +247,7 @@ impl Pad {
     /// Something the gate has no button for is pressed: true when a waiting Select has to be sent
     /// before it.
     pub(super) fn pass_select_on(&mut self, rules: ShortcutRules, now: std::time::Instant) -> bool {
-        let here = rules.here && !self.mouse.active;
+        let here = rules.here && !self.mouse.active && !self.refused;
         match &mut self.shortcut_gate {
             Some(gate) if here => gate.pass_on(gate_ms(now)),
             Some(gate) => {
@@ -316,6 +319,8 @@ impl Pad {
 
     /// `deck_extra` are the physical buttons read from a Steam Deck beside Steam's gamepad.
     pub(super) fn report_with_extra(&self, deck_extra: u32) -> Report {
+        // The Deck reader supplies Moonlight flags after Steam's duplicate grips are removed.
+        // Map only those extra presses. SDL's buttons have already been mapped.
         Report {
             buttons: self.buttons | self.mapping.map_flags(deck_extra, false),
             lt: self.lt,
@@ -404,6 +409,26 @@ impl Pad {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deck_grips_and_touchpad_follow_the_mapping_once() {
+        let mut pads = super::super::Gamepads::default();
+        pads.push_test_mouse_pad((0, 0), (0, 0));
+        let pad = &mut pads.pads[0];
+        let held = button::PADDLE1 | button::PADDLE2 | button::TOUCHPAD;
+        assert_eq!(pad.report_with_extra(held).buttons, held);
+
+        pad.mapping.buttons[SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1.0 as usize] = Some(button::A);
+        pad.mapping.buttons[SDL_GAMEPAD_BUTTON_LEFT_PADDLE1.0 as usize] = Some(0);
+        pad.mapping.buttons[SDL_GAMEPAD_BUTTON_TOUCHPAD.0 as usize] = Some(button::B);
+        pad.mapping.buttons[SDL_GAMEPAD_BUTTON_SOUTH.0 as usize] = Some(button::Y);
+        pad.buttons = button::PADDLE2;
+        assert_eq!(
+            pad.report_with_extra(held).buttons,
+            button::PADDLE2 | button::A | button::B
+        );
+        assert_eq!(pad.report_with_extra(0).buttons, button::PADDLE2);
+    }
 
     #[test]
     fn a_held_button_stick_or_trigger_counts_and_a_worn_stick_at_rest_does_not() {

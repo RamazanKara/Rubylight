@@ -37,11 +37,13 @@ pub use release::{Installer, client, installer, release_list};
 #[cfg(any(windows, test))]
 use warnings::setup_failure;
 #[cfg(test)]
-use warnings::{AUTOMATIC_ATTEMPT, FAILED_VERSION, LAST_CHECK};
-pub use warnings::{DISPLAY_DRIVER, GAMEPAD_DRIVER, UPDATE_FAILED, remember_check};
+use warnings::{AUTOMATIC_ATTEMPT, FAILED_VERSION, LAST_CHECK, restart_warning};
+pub use warnings::{
+    DISPLAY_DRIVER, GAMEPAD_DRIVER, RESTART_WINDOWS, UPDATE_FAILED, remember_check,
+};
 use warnings::{
     NEXT_REPORT, driver_warnings, raise_failed_install, remember_attempt, remembered_check,
-    report_failed_install, withdraw_installed_warning,
+    report_failed_install, restart_text, tell_restart, withdraw_installed_warning,
 };
 
 #[cfg(all(test, windows))]
@@ -108,6 +110,8 @@ pub fn status(h: &Shared) -> Value {
     // A device's Install now held back by another device's stream.
     state["waiting_for"] = json!(held_for_others(h).map(|busy| busy.message()));
     state["last_install"] = last_install(&h.directory);
+    // Null once Windows has restarted.
+    state["restart"] = json!(restart_text());
     // Nobody rewrites a failure when the package manager or install.sh brings that release after all.
     #[cfg(target_os = "linux")]
     if state["last_install"]["phase"] == "failed"
@@ -388,6 +392,7 @@ fn poll_reporting(h: &Shared, next_report: &AtomicU64) {
         withdraw_installed_warning(h);
         report_failed_install(h, None);
         driver_warnings(h);
+        tell_restart(h, restart_text());
     }
     poll_with(h, None, &hash_installer)
 }

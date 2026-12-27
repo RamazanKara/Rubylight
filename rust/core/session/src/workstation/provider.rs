@@ -246,6 +246,11 @@ pub trait WorkstationProvider {
     /// Apply policy cleanup effects to the provider/worker for the owned generation.
     fn apply_effects(&mut self, generation: u64, effects: Effects) -> Result<(), ProviderError>;
 
+    /// Whether the worker of `session` has exited for certain. An error alone doesn't prove it.
+    fn gone(&mut self, _session: &ProviderSession) -> bool {
+        false
+    }
+
     /// Explicitly end the owned provider generation and restore provider-owned changes. This is
     /// never called for detach, lock-disconnect or a mere provider disconnect.
     fn shutdown(&mut self, generation: u64) -> Result<(), ProviderError>;
@@ -2338,6 +2343,19 @@ impl<P: WorkstationProvider> Coordinator<P> {
         }
     }
 
+    /// Ends a lost desktop whose worker is gone for certain. Nobody gets back to it, so nothing in it
+    /// is left to save. Any other stays as it is, for its owner to end.
+    pub fn end_lost(&mut self) -> Result<(), CoordinatorError> {
+        self.ensure_clean()?;
+        let (Some(session), Some(policy)) = (&self.provider_session, &self.policy) else {
+            return Ok(());
+        };
+        if self.phase != CoordinatorPhase::Blocked || !self.provider.get().gone(session) {
+            return Ok(());
+        }
+        self.end_locally(policy.generation()).map(drop)
+    }
+
     /// Retry cleanup that could not be forwarded. No live work is permitted while it is pending.
     pub fn retry_cleanup(&mut self) -> Result<(), CoordinatorError> {
         let Some(mut pending) = self.pending_cleanup.take() else {
@@ -3883,6 +3901,32 @@ mod tests {
         assert_eq!(recovered.attachment.role, Role::Control);
         assert_eq!(coordinator.provider().initialize_calls.len(), 1);
         assert!(coordinator.provider().shutdown_attempts.is_empty());
+    }
+
+    #[test]
+    fn only_a_lost_desktop_that_is_gone_ends_with_its_cleanup() {
+        let mut coordinator = Coordinator::new(FakeProvider::new());
+        coordinator
+            .start(start_request(LockPolicy::DisconnectOnLock))
+            .unwrap();
+        coordinator.end_lost().unwrap();
+        assert_eq!(coordinator.phase(), CoordinatorPhase::Active);
+        coordinator.provider_lost().unwrap();
+        coordinator.end_lost().unwrap();
+        assert_eq!(coordinator.phase(), CoordinatorPhase::Blocked);
+        coordinator
+            .provider_mut()
+            .push_observe(Err(ProviderError::Unavailable));
+        coordinator.end_lost().unwrap();
+        assert_eq!(
+            coordinator.phase(),
+            CoordinatorPhase::Blocked,
+            "it may still run"
+        );
+        coordinator.provider_mut().gone = true;
+        coordinator.end_lost().unwrap();
+        assert_eq!(coordinator.phase(), CoordinatorPhase::Ended);
+        assert_eq!(coordinator.provider().shutdown_attempts, [1]);
     }
 
     #[test]

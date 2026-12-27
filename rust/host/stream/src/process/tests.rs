@@ -1,6 +1,7 @@
 //! Unit tests for process launch, tracking, foreground detection, and hooks.
 
 mod focus;
+mod games;
 
 use super::*;
 /// A game's devices go back with every process it started, which game-only

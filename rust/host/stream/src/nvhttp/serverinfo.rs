@@ -302,10 +302,7 @@ pub fn serverinfo_response(
         }
     };
     // HEVC or AV1 turned off for this device is not in its offer.
-    let codecs = butterpollo_media_policy::codec_support::allowed(
-        h.codecs.load(std::sync::atomic::Ordering::Acquire),
-        offered_config,
-    );
+    let codecs = crate::extensions::offered_codecs(h, offered_config);
     let mut fields = vec![
         (
             "NetworkPathVersion",
@@ -377,7 +374,12 @@ pub fn serverinfo_response(
         (
             "RustHostApplicationActive",
             if local {
-                u8::from(game.is_some() || h.workstation_busy()).to_string()
+                u8::from(
+                    game.is_some()
+                        || crate::power_action::open_coop(h).is_some()
+                        || h.workstation_busy(),
+                )
+                .to_string()
             } else {
                 String::new()
             },
@@ -437,8 +439,7 @@ pub fn serverinfo_response(
         ("ControllerPreparation", "1".into()),
         (
             "VirtualDisplayHDRCapable",
-            (config.virtual_display_mode(windows_11) != "disabled"
-                && codecs & (0x200 | 0x20000 | 0x2000000 | 0x4000000) != 0)
+            (config.virtual_display_mode(windows_11) != "disabled" && supports_hdr(codecs))
                 .to_string(),
         ),
         // The web console ships the Devices page and global pending banner, so Nightjar may use
@@ -499,7 +500,7 @@ pub fn serverinfo_response(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use axum::body::to_bytes;
 
@@ -532,7 +533,7 @@ mod tests {
         String::from_utf8(bytes.to_vec()).unwrap()
     }
 
-    async fn serverinfo_xml(h: &Shared, client: Option<&Client>) -> String {
+    pub(crate) async fn serverinfo_xml(h: &Shared, client: Option<&Client>) -> String {
         let mut headers = axum::http::HeaderMap::new();
         headers.insert(axum::http::header::HOST, "127.0.0.1:47984".parse().unwrap());
         serverinfo_xml_with_headers(h, &headers, client).await
@@ -688,6 +689,35 @@ mod tests {
         // Another device keeps the PC's offer.
         let other = serverinfo_xml(&f.host, None).await;
         assert!(other.contains("<ServerCodecModeSupport>769</ServerCodecModeSupport>"));
+    }
+
+    #[tokio::test]
+    async fn hdr_offers_follow_the_devices_main10_codecs() {
+        let f = crate::state::test_support::Fixture::new();
+        let mut client = f.client(u32::MAX);
+        // The fixture only has HEVC Main10 for HDR.
+        for enabled in [true, false] {
+            if !enabled {
+                client.extra.insert(
+                    "config_overrides".into(),
+                    serde_json::json!({"hevc_mode": 1}),
+                );
+                f.host.paired.write().unwrap().clients[0] = client.clone();
+            }
+            let info = serverinfo_xml(&f.host, Some(&client)).await;
+            assert_eq!(info.contains("<HdrFormats>"), enabled, "{info}");
+            let response = applist(State(f.host.clone()), Extension(f.connection(true))).await;
+            let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+            let list = String::from_utf8(bytes.to_vec()).unwrap();
+            assert!(
+                list.contains(&format!(
+                    "<IsHdrSupported>{}</IsHdrSupported>",
+                    u8::from(enabled)
+                )),
+                "{list}"
+            );
+        }
+        assert!(serverinfo_xml(&f.host, None).await.contains("<HdrFormats>"));
     }
 
     #[tokio::test]

@@ -203,13 +203,7 @@ fn worker(pipe: &dyn HelperPipe) -> Result<()> {
         }
         if Instant::now() >= repaint {
             repaint = Instant::now() + Duration::from_millis(500);
-            // SAFETY: RedrawWindow takes no pointers here and only queues repaints.
-            unsafe {
-                use windows::Win32::Graphics::Gdi::{
-                    RDW_ALLCHILDREN, RDW_INVALIDATE, RedrawWindow,
-                };
-                let _ = RedrawWindow(None, None, None, RDW_INVALIDATE | RDW_ALLCHILDREN);
-            }
+            crate::capture::window::redraw_all();
         }
         if let Some(command) = pipe.receive_json::<Request>()? {
             ensure!(

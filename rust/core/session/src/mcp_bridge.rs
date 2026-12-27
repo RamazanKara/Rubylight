@@ -3674,7 +3674,9 @@ pub use unix_server::{UnixMcpBridgeServer, default_unix_socket_path};
 #[cfg(unix)]
 mod unix_server {
     use super::*;
+    use std::ffi::{c_int, c_short};
     use std::io::{BufRead, BufReader, ErrorKind, Write};
+    use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
@@ -3682,7 +3684,8 @@ mod unix_server {
     use std::thread::JoinHandle;
     use std::time::Duration;
 
-    const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(15);
+    /// The pause after a failed accept, such as one without a free descriptor.
+    const ACCEPT_RETRY: Duration = Duration::from_millis(15);
     const CLIENT_IO_TIMEOUT: Duration = Duration::from_millis(250);
 
     #[cfg(target_os = "linux")]
@@ -3765,6 +3768,56 @@ mod unix_server {
         }
     }
 
+    /// How the server's threads learn that it stops: also while they wait for a socket, which
+    /// they do without waking up for nothing.
+    struct Stop {
+        asked: AtomicBool,
+        /// Ends, and so becomes readable for every waiting thread, once the server drops the
+        /// other half.
+        ended: UnixStream,
+    }
+
+    impl Stop {
+        fn asked(&self) -> bool {
+            self.asked.load(Ordering::Acquire)
+        }
+
+        /// Waits for `socket` to have something, or for the stop. True for the socket.
+        fn readable(&self, socket: BorrowedFd<'_>) -> std::io::Result<bool> {
+            #[repr(C)]
+            struct PollFd {
+                fd: c_int,
+                events: c_short,
+                revents: c_short,
+            }
+            #[cfg(target_os = "linux")]
+            type Count = std::ffi::c_ulong;
+            #[cfg(not(target_os = "linux"))]
+            type Count = std::ffi::c_uint;
+            unsafe extern "C" {
+                fn poll(fds: *mut PollFd, count: Count, timeout_ms: c_int) -> c_int;
+            }
+            const POLLIN: c_short = 1;
+
+            let mut fds = [self.ended.as_fd(), socket].map(|fd| PollFd {
+                fd: fd.as_raw_fd(),
+                events: POLLIN,
+                revents: 0,
+            });
+            loop {
+                // SAFETY: `fds` holds two initialized entries whose descriptors are borrowed
+                // for the whole call.
+                if unsafe { poll(fds.as_mut_ptr(), fds.len() as Count, -1) } >= 0 {
+                    return Ok(!self.asked() && fds[1].revents != 0);
+                }
+                let error = std::io::Error::last_os_error();
+                if error.kind() != ErrorKind::Interrupted {
+                    return Err(error);
+                }
+            }
+        }
+    }
+
     /// Returns the default Unix domain socket path for the host MCP bridge.
     pub fn default_unix_socket_path() -> PathBuf {
         if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR")
@@ -3784,7 +3837,9 @@ mod unix_server {
     /// verification and automatic socket unlink on drop.
     pub struct UnixMcpBridgeServer {
         path: PathBuf,
-        shutdown: Arc<AtomicBool>,
+        stop: Arc<Stop>,
+        /// Dropped to wake every thread that waits ([`Stop::ended`]).
+        running: Option<UnixStream>,
         accept_thread: Option<JoinHandle<()>>,
     }
 
@@ -3821,15 +3876,20 @@ mod unix_server {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
             listener.set_nonblocking(true)?;
 
-            let shutdown = Arc::new(AtomicBool::new(false));
-            let thread_shutdown = Arc::clone(&shutdown);
+            let (running, ended) = UnixStream::pair()?;
+            let stop = Arc::new(Stop {
+                asked: AtomicBool::new(false),
+                ended,
+            });
+            let thread_stop = Arc::clone(&stop);
             let accept_thread = std::thread::Builder::new()
                 .name("rubylight-mcp-unix".to_owned())
-                .spawn(move || accept_loop(listener, dispatcher, thread_shutdown))?;
+                .spawn(move || accept_loop(listener, dispatcher, thread_stop))?;
 
             Ok(Self {
                 path,
-                shutdown,
+                stop,
+                running: Some(running),
                 accept_thread: Some(accept_thread),
             })
         }
@@ -3845,7 +3905,8 @@ mod unix_server {
         }
 
         fn stop_inner(&mut self) {
-            self.shutdown.store(true, Ordering::Release);
+            self.stop.asked.store(true, Ordering::Release);
+            self.running = None;
             if let Some(handle) = self.accept_thread.take() {
                 let _ = handle.join();
             }
@@ -3863,11 +3924,7 @@ mod unix_server {
         }
     }
 
-    fn accept_loop(
-        listener: UnixListener,
-        dispatcher: Arc<HostMcpDispatcher>,
-        shutdown: Arc<AtomicBool>,
-    ) {
+    fn accept_loop(listener: UnixListener, dispatcher: Arc<HostMcpDispatcher>, stop: Arc<Stop>) {
         use std::sync::atomic::AtomicUsize;
 
         const MAX_UNIX_CONNECTIONS: usize = 8;
@@ -3881,7 +3938,7 @@ mod unix_server {
 
         let next_conn_id = AtomicU64::new(1);
         let active_conns = Arc::new(AtomicUsize::new(0));
-        while !shutdown.load(Ordering::Acquire) {
+        while !stop.asked() {
             match listener.accept() {
                 Ok((stream, _)) => {
                     if !peer_cred::same_user(&stream) {
@@ -3900,24 +3957,27 @@ mod unix_server {
                     let slot = ConnSlot(Arc::clone(&active_conns));
                     let conn_id = next_conn_id.fetch_add(1, Ordering::Relaxed);
                     let conn_dispatcher = Arc::clone(&dispatcher);
-                    let conn_shutdown = Arc::clone(&shutdown);
+                    let conn_stop = Arc::clone(&stop);
                     if let Err(err) = std::thread::Builder::new()
                         .name("rubylight-mcp-conn".to_owned())
                         .spawn(move || {
                             let _slot = slot;
-                            serve_connection(stream, conn_id, conn_dispatcher, conn_shutdown)
+                            serve_connection(stream, conn_id, conn_dispatcher, conn_stop)
                         })
                     {
                         tracing::warn!(%err, "failed to spawn MCP Unix socket connection thread");
                     }
                 }
                 Err(err) if err.kind() == ErrorKind::WouldBlock => {
-                    std::thread::sleep(ACCEPT_POLL_INTERVAL);
+                    if let Err(err) = stop.readable(listener.as_fd()) {
+                        tracing::warn!(%err, "waiting for an MCP Unix socket connection failed");
+                        std::thread::sleep(ACCEPT_RETRY);
+                    }
                 }
                 Err(err) => {
-                    if !shutdown.load(Ordering::Acquire) {
+                    if !stop.asked() {
                         tracing::warn!(%err, "MCP Unix socket accept failed");
-                        std::thread::sleep(ACCEPT_POLL_INTERVAL);
+                        std::thread::sleep(ACCEPT_RETRY);
                     }
                 }
             }
@@ -3930,7 +3990,7 @@ mod unix_server {
         stream: UnixStream,
         conn_id: u64,
         dispatcher: Arc<HostMcpDispatcher>,
-        shutdown: Arc<AtomicBool>,
+        stop: Arc<Stop>,
     ) {
         let _ = stream.set_read_timeout(Some(CLIENT_IO_TIMEOUT));
         let _ = stream.set_write_timeout(Some(CLIENT_IO_TIMEOUT));
@@ -3941,9 +4001,16 @@ mod unix_server {
         let mut reader = BufReader::new(stream);
         let mut buf = Vec::with_capacity(1024);
 
-        while !shutdown.load(Ordering::Acquire) {
+        while !stop.asked() {
             buf.clear();
-            match read_bounded_line(&mut reader, &mut buf, MAX_IPC_REQUEST_BYTES, &shutdown) {
+            // Between requests a client may stay as long as it likes; the read's timeout is
+            // for one that stops in the middle of a line.
+            if reader.buffer().is_empty()
+                && !stop.readable(reader.get_ref().as_fd()).unwrap_or(false)
+            {
+                break;
+            }
+            match read_bounded_line(&mut reader, &mut buf, MAX_IPC_REQUEST_BYTES, &stop.asked) {
                 Ok(LineRead::Eof) => break,
                 Ok(LineRead::Timeout) => continue,
                 Ok(LineRead::TooLong) => {
@@ -5201,6 +5268,47 @@ mod tests {
 
         server.shutdown();
         assert!(!socket_path.exists());
+    }
+
+    /// Nothing looks for connections, requests or the stop every few milliseconds: each of
+    /// them is noticed as it comes.
+    #[cfg(unix)]
+    #[test]
+    fn unix_bridge_answers_and_stops_at_once() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::os::unix::net::UnixStream;
+        use std::time::{Duration, Instant};
+
+        let dir = tempfile::tempdir().unwrap();
+        let dispatcher = Arc::new(HostMcpDispatcher::disabled(FakeBackend::new()));
+        let server = UnixMcpBridgeServer::bind(dir.path().join("mcp.sock"), dispatcher).unwrap();
+        let mut line =
+            serde_json::to_string(&req(1, McpProfile::Dev, McpOp::DevTelemetry)).unwrap();
+        line.push('\n');
+        let ask = || {
+            let mut client = UnixStream::connect(server.path()).unwrap();
+            client.write_all(line.as_bytes()).unwrap();
+            let mut answer = String::new();
+            BufReader::new(&client).read_line(&mut answer).unwrap();
+            assert!(answer.ends_with('\n'));
+            client
+        };
+        let started = Instant::now();
+        // Each new connection came just after the last look for one: 15 ms each, 600 in all.
+        for _ in 0..40 {
+            drop(ask());
+        }
+        let took = started.elapsed();
+        assert!(took < Duration::from_millis(300), "{took:?}");
+
+        // A client that stays holds nothing up and hears of the end.
+        let mut idle = ask();
+        std::thread::sleep(Duration::from_millis(30));
+        let stopping = Instant::now();
+        server.shutdown();
+        assert_eq!(idle.read(&mut [0; 8]).unwrap(), 0);
+        let took = stopping.elapsed();
+        assert!(took < Duration::from_millis(150), "{took:?}");
     }
 
     #[cfg(unix)]

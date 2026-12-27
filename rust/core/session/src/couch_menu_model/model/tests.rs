@@ -37,6 +37,11 @@ pub(crate) const CATALOGUE: &[(&str, &str, &str)] = &[
         "Gilt ab dem nächsten Stream",
     ),
     (
+        "next_game_start",
+        "Applies at the next game start",
+        "Gilt ab dem nächsten Spielstart",
+    ),
+    (
         "confirm",
         "Press again within 5 s to confirm",
         "Bestätigen: in 5 s erneut drücken",

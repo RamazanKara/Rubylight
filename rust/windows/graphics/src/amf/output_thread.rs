@@ -177,6 +177,7 @@ impl OutputThread {
                     || unsafe { ((*(*component.0).pVtbl).QueryOutput.unwrap())(component.0, data) },
                 )
             },
+            crate::timing::Timer::new(),
             Some((codec, read_kind)),
             extract_on_thread,
         )
@@ -185,14 +186,18 @@ impl OutputThread {
     /// The thread, querying with `query` (raw `AMFData*` mode, used by tests).
     #[cfg(test)]
     fn start(query: impl FnMut(*mut *mut AMFData) -> AMF_RESULT + Send + 'static) -> Result<Self> {
-        Self::start_with_mode(query, None, false)
+        Self::start_with_mode(query, crate::timing::Timer::new(), None, false)
     }
 
+    /// Takes the `waiter` ready made: nothing may fail once the thread runs, as only `Drop` ends
+    /// and joins it before the encoder lets go of the component.
     fn start_with_mode(
         mut query: impl FnMut(*mut *mut AMFData) -> AMF_RESULT + Send + 'static,
+        waiter: Result<crate::timing::Timer>,
         extract_cfg: Option<(u8, bool)>,
         extract_initial: bool,
     ) -> Result<Self> {
+        let waiter = waiter?;
         let shared = Arc::new(Shared {
             queue: Mutex::new(VecDeque::new()),
             ready: crate::timing::Signal::new()?,
@@ -280,7 +285,7 @@ impl OutputThread {
         Ok(Self {
             shared,
             thread: Some(thread),
-            waiter: crate::timing::Timer::new()?,
+            waiter,
         })
     }
 
@@ -442,6 +447,23 @@ impl Drop for OutputThread {
 mod tests {
     use super::*;
     use std::sync::mpsc;
+
+    #[test]
+    fn timer_failure_leaves_no_worker_holding_the_component() {
+        let component = Arc::new(());
+        let held = component.clone();
+        let result = OutputThread::start_with_mode(
+            move |_| {
+                let _ = &held;
+                AMF_RESULT_AMF_REPEAT
+            },
+            Err(anyhow::anyhow!("timer unavailable")),
+            None,
+            false,
+        );
+        assert!(result.is_err());
+        assert_eq!(Arc::strong_count(&component), 1);
+    }
 
     /// A frame's buffer; never dereferenced, as the test takes it first.
     const FRAME: usize = 0x10;

@@ -29,6 +29,24 @@ const found = { apps, clients };
 const idle = { theme: 'system', streams: 0 };
 const labels = (groups, id) => groups.find(group => group.id === id)?.entries.map(entry => entry.label) ?? [];
 
+test('recent entries are kept, and a browser that refuses site data only forgets them', () => {
+  const items = new Map();
+  const site = { getItem: key => items.get(key) ?? null, setItem: (key, value) => items.set(key, value) };
+  lib.recordRecent('page:/logs', site);
+  assert.deepEqual(lib.recordRecent('game:steam-620', site), ['game:steam-620', 'page:/logs']);
+  assert.deepEqual(lib.readRecent(site), ['game:steam-620', 'page:/logs']);
+  // Chrome with cookies blocked throws on `localStorage` itself, and the console opens with this.
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, get: () => { throw new Error('SecurityError'); } });
+  try {
+    assert.deepEqual(lib.readRecent(), []);
+    assert.deepEqual(lib.recordRecent('page:/logs'), ['page:/logs']);
+  } finally {
+    if (before) Object.defineProperty(globalThis, 'localStorage', before);
+    else delete globalThis.localStorage;
+  }
+});
+
 test('with nothing typed: recent entries, top games and devices, everyday pages, host actions and diagnostics', () => {
   const groups = lib.palette('', found, idle);
   assert.deepEqual(groups.map(group => group.title), ['Games', 'Devices', 'Pages', 'Host actions', 'Diagnostics']);

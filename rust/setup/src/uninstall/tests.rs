@@ -34,20 +34,33 @@ fn a_drawing_rate_that_a_crash_left_goes_and_somebody_elses_stays() {
     let (note, key, name, ours) = SESSION_RATE;
     assert_eq!(
         SESSION_RATE,
-        (host::NOTE, host::KEY, host::NAME, host::INTERVAL_MS)
+        (
+            host::NOTE,
+            host::KEY,
+            host::NAME,
+            [host::INTERVAL_MS, host::FAST_INTERVAL_MS]
+        )
     );
     assert!(key.ends_with("WinStations"));
     let profile = tempfile::tempdir().unwrap();
     let scratch = format!("Software\\RubylightUninstallRate-{}", std::process::id());
     let root = windows::Win32::System::Registry::HKEY_CURRENT_USER;
-    for (stands, noted, after) in [
-        (ours, true, None),
-        (ours, false, Some(ours)),
-        (ours + 1, true, Some(ours + 1)),
+    let normal = "{\"before\":null}\n";
+    let fast = "{\"before\":null,\"interval_ms\":8}\n";
+    let both = "{\"before\":null,\"interval_ms\":8,\"previous_ms\":17}\n";
+    for (stands, record, after) in [
+        (ours[0], Some(normal), None),
+        (ours[1], Some(fast), None),
+        (ours[1], Some(normal), Some(ours[1])),
+        (ours[0], Some(fast), Some(ours[0])),
+        (ours[0], Some(both), None),
+        (ours[1], Some(both), None),
+        (ours[0], None, Some(ours[0])),
+        (ours[0] + 1, Some(normal), Some(ours[0] + 1)),
     ] {
         system::write_key(root, &scratch, &[(name, system::Value::Number(stands))]).unwrap();
-        if noted {
-            std::fs::write(profile.path().join(note), "{}").unwrap();
+        if let Some(record) = record {
+            std::fs::write(profile.path().join(note), record).unwrap();
         }
         put_back_session_rate(root, &scratch, profile.path());
         assert_eq!(
@@ -214,4 +227,56 @@ fn a_steam_still_in_a_devices_account_is_told_and_only_then() {
     write(&profile.path().join(name), "{}");
     let note = steam_account_note(profile.path()).unwrap();
     assert!(note.contains("Steam"), "{note}");
+}
+/// The last window can stay open for as long as somebody reads it.
+#[test]
+fn the_uninstaller_goes_once_it_ended_and_a_new_installation_keeps_its_own() {
+    // Its end comes after the one try at two seconds that there was before.
+    let stand_in = |folder: &Path| {
+        let program = folder.join("uninstall.exe");
+        std::fs::copy(system::system32("ping.exe"), &program).unwrap();
+        std::process::Command::new(&program)
+            .args(["127.0.0.1", "-n", "7"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let wait = |gone: &dyn Fn() -> bool| {
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        while !gone() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        gone()
+    };
+    let root = tempfile::tempdir().unwrap();
+    // As under Program Files (x86), for the command's quotes and brackets.
+    let folders = ["Ruby & light (x86)", "Installed again"].map(|name| root.path().join(name));
+    let mut running = Vec::new();
+    for folder in &folders {
+        std::fs::create_dir(folder).unwrap();
+        running.push(stand_in(folder));
+        let program = system::rename_aside_for_delete(&folder.join("uninstall.exe"))
+            .expect("Windows renames a program that runs");
+        Itself {
+            program,
+            folder: folder.clone(),
+        }
+        .remove();
+    }
+    write(&folders[1].join("uninstall.exe"), "the new one");
+    assert!(wait(&|| !folders[0].exists()));
+    let names = || {
+        std::fs::read_dir(&folders[1])
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<Vec<_>>()
+    };
+    assert!(wait(&|| names() == ["uninstall.exe"]), "{:?}", names());
+    for mut program in running {
+        program.wait().unwrap();
+    }
+    // Only when nobody reads any more: the tries end after a minute.
+    let main = include_str!("../main.rs");
+    let window = main.find("\"Rubylight was removed\",").unwrap();
+    assert!(window < main.find("itself.remove();").unwrap());
 }

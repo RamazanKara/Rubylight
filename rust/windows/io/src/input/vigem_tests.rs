@@ -395,21 +395,25 @@ fn ds4_touch_packs_two_contacts_and_retains_tracking_until_release() {
         &[1, 1, 1, 0xc0, 0xf3, 0x3a, 0x80, 0, 0, 0]
     );
     report.touch(1, 1, [1., 0.]);
-    assert_eq!(&report.0[38..42], &[1, 0x80, 7, 0]);
+    // Games tell the fingers apart by their numbers.
+    assert_eq!(&report.0[38..42], &[2, 0x80, 7, 0]);
     report.touch(0, 3, [0., 0.]);
     assert_eq!(&report.0[34..38], &[1, 0, 0, 0]);
     report.touch(0, 2, [0., 0.]);
     assert_eq!(report.0[34], 0x81);
     report.touch(0, 1, [0., 0.]);
-    assert_eq!(report.0[34], 2);
+    assert_eq!(report.0[34], 3);
     report.touch(0, 5, [0., 0.]);
-    assert_eq!(report.0[34], 0x82);
-    assert_eq!(report.0[38], 0x81);
+    assert_eq!(report.0[34], 0x83);
+    assert_eq!(report.0[38], 0x82);
     assert_eq!(report.0[33], 6);
-    // The 7-bit tracking number wraps without ever reading as lifted.
-    for _ in 0..130 {
+    // The 7-bit tracking number wraps without ever reading as lifted, and
+    // passes over the one of a finger that rests on the pad all the while.
+    report.touch(1, 1, [0., 0.]);
+    for _ in 0..300 {
         report.touch(0, 1, [0., 0.]);
         assert_eq!(report.0[34] & 0x80, 0);
+        assert_ne!(report.0[34], report.0[38]);
         report.touch(0, 4, [0., 0.]);
     }
     // Hover changes nothing.

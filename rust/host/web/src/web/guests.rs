@@ -62,7 +62,7 @@ pub(super) fn handle(
             status["media_ports"] = json!(media);
             status["room_options"] = svc
                 .as_ref()
-                .map(|svc| svc.guests_room_options(h))
+                .map(|svc| svc.guests_room_options(h, signed_in_username(h, headers).as_deref()))
                 .unwrap_or_else(|| json!({ "enabled": false, "capabilities": Value::Null }));
             Json(status).into_response()
         }

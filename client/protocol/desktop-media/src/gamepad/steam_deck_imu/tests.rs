@@ -420,7 +420,10 @@ fn refresh_deck_imu_backs_off_failed_probes_until_cooldown_or_change() {
         let sent = pads.pads[0].report_with_extra(grips).buttons;
         assert_eq!(sent, button::A | button::PADDLE3 | button::MISC);
         let (_, arrives, _) = super::super::protocol::describe(&pads.pads[0]);
-        assert_eq!(arrives & (button::PADDLE1 | button::PADDLE2 | button::TOUCHPAD), 0);
+        assert_eq!(
+            arrives & (button::PADDLE1 | button::PADDLE2 | button::TOUCHPAD),
+            0
+        );
         assert_eq!(arrives & (sent | button::PADDLE4), sent | button::PADDLE4);
 
         // Under Automatic the Deck is read for a remapped grip alone: no other grip, no motion and
@@ -444,7 +447,10 @@ fn refresh_deck_imu_backs_off_failed_probes_until_cooldown_or_change() {
             let shared = pads.pads[0].deck_imu.as_ref().unwrap().shared.clone();
             let (_, _, caps) = super::super::protocol::describe(&pads.pads[0]);
             use nightjar_core::input::packets::capability;
-            assert_eq!(caps & (capability::GYRO | capability::ACCEL | capability::TOUCHPAD), 0);
+            assert_eq!(
+                caps & (capability::GYRO | capability::ACCEL | capability::TOUCHPAD),
+                0
+            );
             let grips = pads.pads[0].deck_imu.as_ref().unwrap();
             assert!(grips.wants_reader());
             assert_eq!(grips.grips(&pads.pads[0].mapping), button::PADDLE1);
@@ -461,11 +467,18 @@ fn refresh_deck_imu_backs_off_failed_probes_until_cooldown_or_change() {
             shared.gyro_rate_hz.store(250, Ordering::Release);
             let hid = shared.prepare_hid(&packet, 0, &mut ag, &mut gg, &mut touches);
             assert!(hid.is_none());
-            assert_eq!(shared.extra_buttons.load(Ordering::Acquire), button::PADDLE1);
+            assert_eq!(
+                shared.extra_buttons.load(Ordering::Acquire),
+                button::PADDLE1
+            );
         }
         // The PC asked for motion in one stream; the next starts with the grip alone again.
         pads.pads[0].mapping.connect_as = CTYPE_UNKNOWN;
-        assert!(pads.attach_deck_imu_on_demand_with(0, t1, || None));
+        pads.pads[0]
+            .deck_imu
+            .as_ref()
+            .unwrap()
+            .set_host_requested(true);
         pads.reset();
         assert!(!pads.pads[0].deck_imu.as_ref().unwrap().is_host_requested());
 
@@ -652,9 +665,25 @@ fn on_demand_attach_keeps_xbox_arrival_and_clears_on_reset() {
         // Host motion request attaches on demand, survives refresh_deck_imu, accepts set_motion,
         // merges extra buttons into Pad::report, and drops on stream reset so the next stream
         // starts clean.
-        assert!(pads.attach_deck_imu_on_demand_with(0, Instant::now(), || {
+        let (send, wait) = std::sync::mpsc::channel();
+        assert!(pads.request_deck_motion_with(0, 1, 200, move || {
+            wait.recv_timeout(Duration::from_secs(2)).unwrap();
             Some(PathBuf::from("test-deck-hidraw"))
         }));
+        pads.finish_deck_search();
+        assert!(!pads.pads[0].has_deck_imu());
+        assert!(pads.request_deck_motion_with(0, 0, 100, || panic!("duplicate probe")));
+        send.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while pads.deck_search.is_some() {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+            pads.finish_deck_search();
+        }
+        assert_eq!(
+            pads.pads[0].motion_rates.each_ref().map(Cell::get),
+            [100, 200]
+        );
         assert!(pads.pads[0].has_deck_imu());
         pads.refresh_deck_imu();
         assert!(
@@ -673,10 +702,7 @@ fn on_demand_attach_keeps_xbox_arrival_and_clears_on_reset() {
         let imu = pads.pads[0].deck_imu.as_ref().unwrap();
         let now = now_us();
         assert!(imu.step_extra(now).is_empty(), "waits for Steam");
-        assert_eq!(
-            imu.step_extra(now + grips::HOLD_US),
-            vec![button::PADDLE2]
-        );
+        assert_eq!(imu.step_extra(now + grips::HOLD_US), vec![button::PADDLE2]);
         assert_eq!(
             pads.pads[0].report().buttons & button::PADDLE2,
             button::PADDLE2
@@ -717,6 +743,16 @@ fn extra_buttons_preserve_brief_taps_wake_loop_and_cancel_gen_resets_touches() {
     imu.shared.update_extra_buttons(0);
     assert_eq!(imu.step_extra(now_us()), vec![button::PADDLE1, 0]);
     assert!(imu.step_extra(now_us()).is_empty());
+
+    // Two first taps of another grip in one look of the loop are two for the PC as well.
+    for held in [button::PADDLE2, 0, button::PADDLE2, 0] {
+        imu.shared.update_extra_buttons(held);
+    }
+    let now = now_us();
+    let sent: Vec<u32> = (0..300)
+        .flat_map(|ms| imu.step_extra(now + ms * 1_000))
+        .collect();
+    assert_eq!(sent, [button::PADDLE2, 0, button::PADDLE2, 0]);
 
     // Touch cancel generation resets the reader's local DeckTouchTracker cleanly.
     let mut touches = DeckTouchTracker::default();
@@ -768,7 +804,11 @@ fn every_button_of_the_deck_explains_its_own_on_steams_gamepad() {
     }
     assert_eq!(own(0, [32767, 0]), grips::LEFT_TRIGGER);
     assert_eq!(own(0, [0, 32767]), grips::RIGHT_TRIGGER);
-    assert_eq!(own(0x8000 | 0x1_0000, [0, 0]), 0, "the grips are not among them");
+    assert_eq!(
+        own(0x8000 | 0x1_0000, [0, 0]),
+        0,
+        "the grips are not among them"
+    );
 }
 
 #[test]
@@ -829,6 +869,7 @@ fn a_grip_steam_maps_to_a_button_reaches_the_pc_only_as_that_button() {
 #[test]
 fn send_hid_if_current_drops_stale_touches_after_cancel_bump() {
     let shared = DeckImuShared::default();
+    shared.sending.store(true, Ordering::Release);
     let gen_before = shared.touch_cancel_gen.load(Ordering::Acquire);
     shared.touch_cancel_gen.fetch_add(1, Ordering::AcqRel);
     let mut queue = InputQueue::new(&nightjar_core::control::HostCapabilities {
@@ -856,6 +897,41 @@ fn send_hid_if_current_drops_stale_touches_after_cancel_bump() {
     assert_eq!(shared.active_touches.load(Ordering::Acquire), 0);
     // Only the accel motion packet should be queued (no stale touch DOWN after CANCEL).
     assert_eq!(queue.len(), before + 1);
+}
+
+/// The menu opens between reading a report and sending it: the zero that ended the turn stays the
+/// last word, while a finger's lift still goes.
+#[test]
+fn a_report_read_before_a_pause_does_not_turn_the_view_again() {
+    let shared = DeckImuShared::default();
+    let current = shared.touch_cancel_gen.load(Ordering::Acquire);
+    let mut queue = InputQueue::new(&nightjar_core::control::HostCapabilities {
+        app_version: [7, 1, 431, -1],
+        feature_flags: 0x03,
+        ..Default::default()
+    });
+    let hid = |touches| ReadyHid {
+        sent_as: 0,
+        accel: Some([0.0, 9.8, 0.0]),
+        gyro: Some([0.0, 90.0, 0.0]),
+        touches,
+    };
+    let before = queue.len();
+    shared.send_hid_if_current(&mut queue, current, hid([None, None]), 0);
+    assert_eq!(queue.len(), before);
+    let up = DeckTouchEvent {
+        event: touch_event::UP,
+        touchpad: 0,
+        x: 0.5,
+        y: 0.5,
+        pressure: 0.0,
+    };
+    shared.send_hid_if_current(&mut queue, current, hid([Some(up), None]), 0);
+    assert_eq!(queue.len(), before + 1);
+
+    shared.sending.store(true, Ordering::Release);
+    shared.send_hid_if_current(&mut queue, current, hid([None, None]), 0);
+    assert_eq!(queue.len(), before + 3);
 }
 
 /// nightjar#351: Steam Input switches the sensor off while its gyro behavior is None. The reports
@@ -888,4 +964,19 @@ fn a_switched_off_motion_sensor_is_told_after_three_seconds_of_zeros_that_the_pc
     // While the controller belongs to Nightjar's menu nothing is judged.
     shared.sending.store(false, Ordering::Release);
     assert!(!feed(&off, 26_100, 40_000));
+}
+
+#[test]
+fn a_reader_that_lost_its_device_waits_before_discovering_it_again() {
+    let mut imu = DeckImu::new(PathBuf::from("old-hidraw"));
+    imu.worker = Some(std::thread::spawn(|| {}));
+    let now = Instant::now();
+    for frame in 0..600 {
+        assert!(!imu.reader_due(now + Duration::from_micros(frame * 8333)));
+    }
+    assert!(imu.device_path.is_none());
+    assert!(imu.reader_due(now + DECK_IMU_PROBE_BACKOFF));
+    imu.retry_at = Some(now + DECK_IMU_PROBE_BACKOFF);
+    imu.stop();
+    assert!(imu.reader_due(now), "a new stream starts immediately");
 }

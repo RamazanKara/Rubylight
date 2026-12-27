@@ -383,7 +383,16 @@ impl Game {
 
 /// The PC's games as it last listed them.
 fn saved_games(store: &Store, record: &HostRecord) -> Vec<Game> {
+    games_with_art(store, record, None)
+}
+
+/// The launcher prefers the native library's versions. A saved classic app list is
+/// only for an offline PC: its ArtVersion may predate the live list's.
+fn games_with_art(store: &Store, record: &HostRecord, live: Option<Vec<Game>>) -> Vec<Game> {
     let Some(library) = store.library(&record.unique_id) else {
+        if let Some(live) = live {
+            return live;
+        }
         let saved = store
             .classic_apps(&record.unique_id)
             .unwrap_or(ClassicApps {
@@ -392,8 +401,11 @@ fn saved_games(store: &Store, record: &HostRecord) -> Vec<Game> {
             });
         return listed(saved);
     };
-    let games = library.library.games.iter().enumerate();
-    games
+    let saved: Vec<Game> = library
+        .library
+        .games
+        .iter()
+        .enumerate()
         .filter(|(index, _)| {
             let extra = library.extra_for(*index);
             extra.added && extra.launchable != Some(false)
@@ -404,7 +416,11 @@ fn saved_games(store: &Store, record: &HostRecord) -> Vec<Game> {
             name: game.title.clone(),
             art: game.artwork.version.clone(),
         })
-        .collect()
+        .collect();
+    match live {
+        Some(live) => with_saved_art(live, &saved),
+        None => saved,
+    }
 }
 
 fn listed(apps: ClassicApps) -> Vec<Game> {
@@ -465,7 +481,6 @@ fn games(store: &Store, host: &str, covers: bool) -> Result<Value, Refusal> {
     let records = saved_pcs(store);
     let record = named(&records, host)?;
     let identity = saved_identity(store).or_else(|why| refuse("no_identity", why))?;
-    let saved = saved_games(store, record);
     let asking = identity.clone();
     let seen = probe_all(
         std::slice::from_ref(record),
@@ -494,7 +509,7 @@ fn games(store: &Store, host: &str, covers: bool) -> Result<Value, Refusal> {
         _ => None,
     };
     let away = live.is_none();
-    let list = live.map_or_else(|| saved.clone(), |live| with_saved_art(live, &saved));
+    let list = games_with_art(store, record, live);
     if let Some(client) = client.as_ref().filter(|_| covers) {
         fetch_covers(store, record, &list, |id| client.box_art(id).ok());
     }
@@ -599,10 +614,24 @@ fn cover_file(store: &Store, game: &Game, this: Favourite) -> Option<String> {
         Some(Choice::OwnTile) => return None,
         None => pcs,
     };
-    let bytes = std::fs::read(&path).ok()?;
-    (!nightjar_core::http::is_placeholder_box_art(&bytes))
+    let file = std::fs::File::open(&path).ok()?;
+    let meta = file.metadata().ok()?;
+    (meta.is_file() && real_cover(meta.len(), file))
         .then(|| path.into_os_string().into_string().ok())
         .flatten()
+}
+
+/// Decky asks for the whole library, even when only the first twelve covers are on screen.
+/// Only a file the size of a built-in picture needs a content check.
+fn real_cover(size: u64, mut file: impl std::io::Read) -> bool {
+    if !nightjar_policy::game_info::built_in::BUILT_IN
+        .iter()
+        .any(|picture| picture.bytes == size)
+    {
+        return true;
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).is_ok() && !nightjar_core::http::is_placeholder_box_art(&bytes)
 }
 
 /// Loads the covers that are not kept yet into the launcher's cache, a few at once.

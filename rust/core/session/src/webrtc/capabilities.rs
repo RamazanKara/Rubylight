@@ -407,10 +407,10 @@ impl HostCapabilities {
     }
 
     /// The codecs the mode offers on this encoder.
-    fn able(&self, mode: &ModeSpec) -> impl Iterator<Item = Codec> {
+    fn able(&self, mode: &ModeSpec, allowed: &[Codec]) -> impl Iterator<Item = Codec> {
         Codec::ALL
             .into_iter()
-            .filter(move |&c| mode.offers(c) && self.probe.supports(c))
+            .filter(move |&c| allowed.contains(&c) && mode.offers(c) && self.probe.supports(c))
     }
 
     /// The offered rates one codec takes in real time at the mode.
@@ -427,9 +427,9 @@ impl HostCapabilities {
     /// rate works with every listed codec. The codecs are those that take 60 fps, or the
     /// lowest rate some codec takes when none does; the rates are those all of them take.
     /// The rates each codec takes on its own go in the `codecFrameRates` extension.
-    fn listing(&self, mode: &ModeSpec) -> Option<VideoMode> {
+    fn listing(&self, mode: &ModeSpec, allowed: &[Codec]) -> Option<VideoMode> {
         let able: Vec<(Codec, Vec<u32>)> = self
-            .able(mode)
+            .able(mode, allowed)
             .map(|c| (c, self.codec_rates(mode, c)))
             .collect();
         let takes = |fps: u32| able.iter().any(|(_, rates)| rates.contains(&fps));
@@ -491,7 +491,15 @@ impl HostCapabilities {
 
     /// The `capabilities` body: only what this host can send.
     pub fn capabilities(&self) -> CapabilitiesBody {
-        let video_modes: Vec<VideoMode> = MODES.iter().filter_map(|m| self.listing(m)).collect();
+        self.capabilities_for(&Codec::ALL)
+    }
+
+    /// Build all mode defaults and per-codec rates from the device's allowed codecs.
+    pub fn capabilities_for(&self, allowed: &[Codec]) -> CapabilitiesBody {
+        let video_modes: Vec<VideoMode> = MODES
+            .iter()
+            .filter_map(|m| self.listing(m, allowed))
+            .collect();
         let resolutions = video_modes
             .iter()
             .map(|m| Resolution {
@@ -512,7 +520,7 @@ impl HostCapabilities {
         let codec_frame_rates = MODES
             .iter()
             .flat_map(|mode| {
-                self.able(mode).map(move |codec| CodecFrameRates {
+                self.able(mode, allowed).map(move |codec| CodecFrameRates {
                     width: mode.width,
                     height: mode.height,
                     codec,

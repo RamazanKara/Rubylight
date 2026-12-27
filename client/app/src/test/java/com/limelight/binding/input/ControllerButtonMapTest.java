@@ -284,19 +284,19 @@ public class ControllerButtonMapTest {
         }
     }
 
-    /** hid-playstation numbers the Edge's paddles below its USB report's two: BTN_TRIGGER_HAPPY3 and 4. */
+    /** hid-playstation numbers the Edge's paddles below its USB report's two: BTN_TRIGGER_HAPPY3 left, 4 right. */
     @Test
     public void dualSenseEdgePaddlesUseTheirOwnScanCodes() {
         String edge = ControllerButtonMap.deviceKey(0x054c, 0x0df2, null);
         ControllerButtonMap map = new ControllerButtonMap(edge);
-        map.put(SCAN | 0x2c2, A);
-        map.put(SCAN | 0x2c3, X);
+        map.put(SCAN | 0x2c3, A);
+        map.put(SCAN | 0x2c2, X);
         map.put(SCAN | 0x2c4, Y);
         assertEquals(A_FLAG, map.mapButtonFlags(PADDLE1_FLAG, false));
         assertEquals(X_FLAG, map.mapButtonFlags(PADDLE2_FLAG, false));
         assertEquals("it has no third", PADDLE3_FLAG, map.mapButtonFlags(PADDLE3_FLAG, false));
-        assertEquals(1, ControllerButtonMap.paddleNumber(edge, SCAN | 0x2c2));
-        assertEquals(2, ControllerButtonMap.paddleNumber(edge, SCAN | 0x2c3));
+        assertEquals(1, ControllerButtonMap.paddleNumber(edge, SCAN | 0x2c3));
+        assertEquals(2, ControllerButtonMap.paddleNumber(edge, SCAN | 0x2c2));
         assertEquals(0, ControllerButtonMap.paddleNumber(edge, SCAN | 0x2c4));
 
         ControllerButtonMap restored = ControllerButtonMap.deserialize(map.serialize(), edge);
@@ -311,7 +311,7 @@ public class ControllerButtonMapTest {
         int[] four = ControllerButtonMap.sources("usb:28de:1302"), two = ControllerButtonMap.sources("usb:054c:0df2");
         assertEquals(four.length - 2, two.length);
         assertEquals(SCAN | 0x2c7, four[four.length - 1]);
-        assertEquals(SCAN | 0x2c3, two[two.length - 1]);
+        assertEquals(SCAN | 0x2c2, two[two.length - 1]);
         for (int source : four) assertTrue(ControllerButtonMap.isRemappableSource(source));
         for (int source : two) assertTrue(ControllerButtonMap.isRemappableSource(source));
     }

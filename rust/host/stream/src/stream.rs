@@ -16,6 +16,8 @@ pub mod clipboard_sync;
 mod config;
 mod control;
 mod couch_audio;
+#[cfg(target_os = "linux")]
+pub(crate) use couch_audio::launch_capture_channels;
 mod device_recovery;
 pub mod dvr;
 #[cfg(test)]
@@ -27,6 +29,7 @@ mod game_audio;
 mod hdr;
 pub(crate) mod hdr_picture;
 mod input_only_video;
+pub(crate) use input_only_video::black_idr;
 mod instance_audio;
 mod keyboard_layout;
 pub mod party_audio;

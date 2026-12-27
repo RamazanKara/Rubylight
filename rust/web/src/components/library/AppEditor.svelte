@@ -36,7 +36,7 @@
   import { session } from '../../lib/session.svelte';
   import { guardNavigation, link, query } from '../../lib/router.svelte';
   import { commandFor, coverKey } from '../../lib/paths';
-  import { closeApp, confirmClose, coverPath, isRunningApp, launchApp, runningName } from './app';
+  import { closeApp, confirmClose, coverPath, isRunningApp, launchApp, runningName, saveApp } from './app';
   import { AppDraft, FLAGS, type FlagKey, type NumberKey } from './draft.svelte';
   import { LAUNCHER_NAMES, deleteMessage, launcherOf } from './selection.svelte';
 
@@ -46,6 +46,7 @@
     status,
     reordering = false,
     onsaved,
+    onconflict,
     onmove,
     ondeleted,
     onstatus,
@@ -58,6 +59,7 @@
     /** An order change from the grid is still being saved. */
     reordering?: boolean;
     onsaved: (uuid: string, created: boolean) => Promise<void>;
+    onconflict?: (uuid: string) => Promise<string | undefined>;
     onmove: (uuid: string, delta: -1 | 1) => Promise<void>;
     ondeleted: (uuid: string) => void;
     onstatus: () => void;
@@ -70,6 +72,8 @@
 
   let saving = $state(false);
   let attemptedSave = $state(false);
+  /** Somebody else has changed the app since this form took it up: Discard goes to their version. */
+  let outdated = false;
   /** 'launch', 'close', 'delete' or 'move' while a request is out. */
   let busy = $state('');
 
@@ -172,10 +176,15 @@
     // Saving hands a synced game over to the user: its sync no longer renames or removes it.
     const handedOver = syncName;
     try {
-      const result = await api.apps.save(record);
+      const result = await saveApp(record, async () => {
+        outdated = true;
+        return onconflict?.(String(record.uuid));
+      });
+      if (!result) return;
       const id = record.uuid ?? result.uuid;
-      draft.markSaved({ ...record, uuid: id });
+      draft.markSaved({ ...record, uuid: id, revision: result.revision });
       attemptedSave = false;
+      outdated = false;
       if (handedOver) notify(`Saved ${record.name.trim()}. The ${handedOver} sync keeps it as you saved it.`, 'info');
       if (typeof playniteId === 'string' && playniteId && key) {
         try {
@@ -209,7 +218,8 @@
     });
     if (!ok) return;
     attemptedSave = false;
-    draft.reset(draft.saved);
+    draft.reset(outdated && app ? app : draft.saved);
+    outdated = false;
     void keepFocus();
   }
 
@@ -315,9 +325,10 @@
   }
 
   async function close() {
+    const launch = status?.launch;
     if (!(await confirmClose(running))) return;
     busy = 'close';
-    await closeApp(running);
+    await closeApp(launch);
     busy = '';
     onstatus();
   }

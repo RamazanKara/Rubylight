@@ -204,7 +204,14 @@ impl<T: Target> Dispatch<T> {
         let press = self.stage_event(e)?;
         let end = self.pending.inputs.len();
         if end > start {
-            self.pending.events.push((end, press));
+            let staged = match (press, e) {
+                (Some(press), _) => Staged::Press(press),
+                (None, Keyboard { down: false, .. } | MouseButton { down: false, .. }) => {
+                    Staged::Release
+                }
+                _ => Staged::Other,
+            };
+            self.pending.events.push((end, staged));
         } else if let Some(press) = press {
             // Nothing to send, such as a key another client holds.
             self.hold(press);

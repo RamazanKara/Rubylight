@@ -153,6 +153,11 @@ impl PowerActions {
     pub fn hibernate_unavailable(&self) -> Option<String> {
         hibernate_unavailable(&self.backend().states())
     }
+    /// Both reasons shown together in Devices, from one inventory of the PC.
+    pub fn availability(&self) -> (Option<String>, Option<String>) {
+        let states = self.backend().states();
+        (unavailable(&states), hibernate_unavailable(&states))
+    }
     /// Once at startup: whether Sleep PC and Hibernate PC are available, and why not.
     pub fn log_availability(&self) {
         match self.backend().states() {
@@ -239,6 +244,15 @@ pub fn idle_or_busy(h: &Shared) -> Result<MutexGuard<'_, ()>, Busy> {
         None => Ok(gate),
     }
 }
+/// A co-op game can stay open for reconnect after the last stream ends.
+pub(crate) fn open_coop(h: &Shared) -> Option<u32> {
+    h.nucleus
+        .sessions()
+        .into_iter()
+        .find(|live| !live.session.ended())
+        .map(|live| live.app_id)
+}
+
 /// What [`busy_beside_gate`] and [`crate::updater::busy`] share without gating on
 /// an in-progress update install itself.
 pub(crate) fn busy_excluding_install(h: &Shared) -> Option<Busy> {
@@ -249,13 +263,8 @@ pub(crate) fn busy_excluding_install(h: &Shared) -> Option<Busy> {
     if let Some(app) = h.current_app.lock().unwrap().as_ref() {
         return Some(Busy::App(app.name.clone()));
     }
-    if let Some(coop) = h
-        .nucleus
-        .sessions()
-        .into_iter()
-        .find(|l| !l.session.ended())
-    {
-        let id = h.app_id_now(coop.app_id);
+    if let Some(app_id) = open_coop(h) {
+        let id = h.app_id_now(app_id);
         let name = h
             .apps
             .read()
@@ -443,7 +452,7 @@ fn sleep_blocking(
         tracing::warn!(client, %peer, busy, "Sleep PC: the PC got busy before the suspend; not sleeping");
         return;
     }
-    match backend.suspend() {
+    match h.wake.explicit_sleep(|| backend.suspend()) {
         Ok(()) => tracing::warn!(client, %peer, "Sleep PC suspend call returned"),
         Err(error) => {
             tracing::warn!(client, %peer, error = %format!("{error:#}"), "Sleep PC failed")

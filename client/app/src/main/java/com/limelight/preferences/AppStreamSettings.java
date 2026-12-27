@@ -66,7 +66,7 @@ public final class AppStreamSettings {
         if (pcUuid == null) return null;
         SharedPreferences prefs = prefs(context);
         String key = storedKey(prefs, pcUuid, appUuid, stableId, appId);
-        return key == null ? null : prefs.getString(key, null);
+        return key == null ? null : own(prefs, key);
     }
 
     /** Where {@code prefs}, stored like this class's, has the game's entry; null when nothing identifies the game. */
@@ -76,6 +76,12 @@ public final class AppStreamSettings {
             if (prefs.contains(stableKey)) return stableKey;
         }
         return lookupKey(pcUuid, appUuid, appId);
+    }
+
+    /** An empty value is a reset game: it has none of its own, and {@link #adoptIdOnly} leaves it alone. */
+    private static String own(SharedPreferences prefs, String key) {
+        String value = prefs.getString(key, null);
+        return value == null || value.isEmpty() ? null : value;
     }
 
     /** The game's values; skips only corrupt fields so one bad entry does not wipe the rest. */
@@ -122,10 +128,13 @@ public final class AppStreamSettings {
 
     public static void save(Context context, String pcUuid, String appUuid, int appId, HostStreamProfile values) {
         if (pcUuid == null) return;
-        SharedPreferences.Editor editor = prefs(context).edit();
+        SharedPreferences prefs = prefs(context);
+        SharedPreferences.Editor editor = prefs.edit();
         for (String key : keys(pcUuid, appUuid, appId)) {
-            if (values.isEmpty()) editor.remove(key);
-            else editor.putString(key, values.serialize());
+            // The game's ID changes with its cover, so an old ID's entry may stay. The empty UUID entry says it was reset.
+            if (!values.isEmpty()) editor.putString(key, values.serialize());
+            else if (key.startsWith(pcUuid + "/uuid:") && prefs.contains(key)) editor.putString(key, "");
+            else editor.remove(key);
         }
         editor.apply();
     }

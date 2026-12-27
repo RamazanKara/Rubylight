@@ -13,6 +13,7 @@
     loading,
     locked = '',
     onstart,
+    oncovers,
   }: {
     apps: readonly AppEntry[];
     /** Covers loaded so far, by app id, as `data:` URLs. */
@@ -20,6 +21,7 @@
     loading: boolean;
     /** Why this device may start no game; empty when it may. */
     locked?: string;
+    oncovers: (tiles: AppEntry[]) => void;
     onstart: (app: AppEntry, gesture?: boolean) => void;
   } = $props();
 
@@ -29,6 +31,34 @@
   const searchable = $derived(apps.length >= SEARCH_FROM);
   const shown = $derived(searchable ? matching(apps, query) : apps);
   const focused = $derived(shown.find((app) => app.id === focusedId) ?? shown[0]);
+
+  // One observer for the grid. A search or a scroll withdraws requests for tiles no longer near it.
+  let grid: HTMLUListElement;
+  let nearby = $state.raw<AppEntry[]>([]);
+  $effect(() => {
+    const tiles = shown;
+    if (typeof IntersectionObserver === 'undefined') {
+      nearby = tiles.slice(0, 24);
+      return;
+    }
+    const visible = new Set<Element>();
+    let active = true;
+    const observer = new IntersectionObserver(entries => {
+      if (!active) return;
+      for (const entry of entries) {
+        if (entry.isIntersecting) visible.add(entry.target);
+        else visible.delete(entry.target);
+      }
+      nearby = [...visible].map(node => tiles[Number(node.getAttribute('data-index'))]!);
+    }, { rootMargin: '600px 0px' });
+    for (const tile of grid.children) observer.observe(tile);
+    return () => {
+      active = false;
+      observer.disconnect();
+      nearby = [];
+    };
+  });
+  $effect(() => oncovers(focused ? [focused, ...nearby] : nearby));
 
   function keydown(event: KeyboardEvent) {
     if (event.key !== 'Escape' || event.isComposing || !query) return;
@@ -65,9 +95,9 @@
       <input type="search" data-nav aria-label="Search games" placeholder="Search games" autocomplete="off" spellcheck="false" bind:value={query} onkeydown={keydown} />
     </div>
   {/if}
-  <ul class="grid">
-    {#each shown as app (app.id)}
-      <li>
+  <ul class="grid" bind:this={grid}>
+    {#each shown as app, index (app.id)}
+      <li data-index={index}>
         <button
           class="tile"
           data-nav

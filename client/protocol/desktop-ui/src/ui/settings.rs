@@ -484,6 +484,7 @@ pub(super) struct SectionsCtx<'a, 'h> {
     pub(super) links: &'a mut Vec<(&'static str, Response)>,
     pub(super) reset_all: bool,
     pub(super) reset_stream: bool,
+    pub(super) controller_test: &'a mut controller_studio::ControllerTest,
     pub(super) open_controllers: Option<bool>,
     pub(super) open_help: bool,
     /// Settings' Restart now, after a change to or from a Mac's Own Space.
@@ -1422,6 +1423,7 @@ impl Launcher {
                 links: &mut links,
                 reset_all,
                 reset_stream: false,
+                controller_test: &mut self.controller_test,
                 open_controllers,
                 open_help,
                 restart,
@@ -1574,7 +1576,11 @@ impl Launcher {
             self.focus_item(&response, key, false);
         }
         if let Some(test) = open_controllers {
-            self.controller_test = test;
+            if test {
+                self.controller_test.start();
+            } else {
+                self.controller_test.finish();
+            }
             // Back returns to the row, also when a pointer opened it and the focus was elsewhere.
             if let Some(link) = link {
                 self.focused_key = Some(link.to_owned());

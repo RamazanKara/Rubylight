@@ -38,6 +38,7 @@ pub(super) fn draw_controls_sections(
         links,
         style,
         commands,
+        ctx.controller_test,
         &mut open_controllers,
         &mut open_page,
     );
@@ -464,7 +465,7 @@ pub(super) fn draw_controls_sections(
                             s.audio = channels;
                         }
                     }
-                    if (crate::platform_hooks::hooks().offers_714)() {
+                    if (crate::platform_hooks::hooks().offers_714)(&s.audio_output_device) {
                         ui.selectable_value(
                             &mut s.audio,
                             AudioChannels::Surround714,

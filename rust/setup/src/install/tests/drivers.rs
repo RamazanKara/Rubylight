@@ -623,7 +623,7 @@ fn driver_repair_rejects_reparse_points_under_install_and_drivers() -> Result<()
     let display_call = repair_fn.find("display_step_outcome(install").unwrap();
     // The stream check, too, and it comes before the USB driver's device may restart.
     assert!(repair_fn.find("ensure_idle_positive(").unwrap() < display_call);
-    assert!(display_call < repair_fn.find("limit_usb_driver)").unwrap());
+    assert!(display_call < repair_fn.find("limit_usb_driver()").unwrap());
     assert!(prepare_install < display_call);
     assert!(verify_tree < display_call);
     Ok(())

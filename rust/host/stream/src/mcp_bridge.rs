@@ -4602,6 +4602,8 @@ mod windows_input {
 pub mod windows_pipe {
     use super::*;
     use std::ffi::c_void;
+    use std::io;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::time::{Duration, Instant};
 
     use rubylight_native_api::mcp_ipc::{MAX_IPC_REQUEST_BYTES, McpIpcResponse};
@@ -4612,20 +4614,20 @@ pub mod windows_pipe {
     const INVALID_HANDLE_VALUE: *mut c_void = -1isize as *mut c_void;
     const PIPE_ACCESS_DUPLEX: u32 = 0x0000_0003;
     const FILE_FLAG_FIRST_PIPE_INSTANCE: u32 = 0x0008_0000;
+    const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
     const PIPE_TYPE_BYTE: u32 = 0x0000_0000;
     const PIPE_READMODE_BYTE: u32 = 0x0000_0000;
-    const PIPE_NOWAIT: u32 = 0x0000_0001;
     const PIPE_REJECT_REMOTE_CLIENTS: u32 = 0x0000_0008;
     const SDDL_REVISION_1: u32 = 1;
-    const ERROR_BROKEN_PIPE: u32 = 109;
     const ERROR_NO_DATA: u32 = 232;
     const ERROR_PIPE_CONNECTED: u32 = 535;
-    const ERROR_PIPE_LISTENING: u32 = 536;
-    const ERROR_PIPE_NOT_CONNECTED: u32 = 233;
+    const ERROR_IO_PENDING: u32 = 997;
+    const WAIT_OBJECT_0: u32 = 0;
+    const INFINITE: u32 = u32::MAX;
     const PIPE_BUFFER_BYTES: u32 = 64 * 1024;
     const MAX_PIPE_INSTANCES: u32 = 8;
-    const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(15);
-    const CLIENT_POLL_INTERVAL: Duration = Duration::from_millis(5);
+    /// The pause after an instance could not be made or connected.
+    const ACCEPT_RETRY: Duration = Duration::from_millis(15);
     const WRITE_DEADLINE: Duration = Duration::from_secs(2);
 
     #[repr(C)]
@@ -4633,6 +4635,15 @@ pub mod windows_pipe {
         n_length: u32,
         lp_security_descriptor: *mut c_void,
         b_inherit_handle: i32,
+    }
+
+    /// `OVERLAPPED`: one pipe call that may still be running.
+    #[repr(C)]
+    struct Overlapped {
+        internal: usize,
+        internal_high: usize,
+        offset: u64,
+        event: *mut c_void,
     }
 
     #[link(name = "advapi32")]
@@ -4657,48 +4668,177 @@ pub mod windows_pipe {
             n_default_time_out: u32,
             lp_security_attributes: *const SecurityAttributes,
         ) -> *mut c_void;
-        fn ConnectNamedPipe(h_named_pipe: *mut c_void, lp_overlapped: *mut c_void) -> i32;
+        fn ConnectNamedPipe(h_named_pipe: *mut c_void, lp_overlapped: *mut Overlapped) -> i32;
         fn DisconnectNamedPipe(h_named_pipe: *mut c_void) -> i32;
-        fn PeekNamedPipe(
-            h_named_pipe: *mut c_void,
-            lp_buffer: *mut c_void,
-            n_buffer_size: u32,
-            lp_bytes_read: *mut u32,
-            lp_total_bytes_avail: *mut u32,
-            lp_bytes_left_this_message: *mut u32,
-        ) -> i32;
         fn ReadFile(
             h_file: *mut c_void,
             lp_buffer: *mut c_void,
             n_number_of_bytes_to_read: u32,
             lp_number_of_bytes_read: *mut u32,
-            lp_overlapped: *mut c_void,
+            lp_overlapped: *mut Overlapped,
         ) -> i32;
         fn WriteFile(
             h_file: *mut c_void,
             lp_buffer: *const c_void,
             n_number_of_bytes_to_write: u32,
             lp_number_of_bytes_written: *mut u32,
-            lp_overlapped: *mut c_void,
+            lp_overlapped: *mut Overlapped,
         ) -> i32;
-        fn CloseHandle(h_object: *mut c_void) -> i32;
+        fn GetOverlappedResult(
+            h_file: *mut c_void,
+            lp_overlapped: *mut Overlapped,
+            lp_number_of_bytes_transferred: *mut u32,
+            b_wait: i32,
+        ) -> i32;
+        fn CancelIoEx(h_file: *mut c_void, lp_overlapped: *mut Overlapped) -> i32;
+        fn CreateEventW(
+            lp_event_attributes: *const SecurityAttributes,
+            b_manual_reset: i32,
+            b_initial_state: i32,
+            lp_name: *const u16,
+        ) -> *mut c_void;
+        fn SetEvent(h_event: *mut c_void) -> i32;
+        fn WaitForMultipleObjects(
+            n_count: u32,
+            lp_handles: *const *mut c_void,
+            b_wait_all: i32,
+            dw_milliseconds: u32,
+        ) -> u32;
         fn LocalFree(h_mem: *mut c_void) -> *mut c_void;
         fn GetLastError() -> u32;
     }
 
-    struct OwnedPipe(*mut c_void);
-    // SAFETY: Win32 named-pipe handles are process-global kernel objects safe to
-    // transfer exclusively to a single server thread.
-    unsafe impl Send for OwnedPipe {}
+    /// A manual-reset event.
+    struct Event(OwnedHandle);
 
-    impl Drop for OwnedPipe {
-        fn drop(&mut self) {
-            if !self.0.is_null() && self.0 != INVALID_HANDLE_VALUE {
-                // SAFETY: `self.0` is uniquely owned and closed once here.
-                unsafe {
-                    let _ = CloseHandle(self.0);
+    impl Event {
+        fn new() -> io::Result<Self> {
+            // SAFETY: no attributes and no name; the returned handle is owned once.
+            unsafe {
+                let event = CreateEventW(std::ptr::null(), 1, 0, std::ptr::null());
+                if event.is_null() {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(Self(OwnedHandle::from_raw_handle(event)))
+            }
+        }
+
+        fn set(&self) {
+            // SAFETY: the event is open for as long as `self`.
+            unsafe {
+                let _ = SetEvent(self.0.as_raw_handle());
+            }
+        }
+
+        /// Waits up to `limit`, or for good, until it is set.
+        fn wait(&self, limit: Option<Duration>) -> bool {
+            wait_any(&[self.0.as_raw_handle()], limit) == Some(0)
+        }
+    }
+
+    /// Which of the open `handles` was signaled first, the earlier one if several are.
+    fn wait_any(handles: &[*mut c_void], limit: Option<Duration>) -> Option<usize> {
+        let limit = limit.map_or(INFINITE, |limit| {
+            limit
+                .as_micros()
+                .div_ceil(1000)
+                .min(u128::from(INFINITE - 1)) as u32
+        });
+        // SAFETY: the callers keep every handle open during the wait; there are never more
+        // than the stop event and one per pipe instance.
+        let woke =
+            unsafe { WaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 0, limit) };
+        let index = woke.wrapping_sub(WAIT_OBJECT_0) as usize;
+        (index < handles.len()).then_some(index)
+    }
+
+    /// One pipe instance, whose calls are waited for together with the server's stop event:
+    /// neither is looked for every few milliseconds.
+    struct Pipe {
+        handle: OwnedHandle,
+        /// Set when the running call has ended.
+        done: Event,
+    }
+
+    impl Pipe {
+        /// Makes one overlapped call and waits for its end, which `stop` and `limit` bring
+        /// about early. Its length, or the Win32 error.
+        fn call(
+            &self,
+            stop: &Event,
+            limit: Option<Duration>,
+            start: impl FnOnce(*mut c_void, *mut Overlapped) -> i32,
+        ) -> Result<u32, u32> {
+            let pipe = self.handle.as_raw_handle();
+            let done = self.done.0.as_raw_handle();
+            let mut call = Overlapped {
+                internal: 0,
+                internal_high: 0,
+                offset: 0,
+                event: done,
+            };
+            let mut length = 0;
+            // SAFETY: `call`, and the buffer `start` borrows, stay in place until Windows is
+            // done with them: a call that still runs is cancelled and then waited for.
+            unsafe {
+                if start(pipe, &raw mut call) == 0 {
+                    let error = GetLastError();
+                    if error != ERROR_IO_PENDING {
+                        return Err(error);
+                    }
+                    if wait_any(&[done, stop.0.as_raw_handle()], limit) != Some(0) {
+                        let _ = CancelIoEx(pipe, &raw mut call);
+                    }
+                }
+                if GetOverlappedResult(pipe, &raw mut call, &raw mut length, 1) == 0 {
+                    return Err(GetLastError());
                 }
             }
+            Ok(length)
+        }
+
+        fn connect(&self, stop: &Event) -> Result<(), u32> {
+            // SAFETY: `call` passes the open pipe and a live `Overlapped`.
+            match self.call(stop, None, |pipe, call| unsafe {
+                ConnectNamedPipe(pipe, call)
+            }) {
+                // One came between the making of the instance and this.
+                Ok(_) | Err(ERROR_PIPE_CONNECTED) => Ok(()),
+                Err(error) => Err(error),
+            }
+        }
+
+        fn read(&self, stop: &Event, into: &mut [u8]) -> Result<u32, u32> {
+            // SAFETY: as in `connect`; `into` is writable for its length until `call` returns.
+            self.call(stop, None, |pipe, call| unsafe {
+                ReadFile(
+                    pipe,
+                    into.as_mut_ptr().cast(),
+                    into.len() as u32,
+                    std::ptr::null_mut(),
+                    call,
+                )
+            })
+        }
+
+        /// At most the pipe's buffer at once.
+        fn write(&self, stop: &Event, limit: Duration, bytes: &[u8]) -> Result<u32, u32> {
+            // SAFETY: as in `connect`; `bytes` is readable for its length until `call` returns.
+            self.call(stop, Some(limit), |pipe, call| unsafe {
+                WriteFile(
+                    pipe,
+                    bytes.as_ptr().cast(),
+                    bytes.len().min(PIPE_BUFFER_BYTES as usize) as u32,
+                    std::ptr::null_mut(),
+                    call,
+                )
+            })
+        }
+
+        /// Ends the connection, so that the instance can take another. False when it cannot.
+        fn disconnect(&self) -> bool {
+            // SAFETY: the pipe is open for as long as `self`, and no call is running.
+            unsafe { DisconnectNamedPipe(self.handle.as_raw_handle()) != 0 }
         }
     }
 
@@ -4748,8 +4888,9 @@ pub mod windows_pipe {
         Ok(format!("{MCP_PIPE_PREFIX}{suffix}"))
     }
 
-    fn create_owner_only_pipe(path: &str, first_instance: bool) -> Result<OwnedPipe, McpIpcError> {
+    fn create_owner_only_pipe(path: &str, first_instance: bool) -> Result<Pipe, McpIpcError> {
         validate_pipe_path(path)?;
+        let done = Event::new().map_err(no_event)?;
         let sid = butterpollo_win_io::process::user_sid().ok_or_else(|| {
             McpIpcError::new(
                 McpErrorCode::Internal,
@@ -4784,18 +4925,17 @@ pub mod windows_pipe {
             b_inherit_handle: 0,
         };
         let wide_name = to_wide(path);
-        let open_mode = if first_instance {
-            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE
-        } else {
-            PIPE_ACCESS_DUPLEX
-        };
+        let mut open_mode = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
+        if first_instance {
+            open_mode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
+        }
         // SAFETY: `wide_name` and `sa` (plus its security descriptor) stay alive
         // throughout `CreateNamedPipeW`. The returned handle is owned once.
         let handle = unsafe {
             CreateNamedPipeW(
                 wide_name.as_ptr(),
                 open_mode,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_REJECT_REMOTE_CLIENTS,
                 MAX_PIPE_INSTANCES,
                 PIPE_BUFFER_BYTES,
                 PIPE_BUFFER_BYTES,
@@ -4810,14 +4950,25 @@ pub mod windows_pipe {
                 format!("CreateNamedPipeW({path}) failed with Win32 error {err}"),
             ));
         }
-        Ok(OwnedPipe(handle))
+        Ok(Pipe {
+            // SAFETY: a pipe just made, which nothing else owns.
+            handle: unsafe { OwnedHandle::from_raw_handle(handle) },
+            done,
+        })
+    }
+
+    fn no_event(err: io::Error) -> McpIpcError {
+        McpIpcError::new(
+            McpErrorCode::Internal,
+            format!("failed to create an MCP named-pipe event: {err}"),
+        )
     }
 
     /// Live Windows named-pipe server serving newline-delimited JSON requests
     /// to a [`HostMcpDispatcher`].
     pub struct WindowsNamedPipeMcpServer {
         pipe_path: String,
-        shutdown: Arc<AtomicBool>,
+        stop: Arc<Event>,
         worker: Option<std::thread::JoinHandle<()>>,
     }
 
@@ -4828,13 +4979,13 @@ pub mod windows_pipe {
             dispatcher: Arc<HostMcpDispatcher>,
         ) -> Result<Self, McpIpcError> {
             let pipe = create_owner_only_pipe(pipe_path, true)?;
-            let shutdown = Arc::new(AtomicBool::new(false));
-            let worker_shutdown = Arc::clone(&shutdown);
+            let stop = Arc::new(Event::new().map_err(no_event)?);
+            let worker_stop = Arc::clone(&stop);
             let path_owned = pipe_path.to_owned();
             let loop_path = path_owned.clone();
             let worker = std::thread::Builder::new()
                 .name("rubylight-mcp-pipe".to_owned())
-                .spawn(move || serve_loop(loop_path, pipe, dispatcher, worker_shutdown))
+                .spawn(move || serve_loop(loop_path, pipe, dispatcher, worker_stop))
                 .map_err(|err| {
                     McpIpcError::new(
                         McpErrorCode::Internal,
@@ -4843,7 +4994,7 @@ pub mod windows_pipe {
                 })?;
             Ok(Self {
                 pipe_path: path_owned,
-                shutdown,
+                stop,
                 worker: Some(worker),
             })
         }
@@ -4859,7 +5010,7 @@ pub mod windows_pipe {
         }
 
         fn stop_inner(&mut self) {
-            self.shutdown.store(true, Ordering::Release);
+            self.stop.set();
             if let Some(worker) = self.worker.take() {
                 let _ = worker.join();
             }
@@ -4874,88 +5025,69 @@ pub mod windows_pipe {
 
     fn serve_loop(
         pipe_path: String,
-        first_pipe: OwnedPipe,
+        first_pipe: Pipe,
         dispatcher: Arc<HostMcpDispatcher>,
-        shutdown: Arc<AtomicBool>,
+        stop: Arc<Event>,
     ) {
         let mut next_conn_id = 1u64;
-        let mut listening: Option<OwnedPipe> = Some(first_pipe);
+        let mut listening: Option<Pipe> = Some(first_pipe);
         let mut workers: Vec<std::thread::JoinHandle<()>> = Vec::new();
 
-        while !shutdown.load(Ordering::Acquire) {
+        while !stop.wait(Some(Duration::ZERO)) {
             workers.retain(|h| !h.is_finished());
 
-            let pipe_handle = match listening.as_ref() {
-                Some(pipe) => pipe.0,
-                None => {
-                    if workers.len() >= MAX_PIPE_INSTANCES as usize {
-                        std::thread::sleep(ACCEPT_POLL_INTERVAL);
-                        continue;
-                    }
-                    match create_owner_only_pipe(&pipe_path, false) {
-                        Ok(next) => listening = Some(next),
-                        Err(err) => {
-                            tracing::warn!(error = %err.message, "MCP named-pipe instance creation failed");
-                            std::thread::sleep(ACCEPT_POLL_INTERVAL);
-                        }
-                    }
+            let Some(pipe) = listening.take() else {
+                if workers.len() >= MAX_PIPE_INSTANCES as usize {
+                    // Another instance can be made once one of the clients has gone.
+                    let ends = std::iter::once(stop.0.as_raw_handle())
+                        .chain(workers.iter().map(AsRawHandle::as_raw_handle));
+                    wait_any(&ends.collect::<Vec<_>>(), None);
                     continue;
                 }
+                match create_owner_only_pipe(&pipe_path, false) {
+                    Ok(next) => listening = Some(next),
+                    Err(err) => {
+                        tracing::warn!(error = %err.message, "MCP named-pipe instance creation failed");
+                        stop.wait(Some(ACCEPT_RETRY));
+                    }
+                }
+                continue;
             };
 
-            // SAFETY: `pipe_handle` is valid and uniquely owned by `listening` on this thread.
-            let connected = unsafe { ConnectNamedPipe(pipe_handle, std::ptr::null_mut()) };
-            if connected == 0 {
-                let err = unsafe { GetLastError() };
-                if err == ERROR_PIPE_LISTENING {
-                    std::thread::sleep(ACCEPT_POLL_INTERVAL);
-                    continue;
-                }
-                if err == ERROR_NO_DATA {
-                    // Peer connected and closed before `ConnectNamedPipe` observed it.
-                    // Reset the instance (or drop it so a fresh instance is created) instead
-                    // of spinning forever logging `ERROR_NO_DATA`.
-                    // SAFETY: `pipe_handle` is valid and uniquely owned by `listening`.
-                    let disconnected = unsafe { DisconnectNamedPipe(pipe_handle) };
-                    if disconnected == 0 {
-                        listening = None;
+            match pipe.connect(&stop) {
+                Ok(()) => {}
+                // The peer connected and closed before this observed it: reset the instance
+                // (or drop it, so that a fresh one is created).
+                Err(ERROR_NO_DATA) => {
+                    if pipe.disconnect() {
+                        listening = Some(pipe);
                     }
                     continue;
                 }
-                if err != ERROR_PIPE_CONNECTED {
-                    tracing::warn!(win32_error = err, "MCP named-pipe connect failed");
-                    listening = None;
-                    std::thread::sleep(ACCEPT_POLL_INTERVAL);
+                Err(err) => {
+                    if !stop.wait(Some(Duration::ZERO)) {
+                        tracing::warn!(win32_error = err, "MCP named-pipe connect failed");
+                        stop.wait(Some(ACCEPT_RETRY));
+                    }
                     continue;
                 }
             }
 
-            let client_pipe = listening.take().expect("listening pipe present");
             let conn_id = next_conn_id;
             next_conn_id = next_conn_id.wrapping_add(1).max(1);
             let conn_dispatcher = Arc::clone(&dispatcher);
-            let conn_shutdown = Arc::clone(&shutdown);
+            let conn_stop = Arc::clone(&stop);
             match std::thread::Builder::new()
                 .name("rubylight-mcp-pipe-conn".to_owned())
                 .spawn(move || {
-                    let client_pipe = client_pipe;
-                    serve_connected_client(
-                        client_pipe.0,
-                        conn_id,
-                        &conn_dispatcher,
-                        &conn_shutdown,
-                    );
+                    serve_connected_client(&pipe, conn_id, &conn_dispatcher, &conn_stop);
                     let _ = conn_dispatcher.on_connection_disconnect(conn_id, unix_time_ms());
-                    // SAFETY: `client_pipe.0` is valid and uniquely owned by this worker thread.
-                    unsafe {
-                        let _ = DisconnectNamedPipe(client_pipe.0);
-                    }
-                    drop(client_pipe);
+                    pipe.disconnect();
                 }) {
                 Ok(handle) => workers.push(handle),
                 Err(err) => {
                     tracing::warn!(%err, "failed to spawn MCP named-pipe client worker");
-                    // `client_pipe` was moved into the closure and closed on drop.
+                    // `pipe` was moved into the closure and closed on drop.
                 }
             }
         }
@@ -4967,63 +5099,20 @@ pub mod windows_pipe {
     }
 
     fn serve_connected_client(
-        handle: *mut c_void,
+        pipe: &Pipe,
         conn_id: u64,
         dispatcher: &HostMcpDispatcher,
-        shutdown: &AtomicBool,
+        stop: &Event,
     ) {
         let mut pending: Vec<u8> = Vec::with_capacity(1024);
         let mut chunk = [0u8; 4096];
         let mut overflow = false;
 
-        while !shutdown.load(Ordering::Acquire) {
-            let mut avail: u32 = 0;
-            // SAFETY: `handle` is live and `avail` is a writable local.
-            let peek_ok = unsafe {
-                PeekNamedPipe(
-                    handle,
-                    std::ptr::null_mut(),
-                    0,
-                    std::ptr::null_mut(),
-                    &mut avail,
-                    std::ptr::null_mut(),
-                )
-            };
-            if peek_ok == 0 {
-                // `PeekNamedPipe` succeeds with `avail == 0` on a live idle `PIPE_NOWAIT`
-                // pipe; failure with `ERROR_BROKEN_PIPE`, `ERROR_PIPE_NOT_CONNECTED`, or
-                // `ERROR_NO_DATA` ("pipe is being closed") means the peer disconnected.
-                let _ = unsafe { GetLastError() };
+        while !stop.wait(Some(Duration::ZERO)) {
+            // An error is the peer's end, however abrupt, or the server's stop.
+            let Ok(read) = pipe.read(stop, &mut chunk) else {
                 break;
-            }
-            if avail == 0 {
-                std::thread::sleep(CLIENT_POLL_INTERVAL);
-                continue;
-            }
-
-            let to_read = (avail as usize).min(chunk.len()) as u32;
-            let mut read: u32 = 0;
-            // SAFETY: `chunk` is live and `to_read <= chunk.len()`.
-            let read_ok = unsafe {
-                ReadFile(
-                    handle,
-                    chunk.as_mut_ptr().cast(),
-                    to_read,
-                    &mut read,
-                    std::ptr::null_mut(),
-                )
             };
-            if read_ok == 0 {
-                let err = unsafe { GetLastError() };
-                if matches!(err, ERROR_NO_DATA) {
-                    std::thread::sleep(CLIENT_POLL_INTERVAL);
-                    continue;
-                }
-                break;
-            }
-            if read == 0 {
-                continue;
-            }
 
             for &byte in &chunk[..read as usize] {
                 if byte == b'\n' {
@@ -5034,7 +5123,7 @@ pub mod windows_pipe {
                             format!("request exceeds {MAX_IPC_REQUEST_BYTES} bytes"),
                         );
                         if let Ok(line) = serde_json::to_string(&resp)
-                            && !write_line(handle, &line, shutdown)
+                            && !write_line(pipe, &line, stop)
                         {
                             return;
                         }
@@ -5066,7 +5155,7 @@ pub mod windows_pipe {
                         }
                     };
                     pending.clear();
-                    if !reply.is_empty() && !write_line(handle, &reply, shutdown) {
+                    if !reply.is_empty() && !write_line(pipe, &reply, stop) {
                         return;
                     }
                 } else if !overflow {
@@ -5081,70 +5170,22 @@ pub mod windows_pipe {
         }
     }
 
-    fn pipe_peer_closed(handle: *mut c_void) -> bool {
-        let mut avail: u32 = 0;
-        // SAFETY: `handle` is live and `avail` is a writable local.
-        let peek_ok = unsafe {
-            PeekNamedPipe(
-                handle,
-                std::ptr::null_mut(),
-                0,
-                std::ptr::null_mut(),
-                &mut avail,
-                std::ptr::null_mut(),
-            )
-        };
-        if peek_ok != 0 {
-            return false;
-        }
-        let err = unsafe { GetLastError() };
-        matches!(
-            err,
-            ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED | ERROR_NO_DATA
-        )
-    }
-
-    fn write_line(handle: *mut c_void, line: &str, shutdown: &AtomicBool) -> bool {
+    fn write_line(pipe: &Pipe, line: &str, stop: &Event) -> bool {
         let mut bytes = Vec::with_capacity(line.len() + 1);
         bytes.extend_from_slice(line.as_bytes());
         bytes.push(b'\n');
         let deadline = Instant::now() + WRITE_DEADLINE;
-        let mut offset = 0usize;
-        while offset < bytes.len() {
-            if shutdown.load(Ordering::Acquire) || Instant::now() >= deadline {
+        let mut rest = &bytes[..];
+        while !rest.is_empty() {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() || stop.wait(Some(Duration::ZERO)) {
                 return false;
             }
-            let mut written: u32 = 0;
-            let slice = &bytes[offset..];
-            // SAFETY: `slice` stays live during `WriteFile`.
-            let ok = unsafe {
-                WriteFile(
-                    handle,
-                    slice.as_ptr().cast(),
-                    slice.len().min(u32::MAX as usize) as u32,
-                    &mut written,
-                    std::ptr::null_mut(),
-                )
-            };
-            if ok == 0 {
-                let err = unsafe { GetLastError() };
-                if err == ERROR_NO_DATA {
-                    if pipe_peer_closed(handle) || Instant::now() >= deadline {
-                        return false;
-                    }
-                    std::thread::sleep(CLIENT_POLL_INTERVAL);
-                    continue;
-                }
-                return false;
+            match pipe.write(stop, left, rest) {
+                Ok(written) if written > 0 => rest = &rest[written as usize..],
+                // The peer is gone, does not read, or the server stops.
+                _ => return false,
             }
-            if written == 0 {
-                if pipe_peer_closed(handle) || Instant::now() >= deadline {
-                    return false;
-                }
-                std::thread::sleep(CLIENT_POLL_INTERVAL);
-                continue;
-            }
-            offset += written as usize;
         }
         true
     }
@@ -6097,6 +6138,79 @@ mod tests {
         assert_eq!(bridge.hud_snapshot(unix_time_ms()).state, AgentState::Idle);
         bridge.shutdown();
         let _ = remove_bridge(&f.host);
+    }
+
+    /// Nothing looks for connections, requests or the stop every few milliseconds: each of
+    /// them is noticed as it comes, also with every instance of the pipe in use.
+    #[cfg(windows)]
+    #[test]
+    fn windows_named_pipe_answers_and_stops_at_once() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::time::{Duration, Instant};
+
+        let f = Fixture::new();
+        let name = format!("test-at-once-{}", uuid::Uuid::new_v4().simple());
+        let path = windows_pipe::pipe_name(&name).expect("pipe name");
+        let backend = Arc::new(StreamMcpBackend::new(Arc::clone(&f.host)));
+        let dispatcher = Arc::new(HostMcpDispatcher::disabled(backend));
+        let server = windows_pipe::WindowsNamedPipeMcpServer::bind(&path, dispatcher).unwrap();
+        let open = || {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+        };
+        // The next instance is made right after a client took the last one.
+        let connect = || {
+            let since = Instant::now();
+            loop {
+                match open() {
+                    Ok(client) => return client,
+                    Err(_) if since.elapsed() < Duration::from_secs(2) => std::thread::yield_now(),
+                    Err(error) => panic!("{error}"),
+                }
+            }
+        };
+        let mut line = serde_json::to_vec(&McpIpcRequest {
+            id: 1,
+            version: IPC_PROTOCOL_VERSION,
+            profile: McpProfile::ComputerUse,
+            op: McpOp::SessionStatus,
+        })
+        .unwrap();
+        line.push(b'\n');
+        let ask = || {
+            let mut client = connect();
+            client.write_all(&line).unwrap();
+            let mut answer = String::new();
+            BufReader::new(&client).read_line(&mut answer).unwrap();
+            assert!(answer.ends_with('\n'));
+            client
+        };
+        let started = Instant::now();
+        // Each new connection came just after the last look for one: 15 ms each, 600 in all.
+        for _ in 0..40 {
+            drop(ask());
+        }
+        let took = started.elapsed();
+        assert!(took < Duration::from_millis(300), "{took:?}");
+
+        // All eight instances taken: the next client gets in as soon as one goes.
+        let mut held: Vec<_> = (0..8).map(|_| ask()).collect();
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(open().is_err(), "eight at most");
+        held.pop();
+        held.push(ask());
+
+        // Clients that stay hold nothing up and hear of the end.
+        std::thread::sleep(Duration::from_millis(30));
+        let stopping = Instant::now();
+        server.shutdown();
+        let took = stopping.elapsed();
+        assert!(took < Duration::from_millis(150), "{took:?}");
+        for mut client in held {
+            assert!(matches!(client.read(&mut [0; 8]), Ok(0) | Err(_)));
+        }
     }
 
     #[cfg(windows)]

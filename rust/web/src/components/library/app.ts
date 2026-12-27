@@ -1,5 +1,5 @@
 // Helpers shared by the library grid and the app editor.
-import { api, type App, type SessionStatus } from '../../lib/api';
+import { ApiError, api, type App, type SessionStatus } from '../../lib/api';
 import { confirm, failed } from '../../lib/feedback.svelte';
 import { isCoverStyle, type CoverStyle } from './cover-generator';
 
@@ -28,6 +28,38 @@ export function isRunningApp(status: SessionStatus | null, app: { uuid?: string;
   return app.name === runningName(status);
 }
 
+/**
+ * Saves `record` over the version it was opened from. When somebody else has changed or deleted the
+ * app since, asks first; null means it was not saved. `onchanged` fetches a newer version that exists.
+ */
+export async function saveApp(record: App, onchanged: () => Promise<string | undefined>) {
+  try {
+    return await api.apps.save(record, record.revision);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 409) throw error;
+    const name = record.name.trim();
+    const deleted = error.reason === 'deleted';
+    // Not after a deletion: the page would leave with the edits.
+    const expected = deleted ? 'absent' : await onchanged();
+    if (!expected) throw error;
+    const wanted = await confirm(
+      deleted
+        ? {
+            title: `Add ${name} again?`,
+            message: `${error.message} Your edits are not saved yet.`,
+            confirm: 'Add it again',
+          }
+        : {
+            title: `Replace the newer version of ${name}?`,
+            message: `${error.message} Your edits are not saved yet, and saving them undoes that change. To see it first, cancel and discard your edits.`,
+            confirm: 'Replace it',
+            danger: true,
+          },
+    );
+    return wanted ? await api.apps.save(record, expected) : null;
+  }
+}
+
 export async function launchApp(app: App): Promise<boolean> {
   if (!app.uuid) return false;
   try {
@@ -48,10 +80,10 @@ export function confirmClose(name: string): Promise<boolean> {
   });
 }
 
-/** Ask with confirmClose() first. */
-export async function closeApp(name: string): Promise<boolean> {
+/** Ask with confirmClose() first. `launch` is the one that was running when it asked. */
+export async function closeApp(launch: string | null | undefined): Promise<boolean> {
   try {
-    await api.apps.close();
+    await api.apps.close(launch);
     return true;
   } catch (error) {
     failed('Quitting the game failed', error);

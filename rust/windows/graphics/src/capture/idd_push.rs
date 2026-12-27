@@ -80,6 +80,7 @@ pub struct Session {
     started: bool,
     reshapes: u32,
     opened: Instant,
+    startup: Instant,
     next_check: Instant,
     counted: (Instant, Counters),
     copy_times: copy_times::Sampler,
@@ -209,6 +210,10 @@ impl Session {
             gpu.refresh_hz(),
             compute.shares_memory(),
         );
+        let startup = FAILURES
+            .lock()
+            .unwrap()
+            .since(FenceScope::new(&monitor, adapter), now);
         let mut session = Self {
             gpu,
             control,
@@ -228,6 +233,7 @@ impl Session {
             started: false,
             reshapes: 0,
             opened: now,
+            startup,
             next_check: now,
             counted: (now, Counters::default()),
             copy_times,
@@ -320,10 +326,11 @@ impl Session {
                         .report(self.monitor.registration, Event::DeviceLost);
                 }
                 if !self.started && !lost {
-                    let failures = FAILURES
-                        .lock()
-                        .unwrap()
-                        .failed(FenceScope::new(&self.monitor, self.adapter));
+                    let failures = FAILURES.lock().unwrap().failed(
+                        FenceScope::new(&self.monitor, self.adapter),
+                        self.startup,
+                        now,
+                    );
                     tracing::warn!(error = %format!("{error:#}"), failures, "the Rubylight frame ring failed before its first frame");
                 }
                 return Err(error);
@@ -438,6 +445,12 @@ impl Session {
             .set_consumed(self.consumer.last());
         if !self.started {
             FAILURES.lock().unwrap().delivered(self.monitor.session_id);
+            if restored(meta) {
+                tracing::debug!(
+                    "the display's kept picture opens the stream; asking Windows for a new one"
+                );
+                super::window::redraw_all();
+            }
         }
         self.started = true;
         let frequency = qpc_frequency();
@@ -530,6 +543,14 @@ impl Session {
         image.copied_from = Some(self.monitor.registration);
         Ok(Some((self.finish(&meta, taken), image)))
     }
+}
+
+/// Whether the driver filled a new ring with the picture it had kept, which it does for a desktop on
+/// which nothing moves. It keeps one only when a picture follows a pause, never beside a game, so this
+/// one can be from before everything that moved last. A picture from Windows names two moments, when it
+/// is shown and when the driver got it; for a kept one the driver writes a single one.
+fn restored(meta: &SlotMeta) -> bool {
+    meta.present_qpc != 0 && meta.present_qpc == meta.acquire_qpc
 }
 
 impl PushedFrames for Session {

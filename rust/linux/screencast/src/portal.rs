@@ -1,6 +1,8 @@
 //! The desktop's screen-sharing portal. Validate the selected display on every grant,
 //! including a restored one, before opening its restricted PipeWire connection.
 use crate::{Capture, Cast, Error, Options, Way};
+use async_io::{Timer, block_on};
+use futures_lite::{StreamExt, future};
 use rubylight_linux_desktop::{self as desktop, Output};
 use std::{
     collections::HashMap,
@@ -8,10 +10,7 @@ use std::{
     io::{Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicU32, Ordering},
-        mpsc,
-    },
+    sync::atomic::{AtomicU32, Ordering},
     time::Duration,
 };
 use zbus::{
@@ -64,24 +63,28 @@ fn request(
         .unwrap_or_default();
     let path = format!("{DESKTOP}/request/{sender}/{token}");
     let request = Proxy::new(connection, BUS, path, "org.freedesktop.portal.Request")?;
-    let mut answers = request.receive_signal("Response")?;
+    let mut answers = block_on(request.inner().receive_signal("Response"))?;
     call(&token)?;
-    let (say, heard) = mpsc::channel();
-    std::thread::spawn(move || {
-        let answer = answers
-            .next()
-            .and_then(|message| message.body().deserialize::<(u32, Answer)>().ok());
-        let _ = say.send(answer);
-    });
-    match heard.recv_timeout(timeout) {
-        Ok(Some((0, answer))) => Ok(answer),
-        Ok(Some((1, _))) => Err(Error::Refused(
+    // A closed request never answers: whoever waits for it has to stop by itself.
+    let answer = block_on(future::or(
+        async {
+            let message = answers.next().await;
+            Some(message.and_then(|m| m.body().deserialize::<(u32, Answer)>().ok()))
+        },
+        async {
+            Timer::after(timeout).await;
+            None
+        },
+    ));
+    match answer {
+        Some(Some((0, answer))) => Ok(answer),
+        Some(Some((1, _))) => Err(Error::Refused(
             "screen sharing was declined on the PC".into(),
         )),
-        Ok(_) => Err(Error::Refused(
+        Some(_) => Err(Error::Refused(
             "the desktop's screen-sharing portal failed".into(),
         )),
-        Err(_) => {
+        None => {
             let _ = request.call::<_, _, ()>("Close", &());
             Err(Error::Refused(
                 "nobody answered the desktop's question to share the screen".into(),
@@ -276,30 +279,58 @@ pub(crate) fn open(options: &Options) -> Result<Capture, Error> {
     if layout()? != initial {
         return Err(WRONG_DISPLAY);
     }
-    let remote: OwnedFd = portal.call(
-        "OpenPipeWireRemote",
-        &(&session.path, HashMap::<&str, Value<'_>>::new()),
-    )?;
-    let capture = Capture::from_cast(
-        Way::Portal,
-        options,
-        Cast {
-            remote: Some((remote.into(), serial)),
-            node,
-            metadata: pointer == 4,
-            size: None,
-            _session: Box::new(session),
-        },
-    )?;
-    if layout()? != initial {
-        return Err(WRONG_DISPLAY);
-    }
+    with_grant(known.as_deref(), &mut answer, || {
+        let remote: OwnedFd = portal.call(
+            "OpenPipeWireRemote",
+            &(&session.path, HashMap::<&str, Value<'_>>::new()),
+        )?;
+        let capture = Capture::from_cast(
+            Way::Portal,
+            options,
+            Cast {
+                remote: Some((remote.into(), serial)),
+                node,
+                metadata: pointer == 4,
+                size: None,
+                _session: Box::new(session),
+            },
+        )?;
+        if layout()? != initial {
+            return Err(WRONG_DISPLAY);
+        }
+        Ok(capture)
+    })
+}
+
+// Start consumes the old token. Even a failed first open must leave the
+// validated replacement for the retry without DMA-BUF.
+fn with_grant<T>(
+    known: Option<&Path>,
+    answer: &mut Answer,
+    open: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
     if let Some(path) = known
-        && let Some(grant) = property::<String>(&mut answer, "restore_token")?
+        && let Some(grant) = property::<String>(answer, "restore_token")?
     {
-        keep(&path, &grant);
+        keep(path, &grant);
     }
-    Ok(capture)
+    open()
+}
+
+#[test]
+fn the_retry_can_use_the_new_grant_after_a_failed_open() {
+    let path = std::env::temp_dir().join(token());
+    let mut answer = Answer::from([(
+        "restore_token".into(),
+        Value::from("new").try_to_owned().unwrap(),
+    )]);
+    let failed = with_grant(Some(&path), &mut answer, || {
+        Err::<(), _>(Error::Unsupported)
+    });
+    assert!(failed.is_err());
+    let next = restore(&path);
+    fs::remove_file(path).unwrap();
+    assert_eq!(next.as_deref(), Some("new"));
 }
 
 #[test]
@@ -351,4 +382,59 @@ fn a_picker_answer_must_identify_the_display_receiving_input() {
     assert!(!accepts(&monitors, &[("position", (0, 0).into())]));
     assert!(accepts(&monitors, &[("mapping_id", "A".into())]));
     assert!(!accepts(&monitors[..1], &[("source_type", 2u32.into())]));
+}
+
+/// The desktop's end of a connection, whose question nobody answers or `answer` does.
+#[cfg(test)]
+fn ask(answer: Option<u32>) -> (Result<Answer, Error>, zbus::Connection) {
+    use std::os::unix::net::UnixStream;
+    use zbus::connection::Builder;
+
+    struct Question;
+    #[zbus::interface(name = "org.freedesktop.portal.Request")]
+    impl Question {
+        fn close(&self) {}
+    }
+    let (host, desktop) = UnixStream::pair().unwrap();
+    let guid = zbus::Guid::generate();
+    let desktop = Builder::async_io_unix_stream(desktop).p2p();
+    // It answers from the start: zbus asks it for the portal's owner.
+    let desktop = desktop.serve_at("/", Question).unwrap();
+    // Only the server side of the peer handshake keeps its assigned unique name.
+    let host = Builder::async_io_unix_stream(host)
+        .server(guid)
+        .unwrap()
+        .p2p()
+        .unique_name(":1.7")
+        .unwrap();
+    let (host, desktop) = block_on(future::try_zip(host.build(), desktop.build())).unwrap();
+    let result = request(&host.into(), Duration::from_millis(100), |token| {
+        let path = format!("{DESKTOP}/request/1_7/{token}");
+        block_on(desktop.object_server().at(path.as_str(), Question))?;
+        let Some(code) = answer else { return Ok(()) };
+        let request = "org.freedesktop.portal.Request";
+        let body = (code, HashMap::from([("streams", Value::from(1u32))]));
+        block_on(desktop.emit_signal(None::<&str>, path, request, "Response", &body))
+    });
+    (result, desktop)
+}
+
+#[test]
+fn a_question_nobody_answers_lets_go_of_the_desktop() {
+    assert!(ask(Some(0)).0.unwrap().contains_key("streams"));
+    assert!(matches!(ask(Some(1)).0, Err(Error::Refused(_))));
+    let (result, desktop) = ask(None);
+    assert!(matches!(result, Err(Error::Refused(_))));
+    // The host's end closes with its last user.
+    let closed = future::or(
+        async {
+            desktop.closed().await;
+            true
+        },
+        async {
+            Timer::after(Duration::from_secs(5)).await;
+            false
+        },
+    );
+    assert!(block_on(closed), "somebody still waits for the answer");
 }

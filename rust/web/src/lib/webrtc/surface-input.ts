@@ -66,6 +66,8 @@ export interface SurfaceInputController {
   key(event: KeyboardEvent, down: boolean): void;
   pointer(event: PointerEvent): void;
   pressed(mask: number): void;
+  /** The browser took a finger, pen or mouse away (`pointercancel`). */
+  cancelled(event: PointerEvent): void;
   wheel(event: WheelEvent): void;
   resetButtons(): void;
   reset(): void;
@@ -101,7 +103,6 @@ export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputContr
   });
 
   function pressed(mask: number) {
-    // The browser took the finger away (`pointercancel`).
     if (mask === 0) trackpad.cancel();
     if (buttons === mask) return;
     const stream = opts.getStream();
@@ -256,6 +257,14 @@ export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputContr
     else if (event.type === 'pointerup') trackpad.up(event.pointerId, event.timeStamp);
   }
 
+  /**
+   * On a touchpad all fingers are one gesture, so losing any of them ends it: the ones left would
+   * never finish it. Otherwise only the first finger is the mouse, see `pointer`.
+   */
+  function cancelled(event: PointerEvent) {
+    if (event.pointerType !== 'touch' || event.isPrimary || opts.getTrackpad?.()) pressed(0);
+  }
+
   function wheel(event: WheelEvent) {
     const surface = opts.getSurface();
     if (!opts.isActive() || document.activeElement !== surface) return;
@@ -282,6 +291,7 @@ export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputContr
     key,
     pointer,
     pressed,
+    cancelled,
     wheel,
     resetButtons,
     reset,

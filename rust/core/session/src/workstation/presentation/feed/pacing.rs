@@ -308,7 +308,9 @@ impl<S: WindowSource> Feed<S> {
     pub fn next_tick_or_news(&mut self) -> Result<Instant, CoordinatorError> {
         if self.pending.is_none()
             && let (Some(source), Some(pacing)) = (&mut self.source, &mut self.pacing)
-            && pacing.quiet
+            // An empty look clears quiet, but the governor can still be waiting
+            // a full idle interval. The next picture can cut that wait short.
+            && (pacing.quiet || pacing.decision.action == CaptureAction::SkipDuplicate)
         {
             let arrived = source.arrived().map_err(CoordinatorError::Provider)?;
             pacing.hear(arrived, self.request_key);

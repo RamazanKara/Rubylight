@@ -8,44 +8,276 @@ When `release.yml` publishes a tag `vX.Y.Z`, `scripts/extract_release_notes.py` 
 - Structure each `## New in X.Y.Z` section into three tiers: a 1–2 sentence upgrade summary, `## What's new` / `## Fixes` (with contributor credits `Thanks to **Name** (@login, #N).` above the fold), and `<details><summary>Under the hood</summary>`.
 - Use full GitHub URLs (`https://github.com/RamazanKara/Rubylight/issues/N`) whenever referencing an issue or PR in the Rubylight host repository.
 
-## New in 8.1.4
+## New in 8.1.5
 
-**Nightjar can now make 60 fps look like more: frame generation right on your device, on every platform but LG TVs. And the whole app feels calmer and quicker, with settings that show only what does something and a search for split screen.** It works with the Rubylight you have; [Rubylight 8.1.4](https://github.com/RamazanKara/Rubylight/releases/tag/v8.1.4) gives the PC's console the same care.
+**Nightjar can now fill the gaps between pictures right on your device, so a 60 fps stream can look smoother on a 120 Hz screen.** Linux gets quicker, more even playback on variable refresh rate screens, and Android’s menus finally make a sound.
 
 ### Thank you!
 
-- **karsyboy** (@karsyboy) wrote the game search for split screen ([Rubylight #369](https://github.com/RamazanKara/Rubylight/pull/369)), after fixing split screen itself for 8.1.2. Great to have you back!
-- **Lenny** (@lennybakkalian) lets you aim with your mouse's own motion on a Mac ([Rubylight #371](https://github.com/RamazanKara/Rubylight/pull/371)), the second setting for the Mac after 8.1.3's.
-- **donny110** (@donny110) found out why some streams started green on Windows, and wrote the fix ([Rubylight #372](https://github.com/RamazanKara/Rubylight/pull/372)). A first contribution. Welcome!
-- **@ZeroFox5866** asked for split screen's search ([#465](https://github.com/RamazanKara/nightjar/issues/465)).
-- **@Nicodark284** reported the LG TV on which Nightjar closed right away, with the exact error that led us to the cause ([#466](https://github.com/RamazanKara/nightjar/issues/466)).
-- **@Crazycat7546** measured how delay built up on a Fire TV stick, minute by minute, until the cause was clear ([#450](https://github.com/RamazanKara/nightjar/issues/450)).
-
-Found something yourself? [Tell us](https://github.com/RamazanKara/nightjar/issues/new/choose), the next version may well have your name in it.
+- **@luchoarielramirez** reported that [H.264 was missing on older Radeon cards and Remote Input couldn’t connect](https://github.com/RamazanKara/Rubylight/issues/383).
+- With **Native decoders** on Windows, streams can start sooner and avoid a [green flash at startup](https://github.com/RamazanKara/Rubylight/pull/372). Thanks to **Don** (@donny110, [Rubylight #376](https://github.com/RamazanKara/Rubylight/pull/376)). Welcome, and thank you for your first two contributions!
+- **@ZeroFox5866** [asked for game search in split screen](https://github.com/RamazanKara/nightjar/issues/465). Thanks to **karsyboy** (@karsyboy, [Rubylight #369](https://github.com/RamazanKara/Rubylight/pull/369)).
+- You can now aim without mouse acceleration on a Mac. Thanks to **Lenny** (@lennybakkalian, [Rubylight #371](https://github.com/RamazanKara/Rubylight/pull/371)).
+- **@BalHaise** tried a second device to help us find the [missing Android sounds](https://github.com/RamazanKara/nightjar/issues/468). **@Nicodark284** sent the [error that kept older LG TVs from starting](https://github.com/RamazanKara/nightjar/issues/466).
+- **@Crazycat7546** measured [growing delay on Fire TV](https://github.com/RamazanKara/nightjar/issues/450). Recordings from **@VirtualGIT20** led us to [extra work in the statistics overlay](https://github.com/RamazanKara/nightjar/issues/7), and **@MarcAlmirallBertran** shared [timing data](https://github.com/RamazanKara/nightjar/issues/412) we used to check Linux playback.
+- **@Felitendo** asked for [more than 720p in Work on Linux](https://github.com/RamazanKara/Rubylight/issues/305#issuecomment-8076340362). **@jun182** asked for and tested the original [in-game switch for frame generation on the PC](https://github.com/RamazanKara/nightjar/issues/447).
 
 ### What's new
 
-- **Frame generation on your device.** Nightjar predicts how the picture moves on and fills your screen's spare refreshes with it, so a 60 fps game moves more smoothly on a 120 Hz screen. It never waits for the next picture, so it adds no delay of its own. Switch on **Frame generation** in the Video settings, for one PC or game, or in the stream menu, and choose how the motion is found: **Automatic**, **Nightjar's own** way or the **Graphics chip's own**. It works with **Balanced** frame pacing and is off until you want it: very fast scenes can show small errors, and it takes more of the graphics chip and the battery.
-- **Settings show only what does something.** A row that belongs to a switch comes and goes with it: in this device's settings, a PC's, a game's and a profile's. Your values are kept, and rows come and go softly instead of jumping.
-- **A game opens in one move.** On Android its cover glides from its place into the game's page, and the page is already complete when it appears.
-- **Find your game in split screen.** **Pick a game** has a search as soon as a PC has more than one game ([#465](https://github.com/RamazanKara/nightjar/issues/465)). Thanks to **karsyboy** (@karsyboy, [Rubylight #369](https://github.com/RamazanKara/Rubylight/pull/369)).
-- **Soft on computers, too.** Pages and the Control Center come in softly, the Control Center fades out when you close it, and notices fade instead of vanishing. Your input never waits for any of it.
-- **The performance overlay speaks your language** on computers: Compact and Statistics, this device's battery and heat, and the connection figures in the Control Center. Debug stays in English, as it is what gets copied into reports.
-- **Aim with your mouse's own motion on a Mac.** Switch on **Ignore the Mac's pointer acceleration**, and the same movement of your hand always turns the game's camera by the same angle, however fast you make it. For all PCs, or just one PC or game. Thanks to **Lenny** (@lennybakkalian, [Rubylight #371](https://github.com/RamazanKara/Rubylight/pull/371)).
-- **An answer you can feel.** On Android, choices, folded sections, pairing and starting a game give a short touch, if your device's touch feedback is on.
-
-### Different after updating
-
-- **Generate frames** in the stream menu, for the frames your PC makes, is now called **Frame generation on the PC**.
-- **The time from the PC's picture to your screen** is now only in the Debug overlay on Android. The other overlays show the figures that help while you play.
+- **Frame generation on this device.** Try **Automatic** with **Balanced** frame pacing in Video settings or the stream menu, for one game or all of them. You can also choose **Nightjar’s own** or, where available, **Graphics chip’s own**. With variable refresh rate, aim for more than twice the stream rate, such as 144 Hz for 60 fps. Frame generation is off by default and available on Android, Windows, Linux, Mac, iPhone, iPad and Apple TV. It uses more battery, and fast scenes can show small errors. It won’t make your controls respond sooner. The old switch is now called **Frame generation on the PC**.
+- **Smoother streams and pointer movement on variable refresh rate screens.** The pointer now moves evenly over a still desktop on Windows and on Linux with Wayland. On Wayland, motion is also smoother near the bottom of the screen’s refresh range. At 120 fps and 120 Hz, pictures reached the screen about 10 ms sooner with VRR and about 20 ms sooner with V-Sync in our measurements. On an uneven connection, a picture can occasionally stay up one refresh longer.
+- **Interface sounds on Android.** Moving through menus, choosing an item, going back and starting a game each have a sound. They follow media volume and stay quiet in silent mode and during play. Turn them off under **Settings → App → More**.
+- **Test your controller in Controller Studio.** Choose **Test controller** under **Settings → Controller**. Press buttons and move the sticks without moving through menus. Hold the button shown on screen for a second to finish.
+- **Smoother, sharper windows in Work.** On Linux, [Rubylight 8.1.5](https://github.com/RamazanKara/Rubylight/releases/tag/v8.1.5) can now draw the desktop and encode the stream on the graphics card, freeing up the processor for your apps. On Windows and Linux, **Workstations → Setup** on the PC lets you choose **Match device** or set up to 4K at 120 fps. The frame rate depends on your PC. Work now starts at 1080p and 60 fps, which uses more bandwidth. You can still pick 720p at 30 fps.
+- **Find a game in split screen.** Search in **Pick a game** when a PC has more than one game.
 
 ### Fixes
 
-- **Delay no longer builds up for minutes on some Fire TV sticks.** At 60 fps their screen shows a picture twice every 17 seconds or so, and Nightjar could stay behind. With **Smoothest video**, **Balanced** and **Low latency** it now catches up ([#450](https://github.com/RamazanKara/nightjar/issues/450)).
-- **Older graphics chips in LG TVs.** On some webOS 4 TVs Nightjar closed with an OpenGL error before showing anything ([#466](https://github.com/RamazanKara/nightjar/issues/466)). It no longer uses the two OpenGL features these chips lack. If yours still closes, please tell us there.
-- **No green flash at the start on Windows.** With **Native decoders** on, some graphics chips showed green first, and Nightjar then went on with FFmpeg. Now the native decoder stays, and the picture is right from the start. Thanks to **donny110** (@donny110, [Rubylight #372](https://github.com/RamazanKara/Rubylight/pull/372)).
-- **One press, one button on the Steam Deck's back grips.** With motion controls on, a grip that Steam's controller layout gives a button could press a second one in the game. Now the PC gets only the button you chose, and the gyro stays on.
-- **An upscaler you chose stays in the settings** with the reason while something else takes its place.
+**Less work for your device**
+
+- **Statistics overlay on Android.** Its text takes about two thirds less processor work in **Statistics** and almost a third less in **Compact** in our measurements. The figures look the same. Thanks to **@VirtualGIT20**, whose recordings [led us there](https://github.com/RamazanKara/nightjar/issues/7).
+- **First picture on Windows.** With **Native decoders**, it’s decoded in 23 ms instead of 151 in our measurements. Nightjar now prepares the graphics card while it waits for the video. Thanks to **Don** (@donny110, [Rubylight #376](https://github.com/RamazanKara/Rubylight/pull/376)).
+- On computers, Nightjar checks an idle controller for held buttons four times a second instead of at every picture.
+- On Android, a large library updates its home screen shortcuts in one go instead of game by game.
+
+**Picture and smoothness**
+
+- On Android and desktop, text containing commas or quotes stays in one column when you open a timing CSV in a spreadsheet.
+- On Windows, 1080p and 2160p streams now play on drivers that need extra rows of pixels during decoding.
+- On a Mac, a late picture no longer makes motion jump backwards. On Linux, some HEVC streams no longer break up or play unevenly.
+- When Nightjar follows the PC’s frame times near the screen’s refresh limit, it now cuts the delay that could linger after a late picture. Two pictures can then land on the same refresh. You may see only the newer one.
+- If you choose PyroWave and the stream uses another codec, Nightjar tells you which one once per stream, even when connection warnings are hidden.
+- On Windows and Linux, PyroWave’s automatic bitrate checks what the network can carry before streaming through a port faster than 1 Gbit/s. A slower link along the way can now lower the starting bitrate.
+
+**Sound**
+
+- On iPhone, iPad and Apple TV, sound comes back when another app lets go of the audio output. A Mac now stops playing through the old output when you switch back to the default.
+- On Windows, 7.1.4 follows your chosen output and comes back when you plug it in again.
+
+**Controllers and input**
+
+- With Rubylight 8.1.5, **Remote Input** works even when H.264 encoding is unavailable. Enable Remote Input on the PC, then open it in your library.
+- On a Mac, choose **Ignore the Mac's pointer acceleration** for consistent aim at any mouse speed. On a Windows host with Rubylight’s input driver, **Security screen** sends Ctrl+Alt+Del.
+- Two controllers sharing a player no longer release each other’s buttons. Vibration stops on each controller independently. Opening the Control Center stops motion aiming.
+- Steam Deck grips and trackpad clicks follow your mappings. A grip no longer presses two buttons with motion controls on.
+- On computers, Steam Controller (2026) profiles now apply in games over USB, Bluetooth and the wireless receiver.
+- Brief network interruptions no longer turn a drag into a misplaced click or leave a finger down on a controller touchpad. On iPhone, iPad and PC touchscreens, two taps in **Touchpad** mode click twice again.
+
+**Android**
+
+- After a network switch, Nightjar no longer reconnects with packets too large for the new connection. The mobile data limit still applies when you change bitrate while playing.
+- An interrupted drag in Samsung DeX releases the mouse button. Moving a stick no longer releases a held direction or trigger on some controllers.
+- If a download would replace a file or Nightjar can’t tell whether it’s empty, the download uses temporary space on your device. If you cancel or the transfer fails, your old file stays intact. You can still replace backups and exports you choose, including in cloud storage.
+- Opening **Backup and sync** leaves the backup you wanted to restore alone. An update waiting for your approval asks again if Android closes the app.
+- To see the time from capture on the PC to your screen, choose the **Debug** overlay. The other overlays no longer show it.
+- A game’s page opens complete as its cover moves into place. TalkBack can reach each key on the PC keyboard.
+
+**TV**
+
+- Delay no longer builds up over minutes on some Fire TV sticks at 60 fps. Nightjar now starts on older LG TVs that closed with an OpenGL error.
+- On LG TVs, clicks land where you point on wide and 4:3 pictures. Controllers set to Off stay off, and switching apps stops Nightjar taking button presses.
+- A library refresh no longer moves the remote’s focus to Play behind the search results.
+
+**Work, co-op and connecting**
+
+- If Work won’t reopen after its Linux desktop crashes, choose **Retry cleanup** in Rubylight’s console, then start Work again.
+- On a Mac, copying the same text again keeps an incoming picture from replacing it.
+- Shared folders no longer look empty when the first entries are links. Copying an edited file works even if its size hasn’t changed.
+- On computers, hold Guide on either side of split screen to open the Control Center. Both sides show requests to join, and a changing list keeps your choice on the right guest.
+- Starting by PC name works more reliably when a VPN and home network both reach it. Two open Nightjar windows no longer lose a pairing or setting when one closes during a save.
+- In dual screen mode, unplugging a monitor ends the second stream instead of putting both on one screen.
+- On computers, a saved profile keeps its other settings and rules even if Nightjar can’t read the screen match or resolution scale.
+- Turning off a setting hides the choices that depend on it and keeps their values.
+
+<details><summary>Under the hood</summary>
+
+- On Android, turning device frame generation on or off can reconnect the stream. Most video then uses Vulkan, where a picture can arrive one refresh later. Nightjar can reduce the workload or stop generating pictures if the device can’t keep up.
+- Near the lower end of the variable refresh range on Wayland, Nightjar tries repeating a picture before the screen does. It keeps doing so where it shortens waits. An early picture can wait for that repeat.
+- The Linux HEVC fixes cover picture corruption with Vulkan Video and uneven timing with V4L2.
+- The statistics overlay reuses text layouts. On computers, Compact and Statistics now show figures in your language. Debug stays in English for reports.
+
+</details>
+
+<details><summary>All fixes</summary>
+
+All 157 fixes since 8.1.3, each with its change in the source code.
+
+**Android**
+
+- Interface sounds follow the media volume on Android ([31fe95a9](https://github.com/RamazanKara/Rubylight/commit/31fe95a9c9e6a986739710a20e451bc21c05d7c3))
+- Play Android interface sounds for navigation and presses ([a8f078fc](https://github.com/RamazanKara/Rubylight/commit/a8f078fce0c48098b4f7fb688f46fa61eee46075))
+- The statistics over a stream are cheap to lay out again ([5e602093](https://github.com/RamazanKara/Rubylight/commit/5e6020933b4e10c2940624a79bf2e1045bc1474e))
+- Split screen keeps Dolby Vision with frame generation on ([462c43e3](https://github.com/RamazanKara/Rubylight/commit/462c43e3b1d55630afdcc3989685d9d32eaf39df))
+- The Hold Start wheel goes by its own controller ([5250f6d1](https://github.com/RamazanKara/Rubylight/commit/5250f6d15792d213eac9eb703dd4edd8aad204e9))
+- Start does not stick when its controller changes during a tap ([bd2ba50e](https://github.com/RamazanKara/Rubylight/commit/bd2ba50e06fd7f027b34633c4b9c1b0fbba70ac0))
+- A controller that leaves lets go of its own input only ([0740dcc9](https://github.com/RamazanKara/Rubylight/commit/0740dcc97a790971b5d79da4fdfef2508a2527d9))
+- A drag Android cancels in DeX lets the mouse button go ([67a93cd7](https://github.com/RamazanKara/Rubylight/commit/67a93cd76bd7e430f526f76ed1bbe26234fee6e2))
+- The widget's Library button opens the library ([bc86760e](https://github.com/RamazanKara/Rubylight/commit/bc86760ed5f9ad04a09bbb5fdb4fc03b5342f330))
+- An update waiting for its confirmation survives the end of the app ([9b7ffbbe](https://github.com/RamazanKara/Rubylight/commit/9b7ffbbe56c5d7e1236901143d28ef57d662be95))
+- Turning frame generation off gives the stream back as it was ([08ecc191](https://github.com/RamazanKara/Rubylight/commit/08ecc191e41b2a9a0f8836b84a10cc6acaaf1766))
+- Retain frame generation resources until the queue finishes ([0d96e1b7](https://github.com/RamazanKara/Rubylight/commit/0d96e1b79bb109a2278a560c21182dd54815f332))
+- Wake Android audio writes and finish cleanup before reconnect ([463dad04](https://github.com/RamazanKara/Rubylight/commit/463dad04d55b3a69ee9c5fe7640f99d64e6e5348))
+- Count successful presents and redraw still frames after calibration ([6944e786](https://github.com/RamazanKara/Rubylight/commit/6944e7862b3bb7c65d7b794d978491d19232c370))
+- Bound ordinary decoder recovery and carry HDR changes through flush ([9d528c75](https://github.com/RamazanKara/Rubylight/commit/9d528c757de919ca3f72075777895b061840fdab))
+- Publish one complete latency recording at a time ([f2c49209](https://github.com/RamazanKara/Rubylight/commit/f2c492099f0edeee6afe4f0aca8fc250682ec1b5))
+- Confirm automatic quality changes against the applied stream ([1ef04172](https://github.com/RamazanKara/Rubylight/commit/1ef04172d970b3f7b70b9067ce7cc335ff58ec75))
+- Retain the confirmed coded ceiling across repeated layout callbacks ([2d70c0ca](https://github.com/RamazanKara/Rubylight/commit/2d70c0ca464148b0b9f4b424aa1ba6a68d1793cf))
+- Protect the folder backup during restore and failed writes ([0f36fcbb](https://github.com/RamazanKara/Rubylight/commit/0f36fcbbc6acecfccd7972806869d8696db91b46))
+- Keep game resets and screen profile overrides intact ([d4f01202](https://github.com/RamazanKara/Rubylight/commit/d4f0120257390e58c917f014b63af8eed29fbe79))
+- Batch library shortcut updates and reuse cover credentials ([0a7924a1](https://github.com/RamazanKara/Rubylight/commit/0a7924a12994c961093e956b946935440960d559))
+- Preserve temporary touch layouts and show where edits go ([90955028](https://github.com/RamazanKara/Rubylight/commit/909550289f9fd2cd4470955306aad3bcc6c55933))
+- Expose individual PC keyboard keys to TalkBack ([5cc338fc](https://github.com/RamazanKara/Rubylight/commit/5cc338fc9d798df2ccc215a423928df78f4893a9))
+- Answer the latest manual update check in Settings ([0ccdb8ec](https://github.com/RamazanKara/Rubylight/commit/0ccdb8ecce4850db8360d11dcfaa47f935943dcb))
+- Stop each controller’s fallback rumble on time ([54eb2623](https://github.com/RamazanKara/Rubylight/commit/54eb2623ccf247ac339370d32a5b2c5ef292c2be))
+- Refuse nonempty download destinations before writing ([d570365a](https://github.com/RamazanKara/Rubylight/commit/d570365a0b5cf777a1309ac3c36ddc8c4d39d229))
+- Forget the old packet size on a direct network switch ([8253b702](https://github.com/RamazanKara/Rubylight/commit/8253b7024ecfaca9c47057f0455212cf79f549a2))
+- Recognize physical keyboards in Settings ([2bf83eb3](https://github.com/RamazanKara/Rubylight/commit/2bf83eb3db11b9e89be56a1cbf8fa30edca7a6f9))
+- Keep digital pad presses through unrelated axis events ([b0da42e9](https://github.com/RamazanKara/Rubylight/commit/b0da42e955c0f78d23a2f9defe63db2891e0b1e9))
+- Match DualSense Edge USB paddles to desktop sides ([ac39690c](https://github.com/RamazanKara/Rubylight/commit/ac39690c8d69f1eb594a79e93a7b3cf2e980163c))
+- Close the current Add PC spinner when the PC answers ([3dfd2527](https://github.com/RamazanKara/Rubylight/commit/3dfd25276adfffbe4d97de6988485d13ce8e2f7c))
+- Let Back leave a stalled Help page ([ce8d98e1](https://github.com/RamazanKara/Rubylight/commit/ce8d98e15338bcdc03a61fffbd0cf377b4508080))
+- Keep the focused Home search filter across library changes ([a1b85244](https://github.com/RamazanKara/Rubylight/commit/a1b85244fca62f3880b803799a530ba0f3d4af03))
+- Leave focus in search when a PC library arrives ([5737f181](https://github.com/RamazanKara/Rubylight/commit/5737f181d6fd4b83c399b24e1e1facbac0f7cd86))
+- Restore All games filters and local sorting with the window ([41d5d80e](https://github.com/RamazanKara/Rubylight/commit/41d5d80e2d9376d1f297cd5e0a20a3d6ff08b3ba))
+- Keep TV Play controls out of focus behind search ([eeeaae92](https://github.com/RamazanKara/Rubylight/commit/eeeaae92a1d245cf0f6cab8b9bd15fd6aaeff117))
+- Reject incomplete folder listings before writing ([74dc4485](https://github.com/RamazanKara/Rubylight/commit/74dc44858c80f2b289f5bacddba48eb0ffb6fb1b))
+- Stage latency logs in reclaimable storage ([37f99b33](https://github.com/RamazanKara/Rubylight/commit/37f99b33c2699e3ea056e95f77d9d9fe5406feaf))
+- Check unopened download destinations before cleanup ([add9e6f5](https://github.com/RamazanKara/Rubylight/commit/add9e6f504ace10f708dbe1b6bfdaa6ab9b30353))
+- Forward changed captions for the same local image ([a2e75e72](https://github.com/RamazanKara/Rubylight/commit/a2e75e726eecd440a31f1cafb91a1e4ed662141f))
+- Preserve pending images when focus returns ([f03eaf8c](https://github.com/RamazanKara/Rubylight/commit/f03eaf8c71b6c301a2ad47da5b814dbd03177269))
+- Preserve the decoder watchdog duration in hang reports ([94c4c3ef](https://github.com/RamazanKara/Rubylight/commit/94c4c3efec817d0e52ab01c786312ba729a6de8a))
+- Check picked documents before writing or deleting them ([e2a4f12c](https://github.com/RamazanKara/Rubylight/commit/e2a4f12c5d32e701dfd67ebb1c0ca69f4fab5751))
+- Allow intentional overwrites and stage picked downloads ([87caf480](https://github.com/RamazanKara/Rubylight/commit/87caf480b3d1025dc06cb968c74f25ea1be409b8))
+- Show what happened after Android opened a forwarded device ([38f1c4fb](https://github.com/RamazanKara/Rubylight/commit/38f1c4fb7ebae43a688a44db455bd7680dc838ce))
+
+**Windows, Mac and Linux**
+
+- PyroWave goes through the text tables, one unused text leaves ([7669cb62](https://github.com/RamazanKara/Rubylight/commit/7669cb6231b3020ab41a3ce929e841a2e8f99d5d))
+- Every native decoder's NV12 output is tried before the first picture ([2eaa5933](https://github.com/RamazanKara/Rubylight/commit/2eaa593389341cd6ea0b7da37ea7e5037ca4d23d))
+- A window that ends gets its turn to save beside one that keeps saving ([893b893c](https://github.com/RamazanKara/Rubylight/commit/893b893ca46e65372521e901cbc321e6025d4190))
+- A prepared decoder keeps its device without queues, and a reset one is made anew ([893755b0](https://github.com/RamazanKara/Rubylight/commit/893755b02cb9e0042529c77de52738fb26bfb5de))
+- The graphics chip's own search is there from the next stream on ([e2647e74](https://github.com/RamazanKara/Rubylight/commit/e2647e74c97535a9c957b1c97533e1c909fca45a))
+- The pointer moves evenly over a still desktop with frame generation on ([6712f249](https://github.com/RamazanKara/Rubylight/commit/6712f249f94d3a4b3c75a4f83167104b5495015d))
+- Reuse decode timing storage and consumed D3D11 events ([86d20ca6](https://github.com/RamazanKara/Rubylight/commit/86d20ca652ef950198cacb4bfd289f3e0507d963))
+- Preserve the renderer of a stalled shared PyroWave decoder ([a27cf731](https://github.com/RamazanKara/Rubylight/commit/a27cf731d4bd1838176093eb45c4a75c298cde9e))
+- Keep explicit SDR pictures out of PQ conversion during HDR startup ([c1569006](https://github.com/RamazanKara/Rubylight/commit/c156900686c2068d0833d9cd552de5d8f6430c53))
+- Keep each click with the guest or item the player chose ([da9c43d8](https://github.com/RamazanKara/Rubylight/commit/da9c43d85abb44dca4939c16f84dce1cd3746f08))
+- Queue guest decisions in order and retire expired prompts ([70274d77](https://github.com/RamazanKara/Rubylight/commit/70274d7702fca1677416221f7660ca2175ce8724))
+- Handle Guide and join requests on both split-screen PCs ([4063538d](https://github.com/RamazanKara/Rubylight/commit/4063538d1477ade81a57982f0662bea1111b8619))
+- Ask the PC for its banner before using cached fallback art ([ba158ba5](https://github.com/RamazanKara/Rubylight/commit/ba158ba580402377436977dd7563b768ea0b2286))
+- A slow finger moves the pointer and scrolls ([a6ca096e](https://github.com/RamazanKara/Rubylight/commit/a6ca096e285c4c3b422fb628c4503f14ff5bd509))
+- Space out checks for held buttons on idle controllers ([37efc36e](https://github.com/RamazanKara/Rubylight/commit/37efc36ec32dcaa3258d187298418178629b8041))
+- Keep refused controllers out of mouse and shortcut input ([11ad4e3e](https://github.com/RamazanKara/Rubylight/commit/11ad4e3edb89d20deaab206c0ce653b71062dedd))
+- Time the PC command cooldown from submission ([95e8d05c](https://github.com/RamazanKara/Rubylight/commit/95e8d05c6b3cb6ab60c9394d40199c51a22f9a4a))
+- Preserve settings and recover profiles individually ([01d7ca45](https://github.com/RamazanKara/Rubylight/commit/01d7ca45a10989259a59e7aa6970367205f29b1d))
+- Move playback cleanly and probe the selected receiver ([baac6517](https://github.com/RamazanKara/Rubylight/commit/baac65172b48d007c4c7495f69f3ea35603accc5))
+- One stroke, with its first pressure ([aa3bff83](https://github.com/RamazanKara/Rubylight/commit/aa3bff8319df76c984de475241a86c28ed11a0cb))
+- A failed claim is tried again, not reported as ready ([bee50fd2](https://github.com/RamazanKara/Rubylight/commit/bee50fd2a18ecc74f67bca30f6a88aec4dd8c9fa))
+- A monitor that left ends the second stream ([45462968](https://github.com/RamazanKara/Rubylight/commit/454629685368c5c341e7555e8836ec081f4dceae))
+- Hide endpoints until all interfaces are claimed ([51c18962](https://github.com/RamazanKara/Rubylight/commit/51c18962148256ebb01ddc0b01d95961e49b5466))
+- Remember both monitors before starting the companion ([0b4e0f6b](https://github.com/RamazanKara/Rubylight/commit/0b4e0f6bc153d9e11860f56dae338a3fd54b7845))
+- Offer Reset for custom Recommended values ([cae4dbca](https://github.com/RamazanKara/Rubylight/commit/cae4dbcac8b3c6b01f0a7a3ac2011c089185e331))
+- Poll controllers for the settings of each playing stream ([283ca67c](https://github.com/RamazanKara/Rubylight/commit/283ca67cfaad3a06439c95ea3c28283f285145b3))
+- Hide Home Wi-Fi rules where network names are unavailable ([06bdcf13](https://github.com/RamazanKara/Rubylight/commit/06bdcf13ab5f8068e1b6c97cfae90db4bba618f7))
+- Keep the measured HEVC predicted reference set length ([7657f883](https://github.com/RamazanKara/Rubylight/commit/7657f883cf5923a39e6c120e68b589a50a8c9176))
+- Honor the decoder and texture alignment requirements ([b9170f2c](https://github.com/RamazanKara/Rubylight/commit/b9170f2c50ca86c5408fafce3022093fd80d46be))
+- Apply saved profiles to direct Steam Controller reports ([65ed2486](https://github.com/RamazanKara/Rubylight/commit/65ed248624e59523515593a61c7339c56357b3de))
+- Boost brightness only after HDR reaches the display ([de958a4e](https://github.com/RamazanKara/Rubylight/commit/de958a4ee8365331baf2c700d72fb66d338f92a6))
+- Mark join requests announced when the stream takes them ([97e32316](https://github.com/RamazanKara/Rubylight/commit/97e32316dfcaee8e51993282d940c814370117db))
+- Keep the window lock through slow saves ([fa16b847](https://github.com/RamazanKara/Rubylight/commit/fa16b847e52a9b99c2fc4b8ccc2f835c5b93a352))
+- Look for repeats after the game slows down ([0190ea88](https://github.com/RamazanKara/Rubylight/commit/0190ea88d6df802fe166ba6fae2151f0442af38b))
+- Keep matching motion across repeated tiles on Direct3D 12 ([a54648ae](https://github.com/RamazanKara/Rubylight/commit/a54648ae91cc6e694831a220b24aaaf6f995fd41))
+- Honor a repeated local copy while preparing an image ([7b51cb49](https://github.com/RamazanKara/Rubylight/commit/7b51cb49e1a55a45e7e907e42d4863ee80ff34c4))
+- Recover profiles with multiple unreadable options ([920a1d04](https://github.com/RamazanKara/Rubylight/commit/920a1d041419c92900f4596310ab6d201ace4629))
+- The pointer moves evenly over a still desktop with VRR on Windows too ([42f83b98](https://github.com/RamazanKara/Rubylight/commit/42f83b98da0ee5d844f5cbb159bf82071ba3286c))
+
+**Linux and Steam Deck**
+
+- A Steam Deck back grip presses one button, not two ([08176404](https://github.com/RamazanKara/Rubylight/commit/081764044883719b92caa71eca36eff58aa3b800))
+- The pointer moves evenly over a still desktop with VRR on Linux ([cd420ebd](https://github.com/RamazanKara/Rubylight/commit/cd420ebd1efcf9e61ed507454b633c3f72193e7e))
+- Two quick taps on a Steam Deck back grip are two in the game ([a111a204](https://github.com/RamazanKara/Rubylight/commit/a111a204db0b97d573cac5cd793a1df246ac91ce))
+- Back off and rediscover a failed Steam Deck reader ([c5119129](https://github.com/RamazanKara/Rubylight/commit/c51191294f4e7de59027e96a4e5cf7d59a7d02ad))
+- Search for the Deck sensor outside the picture loop ([a74c7f1d](https://github.com/RamazanKara/Rubylight/commit/a74c7f1d574f8c7c2ef6e2a9cfa5014199cf4e5f))
+- Keep polling after a failed wake status request ([ba2d348e](https://github.com/RamazanKara/Rubylight/commit/ba2d348e7f3e405652ff3312401f8744a6293d0e))
+- Keep Steam shortcut results and cached IDs in sync ([d9ef6ba9](https://github.com/RamazanKara/Rubylight/commit/d9ef6ba9aaaa602f9fafcfdcf45461c7c74346e2))
+- Select VA-API fallback libraries individually ([a1d043a3](https://github.com/RamazanKara/Rubylight/commit/a1d043a37bfae6d3c9a7d89358c9c78eda1bb3f2))
+- Release cover data after each read ([6644d9c0](https://github.com/RamazanKara/Rubylight/commit/6644d9c099711f09398924314a5c192e09405f6f))
+- Skip reading ordinary covers when listing games for Decky ([730c6bb1](https://github.com/RamazanKara/Rubylight/commit/730c6bb1024b7a914a76ce44c54963b8915894e1))
+- Use the live classic cover version in Decky ([f2646ce8](https://github.com/RamazanKara/Rubylight/commit/f2646ce8dac9db4f8a0cff7eb511690a8b5c9950))
+- Wait only for displayable HEVC pictures ([49d7beca](https://github.com/RamazanKara/Rubylight/commit/49d7beca9e8ca5112de53c9b8aee3d3cd1bc3dae))
+- Honor Steam Deck mappings for direct grip and trackpad presses ([e3c24249](https://github.com/RamazanKara/Rubylight/commit/e3c24249411b87697db049d75553e7fd99f8456c))
+- A stream as fast as the screen no longer queues on a Wayland desktop ([d9460406](https://github.com/RamazanKara/Rubylight/commit/d9460406499e3bfe6c30ff7a75084ec648bb74e7))
+- Pictures run into a VRR screen's own refresh less often on a Wayland desktop ([9a37416b](https://github.com/RamazanKara/Rubylight/commit/9a37416bf2d720f98aebc1d506446b6b59b2bddd))
+- A game's start lets no second picture on its way on a Wayland desktop ([93d1fc37](https://github.com/RamazanKara/Rubylight/commit/93d1fc37dd8f6dfdcc363a8683e454f23acdde97))
+
+**Mac, iPhone, iPad and Apple TV**
+
+- Frame generation on Apple devices reads every picture filtered ([50c06716](https://github.com/RamazanKara/Rubylight/commit/50c0671674184b1128cb7d3ea021ec05b8d2e4f7))
+- VideoToolbox's motion search answers to the pixel, for the chip's own only ([ef3e3904](https://github.com/RamazanKara/Rubylight/commit/ef3e3904a4d098063aaf80cfde71855d98579caa))
+- Frame generation goes on when VideoToolbox never answers ([1a6b2dc4](https://github.com/RamazanKara/Rubylight/commit/1a6b2dc4f0a08197412d29afc7aff98b63d53cbc))
+- Publish direct VideoToolbox callbacks in forward order ([965ac745](https://github.com/RamazanKara/Rubylight/commit/965ac7451b6b656ce56b64982c0d2d6166031f9b))
+- Upload software Main10 pictures after a Metal decoder fallback ([0e6d9b9f](https://github.com/RamazanKara/Rubylight/commit/0e6d9b9fd68f9c1212c714c616936854b1fe4db8))
+- Own queued SDL text and expire it on interruption ([65beba1c](https://github.com/RamazanKara/Rubylight/commit/65beba1c81e7f1eb5760308b2ac90cf5d3c56716))
+- The pointer turns with a flipped picture ([47596b89](https://github.com/RamazanKara/Rubylight/commit/47596b89256ec6dfeff626456d49e07dd9f261d8))
+- Full brightness only while the picture is HDR ([371e4f66](https://github.com/RamazanKara/Rubylight/commit/371e4f66f34de51797d82789ad12d9f946ad0528))
+- Keep the picture at the top beside the cutouts ([b97e5557](https://github.com/RamazanKara/Rubylight/commit/b97e55579bb6aacb9a0b3f3ce24e067a42830a3f))
+- Forget Pencil double-taps between streams ([f062433b](https://github.com/RamazanKara/Rubylight/commit/f062433b4ae30da06bf7d66752d8098accdabea0))
+- Hide unavailable AI troubleshooting in Settings ([ac2a8f39](https://github.com/RamazanKara/Rubylight/commit/ac2a8f39e9586c2925030e4793c304cfec524c91))
+- Keep a deferred suspension until input is released ([6cc01afd](https://github.com/RamazanKara/Rubylight/commit/6cc01afd32ae4650c1ccfbd3fd8eb3cc2be1c593))
+- Retry a refused audio activation after an interruption ([6a63533d](https://github.com/RamazanKara/Rubylight/commit/6a63533dca80d3610e0d43d2b3fa06451cd8fd2b))
+- Translate the Apple TV remote’s Select hint ([f4103520](https://github.com/RamazanKara/Rubylight/commit/f410352031d0abe56633f8d60723d8d1724a8c6b))
+- Report Metal’s actual search size and select block medians directly ([0a6bfa30](https://github.com/RamazanKara/Rubylight/commit/0a6bfa30afa7895fa14e1408cdfa643c9bcd5997))
+- Count Metal search time when the next picture arrives ([8815ff4d](https://github.com/RamazanKara/Rubylight/commit/8815ff4d3aea568ae8d2d36b563912497e22ad3c))
+- Require OS 26 for VideoToolbox motion estimation ([376d7fb7](https://github.com/RamazanKara/Rubylight/commit/376d7fb7676e655af37ecb36d600e2e4cefb37e6))
+
+**LG TVs**
+
+- Start on TVs whose GPU only has OpenGL ES 2.0 ([#466](https://github.com/RamazanKara/nightjar/issues/466)) ([0e144df2](https://github.com/RamazanKara/Rubylight/commit/0e144df2c4ed1286074a4990daab008d32cb4e55))
+- Release LG TV shortcuts even after the modifier is up ([51a9f347](https://github.com/RamazanKara/Rubylight/commit/51a9f347fb2e34b680948067ffb8300a65bbbac2))
+- Combine controller input per player and honor Controllers Off on LG TVs ([a28e9b19](https://github.com/RamazanKara/Rubylight/commit/a28e9b198b47da4642882488ba318a8d78c1d1f1))
+- Follow the legacy picture and respect manual keyboard ownership ([3faf7a06](https://github.com/RamazanKara/Rubylight/commit/3faf7a06a65ed5253c631cc5d929a4080cb3952d))
+- Leave unavailable network rules out of Profiles ([9026555f](https://github.com/RamazanKara/Rubylight/commit/9026555fafc99144f7361f1a6775f92291de227d))
+- Measure frame loss over the whole sample ([092526ab](https://github.com/RamazanKara/Rubylight/commit/092526ab9a4af3ad0ac64e00359df78219d7dc05))
+- Suspend controller navigation and animation when leaving the app ([a0b5f8b5](https://github.com/RamazanKara/Rubylight/commit/a0b5f8b5b5b6f97575951d983f4d1ff2010c8ef7))
+- Share the first library request after pairing ([c78f39cd](https://github.com/RamazanKara/Rubylight/commit/c78f39cdcef29946d77a811082ba4f62831995dc))
+- Announce shared controllers without a mutable registry borrow ([d1be5d9c](https://github.com/RamazanKara/Rubylight/commit/d1be5d9c9367941f76146048b25ec878a5ed35f9))
+
+**Several platforms**
+
+- A screen that shows pictures twice no longer fills its queue while drops are paused ([f977dc90](https://github.com/RamazanKara/Rubylight/commit/f977dc909f3959972ea806f91872adac1aa4b4c4))
+- A wait that falls by more than one drop gives back moved by itself ([81308be0](https://github.com/RamazanKara/Rubylight/commit/81308be0b047fcf3d222c216697a6e4830a402c3))
+- Split screen finds titles spelled with full stops ([d0023a5a](https://github.com/RamazanKara/Rubylight/commit/d0023a5a99192a800db05e3a5742158f392cadb0))
+- Ctrl+Alt+Del is not offered where it logs out ([a7a3aac9](https://github.com/RamazanKara/Rubylight/commit/a7a3aac9883f201b7f6255459e2019753c49e119))
+- A shortcut with only a PC's name asks which PC it means ([27609757](https://github.com/RamazanKara/Rubylight/commit/27609757f4b4f6cd6f51c43027f0d839408dea99))
+- A mouse move behind a waiting click stays behind it ([8871b2b5](https://github.com/RamazanKara/Rubylight/commit/8871b2b55794c218fa30b091e1fbead3d3c808ac))
+- A direct move no longer overtakes the click it follows ([314b0b59](https://github.com/RamazanKara/Rubylight/commit/314b0b591e115756debb742280cd714a48198372))
+- A finger lifted during a network gap is lifted on the PC ([304600b4](https://github.com/RamazanKara/Rubylight/commit/304600b445dbb0d6b50e9511cb7623cc8dfcc620))
+- A controller that joins in a network gap stays connected ([aaa38c7a](https://github.com/RamazanKara/Rubylight/commit/aaa38c7afadb11fbe19eb76b5c479921b3031c7f))
+- Two quick taps on the touchpad are two clicks, not three ([37a7cdd6](https://github.com/RamazanKara/Rubylight/commit/37a7cdd60136bd3e6ab93b4effd7deae45816345))
+- The automatic bitrate waits longer after each failure at the top ([34f65ade](https://github.com/RamazanKara/Rubylight/commit/34f65ade37ba817c38fe27db8dbb8430790bebb9))
+- The mobile data limit holds for bitrates set during a stream ([2768c82e](https://github.com/RamazanKara/Rubylight/commit/2768c82e057a5a1f3be6790e090281afee59da00))
+- Preserve every drag boundary in longer input backlogs ([a8e2ab8a](https://github.com/RamazanKara/Rubylight/commit/a8e2ab8a28092428eae4fa09e2611183d398e05a))
+- Bound controller touch recovery across long network gaps ([ca17309b](https://github.com/RamazanKara/Rubylight/commit/ca17309b8330030bbc5c1c00a8cf6c79622539c2))
+- Stop gyro turns when opening the controls ([5ecc0e2f](https://github.com/RamazanKara/Rubylight/commit/5ecc0e2fd6cb258d99a5d2fa081c4894583babf7))
+- Restore controller lights after a game sets them ([f8a91d7f](https://github.com/RamazanKara/Rubylight/commit/f8a91d7fc4d7f6b6261f3c9b296b5accbf4cb24d))
+- A folder is not called empty while more pages follow ([0dce938e](https://github.com/RamazanKara/Rubylight/commit/0dce938e8a2fff6cb1fd1d2ce5f0b3f607a2cfab))
+- Keep the newest copy and distinguish updated files ([77114f3f](https://github.com/RamazanKara/Rubylight/commit/77114f3f2dc4638a351b15a146298ef0c282b704))
+- The keypad's Enter stays the keypad's ([d6baa31f](https://github.com/RamazanKara/Rubylight/commit/d6baa31fa0b3d284f37f199749f3b2d4b6fad654))
+- Let players test a controller without moving the menus ([0f9e9067](https://github.com/RamazanKara/Rubylight/commit/0f9e9067a9deefe3009d58e944d1005db1119ef1))
+- Keep the HTTPS launch peer for stream setup ([7e76796e](https://github.com/RamazanKara/Rubylight/commit/7e76796e2b715d9185fcc87a7633fd2f9fc9def9))
+- Release cancelled mDNS probes when forgetting a PC ([0cfa6cce](https://github.com/RamazanKara/Rubylight/commit/0cfa6ccea82250053fa9ebe8e80b8e165b4248c7))
+- Send to IPv6 targets even when IPv4 is disabled ([b7aaa899](https://github.com/RamazanKara/Rubylight/commit/b7aaa89985cae27f5ecbb8b230463c8ce0e4cb17))
+- Poll the live tunnel on the ports it opened ([0cd86e7a](https://github.com/RamazanKara/Rubylight/commit/0cd86e7a1854f877bed8e05ab62ac8841045fc86))
+- Let another relay try when no packet left the first ([913706b3](https://github.com/RamazanKara/Rubylight/commit/913706b3fc8a01c5e2f6049136418939e0e2d5da))
+- Say that the clocks differ when that stops play over the internet ([a516fb39](https://github.com/RamazanKara/Rubylight/commit/a516fb39831f603b86e02c3e15ace43231adec21))
+- Match translated stream controls in settings and hints ([d4db5418](https://github.com/RamazanKara/Rubylight/commit/d4db541825b01c478c48228a7cfb68d4fbad18f4))
+- PyroWave's automatic bitrate counts on the path to the PC, not on the port alone ([65a62125](https://github.com/RamazanKara/Rubylight/commit/65a621250e137d4bec66eeef7bd19ff69971464d))
+- Release persistent VRR hold near the display rate ([e919feb3](https://github.com/RamazanKara/Rubylight/commit/e919feb3ee55f9918e16f90b115f7eedb8a6e2d9))
+- Let Remote Input connect without a live video encoder ([485bca41](https://github.com/RamazanKara/Rubylight/commit/485bca41b6e264a895fe96d4967447103cbd717d))
+- Keep timing CSV text in a single column ([c2382cfd](https://github.com/RamazanKara/Rubylight/commit/c2382cfd3b617209cbe8a59a826e5d657e65862e))
+- Show the PyroWave fallback once per stream ([17987b0f](https://github.com/RamazanKara/Rubylight/commit/17987b0f9cfe4803d9d062f78d007e07208601d9))
+
+</details>
 
 ## New in 8.1.3
 

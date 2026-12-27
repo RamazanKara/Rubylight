@@ -12,7 +12,7 @@ pub(super) fn apply_pending_reconfigure(
     prepared: &Arc<crate::display_session::Ready>,
     stream: &mut butterpollo_media_policy::rtsp::Negotiated,
     resolution_cap: Option<(u32, u32)>,
-    switching: &mut Option<(butterpollo_media_policy::reconfigure::Mode, Instant)>,
+    recovery: &mut EncoderRecovery,
     rebuild_encoder: &mut bool,
 ) {
     let s = thread.s;
@@ -65,7 +65,7 @@ pub(super) fn apply_pending_reconfigure(
             );
             rebuild_congestion(s, stream, runtime_config);
             s.set_applied_mode(butterpollo_media_policy::reconfigure::Mode::applied(stream));
-            switching.get_or_insert((from, Instant::now()));
+            recovery.switch(from, Instant::now());
             *rebuild_encoder = true;
         }
     }
@@ -386,7 +386,6 @@ pub(super) fn rebuild_encoder_now(
     latest: &Source,
     stream: &mut butterpollo_media_policy::rtsp::Negotiated,
     resolution_cap: Option<(u32, u32)>,
-    switching: &mut Option<(butterpollo_media_policy::reconfigure::Mode, Instant)>,
     recovery: &mut EncoderRecovery,
     counted_failures: &mut CountedFailures,
     compute_demotion: &mut ComputeDemotion,
@@ -409,6 +408,19 @@ pub(super) fn rebuild_encoder_now(
         },
         Instant::now(),
     ) {
+        return Ok(RebuildOutcome::Continue);
+    }
+    if let Some((from, error)) = recovery.switch_failed() {
+        rollback_mode_switch(
+            thread,
+            runtime_config,
+            prepared,
+            stream,
+            resolution_cap,
+            from,
+            &error,
+            "reconfigure refused: no encoder returned a picture at this mode; keeping the previous one",
+        );
         return Ok(RebuildOutcome::Continue);
     }
     let fell_back_from_compute = recovery.take_compute_fell_back()
@@ -517,7 +529,7 @@ pub(super) fn rebuild_encoder_now(
             }
             // The encoder cannot make the size or rate the client
             // asked for: the stream goes back to the mode it had.
-            if let Some((from, _)) = switching.take() {
+            if let Some(from) = recovery.switch_refused() {
                 rollback_mode_switch(
                     thread,
                     runtime_config,

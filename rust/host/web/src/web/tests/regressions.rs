@@ -602,3 +602,26 @@ async fn ai_troubleshooting_is_for_a_signed_in_console_only() {
     let response = console_request(&f, "POST", ROUTE, &headers, Some(allow)).await;
     assert_eq!(response.status(), StatusCode::CONFLICT, "nobody asked");
 }
+
+/// The console tells an outdated editor's save from any other refusal by the status and `reason`.
+#[tokio::test]
+async fn an_outdated_save_of_a_game_is_a_conflict() {
+    let f = Fixture::new();
+    signed_up(&f);
+    let session = log_in(&f).await;
+    let cookie = format!(
+        "__Host-apollo_session={}",
+        session["access_token"].as_str().unwrap()
+    );
+    let csrf = session["csrf_token"].as_str().unwrap().to_owned();
+    let response = console_request(
+        &f,
+        "POST",
+        "/api/apps",
+        &[("Cookie", cookie.as_str()), ("X-CSRF-Token", csrf.as_str())],
+        Some(json!({"name": "Gone", "uuid": "gone", "expected-revision": "old"})),
+    )
+    .await;
+    let body = value(response, StatusCode::CONFLICT).await;
+    assert_eq!(body["reason"], "deleted");
+}

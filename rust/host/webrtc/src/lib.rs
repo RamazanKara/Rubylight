@@ -129,8 +129,8 @@ impl WebRtcWebService for WebRtcRuntime {
         status
     }
 
-    fn guests_room_options(&self, h: &Shared) -> Value {
-        guests::room::capabilities_json(h)
+    fn guests_room_options(&self, h: &Shared, username: Option<&str>) -> Value {
+        guests::room::capabilities_json(h, username)
     }
 
     fn guests_start_room(

@@ -2,7 +2,7 @@
 use super::inspect::{creation_time, environment, pidfd, pids, signal, stat, wait_fd};
 use anyhow::{Context, Result, ensure};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     io::{Read, Seek, Write},
     os::{
@@ -50,6 +50,7 @@ pub struct Group {
     pub(super) marker: String,
     pub(super) leader: Option<(u32, Arc<OwnedFd>)>,
     pub(super) cgroup: Option<PathBuf>,
+    children: Arc<Mutex<BTreeMap<u32, OwnedFd>>>,
     since: u64,
 }
 
@@ -170,8 +171,7 @@ impl Group {
 
     /// Whether `pid` is the command's, or None while it shows no environment.
     fn look(&self, pid: u32) -> Option<bool> {
-        // A launcher may discard its environment entirely. The original pidfd still identifies
-        // that one process.
+        // A launcher may discard its environment entirely.
         if self
             .leader
             .as_ref()
@@ -179,9 +179,34 @@ impl Group {
         {
             return Some(true);
         }
-        environment(pid)
+        let marked = environment(pid)
             .filter(|raw| !raw.is_empty())
-            .map(|raw| has_marker(&raw, &self.marker))
+            .map(|raw| has_marker(&raw, &self.marker));
+        if marked == Some(true) {
+            return marked;
+        }
+        let Some((id, leader)) = &self.leader else {
+            return marked;
+        };
+        // Keep a pin for an unmarked child: signalling its parent first may
+        // otherwise make the session unverifiable halfway through shutdown.
+        let mut children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
+        if children.get(&pid).is_some_and(super::inspect::alive) {
+            return Some(true);
+        }
+        // SAFETY: getsid only reads a process's session. Recheck after pinning
+        // and verify the original leader last, before trusting the session id.
+        let belongs = || unsafe { libc::getsid(pid as i32) } == *id as i32;
+        if belongs()
+            && let Ok(handle) = pidfd(pid)
+            && belongs()
+            && super::inspect::alive(leader)
+        {
+            children.retain(|_, fd| super::inspect::alive(fd));
+            children.insert(pid, handle);
+            return Some(true);
+        }
+        marked
     }
 }
 
@@ -209,6 +234,9 @@ fn ours(pid: u32) -> bool {
     i32::try_from(pid).is_ok_and(|pid| pid > 0 && unsafe { libc::kill(pid, 0) } == 0)
 }
 
+// The lease has no app settings. Allow the normal exit_timeout default before forcing a stop.
+const CRASH_GRACE: Duration = Duration::from_secs(10);
+
 impl Job {
     /// `grouped`: the command joins a cgroup of its own where the host can make one. One started
     /// in a systemd scope is found by its marker instead.
@@ -231,6 +259,7 @@ impl Job {
             group: Group {
                 marker,
                 leader: None,
+                children: Default::default(),
                 cgroup,
                 // /proc rounds the process start down to a clock tick. Leave one second.
                 since: super::inspect::now().saturating_sub(10_000_000),
@@ -242,6 +271,10 @@ impl Job {
     /// A crashed host can leave Steam running in an unreachable private compositor.
     /// Retire only that exact job on the next launch. Never stop a desktop client by name.
     pub fn gamescope() -> Result<Self> {
+        Self::gamescope_at(&crate::runtime_dir()?.join("gamescope-owner"))
+    }
+
+    fn gamescope_at(lease: &Path) -> Result<Self> {
         let mut file = File::options()
             .read(true)
             .write(true)
@@ -249,7 +282,7 @@ impl Job {
             .truncate(false)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(crate::runtime_dir()?.join("gamescope-owner"))?;
+            .open(lease)?;
         let meta = file.metadata()?;
         ensure!(
             meta.is_file() && meta.nlink() == 1,
@@ -272,16 +305,14 @@ impl Job {
                 group: Group {
                     marker: prior,
                     leader: None,
+                    children: Default::default(),
                     cgroup,
                     since: started,
                 },
                 compositor: None,
             };
-            if old.signal(libc::SIGTERM) {
-                tracing::warn!("closing the private gamescope left by a previous host");
-            }
             ensure!(
-                old.wait_empty(Duration::from_secs(5)),
+                old.retire(CRASH_GRACE),
                 "The previous gamescope session has not stopped"
             );
         }
@@ -291,6 +322,18 @@ impl Job {
         file.write_all(job.group.marker.as_bytes())?;
         job.compositor = Some(file);
         Ok(job)
+    }
+    /// Give the previous session time to save before forcing a stuck launcher to exit.
+    fn retire(&self, grace: Duration) -> bool {
+        if self.signal(libc::SIGTERM) {
+            tracing::warn!("closing the private gamescope left by a previous host");
+        }
+        if self.wait_empty(grace) {
+            return true;
+        }
+        tracing::warn!("a program of the previous host's gamescope did not close; ending it");
+        self.kill();
+        self.wait_empty(Duration::from_secs(5))
     }
     /// The file a child writes its own id to before it becomes the program.
     pub fn procs_file(&mut self) -> Option<File> {
@@ -403,6 +446,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn crash_recovery_allows_the_default_time_to_save() {
+        assert_eq!(CRASH_GRACE, Duration::from_secs(10));
+    }
+
+    #[test]
+    fn relaunch_waits_for_a_game_saving_past_five_seconds() {
+        let directory = tempfile::tempdir().unwrap();
+        let lease = directory.path().join("gamescope-owner");
+        let started = super::super::inspect::now().saturating_sub(10_000_000);
+        let marker = format!("gamescope-{}.{started:x}.{}", u32::MAX, std::process::id());
+        std::fs::write(&lease, &marker).unwrap();
+        let mut game = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                "trap 'exec sleep 6' TERM; echo; while :; do sleep 0.1; done",
+            ])
+            .env(MARKER, marker)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        game.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
+        let relaunched = Job::gamescope_at(&lease);
+        let status = game.try_wait().unwrap();
+        if status.is_none() {
+            let _ = game.kill();
+            game.wait().unwrap();
+        }
+        let _owner = relaunched.unwrap();
+        assert!(status.is_some_and(|exit| exit.success()));
+    }
+
+    #[test]
     fn the_marker_is_found_whole_and_while_a_shell_reads_it() {
         for (raw, found) in [
             (&b"A=1\0RUBYLIGHT_JOB=7.a.1\0B=2\0"[..], true),
@@ -417,5 +492,41 @@ mod tests {
         ] {
             assert_eq!(has_marker(raw, "7.a.1"), found, "{:?}", raw.escape_ascii());
         }
+    }
+
+    /// A host that crashed left a launcher that ignores the request to close.
+    #[test]
+    fn what_a_crashed_host_left_is_ended_even_when_it_ignores_the_request() {
+        let marker = format!("gamescope-test.{}", std::process::id());
+        let start = |marker: &str| {
+            let mut child = std::process::Command::new("/bin/sh")
+                .args(["-c", "trap '' TERM; echo; while :; do sleep 0.1; done"])
+                .env(MARKER, marker)
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            // It ignores the signal from here on.
+            let mut ready = [0];
+            let mut output = child.stdout.take().unwrap();
+            output.read_exact(&mut ready).unwrap();
+            (child, output)
+        };
+        let since = super::super::inspect::now().saturating_sub(10_000_000);
+        let ((mut left, _left), (mut other, _other)) = (start(&marker), start("somebody else's"));
+        let old = Job {
+            group: Group {
+                marker,
+                leader: None,
+                children: Default::default(),
+                cgroup: None,
+                since,
+            },
+            compositor: None,
+        };
+        assert!(old.retire(Duration::from_millis(200)));
+        assert!(!left.wait().unwrap().success());
+        assert!(other.try_wait().unwrap().is_none(), "not the host's");
+        other.kill().unwrap();
+        other.wait().unwrap();
     }
 }

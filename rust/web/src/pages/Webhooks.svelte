@@ -89,6 +89,7 @@
       });
       if (!alive) return;
       if (result.secret) secret = { url: target, value: result.secret };
+      else if (secret?.url === editing) secret = { ...secret, url: target };
       notify(editing ? 'Webhook saved.' : 'Webhook added.', 'ok');
       editing = null;
       await load();
@@ -133,6 +134,7 @@
     try {
       await api.webhooks.remove(hook.url);
       if (!alive) return;
+      if (editing === hook.url) editing = null;
       if (secret?.url === hook.url) secret = null;
       notify('Webhook deleted.', 'ok');
       await load();
@@ -174,7 +176,7 @@
   onMount(load);
 </script>
 
-{#snippet add()}<Button variant="primary" icon="plus" onclick={() => edit(null)}>Add a webhook</Button>{/snippet}
+{#snippet add()}<Button variant="primary" icon="plus" disabled={busy} onclick={() => edit(null)}>Add a webhook</Button>{/snippet}
 
 <div class="page">
   <PageHeader
@@ -237,9 +239,9 @@
       <Panel title={editing ? 'Edit webhook' : 'Add a webhook'}>
         <form class="form" onsubmit={save}>
           <Field label="URL" id="{uid}-url" hint="http:// or https://. A token in the path or query stays out of the host log.">
-            <input id="{uid}-url" class="input mono" type="url" required autocomplete="off" spellcheck="false" bind:value={url} />
+            <input id="{uid}-url" class="input mono" type="url" disabled={busy} required autocomplete="off" spellcheck="false" bind:value={url} />
           </Field>
-          <fieldset>
+          <fieldset disabled={busy}>
             <legend>Events</legend>
             {#each list.events as name (name)}
               <label class="event">
@@ -250,7 +252,7 @@
           </fieldset>
           <div class="row">
             <Button type="submit" variant="primary" {busy} disabled={!url.trim() || events.length === 0}>{editing ? 'Save' : 'Add webhook'}</Button>
-            <Button onclick={() => (editing = null)}>Cancel</Button>
+            <Button disabled={busy} onclick={() => (editing = null)}>Cancel</Button>
           </div>
           {#if !url.trim() || events.length === 0}
             <p class="muted hint" role="status">

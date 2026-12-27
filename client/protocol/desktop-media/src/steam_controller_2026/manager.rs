@@ -10,7 +10,9 @@ use nightjar_core::input::InputQueue;
 use nightjar_policy::sc26_hid::{self, AttributesBuilder, InputReport, TrackpadTracker};
 use sdl3_sys::everything::*;
 
-use crate::gamepad_types::{BUTTON_MAP, CTYPE_PS, CTYPE_UNKNOWN, MAX_PADS, Mapping, PadSettings};
+use crate::gamepad_types::{
+    BUTTON_MAP, CTYPE_PS, CTYPE_UNKNOWN, MAX_PADS, Mapping, PadSettings, Report,
+};
 use crate::pads_view::{PadBrand, PadEntry};
 use crate::usb_arbitration::{self, PadIdentity, Registry};
 
@@ -18,12 +20,12 @@ use crate::usb_arbitration::{self, PadIdentity, Registry};
 use super::backend::LinuxHidrawBackend;
 #[cfg(not(target_os = "linux"))]
 use super::backend::SdlHidBackend;
-use super::controller::Sc26Drained;
+use super::controller::{Sc26Drained, mapped_arrival_spec};
 use super::hid::{HidBackend, OpenFailureTracker};
 use super::worker::{Sc26Waker, Sc26Worker, WorkerCmd, WorkerEvent, WorkerReport};
 use super::{
-    BLE_KEEPALIVE_INTERVAL, RESCAN_INTERVAL, Sc26ChordState, Sc26Controller, Sc26Play,
-    UNASSIGNED_SLOT, sc26_joystick_id, synth_removed_event,
+    BLE_KEEPALIVE_INTERVAL, RESCAN_INTERVAL, Sc26ChordState, Sc26Controller, UNASSIGNED_SLOT,
+    sc26_joystick_id, synth_removed_event,
 };
 
 pub(super) enum Sc26Driver {
@@ -489,9 +491,12 @@ impl Sc26Manager {
                     return None;
                 }
                 *listed |= 1 << sent;
-                let play = Sc26Play::new(mapping(&c.key()), PadSettings::from(settings));
-                let (kind, caps, supported_buttons, _) =
-                    play.arrival_spec(forced_ctype, settings.controller_motion);
+                let (kind, caps, supported_buttons) = mapped_arrival_spec(
+                    &mapping(&c.key()),
+                    PadSettings::from(settings),
+                    forced_ctype,
+                    settings.controller_motion,
+                );
                 Some(format!("{sent}:{kind}:{caps}:{supported_buttons}"))
             })
             .collect()
@@ -551,7 +556,7 @@ impl Sc26Manager {
         let forced_ctype = self.forced_ctype;
         for c in &mut self.controllers {
             if c.linked && !c.refused {
-                c.announce(active_mask, motion, forced_ctype, queue);
+                c.announce(Some(active_mask), motion, forced_ctype, queue);
             }
         }
     }
@@ -560,7 +565,12 @@ impl Sc26Manager {
         let forced_ctype = self.forced_ctype;
         for c in &mut self.controllers {
             if c.linked && !c.announced && !c.refused {
-                c.announce(active_mask, motion, forced_ctype, queue);
+                c.announce(
+                    (!self.one_player).then_some(active_mask),
+                    motion,
+                    forced_ctype,
+                    queue,
+                );
             }
         }
     }
@@ -619,6 +629,23 @@ impl Sc26Manager {
         }
     }
 
+    pub(crate) fn combined(&self, sdl: Report) -> Report {
+        self.controllers
+            .iter()
+            .filter(|c| c.linked && !c.refused && c.announced)
+            .fold(sdl, |all, c| all.with(c.chord.sent))
+    }
+
+    pub(crate) fn share_report(&mut self, index: u8, report: Report, sdl: Report) -> Report {
+        if !self.one_player {
+            return report;
+        }
+        if let Some(c) = self.find_by_index_mut(index) {
+            c.chord.sent = report;
+        }
+        self.combined(sdl)
+    }
+
     /// Sends a controller's current state with an explicit Moonlight button mask (e.g. releasing
     /// a short Guide tap after `GUIDE_TAP`).
     pub(crate) fn send_buttons_override(
@@ -627,6 +654,7 @@ impl Sc26Manager {
         active_mask: u16,
         motion: bool,
         buttons_override: u32,
+        sdl: Report,
         queue: &mut InputQueue,
     ) {
         let forced_ctype = self.forced_ctype;
@@ -636,22 +664,33 @@ impl Sc26Manager {
         if c.refused || !c.announced {
             return;
         }
-        let play = c.play.clone().unwrap_or_default();
-        let (kind, caps, _, physical) = play.arrival_spec(forced_ctype, motion);
-        let sent = play.apply(InputReport {
-            buttons: buttons_override & !c.suppressed_pad_clicks & physical,
-            ..c.last_input
-        });
-        let identity = queue.controller_identity();
-        let buttons = sc26_hid::filter_button_flags(kind, caps, sent.buttons, identity);
-        let _ = queue.send_controller(
-            u16::from(c.sent_as),
-            active_mask,
+        let (kind, caps, allowed_buttons) = c.arrival_spec(forced_ctype, motion);
+        let mut input = c.last_input;
+        input.buttons = buttons_override & !c.suppressed_pad_clicks;
+        c.map_input(&mut input);
+        let buttons = sc26_hid::filter_button_flags(
+            kind,
+            caps,
+            input.buttons & allowed_buttons,
+            queue.controller_identity(),
+        );
+        let slot = c.sent_as;
+        let report = Report {
             buttons,
-            sent.left_trigger,
-            sent.right_trigger,
-            sent.left_stick,
-            sent.right_stick,
+            lt: input.left_trigger,
+            rt: input.right_trigger,
+            ls: input.left_stick,
+            rs: input.right_stick,
+        };
+        let report = self.share_report(index, report, sdl);
+        let _ = queue.send_controller(
+            u16::from(slot),
+            active_mask,
+            report.buttons,
+            report.lt,
+            report.rt,
+            report.ls,
+            report.rs,
         );
     }
 
@@ -661,6 +700,7 @@ impl Sc26Manager {
         self.forced_ctype = CTYPE_UNKNOWN;
         for c in &mut self.controllers {
             c.announced = false;
+            c.chord.sent = Report::default();
             c.needs_probe = c.linked;
             c.accel_rate_hz = 0;
             c.gyro_rate_hz = 0;

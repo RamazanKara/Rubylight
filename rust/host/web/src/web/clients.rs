@@ -79,13 +79,17 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
                 .collect();
             // Sleep/Hibernate PC are the PC's: the console shows why Sleep is unavailable
             // and still exposes the allow_sleep grant whenever Hibernate is available.
-            json!({
+            let (sleep, hibernate) = h.power.availability();
+            let mut reply = json!({
                 "status": true,
-                "clients": clients,
-                "named_certs": clients,
-                "sleep_unavailable": h.power.unavailable(),
-                "hibernate_unavailable": h.power.hibernate_unavailable(),
-            })
+                "sleep_unavailable": sleep,
+                "hibernate_unavailable": hibernate,
+            });
+            reply["clients"] = Value::Array(clients);
+            if data["compact"] != true {
+                reply["named_certs"] = reply["clients"].clone();
+            }
+            reply
         }
         ("POST", "/api/clients/unpair") => {
             h.unpair_with_network_history(Some(text("uuid")))?;

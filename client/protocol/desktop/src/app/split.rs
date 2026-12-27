@@ -196,6 +196,11 @@ impl SplitScreen {
         self.other.is_some() && self.starting.is_none()
     }
 
+    pub(super) fn other_with_sdl_pads(&self) -> Option<&Streaming> {
+        self.other()
+            .filter(|_| self.both_play() && !self.other_pads.pads.is_empty())
+    }
+
     /// The other side's stream and its controllers, once it plays.
     pub(crate) fn other_with_pads(&mut self) -> Option<(&mut Streaming, &mut Gamepads)> {
         let (other, _) = self.other.as_mut()?;
@@ -289,6 +294,11 @@ fn stick_pushed(
     };
     let was = last.insert(axis, dir).unwrap_or(0);
     (dir != 0 && dir != was).then_some(dir)
+}
+
+/// Guide explicitly asks to switch sides. A join alone leaves an open panel or selector in place.
+fn other_takes_panel(guide: bool, join: bool, taken: bool) -> bool {
+    guide || (join && !taken)
 }
 
 /// The button that says yes: A, or B's place with "Swap A/B and X/Y" on, as in the launcher.
@@ -1176,6 +1186,7 @@ impl App {
         split.other = self.streaming.take();
         split.current = side;
         if let Some((s, _)) = split.other.as_mut() {
+            s.steps_aside();
             // Key releases follow the keyboard: nothing stays down on the PC it leaves.
             if goes_back {
                 s.split_let_go(None);
@@ -1344,10 +1355,7 @@ impl App {
         other.pump();
         other.tick_controller_mouse(other_pads);
         // As `stream_frame` does for its own: a held button or stick keeps them in use.
-        let background = self.launcher.settings.background_controllers;
-        if handheld::overlay::has_controllers()
-            || controllers_allowed_for(other, window, background)
-        {
+        if handheld::overlay::has_controllers() || controllers_allowed_for(other, window) {
             other.direct_motion.keep_pads_in_use(|| other_pads.held());
         }
         // Its statistics, drawn in its half by the side that presents.
@@ -1361,10 +1369,18 @@ impl App {
             other.toast = None;
             other.needs_redraw = true;
         }
-        // The other side's controller asked for the Control Center.
-        if other.menu_visible {
+        // Drain deferred Guide presses and join requests on both halves, just as stream_frame does.
+        let join = other.open_guide_menu(window, other_pads);
+        let taken = self.streaming.as_ref().is_some_and(|(s, _)| s.menu_visible) || split.selector;
+        if other_takes_panel(other.menu_visible, join.is_some(), taken) {
             self.split_open_panel_for_other();
+            if let Some(name) = join {
+                self.show_join_request(&name);
+            }
             return;
+        }
+        if let Some(name) = join {
+            other.show_toast(trf("{} wants to join your game", &[&name]));
         }
         if other.exit.is_some() {
             // It ends as the side that presents does (`finish_stream_exit`).
@@ -1444,7 +1460,9 @@ impl App {
         let Some((other, _)) = other.as_mut() else {
             return;
         };
-        other.toggle_menu(window, other_pads);
+        if other.menu_visible {
+            other.toggle_menu(window, other_pads);
+        }
         let open = self.streaming.as_ref().is_some_and(|(s, _)| s.menu_visible);
         if open {
             if self.split_show_side(asking)
@@ -1611,6 +1629,7 @@ impl App {
         // The side that no longer presents gives the pointer back and stops reading the keys.
         let window = self.window;
         if let Some((s, _)) = split.other.as_mut() {
+            s.steps_aside();
             s.set_capture(window, false);
             // The magnifier follows the side that presents (`StreamMagnifier::follow`).
             s.set_lens(None);
@@ -2743,6 +2762,21 @@ mod tests {
         assert_eq!(count(["self.split", " = None"]), 0);
     }
 
+    /// The stream that no longer presents gets no answer for its last present to wait for.
+    #[test]
+    fn a_side_that_steps_aside_is_told() {
+        let source = include_str!("split.rs").replace("\r\n", "\n");
+        let hand_over = ["split.other", " = "].concat();
+        let told = ["s.steps", "_aside();"].concat();
+        let mut count = 0;
+        for after in source.split(&hand_over).skip(1) {
+            let end = after.find("\n    }\n").expect("the function's end");
+            assert!(after[..end].contains(&told), "{}", &after[..80]);
+            count += 1;
+        }
+        assert_eq!(count, 2, "it left, and the sides were swapped");
+    }
+
     #[test]
     fn a_push_of_a_stick_counts_once_until_it_is_let_go() {
         let mut last = Default::default();
@@ -2758,6 +2792,16 @@ mod tests {
             Some(-1),
             "another axis"
         );
+    }
+
+    #[test]
+    fn the_other_sides_guide_takes_the_panel_but_a_join_waits_while_it_is_taken() {
+        for taken in [true, false] {
+            assert!(other_takes_panel(true, false, taken));
+            assert!(other_takes_panel(true, true, taken));
+            assert_eq!(other_takes_panel(false, true, taken), !taken);
+            assert!(!other_takes_panel(false, false, taken));
+        }
     }
 
     #[test]

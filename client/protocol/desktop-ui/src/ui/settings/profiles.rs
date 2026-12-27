@@ -115,13 +115,15 @@ impl Launcher {
             tr("Active profile"),
             tr("New profile"),
         ];
-        if !cfg!(target_os = "tvos") {
+        if !self.tv {
             labels.extend([
                 tr("Network choices"),
-                tr("Home Wi-Fi"),
                 tr("Other Wi-Fi"),
                 tr("Choose automatically"),
             ]);
+            if self.ssid_supported || !self.profiles.home_wifi.is_empty() {
+                labels.push(tr("Home Wi-Fi"));
+            }
             if self.profiles.screen.is_some() {
                 labels.push(tr("Profile for this screen"));
             }
@@ -176,7 +178,7 @@ impl Launcher {
                 let text_width = if room >= 240.0 { room } else { width };
                 ui.vertical(|ui| {
                     ui.set_width(text_width);
-                    let intro = self.profiles.entries.is_empty() && !cfg!(target_os = "tvos");
+                    let intro = self.profiles.entries.is_empty() && !self.tv;
                     if !intro && room >= 240.0 {
                         let height = ui
                             .painter()
@@ -248,8 +250,8 @@ impl Launcher {
             section(ui, "Saved profiles");
             dirty |= self.saved_profiles(ui, selected, returning, commands);
         }
-        // tvOS has a single screen and no SSID or mobile-data rules.
-        if !cfg!(target_os = "tvos") {
+        // Neither TV app reports a screen or network for automatic profile selection.
+        if !self.tv {
             if let Some(screen) = self
                 .profiles
                 .screen
@@ -445,6 +447,9 @@ impl Launcher {
                 ("home-profile", en("Home Wi-Fi"), &mut self.profiles.home),
                 ("wifi-profile", en("Other Wi-Fi"), &mut self.profiles.wifi),
             ] {
+                if id == "home-profile" && !self.ssid_supported {
+                    continue;
+                }
                 let before_rule = *selected;
                 profile_control(
                     ui,
@@ -471,6 +476,8 @@ impl Launcher {
         let mut dirty = false;
         let detail = if self.ssid_supported {
             en("Home Wi-Fi names stay on this device. Names are case-sensitive.")
+        } else if self.ios {
+            en("Wi-Fi name unavailable; using the other Wi-Fi profile.")
         } else {
             en(
                 "macOS restricts Wi-Fi network names (SSIDs) without Location Services permission, so Wi-Fi connections match Other Wi-Fi instead of Home Wi-Fi.",

@@ -884,9 +884,7 @@ fn poll_peer(
     if !already_injected || !p.inputs.is_empty() {
         follow_session(h, p, &s);
         // A peer that lost pointer ownership or keyboard-and-mouse permission lets go of what it holds.
-        if p.injector.is_some()
-            && let Some(kind) = h.device_guests.take_release(&s)
-        {
+        if let Some(kind) = h.device_guests.take_release(&s) {
             apply_guest_release(p, kind);
         }
         // What the pass above left: input of a peer whose injector or

@@ -482,6 +482,7 @@ pub enum Event {
     },
     /// Wide hero key art fetched from SteamGridDB cache or the host's hero asset endpoint.
     HeroArt {
+        retry: bool,
         id: u64,
         app: i32,
         version: String,
@@ -640,6 +641,8 @@ pub enum WorkstationEvent {
     },
     Viewers(Result<nightjar_core::http::native_api::workstation::Viewers, String>),
     Displays(Result<nightjar_core::http::native_api::workstation::Displays, String>),
+    /// The answer to the size this device asked for by itself.
+    ScreenMatched(Result<nightjar_core::http::native_api::workstation::Displays, ()>),
     Apps(Result<nightjar_core::http::native_api::workstation::Apps, String>),
     Manage(Result<nightjar_core::http::native_api::workstation::Manage, String>),
     Browser {
@@ -1426,14 +1429,12 @@ fn poll_through_the_path(
     polls: &PollCancel,
 ) -> Result<(String, (ServerInfo, InfoPath)), PathSilent> {
     let at = internet::punch_for_poll(&record.unique_id, reply, tried, Some(polls));
-    let address = at
-        .map_err(|words| PathSilent {
-            another_pc: false,
-            words,
-        })?
-        .ip()
-        .to_string();
-    client_for(identity, record, &address)
+    let (http, https) = at.map_err(|words| PathSilent {
+        another_pc: false,
+        words,
+    })?;
+    let address = http.ip().to_string();
+    super::client_at_ports(identity, record, &address, http.port(), https)
         .and_then(|c| c.server_info_polled(true).map_err(|e| poll_error(&e)))
         .map(|answer| (address, answer))
         .map_err(|e| PathSilent {

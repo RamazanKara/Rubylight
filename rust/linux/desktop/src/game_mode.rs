@@ -16,8 +16,11 @@ use wayland_client::{
 };
 use x11rb::{
     connection::Connection as _,
-    protocol::xproto::{AtomEnum, ConnectionExt as _, CreateGCAux, SubwindowMode},
+    protocol::xproto::{
+        AtomEnum, ConnectionExt as _, CreateGCAux, MapState, PropMode, SubwindowMode,
+    },
     rust_connection::RustConnection,
+    wrapper::ConnectionExt as _,
 };
 
 #[allow(non_camel_case_types, unused_imports, clippy::all)]
@@ -104,13 +107,23 @@ x11rb::atom_manager! {
         GAMESCOPE_FOCUS_DISPLAY,
         GAMESCOPE_MOUSE_FOCUS_DISPLAY,
         GAMESCOPE_NEW_SCALING_SCALER,
+        GAMESCOPECTRL_BASELAYER_APPID,
+        STEAM_GAME,
         STEAM_SCREEN_SCALE,
     }
 }
 
+/// What Gamescope has in front.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Shown {
+    Nothing,
+    Wayland,
+    Window(u32),
+}
+
 /// The window Gamescope shows, by what it notes on the session's X display. Steam gives its games
 /// a second one.
-struct Front {
+pub(crate) struct Front {
     display: String,
     session: RustConnection,
     root: u32,
@@ -119,7 +132,9 @@ struct Front {
 }
 impl Front {
     fn connect() -> Result<Self> {
-        let display = variable("DISPLAY").context("the session names no X display")?;
+        Self::on(variable("DISPLAY").context("the session names no X display")?)
+    }
+    pub(crate) fn on(display: String) -> Result<Self> {
         let (session, screen) = x11rb::connect(Some(&display))?;
         let notes = Notes::new(&session)?.reply()?;
         Ok(Self {
@@ -141,16 +156,66 @@ impl Front {
             .unwrap_or_default())
     }
 
+    /// Whether Gamescope has started to note anything. It overlooks a window from before that.
+    pub(crate) fn ready(&self) -> Result<bool> {
+        let name = self.notes.GAMESCOPE_FOCUSED_WINDOW;
+        let note = (self.session).get_property(false, self.root, name, AtomEnum::ANY, 0, 0)?;
+        Ok(note.reply()?.type_ != x11rb::NONE)
+    }
+
+    /// Makes a window of the host's own count as Steam's, and names Steam as what to show, until
+    /// Steam itself names something.
+    pub(crate) fn speak_for_steam(&self, window: u32) -> Result<()> {
+        const STEAM: [u32; 1] = [769];
+        let name = |window, note| {
+            (self.session)
+                .change_property32(PropMode::REPLACE, window, note, AtomEnum::CARDINAL, &STEAM)?
+                .check()?;
+            anyhow::Ok(())
+        };
+        name(window, self.notes.STEAM_GAME)?;
+        if self
+            .note(self.notes.GAMESCOPECTRL_BASELAYER_APPID)?
+            .is_empty()
+        {
+            name(self.root, self.notes.GAMESCOPECTRL_BASELAYER_APPID)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn shown(&mut self) -> Result<Shown> {
+        let place = self.place_of_window()?;
+        if !place.is_empty() && !place.contains(':') {
+            return Ok(Shown::Wayland);
+        }
+        let Some((window, connection)) = self.window()? else {
+            return Ok(Shown::Nothing);
+        };
+        // Gamescope goes on naming a window that hides, and has no picture of it.
+        let state = connection.get_window_attributes(window)?.reply();
+        Ok(match state {
+            Ok(state) if state.map_state == MapState::VIEWABLE => Shown::Window(window),
+            _ => Shown::Nothing,
+        })
+    }
+
+    /// The display of the window in front: an X display, or a socket's name for a Wayland window.
+    fn place_of_window(&self) -> Result<String> {
+        // The name comes in 32-bit pieces.
+        let name = self.note(self.notes.GAMESCOPE_FOCUS_DISPLAY)?;
+        let name = name.iter().flat_map(|piece| piece.to_le_bytes());
+        Ok(String::from_utf8(
+            name.take_while(|&byte| byte != 0).collect(),
+        )?)
+    }
+
     /// The window in front and the connection to its display.
     fn window(&mut self) -> Result<Option<(u32, &RustConnection)>> {
         let window = self.note(self.notes.GAMESCOPE_FOCUSED_WINDOW)?;
         let Some(&window) = window.first().filter(|&&window| window != 0) else {
             return Ok(None);
         };
-        // The name comes in 32-bit pieces.
-        let name = self.note(self.notes.GAMESCOPE_FOCUS_DISPLAY)?;
-        let name = name.iter().flat_map(|piece| piece.to_le_bytes());
-        let name = String::from_utf8(name.take_while(|&byte| byte != 0).collect())?;
+        let name = self.place_of_window()?;
         if name.is_empty() || name == self.display {
             return Ok(Some((window, &self.session)));
         }
@@ -166,7 +231,7 @@ impl Front {
 
     /// Makes the window count as drawn, by copying one of its pixels onto itself. False when there
     /// is none.
-    fn redraw(&mut self) -> Result<bool> {
+    pub(crate) fn redraw(&mut self) -> Result<bool> {
         let Some((window, connection)) = self.window()? else {
             return Ok(false);
         };

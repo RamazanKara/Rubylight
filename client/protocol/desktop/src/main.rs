@@ -46,6 +46,8 @@ mod pictures;
 mod pin_clock;
 mod play_link;
 mod power;
+#[cfg(any(target_os = "ios", target_os = "tvos", test))]
+mod queued_event;
 mod self_update;
 mod startup;
 mod tray;
@@ -326,7 +328,7 @@ struct App {
     assist_viewed: Option<Instant>,
     /// Events queued by iOS's `SDL_AppEvent` callback for the next `SDL_AppIterate` pass.
     #[cfg(any(target_os = "ios", target_os = "tvos"))]
-    pending_ios_events: Vec<SDL_Event>,
+    pending_ios_events: Vec<queued_event::QueuedEvent>,
 }
 
 #[cfg(any(target_os = "ios", target_os = "tvos"))]
@@ -382,7 +384,20 @@ mod ios_main {
         need_suspend: AtomicBool,
         need_resume: AtomicBool,
         need_low_mem: AtomicBool,
-        events: Mutex<Vec<SDL_Event>>,
+        events: Mutex<Vec<queued_event::QueuedEvent>>,
+    }
+
+    impl IosState {
+        fn suspend_if_pending(&self) {
+            crate::one_pass::suspend_if_pending(&self.app, &self.need_suspend, |app| {
+                let window = app.window;
+                app.ui_feedback.suspend_for_stream();
+                if let Some((streaming, _)) = app.streaming.as_mut() {
+                    streaming.suspend_for_background(window, &mut app.pads);
+                }
+                app.save_for_next_run();
+            });
+        }
     }
 
     pub(super) fn enter() {
@@ -483,17 +498,8 @@ mod ios_main {
                 PASS.close();
                 if !state.backgrounded.swap(true, Ordering::SeqCst) {
                     ios_bridge::stop_haptics();
-                    if let Ok(mut app) = state.app.try_borrow_mut() {
-                        let app = &mut *app;
-                        let window = app.window;
-                        app.ui_feedback.suspend_for_stream();
-                        if let Some((streaming, _)) = app.streaming.as_mut() {
-                            streaming.suspend_for_background(window, &mut app.pads);
-                        }
-                        app.save_for_next_run();
-                    } else {
-                        state.need_suspend.store(true, Ordering::SeqCst);
-                    }
+                    state.need_suspend.store(true, Ordering::SeqCst);
+                    state.suspend_if_pending();
                 }
                 SDL_APP_CONTINUE
             }
@@ -503,8 +509,10 @@ mod ios_main {
             }
             SDL_EVENT_WILL_ENTER_FOREGROUND => SDL_APP_CONTINUE,
             SDL_EVENT_DID_ENTER_FOREGROUND => {
+                if let Ok(mut events) = state.events.lock() {
+                    events.retain(queued_event::QueuedEvent::survives_background);
+                }
                 state.backgrounded.store(false, Ordering::SeqCst);
-                state.need_suspend.store(false, Ordering::SeqCst);
                 state.need_resume.store(true, Ordering::SeqCst);
                 SDL_APP_CONTINUE
             }
@@ -528,7 +536,8 @@ mod ios_main {
             }
             _ => {
                 if let Ok(mut q) = state.events.lock() {
-                    q.push(ev);
+                    // SAFETY: SDL delivers it now; nothing has pumped since.
+                    q.push(unsafe { queued_event::QueuedEvent::new(&ev) });
                 }
                 SDL_APP_CONTINUE
             }
@@ -541,18 +550,8 @@ mod ios_main {
         }
         // SAFETY: `appstate` points to the live `IosState` on the UIKit main thread.
         let state = unsafe { &*(appstate as *const IosState) };
+        state.suspend_if_pending();
         if state.backgrounded.load(Ordering::SeqCst) {
-            if state.need_suspend.swap(false, Ordering::SeqCst)
-                && let Ok(mut app) = state.app.try_borrow_mut()
-            {
-                let app = &mut *app;
-                let window = app.window;
-                app.ui_feedback.suspend_for_stream();
-                if let Some((streaming, _)) = app.streaming.as_mut() {
-                    streaming.suspend_for_background(window, &mut app.pads);
-                }
-                app.save_for_next_run();
-            }
             // Never submit Metal / GPU commands while iOS has backgrounded the app.
             return SDL_APP_CONTINUE;
         }
@@ -595,18 +594,7 @@ mod ios_main {
         }
         // Drain any background suspend deferred while `app.step()` held the `RefCell` borrow,
         // since UIKit pauses `app_iterate` immediately upon entering the background.
-        if state.backgrounded.load(Ordering::SeqCst)
-            && state.need_suspend.swap(false, Ordering::SeqCst)
-            && let Ok(mut app) = state.app.try_borrow_mut()
-        {
-            let app = &mut *app;
-            let window = app.window;
-            app.ui_feedback.suspend_for_stream();
-            if let Some((streaming, _)) = app.streaming.as_mut() {
-                streaming.suspend_for_background(window, &mut app.pads);
-            }
-            app.save_for_next_run();
-        }
+        state.suspend_if_pending();
         if keep_running {
             SDL_APP_CONTINUE
         } else {

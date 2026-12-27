@@ -84,6 +84,9 @@ pub fn run(
         &install,
         || -> Result<()> {
             progress.set("Installing the update…");
+            // Only before the new files: afterwards the list also names what this update could
+            // not delete yet, and that has to stay on it.
+            system::prune_pending_renames(&install);
             replace_package(&staged, &install, &entries)?;
             drivers_failed = set_up_drivers(&result, &backup, &install, before_start)?;
             progress.set("Checking that Rubylight starts…");

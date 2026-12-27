@@ -87,6 +87,8 @@ final class MediaCodecVulkanHelper {
     private boolean frameWarpNoticeShown;
     // Frame generation on this device; null with the setting off, and then none of its code runs.
     volatile DeviceFrameGeneration frameGeneration;
+    // This stream was set up for it: its HDR format, its renderer in place of an upscaler, its buffers and its votes.
+    private volatile boolean setUpForFrameGeneration;
     // The full-range notice, shown once a stream like the Frame Warp one.
     private boolean fullRangeNoticeShown;
     // The decoder's presentation time per output buffer index, for the GLES presenter's Frame Warp.
@@ -118,24 +120,23 @@ final class MediaCodecVulkanHelper {
         pollFrameGeneration(vulkan::takeFrameGen, vulkan::setFrameGenPaused);
     }
 
-    // Two streams on one graphics chip leave each no time of its own to measure: split screen has none.
     private boolean generatesFrames() {
-        return generatesFrames((r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0);
+        return r.prefs.generatesFrames(drawnByPyroWave());
     }
 
-    private boolean generatesFrames(boolean pyroWave) {
-        return r.prefs.generatesFrames(pyroWave) && !r.splitScreen;
+    private boolean drawnByPyroWave() {
+        return (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0;
     }
 
     /**
      * The engine's calls for a renderer that predicts frames, 0 for a stream without. PyroWave's renderer asks before
      * the stream has its format.
      */
-    long frameGenApi(boolean pyroWave) { return generatesFrames(pyroWave) ? MoonBridge.frameGenApi() : 0; }
+    long frameGenApi(boolean pyroWave) { return r.prefs.generatesFrames(pyroWave) ? MoonBridge.frameGenApi() : 0; }
 
     /** Tells a renderer just made how the user wants the motion found. */
     void askFrameGeneration(boolean pyroWave, IntConsumer renderer) {
-        if (generatesFrames(pyroWave)) renderer.accept(r.prefs.frameGeneration.method());
+        if (r.prefs.generatesFrames(pyroWave)) renderer.accept(r.prefs.frameGeneration.method());
     }
 
     interface FrameGenNumbers { boolean take(long[] numbers); }
@@ -156,15 +157,24 @@ final class MediaCodecVulkanHelper {
     }
 
     /**
+     * Whether only a new connection brings this choice: on where the stream was made without and could have it, Off
+     * where it was made with it, so that nothing of it stays.
+     */
+    boolean frameGenerationReconnects(FrameGenerationChoice choice) {
+        if (!choice.on()) return setUpForFrameGeneration;
+        return frameGeneration == null && r.prefs.canGenerateFrames(drawnByPyroWave());
+    }
+
+    /**
      * The setting changed during the stream and stands in the preferences already. False where only a new connection
-     * brings it: this stream's renderer was made without it and could have it.
+     * brings it ({@link #frameGenerationReconnects}).
      */
     boolean changeFrameGeneration(FrameGenerationChoice choice) {
+        if (frameGenerationReconnects(choice)) return false;
         boolean on = choice.on();
         DeviceFrameGeneration generation = frameGeneration;
         if (generation == null) {
             if (!on) return true;
-            if (generatesFrames()) return false;
             frameGeneration = new DeviceFrameGeneration();
             declineUnlessGenerates();
             return true;
@@ -186,7 +196,7 @@ final class MediaCodecVulkanHelper {
 
     /** Names what of this stream leaves no room for predicted pictures, whatever draws it. */
     private void declineUnlessGenerates() {
-        if (r.splitScreen) declineFrameGeneration(R.string.frame_generation_reason_split);
+        if (r.prefs.splitScreen) declineFrameGeneration(R.string.frame_generation_reason_split);
         else if (!generatesFrames()) declineFrameGeneration(r.prefs.vrr ? R.string.frame_generation_reason_refreshes :
                 R.string.frame_generation_needs_pacing);
     }
@@ -380,6 +390,7 @@ final class MediaCodecVulkanHelper {
         // Predicted pictures are drawn like Frame Warp's, but by the Vulkan renderers alone (PyroWave's is one).
         frameGeneration = r.prefs.frameGeneration.on() ? new DeviceFrameGeneration(frameGeneration) : null;
         boolean generates = generatesFrames();
+        setUpForFrameGeneration |= generates;
         declineUnlessGenerates();
         VideoRendererChoice choice = VideoRendererChoice.choose(r.prefs.vulkanRender, pyroWave, Build.VERSION.SDK_INT,
                 VulkanRendererBridge::isSupported, r.packing != null, choiceUpscaling,

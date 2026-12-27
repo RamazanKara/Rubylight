@@ -290,6 +290,9 @@ pub struct Schedule {
     before: Option<Held>,
     last: Option<Last>,
     repeats: Repeats,
+    /// Three consecutive pictures give two comparisons. After three such groups
+    /// leave one extra picture: 139 is prime and longer than the repeat history.
+    probe: bool,
     /// The PC's time between new pictures, the last at the end.
     spacings: Vec<u64>,
     /// The PC's time between the last two pictures, new or not.
@@ -341,6 +344,9 @@ impl Schedule {
             _ => self.count = 0,
         }
         let again = again && self.held.is_some();
+        // A missing size means the picture has already fallen out of the decoder's
+        // recent sixteen. Do no extra work while the presenter is that far behind.
+        self.probe = bytes != 0 && self.count % 139 % 46 >= 43;
         self.repeats.came(number, bytes, again);
         if !again {
             self.hold(false);
@@ -512,6 +518,11 @@ impl Schedule {
         self.repeats.any()
     }
 
+    /// Look again for repeats after a stretch without any.
+    pub fn probing(&self) -> bool {
+        self.probe
+    }
+
     /// The motion that led to picture `number` can be drawn from now on.
     pub fn ready(&mut self, number: u32) {
         if let Some(held) = self.held.as_mut().filter(|held| held.number == number) {
@@ -592,6 +603,16 @@ impl Schedule {
             Duration::from_micros(since),
             Duration::from_micros(held.period_us),
         )
+    }
+
+    /// Whether a draw at `now_us` or after may still show the held picture moved on, or has to take it back.
+    /// Not over a view that stopped, once the picture itself is on the screen: until a new one comes
+    /// the refreshes are nobody's.
+    pub fn moves_on(&self, now_us: u64) -> bool {
+        let still_moves = |held: Held| {
+            held.period_us != 0 && now_us <= held.issued_us + SETTLE_PERIODS * held.period_us
+        };
+        self.shown != 0.0 || self.repeats.goes_on() && self.held.is_some_and(still_moves)
     }
 
     /// When to look at [`Self::fills`] again; None while only a new picture changes anything.

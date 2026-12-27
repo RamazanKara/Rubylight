@@ -4,6 +4,10 @@ use rubylight_protocol::audio_ext;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+mod mix;
+pub(crate) use mix::can_exceed;
+pub use mix::{Limiter, SpeakerMix};
+
 /// The layouts and bitrates advertised by the retained Moonlight protocol.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpusLayout {
@@ -922,8 +926,9 @@ pub fn speakers(input_channels: usize, mask: u32) -> Vec<u32> {
 /// Windows speaker mask -> Moonlight's FL, FR, FC, LFE, BL, BR, SL, SR order, and for 7.1.4
 /// TFL, TFR, TBL, TBR after it. Each speaker the endpoint has goes to its own channel; a
 /// 7.1.4 client of an endpoint without heights gets silent heights rather than an upmix
-/// that would invent them. A client with fewer channels than a 7.1.4 endpoint gets each
-/// height in the ear-level speaker below it at -3 dB.
+/// that would invent them. A client with fewer channels gets each speaker it lacks in its
+/// neighbours at -3 dB, a height in the ear-level speaker below it. A row can add up to more
+/// than 1: [`SpeakerMix`] limits such a sum.
 pub fn mix_matrix(
     input_channels: usize,
     mask: u32,
@@ -951,12 +956,6 @@ pub fn mix_matrix(
                     matrix[ch][i] += gain;
                 }
             }
-            let sum: f32 = matrix[ch].iter().sum();
-            if sum > 1. {
-                for v in &mut matrix[ch] {
-                    *v /= sum;
-                }
-            }
         }
     } else if input_channels == 1 && output_channels == 2 {
         matrix[0][0] = 1.;
@@ -970,10 +969,12 @@ pub fn mix_matrix(
             if output_channels == 6 && matches!(bit, 16 | 32) {
                 // A 5.1 client has one surround pair. A shared virtual
                 // sink may be 7.1 for another client, so fold both its back
-                // and side channels into that pair instead of losing sides.
+                // and side channels into that pair instead of losing sides,
+                // each as loud as a stereo client hears it. Halves would lose
+                // 6 dB of a sound that plays in only one of the pairs.
                 let side = if bit == 16 { 512 } else { 1024 };
                 let sources: Vec<_> = [index(bit), index(side)].into_iter().flatten().collect();
-                let gain = 1. / sources.len().max(1) as f32;
+                let gain = if sources.len() > 1 { 0.70710677 } else { 1. };
                 for i in sources {
                     matrix[ch][i] = gain;
                 }
@@ -1020,26 +1021,14 @@ pub fn mix_matrix(
                 }
             }
         }
-        // One factor for every row, so nothing clips and the bed keeps
-        // its balance: the center stays as loud as the fronts.
-        let peak = matrix
-            .iter()
-            .map(|row| row.iter().sum::<f32>())
-            .fold(0., f32::max);
-        if peak > 1. {
-            for v in matrix.iter_mut().flatten() {
-                *v /= peak;
-            }
-        }
     }
     Ok(matrix)
 }
 
 /// Whether `matrix` copies each input channel to its own output, a square
-/// matrix of a one on the diagonal and zeros elsewhere. A capture with such a
-/// matrix needs no mix: its samples can go straight to the queue, already
-/// clamped by their conversion.
-pub fn mix_is_identity(matrix: &[Vec<f32>]) -> bool {
+/// matrix of a one on the diagonal and zeros elsewhere. [`SpeakerMix`] passes
+/// the samples of such a capture on as they are.
+fn mix_is_identity(matrix: &[Vec<f32>]) -> bool {
     let width = matrix.first().map_or(0, Vec::len);
     matrix.len() == width
         && matrix.iter().enumerate().all(|(dest, row)| {

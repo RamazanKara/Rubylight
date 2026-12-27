@@ -67,7 +67,8 @@ ends capture. The private compositor runs as the same user and supplies no accou
 
 When capture and encoder agree on the device, format, modifier and synchronization, DMA-BUF
 keeps the image on the GPU. Otherwise the capture backend can supply a memory buffer. The
-selected encoder still applies. A hardware failure never selects software automatically.
+selected encoder still applies. A hardware failure never selects software automatically. Work,
+described below, is the exception: it opens with software and says so.
 [The shared UDP transport](../rust/transport/src) owns batching, per-frame retry limits and
 reply address selection. Only socket operations, control messages and timers are platform
 specific. Linux uses native UDP segmentation for regular batches and `sendmmsg` for uneven
@@ -82,7 +83,7 @@ Only the local launcher, handles and worker routes depend on the operating syste
 
 The [Linux launcher](../rust/linux/io/src/workstation/supervisor) starts Bubblewrap under
 the active account. The owner and worker prove their identity with kernel credentials,
-process handles and the private namespaces. The owner holds Xvfb and Openbox. A profile
+process handles and the private namespaces. The owner holds the X server and Openbox. A profile
 lock lasts until the sandbox exits. The host passes a verified directory descriptor for
 Work Documents and a separate descriptor for each approved executable. The worker never
 asks the host to open an executable by name.
@@ -91,8 +92,24 @@ A grant change interrupts the worker over a separate socket. Each service reques
 carries the grant generation that sent it. Old video, input, microphone and clipboard
 work stops at this boundary. XDamage wakes a quiet feed and the private PipeWire graph
 runs only when requested. A resize checks the live windows, retires the old input route
-and changes the single Xvfb output. Recovery checks the sandbox lock before forgetting
+and changes the single output of the private X server. Recovery checks the sandbox lock before forgetting
 the private panel. It cannot change a monitor on the local desktop.
+
+The sandbox holds [one graphics card](../rust/linux/io/src/workstation/supervisor/card.rs): its
+render node, read-only facts from `/sys` without its monitors and, with NVIDIA's driver, that
+card's own nodes but not `nvidia-modeset`. A
+rehearsal in a sandbox without any of Work's files decides before each start whether the card
+draws and encodes, only encodes, or stays out. The X server is Xwayland in a window of
+[a compositor of our own](../rust/linux/io/src/workstation/supervisor/screen.rs) that shows nothing
+and only names the card, paces the pictures and gives buffers back. The worker has the X server
+copy its screen or a window into memory the encoder reads on the same card. Without the card the
+X server is Xvfb, and pictures go through XShm. A driver that fails in the rehearsal can't keep Work
+from opening. At the real start Xwayland has five seconds before Xvfb takes its place, and a window
+whose encoder or pictures the card gives up on goes on with the processor. The worker reports that
+on a channel of its own. An X server that dies ends the desktop, and one that gives no answer for
+eight seconds is ended. The owner tells the host at the end, and the processor draws the next ones
+until the host restarts. Retry cleanup in the console ends what is left of a lost desktop. Each
+reason is a warning in the console for as long as Work is open.
 
 ## The Radeon frame path
 

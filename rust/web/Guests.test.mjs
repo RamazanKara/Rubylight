@@ -835,3 +835,15 @@ test('Guest.svelte keeps gamepad input neutral while window is unfocused-but-vis
   const disconnectBody = page.slice(page.indexOf('function onGamepadDisconnected()'), page.indexOf('const syncPointerLock'));
   assert.match(disconnectBody, /isGuestGamepadPaused\(document\.hidden, windowFocused\)/);
 });
+
+test('a stalled diagnostic cannot keep a refused guest joining past the deadline', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let finish;
+  const { socket, endings } = joining(() => new Promise(resolve => { finish = resolve; }));
+  socket.onerror?.({});
+  t.mock.timers.tick(guest.JOIN_TIMEOUT_MS);
+  assert.deepEqual(endings.map(e => e.code), ['timeout']);
+  finish(404);
+  await Promise.resolve();
+  assert.equal(endings.length, 1);
+});

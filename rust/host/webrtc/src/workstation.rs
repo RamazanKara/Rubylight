@@ -7,6 +7,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use butterpollo_media_policy::workstation::{Picture, StreamMode};
 use butterpollo_session::workstation::{
     Attachment,
     presentation::{bridge::AccessUnit, feed::input::Event as Key},
@@ -37,12 +38,14 @@ const CONTROL: &str = "work-control";
 pub struct Peers {
     bind: IpAddr,
     visits: Mutex<HashMap<u64, Peer>>,
+    mode: Mutex<StreamMode>,
 }
 impl Peers {
     pub fn new(bind: IpAddr) -> Self {
         Self {
             bind,
             visits: Mutex::default(),
+            mode: Mutex::new(Picture::default().into()),
         }
     }
 }
@@ -51,7 +54,7 @@ struct Peer {
     signals: SyncSender<Value>,
     video: SyncSender<(u64, bool, Arc<[u8]>)>,
     ready: Arc<AtomicBool>,
-    need_idr: Arc<AtomicBool>,
+    need: Arc<Need>,
 }
 impl Drop for Peer {
     fn drop(&mut self) {
@@ -59,7 +62,91 @@ impl Drop for Peer {
     }
 }
 
+/// What a browser that lacks a picture it can begin with asks of the capture.
+struct Need {
+    /// The next picture has to stand alone.
+    key: AtomicBool,
+    /// It can't wait until the window changes either.
+    now: AtomicBool,
+}
+impl Need {
+    fn new() -> Self {
+        Self {
+            key: AtomicBool::new(true),
+            now: AtomicBool::new(true),
+        }
+    }
+    fn ask(&self) {
+        self.key.store(true, Ordering::Release);
+        self.now.store(true, Ordering::Release);
+    }
+    fn met(&self) {
+        self.key.store(false, Ordering::Release);
+        self.now.store(false, Ordering::Release);
+    }
+}
+/// The keyframe requests browsers make on their own, while the window rests. libwebrtc makes one
+/// whenever three seconds brought no picture, so answering each at once would draw a window that
+/// rests again every three seconds for good. Each waits twice as long as the one before, until
+/// the window moves.
+struct StillRequests {
+    due: Option<Instant>,
+    last: Option<Instant>,
+    wait: Duration,
+    keyframe: Option<Instant>,
+}
+impl StillRequests {
+    const FIRST_WAIT: Duration = Duration::from_secs(1);
+    /// A window that is drawn again may follow the keyframe with a second picture.
+    const SETTLED: Duration = Duration::from_millis(500);
+
+    fn new() -> Self {
+        Self {
+            due: None,
+            last: None,
+            wait: Self::FIRST_WAIT,
+            keyframe: None,
+        }
+    }
+
+    fn asked(&mut self, now: Instant) {
+        let due = self.last.map_or(now, |last| now.max(last + self.wait));
+        self.due.get_or_insert(due);
+    }
+
+    /// Whether a request may be passed on now. Once for each.
+    fn take(&mut self, now: Instant) -> bool {
+        if self.due.take_if(|due| *due <= now).is_none() {
+            return false;
+        }
+        if self.last.replace(now).is_some() {
+            self.wait = self.wait.saturating_mul(2);
+        }
+        true
+    }
+
+    fn sent(&mut self, now: Instant, keyframe: bool) {
+        if keyframe {
+            self.due = None;
+            self.keyframe = Some(now);
+        } else if self
+            .keyframe
+            .is_none_or(|at| now.saturating_duration_since(at) >= Self::SETTLED)
+        {
+            self.last = None;
+            // Movement ends the backoff for a request already waiting, too.
+            if self.due.is_some() {
+                self.due = Some(now);
+            }
+            self.wait = Self::FIRST_WAIT;
+        }
+    }
+}
+
 impl BrowserPeers for Peers {
+    fn set_mode(&self, mode: StreamMode) {
+        *self.mode.lock().unwrap_or_else(|e| e.into_inner()) = mode;
+    }
     fn signal(
         &self,
         visit: u64,
@@ -78,17 +165,18 @@ impl BrowserPeers for Peers {
             let (mut driver, offer) = Driver::open(
                 self.bind,
                 session.access.as_ref().is_some_and(BrowserAccess::playback),
+                *self.mode.lock().unwrap_or_else(|e| e.into_inner()),
             )?;
             let (signals, rx) = mpsc::sync_channel(64);
             let (video, frames) = mpsc::sync_channel(3);
             let ready = Arc::new(AtomicBool::new(false));
-            let need_idr = Arc::new(AtomicBool::new(true));
+            let need = Arc::new(Need::new());
             let peer = Peer {
                 session: session.clone(),
                 signals,
                 video,
                 ready: ready.clone(),
-                need_idr: need_idr.clone(),
+                need: need.clone(),
             };
             let (commit_tx, commit_rx) = mpsc::sync_channel::<bool>(1);
             std::thread::Builder::new()
@@ -100,7 +188,7 @@ impl BrowserPeers for Peers {
                     if commit_rx.recv() != Ok(true) {
                         return;
                     }
-                    let _ = driver.run(&session, rx, frames, &ready, &need_idr);
+                    let _ = driver.run(&session, rx, frames, &ready, &need);
                     session.connected.store(false, Ordering::Release);
                     (session.release)();
                 })?;
@@ -169,13 +257,13 @@ impl BrowserPeers for Peers {
         for peer in peers.values().filter(|p| {
             &p.session.member == member && p.ready.load(Ordering::Acquire) && (p.session.current)()
         }) {
-            if !unit.idr && peer.need_idr.load(Ordering::Acquire) {
+            if !unit.idr && peer.need.key.load(Ordering::Acquire) {
                 request = true;
                 continue;
             }
             let bytes = data.get_or_insert_with(|| Arc::<[u8]>::from(unit.bytes.as_slice()));
             if unit.idr {
-                peer.need_idr.store(false, Ordering::Release);
+                peer.need.met();
             }
             let Ok(surface) = peer.session.surface.read() else {
                 continue;
@@ -185,11 +273,22 @@ impl BrowserPeers for Peers {
                 .try_send((surface.revision, unit.idr, bytes.clone()))
                 .is_err()
             {
-                peer.need_idr.store(true, Ordering::Release);
+                peer.need.ask();
                 request = true;
             }
         }
         request
+    }
+    fn waiting(&self, member: &Attachment) -> bool {
+        self.visits.lock().is_ok_and(|peers| {
+            peers.values().any(|p| {
+                p.need.now.load(Ordering::Acquire)
+                    && p.ready.load(Ordering::Acquire)
+                    && &p.session.member == member
+                    && p.session.connected.load(Ordering::Acquire)
+                    && (p.session.current)()
+            })
+        })
     }
     fn close(&self, visit: u64) {
         self.visits
@@ -367,6 +466,16 @@ impl WorkMessages {
     }
 }
 
+/// H.264 has no level for 4K at 120 that browsers know. The level is a promise about the decoder,
+/// so the offer names the highest rate that has one, and the pictures come as Work sends them.
+fn offered_fps(mode: StreamMode) -> u32 {
+    if mode.height > 1440 {
+        mode.fps.min(60)
+    } else {
+        mode.fps
+    }
+}
+
 struct Driver {
     rtc: Rtc,
     socket: UdpSocket,
@@ -380,7 +489,7 @@ struct Driver {
     cursor: (u32, u32),
 }
 impl Driver {
-    fn open(bind: IpAddr, playback: bool) -> Result<(Self, String)> {
+    fn open(bind: IpAddr, playback: bool, mode: StreamMode) -> Result<(Self, String)> {
         let socket = UdpSocket::bind((bind, 0))?;
         socket.set_nonblocking(true)?;
         let port = socket.local_addr()?.port();
@@ -389,11 +498,11 @@ impl Driver {
         let mut rtc = sdp::rtc_config(&sdp::OfferSpec {
             video: sdp::VideoMode {
                 codec: sdp::VideoCodec::H264,
-                width: 1280,
-                height: 720,
-                fps: 30,
+                width: mode.width,
+                height: mode.height,
+                fps: offered_fps(mode),
                 hdr: false,
-                bitrate_kbps: 8000,
+                bitrate_kbps: mode.bitrate_kbps,
             },
             audio: sdp::AudioMode::stereo(),
             rtx: true,
@@ -470,7 +579,7 @@ impl Driver {
         signals: mpsc::Receiver<Value>,
         frames: mpsc::Receiver<(u64, bool, Arc<[u8]>)>,
         ready: &AtomicBool,
-        key: &AtomicBool,
+        need: &Need,
     ) -> Result<()> {
         let start = Instant::now();
         let mut integrations = s.access.as_ref().map(BrowserAccess::open).transpose()?;
@@ -480,6 +589,7 @@ impl Driver {
         let mut revision = 0;
         let mut frame_selector = VideoFrameSelector::default();
         let mut queued_frames = Vec::new();
+        let mut still = StillRequests::new();
         while self.rtc.is_alive() && s.connected.load(Ordering::Acquire) && (s.current)() {
             ensure!(ready.load(Ordering::Acquire) || start.elapsed() < Duration::from_secs(30));
             let mut hit_limit = false;
@@ -601,10 +711,12 @@ impl Driver {
             }
             let (selected, request_keyframe) = frame_selector.select(queued_frames.drain(..));
             if request_keyframe {
-                key.store(true, Ordering::Release);
+                need.ask();
+            } else if !need.now.load(Ordering::Acquire) && still.take(now) {
+                need.now.store(true, Ordering::Release);
             }
             if let Some(SelectedVideo {
-                frame: (stamp, _idr, bytes),
+                frame: (stamp, idr, bytes),
                 size: latest_size,
             }) = selected
             {
@@ -621,6 +733,7 @@ impl Driver {
                     .writer(self.video)
                     .context("missing Work video")?
                     .write(Pt::new_with_value(sdp::VIDEO_PT), now, time, bytes)?;
+                still.sent(now, idr);
             }
             let next_timeout = loop {
                 match self.rtc.poll_output()? {
@@ -640,7 +753,10 @@ impl Driver {
                         }
                     }
                     Output::Event(Event::Connected) => ready.store(true, Ordering::Release),
-                    Output::Event(Event::KeyframeRequest(_)) => key.store(true, Ordering::Release),
+                    Output::Event(Event::KeyframeRequest(_)) => {
+                        need.key.store(true, Ordering::Release);
+                        still.asked(now);
+                    }
                     Output::Event(Event::ChannelOpen(id, label)) => {
                         let mut channel = self.rtc.channel(id).context("missing channel")?;
                         ensure!(channel.config().is_some_and(
@@ -674,14 +790,14 @@ impl Driver {
                             ensure!(self.controls.contains(&d.id));
                             if !s.control {
                                 viewer_keyframe(text)?;
-                                key.store(true, Ordering::Release);
+                                need.ask();
                                 continue;
                             }
                             let Some(msg) = self.messages.decode(d.id, text)? else {
                                 continue;
                             };
                             match msg["type"].as_str() {
-                                Some("request-keyframe") => key.store(true, Ordering::Release),
+                                Some("request-keyframe") => need.ask(),
                                 Some("release-input") if s.control => {
                                     deliver_input_event(
                                         Key::Release,
@@ -939,7 +1055,12 @@ mod tests {
         use sdp::testing::{answer, client, spec};
         let spec = spec(sdp::VideoCodec::H264, false);
         let mut browser = client(&spec, "127.0.0.1:56000".parse().unwrap());
-        let (mut driver, offer) = Driver::open("127.0.0.1".parse().unwrap(), false).unwrap();
+        let (mut driver, offer) = Driver::open(
+            "127.0.0.1".parse().unwrap(),
+            false,
+            Picture::default().into(),
+        )
+        .unwrap();
         assert!(
             offer.contains("m=video")
                 && offer.contains("m=application")
@@ -952,6 +1073,58 @@ mod tests {
         let addr = driver.local;
         drop(driver);
         assert!(UdpSocket::bind(addr).is_ok());
+    }
+    #[test]
+    fn every_offered_picture_has_a_level_that_browsers_know() {
+        for height in Picture::HEIGHTS {
+            for fps in Picture::RATES {
+                let mode = StreamMode::from(Picture { height, fps });
+                let offered = offered_fps(mode);
+                assert!(offered == mode.fps || (mode.height == 2160 && offered == 60));
+                let macroblocks = mode.width.div_ceil(16) * mode.height.div_ceil(16) * offered;
+                // Level 5.2 of H.264.
+                assert!(macroblocks <= 2_073_600, "{height} at {fps}");
+            }
+        }
+    }
+    #[test]
+    fn a_browsers_own_requests_never_keep_a_resting_window_busy() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut still = StillRequests::new();
+        // libwebrtc asks three seconds after each picture, and gets one for each request passed on.
+        let mut answer = |from: u64, to: u64, mut picture: u64| {
+            let mut answered = Vec::new();
+            for ms in (from..to).step_by(100) {
+                if ms == picture + 3_000 {
+                    still.asked(at(ms));
+                }
+                if still.take(at(ms)) {
+                    still.sent(at(ms), true);
+                    // Its second picture isn't the window moving.
+                    still.sent(at(ms + 50), false);
+                    answered.push(ms / 1_000);
+                    picture = ms;
+                }
+            }
+            answered
+        };
+        assert_eq!(
+            answer(0, 600_000, 0),
+            [3, 6, 9, 13, 21, 37, 69, 133, 261, 517]
+        );
+        // The window moves. What was lost then comes back at once.
+        still.sent(at(700_000), false);
+        still.asked(at(700_200));
+        assert!(still.take(at(700_200)));
+        assert!(!still.take(at(700_300)));
+        // A request that came too soon isn't forgotten, except when a keyframe left meanwhile.
+        still.asked(at(700_400));
+        assert!(!still.take(at(701_100)));
+        assert!(still.take(at(701_200)));
+        still.asked(at(701_300));
+        still.sent(at(701_400), true);
+        assert!(!still.take(at(720_000)));
     }
     #[test]
     fn viewers_only_request_keyframes() {
@@ -1025,7 +1198,12 @@ mod tests {
 
     #[test]
     fn workstation_playback_uses_a_dedicated_opus_track() {
-        let (_, offer) = Driver::open("127.0.0.1".parse().unwrap(), true).unwrap();
+        let (_, offer) = Driver::open(
+            "127.0.0.1".parse().unwrap(),
+            true,
+            Picture::default().into(),
+        )
+        .unwrap();
         assert!(
             offer.contains("m=audio")
                 && offer.contains("work-audio")

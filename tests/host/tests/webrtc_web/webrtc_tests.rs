@@ -263,8 +263,17 @@ async fn the_stream_socket_needs_the_local_network_the_webrtc_server_and_an_enab
     );
     let mut outside = f.connection(true);
     outside.peer = "8.8.8.8:50000".parse().unwrap();
-    let (status, _) = attempt(&f, outside, &page(&s)).await;
+    let (status, _) = attempt(&f, outside.clone(), &page(&s)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+    // Judged as the console judges a sign-in, so a tunnelled device is outside too, whatever
+    // address it shows.
+    outside.peer = "192.168.4.77:50000".parse().unwrap();
+    let tunnel = rubylight_traverse::peers::register(outside.peer, "phone");
+    let (status, _) = attempt(&f, outside.clone(), &page(&s)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    drop(tunnel);
+    let (status, _) = attempt(&f, outside, &page(&s)).await;
+    assert_ne!(status, StatusCode::FORBIDDEN);
     let local = f.connection(true);
     configure(&f, json!({"webrtc_server": false}));
     let (status, _) = attempt(&f, local.clone(), &page(&s)).await;

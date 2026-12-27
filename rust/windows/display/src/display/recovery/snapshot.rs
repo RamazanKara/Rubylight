@@ -1,7 +1,15 @@
 //! Display topology snapshot capture, serialization, and restoration.
 
+use super::super::hdr::hdr_switch;
 use super::super::*;
 
+/// Each display's HDR as the person set it, also while a fullscreen SDR game holds it back.
+pub(super) fn hdr_switches(monitors: &[Monitor]) -> std::collections::BTreeMap<String, bool> {
+    monitors
+        .iter()
+        .map(|m| (m.device_id.clone(), hdr_switch(m)))
+        .collect()
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Snapshot {
     pub version: u32,
@@ -156,10 +164,7 @@ impl Snapshot {
         Ok(Self {
             version: 1,
             nodes: topology.nodes_of(monitors.clone())?,
-            hdr: monitors
-                .iter()
-                .map(|m| (m.device_id.clone(), m.hdr_enabled))
-                .collect(),
+            hdr: hdr_switches(&monitors),
             rotation: topology.rotations_of(&monitors),
             sources: monitors
                 .iter()
@@ -218,6 +223,44 @@ impl Snapshot {
         );
         ids
     }
+    fn matches_desktop(&self, shown: &[butterpollo_media_policy::topology::Node]) -> bool {
+        let mut saved = self.nodes.iter().filter(|n| n.active);
+        shown.len() == saved.clone().count()
+            && saved.all(|want| {
+                shown.iter().any(|now| {
+                    now.active
+                        && now.device_id == want.device_id
+                        && now.primary == want.primary
+                        && now.desired_position == want.desired_position
+                        && now.mode.width == want.mode.width
+                        && now.mode.height == want.mode.height
+                        && (now.mode.refresh_hz * 1000.0).round()
+                            == (want.mode.refresh_hz * 1000.0).round()
+                })
+            })
+    }
+
+    // Only the shortcut needs verification. A failed probe must never become
+    // a restoration error or change whether the journal retires this entry.
+    pub(crate) fn restore_checked(
+        &self,
+        ids: &[String],
+        keep: impl FnOnce() -> Result<bool>,
+        mut read: impl FnMut() -> Result<Vec<butterpollo_media_policy::topology::Node>>,
+        mut apply: impl FnMut(&[String], bool) -> Result<()>,
+    ) -> Result<()> {
+        let mut matches = || read().is_ok_and(|shown| self.matches_desktop(&shown));
+        if !matches!(keep(), Ok(true)) || !matches() {
+            return apply(ids, true);
+        }
+        let result = apply(ids, false);
+        // Mode setters skip missing targets. A connected display can go
+        // dark while Windows settles, or a retained virtual path can return.
+        // Keep the original IDs. Repeating the available-display lookup
+        // after a source-name failure could silently drop that display.
+        if matches() { result } else { apply(ids, true) }
+    }
+
     pub fn restore_excluding(&self, excluded: &[String]) -> Result<()> {
         if self.version != 1 {
             bail!("unsupported Rust display snapshot version");
@@ -240,8 +283,61 @@ impl Snapshot {
                 n.active && n.primary && !preserve(&n.device_id) && ids.contains(&n.device_id)
             })
             .map(|n| n.device_id.as_str());
-        Topology::set_active_preferred(&ids, &self.sources, &self.rotation, primary)
-            .context("cannot activate the saved displays")?;
+        // The stream's virtual display is still connected until the lease drops.
+        // SDC_ALLOW_CHANGES can retime an unchanged 120 Hz screen to 60 Hz even
+        // with its mode supplied. Keep the active timings when only pruning it.
+        let apply = |ids: &[String], activate| {
+            if activate {
+                Topology::set_active_preferred(ids, &self.sources, &self.rotation, primary)
+                    .context("cannot activate the saved displays")?;
+            }
+            self.restore_settings(excluded, &current_basic, ids)
+        };
+        if !excluded.is_empty()
+            || !self.clone_groups.is_empty()
+            || self.nodes.iter().filter(|n| n.active).count() != ids.len()
+        {
+            return apply(&ids, true);
+        }
+        self.restore_checked(
+            &ids,
+            || {
+                let current = Topology::query()?;
+                let active = current.active_monitors_strict()?;
+                let wanted: Vec<_> = active
+                    .iter()
+                    .filter(|m| ids.contains(&m.device_id))
+                    .cloned()
+                    .collect();
+                if !self.matches_desktop(&current.nodes_of(wanted)?) {
+                    return Ok(false);
+                }
+                Ok(current.keep_desktop(
+                    &active,
+                    &ids,
+                    &self.sources,
+                    primary,
+                    |paths, modes, flags| {
+                        // SAFETY: The compacted paths and referenced modes live through this call.
+                        unsafe { SetDisplayConfig(Some(paths), Some(modes), flags) }
+                    },
+                ))
+            },
+            || {
+                let shown = Topology::query()?;
+                shown.nodes_of(shown.active_monitors_strict()?)
+            },
+            apply,
+        )
+    }
+
+    fn restore_settings(
+        &self,
+        excluded: &[String],
+        current_basic: &[Monitor],
+        ids: &[String],
+    ) -> Result<()> {
+        let preserve = |id: &str| excluded.iter().any(|e| id.eq_ignore_ascii_case(e));
         // A display that cannot take back its old setting must not leave the
         // rest of the layout unrestored; report every such failure at the end.
         let mut failures = Vec::new();
@@ -298,7 +394,10 @@ impl Snapshot {
             ) {
                 mode_failures.insert(n.device_id.clone());
             }
-            if let Some(enabled) = self.hdr.get(&n.device_id) {
+            // A switch that is on already needs no wait for HDR a fullscreen game holds back.
+            if let Some(enabled) = self.hdr.get(&n.device_id)
+                && *enabled != hdr_switch(m)
+            {
                 step(&format!("HDR {enabled}"), set_hdr(m, *enabled));
             }
             if let Some(percent) = saved_scale {
@@ -334,8 +433,8 @@ impl Snapshot {
         // Shift surviving node coordinates to `(0, 0)` when a saved origin monitor
         // is disconnected so Windows accepts the layout, accounting for live
         // preserved displays so they never collide at `(0, 0)` or overlap.
-        let mut present: Vec<String> = ids.clone();
-        for m in &current_basic {
+        let mut present = ids.to_vec();
+        for m in current_basic {
             if preserve(&m.device_id)
                 && !present
                     .iter()
@@ -736,6 +835,33 @@ mod w25_tests {
                 refresh_hz: 60.0,
             },
         }
+    }
+
+    #[test]
+    fn a_connected_screen_can_go_inactive_after_a_no_op() {
+        let a = node("A", 0, 0, 5120, 1440);
+        let mut b = node("B", 440, -1080, 1920, 1080);
+        b.mode.refresh_hz = 120.0;
+        let saved = Snapshot {
+            version: 1,
+            nodes: vec![a.clone(), b.clone()],
+            hdr: Default::default(),
+            scale: Default::default(),
+            rotation: Default::default(),
+            sources: Default::default(),
+            clone_groups: vec![],
+        };
+        // Both targets are still available and the first active read matched.
+        // Only the fresh active read can tell that B went dark, or C arrived.
+        assert!(saved.matches_desktop(&saved.nodes));
+        assert!(!saved.matches_desktop(std::slice::from_ref(&a)));
+        let c = node("C", 5120, 0, 1280, 800);
+        assert!(!saved.matches_desktop(&[a.clone(), b.clone(), c]));
+        let mut moved = b.clone();
+        moved.desired_position.x += 1;
+        assert!(!saved.matches_desktop(&[a.clone(), moved]));
+        b.mode.refresh_hz = 60.0;
+        assert!(!saved.matches_desktop(&[a, b]));
     }
 
     #[test]

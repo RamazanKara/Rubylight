@@ -809,7 +809,9 @@ fn the_controller_rows_open_their_page_and_controllers_is_one_choice() {
         f.drawn
     );
     for (button, test) in [("Button remapping", false), ("Test", true)] {
-        f.l.controller_test = !test;
+        if !test {
+            f.l.controller_test.start();
+        }
         // The button, right of the row's label.
         let at = f
             .placed
@@ -826,7 +828,7 @@ fn the_controller_rows_open_their_page_and_controllers_is_one_choice() {
             "{button}: {} commands",
             commands.len()
         );
-        assert_eq!(f.l.controller_test, test, "{button}");
+        assert_eq!(f.l.controller_test.running(), test, "{button}");
         f.l.go(Screen::Settings);
         f.settle();
     }
@@ -1047,6 +1049,11 @@ fn ios_settings_hides_desktop_rows_and_shows_mobile_rows() {
     f.settle();
     open_folds(&mut f);
     assert!(!shows(&f, "Enable MCP computer use"), "{:?}", f.drawn);
+    assert!(
+        !shows(&f, "Let an AI assistant find stream problems"),
+        "{:?}",
+        f.drawn
+    );
     assert!(shows(&f, "SteamGridDB API key"), "{:?}", f.drawn);
 }
 
@@ -1136,7 +1143,7 @@ fn the_controller_buttons_page_has_one_test_switch_and_no_repeated_hints() {
         ),
         egui::PointerButton::Primary,
     );
-    assert!(f.l.controller_test);
+    assert!(f.l.controller_test.running());
 }
 
 /// Never survives every Recommended choice but Save data, which turns Nightjar's own lowering on;

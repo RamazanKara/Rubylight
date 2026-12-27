@@ -329,6 +329,7 @@ pub fn problem(directory: &Path, warnings: &Warnings) -> Option<Problem> {
         crate::updater::GAMEPAD_DRIVER => {
             "the virtual gamepad driver is not set up for this version"
         }
+        crate::updater::RESTART_WINDOWS => "Restart Windows to finish setup",
         crate::gamepad_driver::BROKEN | crate::gamepad_driver::WAITS => {
             "the virtual gamepad driver doesn't work"
         }
@@ -344,7 +345,10 @@ pub fn problem(directory: &Path, warnings: &Warnings) -> Option<Problem> {
         } else {
             format!("Needs a look: {title}")
         },
-        page: if only.code == crate::updater::UPDATE_FAILED {
+        page: if matches!(
+            only.code.as_str(),
+            crate::updater::UPDATE_FAILED | crate::updater::RESTART_WINDOWS
+        ) {
             PAGE_UPDATES
         } else {
             PAGE_HOME

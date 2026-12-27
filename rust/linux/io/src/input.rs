@@ -21,6 +21,7 @@ mod gamepad_signal;
 mod gamepads;
 mod mouse_removal;
 mod touch_pen;
+mod typing;
 mod uinput;
 mod usbip_pad;
 mod vgamepad;
@@ -135,6 +136,8 @@ pub struct Injector {
     /// Configured keyboard and mouse permissions while a captured window is missing.
     paused_input: Option<(bool, bool)>,
     virtual_screen: Option<RECT>,
+    /// The display a streamed window is on.
+    window_on: Option<(String, RECT)>,
     display_warned: Option<std::time::Instant>,
     /// Embedded Wayland cursors have no independent coordinates. The address of
     /// a tap is still known after an absolute mouse move.
@@ -225,6 +228,7 @@ impl Injector {
             window_lookup: None,
             paused_input: None,
             virtual_screen: game_rect,
+            window_on: None,
             display_warned: None,
             absolute_at: None,
             #[cfg(test)]

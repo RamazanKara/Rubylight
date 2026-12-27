@@ -744,6 +744,10 @@ pub(super) fn prepare_launch_app(
                 prepared_vhf_xbox,
             );
         effective_host_audio = crate::stream::plays_host_audio(&config, launch);
+        // 2, 6, 8 or 12 (7.1.4; ANNOUNCE refuses it later unless it is offered).
+        let channels = usize::from(crate::stream::audio_encoder::surround_channels(
+            args.get("surroundAudioInfo").map(String::as_str),
+        ));
         if crate::gamescope::held(launch) {
             #[cfg(target_os = "linux")]
             {
@@ -754,6 +758,12 @@ pub(super) fn prepare_launch_app(
                         &config,
                         &h.directory,
                         launch.guest().is_none().then_some(effective_host_audio),
+                        crate::stream::launch_capture_channels(
+                            launch,
+                            &config,
+                            &h.audio_memory,
+                            channels,
+                        ),
                         reservation,
                     )
                 })?;
@@ -765,10 +775,6 @@ pub(super) fn prepare_launch_app(
             && !(launch.role == Role::RemoteMonitor
                 && config.boolean("remote_monitor_mute_audio", false))
         {
-            // 2, 6, 8 or 12 (7.1.4; ANNOUNCE refuses it later unless it is offered).
-            let channels = crate::stream::audio_encoder::surround_channels(
-                args.get("surroundAudioInfo").map(String::as_str),
-            ) as usize;
             // On resume across devices (or after toggling `play_audio_on_pc`), drop a
             // sole-owner retained app route whose routing mode or sink differs before
             // re-acquiring so `Route::acquire` can switch between virtual and PC speakers.

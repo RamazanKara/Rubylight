@@ -126,6 +126,8 @@ fn crashed_journal(dir: &Path) -> PathBuf {
             written: Value::Bool(false),
             side_effect: false,
             raw: None,
+            before: None,
+            raw_left: Vec::new(),
         }],
     }
     .save(&path)
@@ -410,6 +412,8 @@ fn startup_recovery_retries_until_owning_user_signs_in() {
             written: Value::Bool(false),
             side_effect: false,
             raw: None,
+            before: None,
+            raw_left: Vec::new(),
         }],
     }
     .save(&journal)

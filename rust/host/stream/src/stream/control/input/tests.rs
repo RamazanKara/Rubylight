@@ -173,3 +173,109 @@ fn emulators_get_a_controller_only_with_controller_input_on() {
         1
     );
 }
+
+/// A mouse button or a key as a client sends it.
+fn press(magic: u32, code: u8, len: u32) -> Vec<u8> {
+    let mut packet = [&(len - 4).to_be_bytes()[..], &magic.to_le_bytes()].concat();
+    packet.resize(len as usize, 0);
+    // A key's code follows its flags.
+    packet[if len == 9 { 8 } else { 9 }] = code;
+    packet
+}
+
+/// The owner moves in while a guest's press still waits: nothing may put that button down any
+/// more, since the guest's release is no longer let through. Keys are shared and stay.
+#[test]
+fn a_former_mouse_holders_waiting_input_goes_with_the_handoff() {
+    use crate::{multiclient::tests::guest_session, stream::reconnect_harness::Fixture as Seen};
+    use butterpollo_session::multiclient::Permission;
+    use input::Input::{Keyboard, MouseButton};
+
+    let f = crate::state::test_support::Fixture::new();
+    f.host.set_reconnect_fixture(Arc::new(Seen {
+        record_inputs: AtomicBool::new(true),
+        ..Default::default()
+    }));
+    let guests = &f.host.device_guests;
+    let owner = f.session(f.client(u32::MAX), Role::Stream);
+    let (id, guest) = guest_session(&f, "guest", Permission::ControllerKeyboardMouse);
+    let mut peers: HashMap<_, _> = [(PeerID(0), &owner), (PeerID(1), &guest)]
+        .map(|(peer, session)| {
+            let session = session.clone();
+            let known = ControlSeqMemory::default();
+            let made = ControlPeer::new(
+                &f.host,
+                &session.launch,
+                peer,
+                Some(session.clone()),
+                &known,
+            );
+            (peer, made)
+        })
+        .into();
+    let send = |peers: &mut HashMap<PeerID, ControlPeer>, peer, packet: Vec<u8>| {
+        let p = peers.get_mut(&PeerID(peer)).unwrap();
+        let s = p.session.clone().unwrap();
+        handle_input_packet(&f.host, 0x30, p, &s, &packet, true, &mut Vec::new());
+    };
+    let (_wake, control_wake) = loopback_wake_pair();
+    let (switches, _switched) = sync_channel(1);
+    // What one pass of the control loop injects.
+    let inject = |peers: &mut HashMap<PeerID, ControlPeer>| {
+        let mut menus = crate::couch_menu::Workers::default();
+        inject_pending_inputs(
+            &f.host,
+            &control_wake,
+            peers,
+            &mut menus,
+            &switches,
+            None,
+            &mut Vec::new(),
+        );
+        let seen = &f.host.reconnect_fixture().unwrap().forwarded_inputs;
+        std::mem::take(&mut *seen.lock().unwrap())
+    };
+    let count = |seen: &[input::Input], wanted: fn(&input::Input) -> bool| {
+        seen.iter().filter(|event| wanted(event)).count()
+    };
+
+    guests.give_keyboard_mouse(Some(id)).unwrap();
+    send(&mut peers, 1, press(3, 0x57, 14));
+    send(&mut peers, 1, press(8, 1, 9));
+    // The owner's own click ends the guest's turn; an older handoff must not take it away.
+    send(&mut peers, 0, press(8, 3, 9));
+    send(&mut peers, 1, press(9, 1, 9));
+    let seen = inject(&mut peers);
+    assert_eq!(
+        count(&seen, |e| matches!(
+            e,
+            Keyboard {
+                key: 0x57,
+                down: true,
+                ..
+            }
+        )),
+        1
+    );
+    assert_eq!(
+        count(&seen, |e| matches!(
+            e,
+            MouseButton {
+                button: 3,
+                down: true
+            }
+        )),
+        1
+    );
+    assert_eq!(seen.len(), 2, "{seen:?}");
+
+    // Its permission taken away, its waiting keys go too.
+    guests.give_keyboard_mouse(Some(id)).unwrap();
+    send(&mut peers, 1, press(3, 0x41, 14));
+    send(&mut peers, 1, press(8, 1, 9));
+    guests
+        .set_permission(&f.host, id, Permission::Controller)
+        .unwrap();
+    let seen = inject(&mut peers);
+    assert!(seen.is_empty(), "{seen:?}");
+}

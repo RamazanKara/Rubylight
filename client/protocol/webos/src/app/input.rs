@@ -11,7 +11,7 @@ use nightjar_desktop_ui::nav_repeat;
 use nightjar_desktop_ui::ui::{Launcher, Screen};
 use rubylight_protocol::text_input::NoticeKind;
 
-use crate::input::{self, Nav};
+use crate::input::{self, Nav, StreamKey};
 use crate::logf;
 use crate::pads::Action as PadAction;
 use crate::sdl::{self, Event as SdlEvent};
@@ -100,10 +100,9 @@ impl<'a> App<'a> {
         InputSource::Pad(style)
     }
 
+    /// A controller test runs: what the controllers send is shown and moves nothing.
     pub(super) fn in_controller_test(&self) -> bool {
-        !self.streaming()
-            && self.launcher.screen == Screen::Controllers
-            && self.launcher.controller_test
+        !self.streaming() && self.launcher.controllers_captured()
     }
 
     /// Restores the launcher's global controller settings (undoing any per-PC/per-game override
@@ -180,7 +179,9 @@ impl<'a> App<'a> {
         match e.kind() {
             sdl::USEREVENT => {}
             sdl::QUIT | sdl::APP_TERMINATING => self.quit = true,
-            sdl::APP_WILL_ENTER_BACKGROUND => self.went_to_background(),
+            sdl::APP_WILL_ENTER_BACKGROUND | sdl::APP_DID_ENTER_BACKGROUND => {
+                self.went_to_background();
+            }
             sdl::APP_DID_ENTER_FOREGROUND => {
                 self.dirty = true;
                 // It may have changed in the TV's settings.
@@ -215,8 +216,7 @@ impl<'a> App<'a> {
                             });
                         }
                     } else {
-                        let (w, h) = self.window;
-                        let (cx, cy, cw, ch) = clamp_abs_mouse(x, y, w, h);
+                        let (cx, cy, cw, ch) = self.pointer_on_picture(x, y);
                         self.with_input(|q| {
                             let _ = q.send_mouse_position(cx, cy, cw, ch);
                         });
@@ -233,7 +233,6 @@ impl<'a> App<'a> {
                 self.just_started &= !down;
                 let (b, x, y) = e.mouse_button();
                 if self.streaming_input() {
-                    let (w, h) = self.window;
                     if let Some(button) = input::mouse_button_for(b, self.stream_mouse_nav_buttons)
                     {
                         if down {
@@ -242,7 +241,7 @@ impl<'a> App<'a> {
                             self.held_mouse_buttons.remove(&button);
                         }
                         let send_abs = self.stream_mouse_mode == MouseMode::Absolute;
-                        let (cx, cy, cw, ch) = clamp_abs_mouse(x, y, w, h);
+                        let (cx, cy, cw, ch) = self.pointer_on_picture(x, y);
                         self.with_input(|q| {
                             if send_abs {
                                 let _ = q.send_mouse_position(cx, cy, cw, ch);
@@ -414,16 +413,17 @@ impl<'a> App<'a> {
                             self.overlay.center.request_step(forward);
                             self.dirty = true;
                         }
-                    } else if !self.in_controller_test()
-                        && let Some(key) =
-                            self.pads.stick_nav(which, axis, value).and_then(Self::nav_key)
+                    // Asked during a test too, so that a stick let go in it counts as let go after it.
+                    } else if let Some(key) =
+                        self.pads.stick_nav(which, axis, value).and_then(Self::nav_key)
+                        && !self.in_controller_test()
                     {
                         self.set_input_source(self.pad_input_source(which));
                         self.nav(key);
                         let input = nav_repeat::Input::Axis(axis, value > 0);
                         self.hold_navigation(which, input, key);
                     }
-                    if self.launcher.screen == Screen::Controllers {
+                    if self.launcher.screen == Screen::Controllers || self.in_controller_test() {
                         self.dirty = true;
                     }
                 }
@@ -475,6 +475,11 @@ impl<'a> App<'a> {
         Pos2::new(x as f32 * self.points_per_pixel, y as f32 * self.points_per_pixel)
     }
 
+    fn pointer_on_picture(&self, x: i32, y: i32) -> (i16, i16, i16, i16) {
+        let area = self.running.as_ref().and_then(|r| r.media.video_area());
+        on_picture((x, y), self.window, area)
+    }
+
     pub(super) fn with_input(&self, f: impl FnOnce(&mut nightjar_core::input::InputQueue)) {
         if let Some(running) = &self.running {
             running.session.input(f);
@@ -493,61 +498,21 @@ impl<'a> App<'a> {
             return;
         }
         if self.streaming_input() {
-            if self.stream_keyboard_up() {
-                // Back closes the keyboard, not the stream: the Control Center stays shut.
-                if input::is_back_key(&key) {
-                    if down && !key.repeat {
-                        self.close_stream_keyboard();
+            let keyboard_up = self.stream_keyboard_up();
+            let sends_back = self.stream_capture_system_keys;
+            match input::stream_key(&key, down, keyboard_up, sends_back, &mut self.held_keys) {
+                StreamKey::Send(vk) => {
+                    if down {
+                        self.key_device = input::key_device(&key, self.key_device);
                     }
-                    return;
+                    let modifiers = input::modifiers(key.modifiers);
+                    self.with_input(|q| {
+                        let _ = q.send_keyboard(0x8000 | vk, down, modifiers, 0);
+                    });
                 }
-                // Its text arrives as TEXTINPUT; Backspace, Enter and shortcuts stay keys.
-                if input::types_text(&key) {
-                    return;
-                }
-            }
-            if input::is_exit_key(&key) || input::is_menu_chord(&key) {
-                // Long-press Back (Exit) or Ctrl+Alt+Shift+Tab always opens the Control Center.
-                if down && !key.repeat {
-                    self.open_menu();
-                }
-                return;
-            }
-            if input::is_back_key(&key) {
-                if self.stream_capture_system_keys {
-                    // SDL-webOS delivers USB keyboard Esc and TV remote BACK identically as
-                    // SCANCODE_WEBOS_BACK / SCANCODE_AC_BACK with no device id on SDL_KeyboardEvent.
-                    // Forward as Esc when Send system keys is on; only send release if pressed
-                    // while streaming so closing the on-screen keyboard never leaks a stray Esc up.
-                    let send = if down {
-                        self.held_keys.insert(input::VK_ESCAPE);
-                        true
-                    } else {
-                        self.held_keys.remove(&input::VK_ESCAPE)
-                    };
-                    if send {
-                        let modifiers = input::modifiers(key.modifiers);
-                        self.with_input(|q| {
-                            let _ = q.send_keyboard(0x8000 | input::VK_ESCAPE, down, modifiers, 0);
-                        });
-                    }
-                } else if down && !key.repeat {
-                    // A held Back repeats; only its first press opens the Control Center.
-                    self.open_menu();
-                }
-                return;
-            }
-            if let Some(vk) = input::virtual_key_for(&key) {
-                if down {
-                    self.key_device = input::key_device(&key, self.key_device);
-                    self.held_keys.insert(vk);
-                } else {
-                    self.held_keys.remove(&vk);
-                }
-                let modifiers = input::modifiers(key.modifiers);
-                self.with_input(|q| {
-                    let _ = q.send_keyboard(0x8000 | vk, down, modifiers, 0);
-                });
+                StreamKey::CloseKeyboard => self.close_stream_keyboard(),
+                StreamKey::OpenMenu => self.open_menu(),
+                StreamKey::Nothing => {}
             }
             return;
         }
@@ -666,6 +631,7 @@ impl<'a> App<'a> {
             self.toast(tr("This TV has no on-screen keyboard.").to_owned());
             return;
         }
+        self.text_follow.opened_by_hand();
         self.show_stream_keyboard();
         self.explain_stream_keyboard();
     }
@@ -786,7 +752,7 @@ pub(super) fn controller_lost(last: bool) -> &'static str {
 /// and app events; a key or click only reaches the app in front, so it also ends the background.
 pub(crate) fn background_after(background: bool, e: &SdlEvent) -> bool {
     match e.kind() {
-        sdl::APP_DID_ENTER_BACKGROUND => true,
+        sdl::APP_WILL_ENTER_BACKGROUND | sdl::APP_DID_ENTER_BACKGROUND => true,
         sdl::APP_DID_ENTER_FOREGROUND | sdl::KEYDOWN | sdl::MOUSEBUTTONDOWN => false,
         sdl::WINDOWEVENT => match e.window_event() {
             sdl::WINDOWEVENT_HIDDEN | sdl::WINDOWEVENT_MINIMIZED => true,
@@ -842,6 +808,19 @@ pub(super) fn clamp_abs_mouse(x: i32, y: i32, w: i32, h: i32) -> (i16, i16, i16,
         w.clamp(1, i32::from(i16::MAX)) as i16,
         h.clamp(1, i32::from(i16::MAX)) as i16,
     )
+}
+
+/// The pointer at `x`, `y` of a `window`, measured against the picture: `area` on the 1080p plane,
+/// or the whole window. The sender clamps what falls beside it.
+pub(super) fn on_picture(
+    (x, y): (i32, i32),
+    (w, h): (i32, i32),
+    area: Option<(i32, i32, i32, i32)>,
+) -> (i16, i16, i16, i16) {
+    let (left, top, width, height) = area.unwrap_or((0, 0, 1920, 1080));
+    let across = |v: i32| (i64::from(v) * i64::from(w) / 1920) as i32;
+    let down = |v: i32| (i64::from(v) * i64::from(h) / 1080) as i32;
+    clamp_abs_mouse(x - across(left), y - down(top), across(width), down(height))
 }
 
 /// Applies an `SDL_TEXTINPUT` payload into `input`, replacing the pending `KEYDOWN` fallback slot

@@ -114,6 +114,20 @@ test('the device is kept in site data, and only a well-formed one is used', () =
   assert.equal(play.loadCredentials(blocked), null);
 });
 
+test('Play opens in a browser that refuses site data', () => {
+  // Chrome with cookies blocked throws on `localStorage` itself, not only on its methods.
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, get: () => { throw new Error('SecurityError'); } });
+  try {
+    assert.equal(play.loadCredentials(), null);
+    assert.throws(() => play.saveCredentials({ clientId: ID, secret: SECRET }), /does not keep site data/);
+    play.forgetCredentials();
+  } finally {
+    if (before) Object.defineProperty(globalThis, 'localStorage', before);
+    else delete globalThis.localStorage;
+  }
+});
+
 test('the Devices page names the browser by its device', () => {
   const name = (agent) => play.deviceName(agent);
   assert.equal(name('Mozilla/5.0 (Windows NT 10.0; Win64; x64; Xbox; Xbox Series X) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0'), 'Xbox');

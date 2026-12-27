@@ -21,7 +21,7 @@ use nightjar_policy::controller::play::Play;
 
 use super::packets::{touch_event, InputEvent, MAX_CONTROLLERS};
 use crate::control::negotiation::HostCapabilities;
-use crate::control::wire::{Delivery, ptype};
+use crate::control::wire::{Delivery, channel, ptype};
 
 /// Most packets waiting to be sent (`MAX_QUEUED_INPUT_PACKETS`).
 pub const MAX_QUEUED: usize = 150;
@@ -168,7 +168,10 @@ enum Entry {
         /// The player moved or let go of something. Not the neutral state that follows an arrival.
         by_player: bool,
     },
-    RelativeMouse,
+    /// Motion gathered since the mouse event queued before it.
+    RelativeMouse((i32, i32)),
+    /// One queue slot for a move and the button immediately after it, even in a long drag.
+    MoveAndClick((i32, i32), u8, bool),
     /// The latest x, y, width and height since the mouse event queued before it.
     AbsoluteMouse((i16, i16, i16, i16)),
     Motion {
@@ -187,9 +190,7 @@ fn is_release(entry: &Entry, touchpad_buttons: u8) -> bool {
             InputEvent::Touch { event, .. }
             | InputEvent::Pen { event, .. }
             | InputEvent::ControllerTouch { event, .. }
-            | InputEvent::Touchpad { event, .. } => {
-                matches!(*event, touch_event::UP | touch_event::CANCEL | touch_event::CANCEL_ALL | touch_event::HOVER_LEAVE)
-            }
+            | InputEvent::Touchpad { event, .. } => touch_event::is_end(*event),
             InputEvent::TouchpadFrame {
                 count,
                 buttons,
@@ -198,15 +199,9 @@ fn is_release(entry: &Entry, touchpad_buttons: u8) -> bool {
             } => {
                 (*buttons == 0 && touchpad_buttons != 0)
                     || *count == 0
-                    || contacts[..usize::from(*count).min(contacts.len())].iter().any(|c| {
-                        matches!(
-                            c.event,
-                            touch_event::UP
-                                | touch_event::CANCEL
-                                | touch_event::CANCEL_ALL
-                                | touch_event::HOVER_LEAVE
-                        )
-                    })
+                    || contacts[..usize::from(*count).min(contacts.len())]
+                        .iter()
+                        .any(|c| touch_event::is_end(c.event))
             }
             _ => false,
         },
@@ -238,8 +233,6 @@ pub struct InputQueue {
     watch: InputWatch,
     next_id: u64,
     controller_batch: [Option<u64>; MAX_CONTROLLERS as usize],
-    relative: (i32, i32),
-    relative_dirty: bool,
     sensors: [[SensorState; MAX_MOTION_TYPES]; MAX_CONTROLLERS as usize],
     pen_buttons: u8,
     touchpad_buttons: u8,
@@ -255,6 +248,9 @@ pub struct InputQueue {
     /// subsequent high-rate mouse reports merge into the waiting entry without
     /// spuriously waking the control thread on every report.
     mouse_timer_armed: bool,
+    /// This poll put a mouse event into its batch, which leaves after the poll: a datagram sent
+    /// before that would overtake it.
+    mouse_in_batch: bool,
     last_pen: Option<Instant>,
     text_ready_at: Option<Instant>,
     holding: bool,
@@ -298,8 +294,6 @@ impl InputQueue {
             watch: InputWatch::default(),
             next_id: 0,
             controller_batch: [None; MAX_CONTROLLERS as usize],
-            relative: (0, 0),
-            relative_dirty: false,
             sensors: [[SensorState::default(); MAX_MOTION_TYPES]; MAX_CONTROLLERS as usize],
             pen_buttons: 0,
             touchpad_buttons: 0,
@@ -310,6 +304,7 @@ impl InputQueue {
             position: (0.5, 0.5),
             last_mouse: None,
             mouse_timer_armed: false,
+            mouse_in_batch: false,
             last_pen: None,
             text_ready_at: None,
             holding: false,
@@ -348,7 +343,7 @@ impl InputQueue {
     pub(super) fn has_mouse_barrier(&self, allow_relative: bool) -> bool {
         self.entries.iter().any(|entry| {
             is_mouse_entry(entry)
-                && !(allow_relative && matches!(entry, Entry::RelativeMouse))
+                && !(allow_relative && matches!(entry, Entry::RelativeMouse(_)))
                 && !(!allow_relative && matches!(entry, Entry::AbsoluteMouse(_)))
         })
     }
@@ -379,6 +374,9 @@ impl InputQueue {
         }
         if self.repeat.is_some() {
             return self.send_state(event);
+        }
+        if self.mouse_in_batch && event.channel() == channel::MOUSE {
+            return false;
         }
         let Some(direct) = &self.direct_input else {
             return false;
@@ -587,27 +585,31 @@ impl InputQueue {
 }
 
 fn is_mouse_entry(entry: &Entry) -> bool {
-    matches!(entry, Entry::RelativeMouse | Entry::AbsoluteMouse(_))
-        || matches!(
-            entry,
-            Entry::Event(Pending {
-                event: InputEvent::MouseMove { .. }
-                    | InputEvent::MousePosition { .. }
-                    | InputEvent::MouseButton { .. }
-                    | InputEvent::Scroll { .. }
-                    | InputEvent::HScroll { .. },
-                ..
-            })
-        )
+    matches!(
+        entry,
+        Entry::RelativeMouse(_) | Entry::MoveAndClick(..) | Entry::AbsoluteMouse(_)
+    ) || matches!(
+        entry,
+        Entry::Event(Pending {
+            event: InputEvent::MouseMove { .. }
+                | InputEvent::MousePosition { .. }
+                | InputEvent::MouseButton { .. }
+                | InputEvent::Scroll { .. }
+                | InputEvent::HScroll { .. },
+            ..
+        })
+    )
 }
 
 fn entry_channel(entry: &Entry) -> u8 {
     match entry {
         Entry::Event(pending) => pending.channel,
         Entry::Controller { state, .. } => state.channel,
-        Entry::RelativeMouse | Entry::AbsoluteMouse(_) => crate::control::wire::channel::MOUSE,
-        Entry::Motion { number, .. } => crate::control::wire::channel::SENSOR_BASE + *number,
-        Entry::Text(_) => crate::control::wire::channel::UTF8,
+        Entry::RelativeMouse(_) | Entry::MoveAndClick(..) | Entry::AbsoluteMouse(_) => {
+            channel::MOUSE
+        }
+        Entry::Motion { number, .. } => channel::SENSOR_BASE + *number,
+        Entry::Text(_) => channel::UTF8,
     }
 }
 

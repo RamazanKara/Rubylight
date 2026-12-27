@@ -321,6 +321,7 @@ mod tests {
             controller_layers: Default::default(),
             resume: false,
             reconnecting: false,
+            pyrowave_fallback_shown: false,
             join: false,
             joined: false,
             confirm_replace: false,

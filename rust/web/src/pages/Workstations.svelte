@@ -32,6 +32,7 @@
     DEFAULT_WORKSTATION_CAPABILITIES,
     DEFAULT_WORKSTATION_PROVISIONING,
     GRANT_META,
+    accessDraftOutdated,
     cloneProvisioning,
     customProfilesEqual,
     deviceDisplayName,
@@ -304,6 +305,15 @@
     const keepProvisioning =
       !discard && !options.syncProvisioning && (provisioningDirty || setupComposerDirty || setupPortDirty);
 
+    const base = discard ? undefined : status?.access;
+    if (base && accessDraftOutdated(base, next.access, {
+      profile: keepProfile,
+      idlePolicy: keepIdlePolicy,
+      devices: Object.keys(deviceDrafts),
+    })) {
+      next = { ...next, access: { ...base, emergency: next.access.emergency, activity: next.access.activity } };
+      conflict = 'Workstation access settings changed in another session.';
+    }
     loadedStatus = next;
     liveAgent = next.agent ?? next.session?.agent ?? null;
     if (!keepProfile) {
@@ -402,28 +412,24 @@
         liveAgent = next.agent ?? next.session?.agent ?? null;
         if (status && !stale) {
           // Keep the access and setup revisions the owner edited. Runtime and listener state can change independently.
-          if (linuxHost) {
-            loadedStatus = {
-              ...next,
-              access: { ...status.access, emergency: next.access.emergency, activity: next.access.activity },
-              provisioning: status.provisioning,
-              provisioning_revision: status.provisioning_revision,
-            };
-          } else if (status.browser_port !== next.browser_port) {
-            loadedStatus = { ...status, browser_port: next.browser_port };
-          }
+          loadedStatus = {
+            ...next,
+            access: { ...status.access, emergency: next.access.emergency, activity: next.access.activity },
+            provisioning: status.provisioning,
+            provisioning_revision: status.provisioning_revision,
+          };
         }
         pollErrorCount = 0;
         pollError = '';
         pollTick += 1;
         return;
       }
+      conflict = '';
       applyStatusSnapshot(next, {
         firstLoad,
         discardDrafts: !options.preserveDirty && !options.background,
         syncProvisioning: options.syncProvisioning,
       });
-      conflict = '';
       loadError = '';
       pollErrorCount = 0;
       pollError = '';
@@ -630,6 +636,7 @@
 
   async function handleStopBackgroundGame() {
     if (!status || actionsLocked) return;
+    const launch = status.background_game?.launch;
     const ok = await confirm({
       title: 'End this background game?',
       message: 'The game closes at once on this PC and on the device playing it. Progress it has not saved is lost.',
@@ -639,11 +646,15 @@
     if (!ok || actionsLocked) return;
     sessionBusyAction = 'stop_background_game';
     try {
-      await api.workstations.stopBackgroundGame();
+      await api.workstations.stopBackgroundGame(launch);
       await load(false, { preserveDirty: true });
       notify('Background game ended.', 'ok');
     } catch (error) {
-      saveFailed('Ending the background game failed', error);
+      if (error instanceof ApiError && error.status === 409) {
+        // Another game by now. Nothing about the saved settings is in doubt.
+        failed('Ending the background game failed', error);
+        await load(false, { preserveDirty: true });
+      } else saveFailed('Ending the background game failed', error);
     } finally {
       sessionBusyAction = '';
     }

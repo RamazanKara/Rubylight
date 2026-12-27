@@ -1,6 +1,7 @@
 //! Gamepad release, Launch Curtain chord suppression, Guide-hold timing, and controller mouse helpers.
 
 use nightjar_core::input::InputQueue;
+use nightjar_core::input::packets::motion_type;
 use sdl3_sys::everything::*;
 
 use crate::controller_mouse::TickRules;
@@ -34,7 +35,13 @@ impl Gamepads {
             pad.ls = (0, 0);
             pad.rs = (0, 0);
             if pad.announced {
-                send_state(pad, mask, queue);
+                send_state(pad, None, mask, queue);
+                if pad.motion_rates[1].get() != 0 {
+                    // The sensor's events stop reaching the PC as well: the game would go on
+                    // turning with the last one.
+                    let _ =
+                        queue.send_controller_motion(pad.sent_as, motion_type::GYRO, 0.0, 0.0, 0.0);
+                }
             }
         }
         self.sc26.release(mask, queue);
@@ -147,7 +154,9 @@ impl Gamepads {
             self.motion,
         );
         let mut open = false;
-        for pad in &mut self.pads {
+        for i in 0..self.pads.len() {
+            let pad = &mut self.pads[i];
+            let mut changed = false;
             match pad.guide {
                 Guide::Held(at)
                     if self
@@ -162,7 +171,7 @@ impl Gamepads {
                     pad.guide = Guide::Up;
                     if !suppress_host {
                         pad.update_with(pad_settings, forced_ctype);
-                        send_state(pad, mask, queue);
+                        changed = true;
                     }
                 }
                 _ => {}
@@ -174,7 +183,16 @@ impl Gamepads {
                 && !suppress_host
             {
                 pad.update_with(pad_settings, forced_ctype);
-                send_state(pad, mask, queue);
+                changed = true;
+            }
+            if changed {
+                let pad = &self.pads[i];
+                send_state(
+                    pad,
+                    self.peers(pad.id, queue.controller_identity()),
+                    mask,
+                    queue,
+                );
             }
         }
         let mut sc26_release: Vec<(u8, u32)> = Vec::new();
@@ -221,8 +239,9 @@ impl Gamepads {
             }
         }
         for (index, buttons) in sc26_release {
+            let sdl = self.sdl_reports(queue.controller_identity());
             self.sc26
-                .send_buttons_override(index, mask, motion, buttons, queue);
+                .send_buttons_override(index, mask, motion, buttons, sdl, queue);
         }
         open
     }
@@ -275,6 +294,9 @@ impl Gamepads {
             lines: self.mouse_lines,
         };
         for pad in &mut self.pads {
+            if pad.refused {
+                continue;
+            }
             active |= pad.mouse.active;
             pad.mouse
                 .tick(pad.report(), rules, pointer.as_deref_mut(), now, queue);
@@ -331,6 +353,7 @@ impl Gamepads {
             ls,
             rs,
             motion_rates: Default::default(),
+            game_light: Default::default(),
             announced: true,
             refused: false,
             has_touchpad_click: false,
@@ -404,7 +427,7 @@ impl Gamepads {
     }
 
     /// The stream menu's controller mouse switch, as in V+ PC: the first controller's mouse turns
-    /// on, or every active one turns off. None without a controller.
+    /// on, or every active one turns off. None without a controller the PC takes.
     pub fn toggle_mouse(&mut self, queue: &mut InputQueue) -> Option<bool> {
         if self.mouse_active() {
             for pad in self.pads.iter_mut().filter(|pad| pad.mouse.active) {
@@ -412,7 +435,8 @@ impl Gamepads {
             }
             return Some(false);
         }
-        Some(self.pads.first_mut()?.mouse.toggle(queue))
+        let first = self.pads.iter_mut().find(|pad| !pad.refused)?;
+        Some(first.mouse.toggle(queue))
     }
 
     pub fn release_mouse(&mut self, id: SDL_JoystickID, queue: &mut InputQueue) {

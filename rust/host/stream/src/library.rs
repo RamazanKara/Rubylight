@@ -933,9 +933,11 @@ fn prepare_covers(h: &Shared, games: &mut [library::Game]) -> Result<bool> {
     let own: HashMap<(&str, &str), bool> = apps
         .iter()
         .filter_map(|app| {
+            // A cover from SteamGridDB only stands in until the launcher has one.
             let covered = app["image-path"]
                 .as_str()
-                .is_some_and(|path| !path.is_empty());
+                .is_some_and(|path| !path.is_empty())
+                && !butterpollo_session::steamgriddb::fetched_cover(app);
             Some((
                 (
                     app["launcher-source"].as_str()?,

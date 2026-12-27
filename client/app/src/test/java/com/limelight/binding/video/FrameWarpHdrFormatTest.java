@@ -133,6 +133,22 @@ public class FrameWarpHdrFormatTest {
     }
 
     @Test
+    public void aSplitScreenKeepsDolbyVisionWithFrameGenerationOn() {
+        PreferenceConfiguration prefs = prefs(false, false);
+        prefs.frameGeneration = FrameGenerationChoice.AUTOMATIC;
+        prefs.framePacing = PreferenceConfiguration.FRAME_PACING_BALANCED;
+        prefs.splitScreen = true;  // SplitScreen.configureSide()
+        MediaCodecDecoderRenderer renderer = renderer(prefs);
+        assertEquals("neither side has predicted pictures, so nothing draws through Vulkan", HdrFormatPolicy.DV_81,
+                renderer.pickHdrFormat(OFFERED, MoonBridge.VIDEO_FORMAT_H265_MAIN10, false, false));
+        assertFalse(renderer.vulkanForFrameWarp());
+        assertEquals("nor does the check of the screen count on it", HdrFormatPolicy.DrawnSurface.NONE,
+                MediaCodecDecoderRenderer.vulkanSurface(prefs, false));
+        assertFalse("PyroWave votes for no second refresh a picture either", prefs.generatesFrames(true));
+        assertEquals("the setting itself stays", FrameGenerationChoice.AUTOMATIC, prefs.frameGeneration);
+    }
+
+    @Test
     public void onlyAStreamThatCouldHaveFrameGenerationConnectsAnewForIt() {
         PreferenceConfiguration prefs = prefs(false, false);
         prefs.framePacing = PreferenceConfiguration.FRAME_PACING_BALANCED;
@@ -140,12 +156,36 @@ public class FrameWarpHdrFormatTest {
         assertTrue("it has none", renderer.changeFrameGeneration(FrameGenerationChoice.OFF));
         prefs.frameGeneration = FrameGenerationChoice.OWN;
         assertFalse("its renderer was made without", renderer.changeFrameGeneration(FrameGenerationChoice.OWN));
-        renderer.splitScreen = true;
+        prefs.splitScreen = true;
         assertTrue("a new connection would not bring it either", renderer.changeFrameGeneration(FrameGenerationChoice.OWN));
         assertEquals(renderer.context.getString(R.string.frame_generation_overlay_off),
                 renderer.vulkanHelper.frameGeneration.overlayLine(renderer.context, 60f));
         assertTrue("Off lets it rest", renderer.changeFrameGeneration(FrameGenerationChoice.OFF));
         assertTrue(renderer.vulkanHelper.frameGeneration.rests());
+    }
+
+    @Test
+    public void offInAStreamMadeWithFrameGenerationBringsBackWhatItReplaced() {
+        PreferenceConfiguration prefs = prefs(false, false);
+        prefs.framePacing = PreferenceConfiguration.FRAME_PACING_BALANCED;
+        prefs.upscalingMode = UpscalingPolicy.Mode.SGSR1;
+        prefs.frameGeneration = FrameGenerationChoice.AUTOMATIC;
+        MediaCodecDecoderRenderer renderer = renderer(prefs);
+        renderer.vulkanHelper.setupUpscaling();
+        assertTrue("it alone brought the Vulkan renderer, which has no upscaler", renderer.wantVulkan);
+        assertFalse(renderer.frameGenerationReconnects(FrameGenerationChoice.OWN));
+        assertTrue(renderer.frameGenerationReconnects(FrameGenerationChoice.OFF));
+
+        prefs.frameGeneration = FrameGenerationChoice.OFF;
+        assertFalse("only a new connection has the upscaler again", renderer.changeFrameGeneration(FrameGenerationChoice.OFF));
+        MediaCodecDecoderRenderer next = renderer(prefs);
+        next.initialWidth = next.renderWidth = 1920;
+        next.initialHeight = next.renderHeight = 1080;
+        next.vulkanHelper.setupUpscaling();
+        assertFalse(next.wantVulkan);
+        assertEquals("the upscaler is asked again", UpscalingPolicy.Reason.NO_UPSCALE, next.upscalingPolicy.getReason());
+        assertTrue("on takes one too, and the menu says so", next.frameGenerationReconnects(FrameGenerationChoice.OWN));
+        assertFalse(next.frameGenerationReconnects(FrameGenerationChoice.OFF));
     }
 
     @Test

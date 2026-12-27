@@ -3,6 +3,10 @@
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// `VK_STRUCTURE_TYPE_IMAGE_COMPRESSION_PROPERTIES_EXT` as `vulkan_core.h` has it, not the layer's
+/// own constant.
+const VK_IMAGE_COMPRESSION_PROPERTIES: u32 = 1_000_338_004;
+
 #[repr(C)]
 struct FakeDispatchable {
     dispatch_table: usize,
@@ -727,7 +731,7 @@ fn formats2_preserves_caller_pnext_and_fills_known_injected_structs() {
                 (*out).format = sdr;
                 if !(*out).next.is_null() {
                     let hdr = &mut *((*out).next as *mut VulkanHeader);
-                    if hdr.kind == IMAGE_COMPRESSION_PROPERTIES_EXT {
+                    if hdr.kind == VK_IMAGE_COMPRESSION_PROPERTIES {
                         let props = &mut *((*out).next as *mut ImageCompressionProperties);
                         props.flags = 0x11;
                         props.fixed_rate_flags = 0x22;
@@ -770,19 +774,19 @@ fn formats2_preserves_caller_pnext_and_fills_known_injected_structs() {
         };
         let mut pnext = [
             ImageCompressionProperties {
-                kind: IMAGE_COMPRESSION_PROPERTIES_EXT,
+                kind: VK_IMAGE_COMPRESSION_PROPERTIES,
                 next: ptr::null_mut(),
                 flags: 0xDEAD_BEEF,
                 fixed_rate_flags: 0xDEAD_BEEF,
             },
             ImageCompressionProperties {
-                kind: IMAGE_COMPRESSION_PROPERTIES_EXT,
+                kind: VK_IMAGE_COMPRESSION_PROPERTIES,
                 next: ptr::null_mut(),
                 flags: 0xDEAD_BEEF,
                 fixed_rate_flags: 0xDEAD_BEEF,
             },
             ImageCompressionProperties {
-                kind: IMAGE_COMPRESSION_PROPERTIES_EXT,
+                kind: VK_IMAGE_COMPRESSION_PROPERTIES,
                 next: ptr::null_mut(),
                 flags: 0xDEAD_BEEF,
                 fixed_rate_flags: 0xDEAD_BEEF,
@@ -805,24 +809,37 @@ fn formats2_preserves_caller_pnext_and_fills_known_injected_structs() {
                 format: Format::default(),
             },
         ];
-        // Extend path: surface registered -> injects 2 HDR formats, bypassing stream_active via usize::MAX?
-        // Note `inject()` checks `stream_active()` when window is 0; insert real `inject` conditions or verify extend helper path:
-        // Exercise `formats2` directly when next-layer is called; first verify non-injected base pass-through fills pNext,
-        // and directly test `fill_known_pnext` on injected chains.
+        // Without a stream the formats are the driver's own, with what it says about each.
+        state().lock().unwrap().inject = InjectCache::streaming_hdr(usize::MAX, false);
         let mut count = 3u32;
         assert_eq!(
             formats2(inst, &s_info, &mut count, out.as_mut_ptr()),
             SUCCESS
         );
         assert_eq!(count, 1);
-        assert_eq!(pnext[0].flags, 0x11);
-        assert_eq!(pnext[0].fixed_rate_flags, 0x22);
+        assert_eq!((pnext[0].flags, pnext[0].fixed_rate_flags), (0x11, 0x22));
+        assert_eq!(pnext[1].flags, 0xDEAD_BEEF);
 
-        fill_known_pnext((&raw mut pnext[1]).cast());
-        assert_eq!(pnext[1].flags, 0);
-        assert_eq!(pnext[1].fixed_rate_flags, 0);
-        assert_eq!(pnext[1].kind, IMAGE_COMPRESSION_PROPERTIES_EXT);
+        // With one the two HDR formats follow, and the layer answers for them.
+        state().lock().unwrap().inject = InjectCache::streaming_hdr(usize::MAX, true);
+        let mut count = 3u32;
+        assert_eq!(
+            formats2(inst, &s_info, &mut count, out.as_mut_ptr()),
+            SUCCESS
+        );
+        assert_eq!(count, 3);
+        assert_eq!((pnext[0].flags, pnext[0].fixed_rate_flags), (0x11, 0x22));
+        for (index, format) in [(1, 97), (2, 64)] {
+            assert_eq!(out[index].format.format, format);
+            assert_eq!(
+                (pnext[index].flags, pnext[index].fixed_rate_flags),
+                (0, 0),
+                "format {format} reports what was in memory"
+            );
+            assert_eq!(pnext[index].kind, VK_IMAGE_COMPRESSION_PROPERTIES);
+        }
 
+        state().lock().unwrap().inject = InjectCache::default();
         state().lock().unwrap().surfaces.remove(&fake_surface);
         destroy(inst, ptr::null());
         free(inst);
@@ -930,7 +947,7 @@ fn manifest_declares_vulkan_1_4_api_version() {
 #[test]
 fn fill_known_pnext_walks_chain_and_zeros_image_compression_properties() {
     let mut props = ImageCompressionProperties {
-        kind: IMAGE_COMPRESSION_PROPERTIES_EXT,
+        kind: VK_IMAGE_COMPRESSION_PROPERTIES,
         next: ptr::null_mut(),
         flags: 0xDEAD_BEEF,
         fixed_rate_flags: 0x1234,

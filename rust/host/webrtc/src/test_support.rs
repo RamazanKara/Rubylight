@@ -148,7 +148,7 @@ pub fn real_handle(
         spec: &spec,
         authenticated: Arc::new(AtomicBool::new(false)),
     };
-    let hooks = crate::media::Hooks::new(|_| {}, move |e| events.lock().unwrap().push(e));
+    let hooks = crate::media::Hooks::new(|_| true, move |e| events.lock().unwrap().push(e));
     let handle = crate::media::MediaHandle::spawn(
         socket,
         local,

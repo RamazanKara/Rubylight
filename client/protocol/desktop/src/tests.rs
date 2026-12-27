@@ -17,6 +17,7 @@ fn hdr_enabled_at_startup_still_prepares_hdr10_for_the_first_stream() {
             gpu_failed: state.gpu_failed.is_some(),
             pq_unused: handheld::pq_unused(false, Some(Ok(Output::Scrgb)), true, false),
             hdr_unreachable: false,
+            flow_missing: false,
         };
         assert_eq!(
             handheld::renderer_switch(
@@ -163,6 +164,38 @@ fn hardware_decoding_counts_every_override_of_the_decoder_setting() {
         any_hardware_decoding(&auto, [&decoder(DecoderPreference::Software)]),
         "other hosts still use the global setting"
     );
+}
+
+/// Linux's renderer is made for the graphics chip's own search from the start where a PC, a game or
+/// a profile alone chose it, too.
+#[test]
+fn the_chips_own_search_counts_every_override_of_frame_generation() {
+    use super::{
+        any_chip_search,
+        config::{FrameGeneration, Overrides, Settings},
+    };
+    let set = |frame_generation| Settings {
+        frame_generation,
+        ..Default::default()
+    };
+    let own = |frame_generation| {
+        let mut own = Overrides::default();
+        own.capture(&set(frame_generation), &["frame_generation"]);
+        own
+    };
+    let (off, chip) = (set(FrameGeneration::Off), set(FrameGeneration::Chip));
+    assert!(!any_chip_search(&off, []));
+    let others = [
+        &Overrides::default(),
+        &own(FrameGeneration::Automatic),
+        &own(FrameGeneration::Own),
+    ];
+    assert!(!any_chip_search(&off, others), "nobody chose it");
+    assert!(any_chip_search(
+        &off,
+        [others[0], &own(FrameGeneration::Chip)]
+    ));
+    assert!(any_chip_search(&chip, [&own(FrameGeneration::Off)]));
 }
 
 /// The GPU renderer's device gets Vulkan video's extensions and decode queues, or the DMA-BUF
@@ -712,6 +745,34 @@ fn the_color_probe_runs_once_per_decoder() {
 }
 
 #[test]
+fn pyrowave_fallback_stays_visible_with_connection_warnings_hidden() {
+    let fallback = "This PC doesn’t offer PyroWave, so Nightjar uses HEVC Main10.";
+    let toast = |hide, hdr| {
+        stream_start_toast(
+            hide,
+            Some("Network"),
+            Some(fallback),
+            None,
+            true,
+            (hdr, Some(fallback)),
+        )
+    };
+    let hidden = toast(true, None).unwrap();
+    assert_eq!(hidden, fallback);
+    // Dual screen can fail in the same pass, before the stream's first draw.
+    let error = "The second screen could not be opened.";
+    assert_eq!(
+        nightjar_desktop_media::stream::joined_toast(Some((&hidden, std::time::Duration::ZERO)), error),
+        format!("{fallback}\n{error}")
+    );
+    assert_eq!(
+        toast(true, Some("No HDR")),
+        Some(format!("No HDR\n{fallback}"))
+    );
+    assert_eq!(toast(false, None), Some(format!("Network\n{fallback}")));
+}
+
+#[test]
 fn a_stream_starts_with_what_became_of_4_4_4_and_10_bit_next_to_the_warning() {
     shortcuts::isolate_thread_hotkeys_for_test();
     let prefix = if cfg!(any(
@@ -770,8 +831,7 @@ fn a_stream_starts_with_what_became_of_4_4_4_and_10_bit_next_to_the_warning() {
         start_toast(Some("Wi-Fi name unavailable."), None, None, true),
         "Wi-Fi name unavailable."
     );
-    // Default Settings::hide_connection_warnings == true suppresses every unsolicited
-    // stream-start hint, notice, and host-update toast while opt-in restores them.
+    // Ordinary hints and update notices are hidden by default.
     let defaults = crate::config::Settings::default();
     assert!(defaults.hide_connection_warnings);
     assert_eq!(
@@ -781,11 +841,13 @@ fn a_stream_starts_with_what_became_of_4_4_4_and_10_bit_next_to_the_warning() {
             Some("Streaming in YUV 4:4:4."),
             Some("Start+Back opens the Control Center".into()),
             true,
+            (None, None),
         ),
         None
     );
     assert_eq!(
-        stream_start_toast(false, None, Some("Streaming in YUV 4:4:4."), None, true).as_deref(),
+        stream_start_toast(false, None, Some("Streaming in YUV 4:4:4."), None, true, (None, None))
+            .as_deref(),
         Some("Streaming in YUV 4:4:4.")
     );
     assert_eq!(

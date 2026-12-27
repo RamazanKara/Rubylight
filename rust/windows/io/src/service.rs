@@ -70,6 +70,15 @@ pub fn package_manager(installed: bool) -> Option<PackageManager> {
     let program = std::env::current_exe().ok()?;
     installed_by::scoop(program.parent()?).then_some(PackageManager::Scoop)
 }
+/// The version whose drivers need a restart of Windows, which setup noted; gone once it restarted.
+pub fn restart_pending() -> Option<String> {
+    use butterpollo_session::host_service;
+    crate::steam::registry_string(
+        windows::Win32::System::Registry::HKEY_LOCAL_MACHINE,
+        host_service::RESTART_KEY,
+        host_service::RESTART_VALUE,
+    )
+}
 /// Whether this process, working on `profile`, is the installed service's own host. Beside setup
 /// only that host may change what belongs to the whole PC, such as a driver's settings: a test host
 /// may run as SYSTEM too, but from another folder or with another profile. In doubt it is not.

@@ -227,7 +227,7 @@ impl<P, A> Session<P, A> {
         let current = self.bitrate.load(Ordering::Acquire);
         let busy = link.busy(
             now,
-            self.stats.frames.load(Ordering::Relaxed),
+            self.stats.frames_offered(),
             self.stats.bytes.load(Ordering::Relaxed),
             period,
             current,

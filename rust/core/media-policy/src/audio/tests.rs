@@ -127,21 +127,15 @@ fn seven_one_four_capture_keeps_every_speaker_and_invents_no_heights() {
     assert_eq!((matrix[0][0], matrix[1][1]), (1., 1.));
     assert!(matrix[2..].iter().flatten().all(|v| *v == 0.));
     // 7.1 clients of a 7.1.4 endpoint keep their bed and hear each height
-    // from the speaker below it at -3 dB, scaled so nothing clips. One
-    // factor scales the whole bed, so the center and the side pair stay as
-    // loud as the fronts.
+    // from the speaker below it at -3 dB. The bed keeps its level: the
+    // limiter, not the gains, keeps a sum within full scale.
     let matrix = mix_matrix(12, mask, 8).unwrap();
-    let bed = 1. / (1. + 0.70710677);
     for (output, row) in matrix.iter().enumerate() {
         let below = [0, 1, 4, 5].iter().position(|&o| o == output);
-        assert!((row[output] - bed).abs() < 1e-6, "{output}");
+        assert_eq!(row[output], 1., "{output}");
         if let Some(height) = below {
-            assert!(
-                (row[8 + height] - 0.70710677 * bed).abs() < 1e-6,
-                "{output}"
-            );
+            assert_eq!(row[8 + height], 0.70710677, "{output}");
         }
-        assert!(row.iter().sum::<f32>() <= 1. + 1e-6);
         assert_eq!(
             row.iter().filter(|v| **v != 0.).count(),
             1 + below.map_or(0, |_| 1)
@@ -149,20 +143,24 @@ fn seven_one_four_capture_keeps_every_speaker_and_invents_no_heights() {
     }
     // 5.1 and stereo clients keep the heights too, front ones in front.
     let matrix = mix_matrix(12, mask, 6).unwrap();
-    assert!(matrix[0][8] > 0. && matrix[1][9] > 0. && matrix[4][10] > 0. && matrix[5][11] > 0.);
-    let level = |row: &[f32]| row.iter().sum::<f32>();
-    for row in &matrix {
-        assert!(level(row) <= 1. + 1e-6);
+    for (output, height) in [(0, 8), (1, 9), (4, 10), (5, 11)] {
+        assert_eq!(matrix[output][height], 0.70710677);
     }
-    // The fronts and the center keep their relative level.
-    assert!((matrix[0][0] - matrix[2][2]).abs() < 1e-6);
-    assert!((level(&matrix[0]) - level(&matrix[4])).abs() < 1e-6);
+    // The fronts, the center and the subwoofer keep their level. The two
+    // surround pairs share one, each at -3 dB.
+    for (output, row) in matrix.iter().enumerate().take(4) {
+        assert_eq!(row[output], 1.);
+    }
+    for (output, back, side) in [(4, 4, 6), (5, 5, 7)] {
+        assert_eq!(
+            (matrix[output][back], matrix[output][side]),
+            (0.70710677, 0.70710677)
+        );
+    }
     let matrix = mix_matrix(12, mask, 2).unwrap();
     assert!(matrix[0][8] > 0. && matrix[0][10] > 0. && matrix[0][9] == 0.);
     assert!(matrix[1][9] > 0. && matrix[1][11] > 0. && matrix[1][8] == 0.);
-    for row in &matrix {
-        assert!(row.iter().sum::<f32>() <= 1. + 1e-6);
-    }
+    assert_eq!((matrix[0][0], matrix[1][1]), (1., 1.));
     assert!(Resampler::new(48000, 12).is_ok());
     assert!(Resampler::new(48000, 10).is_err());
 }
@@ -491,11 +489,13 @@ fn surround_upmix_does_not_duplicate_right_channel() {
     let m = mix_matrix(6, 0x60f, 6).unwrap();
     assert_eq!(m[4][4], 1.);
     assert_eq!(m[5][5], 1.);
-    assert!(
-        mix_matrix(6, 0x3f, 2)
-            .unwrap()
-            .iter()
-            .all(|r| r.iter().sum::<f32>() <= 1.00001)
+    // Stereo keeps the fronts as they are and adds its own side's surround and the center.
+    assert_eq!(
+        mix_matrix(6, 0x3f, 2).unwrap(),
+        [
+            [1., 0., 0.70710677, 0., 0.70710677, 0.],
+            [0., 1., 0.70710677, 0., 0., 0.70710677]
+        ]
     );
 }
 #[test]
@@ -505,13 +505,17 @@ fn seven_point_one_downmix_preserves_every_channel_for_a_five_point_one_client()
     // center and LFE stay discrete; each back/side pair shares one
     // surround output, without crossing left and right.
     for (source, destination) in [0, 1, 2, 3, 4, 5, 4, 5].into_iter().enumerate() {
-        let gain = if source < 4 { 1. } else { 0.5 };
+        let gain = if source < 4 { 1. } else { 0.70710677 };
         for (output, row) in matrix.iter().enumerate() {
             assert_eq!(row[source], if output == destination { gain } else { 0. });
         }
     }
-    // Correlated full-scale surround channels retain headroom.
-    assert!(matrix.iter().all(|row| row.iter().sum::<f32>() == 1.));
+    // Correlated full-scale surround channels are the limiter's to keep in.
+    let mut output = Vec::new();
+    let mut mix = SpeakerMix::new(matrix, 48_000);
+    let heard = mix.apply(&[1.; 8], &mut output);
+    assert!(heard.iter().all(|v| *v <= 1.));
+    assert!(heard[4..].iter().all(|v| *v > 1. - 1e-6));
     // Native 5.1 endpoints keep unity gain with either speaker mask.
     for mask in [0x3f, 0x60f] {
         let matrix = mix_matrix(6, mask, 6).unwrap();
@@ -532,9 +536,11 @@ fn endpoint_front_of_center_and_back_center_fold_into_mix() {
         assert!(matrix.iter().any(|row| row[6] > 0.), "{outputs}");
         assert!(matrix.iter().any(|row| row[7] > 0.), "{outputs}");
         assert!(matrix.iter().any(|row| row[8] > 0.), "{outputs}");
+        // Each at -3 dB wherever it goes, beside fronts that keep their level.
         for row in &matrix {
-            assert!(row.iter().sum::<f32>() <= 1. + 1e-6, "{outputs}");
+            assert!(row[6..].iter().all(|gain| [0., 0.70710677].contains(gain)));
         }
+        assert_eq!((matrix[0][0], matrix[1][1]), (1., 1.), "{outputs}");
     }
     let surround = mix_matrix(9, mask, 6).unwrap();
     assert!(surround[0][6] > 0. && surround[2][6] > 0.);

@@ -331,6 +331,18 @@ fn another_search_than_the_chosen_one_is_said_once() {
     assert!(own.take_notice().is_none());
 }
 
+/// Chosen on a stream whose renderer has no optical flow: the next one brings it.
+#[test]
+fn a_search_that_only_needs_a_reconnect_says_that() {
+    let mut own = FrameGen::new(Method::Chip);
+    own.tried(trial(Search::Shader, 0.95, 400));
+    own.chip_needs_reconnect(true);
+    assert_eq!(own.choose(8_333), Some(Search::Shader));
+    let said = own.take_notice().unwrap();
+    assert!(said.contains("reconnect"), "{said}");
+    assert_eq!(own.search_shown(), said);
+}
+
 #[test]
 fn it_rests_with_a_lowest_delay_pacing_and_says_so_once() {
     let mut own = FrameGen::default();
@@ -533,5 +545,138 @@ fn nothing_is_searched_for_a_screen_without_free_refreshes() {
             own.compared(n + 1, if n % 2 == 0 { 0.5 } else { 0.0 }, 0.0);
         }
         assert!(own.worth_searching(&display), "{hz}");
+    }
+}
+
+/// A VRR screen shows the desktop's pointer moved only with a present. Generated pictures are such presents
+/// while the stream moves; over a view that stands still there are none, and the pointer's own take over.
+#[test]
+fn the_pointer_has_the_refreshes_of_a_view_that_stands_still() {
+    use crate::stream::pointer_refresh::PointerRefresh;
+    /// How long the comparison with the picture before takes.
+    const COMPARES: u64 = 4_000;
+    // 60 fps leave a 120 Hz screen nothing to fill.
+    for (hz, game_us) in [(144.0, 16_667), (120.0, 20_833), (120.0, 25_000)] {
+        let display = Screen {
+            refreshed_us: None,
+            ..screen(hz, Shows::Follows)
+        };
+        let refresh = display.refresh_us;
+        // A game, the PC's pause after its last picture, and that one again at 48 fps.
+        let mut pictures: Vec<(u64, bool)> = (0..240).map(|n| (n * game_us, true)).collect();
+        let stops = pictures.last().unwrap().0;
+        pictures.extend((0..100).map(|n| (stops + 67_000 + n * 20_833, false)));
+        let mut gen_ = FrameGen::default();
+        gen_.tried(trial(Search::Shader, 0.95, 1_200));
+        assert_eq!(gen_.choose(refresh), Some(Search::Shader));
+        let mut pointer = PointerRefresh::default();
+        let (mut generated, mut own, mut presents) = (0, Vec::new(), Vec::new());
+        let (mut next, mut answer) = (0, None::<(u32, bool, u64)>);
+        for now in (0..pictures.last().unwrap().0).step_by(100) {
+            pointer.look(Some((now as f32, 0.0)), now);
+            if let Some((number, new, _)) = answer.take_if(|(.., at)| now >= *at) {
+                gen_.compared(number, if new { 0.4 } else { 0.0 }, 0.0);
+            }
+            if let Some(&(at, new)) = pictures.get(next).filter(|picture| now >= picture.0) {
+                let number = next as u32;
+                let bytes = if new { 1_000 + number } else { 1_239 };
+                let came = Arrival {
+                    bytes,
+                    again: gen_.expects_again(bytes),
+                    ..arrival(number, at + 1)
+                };
+                gen_.picture(came, now, &display);
+                gen_.draw(now, &display, false);
+                gen_.presented(now, true);
+                pointer.presented(now, Some(bytes));
+                gen_.motion_asked(number);
+                answer = Some((number, new, now + COMPARES));
+                next += 1;
+            } else if gen_.fills(now, &display, None) {
+                gen_.draw(now, &display, false);
+                gen_.presented(now, false);
+                pointer.presented(now, None);
+                generated += u32::from(now < stops);
+            } else if !gen_.moves_on(now, &display)
+                && (pointer.due_us(refresh, now)).is_some_and(|due| now >= due)
+            {
+                gen_.draw(now, &display, false);
+                gen_.presented(now, false);
+                pointer.presented(now, None);
+                own.push(now);
+            } else {
+                continue;
+            }
+            presents.push(now);
+        }
+        assert!(generated > 200, "{game_us}: {generated}");
+        // The rate is not known over the first pictures: nothing is generated there yet.
+        let running = own.iter().filter(|&&at| at > 20 * game_us && at < stops);
+        assert_eq!(running.count(), 0, "{game_us}: the game has them");
+        // From the second repeat on, which tells that the desktop stands still.
+        let still = stops + 67_000 + 2 * 20_833;
+        let longest = (presents.windows(2).filter(|two| two[0] >= still))
+            .map(|two| two[1] - two[0])
+            .max();
+        assert!(longest <= Some(refresh + 100), "{game_us}: {longest:?}");
+    }
+}
+
+#[test]
+fn the_shader_keeps_the_size_metal_prepared_for_video_toolbox() {
+    let mut own = FrameGen::new(Method::Chip);
+    let refresh = 8_333;
+    own.tried(trial(Search::Shader, 0.95, 1_000));
+    own.tried(trial(Search::VideoToolbox, 0.95, 5_000));
+    own.tried(Trial {
+        size: (1280, 720),
+        ..trial(Search::VideoToolbox, 0.95, 900)
+    });
+    assert_eq!(own.choose(refresh), Some(Search::VideoToolbox));
+    assert_eq!(own.search_failed("lost", refresh), Some(Search::Shader));
+    assert_eq!(own.edge(), 1280);
+    own.shown.predicted = 1;
+    assert!(said(&mut own).contains("1280x720"));
+}
+
+#[test]
+fn a_game_that_slows_down_after_startup_is_found_on_a_full_screen() {
+    let display = screen(60., Shows::AtRefresh);
+    for stride in [2, 3, 4, 5, 6, 8, 15, 30, 46, 47] {
+        for phase in 0..stride {
+            let mut own = FrameGen::default();
+            let mut last = false;
+            let mut searched = 0;
+            let mut found = false;
+            for n in 0..=(470 + 139 * stride) {
+                let at = u64::from(n) * 16_667;
+                let again = n >= 470 && n % stride == phase;
+                // Constant bit rate: only the comparison can tell a repeat.
+                own.picture(
+                    Arrival {
+                        bytes: 42_000,
+                        ..arrival(n + 1, at)
+                    },
+                    at,
+                    &display,
+                );
+                let look = own.worth_searching(&display);
+                if look && last {
+                    searched += 1;
+                    own.compared(n + 1, if again { 0.0 } else { 0.5 }, 0.);
+                } else if look {
+                    own.unsearched();
+                }
+                last = look;
+                if n == 469 {
+                    assert_eq!(searched, 20);
+                }
+                if own.schedule.repeats() {
+                    found = true;
+                    break;
+                }
+            }
+            assert!(found, "one in {stride}, phase {phase}");
+        }
     }
 }

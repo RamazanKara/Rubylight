@@ -911,11 +911,43 @@ pub struct WebRtcLaunch {
     pub height: u32,
     pub fps: u32,
     pub hdr: bool,
+    /// 2, 6 or 8.
+    pub audio_channels: u32,
     /// Opens this PC directly to browser guests with no local browser-tab receiver, leaving
     /// physical displays, audio playback, and running apps untouched.
     pub guest_room: bool,
     /// Optional physical monitor override when `guest_room` is true.
     pub output: Option<String>,
+}
+impl WebRtcLaunch {
+    /// The parameters a Moonlight client would put on its `/launch`.
+    fn args(&self) -> Args {
+        // `surroundAudioInfo`: the speaker mask << 16 | the channel count.
+        let mask = match self.audio_channels {
+            6 => 0x3f,
+            8 => 0x63f,
+            _ => 0x3,
+        };
+        let mut args = Args::from([
+            ("appid".to_owned(), self.app_id.to_string()),
+            (
+                "mode".to_owned(),
+                format!("{}x{}x{}", self.width, self.height, self.fps),
+            ),
+            (
+                "hdrMode".to_owned(),
+                if self.hdr { "1" } else { "0" }.to_owned(),
+            ),
+            (
+                "surroundAudioInfo".to_owned(),
+                (mask << 16 | self.audio_channels).to_string(),
+            ),
+        ]);
+        if self.guest_room {
+            args.insert("localAudioPlayMode".to_owned(), "1".to_owned());
+        }
+        args
+    }
 }
 /// Why a WebRTC launch did not happen.
 #[derive(Debug, PartialEq, Eq)]
@@ -954,20 +986,7 @@ pub fn launch_webrtc(
             )
             .into());
         }
-        let mut args = Args::from([
-            ("appid".to_owned(), request.app_id.to_string()),
-            (
-                "mode".to_owned(),
-                format!("{}x{}x{}", request.width, request.height, request.fps),
-            ),
-            (
-                "hdrMode".to_owned(),
-                if request.hdr { "1" } else { "0" }.to_owned(),
-            ),
-        ]);
-        if request.guest_room {
-            args.insert("localAudioPlayMode".to_owned(), "1".to_owned());
-        }
+        let args = request.args();
         let owner = remote_owner(h, &request.client.uuid);
         let (role, app, app_id, coop) = if request.guest_room {
             if h.sessions.lock().unwrap().has_stream_session() {
@@ -1213,6 +1232,35 @@ mod tests {
     use butterpollo_media_policy::display_session_machine::{
         JoinAsk, JoinedGame, SessionRole, joined_display,
     };
+
+    #[test]
+    fn a_browsers_launch_names_its_channels_as_moonlight_does() {
+        use crate::stream::audio_encoder::{surround_audio_info, surround_channels};
+        let f = crate::state::test_support::Fixture::new();
+        for (audio_channels, mask) in [(2, 0x3), (6, 0x3f), (8, 0x63f)] {
+            for guest_room in [false, true] {
+                let args = WebRtcLaunch {
+                    client: f.client(u32::MAX),
+                    peer: std::net::Ipv4Addr::LOCALHOST.into(),
+                    this_pc: false,
+                    app_id: 7,
+                    width: 1920,
+                    height: 1080,
+                    fps: 60,
+                    hdr: false,
+                    audio_channels,
+                    guest_room,
+                    output: None,
+                }
+                .args();
+                let info = args["surroundAudioInfo"].as_str();
+                assert_eq!(u32::from(surround_channels(Some(info))), audio_channels);
+                assert_eq!(surround_audio_info(info).unwrap() >> 16, mask);
+                assert_eq!(args["mode"], "1920x1080x60");
+                assert_eq!(args.contains_key("localAudioPlayMode"), guest_room);
+            }
+        }
+    }
 
     #[test]
     fn an_unpaired_device_and_a_disabled_one_are_refused_differently() {

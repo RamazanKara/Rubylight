@@ -39,6 +39,13 @@ pub(crate) fn swap_macos_modifier_key(
     (swapped_scancode, SDL_Keymod(mods))
 }
 
+/// Whether SDL made this finger of a device with a path of its own: a pen the PC takes as a
+/// pen, and on iPhone and iPad the mouse. Sent too, one stroke reaches the PC twice.
+pub(super) fn synthetic_finger(touch: SDL_TouchID, native_pen: bool) -> bool {
+    (cfg!(target_os = "ios") && touch == SDL_MOUSE_TOUCHID)
+        || (native_pen && touch == SDL_PEN_TOUCHID)
+}
+
 /// The event filter and the main loop must agree on keys reserved for Nightjar.
 pub(super) fn remote_key(apple_tv: bool, which: SDL_KeyboardID) -> bool {
     apple_tv && which == SDL_KeyboardID(0)
@@ -641,12 +648,7 @@ impl Streaming {
                         return;
                     }
                     let f = event.tfinger;
-                    #[cfg(target_os = "ios")]
-                    // The native mouse and supported pens have their own input
-                    // paths. SDL's synthetic copies would generate a second click.
-                    if f.touchID == SDL_MOUSE_TOUCHID
-                        || (f.touchID == SDL_PEN_TOUCHID && self.facts.touch)
-                    {
+                    if synthetic_finger(f.touchID, self.facts.touch) {
                         return;
                     }
                     let mut fallback = None;
@@ -1540,6 +1542,7 @@ fn only_the_apple_tv_remote_keeps_global_keyboard_events_local() {
 #[cfg(test)]
 mod mic_only_tests {
     use super::*;
+    use nightjar_core::input::packets::KEYPAD_ENTER;
 
     #[test]
     fn microphone_only_keeps_only_the_chords_that_are_not_about_input() {
@@ -1665,6 +1668,26 @@ mod mic_only_tests {
         let both = SDL_Keymod(SDL_KMOD_LGUI.0 | SDL_KMOD_LALT.0 | SDL_KMOD_RCTRL.0);
         let (a_scan, a_mod) = swap_macos_modifier_key(SDL_SCANCODE_A, both);
         assert_eq!((a_scan.0, a_mod.0), (SDL_SCANCODE_A.0, both.0));
+    }
+
+    #[test]
+    fn a_pen_the_pc_takes_as_a_pen_is_no_finger_too() {
+        assert!(synthetic_finger(SDL_PEN_TOUCHID, true));
+        assert!(
+            !synthetic_finger(SDL_PEN_TOUCHID, false),
+            "no pen on this PC: the finger stands in"
+        );
+        assert!(
+            !synthetic_finger(SDL_TouchID(7), true),
+            "a real finger beside the pen"
+        );
+    }
+
+    #[test]
+    fn keypad_enter_is_a_key_of_its_own() {
+        let key = |scancode| key_input(scancode, SDL_KMOD_NONE, false, false, false).unwrap();
+        assert_eq!(key(SDL_SCANCODE_RETURN).code, 0x0D);
+        assert_eq!(key(SDL_SCANCODE_KP_ENTER).code, KEYPAD_ENTER);
     }
 
     #[test]

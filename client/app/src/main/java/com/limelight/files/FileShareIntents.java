@@ -195,19 +195,32 @@ public final class FileShareIntents {
         editor.apply();
     }
 
-    /** Whether {@code uri} already holds content before opening {@code "rwt"} for download. */
+    /** Only open the picked document once all export bytes are ready. */
+    public static void writeReady(ContentResolver resolver, Uri uri, byte[] bytes) throws IOException {
+        try (java.io.OutputStream out = resolver.openOutputStream(uri, "wt")) {
+            if (out == null) throw new IOException("Cannot open save destination");
+            out.write(bytes);
+            out.flush();
+        }
+    }
+
+    /** Whether the save dialog returned a document that already holds content. */
     public static boolean documentHasExistingContent(ContentResolver resolver, Uri uri) {
-        if (resolver == null || uri == null) return false;
+        return documentSize(resolver, uri) > 0;
+    }
+
+    static long documentSize(ContentResolver resolver, Uri uri) {
+        if (resolver == null || uri == null) return -1;
         try (Cursor cursor = resolver.query(uri, new String[] {OpenableColumns.SIZE}, null, null, null)) {
             if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) {
-                return cursor.getLong(0) > 0;
+                return cursor.getLong(0);
             }
         } catch (RuntimeException ignored) {
         }
         try (ParcelFileDescriptor pfd = resolver.openFileDescriptor(uri, "r")) {
-            return pfd != null && pfd.getStatSize() > 0;
+            return pfd == null ? -1 : pfd.getStatSize();
         } catch (IOException | RuntimeException ignored) {
-            return false;
+            return -1;
         }
     }
 

@@ -243,7 +243,13 @@ fn buffered_recording_audio_counts_toward_live_quota_and_enforces_limit_when_vid
     // Quota allows starting the recording (~1 KB init segment) and a small amount of audio,
     // then trips when buffered audio pushes projected usage past 4 KiB without a video flush.
     let quota_limit = 4096;
-    let shared = Shared::new("dvr-audio-quota", "Game".into(), 60, dir, quota_limit);
+    let shared = Shared::new(
+        "dvr-audio-quota",
+        "Game".into(),
+        60,
+        dir.clone(),
+        quota_limit,
+    );
     let limits = Limits {
         max_us: 60_000_000,
         max_bytes: 1 << 20,
@@ -254,6 +260,7 @@ fn buffered_recording_audio_counts_toward_live_quota_and_enforces_limit_when_vid
     worker.video(h264_idr(0, true), false);
     assert!(worker.recording.is_some());
 
+    let id = worker.recording.as_ref().unwrap().id.clone();
     // Push a small audio packet within quota and verify live quota includes buffered bytes.
     let written = worker.recording.as_ref().unwrap().written();
     worker.recording.as_mut().unwrap().audio(AudioPacket {
@@ -275,6 +282,8 @@ fn buffered_recording_audio_counts_toward_live_quota_and_enforces_limit_when_vid
     assert!(worker.tick(Instant::now()));
     assert!(worker.recording.is_none());
     assert_eq!(worker.state(), (State::Error, Reason::QuotaExceeded));
+    assert!(!crate::dvr_store::video_path(&dir, &id).exists());
+    assert!(!crate::dvr_store::temp_path(&dir, &id).exists());
 }
 
 #[test]
@@ -1036,4 +1045,37 @@ fn tap_encoded_owned_moves_frame_buffer_to_ring_without_copying() {
     let clip = worker.ring.snapshot(60_000_000).unwrap();
     assert_eq!(clip.video.len(), 1);
     assert_eq!(clip.video[0].data.as_ptr(), expected_ptr);
+}
+
+#[test]
+fn disabling_dvr_finishes_with_an_unsolicited_off_state() {
+    let f = crate::state::test_support::Fixture::new();
+    let s = f.session(f.client(u32::MAX), Role::Stream);
+    let root = ScratchDir::new("disable");
+    let shared = Shared::new("disable", "Game".into(), 60, root.0.join("clips"), 1 << 30);
+    shared.client_speaks.store(true, Ordering::Release);
+    let mut worker = Worker::new(
+        f.host.clone(),
+        Arc::downgrade(&s),
+        shared,
+        Limits {
+            max_us: 60_000_000,
+            max_bytes: 1 << 20,
+        },
+    );
+    worker.start_recording().unwrap();
+    worker.video(h264_idr(0, true), false);
+    assert!(worker.recording.is_some());
+    worker.finish(Reason::Disabled);
+    let frames = s.dvr.take_outgoing();
+    assert!(matches!(
+        Message::decode(frames.last().unwrap()),
+        Some(Message::State(HostState {
+            request_id: 0,
+            state: State::Off,
+            reason: Reason::Disabled,
+            recording_elapsed_secs: 0,
+            ..
+        }))
+    ));
 }

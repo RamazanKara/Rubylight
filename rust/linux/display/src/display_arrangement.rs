@@ -301,6 +301,7 @@ fn put_back(state: &mut State) {
 /// Switches on a selected, connected display that is off, for as long as it is streamed.
 pub struct Activation {
     name: String,
+    id: String,
 }
 impl Activation {
     pub fn switches_on(output: &str) -> bool {
@@ -323,15 +324,16 @@ impl Activation {
         if on(monitor) {
             return Ok(None);
         }
-        crate::display::Snapshot::capture()
-            .and_then(|before| crate::display_recovery::layout(Some(before)))?;
+        crate::display_recovery::switching_on(&monitor.device_id, Snapshot::capture()?)?;
+        let activation = Self {
+            name: monitor.display_name.clone(),
+            id: monitor.device_id.clone(),
+        };
         rubylight_linux_desktop::apply(&[rubylight_linux_desktop::Change {
             enabled: Some(true),
-            ..rubylight_linux_desktop::Change::of(&monitor.display_name)
+            ..rubylight_linux_desktop::Change::of(&activation.name)
         }])?;
-        Ok(Some(Self {
-            name: monitor.display_name.clone(),
-        }))
+        Ok(Some(activation))
     }
 }
 impl Drop for Activation {
@@ -341,10 +343,12 @@ impl Drop for Activation {
             ..rubylight_linux_desktop::Change::of(&self.name)
         }]);
         match result {
-            Ok(()) if !has_active_lease() => {
-                let _ = crate::display_recovery::layout(None);
+            Ok(()) => {
+                let _ = crate::display_recovery::switched_off(&self.id);
+                if !has_active_lease() {
+                    let _ = crate::display_recovery::layout(None);
+                }
             }
-            Ok(()) => {}
             Err(error) => {
                 tracing::warn!(output = %self.name, error = %format!("{error:#}"), "the display could not be switched off again");
             }

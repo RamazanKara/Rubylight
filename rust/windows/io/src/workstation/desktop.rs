@@ -96,8 +96,13 @@ const RDP_CONTROL: &str = "{8B918B82-7985-4C24-89DF-C33AD2BBFBCD}";
 /// Remote Desktop owns it before this module is called, and the control never changes
 /// the port.
 const RDP_PORT: u16 = 3389;
+/// The size of the control's own window, and of a session whose size nobody names. The session's
+/// is a setting of the connection and doesn't depend on the window.
 const DESKTOP_WIDTH: i32 = 1280;
 const DESKTOP_HEIGHT: i32 = 720;
+/// A hidden session's size in pixels as it opens.
+type Size = (u32, u32);
+const DESKTOP_SIZE: Size = (DESKTOP_WIDTH as u32, DESKTOP_HEIGHT as u32);
 const AUTO_CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
 const PROMPT_CONNECT_TIMEOUT: Duration = Duration::from_secs(120);
 // Keep the control alive while the audio channel drains. Windows can
@@ -224,6 +229,9 @@ impl Variant {
     }
     fn int(value: i32) -> Self {
         Self::new(VT_I4, |v| v.lVal = value)
+    }
+    fn uint(value: u32) -> Self {
+        Self::new(VT_UI4, |v| v.ulVal = value)
     }
     fn yes() -> Self {
         Self::new(VT_BOOL, |v| v.boolVal = VARIANT_TRUE)
@@ -583,11 +591,20 @@ impl Rdp {
         disconnect_step(step, event, self.disconnect_reason(), detail)
     }
     /// Configure the connection without credentials or weakened authentication.
-    fn configure(&self, allow_prompt: bool) -> Result<()> {
+    fn configure(&self, allow_prompt: bool, size: Size) -> Result<()> {
         let control = &self.control;
         put(control, "Server", &Variant::text("127.0.0.1"))?;
-        put(control, "DesktopWidth", &Variant::int(DESKTOP_WIDTH))?;
-        put(control, "DesktopHeight", &Variant::int(DESKTOP_HEIGHT))?;
+        put(control, "DesktopWidth", &Variant::int(size.0.cast_signed()))?;
+        put(
+            control,
+            "DesktopHeight",
+            &Variant::int(size.1.cast_signed()),
+        )?;
+        let scale = butterpollo_media_policy::workstation::desktop_scale(size);
+        if scale != 100 {
+            self.extended("DesktopScaleFactor", &Variant::uint(scale))?;
+            self.extended("DeviceScaleFactor", &Variant::uint(100))?;
+        }
         let advanced = get(control, "AdvancedSettings9")?.into_dispatch()?;
         put(&advanced, "RDPPort", &Variant::int(i32::from(RDP_PORT)))?;
         put(&advanced, "EnableCredSspSupport", &Variant::yes())?;
@@ -910,7 +927,8 @@ fn check_disconnected_audio(id: String) -> Result<()> {
             let window = ControlWindow::create(false, Duration::from_secs(10))
                 .context(RefusalStep::ControlWindow)?;
             let rdp = Rdp::create(window.hwnd).context(RefusalStep::ControlCreate)?;
-            rdp.configure(false).context(RefusalStep::ControlSettings)?;
+            rdp.configure(false, DESKTOP_SIZE)
+                .context(RefusalStep::ControlSettings)?;
             rdp.configure_audio(Some(&id), false)?;
             ensure!(rdp.state()? == 0, "expected a disconnected control");
             rdp.check_audio(Some(&id), false)
@@ -1392,7 +1410,7 @@ impl Observation {
 }
 
 fn desktop(sign_in: SignIn, observation: Option<Observation>) -> RetainedDesktop {
-    retained(sign_in, observation, None)
+    retained(sign_in, observation, None, DESKTOP_SIZE)
 }
 /// The installed session retains the speaker pin on its owning helper.
 /// Only an explicit local diagnostic delays sign-out to observe disconnect.
@@ -1401,6 +1419,7 @@ pub(super) fn provisioned(
     pin: Option<&PlaybackCandidate>,
     microphone: bool,
     display: DisplayPipe,
+    size: Option<Size>,
 ) -> Result<RetainedDesktop> {
     let speakers = if let Some(pin) = pin {
         if !matches!(sign_in, SignIn::Automatic) {
@@ -1426,12 +1445,18 @@ pub(super) fn provisioned(
         remained: Arc::default(),
         cleanup_failure: Arc::default(),
     });
-    Ok(retained(sign_in, observation, Some(display)))
+    Ok(retained(
+        sign_in,
+        observation,
+        Some(display),
+        size.unwrap_or(DESKTOP_SIZE),
+    ))
 }
 fn retained(
     sign_in: SignIn,
     observation: Option<Observation>,
     display: Option<DisplayPipe>,
+    size: Size,
 ) -> RetainedDesktop {
     RetainedDesktop::new(
         move || {
@@ -1441,6 +1466,7 @@ fn retained(
                 last_inventory: None,
                 connection: None,
                 display: display.clone(),
+                size,
                 child_identity_uncertain: false,
                 closing: None,
             })
@@ -1452,6 +1478,7 @@ fn retained(
 
 struct Owner {
     display: Option<DisplayPipe>,
+    size: Size,
     sign_in: SignIn,
     observation: Option<Observation>,
     last_inventory: Option<Instant>,
@@ -1507,7 +1534,7 @@ impl Owner {
                 .context(OwnerMicrophone)?;
             super::microphone::reset();
         }
-        rdp.configure(prompt)
+        rdp.configure(prompt, self.size)
             .context(RefusalStep::ControlSettings)?;
         let keys = self
             .display
@@ -2171,7 +2198,7 @@ mod tests {
         let _ole = OleGuard::init()?;
         let window = ControlWindow::create(false, Duration::from_secs(10))?;
         let rdp = Rdp::create(window.hwnd)?;
-        rdp.configure(false)?;
+        rdp.configure(false, DESKTOP_SIZE)?;
         assert_eq!(rdp.state()?, 0);
         for (property, id) in [
             (

@@ -486,7 +486,7 @@ fn dispatch<F: WindowFactory>(
             .clipboard
             .borrow_mut()
             .copy(n, kind, allowed)
-            .map(Answer::Data)
+            .map(|payload| payload.map_or(Answer::Reading, Answer::Data))
             .unwrap_or(Answer::Denied),
         Operation::Write(n, data) => w
             .clipboard

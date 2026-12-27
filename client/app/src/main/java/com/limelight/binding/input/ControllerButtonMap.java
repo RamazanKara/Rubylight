@@ -69,11 +69,11 @@ public final class ControllerButtonMap {
             SCAN_SOURCE_FLAG | 0x2c6, SCAN_SOURCE_FLAG | 0x2c7};
 
     /**
-     * A DualSense Edge has two, which Linux's hid-playstation reports as BTN_TRIGGER_HAPPY3 (left) and 4 (right);
-     * its USB report has them in the same order.
+     * A DualSense Edge has two, which Linux's hid-playstation reports as BTN_TRIGGER_HAPPY3 (left) and 4 (right).
+     * In a USB report paddle 1 is the right one, as on the desktop.
      */
     private static final String DUALSENSE_EDGE = "usb:054c:0df2";
-    private static final int[] EDGE_PADDLE_SOURCES = {SCAN_SOURCE_FLAG | 0x2c2, SCAN_SOURCE_FLAG | 0x2c3};
+    private static final int[] EDGE_PADDLE_SOURCES = {SCAN_SOURCE_FLAG | 0x2c3, SCAN_SOURCE_FLAG | 0x2c2};
 
     /**
      * The type a pad connects as, equal to MoonBridge's LI_CTYPE_* values. Automatic keeps the

@@ -2007,6 +2007,34 @@ mod unix_e2e {
     }
 
     #[tokio::test]
+    async fn waits_do_not_spend_another_poll_after_the_deadline() {
+        let bridge = MockBridge::start(AgentGuardConfig::default()).await;
+        let mut client = StdioClient::spawn(&bridge.socket_path, true).await;
+        // The minimum polling interval is 150 ms. Only the initial request fits.
+        let waited = text_json(
+            &client
+                .call_tool(
+                    "dev_wait_for_state",
+                    json!({"field": "mode", "equals": "never", "timeout_ms": 75}),
+                )
+                .await,
+        );
+        assert_eq!(waited["matched"], false);
+        assert_eq!(waited["attempts"], 1);
+
+        bridge.state.lock().await.rate_limit_next_captures = 1;
+        let result = client
+            .call_tool(
+                "wait_for_visual_change",
+                json!({"format": "png", "timeout_ms": 75}),
+            )
+            .await;
+        assert_eq!(result["isError"], true);
+        assert_eq!(bridge.state.lock().await.capture_count, 1);
+        client.close().await;
+    }
+
+    #[tokio::test]
     async fn dev_wait_for_state_and_dev_assert_frame_and_doctor() {
         let bridge = MockBridge::start(AgentGuardConfig::default()).await;
         {

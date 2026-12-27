@@ -11,6 +11,7 @@ import {
   resetSteamShortcutStateForTests,
   shortcutGameId,
 } from "../src/steam.ts";
+import { stillWaking } from "../src/wake.ts";
 
 const MANAGED_ID = 2774512345;
 const MANAGED_NAME = "Nightjar (Decky)";
@@ -1077,4 +1078,64 @@ test("a shortcut that is no non-Steam entry is never removed", async () => {
   shortcuts.set(570, { appid: 570, display_name: "Dota 2", BIsShortcut: () => false });
   await removeFromLibrary(570);
   assert.deepEqual(done, []);
+});
+
+test("a wake goes on past a failed ask, and ends at its limit", () => {
+  const wake = { id: "pc", until: 1000 };
+  const away = [{ id: "pc", state: "away" }];
+  assert.deepEqual(stillWaking(wake, 10, null), wake);
+  assert.notEqual(stillWaking(wake, 10, null), wake);
+  assert.deepEqual(stillWaking(wake, 10, away), wake);
+  assert.equal(stillWaking(wake, 10, [{ id: "pc", state: "on" }]), null);
+  assert.equal(stillWaking(wake, 1000, null), null);
+  assert.equal(stillWaking(wake, 1000, away), null);
+});
+
+test("an existing game reports missing Steam launch and removal commands", async () => {
+  const { shortcuts } = fakeSteam();
+  shortcuts.set(101, shortcutOverview(101, "Hades"));
+  delete globalThis.SteamClient.Apps.RunGame;
+  delete globalThis.SteamClient.Apps.RemoveShortcut;
+  const result = await launchLibraryEntry(101);
+  assert.equal(result.launched, false);
+  assert.match(result.error, /Steam/);
+  await assert.rejects(removeFromLibrary(101), /Steam/);
+});
+
+test("adding a removed game again ignores the old overview while Steam catches up", async () => {
+  fakeSteam();
+  const saved = [];
+  const save = async (id) => void saved.push(id);
+  await addToLibrary(gameSpec("Hades"), save, {});
+  globalThis.SteamClient.Apps.RemoveShortcut = () => {};
+  await removeFromLibrary(101);
+  const added = await addToLibrary(gameSpec("Hades"), save, {});
+  assert.equal(added.appId, 102);
+  assert.deepEqual(saved, [101, 102]);
+});
+
+test("covers share a pending read but retry failures and release old pictures", async () => {
+  const { registerHooks } = await import("node:module");
+  const hooks = registerHooks({
+    resolve(name, context, next) {
+      if (name === "./backend") {
+        const backend = `
+          const urls = [null, "first", "updated"];
+          export const getCover = async () => ({ ok: true, url: urls.shift() });
+        `;
+        return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(backend) };
+      }
+      return next(name, context);
+    },
+  });
+  try {
+    const { cover } = await import("../src/art.ts");
+    const first = cover("box.png");
+    assert.equal(cover("box.png"), first);
+    assert.equal(await first, null);
+    assert.equal(await cover("box.png"), "first");
+    assert.equal(await cover("box.png"), "updated");
+  } finally {
+    hooks.deregister();
+  }
 });

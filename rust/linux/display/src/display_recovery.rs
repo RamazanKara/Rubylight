@@ -6,7 +6,7 @@ use butterpollo_media_policy::topology::Position;
 use rubylight_linux_desktop::{Change, Head, Mode};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -57,6 +57,8 @@ impl Settings {
 struct Journal {
     /// The layout from before the first stream.
     layout: Option<Snapshot>,
+    /// Displays that were off until a stream switched them on, by device id.
+    switched_on: BTreeSet<String>,
     /// Displays' own settings, by device id.
     displays: BTreeMap<String, Settings>,
     /// Where displays moved for remote monitors belong.
@@ -68,6 +70,7 @@ struct Journal {
 impl Journal {
     fn is_empty(&self) -> bool {
         self.layout.is_none()
+            && self.switched_on.is_empty()
             && self.displays.is_empty()
             && self.positions.is_empty()
             && !(self.limiter || self.audio || self.microphone)
@@ -104,6 +107,7 @@ fn save(state: &State) -> Result<()> {
     merged.displays.extend(state.left.displays.clone());
     merged.positions.extend(state.left.positions.clone());
     merged.layout = state.left.layout.clone().or(merged.layout);
+    merged.switched_on.extend(state.left.switched_on.clone());
     merged.limiter |= state.left.limiter;
     merged.audio |= state.left.audio;
     merged.microphone |= state.left.microphone;
@@ -128,11 +132,16 @@ fn undo(left: &mut Journal, directory: &Path, hooks: Option<RecoveryHooks>) -> R
     };
     // Game Mode has none of a desktop's displays: their settings wait for the desktop.
     let desktop = !rubylight_linux_desktop::game_mode::active();
-    if desktop
-        && let Some(layout) = &left.layout
-        && keep("layout", layout.restore())
-    {
-        left.layout = None;
+    if desktop && (left.layout.is_some() || !left.switched_on.is_empty()) {
+        // A layout knows only the displays that were on, or has one that a stream switched on.
+        let before = left.layout.clone().map_or_else(Snapshot::capture, Ok);
+        if keep(
+            "layout",
+            before.and_then(|layout| layout.restore_without(&left.switched_on)),
+        ) {
+            left.layout = None;
+            left.switched_on.clear();
+        }
     }
     left.displays.retain(|_, settings| {
         !desktop
@@ -246,7 +255,23 @@ pub fn reset() -> Result<()> {
 }
 /// The layout to go back to while a stream arranges the displays; `None` once it is back.
 pub(crate) fn layout(before: Option<Snapshot>) -> Result<()> {
-    update(|state| state.live.layout = before)
+    update(|state| {
+        // The one from before a stream switched its display on is older than what it arranges.
+        state.live.layout = before.map(|before| state.live.layout.take().unwrap_or(before));
+    })
+}
+/// A stream is about to switch the display `id` on, over the layout `before`.
+pub(crate) fn switching_on(id: &str, before: Snapshot) -> Result<()> {
+    update(|state| {
+        state.live.switched_on.insert(id.to_owned());
+        state.live.layout.get_or_insert(before);
+    })
+}
+/// The display `id` is off again.
+pub(crate) fn switched_off(id: &str) -> Result<()> {
+    update(|state| {
+        state.live.switched_on.remove(id);
+    })
 }
 /// The layout an earlier host could not restore: a stream goes back to that one, not to what
 /// it finds.
@@ -292,8 +317,46 @@ pub fn microphone(pending: bool) -> Result<()> {
 mod tests {
     use super::*;
 
+    /// The tests share this process' journal.
+    static ONE: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn a_display_only_the_stream_switched_on_goes_off_after_a_crash() {
+        let _one = lock_unpoisoned(&ONE);
+        let node = |id: &str, x: i32, active: bool| {
+            serde_json::json!({
+                "id": id, "label": id, "kind": "physical", "active": active, "primary": x == 0,
+                "desired_position": {"x": x, "y": 0}, "device_id": id,
+                "mode": {"width": 1920, "height": 1080, "refresh_hz": 60.0},
+            })
+        };
+        let snapshot = |nodes: &[serde_json::Value]| {
+            Snapshot::decode(&serde_json::json!({"version": 1, "nodes": nodes, "hdr": {}})).unwrap()
+        };
+        // A stream of the display that is off: it goes on, and then the streams lay both out.
+        let now = [node("off", 0, true), node("on", 1920, true)];
+        switching_on("off", snapshot(&[node("on", 0, true)])).unwrap();
+        layout(Some(snapshot(&now))).unwrap();
+        // All that a host that dies leaves is its journal.
+        let left = with(|state| serde_json::to_vec(&state.live).unwrap());
+        reset().unwrap();
+        let left: Journal = serde_json::from_slice(&left).unwrap();
+        assert!(!left.is_empty());
+        for before in [left.layout.unwrap(), snapshot(&now)] {
+            let plan = before.plan(snapshot(&now).nodes, &[], &left.switched_on);
+            let on: Vec<_> = plan.iter().filter(|node| node.active).collect();
+            assert_eq!(on.len(), 1);
+            assert_eq!(on[0].device_id, "on");
+        }
+        // The stream that ends as it should leaves nothing.
+        switching_on("off", snapshot(&[node("on", 0, true)])).unwrap();
+        switched_off("off").unwrap();
+        layout(None).unwrap();
+        assert!(with(|state| state.live.is_empty()));
+    }
     #[test]
     fn an_interrupted_streams_flags_are_undone_once() {
+        let _one = lock_unpoisoned(&ONE);
         use std::sync::atomic::{AtomicUsize, Ordering};
         static AUDIO: AtomicUsize = AtomicUsize::new(0);
         let hooks = RecoveryHooks {

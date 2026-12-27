@@ -22,14 +22,22 @@ impl std::fmt::Display for SuspendError {
 }
 impl std::error::Error for SuspendError {}
 
+fn inspected<T>(result: std::io::Result<T>) -> Result<T, SuspendError> {
+    result.map_err(|error| match error.raw_os_error() {
+        Some(libc::ESRCH | libc::ENOENT) => SuspendError::Gone,
+        _ => SuspendError::Os(format!("could not inspect the process: {error}")),
+    })
+}
+
 /// Signal the process `pid` started at `started` through a descriptor that pins it. The kernel,
 /// init and the host itself are never touched.
 fn send(pid: u32, started: u64, number: i32) -> Result<(), SuspendError> {
     if pid <= 1 || pid == std::process::id() {
         return Err(SuspendError::Gone);
     }
-    let handle = pidfd(pid).map_err(|_| SuspendError::Gone)?;
-    if !alive(pid, started) {
+    let handle = inspected(pidfd(pid))?;
+    let status = inspected(super::inspect::read_stat(pid))?;
+    if status.started != started || matches!(status.state, 'Z' | 'X') {
         return Err(SuspendError::Gone);
     }
     signal(&handle, number).map_err(|error| match error.raw_os_error() {
@@ -71,6 +79,14 @@ impl quick_suspend::Thaw for Thaw {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn descriptor_exhaustion_does_not_settle_a_suspended_process() {
+        let failure = |code| inspected::<()>(Err(std::io::Error::from_raw_os_error(code)));
+        assert!(matches!(failure(libc::EMFILE), Err(SuspendError::Os(_))));
+        assert!(matches!(failure(libc::ENFILE), Err(SuspendError::Os(_))));
+        assert_eq!(failure(libc::ENOENT), Err(SuspendError::Gone));
+    }
 
     #[test]
     fn a_process_is_suspended_and_resumed_by_identity_only() {

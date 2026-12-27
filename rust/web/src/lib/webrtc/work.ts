@@ -191,6 +191,8 @@ export interface WorkFileDownloaded {
 export interface WorkFileSendOptions {
   shareId?: number;
   path?: string;
+  /** For the clipboard: files with the same batch are on it together. */
+  batch?: string;
   transferId?: string;
   signal?: AbortSignal;
   ackTimeoutMs?: number;
@@ -285,6 +287,9 @@ export interface WorkFileSendResult {
   totalBytes: number;
   totalChunks: number;
   sha256: string;
+  /** For the clipboard: whether it took the file, and the workstation's folder that has it either way. */
+  clipboard?: boolean;
+  folder?: string;
 }
 
 export interface WorkFileSendInput {
@@ -3269,6 +3274,8 @@ export class WorkStream implements SurfaceInputStream {
         totalBytes: pending.expectedBytes,
         totalChunks: pending.totalChunks,
         sha256: pending.expectedSha256,
+        ...(typeof msg.clipboard === 'boolean' ? { clipboard: msg.clipboard } : {}),
+        ...(typeof msg.folder === 'string' ? { folder: msg.folder } : {}),
       });
       return;
     }
@@ -4283,6 +4290,8 @@ export class WorkStream implements SurfaceInputStream {
       if (options?.path && isSafeWorkRelativePath(options.path)) {
         startFrame.path = options.path;
       }
+    } else if (options?.batch) {
+      startFrame.batch = options.batch;
     }
     channel.send(JSON.stringify(startFrame));
 

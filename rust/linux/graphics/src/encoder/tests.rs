@@ -12,7 +12,7 @@ fn stream(codec: u8) -> Negotiated {
         height: 368,
         codec,
         bitrate_kbps: 4000,
-        references: 4,
+        references: 0,
         slices: 1,
         ..Negotiated::default()
     }
@@ -114,16 +114,36 @@ fn the_event_tells_of_output_and_rests_once_it_is_taken() {
 
 #[test]
 fn a_lost_picture_is_repaired_without_a_keyframe_while_an_older_one_is_known() {
+    for (width, height) in [(640, 368), (3840, 2160)] {
+        let config = Negotiated {
+            width,
+            height,
+            bitrate_kbps: 40_000,
+            ..stream(0)
+        };
+        repair(&config);
+    }
+    let device = Device::none();
+    let limited = Negotiated {
+        references: 1,
+        ..stream(0)
+    };
+    let restricted =
+        Encoder::new_gpu_options(&limited, &picture(&device, 0), &software_settings()).unwrap();
+    assert!(!restricted.supports_invalidation());
+}
+
+fn repair(config: &Negotiated) {
     let device = Device::none();
     let mut encoder =
-        Encoder::new_gpu_options(&stream(0), &picture(&device, 0), &software_settings()).unwrap();
+        Encoder::new_gpu_options(config, &picture(&device, 0), &software_settings()).unwrap();
+    assert_eq!(encoder.slice_delivery() > 0, config.width == 3840);
     assert!(encoder.supports_invalidation());
-    let mut out = Vec::new();
     for turn in 0..6 {
         encoder
             .encode_gpu(&picture(&device, turn), false, 0)
             .unwrap();
-        out.extend(encoder.finish().unwrap());
+        encoder.finish().unwrap();
     }
     // Pictures are numbered from one: the client lost the last.
     assert!(encoder.invalidate_ref_frames(6, 6));
@@ -131,6 +151,7 @@ fn a_lost_picture_is_repaired_without_a_keyframe_while_an_older_one_is_known() {
     let mut repaired = encoder.encode_gpu(&picture(&device, 6), false, 0).unwrap();
     repaired.extend(encoder.finish().unwrap());
     assert_eq!(repaired.len(), 1);
+    assert!(matches!(repaired[0].unit, Unit::Whole));
     assert!(repaired[0].idr != repaired[0].after_invalidation);
     // Everything it could refer to is lost: the host asks for a keyframe instead.
     assert!(!encoder.invalidate_ref_frames(1, 7));
@@ -267,4 +288,33 @@ fn x264_focus_tracks_mixed_motion_and_switches_live_without_a_keyframe() {
         );
         assert!(stats.qp_delta.is_some());
     }
+}
+
+#[test]
+fn an_encoder_that_hangs_holds_nobody_up() {
+    let (never, wait) = mpsc::channel::<()>();
+    let hangs = Starting(aside(move || bail!("{:?}", wait.recv())).unwrap());
+    assert!(hangs.finished().is_none());
+    drop(never);
+    assert!(
+        hangs
+            .0
+            .recv_timeout(Duration::from_secs(20))
+            .unwrap()
+            .is_err()
+    );
+    // Its thread is gone.
+    assert!(hangs.finished().unwrap().is_err());
+
+    let device = Device::none();
+    let starting = Encoder::start(&stream(0), &picture(&device, 0), &software_settings()).unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    let encoder = loop {
+        if let Some(encoder) = starting.finished() {
+            break encoder.unwrap();
+        }
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert_eq!(encoder.backend(), "software");
 }

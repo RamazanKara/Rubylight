@@ -1,7 +1,10 @@
 //! XTEST for the entire, explicitly selected private desktop. An X11 grab can
 //! redirect even a checked, focused press. A window grant never opens this route.
 
-use super::{BoundWindow, WorkerIdentity};
+use super::{
+    BoundWindow, WorkerIdentity,
+    modifiers::{self, Change},
+};
 use anyhow::{Context, Result, bail, ensure};
 use butterpollo_session::workstation::{
     presentation::feed::input::{Endpoint, Event},
@@ -64,6 +67,7 @@ impl WorkerIdentity {
         target.recheck()?;
         Ok(WindowInput {
             target,
+            sets_modifiers: modifiers::set_here(&connection)?,
             connection,
             held: SmallVec::new(),
             scroll: [0; 2],
@@ -91,8 +95,9 @@ impl FocusPin {
 pub struct WindowInput {
     target: FocusPin,
     connection: RustConnection,
-    // Release type and X keycode or button, in order of press.
-    held: SmallVec<[(u8, u8); 8]>,
+    // Release type, X keycode or button, and the modifiers set for it, in order of press.
+    held: SmallVec<[(u8, u8, u8); 8]>,
+    sets_modifiers: bool,
     scroll: [i32; 2],
     stopped: Option<InputStop>,
 }
@@ -158,8 +163,9 @@ impl WindowInput {
         // cookie synchronizes the whole batch in one round trip.
         let mut batch = SmallVec::<[VoidCookie<'_, RustConnection>; 3]>::new();
         let mut released = None;
+        let mut modifiers = Change::default();
         if let Some((up, detail, down)) = change {
-            let position = self.held.iter().position(|key| *key == (up, detail));
+            let position = (self.held.iter()).position(|key| (key.0, key.1) == (up, detail));
             if down == position.is_some() {
                 // X handles keyboard repeat. A stray release must not affect
                 // another input source on that desktop.
@@ -167,6 +173,9 @@ impl WindowInput {
                 return Ok(());
             }
             released = position;
+            if down && up == KEY_RELEASE_EVENT && self.sets_modifiers {
+                modifiers = modifiers::pressing(c, detail)?;
+            }
         }
         if let Event::Button { x, y, .. } | Event::Wheel { x, y, .. } | Event::Move { x, y } = event
         {
@@ -183,7 +192,7 @@ impl WindowInput {
         }
         if let Some((up, detail, down)) = change {
             if down {
-                self.held.push((up, detail));
+                self.held.push((up, detail, modifiers.held));
             }
             let kind = match (up, down) {
                 (KEY_RELEASE_EVENT, true) => KEY_PRESS_EVENT,
@@ -207,8 +216,10 @@ impl WindowInput {
             request.check()?;
         }
         if let Some(index) = released {
-            self.held.remove(index);
+            let (.., mods) = self.held.remove(index);
+            modifiers = Change::without(mods & !still(&self.held));
         }
+        modifiers.apply(&self.connection)?;
         // An error after submission is an uncertain outcome. Preserve it as
         // such rather than returning a typed pre-delivery refusal.
         self.target.0.recheck()
@@ -219,7 +230,8 @@ impl WindowInput {
         // Use the original private connection even if the worker has been
         // revoked. Never reconnect, look up a new display or retry a release.
         let mut result = Ok(());
-        for (kind, detail) in self.held.drain(..).rev() {
+        let mods = still(&self.held);
+        for (kind, detail, _) in self.held.drain(..).rev() {
             let sent = self
                 .connection
                 .xtest_fake_input(kind, detail, 0, 0, 0, 0, 0)
@@ -227,13 +239,18 @@ impl WindowInput {
                 .and_then(|request| Ok(request.check()?));
             result = result.and(sent);
         }
-        result
+        result.and(Change::without(mods).apply(&self.connection))
     }
 
     pub fn release(&mut self) -> Result<()> {
         self.stopped.get_or_insert(InputStop::WindowChanged);
         self.release_held()
     }
+}
+
+/// The modifiers that keys still held keep on.
+fn still(held: &[(u8, u8, u8)]) -> u8 {
+    held.iter().fold(0, |all, (.., mods)| all | mods)
 }
 
 impl Drop for WindowInput {

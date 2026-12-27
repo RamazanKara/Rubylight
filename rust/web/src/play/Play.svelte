@@ -18,7 +18,7 @@
   import PlayScreenPad from './PlayScreenPad.svelte';
   import PlayStatsCapsule from './PlayStatsCapsule.svelte';
   import PlayTypeText from './PlayTypeText.svelte';
-  import { loadRecent, recentFirst, savePlayed } from './play-library';
+  import { coverQueue, loadRecent, recentFirst, savePlayed } from './play-library';
   import { activePad, firstSource, hints, keySource, onTv, padFamily, pointerSource, type HintContext, type InputSource } from './play-input-source';
   import {
     applyAutoplayUnmute,
@@ -52,6 +52,7 @@
   import { countConnectedPads, PadReads } from '../lib/webrtc/gamepad-loop';
   import { CachedRect, chordMessages, cropPadding, exitPointerLock, lockKeyboard, requestPointerLock, shownSize } from '../lib/webrtc/input';
   import { savedScreenPad, saveScreenPad } from '../lib/webrtc/screen-pad';
+  import { canSharpen, savedSharper, saveSharper, sharpen } from '../lib/webrtc/sharper';
   import { createSurfaceInput } from '../lib/webrtc/surface-input';
   import { savedTrackpad, saveTrackpad } from '../lib/webrtc/trackpad';
   import { deviceName, forgetCredentials, Hold, keyAction, loadCredentials, nearest, newPin, PadNavigator, PlayStream, saveCredentials, type Action, type Move } from '../lib/webrtc/play';
@@ -101,6 +102,11 @@
   let pointerLockNotice = $state('');
   let trackpad = $state(savedTrackpad());
   let screenPad = $state(savedScreenPad());
+  /** The picture is drawn with WebGPU, where the browser can (docs/webrtc.md, "Sharper picture"). */
+  let sharper = $state(savedSharper());
+  let canSharper = $state(false);
+  let sharperNotice = $state('');
+  let canvas = $state<HTMLCanvasElement>();
   /** What the PC lets this device do now, and what it did when the stream started: the host keeps that for the whole stream. */
   let access = $state.raw(UNKNOWN_ACCESS);
   let streamAccess = $state.raw(UNKNOWN_ACCESS);
@@ -361,17 +367,28 @@
         syncAudio();
       }
     };
-    const receivable = receivableCodecs(RTCRtpReceiver.getCapabilities?.('video'));
-    options = streamOptions(opened.capabilities, receivable);
-    bitratesKbps = opened.capabilities.bitratesKbps;
-    const preferred = await hardwareCodecs(receivable);
+    opened.oncapabilities = () => stream === opened && !gone && pictures(opened);
+    const preferred = await hardwareCodecs(receivableCodecs(RTCRtpReceiver.getCapabilities?.('video')));
     if (gone || stream !== opened) return;
     preferredCodecs = preferred;
-    const saved = savedChoice();
-    hasSavedChoice = saved !== null;
-    choice = defaultChoice(options, preferred, saved);
+    hasSavedChoice = savedChoice() !== null;
+    choice = null;
+    pictures(opened);
     if (!choice) return failed(new Error('This browser cannot play any picture the PC sends. Update it or try another browser.'));
     await library();
+  }
+
+  /**
+   * What the PC streams by now: its encoder check may end, or the console change the frame rates,
+   * while this page is open. The player's choice is taken up as soon as the PC can do it; a stream
+   * that runs keeps the picture it started with, and its end brings this up to date.
+   */
+  function pictures(from: PlayStream) {
+    options = streamOptions(from.capabilities, receivableCodecs(RTCRtpReceiver.getCapabilities?.('video')));
+    bitratesKbps = from.capabilities.bitratesKbps;
+    if (live) return;
+    const wanted = hasSavedChoice ? (savedChoice() ?? choice) : null;
+    choice = defaultChoice(options, preferredCodecs, wanted) ?? choice;
   }
 
   /**
@@ -384,6 +401,7 @@
     const run = ++libraryRun;
     replacing = null;
     phase = 'library';
+    pictures(from);
     loading = true;
     try {
       const list = await from.apps();
@@ -403,18 +421,19 @@
     await tick();
     if (gone || stream !== from || libraryRun !== run || phase !== 'library') return;
     focusFirst();
-    for (const app of apps) {
-      if (gone || stream !== from || libraryRun !== run || phase !== 'library') return;
-      if (!app.artworkAvailable || covers[app.id]) continue;
-      try {
-        const cover = await from.artwork(app.id);
-        if (gone || stream !== from || libraryRun !== run || phase !== 'library') return;
-        if (cover) covers = { ...covers, [app.id]: cover };
-      } catch (error) {
-        console.error(`The cover of ${app.title} did not load:`, error);
-      }
-    }
   }
+
+  const requestCovers = coverQueue(async app => {
+    const from = stream;
+    const run = libraryRun;
+    if (gone || !from || phase !== 'library' || covers[app.id]) return;
+    try {
+      const cover = await from.artwork(app.id);
+      if (cover && !gone && stream === from && libraryRun === run && phase === 'library') covers[app.id] = cover;
+    } catch (error) {
+      console.error(`The cover of ${app.title} did not load:`, error);
+    }
+  });
 
   function setCodec(codec: Choice['codec']) {
     if (!choice) return;
@@ -598,6 +617,12 @@
   function toggleTrackpad() {
     trackpad = !trackpad;
     saveTrackpad(trackpad);
+  }
+
+  function toggleSharper() {
+    sharper = !sharper;
+    sharperNotice = '';
+    saveSharper(sharper);
   }
 
   function toggleScreenPad() {
@@ -914,6 +939,21 @@
     if (video && choice) return cropPadding(video, { width: choice.width, height: choice.height });
   });
 
+  $effect(() => {
+    if (!sharper || !canSharper || !live || !video || !canvas || !choice) return;
+    return sharpen(video, canvas, { width: choice.width, height: choice.height }, (why) => {
+      // For this visit only: another day the card may have less to do.
+      sharper = false;
+      sharperNotice = why === 'slow' ? 'Sharper picture is off: this device is too slow for it.' : 'Sharper picture is off: this browser could not draw it.';
+    });
+  });
+  // The notice stays six seconds from when it can be seen.
+  $effect(() => {
+    if (!sharperNotice || menu || showAutoplayBanner || phase !== 'stream') return;
+    const timer = setTimeout(() => (sharperNotice = ''), 6000);
+    return () => clearTimeout(timer);
+  });
+
   /** Left and Right move the caret there; Up and Down leave the field. */
   const inTextField = (target: EventTarget | null) =>
     target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && target.type === 'search');
@@ -1008,6 +1048,7 @@
     canFullscreen = typeof document.documentElement.requestFullscreen === 'function';
     canPointerLock = typeof document.documentElement.requestPointerLock === 'function';
     canTouch = navigator.maxTouchPoints > 0;
+    void canSharpen().then((can) => (canSharper = can));
     source = firstSource(agent, matchMedia('(pointer: coarse)').matches);
     windowFocused = initialWindowFocused();
     connectedPads = countConnectedPads();
@@ -1110,7 +1151,7 @@
     {:else if phase === 'library' && replacing}
       <PlayReplaceCard next={replacing.app.title} running={replacing.running.title} onkeep={keepRunning} onreplace={(gesture) => replacing && start(replacing.app, true, gesture, replacing.running.id)} />
     {:else if phase === 'library'}
-      <PlayLibrary {apps} {covers} {loading} locked={access.launch ? '' : HOW_TO_PLAY} onstart={(app, gesture) => start(app, true, gesture)} />
+      <PlayLibrary oncovers={requestCovers} {apps} {covers} {loading} locked={access.launch ? '' : HOW_TO_PLAY} onstart={(app, gesture) => start(app, true, gesture)} />
     {:else if phase === 'error'}
       <PlayErrorCard {message} onretry={connect} />
     {/if}
@@ -1136,12 +1177,13 @@
       onpointerrawupdate={pointer}
       onpointerdown={pointer}
       onpointerup={pointer}
-      onpointercancel={(event) => event.isPrimary && pressed(0)}
+      onpointercancel={surfaceInput.cancelled}
       onwheel={wheel}
       oncontextmenu={(event) => event.preventDefault()}
       onblur={surfaceBlurred}
     >
       <video id="play-video" bind:this={video} autoplay playsinline onresize={syncCursor}></video>
+      <canvas bind:this={canvas} aria-hidden="true"></canvas>
       {#if showOverlayCursor && overlayCursor}
         <img
           class="remote-cursor"
@@ -1162,6 +1204,8 @@
       <!-- Nothing but the game shows once the first seconds have passed. -->
       {#if showAutoplayBanner}
         <p class="sound" role="status">Sound is off. Press a key or click to hear it.</p>
+      {:else if sharperNotice}
+        <p class="sound" role="status">{sharperNotice}</p>
       {:else if pointerLockNotice}
         <p class="sound" role="status">{pointerLockNotice}</p>
       {:else if pointerLockPref && !pointerLocked && source === 'mouse'}
@@ -1204,6 +1248,8 @@
         canPointerLock={canPointerLock && streamAccess.mouse}
         {trackpad}
         {screenPad}
+        {sharper}
+        onsharper={canSharper ? toggleSharper : undefined}
         {source}
         onresume={closeMenu}
         oncodec={switchCodec}
@@ -1360,6 +1406,7 @@
     pointer-events: none;
   }
   video { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+  canvas { position: absolute; visibility: hidden; pointer-events: none; }
   .remote-cursor { position: absolute; left: 0; top: 0; pointer-events: none; user-select: none; will-change: transform; }
   /* Over the picture: solid decks, never a blur. */
   .sound {

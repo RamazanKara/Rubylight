@@ -1,6 +1,7 @@
 //! Desktop and program audio from PipeWire, and Opus.
 use crate::pw::{self, Kind, Open, Samples};
 use anyhow::{Context, Result};
+use butterpollo_media_policy::audio::Limiter;
 use std::{
     sync::{Arc, Condvar, Mutex, PoisonError},
     time::{Duration, Instant},
@@ -83,6 +84,9 @@ pub struct Loopback {
     input: Input,
     others: Vec<Input>,
     mix: Vec<f32>,
+    /// For the sum of several streams. It runs for one alone too, so the gain a sum needed ends
+    /// gradually, and never waits for the next sum.
+    limiter: Limiter,
     drained: Option<Instant>,
     process: Option<Arc<process::Selection>>,
 }
@@ -144,6 +148,7 @@ impl Loopback {
             input,
             others: Vec::new(),
             mix: Vec::new(),
+            limiter: Limiter::new(output_rate),
             drained: None,
             process: None,
         })
@@ -160,12 +165,13 @@ impl Loopback {
     pub fn continue_from(&mut self, old: &mut Self) -> bool {
         if !Arc::ptr_eq(&self.input.inbox, &old.input.inbox)
             || self.input.samples.output_rate != old.input.samples.output_rate
-            || self.input.samples.matrix.len() != old.input.samples.matrix.len()
+            || self.input.samples.mix.outputs() != old.input.samples.mix.outputs()
         {
             return false;
         }
         std::mem::swap(&mut self.input, &mut old.input);
         self.drained = old.drained;
+        self.limiter = old.limiter;
         true
     }
     /// Wait up to `timeout` for captured audio.
@@ -260,11 +266,7 @@ impl Loopback {
                 }
             }
         }
-        if !self.others.is_empty() {
-            for sample in out {
-                *sample = sample.clamp(-1., 1.);
-            }
-        }
+        self.limiter.process(out, self.input.samples.mix.outputs());
         Ok(true)
     }
 }
@@ -277,7 +279,7 @@ impl Input {
         trace: bool,
         inbox: Option<Arc<Inbox>>,
     ) -> Result<Self> {
-        use butterpollo_media_policy::audio::{Resampler, mix_is_identity, mix_matrix};
+        use butterpollo_media_policy::audio::{Resampler, SpeakerMix, mix_matrix};
         anyhow::ensure!(!positions.is_empty(), "invalid PipeWire channel count");
         let channels = positions.len();
         let mask = pw::mask(positions);
@@ -303,13 +305,12 @@ impl Input {
             inbox,
             taken: Vec::with_capacity(limit),
             samples: CaptureSamples {
-                channels,
                 resampler,
                 output_rate: output_rate.max(1),
-                identity: mix_is_identity(&matrix),
-                matrix,
+                arriving: Limiter::new(48_000),
+                mix: SpeakerMix::new(matrix, 48_000),
                 input: Vec::with_capacity(limit),
-                output: vec![0.; output_channels],
+                output: Vec::with_capacity(limit / channels * output_channels),
                 trimmed: 0,
             },
             delivered: None,
@@ -376,3 +377,6 @@ impl Input {
 
 mod process;
 pub use process::{ProcessActivation, ProcessFollower};
+
+#[cfg(test)]
+mod tests;

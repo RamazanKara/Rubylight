@@ -325,6 +325,7 @@ fn roms(settings: &library::Settings, games: &mut Vec<Game>, errors: &mut Vec<St
         let mut seen = 0usize;
         let mut skipped_warnings = 0usize;
         let mut cut_short = false;
+        let mut unread = false;
         while let Some((dir, depth)) = pending.pop_front() {
             for path in files(&dir, ROM_PROFILE_ENTRIES + 1 - seen, errors) {
                 seen += 1;
@@ -336,6 +337,7 @@ fn roms(settings: &library::Settings, games: &mut Vec<Game>, errors: &mut Vec<St
                 let metadata = match std::fs::symlink_metadata(os_path) {
                     Ok(metadata) => metadata,
                     Err(error) => {
+                        unread |= error.kind() != std::io::ErrorKind::NotFound;
                         warn_rom_skip(
                             &mut skipped_warnings,
                             &profile.name,
@@ -359,6 +361,8 @@ fn roms(settings: &library::Settings, games: &mut Vec<Game>, errors: &mut Vec<St
                 ) {
                     Ok(kind) => kind,
                     Err(error) => {
+                        // A link to nothing is a game that is gone, anything else was not read.
+                        unread |= error.kind() != std::io::ErrorKind::NotFound;
                         warn_rom_skip(
                             &mut skipped_warnings,
                             &profile.name,
@@ -429,6 +433,13 @@ fn roms(settings: &library::Settings, games: &mut Vec<Game>, errors: &mut Vec<St
         if cut_short {
             errors.push(format!(
                 "{}: Only the first {ROM_PROFILE_ENTRIES} entries of {} were read",
+                profile.name,
+                profile.rom_dir.display()
+            ));
+        }
+        if unread {
+            errors.push(format!(
+                "{}: Some entries of {} could not be read",
                 profile.name,
                 profile.rom_dir.display()
             ));
@@ -547,8 +558,12 @@ fn heroic() -> Vec<PathBuf> {
     .collect()
 }
 fn json(path: &Path) -> Result<Option<Value>> {
-    if !path.is_file() {
-        return Ok(None);
+    // Only a file that is not there means no games; one that cannot be looked at is an error.
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).with_context(|| format!("Reading {}", path.display())),
     }
     serde_json::from_slice(&bytes(path, 16 * 1024 * 1024)?)
         .map(Some)
@@ -739,6 +754,51 @@ mod tests {
         };
         assert_eq!(command(&action, false).unwrap().1, ["--play", rom]);
         assert!(!shared(&action) && game_folder("/usr/bin").is_none());
+    }
+
+    /// The games of a list or a ROM that cannot be looked at are not gone.
+    #[test]
+    fn what_cannot_be_read_is_an_error_not_an_empty_library() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("roms");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("Game.rom"), b"rom").unwrap();
+        std::fs::write(folder.join("installed.json"), b"{}").unwrap();
+        let mode = |mode| {
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        // Listed, but nothing in it can be looked at.
+        mode(0o400);
+        if std::fs::metadata(folder.join("Game.rom")).is_ok() {
+            // Root reads it all the same.
+            mode(0o700);
+            return;
+        }
+        let settings = library::Settings {
+            rom_profiles: vec![library::RomProfile {
+                id: "any".into(),
+                name: "Any".into(),
+                emulator: "/bin/true".into(),
+                args: "{rom}".into(),
+                rom_dir: folder.clone(),
+                extensions: vec![".rom".into()],
+                recursive: false,
+            }],
+            ..Default::default()
+        };
+        let (mut games, mut errors) = (vec![], vec![]);
+        roms(&settings, &mut games, &mut errors);
+        let list = json(&folder.join("installed.json"));
+        mode(0o700);
+        assert!(games.is_empty());
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("could not be read")),
+            "{errors:?}"
+        );
+        assert!(list.is_err());
     }
 
     #[test]

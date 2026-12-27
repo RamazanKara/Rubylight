@@ -714,3 +714,27 @@ fn reload_apps_retries_after_transient_read_error() {
     assert_eq!(h.apps.read().unwrap().len(), 0);
     assert_eq!(*h.apps_stamp.lock().unwrap(), repaired_stamp);
 }
+
+/// A save between another program's write and the next reload would replace what nobody has read.
+#[test]
+fn save_apps_leaves_a_library_changed_since_the_last_reload() {
+    let f = super::super::test_support::Fixture::new();
+    let h = &f.host;
+    let document = h.app_document.read().unwrap().clone();
+    let save = || {
+        let _apps = h.apps.write().unwrap();
+        h.save_apps(&document)
+    };
+    save().unwrap();
+    let theirs = br#"{"apps":[{"name":"Added elsewhere","uuid":"added"}]}"#;
+    std::fs::write(&h.apps_path, theirs).unwrap();
+    assert!(save().is_err());
+    assert_eq!(std::fs::read(&h.apps_path).unwrap(), theirs);
+    // `change_app` takes the change up first, also for callers that did not.
+    h.change_app("added", |app| {
+        app.cmd = "a.exe".into();
+        Ok(())
+    })
+    .unwrap();
+    assert!(save().is_ok());
+}

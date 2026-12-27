@@ -188,12 +188,22 @@ impl Session {
         // and join it before EOS or any resource teardown touches `self.raw`.
         let mut output_worker_failed = false;
         if self.output_thread.is_some() {
-            if !self.pending.is_empty() && self.drain().is_err() {
+            if !self.pending.is_empty()
+                && self.drain_within(wait.min(super::DRAIN_TIMEOUT)).is_err()
+            {
                 output_worker_failed = true;
             }
-            if let Some(mut worker) = self.output_thread.take() {
+            if let Some(worker) = self.output_thread.take() {
                 output_worker_failed |= worker.has_exited();
-                worker.stop();
+                if !worker.stop_within(wait) {
+                    // The lock call still owns the session, even before D3D reports removal.
+                    tracing::error!(
+                        "NVENC output worker still in driver; retaining session until host exit"
+                    );
+                    self.retain();
+                    self.raw = ptr::null_mut();
+                    return false;
+                }
             }
         }
         // The device may have gone during that drain.

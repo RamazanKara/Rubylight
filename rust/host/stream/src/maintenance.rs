@@ -13,7 +13,8 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 pub use support_bundle::{
-    bundle, log_end, manifest as bundle_manifest, people_redactor, sweep as sweep_support_bundles,
+    bundle, log_end, manifest as bundle_manifest, people_redactor, seek_log_start,
+    sweep as sweep_support_bundles,
 };
 
 static SWEPT_SUPPORT_DIRS: LazyLock<Mutex<HashSet<PathBuf>>> =

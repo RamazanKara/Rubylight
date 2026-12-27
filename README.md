@@ -57,10 +57,10 @@ On Linux, run `curl -fsSL https://rubylight.de/install.sh | sh` in a terminal: i
 <details>
 <summary>Installer and portable package names</summary>
 
-Use the version number on the [latest download page](https://github.com/RamazanKara/Rubylight/releases/latest). The file names below show the version in this source tree. Its [release](https://github.com/RamazanKara/Rubylight/releases/tag/v8.1.4) page becomes available on publication.
+Use the version number on the [latest download page](https://github.com/RamazanKara/Rubylight/releases/latest). The file names below show the version in this source tree. Its [release](https://github.com/RamazanKara/Rubylight/releases/tag/v8.1.5) page becomes available on publication.
 
-- `rubylight-setup-8.1.4.exe` installs the Windows service and virtual display / gamepad drivers.
-- `rubylight-8.1.4-windows-x64.zip` runs without installation. Extract the complete archive and open **Start Rubylight.exe**. Use an active monitor for the first stream.
+- `rubylight-setup-8.1.5.exe` installs the Windows service and virtual display / gamepad drivers.
+- `rubylight-8.1.5-windows-x64.zip` runs without installation. Extract the complete archive and open **Start Rubylight.exe**. Use an active monitor for the first stream.
 
 </details>
 

@@ -206,6 +206,8 @@ pub struct VideoTexture {
     /// The session negotiated HDR (asked for it and got a 10-bit format), for pictures before or
     /// without the host's HDR mode; a 10-bit SDR stream is not HDR.
     hdr_stream: bool,
+    #[cfg(target_vendor = "apple")]
+    software_p010: Vec<u16>,
     /// Incremented on each `destroy()`, so callers holding a picture's epoch notice texture resets.
     destroy_epoch: u64,
     /// The texture's planes are imported DMA-BUFs (`crate::dmabuf`): its NV12 shader reads the
@@ -387,6 +389,8 @@ impl Default for VideoTexture {
             hdr_mode: None,
             hdr_metadata: None,
             hdr_stream: false,
+            #[cfg(target_vendor = "apple")]
+            software_p010: Vec::new(),
             destroy_epoch: 0,
             #[cfg(target_os = "linux")]
             imported: false,
@@ -531,6 +535,11 @@ impl VideoTexture {
             .map(crate::vulkan_video::Planes::has_copy_planes)
     }
 
+    /// Whether the stream is HDR now, as far as the PC and the session say.
+    pub(super) fn hdr_on(&self) -> bool {
+        color::shows_hdr(self.hdr_mode, self.hdr_stream, 0)
+    }
+
     pub fn set_hdr_mode(
         &mut self,
         enabled: bool,
@@ -627,7 +636,7 @@ impl VideoTexture {
             }
             media::Picture::GpuPlanes { .. } | media::Picture::Taken => 0,
         };
-        let is_hdr = shows_hdr(self.hdr_mode, self.hdr_stream, trc);
+        let is_hdr = picture_hdr(self.hdr_mode, self.hdr_stream, trc);
         if !is_hdr {
             return (false, StreamTransfer::Sdr);
         }
@@ -721,7 +730,7 @@ impl VideoTexture {
             .picture
             .frame()
             .map_or(0, |frame| frame.info().color_trc);
-        if !shows_hdr(self.hdr_mode, self.hdr_stream, trc) {
+        if !picture_hdr(self.hdr_mode, self.hdr_stream, trc) {
             return Ok(None);
         }
         if trc == TRC_HLG {

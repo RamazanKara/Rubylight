@@ -16,8 +16,38 @@ use super::{
 };
 use super::{EARLY_NO_RECORDS, EarlyState, early_decode, early_state, video_capabilities};
 use nightjar_core::connect::{
-    jumbo_memory::JumboPath, launch as core_launch, preflight as core_preflight,
+    jumbo_memory::JumboPath,
+    launch as core_launch,
+    path_speed::{self, PATH_SPEED},
+    preflight as core_preflight,
 };
+
+/// What the automatic PyroWave bitrate has to know to count on the path behind this port; None for a
+/// chosen bitrate and without a picture.
+pub(super) fn path_start(
+    plan: &LaunchPlan,
+    role: AppRole,
+    port_mbps: u32,
+    pace_mbps: u32,
+) -> Option<path_speed::Start> {
+    let settings = &plan.settings;
+    if settings.bitrate_kbps != 0 || role == AppRole::InputOnly {
+        return None;
+    }
+    let (width, height, fps, _) = stream_mode(settings, plan.display);
+    let automatic = |link_mbps| {
+        let kbps = start_bitrate(settings, width, height, fps, true, link_mbps);
+        capped_bitrate(kbps, plan.bitrate_limit_kbps)
+    };
+    Some(path_speed::Start {
+        port_mbps,
+        automatic_kbps: automatic(port_mbps),
+        least_kbps: automatic(1),
+        pace_mbps,
+        reconnects: plan.reconnecting,
+        may_test: plan.bitrate_limit_kbps == 0,
+    })
+}
 
 /// Reads the PC's own list of what it can before a stream that may ask for its headphone
 /// surround, where nobody has yet. Without an answer the stream starts as if the PC had none.
@@ -99,7 +129,8 @@ pub(crate) fn connect(
         None => audio_configuration(
             settings.audio,
             plan.info.capabilities.has(Feature::Surround714),
-            settings.audio == AudioChannels::Surround714 && plays_714(),
+            settings.audio == AudioChannels::Surround714
+                && plays_714(&settings.audio_output_device),
         ),
     };
     let spatial_sound = spatial_sound.plays(audio.channel_count);
@@ -250,6 +281,7 @@ pub(crate) fn connect(
         .pace
         .as_ref()
         .map_or(0, |pace| pace.for_network(&network, plan.host_link_mbps));
+    let link_override = hint_env("NIGHTJAR_PYROWAVE_LINK_MBPS");
     let LinkHints {
         link_mbps,
         sent_link_mbps,
@@ -257,11 +289,19 @@ pub(crate) fn connect(
     } = link_hints(
         true,
         routed_link_mbps,
-        hint_env("NIGHTJAR_PYROWAVE_LINK_MBPS"),
+        link_override,
         measured_pace,
         hint_env("NIGHTJAR_PYROWAVE_PACE_MBPS"),
     );
     let pyrowave = offers_pyrowave(offer.formats, scm);
+    let counts_on_path = pyrowave && link_override.is_none();
+    let link_mbps = path_start(plan, role, link_mbps, pace_mbps)
+        .filter(|_| counts_on_path)
+        .map_or(link_mbps, |start| {
+            PATH_SPEED.toward(&plan.record.address, start, Instant::now(), || {
+                timeline.step("path test", || client.probe_path(&plan.info))
+            })
+        });
     let (bitrate, bitrate_lowered) = launch_bitrate(
         settings,
         (width, height, fps),
@@ -544,7 +584,9 @@ pub(crate) fn connect(
         ..Default::default()
     };
     let host = HostInfo {
-        address: plan.record.address.clone(),
+        address: launched
+            .stream_address
+            .unwrap_or_else(|| plan.record.address.clone()),
         app_version: plan
             .info
             .app_version
@@ -553,7 +595,7 @@ pub(crate) fn connect(
         rtsp_session_url: launched.rtsp_session_url,
         server_codec_mode_support: if scm != 0 { scm } else { SCM_H264 },
     };
-    let watch = roam_watch(settings, &plan.record.address, &shared);
+    let watch = roam_watch(settings, &host.address, &shared);
     let roam_shared = shared.clone();
     let usb_ask_started = settings.usb_forwarding && plan.info.capabilities.has(Feature::NativeApi);
     if usb_ask_started {
@@ -651,7 +693,7 @@ pub(crate) fn connect(
         stream_height,
         stream_fps,
         link_mbps,
-        settings.bitrate_kbps,
+        capped_bitrate(settings.bitrate_kbps, plan.bitrate_limit_kbps),
     )
     .map(|notice| pyrowave_link_text(&notice, stream_width, stream_height, stream_fps));
     let minimum = pyrowave_minimum_notice(

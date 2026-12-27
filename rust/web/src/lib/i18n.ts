@@ -57,8 +57,11 @@ let patterns: { test: RegExp; start: string; to: string; names: string[] }[] | n
 /** The language of a browser's preference, when the console speaks it. */
 export function supported(tag: string): string | null {
   const lower = tag.toLowerCase();
-  const [primary] = lower.split('-');
-  if (primary === 'zh') return /-(hant|tw|hk|mo)\b/.test(lower) ? 'zh-Hant' : 'zh-Hans';
+  const [primary, scriptOrRegion = ''] = lower.split('-');
+  if (primary === 'zh') {
+    // An explicit script takes precedence over the region, as in Nightjar.
+    return ['hant', 'tw', 'hk', 'mo'].includes(scriptOrRegion) ? 'zh-Hant' : 'zh-Hans';
+  }
   if (primary === 'pt') return 'pt-BR';
   return LANGUAGES.find((language) => language.id === primary)?.id ?? null;
 }
@@ -258,11 +261,8 @@ export function hostText(message: string): string {
 const SAID = new Set([
   'error', 'message', 'title', 'detail', 'summary', 'explanation', 'fix', 'reason', 'warnings', 'hint', 'note', 'steps', 'skipped',
   'next_step', 'unavailable_reason', 'repair_blocked_reason', 'current_mismatch_reason', 'throttle_reason', 'gpu_limit_reason',
-  'block_reason', 'gpu_error', 'audio_error', 'check_error', 'catalog_error', 'last_error', 'setup_message', 'errors', 'label', 'end_detail',
+  'block_reason', 'gpu_error', 'audio_error', 'check_error', 'catalog_error', 'last_error', 'setup_message', 'errors', 'label', 'end_detail', 'restart',
 ]);
-
-/** Names in the host's list of launchers that hold words; any other name is somebody's own. */
-const HOST_NAMES = new Set(['Game folders', 'ROM folders', 'Microsoft Store and Xbox']);
 
 /** Translate the sentences in an answer from the host, in place, and return it. */
 export function hostWords<T>(reply: T): T {
@@ -276,7 +276,6 @@ function translateIn(value: unknown, said: boolean): void {
     const speaks = Array.isArray(value) ? said : SAID.has(key);
     if (typeof inner === 'string') {
       if (speaks && inner.includes(' ')) (value as Record<string, unknown>)[key] = hostText(inner);
-      else if (key === 'name' && HOST_NAMES.has(inner)) (value as Record<string, unknown>)[key] = t(inner);
     } else translateIn(inner, speaks);
   }
 }

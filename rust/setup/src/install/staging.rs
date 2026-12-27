@@ -332,6 +332,8 @@ pub(super) fn quiet_uninstall(uninstaller: &str, by_package_manager: bool) -> St
     };
     format!("\"{uninstaller}\" --uninstall --quiet{drivers}")
 }
+/// Lists the Rubylight in `install` in Apps, with the version of its own program: a newer setup's
+/// `--repair` brings no new files, and Apps, winget and the next setup go by what is listed.
 pub(crate) fn register(install: &Path, entries: &[payload::Entry]) -> Result<()> {
     // The updater uses canonical paths for file identity and backups. Do not
     // leak their verbatim prefix into the next manual install or shell entry.
@@ -346,13 +348,17 @@ pub(crate) fn register(install: &Path, entries: &[payload::Entry]) -> Result<()>
     let uninstaller = install.join("uninstall.exe").display().to_string();
     let uninstall = format!("\"{uninstaller}\" --uninstall");
     let quiet = quiet_uninstall(&uninstaller, detect::installed_by().is_some());
-    let icon = install.join("butterpollo.exe").display().to_string();
+    let host = install.join("butterpollo.exe");
+    let version = system::file_version(&host)
+        .or_else(|| system::file_version(&install.join("uninstall.exe")))
+        .unwrap_or_default();
+    let icon = host.display().to_string();
     system::write_key(
         HKEY_LOCAL_MACHINE,
         &format!("{UNINSTALL}\\Butterpollo"),
         &[
             ("DisplayName", Value::Text("Rubylight")),
-            ("DisplayVersion", Value::Text(env!("CARGO_PKG_VERSION"))),
+            ("DisplayVersion", Value::Text(&version)),
             ("Publisher", Value::Text("Rubylight")),
             ("InstallLocation", Value::Text(&location)),
             ("DisplayIcon", Value::Text(&icon)),

@@ -6,6 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+async-io = "2"
+futures-lite = "2"
 libc = "0.2"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
@@ -16,6 +18,9 @@ rubylight-linux-desktop = { path = "../desktop" }
 [target.'cfg(target_os = "linux")'.build-dependencies]
 cc = "1"
 pkg-config = "0.3"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "5", default-features = false, features = ["bus-impl"] }
 
 [lints]
 workspace = true

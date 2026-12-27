@@ -261,6 +261,13 @@ fn a_saved_list_names_the_games_of_a_pc_that_is_away() {
         .unwrap();
     assert_eq!(saved_games(store, &pc("u1")), [game(3, "", "Three", "a")]);
 
+    let live = vec![game(3, "", "Three", "b")];
+    assert_eq!(
+        games_with_art(store, &pc("u1"), Some(live.clone())),
+        live,
+        "an older classic list cannot hide a new cover"
+    );
+
     let library = NativeLibrary::from(Library {
         revision: "r1".into(),
         games: vec![Listed {
@@ -289,9 +296,13 @@ fn a_saved_list_names_the_games_of_a_pc_that_is_away() {
         "the library, where the PC has one"
     );
     assert_eq!(
-        with_saved_art(
-            vec![game(7, "app-7", "Seven", "v1"), game(8, "", "Eight", "x")],
-            &saved_games(store, &pc("u1"))
+        games_with_art(
+            store,
+            &pc("u1"),
+            Some(vec![
+                game(7, "app-7", "Seven", "v1"),
+                game(8, "", "Eight", "x")
+            ]),
         ),
         [game(7, "app-7", "Seven", "v2"), game(8, "", "Eight", "x")]
     );
@@ -333,6 +344,19 @@ fn a_game_carries_the_players_marks_and_its_kept_cover() {
     assert_eq!(show()["cover"], Value::Null, "Nightjar's own tile");
     pictures.automatic(&mark("u1").into()).unwrap();
     assert_eq!(show()["cover"], path.to_str().unwrap());
+}
+
+#[test]
+fn listing_games_reads_only_possible_placeholder_covers() {
+    let mut ordinary = &b"picture"[..];
+    assert!(real_cover(ordinary.len() as u64, &mut ordinary));
+    assert_eq!(ordinary, b"picture");
+
+    let size = nightjar_policy::game_info::built_in::BUILT_IN[0].bytes;
+    let other = vec![0; size as usize];
+    let mut candidate = other.as_slice();
+    assert!(real_cover(size, &mut candidate));
+    assert!(candidate.is_empty(), "a matching size needs a digest");
 }
 
 #[test]

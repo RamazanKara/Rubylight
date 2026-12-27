@@ -1432,6 +1432,7 @@
     "close_game": "Oyunu kapat",
     "run": "Çalıştır",
     "next_stream": "Sonraki yayından itibaren geçerli",
+    "next_game_start": "Oyun yeniden başlayınca geçerli",
     "confirm": "Onaylamak için 5 s içinde yeniden basın",
     "working": "Çalışıyor...",
     "failed": "Başarısız: ",

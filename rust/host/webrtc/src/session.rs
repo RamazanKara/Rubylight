@@ -416,7 +416,13 @@ impl Bridge {
 
     fn hooks(self: &Arc<Self>) -> Hooks {
         let (idr, event) = (self.clone(), self.clone());
-        Hooks::new(move |reason| idr.idr(reason), move |e| event.event(e))
+        Hooks::new(
+            move |reason| {
+                idr.idr(reason);
+                true
+            },
+            move |e| event.event(e),
+        )
     }
 }
 

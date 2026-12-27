@@ -1398,54 +1398,7 @@ fn hdr_stays_when_the_pcs_pyrowave_has_none() {
 }
 
 #[test]
-fn the_pyrowave_fallback_is_told_once_per_pc_until_pyrowave_streams_again() {
-    let text = "This PC doesn’t offer PyroWave, so Nightjar uses HEVC.";
-    let mut pc = HostRecord::default();
-    let mut other = HostRecord::default();
-    assert_eq!(
-        pyrowave_notice(&mut pc, true, Some(text), VIDEO_FORMAT_H265),
-        (Some(text.to_owned()), true),
-        "the first time"
-    );
-    // A reconnect, automatic or from the menu, and every later stream from this PC: the log only.
-    assert_eq!(
-        pyrowave_notice(&mut pc, true, Some(text), VIDEO_FORMAT_H265),
-        (None, false)
-    );
-    // Kept with the PC's record, so a restart of Nightjar stays quiet too.
-    let mut saved: HostRecord = serde_json::from_str(&serde_json::to_string(&pc).unwrap()).unwrap();
-    assert_eq!(
-        pyrowave_notice(&mut saved, true, Some(text), VIDEO_FORMAT_H265),
-        (None, false)
-    );
-    assert_eq!(
-        pyrowave_notice(&mut other, true, Some(text), VIDEO_FORMAT_H265),
-        (Some(text.to_owned()), true),
-        "another PC is told"
-    );
-    // Streams that say nothing of PyroWave leave it as it is.
-    assert_eq!(
-        pyrowave_notice(&mut pc, false, None, VIDEO_FORMAT_H265),
-        (None, false)
-    );
-    assert_eq!(
-        pyrowave_notice(&mut pc, true, None, VIDEO_FORMAT_H265),
-        (None, false)
-    );
-    // PyroWave streams from the PC again: losing it later is told again.
-    assert_eq!(
-        pyrowave_notice(&mut pc, true, None, VIDEO_FORMAT_PYROWAVE),
-        (None, true)
-    );
-    assert_eq!(
-        pyrowave_notice(&mut pc, true, None, VIDEO_FORMAT_PYROWAVE),
-        (None, false),
-        "nothing to save then"
-    );
-    assert_eq!(
-        pyrowave_notice(&mut pc, true, Some(text), VIDEO_FORMAT_H265),
-        (Some(text.to_owned()), true)
-    );
+fn older_pc_records_have_no_notices() {
     // A record saved before the notices existed reads with none shown.
     let old: HostRecord = serde_json::from_str(r#"{"name":"PC","address":"192.0.2.1"}"#).unwrap();
     assert!(old.notices.is_empty());
@@ -1463,15 +1416,12 @@ fn only_an_automatic_bitrate_is_lower_on_a_metered_network() {
     // A lower limit counts, and is not the network's doing; a higher one changes nothing.
     assert_eq!(launch(&automatic, 12_000, true), (12_000, false));
     assert_eq!(launch(&automatic, 60_000, true), (20_000, true));
-    let capped = |mobile_bitrate_kbps, bitrate_kbps| Settings {
-        mobile_bitrate_kbps,
-        bitrate_kbps,
+    let chosen = Settings {
+        bitrate_kbps: 60_000,
         ..Default::default()
     };
-    assert_eq!(launch(&capped(10_000, 0), 0, true), (10_000, false));
-    assert_eq!(launch(&capped(50_000, 0), 0, true), (20_000, true));
-    assert_eq!(launch(&capped(0, 60_000), 0, true), (60_000, false));
-    assert_eq!(launch(&capped(30_000, 60_000), 0, true), (30_000, false));
+    assert_eq!(launch(&chosen, 0, true), (60_000, false));
+    assert_eq!(launch(&chosen, 30_000, true), (30_000, false));
     let pyrowave = launch_bitrate(&automatic, (1920, 1080, 60), true, 0, 0, true);
     assert_eq!(
         pyrowave,

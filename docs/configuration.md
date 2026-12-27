@@ -562,6 +562,8 @@ Devices that ask for 7.1.4 sound get it. The four height channels stay silent un
 
 The subwoofer's channel of 5.1 and 7.1 reaches the device at the level the game gave it. While a stream uses the virtual speakers, Rubylight sets them to the layout the device asked for. A real playback device keeps its own: set it to 5.1 or 7.1 with **Configure** in Windows' sound settings, or a surround stream carries only what that device plays. The session page says when the PC's device has fewer channels than the stream.
 
+A device with fewer speakers than the PC's playback device hears the missing ones from its nearest speakers, 3 dB lower, while the front channels keep their full level. Stereo leaves out the subwoofer's channel. Rubylight turns the mix down only for moments that would exceed full scale.
+
 Two sound options work on the host's audio before it is encoded, and change nothing while they are off:
 
 | Key | Default | What it does |

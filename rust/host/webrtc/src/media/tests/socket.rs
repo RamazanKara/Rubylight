@@ -25,7 +25,7 @@ fn the_threads_start_and_stop_on_a_real_socket() {
         local,
         session,
         TransportOptions::default(),
-        Hooks::new(|_| {}, |_| {}),
+        Hooks::new(|_| true, |_| {}),
     )
     .unwrap();
     // Not connected: the frame is accepted by the queue and then discarded by the thread.
@@ -137,7 +137,7 @@ fn dropping_the_handle_inside_a_hook_does_not_join_itself() {
     };
     let hook_slot = slot.clone();
     let hooks = Hooks::new(
-        |_| {},
+        |_| true,
         move |event| {
             if event == TransportEvent::Closed {
                 // The hook runs on the media thread, which must not wait for itself.

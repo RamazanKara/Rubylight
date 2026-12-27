@@ -1,8 +1,9 @@
 //! Saved display layouts and stream settings leases with restoration.
 
-use super::hdr::{HdrAction, hdr_action, restore_hdr};
+use super::hdr::{HdrAction, hdr_action, hdr_switch, restore_hdr};
 use super::modes::Timing;
 use super::*;
+use crate::display_recovery::Pending;
 
 mod guard;
 mod retained;
@@ -177,19 +178,56 @@ fn plan<T: PartialEq>(users: usize, recorded: Option<&T>, current: &T, requested
         Plan::Change
     }
 }
-/// What a stream that leaves a setting as it is restores at its end: a
-/// pending journal original, when the display no longer has it. An earlier
-/// stream ended while the display was away (a TV in standby) and left its
-/// change behind; without this the release would clear that entry.
-fn adopt<T: PartialEq + Copy>(pending: Option<T>, current: T) -> Option<(T, T)> {
-    pending
-        .filter(|original| *original != current)
-        .map(|original| (original, current))
+/// What of an earlier stream's `found` leftovers its successor on the display still puts back
+/// at its end: a TV in standby then kept that stream's change, and without this the release
+/// would clear the entry. Only what recovery would put back as well: a setting somebody
+/// changed since is theirs, and the stream starts from it. One that cannot be read now is
+/// kept, as the end of the stream compares it again.
+fn still_left(
+    found: &Pending,
+    hdr: bool,
+    mode: impl FnOnce() -> Result<Timing>,
+    rotation: impl FnOnce() -> Result<u32>,
+    scale: impl FnOnce() -> Result<u32>,
+) -> Pending {
+    use crate::display_recovery::{restore_mode_needed, restore_scale_needed};
+    let turned = found.rotation.filter(|(original, applied)| {
+        original != applied && rotation().map_or(true, |now| now == *applied)
+    });
+    Pending {
+        hdr: found
+            .hdr
+            .filter(|(original, applied)| original != applied && hdr == *applied),
+        mode: found.mode.filter(|(original, applied)| {
+            original != applied
+                && mode().map_or(true, |now| {
+                    let now = before_turn(now, turned);
+                    restore_mode_needed(found.mode_requested, now, *applied, *original)
+                })
+        }),
+        rotation: turned,
+        scale: found.scale.and_then(|(original, applied)| match scale() {
+            Ok(now) => restore_scale_needed(found.scale_requested, now, applied, original)
+                .then_some((original, now)),
+            Err(_) => Some((original, applied)),
+        }),
+        ..found.clone()
+    }
+}
+/// `mode` in the shape the display had before `turn` (original, applied), in which a lease
+/// records its modes: teardown turns the display back first.
+fn before_turn(mode: Timing, turn: Option<(u32, u32)>) -> Timing {
+    match turn {
+        Some((original, applied)) if original.abs_diff(applied) % 2 == 1 => {
+            (mode.1, mode.0, mode.2)
+        }
+        _ => mode,
+    }
 }
 /// Take a stream's part in a physical display's rotation or scale: change it
 /// when the stream is its sole user, and record (original, applied) for
-/// teardown. The original is one an earlier stream left pending, when the
-/// lease adopted it, else `current`. True when it changed.
+/// teardown. The original is one an earlier stream left, when the lease
+/// took it over ([`still_left`]), else `current`. True when it changed.
 fn lease_setting<T: PartialEq + Copy>(
     users: usize,
     slot: &mut Option<(T, T)>,
@@ -251,14 +289,15 @@ fn choose<'a>(choices: &'a [Monitor], output: &str) -> Option<&'a Monitor> {
 }
 /// Take a stream's part in a display's HDR: change it when the stream is
 /// its sole user and the display can, and record what teardown restores.
-/// `pending`: the journal's original, which wins over the current state.
+/// `left`: what an earlier stream left ([`still_left`]), whose original wins
+/// over the current state.
 /// False when Windows refused the change: the stream goes on with the display
 /// as it is, and capture tells an HDR stream's device that it gets SDR.
 fn lease_hdr(
     settings: &mut Settings,
     chosen: &Monitor,
     requested: Option<bool>,
-    pending: Option<bool>,
+    left: Option<(bool, bool)>,
     journal: impl FnOnce(bool, bool) -> Result<()>,
     set: impl FnOnce(&Monitor, bool) -> Result<()>,
 ) -> Result<bool> {
@@ -275,9 +314,14 @@ fn lease_hdr(
         HdrAction::Set(enabled) => {
             let applied = settings.color.as_ref().map(|(_, _, applied)| applied);
             if plan(settings.users, applied, &chosen.hdr_enabled, &enabled) == Plan::Change {
-                journal(chosen.hdr_enabled, enabled)?;
-                let previous = pending.unwrap_or(chosen.hdr_enabled);
-                settings.color = Some((chosen.clone(), previous, enabled));
+                let on = hdr_switch(chosen);
+                let previous = left.map_or(on, |(original, _)| original);
+                // The person's own setting, which a fullscreen game only holds back, is
+                // waited for but not the stream's to undo.
+                if left.is_some() || on != enabled {
+                    journal(on, enabled)?;
+                    settings.color = Some((chosen.clone(), previous, enabled));
+                }
                 let result = set(chosen, enabled);
                 match &result {
                     Ok(()) if enabled => tracing::info!(
@@ -309,8 +353,7 @@ fn lease_hdr(
         }
     }
     if settings.color.is_none() {
-        settings.color = adopt(pending, chosen.hdr_enabled)
-            .map(|(previous, applied)| (chosen.clone(), previous, applied));
+        settings.color = left.map(|(previous, applied)| (chosen.clone(), previous, applied));
     }
     Ok(true)
 }
@@ -342,16 +385,19 @@ fn switch_hdr(
             Ok(false)
         }
         HdrAction::Set(enabled) => {
-            journal(chosen.hdr_enabled, enabled)?;
-            settings.color = Some((
-                chosen.clone(),
-                original.unwrap_or(chosen.hdr_enabled),
-                enabled,
-            ));
+            let on = hdr_switch(chosen);
+            // As in `lease_hdr`: the person's own setting is not the stream's to undo.
+            let changes = before.is_some() || on != enabled;
+            if changes {
+                journal(on, enabled)?;
+                settings.color = Some((chosen.clone(), original.unwrap_or(on), enabled));
+            }
             if let Err(error) = set(chosen, enabled) {
-                // The display went back to the state it had: teardown must find that one.
-                settings.color = before;
-                journal(chosen.hdr_enabled, chosen.hdr_enabled)?;
+                if changes {
+                    // The display went back to the state it had: teardown must find that one.
+                    settings.color = before;
+                    journal(on, on)?;
+                }
                 return Err(error);
             }
             tracing::info!(output = %chosen.display_name, hdr = enabled, "changed HDR during the stream");

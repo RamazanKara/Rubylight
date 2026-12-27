@@ -47,6 +47,21 @@ unsafe extern "C" {
         user: *mut c_void,
     );
     fn rl_pw_default(pw: *mut c_void, which: c_int) -> *mut c_char;
+    fn rl_pw_restore_default(
+        pw: *mut c_void,
+        source: c_int,
+        applied: *const c_char,
+        value: *const c_char,
+    ) -> c_int;
+    #[cfg(test)]
+    fn rl_pw_restore_needed(
+        before: u64,
+        after: u64,
+        current: *const c_char,
+        configured: *const c_char,
+        applied: *const c_char,
+    ) -> c_int;
+    fn rl_pw_has_defaults(pw: *mut c_void) -> c_int;
     fn rl_pw_set_metadata(
         pw: *mut c_void,
         subject: u32,
@@ -125,9 +140,10 @@ impl Node {
     pub(crate) fn plays(&self) -> bool {
         self.class == "Stream/Output/Audio"
     }
-    /// The channel order as SPA channel numbers.
+    /// The channels as SPA channel numbers, in [`CHANNELS`]' order whatever the device's own is:
+    /// a capture gets the order it asks for, and the mix to the stream's channels goes by this one.
     pub(crate) fn positions(&self) -> Vec<u32> {
-        let named: Vec<u32> = self
+        let mut named: Vec<u32> = self
             .position
             .trim_matches(['[', ']', ' '])
             .split([',', ' '])
@@ -147,6 +163,9 @@ impl Node {
             return vec![];
         }
         if named.len() == count {
+            if named.iter().all(|number| mask_bit(*number).is_some()) {
+                named.sort_by_key(|number| mask_bit(*number));
+            }
             named
         } else {
             positions(count)
@@ -154,19 +173,29 @@ impl Node {
     }
 }
 /// The SPA numbers of the channels Windows' speaker masks can name, by mask bit.
-const CHANNELS: [(&str, u32); 11] = [
+const CHANNELS: [(&str, u32); 18] = [
     ("FL", 3),
     ("FR", 4),
     ("FC", 5),
     ("LFE", 6),
     ("RL", 12),
     ("RR", 13),
-    ("FLC", 14),
-    ("FRC", 15),
+    ("FLC", 9),
+    ("FRC", 10),
     ("RC", 11),
     ("SL", 7),
     ("SR", 8),
+    ("TC", 14),
+    ("TFL", 15),
+    ("TFC", 16),
+    ("TFR", 17),
+    ("TRL", 18),
+    ("TRC", 19),
+    ("TRR", 20),
 ];
+fn mask_bit(number: u32) -> Option<usize> {
+    CHANNELS.iter().position(|(_, known)| *known == number)
+}
 fn channel_number(name: &str) -> u32 {
     if name == "MONO" {
         return 2;
@@ -179,21 +208,19 @@ fn channel_number(name: &str) -> u32 {
 /// The Windows speaker mask of a channel order, 0 when a channel has no place in one.
 pub(crate) fn mask(positions: &[u32]) -> u32 {
     let mut mask = 0;
-    let mut last = -1;
+    let mut last = None;
     for position in positions {
-        let Some(bit) = CHANNELS.iter().position(|(_, number)| number == position) else {
+        // The mask's order is the samples' order only when the bits rise.
+        let Some(bit) = mask_bit(*position).filter(|bit| last.is_none_or(|last| *bit > last))
+        else {
             return 0;
         };
-        // The mask's order is the samples' order only when the bits rise.
-        if bit as i32 <= last {
-            return 0;
-        }
-        last = bit as i32;
+        last = Some(bit);
         mask |= 1 << bit;
     }
     mask
 }
-/// Moonlight's and WAVE's channel order for `channels`: L R C LFE, back, side.
+/// Moonlight's and WAVE's channel order for `channels`: L R C LFE, back, side, above.
 pub(crate) fn positions(channels: usize) -> Vec<u32> {
     let names: &[&str] = match channels {
         1 => return vec![2],
@@ -201,6 +228,9 @@ pub(crate) fn positions(channels: usize) -> Vec<u32> {
         4 => &["FL", "FR", "RL", "RR"],
         6 => &["FL", "FR", "FC", "LFE", "RL", "RR"],
         8 => &["FL", "FR", "FC", "LFE", "RL", "RR", "SL", "SR"],
+        12 => &[
+            "FL", "FR", "FC", "LFE", "RL", "RR", "SL", "SR", "TFL", "TFR", "TRL", "TRR",
+        ],
         _ => return vec![0; channels],
     };
     names.iter().map(|name| channel_number(name)).collect()
@@ -416,6 +446,11 @@ impl Connection {
             Some(name).filter(|name| !name.is_empty())
         }
     }
+    /// Whether there is a session manager. It keeps the default devices and takes them along.
+    pub(crate) fn has_defaults(&self) -> bool {
+        // SAFETY: the connection is open.
+        unsafe { rl_pw_has_defaults(self.0.as_ptr()) != 0 }
+    }
     fn metadata(
         &self,
         node: Option<&Node>,
@@ -468,6 +503,27 @@ impl Connection {
         )?;
         self.flush_metadata()
     }
+    pub(crate) fn restore_default(
+        &self,
+        source: bool,
+        applied: &str,
+        previous: Option<&str>,
+    ) -> Result<()> {
+        let applied = text(applied)?;
+        let value = previous
+            .map(|name| text(&serde_json::json!({ "name": name }).to_string()))
+            .transpose()?;
+        // SAFETY: the connection and strings live through the synchronous call.
+        check("restoring the PipeWire default", unsafe {
+            rl_pw_restore_default(
+                self.0.as_ptr(),
+                i32::from(source),
+                applied.as_ptr(),
+                value.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
+            )
+        })
+    }
+
     /// Queue a move or restore, conditional on the node and its target still matching.
     pub(crate) fn move_stream(&self, node: &Node, target: Option<&Target>) -> Result<()> {
         self.metadata(
@@ -638,7 +694,7 @@ impl Drop for VirtualSink {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// What plays on the sink `target`, or on the default one.
+    /// What plays on the sink `target`, until it goes away.
     SinkCapture = 0,
     Play = 1,
     /// A microphone other programs record from, named `target`.
@@ -710,17 +766,60 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recovery_waits_for_one_complete_metadata_generation() {
+        let current = c"desktop".as_ptr();
+        let applied = c"stream".as_ptr();
+        let missing = std::ptr::null();
+        // SAFETY: the snapshot contains only static C strings or absent properties.
+        let needed =
+            |after, now, chosen| unsafe { rl_pw_restore_needed(7, after, now, chosen, applied) };
+        // A restart while waiting for the initial snapshot, with current
+        // arriving before the configured choice, must leave the journal.
+        assert_eq!(needed(8, current, missing), -libc::EAGAIN);
+        assert_eq!(needed(8, current, applied), -libc::EAGAIN);
+        assert_eq!(needed(7, missing, missing), -libc::EAGAIN);
+        assert_eq!(needed(7, current, applied), 1);
+        assert_eq!(needed(7, current, current), 0);
+        assert_eq!(needed(7, current, missing), 0);
+    }
+
+    #[test]
     fn speaker_masks_follow_the_channel_order() {
         assert_eq!(mask(&positions(2)), 0x3);
         assert_eq!(mask(&positions(6)), 0x3f);
         assert_eq!(mask(&positions(8)), 0x63f);
+        assert_eq!(mask(&positions(12)), 0x2d63f);
         assert_eq!(mask(&[4, 3]), 0);
-        let node = Node {
-            position: "FL,FR,FC,LFE,SL,SR".into(),
-            channels: 6,
+        assert_eq!(mask(&[3, 0]), 0);
+        assert_eq!(position_text(6), "FL,FR,FC,LFE,RL,RR");
+        assert_eq!(
+            position_text(12),
+            "FL,FR,FC,LFE,RL,RR,SL,SR,TFL,TFR,TRL,TRR"
+        );
+    }
+
+    /// ALSA's surround profiles name the rear pair before the center.
+    #[test]
+    fn a_device_is_captured_in_the_masks_order_whatever_its_own_is() {
+        let node = |position: &str| Node {
+            position: position.into(),
             ..std::default::Default::default()
         };
-        assert_eq!(mask(&node.positions()), 0x60f);
-        assert_eq!(position_text(6), "FL,FR,FC,LFE,RL,RR");
+        for (position, expected) in [
+            ("FL,FR,RL,RR,FC,LFE", 0x3f),
+            ("FL,FR,FC,LFE,SL,SR", 0x60f),
+            ("FL,FR,RL,RR,FC,LFE,SL,SR", 0x63f),
+            ("[ FL FR RL RR FLC FRC ]", 0xf3),
+            ("SL,SR,TFL,TFR,TRL,TRR,FL,FR,RL,RR,FC,LFE", 0x2d63f),
+        ] {
+            assert_eq!(mask(&node(position).positions()), expected, "{position}");
+        }
+        assert_eq!(
+            node("FL,FR,RL,RR,FC,LFE").positions(),
+            positions(6),
+            "the order the capture asks for"
+        );
+        // Without a name for every channel the device's own order is all there is.
+        assert_eq!(node("RL,AUX0,FL").positions(), [12, 0, 3]);
     }
 }

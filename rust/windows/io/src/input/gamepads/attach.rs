@@ -793,12 +793,26 @@ impl Gamepads {
             })
             .fold(0, |mask, (&id, _)| mask | (1 << id))
     }
-    /// Controllers whose pad games can't see yet: Windows still starts its device, or could not.
+    /// Controllers whose pad games can't see yet: Windows still starts its device, or could not,
+    /// or it is a type only USB/IP has, which has no other pad until it is attached.
     pub(in crate::input) fn unstarted(&self) -> u16 {
-        self.active
+        let starting = self
+            .active
             .iter()
-            .filter(|(id, slot)| **id < 16 && !self.backend.started(u32::from(**slot)))
-            .fold(0, |mask, (&id, _)| mask | (1 << id))
+            .filter(|(_, slot)| !self.backend.started(u32::from(**slot)))
+            .map(|(&id, _)| id);
+        let none = self.arrivals.keys().copied();
+        starting
+            .chain(none.filter(|&id| !self.has_any_pad(id)))
+            .filter(|&id| id < 16)
+            .fold(0, |mask, id| mask | (1 << id))
+    }
+    /// Controllers left without a pad because theirs could not be attached.
+    pub(in crate::input) fn failed(&self) -> u16 {
+        self.switch2_failed
+            .union(&self.dualsense_failed)
+            .filter(|&&id| id < 16 && !self.has_any_pad(id))
+            .fold(0, |mask, &id| mask | (1 << id))
     }
     pub(in crate::input) fn start_failure(&self) -> Option<(Instant, String)> {
         self.backend.start_failure()

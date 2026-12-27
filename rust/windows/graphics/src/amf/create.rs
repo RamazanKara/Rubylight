@@ -475,13 +475,8 @@ impl Encoder {
             properties.extend(intra_refresh::av1_forced_properties(config));
             let mut refused: Vec<String> = Vec::new();
             for property in properties {
-                if let Err(error) = e.apply(&property) {
-                    if property.required {
-                        return Err(error)
-                            .with_context(|| format!("AMF setting {}", property.name));
-                    }
-                    tracing::warn!(%error, setting=%property.name, "AMF setting unavailable; retaining driver default. Check the named setting and update the AMD driver if quality or cadence differs");
-                    refused.push(format!("{} ({error:#})", property.name));
+                if let Some(warning) = property.apply_amf(|p| e.apply(p))? {
+                    refused.push(warning);
                 }
             }
             if !refused.is_empty() {

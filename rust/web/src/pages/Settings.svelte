@@ -36,7 +36,7 @@
   import {
     applyChanges, askedFor, caution, computeChanges, currentValues, differsFromDefault, effective,
     awaitingRestart, foldStatus, handSetCautions, has, isSet, normalise, reviewValue, sameValue, settingsOnly,
-    offeredHere, virtualDisplayUsed, withHostGates, type Edits,
+    offeredHere, undoEdit, virtualDisplayUsed, withHostGates, type Edits,
   } from '../components/settings/values';
   import { api, type Config, type ConfigValue, type WebSession } from '../lib/api';
   import { failed, notify } from '../lib/feedback.svelte';
@@ -117,6 +117,8 @@
   let customizedOnly = $state(false);
   let contentElement = $state<HTMLElement>();
   let saving = $state(false);
+  /** The edits a save has on its way to the host. */
+  let sending: Edits | null = null;
   let saveError = $state('');
   let saved = $state(false);
   let restarting = $state(false);
@@ -140,7 +142,7 @@
   // Encoder, NVIDIA and virtual display settings follow what this PC can run.
   const values = $derived(withHostGates(currentValues(described, edits, config), session.metadata));
   const hasCoverApiKey = $derived(Boolean(String(values.steamgriddb_api_key ?? '').trim()));
-  const changes = $derived(stored ? computeChanges(defaults, edits, stored, new Set(covered)) : {});
+  const changes = $derived(stored ? computeChanges(defaults, edits, stored) : {});
   const presetProblem = $derived(presetNotice(has(edits, PRESET) ? edits[PRESET] : config[PRESET]));
   /** Settings the preset covers that have a value of their own, even one equal to the preset's. */
   const handSet = $derived(
@@ -406,14 +408,14 @@
 
   function edit(key: string, value: ConfigValue) { edits[key] = value; }
   function reset(key: string) { edits[key] = null; delete invalid[key]; }
-  function undo(key: string) { delete edits[key]; delete invalid[key]; }
+  function undo(key: string) { undoEdit(edits, key, config, sending); delete invalid[key]; }
   function setInvalid(key: string, text: string | null) {
     if (text === null) delete invalid[key];
     else invalid[key] = text;
   }
   function removeUnknown(key: string) {
     if (has(config, key)) edits[key] = null;
-    else delete edits[key];
+    else undoEdit(edits, key, config, sending);
   }
   async function discard() {
     if (!(await page.confirmDiscardChanges(pending.size))) return;
@@ -466,6 +468,7 @@
     const body = $state.snapshot(changes) as Config;
     // Edits made while the request is out stay unsaved.
     const submitted = $state.snapshot(edits) as Edits;
+    sending = submitted;
     saving = true;
     saveError = '';
     latestLoad++;
@@ -487,6 +490,7 @@
       else failed('Saving settings failed', error, 'danger');
     } finally {
       saving = false;
+      sending = null;
     }
   }
 

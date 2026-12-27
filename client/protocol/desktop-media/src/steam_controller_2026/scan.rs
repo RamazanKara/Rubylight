@@ -288,6 +288,8 @@ impl Sc26Manager {
                 init_and_probe(device.as_mut(), info.pid)
             };
             let controller = Sc26Controller {
+                mapping: Default::default(),
+                settings: Default::default(),
                 info,
                 device: Some(device),
                 index,
@@ -313,7 +315,6 @@ impl Sc26Manager {
                 prev_local_pad_clicks: 0,
                 suppressed_pad_clicks: 0,
                 chord: Sc26ChordState::default(),
-                play: None,
             };
             let pos = self.controllers.len();
             self.controllers.push(controller);
@@ -491,6 +492,8 @@ impl Sc26Manager {
                         (UNASSIGNED_SLOT, UNASSIGNED_SLOT, false)
                     };
                     let mut controller = Sc26Controller {
+                        mapping: Default::default(),
+                        settings: Default::default(),
                         info,
                         device: None,
                         index,
@@ -516,7 +519,6 @@ impl Sc26Manager {
                         prev_local_pad_clicks: 0,
                         suppressed_pad_clicks: 0,
                         chord: Sc26ChordState::default(),
-                        play: None,
                     };
                     if linked && let Some(decoded) = initial_input {
                         let mut discarded = Sc26Drained::default();

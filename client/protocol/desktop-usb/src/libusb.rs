@@ -276,6 +276,10 @@ fn claim(handle: &impl Configure, state: &mut State, interfaces: &[u8]) -> rusb:
         if let Err(e) = handle.claim_interface(interface) {
             for &claimed in &state.claimed { let _ = handle.release_interface(claimed); }
             state.claimed.clear();
+            // The device keeps its active configuration. Hide it from the host
+            // until a repeated SET_CONFIGURATION claims all interfaces.
+            state.configuration = 0;
+            state.endpoints.clear();
             return Err(e);
         }
         state.claimed.push(interface);
@@ -306,7 +310,9 @@ fn auto_detach(handle: &impl Configure, on: bool, busid: &str) {
 /// kernel's drivers (Linux refuses the change while a driver is bound), and when the device
 /// refuses it claims them again, so the old configuration still works.
 pub fn set_configuration(handle: &impl Configure, state: &mut State, value: u8, busid: &str) -> Reply {
-    if value == state.configuration { return Reply::sent(0); }
+    if value == state.configuration {
+        return Reply::sent(0);
+    }
     if value == 0 {
         state.configuration = 0;
         state.endpoints.clear();
@@ -1141,7 +1147,8 @@ impl Inner {
                 let mut state = self.state();
                 let prev = state.inner.configuration;
                 let reply = set_configuration(&self.handle, &mut state.inner, value, busid);
-                if reply.status == 0 && value != prev {
+                // Losing the interfaces also retires their alternate settings.
+                if state.inner.configuration != prev {
                     state.active_alts.clear();
                 }
                 Some(reply)

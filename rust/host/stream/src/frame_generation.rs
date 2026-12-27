@@ -522,8 +522,6 @@ fn save(h: &Shared, app: &App, choice: Choice) -> Result<()> {
         .get("uuid")
         .and_then(serde_json::Value::as_str)
         .context("the game has no id in the library")?;
-    // The save builds on what another program wrote to the library since.
-    h.reload_apps();
     h.change_app(uuid, |app| {
         choice.write(&mut app.extra);
         Ok(())

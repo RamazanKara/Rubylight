@@ -313,6 +313,11 @@ impl Launcher {
         // Simple first: the sections most people need, then More settings,
         // which unfolds Profiles and the sections of detail under it.
         let mut profiles = false;
+        let profiles_hint = if self.tv {
+            en("Manage profiles")
+        } else {
+            en("Different settings for different networks.")
+        };
         let open = layered || self.settings_view.rail_open();
         let mut toggled = false;
         let ordered: Vec<&'static str> = if layered {
@@ -343,12 +348,7 @@ impl Launcher {
                         egui::Role::Link,
                         place,
                     );
-                    name_for_readers(
-                        ui,
-                        &item,
-                        en("Profiles"),
-                        en("Different settings for different networks."),
-                    );
+                    name_for_readers(ui, &item, en("Profiles"), profiles_hint);
                     self.focus_item(&item, "profiles-link", false);
                     profiles = item.clicked();
                 }
@@ -399,12 +399,7 @@ impl Launcher {
                 egui::Role::Link,
                 place,
             );
-            name_for_readers(
-                ui,
-                &item,
-                en("Profiles"),
-                en("Different settings for different networks."),
-            );
+            name_for_readers(ui, &item, en("Profiles"), profiles_hint);
             self.focus_item(&item, "profiles-link", false);
             profiles = item.clicked();
         }

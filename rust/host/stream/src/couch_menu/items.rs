@@ -86,7 +86,7 @@ impl Item for AudioItem {
             return Availability::Hidden;
         }
         match s.audio.reason(self.key) {
-            None | Some(Inactive::NextStream) => Availability::Ready,
+            None | Some(Inactive::NextStream | Inactive::NextGameStart) => Availability::Ready,
             Some(reason) => Availability::Locked(reason.message(self.key).into()),
         }
     }
@@ -143,10 +143,10 @@ impl Item for AudioItem {
     }
 
     fn applies(&self, _h: &Shared, s: &Session) -> Applies {
-        if s.audio.reason(self.key) == Some(Inactive::NextStream) {
-            Applies::NextStream
-        } else {
-            Applies::Live
+        match s.audio.reason(self.key) {
+            Some(Inactive::NextStream) => Applies::NextStream,
+            Some(Inactive::NextGameStart) => Applies::NextGameStart,
+            _ => Applies::Live,
         }
     }
 }
@@ -477,18 +477,20 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::InvalidValue);
 
-        // Inactive reasons: NextStream stays Ready with Applies::NextStream; other reasons lock.
-        stream
-            .audio
-            .set_reason(AudioKey::HeadphoneSurround, Some(Inactive::NextStream));
-        assert_eq!(
-            HEADPHONE_SURROUND.available(&f.host, &stream, Some(&client)),
-            Availability::Ready
-        );
-        assert_eq!(
-            HEADPHONE_SURROUND.applies(&f.host, &stream),
-            Applies::NextStream
-        );
+        // What a later stream or game start applies stays Ready and says so; other reasons lock.
+        for (reason, applies) in [
+            (Inactive::NextStream, Applies::NextStream),
+            (Inactive::NextGameStart, Applies::NextGameStart),
+        ] {
+            stream
+                .audio
+                .set_reason(AudioKey::HeadphoneSurround, Some(reason));
+            assert_eq!(
+                HEADPHONE_SURROUND.available(&f.host, &stream, Some(&client)),
+                Availability::Ready
+            );
+            assert_eq!(HEADPHONE_SURROUND.applies(&f.host, &stream), applies);
+        }
         stream
             .audio
             .set_reason(AudioKey::HeadphoneSurround, Some(Inactive::GameOnlyAudio));

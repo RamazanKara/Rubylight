@@ -813,6 +813,35 @@ impl Drop for ScratchKey {
     }
 }
 #[test]
+fn a_restart_that_is_due_is_noted_only_until_windows_restarts() -> Result<()> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, KEY_READ};
+    let scratch = ScratchKey(format!(
+        "Software\\RubylightTest\\Restart_{}",
+        std::process::id()
+    ));
+    let pending = format!("{}\\RestartPending", scratch.0);
+    write_key(HKEY_CURRENT_USER, &scratch.0, &[])?;
+    // A second driver, or a second run, notes it again.
+    for version in ["8.1.4", "8.1.5"] {
+        write_key_until_restart(
+            HKEY_CURRENT_USER,
+            &pending,
+            &[("Version", Value::Text(version))],
+        )?;
+        assert_eq!(
+            registry_string(HKEY_CURRENT_USER, &pending, "Version").as_deref(),
+            Some(version)
+        );
+    }
+    // Windows refuses a lasting key only under one that goes at the restart.
+    let lasting = write_key(HKEY_CURRENT_USER, &format!("{pending}\\Lasting"), &[]);
+    assert!(lasting.is_err());
+    delete_key(HKEY_CURRENT_USER, &pending);
+    delete_empty_keys(HKEY_CURRENT_USER, &scratch.0, &scratch.0);
+    assert!(registry::open_key(HKEY_CURRENT_USER, &scratch.0, KEY_READ).is_none());
+    Ok(())
+}
+#[test]
 fn only_empty_registry_keys_are_deleted_and_none_above_the_top() -> Result<()> {
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, KEY_READ, KEY_WOW64_64KEY};
     let scratch = ScratchKey(format!(

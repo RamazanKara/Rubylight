@@ -61,7 +61,7 @@ cp -r rust/assets/package/. "$assets/"
 cp -r "$web/dist/." "$assets/web/"
 rm -- "$assets/web/.rubylight-target"
 install -Dm644 -t "$licenses" LICENSE NOTICE rust/THIRD_PARTY.md Cargo.lock "$build/rust-dependencies.json" \
-  rust/core/media-policy/src/audio_dsp/LICENSE-SADIE-II.txt "$web/public/licenses/Figtree-OFL.txt"
+  rust/core/media-policy/src/audio_dsp/LICENSE-SADIE-II.txt "$web/public/licenses/Figtree-OFL.txt" "$web/public/licenses/FSR1-MIT.txt"
 install -Dm644 "$web/node_modules/svelte/LICENSE.md" "$licenses/Svelte-MIT.md"
 sed '/^ \*\//q' rust/windows/abi/include/dynlink_cuda.h >"$licenses/dynlink_cuda.h.txt"
 install -Dm644 -t "$licenses/pyrowave" "$sdk/share/licenses/pyrowave/"{LICENSE,LICENSE.Granite,LICENSE.volk.md} "$info"

@@ -19,12 +19,14 @@ const DS4_MOTION_REQUEST_COOLDOWN: Duration = Duration::from_secs(5);
 
 /// DS4_REPORT_EX: sticks, buttons, triggers, timestamp, battery, gyro,
 /// accelerometer and two touch contacts, with Vibepollo's conversions.
+/// The second field is the tracking number the next touch gets: one count for
+/// both contacts, as on the real pad, so two fingers never share a number.
 #[derive(Clone)]
-pub(super) struct Ds4Report(pub(super) [u8; 63]);
+pub(super) struct Ds4Report(pub(super) [u8; 63], u8);
 impl Ds4Report {
     /// At rest, as ViGEmBus starts a DS4 (Ds4Pdo.cpp), held flat.
     pub(super) fn new() -> Self {
-        let mut report = Self([0; 63]);
+        let mut report = Self([0; 63], 1);
         report.0[..4].fill(0x80);
         report.0[4] = 8;
         report.0[11] = 0xff;
@@ -123,11 +125,18 @@ impl Ds4Report {
     /// 1 down, 2 up, 3 move, 4 cancel, 5 cancel all; position in 0..1.
     pub(super) fn touch(&mut self, slot: u8, event: u8, position: [f32; 2]) {
         let offset = 34 + usize::from(slot.min(1)) * 4;
+        // The other contact's number; with bit 7 set while it is lifted.
+        let other = self.0[72 - offset];
         match event {
-            // A new touch gets the next 7-bit tracking number.
+            // A new touch gets the next 7-bit tracking number, not the one a
+            // finger still resting on the pad has had since the last round.
             1 => {
                 if self.0[offset] & 0x80 != 0 {
-                    self.0[offset] = self.0[offset].wrapping_add(1) & 0x7f;
+                    if self.1 == other {
+                        self.1 = self.1 % 127 + 1;
+                    }
+                    self.0[offset] = self.1;
+                    self.1 = self.1 % 127 + 1;
                 }
             }
             2 | 4 => self.0[offset] |= 0x80,

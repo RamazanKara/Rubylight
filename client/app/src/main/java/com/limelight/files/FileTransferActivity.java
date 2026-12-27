@@ -457,24 +457,28 @@ public class FileTransferActivity extends NightjarActivity implements FileTransf
         String name = FileShareIntents.displayName(getContentResolver(), uri,
                 entry != null ? entry.name : String.valueOf(uri.getLastPathSegment()));
         ContentResolver resolver = getApplicationContext().getContentResolver();
-        boolean existedBefore = FileShareIntents.documentHasExistingContent(resolver, uri);
-        Runnable discard = work.discard(uri, name, !existedBefore);
         FileTransferController current = work.controller;
         if (current == null || (entry == null && retry < 0)) {
-            // Android closed Nightjar while the save dialog was open: the download it was for is gone, and the
-            // document the dialog made would stay behind empty unless it held pre-existing content.
             Toast.makeText(this, R.string.files_save_lost, Toast.LENGTH_LONG).show();
-            work.workers.execute(discard);
+            if (FileShareIntents.documentSize(resolver, uri) == 0) {
+                work.leftovers.add(name);
+                onLeftoversChanged();
+            }
             return;
         }
         if (!work.persistPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION)) {
             work.persistPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         }
-        FileTransferController.Opener opener = () -> FileShareIntents.detach(resolver.openFileDescriptor(uri, "rwt"));
+        long expected = entry == null ? -1 : entry.size;
         if (retry >= 0) {
-            current.retryDownload(retry, opener, discard);
+            for (FileRow row : current.rows()) if (row.id == retry) expected = row.size;
+        }
+        PickedDownload opener = new PickedDownload(getApplicationContext(), uri, expected);
+        Runnable discardPartial = opener.onFailure(work.discard(uri, name));
+        if (retry >= 0) {
+            current.retryDownload(retry, opener, discardPartial);
         } else {
-            current.download(entry.name, name, entry.size, opener, discard);
+            current.download(entry.name, name, entry.size, opener, discardPartial);
         }
     }
 
@@ -758,22 +762,16 @@ public class FileTransferActivity extends NightjarActivity implements FileTransf
             if (screen != null) screen.onUploaded();
         }
 
-        /** Deletes a newly created download's document on a worker unless it overwrote a pre-existing document. */
-        Runnable discard(Uri uri, String name, boolean deleteOnFailure) {
+        /** Deletes a direct download's unfinished document, naming it if it stays. */
+        Runnable discard(Uri uri, String name) {
             ContentResolver resolver = getApplication().getContentResolver();
             return () -> {
-                if (!deleteOnFailure) return;
                 if (deleteDocument(resolver, uri)) return;
                 handler.post(() -> {
                     leftovers.add(name);
                     if (screen != null) screen.onLeftoversChanged();
                 });
             };
-        }
-
-        /** Deletes a download's document on a worker; one that stays is named on the screen. */
-        Runnable discard(Uri uri, String name) {
-            return discard(uri, name, true);
         }
 
         static boolean deleteDocument(ContentResolver resolver, Uri uri) {

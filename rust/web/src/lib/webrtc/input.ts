@@ -2,6 +2,8 @@
 // (docs/webrtc.md, "The input channel"). Ported from rust/tests/webrtc_client/input/input.js.
 // The mapping is pure, so it is tested in Node (WebrtcStream.test.mjs).
 
+import { linuxHost } from '../platform';
+
 export type InputMessage =
   | { v: 1; type: 'key'; code: string; down: boolean }
   | { v: 1; type: 'text'; text: string }
@@ -39,8 +41,8 @@ export function chordMessages(codes: readonly string[]): InputMessage[] {
 }
 
 /**
- * Key combinations for a player without the keys, or whose computer keeps them for itself. Not
- * Ctrl+Alt+Del: Windows takes that from a real keyboard only.
+ * Key combinations for a player without the keys, or whose computer keeps them for itself. Windows
+ * takes Ctrl+Alt+Del only from the driver's virtual keyboard, not from injected input.
  */
 export const CHORDS: readonly { name: string; codes: readonly string[] }[] = [
   { name: 'Esc', codes: ['Escape'] },
@@ -49,6 +51,8 @@ export const CHORDS: readonly { name: string; codes: readonly string[] }[] = [
   { name: 'Alt+Enter', codes: ['AltLeft', 'Enter'] },
   { name: 'Alt+F4', codes: ['AltLeft', 'F4'] },
   { name: 'Ctrl+Shift+Esc', codes: ['ControlLeft', 'ShiftLeft', 'Escape'] },
+  // A Linux desktop logs out with it.
+  ...(linuxHost ? [] : [{ name: 'Ctrl+Alt+Del', codes: ['ControlLeft', 'AltLeft', 'Delete'] }]),
 ];
 
 /**

@@ -437,6 +437,27 @@ test('Background games are off until chosen, survive a save and need isolated so
   assert.equal(saved({ enabled: true, port: 55421, background_games: 'yes' }).background_games, undefined);
 });
 
+test('Work has a resolution and a frame rate, 1080p60 until somebody chooses', () => {
+  const { normalizeStatus, cloneProvisioning, serializeProvisioning, provisioningEqual, workPicture } = workstations;
+  const saved = (picture) =>
+    normalizeStatus({
+      enabled: true,
+      provisioning: { enabled: true, port: 55421, ...(picture && { picture }) },
+      access: { revision: 1, profile: 'balanced', devices: [] },
+    }).provisioning;
+  const usual = saved();
+  assert.deepEqual(workPicture(usual), { height: 1080, fps: 60 });
+  assert.equal('picture' in serializeProvisioning(usual), false);
+  const large = saved({ height: 2160, fps: 120 });
+  assert.deepEqual(serializeProvisioning(cloneProvisioning(large)).picture, { height: 2160, fps: 120 });
+  assert.equal(provisioningEqual(large, usual), false);
+  assert.equal(provisioningEqual(saved({ height: 1080, fps: 60 }), usual), true);
+  assert.equal(saved({ height: 1080, fps: 144 }).picture, undefined);
+  assert.equal(saved({ fps: 60 }).picture, undefined);
+  // The size of the device's screen.
+  assert.deepEqual(serializeProvisioning(saved({ height: 0, fps: 60 })).picture, { height: 0, fps: 60 });
+});
+
 test('Background games show the PC owner who plays in the separate Windows session, and let them end it', () => {
   const panel = (raw) => {
     const status = workstations.normalizeStatus({
@@ -1026,6 +1047,7 @@ test('IdlePolicyPanel defaults to preserve indefinitely and renders timeout and 
   assert.match(autoDetach, /Detach idle attachments after \(minutes\)/);
   assert.match(autoDetach, /Auto-detach after 45 min · Disconnect on lock/);
   assert.match(autoDetach, /Save idle policy/);
+  assert.match(autoDetach, /min="1"[^>]*max="1440"[^>]*step="1"/);
 });
 
 test('ProcessesPanel renders workstation-scoped PID + start time and enforces verified termination payload', async (t) => {
@@ -1417,6 +1439,7 @@ test('SetupPanel renders all 4 guided steps, safety hints, impact badges and nev
 
   const steps = [...body.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<h3 id="[^"]*-step-\d"[^>]*>([^<]*)<\/h3>/g)].map((match) => match[1]);
   assert.deepEqual(steps, ['PC checks', 'Approved applications', 'Shared folders', 'Port, sound and view']);
+  assert.match(body, /Match device[^<]*Automatic matching requires Nightjar\./);
   assert.match(body, /Drive roots like C:\\ are blocked for safety/);
   assert.match(body, /Enable child sessions/);
   assert.match(body, /Needs administrator confirmation and signing out of Windows\./);
@@ -2526,4 +2549,13 @@ test('a blocked enabled setup can retry verification, and its repair is offered 
   }).body;
   assert.doesNotMatch(readyHtml, /Save changes|Retry verification/);
   assert.match(readyHtml, /Turn off Workstation Mode/);
+});
+
+test('Check again retains the base of a custom profile that another tab edited', () => {
+  const base = { profile: 'custom', revision: 1, custom_profile: { cpu_percent: 30, max_fps: 60 }, devices: [] };
+  const draft = { profile: true, idlePolicy: false, devices: [] };
+  const next = { ...base, revision: 2, custom_profile: { ...base.custom_profile, max_fps: 90 } };
+  assert.equal(workstations.accessDraftOutdated(base, next, draft), true);
+  assert.equal(workstations.accessDraftOutdated(base, next, { ...draft, profile: false }), false);
+  assert.equal(workstations.accessDraftOutdated(base, { ...base, revision: 2 }, draft), false);
 });

@@ -6,7 +6,7 @@ use butterpollo_media_policy::rtsp::Negotiated;
 use std::{
     collections::BTreeMap,
     net::IpAddr,
-    sync::Arc,
+    sync::{Arc, Condvar},
     time::{Duration, Instant},
 };
 
@@ -20,6 +20,8 @@ pub struct Sessions<P = (), A = ()> {
     /// Told when a launch is queued or a stream starts ([`Sessions::with_waker`]).
     waker: Option<Arc<dyn Fn() + Send + Sync>>,
     idle_watch: Option<Arc<()>>,
+    /// Told when a stream no longer owns anything of the PC ([`Sessions::freed`]).
+    freed: Arc<Condvar>,
 }
 
 /// A local confirmation must not survive even a short-lived stream. This
@@ -40,6 +42,7 @@ impl<P, A> Default for Sessions<P, A> {
             stopping: BTreeMap::new(),
             waker: None,
             idle_watch: None,
+            freed: Default::default(),
         }
     }
 }
@@ -181,6 +184,16 @@ impl<P, A> Sessions<P, A> {
         self.teardown
             .insert(session.launch.id.clone(), Instant::now());
     }
+    /// The stream let go of everything it owned.
+    pub fn end_teardown(&mut self, id: &str) {
+        self.teardown.remove(id);
+        self.freed.notify_all();
+    }
+    /// For who waits, with the sessions' lock, until a stream is gone from both `active` and
+    /// `teardown`: told after each that leaves them.
+    pub fn freed(&self) -> Arc<Condvar> {
+        self.freed.clone()
+    }
     /// Forget teardowns older than `max_age` and return their session ids. A stream told to stop
     /// whose thread does not get as far as its teardown, stuck in a driver call, is forgotten too,
     /// `max_age` after this first saw it stopping, but not returned: its game stays open, for its
@@ -210,8 +223,8 @@ impl<P, A> Sessions<P, A> {
         };
         let stuck = older(&self.teardown);
         for id in stuck.iter().chain(&older(&self.stopping)) {
-            self.teardown.remove(id);
             self.active.remove(id);
+            self.end_teardown(id);
             tracing::error!(
                 session = %id,
                 max_age_seconds = max_age.as_secs(),
@@ -223,6 +236,7 @@ impl<P, A> Sessions<P, A> {
     pub fn fail_start(&mut self, session: &Session<P, A>, reason: impl Into<String>) {
         session.fail(reason);
         self.active.remove(&session.launch.id);
+        self.freed.notify_all();
     }
     #[must_use = "drop canceled launches after releasing the sessions lock"]
     pub fn request_stop(&mut self, id: Option<&str>) -> Vec<Launch<P, A>> {

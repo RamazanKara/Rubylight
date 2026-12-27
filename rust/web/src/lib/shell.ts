@@ -6,6 +6,8 @@ export interface LiveState {
   streams: number;
   /** The running app's name, or nothing when none runs. */
   app: string;
+  /** Names this start of it. */
+  launch?: string | null;
 }
 
 export interface LiveBadge {

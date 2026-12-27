@@ -62,8 +62,6 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     volatile byte[] currentHdrMetadata, uncheckedHdrStaticInfo;
     volatile Boolean currentHdrMode;
     Context context;
-    /** One side of a split screen, beside another stream on the same graphics chip. */
-    public boolean splitScreen;
     Activity activity;
     volatile MediaCodec videoDecoder;
     // The previous videoDecoder was abandoned unreleased (its input worker outlived teardown):
@@ -262,7 +260,6 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
             pendingRenderedFrames.addAndGet(presented);
             if (presented > 0) pictureShown = true;
         } else if ((videoFormat & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0) {
-            pyroWaveRenderer.pollRenderedFrames(frameLatencyStats);
             if (pyroWaveRenderer.hasShownPicture()) pictureShown = true;
         }
         return pictureShown;
@@ -463,6 +460,8 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     public HdrFormatPolicy.DrawnLimit takeVulkanHdrLimit() { return vulkanHelper.takeVulkanHdrLimit(); }
     /** The running stream goes over to {@code choice}, already in the preferences; false where that takes a new connection. */
     public boolean changeFrameGeneration(FrameGenerationChoice choice) { return vulkanHelper.changeFrameGeneration(choice); }
+    /** Whether it takes one. */
+    public boolean frameGenerationReconnects(FrameGenerationChoice choice) { return vulkanHelper.frameGenerationReconnects(choice); }
     public boolean vulkanForFrameWarp() { return vulkanHelper.vulkanForFrameWarp; }
     public HdrFormatPolicy.DrawnLimit takePyroWaveHdrLimit() { return codecSelector.takePyroWaveHdrLimit(); }
     public boolean isPyroWaveHlgNeedingHostUpdate() { return codecSelector.isPyroWaveHlgNeedingHostUpdate(); }
@@ -1084,9 +1083,9 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     MediaCodecInfo decoderForNegotiated(int formats) { return codecSelector.decoderForNegotiated(formats); }
 
     static class DecoderHungException extends RuntimeException {
-        private final int hangTimeMs;
+        private final long hangTimeMs;
 
-        DecoderHungException(int hangTimeMs) {
+        DecoderHungException(long hangTimeMs) {
             this.hangTimeMs = hangTimeMs;
         }
 

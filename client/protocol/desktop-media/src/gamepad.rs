@@ -147,6 +147,7 @@ pub struct Gamepads {
     /// Backoff state for failed Steam Deck `hidraw` IMU probes so repeated `assign_slots()` calls
     /// never rescan `/sys/class/hidraw` or stall in `/dev/hidraw*` `poll()`.
     deck_imu_probe: steam_deck_imu::DeckImuProbeBackoff,
+    deck_search: Option<steam_deck_imu::DeckSearch>,
     /// Last live-sending state reported to direct Steam Deck hidraw readers so on-demand attaches
     /// inherit it immediately instead of waiting a frame.
     deck_imu_sending: bool,
@@ -406,23 +407,19 @@ impl Gamepads {
         for pad in &mut self.pads {
             pad.mapping = self.layers.resolve(&pad.key, self.mappings.get(&pad.key));
         }
-        self.map_sc26(true);
+        self.map_sc26();
         // The Steam Deck's own reader has a copy of the mapping, and may be needed only now.
         self.deck_imu_probe.reset();
         self.refresh_deck_imu();
     }
 
-    /// Gives the Steam Controllers (2026) their mapping: those that just came, or `all`.
-    pub(crate) fn map_sc26(&mut self, all: bool) {
+    /// Gives the Steam Controllers (2026), which are read beside SDL, their mapping.
+    fn map_sc26(&mut self) {
         let settings = self.pad_settings();
         for sc in self.sc26.controllers_mut() {
-            if all || sc.play.is_none() {
-                let key = sc.key();
-                let mapping = self.layers.resolve(&key, self.mappings.get(&key));
-                sc.play = Some(std::sync::Arc::new(
-                    crate::steam_controller_2026::Sc26Play::new(mapping, settings),
-                ));
-            }
+            let key = sc.key();
+            sc.mapping = self.layers.resolve(&key, self.mappings.get(&key));
+            sc.settings = settings;
         }
     }
 
@@ -496,7 +493,6 @@ impl Gamepads {
         );
         self.forced_ctype = forced_ctype;
         self.sc26.set_forced_ctype(forced_ctype);
-        self.map_sc26(true);
         self.assign_slots();
         self.guide_hold = (settings.guide_hold_ms > 0)
             .then(|| std::time::Duration::from_millis(u64::from(settings.guide_hold_ms)));
@@ -711,6 +707,7 @@ impl Gamepads {
             ls: (0, 0),
             rs: (0, 0),
             motion_rates: Default::default(),
+            game_light: Default::default(),
             announced: false,
             refused: false,
             has_touchpad_click,
@@ -815,6 +812,7 @@ impl Gamepads {
     /// host has no slot for it. A refused pad moves into the first slot an in-limit controller
     /// leaves, so unplugging one starts a controller the host refused for the rest of the stream.
     fn assign_slots(&mut self) {
+        self.map_sc26();
         #[cfg(test)]
         {
             self.assign_slots_calls += 1;
@@ -852,6 +850,9 @@ impl Gamepads {
                 let Some(slot) = (0..usize::from(limit)).find(|&slot| !taken[slot]) else {
                     pad.refused = true;
                     pad.announced = false;
+                    // Nor does it play as the PC's mouse.
+                    pad.mouse = Default::default();
+                    pad.touchpad = Default::default();
                     continue;
                 };
                 pad.index = slot as u8;
@@ -1061,6 +1062,7 @@ impl Gamepads {
             match kind {
                 SDL_EVENT_GAMEPAD_BUTTON_DOWN | SDL_EVENT_GAMEPAD_BUTTON_UP => {
                     let b = event.gbutton;
+                    let peers = self.peers(b.which, queue.controller_identity());
                     let pad = self.find(b.which)?;
                     if let Some(imu) = &pad.deck_imu {
                         imu.steam_button(b.button, b.down, b.timestamp);
@@ -1071,11 +1073,11 @@ impl Gamepads {
                         if pad.c_down != b.down {
                             if b.down && pad.pass_select_on(rules, std::time::Instant::now()) {
                                 pad.update_with(pad_settings, forced_ctype);
-                                send_state(pad, mask, queue);
+                                send_state(pad, peers, mask, queue);
                             }
                             pad.c_down = b.down;
                             pad.update_with(pad_settings, forced_ctype);
-                            send_state(pad, mask, queue);
+                            send_state(pad, peers, mask, queue);
                         }
                         return None;
                     }
@@ -1083,7 +1085,9 @@ impl Gamepads {
                         return None;
                     }
                     if touchpad_as_mouse && i32::from(b.button) == SDL_GAMEPAD_BUTTON_TOUCHPAD.0 {
-                        pad.touchpad.button(b.down, queue);
+                        if !pad.refused {
+                            pad.touchpad.button(b.down, queue);
+                        }
                         return None;
                     }
                     let flag = 1 << b.button;
@@ -1100,7 +1104,7 @@ impl Gamepads {
                                 if matches!(held, Guide::Tapped(_)) {
                                     pad.raw_buttons &= !pad.guide_bit;
                                     pad.update_with(pad_settings, forced_ctype);
-                                    send_state(pad, mask, queue);
+                                    send_state(pad, peers, mask, queue);
                                 }
                                 if pad.raw_buttons != 0 {
                                     // Guide joining held buttons is a chord (a quit combo with Guide): it goes through.
@@ -1117,7 +1121,7 @@ impl Gamepads {
                                 pad.guide_bit = flag;
                                 pad.guide = Guide::Tapped(now);
                                 pad.update_with(pad_settings, forced_ctype);
-                                send_state(pad, mask, queue);
+                                send_state(pad, peers, mask, queue);
                                 return None;
                             }
                             (false, Guide::Opened | Guide::Tapped(_)) => {
@@ -1184,16 +1188,19 @@ impl Gamepads {
                         pad.touchpad.release(queue);
                         pad.cancel_touchpad_contacts_for(forced_ctype, queue);
                         pad.update_with(pad_settings, forced_ctype);
-                        send_state(pad, mask, queue);
+                        send_state(pad, peers, mask, queue);
                         return Some(action);
                     }
                     let (fired, before) =
                         pad.step_shortcuts(pad.raw_buttons, rules, std::time::Instant::now());
                     if let Some(before) = before {
                         pad.update_from(before, pad_settings, forced_ctype);
-                        send_state(pad, mask, queue);
+                        send_state(pad, peers, mask, queue);
                     }
                     pad.update_with(pad_settings, forced_ctype);
+                    if pad.refused {
+                        return None;
+                    }
                     let action = pad.mouse.update_with_toggle(
                         pad.report(),
                         mouse_emulation,
@@ -1202,11 +1209,12 @@ impl Gamepads {
                         std::time::Instant::now(),
                         queue,
                     );
-                    send_state(pad, mask, queue);
+                    send_state(pad, peers, mask, queue);
                     return fired.map(Action::Shortcut).or(action.map(Action::Mouse));
                 }
                 SDL_EVENT_GAMEPAD_AXIS_MOTION => {
                     let a = event.gaxis;
+                    let peers = self.peers(a.which, queue.controller_identity());
                     let pad = self.find(a.which)?;
                     if let Some(imu) = &pad.deck_imu {
                         imu.steam_trigger(a.axis, a.value, a.timestamp);
@@ -1216,26 +1224,26 @@ impl Gamepads {
                         && pad.pass_select_on(rules, std::time::Instant::now())
                     {
                         pad.update_with(pad_settings, forced_ctype);
-                        send_state(pad, mask, queue);
+                        send_state(pad, peers, mask, queue);
                     }
                     pad.raw_axes[usize::from(a.axis)] = a.value;
                     pad.update_with(pad_settings, forced_ctype);
-                    send_state(pad, mask, queue);
+                    send_state(pad, peers, mask, queue);
                 }
                 SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN
                 | SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION
                 | SDL_EVENT_GAMEPAD_TOUCHPAD_UP => {
                     let t = event.gtouchpad;
                     let pad = self.find(t.which)?;
+                    if pad.refused {
+                        return None;
+                    }
                     if touchpad_as_mouse {
                         pad.touchpad.touch(&t, queue);
                         return None;
                     }
                     // A pad pinned as Xbox told the host it has no touchpad.
-                    if pad.refused
-                        || drops_motion_and_touchpad_for(
-                            pad.mapping.effective_connect_as(forced_ctype),
-                        )
+                    if drops_motion_and_touchpad_for(pad.mapping.effective_connect_as(forced_ctype))
                     {
                         return None;
                     }

@@ -736,6 +736,97 @@ async fn login_and_first_password_fail_closed_without_the_anonymous_csrf_cookie(
     assert!(f.host.credentials.read().unwrap().is_some());
 }
 
+#[tokio::test]
+async fn a_browser_at_home_signs_in_under_the_pcs_router_and_tailnet_names() {
+    use axum::{Extension, body::Body, http::Request};
+    use tower::ServiceExt;
+    let f = butterpollo_stream::state::test_support::Fixture::new();
+    signed_up(&f);
+    f.host
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("origin_web_ui_allowed".into(), "wan".into());
+    let sign_in = async |peer: &str, local: &str, host: &str, origin: &str| {
+        let connection = butterpollo_stream::tls::Connection {
+            peer: peer.parse().unwrap(),
+            local: local.parse().unwrap(),
+            ..f.connection(true)
+        };
+        let request = Request::post("/api/auth/login")
+            .header("Content-Type", "application/json")
+            .header("Cookie", "__Host-apollo_anon_csrf=anon-token")
+            .header("X-CSRF-Token", "anon-token")
+            .header("Host", host)
+            .header("Origin", origin)
+            .body(Body::from(
+                json!({"username": "user", "password": "password1"}).to_string(),
+            ))
+            .unwrap();
+        let response = router(f.host.clone())
+            .layer(Extension(connection))
+            .oneshot(request)
+            .await
+            .unwrap();
+        if response.status() == StatusCode::OK {
+            return None;
+        }
+        let refused = crate::test_support::value(response, StatusCode::FORBIDDEN).await;
+        Some(refused["error"].as_str().unwrap().to_owned())
+    };
+    let pc = butterpollo_win_io::net::host_name().unwrap();
+    let old = Some("request origin is not allowed".to_owned());
+    let (lan, vpn) = ("192.168.4.69:47990", "100.64.1.1:47990");
+    let router_name = format!("{pc}.fritz.box:47990");
+    let page = format!("https://{router_name}");
+    let tailnet_name = format!("{pc}.tail1234.ts.net:47990");
+    assert_eq!(
+        sign_in("192.168.4.20:5000", lan, &router_name, &page).await,
+        None
+    );
+    assert_eq!(
+        sign_in(
+            "100.64.1.2:5000",
+            vpn,
+            &tailnet_name,
+            &format!("https://{tailnet_name}")
+        )
+        .await,
+        None
+    );
+    // From the internet, from an ISP's other customer behind a forwarded port, and through a
+    // proxy or a tunnel on this PC the names are as foreign as before.
+    for (peer, local) in [
+        ("203.0.113.9:5000", lan),
+        ("100.64.1.2:5000", lan),
+        ("127.0.0.1:5000", "127.0.0.1:47990"),
+        ("127.77.0.5:5000", "127.0.0.1:47990"),
+    ] {
+        assert_eq!(
+            sign_in(peer, local, &router_name, &page).await,
+            old,
+            "{peer}"
+        );
+    }
+    // Another site's page, whatever name it uses for this PC.
+    let evil = format!("https://{pc}.evil.example:47990");
+    for origin in ["https://evil.example", "null", evil.as_str()] {
+        assert_eq!(
+            sign_in("192.168.4.20:5000", lan, &router_name, origin).await,
+            old,
+            "{origin}"
+        );
+    }
+    // The console opened under a name the PC does not know says where it answers.
+    let refused = sign_in("192.168.4.20:5000", lan, &evil["https://".len()..], &evil).await;
+    let refused = refused.unwrap();
+    assert!(
+        refused.contains("Open https://192.168.4.69:47990 instead"),
+        "{refused}"
+    );
+}
+
 /// Anyone on the network reaches these routes, and JSON takes many times its size in memory.
 #[tokio::test]
 async fn a_browser_on_another_network_is_told_what_decides() {

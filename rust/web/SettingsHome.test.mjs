@@ -205,7 +205,10 @@ test('Settings has no second Advanced fold; Essentials has wake, the categories 
   assert.match(page, /updates: 'pc#updates',\s*maintenance: 'pc#updates',/);
   assert.match(page, /security: `advanced#\$\{groupAnchor\(SECURITY\)\}`,/);
   // One page saves both views with a PATCH of the changed keys, from one save bar.
-  assert.match(page, /computeChanges\(defaults, edits, stored, new Set\(covered\)\)/);
+  assert.match(page, /computeChanges\(defaults, edits, stored\)/);
+  const values = await source('components/settings/values.ts');
+  assert.match(values, /explicit: ReadonlySet<string> = explicitSettings/);
+  assert.match(values, /explicitSettings: ReadonlySet<string> = new Set\(\[\s*\.\.\.covered,/);
   assert.match(page, /api\.config\.patch\(body\)/);
   assert.equal(page.match(/<SaveBar/g).length, 1);
   const app = await source('App.svelte');

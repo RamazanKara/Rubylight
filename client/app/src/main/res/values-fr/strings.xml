@@ -194,7 +194,7 @@
     <string name="title_osc_opacity">Opacité</string>
     <string name="summary_osc_opacity">Opacité des commandes à l’écran. Des valeurs basses laissent voir davantage le jeu en dessous.</string>
     <string name="suffix_osc_opacity">%</string>
-    <string name="title_checkbox_enable_pip">Picture-in-picture</string>
+    <string name="title_checkbox_enable_pip">Incrustation vidéo</string>
     <string name="summary_checkbox_enable_pip">Garde le stream actif dans une petite fenêtre flottante en quittant l’application. Désactivé, quitter l’application coupe la connexion.</string>
     <string name="title_language_list">Langue</string>
     <string name="title_checkbox_small_icon_mode">Grille de jeux compacte</string>
@@ -446,6 +446,7 @@
     <string name="scut_pc_unpaired">Cet appareil n’est plus associé au PC de ce raccourci. Associez-le de nouveau depuis vos PC.</string>
     <string name="scut_game_gone">Nightjar ne trouve pas ce jeu parmi les jeux du PC. Ouvrez la bibliothèque pour le choisir de nouveau.</string>
     <string name="scut_unreadable">Impossible de lire ce raccourci. Lancez plutôt le jeu depuis vos PC.</string>
+    <string name="scut_which_pc">Quel PC ?</string>
     <string name="pair_unverified">Le PC a échoué à la vérification d’identité, rien n’a donc été associé. Un autre appareil de ce réseau se fait peut-être passer pour votre PC : n’associez que sur un réseau de confiance.</string>
     <string name="conn_stage_finding">Recherche du PC</string>
     <string name="conn_stage_setup">Configuration du stream</string>
@@ -1178,5 +1179,6 @@
     <string name="frame_generation_pacing_message">La génération d’images n’est pas utilisée avec « %1$s ». « Équilibré » active la V-Sync et affiche l’image la plus récente à chaque rafraîchissement.</string>
     <string name="frame_generation_pacing_switch">Passer à « Équilibré »</string>
     <string name="frame_generation_pacing_switch_reconnect">Passer à « Équilibré » et reconnecter</string>
+    <string name="frame_generation_reconnects">%1$s (reconnecte le stream)</string>
     <string name="frame_generation_both">Le PC génère aussi des images. Les petites erreurs s’additionnent : une seule des deux suffit en général.</string>
 </resources>

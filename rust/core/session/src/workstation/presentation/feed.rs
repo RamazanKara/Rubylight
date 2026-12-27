@@ -412,6 +412,18 @@ impl<S: WindowSource> Feed<S> {
         }
     }
 
+    /// Whether the window rests and may be drawn again for a viewer that waits for a picture. A
+    /// drawing window gets time to supply the next one, and repeated joins cannot force a
+    /// restart loop.
+    pub fn may_refresh(&self) -> bool {
+        let now = Instant::now();
+        self.pending.is_none()
+            && now.saturating_duration_since(self.after) >= Duration::from_millis(100)
+            && self
+                .last_refresh
+                .is_none_or(|last| now.saturating_duration_since(last) >= Duration::from_secs(1))
+    }
+
     pub fn retire(&mut self) {
         self.saved_application = None;
         self.input = None;
@@ -616,15 +628,8 @@ impl<S: WindowSource> Feed<S> {
         self.validate_live(&mut host)?;
         self.recheck_isolation_periodic(&mut host)?;
         // A static window may have painted its only frame before the receiver
-        // joined. Give a drawing window time to supply the next frame, then
-        // request a new sample. Repeated joins cannot force a restart loop.
-        let now = Instant::now();
-        if self.request_key
-            && now.saturating_duration_since(self.after) >= Duration::from_millis(100)
-            && self
-                .last_refresh
-                .is_none_or(|last| now.saturating_duration_since(last) >= Duration::from_secs(1))
-        {
+        // joined. Request a new sample then.
+        if self.request_key && self.may_refresh() {
             drop(host);
             let source = self.source.as_mut().ok_or_else(stale)?;
             self.opening
@@ -929,6 +934,9 @@ mod tests {
         type Image = u64;
         type Encoded = u64;
 
+        fn arrived(&mut self) -> Result<Option<bool>, ProviderError> {
+            Ok(Some(self.0.lock().unwrap().is_some()))
+        }
         fn capture_lead(&self) -> Duration {
             Duration::from_millis(2)
         }
@@ -958,6 +966,38 @@ mod tests {
         fn poll(&mut self) -> Result<Output<Self::Encoded>, ProviderError> {
             Ok(Output::Pending)
         }
+    }
+
+    #[test]
+    fn news_after_an_empty_idle_look_wakes_a_deadline_driven_stream() {
+        let TestHost {
+            pres,
+            mut host,
+            owner,
+            ..
+        } = TestHost::start();
+        let queued = Arc::new(Mutex::new(None));
+        let surface = Surface::open(&mut host, &owner, pres).unwrap();
+        let mut feed = Feed::paced(
+            surface,
+            QueuedSource(queued.clone(), 0),
+            test_video_format(),
+        );
+        feed.request_key = false;
+        let start = feed.next_tick().unwrap();
+        for ms in [0, 250, 500] {
+            let at = start + Duration::from_millis(ms);
+            let tick = feed.tick(&mut host, at, Default::default()).unwrap();
+            assert_eq!(tick.state, TickState::Idle);
+        }
+        let last = start + Duration::from_millis(500);
+        assert_eq!(
+            feed.next_tick_or_news().unwrap(),
+            last + Duration::from_millis(250)
+        );
+        *queued.lock().unwrap() = Some((Instant::now(), 1));
+        let due = feed.next_tick_or_news().unwrap();
+        assert!(due > last && due <= last + Duration::from_millis(17));
     }
 
     #[test]
@@ -1099,10 +1139,12 @@ mod tests {
         feed.after = floor;
         assert!(!feed.advance(&mut host, 6000).unwrap());
         assert_eq!(feed.source.as_ref().unwrap().1, 0);
+        assert!(feed.may_refresh());
         feed.request_keyframe();
         *queued.lock().unwrap() = Some((floor, 3));
         assert!(!feed.advance(&mut host, 6000).unwrap());
         assert_eq!(feed.source.as_ref().unwrap().1, 1);
+        assert!(!feed.may_refresh(), "one refresh a second at most");
         assert_eq!(feed.after, floor);
         feed.request_keyframe();
         assert!(!feed.advance(&mut host, 6000).unwrap());

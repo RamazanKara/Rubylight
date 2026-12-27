@@ -376,51 +376,105 @@ fn the_watch_sends_only_the_pcs_new_copies() {
     assert_eq!(write_only.poll().unwrap(), None);
 }
 
+/// A worker on a [`Fake`]'s clipboard, and what its stream's card shows.
+#[cfg(test)]
+struct Worker {
+    items: Mailbox,
+    outbox: Arc<Outbox>,
+    warnings: Arc<Warnings>,
+    thread: std::thread::JoinHandle<()>,
+}
+#[cfg(test)]
+impl Worker {
+    fn start(fake: &Fake, allowed: Allowed) -> Self {
+        let watch = Watch::new(fake.clone(), allowed);
+        let items = Mailbox {
+            inbox: Arc::default(),
+            device_uuid: "test-device".into(),
+        };
+        let outbox = Arc::new(Outbox::default());
+        let wake = Arc::new(UdpSocket::bind("127.0.0.1:0").unwrap());
+        let warnings = Arc::new(Warnings::default());
+        let thread = {
+            let (inbox, outbox) = (items.inbox.clone(), outbox.clone());
+            let warnings = warnings.clone();
+            std::thread::spawn(move || run(watch, inbox, outbox, wake, "phone", &warnings))
+        };
+        Self {
+            items,
+            outbox,
+            warnings,
+            thread,
+        }
+    }
+    fn card(&self) -> Vec<String> {
+        let shown = self.warnings.snapshot().into_iter();
+        shown
+            .filter(|w| w.code == WARNING)
+            .map(|w| w.message)
+            .collect()
+    }
+    /// The card once it shows something, or nothing any more.
+    fn card_when(&self, shows: bool) -> Vec<String> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while self.card().is_empty() == shows && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.card()
+    }
+    fn end(self) {
+        drop(self.items);
+        self.thread.join().unwrap();
+    }
+}
+
 #[test]
 fn a_copy_kept_from_a_device_without_read_is_warned_on_the_stream_card_once() {
     let fake = Fake::default();
-    let watch = Watch::new(fake.clone(), Allowed { read: false, ..ALL });
-    let items = Mailbox {
-        inbox: Arc::default(),
-        device_uuid: "test-device".into(),
-    };
-    let worker = items.inbox.clone();
-    let outbox = Arc::new(Outbox::default());
-    let wake = Arc::new(UdpSocket::bind("127.0.0.1:0").unwrap());
-    let warnings = Arc::new(Warnings::default());
-    let thread = {
-        let (outbox, warnings) = (outbox.clone(), warnings.clone());
-        std::thread::spawn(move || run(watch, worker, outbox, wake, "phone", &warnings))
-    };
-    let card = || {
-        warnings
-            .snapshot()
-            .into_iter()
-            .filter(|w| w.code == WARNING)
-            .map(|w| w.message)
-            .collect::<Vec<_>>()
-    };
+    let worker = Worker::start(&fake, Allowed { read: false, ..ALL });
     std::thread::sleep(POLL * 2);
-    assert!(card().is_empty(), "no copy yet, no warning");
+    assert!(worker.card().is_empty(), "no copy yet, no warning");
     fake.copy("copied on the PC");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while card().is_empty() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let shown = [
+        "This PC's copies do not reach the device: it lacks the permission to read the clipboard here.",
+    ];
+    assert_eq!(worker.card_when(true), shown);
+    std::thread::sleep(POLL * 3);
     assert_eq!(
-        card(),
-        [
-            "This PC's copies do not reach the device: it lacks the permission to read the clipboard here."
-        ]
+        worker.card(),
+        shown,
+        "it stays while nothing else is copied"
     );
     // Warned once: a cleared card stays clear on the next copy.
-    warnings.clear(WARNING);
+    worker.warnings.clear(WARNING);
     fake.copy("another copy");
     std::thread::sleep(POLL * 3);
-    assert!(card().is_empty());
-    assert!(outbox.frames.lock().unwrap().is_empty(), "nothing was sent");
-    drop(items);
-    thread.join().unwrap();
+    assert!(worker.card().is_empty());
+    assert!(
+        worker.outbox.frames.lock().unwrap().is_empty(),
+        "nothing was sent"
+    );
+    worker.end();
+}
+
+#[test]
+fn copied_files_that_are_not_sent_say_why_until_a_later_copy_is() {
+    let fake = Fake::default();
+    let worker = Worker::start(&fake, ALL);
+    fake.copy_files(vec![
+        std::env::temp_dir().join("rubylight-no-such-file.txt"),
+    ]);
+    let card = worker.card_when(true);
+    assert_eq!(card.len(), 1);
+    assert!(
+        card[0].starts_with("The files copied on this PC did not reach the device: "),
+        "{card:?}"
+    );
+    std::thread::sleep(POLL * 3);
+    assert_eq!(worker.card(), card, "it stays while nothing else is copied");
+    fake.copy("text goes through");
+    assert!(worker.card_when(false).is_empty());
+    worker.end();
 }
 
 /// The control loop reads `queued` to skip the outbox's lock; a copy the
@@ -616,8 +670,16 @@ fn large_png_uses_kind_ref_and_files_offer_honors_permissions() {
     fs::create_dir_all(&tmp_dir).unwrap();
     let fpath = tmp_dir.join("note.txt");
     fs::write(&fpath, b"hello file").unwrap();
-    fake.copy_files(vec![fpath]);
+    fake.copy_files(vec![fpath.clone()]);
     let file_frames = watch.poll_frames().unwrap();
+    fs::write(&fpath, b"other file").unwrap();
+    fake.copy_files(vec![fpath]);
+    let updated = watch.poll_frames().unwrap();
+    assert_eq!(updated.len(), 1);
+    assert_ne!(
+        FileOffer::decode_json(&updated[0].payload).unwrap().id,
+        FileOffer::decode_json(&file_frames[0].payload).unwrap().id
+    );
     let _ = fs::remove_dir_all(&tmp_dir);
     assert_eq!(file_frames.len(), 1);
     assert_eq!(file_frames[0].kind, KIND_FILES);
@@ -756,7 +818,11 @@ mod sync_fix_tests {
             tx.send(Ok((guard, top))).unwrap();
             let item = Item::Files(offer.clone());
             watch.last = Some(item.clone());
-            watch.pending_files = Some(PendingFiles { rx, resolved: item });
+            watch.pending_files = Some(PendingFiles {
+                rx,
+                resolved: item,
+                sequence: fake.sequence(),
+            });
 
             let before = fake.sequence();
             watch.apply_materialized();
@@ -767,6 +833,53 @@ mod sync_fix_tests {
             // Neither write-only (`Err(Unread)`) nor read-enabled clients must re-walk or warn.
             assert!(watch.poll_frames().unwrap().is_empty());
         }
+    }
+
+    #[test]
+    fn local_copy_before_the_next_poll_supersedes_staged_files() {
+        let fake = Fake::default();
+        let mut watch = Watch::new(fake.clone(), super::ALL);
+        let offer = sample_offer(&"ab".repeat(32), 0);
+        let guard = StagingGuard::create("sess-new-copy", &offer.id).unwrap();
+        let dir = guard.root().to_owned();
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Ok((guard, vec![dir.join("clip.bin")]))).unwrap();
+        let item = Item::Files(offer);
+        watch.last = Some(item.clone());
+        watch.pending_files = Some(PendingFiles {
+            rx,
+            resolved: item,
+            sequence: fake.sequence(),
+        });
+        fake.copy("newer");
+        watch.apply_materialized();
+        assert_eq!(fake.read().unwrap(), "newer");
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn polling_a_recent_text_copy_does_not_authorize_an_older_download() {
+        let fake = Fake::default();
+        let mut watch = Watch::new(fake.clone(), super::ALL);
+        watch.write(Item::Text("again".into()), None, None).unwrap();
+        let offer = sample_offer(&"ac".repeat(32), 0);
+        let guard = StagingGuard::create("sess-polled-copy", &offer.id).unwrap();
+        let path = guard.root().join("clip.bin");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let item = Item::Files(offer);
+        watch.last = Some(item.clone());
+        watch.pending_files = Some(PendingFiles {
+            rx,
+            resolved: item,
+            sequence: fake.sequence(),
+        });
+
+        fake.copy("again");
+        watch.apply_materialized();
+        assert!(watch.poll_frames().unwrap().is_empty());
+        tx.send(Ok((guard, vec![path]))).unwrap();
+        watch.apply_materialized();
+        assert_eq!(fake.text(), "again");
     }
 
     #[test]

@@ -12,27 +12,17 @@ const ANOTHER_DEVICE_PAIRING_MSG: &str =
     "another device is pairing with this PC; finish or cancel that first";
 
 /// Whether a legacy `/pair` initiation may start from `peer` on `local`:
-/// from this PC or the local network only, judged as the console judges reach
-/// ([`crate::network::peer_reach`]). The legacy handshake derives its PIN key
-/// from the salt it sends in the clear, so a passive observer who captures a
-/// pairing started from the internet can recover the 4-digit PIN offline and
-/// finish it; a LAN-only start keeps that oracle off the internet. SPAKE2
-/// (`/access/v1/pake/*`) is untouched, and a stock LAN pairing is unaffected.
-///
-/// A shared-space (100.64/10) peer only counts as local when it reached a
-/// shared-space address of this PC too — the [`crate::network::play_refusal`]
-/// predicate: a CGNAT neighbour's address arrives on the LAN address (a
-/// forwarded guest port, or a router behind the ISP's NAT handing over its
-/// LAN address), and that peer is on the internet side of the NAT, not a
-/// Tailscale/LAN peer. Real Tailscale traffic arrives on the Tailscale
-/// address, so it is unaffected.
+/// from this PC or the local network only ([`crate::network::peer_at_home`]).
+/// The legacy handshake derives its PIN key from the salt it sends in the clear,
+/// so a passive observer who captures a pairing started from the internet can
+/// recover the 4-digit PIN offline and finish it; a LAN-only start keeps that
+/// oracle off the internet. SPAKE2 (`/access/v1/pake/*`) is untouched, and a
+/// stock LAN pairing is unaffected.
 pub(super) fn pairing_initiation_allowed(
     peer: std::net::SocketAddr,
     local: std::net::SocketAddr,
 ) -> bool {
-    crate::network::peer_reach(peer) <= crate::network::Reach::Lan
-        && !(crate::network::shared_address_space(peer.ip())
-            && !crate::network::shared_address_space(local.ip()))
+    crate::network::peer_at_home(peer, local)
 }
 
 pub(super) async fn pair(
@@ -241,7 +231,13 @@ async fn do_pair_peer(
         bail!(PAIRING_OFF);
     }
     if args.get("phrase").is_some_and(|s| s == "getservercert") {
-        if !pairing_initiation_allowed(peer_addr, local_addr) {
+        // The check keeps strangers from a 4-digit PIN. An invite's has 128 bits, and its friend is
+        // elsewhere: a Nightjar older than SPAKE2 pairing opens its link here.
+        let salt_text = args.get("salt").map_or("", String::as_str);
+        let invite = args
+            .get("otpauth")
+            .and_then(|auth| crate::invites::matching(&h, auth, salt_text));
+        if invite.is_none() && !pairing_initiation_allowed(peer_addr, local_addr) {
             bail!(
                 "This PC pairs new devices only on its own network. Connect this device to the same network, then pair again."
             );
@@ -314,10 +310,9 @@ async fn do_pair_peer(
             bail!("pairing request limit reached for this address");
         }
         if let Some(auth) = args.get("otpauth") {
-            let salt_text = args.get("salt").map_or("", String::as_str);
             // An invite's PIN (`crate::invites`): 128 bits derived from the link's secret. It
             // is spent only when the pairing completes, so a dropped handshake can try again.
-            if let Some((invite, pin)) = crate::invites::matching(&h, auth, salt_text) {
+            if let Some((invite, pin)) = invite {
                 tracing::info!(client=%name, invite, %peer, "Pairing from an invite");
                 let mut pair = Pairing::for_invite(id, name, certificate, &salt, &pin, invite)?;
                 pair.peer = Some(peer);

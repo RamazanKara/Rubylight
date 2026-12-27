@@ -73,6 +73,8 @@ export interface DeviceGuest {
 export interface JoinWaiting {
   id: number;
   name: string;
+  /** What it may do unless the answer says otherwise: its invite's permission, or the default. */
+  permission: GuestPermission;
   /** Until the join gives up. */
   seconds_left: number;
 }
@@ -293,6 +295,8 @@ export interface UpdatesState {
   downloaded_bytes?: number;
   download_size?: number;
   error?: string | null;
+  /** Why Windows must restart before the drivers setup just installed work; null once it has. */
+  restart?: string | null;
   last_install?: {
     version: string;
     phase: string;
@@ -348,6 +352,7 @@ export interface LogChunk {
   size: number;
   /** The log was rotated or truncated since `offset`; `text` starts afresh. */
   reset: boolean;
+  starts_mid_line?: boolean;
   /** Optional fingerprint of the log head to detect rotation even past `offset`. */
   head?: string;
   text: string;

@@ -116,6 +116,14 @@ test('The stream menu’s switches and choices say what is on', async t => {
   assert.equal(await volume.getAttribute('aria-valuetext'), '50%');
 });
 
+test('A browser without WebGPU on a graphics card keeps its own picture and offers no switch', async t => {
+  const page = await open(t, '/play/', 'stream');
+  const menu = await openMenu(page);
+  await menu.getByRole('button', { name: 'Stats', exact: true }).waitFor();
+  assert.equal(await menu.getByRole('button', { name: 'Sharper picture' }).count(), 0);
+  assert.equal(await page.locator('.surface canvas').evaluate(el => getComputedStyle(el).visibility), 'hidden');
+});
+
 test('"Quit game" asks once more, and leaving the button takes the question back', async t => {
   const page = await open(t, '/play/', 'stream');
   const menu = await openMenu(page);

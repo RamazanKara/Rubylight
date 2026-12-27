@@ -264,6 +264,14 @@ fn session_ciphers(config: &Config) -> u8 {
 /// this off stops offering both, so no client can pick them.
 const ENCODER_WRITES_HLG: bool = true;
 
+/// The PC's probe, narrowed by the device and, during a launch, the game.
+pub(crate) fn offered_codecs(h: &Shared, config: &Config) -> u32 {
+    butterpollo_media_policy::codec_support::allowed(
+        h.codecs.load(std::sync::atomic::Ordering::Acquire),
+        config,
+    )
+}
+
 /// HDR (A): the `rubylight_protocol::hdr` formats this host can encode now:
 /// HLG on HEVC or AV1 Main10 while `hdr_hlg` is on, and Dolby Vision 8.1 (8.4
 /// with HLG) on HEVC Main10 and 10.1 on AV1 Main10, beside PQ, while
@@ -271,10 +279,10 @@ const ENCODER_WRITES_HLG: bool = true;
 /// PyroWave probe's bits too, so PyroWave Main10 adds HLG with the offer flag
 /// `hdr::PYROWAVE_HLG`; its conversion takes the same HLG curve from
 /// `gpu_color::constants`.
-fn hdr_formats(h: &Shared, _config: &Config) -> u8 {
+fn hdr_formats(h: &Shared, config: &Config) -> u8 {
     let backend = *h.probed_encoder.lock().unwrap();
     butterpollo_media_policy::extensions::hdr_offer(
-        h.codecs.load(std::sync::atomic::Ordering::Acquire),
+        offered_codecs(h, config),
         ENCODER_WRITES_HLG,
         butterpollo_media_policy::encoder_policy::writes_dolby_vision(backend),
     )

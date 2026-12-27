@@ -31,6 +31,12 @@ impl InputQueue {
         {
             let _ = self.offer_event(position);
         }
+        let waiting = self.waiting_move();
+        let (mut x, mut y) = (i32::from(dx), i32::from(dy));
+        if let Some((_, moved)) = waiting {
+            x += moved.0;
+            y += moved.1;
+        }
         if self.direct_input.is_some()
             && !self.holding
             && !self.has_mouse_barrier(true)
@@ -41,50 +47,34 @@ impl InputQueue {
                 || self
                     .last_mouse
                     .is_none_or(|last| now.saturating_duration_since(last) >= interval);
-            let total_x = if self.relative_dirty {
-                self.relative.0 + i32::from(dx)
-            } else {
-                i32::from(dx)
-            };
-            let total_y = if self.relative_dirty {
-                self.relative.1 + i32::from(dy)
-            } else {
-                i32::from(dy)
-            };
             if due
-                && let (Ok(send_dx), Ok(send_dy)) = (i16::try_from(total_x), i16::try_from(total_y))
-                && (send_dx != 0 || send_dy != 0)
-                && self.try_send_direct(
-                    &InputEvent::MouseMove {
-                        dx: send_dx,
-                        dy: send_dy,
-                    },
-                    FLAG_ADDITIVE,
-                )
+                && let (Ok(dx), Ok(dy)) = (i16::try_from(x), i16::try_from(y))
+                && (dx != 0 || dy != 0)
+                && self.try_send_direct(&InputEvent::MouseMove { dx, dy }, FLAG_ADDITIVE)
             {
-                if self.relative_dirty {
-                    if let Some(pos) = self
-                        .entries
-                        .iter()
-                        .position(|e| matches!(e, Entry::RelativeMouse))
-                    {
-                        self.entries.remove(pos);
-                    }
-                    self.relative = (0, 0);
-                    self.relative_dirty = false;
+                if let Some((at, _)) = waiting {
+                    self.entries.remove(at);
                     self.mouse_timer_armed = false;
                 }
                 self.last_mouse = Some(now);
                 return Ok(());
             }
         }
-        if !self.relative_dirty {
-            self.offer(Entry::RelativeMouse)?;
-            self.relative_dirty = true;
+        if let Some(entry) = waiting.and_then(|(at, _)| self.entries.get_mut(at)) {
+            *entry = Entry::RelativeMouse((x, y));
+            return Ok(());
         }
-        self.relative.0 += i32::from(dx);
-        self.relative.1 += i32::from(dy);
-        Ok(())
+        self.offer(Entry::RelativeMouse((x, y)))
+    }
+
+    /// The queued move a new one joins, and its motion so far: the newest entry from the mouse if
+    /// that is a move. Behind a click it stays behind, or the click would land elsewhere.
+    fn waiting_move(&self) -> Option<(usize, (i32, i32))> {
+        let at = self.entries.iter().rposition(is_mouse_entry)?;
+        match self.entries[at] {
+            Entry::RelativeMouse(moved) => Some((at, moved)),
+            _ => None,
+        }
     }
 
     /// An absolute position within a `width` x `height` reference area.
@@ -169,6 +159,17 @@ impl InputQueue {
         if down {
             self.play.pressed();
         }
+        // In a backlog share space without adding motion across a click. Normally keep the move
+        // separate so it can leave by UDP even while the reliable window is closed.
+        let len = self.entries.len();
+        if len >= 32
+            && let Some(entry) = self.entries.get_mut(len - 1)
+            && let Entry::RelativeMouse(moved) = *entry
+        {
+            *entry = Entry::MoveAndClick(moved, button, down);
+            self.mouse_timer_armed = false;
+            return Ok(());
+        }
         self.offer_event(InputEvent::MouseButton { button, down })
     }
 
@@ -183,6 +184,11 @@ impl InputQueue {
     ) -> Result<(), InputError> {
         use crate::input::packets::modifier::*;
         self.check()?;
+        let mut key_code = key_code;
+        if key_code & 0x7FFF == crate::input::packets::KEYPAD_ENTER {
+            key_code &= !0x100;
+            modifiers |= EXTENDED;
+        }
         if !self.sunshine {
             match key_code & 0xFF {
                 // GFE drops events carrying META, but the Windows key itself works without it.
@@ -421,6 +427,27 @@ impl InputQueue {
         active_mask: u16,
         kind: u8,
         supported_buttons: u32,
+        capabilities: u16,
+    ) -> Result<(), InputError> {
+        self.send_controller_capabilities(number, kind, supported_buttons, capabilities)?;
+        self.send_controller(
+            u16::from(number % MAX_CONTROLLERS),
+            active_mask,
+            0,
+            0,
+            0,
+            (0, 0),
+            (0, 0),
+        )
+    }
+
+    /// Announces another physical controller sharing an active player. The caller follows
+    /// with the combined state so the game never sees a release between the two reports.
+    pub fn send_controller_capabilities(
+        &mut self,
+        number: u8,
+        kind: u8,
+        supported_buttons: u32,
         mut capabilities: u16,
     ) -> Result<(), InputError> {
         self.check()?;
@@ -439,7 +466,7 @@ impl InputQueue {
                 supported_buttons,
             })?;
         }
-        self.send_controller(u16::from(number), active_mask, 0, 0, 0, (0, 0), (0, 0))
+        Ok(())
     }
 
     /// A PlayStation arrival asking for speaker PCM (0x4000) keeps it only on a stream that

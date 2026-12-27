@@ -15,6 +15,30 @@ use super::session::{leaving_quits, server_command_payload, stream_controls_hint
 use super::{Event, LaunchSpec, host_record_from_entry};
 use crate::stream::LaunchIntent;
 
+#[test]
+fn loss_counts_all_frames_in_the_sample_even_when_the_tick_is_late() {
+    use super::events::frame_loss;
+
+    // Two seconds at 50 fps, with one frame missing each second.
+    assert_eq!(frame_loss(98, 2), Some(2.0));
+    assert_eq!(frame_loss(0, 5), Some(100.0));
+    assert_eq!(frame_loss(0, 0), None);
+}
+
+#[test]
+fn pairing_and_opening_the_library_share_the_first_read() {
+    use super::{Apps, needs_apps};
+
+    for paired_now in [true, false] {
+        assert!(!needs_apps(&Apps::Loading, paired_now));
+        assert!(needs_apps(&Apps::NotLoaded, paired_now));
+        assert!(needs_apps(&Apps::Failed("offline".into()), paired_now));
+    }
+    let previous = Apps::Loaded(std::sync::Arc::new(Vec::new()));
+    assert!(!needs_apps(&previous, false));
+    assert!(needs_apps(&previous, true));
+}
+
 /// A reconnect applies an older TV's limit again: a bitrate set in the stream with the settings on
 /// Automatic is the player's and stays, Automatic's own stays under LG's figure.
 #[test]
@@ -621,6 +645,12 @@ fn wait_schedule_and_needs_frame_wake_while_in_controller_test() {
         ..idle
     };
     assert_eq!(testing.wait_ms(now), 16);
+    let hidden = WaitSchedule {
+        background: true,
+        repaint_at: Some(now),
+        ..testing
+    };
+    assert_eq!(hidden.wait_ms(now), 200);
 
     // A held direction wakes the loop for its next step.
     let held = WaitSchedule {
@@ -717,6 +747,7 @@ fn controllers_play_the_app_in_front_until_nightjar_is_back() {
     for leaves in [
         window(sdl::WINDOWEVENT_MINIMIZED),
         window(sdl::WINDOWEVENT_HIDDEN),
+        event(sdl::APP_WILL_ENTER_BACKGROUND, 0),
         event(sdl::APP_DID_ENTER_BACKGROUND, 0),
     ] {
         assert!(background_after(false, &leaves));
@@ -1023,4 +1054,23 @@ fn back_leads_to_the_page_a_control_center_page_was_opened_from() {
     assert_eq!(MenuPage::Editor.back(), Some(MenuPage::Shortcuts));
     assert_eq!(MenuPage::Commands.back(), Some(MenuPage::Grid));
     assert_eq!(MenuPage::Grid.back(), None);
+}
+
+#[test]
+fn an_absolute_pointer_is_measured_against_the_legacy_picture() {
+    use super::input::on_picture;
+    // A 4:3 picture stands 1440 wide in the middle of the plane, a 1920x800 one 800 high.
+    let tv = (1920, 1080);
+    let narrow = Some((240, 0, 1440, 1080));
+    assert_eq!(on_picture((240, 0), tv, narrow), (0, 0, 1440, 1080));
+    assert_eq!(
+        on_picture((1679, 1079), tv, narrow),
+        (1439, 1079, 1440, 1080)
+    );
+    let wide = Some((0, 140, 1920, 800));
+    assert_eq!(on_picture((0, 140), tv, wide), (0, 0, 1920, 800));
+    assert_eq!(on_picture((1919, 939), tv, wide), (1919, 799, 1920, 800));
+    // The pointer's pixels need not be the plane's, and 16:9 fills the screen as before.
+    assert_eq!(on_picture((160, 0), (1280, 720), narrow), (0, 0, 960, 720));
+    assert_eq!(on_picture((120, 340), tv, None), (120, 340, 1920, 1080));
 }

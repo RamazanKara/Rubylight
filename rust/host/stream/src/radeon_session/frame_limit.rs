@@ -267,7 +267,7 @@ impl Follower {
         match panel.pending.iter().find(|entry| entry.id == SETTING) {
             // A device chose a limit in its menu or in the game's profile, or somebody changed
             // ours on the PC. Either is a choice, no limit included.
-            Some(entry) if entry.session != SESSION || entry.written != Value::Int(now) => {
+            Some(entry) if entry.session != SESSION || !entry.holds(&Value::Int(now)) => {
                 tracing::info!(
                     now,
                     wanted = fps,

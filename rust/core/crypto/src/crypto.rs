@@ -362,13 +362,21 @@ impl ConsoleCertificate {
 
     /// The certificate kept in `directory`, made there on first use.
     pub fn load(directory: &Path) -> Result<Self> {
+        // A clock from before this program was written to disk is wrong, as with an empty mainboard
+        // battery, and will be set right.
+        let clock_behind = std::env::current_exe()
+            .and_then(|program| program.metadata()?.modified())
+            .is_ok_and(|written| written > std::time::SystemTime::now());
+        Self::load_at(directory, clock_behind)
+    }
+    fn load_at(directory: &Path, clock_behind: bool) -> Result<Self> {
         let [chain, key, root] =
             ["console.pem", "console.key", "console-root.pem"].map(|name| directory.join(name));
         if let (Ok(chain_pem), Ok(key_pem), Ok(root_pem)) = (
             std::fs::read_to_string(&chain),
             std::fs::read_to_string(&key),
             std::fs::read_to_string(&root),
-        ) && Self::matches_saved(&chain_pem, &key_pem, &root_pem)
+        ) && Self::matches_saved(&chain_pem, &key_pem, &root_pem, clock_behind)
         {
             return Ok(Self {
                 chain_pem,
@@ -385,7 +393,10 @@ impl ConsoleCertificate {
         atomic_write(&chain, made.chain_pem.as_bytes())?;
         Ok(made)
     }
-    fn matches_saved(chain_pem: &str, key_pem: &str, root_pem: &str) -> bool {
+    /// With `clock_behind`, a pair that is not valid yet stays: only setup trusts a new root, so
+    /// browsers on this PC would warn until the next update. By any other clock such a pair was
+    /// made with a wrong one, and would stay invalid.
+    fn matches_saved(chain_pem: &str, key_pem: &str, root_pem: &str, clock_behind: bool) -> bool {
         if !Self::root_is_own(root_pem) {
             return false;
         }
@@ -420,7 +431,7 @@ impl ConsoleCertificate {
             let validity = cert.validity();
             let not_before = validity.not_before.to_datetime();
             let not_after = validity.not_after.to_datetime();
-            not_before <= now && not_after > renew_by
+            (not_before <= now || clock_behind) && not_after > renew_by
         };
         if !valid_window(&root) || !valid_window(&leaf) {
             return false;
@@ -900,6 +911,40 @@ mod tests {
             // Newly generated certificate passes matches_saved and is kept on reload.
             let reloaded = ConsoleCertificate::load(dir.path()).unwrap();
             assert_eq!(reloaded.chain_pem, loaded.chain_pem, "{label}");
+        }
+
+        // While the clock itself is wrong, a pair that is not valid yet is kept as it is: a new
+        // root would be untrusted. An expired one still goes.
+        for (label, (rb, ra, lb, la), kept) in [
+            (
+                "not valid yet",
+                (
+                    now + time::Duration::days(700),
+                    now + time::Duration::days(8000),
+                    now + time::Duration::days(700),
+                    now + time::Duration::days(8000),
+                ),
+                true,
+            ),
+            (
+                "expired",
+                (
+                    valid_start,
+                    valid_end,
+                    now - time::Duration::days(10),
+                    now - time::Duration::hours(1),
+                ),
+                false,
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let (chain, key, root) = make_pair(rb, ra, lb, la);
+            std::fs::write(dir.path().join("console.pem"), &chain).unwrap();
+            std::fs::write(dir.path().join("console.key"), &key).unwrap();
+            std::fs::write(dir.path().join("console-root.pem"), &root).unwrap();
+            let loaded = ConsoleCertificate::load_at(dir.path(), true).unwrap();
+            assert_eq!(loaded.chain_pem == chain, kept, "{label}");
+            assert_eq!(loaded.root_pem == root, kept, "{label}");
         }
     }
 }

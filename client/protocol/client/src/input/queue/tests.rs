@@ -2,6 +2,8 @@
 //! backpressure and grace-period state holding.
 
 mod devices;
+mod grace;
+mod order;
 mod speaker;
 
 use super::poll::code_points;
@@ -794,4 +796,30 @@ fn a_controller_in_use_plays_until_the_player_clicks() {
         q.send_mouse_button(1, true).unwrap();
         assert!(!q.playing(Instant::now()));
     }
+}
+
+#[test]
+fn keypad_enter_goes_out_as_an_extended_enter_both_ways() {
+    let mut q = queue(&sunshine());
+    q.send_keyboard(0x8000 | crate::input::packets::KEYPAD_ENTER, true, 0x01, 0)
+        .unwrap();
+    q.send_keyboard(0x8000 | crate::input::packets::KEYPAD_ENTER, false, 0, 0)
+        .unwrap();
+    let key = |modifiers, down| Input::Keyboard {
+        key: 0x0D,
+        modifiers,
+        flags: 0,
+        down,
+    };
+    let mut out = Vec::new();
+    q.poll(Instant::now(), false, &mut out);
+    let decoded: Vec<_> = out
+        .iter()
+        .map(|packet| {
+            // The decoder keeps just the virtual key, so check the full wire value here.
+            assert_eq!(&packet.data[9..11], &0x800Du16.to_le_bytes());
+            decode(&packet.data).unwrap()
+        })
+        .collect();
+    assert_eq!(decoded, [key(0x11, true), key(0x10, false)]);
 }

@@ -134,6 +134,8 @@ pub struct FrameGen {
     notice: Option<Off>,
     /// Another search than the chosen one is in use: still to be said, or said.
     instead: Option<bool>,
+    /// The chosen one needs the renderer a new stream gets ([`Self::chip_needs_reconnect`]).
+    reconnect: bool,
     /// The stream is one of two in split screen, and that this is without it: still to be said, or said.
     aside: Option<bool>,
     /// Since when there have been pictures without a free refresh; None once there was one.
@@ -171,7 +173,14 @@ impl FrameGen {
 
     /// All searches were tried: the one to use on a screen with this refresh, else off.
     pub fn choose(&mut self, refresh_us: u64) -> Option<Search> {
+        self.choose_at(refresh_us, None)
+    }
+
+    fn choose_at(&mut self, refresh_us: u64, fixed: Option<(u32, u32)>) -> Option<Search> {
         self.search = (self.searches).choose(self.time_us(refresh_us), self.method);
+        if let (Some(trial), Some(size)) = (&mut self.search, fixed) {
+            trial.size = size;
+        }
         match self.search {
             Some(Trial { search, size, .. }) => {
                 eprintln!(
@@ -238,13 +247,39 @@ impl FrameGen {
         }
     }
 
+    /// The chip's own search was left out only as the renderer was made before it was chosen: the next
+    /// stream has it.
+    pub fn chip_needs_reconnect(&mut self, needs: bool) {
+        self.reconnect = needs;
+    }
+
+    pub fn needs_reconnect(&self) -> bool {
+        self.reconnect
+    }
+
+    /// What is said of the search in use, which is not the chosen one.
+    fn instead(&self) -> &'static str {
+        if self.reconnect {
+            en(
+                "Frame generation uses Nightjar’s own search for now: reconnect for the graphics chip’s own",
+            )
+        } else {
+            instead(self.method)
+        }
+    }
+
     /// The search in use failed: the next one that passed the test takes over.
     pub fn search_failed(&mut self, why: &str, refresh_us: u64) -> Option<Search> {
-        let failed = self.search.take()?.search;
+        let Trial {
+            search: failed,
+            size,
+            ..
+        } = self.search.take()?;
         eprintln!("frame generation: {} failed: {why}", failed.name());
         self.searches.failed(failed);
         self.schedule.forget();
-        self.choose(refresh_us)
+        // Metal keeps its textures when the shader takes over from VideoToolbox.
+        self.choose_at(refresh_us, (failed == Search::VideoToolbox).then_some(size))
     }
 
     /// What has to be said on the stream, once.
@@ -262,7 +297,7 @@ impl FrameGen {
             return Some(off.notice());
         }
         if self.instead.as_mut().map(std::mem::take) == Some(true) && self.on() {
-            let text = instead(self.method);
+            let text = self.instead();
             eprintln!("frame generation: {text}");
             return Some(tr(text).into());
         }
@@ -339,6 +374,12 @@ impl FrameGen {
             && (self.schedule.usual_us()).is_some_and(|usual| screen.has_room(usual))
     }
 
+    /// Whether it may use one of those refreshes for the picture on the screen ([`Schedule::moves_on`]).
+    /// Over a view that stands still something else can have them, the desktop's pointer.
+    pub fn moves_on(&self, now_us: u64, screen: &Screen) -> bool {
+        self.takes_refreshes(screen) && self.schedule.moves_on(now_us)
+    }
+
     /// The display takes the presents in another way than it did: whether there is room is open again.
     pub fn screen_changed(&mut self) {
         self.had_room = false;
@@ -413,7 +454,9 @@ impl FrameGen {
     /// the stream had repeats to be moved on. A search for nothing costs power, and with every refresh in
     /// use it could hold a picture up.
     pub fn worth_searching(&self, screen: &Screen) -> bool {
-        self.schedule.repeats() || (self.usual_us()).is_none_or(|usual| screen.has_room(usual))
+        self.schedule.repeats()
+            || self.schedule.probing()
+            || (self.usual_us()).is_none_or(|usual| screen.has_room(usual))
     }
 
     /// The platform says when a motion is there ([`Self::motion_found`]), and can go on at another of these
@@ -592,7 +635,7 @@ impl FrameGen {
     /// The search in use and its size, for the stream menu.
     fn search_shown(&self) -> String {
         match self.search {
-            Some(trial) if !self.method.wants(trial.search) => tr(instead(self.method)).into(),
+            Some(trial) if !self.method.wants(trial.search) => tr(self.instead()).into(),
             Some(trial) => searching(Wording::Shown, trial),
             None => tr("starting").into(),
         }

@@ -15,9 +15,10 @@ use windows::Win32::{
     Foundation::HANDLE,
     Globalization::{CSTR_EQUAL, CompareStringOrdinal},
     Storage::FileSystem::{
-        FILE_ATTRIBUTE_NORMAL, FILE_BASIC_INFO, FILE_DISPOSITION_INFO, FILE_FLAGS_AND_ATTRIBUTES,
-        FILE_GENERIC_READ, FILE_NAME_NORMALIZED, FILE_RENAME_INFO, FILE_SHARE_READ, FileBasicInfo,
-        FileDispositionInfo, FileRenameInfo, GetFinalPathNameByHandleW, ReOpenFile,
+        FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO,
+        FILE_DISPOSITION_INFO, FILE_FLAGS_AND_ATTRIBUTES, FILE_GENERIC_READ, FILE_NAME_NORMALIZED,
+        FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FileBasicInfo, FileDispositionInfo, FileRenameInfo, GetFinalPathNameByHandleW, ReOpenFile,
         SetFileInformationByHandle,
     },
 };
@@ -126,23 +127,40 @@ pub(crate) fn reopen_for_data(
     token: Option<&OwnedHandle>,
     file: &File,
 ) -> Result<(File, u64), UserFolderError> {
-    let reopened = {
+    let file = {
         let _user = Impersonation::begin(token)?;
-        // SAFETY: the handle is open for the call.
-        unsafe {
-            ReOpenFile(
-                raw(file),
-                FILE_GENERIC_READ.0,
-                FILE_SHARE_READ,
-                FILE_FLAGS_AND_ATTRIBUTES(0),
-            )
-        }
-        .map_err(os_error)?
+        reopen(file, FILE_SHARE_READ)?
     };
-    // SAFETY: ReOpenFile returned a new open handle only this File closes.
-    let file = unsafe { File::from_raw_handle(reopened.0) };
     let len = file.metadata()?.len();
     Ok((file, len))
+}
+
+/// `file`, opened with FILE_FLAG_OPEN_REPARSE_POINT and found to be no link, for reading its data:
+/// a cloud or deduplicated file opened again without the flag, any other as it is. On a thread
+/// that already acts as the user.
+pub fn open_data(file: File) -> io::Result<File> {
+    if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0 {
+        return Ok(file);
+    }
+    reopen(
+        &file,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+    )
+}
+
+fn reopen(file: &File, share: FILE_SHARE_MODE) -> io::Result<File> {
+    // SAFETY: the handle is open for the call.
+    let reopened = unsafe {
+        ReOpenFile(
+            raw(file),
+            FILE_GENERIC_READ.0,
+            share,
+            FILE_FLAGS_AND_ATTRIBUTES(0),
+        )
+    }
+    .map_err(os_error)?;
+    // SAFETY: ReOpenFile returned a new open handle only this File closes.
+    Ok(unsafe { File::from_raw_handle(reopened.0) })
 }
 
 /// The name the open file has in its folder, as stored on disk: the long

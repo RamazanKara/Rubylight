@@ -154,7 +154,21 @@ public class ControllerMapLayersTest {
         remap(game, PAD, ControllerMapLayers.button(A), null);
         assertEquals(Collections.singletonMap(OTHER, "Pad"), ControllerMapLayers.names(app, game));
         ControllerMapLayers.clear(app, game);
-        assertTrue(ControllerMapLayers.prefs(app).getAll().isEmpty());
+        assertFalse(ControllerMapLayers.remaps(app, game));
+        assertEquals("only that it was reset", Collections.singletonMap("pc-1/uuid:game-uuid", ""),
+                ControllerMapLayers.prefs(app).getAll());
+        remap(pc, PAD, ControllerMapLayers.button(A), B);
+        ControllerMapLayers.clear(app, pc);
+        assertFalse("a PC has one name", ControllerMapLayers.prefs(app).contains("pc-1"));
+    }
+
+    /** A new cover gives a library's game another ID, and the old one comes back with the old cover. */
+    @Test
+    public void aResetStaysWhenAnOldCoverReturns() {
+        remap(ControllerMapLayers.Scope.game("pc-1", "game-uuid", null, 4), PAD, ControllerMapLayers.button(A), B);
+        ControllerMapLayers.clear(app, ControllerMapLayers.Scope.game("pc-1", "game-uuid", null, 5));
+        assertTrue(play(ControllerMapLayers.Scope.game("pc-1", "game-uuid", null, 4)).buttons.isEmpty());
+        assertTrue(play(ControllerMapLayers.Scope.game("pc-1", "", "game-uuid", 4)).buttons.isEmpty());
     }
 
     /** A game keeps its remaps when its number changes, and one chosen by number is found by its UUID later. */

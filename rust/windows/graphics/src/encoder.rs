@@ -65,16 +65,18 @@ impl Encoder {
             Self::Pyrowave(_) => None,
         }
     }
-    /// Whether a new bitrate opens the encoder again, which may leave it at another one: see
-    /// [`Self::settled`]. The others take a bitrate with the next picture.
+    /// Whether a new bitrate may leave the encoder at another one: see [`Self::settled`].
+    /// PyroWave takes every one.
     pub fn settles_bitrates(&self) -> bool {
-        matches!(self, Self::Qsv(_))
+        !matches!(self, Self::Pyrowave(_))
     }
     /// What became of a bitrate the encoder got with a picture; none while it still waits with it.
     pub fn settled(&self, kbps: u32) -> Option<Settled> {
         match self {
+            Self::Amf(encoder) => encoder.settled(kbps),
+            Self::Nvenc(encoder) => encoder.settled(kbps),
             Self::Qsv(encoder) => encoder.settled(kbps),
-            Self::Amf(_) | Self::Nvenc(_) | Self::Pyrowave(_) => Some(Settled::AsAsked),
+            Self::Pyrowave(_) => Some(Settled::AsAsked),
         }
     }
     /// Whether the next picture's bitrate is such a one: a driver that refuses

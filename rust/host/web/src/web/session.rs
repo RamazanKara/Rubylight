@@ -93,7 +93,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str) -> anyhow::Result<Val
                     .and_then(Value::as_str)
                     .map(str::to_owned)
             });
-            let mut status = json!({"status":true,"activeSessions":sessions.active.len(),"appRunning":current.is_some(),"appName":current.as_ref().map(|a|a.name.as_str()).unwrap_or(""),"paused":current.is_some()&&sessions.active.is_empty(),"lastEncoderProbeFailed":h.warnings.snapshot().iter().any(|warning| warning.code == "video_encoder"),"running":!sessions.active.is_empty(),"app":current.as_ref().map(|a|json!({"name":a.name,"id":id,"uuid":uuid}))});
+            let mut status = json!({"status":true,"activeSessions":sessions.active.len(),"appRunning":current.is_some(),"appName":current.as_ref().map(|a|a.name.as_str()).unwrap_or(""),"paused":current.is_some()&&sessions.active.is_empty(),"lastEncoderProbeFailed":h.warnings.snapshot().iter().any(|warning| warning.code == "video_encoder"),"running":!sessions.active.is_empty(),"app":current.as_ref().map(|a|json!({"name":a.name,"id":id,"uuid":uuid})),"launch":current.as_ref().map(|a|a.generation.as_str())});
             drop(sessions);
             drop(current);
             if let Some(summary) = super::workstations::overview(h) {

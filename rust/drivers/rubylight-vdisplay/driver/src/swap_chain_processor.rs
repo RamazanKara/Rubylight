@@ -293,6 +293,10 @@ impl SwapChainProcessor {
             }
             rings.beat();
 
+            if copier.full() {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                continue;
+            }
             let mut in_args = IDARG_IN_RELEASEANDACQUIREBUFFER2::default();
             #[allow(clippy::cast_possible_truncation)]
             {

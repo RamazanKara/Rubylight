@@ -171,7 +171,26 @@ pub(super) fn run_drivers(
     }
     // Also a driver an earlier setup installed, whatever was chosen this time.
     set_up.restart |= limit_usb_driver();
+    tell_restart(set_up.restart);
     set_up
+}
+/// Has the host say that Windows must `restart`, until it has: after an update from the console
+/// nobody sees setup's own answer.
+pub(super) fn tell_restart(restart: bool) {
+    if restart
+        && let Err(error) = system::write_key_until_restart(
+            HKEY_LOCAL_MACHINE,
+            host_service::RESTART_KEY,
+            &[(
+                host_service::RESTART_VALUE,
+                system::Value::Text(env!("CARGO_PKG_VERSION")),
+            )],
+        )
+    {
+        line(format!(
+            "warning: the console will not say that Windows must restart: {error:#}"
+        ));
+    }
 }
 /// The wanted drivers' steps, and what they left. A test brings steps of its own: the real ones
 /// depend on the PC's devices and write to its registry.

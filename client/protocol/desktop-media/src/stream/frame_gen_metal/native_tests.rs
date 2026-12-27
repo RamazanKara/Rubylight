@@ -90,9 +90,10 @@ fn predicts_the_pan(engine: &mut Engine, search: Search, format: u32) {
     }
     assert_eq!(engine.failure(), None);
     let last = last.unwrap();
-    assert!(engine.knows(5) && !engine.knows(4));
+    // The one before stays, for the case that the newest turns out to show the same again.
+    assert!(engine.knows(5) && engine.knows(4) && !engine.knows(3));
     // SAFETY: as above.
-    let unknown = unsafe { engine.draw(4, last.as_ptr(), 0.5) };
+    let unknown = unsafe { engine.draw(3, last.as_ptr(), 0.5) };
     assert!(
         unknown.unwrap().is_none(),
         "an older picture's motion is not known"
@@ -204,9 +205,26 @@ fn with_no_time_every_size_is_tried() {
     assert_eq!(Some(engine.plan.size), all.last().copied());
 }
 
+/// Check both Mac runners independently of the bridge, so a missing search on 26 fails too.
+#[cfg(target_os = "macos")]
+#[test]
+fn video_toolbox_motion_estimation_starts_with_macos_26() {
+    let version = std::process::Command::new("/usr/bin/sw_vers")
+        .arg("-productVersion")
+        .output()
+        .unwrap();
+    assert!(version.status.success());
+    let product = String::from_utf8(version.stdout).unwrap();
+    let (major, _) = product.split_once('.').unwrap();
+    assert_eq!(
+        available(),
+        major.parse::<u32>().unwrap() >= 26,
+        "{product}"
+    );
+}
+
 /// Apple documents neither sign nor unit: what this prints is what there is to know. A system with
-/// the search has to answer it in a way that passes. One without, or a cloud Mac's stand-in for the
-/// hardware, says why.
+/// the search has to answer it in a way that passes, the cloud Mac's too.
 #[test]
 fn video_toolboxs_search_finds_the_known_motion_where_there_is_one() {
     if !available() {
@@ -214,10 +232,6 @@ fn video_toolboxs_search_finds_the_known_motion_where_there_is_one() {
         return;
     }
     for (width, height) in [(640, 384), (1920, 1080)] {
-        if let Err(why) = Session::new(width, height) {
-            eprintln!("nightjar: frame generation: VideoToolbox: {why}");
-            continue;
-        }
         let mut engine = Engine::new(Screen::own().unwrap(), width, height).unwrap();
         let trial = engine.try_search(Search::VideoToolbox).unwrap();
         eprintln!(
@@ -239,19 +253,33 @@ fn a_pan_is_predicted_in_eight_and_ten_bits_and_the_hud_stays() {
         Screen::own().unwrap(),
         (WIDTH as u32, HEIGHT as u32),
         Duration::from_secs(10),
-        Method::Automatic,
+        // Tries every search there is.
+        Method::Chip,
     )
     .unwrap();
-    let mut tried = 0;
+    let mut passed = Vec::new();
     for trial in trials {
         assert_eq!(trial.size, (WIDTH as u32, HEIGHT as u32));
         if trial.right >= nightjar_core::frame_gen::MIN_RIGHT {
             predicts_the_pan(&mut engine, trial.search, NV12);
             predicts_the_pan(&mut engine, trial.search, X420);
-            tried += 1;
+            passed.push(trial.search);
         }
     }
-    assert!(tried > 0, "no search passed");
+    assert!(passed.contains(&Search::Shader), "{passed:?}");
+    assert_eq!(passed.contains(&Search::VideoToolbox), available());
+}
+
+#[test]
+fn only_the_chips_own_asks_video_toolbox() {
+    for (method, asks) in [(Method::Automatic, false), (Method::Chip, available())] {
+        let size = (WIDTH as u32, HEIGHT as u32);
+        let screen = Screen::own().unwrap();
+        let (engine, trials) = prepare(screen, size, Duration::from_secs(10), method).unwrap();
+        let asked = trials.iter().any(|t| t.search == Search::VideoToolbox);
+        assert_eq!(asked, asks, "{method:?}");
+        assert_eq!(engine.video_toolbox.is_some(), asks, "{method:?}");
+    }
 }
 
 /// 30 fps in a stream of 60: each picture comes twice. The second is known for the same again, the first
@@ -268,7 +296,9 @@ fn a_picture_that_is_sent_again_keeps_the_motion() {
             assert!(unsafe { engine.picture_at(number, shown.as_ptr()) });
             assert!(engine.settle());
             assert_eq!(engine.failure(), None);
-            let said = engine.compared(number);
+            let Poll::Ready(said) = engine.compared(number) else {
+                panic!("still busy after settling");
+            };
             eprintln!("nightjar: frame generation: picture {number} compared: {said:?}");
             if number == 1 {
                 assert_eq!(said, None, "there is none before it");

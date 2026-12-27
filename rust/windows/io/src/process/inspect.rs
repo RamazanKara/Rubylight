@@ -156,12 +156,8 @@ pub(super) fn created_at(process: windows::Win32::Foundation::HANDLE) -> u64 {
     if unsafe { WaitForSingleObject(process, 0) } == WAIT_OBJECT_0 {
         return 0;
     }
-    let mut created = FILETIME::default();
-    let (mut exited, mut kernel, mut user) = (created, created, created);
-    // SAFETY: the caller's handle is open for the call, and each out-pointer is a local FILETIME.
-    let read =
-        unsafe { GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user) };
-    if read.is_err() {
+    let created = created(process);
+    if created == 0 {
         return 0;
     }
     let mut code = 0;
@@ -170,7 +166,17 @@ pub(super) fn created_at(process: windows::Win32::Foundation::HANDLE) -> u64 {
     if unsafe { GetExitCodeProcess(process, &mut code) }.is_ok() && code != STILL_ACTIVE.0 as u32 {
         return 0;
     }
-    u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime)
+    created
+}
+/// As [`created_at`], also for a process that has exited.
+pub(super) fn created(process: HANDLE) -> u64 {
+    let mut created = FILETIME::default();
+    let (mut exited, mut kernel, mut user) = (created, created, created);
+    // SAFETY: the caller's handle is open for the call, and each out-pointer is a local FILETIME.
+    match unsafe { GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user) } {
+        Ok(()) => u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime),
+        Err(_) => 0,
+    }
 }
 
 /// A process's sampled CPU and resident memory usage.
@@ -225,13 +231,21 @@ pub fn usage(pid: u32) -> Option<Usage> {
 /// Every running process with its parent, creation time and program name. The creation time is 0
 /// for a process this one may not open.
 pub fn processes() -> Result<Vec<butterpollo_session::steam::Process>> {
+    list(None)
+}
+/// [`processes`] of this host's own Windows session: somebody else signed in to this PC may
+/// play the same game.
+pub fn session_processes() -> Result<Vec<butterpollo_session::steam::Process>> {
+    list(Some(current_session()?))
+}
+fn list(session: Option<u32>) -> Result<Vec<butterpollo_session::steam::Process>> {
     static LISTING: std::sync::LazyLock<std::sync::Mutex<listing::Listing>> =
         std::sync::LazyLock::new(Default::default);
     static SNAPSHOT: std::sync::Once = std::sync::Once::new();
     let listed = LISTING
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .processes(creation_time);
+        .processes(session, creation_time);
     match listed {
         Some(list) => Ok(list),
         None => {
@@ -240,7 +254,11 @@ pub fn processes() -> Result<Vec<butterpollo_session::steam::Process>> {
                     "Windows gave no process list in one call; every process is opened for each list instead"
                 );
             });
-            snapshot_processes()
+            let mut list = snapshot_processes()?;
+            if session.is_some() {
+                list.retain(|p| process_session(p.pid).ok() == session);
+            }
+            Ok(list)
         }
     }
 }

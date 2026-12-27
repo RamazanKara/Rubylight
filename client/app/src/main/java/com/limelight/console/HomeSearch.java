@@ -16,7 +16,6 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.button.MaterialButton;
 import com.limelight.R;
-import com.limelight.ui.GlassForm;
 import com.limelight.ui.Motion;
 import com.limelight.ui.PageMetrics;
 import com.limelight.ui.SearchField;
@@ -74,8 +73,6 @@ final class HomeSearch {
     private final RecyclerView results;
     private final View none;
     private final View list;
-    /** A TV's stage stands over its shelves and makes way too; null elsewhere, where it is a row of the list. */
-    private final View stage;
     private final Runnable onOpen;
     private final Runnable onClose;
     private final GridLayoutManager grid;
@@ -83,7 +80,6 @@ final class HomeSearch {
     private String activeQuickFilter = HomeModel.FILTER_ALL;
     private String query = "";
     private int left, right, bottom;
-    private int stageBefore = View.VISIBLE;
 
     HomeSearch(ComponentActivity activity, ShelfAdapter.Env env, Supplier<HomeModel> model, Runnable onOpen, Runnable onClose) {
         this.activity = activity;
@@ -98,7 +94,6 @@ final class HomeSearch {
         results = activity.findViewById(R.id.home_search_results);
         none = activity.findViewById(R.id.home_search_none);
         list = activity.findViewById(R.id.console_list);
-        stage = metrics.form == GlassForm.TELEVISION ? activity.findViewById(R.id.home_stage) : null;
         adapter = new ShelfAdapter(env);
         grid = new GridLayoutManager(activity, 2);
         results.setLayoutManager(grid);
@@ -152,10 +147,6 @@ final class HomeSearch {
     private void begin() {
         activeQuickFilter = HomeModel.FILTER_ALL;
         results.scrollToPosition(0);
-        if (stage != null) {
-            stageBefore = stage.getVisibility();
-            stage.setVisibility(View.INVISIBLE);
-        }
         list.setVisibility(View.INVISIBLE);
         rebuildQuickFilters();
         for (View part : new View[] {sky, results}) {
@@ -171,8 +162,6 @@ final class HomeSearch {
     private void end() {
         results.getViewTreeObserver().removeOnGlobalLayoutListener(keyboard);
         for (View part : new View[] {sky, filtersScroll, results, none}) part.setVisibility(View.GONE);
-        // Without a game to show it was not there before either.
-        if (stage != null) stage.setVisibility(stageBefore);
         list.setVisibility(View.VISIBLE);
         onClose.run();
     }
@@ -237,10 +226,16 @@ final class HomeSearch {
 
     private void rebuildQuickFilters() {
         HomeModel m = model.get();
+        View focused = quickFilters.getFocusedChild();
         if (m == null || m.filters.size() <= 1) {
+            // An empty model may still be waiting for the saved search's first library.
+            if (m != null && !m.filters.isEmpty()) activeQuickFilter = HomeModel.FILTER_ALL;
+            if (focused != null) field.focus();
             filtersScroll.setVisibility(View.GONE);
             return;
         }
+        Object focusedKey = focused == null ? null : focused.getTag();
+        View restore = null;
         quickFilters.removeAllViews();
         LayoutInflater inflater = LayoutInflater.from(activity);
         int limit = Math.min(m.filters.size(), QUICK_FILTERS);
@@ -248,6 +243,8 @@ final class HomeSearch {
         for (int i = 0; i < limit; i++) {
             HomeModel.Filter f = m.filters.get(i);
             MaterialButton chip = (MaterialButton) inflater.inflate(R.layout.view_filter_chip, quickFilters, false);
+            chip.setTag(f.key);
+            if (f.key.equals(focusedKey)) restore = chip;
             chip.setText(AllGamesActivity.labelOf(activity, f));
             chip.setSelected(f.key.equals(activeQuickFilter));
             chosen |= chip.isSelected();
@@ -268,6 +265,7 @@ final class HomeSearch {
             quickFilters.getChildAt(0).setSelected(true);
         }
         filtersScroll.setVisibility(View.VISIBLE);
+        if (focused != null) (restore != null ? restore : quickFilters.getChildAt(0)).requestFocus();
     }
 
     private void showMatches() {

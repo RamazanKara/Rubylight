@@ -91,6 +91,8 @@ pub use quit::{
 pub use serverinfo::ServerInfoCache;
 #[cfg(any(test, feature = "test-support"))]
 pub use serverinfo::serverinfo_response;
+#[cfg(test)]
+pub(crate) use serverinfo::tests::serverinfo_xml;
 use serverinfo::*;
 
 pub type Args = HashMap<String, String>;
@@ -129,25 +131,27 @@ pub(crate) fn wait_for_teardown(
     timeout: Duration,
 ) -> bool {
     let started = Instant::now();
+    let mut sessions = sessions.lock().unwrap();
+    let freed = sessions.freed();
     loop {
-        {
-            let sessions = sessions.lock().unwrap();
-            let active = ids.iter().any(|id| sessions.active.contains_key(id));
-            if !active && !ids.iter().any(|id| sessions.teardown.contains_key(id)) {
-                return true;
-            }
-            if started.elapsed() >= timeout {
-                for id in ids {
-                    if let Some(since) = sessions.teardown.get(id) {
-                        tracing::warn!(session = %id, teardown_seconds = since.elapsed().as_secs_f64(), "session teardown exceeded the launch wait");
-                    } else if sessions.active.contains_key(id) {
-                        tracing::warn!(session = %id, waited_seconds = started.elapsed().as_secs_f64(), "session worker has not stopped within the launch wait");
-                    }
-                }
-                return false;
-            }
+        let active = ids.iter().any(|id| sessions.active.contains_key(id));
+        if !active && !ids.iter().any(|id| sessions.teardown.contains_key(id)) {
+            return true;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        if started.elapsed() >= timeout {
+            for id in ids {
+                if let Some(since) = sessions.teardown.get(id) {
+                    tracing::warn!(session = %id, teardown_seconds = since.elapsed().as_secs_f64(), "session teardown exceeded the launch wait");
+                } else if sessions.active.contains_key(id) {
+                    tracing::warn!(session = %id, waited_seconds = started.elapsed().as_secs_f64(), "session worker has not stopped within the launch wait");
+                }
+            }
+            return false;
+        }
+        sessions = freed
+            .wait_timeout(sessions, timeout.saturating_sub(started.elapsed()))
+            .unwrap()
+            .0;
     }
 }
 pub fn remote_owner(h: &Shared, client: &str) -> butterpollo_session::remote::Owner {
@@ -480,6 +484,11 @@ pub fn router_with(h: Shared, https: bool, extra: Option<Router<Shared>>) -> Rou
         .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024))
         .with_state(h)
 }
+
+fn supports_hdr(codecs: u32) -> bool {
+    codecs & (0x200 | 0x20000 | 0x2000000 | 0x4000000) != 0
+}
+
 async fn applist(
     State(h): State<Shared>,
     Extension(connection): Extension<Connection>,
@@ -508,7 +517,7 @@ async fn applist(
         tracing::warn!(%error, "reloading the app library failed");
     }
     let apps = h.apps.read().unwrap().clone();
-    let config = h.config.read().unwrap().clone();
+    let config = h.config_snapshot();
     // The co-op entries follow the user's apps; reading Nucleus Co-op's
     // handlers and games touches files.
     let coop = {
@@ -582,11 +591,9 @@ async fn applist(
             client.perm & permission != 0
         })
         .collect();
-    let hdr = u8::from(
-        h.codecs.load(std::sync::atomic::Ordering::Acquire)
-            & (0x200 | 0x20000 | 0x2000000 | 0x4000000)
-            != 0,
-    );
+    let device = crate::stream::device_config(&h, &client).ok();
+    let codecs = crate::extensions::offered_codecs(&h, device.as_ref().unwrap_or(&config));
+    let hdr = u8::from(supports_hdr(codecs));
     let mut s = "<?xml version=\"1.0\"?><root status_code=\"200\">".to_owned();
     for entry in &entries {
         s.push_str(&format!("<App><AppTitle>{}</AppTitle><UUID>{}</UUID><IDX>{}</IDX><ID>{}</ID><ArtVersion>{}</ArtVersion><IsHdrSupported>{hdr}</IsHdrSupported></App>", escape(&entry.title), escape(&entry.uuid), entry.index, entry.id, escape(&entry.art_version)));

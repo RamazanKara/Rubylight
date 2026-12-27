@@ -99,8 +99,8 @@ try {
         Add-Type -Namespace Probe -Name Native -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindowW(string cls, string title);'
         $hwnd = [Probe.Native]::FindWindowW('ButterpolloMotionProbe', [NullString]::Value)
         if ($hwnd -eq [IntPtr]::Zero) { throw 'motion_probe window not found' }
-        Add-Content "$prof\sunshine.conf" "output_name = window:$($hwnd.ToInt64())@$display"
-        Log "window capture window:$($hwnd.ToInt64())@$display"
+        Add-Content "$prof\sunshine.conf" "output_name = window:$($hwnd.ToInt64())/$($probe.Id)@$display"
+        Log "window capture window:$($hwnd.ToInt64())/$($probe.Id)@$display"
     }
     $hostProc = Start-Process "$Package\butterpollo.exe" -PassThru -WindowStyle Hidden -WorkingDirectory $prof `
         -RedirectStandardOutput "$prof\host.stdout.log" -RedirectStandardError "$prof\host.stderr.log" `

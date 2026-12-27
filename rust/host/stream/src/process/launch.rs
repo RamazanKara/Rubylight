@@ -34,9 +34,18 @@ fn command_app_uuid(uuid: &str) -> String {
         .collect()
 }
 
-/// Whether starting the app runs any command, which needs the user's
-/// environment and token.
+/// Whether the app runs any command, at its start or while it is streamed,
+/// which needs the user's environment and token.
 fn runs_commands(h: &crate::state::Shared, app: &App) -> bool {
+    let own = |key| {
+        app.extra
+            .get(key)
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|commands| !commands.is_empty())
+    };
+    let global = |exclude, key| {
+        !app_bool(app, exclude, false) && h.config.read().unwrap().get(key, "[]").trim() != "[]"
+    };
     !app.cmd.trim().is_empty()
         || !app.prep.is_empty()
         || app
@@ -45,13 +54,11 @@ fn runs_commands(h: &crate::state::Shared, app: &App) -> bool {
             .and_then(serde_json::Value::as_str)
             .is_some_and(|id| !id.trim().is_empty())
         || playnite_fullscreen(app)
-        || app
-            .extra
-            .get("detached")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|commands| !commands.is_empty())
-        || (!app_bool(app, "exclude-global-prep-cmd", false)
-            && h.config.read().unwrap().get("global_prep_cmd", "[]").trim() != "[]")
+        || own("detached")
+        || own("state-cmd")
+        || own(butterpollo_input_policy::menu_commands::APP_KEY)
+        || global("exclude-global-prep-cmd", "global_prep_cmd")
+        || global("exclude-global-state-cmd", "global_state_cmd")
 }
 /// The launch argument the host sets for a background stream's app; see
 /// [`butterpollo_session::background`].
@@ -181,6 +188,9 @@ pub(super) fn launch_with_environment(
             placeholder.prep.clear();
             placeholder.extra.remove("detached");
             placeholder.extra.remove("state-cmd");
+            placeholder
+                .extra
+                .remove(butterpollo_input_policy::menu_commands::APP_KEY);
             placeholder.extra.remove("steam-id");
             placeholder.extra.remove("steam-install-dir");
             placeholder.extra.remove("launcher-install-dir");

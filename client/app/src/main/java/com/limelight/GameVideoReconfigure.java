@@ -178,7 +178,12 @@ final class GameVideoReconfigure {
                 game.adaptiveQuality == null ? game.reconfigureRequester.height() : game.qualityMaxHeight,
                 game.adaptiveQuality == null ? game.reconfigureRequester.fpsMillihz() : game.adaptation.qualityCeilingFrameRateMilliHz());
         if (game.adaptiveQuality != null && offered != null) {
-            AdaptiveQualityController.Target target = game.adaptiveQuality.resizeCeiling(offered[0], offered[1],
+            // The same window can report its layout again after a capped resize. Keep the coded
+            // ceiling until the offered display size actually changes.
+            boolean sameDisplay = offered[0] == game.qualityMaxWidth && offered[1] == game.qualityMaxHeight;
+            AdaptiveQualityController.Target coded = game.adaptiveQuality.ceiling();
+            AdaptiveQualityController.Target target = game.adaptiveQuality.resizeCeiling(
+                    sameDisplay ? coded.width : offered[0], sameDisplay ? coded.height : offered[1],
                     Math.round(offered[2] / 1000f), now);
             // The quality ladder uses whole FPS, but a fractional-only display change still
             // needs to reach the host when the current level uses the ceiling's rate.
@@ -212,6 +217,10 @@ final class GameVideoReconfigure {
     }
 
     private boolean requestStreamReconfigure(int[] request, int[] offeredBaseline) {
+        return requestStreamReconfigure(request, offeredBaseline, false);
+    }
+
+    boolean requestStreamReconfigure(int[] request, int[] offeredBaseline, boolean awaitRate) {
         LimeLog.info("Reconfigure: asking for " + request[0] + "x" + request[1] + " at " + request[2] / 1000f +
                 " fps (was " + game.reconfigureRequester.width() + "x" + game.reconfigureRequester.height() + " at " +
                 game.reconfigureRequester.fpsMillihz() / 1000f + " fps)");
@@ -235,9 +244,13 @@ final class GameVideoReconfigure {
             return false;
         }
         boolean fpsChanged = request[2] != game.reconfigureRequester.fpsMillihz();
+        if (awaitRate) {
+            request = request.clone();
+            request[2] = game.reconfigureRequester.fpsMillihz();
+        }
         game.reconfigureRequester.sent(request, offeredBaseline);
         game.decoderRenderer.resetDecodeTiming();
-        if (fpsChanged) setStreamFrameRate(request[2]);
+        if (fpsChanged && !awaitRate) setStreamFrameRate(request[2]);
         return true;
     }
 

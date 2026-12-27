@@ -5,7 +5,7 @@ import { sourceText } from '../i18n';
 import { UNKNOWN_ACCESS, type Access } from './access';
 import { stopRumble } from './gamepad';
 import { Held, INPUT_LABEL, INPUT_OPTIONS, motionClock, MoveQueue, type InputMessage } from './input';
-import { consoleFailure, offeredAddress, watchConnection } from './reach';
+import { consoleFailure, offeredAddress, reaches, watchConnection } from './reach';
 import { Signalling, SignallingError, signalUrl, type Message } from './signalling';
 
 /** Stereo sound; surround comes later. */
@@ -221,6 +221,7 @@ export function closedMessage(reason: string): string {
 
 /** The console's stream socket, and the stream it runs. */
 export class ConsoleStream {
+  /** The newest the host told: it tells them again when its encoder check ends or the console changes something. */
   capabilities: Capabilities = {};
   private pc: RTCPeerConnection | null = null;
   private sessionId: unknown = null;
@@ -254,21 +255,23 @@ export class ConsoleStream {
 
   /** The console changed what this device may do. */
   onaccess: ((access: Access) => void) | null = null;
-  private newAccess: Access | null = null;
+  /** `capabilities` changed, and with them maybe the pictures on offer. */
+  oncapabilities: (() => void) | null = null;
 
   protected constructor(protected sig: Signalling) {
     sig.onclose = () => this.end(closedMessage(sig.closeReason), false);
     sig.on((message) => {
-      const access = message.type === 'capabilities' && (message as Capabilities).extensions?.access;
-      if (!access) return;
-      this.newAccess = access;
-      this.onaccess?.(access);
+      if (message.type !== 'capabilities') return;
+      this.capabilities = message as Capabilities;
+      const access = this.capabilities.extensions?.access;
+      if (access) this.onaccess?.(access);
+      this.oncapabilities?.();
     });
   }
 
   /** What the PC lets this device do right now. */
   get access(): Access {
-    return this.newAccess ?? this.capabilities.extensions?.access ?? UNKNOWN_ACCESS;
+    return this.capabilities.extensions?.access ?? UNKNOWN_ACCESS;
   }
 
   /** Text message on the host's `control` DataChannel (e.g. gamepad rumble in PlayStream). */
@@ -276,7 +279,7 @@ export class ConsoleStream {
 
   /** Whether the stream's connection is up, as far as the browser says. */
   protected get connected(): boolean {
-    return this.pc !== null && this.pc.connectionState !== 'disconnected' && this.pc.connectionState !== 'failed';
+    return this.pc !== null && reaches(this.pc);
   }
 
   /** Non-`control` DataChannel offered by the host (e.g. `gamepad` in PlayStream). */

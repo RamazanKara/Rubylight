@@ -30,15 +30,22 @@
   const editing = $derived(match('/library/new') ? 'new' : (match('/library/:uuid')?.uuid ?? null));
 
 
-  async function load() {
+  async function load() { await reload(); }
+
+  async function reload(keepEditor?: string) {
     // A slow reload must not put an older list back.
     const id = ++latestLoad;
     try {
       const library = await api.apps.list();
       if (id !== latestLoad) return;
+      // Deleted between a save conflict and this read. Publishing the list would unmount the
+      // editor and lose its unsaved draft. The next Save can offer to add the game again.
+      const kept = keepEditor ? library.apps?.find(app => app.uuid === keepEditor) : undefined;
+      if (keepEditor && !kept) return;
       apps = library.apps ?? [];
       removed = library['launcher-dismissed'] ?? [];
       loadError = '';
+      return kept?.revision;
     } catch (error) {
       if (id === latestLoad) loadError = reason(error);
     }
@@ -161,6 +168,7 @@
     {:else if current}
       <AppEditor
         app={current}
+        onconflict={reload}
         {position}
         {status}
         {reordering}

@@ -1432,6 +1432,7 @@
     "close_game": "Játék bezárása",
     "run": "Futtatás",
     "next_stream": "Érvényes a következő streamből",
+    "next_game_start": "A játék következő indításától",
     "confirm": "Erősítéshez nyomja meg újra 5 másodpercen belül",
     "working": "Működik...",
     "failed": "Sikertelen: ",

@@ -536,6 +536,71 @@ fn a_streamed_frame_lost_in_its_first_block_stops_and_is_not_stamped() {
     });
     assert_eq!(recorded, [(1, 0, 0)]);
 }
+
+/// The socket refuses two keyframes at their first batch, as while the network comes up, and may
+/// then take the one that replaces them.
+#[test]
+fn a_keyframe_that_never_left_counts_neither_as_sent_nor_as_the_first_picture() {
+    for replaced in [false, true] {
+        let fixture = crate::state::test_support::Fixture::new();
+        let session = fixture.session(
+            fixture.client(0),
+            butterpollo_session::session::Role::Stream,
+        );
+        let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = receiver.local_addr().unwrap();
+        let send = |pictures: usize, loss: Option<&str>| {
+            let now = Instant::now();
+            let mut sender =
+                Sender::packetizer(session.clone(), now, handoff(packetizer(None)), false).unwrap();
+            let shared = sender.slot.clone();
+            let socket = Arc::new(ReplySocket::bind("127.0.0.1:0").unwrap());
+            let s = session.clone();
+            let config = fixture.host.config.read().unwrap().clone();
+            let host = fixture.host.clone();
+            let loss = loss.and_then(butterpollo_media_policy::stream_policy::SendDrop::parse);
+            sender.transport = Some(thread::spawn(move || {
+                let result = transport::run_with(
+                    &shared,
+                    socket,
+                    s,
+                    config,
+                    host,
+                    now,
+                    Instant::now(),
+                    Default::default(),
+                    loss,
+                    None,
+                    Default::default(),
+                );
+                shared.finish(result);
+            }));
+            for _ in 0..pictures {
+                // 300 KB, so two FEC blocks.
+                sender
+                    .submit(vec![frame(1)], addr, Duration::ZERO, &mut Claims::default())
+                    .unwrap();
+                sender.next_wire_frame().unwrap();
+            }
+        };
+        send(2, Some("100:5"));
+        let stats = &session.stats;
+        assert_eq!(stats.frames.load(Ordering::Relaxed), 0);
+        assert_eq!(stats.frames_abandoned.load(Ordering::Relaxed), 2);
+        assert_eq!(stats.frames_lost_on_send.load(Ordering::Relaxed), 2);
+        assert_eq!(stats.bytes.load(Ordering::Relaxed), 0);
+        assert_eq!(session.info()["performance"]["sample_frames"], 0);
+        if replaced {
+            send(1, None);
+            assert_eq!(stats.frames.load(Ordering::Relaxed), 1);
+            assert!(stats.bytes.load(Ordering::Relaxed) > 300_000);
+            assert_eq!(session.info()["performance"]["sample_frames"], 1);
+        }
+        // The launch's one timing line is written with the first picture that left.
+        assert_eq!(session.launch.timeline.finish().is_none(), replaced);
+    }
+}
+
 /// The paced sender with a test Wi-Fi stall given directly: it takes each
 /// frame during the stall at once, so the backlog empties and claims carry
 /// on, and the frames reach the client in order only once the stall is over.

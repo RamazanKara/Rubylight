@@ -33,6 +33,7 @@ pub(super) enum Source {
         /// Of the first picture. The stream follows a mode change by itself; the host does not.
         size: Option<(u32, u32)>,
         still: Option<desktop::game_mode::Still>,
+        curtain: Option<gamescope::Curtain>,
     },
 }
 pub(super) enum Frame {
@@ -75,6 +76,7 @@ impl Source {
                 capture,
                 share: options.dmabuf.as_ref().map(|_| Share::Linear),
                 size: Some((game.width, game.height)),
+                curtain: (game.stage.clone().map(gamescope::Curtain::new)).transpose()?,
                 game: Some(game),
                 still: None,
             });
@@ -101,6 +103,7 @@ impl Source {
                 size: None,
                 game: None,
                 still: Some(desktop::game_mode::Still::watch()?),
+                curtain: None,
             });
         }
         if !desktop::is_wayland() && std::env::var_os("DISPLAY").is_some() {
@@ -198,6 +201,7 @@ impl Source {
                 share: share.filter(|_| options.dmabuf.is_some()),
                 size: None,
                 still: None,
+                curtain: None,
             }),
             Err(error @ cast::Error::Selection(_)) => Err(error.into()),
             Err(error) => Err(anyhow!(
@@ -228,11 +232,15 @@ impl Source {
                 size,
                 game,
                 still,
+                curtain,
                 ..
             } => match capture.next(deadline) {
                 Ok(Some(frame)) => {
                     if let Some(still) = still {
                         still.drawn();
+                    }
+                    if let Some(curtain) = curtain {
+                        curtain.drawn();
                     }
                     if game.as_ref().is_some_and(|game| !game.alive()) {
                         return Err(Error::OutputGone);
@@ -271,13 +279,6 @@ macro_rules! frame_value {
             Frame::X11($frame) => $value,
         }
     };
-    ($self:ident, $frame:ident => $value:expr, $x11:expr) => {
-        match $self {
-            Frame::Copy($frame) => $value,
-            Frame::Cast($frame) => $value,
-            Frame::X11(_) => $x11,
-        }
-    };
 }
 impl Frame {
     pub fn width(&self) -> u32 {
@@ -293,7 +294,7 @@ impl Frame {
         frame_value!(self, frame => frame.stride())
     }
     pub fn modifier(&self) -> u64 {
-        frame_value!(self, frame => frame.modifier(), 0)
+        frame_value!(self, frame => frame.modifier())
     }
     pub fn bytes(&self) -> Option<&[u8]> {
         frame_value!(self, frame => frame.bytes())
@@ -306,13 +307,13 @@ impl Frame {
         }
     }
     pub fn on_gpu(&self) -> bool {
-        frame_value!(self, frame => frame.dmabuf().is_some(), false)
+        frame_value!(self, frame => frame.dmabuf().is_some())
     }
     pub fn dmabuf(&self) -> Option<Vec<Plane>> {
         frame_value!(self, frame => frame.dmabuf().map(|planes| {
             planes
                 .map(|(fd, layout)| (fd.as_raw_fd(), layout.offset, layout.stride))
                 .collect()
-        }), None)
+        }))
     }
 }

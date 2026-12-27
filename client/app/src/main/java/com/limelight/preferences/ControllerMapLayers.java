@@ -244,9 +244,10 @@ public final class ControllerMapLayers {
         return context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
     }
 
+    /** An empty value is a reset game's, see {@link #store}. */
     private static JSONObject read(String stored) {
         try {
-            return stored == null ? new JSONObject() : new JSONObject(stored);
+            return stored == null || stored.isEmpty() ? new JSONObject() : new JSONObject(stored);
         } catch (JSONException e) {
             LimeLog.warning("Controller remaps could not be read: " + e.getMessage());
             return new JSONObject();
@@ -294,10 +295,13 @@ public final class ControllerMapLayers {
     }
 
     private static void store(Context context, Scope scope, JSONObject models) {
-        SharedPreferences.Editor editor = prefs(context).edit();
+        SharedPreferences prefs = prefs(context);
+        SharedPreferences.Editor editor = prefs.edit();
         for (String key : scope.keys()) {
-            if (models.length() == 0) editor.remove(key);
-            else editor.putString(key, models.toString());
+            // As in AppStreamSettings#save: an old ID's entry may stay, and the empty UUID entry says the game was reset.
+            if (models.length() != 0) editor.putString(key, models.toString());
+            else if (key.startsWith(scope.pcUuid + "/uuid:") && prefs.contains(key)) editor.putString(key, "");
+            else editor.remove(key);
         }
         editor.apply();
         ClientBackupManager.scheduleAutoSyncIfEnabled(context);

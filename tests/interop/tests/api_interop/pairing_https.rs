@@ -611,7 +611,7 @@ fn paired_probes_authenticate_udp_packets_and_transfer_the_advertised_bytes() {
     );
     assert!(result.measured());
     let info = nightjar_core::http::ServerInfo::parse("<root status_code=\"200\"><uniqueid>probe-host</uniqueid><state>SERVER_FREE</state><PairStatus>1</PairStatus><PyroWaveBandwidthProbeBytes>33554432</PyroWaveBandwidthProbeBytes></root>", host.http_port).unwrap();
-    let mbps = client.probe_bandwidth(&info).unwrap();
+    let mbps = client.probe_bandwidth(&info).unwrap().mbps;
     assert!(mbps.is_finite() && mbps > 0.0);
     // Every codec's probe: a body the host cut short still measures, and only a host that offers it is asked.
     assert!(matches!(

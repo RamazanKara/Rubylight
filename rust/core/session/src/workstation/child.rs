@@ -124,6 +124,10 @@ pub trait ChildWorker {
     fn hung(&self) -> bool {
         false
     }
+    /// Its process has exited for certain.
+    fn gone(&self, _session: &ProviderSession) -> bool {
+        false
+    }
     fn shutdown(&mut self, generation: u64) -> Result<(), ProviderError>;
     /// Clear persistent ownership only after the desktop acknowledges End.
     fn desktop_ended(&mut self, _generation: u64) -> Result<(), ProviderError> {
@@ -333,6 +337,10 @@ impl<D: ChildDesktop, W: ChildWorker> WorkstationProvider for ChildProvider<D, W
     fn observe(&mut self, session: &ProviderSession) -> Result<IsolationEvidence, ProviderError> {
         self.checked_observed(session, |_, _| Ok(()))
             .map(|(_, evidence)| evidence)
+    }
+
+    fn gone(&mut self, session: &ProviderSession) -> bool {
+        self.worker.gone(session)
     }
 
     fn first_frame(

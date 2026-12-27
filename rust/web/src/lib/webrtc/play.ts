@@ -42,27 +42,29 @@ export function parseCredentials(text: string | null): Credentials | null {
   return null;
 }
 
+// `localStorage` itself throws where site data is blocked, so it is only read inside the `try`.
+
 /** The browser's saved credentials; null when there are none or site data is blocked. */
-export function loadCredentials(storage: Pick<Storage, 'getItem'> = localStorage): Credentials | null {
+export function loadCredentials(storage?: Pick<Storage, 'getItem'>): Credentials | null {
   try {
-    return parseCredentials(storage.getItem(CREDENTIALS_KEY));
+    return parseCredentials((storage ?? localStorage).getItem(CREDENTIALS_KEY));
   } catch {
     return null;
   }
 }
 
 /** Throws when the browser keeps no site data: it would have to pair on every visit. */
-export function saveCredentials(credentials: Credentials, storage: Pick<Storage, 'setItem'> = localStorage) {
+export function saveCredentials(credentials: Credentials, storage?: Pick<Storage, 'setItem'>) {
   try {
-    storage.setItem(CREDENTIALS_KEY, JSON.stringify(credentials));
+    (storage ?? localStorage).setItem(CREDENTIALS_KEY, JSON.stringify(credentials));
   } catch (error) {
     throw new SignallingError(`This browser does not keep site data, so it has to pair again next time (${String(error)}).`);
   }
 }
 
-export function forgetCredentials(storage: Pick<Storage, 'removeItem'> = localStorage) {
+export function forgetCredentials(storage?: Pick<Storage, 'removeItem'>) {
   try {
-    storage.removeItem(CREDENTIALS_KEY);
+    (storage ?? localStorage).removeItem(CREDENTIALS_KEY);
   } catch {
     // Nothing was kept.
   }

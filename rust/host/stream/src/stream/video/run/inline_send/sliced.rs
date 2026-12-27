@@ -273,13 +273,9 @@ impl InlineSender {
         }
         let latency = micros(frame.latency.unwrap_or(call_latency));
         ctx.s.stats.latency_us.store(latency, Ordering::Relaxed);
-        if ctx.s.stats.frames.fetch_add(1, Ordering::Relaxed) == 0 {
-            crate::stream::first_picture::sent(ctx.s);
-        }
         let packet_bytes =
             self.packetizer.packet_size + 16 + if self.packetizer.key.is_some() { 32 } else { 0 };
-        let (frame_bytes, wire_bytes) =
-            super::attempted_wire_bytes(sent.packets, packet_bytes, peer);
+        let (_, wire_bytes) = super::attempted_wire_bytes(sent.packets, packet_bytes, peer);
         let finished = Instant::now();
         crate::video_send::recovery::report(
             ctx.s,
@@ -301,17 +297,21 @@ impl InlineSender {
         );
         {
             let mut performance = ctx.s.stats.performance.lock().unwrap();
-            performance.record_timing(
-                finished,
-                butterpollo_media_policy::performance::Timing {
-                    period: ctx.stream_period,
-                    encode: latency,
-                    host: processing,
-                    age,
-                    sent: micros(finished.saturating_duration_since(claimed)),
-                },
-                frame_bytes,
-            );
+            if unrecoverable {
+                performance.record_given_up(sent.bytes as u64);
+            } else {
+                performance.record_timing(
+                    finished,
+                    butterpollo_media_policy::performance::Timing {
+                        period: ctx.stream_period,
+                        encode: latency,
+                        host: processing,
+                        age,
+                        sent: micros(finished.saturating_duration_since(claimed)),
+                    },
+                    sent.bytes as u64,
+                );
+            }
             if let Some(claim) = claim.filter(|_| !unrecoverable) {
                 let stamps = slices::stamps(
                     &claim,

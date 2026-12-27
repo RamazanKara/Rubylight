@@ -163,6 +163,29 @@ pub(super) fn driver_warnings(h: &Shared) {
         }
     }
 }
+/// The host warning for drivers that work only once Windows has restarted.
+pub const RESTART_WINDOWS: &str = "windows_restart";
+/// What the console says until Windows has restarted, if setup's drivers need that.
+pub(super) fn restart_text() -> Option<String> {
+    #[cfg(windows)]
+    let version = butterpollo_win_io::service::restart_pending();
+    #[cfg(not(windows))]
+    let version: Option<String> = None;
+    version.as_deref().map(restart_warning)
+}
+/// The version makes a dismissed warning news again when a later one asks.
+pub(super) fn restart_warning(version: &str) -> String {
+    format!(
+        "Restart Windows to finish setting up the drivers of Rubylight {version}. Until then, the virtual display or controllers may not work."
+    )
+}
+/// Raises [`RESTART_WINDOWS`] with `text`, or takes it back.
+pub(super) fn tell_restart(h: &Shared, text: Option<String>) {
+    match text {
+        Some(text) => h.warnings.set(RESTART_WINDOWS, text),
+        None => h.warnings.clear(RESTART_WINDOWS),
+    }
+}
 /// What it means that `driver` stayed behind, and what to do. The installer is named by its
 /// version: who updates in the console has only the one first downloaded, which refuses.
 fn driver_warning(driver: &str, older_works: bool, version: &str) -> Option<String> {

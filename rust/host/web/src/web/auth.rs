@@ -9,7 +9,7 @@ use axum::{
 use base64::Engine;
 use butterpollo_crypto::{auth, crypto};
 use butterpollo_session::state::Credentials;
-use butterpollo_stream::{state::Shared, tls::Connection, web_sessions};
+use butterpollo_stream::{network, state::Shared, tls::Connection, web_sessions};
 use cache::SIGN_INS;
 #[cfg(test)]
 pub(super) use cache::SignIns;
@@ -430,12 +430,16 @@ fn valid_host_authority(raw: &str) -> Option<axum::http::uri::Authority> {
     Some(authority)
 }
 
-fn local_host_allowed(host: &str, pc_name: Option<&str>) -> bool {
-    let bare = host
-        .trim_start_matches('[')
+/// A `Host` without its brackets and closing dot, in lower case.
+fn bare_host(host: &str) -> String {
+    host.trim_start_matches('[')
         .trim_end_matches(']')
         .trim_end_matches('.')
-        .to_ascii_lowercase();
+        .to_ascii_lowercase()
+}
+
+fn local_host_allowed(host: &str, pc_name: Option<&str>) -> bool {
+    let bare = bare_host(host);
     if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
         // IP literals cannot be DNS-rebound; allow loopback, private LAN, link-local,
         // and RFC 6598 CGNAT (100.64.0.0/10, e.g. Tailscale/overlay VPNs).
@@ -457,6 +461,44 @@ fn local_host_allowed(host: &str, pc_name: Option<&str>) -> bool {
         let name = name.trim_end_matches('.').to_ascii_lowercase();
         !name.is_empty() && (bare == name || bare.strip_suffix(".local") == Some(name.as_str()))
     })
+}
+
+/// What routers and local DNS servers put behind a PC's name. No website can have a name under
+/// these and point it at this PC: fritz.box belongs to the router's maker, the others are no
+/// public domains.
+const HOME_DOMAINS: &[&str] = &[
+    "fritz.box",
+    "home.arpa",
+    "lan",
+    "home",
+    "internal",
+    "localdomain",
+];
+
+/// Whether `host` is this PC under a name or address that counts only for a browser at home
+/// ([`network::peer_at_home`]): `pc_name` with one of [`HOME_DOMAINS`] or a tailnet's name behind
+/// it and nothing in front, or `local`, the global IPv6 address the browser reached.
+fn home_host(host: &str, pc_name: Option<&str>, local: std::net::IpAddr) -> bool {
+    let bare = bare_host(host);
+    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+        let ip = ip.to_canonical();
+        return ip.is_ipv6() && ip == local.to_canonical();
+    }
+    let name = pc_name.map(bare_host).filter(|name| !name.is_empty());
+    let domain = name.and_then(|name| bare.strip_prefix(&name)?.strip_prefix('.'));
+    domain.is_some_and(|domain| {
+        HOME_DOMAINS.contains(&domain)
+            || domain
+                .strip_suffix(".ts.net")
+                .is_some_and(|tailnet| !tailnet.is_empty() && !tailnet.contains('.'))
+    })
+}
+
+/// Whether the browser itself connects from the home network or a VPN. One on this PC over
+/// loopback may be a reverse proxy or a tunnel, for a browser anywhere.
+fn browser_at_home(connection: &Connection) -> bool {
+    !connection.peer.ip().to_canonical().is_loopback()
+        && network::peer_at_home(connection.peer, connection.local)
 }
 
 fn host_authority_matches_origin(
@@ -495,11 +537,52 @@ fn configured_origin_allowed(h: &Shared, origin: &str) -> bool {
         .any(|allowed| allowed == origin)
 }
 
-/// Whether `origin` is the console's own (`https://` and a valid local `Host` authority)
-/// or one of `csrf_allowed_origins`. Rejects untrusted `Host` names to block DNS rebinding.
-pub(super) fn origin_allowed(h: &Shared, headers: &HeaderMap, origin: &str) -> bool {
+/// Whether `origin` is the console's own (`https://` and a valid local `Host` authority, for a
+/// browser at home also a [`home_host`]) or one of `csrf_allowed_origins`. Rejects untrusted
+/// `Host` names to block DNS rebinding.
+pub(super) fn origin_allowed(
+    h: &Shared,
+    connection: Option<&Connection>,
+    headers: &HeaderMap,
+    origin: &str,
+) -> bool {
     let pc_name = butterpollo_win_io::net::host_name();
-    origin_matches_host(headers, origin, pc_name.as_deref()) || configured_origin_allowed(h, origin)
+    let pc_name = pc_name.as_deref();
+    origin_matches_host(headers, origin, pc_name)
+        || connection.is_some_and(|connection| {
+            host_authority_matches_origin(headers, origin).is_some_and(|authority| {
+                home_host(authority.host(), pc_name, connection.local.ip())
+            }) && browser_at_home(connection)
+        })
+        || configured_origin_allowed(h, origin)
+}
+
+/// The refusal of a request [`origin_allowed`] turned away. A browser at home that opened the
+/// console itself, under a name this PC doesn't know, learns the address that works.
+pub(super) fn origin_refused(
+    connection: Option<&Connection>,
+    headers: &HeaderMap,
+    origin: &str,
+) -> Response {
+    let address = connection
+        .filter(|_| host_authority_matches_origin(headers, origin).is_some())
+        .filter(|connection| browser_at_home(connection))
+        .map(|connection| {
+            (
+                connection.local.ip().to_canonical(),
+                connection.local.port(),
+            )
+        });
+    match address {
+        Some((ip, port)) => error(
+            StatusCode::FORBIDDEN,
+            &format!(
+                "This PC doesn't know the address this page was opened at. Open https://{}:{port} instead, or add this page's address under Trusted web origins in Settings.",
+                network::url_host(&ip)
+            ),
+        ),
+        None => error(StatusCode::FORBIDDEN, "request origin is not allowed"),
+    }
 }
 
 /// Whether `origin` matches the single validated HTTPS `Host` authority for public guest links
@@ -1189,6 +1272,45 @@ mod tests {
             );
         }
 
+        // A router's or a tailnet's name for this PC, and the IPv6 address the browser reached:
+        // for a browser at home, and with nothing in front of the PC's name.
+        let local = "2001:db8::5".parse().unwrap();
+        for (host, home) in [
+            ("gaming-pc.fritz.box", true),
+            ("GAMING-PC.fritz.box.", true),
+            ("gaming-pc.home.arpa", true),
+            ("gaming-pc.lan", true),
+            ("gaming-pc.home", true),
+            ("gaming-pc.internal", true),
+            ("gaming-pc.localdomain", true),
+            ("gaming-pc.tail1234.ts.net", true),
+            ("[2001:db8::5]", true),
+            ("[2001:db8::6]", false),
+            ("8.8.8.8", false),
+            ("[::ffff:8.8.8.8]", false),
+            ("gaming-pc", false),
+            ("gaming-pc.", false),
+            ("gaming-pc.example", false),
+            ("gaming-pc.fritz.box.example", false),
+            ("gaming-pc.lan.example", false),
+            ("evil.gaming-pc.lan", false),
+            ("evilgaming-pc.lan", false),
+            ("gaming-pc2.lan", false),
+            ("gaming-pc.evil.lan", false),
+            ("fritz.box", false),
+            ("lan", false),
+            ("gaming-pc.ts.net", false),
+            ("gaming-pc..ts.net", false),
+            ("gaming-pc.evil.tail1234.ts.net", false),
+            ("gaming-pc.tail1234.ts.net.example", false),
+        ] {
+            assert_eq!(home_host(host, Some("GAMING-PC"), local), home, "{host}");
+        }
+        for no_name in [None, Some(""), Some(".")] {
+            assert!(!home_host(".lan", no_name, local));
+            assert!(!home_host("lan", no_name, local));
+        }
+
         // Multiple Host headers are rejected as ambiguous.
         let mut dup = headers_with("127.0.0.1:47990");
         dup.append(header::HOST, "evil.example:47990".parse().unwrap());
@@ -1206,11 +1328,13 @@ mod tests {
         .unwrap();
         assert!(origin_allowed(
             &f.host,
+            None,
             &headers_with("console.example"),
             "https://console.example"
         ));
         assert!(!origin_allowed(
             &f.host,
+            None,
             &headers_with("evil.example"),
             "https://evil.example"
         ));

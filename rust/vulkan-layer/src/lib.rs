@@ -85,7 +85,7 @@ impl Default for Format2 {
         }
     }
 }
-const IMAGE_COMPRESSION_PROPERTIES_EXT: u32 = 1000338003;
+const IMAGE_COMPRESSION_PROPERTIES_EXT: u32 = 1000338004;
 #[repr(C)]
 struct VulkanHeader {
     kind: u32,

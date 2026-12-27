@@ -270,9 +270,7 @@ public class WorkFileStoreTest {
         @Override public android.os.ParcelFileDescriptor openFile(Uri uri, String mode)
                 throws java.io.FileNotFoundException {
             return android.os.ParcelFileDescriptor.open(destination,
-                    android.os.ParcelFileDescriptor.MODE_READ_WRITE
-                            | android.os.ParcelFileDescriptor.MODE_CREATE
-                            | android.os.ParcelFileDescriptor.MODE_TRUNCATE);
+                    android.os.ParcelFileDescriptor.parseMode(mode));
         }
     }
 
@@ -308,6 +306,12 @@ public class WorkFileStoreTest {
         byte[] actual = java.nio.file.Files.readAllBytes(dest.toPath());
         assertEquals(new String(payload, StandardCharsets.UTF_8),
                 new String(actual, StandardCharsets.UTF_8));
+
+        // A complete, verified save replaces the chosen document.
+        byte[] previous = {1, 2, 3};
+        java.nio.file.Files.write(dest.toPath(), previous);
+        assertTrue(WorkFileStore.publishDownload(app, staged, verifiedUri, payload.length));
+        org.junit.Assert.assertArrayEquals(payload, java.nio.file.Files.readAllBytes(dest.toPath()));
 
         // Mismatched expected size fails closed even on a verified provider.
         android.os.ParcelFileDescriptor badSizePfd = android.os.ParcelFileDescriptor.open(

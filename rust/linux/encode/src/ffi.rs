@@ -179,6 +179,8 @@ unsafe extern "C" {
         error: *mut c_char,
         room: usize,
     ) -> c_int;
+    #[cfg(test)]
+    pub fn rl_av_close_codec(e: *mut Av);
     pub fn rl_av_bitrate(
         e: *mut Av,
         kbps: i32,
@@ -192,6 +194,7 @@ unsafe extern "C" {
         bgr0: *const u8,
         width: c_int,
         height: c_int,
+        view: *const View,
         out: *mut u8,
         length: usize,
         times: c_int,

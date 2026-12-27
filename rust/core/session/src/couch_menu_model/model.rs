@@ -92,6 +92,8 @@ strings! {
     run,
     /// "Applies from the next stream"
     next_stream,
+    /// "Applies at the next game start"
+    next_game_start,
     /// "Press again within 5 s to confirm"
     confirm,
     /// "Working..."
@@ -139,6 +141,7 @@ fn fallback_for(key: &str) -> &'static str {
         "close_game" => "Quit game",
         "run" => "Run",
         "next_stream" => "Applies from the next stream",
+        "next_game_start" => "Applies at the next game start",
         "confirm" => "Press again within 5 s to confirm",
         "working" => "Working...",
         "failed" => "Failed: ",
@@ -186,6 +189,8 @@ pub enum Applies {
     Live,
     /// The row carries an "Applies from the next stream" note.
     NextStream,
+    /// The row carries an "Applies at the next game start" note.
+    NextGameStart,
 }
 
 /// What a value row shows and how Left, Right and Accept change it.

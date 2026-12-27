@@ -307,7 +307,8 @@ pub fn begin_for(h: &Shared, launch: &crate::state::Launch, resume: bool) {
         &launch.id,
         &launch.client.uuid,
         generation,
-        resume || !waits,
+        // A private game's windows are no windows of the desktop: nothing here would see them.
+        resume || !waits || crate::gamescope::held(launch),
         display,
     );
 }

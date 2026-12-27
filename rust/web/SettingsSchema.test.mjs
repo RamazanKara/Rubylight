@@ -38,6 +38,14 @@ test('Linux keeps shared encoder IDs and window matching, with a private close d
   assert.equal(linux.has('capture_window_frame'), false);
 });
 
+test('Linux offers static HDR controls without promising dynamic metadata', async () => {
+  const { linuxSettings } = await server.ssrLoadModule('/src/lib/schema/linux.ts');
+  const keys = new Set(linuxSettings(parts).map(setting => setting.key));
+  assert.equal(keys.has('hdr_dynamic_metadata'), false);
+  assert.ok(keys.has('hdr_peak_brightness') && keys.has('hdr_sdr_tone_map'));
+  assert.ok(own.has('hdr_dynamic_metadata'));
+});
+
 test('AMF frame caps distinguish automatic, driver default and saved fixed limits', () => {
   const setting = settings.get('amd_max_frame_size');
   assert.equal(setting.default, 'auto');
@@ -218,6 +226,16 @@ test('a saved alias is written back only when the edit means something else', ()
   assert.deepEqual(computeChanges(settings, { encoder: 'amf' }, { encoder: 'amdvce' }), {});
   assert.deepEqual(computeChanges(settings, { encoder: 'nvenc' }, { encoder: 'amdvce' }), { encoder: 'nvenc' });
   assert.deepEqual(computeChanges(settings, { encoder: null }, { encoder: 'amdvce' }), { encoder: null });
+  // Undone while a save has it on its way: once that is stored, going back is still to be saved.
+  const undone = (stored, sending) => {
+    const edits = { encoder: 'nvenc' };
+    values.undoEdit(edits, 'encoder', stored, sending);
+    return [computeChanges(settings, edits, stored), computeChanges(settings, edits, { ...stored, ...sending })];
+  };
+  assert.deepEqual(undone({ encoder: 'amdvce' }, null), [{}, {}]);
+  assert.deepEqual(undone({ encoder: 'amdvce' }, { encoder: 'nvenc' }), [{}, { encoder: 'amdvce' }]);
+  assert.deepEqual(undone({}, { encoder: 'nvenc' }), [{}, { encoder: null }]);
+  assert.deepEqual(undone({ encoder: 'amdvce' }, { capture: 'wgc' }), [{}, {}], 'the save carries something else');
   assert.equal(differsFromDefault(settings.get('encoder'), {}, { encoder: 'amdvce' }), true);
   const vbaq = settings.get('amd_vbaq');
   // Choosing the option the alias already means sends nothing.
@@ -571,6 +589,8 @@ test('integer tuning steps reject fractions without forcing multiples of the arr
     const setting = settings.get(key);
     assert.equal(numberError(setting, '501.5'), 'Enter a whole number.', key);
     assert.equal(numberError(setting, '501'), '', key);
+    assert.equal(numberError(setting, '2592000000'), '', key);
+    assert.notEqual(numberError(setting, '2592000001'), '', key);
   }
   for (const [key, value] of [
     ['key_repeat_frequency', '24.9'],

@@ -133,7 +133,7 @@ impl CursorPolicyCache {
         // Trackpad mode (`client_cursor == false`) must keep the OS cursor composited in WGC
         // even if `wgc_cursor_capture = false`, unless Nucleus explicitly owns cursor hiding.
         let wgc_cursor_capture =
-            (!self.client_cursor_active && self.nucleus_is_none) || self.config_wgc_cursor_capture;
+            self.nucleus_is_none && (!self.client_cursor_active || self.config_wgc_cursor_capture);
         CursorPolicy {
             idd_hardware_cursor,
             wgc_cursor_capture,
@@ -242,7 +242,6 @@ pub(super) fn encode_frame(
     active: &mut Encoder,
     stream: &mut butterpollo_media_policy::rtsp::Negotiated,
     resolution_cap: Option<(u32, u32)>,
-    switching: &mut Option<(butterpollo_media_policy::reconfigure::Mode, Instant)>,
     rebuild_encoder: &mut bool,
     applied_luminance: &mut Option<(f32, f32)>,
     metadata_due: &mut Instant,
@@ -717,7 +716,7 @@ pub(super) fn encode_frame(
             // The first frame at a size the client asked for failed:
             // go back to the mode the stream had, as when the encoder
             // cannot be created at it.
-            if let Some((from, _)) = switching.take() {
+            if rebuilt && let Some(from) = recovery.switch_refused() {
                 rollback_mode_switch(
                     thread,
                     c,
@@ -741,6 +740,7 @@ pub(super) fn encode_frame(
             }
             s.launch.warnings.set("encoder_recovery", format!("Encoding failed ({error:#}); recreating the same encoder while the picture freezes. Lower game GPU load or update the graphics driver if this repeats."));
             active.log_stall();
+            recovery.stopped(error);
             *rebuild_encoder = true;
             Ok(EncodeStep::Continue)
         }
@@ -1119,6 +1119,13 @@ mod tests {
         );
         assert_eq!(cache.refresh(&session, &config, 0), None);
 
+        for client in [false, true] {
+            cache.nucleus_is_none = false;
+            cache.client_cursor_active = client;
+            cache.config_wgc_cursor_capture = true;
+            assert!(!cache.desired().wgc_cursor_capture);
+        }
+        let mut cache = CursorPolicyCache::new(&session, &config, 0);
         // Live client-cursor state changes the desired WGC compositing policy.
         let enable = CursorShapeRequest {
             enabled: true,

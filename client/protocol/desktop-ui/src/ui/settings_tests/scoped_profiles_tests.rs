@@ -286,6 +286,48 @@ fn with_profiles(width: f32) -> (Frames, u64, u64) {
 }
 
 #[test]
+fn tv_profiles_offer_manual_selection_without_network_rules() {
+    let (mut f, _, _) = with_profiles(1280.0);
+    f.l.tv = true;
+    f.settle();
+    assert!(shows(&f, "Active profile"));
+    assert!(!shows(&f, "Network choices"));
+    assert!(!shows(&f, "Mobile data bitrate limit"));
+    f.l.go(Screen::Settings);
+    f.settle();
+    f.l.settings_view.query = "Home Wi-Fi".into();
+    f.settle();
+    assert_eq!(f.l.settings_view.query, "Home Wi-Fi");
+    assert!(!shows(&f, "Manage profiles"));
+}
+
+#[test]
+fn home_wifi_rules_need_a_platform_that_reports_wifi_names() {
+    let (mut f, desk, travel) = with_profiles(1280.0);
+    f.l.profiles.automatic = true;
+    f.l.profiles.home = Some(desk);
+    f.l.network.ssid = None;
+    f.l.ssid_supported = true;
+    f.settle();
+    assert!(shows(&f, "Home Wi-Fi"));
+    f.l.ssid_supported = false;
+    for ios in [false, true] {
+        f.l.ios = ios;
+        f.settle();
+        assert!(!shows(&f, "Home Wi-Fi"));
+        assert!(shows(&f, "Other Wi-Fi"));
+        assert_eq!(f.l.profiles.home, Some(desk));
+        assert_eq!(f.l.active_profile().unwrap().id, travel);
+        if ios {
+            assert!(shows(
+                &f,
+                "Wi-Fi name unavailable; using the other Wi-Fi profile."
+            ));
+        }
+    }
+}
+
+#[test]
 fn profiles_surface_the_effective_choice_and_keep_inactive_rules() {
     for width in [1280.0, 420.0] {
         let (mut f, desk, travel) = with_profiles(width);

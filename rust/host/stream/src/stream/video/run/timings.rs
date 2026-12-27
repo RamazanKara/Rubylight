@@ -1,6 +1,7 @@
 //! What the video session loop counts for the 5-second timings, its stutter totals and pacing
 //! claim traces. [`report`] judges and logs them on a thread of its own.
 
+mod refresh;
 mod report;
 
 use super::super::*;
@@ -22,6 +23,7 @@ pub(super) struct TimingsWindow {
     drawing: butterpollo_media_policy::drawing_wait::DrawingWait,
     /// What RTX HDR or RTX Video costs the pictures, inside the encoding time.
     pub(super) enhancement: EnhancementCost,
+    refresh: refresh::Refresh,
     timings_logged: bool,
     reports: Reports,
 }
@@ -43,6 +45,7 @@ impl TimingsWindow {
             cursor_only_claims: 0,
             wgc_stamp_ages: Vec::new(),
             drawing: Default::default(),
+            refresh: Default::default(),
             enhancement: Default::default(),
             // The 5 s timing summary is an information log, kept on by
             // default: a user's ordinary log must show where a stream
@@ -192,6 +195,13 @@ impl TimingsWindow {
         window
     }
 
+    pub(super) fn source_picture(&mut self, image: &GpuImage, hz: Option<u32>) {
+        if self.timings_logged && image.desktop_updated {
+            self.refresh
+                .observe(image.wgc_stamp.unwrap_or(image.captured), hz);
+        }
+    }
+
     pub(super) fn record_claim_age(
         &mut self,
         fresh: bool,
@@ -247,7 +257,6 @@ impl TimingsWindow {
         from: butterpollo_media_policy::reconfigure::Mode,
         started: Instant,
         stream: &butterpollo_media_policy::rtsp::Negotiated,
-        image: &GpuImage,
     ) {
         // The new size or rate has its own usual path; the old one
         // would report its first slower windows as a stutter. The
@@ -269,8 +278,6 @@ impl TimingsWindow {
             from = %from,
             to = %butterpollo_media_policy::reconfigure::Mode::of(stream),
             switch_ms = started.elapsed().as_millis() as u64,
-            source_width = image.width,
-            source_height = image.height,
             "reconfigure"
         );
     }
@@ -361,6 +368,9 @@ pub(super) fn emit_claim_trace(
 impl Drop for TimingsWindow {
     fn drop(&mut self) {
         self.flush_stutter();
+        if self.timings_logged {
+            self.refresh.report();
+        }
     }
 }
 

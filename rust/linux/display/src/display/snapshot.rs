@@ -4,7 +4,10 @@ use anyhow::{Context, Result, ensure};
 use butterpollo_media_policy::topology::Node;
 use rubylight_linux_desktop::{Change, Mode};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -83,24 +86,35 @@ impl Snapshot {
     /// Goes back to this layout; the displays of `excluded` stay as they are, and a display that
     /// has come since stays on to the right.
     pub fn restore_excluding(&self, excluded: &[String]) -> Result<()> {
-        ensure!(self.version == 1, "unsupported display snapshot version");
+        self.go_back(excluded, &BTreeSet::new())
+    }
+    /// Goes back to this layout, with the displays of `off` off, which a stream switched on.
+    pub(crate) fn restore_without(&self, off: &BTreeSet<String>) -> Result<()> {
+        self.go_back(&[], off)
+    }
+    /// What becomes of `all` connected displays; empty when none of this layout is among them.
+    pub(crate) fn plan(
+        &self,
+        all: Vec<Node>,
+        excluded: &[String],
+        off: &BTreeSet<String>,
+    ) -> Vec<Node> {
         let keep = |id: &str| excluded.iter().any(|e| id.eq_ignore_ascii_case(e));
-        let all = Topology::query_all()?.nodes()?;
         let mut nodes: Vec<Node> = self
             .nodes
             .iter()
-            .filter(|node| !keep(&node.device_id))
+            .filter(|node| !keep(&node.device_id) && !off.contains(&node.device_id))
             .filter(|node| all.iter().any(|n| n.device_id == node.device_id))
             .cloned()
             .collect();
         if !nodes.iter().any(|node| node.active) {
-            tracing::warn!("no display of the saved layout is connected; nothing to restore");
-            return Ok(());
+            return vec![];
         }
         for mut node in all {
             if nodes.iter().any(|n| n.device_id == node.device_id) {
                 continue;
             }
+            node.active &= !off.contains(&node.device_id);
             if node.active {
                 let right = nodes
                     .iter()
@@ -112,10 +126,19 @@ impl Snapshot {
             }
             nodes.push(node);
         }
+        nodes
+    }
+    fn go_back(&self, excluded: &[String], off: &BTreeSet<String>) -> Result<()> {
+        ensure!(self.version == 1, "unsupported display snapshot version");
+        let nodes = self.plan(Topology::query_all()?.nodes()?, excluded, off);
+        if nodes.is_empty() {
+            tracing::warn!("no display of the saved layout is connected; nothing to restore");
+            return Ok(());
+        }
         let settings = self
             .modes
             .iter()
-            .filter(|(id, _)| !keep(id))
+            .filter(|(id, _)| !excluded.iter().any(|e| id.eq_ignore_ascii_case(e)))
             .map(|(id, (width, height, refresh_mhz))| {
                 let change = Change {
                     mode: Some(Mode {

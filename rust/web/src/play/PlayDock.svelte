@@ -36,6 +36,7 @@
     canPointerLock = false,
     trackpad = false,
     screenPad = false,
+    sharper = false,
     nintendoLayout = false,
     dropped = '',
     source,
@@ -52,6 +53,7 @@
     onpointerlock,
     ontrackpad,
     onscreenpad,
+    onsharper,
     onnintendo,
     onmute,
     onstats,
@@ -100,6 +102,8 @@
     trackpad?: boolean;
     /** Whether the on-screen controls show. */
     screenPad?: boolean;
+    /** Whether the picture is enlarged and sharpened with WebGPU. */
+    sharper?: boolean;
     /** Whether Nintendo pads go by the letters on their buttons. */
     nintendoLayout?: boolean;
     /** Which controls the PC does not take from this device; empty when it takes all. */
@@ -120,6 +124,8 @@
     onpointerlock?: () => void;
     ontrackpad?: () => void;
     onscreenpad?: () => void;
+    /** None where the browser cannot draw the picture with WebGPU. */
+    onsharper?: () => void;
     onnintendo?: () => void;
     onmute: () => void;
     onstats: () => void;
@@ -243,6 +249,7 @@
       {#if source === 'touch' && onscreenpad}{@render toggle('gamepad', 'On-screen controls', screenPad, onscreenpad)}{/if}
       {#if source === 'nintendo' && onnintendo}{@render toggle('gamepad', 'Nintendo button layout', nintendoLayout, onnintendo)}{/if}
       {@render toggle(muted ? 'mute' : 'sound', 'Sound', !muted, onmute)}
+      {#if onsharper}{@render toggle('image', 'Sharper picture', sharper, onsharper)}{/if}
       {@render toggle('stats', 'Stats', stats, onstats)}
       {#if ontype}
         <button class="control" data-nav onclick={ontype}>

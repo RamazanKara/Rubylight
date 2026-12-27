@@ -102,6 +102,7 @@
 
   async function quit() {
     const app = appName;
+    const launch = status?.launch;
     const ok = await confirm({
       title: `Quit ${app}?`,
       message: 'It closes on this PC and every stream ends. Unsaved progress may be lost.',
@@ -111,12 +112,12 @@
     if (!ok) return;
     quitting = true;
     try {
-      await api.apps.close();
-      onchange?.();
+      await api.apps.close(launch);
     } catch (failure) {
       failed('Quitting the game failed', failure);
     } finally {
       quitting = false;
+      onchange?.();
     }
   }
 </script>

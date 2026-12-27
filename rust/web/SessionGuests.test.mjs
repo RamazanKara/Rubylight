@@ -32,7 +32,7 @@ test('the card shows only with guests or joins waiting', () => {
   assert.equal(guests.shown(null), false);
   assert.equal(guests.shown(status()), false);
   assert.equal(guests.shown(status({ guests: [phone] })), true);
-  assert.equal(guests.shown(status({ waiting: [{ id: 3, name: 'Tablet', seconds_left: 40 }] })), true);
+  assert.equal(guests.shown(status({ waiting: [{ id: 3, name: 'Tablet', permission: 'view', seconds_left: 40 }] })), true);
 });
 
 test('a guest line says what it may do and who has the keyboard and mouse', () => {
@@ -62,7 +62,7 @@ test('the card lists waiting joins with Let in and Deny, and guests with Kick an
     props: {
       status: status({
         guests: [phone, { ...phone, id: 4, name: '<b>TV</b>', permission: 'view', streaming: false }],
-        waiting: [{ id: 3, name: 'Tablet', seconds_left: 40 }],
+        waiting: [{ id: 3, name: 'Tablet', permission: 'view', seconds_left: 40 }],
         keyboard_mouse: 2,
       }),
     },
@@ -71,6 +71,8 @@ test('the card lists waiting joins with Let in and Deny, and guests with Kick an
   assert.match(html, /Waiting to join/);
   assert.match(html, /Tablet/);
   assert.match(html, /40 s left/);
+  // The choice starts at what the join asks for, not at the default for guests (a controller).
+  assert.match(html, /<option value="view" selected[^>]*>/);
   assert.match(html, /Let in/);
   assert.match(html, /Deny/);
   assert.match(html, /Kick/);
@@ -160,7 +162,7 @@ test('console-launched games say Playing on this PC and the global banner shows 
       status: status({
         owner: '',
         owner_name: null,
-        waiting: [{ id: 5, name: 'Friend Deck', seconds_left: 38 }],
+        waiting: [{ id: 5, name: 'Friend Deck', permission: 'controller', seconds_left: 38 }],
       }),
     },
   }).body;
@@ -173,14 +175,15 @@ test('console-launched games say Playing on this PC and the global banner shows 
         owner: '',
         owner_name: null,
         waiting: [
-          { id: 5, name: 'Friend Deck', seconds_left: 38 },
-          { id: 6, name: 'Other PC', seconds_left: 30 },
+          { id: 5, name: 'Friend Deck', permission: 'controller-keyboard-mouse', seconds_left: 38 },
+          { id: 6, name: 'Other PC', permission: 'controller', seconds_left: 30 },
         ],
       }),
     },
   }).body;
   assert.match(banner, /Friend Deck wants to join the running game/);
   assert.match(banner, /38 s left/);
+  assert.match(banner, /<option value="controller-keyboard-mouse" selected[^>]*>/);
   assert.match(banner, /1 more waiting/);
   assert.match(banner, /Let in/);
   assert.match(banner, /Deny/);

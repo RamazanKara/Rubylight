@@ -193,7 +193,6 @@ struct Sending {
     /// ([`network_pacing::opening_burst_payload_limit`]).
     opening_burst: Option<u64>,
     packets: usize,
-    frame_bytes: usize,
     wire_bytes: usize,
     remaining_wire_bytes: usize,
     /// `remaining_wire_bytes` counted the whole frame with its first part.
@@ -429,7 +428,6 @@ impl Transport<'_> {
             capped_bps,
             opening_burst,
             packets: 0,
-            frame_bytes: 0,
             wire_bytes: 0,
             remaining_wire_bytes: 0,
             frame_wire_known: false,
@@ -608,7 +606,6 @@ impl Transport<'_> {
             .sum();
         let part_wire = part_bytes + part_packets * wire_overhead;
         cur.packets += part_packets;
-        cur.frame_bytes += part_bytes;
         cur.wire_bytes += part_wire;
         (cur.remaining_wire_bytes, cur.frame_wire_known) = count_remaining(
             (cur.remaining_wire_bytes, cur.frame_wire_known),
@@ -802,7 +799,6 @@ impl Transport<'_> {
             prepared,
             bps,
             packets: packet_count,
-            frame_bytes,
             wire_bytes,
             drops_before,
             before,
@@ -838,9 +834,6 @@ impl Transport<'_> {
         );
         super::report_oversized(s, &self.batch, drops_before.oversized);
         s.stats.latency_us.store(frame.latency, Ordering::Relaxed);
-        if s.stats.frames.fetch_add(1, Ordering::Relaxed) == 0 {
-            crate::stream::first_picture::sent(s);
-        }
         let sent = Instant::now();
         let queue_wait = dequeued.saturating_duration_since(prepared);
         let elapsed = sent.saturating_duration_since(dequeued);
@@ -893,17 +886,21 @@ impl Transport<'_> {
             );
         }
         let mut performance = s.stats.performance.lock().unwrap();
-        performance.record_timing(
-            sent,
-            Timing {
-                period,
-                encode: frame.latency,
-                host: frame.processing,
-                age: frame.age,
-                sent: micros(sent.saturating_duration_since(frame.claimed)),
-            },
-            frame_bytes as u64,
-        );
+        if unrecoverable {
+            performance.record_given_up(sent_bytes as u64);
+        } else {
+            performance.record_timing(
+                sent,
+                Timing {
+                    period,
+                    encode: frame.latency,
+                    host: frame.processing,
+                    age: frame.age,
+                    sent: micros(sent.saturating_duration_since(frame.claimed)),
+                },
+                sent_bytes as u64,
+            );
+        }
         let stamps = frame.claim.filter(|_| !unrecoverable).map(|claim| {
             // A streamed frame is encoded when its last unit is in hand, which can be
             // after its first block was sent; its first unit and early blocks go with it.

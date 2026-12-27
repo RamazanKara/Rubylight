@@ -137,23 +137,9 @@ pub fn validate_image_path(raw: &str) -> Result<Option<PathBuf>, ImagePathError>
     Ok(Some(path))
 }
 
-fn is_reparse_or_symlink(meta: &std::fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x400 != 0 {
-            return true;
-        }
-    }
-    false
-}
-
 /// Validate a configured poster image path and verify the file and its ancestor directories
-/// contain no symlinks/reparse points, do not canonicalize to a UNC share, and fit within
-/// [`MAX_IMAGE_BYTES`].
+/// contain no symlinks or junctions (a picture in OneDrive is neither), do not canonicalize to a
+/// UNC share, and fit within [`MAX_IMAGE_BYTES`].
 pub fn validate_image_file(raw: &str) -> Result<Option<PathBuf>, ImagePathError> {
     let Some(path) = validate_image_path(raw)? else {
         return Ok(None);
@@ -168,7 +154,7 @@ pub fn validate_image_file(raw: &str) -> Result<Option<PathBuf>, ImagePathError>
         }
         let meta = std::fs::symlink_metadata(&prefix)
             .map_err(|error| ImagePathError::NotFoundOrUnreadable(error.to_string()))?;
-        if is_reparse_or_symlink(&meta) {
+        if meta.file_type().is_symlink() {
             return Err(ImagePathError::SymlinkRejected);
         }
     }
@@ -180,7 +166,7 @@ pub fn validate_image_file(raw: &str) -> Result<Option<PathBuf>, ImagePathError>
     }
     let meta = std::fs::symlink_metadata(&canonical)
         .map_err(|error| ImagePathError::NotFoundOrUnreadable(error.to_string()))?;
-    if is_reparse_or_symlink(&meta) {
+    if meta.file_type().is_symlink() {
         return Err(ImagePathError::SymlinkRejected);
     }
     if !meta.is_file() {

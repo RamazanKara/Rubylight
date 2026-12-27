@@ -227,7 +227,7 @@ public final class WorkFileStore {
 
     /**
      * Streams a completed private download staging file into an authorized {@code content://}
-     * SAF document using a verified open file descriptor and strict destination size verification.
+     * SAF document, checking destination size when the provider exposes it.
      */
     public static boolean publishDownload(@NonNull Context context, @NonNull File staging,
                                           @NonNull Uri targetUri, long expectedSize) {
@@ -273,29 +273,15 @@ public final class WorkFileStore {
                                             long expectedSize) throws IOException {
         byte[] buffer = new byte[64 * 1024];
         try {
-            ParcelFileDescriptor pfd = resolver.openFileDescriptor(targetUri, "wt");
-            if (pfd == null) {
-                // Never claim success through an unverified OutputStream fallback whose provider
-                // cannot verify persisted bytes.
-                return false;
-            }
-            try (ParcelFileDescriptor owned = pfd;
-                 FileOutputStream out = new FileOutputStream(owned.getFileDescriptor())) {
-                long written = copyStream(in, out, buffer);
+            ParcelFileDescriptor fd = resolver.openFileDescriptor(targetUri, "wt");
+            if (fd == null) return false;
+            try (ParcelFileDescriptor.AutoCloseOutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(fd)) {
+                if (copyStream(in, out, buffer) != expectedSize) return false;
                 out.flush();
-                owned.getFileDescriptor().sync();
-                if (written != expectedSize) return false;
-                long channelSize = -1L;
-                try {
-                    channelSize = out.getChannel().size();
-                } catch (IOException ignored) {
-                }
-                long stat = owned.getStatSize();
-                if (channelSize >= 0L) {
-                    if (channelSize != expectedSize) return false;
-                    return stat < 0L || stat == expectedSize;
-                }
-                return stat == expectedSize;
+                // Cloud providers may return a pipe with no stat size or fsync support.
+                if (fd.getStatSize() < 0) return true;
+                fd.getFileDescriptor().sync();
+                return fd.getStatSize() == expectedSize;
             }
         } finally {
             Arrays.fill(buffer, (byte) 0);

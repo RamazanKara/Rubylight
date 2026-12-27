@@ -196,6 +196,7 @@ struct Idle {
 struct Grace {
     machine: WakeGrace,
     held: Option<Box<dyn Send>>,
+    explicit_sleep: bool,
     /// The sleep clock's error was logged.
     clock_failed: bool,
 }
@@ -235,6 +236,23 @@ impl Default for Wake {
 }
 
 impl Wake {
+    /// logind also honours the caller's own sleep inhibitor. Keep a concurrent
+    /// grace tick from taking it again until the explicit request has returned.
+    pub fn explicit_sleep<T>(&self, request: impl FnOnce() -> T) -> T {
+        #[cfg(target_os = "linux")]
+        {
+            let mut grace = locked(&self.grace);
+            grace.explicit_sleep = true;
+            drop(grace.held.take());
+        }
+        let result = request();
+        #[cfg(target_os = "linux")]
+        {
+            locked(&self.grace).explicit_sleep = false;
+        }
+        result
+    }
+
     pub(crate) fn power(&self) -> Arc<dyn PowerSystem> {
         self.power
             .read()
@@ -312,7 +330,7 @@ fn grace_at(h: &Host, power: &dyn PowerSystem, now: Instant, streaming: bool) {
     }
     grace.clock_failed = slept.is_err();
     let hold = grace.machine.tick(now, slept.ok(), client, streaming);
-    if hold && grace.held.is_none() {
+    if hold && !grace.explicit_sleep && grace.held.is_none() {
         match power.hold_awake(GRACE_REASON) {
             Ok(request) => {
                 tracing::info!(

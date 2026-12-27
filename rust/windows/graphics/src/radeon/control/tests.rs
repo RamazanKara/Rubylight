@@ -661,6 +661,8 @@ fn leave_journal(c: &Controller<Fake>, id: &str, original: i64, written: i64) {
         written: Value::Int(written),
         side_effect: false,
         raw: None,
+        before: None,
+        raw_left: Vec::new(),
     });
     journal.save(&c.journal).unwrap();
 }

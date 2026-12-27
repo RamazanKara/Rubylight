@@ -624,7 +624,7 @@ static void nj_ios_audio_ask_again(unsigned gen) {
         dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
         dispatch_get_global_queue(QOS_CLASS_UTILITY, 0),
         ^{
-            if (gen != atomic_load(&g_audio_session_gen)) {
+            if (gen != atomic_load(&g_audio_session_gen) || !atomic_load(&g_audio_session_wanted)) {
                 return;
             }
             AVAudioSession *session = [AVAudioSession sharedInstance];
@@ -658,10 +658,12 @@ static void nj_ios_install_audio_observers(void) {
                 atomic_store(&g_audio_interrupted, true);
             } else if (type == AVAudioSessionInterruptionTypeEnded) {
                 if (atomic_load(&g_audio_session_wanted)) {
-                    NSError *err = nil;
-                    if ([[AVAudioSession sharedInstance] setActive:YES error:&err]) {
-                        // The sound is back: a retry that still waits would open it a second time.
-                        atomic_fetch_add(&g_audio_session_gen, 1);
+                    // A second interruption can still own the output. Retry just as at launch,
+                    // and let the successful activation tell the output when to reopen.
+                    unsigned gen = atomic_fetch_add(&g_audio_session_gen, 1) + 1;
+                    if (![[AVAudioSession sharedInstance] setActive:YES error:nil]) {
+                        nj_ios_audio_ask_again(gen);
+                        return;
                     }
                     atomic_fetch_add(&g_audio_route_gen, 1);
                 }
@@ -1757,6 +1759,8 @@ static __weak UIView *g_pencil_view = nil;
 
 void nj_ios_install_pencil_interaction(void *ui_window) {
     @autoreleasepool {
+        // Taps made in the launcher since the last stream are not this PC's.
+        atomic_store(&g_pencil_taps, 0);
         UIWindow *win = nj_ios_active_window(ui_window);
         UIView *view = win.rootViewController.view;
         if (!view) {

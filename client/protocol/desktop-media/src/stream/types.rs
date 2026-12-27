@@ -46,6 +46,8 @@ pub struct LaunchPlan {
     /// Also true for a manual monitor or input-only reconnect, which has neither
     /// an app to resume nor an automatic recovery budget.
     pub reconnecting: bool,
+    /// Reconnects clone this plan. A new launch starts with its own notice.
+    pub pyrowave_fallback_shown: bool,
     /// The whole video packet size the session being resumed asked the PC for, encryption header
     /// included (0 when none is known): a reconnect carries it into the resume, which probes
     /// nothing while the old session may run. It is the launch's request, never the ANNOUNCE's
@@ -103,6 +105,7 @@ pub struct LaunchPlan {
     /// The settings layer that made the "Controllers" choice, for the start's notice when it is Off.
     pub controllers_from: crate::app_types::ControllersFrom,
     pub microphone_muted: bool,
+    /// The most this stream may use, 0 for no limit (`config::Profiles::bitrate_limit`).
     pub bitrate_limit_kbps: u32,
     /// The internet connection. The route to the host decides the link speed and wireless hints
     /// and the pace calibration instead; this is the fallback when that lookup tells nothing.
@@ -188,6 +191,16 @@ impl LaunchPlan {
         }
     }
 
+    /// A reconnect may be the first time this stream loses PyroWave.
+    pub fn pyrowave_notice<'a>(&mut self, fallback: Option<&'a str>) -> Option<&'a str> {
+        let text = fallback?;
+        if self.pyrowave_fallback_shown || !self.settings.codec.is_pyrowave() {
+            return None;
+        }
+        self.pyrowave_fallback_shown = true;
+        Some(text)
+    }
+
     /// The HTTP port the PC names itself, which its stream's ports are counted from: a router may
     /// forward another one to it.
     pub fn http_port(&self) -> u16 {
@@ -205,9 +218,7 @@ impl LaunchPlan {
         let starts_with = self.bitrate_before_manual?;
         let set = self.settings.bitrate_kbps;
         let mobile = self.network.cellular || self.network.metered;
-        let limited =
-            mobile && (self.bitrate_limit_kbps > 0 || self.settings.mobile_bitrate_kbps > 0);
-        if limited
+        if (mobile && self.bitrate_limit_kbps > 0)
             || i32::try_from(set) != Ok(applied_kbps)
             || pyrowave != self.settings.codec.is_pyrowave()
         {
@@ -308,8 +319,7 @@ pub struct Facts {
     pub packed_hdr10_plus: super::packed444::tone::Hdr10Plus,
     /// What "Prefer YUV 4:4:4" and "10-bit color (SDR)" came to, told once the stream starts.
     pub color_notice: Option<String>,
-    /// PyroWave was chosen and the stream runs another codec: what to tell the player, once per
-    /// PC (`pyrowave_notice`).
+    /// PyroWave was chosen and the stream runs another codec: what to tell the player once per stream.
     pub pyrowave_fallback: Option<String>,
     /// PyroWave is about to start on a link this mode's rate cannot fit: what to tell the player
     /// before the first picture, without stopping the stream (`pyrowave_link_notice`).
@@ -806,7 +816,7 @@ impl MenuSettings {
 /// The notice `text` makes beside `showing` (its text and age): below it while it still shows,
 /// once only, else alone.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(super) fn joined_toast(showing: Option<(&str, Duration)>, text: &str) -> String {
+pub fn joined_toast(showing: Option<(&str, Duration)>, text: &str) -> String {
     match showing {
         Some((shown, age)) if age <= notice_shown(shown) && !shown.is_empty() => {
             if shown.lines().any(|line| line == text) {

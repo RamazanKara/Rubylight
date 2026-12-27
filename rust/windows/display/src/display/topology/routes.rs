@@ -434,6 +434,69 @@ impl Topology {
         super::super::end_trace::committed("clone groups, Windows' modes", false);
         Ok(())
     }
+    /// Keep a desktop already on its saved sources. A retained virtual display
+    /// must still be switched off, even when every physical display is right.
+    pub(in super::super) fn keep_desktop(
+        &self,
+        monitors: &[Monitor],
+        ids: &[String],
+        sources: &std::collections::BTreeMap<String, u32>,
+        primary: Option<&str>,
+        submit: impl FnOnce(
+            &[DISPLAYCONFIG_PATH_INFO],
+            &[DISPLAYCONFIG_MODE_INFO],
+            SET_DISPLAY_CONFIG_FLAGS,
+        ) -> i32,
+    ) -> bool {
+        if self.paths.len() != monitors.len()
+            || primary.is_none()
+            || !Self::clone_groups_of(monitors).is_empty()
+            || !ids.iter().all(|id| {
+                monitors.iter().any(|m| {
+                    m.device_id == *id
+                        && m.is_known_physical()
+                        && sources.get(id) == Some(&m.source)
+                        && m.primary == (primary == Some(id.as_str()))
+                })
+            })
+        {
+            return false;
+        }
+        let mut extra = monitors.iter().filter(|m| !ids.contains(&m.device_id));
+        let Some(leaving) = extra.next() else {
+            return true;
+        };
+        if !leaving.is_rubylight() || extra.next().is_some() {
+            return false;
+        }
+        let paths: Vec<_> = self
+            .paths
+            .iter()
+            .copied()
+            .filter(|p| {
+                p.targetInfo.adapterId != leaving.adapter || p.targetInfo.id != leaving.target
+            })
+            .collect();
+        if paths.len() != ids.len()
+            // SAFETY: QDC_ONLY_ACTIVE_PATHS uses the non-virtual mode index fields.
+            || paths.iter().any(|p| unsafe {
+                p.sourceInfo.Anonymous.modeInfoIdx == DISPLAYCONFIG_PATH_MODE_IDX_INVALID
+                    || p.targetInfo.Anonymous.modeInfoIdx == DISPLAYCONFIG_PATH_MODE_IDX_INVALID
+            })
+        {
+            return false;
+        }
+        let Ok((paths, modes)) = super::super::hotplug::referenced_modes(&paths, &self.modes)
+        else {
+            return false;
+        };
+        if submit(&paths, &modes, SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG) != 0 {
+            return false;
+        }
+        super::super::end_trace::committed("switch off virtual display", false);
+        true
+    }
+
     pub fn set_active(ids: &[String]) -> Result<()> {
         Self::set_active_preferred(
             ids,

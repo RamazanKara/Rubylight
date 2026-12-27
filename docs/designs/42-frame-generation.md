@@ -132,6 +132,7 @@ Both know the camera. While Frame Warp's model is locked, it moves the camera an
 - **Automatic** begins at the largest size that takes at most a fifth of a refresh at the start (1.67 ms at 120 Hz), a search chosen by hand at the largest within a quarter (2.08 ms). There is one search a picture and not one a refresh: where a draw reads a motion only once it is there, half of the time between two pictures counts instead of the refresh if that is longer, for the limits below too. A chip that is fine at 120 Hz is not off at 240. The platform works that time out once five pictures told the rate.
 - These are times of a chip at its full clock, which has nothing else to do in the test. In a stream it saves power between pictures: a desktop Radeon stayed at 800 MHz of 2,600 and took 4.3 ms a picture for what it did in 1.7 ms without pauses. So the stream has another limit, whether the work is done in time.
 - Off by itself, with a notice, when search, check and draw are for several seconds not done from one refresh until the draw for the next has to begin (`timing::work_us`: 5.8 ms at 120 Hz).
+- Android reads the GPU's time stamps for that. A queue without them has a fence in front of every fourth picture's search and check and one behind (`frame_gen/work_timer.h`), and the work of two pictures still open counts as too long: that takes in the draws, which nothing times there.
 - On Linux the end of each search is known. When more than a quarter of the motions came too late for their refresh for two seconds, the next smaller size is searched (`FrameGen::may_search_at`), and off comes only after the smallest. The other platforms go off.
 - **Fractional V-Sync** holds each picture for its turn and keeps the loop meanwhile, so nothing could go into the refreshes between. While pictures are generated it stands aside (`FrameGen::takes_refreshes`): the stream's own go out at the next refresh, never later than it held them. It is back as soon as frame generation is off or rests.
 - The screen has the refreshes and still none was generated for five seconds: said once, with the same words as for a screen without any (`FrameGen::watch_for_none`).
@@ -144,14 +145,15 @@ Both know the camera. While Frame Warp's model is locked, it moves the camera an
 | Choice | Stored | `frame_gen::Method` |
 | --- | --- | --- |
 | Off | `off` | none: no `FrameGen` exists, and nothing of it runs |
-| Automatic | `automatic` | The fastest right search, whichever it is; NVIDIA's is not tried (`Method::tries`) |
+| Automatic | `automatic` | The fastest right search, whichever it is; NVIDIA's and VideoToolbox's are not tried (`Method::tries`) |
 | Nightjar's own | `own` | The shared shader |
 | Graphics chip's own | `chip` | The chip's or driver's search, the fastest right one |
 
 - **Graphics chip's own** is listed only where there may be one: Adreno on Android, NVIDIA's driver on Linux, any chip on Windows and Apple. A value that is stored stays listed.
-- A chosen search that is wrong, missing or too slow gives way to the other kind, with a notice. Off only when neither fits.
+- A chosen search that is wrong, missing or too slow gives way to the other kind, with a notice. Off only when neither fits. The two that are tried only for **Graphics chip's own** never stand in.
 - The overlay and the stream menu name the search in use and its size. The overlay shows the shown rate beside the stream's, and never counts generated pictures as received ones.
 - On the desktop another choice in the stream menu works at once (`frame_gen/setting.rs`): what ran is let go of and the searches are tried again. A stream that began without it may lack the renderer for it, and the menu offers to reconnect.
+- On Android another way to find the motion works at once too. Off and back on take a new connection (`MediaCodecVulkanHelper.frameGenerationReconnects`), and the menu names the choices that do: the HDR format, the renderer in place of an upscaler, the spare swapchain images and the refresh rate vote are all picked for it at the start, and Off has to leave none of them behind.
 - **Pacing.** It is not used with **Low latency** and **Ultra low latency** (`FrameGen::rest`): those show every picture at once and wait for no refresh. A stream with both says so once and names **Balanced**. The switch is offered in the setting and in the stream menu, as one action, and never made silently. With VRR in charge the pacing is not asked.
 
 ## Searches
@@ -162,7 +164,7 @@ Both know the camera. While Frame Warp's model is locked, it moves the camera an
 | `GL_QCOM_motion_estimation` | Adreno, Android | Luma in, RGBA16F vectors out, blocks of the driver's size |
 | `ID3D12VideoMotionEstimator` | Windows | NV12 in, quarter pixels, block sizes and limits from `CheckFeatureSupport` |
 | NVIDIA Optical Flow | Windows, Linux, from Turing | `VK_NV_optical_flow` on Vulkan, `nvofapi` for Direct3D 11. Checked against the headers and a fake driver, never run on such a card: tried only for **Graphics chip's own**, because a fault in the driver's library ends the whole app |
-| `VTMotionEstimationSession` | macOS, iOS, iPadOS, tvOS 26 | Pixel buffers in and out |
+| `VTMotionEstimationSession` | macOS, iOS, iPadOS, tvOS 26 | Pixel buffers in and out. A vector for every 4 pixels, the middle one of each block: with one for every 16 it answers only in steps of 4 pixels. Each is found on 4 x 4 pixels alone, so thin lines and plain areas may stand still: tried only for **Graphics chip's own** |
 
 Mesa's AMD and Intel drivers offer no optical flow, so they use the own shader.
 

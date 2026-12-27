@@ -45,6 +45,7 @@ use windows::{
 mod handle;
 mod impersonation;
 
+pub use handle::open_data;
 pub(crate) use handle::{
     delete_on_close, final_path, plain, raw, reopen_for_data, same_name, verbatim,
 };

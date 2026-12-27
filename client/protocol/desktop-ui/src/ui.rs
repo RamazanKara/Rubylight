@@ -103,9 +103,10 @@ pub use settings::{DISPLAY_CHOICES, overlay_size_list, pick_display_choice};
 use widgets::*;
 pub use widgets::{Combo, Tone};
 pub(crate) use widgets::{
-    DIALOG_MARGIN, Face, Size, ToTop, button_in, column, focus_ring, focus_ring_around,
-    glass_behind, group_row, lift_shapes, name_for_readers, page_scroll_from, pin_key, pin_slots,
-    primary_button, quiet_button, round_button, row, section, switch_shapes, toggle,
+    DIALOG_MARGIN, Face, Size, ToTop, button_in, clicked_for, column, focus_ring,
+    focus_ring_around, glass_behind, group_row, lift_shapes, name_for_readers, page_scroll_from,
+    pin_key, pin_slots, primary_button, quiet_button, round_button, row, section, switch_shapes,
+    toggle,
 };
 /// The TV's warning for a stream above what its decoder is known to keep up with.
 pub mod tv_stream {
@@ -184,9 +185,8 @@ pub struct Launcher {
     controller_held: std::collections::BTreeMap<u8, u32>,
     /// The button pressed on a controller the page is yet to show, and that controller's key.
     controller_find: Option<(String, usize)>,
-    pub controller_test: bool,
-    /// Physical pad and start time for leaving input capture without a keyboard.
-    test_exit_hold: Option<(u8, f64)>,
+    /// While it runs, controllers only show in the Controller Studio (`Self::controllers_captured`).
+    controller_test: controller_studio::ControllerTest,
     /// The device in the hand: what the button hints name.
     pub input_source: crate::input_source::InputSource,
     /// A controller's button went down since the last frame, whatever it does here.
@@ -491,8 +491,7 @@ impl Launcher {
             inherited_maps: Default::default(),
             controller_held: Default::default(),
             controller_find: None,
-            controller_test: false,
-            test_exit_hold: None,
+            controller_test: Default::default(),
             input_source: crate::input_source::InputSource::None,
             pad_pressed: false,
             shortcuts,
@@ -635,6 +634,7 @@ impl Launcher {
         }
         self.sync_look(&ctx, view.hosts);
         self.drop_presses_for_the_game(&ctx, &view);
+        self.follow_controller_test(&ctx, &view);
         // What had focus before this frame: a TV's arrows go from it (`gui::tv_focus`).
         let focus_before = ctx.memory(|m| m.focused());
         // A TV never leaves nothing focused, or the remote has nothing to move from: egui drops
@@ -780,6 +780,13 @@ impl Launcher {
             self.draw_toast(&ctx);
             return commands;
         }
+        // A keyboard's Escape or a remote's Back ends the controller test, and only that.
+        let escape = if escape && self.controller_test.running() {
+            self.controller_test.finish_here();
+            false
+        } else {
+            escape
+        };
         // On a settings page and on All games, Escape leaves the search before the page.
         if escape
             && view.connecting.is_none()

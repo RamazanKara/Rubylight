@@ -279,6 +279,8 @@ export interface SessionStatus {
   running: boolean;
   /** `uuid` is the library app that runs; null for one that is no longer in the library. */
   app: { name: string; id: number; uuid?: string | null } | null;
+  /** Names this start of the app, for quitting that one and no later one. */
+  launch?: string | null;
   /** Only while an AI assistant waits for access or for an answer to its suggestion. */
   assistantWaiting?: true;
   /** An AI assistant has access right now. */

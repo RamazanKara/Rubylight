@@ -1,6 +1,8 @@
 //! Installed Work services. The host holds only authenticated worker pipes,
 //! locally pinned executable approvals and attachment-scoped transport state.
 //! Every Windows capture and input operation runs in the limited child.
+#[cfg(target_os = "linux")]
+pub(super) mod card;
 pub(super) mod child;
 mod displays;
 mod files;
@@ -68,6 +70,10 @@ pub trait BrowserPeers: Send + Sync {
         message: &Value,
     ) -> anyhow::Result<Option<Value>>;
     fn video(&self, member: &Attachment, unit: &AccessUnit) -> bool;
+    /// A connected browser needs a picture that stands alone, whether the window changes or not.
+    fn waiting(&self, _member: &Attachment) -> bool {
+        false
+    }
     fn pending(&self, member: &Attachment) -> bool;
     fn alive(&self, _visit: u64) -> bool {
         false
@@ -80,6 +86,8 @@ pub trait BrowserPeers: Send + Sync {
         Vec::new()
     }
     fn interrupt(&self);
+    /// What the next browsers are offered. Work's own mode, as the setup says.
+    fn set_mode(&self, _mode: butterpollo_media_policy::workstation::StreamMode) {}
 }
 pub type BrowserInputHandler = Arc<dyn Fn(Event, Option<(i16, bool)>) -> bool + Send + Sync>;
 
@@ -803,6 +811,7 @@ fn child_gone(now: &workstation::Inventory, controllers: impl FnOnce()) -> anyho
 fn worker_capabilities(
     desktop_presentation: bool,
     microphone: bool,
+    match_screen: bool,
 ) -> wire::WorkstationCapabilities {
     wire::WorkstationCapabilities {
         wheel_input: true,
@@ -814,6 +823,7 @@ fn worker_capabilities(
         files_download: true,
         file_cancel: true,
         window_end: true,
+        match_screen,
         ..Default::default()
     }
 }
@@ -823,6 +833,10 @@ impl Services for DesktopServices {
         worker_capabilities(
             self.desktop_verified.load(Ordering::Acquire),
             self.microphone,
+            self.policy.lock().is_ok_and(|p| {
+                p.1.picture
+                    .is_some_and(butterpollo_media_policy::workstation::Picture::matches_device)
+            }),
         )
     }
     fn playback_available(&self) -> bool {
@@ -1155,6 +1169,9 @@ impl Services for DesktopServices {
             self.release(generation, effects.release_input, effects.stop_media)?;
         }
         Ok(())
+    }
+    fn gone(&self, session: &ProviderSession) -> bool {
+        matches!(self.worker.confirm_exit(session), Ok(true))
     }
     fn hung(&self) -> bool {
         self.silence
@@ -2141,6 +2158,9 @@ impl Services for DesktopServices {
             .unwrap_or_else(|| m.clone());
         self.can_stream(&issuer, app) && self.browser.video(&issuer, unit)
     }
+    fn browser_waiting(&self, m: &Attachment, app: u64) -> bool {
+        self.browser.waiting(m) && self.browser_target() == Some(app) && self.can_stream(m, app)
+    }
     fn browser_alive(&self, visit: u64) -> bool {
         self.browser.alive(visit)
     }
@@ -2441,17 +2461,18 @@ mod tests {
 
     #[test]
     fn native_pen_is_advertised_only_by_workers_that_can_deliver_it() {
-        let apps_only = worker_capabilities(false, false);
+        let apps_only = worker_capabilities(false, false, false);
         assert_eq!(apps_only.pen_input, cfg!(windows));
         assert!(apps_only.wheel_input);
         assert!(apps_only.multi_app);
         assert!(!apps_only.microphone);
         assert!(!apps_only.desktop_presentation);
 
-        let with_desktop_and_mic = worker_capabilities(true, true);
+        let with_desktop_and_mic = worker_capabilities(true, true, true);
         assert_eq!(with_desktop_and_mic.pen_input, cfg!(windows));
         assert!(with_desktop_and_mic.microphone);
         assert!(with_desktop_and_mic.desktop_presentation);
+        assert!(with_desktop_and_mic.match_screen && !apps_only.match_screen);
     }
 
     #[test]

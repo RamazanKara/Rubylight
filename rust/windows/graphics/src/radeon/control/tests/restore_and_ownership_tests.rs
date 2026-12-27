@@ -33,6 +33,64 @@ fn a_partner_the_driver_leaves_alone_is_harmless_in_the_journal() {
     assert!(c.journal().unwrap().entries.is_empty());
 }
 
+/// The host dies after it journaled the next rate and before the driver took it: what the driver
+/// holds is still the host's.
+#[test]
+fn a_write_the_host_died_before_leaves_the_earlier_write_to_restore() {
+    let fake = panel();
+    let (mut c, _dir) = controller(&fake);
+    c.apply("s1", 1, &[change("pacing.limit", Value::Int(60))])
+        .unwrap();
+    // The write of 120 as far as it got: journaled, the driver untouched.
+    let mut journal = c.journal().unwrap();
+    let mut next = entry_of(&journal, "pacing.limit").clone();
+    (next.original, next.written) = (Value::Int(60), Value::Int(120));
+    journal.record(next);
+    journal.save(&c.journal).unwrap();
+    let report = c.recover_on_startup().unwrap();
+    assert_eq!(report.outcomes[0].result, RestoreResult::Restored);
+    assert_eq!(fake.value("pacing.limit"), Value::Int(140));
+}
+
+/// A write that was read back ends that: a value the user then picks is theirs.
+#[test]
+fn after_a_second_write_the_first_value_counts_as_the_users_choice() {
+    let fake = panel();
+    let (mut c, _dir) = controller(&fake);
+    for fps in [60, 120] {
+        c.apply("s1", 1, &[change("pacing.limit", Value::Int(fps))])
+            .unwrap();
+    }
+    fake.set("pacing.limit", Value::Int(60));
+    c.restore(Scope::Session("s1")).unwrap();
+    assert_eq!(fake.value("pacing.limit"), Value::Int(60));
+}
+
+#[test]
+fn a_switch_the_driver_makes_to_the_hosts_own_change_keeps_the_original() {
+    let off = |startup: bool| {
+        let fake = Fake::with(vec![
+            toggle("chill.enabled", false),
+            toggle("anti_lag.enabled", false),
+        ]);
+        fake.0.borrow_mut().excludes = vec![("chill.enabled", "anti_lag.enabled")];
+        let (mut c, _dir) = controller(&fake);
+        for id in ["anti_lag.enabled", "chill.enabled"] {
+            c.apply("s1", 1, &[change(id, on(true))]).unwrap();
+        }
+        let report = if startup {
+            c.recover_on_startup().unwrap()
+        } else {
+            c.restore(Scope::Session("s1")).unwrap()
+        };
+        assert!(report.is_clean(), "{report:?}");
+        assert_eq!(fake.value("anti_lag.enabled"), on(false));
+        assert_eq!(fake.value("chill.enabled"), on(false));
+    };
+    off(false);
+    off(true);
+}
+
 #[test]
 fn a_predicted_partner_the_driver_left_alone_stays_journaled_and_restores_as_already_original() {
     let fake = panel();
@@ -425,6 +483,8 @@ fn some_entry() -> Entry {
         written: Value::Int(150),
         side_effect: false,
         raw: None,
+        before: None,
+        raw_left: Vec::new(),
     }
 }
 

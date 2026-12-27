@@ -14,6 +14,8 @@ use crate::input::packets::{
 /// sharing the same low virtual-key byte (e.g. main Enter vs keypad Enter) never collide.
 const HELD_KEYS: usize = 512;
 const HELD_MOUSE_BUTTONS: usize = 8;
+/// Some clients allocate fresh pointer IDs for every tap, even during a long interruption.
+const HELD_FINGERS_PER_PAD: usize = 8;
 
 fn held_key_slot(key_code: u16, modifiers: u8) -> usize {
     let base = usize::from(key_code & 0xFF);
@@ -35,6 +37,8 @@ pub(super) struct Held {
     steam_attributes: [Option<Pending>; MAX_CONTROLLERS as usize],
     motion: [[Option<Pending>; MAX_MOTION_TYPES]; MAX_CONTROLLERS as usize],
     batteries: [Option<Pending>; MAX_CONTROLLERS as usize],
+    /// Ends of controller touches, one for each finger.
+    controller_touch_ends: Vec<Pending>,
     touch: Option<Pending>,
     pen: Option<Pending>,
     touchpad: Option<Pending>,
@@ -53,6 +57,7 @@ impl Default for Held {
             steam_attributes: Default::default(),
             motion: Default::default(),
             batteries: Default::default(),
+            controller_touch_ends: Vec::new(),
             touch: None,
             pen: None,
             touchpad: None,
@@ -71,6 +76,31 @@ impl Held {
     pub(super) fn clear_steam_attributes(&mut self, slot: u8) {
         if let Some(entry) = self.steam_attributes.get_mut(usize::from(slot)) {
             *entry = None;
+        }
+    }
+
+    /// Takes over the newest mask of connected controllers. The host unplugs whom a mask leaves
+    /// out, so a state from before another controller joined must not bring its old one. What was
+    /// held for controllers that are gone goes too.
+    fn set_active(&mut self, mask: u16) {
+        for slot in (0..usize::from(MAX_CONTROLLERS)).filter(|slot| mask & (1 << slot) == 0) {
+            // An identity alone is a controller's that is about to arrive.
+            if self.arrivals[slot].take().is_some() {
+                self.identities[slot] = None;
+            }
+            self.speaker_bindings[slot] = None;
+            self.steam_attributes[slot] = None;
+            self.controllers[slot] = None;
+            self.motion[slot] = Default::default();
+            self.batteries[slot] = None;
+        }
+        self.controller_touch_ends.retain(|end| {
+            matches!(end.event, InputEvent::ControllerTouch { number, .. } if mask & (1 << number) != 0)
+        });
+        for state in self.controllers.iter_mut().flatten() {
+            if let InputEvent::Controller { active_mask, .. } = &mut state.event {
+                *active_mask = mask;
+            }
         }
     }
 }
@@ -108,16 +138,7 @@ impl InputQueue {
                 active_mask,
                 ..
             } => {
-                for (slot, binding) in held.speaker_bindings.iter_mut().enumerate() {
-                    if active_mask & (1 << slot) == 0 {
-                        *binding = None;
-                    }
-                }
-                for (slot, attrs) in held.steam_attributes.iter_mut().enumerate() {
-                    if active_mask & (1 << slot) == 0 {
-                        *attrs = None;
-                    }
-                }
+                held.set_active(active_mask);
                 if let Some(slot) = held.controllers.get_mut(usize::from(number)) {
                     *slot = Some(pending);
                 }
@@ -174,6 +195,50 @@ impl InputQueue {
                 if let Some(slot) = held.batteries.get_mut(usize::from(number)) {
                     *slot = Some(pending);
                 }
+            }
+            // The host still has a finger down that was lifted meanwhile. Only that finger's end
+            // goes: after a cancel for all, one that stayed down would be dead until its next touch.
+            InputEvent::ControllerTouch {
+                number,
+                event,
+                touchpad,
+                pointer_id,
+                ..
+            } if touch_event::is_end(event) => {
+                held.controller_touch_ends.retain(|end| {
+                    !matches!(
+                        end.event,
+                        InputEvent::ControllerTouch {
+                            number: n,
+                            event: e,
+                            touchpad: t,
+                            pointer_id: p,
+                            ..
+                        } if n == number
+                            && (event == touch_event::CANCEL_ALL
+                                || e != touch_event::CANCEL_ALL && (t, p) == (touchpad, pointer_id))
+                    )
+                });
+                let same_pad = |end: &Pending| matches!(end.event, InputEvent::ControllerTouch { number: n, .. } if n == number);
+                if held
+                    .controller_touch_ends
+                    .iter()
+                    .filter(|end| same_pad(end))
+                    .count()
+                    >= HELD_FINGERS_PER_PAD
+                {
+                    held.controller_touch_ends.retain(|end| !same_pad(end));
+                    pending.event = InputEvent::ControllerTouch {
+                        number,
+                        event: touch_event::CANCEL_ALL,
+                        touchpad: 0,
+                        pointer_id: 0,
+                        x: 0.,
+                        y: 0.,
+                        pressure: 0.,
+                    };
+                }
+                held.controller_touch_ends.push(pending);
             }
             // Contacts from the silence are cancelled once the host is back.
             InputEvent::Touch { ref mut event, .. } => {
@@ -245,7 +310,7 @@ impl InputQueue {
     }
 
     /// Sends the latest held state: identities and arrivals, then releases before presses, then controller
-    /// state, then touch and pen cancels.
+    /// state and lifted fingers, then touch and pen cancels.
     pub(super) fn release_held<S: InputSink>(&mut self, out: &mut S) {
         let held = std::mem::take(&mut self.held);
         self.holding = false;
@@ -296,6 +361,9 @@ impl InputQueue {
             send(&held.motion[number][0], out);
             send(&held.motion[number][1], out);
             send(&held.batteries[number], out);
+        }
+        for end in held.controller_touch_ends {
+            send(&Some(end), out);
         }
         send(&held.touch, out);
         send(&held.pen, out);

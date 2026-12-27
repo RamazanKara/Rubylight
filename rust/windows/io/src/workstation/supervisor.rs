@@ -698,7 +698,8 @@ impl VideoLauncher for Installed {
 impl Launcher for Installed {
     type Handle = Helper;
     fn opening(&self) -> Option<Box<dyn std::any::Any>> {
-        let raised = self.link.5.then(super::session_rate::raise)??;
+        let fps = self.link.5;
+        let raised = (fps > 30).then(|| super::session_rate::raise(fps))??;
         Some(Box::new(raised))
     }
     fn owner(&mut self) -> ProviderResult<(Helper, u32)> {

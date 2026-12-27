@@ -3,6 +3,7 @@
 mod desktop;
 mod links;
 mod pending_renames;
+mod program_version;
 mod registry;
 mod security;
 mod services;
@@ -13,11 +14,13 @@ pub use links::followed;
 #[cfg(test)]
 pub(crate) use links::junction;
 #[cfg(test)]
-pub(crate) use pending_renames::{prune_pending_rename_words, rename_aside_for_delete};
+pub(crate) use pending_renames::prune_pending_rename_words;
+pub(crate) use pending_renames::rename_aside_for_delete;
 pub use pending_renames::{prune_pending_renames, remove_file_later};
+pub use program_version::file_version;
 pub use registry::{
     Value, delete_empty_keys, delete_key, delete_value, registry_dword, registry_string,
-    registry_string_view, save_key, subkeys, values, write_key,
+    registry_string_view, save_key, subkeys, values, write_key, write_key_until_restart,
 };
 pub(crate) use security::ScopedPrivileges;
 #[cfg(test)]

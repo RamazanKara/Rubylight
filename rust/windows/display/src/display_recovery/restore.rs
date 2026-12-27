@@ -339,78 +339,53 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
             };
             step(&what("HDR"), restored(&mut pending.hdr, result));
         }
-        // Before the mode: the mode applied was recorded in the shape the
-        // display had before it turned.
-        if let Some((previous, applied)) = entry.rotation {
-            step(
-                &what("rotation"),
-                restored(
-                    &mut pending.rotation,
-                    put_back(
-                        crate::display::rotation(id),
-                        previous,
-                        applied,
-                        |previous| crate::display::set_rotation(id, previous),
-                    ),
-                ),
-            );
-        }
-        if let Some((previous, applied)) = entry.mode {
-            step(
-                &what("mode"),
-                restored(
-                    &mut pending.mode,
-                    crate::display::mode(&m.display_name).and_then(|current| {
-                        if (
-                            current.dmPelsWidth,
-                            current.dmPelsHeight,
-                            current.dmDisplayFrequency,
-                        ) == applied
-                        {
-                            crate::display::set_mode(
-                                &m.display_name,
-                                previous.0,
-                                previous.1,
-                                previous.2,
-                            )
-                        } else {
-                            Ok(())
-                        }
-                    }),
-                ),
-            );
-        }
-        if let Some((previous, applied)) = entry.mode_rate {
-            step(
-                &what("mode and refresh"),
-                restored(
-                    &mut pending.mode_rate,
-                    (|| {
-                        let current = crate::display::mode(&m.display_name)?;
-                        let rate = crate::display::Topology::query()?.refresh(id)?;
-                        let now = (current.dmPelsWidth, current.dmPelsHeight, rate.0);
-                        // A stream that ended cleanly recorded the mode the
-                        // display actually took, so it is put back only while
-                        // the display still has it: a change the user made
-                        // since stays. After a crash the recorded mode may be
-                        // the one requested before the apply, which the display
-                        // may have taken only in part: the original comes back
-                        // while the display shows nothing but requested or
-                        // original values.
-                        if !restore_mode_needed(entry.mode_rate_requested, now, applied, previous) {
-                            return Ok(());
-                        }
-                        crate::display::Topology::set_mode_rate_exact(
-                            id,
-                            previous.0,
-                            previous.1,
-                            butterpollo_media_policy::framegen::Rate(previous.2),
-                        )?;
-                        Ok(())
-                    })(),
-                ),
-            );
-        }
+        restore_turned(
+            entry,
+            pending,
+            |previous, applied| {
+                put_back(
+                    crate::display::rotation(id),
+                    previous,
+                    applied,
+                    |previous| crate::display::set_rotation(id, previous),
+                )
+            },
+            |previous, applied| {
+                let current = crate::display::mode(&m.display_name)?;
+                if (
+                    current.dmPelsWidth,
+                    current.dmPelsHeight,
+                    current.dmDisplayFrequency,
+                ) == applied
+                {
+                    crate::display::set_mode(&m.display_name, previous.0, previous.1, previous.2)?;
+                }
+                Ok(())
+            },
+            |previous, applied| {
+                let current = crate::display::mode(&m.display_name)?;
+                let rate = crate::display::Topology::query()?.refresh(id)?;
+                let now = (current.dmPelsWidth, current.dmPelsHeight, rate.0);
+                // A stream that ended cleanly recorded the mode the
+                // display actually took, so it is put back only while
+                // the display still has it: a change the user made
+                // since stays. After a crash the recorded mode may be
+                // the one requested before the apply, which the display
+                // may have taken only in part: the original comes back
+                // while the display shows nothing but requested or
+                // original values.
+                if restore_mode_needed(entry.mode_rate_requested, now, applied, previous) {
+                    crate::display::Topology::set_mode_rate_exact(
+                        id,
+                        previous.0,
+                        previous.1,
+                        butterpollo_media_policy::framegen::Rate(previous.2),
+                    )?;
+                }
+                Ok(())
+            },
+            |setting, result| step(&what(setting), result),
+        );
         if let Some((previous, applied)) = entry.scale {
             step(
                 &what("scale"),
@@ -631,6 +606,35 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
     Ok(())
 }
 
+/// Turn a display back, then set its mode back, which was recorded in the shape the display
+/// had before it turned. While it cannot be turned back, the mode waits with it: in the turned
+/// shape it looks like one somebody set since, and the original would be forgotten.
+pub(super) fn restore_turned(
+    entry: &Entry,
+    pending: &mut Entry,
+    turn_back: impl FnOnce(u32, u32) -> Result<()>,
+    mode_back: impl FnOnce(Mode, Mode) -> Result<()>,
+    mode_rate_back: impl FnOnce(Mode, Mode) -> Result<()>,
+    mut step: impl FnMut(&str, Result<()>),
+) {
+    if let Some((previous, applied)) = entry.rotation {
+        let result = restored(&mut pending.rotation, turn_back(previous, applied));
+        let turned = result.is_ok();
+        step("rotation", result);
+        if !turned {
+            return;
+        }
+    }
+    if let Some((previous, applied)) = entry.mode {
+        let result = mode_back(previous, applied);
+        step("mode", restored(&mut pending.mode, result));
+    }
+    if let Some((previous, applied)) = entry.mode_rate {
+        let result = mode_rate_back(previous, applied);
+        step("mode and refresh", restored(&mut pending.mode_rate, result));
+    }
+}
+
 /// What the displays show now.
 fn shown() -> Option<crate::display::Snapshot> {
     crate::display::Snapshot::capture().ok()
@@ -641,7 +645,7 @@ fn shown() -> Option<crate::display::Snapshot> {
 /// still has it. After a crash inside the apply (`requested`) the original
 /// comes back whenever the display shows anything else: Windows may have
 /// landed on a scale of its own.
-pub(super) fn restore_scale_needed(
+pub(crate) fn restore_scale_needed(
     requested: bool,
     current: u32,
     applied: u32,

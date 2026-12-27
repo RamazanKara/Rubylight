@@ -87,7 +87,7 @@
           inputmode="numeric"
           min="1"
           max="1440"
-          step="5"
+          step="1"
           disabled={saving || disabled}
           value={draft.timeout_minutes ?? 30}
           oninput={(e) => setTimeoutMinutes(e.currentTarget.value)}

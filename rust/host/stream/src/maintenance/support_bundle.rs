@@ -17,9 +17,22 @@ use std::{
 const LOG_TAIL: u64 = 8 * 1024 * 1024;
 /// A larger dump is left out.
 const MAX_DUMP: u64 = 512 * 1024 * 1024;
-/// Settings whose values the bundle never shows.
+/// Excluded games can be absent from both the library and stream history. Folder
+/// lists and emulator arguments can also name games, people and network shares.
 const SECRET_SETTINGS: &[&str] = &[
-    "password", "token", "key", "secret", "command", "cmd", "webhook",
+    "password",
+    "token",
+    "key",
+    "secret",
+    "command",
+    "cmd",
+    "webhook",
+    "_exclude_games",
+    "library_local_folders",
+    "library_local_exclude",
+    "library_rom_profiles",
+    "shared_folders",
+    "internet_play_stun_servers",
 ];
 
 /// The bundle's parts and their estimated size; the dump counts only when it is included.
@@ -103,16 +116,27 @@ pub fn people_redactor(h: &Host) -> Redactor {
     redactor
 }
 
+/// Positions the reader at the requested byte and reports whether it cuts a line.
+pub fn seek_log_start(file: &mut (impl Read + Seek), start: u64) -> std::io::Result<bool> {
+    file.seek(SeekFrom::Start(start.saturating_sub(1)))?;
+    if start == 0 {
+        return Ok(false);
+    }
+    let mut previous = [0];
+    file.read_exact(&mut previous)?;
+    Ok(previous[0] != b'\n')
+}
+
 /// The last `max` bytes of the log at `path`, from a whole line on; empty when it
 /// cannot be read.
 pub fn log_end(path: &Path, max: u64) -> String {
     let read = || -> std::io::Result<Vec<u8>> {
         let mut file = std::fs::File::open(path)?;
         let start = file.metadata()?.len().saturating_sub(max);
-        file.seek(SeekFrom::Start(start))?;
+        let cut = seek_log_start(&mut file, start)?;
         let mut reader = BufReader::new(file.take(max));
         let mut bytes = Vec::new();
-        if start > 0 {
+        if cut {
             reader.read_until(b'\n', &mut bytes)?;
             bytes.clear();
         }
@@ -130,10 +154,10 @@ fn copy_redacted(source: &Path, writer: &mut impl Write, redactor: &Redactor) ->
     };
     let length = file.metadata()?.len();
     let start = length.saturating_sub(LOG_TAIL);
-    file.seek(SeekFrom::Start(start))?;
+    let cut = seek_log_start(&mut file, start)?;
     let mut reader = BufReader::new(file.take(LOG_TAIL));
     let mut line = Vec::new();
-    if start > 0 {
+    if cut {
         reader.read_until(b'\n', &mut line)?;
     }
     loop {
@@ -398,6 +422,27 @@ mod tests {
     }
 
     #[test]
+    fn private_lists_are_hidden_even_for_games_never_played() {
+        let (f, _) = fixture();
+        *f.host.config.write().unwrap() = butterpollo_config::config::Config::parse(
+            r#"steam_exclude_games=[{"name":"Private Adventure"}]
+epic_exclude_games=[{"name":"Private Quest"}]
+library_local_folders=["/games/Private Collection"]
+library_local_exclude=["Private Game"]
+library_rom_profiles=[{"args":"--profile PrivatePlayer {rom}"}]
+shared_folders=[{"name":"Private Documents","path":"/mnt/private"}]
+internet_play_stun_servers=private.example:3478
+library_recent_games=12"#,
+        )
+        .unwrap();
+        let files = entries(&bundle(&f.host, false).unwrap());
+        let diagnostics: Value = serde_json::from_str(&files.last().unwrap().1).unwrap();
+        assert_eq!(diagnostics["config"]["library_recent_games"], "12");
+        assert_eq!(diagnostics["config"]["steam_exclude_games"], "[redacted]");
+        assert!(!diagnostics.to_string().to_lowercase().contains("private"));
+    }
+
+    #[test]
     fn the_users_own_web_addresses_leave_the_bundle() {
         let (f, _) = fixture();
         std::fs::write(
@@ -532,6 +577,15 @@ mod tests {
             std::fs::remove_file(&dump).unwrap();
         }
         assert_eq!(last(), Value::Null);
+    }
+
+    #[test]
+    fn a_window_beginning_at_a_new_line_keeps_that_line() {
+        let f = Fixture::new();
+        let path = f.host.directory.join("window.log");
+        std::fs::write(&path, "old\nfirst\nlast\n").unwrap();
+        assert_eq!(log_end(&path, 11), "first\nlast\n");
+        assert_eq!(log_end(&path, 10), "last\n");
     }
 
     #[test]

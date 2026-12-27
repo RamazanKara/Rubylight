@@ -100,57 +100,164 @@ mod xkb {
         pub variant: *const c_char,
         pub options: *const c_char,
     }
-    pub type ContextNew = unsafe extern "C" fn(c_int) -> *mut c_void;
-    pub type Unref = unsafe extern "C" fn(*mut c_void);
-    pub type KeymapNew = unsafe extern "C" fn(*mut c_void, *const RuleNames, c_int) -> *mut c_void;
-    pub type Syms = unsafe extern "C" fn(*mut c_void, u32, u32, u32, *mut *const u32) -> c_int;
+    pub type Ptr = *mut c_void;
+    pub type ContextNew = unsafe extern "C" fn(c_int) -> Ptr;
+    pub type Unref = unsafe extern "C" fn(Ptr);
+    pub type KeymapNew = unsafe extern "C" fn(Ptr, *const RuleNames, c_int) -> Ptr;
+    pub type KeymapText = unsafe extern "C" fn(Ptr, *const c_char, c_int, c_int) -> Ptr;
+    pub type Syms = unsafe extern "C" fn(Ptr, u32, u32, u32, *mut *const u32) -> c_int;
+    pub type StateNew = unsafe extern "C" fn(Ptr) -> Ptr;
+    pub type StateMask = unsafe extern "C" fn(Ptr, u32, u32, u32, u32, u32, u32) -> c_int;
+    pub type StateKey = unsafe extern "C" fn(Ptr, u32, c_int) -> c_int;
+    pub type StateSym = unsafe extern "C" fn(Ptr, u32) -> u32;
 }
 
-/// The unshifted keysym of each evdev key below 0x59 on an XKB layout.
-fn base_keysyms(layout: &str, variant: &str) -> anyhow::Result<[u32; 0x59]> {
-    use anyhow::{Context, ensure};
-    use std::ffi::CString;
-    let layout = CString::new(layout)?;
-    let variant = CString::new(variant)?;
-    let evdev = c"evdev";
-    let model = c"pc105";
-    let mut out = [0; 0x59];
-    // SAFETY: the symbols have the signatures xkbcommon.h gives them; the names outlive the
-    // calls, every object is used while it lives and unreferenced once, and the keysym array
-    // belongs to the keymap and is read before that goes.
-    unsafe {
-        let library = libloading::Library::new("libxkbcommon.so.0")
-            .context("libxkbcommon.so.0 is needed for keyboard layouts")?;
-        let context_new = library.get::<xkb::ContextNew>(b"xkb_context_new\0")?;
-        let context_unref = library.get::<xkb::Unref>(b"xkb_context_unref\0")?;
-        let keymap_new = library.get::<xkb::KeymapNew>(b"xkb_keymap_new_from_names\0")?;
-        let keymap_unref = library.get::<xkb::Unref>(b"xkb_keymap_unref\0")?;
-        let syms = library.get::<xkb::Syms>(b"xkb_keymap_key_get_syms_by_level\0")?;
-        let context = context_new(0);
-        ensure!(!context.is_null(), "libxkbcommon gave no context");
-        let names = xkb::RuleNames {
-            rules: evdev.as_ptr(),
-            model: model.as_ptr(),
-            layout: layout.as_ptr(),
-            variant: variant.as_ptr(),
-            options: c"".as_ptr(),
-        };
-        let keymap = keymap_new(context, &names, 0);
-        if keymap.is_null() {
-            context_unref(context);
-            anyhow::bail!("the keyboard layout {layout:?} is not installed");
+/// XKB numbers keys eight above evdev.
+const XKB_OFFSET: u32 = 8;
+
+/// A desktop's keymap, and which of its layouts is in use.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum Source {
+    /// As a compositor hands it to its programs.
+    Text { keymap: Vec<u8>, group: u32 },
+    /// Lists with commas of the same length, as the desktop's settings have them.
+    Names {
+        layouts: String,
+        variants: String,
+        options: String,
+        group: u32,
+    },
+}
+
+/// A keymap of libxkbcommon.
+pub(crate) struct Keymap {
+    library: libloading::Library,
+    context: xkb::Ptr,
+    keymap: xkb::Ptr,
+    group: u32,
+}
+impl Keymap {
+    pub(crate) fn open(source: &Source) -> anyhow::Result<Self> {
+        use anyhow::{Context, ensure};
+        use std::ffi::CString;
+        // SAFETY: the symbols have the signatures xkbcommon.h gives them, the strings outlive the
+        // calls, and `Keymap` unreferences each object once while the library is loaded.
+        unsafe {
+            let library = libloading::Library::new("libxkbcommon.so.0")
+                .context("libxkbcommon.so.0 is needed for keyboard layouts")?;
+            let context = library.get::<xkb::ContextNew>(b"xkb_context_new\0")?(0);
+            ensure!(!context.is_null(), "libxkbcommon gave no context");
+            let mut map = Self {
+                library,
+                context,
+                keymap: std::ptr::null_mut(),
+                group: 0,
+            };
+            match source {
+                Source::Text { keymap, group } => {
+                    let end = keymap.iter().position(|&byte| byte == 0);
+                    let text = CString::new(&keymap[..end.unwrap_or(keymap.len())])?;
+                    let new = map.get::<xkb::KeymapText>(b"xkb_keymap_new_from_string\0")?;
+                    map.keymap = new(context, text.as_ptr(), 1, 0);
+                    map.group = *group;
+                    ensure!(!map.keymap.is_null(), "the desktop's keymap is unreadable");
+                }
+                Source::Names {
+                    layouts,
+                    variants,
+                    options,
+                    group,
+                } => {
+                    let layout = CString::new(layouts.as_str())?;
+                    let variant = CString::new(variants.as_str())?;
+                    let options = CString::new(options.as_str())?;
+                    let names = xkb::RuleNames {
+                        rules: c"evdev".as_ptr(),
+                        model: c"pc105".as_ptr(),
+                        layout: layout.as_ptr(),
+                        variant: variant.as_ptr(),
+                        options: options.as_ptr(),
+                    };
+                    let new = map.get::<xkb::KeymapNew>(b"xkb_keymap_new_from_names\0")?;
+                    map.keymap = new(context, &names, 0);
+                    map.group = *group;
+                    ensure!(
+                        !map.keymap.is_null(),
+                        "the keyboard layout {layout:?} is not installed"
+                    );
+                }
+            }
+            Ok(map)
         }
-        for (code, slot) in out.iter_mut().enumerate().skip(1) {
-            let mut list = std::ptr::null();
-            // XKB numbers keys eight above evdev.
-            if syms(keymap, code as u32 + 8, 0, 0, &mut list) > 0 && !list.is_null() {
-                *slot = *list;
+    }
+    /// # Safety
+    /// `T` is the signature xkbcommon.h gives the symbol, which must not outlive `self`.
+    unsafe fn get<T: Copy>(&self, name: &[u8]) -> anyhow::Result<T> {
+        // SAFETY: as the caller promises.
+        Ok(*unsafe { self.library.get::<T>(name) }?)
+    }
+    /// The unshifted keysym of each evdev key below 0x59.
+    fn base_keysyms(&self) -> anyhow::Result<[u32; 0x59]> {
+        let mut out = [0; 0x59];
+        // SAFETY: the keysym array belongs to the keymap and is read before that goes.
+        unsafe {
+            let syms = self.get::<xkb::Syms>(b"xkb_keymap_key_get_syms_by_level\0")?;
+            for (code, slot) in out.iter_mut().enumerate().skip(1) {
+                let mut list = std::ptr::null();
+                let key = code as u32 + XKB_OFFSET;
+                if syms(self.keymap, key, self.group, 0, &mut list) > 0 && !list.is_null() {
+                    *slot = *list;
+                }
             }
         }
-        keymap_unref(keymap);
-        context_unref(context);
+        Ok(out)
     }
-    Ok(out)
+    /// What each of `keys` types while `held` keys are down: its keysym and its character, 0 for
+    /// none.
+    pub(crate) fn typed(
+        &self,
+        caps: bool,
+        held: &[u16],
+        keys: impl Iterator<Item = u16>,
+        mut each: impl FnMut(u16, u32, u32),
+    ) -> anyhow::Result<()> {
+        // SAFETY: the state holds its own reference to the keymap and is unreferenced once.
+        unsafe {
+            let unref = self.get::<xkb::Unref>(b"xkb_state_unref\0")?;
+            let mask = self.get::<xkb::StateMask>(b"xkb_state_update_mask\0")?;
+            let press = self.get::<xkb::StateKey>(b"xkb_state_update_key\0")?;
+            let keysym = self.get::<xkb::StateSym>(b"xkb_state_key_get_one_sym\0")?;
+            let character = self.get::<xkb::StateSym>(b"xkb_state_key_get_utf32\0")?;
+            let state = self.get::<xkb::StateNew>(b"xkb_state_new\0")?(self.keymap);
+            anyhow::ensure!(!state.is_null(), "libxkbcommon gave no keyboard state");
+            // Lock is the second of the eight real modifiers of every keymap.
+            mask(state, 0, 0, if caps { 2 } else { 0 }, 0, 0, self.group);
+            for &key in held {
+                press(state, u32::from(key) + XKB_OFFSET, 1);
+            }
+            for key in keys {
+                let code = u32::from(key) + XKB_OFFSET;
+                each(key, keysym(state, code), character(state, code));
+            }
+            unref(state);
+        }
+        Ok(())
+    }
+}
+impl Drop for Keymap {
+    fn drop(&mut self) {
+        // SAFETY: both are this value's own references; a missing symbol only leaks them.
+        unsafe {
+            if let Ok(unref) = self.get::<xkb::Unref>(b"xkb_keymap_unref\0")
+                && !self.keymap.is_null()
+            {
+                unref(self.keymap);
+            }
+            if let Ok(unref) = self.get::<xkb::Unref>(b"xkb_context_unref\0") {
+                unref(self.context);
+            }
+        }
+    }
 }
 
 impl Layout {
@@ -158,7 +265,13 @@ impl Layout {
     pub fn load(klid: u32) -> anyhow::Result<Self> {
         let (layout, variant) = xkb_name(klid)
             .ok_or_else(|| anyhow::anyhow!("keyboard layout {klid:08X} is unknown to this PC"))?;
-        Ok(Self::from_keysyms(klid, &base_keysyms(layout, variant)?))
+        let keymap = Keymap::open(&Source::Names {
+            layouts: layout.into(),
+            variants: variant.into(),
+            options: String::new(),
+            group: 0,
+        })?;
+        Ok(Self::from_keysyms(klid, &keymap.base_keysyms()?))
     }
 
     /// Letters go to the key whose unshifted keysym is that Latin letter. A layout that lacks

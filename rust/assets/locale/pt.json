@@ -1432,6 +1432,7 @@
     "close_game": "Sair do jogo",
     "run": "Executar",
     "next_stream": "Aplica-se na próxima transmissão",
+    "next_game_start": "Aplica-se ao reiniciar o jogo",
     "confirm": "Prima de novo no prazo de 5 s",
     "working": "Aguarde...",
     "failed": "Falhou: ",

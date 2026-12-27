@@ -281,7 +281,7 @@ fn acquire_state<A: Associations>(
     system: bool,
     load: impl FnOnce() -> Result<A>,
     record: impl Fn(Option<String>, &str) -> Result<()>,
-    pending: impl FnOnce() -> Option<Option<String>>,
+    pending: impl FnOnce() -> Option<(Option<String>, String)>,
     release: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     acquire_state_with_defer(
@@ -304,7 +304,7 @@ fn acquire_state_with_defer<A: Associations>(
     load: impl FnOnce() -> Result<A>,
     record: impl Fn(Option<String>, &str) -> Result<()>,
     defer: impl Fn(Option<String>, &str) -> Result<()>,
-    pending: impl FnOnce() -> Option<Option<String>>,
+    pending: impl FnOnce() -> Option<(Option<String>, String)>,
     release: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     if let Some(state) = held {
@@ -316,14 +316,14 @@ fn acquire_state_with_defer<A: Associations>(
     }
     let api = load()?;
     let current = api.get(monitor, system)?;
-    let pending_entry = pending();
-    let had_pending = pending_entry.is_some();
-    let previous = previous_profile(pending_entry, current.clone());
+    let left = still_left(pending(), current.as_deref());
+    let had_pending = left.is_some();
+    let previous = left.map_or(current.clone(), |(original, _)| original);
     if !current
         .as_ref()
         .is_some_and(|name| name.eq_ignore_ascii_case(&applied))
     {
-        record(current.clone(), &applied)?;
+        record(previous.clone(), &applied)?;
         // Preserve the recovery entry (marked stale for startup recovery) if a failed
         // call partially changes Windows, or if a prior crashed stream's entry was pending.
         if let Err(error) = api.add(monitor, system, &applied) {
@@ -390,12 +390,15 @@ fn switch_state(
     }
     Ok(())
 }
-/// The profile to put back after streaming. A display that was away when an
-/// earlier stream ended still has that stream's profile, and its journal
-/// entry holds the original: that wins, or this lease's release would clear
-/// the entry and leave the stream's profile on the display for good.
-fn previous_profile(pending: Option<Option<String>>, current: Option<String>) -> Option<String> {
-    pending.unwrap_or(current)
+/// What an earlier stream's journal entry (original, applied) still says about a display, which
+/// was away when that stream ended: while it has that stream's profile, the entry's original is
+/// the one to put back, or this lease's release would clear the entry and leave the stream's
+/// profile on the display for good. A profile somebody chose since is theirs.
+fn still_left(
+    pending: Option<(Option<String>, String)>,
+    current: Option<&str>,
+) -> Option<(Option<String>, String)> {
+    pending.filter(|(_, applied)| current.is_some_and(|name| name.eq_ignore_ascii_case(applied)))
 }
 /// Used by the separate recovery process as well as normal lease teardown.
 pub fn restore(

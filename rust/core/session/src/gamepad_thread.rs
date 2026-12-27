@@ -184,6 +184,10 @@ pub trait Pads<Source = ()> {
     fn unstarted(&self) -> u16 {
         0
     }
+    /// Of those, the ones that get no pad unless they arrive again.
+    fn failed(&self) -> u16 {
+        0
+    }
     /// When such a start last failed, and why.
     fn start_failure(&self) -> Option<(Instant, String)> {
         None
@@ -277,6 +281,8 @@ struct Shared<D: Driver> {
     /// The client's Haptics setting, which Steam Controller rumble follows.
     haptics_on: AtomicBool,
     ready: AtomicU16,
+    /// Arrived controllers that get no pad, so nobody waits for theirs.
+    failed: AtomicU16,
     /// Published before `ready` on each successful arrival, including reuse of a parked slot.
     prepared_vhf_xbox: AtomicU16,
     audio_ready: AtomicU16,
@@ -393,6 +399,7 @@ impl<D: Driver> GamepadThread<D> {
             parked: AtomicBool::new(false),
             haptics_on: AtomicBool::new(true),
             ready: AtomicU16::new(0),
+            failed: AtomicU16::new(0),
             prepared_vhf_xbox: AtomicU16::new(0),
             audio_ready: AtomicU16::new(0),
             steam_pads: AtomicU16::new(0),
@@ -476,6 +483,7 @@ impl<D: Driver> GamepadThread<D> {
             && *id < 16
         {
             self.shared.ready.fetch_and(!(1 << *id), Ordering::Release);
+            self.shared.failed.fetch_and(!(1 << *id), Ordering::Release);
         }
         if let Event::ControllerIdentity(identity) = event {
             self.identities.lock().unwrap().insert(
@@ -636,21 +644,24 @@ impl<D: Driver> GamepadThread<D> {
         self.shared.parked.store(false, Ordering::Release);
     }
     /// Only the blocking HTTPS launch worker waits here, never the control loop. It ends early
-    /// when the driver [refused for good](Self::refused_for_good).
+    /// when one of them [won't come](Self::may_come).
     pub fn wait_ready(&self, mask: u16, timeout: Duration) -> bool {
         let end = Instant::now() + timeout;
         let mut queue = self.shared.queue.lock().unwrap();
         while self.shared.ready.load(Ordering::Acquire) & mask != mask {
             let now = Instant::now();
-            if now >= end
-                || self.shared.stop.load(Ordering::Acquire)
-                || self.shared.refused.load(Ordering::Acquire)
-            {
+            if now >= end || !self.may_come(mask) {
                 return false;
             }
             queue = self.shared.wake.wait_timeout(queue, end - now).unwrap().0;
         }
         true
+    }
+    /// Whether the pads of all controllers in `mask` are there or may still come.
+    pub fn may_come(&self, mask: u16) -> bool {
+        !self.shared.stop.load(Ordering::Acquire)
+            && !self.refused_for_good()
+            && self.shared.failed.load(Ordering::Acquire) & mask == 0
     }
     /// Whether the driver can't be opened for as long as this host runs, because it was started
     /// without administrator rights.

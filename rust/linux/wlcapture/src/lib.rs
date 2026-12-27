@@ -10,8 +10,9 @@ mod buffer;
 mod share;
 mod state;
 
+pub use buffer::{Allocated, Exported, Gbm};
 use buffer::{Buffer, Returns};
-pub use share::{Share, plan, shared_layouts};
+pub use share::{Share, plan, readable, shared_layouts};
 use state::{Session, State};
 use std::{
     os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},

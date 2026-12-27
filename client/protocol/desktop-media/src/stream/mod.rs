@@ -51,6 +51,20 @@ mod touchpad;
 #[cfg(all(target_os = "macos", feature = "demo-library"))]
 pub use present::macos_video_check::run as check_metal;
 
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+mod frame_gen_apple;
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos", test))]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "ios", target_os = "tvos")),
+    allow(dead_code)
+)]
+mod frame_gen_metal;
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos", test))]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "ios", target_os = "tvos")),
+    allow(dead_code)
+)]
+mod frame_gen_vt;
 pub mod lut;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
 pub(crate) mod macos_activity;
@@ -71,30 +85,6 @@ pub mod macos_metal_present;
     allow(dead_code)
 )]
 pub mod macos_vt;
-#[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "tvos",
-    test
-))]
-#[cfg_attr(
-    not(any(target_os = "macos", target_os = "ios", target_os = "tvos")),
-    allow(dead_code)
-)]
-mod frame_gen_metal;
-#[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "tvos",
-    test
-))]
-#[cfg_attr(
-    not(any(target_os = "macos", target_os = "ios", target_os = "tvos")),
-    allow(dead_code)
-)]
-mod frame_gen_vt;
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
-mod frame_gen_apple;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
 mod metalfx;
 pub mod session_lock;
@@ -166,8 +156,14 @@ pub mod win_directflip;
 mod clipboard_sync;
 #[cfg(any(target_os = "linux", test))]
 pub mod drm_vrr;
+#[cfg(any(target_os = "linux", test))]
+mod even_refresh;
+#[cfg(any(target_os = "linux", test))]
+mod glass_turn;
 pub mod lfc;
 pub mod phase;
+#[cfg(any(windows, target_os = "linux", test))]
+mod pointer_refresh;
 pub mod race_probe;
 pub mod scan_sync;
 pub mod scanline;
@@ -298,7 +294,7 @@ use negotiate::*;
 pub use negotiate::{
     base_probe_formats, claimed_color_notice, codec_name, color_probe_formats, hdr_lost_notice,
     plain_formats, probes_color, pyrowave_bitrate_warning, pyrowave_minimum_notice,
-    pyrowave_notice, pyrowave_notices_if_stream, stream_mode,
+    pyrowave_notices_if_stream, stream_mode,
 };
 use pipeline::{Notice, Shared, lock};
 use present::{Pacer, PacingMode, VideoTexture, viewport};
@@ -315,6 +311,8 @@ pub use state::OverlayCaptureState;
 pub(crate) use state::controller_gate;
 use state::*;
 use types::*;
+#[cfg(feature = "test-support")]
+pub use types::joined_toast;
 pub use types::{
     Display, Exit, Facts, HostDiagnostics, LATENCY_CSV, LaunchPlan, MenuSettings, Overlay,
     OverlayChange, Sheet, SheetChord, StartBitrate, Teardown, Wait, host_client_for,
@@ -636,8 +634,7 @@ pub struct Streaming {
     clipboard_sync: Option<clipboard_sync::Sync<clipboard_sync::Sdl>>,
     /// Serialized background worker channel for clipboard HTTPS/file-staging actions.
     clipboard_async_tx: Option<std::sync::mpsc::Sender<clipboard_sync::AsyncAction>>,
-    command_busy: bool,
-    last_command: Option<Instant>,
+    command: CommandGate,
     audio_status: ([u8; 16], Instant),
     controller_mouse_active: bool,
     /// When the next 250 Hz controller-mouse tick is due, so `wait()` wakes right on cadence.
@@ -823,6 +820,20 @@ pub struct Streaming {
     pub capture_wanted: bool,
     /// Pictures shown at least once since the last overlay redraw.
     pub needs_redraw: bool,
+    /// The held picture again while the desktop's pointer moves over it.
+    #[cfg(any(windows, target_os = "linux"))]
+    pointer_refresh: pointer_refresh::PointerRefresh,
+    /// The held picture again before a VRR screen would refresh by itself.
+    #[cfg(target_os = "linux")]
+    even_refresh: even_refresh::EvenRefresh,
+    /// The window is on a Wayland desktop other than gamescope.
+    #[cfg(target_os = "linux")]
+    on_wayland: bool,
+    /// Each present waits until the screen took the one before (`glass_turn`).
+    #[cfg(target_os = "linux")]
+    turns: bool,
+    #[cfg(target_os = "linux")]
+    turns_said: bool,
     /// Fallback deadline for a once-a-second overlay update when no video frame arrives first.
     overlay_redraw_at: Option<Instant>,
     /// Whether an HDR stream is shown on HDR output, as it settles (`present` follows it); None
@@ -1113,9 +1124,6 @@ impl Streaming {
             {
                 self.clipboard_async_tx = Some(tx);
             } else {
-                if let Some(sync) = self.clipboard_sync.as_mut() {
-                    sync.clear_in_flight_upload();
-                }
                 return;
             }
         }
@@ -1123,9 +1131,6 @@ impl Streaming {
             && tx.send(action).is_err()
         {
             self.clipboard_async_tx = None;
-            if let Some(sync) = self.clipboard_sync.as_mut() {
-                sync.clear_in_flight_upload();
-            }
         }
     }
 
@@ -1461,6 +1466,7 @@ impl Streaming {
             // first frame cannot restore pacing from the previous monitor's verdict.
             self.race_probe = None;
             self.glass.reset_timing(session::now_us());
+            self.even_refresh.new_display();
             // A fixed panel with V-Sync off and an adaptive one can both use interval 0.
             // SDL must still reselect IMMEDIATE or MAILBOX for the new display.
             if was_vrr != self.vrr.display_vrr() {
@@ -1633,11 +1639,7 @@ impl Streaming {
     }
 
     pub fn server_command(&mut self, index: usize) {
-        if self.command_busy
-            || self
-                .last_command
-                .is_some_and(|at| at.elapsed() < Duration::from_secs(1))
-        {
+        if self.command.blocked(Instant::now()) {
             self.show_toast(tr("Wait one second between PC commands."));
             return;
         }
@@ -1648,8 +1650,8 @@ impl Streaming {
             .clone()
             .expect("connected HTTP client");
         let shared = self.shared.clone();
-        self.command_busy = true;
-        self.last_command = Some(Instant::now());
+        self.command.validating = true;
+
         std::thread::spawn(move || {
             let result = client.server_info_https().map_err(|e| e.to_string()).and_then(|info| {
                 if !info.capabilities.has(Feature::ServerCommands)
@@ -1676,6 +1678,41 @@ impl Streaming {
             shared.notify(Notice::HardwareMetrics { generation, result });
         });
     }
+}
+
+#[derive(Default)]
+struct CommandGate {
+    validating: bool,
+    sent: Option<Instant>,
+}
+
+impl CommandGate {
+    fn blocked(&self, now: Instant) -> bool {
+        self.validating
+            || self
+                .sent
+                .is_some_and(|at| now.duration_since(at) < Duration::from_secs(1))
+    }
+
+    fn finished(&mut self, sent: Option<Instant>) {
+        self.validating = false;
+        if sent.is_some() {
+            self.sent = sent;
+        }
+    }
+}
+
+#[test]
+fn command_cooldown_starts_after_validation_and_send() {
+    let press = Instant::now();
+    let mut gate = CommandGate {
+        validating: true,
+        sent: None,
+    };
+    assert!(gate.blocked(press));
+    gate.finished(Some(press + Duration::from_millis(900)));
+    assert!(gate.blocked(press + Duration::from_millis(1100)));
+    assert!(!gate.blocked(press + Duration::from_millis(1900)));
 }
 
 #[cfg(test)]

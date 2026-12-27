@@ -3,7 +3,7 @@
 use super::super::{CapturePin, LocalApp, Reservation, WindowOffers, completion};
 use anyhow::{Context, Result, bail, ensure};
 use butterpollo_config::config::Config;
-use butterpollo_media_policy::rtsp::Negotiated;
+use butterpollo_media_policy::{rtsp::Negotiated, workstation::StreamMode};
 use butterpollo_session::workstation::{
     presentation::feed::{Output, input::Event},
     supervisor::{Application, LaunchBackend},
@@ -25,6 +25,10 @@ pub(in crate::workstation) struct Local {
     pub main: std::collections::BTreeMap<u64, usize>,
     pub pictures: Rc<RefCell<Pictures>>,
     pub video: Option<(Negotiated, Config)>,
+    #[cfg(target_os = "linux")]
+    pub tell: Option<super::card::Tell>,
+    /// Every picture is sent in its own size (`AppVideo::own_size`).
+    pub own_size: bool,
     pub terminal: Option<u64>,
     pub shell: Option<BoundProcess>,
     input: Option<(u64, Weak<CapturePin>, WindowInput)>,
@@ -36,7 +40,23 @@ mod pictures;
 mod playback;
 pub(in crate::workstation) use pictures::Pictures;
 
+impl Local {
+    /// The stream of a window or desktop of `size`.
+    pub fn sized(&self, stream: &Negotiated, size: (u32, u32)) -> Negotiated {
+        let mut stream = stream.clone();
+        if self.own_size {
+            let mode = StreamMode::own_size(size, stream.fps);
+            (stream.width, stream.height) = (mode.width, mode.height);
+            stream.bitrate_kbps = mode.bitrate_kbps;
+        }
+        stream
+    }
+}
 fn picture(mut capture: ExactWindow<'_>, n: &Negotiated, config: &Config) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    if let Some(trouble) = capture.off_card() {
+        return during(HelperStep::FirstEncoder, Err(trouble));
+    }
     let until = Instant::now() + Duration::from_secs(4);
     let frame = loop {
         capture.recheck()?;
@@ -47,6 +67,15 @@ fn picture(mut capture: ExactWindow<'_>, n: &Negotiated, config: &Config) -> Res
         butterpollo_win_graphics::timing::wait(Duration::from_millis(1));
     };
     ensure!(frame.wgc_stamp.is_some());
+    #[cfg(target_os = "linux")]
+    if let Some(trouble) = capture.off_card() {
+        return during(HelperStep::FirstEncoder, Err(trouble));
+    }
+    #[cfg(target_os = "linux")]
+    let left = until.saturating_duration_since(Instant::now());
+    #[cfg(target_os = "linux")]
+    let encoder = Encoder::new_in_time(n, &frame, config, left);
+    #[cfg(windows)]
     let encoder = Encoder::new_gpu_options(n, &frame, config);
     let mut encoder = during(HelperStep::FirstEncoder, encoder)?;
     let units = encoder.encode_gpu(&frame, true, n.bitrate_kbps);
@@ -63,7 +92,14 @@ fn picture(mut capture: ExactWindow<'_>, n: &Negotiated, config: &Config) -> Res
                 return capture.recheck();
             }
             Output::Pending => {
-                ensure!(Instant::now() < until);
+                let late = || anyhow::anyhow!("the encoder doesn't answer");
+                let in_time = (Instant::now() < until).then_some(()).ok_or_else(late);
+                // Another look won't help on Linux, but the processor will.
+                if cfg!(target_os = "linux") {
+                    during(HelperStep::FirstEncoder, in_time)?;
+                } else {
+                    in_time?;
+                }
                 butterpollo_win_graphics::timing::wait(Duration::from_millis(1));
                 units = during(HelperStep::FirstEncoder, encoder.poll())?;
             }
@@ -140,8 +176,24 @@ impl WindowOffers {
             .video
             .as_ref()
             .context("missing Work video configuration")?;
-        let capture = ExactWindow::open(hwnd, std::process::id(), size, false, c, || w.recheck())?;
-        picture(capture, n, c)
+        let n = self.local.sized(n, size);
+        self.encoded(c, |c| {
+            let open = ExactWindow::open(hwnd, std::process::id(), size, false, c, || w.recheck());
+            picture(open?, &n, c)
+        })
+    }
+    /// One look with the settings `config`. Where the graphics card can't encode what it sees, the
+    /// processor does.
+    fn encoded(&self, config: &Config, look: impl Fn(&Config) -> Result<()>) -> Result<()> {
+        let seen = look(config);
+        #[cfg(target_os = "linux")]
+        if let Err(error) = &seen
+            && error.downcast_ref::<HelperStep>() == Some(&HelperStep::FirstEncoder)
+            && let Some(config) = super::card::instead(config, error, self.local.tell.as_ref())
+        {
+            return look(&config);
+        }
+        seen
     }
     pub(in crate::workstation) fn first_picture(
         &mut self,
@@ -192,17 +244,15 @@ impl WindowOffers {
     fn look_at(&self, w: &WorkerIdentity, id: u64) -> Result<()> {
         let pin = during(HelperStep::FirstWindow, self.initial_target(w, id))?;
         let app = self.approved.get(&id).context("withdrawn")?;
-        let capture = ExactWindow::open(
-            pin.handle(),
-            pin.pid(),
-            pin.size(),
-            false,
-            &app.config,
-            || pin.recheck(),
-        );
-        let capture = during(HelperStep::FirstCapture, capture)?;
-        let shown = picture(capture, &app.negotiated, &app.config);
-        during(HelperStep::FirstPicture, shown)?;
+        let stream = self.local.sized(&app.negotiated, pin.size());
+        self.encoded(&app.config, |config| {
+            let capture =
+                ExactWindow::open(pin.handle(), pin.pid(), pin.size(), false, config, || {
+                    pin.recheck()
+                });
+            let capture = during(HelperStep::FirstCapture, capture)?;
+            during(HelperStep::FirstPicture, picture(capture, &stream, config))
+        })?;
         during(HelperStep::FirstPicture, pin.recheck_worker(w))
     }
     pub(in crate::workstation) fn processes(&mut self, w: &WorkerIdentity) -> Result<Vec<Process>> {
@@ -340,7 +390,10 @@ impl WindowOffers {
                     .context("desktop video not configured")?;
                 let target = CapturePin::monitor(app, w)?;
                 ensure!(allowed());
-                picture(target.capture(n, c, || target.check())?, n, c)?;
+                let n = self.local.sized(n, target.size());
+                self.encoded(c, |c| {
+                    picture(target.capture(&n, c, || target.check())?, &n, c)
+                })?;
                 if self.desktop.target(app).is_none() {
                     self.desktop
                         .register(

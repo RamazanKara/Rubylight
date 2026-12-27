@@ -52,10 +52,21 @@ running on the desktop. Launch it from the client. Rubylight gives the game a he
 display at the requested size and rate, and routes its sound and input to that session.
 If the game is silent, desktop audio should stay out of the stream.
 
+A Steam game from the library starts there with Steam's desktop client, whose own questions
+show in the stream too. For Steam's controller interface add an app with `steam -gamepadui`.
+The picture is black until the first window opens. Without the controller interface, a window
+that opens later comes to the front, so close a chat or news window of Steam to get back to the
+game.
+
 The owner can invite a paired device to the running game, control its input permissions
 and revoke access. **Continue Here** moves the game to another device. The guest uses
 the existing screen and game audio. Changing the guest's speaker preference leaves
 playback on the PC under the owner's control.
+
+The game gets the sound layout of the device or browser that starts it: stereo, 5.1 or 7.1. It
+keeps that layout until it ends, and a device with another one hears it mixed to its own. To change
+the layout, or to turn on headphone surround for a game started without it, end the game and start
+it from that device.
 
 Gamescope runs as the signed-in user. It provides no separate account or filesystem
 isolation. Controllers and the virtual microphone are visible to other apps in the
@@ -125,15 +136,35 @@ Review write access separately. Shared folders remain outside the desktop unless
 they are part of Work Documents.
 
 The private desktop runs under your Linux account in separate namespaces with its
-own display, clipboard and optional PipeWire graph. It has no network connection,
-physical devices or access to the rest of your home directory. Use trusted apps.
+own display, clipboard and optional PipeWire graph. It has no network connection, no
+access to the rest of your home directory and no physical device but the graphics card. Use
+trusted apps.
 An approved terminal can run other tools installed under `/usr`.
 
-Work starts at 1280 × 720, with a single SDR screen at 100% scale. Each dimension
-can be an even number from 240 to 2560 pixels. Reduce a large window before
-shrinking the desktop. Work fits that screen into a 720p30 H.264 software stream.
-This choice is independent of the encoder used for games. Pen and security key
-forwarding are unavailable in Linux Work.
+Work starts at 1920 × 1080 and 60 fps, with a single SDR screen at 100% scale. Choose
+up to 3840 × 2160 and 120 fps under **Resolution** and **Frame rate** in the Work setup, or **Match device** for the size
+of the screen you connect from.
+The desktop opens at that size. While connected, each dimension can be an even number
+from 240 to 3840 pixels, and Work fits the screen into the chosen resolution. Reduce a
+large window before shrinking the desktop. Pen and security key forwarding are
+unavailable in Linux Work.
+
+The graphics card draws the desktop and encodes its stream as H.264, the card and the
+**Encoder** being those in **Settings**. Work's programs reach that card's render node and,
+with NVIDIA's driver, `nvidia-uvm`, `nvidiactl` and the card's own node: they can draw and compute
+with it, but have no node that shows or changes a screen. They share the card with your desktop
+and games, so a program that overloads or hangs it can disturb those too.
+Before each start a sandbox of its own tries the card. What doesn't work there, the processor does.
+Work opens all the same, and Rubylight's start page says why:
+
+- Without Xwayland 23.1 or later, or with a driver it can't draw with, the processor draws the
+  desktop and the card encodes. On NVIDIA this needs the driver's `nvidia-drm.modeset=1`.
+- Without a card that encodes H.264, the processor does everything. 4K at 120 fps then needs a
+  fast one with at least eight cores; Work sends fewer pictures where it can't keep up.
+- With **Software** chosen as the encoder, Work leaves the card alone.
+- When the encoder fails or gives no answer for five seconds while Work is open, that window goes on
+  with the processor. When the X server crashes or gives no answer for eight seconds, for example after
+  the card was reset, Work ends with its programs. Until Rubylight restarts, the processor then draws.
 
 ## Picture and latency
 

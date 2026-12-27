@@ -1,17 +1,17 @@
 //! Per-controller Steam Controller (2026) state, input/battery report decoding, motion pacing,
 //! trackpad contact cancellation, and host arrival announcement.
 
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nightjar_core::input::InputQueue;
 use nightjar_policy::sc26_hid::{self, AttributesBuilder, InputReport, TrackpadTracker};
 use rubylight_protocol::steam_controller::{
-    LEFT_PAD_CLICK_FLAG, LI_CTYPE_STEAM, RIGHT_PAD_CLICK_FLAG,
+    LEFT_PAD_CLICK_FLAG, LEFT_TRIGGER_CLICK_FLAG, LI_CTYPE_STEAM, RIGHT_PAD_CLICK_FLAG,
+    RIGHT_TRIGGER_CLICK_FLAG,
 };
 use sdl3_sys::everything::*;
 
-use crate::gamepad_types::{BUTTON_MAP, MAX_PADS, invert};
+use crate::gamepad_types::{BUTTON_MAP, MAX_PADS, Mapping, PadSettings, invert};
 use crate::usb_arbitration::PadIdentity;
 
 use super::hid::{HidDevice, HidDeviceInfo};
@@ -19,13 +19,16 @@ use super::mapping::{
     init_and_probe, restore_lizard_mode, synth_axis_event, synth_button_event,
     trigger_u8_to_sdl_i16,
 };
-use super::{Sc26ChordState, Sc26Play, moonlight_buttons_to_sdl_mask, sc26_joystick_id};
+use super::{Sc26ChordState, moonlight_buttons_to_sdl_mask, sc26_arrival_spec, sc26_joystick_id};
 
 pub(crate) struct Sc26Controller {
     pub(super) info: HidDeviceInfo,
     /// Owned directly in synchronous test mode (`Sc26Manager::with_backend`); `None` in worker
     /// mode where the `nightjar-sc26` thread exclusively owns all HID handles and I/O.
     pub(super) device: Option<Box<dyn HidDevice>>,
+    /// The main mapping with the PC's and game's remaps in it, from [`crate::gamepad::Gamepads`].
+    pub(crate) mapping: Mapping,
+    pub(crate) settings: PadSettings,
     pub(crate) index: u8,
     pub(crate) sent_as: u8,
     /// `true` for wired USB (`0x1302`), BLE (`0x1303`), and wireless pucks (`0x1304`) with an
@@ -53,8 +56,6 @@ pub(crate) struct Sc26Controller {
     /// gameplay; masked out of forwarded gameplay reports until physically released (`nightjar#418`).
     pub(super) suppressed_pad_clicks: u32,
     pub(crate) chord: Sc26ChordState,
-    /// None until [`crate::gamepad::Gamepads`] has looked up its mapping.
-    pub(crate) play: Option<Arc<Sc26Play>>,
 }
 
 impl Drop for Sc26Controller {
@@ -115,11 +116,10 @@ impl LocalPadContact {
 /// Decoded SC26 host event captured off-lock during non-blocking HID draining.
 pub enum Sc26QueuedEvent {
     Input {
+        connect_as: u8,
         index: u8,
         slot: u8,
-        /// The physical state, before `play`'s mapping.
         decoded: InputReport,
-        play: Option<Arc<Sc26Play>>,
         touches: [Option<sc26_hid::TrackpadEvent>; 2],
         send_accel: bool,
         send_gyro: bool,
@@ -392,7 +392,7 @@ impl Sc26Controller {
     /// mutex.
     pub(super) fn announce(
         &mut self,
-        active_mask: u16,
+        active_mask: Option<u16>,
         motion: bool,
         forced_ctype: u8,
         queue: &mut InputQueue,
@@ -401,8 +401,7 @@ impl Sc26Controller {
             return;
         }
         let slot = self.sent_as;
-        let play = self.play.clone().unwrap_or_default();
-        let (kind, caps, supported_buttons, _) = play.arrival_spec(forced_ctype, motion);
+        let (kind, caps, supported_buttons) = self.arrival_spec(forced_ctype, motion);
         let _ = queue.send_controller_identity(slot, self.info.vid, self.info.pid);
         if kind == LI_CTYPE_STEAM {
             let attrs = self.attributes.build_for_slot(slot);
@@ -410,7 +409,11 @@ impl Sc26Controller {
                 let _ = queue.send_steam_attributes(attrs);
             }
         }
-        let _ = queue.send_controller_arrival(slot, active_mask, kind, supported_buttons, caps);
+        if let Some(mask) = active_mask {
+            let _ = queue.send_controller_arrival(slot, mask, kind, supported_buttons, caps);
+        } else {
+            let _ = queue.send_controller_capabilities(slot, kind, supported_buttons, caps);
+        }
         self.announced = true;
         if let Some(battery) = self.last_battery {
             let _ = queue.send_controller_battery(slot, battery.state, battery.percentage);
@@ -564,10 +567,10 @@ impl Sc26Controller {
             let send_accel = motion && motion_due(&mut self.last_accel_at, self.accel_rate_hz, now);
             let send_gyro = motion && motion_due(&mut self.last_gyro_at, self.gyro_rate_hz, now);
             drained.events.push(Sc26QueuedEvent::Input {
+                connect_as: self.mapping.connect_as,
                 index: self.index,
                 slot: self.sent_as,
                 decoded: live_decoded,
-                play: self.play.clone(),
                 touches,
                 send_accel,
                 send_gyro,
@@ -617,21 +620,71 @@ impl Sc26Controller {
         }
     }
 
+    pub(super) fn arrival_spec(&self, forced: u8, motion: bool) -> (u8, u16, u32) {
+        mapped_arrival_spec(&self.mapping, self.settings, forced, motion)
+    }
+
+    /// Local chords operate on physical buttons. Apply the profile only to the outgoing state.
+    pub(crate) fn map_input(&self, input: &mut InputReport) {
+        map_report(&self.mapping, self.settings, input);
+    }
+}
+
+/// [`sc26_arrival_spec`] with the buttons as a controller with `mapping` sends them.
+pub(super) fn mapped_arrival_spec(
+    mapping: &Mapping,
+    settings: PadSettings,
+    forced: u8,
+    motion: bool,
+) -> (u8, u16, u32) {
+    let (kind, caps, buttons) = sc26_arrival_spec(mapping.effective_connect_as(forced), motion);
+    let mut supported = InputReport {
+        buttons,
+        ..Default::default()
+    };
+    map_report(mapping, settings, &mut supported);
+    (kind, caps, supported.buttons)
+}
+
+fn map_report(mapping: &Mapping, settings: PadSettings, input: &mut InputReport) {
+    let raw = moonlight_buttons_to_sdl_mask(input.buttons);
+    let mapped = mapping.apply(raw, Sc26Controller::axes(input), settings);
+    // Steam reports the final click separately from trigger travel. Move both together.
+    let clicks = [LEFT_TRIGGER_CLICK_FLAG, RIGHT_TRIGGER_CLICK_FLAG];
+    let mut extra = input.buttons & !BUTTON_MAP.iter().fold(0, |mask, flag| mask | flag);
+    extra &= !(LEFT_TRIGGER_CLICK_FLAG | RIGHT_TRIGGER_CLICK_FLAG);
+    for (target, source) in clicks.into_iter().zip(&mapping.axes[4..]) {
+        if (5..=6).contains(source) && input.buttons & clicks[*source as usize - 5] != 0 {
+            extra |= target;
+        }
+    }
+    input.buttons = extra | mapped.buttons;
+    input.left_trigger = mapped.lt;
+    input.right_trigger = mapped.rt;
+    input.left_stick = mapped.ls;
+    input.right_stick = mapped.rs;
+    input.gyro_dps = mapping.map_gyro(input.gyro_dps);
+}
+
+impl Sc26Controller {
+    fn axes(r: &InputReport) -> [i16; 6] {
+        [
+            r.left_stick.0,
+            invert(r.left_stick.1),
+            r.right_stick.0,
+            invert(r.right_stick.1),
+            trigger_u8_to_sdl_i16(r.left_trigger),
+            trigger_u8_to_sdl_i16(r.right_trigger),
+        ]
+    }
+
     /// Physical `(buttons, axes)` in SDL3's `1 << SDL_GamepadButton` and Y-down axis convention
     /// so Controller Studio's `Mapping::apply` and `stop_test` read SC26 identically to SDL pads
     /// (`nightjar#417`).
     pub(super) fn preview_raw(&self) -> (u32, [i16; 6]) {
-        let r = self.last_input;
         (
-            moonlight_buttons_to_sdl_mask(r.buttons),
-            [
-                r.left_stick.0,
-                invert(r.left_stick.1),
-                r.right_stick.0,
-                invert(r.right_stick.1),
-                trigger_u8_to_sdl_i16(r.left_trigger),
-                trigger_u8_to_sdl_i16(r.right_trigger),
-            ],
+            moonlight_buttons_to_sdl_mask(self.last_input.buttons),
+            Self::axes(&self.last_input),
         )
     }
 }

@@ -151,7 +151,15 @@ pub struct Entry {
     /// Optional raw driver keys `(key_id, original_value)` captured before mutation.
     /// `None` in an item means the key was not stored in the profile and must be deleted on restore.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub raw: Option<Vec<(u32, Option<u32>)>>,
+    pub raw: Option<RawSettingKeys>,
+    /// What the setting held before a write that no read-back has shown yet: a host that died in
+    /// between left either this or `written`, and both are its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<Value>,
+    /// The raw keys as the host left them; one holding something else was changed on the PC.
+    /// Empty while that is not known (and in a journal of 8.1.4): then every key goes back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub raw_left: RawSettingKeys,
 }
 impl Entry {
     pub(super) fn new(
@@ -172,7 +180,13 @@ impl Entry {
             side_effect,
             user,
             raw: None,
+            before: None,
+            raw_left: Vec::new(),
         }
+    }
+    /// Whether a setting reading `value` still holds what the host put there.
+    pub fn holds(&self, value: &Value) -> bool {
+        self.written == *value || self.before.as_ref() == Some(value)
     }
     /// The entry for this setting of this user's.
     pub(super) fn is(&self, user: &str, gpu: i32, id: &str) -> bool {
@@ -216,19 +230,34 @@ impl Journal {
         state::write_json(path, &journal)
     }
     /// Keeps the first original per setting: a second write only moves `written`. If the setting
-    /// no longer holds what the host wrote (`entry.original` is its value now), someone changed
-    /// it on the PC, that change wins and becomes the value to go back to.
-    pub(super) fn record(&mut self, entry: Entry) {
+    /// no longer holds what the host wrote (`entry.original` is its value now, `entry.raw` its
+    /// keys now), someone changed it on the PC, that change wins and becomes the value to go back
+    /// to.
+    pub(crate) fn record(&mut self, entry: Entry) {
         match self
             .entries
             .iter_mut()
             .find(|e| e.is(&entry.user, entry.gpu, &entry.id))
         {
             Some(existing) => {
-                if existing.written != entry.original {
-                    existing.original = entry.original;
+                let now = entry.original;
+                if !existing.holds(&now) {
+                    existing.original = now.clone();
                     existing.raw = entry.raw;
+                } else if let (Some(originals), Some(keys)) = (&mut existing.raw, entry.raw) {
+                    for (key, value) in keys {
+                        if existing
+                            .raw_left
+                            .iter()
+                            .any(|&(k, v)| k == key && v != value)
+                            && let Some(original) = originals.iter_mut().find(|o| o.0 == key)
+                        {
+                            original.1 = value;
+                        }
+                    }
                 }
+                existing.before = (now != existing.original && now != entry.written).then_some(now);
+                existing.raw_left.clear();
                 existing.written = entry.written;
                 existing.session = entry.session;
                 existing.side_effect &= entry.side_effect;

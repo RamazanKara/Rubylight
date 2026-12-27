@@ -11,7 +11,7 @@
   import { errorMessage as reason } from '../lib/errors';
   import ClipsPanel from '../components/dvr/ClipsPanel.svelte';
   import DvrLivePanel from '../components/dvr/DvrLivePanel.svelte';
-  import { clipName, mergeFirstPage, refusalText, savedAt } from '../components/dvr/dvr-view';
+  import { clipName, refreshClips, refusalText, savedAt } from '../components/dvr/dvr-view';
   import { api, type App, type ClipSummary, type ConsoleDvrStatus } from '../lib/api';
   import { confirm, failed, notify } from '../lib/feedback.svelte';
   import { poll } from '../lib/format';
@@ -50,20 +50,21 @@
     }
   }
 
-  // Only the newest poll or pagination step may land; older pages survive the 15 s head refresh.
+  // Only the newest poll or pagination step may land.
   let clipsSeq = 0;
   let paginated = false;
 
-  /** The first page again: after a save, a stop or a delete, and on the slow poll. */
+  /** Refresh the loaded range: after a save, a stop or a delete, and on the slow poll. */
   async function loadClips(reset = false) {
     const seq = ++clipsSeq;
     try {
-      const reply = await api.dvr.clips();
+      const loaded = !reset && paginated ? clips : null;
+      const reply = await refreshClips(loaded, api.dvr.clips, () => seq === clipsSeq);
       if (seq !== clipsSeq) return;
-      const merged = mergeFirstPage(clips, cursor, reset ? false : paginated, reply.clips, reply.next_cursor);
-      clips = merged.clips;
-      cursor = merged.cursor;
-      paginated = merged.paginated;
+      clips = reply.clips;
+      cursor = reply.next_cursor;
+      paginated = !!loaded;
+      if (previewing && !clips.some(clip => clip.id === previewing?.id)) previewing = null;
       quota = { used: reply.quota_used_bytes, limit: reply.quota_limit_bytes };
       clipsError = '';
     } catch (failure) {

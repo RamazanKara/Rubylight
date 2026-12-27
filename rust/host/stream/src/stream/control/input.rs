@@ -93,6 +93,11 @@ pub(super) fn handle_input_packet(
             .open_into(&s.launch.key, payload, legacy_buf)
             .and_then(input::decode)
     };
+    // Before this event is let through: a release from an earlier handoff takes only what came
+    // before it, not what the pointer's new holder sends now.
+    if let Some(kind) = h.device_guests.take_release(s) {
+        apply_guest_release(p, kind);
+    }
     match event {
         // Say once per kind that the device may not
         // send it: dropped silently, a phone's
@@ -408,17 +413,29 @@ pub(super) fn apply_input(
     p.inputs.clear();
 }
 
-/// Releases the input kinds required by `kind` for `p`'s injector: mouse handoffs release only
-/// mouse/pointer state so held keyboard keys stay down during shared-keyboard co-op, while
-/// permission revocation releases both keyboard and mouse and resets monitor-switch modifiers.
+/// Lets go of the input kinds in `kind`: mouse handoffs release only mouse/pointer state so held
+/// keyboard keys stay down during shared-keyboard co-op, while permission revocation releases both
+/// keyboard and mouse and resets monitor-switch modifiers. What still waits of them goes too: a
+/// press injected after this would stay down, because its end is no longer let through.
 pub(super) fn apply_guest_release(p: &mut ControlPeer, kind: crate::multiclient::ReleaseKind) {
-    let Some(i) = &mut p.injector else {
-        return;
-    };
+    use butterpollo_input_policy::input::KEYBOARD_PERMISSION;
+    use butterpollo_session::multiclient::is_keyboard_mouse;
     match kind {
-        crate::multiclient::ReleaseKind::Mouse => i.release_mouse(),
+        crate::multiclient::ReleaseKind::Mouse => {
+            p.inputs
+                .retain(|event| !is_keyboard_mouse(required_permission(event)));
+            if let Some(i) = &mut p.injector {
+                i.release_mouse();
+            }
+        }
         crate::multiclient::ReleaseKind::KeyboardMouse => {
-            i.release_keyboard_mouse();
+            p.inputs.retain(|event| {
+                let required = required_permission(event);
+                !is_keyboard_mouse(required) && required != KEYBOARD_PERMISSION
+            });
+            if let Some(i) = &mut p.injector {
+                i.release_keyboard_mouse();
+            }
             p.monitor_switch.reset();
         }
     }
@@ -441,11 +458,10 @@ pub(super) fn inject_pending_inputs(
     // Any peer that lost pointer ownership or keyboard-and-mouse permission lets go before the
     // new holder's input lands.
     for p in peers.values_mut() {
-        if p.injector.is_some()
-            && let Some(kind) = p
-                .session
-                .as_deref()
-                .and_then(|s| h.device_guests.take_release(s))
+        if let Some(kind) = p
+            .session
+            .as_deref()
+            .and_then(|s| h.device_guests.take_release(s))
         {
             apply_guest_release(p, kind);
         }
@@ -484,9 +500,7 @@ pub(super) fn inject_pending_inputs(
         }
         super::event_loop::follow_couch_menu(h, control_wake, p, &s);
         follow_session(h, p, &s);
-        if p.injector.is_some()
-            && let Some(kind) = h.device_guests.take_release(&s)
-        {
+        if let Some(kind) = h.device_guests.take_release(&s) {
             apply_guest_release(p, kind);
         }
         apply_input(h, p, &s, menus, monitor_switches, received);

@@ -53,8 +53,8 @@ pub(super) fn screen_rate_x100(settings: &Settings, display: Display, kms_planes
 
 /// The bitrate a stream starts at: the chosen one, or the default for its size and frame rate. A
 /// PyroWave stream (intra-only, it breaks up at the conventional default) starts at PyroWave's own
-/// default instead, within `link_mbps` (the wired link toward the PC, 0 when unknown as in the
-/// settings), or at the chosen one raised to PyroWave's floor (`nightjar_policy::pyrowave`).
+/// default instead, within `link_mbps` (the wired link toward the PC or the slower path behind it,
+/// 0 when unknown as in the settings), or at the chosen one raised to PyroWave's floor (`nightjar_policy::pyrowave`).
 pub(super) fn start_bitrate(
     settings: &Settings,
     w: u32,
@@ -141,8 +141,8 @@ pub(super) fn capped_bitrate(bitrate: u32, limit: u32) -> u32 {
 }
 
 /// The bitrate a launch asks for: [`start_bitrate`], less on a metered network while nobody chose
-/// one (`nightjar_policy::metered`), within the PC's own limit and the one for mobile data. And
-/// whether that network, not a limit, set it.
+/// one (`nightjar_policy::metered`), within the limit for mobile data. And whether that network,
+/// not the limit, set it.
 pub(super) fn launch_bitrate(
     settings: &Settings,
     (w, h, fps): (u32, u32, u32),
@@ -157,11 +157,7 @@ pub(super) fn launch_bitrate(
     } else {
         usual
     };
-    let bitrate = super::mobile_runtime::cap_mobile_bitrate(
-        capped_bitrate(start, limit_kbps),
-        settings.mobile_bitrate_kbps,
-        metered,
-    );
+    let bitrate = capped_bitrate(start, limit_kbps);
     (bitrate, start < usual && bitrate == start)
 }
 
@@ -595,7 +591,7 @@ pub(super) fn hdr_notice(settings: &Settings, negotiated: u32) -> Option<String>
     })
 }
 
-/// The [`hdr_notice`] of a stream (`lost`) once per PC, like [`pyrowave_notice`], until HDR streams
+/// The [`hdr_notice`] of a stream (`lost`) once per PC, until HDR streams
 /// from it again. `hdr` and `format` are the stream's. Returns the text to show and whether
 /// `record` changed.
 pub fn hdr_lost_notice(
@@ -646,7 +642,7 @@ fn color_line_kind(line: &str) -> Option<&'static str> {
     }
 }
 
-/// The color notice once per PC per kind, like [`pyrowave_notice`]: each line of the joined
+/// The color notice once per PC per kind: each line of the joined
 /// `color_notice` text is told the first time a stream from this PC says it, then not again
 /// until the opposite happens (a grant clears its refusal and a refusal clears its grant, so
 /// losing the feature later is told again). `notice` is `Facts::color_notice`; `negotiated` is
@@ -741,29 +737,6 @@ pub(super) fn pyrowave_fallback(
             )
         },
     ))
-}
-
-/// The PyroWave fallback notice once per PC, like Android's `HostNotices`: the text the first time
-/// a stream from it falls back, then nothing until PyroWave streams from it again. Reconnects
-/// and later streams stay quiet. `fallback` and `format` are the stream's (`Facts`). Returns the
-/// text to show and whether `record` changed.
-pub fn pyrowave_notice(
-    record: &mut HostRecord,
-    chosen: bool,
-    fallback: Option<&str>,
-    format: u32,
-) -> (Option<String>, bool) {
-    use crate::config::NOTICE_PYROWAVE_FALLBACK;
-    match fallback {
-        Some(text) => {
-            let first = record.claim_notice(NOTICE_PYROWAVE_FALLBACK);
-            (first.then(|| text.to_owned()), first)
-        }
-        None if chosen && format & VIDEO_FORMAT_MASK_PYROWAVE != 0 => {
-            (None, record.reset_notice(NOTICE_PYROWAVE_FALLBACK))
-        }
-        None => (None, false),
-    }
 }
 
 #[cfg(test)]

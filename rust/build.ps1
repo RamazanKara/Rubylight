@@ -436,6 +436,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $repo 'rust\compatibility') -Destination "$distribution\compatibility" -Recurse
         Copy-Item -LiteralPath (Join-Path $repo 'rust\THIRD_PARTY.md') -Destination "$distribution\licenses"
         Copy-Item -LiteralPath (Join-Path $repo 'rust\web\public\licenses\Figtree-OFL.txt') -Destination "$distribution\licenses"
+        Copy-Item -LiteralPath (Join-Path $repo 'rust\web\public\licenses\FSR1-MIT.txt') -Destination "$distribution\licenses"
         foreach ($header in @('nvEncodeAPI.h', 'dynlink_cuda.h')) {
             $text = [IO.File]::ReadAllText((Join-Path $repo "rust\windows\abi\include\$header"))
             $notice = $text.Substring(0, $text.IndexOf('*/') + 2)

@@ -216,7 +216,7 @@ impl Launcher {
             pressed = pressed.or_else(|| Some((pad, button?)));
         }
         self.controller_held = held;
-        let busy = self.controller_test
+        let busy = self.controller_test.captures()
             || !matches!(self.dialog, Dialog::None)
             || egui::Popup::is_any_open(ui.ctx());
         if busy {

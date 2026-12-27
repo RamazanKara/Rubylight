@@ -3,7 +3,11 @@ use super::*;
 
 #[derive(Default)]
 pub struct Stats {
+    /// Pictures that left the host whole, or with no more loss than FEC repairs.
     pub frames: AtomicU64,
+    /// Pictures an H.26x or AV1 sender gave up on the way, for any reason, a route that was
+    /// gone included. Not in `frames`; see [`Self::frames_offered`].
+    pub frames_abandoned: AtomicU64,
     pub packets: AtomicU64,
     pub bytes: AtomicU64,
     pub idr_requests: AtomicU64,
@@ -339,6 +343,13 @@ impl Stats {
             hdr,
             mcp_idle_overhead_us: elapsed_us,
         }
+    }
+}
+impl Stats {
+    /// Every picture the stream had to send. The pacing controllers judge the traffic by it: a
+    /// picture the socket refused was load too, and the reason to slow down.
+    pub(crate) fn frames_offered(&self) -> u64 {
+        self.frames.load(Ordering::Relaxed) + self.frames_abandoned.load(Ordering::Relaxed)
     }
 }
 impl<P, A> Session<P, A> {

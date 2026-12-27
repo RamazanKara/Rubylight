@@ -491,6 +491,11 @@ impl Streaming {
         if !syncs && (self.pacer.mode != PacingMode::HostTimes || !self.keeper_repeats) {
             return false;
         }
+        // The one before may be for the desktop's pointer and still wait to be on the screen.
+        #[cfg(windows)]
+        if self.pointer_goes_first() {
+            return true;
+        }
         // A picture that has to wait has its drawing finished meanwhile, bounded by the wait we
         // already owe (the rest of the active scan or a predecessor flip on its way) and the
         // remaining frame budget (`scan_sync::drawing_limit_ns`), so an integrated GPU whose draw
@@ -586,7 +591,11 @@ impl Streaming {
     /// How long ago the present before this one was issued (ns), while it is still on its way to a
     /// display that `sample` reads as idle (`scan_sync::on_its_way`); None once it has started its
     /// scan, or `scan_sync::LANDING_LIMIT_NS` after it.
-    fn flip_on_its_way(&self, beam: &scanline::Beam, sample: &scanline::Sample) -> Option<u64> {
+    pub(in crate::stream) fn flip_on_its_way(
+        &self,
+        beam: &scanline::Beam,
+        sample: &scanline::Sample,
+    ) -> Option<u64> {
         let since_present_ns =
             session::now_us().saturating_sub(self.flip_guard.last_flip_us?) * 1000;
         let idle = beam.scan_left_ns(sample).is_none();
@@ -730,6 +739,48 @@ impl Streaming {
             self.pacer
                 .set_grid(present::refresh_grid(refresh_us, period_ns), deadline_us);
         }
+    }
+
+    /// Whether each present waits until the screen took the one before (`glass_turn`): on a Wayland
+    /// desktop. gamescope has a queue of its own to keep short, tearing presents do not queue, the
+    /// pacings that show every picture keep theirs, and Balanced on the refresh grid and generated
+    /// pictures are timed to the refresh. V-Sync takes turns only while its pictures come fast enough
+    /// to queue; under VRR they also tell when the screen refreshed (`even_refresh`).
+    #[cfg(target_os = "linux")]
+    pub(super) fn sync_turns(&mut self, renderer: *mut SDL_Renderer) {
+        let refresh_us = refresh_period_us(self.active_refresh_hz());
+        self.turns = self.on_wayland
+            && self.glass.answers()
+            && self.split.is_none()
+            && (self.pacer).may_take_turns(self.glass.turn.as_fast_as(refresh_us))
+            && !self.frame_gen_takes_refreshes()
+            && !self.kms_engaged()
+            && !crate::sdl::tears(renderer)
+            && self.active_display().reported_refresh_hz().is_some()
+            && self.glass.turn.at_a_time().is_some()
+            && super::super::wl_scanout::env_on(super::super::glass_turn::GLASS_TURN_ENV);
+        if self.turns && !std::mem::replace(&mut self.turns_said, true) {
+            eprintln!("nightjar: pacing: each present waits until the screen took the last one");
+        }
+        self.pacer.set_turns(self.turns);
+    }
+
+    /// This side of a split screen presents no more, so it waits for no answer.
+    pub fn steps_aside(&mut self) {
+        #[cfg(target_os = "linux")]
+        {
+            self.turns = false;
+            self.pacer.set_turns(false);
+        }
+    }
+
+    /// Until when a present waits for that.
+    #[cfg(target_os = "linux")]
+    pub(in crate::stream) fn glass_turn_us(&self, now_us: u64) -> Option<u64> {
+        let refresh_us = refresh_period_us(self.active_refresh_hz());
+        (self.turns)
+            .then(|| self.glass.turn.waits_until_us(refresh_us, now_us))
+            .flatten()
     }
 
     /// When the next picture that already waits is due.

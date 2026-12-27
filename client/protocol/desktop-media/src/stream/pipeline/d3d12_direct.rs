@@ -28,12 +28,13 @@
 //! (show-existing, film grain, frame ids). HEVC pictures with `pic_output_flag` clear
 //! are decoded and kept as references but never queued, exactly like the Vulkan rung.
 //!
-//! Opening a session creates D3D12 video objects on the adapter: that is real GPU work
-//! the opt-in switch asks for, never a side effect of merely building the pipeline.
+//! Once this native rung is selected, prepare the adapter device and command queues
+//! while waiting for the first access unit. Codec-specific objects still open lazily.
 
 use std::ffi::c_void;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use windows::Win32::Graphics::{Direct3D12::ID3D12Device, Dxgi::IDXGIAdapter};
 
 use nightjar_core::session::{self, DecodeStatus, VideoSetup};
 use nightjar_core::video::Frame;
@@ -42,7 +43,7 @@ use super::chip_time::ChipClock;
 use super::native_common::{
     AllCodecParsers, Losses, ParseErrorCtx, Parsed, arm_stall_since, check_stall_unless_waiting,
     finish_rebuild, frame_pts, handle_parse_error, meta_color_range_for, meta_color_space_for,
-    meta_color_trc, native_codec_of, parsed_centred_chroma, parsed_coded_size, parsed_display_size,
+    meta_color_trc, native_codec_of, parsed_centred_chroma, parsed_display_size,
     parsed_is_keyframe, parsed_sei, parsed_transfer_characteristics, record_decode_window,
     record_pipeline_full_drop, resolve_picture_geometry, starts_with_keyframe,
     sync_confirmed_decoded,
@@ -51,7 +52,7 @@ use super::{Decoded, Shared, lock};
 use crate::media::{D3d12Meta, HELD_BEYOND_WAITING, Picture};
 use crate::native_decode::Codec;
 use crate::native_decode::d3d12_decode::{
-    D3d12DecodeError, MAX_TRANSIENT_OUTPUTS, OutputLease, Session,
+    D3d12DecodeError, MAX_TRANSIENT_OUTPUTS, OutputLease, Session, SessionDevice,
 };
 
 const LABEL: &str = "native D3D12VA";
@@ -103,16 +104,6 @@ fn output_waiting(host_times: bool, queue_limit: usize, fps: i32) -> usize {
         .min(MAX_TRANSIENT_OUTPUTS - HELD_BEYOND_WAITING - 1)
 }
 
-/// The size of the session's textures while it decodes `parsed`. AV1 pictures may be smaller
-/// than the sequence's largest, which the textures are made for. The rest is cropped away
-/// (`resolve_picture_geometry`). Pure.
-fn texture_size(parsed: &Parsed) -> (u32, u32) {
-    match parsed {
-        Parsed::Av1(info) => (info.params.max_frame_width, info.params.max_frame_height),
-        _ => parsed_coded_size(parsed),
-    }
-}
-
 /// The `D3d12Meta.format_name` for a picture's leased-resource format: the packed
 /// 4:4:4 formats by depth, else the 4:2:0 pair. Pure, so the meta/lease pairing the
 /// presenter checks is testable without a session.
@@ -125,21 +116,14 @@ fn d3d12_meta_format_name(chroma444: bool, ten_bit: bool) -> &'static str {
     }
 }
 
-/// A D3D12 device on the presenter D3D11 device's adapter, for
-/// [`Session::open_on_device`]: the presenter's device read through its DXGI adapter
-/// (the same adapter the shared-handle open later requires), never adapter 0 by guess.
+/// Obtain an owned reference to the presenter's adapter for same-adapter sharing.
 ///
 /// # Safety
 /// `raw` must be the presenting thread's live `ID3D11Device` (the pipeline's
 /// `Hardware::D3d11` device), kept alive by the renderer for the stream's life.
-unsafe fn d3d12_device_for_presenter(
-    raw: *mut c_void,
-) -> Result<windows::Win32::Graphics::Direct3D12::ID3D12Device, String> {
-    use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
-    use windows::Win32::Graphics::Direct3D11::ID3D11Device;
-    use windows::Win32::Graphics::Direct3D12::{D3D12CreateDevice, ID3D12Device};
-    use windows::Win32::Graphics::Dxgi::{IDXGIAdapter, IDXGIDevice};
-    use windows::core::{IUnknown, Interface};
+unsafe fn presenter_adapter(raw: *mut c_void) -> Result<IDXGIAdapter, String> {
+    use windows::Win32::Graphics::{Direct3D11::ID3D11Device, Dxgi::IDXGIDevice};
+    use windows::core::Interface;
 
     // SAFETY: Caller guarantees `raw` is the renderer's live D3D11 device.
     unsafe {
@@ -151,9 +135,19 @@ unsafe fn d3d12_device_for_presenter(
         let adapter: IDXGIAdapter = dxgi
             .GetAdapter()
             .map_err(|e| format!("reading the presenter device's DXGI adapter: {e}"))?;
-        let adapter_unknown: IUnknown = adapter
-            .cast()
-            .map_err(|e| format!("querying IUnknown on the presenter adapter: {e}"))?;
+        Ok(adapter)
+    }
+}
+
+fn create_device(adapter: IDXGIAdapter) -> Result<ID3D12Device, String> {
+    use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
+    use windows::Win32::Graphics::Direct3D12::D3D12CreateDevice;
+    use windows::core::{IUnknown, Interface};
+    let adapter_unknown: IUnknown = adapter
+        .cast()
+        .map_err(|e| format!("querying IUnknown on the presenter adapter: {e}"))?;
+    // SAFETY: the owned adapter and output live through the call.
+    unsafe {
         let mut device: Option<ID3D12Device> = None;
         D3D12CreateDevice(&adapter_unknown, D3D_FEATURE_LEVEL_11_0, &mut device)
             .map_err(|e| format!("creating a D3D12 device on the presenter adapter: {e}"))?;
@@ -171,6 +165,9 @@ pub(super) struct D3d12Direct {
     /// beside, as a raw address so this state stays `Send` like the decoder it rides on;
     /// 0 when the renderer has none, which refuses the rung at the first frame.
     d3d11: usize,
+    /// Overlap device creation with network startup. Only the owned DXGI adapter
+    /// crosses threads, so cancellation never leaves a borrowed presenter behind.
+    pending_device: Option<Preparation>,
     codec: Codec,
     parsers: AllCodecParsers,
     session: Option<Session>,
@@ -193,7 +190,20 @@ pub(super) struct D3d12Direct {
     /// Pictures that may wait for the presenter, as for FFmpeg's pool ([`output_waiting`]).
     waiting: usize,
     // Validate every shape before submitting the first picture of this AU.
-    shapes: Vec<(u32, u32, u32, u32, bool, bool)>,
+    shapes: Vec<(u32, u32, bool, bool)>,
+}
+
+type Preparation = std::thread::JoinHandle<Result<SessionDevice, String>>;
+
+fn finish_preparation(worker: Preparation) -> Option<SessionDevice> {
+    let reason = match worker.join() {
+        Ok(Ok(ready)) if ready.is_lost() => "the graphics driver was reset since".to_owned(),
+        Ok(Ok(ready)) => return Some(ready),
+        Ok(Err(message)) => message,
+        Err(_) => "device worker panicked".to_owned(),
+    };
+    eprintln!("nightjar: D3D12 preparation failed ({reason}), retrying on the decode thread");
+    None
 }
 
 impl D3d12Direct {
@@ -204,7 +214,21 @@ impl D3d12Direct {
             shared.queue_limit,
             setup.fps,
         );
+        let pending_device = if !d3d11.is_null() {
+            // SAFETY: the renderer keeps its device alive for the stream.
+            unsafe { presenter_adapter(d3d11) }
+                .ok()
+                .and_then(|adapter| {
+                    std::thread::Builder::new()
+                        .name("nightjar-d3d12".into())
+                        .spawn(move || create_device(adapter).map(SessionDevice::prepare))
+                        .ok()
+                })
+        } else {
+            None
+        };
         Self {
+            pending_device,
             setup,
             shared,
             d3d11: d3d11 as usize,
@@ -302,13 +326,12 @@ impl D3d12Direct {
             // and let the session open refuse 12-bit visibly (sticky FFmpeg
             // fallback, never a downconvert). Every picture's shape is validated
             // before any of them is decoded, so a refused shape cannot leave an
-            // earlier picture of the same AU already queued. (`display_*, coded_*,
+            // earlier picture of the same AU already queued. (`display_*,
             // ten_bit, chroma444` below are per-picture; `ten_bit` is truthful from
             // the parsed depth — exactly 10 bits — and both ride `D3d12Meta`.)
             self.shapes.clear();
             for shape_parsed in &pictures {
                 let (display_w, display_h) = parsed_display_size(shape_parsed);
-                let (coded_w, coded_h) = texture_size(shape_parsed);
                 let (supported_shape, ten_bit, chroma444) = match shape_parsed {
                     Parsed::H264(info) => (
                         info.params.chroma_format_idc == 1
@@ -355,8 +378,7 @@ impl D3d12Direct {
                         _ => "native D3D12VA only decodes 8-bit 4:2:0 H.264".to_owned(),
                     });
                 }
-                self.shapes
-                    .push((display_w, display_h, coded_w, coded_h, ten_bit, chroma444));
+                self.shapes.push((display_w, display_h, ten_bit, chroma444));
             }
             // Whether any picture of this AU was already submitted in this
             // attempt: a parameter-change rebuild below re-parses and
@@ -366,8 +388,7 @@ impl D3d12Direct {
             // The end of the last picture of the AU is the AU's.
             let mut last_end = None;
             for (index, parsed) in pictures.iter().enumerate() {
-                let (display_w, display_h, coded_w, coded_h, ten_bit, chroma444) =
-                    self.shapes[index];
+                let (display_w, display_h, ten_bit, chroma444) = self.shapes[index];
                 let sei = parsed_sei(parsed);
                 // The picture's parsed transfer rides its `D3d12Meta`
                 // (`meta_color_trc`): 18 for HLG, which the presenter draws
@@ -387,11 +408,18 @@ impl D3d12Direct {
                                 .into(),
                         );
                     }
-                    // SAFETY: `d3d11` is the renderer's live D3D11 device, kept alive by the
-                    // renderer for the stream's life (see `d3d12_device_for_presenter`).
-                    let device =
-                        unsafe { d3d12_device_for_presenter(self.d3d11 as *mut c_void) }
-                            .map_err(|error| format!("native D3D12VA session refused: {error}"))?;
+                    let device = match self.pending_device.take().and_then(finish_preparation) {
+                        Some(ready) => ready,
+                        None => {
+                            // SAFETY: the renderer keeps its device alive for the stream.
+                            unsafe { presenter_adapter(self.d3d11 as *mut c_void) }
+                                .and_then(create_device)
+                                .map(SessionDevice::from)
+                                .map_err(|error| {
+                                    format!("native D3D12VA session refused: {error}")
+                                })?
+                        }
+                    };
                     let (session, label) = match (&self.codec, parsed) {
                         (Codec::H264, Parsed::H264(info)) => (
                             Session::open_on_device(device, &info.params),
@@ -457,6 +485,9 @@ impl D3d12Direct {
 
                         let setup = self.setup;
                         let pts = frame_pts(frame.number, frame.rtp_timestamp);
+                        // AV1 may use a smaller picture than its sequence, and the
+                        // driver may require extra rows on every surface.
+                        let (coded_w, coded_h) = (lease.width(), lease.height());
                         let (width, height, coded_width, coded_height, visible) =
                             resolve_picture_geometry(setup, display_w, display_h, coded_w, coded_h);
                         let meta = D3d12Meta {
@@ -694,6 +725,90 @@ fn decode_d3d12_picture(
 mod tests {
     use super::*;
 
+    fn small_hevc() -> VideoSetup {
+        VideoSetup {
+            format: nightjar_core::sdp::VIDEO_FORMAT_H265,
+            width: 128,
+            height: 128,
+            fps: 60,
+            chroma_packing: 0,
+            logical_width: 128,
+            logical_height: 128,
+            color_space: 1,
+            color_range: 0,
+        }
+    }
+
+    #[test]
+    fn cancelled_preparation_can_finish_after_drop() {
+        let (resume, wait) = std::sync::mpsc::channel();
+        let (finished, done) = std::sync::mpsc::channel();
+        let task: Preparation = std::thread::spawn(move || {
+            wait.recv().unwrap();
+            finished.send(()).unwrap();
+            Err("cancelled".into())
+        });
+        let mut driver = D3d12Direct::new(
+            small_hevc(),
+            Shared::new(Arc::new(|| {}), 8),
+            std::ptr::null_mut(),
+        );
+        driver.pending_device = Some(task);
+        let (dropped, observed) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            drop(driver);
+            dropped.send(()).unwrap();
+        });
+        observed
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        resume.send(()).unwrap();
+        done.recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_stream_prepares_its_device_before_the_first_picture() {
+        use windows::Win32::Foundation::HMODULE;
+        use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0};
+        use windows::Win32::Graphics::Direct3D11::{
+            D3D11_CREATE_DEVICE_FLAG, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device,
+        };
+        use windows::core::Interface;
+
+        let mut presenter: Option<ID3D11Device> = None;
+        // SAFETY: a plain device of Windows' software renderer, alive until the test ends.
+        unsafe {
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_WARP,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_FLAG(0),
+                Some(&[D3D_FEATURE_LEVEL_11_0]),
+                D3D11_SDK_VERSION,
+                Some(&mut presenter),
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        let presenter = presenter.unwrap();
+        let mut driver = D3d12Direct::new(
+            small_hevc(),
+            Shared::new(Arc::new(|| {}), 8),
+            presenter.as_raw(),
+        );
+        let worker = driver.pending_device.take().expect("a worker started");
+        // The software renderer decodes nothing: its device is kept, whatever it says to the queue.
+        assert!(finish_preparation(worker).is_some());
+    }
+
+    #[test]
+    fn failed_preparation_allows_synchronous_retry() {
+        let task = std::thread::spawn(|| Err("device unavailable".to_owned()));
+        assert!(finish_preparation(task).is_none());
+    }
+
     #[test]
     fn rung_gate_needs_every_condition() {
         // (env, codec, ten_bit, chroma444, packing, refused, presenter_ready)
@@ -804,8 +919,13 @@ mod tests {
         // Rendered at the full size, which scaling the small picture up gives.
         (info.frame.render_width, info.frame.render_height) = texture;
         let parsed = Parsed::Av1(Box::new(info));
-        assert_eq!(texture_size(&parsed), texture);
-        assert_eq!(parsed_display_size(&parsed), small, "none of the rest");
+        let (w, h) = parsed_display_size(&parsed);
+        assert_eq!((w, h), small, "none of the rest");
+        let padded = texture.1.next_multiple_of(32);
+        let (_, _, width, height, crop) =
+            resolve_picture_geometry(small_hevc(), w, h, texture.0, padded);
+        assert_eq!((width, height), (texture.0 as i32, padded as i32));
+        assert_eq!(crop, Some((small.0 as i32, small.1 as i32)));
     }
 
     #[test]

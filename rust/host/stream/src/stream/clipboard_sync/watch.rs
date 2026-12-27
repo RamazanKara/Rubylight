@@ -14,8 +14,8 @@ use butterpollo_session::session::Warnings;
 use rubylight_protocol::clipboard_sync::{
     DEFAULT_FILE_CHUNK_BYTES, FileChunkRequest, FileOffer, Frame, INLINE_THRESHOLD_BYTES,
     KIND_FILE_CHUNK_REQ, KIND_FILES, KIND_PNG, KIND_REF, KIND_TEXT, MAX_BLOB_BYTES,
-    MAX_PAYLOAD_BYTES, MIME_FILE_OFFER, MIME_PNG, content_hash_bytes, content_hash_file_offer,
-    content_hash_rgba, content_hash_text,
+    MAX_PAYLOAD_BYTES, MIME_FILE_OFFER, MIME_PNG, content_hash_bytes, content_hash_rgba,
+    content_hash_text,
 };
 
 use super::super::clipboard_blobs::{CLIPBOARD_BLOBS, StagingGuard};
@@ -63,6 +63,7 @@ impl HashEchoCache {
 pub(super) struct PendingFiles {
     pub(super) rx: std::sync::mpsc::Receiver<Result<(StagingGuard, Vec<PathBuf>)>>,
     pub(super) resolved: Item,
+    pub(super) sequence: u32,
 }
 
 /// The worker's view of the clipboard.
@@ -84,15 +85,12 @@ pub(super) struct Watch<C> {
     /// A file offer still downloading on its own thread; at most one at a time.
     pub(super) pending_files: Option<PendingFiles>,
     /// Per-offer cancel flag paired with [`Self::pending_files`], set immediately when a newer
-    /// text, image, or file offer supersedes the in-flight download. Kept on `Watch` so
-    /// [`PendingFiles`] keeps its existing struct literal shape.
+    /// text, image, or file offer supersedes the in-flight download.
     pending_files_cancel: Option<Arc<AtomicBool>>,
     /// Set by `Mailbox::drop` so background chunk downloads abort immediately.
     pub(super) closed: Arc<AtomicBool>,
-    /// Whether an item too large to send was warned about.
-    warned_large: bool,
-    /// Whether a copy kept back for want of the read permission was warned about.
-    warned_unread: bool,
+    /// The warning under the stream about a copy that was not sent.
+    warned: Option<String>,
 }
 
 impl<C: Clipboard> Watch<C> {
@@ -133,8 +131,7 @@ impl<C: Clipboard> Watch<C> {
             pending_files: None,
             pending_files_cancel: None,
             closed: Arc::new(AtomicBool::new(false)),
-            warned_large: false,
-            warned_unread: false,
+            warned: None,
         }
     }
 
@@ -230,8 +227,8 @@ impl<C: Clipboard> Watch<C> {
                     bail!("invalid clipboard file offer");
                 }
                 self.cancel_pending_files();
-                self.recent_hashes
-                    .record(content_hash_file_offer(offer), now);
+
+                let sequence = self.clipboard.sequence();
                 // Materializing pulls chunk after chunk from the device, however
                 // slowly it answers: on its own thread, so text and image copies
                 // keep flowing behind it instead of queueing for hours. The poll
@@ -265,11 +262,15 @@ impl<C: Clipboard> Watch<C> {
                 self.pending_files = Some(PendingFiles {
                     rx,
                     resolved: resolved.clone(),
+                    sequence,
                 });
             }
             Item::BlobRef { .. } => unreachable!(),
         }
-        self.seen = self.clipboard.sequence();
+        self.seen = self
+            .pending_files
+            .as_ref()
+            .map_or_else(|| self.clipboard.sequence(), |pending| pending.sequence);
         self.last = Some(resolved);
         Ok(())
     }
@@ -288,15 +289,13 @@ impl<C: Clipboard> Watch<C> {
             Ok(Ok((guard, top_paths))) => {
                 let pending = self.pending_files.take().expect("checked above");
                 self.pending_files_cancel = None;
-                if self.last.as_ref() == Some(&pending.resolved) {
+                if self.last.as_ref() == Some(&pending.resolved)
+                    && self.clipboard.sequence() == pending.sequence
+                {
                     match self.clipboard.write_files(&top_paths) {
                         Ok(()) => {
                             self.staging = Some(guard);
                             self.seen = self.clipboard.sequence();
-                            if let Item::Files(offer) = &pending.resolved {
-                                self.recent_hashes
-                                    .record(content_hash_file_offer(offer), Instant::now());
-                            }
                         }
                         Err(e) => tracing::warn!(
                             client = %self.device_uuid,
@@ -323,6 +322,15 @@ impl<C: Clipboard> Watch<C> {
         }
     }
 
+    /// Says once under the stream, and in the log, that a copy was not sent.
+    fn warn(&mut self, client: &str, warnings: &Warnings, message: String) {
+        if self.warned.as_ref() != Some(&message) {
+            tracing::warn!(client, "clipboard sync: {message}");
+            warnings.set(WARNING, &message);
+            self.warned = Some(message);
+        }
+    }
+
     /// Polls the PC's clipboard for a new copy and returns 0, 1, or 2 frames (a compound
     /// text+image copy emits `[KIND_TEXT, KIND_PNG|KIND_REF]` sharing one non-zero token).
     pub(super) fn poll_frames(&mut self) -> Result<Vec<Frame>> {
@@ -343,15 +351,18 @@ impl<C: Clipboard> Watch<C> {
             let files = self.clipboard.read_files()?;
             if !files.is_empty() {
                 self.seen = sequence;
-                let (offer, offer_paths) = CLIPBOARD_BLOBS.collect_host_offer(&files)?;
-                let hash = content_hash_file_offer(&offer);
-                let same_last = matches!(
-                    self.last.as_ref(),
-                    Some(Item::Files(prev)) if content_hash_file_offer(prev) == hash
-                );
-                if self.recent_hashes.contains(hash, now) || same_last {
+                // A new sequence can carry new bytes under the same name and size.
+                // Only our own materialized files are echoes.
+                if self
+                    .staging
+                    .as_ref()
+                    .is_some_and(|guard| files.iter().any(|p| p.starts_with(guard.root())))
+                {
                     return Ok(Vec::new());
                 }
+                let (offer, offer_paths) = CLIPBOARD_BLOBS
+                    .collect_host_offer(&files)
+                    .map_err(|e| Unsent(format!("{e:#}")))?;
                 CLIPBOARD_BLOBS.store_host_offer(&self.device_uuid, &offer, offer_paths);
                 self.last = Some(Item::Files(offer.clone()));
                 let json = offer.encode_json().unwrap_or_default().into_bytes();
@@ -625,6 +636,16 @@ impl std::fmt::Display for Unread {
 }
 impl std::error::Error for Unread {}
 
+/// Files copied on the PC that are not offered to the device, and why.
+#[derive(Debug)]
+pub(super) struct Unsent(String);
+impl std::fmt::Display for Unsent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Unsent {}
+
 /// The worker: until the peer goes, puts the device's copies on the clipboard and notes the
 /// PC's in `outbox`, waking the control loop.
 pub(super) fn run<C: Clipboard>(
@@ -651,6 +672,7 @@ pub(super) fn run<C: Clipboard>(
             Err(Closed) => return,
         }
         watch.apply_materialized();
+        let seen = watch.seen;
         match watch.poll_frames() {
             Ok(frames) => {
                 if !frames.is_empty() {
@@ -660,36 +682,24 @@ pub(super) fn run<C: Clipboard>(
                     }
                     let _ = wake.send(&[1]);
                 }
-                // A copy read cleanly again: the too-large and unreadable
-                // warnings no longer hold, so they go and may be raised again.
-                if watch.warned_large || watch.warned_unread {
-                    watch.warned_large = false;
-                    watch.warned_unread = false;
+                // A later copy read cleanly: the warning about an earlier one no longer
+                // holds, so it goes and may be raised again.
+                if watch.seen != seen && watch.warned.take().is_some() {
                     warnings.clear(WARNING);
                 }
             }
             Err(e) if e.downcast_ref::<Large>().is_some() => {
-                if !watch.warned_large {
-                    watch.warned_large = true;
-                    tracing::warn!(client, error = %e, "clipboard sync: the PC's copy is too large to send; use the device's clipboard button");
-                    warnings.set(
-                        WARNING,
-                        format!("A copy on this PC did not reach the device: {e}. Larger ones go by the device's clipboard button."),
-                    );
-                }
+                watch.warn(client, warnings, format!("A copy on this PC did not reach the device: {e}. Larger ones go by the device's clipboard button."));
+            }
+            Err(e) if e.downcast_ref::<Unsent>().is_some() => {
+                watch.warn(
+                    client,
+                    warnings,
+                    format!("The files copied on this PC did not reach the device: {e}."),
+                );
             }
             Err(e) if e.downcast_ref::<Unread>().is_some() => {
-                if !watch.warned_unread {
-                    watch.warned_unread = true;
-                    tracing::warn!(
-                        client,
-                        "clipboard sync refused: a copy on this PC was not sent: {e}"
-                    );
-                    warnings.set(
-                        WARNING,
-                        "This PC's copies do not reach the device: it lacks the permission to read the clipboard here.",
-                    );
-                }
+                watch.warn(client, warnings, "This PC's copies do not reach the device: it lacks the permission to read the clipboard here.".into());
             }
             Err(e) if !read_failed => {
                 read_failed = true;

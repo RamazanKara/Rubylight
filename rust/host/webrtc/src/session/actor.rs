@@ -7,7 +7,7 @@ use super::{
 use crate::{guests::OwnerGuard, media::CandidateSender, server};
 use anyhow::anyhow;
 use butterpollo_session::webrtc::{
-    capabilities::{Codec, HostCapabilities, StreamSettings},
+    capabilities::{HostCapabilities, StreamSettings},
     protocol::{ErrorCode, HostSessionState, ServerMessage, SessionState},
 };
 use butterpollo_stream::{
@@ -40,10 +40,29 @@ pub(super) struct Live {
 }
 
 /// A checked request.
-struct Checked {
-    client: butterpollo_session::state::Client,
-    settings: StreamSettings,
-    app_id: u32,
+pub(super) struct Checked {
+    pub(super) client: butterpollo_session::state::Client,
+    pub(super) settings: StreamSettings,
+    pub(super) app_id: u32,
+}
+
+impl Checked {
+    /// What it asks the launch for, from a browser at `peer`.
+    pub(super) fn launch(self, peer: std::net::IpAddr, this_pc: bool) -> WebRtcLaunch {
+        WebRtcLaunch {
+            client: self.client,
+            peer,
+            this_pc,
+            app_id: self.app_id,
+            width: self.settings.width,
+            height: self.settings.height,
+            fps: self.settings.fps,
+            hdr: self.settings.hdr,
+            audio_channels: self.settings.audio_channels,
+            guest_room: false,
+            output: None,
+        }
+    }
 }
 
 /// What the actor does after a request.
@@ -320,43 +339,14 @@ impl Actor {
                 "This device may not start streams",
             ));
         }
-        let codecs = self.h.codecs.load(Ordering::Acquire);
         let offer = server::frame_rate_offer(&self.h.config.read().unwrap());
         let capabilities = HostCapabilities::new(server::host_probe(&self.h), offer);
         let settings = capabilities
             .validate(&request.video, &request.audio)
             .map_err(|invalid| Box::new(invalid.into_message(kind)))?;
-        // The codec, in the bit depth asked for, must be there now (the AMF probe found it), not
-        // only in the protocol's table. AV1 and HDR are refused when it is not, never streamed
-        // as something else.
-        let unsupported = |message: &str| error(kind, ErrorCode::UnsupportedSettings, message);
-        let codec = butterpollo_media_policy::codec_support::Codec {
-            id: match settings.codec {
-                Codec::H264 => 0,
-                Codec::Hevc => 1,
-                Codec::Av1 => 2,
-            },
-            hdr: settings.hdr,
-            yuv444: false,
-        };
-        // The device's own HEVC or AV1 Off, which its launch would also stream by.
-        if codecs & codec.bit() != 0
-            && butterpollo_stream::stream::device_config(&self.h, &client).is_ok_and(|config| {
-                butterpollo_media_policy::codec_support::turned_off(&config, codec.id)
-            })
+        if let Some(refusal) = server::codec_refusal(&self.h, &client, settings.codec, settings.hdr)
         {
-            return Err(unsupported(
-                &butterpollo_media_policy::codec_support::turned_off_reason(codec.id),
-            ));
-        }
-        if codecs & codec.bit() == 0 {
-            let detail = butterpollo_media_policy::codec_support::refusal_for(
-                &self.h.codec_missing.lock().unwrap(),
-                codec.id,
-                settings.hdr,
-                false,
-            );
-            return Err(unsupported(&detail));
+            return Err(error(kind, ErrorCode::UnsupportedSettings, &refusal));
         }
         let app_id = request.app_id.parse::<u32>().map_err(|_| {
             error(
@@ -598,23 +588,8 @@ impl Actor {
     }
 
     async fn start_checked(&mut self, checked: Checked, kind: &'static str, host_op: bool) -> Flow {
-        let Checked {
-            client,
-            settings,
-            app_id,
-        } = checked;
-        let request = WebRtcLaunch {
-            client,
-            peer: self.peer.ip(),
-            this_pc: self.this_pc,
-            app_id,
-            width: settings.width,
-            height: settings.height,
-            fps: settings.fps,
-            hdr: settings.hdr,
-            guest_room: false,
-            output: None,
-        };
+        let settings = checked.settings;
+        let request = checked.launch(self.peer.ip(), self.this_pc);
         let h = self.h.clone();
         let launched =
             tokio::task::spawn_blocking(move || nvhttp::launch_webrtc(&h, request)).await;

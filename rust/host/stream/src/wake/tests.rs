@@ -419,6 +419,12 @@ fn after_a_resume_a_connecting_client_keeps_the_pc_awake_for_a_while() {
     assert_eq!((held(), holds()), (1, 1));
     tick_at(&f.host, resume + idle::TICK);
     assert_eq!((held(), holds()), (1, 1));
+    #[cfg(target_os = "linux")]
+    f.host.wake.explicit_sleep(|| {
+        assert_eq!(held(), 0);
+        tick_at(&f.host, resume + idle::TICK);
+        assert_eq!(held(), 0);
+    });
     // A minute without a request lets Windows' timers run again.
     tick_at(&f.host, resume + Duration::from_secs(90));
     assert_eq!(held(), 0);

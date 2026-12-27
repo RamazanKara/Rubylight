@@ -38,7 +38,7 @@ fn monitor_or_input(h: &Shared) -> bool {
 fn application_finished(h: &Shared) -> Option<AppStop<'static>> {
     application_finished_with(
         h,
-        butterpollo_win_io::process::processes,
+        crate::process::session_processes,
         butterpollo_win_io::process::image_path,
     )
 }

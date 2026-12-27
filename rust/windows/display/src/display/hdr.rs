@@ -57,18 +57,19 @@ pub(super) fn hdr_action(supported: bool, current: bool, requested: Option<bool>
         _ => HdrAction::Keep,
     }
 }
-/// Whether a display still holds the HDR state the stream applied.
-/// On Windows 11, an exclusive-fullscreen SDR app can temporarily drop the
-/// active colour mode to SDR (`hdr_enabled == false`) while Windows' HDR
-/// switch (`hdr_requested == true`) stays armed. Restoring `applied == true`
-/// must still clear that switch so HDR does not snap back on when the app
-/// exits; a user who turned HDR off clears both flags.
+/// What Windows' HDR switch shows for a display: on Windows 11 an exclusive-fullscreen
+/// SDR app can turn only the active colour mode off (`hdr_enabled == false`) while the
+/// switch (`hdr_requested == true`) stays on. The switch is the person's setting, so
+/// what a stream records, and what it compares before it restores, is this.
+pub(super) fn hdr_switch(monitor: &Monitor) -> bool {
+    monitor.hdr_enabled || monitor.hdr_requested
+}
+/// Whether a display still holds the HDR state the stream applied. Restoring
+/// `applied == true` must also clear a switch that is on without HDR being active,
+/// so HDR does not snap back on when the fullscreen app exits; a user who turned
+/// HDR off clears both flags.
 pub(crate) fn hdr_matches_applied(hdr_enabled: bool, hdr_requested: bool, applied: bool) -> bool {
-    if applied {
-        hdr_enabled || hdr_requested
-    } else {
-        !hdr_enabled && !hdr_requested
-    }
+    (hdr_enabled || hdr_requested) == applied
 }
 /// Undo a stream's HDR change on the display as it is connected now, if it
 /// still has the value the stream applied. Its adapter and target ids can

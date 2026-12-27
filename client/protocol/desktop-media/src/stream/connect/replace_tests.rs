@@ -21,6 +21,7 @@ pub(super) fn launch_plan() -> LaunchPlan {
         },
         resume: false,
         reconnecting: false,
+        pyrowave_fallback_shown: false,
         negotiated_packet_size: 0,
         join: false,
         joined: false,
@@ -604,6 +605,31 @@ fn manual_monitor_and_input_only_rejoins_still_require_a_live_server_check() {
 }
 
 #[test]
+fn only_a_new_start_tests_the_path_for_the_automatic_bitrate() {
+    let mut plan = launch_plan();
+    plan.display.width = 3840;
+    plan.display.height = 2160;
+    plan.display.refresh_hz = 120.0;
+    let start = run::path_start(&plan, AppRole::Stream, 2_500, 1_700).expect("automatic");
+    assert!(start.may_test && !start.reconnects);
+    assert_eq!((start.port_mbps, start.pace_mbps), (2_500, 1_700));
+    assert_eq!(start.automatic_kbps, 2_250_000);
+    assert!(start.least_kbps < start.automatic_kbps);
+    // The player's own reconnect, which has no recovery budget, and an automatic one.
+    let again = rejoin(plan.clone(), AppRole::Stream).expect("a plan");
+    assert!(again.recovery.is_none());
+    let again = run::path_start(&again, AppRole::Stream, 2_500, 0).expect("automatic");
+    assert!(again.reconnects);
+    assert!(run::path_start(&plan, AppRole::InputOnly, 2_500, 0).is_none());
+    plan.bitrate_limit_kbps = 1_000_000;
+    let limited = run::path_start(&plan, AppRole::Stream, 2_500, 0).expect("automatic");
+    assert_eq!(limited.automatic_kbps, 1_000_000);
+    assert!(!limited.may_test, "mobile data is limited");
+    plan.settings.bitrate_kbps = 2_000_000;
+    assert!(run::path_start(&plan, AppRole::Stream, 2_500, 0).is_none());
+}
+
+#[test]
 fn sibling_launch_keeps_the_local_key_but_rejects_it_as_a_server_id() {
     let mut plan = launch_plan();
     plan.record.set_host_key("uid#123".into(), "uid");
@@ -1058,4 +1084,25 @@ fn a_reconnect_with_another_shape_leaves_the_old_ones_bitrate_behind() {
     plan.take_shape(set_by_the_player);
     assert_eq!(plan.settings.bitrate_kbps, 20_000);
     assert_eq!(plan.bitrate_before_manual, Some(30_000));
+}
+
+#[test]
+fn pyrowave_fallback_is_told_once_per_launch_across_reconnects() {
+    use crate::config::CodecPreference;
+    let mut launch = launch_plan();
+    launch.record.claim_notice(crate::config::NOTICE_PYROWAVE_FALLBACK);
+    for codec in [CodecPreference::Auto, CodecPreference::Hevc] {
+        launch.settings.codec = codec;
+        assert_eq!(launch.pyrowave_notice(Some("HEVC")), None);
+    }
+    launch.settings.codec = CodecPreference::PyroWave;
+    let mut first = launch.clone();
+    assert_eq!(first.pyrowave_notice(Some("HEVC")), Some("HEVC"));
+    let mut retry = rejoin(first, AppRole::Stream).unwrap();
+    assert_eq!(retry.pyrowave_notice(Some("HEVC")), None);
+    let mut next = launch.clone();
+    assert_eq!(next.pyrowave_notice(Some("AV1")), Some("AV1"));
+    assert_eq!(launch.pyrowave_notice(None), None);
+    let mut retry = rejoin(launch, AppRole::Stream).unwrap();
+    assert_eq!(retry.pyrowave_notice(Some("AV1")), Some("AV1"));
 }

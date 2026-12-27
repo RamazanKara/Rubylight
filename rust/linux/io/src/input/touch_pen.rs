@@ -39,12 +39,11 @@ fn axis(maximum: i32) -> Axis {
         ..Default::default()
     }
 }
-/// How the desktop places what a touch screen or tablet reports.
+/// The desktop's area that a touch screen's or tablet's surface covers.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Place {
-    /// Its surface is the whole desktop.
+pub(super) enum Place {
     Desktop,
-    /// Its surface is the stream's display.
+    /// The display the device was put on.
     Output,
 }
 
@@ -80,20 +79,50 @@ fn place(device: &Device, output: &str) -> Place {
     });
     if kwin { Place::Output } else { Place::Desktop }
 }
-/// The stream position on the device's axes.
-fn axes(place: Place, rect: RECT, screen: RECT, (x, y): (f32, f32)) -> (i32, i32) {
-    let (x, y) = (f64::from(x.clamp(0., 1.)), f64::from(y.clamp(0., 1.)));
-    let scale = |from: i32, to: i32, first: i32, last: i32, at: f64| {
-        let at = f64::from(from) + at * f64::from((to - from - 1).max(0));
-        let span = f64::from((last - first).max(1));
-        ((at + 0.5 - f64::from(first)) / span * f64::from(RANGE)) as i32
-    };
-    match place {
-        Place::Output => ((x * f64::from(RANGE)) as i32, (y * f64::from(RANGE)) as i32),
-        Place::Desktop => (
-            scale(rect.left, rect.right, screen.left, screen.right, x),
-            scale(rect.top, rect.bottom, screen.top, screen.bottom, y),
-        ),
+
+/// What a contact lands on: the streamed display or window, the display that is on or that the
+/// window is on, by name too, and the whole desktop.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Surface {
+    pub(super) rect: RECT,
+    pub(super) display: RECT,
+    pub(super) name: String,
+    pub(super) desktop: RECT,
+}
+impl Surface {
+    /// The stream position on the axes of a device at `place`.
+    fn axes(&self, place: Place, (x, y): (f32, f32)) -> (i32, i32) {
+        let (x, y) = (f64::from(x.clamp(0., 1.)), f64::from(y.clamp(0., 1.)));
+        let covers = match place {
+            Place::Desktop => self.desktop,
+            Place::Output => self.display,
+        };
+        if covers == self.rect {
+            return ((x * f64::from(RANGE)) as i32, (y * f64::from(RANGE)) as i32);
+        }
+        let scale = |from: i32, to: i32, first: i32, last: i32, at: f64| {
+            let at = f64::from(from) + at * f64::from((to - from - 1).max(0));
+            let span = f64::from((last - first).max(1));
+            let axis = (at + 0.5 - f64::from(first)) / span * f64::from(RANGE);
+            // A window can reach beyond the display.
+            (axis as i32).clamp(0, RANGE)
+        };
+        (
+            scale(
+                self.rect.left,
+                self.rect.right,
+                covers.left,
+                covers.right,
+                x,
+            ),
+            scale(
+                self.rect.top,
+                self.rect.bottom,
+                covers.top,
+                covers.bottom,
+                y,
+            ),
+        )
     }
 }
 
@@ -452,7 +481,8 @@ impl Touchpad {
 }
 
 impl Injector {
-    fn contact_tap(&mut self, event: u8, rect: RECT, screen: RECT, x: f32, y: f32, alone: bool) {
+    fn contact_tap(&mut self, event: u8, surface: &Surface, x: f32, y: f32, alone: bool) {
+        let (rect, screen) = (surface.rect, surface.desktop);
         if !alone || !matches!(event, 1 | 2) {
             self.input.tap.cancel();
             return;
@@ -464,15 +494,24 @@ impl Injector {
         };
         self.tell_contact(event, at, alone);
     }
-    fn surface(&mut self) -> Option<(RECT, RECT)> {
+    fn surface(&mut self) -> Option<Surface> {
         if self.game.is_some() || gamescope::reserved() {
             return None;
         }
         let rect = self.display()?;
-        let screen = *self
+        let desktop = *self
             .virtual_screen
             .get_or_insert_with(display_rect::virtual_screen);
-        Some((rect, screen))
+        let (name, display) = match &self.window_on {
+            Some((name, display)) => (name.clone(), *display),
+            None => (self.output.clone(), rect),
+        };
+        Some(Surface {
+            rect,
+            display,
+            name,
+            desktop,
+        })
     }
     pub(super) fn flush_touch_moves(&mut self) -> Result<()> {
         if self.touch.moves.is_empty() {
@@ -519,14 +558,14 @@ impl Injector {
             // Touch screens report no hover.
             return Ok(());
         }
-        let Some((rect, screen)) = self.surface() else {
+        let Some(surface) = self.surface() else {
             return Ok(());
         };
         if self.touch.device.is_none() {
             self.touch.device = Some(Touch::create()?);
         }
         let device = self.touch.device.as_ref().expect("created above");
-        let place = placed(&mut self.touch.place, device, &self.output);
+        let place = placed(&mut self.touch.place, device, &surface.name);
         let mut out = Report::new();
         if matches!(event, 2 | 4 | 6) {
             let Some(slot) = known else { return Ok(()) };
@@ -536,7 +575,7 @@ impl Injector {
                 out.insert(0, Emit(EV_KEY, BTN_TOUCH, 0));
             }
             self.touch.write(&mut out)?;
-            self.contact_tap(event, rect, screen, x, y, last);
+            self.contact_tap(event, &surface, x, y, last);
             return Ok(());
         }
         let first = self.touch.slots.count() == 0;
@@ -550,7 +589,7 @@ impl Injector {
                 None => bail!("touch pointer limit reached"),
             },
         };
-        let (px, py) = axes(place, rect, screen, self.on_display(x, y));
+        let (px, py) = surface.axes(place, self.on_display(x, y));
         out.extend([
             Emit(EV_ABS, ABS_MT_POSITION_X, px),
             Emit(EV_ABS, ABS_MT_POSITION_Y, py),
@@ -590,7 +629,7 @@ impl Injector {
             out.insert(0, Emit(EV_KEY, BTN_TOUCH, 1));
         }
         self.touch.write(&mut out)?;
-        self.contact_tap(event, rect, screen, x, y, first);
+        self.contact_tap(event, &surface, x, y, first);
         Ok(())
     }
     #[allow(clippy::too_many_arguments)]
@@ -613,7 +652,7 @@ impl Injector {
         if self.pen.tool.is_none() && !matches!(event, 0 | 1) {
             return Ok(());
         }
-        let Some((rect, screen)) = self.surface() else {
+        let Some(surface) = self.surface() else {
             return Ok(());
         };
         if self.pen.device.is_none() {
@@ -638,9 +677,9 @@ impl Injector {
             _ => self.pen.down,
         };
         let device = self.pen.device.as_ref().expect("created above");
-        let place = placed(&mut self.pen.place, device, &self.output);
+        let place = placed(&mut self.pen.place, device, &surface.name);
         if event != 5 {
-            let (px, py) = axes(place, rect, screen, self.on_display(x, y));
+            let (px, py) = surface.axes(place, self.on_display(x, y));
             out.extend([Emit(EV_ABS, ABS_X, px), Emit(EV_ABS, ABS_Y, py)]);
             let pressed = if !down {
                 0
@@ -680,7 +719,7 @@ impl Injector {
         if result.is_err() {
             self.pen = Pen::default();
         } else if !matches!(event, 3 | 5) {
-            self.contact_tap(event, rect, screen, x, y, self.touch.slots.count() == 0);
+            self.contact_tap(event, &surface, x, y, self.touch.slots.count() == 0);
         }
         result
     }
@@ -730,12 +769,35 @@ impl Injector {
 }
 
 #[cfg(test)]
+impl Injector {
+    /// Replaces the touch screen and the pen, which the desktop has put at `place` for `display`.
+    pub(super) fn record_contacts(
+        &mut self,
+        display: &str,
+        place: Place,
+    ) -> [super::uinput::Recorded; 2] {
+        let ((touch, touched), (pen, drawn)) = (Device::recording(), Device::recording());
+        self.touch = Touch {
+            device: Some(touch),
+            place: Some((display.to_owned(), place)),
+            ..Default::default()
+        };
+        self.pen = Pen {
+            device: Some(pen),
+            place: Some((display.to_owned(), place)),
+            ..Default::default()
+        };
+        [touched, drawn]
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn contacts_map_onto_the_streams_display() {
-        let screen = RECT {
+        let desktop = RECT {
             left: 0,
             top: 0,
             right: 3840,
@@ -743,11 +805,17 @@ mod tests {
         };
         let right = RECT {
             left: 1920,
-            ..screen
+            ..desktop
         };
-        let (x, y) = axes(Place::Desktop, right, screen, (0., 0.5));
+        let surface = Surface {
+            rect: right,
+            display: right,
+            name: "right".into(),
+            desktop,
+        };
+        let (x, y) = surface.axes(Place::Desktop, (0., 0.5));
         assert!((x - RANGE / 2).abs() < 20 && (y - RANGE / 2).abs() < 40);
-        assert_eq!(axes(Place::Output, right, screen, (1., 0.)), (RANGE, 0));
+        assert_eq!(surface.axes(Place::Output, (1., 0.)), (RANGE, 0));
     }
     #[test]
     fn tilt_is_split_by_its_direction() {

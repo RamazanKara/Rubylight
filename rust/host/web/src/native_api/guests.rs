@@ -139,10 +139,7 @@ pub async fn approve(
     request: Request,
 ) -> Reply {
     let body: GuestApprove = manager(&h, &c, request).await?;
-    let permission = match &body.permission {
-        Some(text) => permission(text)?,
-        None => butterpollo_session::multiclient::default_permission(&h.config_snapshot()),
-    };
+    let permission = body.permission.as_deref().map(permission).transpose()?;
     let lifetime = match body.seconds {
         Some(seconds) => {
             let lifetime = Duration::from_secs(seconds);
@@ -379,6 +376,7 @@ mod tests {
                 id: 3,
                 device: "TABLET".into(),
                 name: "Tablet".into(),
+                permission: Permission::Controller,
                 seconds_left: 40,
             }],
         };

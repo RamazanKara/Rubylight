@@ -226,11 +226,25 @@ async fn an_invited_device_only_joins_the_game_being_played_and_the_player_lets_
         !s.host().device_guests.view(s.host()).waiting.is_empty()
     })
     .await;
-    let request = s.host().device_guests.view(s.host()).waiting[0].id;
-    s.host()
-        .device_guests
-        .approve(request, Permission::ControllerKeyboardMouse, None)
-        .unwrap();
+    // The console offers what the invite promises, and Nightjar's Let in, which names no
+    // permission, gives it: not the default for guests, a controller.
+    let view = s.host().device_guests.view(s.host());
+    assert_eq!(
+        view.waiting[0].permission,
+        Permission::ControllerKeyboardMouse
+    );
+    let request = view.waiting[0].id;
+    let reply = send(
+        &s.f,
+        true,
+        &s.connection,
+        "POST",
+        &format!("{PREFIX}/session/guests/approve"),
+        Some("application/json"),
+        format!(r#"{{"id":{request}}}"#),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
     assert_eq!(
         waiting.await.unwrap().unwrap(),
         Gate::Guest {
@@ -250,6 +264,64 @@ async fn an_invited_device_only_joins_the_game_being_played_and_the_player_lets_
         Err(Refusal::Revoked)
     );
     assert!(!butterpollo_stream::invites::invited_live(&ended));
+}
+
+#[tokio::test]
+async fn an_older_nightjar_opens_an_invite_from_outside_and_no_other_pin_does() {
+    let f = Fixture::new();
+    f.client(ALL);
+    let created = console_invite(&f, None);
+    let (pin, _) = pin_of(&created.link);
+    let outside = "203.0.113.7".parse().unwrap();
+    let ask = |pin: &str| {
+        let request = device_request(&test_client_identity(), "Friend", Some((pin, "invite")));
+        let host = f.host.clone();
+        async move { do_pair(host, &request, outside).await }
+    };
+    let refused = ask("1234").await.unwrap_err().to_string();
+    assert!(refused.contains("only on its own network"), "{refused}");
+    let answer = ask(&pin).await.unwrap();
+    assert!(answer.iter().any(|(k, _)| k == "plaincert"), "{answer:?}");
+    // Without an invite the PC still pairs new devices on its own network only.
+    let plain = device_request(&test_other_identity(), "Stranger", None);
+    let refused = do_pair(f.host.clone(), &plain, outside).await.unwrap_err();
+    assert!(refused.to_string().contains("only on its own network"));
+    assert!(butterpollo_stream::invites::revoke(&f.host, created.id));
+    assert!(ask(&pin).await.is_err(), "a link that was taken back");
+}
+
+#[tokio::test]
+async fn an_invited_device_that_pairs_with_a_pin_later_stays() {
+    let f = Fixture::new();
+    f.client(ALL);
+    let created = console_invite(&f, None);
+    let (identity, result) = redeem(&f, &created.link, "Friend").await;
+    result.unwrap();
+    let invited = saved(&f, "Friend").unwrap();
+    // Another invite is no pairing the owner approved: the device stays a guest.
+    let again = console_invite(&f, Some(Permission::ControllerKeyboardMouse));
+    redeem(&f, &again.link, "Friend").await.1.unwrap();
+    assert!(invited_guest(&saved(&f, "Friend").unwrap()).is_some());
+
+    let paired = Client {
+        name: "Friend".into(),
+        cert: identity.certificate.clone(),
+        uuid: "another".into(),
+        perm: LIST_APPS | VIEW_STREAMS | LAUNCH_APPS,
+        enabled: true,
+        extra: Default::default(),
+    };
+    f.host
+        .paired
+        .write()
+        .unwrap()
+        .add(&f.host.paired_path, paired.clone())
+        .unwrap();
+    let now = saved(&f, "Friend").unwrap();
+    assert!(invited_guest(&now).is_none());
+    assert_eq!((now.uuid, now.perm), (invited.uuid, paired.perm));
+    butterpollo_stream::invites::sweep(&f.host);
+    assert!(saved(&f, "Friend").is_some());
 }
 
 #[tokio::test]

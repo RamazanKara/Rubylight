@@ -63,6 +63,11 @@ impl Layout {
             .any(|(bit, present)| present && bit & SURROUND != 0)
     }
 
+    /// Whether samples within full scale can leave the downmix or the HRIRs above it.
+    pub fn can_exceed(&self) -> bool {
+        self.surround() || crate::audio::can_exceed(self.downmix.iter().map(<[f32; 8]>::as_slice))
+    }
+
     /// The direction of each slot's filters, `None` for LFE and absent ones.
     /// 7.1 puts the sides at 90 and the backs at 135 degrees; a 5.1 source's
     /// surround pair, whichever slots it uses, sits at 110.

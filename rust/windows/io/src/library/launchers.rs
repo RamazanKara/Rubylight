@@ -53,6 +53,28 @@ fn battlenet_config() -> Option<PathBuf> {
         .map(|roaming| roaming.join(r"Battle.net\Battle.net.config"))
 }
 
+/// When each game was last played, from the signed-in user's `Battle.net.config`, for the
+/// recent-games options. With `needed` (only recent games sync) a history that cannot be read is
+/// an error: it is not one of no games played, and the sync must not remove any over it.
+pub(super) fn battlenet_history(
+    config: Option<PathBuf>,
+    needed: bool,
+    errors: &mut Vec<String>,
+) -> HashMap<String, u64> {
+    config
+        .filter(|path| super::on_this_pc(path))
+        .context("no user is signed in")
+        .and_then(|path| library::battlenet_last_played(&bytes(&path)?))
+        .unwrap_or_else(|error| {
+            if needed {
+                errors.push(format!("Battle.net play history: {error:#}"));
+            } else {
+                tracing::debug!(error = %format!("{error:#}"), "Battle.net play history unavailable");
+            }
+            Default::default()
+        })
+}
+
 fn launcher(installs: &[Installed], name: &str, relative: &[&str]) -> Option<PathBuf> {
     let paths = installs
         .iter()
@@ -330,6 +352,7 @@ pub(super) fn scan_battlenet(
     installs: &[Installed],
     program_folders: &[PathBuf],
     program_data: &Path,
+    recent_only: bool,
     games: &mut Vec<Game>,
     errors: &mut Vec<String>,
 ) -> bool {
@@ -365,19 +388,11 @@ pub(super) fn scan_battlenet(
         })
         .collect();
     let entries = library::battlenet_entries(entries, registry);
-    // When each game was last played, for the recent-games options: the signed-in
-    // user's Battle.net.config. Without one no game counts as played.
-    let played = battlenet_config()
-        .filter(|path| super::on_this_pc(path) && path.is_file())
-        .and_then(|path| {
-            bytes(&path)
-                .and_then(|data| library::battlenet_last_played(&data))
-                .map_err(|error| {
-                    tracing::debug!(error = %format!("{error:#}"), "Battle.net play history unavailable")
-                })
-                .ok()
-        })
-        .unwrap_or_default();
+    let played = battlenet_history(
+        battlenet_config(),
+        recent_only && !entries.is_empty(),
+        errors,
+    );
     for (uid, product, folder) in entries {
         let mut game = library::battlenet(&uid, &product, &folder, executable.as_deref());
         if let Some(game) = &mut game {

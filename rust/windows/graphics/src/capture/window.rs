@@ -13,6 +13,7 @@ use windows::Win32::{
     Foundation::HWND,
     Graphics::Gdi::{
         GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MONITORINFOEXW, MonitorFromWindow,
+        RDW_ALLCHILDREN, RDW_INVALIDATE, RedrawWindow,
     },
     UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible},
 };
@@ -34,6 +35,13 @@ pub(super) fn refuse_backend(kind: &str) -> Result<()> {
         ),
         _ => Ok(()),
     }
+}
+
+/// Has every window draw itself again, so that Windows composes a new picture of a desktop on which
+/// nothing moves. Nothing visible changes.
+pub(super) fn redraw_all() {
+    // SAFETY: RedrawWindow takes no pointers here and only queues repaints.
+    let _ = unsafe { RedrawWindow(None, None, None, RDW_INVALIDATE | RDW_ALLCHILDREN) };
 }
 
 /// Refuses a Windows build without window capture. Its floor is above WGC's,

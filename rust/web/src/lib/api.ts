@@ -1,7 +1,7 @@
 // Typed client for the Rubylight admin API (/api on the console port).
 // Sessions live in HttpOnly cookies; writes carry the session's CSRF token.
 import { polled } from './format';
-import { hostWords } from './i18n';
+import { hostWords, t } from './i18n';
 import type {
   ApiToken,
   App,
@@ -425,8 +425,12 @@ export const api = {
   },
   apps: {
     list: () => get<AppsDocument>('/api/apps'),
-    /** Replaces the whole record; start from the object returned by list(). */
-    save: (app: App) => post<{ status: true; uuid: string }>('/api/apps', app),
+    /**
+     * Replaces the whole record; start from the object returned by list(). With its `revision`, the
+     * host refuses with 409 and `reason` `changed` or `deleted` when somebody else was faster.
+     */
+    save: (app: App, revision?: string) =>
+      post<{ status: true; uuid: string; revision: string }>('/api/apps', { ...app, 'expected-revision': revision }),
     remove: (uuid: string) => json<Ok>('DELETE', `/api/apps/${encodeURIComponent(uuid)}`),
     /** Several apps in one save; uuids already gone are skipped. */
     removeMany: (uuids: string[]) =>
@@ -439,7 +443,8 @@ export const api = {
     /** Has a game that offers HDR only on a real HDR display play on this PC's, or not any more. */
     hdrDisplay: (uuid: string, action: 'play' | 'undo' | 'hdr10' | 'windows') => post<Ok>('/api/apps/hdr-display', { uuid, action }),
     launch: (uuid: string) => post<Ok>('/api/apps/launch', { uuid }, SLOW_TIMEOUT_MS),
-    close: () => post<Ok>('/api/apps/close', {}, SLOW_TIMEOUT_MS),
+    /** With the `launch` of a session status, the host refuses with 409 when another game runs by now. */
+    close: (launch?: string | null) => post<Ok>('/api/apps/close', { launch: launch ?? '' }, SLOW_TIMEOUT_MS),
     coverUrl: (uuid: string, version = '') => `/api/apps/${encodeURIComponent(uuid)}/cover${version ? `?v=${version}` : ''}`,
     /**
      * What SteamGridDB has: the games of a `name` (`steam`: the app's Steam number) with the first
@@ -453,7 +458,12 @@ export const api = {
   /** The Radeon settings this PC's GPU supports, for a game's Radeon controls. */
   radeon: () => get<RadeonPanel>('/api/radeon'),
   library: {
-    discovery: () => get<LibraryDiscovery>('/api/library/discovery', ACTION_TIMEOUT_MS),
+    async discovery() {
+      const found = await get<LibraryDiscovery>('/api/library/discovery', ACTION_TIMEOUT_MS);
+      // Some launchers' names are words. Translated in this list only: a game may have the same name.
+      for (const source of found.sources) source.name = t(source.name);
+      return found;
+    },
     import: (games: { source: LibrarySource; id: string }[]) =>
       post<{ status: true; results: LibraryImportResult[] }>('/api/library/import', { games }, ACTION_TIMEOUT_MS),
     /** The launcher sync now: every installed game of the launchers that are on. */
@@ -490,7 +500,7 @@ export const api = {
       clients: Client[];
       sleep_unavailable?: string | null;
       hibernate_unavailable?: string | null;
-    }>('/api/clients/list'),
+    }>('/api/clients/list?compact=1'),
     pending: () => get<{ status: true; requests: PendingPairing[] }>('/api/clients/pending'),
     denyPending: (uniqueid: string, request_id: string) =>
       post<Ok>('/api/clients/pending/deny', { uniqueid, request_id }),

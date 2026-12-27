@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::transfer::ShareId;
+use butterpollo_media_policy::workstation::Picture;
 
 /// Profile-relative filename for local Workstation Mode provisioning.
 #[cfg(not(target_os = "linux"))]
@@ -205,6 +206,14 @@ pub struct WorkstationProvisioning {
     /// Background games in a Windows session of their own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub background_games: bool,
+    /// Work's size and rate, `None` for the usual ones: they stay out of the file, so an older
+    /// version can read that, and what was saved equals what is read back.
+    #[serde(
+        default,
+        skip_serializing_if = "usual_picture",
+        deserialize_with = "unusual_picture"
+    )]
+    pub picture: Option<Picture>,
 }
 
 impl Default for WorkstationProvisioning {
@@ -218,6 +227,7 @@ impl Default for WorkstationProvisioning {
             applications: Vec::new(),
             shared_folders: Vec::new(),
             background_games: false,
+            picture: None,
         }
     }
 }
@@ -227,6 +237,9 @@ impl WorkstationProvisioning {
     pub fn validate(&self) -> Result<(), SetupError> {
         if self.enabled && self.port == 0 {
             return Err(SetupError::InvalidPort);
+        }
+        if self.picture.is_some_and(|picture| !picture.offered()) {
+            return Err(SetupError::InvalidPicture);
         }
         if self.applications.len() > MAX_APPLICATIONS {
             return Err(SetupError::TooManyApplications);
@@ -381,6 +394,14 @@ pub enum SetupRepairKind {
     RevalidatePolicy,
 }
 
+fn usual_picture(picture: &Option<Picture>) -> bool {
+    picture.is_none_or(|picture| picture == Picture::default())
+}
+fn unusual_picture<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Picture>, D::Error> {
+    let picture = Option::deserialize(from)?;
+    Ok(picture.filter(|picture| *picture != Picture::default()))
+}
+
 /// Structured guided setup/repair step for the Workstation Console.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -467,6 +488,7 @@ pub enum SetupError {
     InvalidJson(String),
     Disabled,
     InvalidPort,
+    InvalidPicture,
     PortConflict(u16),
     MissingApplications,
     DesktopCaptureUnverified,
@@ -496,6 +518,9 @@ impl fmt::Display for SetupError {
             Self::InvalidJson(err) => write!(f, "invalid workstation policy JSON: {err}"),
             Self::Disabled => write!(f, "workstation provisioning is disabled"),
             Self::InvalidPort => write!(f, "workstation port must be nonzero when enabled"),
+            Self::InvalidPicture => {
+                write!(f, "choose one of the offered resolutions and frame rates")
+            }
             Self::PortConflict(port) => {
                 write!(f, "workstation port {port} conflicts with a host port")
             }
@@ -857,6 +882,10 @@ mod tests {
             playback: true,
             microphone: true,
             background_games: true,
+            picture: Some(Picture {
+                height: 2160,
+                fps: 120,
+            }),
             presentation_default: PresentationMode::Desktop,
             applications: vec![
                 ApprovedAppConfig {
@@ -1231,5 +1260,41 @@ mod tests {
         let read: WorkstationProvisioning =
             serde_json::from_value(serde_json::to_value(&on).unwrap()).unwrap();
         assert!(read.background_games);
+    }
+
+    #[test]
+    fn work_starts_at_1080p60_and_takes_only_offered_pictures() {
+        let read = |picture: serde_json::Value| {
+            WorkstationProvisioning::parse_json(
+                serde_json::json!({ "enabled": true, "port": 55421, "picture": picture })
+                    .to_string()
+                    .as_bytes(),
+            )
+        };
+        let saved = serde_json::to_value(WorkstationProvisioning::default()).unwrap();
+        assert!(saved.get("picture").is_none());
+        let chosen = WorkstationProvisioning {
+            picture: Some(Picture::default()),
+            ..Default::default()
+        };
+        assert_eq!(serde_json::to_value(chosen).unwrap(), saved);
+        let usual = Picture::default();
+        assert_eq!((usual.height, usual.fps), (1080, 60));
+        for height in Picture::HEIGHTS {
+            for fps in Picture::RATES {
+                let picture = Picture { height, fps };
+                let policy = read(serde_json::to_value(picture).unwrap()).unwrap();
+                assert_eq!(policy.picture.unwrap_or_default(), picture);
+                // Saving compares what it was given with what the file says.
+                let file = policy.to_json_pretty().unwrap();
+                assert_eq!(WorkstationProvisioning::parse_json(&file).unwrap(), policy);
+            }
+        }
+        for (height, fps) in [(1, 60), (1080, 0), (1080, 144), (4320, 30)] {
+            assert_eq!(
+                read(serde_json::json!({ "height": height, "fps": fps })),
+                Err(SetupError::InvalidPicture)
+            );
+        }
     }
 }

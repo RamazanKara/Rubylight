@@ -702,9 +702,10 @@ async fn a_modern_standby_only_pc_offers_and_allows_no_sleep() {
 
 #[test]
 fn unreadable_power_capabilities_make_sleep_unavailable() {
-    struct Unreadable;
+    struct Unreadable(AtomicUsize);
     impl Backend for Unreadable {
         fn states(&self) -> Result<SleepStates> {
+            self.0.fetch_add(1, Ordering::Relaxed);
             anyhow::bail!("could not read this PC's power capabilities: denied")
         }
         fn suspend(&self) -> Result<()> {
@@ -715,7 +716,11 @@ fn unreadable_power_capabilities_make_sleep_unavailable() {
         }
     }
     let f = Fixture::new();
-    f.host.power.set_backend(Arc::new(Unreadable));
+    let backend = Arc::new(Unreadable(AtomicUsize::new(0)));
+    f.host.power.set_backend(backend.clone());
+    let (sleep, hibernate) = f.host.power.availability();
+    assert!(sleep.is_some() && hibernate.is_some());
+    assert_eq!(backend.0.load(Ordering::Relaxed), 1);
     assert!(!f.host.power.supported());
     assert_eq!(
         f.host.power.unavailable().as_deref(),
@@ -769,9 +774,17 @@ async fn nucleus_session_in_reconnect_grace_refuses_sleep() {
         "End all applications and sessions before requesting sleep"
     );
     assert_eq!(fake.suspends.load(Ordering::SeqCst), 0);
+    // Setup asks the same before it stops the service.
+    let open = async || {
+        let info = crate::nvhttp::serverinfo_xml(&f.host, None).await;
+        assert!(info.contains("<RustHostSessionCount>0</RustHostSessionCount>"));
+        info.contains("<RustHostApplicationActive>1</RustHostApplicationActive>")
+    };
+    assert!(open().await, "a quiet update would close the game");
 
     // Once the Nucleus session itself ends, sleep proceeds.
     f.host.nucleus.end(seat.session);
+    assert!(!open().await);
     assert_eq!(sleep(&f, &token).await.status, StatusCode::ACCEPTED);
     wait_for_gate(&f);
     assert_eq!(fake.suspends.load(Ordering::SeqCst), 1);

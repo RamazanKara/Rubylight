@@ -68,35 +68,33 @@ impl Streaming {
                 .background_muted
                 .store(true, Ordering::Relaxed);
         }
-        let microphone = if settings.microphone
-            && !microphone_muted
-            && facts.role != AppRole::RemoteMonitor
-        {
-            if session.microphone_available() {
-                match microphone::Microphone::open(
-                    connecting.shared.clone(),
-                    microphone::echo_for(connecting.plan.mic_only, settings.mic_echo_cancel),
-                    settings.mic_gain,
-                    mic_dsp::Choice::of(&settings),
-                    &settings.mic_input_device,
-                ) {
-                    Ok(microphone) => Some(microphone),
-                    Err(error) => {
-                        connecting.shared.notify(Notice::MicrophoneFailed(error));
-                        None
+        let microphone =
+            if settings.microphone && !microphone_muted && facts.role != AppRole::RemoteMonitor {
+                if session.microphone_available() {
+                    match microphone::Microphone::open(
+                        connecting.shared.clone(),
+                        microphone::echo_for(connecting.plan.mic_only, settings.mic_echo_cancel),
+                        settings.mic_gain,
+                        mic_dsp::Choice::of(&settings),
+                        &settings.mic_input_device,
+                    ) {
+                        Ok(microphone) => Some(microphone),
+                        Err(error) => {
+                            connecting.shared.notify(Notice::MicrophoneFailed(error));
+                            None
+                        }
                     }
+                } else if !settings.controller_audio && !mic_refused {
+                    connecting.shared.notify(Notice::MicrophoneFailed(
+                        "The PC did not offer an encrypted microphone stream.".into(),
+                    ));
+                    None
+                } else {
+                    None
                 }
-            } else if !settings.controller_audio && !mic_refused {
-                connecting.shared.notify(Notice::MicrophoneFailed(
-                    "The PC did not offer an encrypted microphone stream.".into(),
-                ));
-                None
             } else {
                 None
-            }
-        } else {
-            None
-        };
+            };
         let bitrate_kbps = facts.bitrate_kbps.max(1) as u32;
         let mode = Reconfigure {
             width: facts.width as u16,
@@ -501,8 +499,7 @@ impl Streaming {
             clipboard_busy: false,
             clipboard_sync: None,
             clipboard_async_tx: None,
-            command_busy: false,
-            last_command: None,
+            command: Default::default(),
             audio_status: ([0; 16], Instant::now() - Duration::from_secs(1)),
             controller_mouse_active: false,
             controller_mouse_next_tick: None,
@@ -614,6 +611,16 @@ impl Streaming {
             surface_line: render::SurfaceLine::default(),
             capture_wanted: false,
             needs_redraw: true,
+            #[cfg(any(windows, target_os = "linux"))]
+            pointer_refresh: pointer_refresh::PointerRefresh::new(cfg!(windows)),
+            #[cfg(target_os = "linux")]
+            even_refresh: Default::default(),
+            #[cfg(target_os = "linux")]
+            on_wayland: super::pointer_refresh::on_wayland(),
+            #[cfg(target_os = "linux")]
+            turns: false,
+            #[cfg(target_os = "linux")]
+            turns_said: false,
             overlay_redraw_at: None,
             hdr_output: hdr_stream.then(|| HdrOutput::new(true)),
             reported_on_planes: false,
@@ -742,6 +749,20 @@ impl Streaming {
         if let Some(line) = self.evenness_line() {
             eprintln!("nightjar: evenness: {line}");
         }
+        #[cfg(any(windows, target_os = "linux"))]
+        if self.pointer_refresh.count > 0 {
+            eprintln!(
+                "nightjar: pointer: the picture was shown again {} times for its moves on this VRR screen",
+                self.pointer_refresh.count
+            );
+        }
+        #[cfg(target_os = "linux")]
+        if self.even_refresh.count > 0 {
+            eprintln!(
+                "nightjar: pacing: a picture was shown again {} times before this VRR screen would have refreshed by itself",
+                self.even_refresh.count
+            );
+        }
         #[cfg(target_os = "linux")]
         {
             // SAFETY: a live window; its renderer, if any, too.
@@ -855,6 +876,7 @@ impl Streaming {
         let onscreen_motion = crate::gamepad::device_motion(&self.settings)
             && !physical_pad_has_gyro
             && self.onscreen_pad_shown(pads);
+        let device_gyro = !physical_pad_has_gyro && !self.menu_visible;
         let host_touch = self.facts.touch;
         let rumble_allowed = self.rumble_allowed();
         let settings = &self.settings;
@@ -867,7 +889,7 @@ impl Streaming {
                 viewport,
                 ref_size,
                 host_touch,
-                physical_pad_has_gyro,
+                device_gyro,
                 rumble_allowed,
                 pads,
                 q,
@@ -899,10 +921,11 @@ impl Streaming {
         crate::ios_bridge::stop_haptics();
         crate::ios_bridge::set_device_motion_enabled(false);
         crate::ios_bridge::set_hdr_brightness(ui_window, false);
+        self.mobile.brightness_boosted = false;
         crate::ios_bridge::deactivate_audio_session();
     }
 
-    /// Resumes stream sensors, audio session/playback, mic, HDR brightness, and requests a fresh
+    /// Resumes stream sensors, audio session/playback and mic, and requests a fresh
     /// IDR keyframe when iOS returns to the foreground.
     pub fn resume_from_foreground(&mut self, window: *mut SDL_Window) {
         self.shared.background_muted.store(false, Ordering::Relaxed);
@@ -920,10 +943,6 @@ impl Streaming {
             .audio_devices_changed
             .fetch_add(1, Ordering::AcqRel);
         let ui_window = crate::ios_bridge::uikit_window(window);
-        // The device shows no picture while a monitor has it.
-        if self.settings.hdr && self.settings.hdr_max_brightness && !self.on_monitor() {
-            crate::ios_bridge::set_hdr_brightness(ui_window, true);
-        }
         if self.settings.gamepad_motion_fallback && self.settings.controller_motion {
             crate::ios_bridge::set_device_motion_enabled(true);
         }

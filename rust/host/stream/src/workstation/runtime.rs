@@ -227,6 +227,9 @@ impl Services for EpochServices {
     fn hung(&self) -> bool {
         self.inner.hung()
     }
+    fn gone(&self, session: &ProviderSession) -> bool {
+        self.inner.gone(session)
+    }
     fn shutdown(&self, generation: u64) -> super::worker::Result<()> {
         self.bump();
         self.inner.shutdown(generation)
@@ -442,6 +445,9 @@ impl Services for EpochServices {
         picture: &butterpollo_session::workstation::presentation::bridge::AccessUnit,
     ) -> bool {
         self.inner.browser_video(member, app, picture)
+    }
+    fn browser_waiting(&self, member: &Attachment, app: u64) -> bool {
+        self.inner.browser_waiting(member, app)
     }
     fn browser_alive(&self, visit: u64) -> bool {
         self.inner.browser_alive(visit)
@@ -1209,12 +1215,16 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
     }
     fn retry_cleanup(&self) -> AnyResult<()> {
         ensure!(self.ending().is_none(), "{}", ending::WHY);
-        let result = self
+        let mut live = self
             .live
             .lock()
-            .map_err(|_| anyhow::anyhow!("Work unavailable"))?
-            .retry_cleanup()
-            .map_err(|_| anyhow::anyhow!("Work cleanup pending"));
+            .map_err(|_| anyhow::anyhow!("Work unavailable"))?;
+        let result = live.retry_cleanup();
+        // Windows may still have such a session with its programs, and its owner ends it.
+        #[cfg(target_os = "linux")]
+        let result = result.and_then(|()| live.end_lost());
+        drop(live);
+        let result = result.map_err(|_| anyhow::anyhow!("Work cleanup pending"));
         self.bump_auth_epoch();
         result
     }

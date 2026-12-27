@@ -1,10 +1,11 @@
 //! Native X11 capture. A window stream reads only a pinned Composite pixmap.
+//! Work's pictures stay on the graphics card where its X server draws there.
 mod buffer;
 mod cursor;
 
 use anyhow::{Context, Result, ensure};
-use buffer::Buffer;
 pub(super) use buffer::Frame;
+use buffer::{Buffer, Card};
 use cursor::Cursor;
 use rubylight_linux_desktop::{
     self as desktop,
@@ -36,6 +37,7 @@ use rustix::{
 };
 use std::{
     os::fd::{AsFd, BorrowedFd, OwnedFd},
+    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -49,6 +51,8 @@ struct Target {
     drawable: u32,
     fixed_position: Option<(i16, i16)>,
     rect: Rectangle,
+    /// Whether the screen shows more than this output, such as a second monitor.
+    part: bool,
     fourcc: u32,
 }
 
@@ -79,11 +83,13 @@ impl Target {
             height: (r.bottom - r.top).try_into()?,
         };
         let visual = c.get_window_attributes(root)?.reply()?.visual;
+        let screen = c.get_geometry(root)?.reply()?;
         Ok(Self {
             window: root,
             drawable: root,
             fixed_position: None,
             rect,
+            part: (screen.width, screen.height) != (rect.width, rect.height),
             fourcc: buffer::format(c, visual)?,
         })
     }
@@ -127,12 +133,39 @@ impl Target {
             drawable,
             fixed_position: fixed.then_some((g.x, g.y)),
             rect,
+            part: false,
             fourcc,
         })
     }
 
     fn is_window(&self) -> bool {
         self.window != self.drawable
+    }
+
+    /// Asks for one report until the damage is taken. For a part of the screen there is another
+    /// whenever the box around all that changed grows, so one that reaches the part is not missed.
+    fn watch(&self, c: &RustConnection) -> Result<u32> {
+        let level = if self.part {
+            ReportLevel::BOUNDING_BOX
+        } else {
+            ReportLevel::NON_EMPTY
+        };
+        let damage = c.generate_id()?;
+        c.damage_create(damage, self.window, level)?.check()?;
+        Ok(damage)
+    }
+
+    /// Whether what changed can be seen here. The server is not asked for more than its box: that
+    /// would cost every picture a round trip.
+    fn shows(&self, changed: Rectangle) -> bool {
+        let meet = |a: i16, a_size: u16, b: i16, b_size: u16| {
+            i32::from(a) < i32::from(b) + i32::from(b_size)
+                && i32::from(b) < i32::from(a) + i32::from(a_size)
+        };
+        let r = self.rect;
+        !self.part
+            || meet(r.x, r.width, changed.x, changed.width)
+                && meet(r.y, r.height, changed.y, changed.height)
     }
 }
 
@@ -143,6 +176,7 @@ pub(super) struct Capture {
     damage: u32,
     dirty: bool,
     buffers: Vec<Arc<Buffer>>,
+    card: Option<Card>,
     period: Duration,
     due: Instant,
     timer: OwnedFd,
@@ -160,6 +194,23 @@ impl Capture {
 
     pub(super) fn private(display: &PrivateDisplay, target: Option<(u64, u32)>) -> Result<Self> {
         Self::open_on(Some(display), display.name(), target, false, 0)
+    }
+    pub(super) fn on_card(&self) -> bool {
+        self.card.is_some()
+    }
+    pub(super) fn leave_card(&mut self) {
+        self.card = None;
+        // Pictures on their way to an encoder keep their memory. The X server lets go of it.
+        for buffer in self.buffers.drain(..) {
+            buffer.forget(&self.connection);
+        }
+        self.dirty = true;
+    }
+    /// Pictures stay on the graphics card with the render node `node`, where the encoder reads them.
+    pub(super) fn stay_on(&mut self, node: &Path) -> Result<()> {
+        let c = &self.connection;
+        self.card = Some(Card::open(c, &self.target, node)?);
+        Ok(())
     }
 
     fn open_on(
@@ -187,9 +238,7 @@ impl Capture {
             Some((_, pid)) => Target::window(&c, root, window, pid, private.is_some())?,
             None => Target::output(&c, root, output)?,
         };
-        let damage = c.generate_id()?;
-        c.damage_create(damage, window, ReportLevel::NON_EMPTY)?
-            .check()?;
+        let damage = target.watch(&c)?;
         let cursor = cursor.then(|| Cursor::open(&c, root, window)).transpose()?;
         let timer = timerfd_create(TimerfdClockId::Monotonic, TimerfdFlags::CLOEXEC)?;
         let rate = if refresh_mhz == 0 {
@@ -204,6 +253,7 @@ impl Capture {
             damage,
             dirty: true,
             buffers: Vec::new(),
+            card: None,
             period: Duration::from_nanos(1_000_000_000_000 / u64::from(rate)),
             due: Instant::now(),
             timer,
@@ -246,7 +296,7 @@ impl Capture {
     pub(super) fn events(&mut self) -> Result<(), Error> {
         while let Some(event) = self.connection.poll_for_event().map_err(lost)? {
             match event {
-                Event::DamageNotify(_) => self.dirty = true,
+                Event::DamageNotify(e) => self.dirty |= self.target.shows(e.area),
                 Event::DestroyNotify(_) | Event::UnmapNotify(_) => return Err(Error::OutputGone),
                 Event::RandrNotify(_) | Event::RandrScreenChangeNotify(_) => {
                     return Err(Error::Changed);
@@ -338,7 +388,16 @@ impl Capture {
             if self.buffers.len() == BUFFERS {
                 return Ok(None);
             }
-            self.buffers.push(Arc::new(Buffer::new(c, &self.target)?));
+            match Buffer::new(c, &self.target, self.card.as_mut()) {
+                Ok(Some(buffer)) => self.buffers.push(Arc::new(buffer)),
+                Ok(None) => return Ok(None),
+                // A game may have filled the card's memory. The ones there are go on.
+                Err(error) if self.card.is_some() && !self.buffers.is_empty() => {
+                    tracing::debug!("no more memory for Work's pictures: {error:#}");
+                    return Ok(None);
+                }
+                Err(error) => return Err(error),
+            }
             self.buffers.last_mut().unwrap()
         };
         // Rearm damage before the copy. A redraw during readback will wake the next wait.

@@ -288,7 +288,6 @@ pub fn reach(address: IpAddr) -> Reach {
     }
 }
 
-/// The farthest peers allowed to use the web console and API.
 /// [`reach`] of a connection's or datagram's peer: the internet when it came through a tunnel,
 /// or LAN when an IPv6 global unicast peer is directly on-link (e.g. dual-stack residential LAN).
 pub fn peer_reach(peer: SocketAddr) -> Reach {
@@ -307,6 +306,15 @@ pub fn peer_reach(peer: SocketAddr) -> Reach {
     }
 }
 
+/// Whether the connection from `peer` to `local` comes from this PC, the local network or a VPN.
+/// A 100.64/10 peer counts only at this PC's own 100.64/10 address, where Tailscale's arrive: at
+/// another one it is an ISP's other customer, behind a forwarded port.
+pub fn peer_at_home(peer: SocketAddr, local: SocketAddr) -> bool {
+    peer_reach(peer) <= Reach::Lan
+        && !(shared_address_space(peer.ip()) && !shared_address_space(local.ip()))
+}
+
+/// The farthest peers allowed to use the web console and API.
 pub fn web_reach(config: &Config) -> Reach {
     match config.get("origin_web_ui_allowed", "lan") {
         "wan" => Reach::Wan,

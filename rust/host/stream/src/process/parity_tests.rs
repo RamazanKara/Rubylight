@@ -292,6 +292,53 @@ fn before_sign_in_app_commands_are_deferred_and_the_requesting_device_keeps_owne
     assert_eq!(options, &args);
 }
 
+/// The desktop starts nothing, but what it runs on a pause, a resume or from the stream's menu
+/// needs the user as well.
+#[test]
+fn a_desktop_opened_before_sign_in_gets_its_pause_and_resume_commands_after_it() {
+    let f = Fixture::new();
+    let commands = json!([{"do":"echo resume","undo":"echo pause"}]);
+    let open = |app: &App, environment| {
+        launch_with_environment(&f.host, app, &HashMap::new(), environment).unwrap()
+    };
+    let signed_out = || Err(anyhow::anyhow!("no signed-in user"));
+    let desktop = |extra: serde_json::Value| -> App {
+        let mut app = json!({"name":"Desktop"});
+        app.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        serde_json::from_value(app).unwrap()
+    };
+    let plain = desktop(json!({}));
+    let menu = desktop(json!({"menu-cmd":[{"name":"Lamp","cmd":"echo lamp"}]}));
+    let own = desktop(json!({"state-cmd":commands}));
+    let excluded = desktop(json!({"exclude-global-state-cmd":true}));
+    assert!(open(&plain, signed_out()).deferred.is_none());
+    let mut placeholder = open(&menu, signed_out());
+    assert!(placeholder.menu_command(0).is_none());
+    let (waiting, _) = placeholder.deferred.take().unwrap();
+    assert!(
+        open(&waiting, Ok(BTreeMap::new()))
+            .menu_command(0)
+            .is_some()
+    );
+    let waits = |app: &App| {
+        let (waiting, _) = open(app, signed_out()).deferred.take()?;
+        // What the sign-in starts has the commands.
+        assert!(open(&waiting, Ok(BTreeMap::new())).state_events.is_some());
+        Some(())
+    };
+    assert!(waits(&own).is_some());
+    f.host
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("global_state_cmd".into(), commands.to_string());
+    assert!(waits(&plain).is_some());
+    assert!(waits(&excluded).is_none());
+}
+
 #[test]
 fn launch_environment_refuses_client_shell_syntax() {
     let f = Fixture::new();

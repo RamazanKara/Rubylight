@@ -391,6 +391,7 @@ fn a_full_queue_refuses_a_copy_and_drains_once_the_card_goes_on() {
         for _ in 0..LISTS {
             copier.copy(&[(&to, &from)], None).unwrap();
         }
+        assert!(copier.full());
         let refused = copier.copy(&[(&to, &from)], None);
         assert!(matches!(refused, Err(CopyError::Busy)), "{queue:?}");
         assert!(!copier.try_complete_or_removed(&device), "{queue:?}");
@@ -398,6 +399,7 @@ fn a_full_queue_refuses_a_copy_and_drains_once_the_card_goes_on() {
         // SAFETY: a plain signal of our own fence.
         unsafe { gate.Signal(1).unwrap() };
         assert!(copier.drain_gpu(&device), "{queue:?}");
+        assert!(!copier.full());
         assert!(copier.lists.iter().all(|list| list.retained.is_empty()));
         copier.release_completed();
         if copier.clock.is_some() {

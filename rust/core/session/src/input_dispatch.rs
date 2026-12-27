@@ -221,8 +221,8 @@ struct Pending<R> {
     inputs: Vec<R>,
     /// Required routes by input index. A missing suffix means automatic routing.
     routes: Vec<MouseRoute>,
-    /// Each event's end in `inputs`, and its press if it is one.
-    events: Vec<(usize, Option<Press>)>,
+    /// Each event's end in `inputs`, and what it presses or lets go of.
+    events: Vec<(usize, Staged)>,
     /// Why events of the pass failed.
     errors: Vec<anyhow::Error>,
     /// Left button transitions in this pass.
@@ -252,6 +252,14 @@ impl<R> Pending<R> {
         self.inputs.push(input);
         self.routes.push(route);
     }
+}
+
+/// What an event of the pass does to a key or button.
+enum Staged {
+    Press(Press),
+    /// One input, for a key or button already forgotten as held.
+    Release,
+    Other,
 }
 
 /// A key or button press, recorded as held once the target takes it.

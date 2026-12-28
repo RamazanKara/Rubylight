@@ -33,7 +33,7 @@ pub struct Facts<'a> {
     pub received_fps: Option<f32>,
     /// The bitrate the session asks for.
     pub session_kbps: Option<u32>,
-    /// The encoder's own bitrate, where the PC says it.
+    /// The encoder's target in the PC's last link notice; no measurement.
     pub encoder_kbps: Option<u32>,
     /// Video payload received.
     pub received_mbps: Option<f32>,
@@ -118,7 +118,7 @@ fn transport(facts: &Facts) -> Option<String> {
     ))
 }
 
-/// Only where frames are missing: the report has the rates themselves already.
+/// Only where frames are missing: otherwise the rates explain nothing about the picture.
 fn frame_rate(facts: &Facts) -> Option<String> {
     let requested = facts.requested_fps?;
     let lower = |fps: Option<f32>| fps.is_some_and(|fps| fps < requested * NOTABLY_LOWER);
@@ -137,12 +137,15 @@ fn frame_rate(facts: &Facts) -> Option<String> {
 }
 
 fn bitrate(facts: &Facts) -> Option<String> {
-    let received = facts.received_mbps?;
-    let mbps = |kbps: Option<u32>| kbps.map(|kbps| format!("{:.1} Mbps", kbps as f32 / 1000.0));
+    let mbps = |mbps: f32| format!("{mbps:.1} Mbps");
+    let kbps = |kbps: u32| mbps(kbps as f32 / 1000.0);
     listed([
-        ("session target", mbps(facts.session_kbps)),
-        ("PC's encoder now at", mbps(facts.encoder_kbps)),
-        ("video received", Some(format!("{received:.1} Mbps"))),
+        ("session target", facts.session_kbps.map(kbps)),
+        (
+            "encoder target in the PC's last network notice",
+            facts.encoder_kbps.map(kbps),
+        ),
+        ("video received", facts.received_mbps.map(mbps)),
     ])
 }
 
@@ -190,9 +193,9 @@ fn text_advice(picture: &Picture, scale: Option<(f64, f64)>) -> Option<String> {
 
 fn games_advice(picture: &Picture) -> &'static str {
     if full_color(picture) && !pyrowave(picture) {
-        "if decode time or pacing below suffers, turn 4:4:4 full color off"
+        "if decode time or pacing suffers, turn 4:4:4 full color off"
     } else {
-        "full color adds no smoothness. Compare frame rate, decode time and pacing below"
+        "full color adds no smoothness. Compare frame rate and decode time in the Debug overlay"
     }
 }
 
@@ -234,7 +237,7 @@ mod tests {
              \x20 Scaling: 1.33×\n\
              \x20 Try first: unless you zoomed in, set Resolution to Native. Enlarging softens text at any bitrate\n\
              \x20 For text: once the picture is 1:1, 4:4:4 full color in Settings can help, for more decoding and bandwidth\n\
-             \x20 For games: full color adds no smoothness. Compare frame rate, decode time and pacing below\n"
+             \x20 For games: full color adds no smoothness. Compare frame rate and decode time in the Debug overlay\n"
         );
     }
 
@@ -328,7 +331,7 @@ mod tests {
             "Frame rate: requested 120.0, new from the game or desktop 48.0, received 119.5. Not a fault"
         ));
         assert!(said.contains(
-            "Bitrate: session target 50.0 Mbps, PC's encoder now at 20.0 Mbps, video received 12.3 Mbps\n"
+            "Bitrate: session target 50.0 Mbps, encoder target in the PC's last network notice 20.0 Mbps, video received 12.3 Mbps\n"
         ));
         let steady = Facts {
             source_fps: None,
@@ -338,6 +341,11 @@ mod tests {
         let said = section(&steady);
         assert!(!said.contains("Frame rate:"), "{said}");
         assert!(said.contains("session target 50.0 Mbps, video received"));
+        let unmeasured = section(&Facts {
+            received_mbps: None,
+            ..steady
+        });
+        assert!(unmeasured.contains("Bitrate: session target 50.0 Mbps\n"));
     }
 
     #[test]

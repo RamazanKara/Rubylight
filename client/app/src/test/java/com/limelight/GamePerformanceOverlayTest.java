@@ -7,9 +7,11 @@ import android.preference.PreferenceManager;
 import android.view.Gravity;
 import android.widget.TextView;
 
+import com.limelight.binding.video.MediaCodecDecoderRenderer;
 import com.limelight.binding.video.PerformanceHudConfig;
 import com.limelight.binding.video.PerformanceHudConfigTest;
 import com.limelight.nvstream.http.NvApp;
+import com.limelight.nvstream.jni.NightjarPolicyJni;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.ui.OverlayPlacement;
 
@@ -18,6 +20,8 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
 import org.robolectric.util.ReflectionHelpers;
 
 import static org.junit.Assert.*;
@@ -424,5 +428,56 @@ public class GamePerformanceOverlayTest {
         ReflectionHelpers.callInstanceMethod(game.overlays, "copyPerformanceStats");
         ClipboardManager clipboard = (ClipboardManager) game.getSystemService(Context.CLIPBOARD_SERVICE);
         assertTrue(clipboard.getPrimaryClip().getItemAt(0).getText().toString().contains("1920x1080 HEVC"));
+    }
+
+    @Test
+    @Config(shadows = PictureCheckInputs.class)
+    public void pictureCheckReadsTheStreamItselfWhenTheOverlayIsOff() throws Exception {
+        Game game = game();
+        PreferenceConfiguration prefs = new PreferenceConfiguration();
+        prefs.packed444 = true;
+        ReflectionHelpers.setField(game, "prefConfig", prefs);
+        ReflectionHelpers.setField(game, "connected", true);
+        ReflectionHelpers.setField(game, "app", new NvApp("Game", 73, false));
+        ReflectionHelpers.setField(game, "renderView", new com.limelight.ui.StreamView(game));
+        ReflectionHelpers.setStaticField(com.limelight.binding.video.MediaCodecHelper.class, "initialized", true);
+        MediaCodecDecoderRenderer renderer = new MediaCodecDecoderRenderer(game, prefs, null, 0, false, false, "", null);
+        ReflectionHelpers.setField(game, "decoderRenderer", renderer);
+        ReflectionHelpers.setField(renderer, "activeDecoderName", "c2.test.hevc");
+        ReflectionHelpers.setField(renderer, "lastVideoFrameTimeMs", android.os.SystemClock.uptimeMillis());
+        Object telemetry = ReflectionHelpers.getField(renderer, "telemetry");
+        ReflectionHelpers.setField(telemetry, "receivedVideoMbps", 12.5f);
+        Object window = ReflectionHelpers.callConstructor(Class.forName("com.limelight.binding.video.VideoStatsFps"));
+        ReflectionHelpers.setField(window, "receivedFps", 48f);
+        ReflectionHelpers.setField(telemetry, "overlayFps", window);
+        assertEquals(0, renderer.setChromaPacking(1, 1366, 766, 0, 0));
+        game.videoOutput.launchWidth = 1366;
+        game.videoOutput.launchHeight = 766;
+        // GameVideoReconfigure starts it with the decoder's size, the coded one of a packed stream.
+        game.reconfigureRequester.start(1408, 1536, 59_940, 1408, 1536, 59_940);
+        // Left from when the overlay was last on.
+        game.overlays.onPerfUpdate("old video row", "old network row", "old decode row", "", "", "");
+
+        String report = game.overlays.buildStreamDiagnosticsText();
+
+        assertArrayEquals(new int[] {1366, 766, 1366, 766}, java.util.Arrays.copyOf(PictureCheckInputs.sizes, 4));
+        assertArrayEquals(new float[] {59.94f, 48f, 12.5f}, PictureCheckInputs.rates, 0.001f);
+        assertTrue(report, report.contains("Decoder: c2.test.hevc · 4:4:4"));
+        assertFalse(report, report.contains("old "));
+    }
+
+    /** Records what the shared picture check is given; its words are tested in nightjar_policy. */
+    @Implements(value = NightjarPolicyJni.class, isInAndroidSdk = false)
+    public static class PictureCheckInputs {
+        static int[] sizes;
+        static float[] rates;
+
+        @Implementation public static String videoPictureCheck(
+                int format, boolean packed, boolean offered444, String without444, int[] given,
+                float requestedFps, float receivedFps, int sessionKbps, int encoderKbps, float receivedMbps) {
+            sizes = given;
+            rates = new float[] {requestedFps, receivedFps, receivedMbps};
+            return "\nPicture check\n";
+        }
     }
 }

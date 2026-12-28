@@ -968,21 +968,18 @@ final class GameOverlays {
 
     /** How the picture's size and rates compare, for the report alone: read when it is opened. */
     private String pictureCheck() {
-        PerformanceHudConfig.Snapshot measured = latestSnapshot;
-        if (game.decoderRenderer == null || game.renderView == null || measured == null ||
+        if (game.decoderRenderer == null || game.renderView == null ||
                 game.app == null || game.app.getRole() == NvApp.Role.INPUT_ONLY) {
             return "";
         }
-        // The requester starts with the first picture's checks; until then the launch's request stands.
-        boolean asked = game.reconfigureRequester.width() > 0;
-        int[] requested = asked
-                ? new int[] {game.reconfigureRequester.width(), game.reconfigureRequester.height()}
-                : new int[] {game.videoOutput.launchWidth, game.videoOutput.launchHeight};
-        float requestedFps = asked ? game.reconfigureRequester.fpsMillihz() / 1000f : game.streamFps;
-        int sessionKbps = game.currentBitrate == 0 ? game.prefConfig.bitrate : game.currentBitrate;
-        int encoderKbps = game.linkNotice == null ? 0 : game.linkNotice.currentKbps;
-        return game.decoderRenderer.pictureCheck(requested, game.renderView.drawnSize(game.videoOutput.getVideoDisplay()),
-                requestedFps, measured.receivedFps, sessionKbps, encoderKbps, measured.videoMbps);
+        int[] launched = {game.videoOutput.launchWidth, game.videoOutput.launchHeight};
+        int[] asked = {game.reconfigureRequester.width(), game.reconfigureRequester.height()};
+        int fpsMillihz = game.reconfigureRequester.fpsMillihz();
+        return game.decoderRenderer.pictureCheck(launched, asked,
+                game.renderView.drawnSize(game.videoOutput.getVideoDisplay()),
+                fpsMillihz > 0 ? fpsMillihz / 1000f : game.streamFps,
+                game.currentBitrate == 0 ? game.prefConfig.bitrate : game.currentBitrate,
+                game.linkNotice == null ? 0 : game.linkNotice.currentKbps);
     }
 
     String buildStreamDiagnosticsText() {
@@ -1010,7 +1007,8 @@ final class GameOverlays {
                 caps != null ? caps.hostGpuDriver : null,
                 pictureCheck(),
                 appName,
-                hardwarePerformanceText(true));
+                // Kept current only while the overlay is on.
+                game.prefConfig.enablePerfOverlay ? hardwarePerformanceText(true) : "");
     }
 
     void showStreamDiagnostics() {

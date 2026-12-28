@@ -14,6 +14,11 @@ fn placed(rect: &SDL_FRect) -> Option<Size> {
     size((rect.w.round() as i32, rect.h.round() as i32))
 }
 
+/// Frames a second of a rate in millihertz; `None` for one that is not known.
+fn fps(millihz: u32) -> Option<f32> {
+    (millihz > 0 && millihz != UNKNOWN).then_some(millihz as f32 / 1000.0)
+}
+
 impl Streaming {
     pub(super) fn picture_check(&self) -> String {
         // Before a picture, the sizes here are still the requested ones.
@@ -25,7 +30,8 @@ impl Streaming {
             .then_some(self.mobile.last_video_rect)
             .flatten()
             .and_then(|(rect, _)| placed(&rect));
-        let source = self.pipeline_rates.map(|report| report.source_mhz);
+        // Unlike `facts.fps` it keeps a fraction, and unlike `requested_mode` no edit the menu has not sent.
+        let requested_mhz = self.shared.fps_millihz.load(Ordering::Relaxed);
         section(&Check {
             picture: Picture {
                 format: self.facts.format,
@@ -38,10 +44,10 @@ impl Streaming {
             // Kept from each picture, or from its setup where that is packed or PyroWave.
             received: size((self.facts.width, self.facts.height)),
             drawn,
-            requested_fps: (self.facts.fps > 0).then_some(self.facts.fps as f32),
-            source_fps: source
-                .filter(|&rate| rate != UNKNOWN)
-                .map(|rate| rate as f32 / 1000.0),
+            requested_fps: fps(requested_mhz),
+            source_fps: self
+                .pipeline_rates
+                .and_then(|report| fps(report.source_mhz)),
             received_fps: self.last_measures.received_fps,
             session_kbps: u32::try_from(self.facts.bitrate_kbps)
                 .ok()
@@ -66,5 +72,12 @@ mod tests {
         };
         assert_eq!(placed(&rect(2559.9998, 1440.0)), Some((2560, 1440)));
         assert_eq!(placed(&rect(0.0, 1440.0)), None);
+    }
+
+    #[test]
+    fn a_fractional_rate_is_not_rounded_and_an_unknown_one_is_left_out() {
+        assert_eq!(fps(59_940), Some(59.94));
+        assert_eq!(fps(0), None);
+        assert_eq!(fps(UNKNOWN), None);
     }
 }

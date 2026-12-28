@@ -683,7 +683,7 @@ def generate_settings_md_body(cat, root=ROOT):
     lines += [
         "## Presets",
         "",
-        "Native suits games. Desktop text suits reading and work on the PC's desktop; for sharper colored text, also turn on 4:4:4 full color. Every preset keeps the selected codec, HDR and Sharper colored text choices. Named profiles and saved PC and game values take priority. The selected chip says Custom when values do not match a preset.",
+        "Native suits games. Desktop text suits reading and work on the PC's desktop; for sharper colored text, also turn on 4:4:4 full color where available. Every preset keeps the selected codec, HDR and Sharper colored text choices. Named profiles and saved PC and game values take priority. The selected chip says Custom when values do not match a preset.",
         "",
         "| Setting | " + " | ".join(names) + " |",
         "| " + " | ".join(["---"] * (len(names) + 1)) + " |",

@@ -39,7 +39,7 @@ fn presets_never_set_or_clear_client_commands() {
         ..Settings::default()
     };
     for preset in Preset::ALL {
-        apply_preset(&mut settings, preset);
+        apply_preset(&mut settings, preset, None);
         assert_eq!(
             (
                 settings.client_command_start.as_str(),
@@ -319,7 +319,7 @@ fn variable_refresh_rate_choice_maps_vrr_and_tear_free() {
     let caps = simple_caps(&display, false, true);
     if vrr_tear_free_applies() {
         assert_eq!(
-            presets::chosen(&preset_current(&s, true)),
+            presets::chosen(&preset_current(&s, true, None)),
             None,
             "Fastest is Custom for presets"
         );
@@ -328,13 +328,13 @@ fn variable_refresh_rate_choice_maps_vrr_and_tear_free() {
             "Fastest is Custom for Recommended"
         );
     }
-    apply_preset(&mut s, Preset::Native);
+    apply_preset(&mut s, Preset::Native, None);
     assert!(
         s.vrr && s.vrr_tear_free,
         "Preset::Native restores tear-free VRR On"
     );
     assert_eq!(
-        presets::chosen(&preset_current(&s, true)),
+        presets::chosen(&preset_current(&s, true, None)),
         Some(Preset::Native)
     );
 }

@@ -203,8 +203,8 @@ impl Preset {
         };
         let ull_ok = match self {
             Self::Enthusiast => current.ultra_low_latency,
-            Self::Native => !current.ultra_low_latency,
-            Self::DesktopText | Self::SmoothTv | Self::WifiAway | Self::BatterySaver => true,
+            Self::Native | Self::DesktopText => !current.ultra_low_latency,
+            Self::SmoothTv | Self::WifiAway | Self::BatterySaver => true,
         };
         let pacing_ok = current.pacing == Some(self.pacing())
             || self == Self::Native && current.pacing == Some(current.standard_pacing);
@@ -521,6 +521,11 @@ mod tests {
             };
             assert_eq!((text.resolution_scale, text.fps), (Some(100), fps));
             assert_eq!(chosen(&text), Some(Preset::DesktopText));
+            let without_vsync = Current {
+                ultra_low_latency: true,
+                ..text
+            };
+            assert_eq!(chosen(&without_vsync), None, "Balanced needs V-Sync");
             let untouched = Current {
                 fps_follows_screen: true,
                 vrr: None,

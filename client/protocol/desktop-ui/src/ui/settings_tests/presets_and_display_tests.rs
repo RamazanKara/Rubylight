@@ -80,7 +80,13 @@ fn desktop_text_and_native_are_chosen_from_the_chips() {
         ..Settings::default()
     };
     let mut f = settings_with(start.clone());
-    let chosen = |f: &Frames| presets::chosen(&preset_current(&f.l.settings, f.l.vrr_capable()));
+    let chosen = |f: &Frames| {
+        presets::chosen(&preset_current(
+            &f.l.settings,
+            f.l.vrr_capable(),
+            f.l.display.reported_refresh_hz(),
+        ))
+    };
     assert_eq!(chosen(&f), Some(Preset::Native));
     click_text(&mut f, "Desktop text");
     click_text(&mut f, "Cancel");
@@ -104,6 +110,36 @@ fn desktop_text_and_native_are_chosen_from_the_chips() {
     click_text(&mut f, "OK");
     assert_eq!(chosen(&f), Some(Preset::Native));
     assert_eq!((f.l.settings.fps, f.l.settings.vrr), (0, true));
+}
+
+/// The rate the display reported caps Desktop text's 60 fps, and only its; a 60 Hz guess does not.
+/// With V-Sync off, Balanced isn't used, so the settings are the player's own.
+#[test]
+fn desktop_text_follows_a_slower_display_and_needs_vsync() {
+    for (hz, reported, text_fps) in [(49.95, true, 50), (50.0, false, 60), (144.0, true, 60)] {
+        let mut f = settings_with(Settings::default());
+        (f.l.display.refresh_hz, f.l.display.refresh_reported) = (hz, reported);
+        for (chip, preset, fps) in [
+            ("Desktop text", Preset::DesktopText, text_fps),
+            ("Wi-Fi / Away", Preset::WifiAway, 60),
+            ("Native (recommended)", Preset::Native, 0),
+            ("Desktop text", Preset::DesktopText, text_fps),
+        ] {
+            click_text(&mut f, chip);
+            click_text(&mut f, "OK");
+            f.settle();
+            assert_eq!(f.l.settings.fps, fps, "{chip} at {hz}");
+            let value = preset_value(preset);
+            assert!(
+                shows(&f, &value) && !shows(&f, "Custom"),
+                "{chip} at {hz}: {:?}",
+                f.drawn
+            );
+        }
+        f.l.settings.vsync = false;
+        f.settle();
+        assert!(shows(&f, "Custom"), "V-Sync off at {hz}: {:?}", f.drawn);
+    }
 }
 
 /// The presets sit only on the sections whose rows they change, and their chips are one size
@@ -230,10 +266,10 @@ fn a_preset_sets_and_reads_the_desktops_settings() {
         prefer_yuv444: true,
         ..Settings::default()
     };
-    assert_eq!(presets::chosen(&preset_current(&s, true)), None);
-    apply_preset(&mut s, Preset::Native);
+    assert_eq!(presets::chosen(&preset_current(&s, true, None)), None);
+    apply_preset(&mut s, Preset::Native, None);
     assert_eq!(
-        presets::chosen(&preset_current(&s, true)),
+        presets::chosen(&preset_current(&s, true, None)),
         Some(Preset::Native)
     );
     assert_eq!(
@@ -247,27 +283,27 @@ fn a_preset_sets_and_reads_the_desktops_settings() {
         "Native's Low latency, and the rest are the defaults"
     );
     assert_eq!(
-        presets::chosen(&preset_current(&Settings::default(), true)),
+        presets::chosen(&preset_current(&Settings::default(), true, None)),
         Some(Preset::Native),
         "the defaults are Native"
     );
-    apply_preset(&mut s, Preset::BatterySaver);
+    apply_preset(&mut s, Preset::BatterySaver, None);
     assert!(
         !s.vrr,
         "Battery saver turns VRR off so FPS-capped pacing takes effect"
     );
     assert_eq!(
-        presets::chosen(&preset_current(&s, true)),
+        presets::chosen(&preset_current(&s, true, None)),
         Some(Preset::BatterySaver)
     );
     s.vrr = true;
     assert_eq!(
-        presets::chosen(&preset_current(&s, true)),
+        presets::chosen(&preset_current(&s, true, None)),
         None,
         "VRR on for Battery saver where VRR is offered is Custom"
     );
     assert_eq!(
-        presets::chosen(&preset_current(&s, false)),
+        presets::chosen(&preset_current(&s, false, None)),
         Some(Preset::BatterySaver),
         "VRR the screen lacks does not affect the preset"
     );
@@ -283,15 +319,15 @@ fn the_presets_set_their_own_values_and_read_as_themselves() {
     let start = Settings::default();
     for preset in Preset::ALL {
         let mut s = start.clone();
-        apply_preset(&mut s, preset);
+        apply_preset(&mut s, preset, None);
         assert_eq!(
-            presets::chosen(&preset_current(&s, true)),
+            presets::chosen(&preset_current(&s, true, None)),
             Some(preset),
             "{preset:?}: {s:?}"
         );
         for other in Preset::ALL.into_iter().filter(|o| *o != preset) {
             assert!(
-                !other.matches(&preset_current(&s, true)),
+                !other.matches(&preset_current(&s, true, None)),
                 "{other:?} reads {preset:?}'s values"
             );
         }
@@ -302,7 +338,7 @@ fn the_presets_set_their_own_values_and_read_as_themselves() {
     }
     let set = |preset| {
         let mut s = start.clone();
-        apply_preset(&mut s, preset);
+        apply_preset(&mut s, preset, None);
         (
             s.native_scale,
             s.fps,
@@ -342,10 +378,10 @@ fn the_presets_set_their_own_values_and_read_as_themselves() {
         (1280, 720)
     );
     let mut s = start.clone();
-    apply_preset(&mut s, Preset::WifiAway);
+    apply_preset(&mut s, Preset::WifiAway, None);
     s.native_scale = 75;
     assert_eq!(
-        presets::chosen(&preset_current(&s, true)),
+        presets::chosen(&preset_current(&s, true, None)),
         None,
         "another step is Custom"
     );

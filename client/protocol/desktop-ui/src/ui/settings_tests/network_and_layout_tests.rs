@@ -123,7 +123,7 @@ fn settings_screenshots() {
             f.l.go(Screen::Settings);
             f.l.settings_view.section = "Video";
             shoot(&mut f, "settings-presets-native");
-            apply_preset(&mut f.l.settings, Preset::DesktopText);
+            apply_preset(&mut f.l.settings, Preset::DesktopText, None);
             shoot(&mut f, "settings-presets-desktop-text");
             f.l.ask(Dialog::ConfirmPreset(Preset::BatterySaver));
             shoot(&mut f, "dialog-preset");

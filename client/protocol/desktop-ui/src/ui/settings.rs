@@ -954,7 +954,11 @@ impl Launcher {
         /// The least the label keeps beside the chips.
         const LABEL_MIN: f32 = 120.0;
         let vrr_capable = self.vrr_capable();
-        let chosen = presets::chosen(&preset_current(&self.settings, vrr_capable));
+        let chosen = presets::chosen(&preset_current(
+            &self.settings,
+            vrr_capable,
+            self.display.reported_refresh_hz(),
+        ));
         let value = chosen.map_or_else(|| tr("Custom").to_owned(), preset_value);
         let mut asked = None;
         group_row(ui, |ui| {
@@ -1068,7 +1072,7 @@ impl Launcher {
             }
             ui.add_space(space::XS);
             ui.label(
-                RichText::new(tr("Native suits games. Desktop text suits reading and work; for sharper colored text, also turn on 4:4:4 full color."))
+                RichText::new(tr("Native suits games. Desktop text suits reading and work; for sharper colored text, also turn on 4:4:4 full color where available."))
                     .font(regular(text::CAPTION))
                     .color(ON_SURFACE_VARIANT),
             );

@@ -1,6 +1,6 @@
 //! Per-stream display settings guard for physical and virtual displays.
 
-use super::super::modes::{format_timing, supported_modes};
+use super::super::modes::{current_timing, format_timing, supported_modes};
 use super::super::virtual_display::{
     DisplayLease, SharedDisplay, display_lease, joined_monitor, raise_lease, reserve_lease,
     retime_lease_exclusive,
@@ -8,7 +8,7 @@ use super::super::virtual_display::{
 use super::super::*;
 use super::{
     Pending, Plan, SETTINGS, before_turn, choose, hdr_switch, lease_hdr, lease_setting, plan,
-    restore_mode_rate_with, restore_settings, rotation, set_rotation, still_left,
+    recalled, restore_mode_rate_with, restore_settings, rotation, set_rotation, still_left,
 };
 
 /// The driver's view of a virtual display while a stream waits for its first
@@ -61,6 +61,7 @@ fn clone_settings(settings: &super::Settings) -> super::Settings {
         users: settings.users,
         mode: settings.mode,
         mode_requested: settings.mode_requested,
+        held: settings.held,
         color: settings.color.clone(),
         rotation: settings.rotation,
         scale: settings.scale,
@@ -78,6 +79,7 @@ impl Drop for SettingsCommit<'_> {
         if let Some(target) = all.get_mut(self.identity) {
             target.mode = self.local.mode;
             target.mode_requested = self.local.mode_requested;
+            target.held = self.local.held;
             target.color = self.local.color.clone();
             target.rotation = self.local.rotation;
             target.scale = self.local.scale;
@@ -257,6 +259,11 @@ impl Guard {
                     );
                 }
                 let (width, height, fps) = requested;
+                // A display an earlier stream left turned is turned back before its mode.
+                let upright = |mode| before_turn(mode, left.rotation);
+                if settings.users == 1 {
+                    settings.held = Some(upright(requested));
+                }
                 let applied = settings.mode.as_ref().map(|(_, applied)| applied);
                 if plan(settings.users, applied, &current, &requested) == Plan::Keep {
                     // Another stream uses this display; keep its mode and let
@@ -271,8 +278,6 @@ impl Guard {
                         );
                     }
                 } else {
-                    // A display an earlier stream left turned is turned back before its mode.
-                    let upright = |mode| before_turn(mode, left.rotation);
                     let original = left.mode.map_or(upright(current), |(original, _)| original);
                     crate::display_recovery::mode_rate_requested(
                         &guard.identity,
@@ -310,6 +315,7 @@ impl Guard {
                             && actual_mode.2.abs_diff(fps)
                                 <= butterpollo_media_policy::display_policy::NOMINAL_RATE_TOLERANCE_MHZ;
                         if nominal_fractional_fallback {
+                            settings.held = Some(upright(actual_mode));
                             tracing::warn!(
                                 output = %guard.output,
                                 requested = %format_timing(requested),
@@ -535,12 +541,51 @@ impl Guard {
         }
         Ok(())
     }
-    /// Set the stream's mode on an owned virtual display again, after a step
-    /// that lets Windows recall another one, such as applying a layout. A
-    /// refusal is logged; callers verify and report the mode themselves.
-    pub fn apply_virtual_mode(&self, stage: &str) {
+    /// Set the stream's mode again, after a step that lets Windows recall
+    /// another one, such as applying a layout. A physical display gets its
+    /// first stream's. A refusal is logged; callers verify and report the
+    /// mode themselves.
+    pub fn apply_stream_mode(&self, stage: &str) {
         if let Some(display) = &self.virtual_display {
             crate::lock_unpoisoned(display).apply_mode(stage);
+            return;
+        }
+        let display_lock = display_slot(&self.identity);
+        let _display_lock = crate::lock_unpoisoned(&display_lock);
+        let Some((held, turn)) = crate::lock_unpoisoned(&SETTINGS)
+            .get(&self.identity)
+            .map(|settings| (settings.held, settings.rotation))
+        else {
+            return;
+        };
+        if held.is_none() {
+            return;
+        }
+        let result = (|| -> Result<()> {
+            let turn = match turn {
+                Some((original, _)) => Some((original, rotation(&self.identity)?)),
+                None => None,
+            };
+            let now = current_timing(&self.identity)?;
+            let Some(wanted) = recalled(held, turn, now) else {
+                return Ok(());
+            };
+            tracing::info!(
+                output = %self.output,
+                stage,
+                shown = %format_timing(now),
+                stream = %format_timing(wanted),
+                "Windows gave the display another mode; setting the stream's again"
+            );
+            Topology::set_mode_rate(
+                &self.identity,
+                wanted.0,
+                wanted.1,
+                butterpollo_media_policy::framegen::Rate(wanted.2),
+            )
+        })();
+        if let Err(error) = result {
+            tracing::warn!(output = %self.output, stage, error = %format!("{error:#}"), "the stream's display mode could not be set again");
         }
     }
     /// Whether this guard owns a virtual display rather than a physical one.

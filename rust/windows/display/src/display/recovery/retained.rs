@@ -175,7 +175,7 @@ impl Retained {
                                     && let Some(guard) =
                                         crate::lock_unpoisoned(&worker_guard).as_ref()
                                 {
-                                    guard.apply_virtual_mode("after layout recovery");
+                                    guard.apply_stream_mode("after layout recovery");
                                 }
                             }
                             Err(error) => {

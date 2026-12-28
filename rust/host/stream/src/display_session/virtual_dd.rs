@@ -490,7 +490,7 @@ pub(super) fn acquire_and_verify_layout<'a>(
     };
     if let Some(display) = display.filter(|_| reapply_mode) {
         // Applying the layout can recall the display's saved mode.
-        display.apply_virtual_mode("after layout");
+        display.apply_stream_mode("after layout");
     }
     let in_force = arrangement
         .as_ref()

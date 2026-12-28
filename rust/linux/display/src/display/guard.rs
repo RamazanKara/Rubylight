@@ -377,7 +377,7 @@ impl Guard {
     }
     /// Set the stream's mode on an owned virtual display again, after a step that may have
     /// given it another, such as a layout.
-    pub fn apply_virtual_mode(&self, stage: &str) {
+    pub fn apply_stream_mode(&self, stage: &str) {
         let Some(lease) = self
             .virtual_display
             .as_ref()
@@ -543,7 +543,7 @@ impl Guard {
     /// Repair and publish a paused display before its stream resumes.
     pub fn resume(&mut self) -> Result<bool> {
         let made = self.feed()?;
-        self.apply_virtual_mode("resume");
+        self.apply_stream_mode("resume");
         Ok(made)
     }
     /// The state a paused virtual display must still have for a resume that changes nothing.

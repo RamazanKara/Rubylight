@@ -2010,7 +2010,7 @@ Single-stream and multi-stream behavior therefore remain unchanged.
 
 Entry: `host/src/display_session.rs::Prepared::create` captures the original
 layout, calls `Guard::new_virtual_options`, sets virtual DPI, acquires an
-arrangement lease, then calls `Guard::apply_virtual_mode("after layout")`.
+arrangement lease, then calls `Guard::apply_stream_mode("after layout")`.
 `GoldenLease` records a restoration snapshot; it does not apply one at launch.
 The physical `Activation::acquire` branch is skipped for an owned VDD.
 
@@ -2039,7 +2039,7 @@ of the indicated step. Read-only queries are not included in apply totals.
 | `virtual_scale` -> `set_dpi_scale` | `DisplayConfigSetDeviceInfo(type=-4)`, adapter/source | **0-1 DPI write** for the new source; default configuration 0 and matching scale skip it. Separate from CCD topology applies. |
 | `display_arrangement::Lease::acquire`, existing owner -> `apply` -> `Arrangement::compose_all` | Capture current layout, inherit the first stream's arrangement, journal desired layout; `Topology::set_active` only if active ID sets differ | For the stated extended case after successful TV pruning: **0 active-set applies**. In other layouts/state changes: usually **1-2** `SetDisplayConfig(A|U|C)` attempts, as many as **4** when a source reassignment needs an intermediate switch-off and recursive retry. The loose fallback invalidates every source/target mode. |
 | Same arrangement `apply` -> `Topology::set_positions` -> `restore` | Place subsequent streams to the right, aligned with the first; `SetDisplayConfig(A|U|C)` if a source position changes | **0-1 whole-topology apply**. Already-correct positions skip it. For two extended streams the intended edit is the second display's source position; the first display is still included, and `C` still allows retiming. Primary/isolated variants may intentionally move other sources too. |
-| `Guard::apply_virtual_mode("after layout")` | Same conditional CCD mode set and GDI fallback as the earlier mode pass | **0-1 CCD + 0-1 GDI**. Needed only if Windows changed/refused the requested mode; commonly just a readback after the earlier mode pass. |
+| `Guard::apply_stream_mode("after layout")` | Same conditional CCD mode set and GDI fallback as the earlier mode pass | **0-1 CCD + 0-1 GDI**. Needed only if Windows changed/refused the requested mode; commonly just a readback after the earlier mode pass. |
 | Verification / optional `hdr_profile::Lease::acquire` | Mode/color queries; optional `ColorProfileAddDisplayAssociation` for a selected differing ICC profile | Queries: **0 applies**. Profile: normally **0-1 association write** to new adapter/source, separate from HDR SET and CCD; failure can restore the prior association. |
 
 The two INFO messages `virtual display mode applied` are emitted by readback

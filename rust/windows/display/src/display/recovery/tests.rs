@@ -52,6 +52,26 @@ fn only_a_displays_sole_stream_changes_its_mode_or_hdr() {
     assert_eq!(plan(1, None, &false, &true), Plan::Change);
 }
 #[test]
+fn a_mode_the_layout_recalled_gives_way_to_the_first_streams() {
+    // Switching the other monitors off gave a 4K stream's display the size an
+    // earlier stream had left it in.
+    let (tv, tablet) = ((3840, 2160, 60000), (2420, 1668, 60000));
+    assert_eq!(recalled(Some(tv), None, tablet), Some(tv));
+    assert_eq!(recalled(Some(tv), None, (3840, 2160, 30000)), Some(tv));
+    assert_eq!(recalled(Some(tv), None, tv), None);
+    // The display's own timing for that rate is the stream's mode.
+    assert_eq!(recalled(Some(tv), None, (3840, 2160, 59997)), None);
+    // Without a requested mode the display keeps what it shows.
+    assert_eq!(recalled(None, None, tablet), None);
+    // Recorded before the display was turned a quarter.
+    let turned = Some((1, 2));
+    assert_eq!(recalled(Some(tv), turned, (2160, 3840, 60000)), None);
+    assert_eq!(
+        recalled(Some(tv), turned, (1668, 2420, 60000)),
+        Some((2160, 3840, 60000))
+    );
+}
+#[test]
 fn a_pending_original_comes_back_rather_than_being_cleared() -> Result<()> {
     // A stream turned the TV's HDR on and ended while it was in standby:
     // the journal kept the entry and the TV came back with HDR on.

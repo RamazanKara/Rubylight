@@ -223,7 +223,7 @@ impl Prepared {
         }
         if self.machine.recovery.take_mode() {
             if let Some(display) = &self.display {
-                display.apply_virtual_mode("after recovery layout");
+                display.apply_stream_mode("after recovery layout");
             }
             self.mode_report.publish(applied_mode(&self.output));
         }
@@ -379,7 +379,7 @@ impl Prepared {
                 |retained| arrangement.reapply_after_departure(&self.output, retained),
             )?;
             if let Some(display) = &self.display {
-                display.apply_virtual_mode("after a display left");
+                display.apply_stream_mode("after a display left");
             }
             if brings_back_game(self._retained.is_some(), active) {
                 self.bring_back_game();
@@ -400,7 +400,7 @@ impl Prepared {
             .machine
             .notice_wake_layout(display_arrangement::wake_layouts());
         if woke && let Some(display) = &self.display {
-            display.apply_virtual_mode("after a monitor returned");
+            display.apply_stream_mode("after a monitor returned");
         }
         let secure = butterpollo_win_io::input::secure_desktop_shown();
         let session = butterpollo_win_io::process::console_session();
@@ -436,6 +436,12 @@ impl Prepared {
         retained.extend(self.machine.layout_watch.kept().iter().cloned());
         tracing::info!(displays = ?displays, kept_on = ?self.machine.layout_watch.kept(), "displays the stream layout switched off came back on; reapplying it");
         let result = arrangement.reapply(&self.output, &retained);
+        // Only a virtual display's layout is saved with its mode for Windows to recall.
+        if result.is_ok()
+            && let Some(display) = self.display.as_ref().filter(|d| !d.is_virtual())
+        {
+            display.apply_stream_mode("after displays came back on");
+        }
         match &result {
             Ok(()) if !save_device_failed => self.machine.layout_watch.reapplied(&displays, now),
             Ok(()) => {}

@@ -149,6 +149,9 @@ struct Settings {
     mode: Option<(Timing, Timing)>,
     /// Whether `mode`'s applied value was recorded before `set_mode_rate` finished.
     mode_requested: bool,
+    /// The mode a physical display's first stream got, also when the display had it
+    /// already: a layout can recall another. In the shape `mode` is recorded in.
+    held: Option<Timing>,
     color: Option<(Monitor, bool, bool)>,
     /// A physical display's `DISPLAYCONFIG_ROTATION`, (previous, applied).
     rotation: Option<(u32, u32)>,
@@ -223,6 +226,12 @@ fn before_turn(mode: Timing, turn: Option<(u32, u32)>) -> Timing {
         }
         _ => mode,
     }
+}
+/// The mode to set again on a physical display that shows `now` although its first stream
+/// `held` another. `turn`: its rotation (original, current).
+fn recalled(held: Option<Timing>, turn: Option<(u32, u32)>, now: Timing) -> Option<Timing> {
+    held.map(|held| before_turn(held, turn))
+        .filter(|&held| !timing_matches(held, now))
 }
 /// Take a stream's part in a physical display's rotation or scale: change it
 /// when the stream is its sole user, and record (original, applied) for

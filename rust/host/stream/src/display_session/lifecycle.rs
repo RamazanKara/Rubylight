@@ -465,7 +465,7 @@ impl Ready {
                         if prepared._arrangement.is_some() {
                             prepared.lay_out_again()?;
                             if let Some(display) = &prepared.display {
-                                display.apply_virtual_mode("after resume layout");
+                                display.apply_stream_mode("after resume layout");
                             }
                             self.mode_report.publish(applied_mode(&prepared.output));
                         }

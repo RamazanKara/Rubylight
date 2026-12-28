@@ -145,4 +145,5 @@ export const OVERRIDE_ALLOWED: readonly string[] = [
   'gamescope_steam_profile',
   'steam_big_picture',
   'steam_account',
+  'library_limit_total',
 ];

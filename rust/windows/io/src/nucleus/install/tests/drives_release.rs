@@ -345,7 +345,11 @@ fn another_release_chosen_falls_back_to_the_earlier_install_with_a_notice() {
         "{notice}"
     );
     // Only another release: a folder others can change is refused.
-    std::fs::write(tree.folder.join(pinned::EXECUTABLE), b"MZ 2.4.2").unwrap();
+    // A same-size rewrite can keep the cached version stamp within one clock tick.
+    // Replace the file so the permission check sees a distinct file ID.
+    let replacement = tree.folder.join("replacement.exe");
+    std::fs::write(&replacement, b"MZ 2.4.2").unwrap();
+    std::fs::rename(replacement, tree.folder.join(pinned::EXECUTABLE)).unwrap();
     crate::process::restrict(&tree.folder.join("handlers"), &sddl("(A;;0x1301bf;;;AU)")).unwrap();
     let error = found_checked(&data, &configured, &checks).unwrap_err();
     assert_eq!(problem_of(&error), Some(Problem::Untrusted), "{error:#}");

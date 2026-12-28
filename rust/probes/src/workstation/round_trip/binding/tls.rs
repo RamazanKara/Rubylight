@@ -157,7 +157,7 @@ impl Pair {
 impl Sockets {
     /// Make backpressure observable without relying on platform defaults.
     pub(super) fn constrained() -> Self {
-        let sockets = Self::new();
+        let sockets = Self::connected(true);
         for tcp in [&sockets.client.sock, &sockets.server.sock] {
             let socket = socket2::SockRef::from(tcp);
             socket.set_send_buffer_size(32 * 1024).unwrap();
@@ -169,8 +169,12 @@ impl Sockets {
     /// Generate fresh ephemeral test-only identities and complete a real `127.0.0.1:0` loopback
     /// mTLS 1.3 handshake across both sockets.
     pub(super) fn new() -> Self {
+        Self::connected(false)
+    }
+
+    fn connected(constrained: bool) -> Self {
         let configs = build_test_configs();
-        let (mut client_tcp, mut server_tcp) = loopback_tcp_pair();
+        let (mut client_tcp, mut server_tcp) = loopback_tcp_pair(constrained);
 
         let server_name = ServerName::try_from(SERVER_NAME).expect("valid test server DNS name");
         let mut client =
@@ -254,12 +258,27 @@ fn build_test_configs() -> TestConfigs {
     }
 }
 
-fn loopback_tcp_pair() -> (TcpStream, TcpStream) {
+fn loopback_tcp_pair(constrained: bool) -> (TcpStream, TcpStream) {
     let listener = TcpListener::bind(LOOPBACK_BIND_ADDR).unwrap();
     let address = listener.local_addr().unwrap();
     assert_eq!(address.ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
     listener.set_nonblocking(true).unwrap();
-    let client = TcpStream::connect_timeout(&address, SOCKET_TIMEOUT).unwrap();
+    let client = if constrained {
+        // Windows negotiates the receive window at connect time. Shrinking it
+        // after the handshake can still let the entire test image through.
+        use socket2::{Domain, SockRef, Socket, Type};
+        SockRef::from(&listener)
+            .set_recv_buffer_size(64 * 1024)
+            .unwrap();
+        let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+        socket.set_recv_buffer_size(64 * 1024).unwrap();
+        socket
+            .connect_timeout(&address.into(), SOCKET_TIMEOUT)
+            .unwrap();
+        TcpStream::from(socket)
+    } else {
+        TcpStream::connect_timeout(&address, SOCKET_TIMEOUT).unwrap()
+    };
     let local = client.local_addr().unwrap();
     let deadline = Instant::now() + SOCKET_TIMEOUT;
     let server = loop {

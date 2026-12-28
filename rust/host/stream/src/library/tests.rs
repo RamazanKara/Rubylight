@@ -30,6 +30,13 @@ fn a_collections_problem_is_told_once_until_another_comes_or_a_scan_has_none() {
 #[test]
 fn a_sync_waits_for_the_one_in_flight_before_it_discovers() {
     let f = Fixture::new();
+    // A locally installed Playnite plugin would skip launcher discovery entirely.
+    f.host
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("playnite_enabled".into(), "false".into());
     let discovered = std::sync::Arc::new(AtomicBool::new(false));
     let waiting = SYNC.lock().unwrap_or_else(PoisonError::into_inner);
     let second = {

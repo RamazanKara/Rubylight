@@ -64,8 +64,13 @@ fn file_stamp(path: &Path) -> Option<std::io::Result<Option<FileStamp>>> {
     }
 }
 
-fn cache_store(path: &Path, saved: &Saved, stamp: Option<FileStamp>) {
-    *SAVED_CACHE.lock().unwrap() = Some(CachedSaved {
+fn cache_store(
+    cache: &Mutex<Option<CachedSaved>>,
+    path: &Path,
+    saved: &Saved,
+    stamp: Option<FileStamp>,
+) {
+    *cache.lock().unwrap() = Some(CachedSaved {
         path: path.to_path_buf(),
         stamp,
         saved: saved.clone(),
@@ -80,6 +85,10 @@ fn written_stamp(path: &Path) -> Option<FileStamp> {
 /// Cached view of `warnings.json` for read-only metadata polling, re-reading only when the file
 /// path, size, or modification timestamp changes.
 fn load_cached(directory: &Path) -> Result<Saved> {
+    load_with_cache(directory, &SAVED_CACHE)
+}
+
+fn load_with_cache(directory: &Path, cache: &Mutex<Option<CachedSaved>>) -> Result<Saved> {
     let path = directory.join(FILE);
     let read_stamp = || match file_stamp(&path) {
         Some(Ok(stamp)) => Ok(stamp),
@@ -87,7 +96,7 @@ fn load_cached(directory: &Path) -> Result<Saved> {
         None => Ok(None),
     };
     let stamp = read_stamp()?;
-    if let Some(cached) = SAVED_CACHE.lock().unwrap().as_ref()
+    if let Some(cached) = cache.lock().unwrap().as_ref()
         && cached.path == path
         && cached.stamp == stamp
     {
@@ -95,7 +104,7 @@ fn load_cached(directory: &Path) -> Result<Saved> {
     }
     let _file = FILE_LOCK.lock().unwrap();
     let stamp = read_stamp()?;
-    if let Some(cached) = SAVED_CACHE.lock().unwrap().as_ref()
+    if let Some(cached) = cache.lock().unwrap().as_ref()
         && cached.path == path
         && cached.stamp == stamp
     {
@@ -108,11 +117,11 @@ fn load_cached(directory: &Path) -> Result<Saved> {
     // that cannot be read does not re-read and re-error every call.
     match load(directory) {
         Ok(saved) => {
-            cache_store(&path, &saved, stamp);
+            cache_store(cache, &path, &saved, stamp);
             Ok(saved)
         }
         Err(error) => {
-            cache_store(&path, &Saved::default(), stamp);
+            cache_store(cache, &path, &Saved::default(), stamp);
             Err(error)
         }
     }
@@ -149,7 +158,7 @@ pub fn restore(directory: &Path, warnings: &Warnings) {
 fn write_saved(directory: &Path, saved: &Saved) -> Result<()> {
     let path = directory.join(FILE);
     butterpollo_session::state::write_json(&path, saved)?;
-    cache_store(&path, saved, written_stamp(&path));
+    cache_store(&SAVED_CACHE, &path, saved, written_stamp(&path));
     Ok(())
 }
 
@@ -834,13 +843,15 @@ mod tests {
     #[test]
     fn an_unreadable_warnings_file_is_cached_until_it_changes() -> Result<()> {
         let directory = tempdir()?;
+        // Other tests poll their own profiles and can evict the single shared entry.
+        let cache = Mutex::new(None);
         // A directory where the file belongs: reading it fails.
         std::fs::create_dir(directory.path().join(FILE))?;
         // The first load reports the failure...
-        assert!(load_cached(directory.path()).is_err());
+        assert!(load_with_cache(directory.path(), &cache).is_err());
         // ...and the unchanged file's failure is cached: the same stamp
         // answers with the empty fallback instead of re-reading.
-        let cached = load_cached(directory.path())?;
+        let cached = load_with_cache(directory.path(), &cache)?;
         assert!(cached.notices.is_empty() && cached.dismissed.is_empty());
         // Replacing it with a readable file (a new stamp) is picked up.
         std::fs::remove_dir(directory.path().join(FILE))?;
@@ -848,7 +859,7 @@ mod tests {
             directory.path().join(FILE),
             br#"{"dismissed":{"codec_support":"AV1 missing"}}"#,
         )?;
-        let loaded = load_cached(directory.path())?;
+        let loaded = load_with_cache(directory.path(), &cache)?;
         assert_eq!(
             loaded.dismissed.get("codec_support").map(String::as_str),
             Some("AV1 missing")

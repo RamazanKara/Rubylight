@@ -5,6 +5,9 @@ import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbManager;
 
+import com.limelight.nvstream.NvConnection;
+import com.limelight.nvstream.StreamConfiguration;
+import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.jni.MoonBridge;
 
 import org.junit.Test;
@@ -13,6 +16,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
+import org.robolectric.shadow.api.Shadow;
 import org.robolectric.util.ReflectionHelpers;
 
 import java.util.concurrent.CountDownLatch;
@@ -39,6 +43,8 @@ public class DualSenseHapticsTest {
             awaitUninterruptibly(writeFails);
             return false;
         }
+
+        @Implementation public static boolean sendControllerAudio(int kind, byte[] payload) { return true; }
     }
 
     @Test
@@ -70,6 +76,103 @@ public class DualSenseHapticsTest {
             haptics.close();
             FailingWaveformBridge.writing = null;
         }
+    }
+
+    @Test
+    public void microphoneIsLeftAloneWhereTheKernelCannotReportTheUsbSpeed() throws Exception {
+        FailingWaveformBridge.writeFails = new CountDownLatch(1);
+        UsbDeviceConnection connection = ReflectionHelpers.callConstructor(UsbDeviceConnection.class,
+                from(UsbDevice.class, null));
+        DualSenseUsbAudio audio = ReflectionHelpers.callConstructor(DualSenseUsbAudio.class,
+                from(UsbManager.class, null), from(UsbDevice.class, null), from(UsbDeviceConnection.class, connection));
+        ReflectionHelpers.setField(audio, "speedUnknown", true);
+        DualSenseHaptics haptics = new DualSenseHaptics(audio, active -> { });
+        CountDownLatch rounds = new CountDownLatch(3);
+        java.util.concurrent.atomic.AtomicBoolean started = new java.util.concurrent.atomic.AtomicBoolean();
+        haptics.microphone(new DualSenseHaptics.Microphone() {
+            @Override public boolean enabled() { return true; }
+            @Override public boolean start() { started.set(true); return false; }
+            @Override public void finish() { }
+            @Override public void samples(byte[] pcm, int length) { }
+            @Override public void ready(boolean ready) { rounds.countDown(); }
+            @Override public void closed() { }
+        });
+        try {
+            assertTrue(rounds.await(5, TimeUnit.SECONDS));
+            assertFalse(haptics.hasMicrophone());
+            assertFalse("capture was tried", started.get());
+        } finally {
+            FailingWaveformBridge.writeFails.countDown();
+            haptics.close();
+        }
+    }
+
+    @Test
+    public void theMuteLightFollowsTheSharedMuteAlsoWithoutAControllerMicrophone() throws Exception {
+        for (boolean speedUnknown : new boolean[] {false, true}) {
+            FailingWaveformBridge.writeFails = new CountDownLatch(1);
+            UsbDeviceConnection usb = ReflectionHelpers.callConstructor(UsbDeviceConnection.class,
+                    from(UsbDevice.class, null));
+            DualSenseUsbAudio audio = ReflectionHelpers.callConstructor(DualSenseUsbAudio.class,
+                    from(UsbManager.class, null), from(UsbDevice.class, null), from(UsbDeviceConnection.class, usb));
+            ReflectionHelpers.setField(audio, "speedUnknown", speedUnknown);
+            DualSenseHaptics haptics = new DualSenseHaptics(audio, active -> { });
+            try {
+                StreamingMicrophone connection = new StreamingMicrophone();
+                DualSenseController controller = new DualSenseController(
+                        Shadow.newInstanceOf(UsbDevice.class), null, 42, null, null);
+                ReflectionHelpers.setField(controller, "haptics", haptics);
+                ReflectionHelpers.setField(controller, "audioConnection", connection);
+                for (boolean muted : new boolean[] {false, true, false}) {
+                    connection.muted = muted;
+                    ReflectionHelpers.setField(controller, "lastAudioFlags", -1);
+                    ReflectionHelpers.callInstanceMethod(controller, "updateAudioState");
+                    int flags = ReflectionHelpers.getField(controller, "lastAudioFlags");
+                    assertEquals("offered to the host", !speedUnknown, (flags & 2) != 0);
+                    assertEquals(muted, (flags & 8) != 0);
+                    assertEquals("mute light", muted, ReflectionHelpers.getField(controller, "audioMuted"));
+                }
+            } finally {
+                FailingWaveformBridge.writeFails.countDown();
+                haptics.close();
+            }
+        }
+    }
+
+    /** A stream whose microphone may be used. */
+    private static final class StreamingMicrophone extends NvConnection {
+        boolean muted;
+
+        StreamingMicrophone() {
+            super(null, new ComputerDetails.AddressTuple("192.0.2.1", 47989), 47984, "test",
+                    new StreamConfiguration.Builder().build(), null, null);
+        }
+
+        @Override public boolean canSendControllerInput() { return true; }
+        @Override public boolean controllerMicrophonePermitted() { return true; }
+        @Override public boolean isMicrophoneMuted() { return muted; }
+    }
+
+    @Test
+    public void outputThatEndsIsNoLongerReadyWhenItReportsThat() throws Exception {
+        FailingWaveformBridge.writeFails = new CountDownLatch(1);
+        UsbDeviceConnection connection = ReflectionHelpers.callConstructor(UsbDeviceConnection.class,
+                from(UsbDevice.class, null));
+        DualSenseUsbAudio audio = ReflectionHelpers.callConstructor(DualSenseUsbAudio.class,
+                from(UsbManager.class, null), from(UsbDevice.class, null), from(UsbDeviceConnection.class, connection));
+        java.util.concurrent.atomic.AtomicReference<DualSenseHaptics> output =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicBoolean readyWhenReported = new java.util.concurrent.atomic.AtomicBoolean(true);
+        CountDownLatch reported = new CountDownLatch(1);
+        output.set(new DualSenseHaptics(audio, active -> {
+            readyWhenReported.set(output.get().isReady());
+            reported.countDown();
+        }));
+        FailingWaveformBridge.writeFails.countDown();
+        assertTrue(reported.await(5, TimeUnit.SECONDS));
+        // The route list reads this state then. If it were still ready, the status would stay "Ready".
+        assertFalse(readyWhenReported.get());
+        output.get().close();
     }
 
     @Test

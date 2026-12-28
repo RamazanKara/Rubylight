@@ -524,9 +524,11 @@ public class DualSenseController extends AbstractController {
         }
         lastPolledHeadphones = headphones;
         lastAudioPollAt = now;
+        DualSenseHaptics playback = haptics;
         boolean micPermitted = conn.controllerMicrophonePermitted();
+        boolean controllerMic = micPermitted && (playback == null || playback.hasMicrophone());
         boolean hostOrLocalMuted = conn.isMicrophoneMuted() || hostMicMuted;
-        int flags = 1 | (micPermitted ? 2 : 0) | (headphones ? 4 : 0) | (hostOrLocalMuted ? 8 : 0);
+        int flags = 1 | (controllerMic ? 2 : 0) | (headphones ? 4 : 0) | (hostOrLocalMuted ? 8 : 0);
         if (flags != lastAudioFlags || now - audioStatusAt >= 1000) {
             if (MoonBridge.sendControllerAudio(DualSenseAudioPacket.CONTROL, DualSenseAudioPacket.status(audioNumber, flags))) {
                 lastAudioFlags = flags; audioStatusAt = now;
@@ -534,6 +536,7 @@ public class DualSenseController extends AbstractController {
             synchronized (outputLock) {
                 if (!stopped) {
                     audioHeadphones = headphones;
+                    // The light follows the shared mute, also while another microphone is the one in use.
                     audioMuted = !micPermitted || hostOrLocalMuted;
                     audioPending = true;
                     outputLock.notifyAll();

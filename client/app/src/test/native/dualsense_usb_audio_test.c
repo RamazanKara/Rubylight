@@ -15,6 +15,8 @@ static int pending_count, closes, speed = 3, speed_error;
 static int64_t now_us;
 static int completion_us = 4000, completions;
 static const int* completion_list;
+static int disconnect_after = -1;
+static short poll_events;
 static bool expect_silence;
 static bool fail_submit, bad_packet, disconnected, timeout;
 
@@ -45,7 +47,8 @@ int fake_close(int fd) {
 int fake_poll(struct pollfd* fds, nfds_t count, int milliseconds) {
     assert(count == 1 && fds[0].fd == 11 && milliseconds > 0 && milliseconds <= 50);
     assert(timeout);
-    return 0;
+    fds[0].revents = poll_events;
+    return poll_events ? 1 : 0;
 }
 
 #ifdef __ANDROID__
@@ -79,8 +82,8 @@ int fake_ioctl(int fd, unsigned long request, ...) {
         return 0;
     }
     assert(code == (uint32_t)USBDEVFS_REAPURBNDELAY);
-    if (disconnected || timeout) {
-        errno = disconnected ? ENODEV : EAGAIN;
+    if (disconnected || timeout || (disconnect_after >= 0 && completions >= disconnect_after)) {
+        errno = timeout ? EAGAIN : ENODEV;
         return -1;
     }
     assert(pending_count > 0);
@@ -88,7 +91,7 @@ int fake_ioctl(int fd, unsigned long request, ...) {
     completions++;
     struct usbdevfs_urb* urb = pending[0];
     pending[0] = pending[--pending_count];
-    urb->iso_frame_desc[0].status = bad_packet ? -EIO : 0;
+    urb->iso_frame_desc[0].status = bad_packet ? -EXDEV : 0;
     if (urb->endpoint == 0x82) {
         for (int i = 0; i < 4; i++) {
             urb->iso_frame_desc[i].actual_length = 192;
@@ -147,14 +150,32 @@ static void test_unknown_speed(void) {
     // A busy device may read a few completions late. Start-up time does not count.
     static const int busy[] = {30000, 4000, 11000, 200, 4000, 4300, 3700, 4000, 4000, 4000};
     assert(plays_without_speed(1, 0, busy));
-    // A stall does not make the wrong interval look right.
-    static const int stalled[] = {4000, 500, 28000, 0, 500, 500, 500, 500, 500, 500};
+    // One spoiled check is repeated.
+    static const int spoiled[] = {4000, 9000, 100, 9000, 100, 4000, 4000, 4000, 4000, 4000, 4000, 4000, 4000, 4000};
+    assert(plays_without_speed(1, 0, spoiled));
+    // Neither stalls nor two transfers that complete together make the wrong interval look right.
+    int stalled[32], paired[32];
+    for (int i = 0; i < 32; i++) {
+        stalled[i] = i % 5 == 2 ? 28000 : 500;
+        paired[i] = i % 2 ? 4000 : 0;
+    }
     assert(!plays_without_speed(1, 0, stalled));
+    assert(!plays_without_speed(1, 0, paired));
+    disconnect_after = 5; // Unplugged during the check.
+    assert(!plays_without_speed(1, 4000, NULL) && errno == ENODEV);
+    disconnect_after = -1;
+    timeout = true;
+    assert(!plays_without_speed(1, 4000, NULL) && errno == ETIMEDOUT);
+    poll_events = POLLHUP; // Unplugged while waiting.
+    assert(!plays_without_speed(1, 4000, NULL) && errno == ENODEV);
+    poll_events = 0;
+    timeout = false;
 
     bool* failures[] = {&fail_submit, &bad_packet, &disconnected, &timeout};
     for (int i = 0; i < 4; i++) {
         *failures[i] = true;
         assert(!plays_without_speed(1, 4000, NULL));
+        assert(!bad_packet || errno == EXDEV);
         *failures[i] = false;
     }
     speed = 3;

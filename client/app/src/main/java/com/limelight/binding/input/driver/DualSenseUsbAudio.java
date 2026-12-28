@@ -19,6 +19,7 @@ final class DualSenseUsbAudio implements AutoCloseable {
     private int featureIndex;
     private byte[] savedMute, savedVolume, savedMicMute, savedMicVolume;
     private int micFeatureIndex;
+    private boolean speedUnknown;
 
     private DualSenseUsbAudio(UsbManager manager, UsbDevice device, UsbDeviceConnection connection) {
         this.manager = manager;
@@ -65,6 +66,8 @@ final class DualSenseUsbAudio implements AutoCloseable {
             if (audio.handle == 0) return unavailable("opening isochronous audio transport");
             // Probe real isochronous output with silence before advertising the capability.
             ready = audio.write(new byte[DualSenseHapticsQueue.USB_BYTES]);
+            audio.speedUnknown = ready && !MoonBridge.isUsbSpeedKnown(connection.getFileDescriptor());
+            if (audio.speedUnknown) LimeLog.info("DualSense USB microphone unavailable: the kernel can't report the USB speed");
             return ready ? audio : unavailable("probing isochronous audio transfer");
         }
         finally {
@@ -75,6 +78,11 @@ final class DualSenseUsbAudio implements AutoCloseable {
     private static DualSenseUsbAudio unavailable(String stage) {
         LimeLog.warning("DualSense USB waveform initialization failed while " + stage);
         return null;
+    }
+
+    /** Capture can't prove its interval as playback does, so it needs a kernel that reports the USB speed. */
+    boolean hasMicrophone() {
+        return !speedUnknown;
     }
 
     DualSenseUsbMicrophone openMicrophone() {

@@ -14,6 +14,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.util.ReflectionHelpers;
 
 import java.util.Collections;
 import java.util.List;
@@ -110,6 +111,17 @@ public class AudioHapticsAndMicSheetsTest {
                 (short) 0, false, false, false, true);
         waveformSheet.update(Collections.singletonList(kishiDoneTesting), true);
         assertSame(initialTestBtn, waveformSheet.testButtonFor("/dev/usb/1"));
+
+        // A controller that fails to start has no button before or after, but its note becomes a warning.
+        waveformSheet.update(Collections.singletonList(
+                dualSense(WaveformBackendRegistry.Availability.INITIALIZING)), true);
+        android.widget.TextView starting = statusNote(waveformSheet);
+        waveformSheet.update(Collections.singletonList(
+                dualSense(WaveformBackendRegistry.Availability.FAILED)), true);
+        android.widget.TextView failed = statusNote(waveformSheet);
+        assertTrue(failed.getText().toString().endsWith(
+                activity.getString(R.string.waveform_haptics_status_failed)));
+        assertNotEquals(starting.getCurrentTextColor(), failed.getCurrentTextColor());
         assertEquals(activity.getString(R.string.waveform_haptics_test_pulse), initialTestBtn.getText().toString());
 
         // MicInputSheet
@@ -121,5 +133,18 @@ public class AudioHapticsAndMicSheetsTest {
         assertNotNull(micSheet.dialog());
         assertEquals(MicRoute.InputMode.AUTO, micSheet.currentMode());
         assertFalse(micSheet.isBluetoothAllowed());
+    }
+
+    private static WaveformBackendRegistry.RouteSnapshot dualSense(WaveformBackendRegistry.Availability availability) {
+        return new WaveformBackendRegistry.RouteSnapshot(
+                2L, "/dev/usb/2", WaveformBackendRegistry.PROFILE_DUALSENSE_USB,
+                "DualSense", WaveformBackendRegistry.TRANSPORT_DUALSENSE_UAC,
+                WaveformBackendRegistry.Ownership.INPUT_DRIVER, availability,
+                (short) 0, false, false, false, false);
+    }
+
+    private static android.widget.TextView statusNote(WaveformHapticsSheet sheet) {
+        List<?> bindings = ReflectionHelpers.getField(sheet, "routeBindings");
+        return ReflectionHelpers.getField(bindings.get(0), "statusNote");
     }
 }

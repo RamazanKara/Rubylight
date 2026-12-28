@@ -411,7 +411,7 @@ public class RustEngineJniParityTest {
 
     /** The natives of the slim C library (libmoonlight-core): everything else streaming is RustBridge's. */
     private static final TreeSet<String> SLIM_NATIVES = new TreeSet<>(Arrays.asList(
-            "openUsbMicrophone", "readUsbMicrophone", "openUsbHaptics", "writeUsbHaptics", "closeUsbHaptics",
+            "openUsbMicrophone", "readUsbMicrophone", "openUsbHaptics", "isUsbSpeedKnown", "writeUsbHaptics", "closeUsbHaptics",
             "restoreUsbAudio", "guessControllerType", "guessControllerHasPaddles", "guessControllerHasShareButton"));
 
     @Test public void moonBridgeKeepsOnlyTheSlimLibrarysNatives() throws Exception {

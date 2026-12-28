@@ -39,6 +39,7 @@ public final class WaveformHapticsSheet {
         final String deviceKey;
         final boolean hasGrantButton;
         final boolean hasTestButton;
+        final boolean failed;
         final TextView statusNote;
         final MaterialButton testButton;
 
@@ -46,11 +47,13 @@ public final class WaveformHapticsSheet {
                 String deviceKey,
                 boolean hasGrantButton,
                 boolean hasTestButton,
+                boolean failed,
                 TextView statusNote,
                 MaterialButton testButton) {
             this.deviceKey = deviceKey;
             this.hasGrantButton = hasGrantButton;
             this.hasTestButton = hasTestButton;
+            this.failed = failed;
             this.statusNote = statusNote;
             this.testButton = testButton;
         }
@@ -119,7 +122,8 @@ public final class WaveformHapticsSheet {
             WaveformBackendRegistry.RouteSnapshot r = next.get(i);
             if (!b.deviceKey.equals(r.deviceKey)
                     || b.hasGrantButton != r.canRequestPermission
-                    || b.hasTestButton != r.canTest) {
+                    || b.hasTestButton != r.canTest
+                    || b.failed != (r.availability == WaveformBackendRegistry.Availability.FAILED)) {
                 return false;
             }
         }
@@ -229,7 +233,8 @@ public final class WaveformHapticsSheet {
             focusables.put("test:" + route.deviceKey, testBtn);
         }
         routeBindings.add(new RouteBinding(
-                route.deviceKey, route.canRequestPermission, route.canTest, note, testBtn));
+                route.deviceKey, route.canRequestPermission, route.canTest,
+                route.availability == WaveformBackendRegistry.Availability.FAILED, note, testBtn));
     }
 
     private String formatStatusLine(WaveformBackendRegistry.RouteSnapshot route) {

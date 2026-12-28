@@ -48,6 +48,10 @@ final class DualSenseHaptics implements AutoCloseable {
         return !stopped;
     }
 
+    boolean hasMicrophone() {
+        return audio.hasMicrophone();
+    }
+
     boolean isPlaybackActive() {
         return playbackActive;
     }
@@ -173,7 +177,7 @@ final class DualSenseHaptics implements AutoCloseable {
                 Microphone sink = microphone;
                 boolean failed = false;
                 if (sink != null) sink.ready(false);
-                if (sink != null && sink.enabled() && sink.start()) {
+                if (sink != null && audio.hasMicrophone() && sink.enabled() && sink.start()) {
                     try (DualSenseUsbMicrophone mic = audio.openMicrophone()) {
                         if (mic != null) {
                             sink.ready(true);

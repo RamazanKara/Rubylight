@@ -378,8 +378,12 @@ public final class UsbWaveformCompanion extends UsbHapticsCompanion<UsbWaveformS
                         catalog.updateActivity(
                                 key, token, controller.isWaveformActive(), controller.isWaveformTesting());
                         notifyChanged();
+                        if (!controller.isWaveformReady()) {
+                            refresh(); // The output has ended.
+                        }
                     }
                 });
+                if (!controller.isWaveformReady()) refresh(); // It ended before the listener was set.
             } else {
                 controller.setWaveformUiListener(null);
             }

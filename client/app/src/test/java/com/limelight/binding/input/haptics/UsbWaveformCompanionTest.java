@@ -247,7 +247,8 @@ public class UsbWaveformCompanionTest {
 
     /** A claimed DualSense in a given waveform state, without USB. */
     private static final class FakeDualSense extends DualSenseController {
-        volatile boolean ready, failed;
+        volatile boolean ready, failed, endsBeforeListener;
+        volatile Runnable uiListener;
 
         FakeDualSense(UsbDevice device) {
             super(device, null, 1, null, null);
@@ -261,6 +262,15 @@ public class UsbWaveformCompanionTest {
         @Override
         public boolean isWaveformFailed() {
             return failed;
+        }
+
+        @Override
+        public void setWaveformUiListener(Runnable listener) {
+            uiListener = listener;
+            if (listener != null && endsBeforeListener) {
+                ready = false;
+                failed = true;
+            }
         }
     }
 
@@ -322,6 +332,24 @@ public class UsbWaveformCompanionTest {
         dualSense = ready;
         companion.refresh();
         assertTrue(awaitRoute(WaveformBackendRegistry.Availability.READY).canTest);
+
+        // The output ends during the stream. The controller only tells its listener.
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (ready.uiListener == null && System.nanoTime() < deadline) Thread.sleep(10);
+        ready.ready = false;
+        ready.failed = true;
+        ready.uiListener.run();
+        assertFalse(awaitRoute(WaveformBackendRegistry.Availability.FAILED).canTest);
+
+        // It ends after its state was read but before there is a listener to tell.
+        FakeDualSense ending = new FakeDualSense(device);
+        ending.ready = ending.endsBeforeListener = true;
+        dualSense = ending;
+        companion.refresh();
+        deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!ending.failed && System.nanoTime() < deadline) Thread.sleep(10);
+        assertTrue(ending.failed);
+        assertFalse(awaitRoute(WaveformBackendRegistry.Availability.FAILED).canTest);
     }
 
     @Test

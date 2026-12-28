@@ -107,6 +107,8 @@ pub struct LaunchPlan {
     pub pace: Option<crate::config::PaceCalibration>,
     pub host_link_mbps: u32,
     pub recovery: Option<recovery::Backoff>,
+    /// The old stream stays open until the PC has answered this start's request.
+    pub hand_over: Option<super::hand_over::HandOver>,
     /// An earlier connection of this automatic reconnect chain showed video: a reconnect that has
     /// no picture yet when it drops again still reconnects ([`Streaming::video_started`]).
     pub video_shown: bool,
@@ -123,6 +125,8 @@ pub struct LaunchPlan {
     pub color_lut_store: nightjar_policy::color_lut::ColorLutStore,
     /// Directory containing immutable `<file_id>.njlut` binary 3D LUT assets.
     pub lut_assets_dir: std::path::PathBuf,
+    /// SDL's number for the screen that `display` was read from, 0 when unknown.
+    pub screen: u32,
     /// Active display matcher ID at launch time (`DisplayMatcher::id`).
     pub display_id: String,
     /// Active human-readable display name at launch time (`DisplayMatcher::name`).

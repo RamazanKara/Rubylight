@@ -516,6 +516,7 @@ pub(super) fn rejoin(mut plan: LaunchPlan, role: AppRole) -> Option<LaunchPlan> 
     plan.reconnecting = true;
     plan.resume = role == AppRole::Stream;
     plan.start_or_resume = false;
+    plan.hand_over = None;
     if plan.resume && plan.app.control != nightjar_core::http::AppControl::None {
         if plan.info.current_game == 0 {
             return None;
@@ -712,6 +713,8 @@ fn recent_game(plan: &LaunchPlan) -> Option<config::Recent> {
 
 #[cfg(test)]
 mod attempts_tests;
+#[cfg(test)]
+mod hand_over_tests;
 #[cfg(test)]
 mod replace_tests;
 #[cfg(test)]

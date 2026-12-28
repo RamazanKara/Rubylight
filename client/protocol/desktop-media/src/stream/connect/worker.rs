@@ -101,6 +101,15 @@ pub(in crate::stream) fn wait_for_previous(
     )
 }
 
+/// The PC has answered the request of a start that took over from an open stream
+/// (`LaunchPlan::hand_over`): that one ends before this one takes the renderer's device.
+pub(super) fn end_previous(shared: &Shared, interrupt: &Interrupt) -> Result<(), String> {
+    match shared.previous.end() {
+        Some(previous) => wait_for_previous(previous, shared, interrupt),
+        None => Ok(()),
+    }
+}
+
 pub(in crate::stream) fn wait_for_previous_until(
     previous: Vec<crate::stream::Teardown>,
     shared: &Shared,
@@ -258,6 +267,14 @@ impl Connecting {
                 // strictly before `sender.send(result)` can unblock teardown on the UI thread.
                 let result: Result<(Session, Facts, LaunchPlan), ConnectError> = {
                     let mut worker_plan = worker_plan;
+                    // Its old stream ends once the PC has answered (`end_previous`).
+                    let previous = match worker_plan.hand_over.clone() {
+                        Some(hand_over) => {
+                            worker_shared.previous.keep(hand_over, previous);
+                            Vec::new()
+                        }
+                        None => previous,
+                    };
                     match wait_for_previous(previous, &worker_shared, &worker_interrupt) {
                         Err(message) => {
                             #[cfg(any(target_os = "ios", target_os = "tvos"))]
@@ -266,11 +283,17 @@ impl Connecting {
                         }
                         Ok(()) => {
                             let teardown_shared = worker_shared.clone();
-                            match connect_with_recovery(
+                            let connected = connect_with_recovery(
                                 &mut worker_plan,
                                 worker_shared,
                                 &worker_interrupt,
-                            ) {
+                            );
+                            // A start that failed before the PC answered leaves the old stream to
+                            // the app, which joins it.
+                            if let Some(old) = teardown_shared.previous.end() {
+                                lock(&teardown_shared.teardowns).extend(old);
+                            }
+                            match connected {
                                 Ok((session, _)) if worker_interrupt.is_interrupted() => {
                                     if !session.stop_checked() {
                                         lock(&teardown_shared.teardowns)
@@ -305,6 +328,9 @@ impl Connecting {
             #[cfg(any(target_os = "ios", target_os = "tvos"))]
             crate::ios_bridge::deactivate_audio_session();
             lock(&shared.teardowns).append(&mut lock(&stopping));
+            if let Some(old) = &plan.hand_over {
+                old.release();
+            }
         }
         Self {
             shared,

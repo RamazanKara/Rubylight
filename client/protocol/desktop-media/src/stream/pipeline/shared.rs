@@ -246,6 +246,10 @@ pub struct Shared {
     /// waited too long for the previous session): the app takes these and joins them before the
     /// renderer goes.
     pub teardowns: Mutex<Vec<super::super::Teardown>>,
+    /// The old stream that this start takes over from, until the PC has answered.
+    pub previous: super::super::hand_over::Previous,
+    /// The stream shows the PC's own monitor, not a display made for it (`shows_pc_monitor`).
+    pub pc_monitor: std::sync::atomic::AtomicBool,
     /// The toast that the microphone runs without the echo cancellation asked for was shown.
     pub echo_cancel_noted: std::sync::atomic::AtomicBool,
     /// A microphone failure was already told this stream: producers retry a dead microphone and
@@ -337,6 +341,8 @@ impl Shared {
             host_times: std::sync::atomic::AtomicBool::new(false),
             roam_watch: Mutex::new(None),
             teardowns: Mutex::new(Vec::new()),
+            previous: super::super::hand_over::Previous::default(),
+            pc_monitor: std::sync::atomic::AtomicBool::new(false),
             echo_cancel_noted: std::sync::atomic::AtomicBool::new(false),
             mic_failed_noted: std::sync::atomic::AtomicBool::new(false),
             usb_pending: std::sync::atomic::AtomicBool::new(false),

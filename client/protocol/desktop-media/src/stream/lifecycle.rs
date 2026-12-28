@@ -531,6 +531,10 @@ impl Streaming {
             mode_before: None,
             stream_sizes: render::StreamSizes::new((i32::from(mode.width), i32::from(mode.height))),
             display_change: None,
+            made_for: adaptation::native_size(&connecting.plan.settings, connecting.plan.display)
+                .unwrap_or((u32::from(mode.width), u32::from(mode.height))),
+            screen: None,
+            hand_over: None,
             panel_size: (connecting.plan.display.width, connecting.plan.display.height),
             last_arrival: None,
             taken_frames: VecDeque::new(),
@@ -823,7 +827,11 @@ impl Streaming {
         // `Session::stop` joins the receive, decode and audio threads, which can wait on a socket
         // timeout or a decoder call: a reaper thread stops it while the launcher comes back.
         let session = self.session;
-        (self.host_abr_stop.take(), reap_session(session))
+        let teardown = match self.hand_over.take() {
+            Some(hand_over) => hand_over.reap(session),
+            None => reap_session(session),
+        };
+        (self.host_abr_stop.take(), teardown)
     }
 
     /// Advances mobile touch momentum, Audio-to-Haptics DSP -> CoreHaptics, CoreMotion gyro

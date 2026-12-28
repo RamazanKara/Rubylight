@@ -215,6 +215,14 @@ Touch, mouse, pinch zoom, the Local cursor and on-screen controls map through th
 
 PyroWave handles display rotation during its existing color-conversion or upscaling pass, including letterboxing. It recreates the output buffers when the surface size or rotation changes, including a half-turn with unchanged dimensions. This can avoid a separate compositor rotation pass; the performance benefit depends on the device.
 
+## Another monitor during a stream
+
+On Windows, macOS and Linux, a full-screen stream with **Resolution → Native** follows the screen it is on. When you unplug a monitor, plug one in or move the stream to another one, Nightjar connects again for a screen of another size. The PC then makes a virtual display with the new screen's size and refresh rate, and Windows brings back the scaling you last used with it. The game keeps running, and the picture is away for a moment. Nightjar asks for the new stream before it ends the old one, so a PC set to quit the game when everyone leaves keeps it open too.
+
+Nightjar waits until the new screen has been in use for two seconds, so a monitor that wakes up or changes its input does not interrupt the stream, and it does not connect again in a stream's first ten seconds.
+
+The stream stays connected, and only its picture changes size, when it runs in a window, when it shows the PC's own monitor or a game that another device started, and with **Dual screen** or split screen. The same goes for a screen that differs only in its refresh rate. With a fixed resolution nothing changes. This needs a PC that can change a running stream (Rubylight; it connects again only to 8.0.2 or later), and not PyroWave or full chroma packed into HEVC or AV1.
+
 ## Upscaling
 
 Choose **Settings → Display & image → Upscaling** or override it in a PC profile. First lower **Resolution**, for example to 720p on a 1080p screen. A PC profile also accepts a custom stream resolution. This reduces transmitted pixels and decode work; upscaling reconstructs that smaller video at the Android output size. **PC render resolution** changes the PC's render resolution, not the transmitted video size.

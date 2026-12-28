@@ -2029,6 +2029,8 @@ mod device_loss_tests {
             display_name: String::new(),
             bitrate_before_manual: None,
             start_or_resume: false,
+            hand_over: None,
+            screen: 0,
             resume_bitrate_kbps: None,
             resume_quality: None,
         };

@@ -108,7 +108,7 @@ impl Streaming {
         self.video_started() && self.pacer.paced(crate::config::FramePacing::Latency)
     }
 
-    fn connected_ms(&self) -> u64 {
+    pub(super) fn connected_ms(&self) -> u64 {
         self.started.elapsed().as_millis() as u64
     }
 
@@ -136,6 +136,20 @@ impl Streaming {
             let mut plan = rejoin(self.plan.clone(), self.facts.role)?;
             plan.recovery = None;
             plan.video_shown = false;
+            if self.hand_over.is_some() {
+                // Nobody asked for this one, and the network may change with the screen (a dock): it
+                // is tried again as after a drop, and at once the first time. Also without automatic
+                // reconnecting: that setting is for a stream that broke, and this one did not.
+                let mut recovery = recovery::Backoff::default();
+                recovery.retry_now();
+                plan.hand_over = self.hand_over.clone();
+                plan.recovery = Some(recovery);
+                // The stream fills its screen, also when the player's setting is a window: it stays so.
+                if plan.settings.window_mode == crate::config::WindowMode::Windowed {
+                    plan.settings.window_mode = crate::config::WindowMode::Borderless;
+                }
+                plan.video_shown = self.video_started();
+            }
             plan
         };
         plan.microphone_muted =
@@ -164,7 +178,8 @@ impl Streaming {
             None
         };
         // A mouse mode locked with its hotkeys holds for the stream, its automatic reconnects too.
-        if automatic {
+        // The bitrate above does not: a screen of another size has a rate of its own.
+        if automatic || self.hand_over.is_some() {
             mouse_mode::carry_lock(
                 self.host_id,
                 self.plan.app.id,

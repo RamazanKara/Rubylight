@@ -402,7 +402,8 @@ pub(crate) fn connect(
         packet_size = settings.packet_size as i32;
         eprintln!("nightjar: --packet-size {packet_size}");
     }
-    let auto_reconnect = plan.resume && plan.recovery.is_some();
+    // The old stream may still be open: the PC takes no test packets beside it.
+    let auto_reconnect = plan.resume && (plan.recovery.is_some() || plan.hand_over.is_some());
     let preflight = jumbo_preflight(
         location,
         plan.record.address.parse::<std::net::IpAddr>().ok(),
@@ -498,6 +499,10 @@ pub(crate) fn connect(
             })
         },
     );
+    // Still open after a refusal that is tried again: the game would close with it.
+    if launched.is_ok() {
+        super::worker::end_previous(&shared, interrupt)?;
+    }
     if interrupt.is_interrupted() {
         return Err("Cancelled.".into());
     }
@@ -543,8 +548,20 @@ pub(crate) fn connect(
         }
         Ok(Some(mut launched)) => {
             *lock(&shared.game_target) = (launched.targeted_quit, launched.game_target.take());
+            shared.pc_monitor.store(
+                crate::stream::adaptation::shows_pc_monitor(
+                    settings,
+                    &plan.info.capabilities,
+                    launched.warning.as_ref().map(|w| w.code.as_str()),
+                ),
+                std::sync::atomic::Ordering::Relaxed,
+            );
             // Shown once the stream runs; an automatic reconnect does not show it again.
-            if let Some(warning) = launched.warning.take().filter(|_| !auto_reconnect) {
+            if let Some(warning) = launched
+                .warning
+                .take()
+                .filter(|_| !auto_reconnect || plan.hand_over.is_some())
+            {
                 shared.notify(crate::stream::pipeline::Notice::LaunchWarning(warning));
             }
             launched

@@ -40,6 +40,7 @@ mod tone_map;
 mod voice_capture;
 pub use rate_change::{own_lowering_at_start, store_keep};
 pub mod guests;
+pub mod hand_over;
 pub mod menu_extras;
 pub mod mobile_runtime;
 pub mod orientation;
@@ -305,6 +306,7 @@ mod lifecycle;
 mod state;
 mod types;
 
+pub use adaptation::window_screen;
 pub use menu_turn::MenuTurn;
 pub use state::OverlayCaptureState;
 #[cfg(test)]
@@ -703,6 +705,11 @@ pub struct Streaming {
     /// The sizes decoded pictures are cropped to past an encoder's alignment padding.
     stream_sizes: render::StreamSizes,
     display_change: Option<Instant>,
+    /// The size the launch asked the PC's virtual display for, and the screen the stream is on.
+    made_for: (u32, u32),
+    screen: Option<adaptation::ScreenNow>,
+    /// This stream connects again by itself and stays open until the PC has the next one's request.
+    hand_over: Option<hand_over::HandOver>,
     /// The window's pixel size on the screen it last stood on: a fold or unfold of a phone that
     /// folds (iPhone Duo) moves it to the other screen ([`Self::panel_resized`]).
     panel_size: (u32, u32),

@@ -71,6 +71,7 @@ pub mod rumble;
 pub mod safe_area;
 pub mod sc26_hid;
 pub mod screen_change;
+pub mod screen_move;
 pub mod settings_catalog_gen;
 pub mod settings_search;
 pub mod shortcuts;

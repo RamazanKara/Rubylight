@@ -91,6 +91,8 @@ sha2 = "0.10"
 
 [dev-dependencies]
 nightjar-desktop-config = { path = "../desktop-config", features = ["test-lang", "test-support"] }
+# A PC on loopback that answers a reconnect's requests, as the client crate's own tests have.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 sha2 = "0.10"
 
 # A test looks at Windows' clipboard in a window station of its own.

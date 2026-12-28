@@ -333,6 +333,8 @@ mod tests {
             listed: true,
             negotiated_packet_size: 0,
             start_or_resume: false,
+            hand_over: None,
+            screen: 0,
             resume_bitrate_kbps: None,
             bitrate_before_manual: None,
             resume_quality: None,

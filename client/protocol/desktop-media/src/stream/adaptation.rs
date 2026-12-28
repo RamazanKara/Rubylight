@@ -1,7 +1,69 @@
 //! Stream mode reconfiguration, adaptive bitrate, rate changes, and stream doctor controls.
 
 use super::*;
+use nightjar_policy::screen_move;
 use nightjar_policy::stream_menu::{BitrateEditor, LiveBitrate};
+
+/// The screen a stream is on, as [`Streaming::follow_display`] saw it at its last pass.
+pub(super) struct ScreenNow {
+    /// SDL's number for the screen the PC was asked to make a display for.
+    began_on: u32,
+    /// What the window's screen gives a stream at the native resolution, whether the window fills
+    /// it, whether no other stream shares the screens, and since when.
+    size: Option<(u32, u32)>,
+    fullscreen: bool,
+    alone: bool,
+    since: Instant,
+    /// What was last decided for it, logged once.
+    said: Option<screen_move::Step>,
+    /// This stream cannot come back to its game: it stays connected on this screen.
+    stays: bool,
+}
+
+/// iPhone, iPad and Apple TV: the screen turns and folds, and has its own way to a monitor
+/// (`follow_monitor`).
+const HANDHELD: bool = cfg!(any(target_os = "ios", target_os = "tvos"));
+
+/// The picture's size at the native resolution on `display`; None with a fixed one, which is the same
+/// on every screen.
+pub(super) fn native_size(settings: &Settings, display: Display) -> Option<(u32, u32)> {
+    if settings.width != 0 && settings.height != 0 {
+        return None;
+    }
+    let (w, h, _, _) = crate::stream::negotiate::stream_mode(settings, display);
+    Some(((w.clamp(256, 8192) + 1) & !1, (h.clamp(256, 8192) + 1) & !1))
+}
+
+/// Whether the stream that these `settings` started on `pc` shows the PC's own monitor, which no
+/// reconnect gives another size. `warning` is what the PC's reply to the start said about it; a PC
+/// whose virtual display is off says nothing there, only what it can.
+pub(super) fn shows_pc_monitor(
+    settings: &Settings,
+    pc: &nightjar_core::http::HostCapabilities,
+    warning: Option<&str>,
+) -> bool {
+    use nightjar_core::http::launch_warning::{
+        VIRTUAL_DISPLAY_DISABLED_BY_CLIENT, VIRTUAL_DISPLAY_UNAVAILABLE,
+    };
+    let asked = nightjar_core::http::HostDisplay::from(settings.host_display);
+    let off = pc.availability(Feature::VirtualDisplay)
+        == Availability::Unsupported(Some(nightjar_core::http::Reason::VirtualDisplayOff));
+    settings.host_display == config::HostDisplay::Physical
+        || (off && !asked.requests_virtual_display(settings.virtual_display))
+        || warning.is_some_and(|code| {
+            [
+                VIRTUAL_DISPLAY_UNAVAILABLE,
+                VIRTUAL_DISPLAY_DISABLED_BY_CLIENT,
+            ]
+            .contains(&code)
+        })
+}
+
+/// SDL's number for the screen `window` is on: another one for each monitor, 0 when unknown.
+pub fn window_screen(window: *mut SDL_Window) -> u32 {
+    // SAFETY: a live window, on the main thread.
+    unsafe { SDL_GetDisplayForWindow(window) }.0
+}
 
 impl Streaming {
     pub fn quality_mode(&self) -> QualityMode {
@@ -224,7 +286,16 @@ impl Streaming {
         }
     }
 
-    pub fn follow_display(&mut self, display: Display) {
+    /// Once a pass: the pacing follows the screen the stream is on, and so does the PC. `alone` is
+    /// false while the stream shares the screens with another one (split screen, Dual screen).
+    pub fn follow_display(
+        &mut self,
+        window: *mut SDL_Window,
+        renderer: *mut SDL_Renderer,
+        display: Display,
+        alone: bool,
+    ) {
+        let before = self.plan.display;
         if display.refresh_hz != self.plan.display.refresh_hz {
             self.skipped.restart();
         }
@@ -235,23 +306,85 @@ impl Streaming {
         if let Some(warp) = self.frame_warp.as_mut() {
             warp.set_refresh_hz(active.refresh_hz);
         }
-        if !self.facts.reconfigure
-            || !self
-                .display_change
-                .is_some_and(|at| at.elapsed() >= Duration::from_millis(300))
+        // SDL tells of another screen only when its own record of the window's screen changes. The
+        // size says so too, and then the timing and the PC follow without that event.
+        if !HANDHELD
+            && self.screen.is_some()
+            && self.display_change.is_none()
+            && (before.width, before.height) != (display.width, display.height)
+        {
+            eprintln!("nightjar: the window is on another screen, and SDL sent no event for it");
+            self.display_changed(renderer);
+        }
+        let native = native_size(&self.settings, display);
+        // SAFETY: a live window.
+        let fullscreen = unsafe { SDL_GetWindowFlags(window) } & SDL_WINDOW_FULLSCREEN != 0;
+        // The window may have changed screens while the stream was starting: the screen that counts
+        // is the one the start was made for.
+        let began_on = Some(self.plan.screen)
+            .filter(|&screen| screen != 0)
+            .unwrap_or_else(|| window_screen(window));
+        let screen = self.screen.get_or_insert_with(|| ScreenNow {
+            began_on,
+            size: native,
+            fullscreen,
+            alone,
+            since: Instant::now(),
+            said: None,
+            stays: false,
+        });
+        if (screen.size, screen.fullscreen, screen.alone) != (native, fullscreen, alone) {
+            *screen = ScreenNow {
+                began_on: screen.began_on,
+                size: native,
+                fullscreen,
+                alone,
+                since: Instant::now(),
+                said: None,
+                stays: false,
+            };
+        }
+        if !self.facts.reconfigure || self.exit.is_some() {
+            return;
+        }
+        // Asked on every pass, not only after a change of screens: the window may fill its new screen
+        // long after it got there.
+        let step = native
+            .filter(|&size| size != self.made_for)
+            .map_or(screen_move::Step::InPlace, |size| {
+                self.screen_step(window, size, alone)
+            });
+        match step {
+            screen_move::Step::Wait => return,
+            // Not every stream can come back to its game: one that cannot runs on at the new size.
+            screen_move::Step::Reconnect if self.reconnect_plan(false, false).is_some() => {
+                let (width, height) = native.unwrap_or_default();
+                eprintln!(
+                    "nightjar: the stream is on another screen, connecting again for its {width}x{height}"
+                );
+                self.display_change = None;
+                self.hand_over = Some(hand_over::HandOver::default());
+                self.exit = Some(Exit::Reconnect);
+                return;
+            }
+            screen_move::Step::Reconnect => {
+                if let Some(screen) = &mut self.screen {
+                    screen.stays = true;
+                }
+            }
+            screen_move::Step::InPlace => {}
+        }
+        if self
+            .display_change
+            .is_none_or(|changed| changed.elapsed() < Duration::from_millis(300))
         {
             return;
         }
         self.display_change = None;
-        let (width, height) = if self.settings.width == 0 || self.settings.height == 0 {
-            let (w, h, _, _) = crate::stream::negotiate::stream_mode(&self.settings, display);
-            ((w.clamp(256, 8192) + 1) & !1, (h.clamp(256, 8192) + 1) & !1)
-        } else {
-            (
-                u32::from(self.quality_ceiling.width),
-                u32::from(self.quality_ceiling.height),
-            )
-        };
+        let (width, height) = native.unwrap_or((
+            u32::from(self.quality_ceiling.width),
+            u32::from(self.quality_ceiling.height),
+        ));
         let fps = if self.settings.fps == 0 {
             (display.refresh_hz * 1000.0).round() as u32
         } else {
@@ -280,6 +413,57 @@ impl Streaming {
         } else {
             self.quality_policy = None;
         }
+    }
+
+    /// No start follows right away that would take over from this stream: it ends now.
+    pub fn leave_at_once(&mut self, next: Option<&mut LaunchPlan>) {
+        self.hand_over = None;
+        if let Some(plan) = next {
+            plan.hand_over = None;
+        }
+    }
+
+    /// Whether the PC changes the running stream for a screen that gives it `size`, or the stream
+    /// connects again for a virtual display of that screen's size, rate and scale
+    /// (`nightjar_policy::screen_move`).
+    fn screen_step(
+        &mut self,
+        window: *mut SDL_Window,
+        size: (u32, u32),
+        alone: bool,
+    ) -> screen_move::Step {
+        let running_ms = self.connected_ms();
+        let Some(screen) = self.screen.as_mut().filter(|screen| !screen.stays) else {
+            return screen_move::Step::InPlace;
+        };
+        let now_on = window_screen(window);
+        // SAFETY: a live window.
+        let flags = unsafe { SDL_GetWindowFlags(window) };
+        let stream = screen_move::Stream {
+            made_for: self.made_for,
+            other_screen: now_on != 0 && screen.began_on != now_on,
+            fullscreen: screen.fullscreen,
+            hidden: flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN) != 0,
+            own_display: alone
+                && !HANDHELD
+                && screen_move::keeps_the_game(self.plan.info.capabilities.host_version())
+                && !self.shared.pc_monitor.load(Ordering::Relaxed)
+                && !self.plan.join
+                && !self.plan.joined,
+            running_ms,
+            still_ms: self
+                .last_arrival
+                .map(|(_, at)| session::now_us().saturating_sub(at) / 1000),
+        };
+        let step = screen_move::step(size, screen.since.elapsed().as_millis() as u64, stream);
+        if screen.said != Some(step) {
+            screen.said = Some(step);
+            eprintln!(
+                "nightjar: the screen is {}x{} now, the PC's display is not: {step:?}, {stream:?}",
+                size.0, size.1
+            );
+        }
+        step
     }
 
     /// Asks the PC for `kbps` over HTTP, after its answer to the request before.
@@ -927,6 +1111,40 @@ mod tests {
     use super::*;
     use nightjar_policy::choices::LowerBitrate;
     use rubylight_protocol::control::LinkReason;
+
+    #[test]
+    fn a_pc_that_streams_its_own_monitor_is_known_without_a_warning() {
+        let pc = |off: &str| {
+            let xml = format!(
+                r#"<?xml version="1.0" encoding="utf-8"?><root status_code="200"><hostname>PC</hostname><uniqueid>uid</uniqueid><HttpsPort>47984</HttpsPort><PairStatus>1</PairStatus><currentgame>0</currentgame><state>SUNSHINE_SERVER_FREE</state><RustHostVersion>8.1.6</RustHostVersion>{off}</root>"#
+            );
+            nightjar_core::http::ServerInfo::parse(&xml, 47989)
+                .expect("the answer parses")
+                .capabilities
+        };
+        let on = pc("<VirtualDisplayCapable>true</VirtualDisplayCapable>");
+        let off = pc("<VirtualDisplayCapable>false</VirtualDisplayCapable>");
+        let mut settings = Settings {
+            host_display: config::HostDisplay::HostDefault,
+            virtual_display: false,
+            ..Settings::default()
+        };
+        assert!(!shows_pc_monitor(&settings, &on, None));
+        assert!(shows_pc_monitor(&settings, &off, None));
+        // Both codes say that the PC made no display for the stream; no other one does.
+        for code in [
+            "virtual_display_unavailable",
+            "virtual_display_disabled_by_client",
+        ] {
+            assert!(shows_pc_monitor(&settings, &on, Some(code)), "{code}");
+        }
+        assert!(!shows_pc_monitor(&settings, &on, Some("display_scale")));
+        // This device asks for a virtual display itself, whatever the PC's own setting.
+        settings.virtual_display = true;
+        assert!(!shows_pc_monitor(&settings, &off, None));
+        settings.host_display = config::HostDisplay::Physical;
+        assert!(shows_pc_monitor(&settings, &on, None));
+    }
 
     #[test]
     fn a_bitrate_set_while_the_pc_answers_goes_out_once_afterwards() {

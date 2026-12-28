@@ -160,6 +160,7 @@ impl App {
     /// A plan made earlier, with this moment's display and controllers.
     pub(crate) fn refresh_plan(&mut self, plan: &mut LaunchPlan) {
         plan.display = stream_display_of(self.window);
+        plan.screen = stream::window_screen(self.window);
         self.launcher.display = plan.display;
         // SAFETY: a live window.
         self.launcher.fullscreen_modes =
@@ -1476,6 +1477,7 @@ impl App {
             base_key,
         );
         let display = stream_display_of(self.window);
+        let screen = stream::window_screen(self.window);
         log_display(self.window, display);
         self.launcher.display = display;
         // SAFETY: a live window.
@@ -1561,6 +1563,8 @@ impl App {
             bitrate_before_manual: None,
             start_or_resume: kind == LaunchKind::Stream
                 && self.split.as_ref().is_some_and(|s| s.is_starting()),
+            hand_over: None,
+            screen,
             resume_bitrate_kbps: None,
             resume_quality: None,
         };

@@ -553,6 +553,8 @@ pub(crate) struct StreamOverlay {
     /// Cached display mode for the stream window, populated in `begin_stream` and invalidated on
     /// SDL window/display/mode events so `stream_frame` avoids querying SDL every frame.
     pub(crate) cached_display: Option<Display>,
+    /// macOS: when `stream_frame` last read it without such an event.
+    pub(crate) display_read: Option<Instant>,
     /// Monotonic revision bumped whenever `Streaming::update_overlay()` refreshes stats (~1 Hz),
     /// hashed in `overlay_digest` instead of re-hashing every stats string at 240 Hz.
     pub(crate) overlay_revision: u64,

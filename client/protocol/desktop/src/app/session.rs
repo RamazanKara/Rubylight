@@ -756,7 +756,7 @@ impl App {
         let renderer_lost = self.note_stream_end_device(&exit, &mut streaming);
         // Microphone only has no video; it is going once connected.
         let local_video = matches!(exit, Exit::DecoderFailed(_));
-        let reconnect = if local_video
+        let mut reconnect = if local_video
             || matches!(exit, Exit::Reconnect)
             || exit.retryable(streaming.video_started() || streaming.audio_only())
         {
@@ -856,7 +856,11 @@ impl App {
         // A reconnect of the same stream starts on the decoder this one leaves when its
         // parameters still hold and the render device is still alive: never keep a decoder on a
         // lost device.
-        streaming.keep_decoder_for_reconnect(reconnect.is_some() && !renderer_lost && !local_video);
+        let goes_on = reconnect.is_some() && !renderer_lost && !local_video;
+        streaming.keep_decoder_for_reconnect(goes_on);
+        if !goes_on {
+            streaming.leave_at_once(reconnect.as_mut());
+        }
         // Kept for the next stream, which turns the PC's automatic bitrate on only after it is off.
         let stopped_host = streaming.host_id;
         let closes_app = streaming.closes_app;
@@ -1054,6 +1058,21 @@ impl App {
         #[cfg(not(any(target_os = "ios", target_os = "tvos")))]
         let display = {
             self.overlay.cached_ios_info = None;
+            // A window's new screen can be known only after its last event, so a Mac's is read
+            // again from time to time.
+            if cfg!(target_os = "macos")
+                && self
+                    .overlay
+                    .display_read
+                    .is_none_or(|at| at.elapsed() >= Duration::from_millis(500))
+            {
+                self.overlay.display_read = Some(turn_start);
+                // Between two screens the Mac may give no mode, and a guess is no other screen.
+                let read = startup::display_of_with_info(window, None);
+                if read.refresh_reported {
+                    self.overlay.cached_display = Some(read);
+                }
+            }
             *self
                 .overlay
                 .cached_display
@@ -1267,7 +1286,9 @@ impl App {
         streaming.pump();
         let device = startup::duo_inner(display);
         streaming.follow_monitor(window, renderer, device);
-        streaming.follow_display(streaming.picture_display(device));
+        let alone =
+            self.split.is_none() && self.second_screen.is_none() && !second_screen::this_process();
+        streaming.follow_display(window, renderer, streaming.picture_display(device), alone);
         if streaming.export_statistics {
             streaming.save_statistics(&self.store.dir().join("statistics"));
         }

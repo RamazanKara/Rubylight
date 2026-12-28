@@ -69,6 +69,43 @@ fn presets_ask_first_set_their_values_and_read_custom_once_changed() {
     assert!(!shows(&f, "Presets"), "a PC's settings have none");
 }
 
+/// Desktop text asks first, reads as itself and keeps the picture choices that are the player's;
+/// Native takes the settings back to the games' choice.
+#[test]
+fn desktop_text_and_native_are_chosen_from_the_chips() {
+    let start = Settings {
+        codec: CodecPreference::Av1,
+        hdr: true,
+        prefer_yuv444: true,
+        ..Settings::default()
+    };
+    let mut f = settings_with(start.clone());
+    let chosen = |f: &Frames| presets::chosen(&preset_current(&f.l.settings, f.l.vrr_capable()));
+    assert_eq!(chosen(&f), Some(Preset::Native));
+    click_text(&mut f, "Desktop text");
+    click_text(&mut f, "Cancel");
+    assert_eq!(f.l.settings, start, "Cancel changes nothing");
+    click_text(&mut f, "Desktop text");
+    click_text(&mut f, "OK");
+    assert_eq!(chosen(&f), Some(Preset::DesktopText));
+    assert_eq!(
+        f.l.settings,
+        Settings {
+            fps: 60,
+            vrr: false,
+            frame_pacing: crate::config::FramePacing::Balanced,
+            ..start.clone()
+        }
+    );
+    f.l.settings.fps = 90;
+    f.settle();
+    assert!(shows(&f, "Custom"), "{:?}", f.drawn);
+    click_text(&mut f, "Native (recommended)");
+    click_text(&mut f, "OK");
+    assert_eq!(chosen(&f), Some(Preset::Native));
+    assert_eq!((f.l.settings.fps, f.l.settings.vrr), (0, true));
+}
+
 /// The presets sit only on the sections whose rows they change, and their chips are one size
 /// whichever is chosen.
 #[test]
@@ -117,13 +154,13 @@ fn presets_show_only_on_the_sections_they_change_with_chips_of_one_size() {
     assert!(shows(&f, "Presets"), "{:?}", f.drawn);
 }
 
-/// The presets stand under their label: one line of chips where the rows have their full width, and two
-/// columns whose second chips start under each other beside the list of a small window and on a phone. No
-/// chip leaves the window.
+/// The presets stand under their label: lines of three, or of two on a phone, whose chips start
+/// under each other. No chip leaves the window.
 #[test]
-fn the_presets_are_one_line_in_a_wide_column_and_two_columns_in_a_narrow_one() {
-    const CHIPS: [&str; 5] = [
+fn the_presets_are_lines_of_three_and_of_two_on_a_phone() {
+    const CHIPS: [&str; 6] = [
         "Native (recommended)",
+        "Desktop text",
         "Enthusiast",
         "Smooth TV",
         "Wi-Fi / Away",
@@ -157,33 +194,22 @@ fn the_presets_are_one_line_in_a_wide_column_and_two_columns_in_a_narrow_one() {
         })
     };
     // The chips' words start under the label's last line when they are under it.
-    let under = |chips: &[Rect; 5], label: Rect| chips[0].top() > label.bottom() + 12.0;
-    for width in [1280.0, 760.0] {
+    let under = |chips: &[Rect; 6], label: Rect| chips[0].top() > label.bottom() + 12.0;
+    for (width, per_line) in [(1280.0, 3), (960.0, 3), (520.0, 3), (412.0, 2)] {
         let (chips, label) = chips_at(width);
+        let lines: Vec<&[Rect]> = chips.chunks(per_line).collect();
         assert!(
-            one_line(&chips) && under(&chips, label),
-            "{width}: one line under the label: {chips:?} {label:?}"
+            under(&chips, label) && lines.iter().all(|line| one_line(line)),
+            "{width}: {per_line} a line under the label: {chips:?} {label:?}"
         );
-    }
-    for width in [960.0, 520.0] {
-        let (chips, label) = chips_at(width);
-        assert!(
-            under(&chips, label) && one_line(&chips[..2]) && one_line(&chips[2..4]),
-            "two columns under the label: {chips:?} {label:?}"
-        );
-        assert!(
-            chips[2].top() > chips[0].bottom(),
-            "the second line is under the first: {chips:?}"
-        );
-        assert!(
-            chips[4].top() > chips[2].bottom(),
-            "the third line is under the second: {chips:?}"
-        );
-        assert!(
-            (chips[0].left() - chips[2].left()).abs() < 1.0
-                && (chips[1].left() - chips[3].left()).abs() < 1.0,
-            "in two columns: {chips:?}"
-        );
+        for pair in lines.windows(2) {
+            for (above, below) in pair[0].iter().zip(pair[1]) {
+                assert!(
+                    below.top() > above.bottom() && (above.left() - below.left()).abs() < 1.0,
+                    "{width}: the chips of a column start under each other: {chips:?}"
+                );
+            }
+        }
     }
 }
 
@@ -249,10 +275,10 @@ fn a_preset_sets_and_reads_the_desktops_settings() {
     assert_eq!(preset_value(Preset::BatterySaver), "Battery saver");
 }
 
-/// Smooth TV and Wi-Fi / Away set their own values and read as themselves; each of the four reads
-/// as no other, and Native and Battery saver set exactly what they did before there were four.
+/// Smooth TV and Wi-Fi / Away set their own values and read as themselves; each preset reads
+/// as no other, and Native and Battery saver set exactly what they did before the others came.
 #[test]
-fn the_four_presets_set_their_own_values_and_read_as_themselves() {
+fn the_presets_set_their_own_values_and_read_as_themselves() {
     use crate::config::FramePacing;
     let start = Settings::default();
     for preset in Preset::ALL {
@@ -289,6 +315,10 @@ fn the_four_presets_set_their_own_values_and_read_as_themselves() {
     assert_eq!(
         set(Preset::Native),
         (100, 0, FramePacing::Latency, true, true, true)
+    );
+    assert_eq!(
+        set(Preset::DesktopText),
+        (100, 60, FramePacing::Balanced, false, true, true)
     );
     assert_eq!(
         set(Preset::Enthusiast),

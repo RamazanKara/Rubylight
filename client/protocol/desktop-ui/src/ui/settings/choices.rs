@@ -6,6 +6,7 @@ use super::*;
 pub(in crate::ui) fn preset_label(preset: Preset) -> &'static str {
     match preset {
         Preset::Native => en("Native (recommended)"),
+        Preset::DesktopText => en("Desktop text"),
         Preset::Enthusiast => en("Enthusiast"),
         Preset::SmoothTv => en("Smooth TV"),
         Preset::WifiAway => en("Wi-Fi / Away"),
@@ -26,6 +27,7 @@ pub(in crate::ui) fn preset_value(preset: Preset) -> String {
 pub(in crate::ui) fn preset_key(preset: Preset) -> &'static str {
     match preset {
         Preset::Native => "preset-native",
+        Preset::DesktopText => "preset-desktop-text",
         Preset::Enthusiast => "preset-enthusiast",
         Preset::SmoothTv => "preset-smooth-tv",
         Preset::WifiAway => "preset-wifi-away",
@@ -47,8 +49,8 @@ fn preset_pacing(pacing: FramePacing) -> Option<presets::Pacing> {
 /// The settings a preset is compared with (`nightjar_policy::presets`). Bitrate, VRR and upscaling
 /// read as the preset's at their defaults: Automatic, VRR where the display has it, bilinear; the
 /// resolution as a Native step (100 % or Wi-Fi / Away's two thirds). The latency switches are the
-/// three the desktop has of Android's. The page doesn't know the display's rate, so Wi-Fi / Away's
-/// 60 fps is not capped by it here.
+/// three the desktop has of Android's. The page doesn't know the display's rate, so the 60 fps of
+/// Desktop text and Wi-Fi / Away is not capped by it here.
 pub(in crate::ui) fn preset_current(s: &Settings, vrr_offered: bool) -> presets::Current {
     let defaults = Settings::default();
     let scale = crate::stream_types::normalize_native_scale(s.native_scale);

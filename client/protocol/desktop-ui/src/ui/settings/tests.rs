@@ -38,13 +38,7 @@ fn presets_never_set_or_clear_client_commands() {
         client_command_wait: true,
         ..Settings::default()
     };
-    for preset in [
-        Preset::Native,
-        Preset::Enthusiast,
-        Preset::SmoothTv,
-        Preset::WifiAway,
-        Preset::BatterySaver,
-    ] {
+    for preset in Preset::ALL {
         apply_preset(&mut settings, preset);
         assert_eq!(
             (

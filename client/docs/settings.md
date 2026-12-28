@@ -396,17 +396,17 @@ Tier: Main rows show when a section opens; More rows fold behind the section's l
 
 ## Presets
 
-Every preset keeps the selected codec, HDR and Sharper colored text choices. Named profiles and saved PC and game values take priority. The selected chip says Custom when values do not match a preset.
+Native suits games. Desktop text suits reading and work on the PC's desktop; for sharper colored text, also turn on 4:4:4 full color. Every preset keeps the selected codec, HDR and Sharper colored text choices. Named profiles and saved PC and game values take priority. The selected chip says Custom when values do not match a preset.
 
-| Setting | Native (recommended) | Enthusiast | Smooth TV | Wi-Fi / Away | Battery saver |
-| --- | --- | --- | --- | --- | --- |
-| Resolution | This screen's resolution | This screen's resolution | This screen's resolution | Two thirds of this screen's resolution (fixed, 1080p gives 720p) | This screen's resolution |
-| Frame rate | Screen maximum (rounded, 1–1000 FPS) | Screen maximum | Screen maximum | 60 FPS, or the screen maximum below that | 30 FPS |
-| Bitrate | Default for that resolution, frame rate and codec | Default for that resolution, frame rate and codec | Default for that resolution, frame rate and codec | Default for that resolution, frame rate and codec | Default for that resolution, frame rate and codec |
-| Variable refresh rate | Off | On (where offered on Android; desktop keeps default VRR, disables V-Sync, and tightens decode queue to 2 frames) | Off | Off | Off |
-| Upscaling | Off | Off | Off | Off | Off |
-| Frame pacing | Low latency | Low latency | Smoothest video | Balanced | Balanced with FPS limit |
-| Battery-saving refresh rate | Off | Off | Off | Off | On, or On, matched to the game, where that was chosen |
+| Setting | Native (recommended) | Desktop text | Enthusiast | Smooth TV | Wi-Fi / Away | Battery saver |
+| --- | --- | --- | --- | --- | --- | --- |
+| Resolution | This screen's resolution | This screen's resolution | This screen's resolution | This screen's resolution | Two thirds of this screen's resolution (fixed, 1080p gives 720p) | This screen's resolution |
+| Frame rate | Screen maximum (rounded, 1–1000 FPS) | 60 FPS, or the screen maximum below that | Screen maximum | Screen maximum | 60 FPS, or the screen maximum below that | 30 FPS |
+| Bitrate | Default for that resolution, frame rate and codec | Default for that resolution, frame rate and codec | Default for that resolution, frame rate and codec | Default for that resolution, frame rate and codec | Default for that resolution, frame rate and codec | Default for that resolution, frame rate and codec |
+| Variable refresh rate | Off | Off | On (where offered on Android; desktop keeps default VRR, disables V-Sync, and tightens decode queue to 2 frames) | Off | Off | Off |
+| Upscaling | Off | Off | Off | Off | Off | Off |
+| Frame pacing | Low latency | Balanced | Low latency | Smoothest video | Balanced | Balanced with FPS limit |
+| Battery-saving refresh rate | Off | Off | Off | Off | Off | On, or On, matched to the game, where that was chosen |
 
 ## Profiles
 

@@ -368,6 +368,15 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     public boolean isCallbackRecoveryLocked() { return compositorWatch.isCallbackRecoveryLocked(); }
     /** Concise actionable decoder/color/callback anomalies for Stream Doctor technical output, or empty. */
     public String diagnosticSummary() { return MediaCodecOverlayReport.diagnosticSummary(this); }
+    /** The diagnostics report's picture check; {@code requested} and {@code drawn} are width and height, 0 when unknown. */
+    public String pictureCheck(int[] requested, int[] drawn, float requestedFps, float receivedFps,
+                               int sessionKbps, int encoderKbps, float receivedMbps) {
+        int[] received = reconfigure.receivedSize();
+        int[] sizes = {requested[0], requested[1], received[0], received[1], drawn[0], drawn[1]};
+        return NightjarPolicyJni.videoPictureCheck(videoFormat, packing != null,
+                prefs.enableYuv444 && codecSelector.native444Picked, codecSelector.without444, sizes,
+                requestedFps, receivedFps, sessionKbps, encoderKbps, receivedMbps);
+    }
     public boolean startRememberedCompositorProbe() {
         return compositorWatch.startRememberedProbe(System.nanoTime());
     }

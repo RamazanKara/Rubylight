@@ -16,11 +16,19 @@
 #define USB_AUDIO_PACKET_BYTES (48 * 4 * 2)
 #define USB_AUDIO_BYTES (USB_AUDIO_PACKETS * USB_AUDIO_PACKET_BYTES)
 
+#ifdef USB_AUDIO_TEST
+#define USB_AUDIO_LOG(...) ((void)0)
+#else
+#include <android/log.h>
+#define USB_AUDIO_LOG(...) __android_log_print(ANDROID_LOG_INFO, "DualSense USB audio", __VA_ARGS__)
+#endif
+
 typedef struct {
     int fd;
     struct usbdevfs_urb* urbs[2];
     uint8_t samples[2][USB_AUDIO_BYTES];
     bool submitted[2];
+    bool unproven_interval; // The kernel can't report the speed: time silent transfers first.
 } USB_AUDIO;
 
 static void usb_audio_close(USB_AUDIO* audio) {
@@ -33,13 +41,20 @@ static void usb_audio_close(USB_AUDIO* audio) {
     free(audio);
 }
 
-static USB_AUDIO* usb_audio_open(int fd, int endpoint, int interval) {
+static USB_AUDIO* usb_audio_prepare(int fd, int endpoint, int interval, bool playback) {
     if (endpoint < 1 || endpoint > 15) return NULL;
     int speed = ioctl(fd, USBDEVFS_GET_SPEED, NULL);
+    int error = speed < 0 ? errno : 0;
+    // Linux before 4.13 has no USBDEVFS_GET_SPEED. Playback may then prove its interval by timing silence.
+    bool unproven = playback && error == ENOTTY && (interval == 1 || interval == 4);
     // USB_SPEED_FULL = 2, USB_SPEED_HIGH = 3. Admit only 1 ms service intervals.
-    if (!((speed == 2 && interval == 1) || (speed == 3 && interval == 4))) return NULL;
+    if (!unproven && !((speed == 2 && interval == 1) || (speed == 3 && interval == 4))) {
+        if (playback) USB_AUDIO_LOG("DualSense USB audio rejected: speed %d, error %d, interval %d", speed, error, interval);
+        return NULL;
+    }
     USB_AUDIO* audio = calloc(1, sizeof(*audio));
     if (!audio) return NULL;
+    audio->unproven_interval = unproven;
     audio->fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
     if (audio->fd < 0) {
         free(audio);
@@ -63,6 +78,10 @@ static USB_AUDIO* usb_audio_open(int fd, int endpoint, int interval) {
     return audio;
 }
 
+static USB_AUDIO* usb_audio_open(int fd, int endpoint, int interval) {
+    return usb_audio_prepare(fd, endpoint, interval, true);
+}
+
 static bool usb_audio_submit(USB_AUDIO* audio, int index) {
     struct usbdevfs_urb* urb = audio->urbs[index];
     urb->status = urb->error_count = urb->actual_length = 0;
@@ -74,14 +93,18 @@ static bool usb_audio_submit(USB_AUDIO* audio, int index) {
     return true;
 }
 
-static int64_t usb_audio_millis(void) {
+static int64_t usb_audio_micros(void) {
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
-    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+    return (int64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000;
 }
 
-static bool usb_audio_write(USB_AUDIO* audio, const uint8_t* samples) {
-    if (!audio || !samples) return false;
+static int64_t usb_audio_millis(void) {
+    return usb_audio_micros() / 1000;
+}
+
+// On failure errno tells why.
+static bool usb_audio_exchange(USB_AUDIO* audio, const uint8_t* samples) {
     // Prime with silence, then replace completed transfers. Even the initial call
     // must observe a successful completion before Java reports waveform support.
     for (int i = 0; i < 2; i++) {
@@ -92,8 +115,10 @@ static bool usb_audio_write(USB_AUDIO* audio, const uint8_t* samples) {
         struct usbdevfs_urb* completed = NULL;
         if (ioctl(audio->fd, USBDEVFS_REAPURBNDELAY, &completed) == 0) {
             int index = completed == audio->urbs[0] ? 0 : completed == audio->urbs[1] ? 1 : -1;
+            errno = EIO;
             if (index < 0) return false; // This fd belongs exclusively to this audio writer.
             audio->submitted[index] = false;
+            if (completed->status) errno = abs(completed->status);
             if (completed->status || completed->error_count) return false;
             for (int p = 0; p < USB_AUDIO_PACKETS; p++) {
                 if (completed->iso_frame_desc[p].status) return false;
@@ -103,6 +128,7 @@ static bool usb_audio_write(USB_AUDIO* audio, const uint8_t* samples) {
         }
         if (errno != EAGAIN && errno != EINTR) return false;
         int timeout = (int)(deadline - usb_audio_millis());
+        errno = ETIMEDOUT;
         if (timeout <= 0) return false;
         struct pollfd wait = {.fd = audio->fd, .events = POLLOUT};
         int result = poll(&wait, 1, timeout);
@@ -111,10 +137,48 @@ static bool usb_audio_write(USB_AUDIO* audio, const uint8_t* samples) {
     }
 }
 
+static bool usb_audio_transfer(USB_AUDIO* audio, const uint8_t* samples) {
+    if (usb_audio_exchange(audio, samples)) return true;
+    USB_AUDIO_LOG("DualSense USB audio transfer failed: error %d", errno);
+    return false;
+}
+
+// A transfer of four 1 ms packets completes every 4 ms. With the wrong interval it would take 0.5 ms
+// (interval 1 at high speed) or 32 ms (interval 4 at full speed). Most gaps decide, not their sum:
+// a busy device reads some completions late.
+static bool usb_audio_prove_interval(USB_AUDIO* audio) {
+    static const uint8_t silence[USB_AUDIO_BYTES];
+    const int gaps = 8, needed = 5;
+    if (!usb_audio_transfer(audio, silence)) return false; // Leaves out the start-up time.
+    int64_t start = usb_audio_micros(), previous = start;
+    int regular = 0, seen = 0;
+    while (seen < gaps && seen - regular <= gaps - needed) {
+        if (!usb_audio_transfer(audio, silence)) return false;
+        int64_t now = usb_audio_micros();
+        if (now - previous >= 2000 && now - previous <= 8000) regular++;
+        previous = now;
+        seen++;
+    }
+    USB_AUDIO_LOG("DualSense USB audio timing: %d of %d transfers near 4 ms, %lld us in total",
+            regular, seen, (long long)(previous - start));
+    return regular >= needed;
+}
+
+// The check runs here and not in open(): on failure the Java owner must close its own
+// UsbDeviceConnection before usb_audio_close() frees the buffers.
+static bool usb_audio_write(USB_AUDIO* audio, const uint8_t* samples) {
+    if (!audio || !samples) return false;
+    if (audio->unproven_interval) {
+        if (!usb_audio_prove_interval(audio)) return false;
+        audio->unproven_interval = false;
+    }
+    return usb_audio_transfer(audio, samples);
+}
+
 // UAC1 microphone: up to 49 stereo frames in each asynchronous 1 ms packet.
 static USB_AUDIO* usb_mic_open(int fd, int endpoint, int interval) {
     if ((endpoint & 0xf0) != 0x80 || !(endpoint & 15)) return NULL;
-    USB_AUDIO* audio = usb_audio_open(fd, endpoint & 15, interval);
+    USB_AUDIO* audio = usb_audio_prepare(fd, endpoint & 15, interval, false);
     if (!audio) return NULL;
     for (int i = 0; i < 2; i++) {
         audio->urbs[i]->endpoint = (unsigned char)endpoint;

@@ -330,6 +330,9 @@ public final class UsbWaveformCompanion extends UsbHapticsCompanion<UsbWaveformS
             canRequestPermission = true;
         } else if (Build.VERSION.SDK_INT < candidate.capability.minApiLevel) {
             availability = WaveformBackendRegistry.Availability.UNSUPPORTED_PATH;
+        } else if (controller != null && controller.isWaveformFailed()) {
+            // The controller tries once. Without this it would seem to be initializing forever.
+            availability = WaveformBackendRegistry.Availability.FAILED;
         } else {
             availability = WaveformBackendRegistry.Availability.INITIALIZING;
         }

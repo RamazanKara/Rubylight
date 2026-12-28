@@ -35,6 +35,32 @@ public class DualSenseControllerStopTest {
     }
 
     @Test
+    public void waveformOutputThatCannotOpenCountsAsFailedAndLeavesInputWorking() throws Exception {
+        UsbPads.Connection.inputReport = UsbPads.dualSenseReport();
+        android.content.Context context = org.robolectric.RuntimeEnvironment.getApplication();
+        // This pad has no audio interfaces, so its waveform output can't open.
+        DualSenseController controller = new DualSenseController(UsbPads.dualSense("/dev/bus/usb/001/006"),
+                Shadow.newInstanceOf(UsbDeviceConnection.class), 42, listener,
+                (android.hardware.usb.UsbManager) context.getSystemService(android.content.Context.USB_SERVICE));
+        assertFalse("not tried yet", controller.isWaveformFailed());
+        assertTrue(controller.start());
+        assertFalse(controller.isWaveformReady());
+        assertTrue(controller.isWaveformFailed());
+        UsbPads.await(() -> listener.has("added") && listener.has("state"));
+        controller.stop();
+        assertFalse("a pad that is going away has not failed", controller.isWaveformFailed());
+    }
+
+    @Test
+    public void waveformOutputThatWasNotAskedForHasNotFailed() {
+        DualSenseController controller = controller();
+        assertTrue(controller.start());
+        assertFalse(controller.isWaveformReady());
+        assertFalse(controller.isWaveformFailed());
+        controller.stop();
+    }
+
+    @Test
     public void stopReturnsAtOnceAndReleasesThePadOnlyAfterItsUsbRead() throws Exception {
         UsbPads.Connection.inputReport = UsbPads.dualSenseReport();
         DualSenseController controller = controller();

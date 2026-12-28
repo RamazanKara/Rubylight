@@ -51,7 +51,7 @@ Preparing a controller before launch does not change the microphone source. The 
 
 For gyro aiming and radial menus, enable controller motion in Nightjar and configure the game's Steam Input layout on the host. Steam provides [gyro behavior](https://partner.steamgames.com/doc/features/steam_controller/input_source_modes) and [radial menus](https://partner.steamgames.com/doc/features/steam_controller/radial_menus) using the motion and touchpad input Nightjar forwards. Native DualSense effects and Steam Input translation may require different per-game settings.
 
-The Android log reports `DualSense USB waveform backend ready` only after a silent USB audio transfer succeeds. If the phone's USB implementation cannot provide that output, Nightjar keeps ordinary controller feedback and does not advertise waveform support. Reconnect to retry after an output failure.
+The Android log reports `DualSense USB waveform backend ready` only after a silent USB audio transfer succeeds. If the phone's USB implementation cannot provide that output, Nightjar keeps ordinary controller feedback and does not advertise waveform support. Reconnect to retry after an output failure. Until then **Waveform haptics** in the Control Center shows **Could not open USB haptics interface**. Linux kernels before 4.13, as on some Android TV devices, can't report the USB speed. There Nightjar first times silent transfers and uses the output only if they run at the expected 1 ms per packet. The controller's microphone stays off on such a kernel.
 
 ## Bluetooth on Windows, Linux and macOS
 

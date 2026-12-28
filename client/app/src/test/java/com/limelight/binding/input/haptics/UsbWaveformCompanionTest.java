@@ -14,6 +14,7 @@ import android.hardware.usb.UsbRequest;
 import android.os.Parcelable;
 
 import com.limelight.binding.input.ControllerHandler;
+import com.limelight.binding.input.driver.DualSenseController;
 import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.StreamConfiguration;
 import com.limelight.nvstream.http.ComputerDetails;
@@ -34,6 +35,7 @@ import org.robolectric.shadows.ShadowUsbManager;
 import org.robolectric.util.ReflectionHelpers;
 
 import java.nio.ByteBuffer;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -131,6 +133,7 @@ public class UsbWaveformCompanionTest {
     private ShadowUsbManager shadowUsb;
     private ControllerHandler handler;
     private UsbWaveformCompanion companion;
+    private DualSenseController dualSense;
 
     @Before
     public void setUp() {
@@ -157,6 +160,15 @@ public class UsbWaveformCompanionTest {
             @Override
             public short findUniqueInputSlotForUsb(int vendorId, int productId) {
                 return (short) 0;
+            }
+
+            @Override
+            public synchronized void collectActiveDualSenses(
+                    Map<String, DualSenseController> controllers, Map<String, Short> slots) {
+                if (dualSense != null) {
+                    controllers.put(dualSense.getUsbDeviceName(), dualSense);
+                    slots.put(dualSense.getUsbDeviceName(), (short) 0);
+                }
             }
         };
     }
@@ -204,6 +216,68 @@ public class UsbWaveformCompanionTest {
         return device;
     }
 
+    private static UsbDevice fakeDualSense(String deviceName) {
+        UsbEndpoint endpoint = ReflectionHelpers.callConstructor(
+                UsbEndpoint.class,
+                ReflectionHelpers.ClassParameter.from(int.class, UsbConstants.USB_DIR_OUT | 0x01),
+                ReflectionHelpers.ClassParameter.from(int.class, UsbConstants.USB_ENDPOINT_XFER_ISOC),
+                ReflectionHelpers.ClassParameter.from(int.class, 392),
+                ReflectionHelpers.ClassParameter.from(int.class, 1));
+        UsbInterface iface = ReflectionHelpers.callConstructor(
+                UsbInterface.class,
+                ReflectionHelpers.ClassParameter.from(int.class, 1),
+                ReflectionHelpers.ClassParameter.from(int.class, 1),
+                ReflectionHelpers.ClassParameter.from(String.class, "Audio"),
+                ReflectionHelpers.ClassParameter.from(int.class, UsbConstants.USB_CLASS_AUDIO),
+                ReflectionHelpers.ClassParameter.from(int.class, 2),
+                ReflectionHelpers.ClassParameter.from(int.class, 0));
+        ReflectionHelpers.callInstanceMethod(
+                iface,
+                "setEndpoints",
+                ReflectionHelpers.ClassParameter.from(Parcelable[].class, new Parcelable[]{endpoint}));
+
+        UsbDevice device = Shadow.newInstanceOf(UsbDevice.class);
+        ReflectionHelpers.setField(device, "mName", deviceName);
+        ReflectionHelpers.setField(device, "mVendorId", WaveformBackendRegistry.VID_SONY);
+        ReflectionHelpers.setField(device, "mProductId", WaveformBackendRegistry.PID_DUALSENSE);
+        ReflectionHelpers.setField(device, "mConfigurations", new UsbConfiguration[0]);
+        ReflectionHelpers.setField(device, "mInterfaces", new UsbInterface[]{iface});
+        return device;
+    }
+
+    /** A claimed DualSense in a given waveform state, without USB. */
+    private static final class FakeDualSense extends DualSenseController {
+        volatile boolean ready, failed;
+
+        FakeDualSense(UsbDevice device) {
+            super(device, null, 1, null, null);
+        }
+
+        @Override
+        public boolean isWaveformReady() {
+            return ready;
+        }
+
+        @Override
+        public boolean isWaveformFailed() {
+            return failed;
+        }
+    }
+
+    private WaveformBackendRegistry.RouteSnapshot awaitRoute(WaveformBackendRegistry.Availability availability)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            for (WaveformBackendRegistry.RouteSnapshot route : companion.getRoutes()) {
+                if (route.availability == availability) {
+                    return route;
+                }
+            }
+            Thread.sleep(10);
+        }
+        throw new AssertionError("No route became " + availability);
+    }
+
     private static void awaitRouteReady(UsbWaveformCompanion companion, String deviceKey)
             throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
@@ -222,6 +296,32 @@ public class UsbWaveformCompanionTest {
     private static void assertOpening(UsbHapticsCompanion<?> source, UsbDevice device) throws Exception {
         assertTrue("USB open did not begin on background executor", controlEnteredLatch.await(3, TimeUnit.SECONDS));
         assertFalse("a blocked open still owns the interface", source.awaitDeviceReleaseLocal(device, 0L));
+    }
+
+    @Test
+    public void dualSenseWhoseOutputCannotOpenShowsFailedInsteadOfInitializing() throws Exception {
+        UsbDevice device = fakeDualSense("/dev/bus/usb/001/060");
+        shadowUsb.addOrUpdateUsbDevice(device, true);
+        companion = new UsbWaveformCompanion(context, handler, dev -> false);
+
+        companion.refresh();
+        assertFalse(awaitRoute(WaveformBackendRegistry.Availability.INITIALIZING).canTest);
+
+        FakeDualSense failed = new FakeDualSense(device);
+        failed.failed = true;
+        dualSense = failed;
+        companion.refresh();
+        WaveformBackendRegistry.RouteSnapshot route = awaitRoute(WaveformBackendRegistry.Availability.FAILED);
+        assertEquals(0, route.playerSlot);
+        assertFalse(route.canTest);
+        assertFalse(route.canRequestPermission);
+
+        // Plugged in again, and this time the output opens.
+        FakeDualSense ready = new FakeDualSense(device);
+        ready.ready = true;
+        dualSense = ready;
+        companion.refresh();
+        assertTrue(awaitRoute(WaveformBackendRegistry.Availability.READY).canTest);
     }
 
     @Test

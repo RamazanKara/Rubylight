@@ -22,6 +22,7 @@ public class DualSenseController extends AbstractController {
     private final boolean edge;
     private final UsbManager waveformUsbManager;
     private volatile DualSenseHaptics haptics;
+    private volatile boolean waveformOpened; // The one attempt to open waveform output is over.
     private final DualSenseReport.Calibration calibration = new DualSenseReport.Calibration();
     private DualSenseReport.Input input = new DualSenseReport.Input();
     private DualSenseReport.Input previous = new DualSenseReport.Input();
@@ -107,6 +108,11 @@ public class DualSenseController extends AbstractController {
     public boolean isWaveformReady() {
         DualSenseHaptics playback = haptics;
         return !stopped && playback != null && playback.isReady();
+    }
+
+    /** Whether waveform output was asked for and could not be opened, or has ended since. */
+    public boolean isWaveformFailed() {
+        return !stopped && waveformOpened && !isWaveformReady();
     }
 
     public boolean isWaveformActive() {
@@ -213,6 +219,7 @@ public class DualSenseController extends AbstractController {
             catch (SecurityException e) {
                 LimeLog.warning("DualSense USB waveform access denied; ordinary feedback remains enabled");
             }
+            waveformOpened = true;
         }
 
         if (stopped) {

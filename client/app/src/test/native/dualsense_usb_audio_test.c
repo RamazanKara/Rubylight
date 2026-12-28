@@ -1,5 +1,6 @@
 // Exercise the real writer with a deterministic USB backend, without opening devices.
 #define USB_AUDIO_TEST
+#define clock_gettime fake_clock_gettime
 #define ioctl fake_ioctl
 #define fcntl fake_fcntl
 #define close fake_close
@@ -9,8 +10,20 @@
 #include <stdarg.h>
 
 static struct usbdevfs_urb* pending[2];
-static int pending_count, closes, speed = 3;
+static int pending_count, closes, speed = 3, speed_error;
+// Simulated time: each completed transfer takes completion_us, or its own entry in completion_list.
+static int64_t now_us;
+static int completion_us = 4000, completions;
+static const int* completion_list;
+static bool expect_silence;
 static bool fail_submit, bad_packet, disconnected, timeout;
+
+int fake_clock_gettime(clockid_t clock, struct timespec* time) {
+    assert(clock == CLOCK_MONOTONIC);
+    time->tv_sec = now_us / 1000000;
+    time->tv_nsec = now_us % 1000000 * 1000;
+    return 0;
+}
 
 int fake_fcntl(int fd, int command, ...) {
     assert(fd == 10 && command == F_DUPFD_CLOEXEC);
@@ -41,7 +54,10 @@ int fake_ioctl(int fd, int request, ...) {
 int fake_ioctl(int fd, unsigned long request, ...) {
 #endif
     uint32_t code = (uint32_t)request;
-    if (code == (uint32_t)USBDEVFS_GET_SPEED) return speed;
+    if (code == (uint32_t)USBDEVFS_GET_SPEED) {
+        if (speed < 0) errno = speed_error;
+        return speed;
+    }
     assert(fd == 11);
     va_list args;
     va_start(args, request);
@@ -56,6 +72,9 @@ int fake_ioctl(int fd, unsigned long request, ...) {
         int packet = urb->endpoint == 1 ? 384 : 196;
         assert(urb->number_of_packets == 4 && urb->buffer_length == packet * 4);
         for (int i = 0; i < 4; i++) assert(urb->iso_frame_desc[i].length == (unsigned)packet);
+        if (expect_silence) {
+            for (int i = 0; i < urb->buffer_length; i++) assert(((uint8_t*)urb->buffer)[i] == 0);
+        }
         pending[pending_count++] = urb;
         return 0;
     }
@@ -65,6 +84,8 @@ int fake_ioctl(int fd, unsigned long request, ...) {
         return -1;
     }
     assert(pending_count > 0);
+    now_us += completion_list ? completion_list[completions] : completion_us;
+    completions++;
     struct usbdevfs_urb* urb = pending[0];
     pending[0] = pending[--pending_count];
     urb->iso_frame_desc[0].status = bad_packet ? -EIO : 0;
@@ -76,6 +97,67 @@ int fake_ioctl(int fd, unsigned long request, ...) {
     }
     *(struct usbdevfs_urb**)argument = urb;
     return 0;
+}
+
+// Opens the playback endpoint as on Linux before 4.13, which cannot report the speed, and writes silence.
+static bool plays_without_speed(int interval, int transfer_us, const int* transfer_list) {
+    static const uint8_t silence[USB_AUDIO_BYTES];
+    completion_us = transfer_us;
+    completion_list = transfer_list;
+    completions = 0;
+    expect_silence = true;
+    USB_AUDIO* audio = usb_audio_open(10, 1, interval);
+    assert(audio);
+    bool plays = usb_audio_write(audio, silence);
+    expect_silence = false;
+    if (plays) {
+        // The timing is checked once, not before every block of sound.
+        uint8_t samples[USB_AUDIO_BYTES];
+        memset(samples, 0x42, sizeof(samples));
+        completion_list = NULL;
+        completions = 0;
+        assert(usb_audio_write(audio, samples) && completions == 1);
+    }
+    completion_list = NULL;
+    completion_us = 4000;
+    int closed = closes;
+    usb_audio_close(audio);
+    assert(closes == closed + 1 && pending_count == 0);
+    return plays;
+}
+
+static void test_unknown_speed(void) {
+    speed = -1;
+    // Only a kernel without the query leads to a timed check. Other errors stay errors.
+    int errors[] = {EACCES, ENODEV, EPERM, EINVAL};
+    for (int i = 0; i < 4; i++) {
+        speed_error = errors[i];
+        assert(!usb_audio_open(10, 1, 1) && !usb_audio_open(10, 1, 4));
+    }
+    speed_error = ENOTTY;
+    assert(!usb_audio_open(10, 1, 2) && !usb_audio_open(10, 1, 0));
+    assert(!usb_mic_open(10, 0x82, 1) && !usb_mic_open(10, 0x82, 4));
+
+    // Four 1 ms packets: full speed with interval 1, high speed with interval 4.
+    assert(plays_without_speed(1, 4000, NULL));
+    assert(plays_without_speed(4, 4000, NULL));
+    // Interval 1 at high speed is 125 us, interval 4 at full speed is 8 ms.
+    assert(!plays_without_speed(1, 500, NULL));
+    assert(!plays_without_speed(4, 32000, NULL));
+    // A busy device may read a few completions late. Start-up time does not count.
+    static const int busy[] = {30000, 4000, 11000, 200, 4000, 4300, 3700, 4000, 4000, 4000};
+    assert(plays_without_speed(1, 0, busy));
+    // A stall does not make the wrong interval look right.
+    static const int stalled[] = {4000, 500, 28000, 0, 500, 500, 500, 500, 500, 500};
+    assert(!plays_without_speed(1, 0, stalled));
+
+    bool* failures[] = {&fail_submit, &bad_packet, &disconnected, &timeout};
+    for (int i = 0; i < 4; i++) {
+        *failures[i] = true;
+        assert(!plays_without_speed(1, 4000, NULL));
+        *failures[i] = false;
+    }
+    speed = 3;
 }
 
 int main(void) {
@@ -115,5 +197,7 @@ int main(void) {
     assert(usb_mic_read(audio, samples) == -1);
     usb_audio_close(audio);
     assert(closes == 6 && pending_count == 0);
+    bad_packet = false;
+    test_unknown_speed();
     return 0;
 }

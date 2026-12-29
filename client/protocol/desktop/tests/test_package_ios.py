@@ -204,7 +204,7 @@ class TopShelfTests(unittest.TestCase):
                          [f"rubylight://nightjar/{card}" for card in ("continue", "games", "pcs")])
         self.assertIn("displayAction", source)
         self.assertIn("item.playAction = TVTopShelfAction(url: game.link)", source)
-        self.assertIn("completionHandler(shortcuts())", source)
+        self.assertIn("completionHandler(games() ?? shortcuts())", source)
         shortcuts = source.split("private func shortcuts()", 1)[1]
         self.assertIsNone(re.search(r"\bplayAction\b", shortcuts))
         for banned in ("URLSession", "import Network", "UserDefaults", "Keychain"):

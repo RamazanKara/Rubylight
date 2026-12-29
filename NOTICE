@@ -1221,3 +1221,13 @@ app/streaming/gpuperformancehold.{cpp,h} at bf826108c032e478c5e6724e370e18e8cfec
 Nightjar's client/protocol/desktop-media/src/stream/gpu_clocks/hold.rs uses
 STANDARD on the mapped VA-API render node for selected HEVC streams, opt-in.
 https://github.com/Nonary/moonlight-qt
+
+Stream pads for one Windows session, 2026-12-28. Giving each player's controller
+to the Windows session it plays in, so that every player is the first XInput
+player there, is the idea of Nonary's Multiseat for Amaterasu and Tsuki (Chase
+Payne, https://github.com/Nonary/Multiseat at de43c95). No code was taken: that
+repository states no licence for its host plugin. Rubylight's own gamepad driver
+already kept a background game's pad to the game's session; the host now plugs
+the Xbox 360 pads of its own streams in the same way while a background game can
+start (rust/windows/io/src/input/xinput_pad.rs), and a background game's watch
+lets such a pad come and go (rust/windows/io/src/workstation/controllers/watch.rs).

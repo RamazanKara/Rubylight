@@ -119,7 +119,7 @@ pub(in crate::input) fn recorded(
     asked: Arc<Mutex<Vec<Option<u32>>>>,
 ) -> Client {
     Client {
-        plug: Arc::new(move |_, session, _: &AtomicBool| {
+        plug: Arc::new(move |_, session, _, _: &AtomicBool| {
             asked.lock().unwrap().push(session);
             Ok(Box::new(Recorded(sent.clone())))
         }),
@@ -132,7 +132,7 @@ pub(in crate::input) fn client(
     plug: impl Fn(u8, &AtomicBool) -> Result<Box<dyn Device>> + Send + Sync + 'static,
 ) -> Client {
     Client {
-        plug: Arc::new(move |player, _, cancelled: &AtomicBool| plug(player, cancelled)),
+        plug: Arc::new(move |player, _, _, cancelled: &AtomicBool| plug(player, cancelled)),
         ..Client::open(None)
     }
 }
@@ -483,6 +483,65 @@ fn devices_of_different_pads_never_share_a_name() {
         names
             .iter()
             .all(|name| name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+    );
+}
+
+#[test]
+fn a_streams_pads_stay_with_its_own_session_only_while_the_host_asks() {
+    // A PC that runs no background game: every session reads the pad, as it always did.
+    assert_eq!(stream_session(false, || panic!("nobody asks")), None);
+    assert_eq!(stream_session(true, || Some(3)), Some(3));
+    // The driver takes neither the services' session nor an unknown one. Such a host's pads
+    // stay with everybody, and a background game stays closed beside them.
+    for unfit in [None, Some(0), Some(u32::MAX)] {
+        assert_eq!(stream_session(true, || unfit), None, "{unfit:?}");
+    }
+}
+
+/// The session and the kind each pad of `client` is asked for, in the order of the slots.
+fn asked_for(mut client: Client, slots: u32) -> Vec<(Option<u32>, bool)> {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let (noted, sent) = (asked.clone(), Arc::default());
+    client.plug = Arc::new(move |_, session, private, _: &AtomicBool| {
+        noted.lock().unwrap().push((session, private));
+        Ok(Box::new(Recorded(Arc::clone(&sent))))
+    });
+    for slot in 0..slots {
+        client.plug(slot).unwrap();
+        ready(&mut client, slot);
+    }
+    asked.lock().unwrap().clone()
+}
+
+#[test]
+fn each_pad_is_asked_for_whom_its_client_is_for_when_it_is_plugged_in() {
+    let _alone = players_alone();
+    // A background game's pad is its session's and nobody at the PC plugged it in.
+    assert_eq!(asked_for(Client::of_game(7), 1), [(Some(7), true)]);
+    assert_eq!(asked_for(Client::open(Some(7)), 1), [(Some(7), false)]);
+    assert_eq!(asked_for(Client::open(None), 1), [(None, false)]);
+
+    // A stream that was there before the host could run a background game: the controller
+    // that connects afterwards is for this session alone, and the next one after the host
+    // stopped is for everybody again.
+    let own = crate::process::current_session().ok();
+    let own = own.filter(|session| !matches!(*session, 0 | u32::MAX));
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let (noted, sent) = (asked.clone(), Arc::default());
+    let mut client = Client::of_stream();
+    client.plug = Arc::new(move |_, session, private, _: &AtomicBool| {
+        noted.lock().unwrap().push((session, private));
+        Ok(Box::new(Recorded(Arc::clone(&sent))))
+    });
+    for (slot, keep) in [(0, false), (1, true), (2, false)] {
+        keep_stream_pads_to_this_session(keep);
+        client.plug(slot).unwrap();
+        ready(&mut client, slot);
+    }
+    keep_stream_pads_to_this_session(false);
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [(None, false), (own, false), (None, false)]
     );
 }
 

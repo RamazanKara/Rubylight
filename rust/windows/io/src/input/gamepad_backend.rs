@@ -440,7 +440,7 @@ impl Backend {
         #[cfg(windows)]
         if profile == XINPUT_X360 {
             // Offered alone: every other pad of the driver stops with the focus.
-            let client = xinput_pad::Client::open(None);
+            let client = xinput_pad::Client::of_stream();
             return Ok((Self::Xinput(client), 1 << (XINPUT_X360 - 1)));
         }
         Ok((backend, available))

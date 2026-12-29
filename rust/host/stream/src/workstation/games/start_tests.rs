@@ -240,6 +240,23 @@ fn a_controller_that_arrives_later_silences_the_game() {
     assert!(!worker.started.get() && !plays.busy());
 }
 
+#[test]
+fn the_pad_of_a_stream_at_the_pc_comes_and_goes_beside_the_game() {
+    let (worker, mut plays) = pc(&[]);
+    launch(&mut plays).unwrap();
+    plays.attach("one").unwrap();
+    // The driver keeps it to the PC's own session: no program beside the game can open it.
+    worker.seen.pc().controllers.push(Owner::Hidden);
+    assert!(worker.holds());
+    worker.seen.pc().controllers.pop();
+    assert!(worker.holds());
+    plays.tick();
+    assert!(worker.started.get() && plays.busy());
+    // One that the game's session can read still ends the game.
+    worker.seen.pc().controllers.push(Owner::Foreign);
+    assert!(!worker.holds());
+}
+
 /// A picture and its sound make a dozen checks. Asking Windows in full each time took longer than
 /// the picture has.
 #[test]

@@ -50,7 +50,6 @@ struct Collection {
     owner: Option<u32>,
 }
 
-#[derive(PartialEq, Eq)]
 struct Snapshot {
     session: u32,
     slots: u8,
@@ -58,6 +57,20 @@ struct Snapshot {
     /// Whose each XInput device is, for a session that has a private pad.
     pads: Option<BTreeMap<Vec<u16>, Owner>>,
 }
+
+/// Two looks are the same when this session reads the same controllers. A pad of ours that the
+/// driver keeps to another session ([`Owner::Hidden`]) is none of them: the controller of a
+/// stream at the PC comes and goes there without a trace here.
+impl PartialEq for Snapshot {
+    fn eq(&self, other: &Self) -> bool {
+        self.session == other.session
+            && self.slots == other.slots
+            && self.collections == other.collections
+            && self.pads.is_some() == other.pads.is_some()
+            && self.readable().eq(other.readable())
+    }
+}
+impl Eq for Snapshot {}
 
 pub fn observe() -> Exposure {
     stable(sample, sample).map_or_else(|refusal| refusal, |s| s.exposure())
@@ -101,6 +114,19 @@ fn stable(
 }
 
 impl Snapshot {
+    /// The XInput devices this session can open, each with its owner.
+    fn readable(&self) -> impl Iterator<Item = (&Vec<u16>, &Owner)> {
+        let pads = self.pads.iter().flatten();
+        pads.filter(|(_, owner)| **owner != Owner::Hidden)
+    }
+
+    /// The names of our pads that the driver keeps to another session.
+    fn unreadable(&self) -> impl Iterator<Item = &[u16]> {
+        let pads = self.pads.iter().flatten();
+        pads.filter(|(_, owner)| **owner == Owner::Hidden)
+            .map(|(name, _)| name.as_slice())
+    }
+
     fn exposure(&self) -> Exposure {
         let collections = self.collections.values().map(|device| device.owner);
         match &self.pads {
@@ -347,6 +373,32 @@ mod tests {
                 Err(Exposure::Changed)
             ));
         }
+    }
+
+    #[test]
+    fn a_pad_kept_to_another_session_is_no_change_and_is_known_by_name() {
+        let before = sample_with_pad();
+        assert_eq!(before.unreadable().collect::<Vec<_>>(), [&[2, 0][..]]);
+        // The stream at the PC ends, and another one's controller is plugged in.
+        let mut after = sample_with_pad();
+        let pads = after.pads.as_mut().unwrap();
+        pads.remove(&vec![2, 0]);
+        pads.insert(vec![4, 0], Owner::Hidden);
+        pads.insert(vec![5, 0], Owner::Hidden);
+        assert!(stable(|| Some(sample_with_pad()), || Some(after)).is_ok());
+        // The game's own pad is another matter, and so is a session without one.
+        let mut gone = sample_with_pad();
+        gone.pads.as_mut().unwrap().remove(&vec![1, 0]);
+        assert!(before != gone);
+        let unasked = Snapshot {
+            pads: None,
+            ..sample_with_pad()
+        };
+        let none = Snapshot {
+            pads: Some(BTreeMap::new()),
+            ..sample_with_pad()
+        };
+        assert!(unasked != none);
     }
 
     #[test]

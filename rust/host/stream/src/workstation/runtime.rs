@@ -786,6 +786,10 @@ impl WorkstationRuntime {
                 .set(Arc::new(games::Registered(Arc::downgrade(h)))
                     as Arc<dyn games::BackgroundGames>)
                 .map_err(|_| anyhow::anyhow!("Work games busy"))?;
+            // A game may now open in a Windows session of its own. It reads every controller
+            // it can open there, so the pads of this session's streams stay with this session.
+            #[cfg(windows)]
+            butterpollo_win_io::input::keep_stream_pads_to_this_session(true);
         }
         h.work_runtime
             .set(instance)
@@ -860,6 +864,8 @@ impl WorkstationRuntime {
             self.interrupt();
             self.notify();
             h.background_games.take();
+            #[cfg(windows)]
+            butterpollo_win_io::input::keep_stream_pads_to_this_session(false);
             h.work_runtime.take();
             h.workspaces.take();
         }

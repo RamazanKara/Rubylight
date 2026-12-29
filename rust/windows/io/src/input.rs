@@ -63,13 +63,14 @@ pub(crate) use gamepads::fake as fake_pads;
 pub use gamepads::{Gamepads, open_interface};
 pub use lock_curtain::raise_sign_in_before_plug;
 pub use private_pad::PrivatePads;
-pub(crate) use private_pad::{XUSB, owner as pad_owner};
+pub(crate) use private_pad::{XUSB, ours as own_pad, owner as pad_owner};
 use touch_pen::{inject_pointer, refresh_due};
 pub use usbip_pad::UsbipDriver;
 pub use usbip_pad::invalidate_usbip_cache;
 pub(crate) use usbip_pad::usbip_exe;
 pub(crate) use virtual_hid::recover_mouse_keys;
 pub(crate) use xinput_pad::interfaces as device_interfaces;
+pub use xinput_pad::keep_stream_pads_to_this_session;
 pub use xinputhid_target::ensure_live_dwm;
 
 mod delivery;

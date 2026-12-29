@@ -2,15 +2,19 @@
 //! A controller that comes or goes invalidates the original inventory even if
 //! Windows restores the same device list before the worker polls again. Mice,
 //! keyboards and other HID devices may come and go, as the inventory never
-//! listed them.
+//! listed them. So may a pad of ours that the driver keeps to another session:
+//! no program here can open it.
 
 use super::{Exposure, Snapshot, kind::may_be_controller, sample_with_pads, stable};
-use crate::{input::XUSB, workstation::refusal::Number};
+use crate::{
+    input::{XUSB, own_pad, pad_owner},
+    workstation::refusal::Number,
+};
 use anyhow::anyhow;
-#[cfg(any(test, feature = "test-devices"))]
 use butterpollo_session::workstation::game::controllers::Owner;
 use butterpollo_session::workstation::supervisor::RefusalStep;
 use std::{
+    collections::BTreeSet,
     ffi::c_void,
     mem::offset_of,
     sync::{
@@ -79,6 +83,8 @@ impl ControllerWatch {
         if exposure.blocks_launch() {
             return Err(exposure);
         }
+        // Before the first look at what Windows told: one of them may leave again.
+        listener.told.hide(baseline.unreadable());
         let watch = Self {
             listener,
             _pads: pads,
@@ -208,13 +214,25 @@ const GONE: u64 = 1 << 33;
 /// No notification, but another inventory.
 const INVENTORY: u64 = 1 << 34;
 
+/// A device that came or went, by its terminated name.
+struct Named {
+    change: u64,
+    name: Vec<u16>,
+    /// One of our own XInput pads, not a HID device.
+    pad: bool,
+}
+
 /// What Windows told one watch.
 struct Told {
     changed: AtomicU64,
-    /// HID devices that came or went since the last look. What they are can't
-    /// be asked in the callback.
-    named: Mutex<Vec<(u64, Vec<u16>)>>,
+    /// HID devices and pads of ours that came or went since the last look.
+    /// What they are can't be asked in the callback.
+    named: Mutex<Vec<Named>>,
+    /// Our pads that the driver keeps to another session, by [`key`]. They are
+    /// asked when they come, as nobody can ask one that is gone.
+    hidden: Mutex<BTreeSet<Vec<u16>>>,
     may_be_controller: fn(&[u16]) -> bool,
+    pad_owner: fn(&[u16]) -> Option<Owner>,
 }
 
 impl Default for Told {
@@ -222,21 +240,67 @@ impl Default for Told {
         Self {
             changed: AtomicU64::default(),
             named: Mutex::default(),
+            hidden: Mutex::default(),
             may_be_controller,
+            pad_owner,
         }
     }
+}
+
+/// Windows doesn't promise the case of a device's name.
+fn key(name: &[u16]) -> Vec<u16> {
+    let lower = |unit: &u16| match u8::try_from(*unit) {
+        Ok(ascii) => u16::from(ascii.to_ascii_lowercase()),
+        Err(_) => *unit,
+    };
+    name.iter().map(lower).collect()
 }
 
 impl Told {
     /// The first change of a controller, zero for none.
     fn change(&self) -> u64 {
         let named = std::mem::take(&mut *self.named.lock().unwrap_or_else(PoisonError::into_inner));
-        for (change, name) in named {
-            if (self.may_be_controller)(&name) {
-                self.note(change);
+        for (at, Named { change, name, pad }) in named.iter().enumerate() {
+            let controller = if *pad {
+                // The driver answers for the pad that has the name now. One that came and
+                // has gone again since is past asking, whoever read it.
+                let replaced = change & GONE == 0
+                    && (named[at + 1..].iter())
+                        .any(|later| later.pad && key(&later.name) == key(name));
+                replaced || self.pad_concerns(*change, name)
+            } else {
+                (self.may_be_controller)(name)
+            };
+            if controller {
+                self.note(*change);
             }
         }
         self.changed.load(Ordering::Acquire)
+    }
+
+    /// Our pads that no program of this session can open.
+    fn hide<'a>(&self, names: impl Iterator<Item = &'a [u16]>) {
+        let mut hidden = self.hidden.lock().unwrap_or_else(PoisonError::into_inner);
+        hidden.extend(names.map(key));
+    }
+
+    /// Whether a pad of ours that came or went is one this session reads, or
+    /// may have read. Only a pad that the driver refused us when it came, and
+    /// that pad when it goes, is none: an answer that is missing counts.
+    fn pad_concerns(&self, change: u64, name: &[u16]) -> bool {
+        let mut hidden = self.hidden.lock().unwrap_or_else(PoisonError::into_inner);
+        if change & GONE != 0 {
+            return !hidden.remove(&key(name));
+        }
+        // The same name again is another pad, with readers of its own.
+        hidden.remove(&key(name));
+        match (self.pad_owner)(name) {
+            Some(Owner::Hidden) => {
+                hidden.insert(key(name));
+                false
+            }
+            _ => true,
+        }
     }
 
     fn note(&self, change: u64) {
@@ -348,16 +412,20 @@ unsafe extern "system" fn notify(
     };
     let unnamed = if class == XUSB { 2 } else { 1 };
     let change = what | u64::from(model(name.iter().copied()).unwrap_or(unnamed));
-    if class == XUSB {
+    let name = name.iter().copied().take_while(|unit| *unit != 0);
+    let name: Vec<u16> = name.chain(Some(0)).collect();
+    let pad = class == XUSB;
+    // Anybody else's XInput device is a controller for every session. One of
+    // ours may be another session's, which the next look asks the driver.
+    if pad && !own_pad(&name) {
         told.note(change);
         return 0;
     }
-    let name = name.iter().copied().take_while(|unit| *unit != 0);
     // The other side holds this only to take the list.
     told.named
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .push((change, name.chain(Some(0)).collect()));
+        .push(Named { change, name, pad });
     0
 }
 
@@ -441,6 +509,68 @@ mod tests {
         let told = told();
         event(&told, COMES, XUSB, r"\\?\USB#VID_046D&PID_C547#1");
         assert_eq!(told.change(), CAME | 0x046d_c547);
+    }
+
+    #[test]
+    fn a_pad_of_ours_for_another_session_comes_and_goes_unnoticed() {
+        const COMES: CM_NOTIFY_ACTION = CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL;
+        const GOES: CM_NOTIFY_ACTION = CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL;
+        const THEIRS: &str = r"\\?\SWD#RubylightXInput#Pad1#{ec87f1e3-c13b-4100-b5f7-8b84d54260cb}";
+        const READABLE: &str =
+            r"\\?\SWD#RubylightXInput#Pad2#{ec87f1e3-c13b-4100-b5f7-8b84d54260cb}";
+        // The driver refuses this session the first pad and lets it read the second.
+        let told = || Told {
+            pad_owner: |name| {
+                let name = crate::text::from_wide(name).to_ascii_lowercase();
+                Some(if name.contains("pad1") {
+                    Owner::Hidden
+                } else {
+                    Owner::Foreign
+                })
+            },
+            ..Default::default()
+        };
+        let quiet = told();
+        for _ in 0..3 {
+            event(&quiet, COMES, XUSB, THEIRS);
+            assert_eq!(quiet.change(), 0);
+            // Windows may spell the name another way when the pad goes.
+            event(&quiet, GOES, XUSB, &THEIRS.to_ascii_uppercase());
+            assert_eq!(quiet.change(), 0);
+        }
+        // One that was there before the watch began is known from its first look.
+        let wide = crate::text::to_wide(THEIRS);
+        quiet.hide([wide.as_slice()].into_iter());
+        event(&quiet, GOES, XUSB, THEIRS);
+        assert_eq!(quiet.change(), 0);
+        assert_eq!(
+            verify(&quiet, &sample_device(), || Ok(sample_device())),
+            Ok(())
+        );
+
+        // A pad this session can read ends the watch, and so does one that goes
+        // without the driver ever having refused it here.
+        let read = told();
+        event(&read, COMES, XUSB, READABLE);
+        assert_eq!(read.change(), CAME | 2);
+        let unknown = told();
+        event(&unknown, GOES, XUSB, THEIRS);
+        assert_eq!(unknown.change(), GONE | 2);
+        // Between two looks a pad came, went and another took its name. The driver can only
+        // answer for the last one, so the first counts as one this session read.
+        let replaced = told();
+        event(&replaced, COMES, XUSB, THEIRS);
+        event(&replaced, GOES, XUSB, THEIRS);
+        event(&replaced, COMES, XUSB, THEIRS);
+        assert_eq!(replaced.change(), CAME | 2);
+        // The name of a hidden pad that left says nothing about the next one.
+        let reused = Told {
+            pad_owner: |_| None,
+            ..Default::default()
+        };
+        reused.hide([wide.as_slice()].into_iter());
+        event(&reused, COMES, XUSB, THEIRS);
+        assert_eq!(reused.change(), CAME | 2);
     }
 
     #[test]

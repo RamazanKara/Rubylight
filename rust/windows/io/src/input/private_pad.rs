@@ -89,7 +89,7 @@ impl Maker for PrivatePads {
 
     fn plug(&mut self, session: u32) -> Result<Box<dyn PrivatePad>, Refusal> {
         self.available()?;
-        let client = xinput_pad::Client::open(Some(session));
+        let client = xinput_pad::Client::of_game(session);
         Ok(Box::new(Pad::start(client, STARTS_WITHIN)?))
     }
 }
@@ -162,7 +162,8 @@ pub(crate) fn owner(path: &[u16]) -> Option<Owner> {
     answered(&reply[..len])
 }
 
-fn ours(path: &[u16]) -> bool {
+/// Whether the terminated `path` names a device of our own pads. Reads nothing but the name.
+pub(crate) fn ours(path: &[u16]) -> bool {
     // Windows doesn't promise the case of a path.
     path.last() == Some(&0) && {
         let start = String::from_utf16_lossy(&path[..OURS.len().min(path.len())]);
@@ -173,7 +174,8 @@ fn ours(path: &[u16]) -> bool {
 fn answered(reply: &[u8]) -> Option<Owner> {
     Some(match PadIdentity::from_bytes(reply)?.session {
         Some(session) => Owner::Session(session),
-        // One of a stream of the PC's own session, for every program.
+        // One of a stream that every session reads: plugged in while this PC could run no
+        // background game, or by a host without a session of its own.
         None => Owner::Foreign,
     })
 }

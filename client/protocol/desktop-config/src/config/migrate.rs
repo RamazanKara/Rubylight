@@ -54,8 +54,8 @@ impl Settings {
 /// transitions (`auto_reconnect`, `ui_zoom` 100% -> Auto, `mouse_mode` Capture -> Automatic, and
 /// `hide_connection_warnings` false -> true, `wifi_keepawake` true -> false, and on a Mac with Apple
 /// silicon `pyrowave_decoder` Cpu -> Gpu, and on an Apple TV `games_outside` false -> true) using
-/// `settings_version`, notes a Low latency frame pacing that may only be the old default, and drops retired keys so old files load cleanly without
-/// `.bad` backups.
+/// `settings_version`, notes a Low latency frame pacing that may only be the old default, and drops
+/// retired keys so old files load cleanly without `.bad` backups.
 pub(super) fn migrate_raw_settings(values: &mut serde_json::Map<String, serde_json::Value>) {
     let version = values
         .get("settings_version")
@@ -133,7 +133,6 @@ pub(super) fn migrate_raw_settings(values: &mut serde_json::Map<String, serde_js
         }
         values.insert("settings_version".to_owned(), 6.into());
     }
-    // A saved Off may be a deliberate opt-out. Only a missing choice gets the new default.
     if version < 7 {
         if cfg!(target_os = "tvos") {
             games_on_the_top_shelf(values);
@@ -141,6 +140,7 @@ pub(super) fn migrate_raw_settings(values: &mut serde_json::Map<String, serde_js
         values.insert("settings_version".to_owned(), 7.into());
     }
     fold_earlier_keys(values);
+    // A saved Off may be a deliberate opt-out. Only a missing choice gets the new default.
     let new_default = !values.contains_key("native_decoding");
     values
         .entry("native_decoding")

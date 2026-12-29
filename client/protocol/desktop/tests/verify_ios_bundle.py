@@ -228,7 +228,7 @@ def check_top_shelf_resources(bundle):
         if not path.is_file():
             raise ValueError(f"Top Shelf extension is missing {locale} strings")
         strings = plistlib.loads(path.read_bytes())
-        if not all(strings.get(key) for key in ("Continue", "Games", "PCs")):
+        if not all(strings.get(key) for key in ("Continue", "Games", "PCs", "Recently played")):
             raise ValueError(f"Top Shelf extension has incomplete {locale} strings")
 
 

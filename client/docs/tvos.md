@@ -82,11 +82,15 @@ The `aarch64-apple-tvos` target has no prebuilt standard library. The packager u
 
 ## Top Shelf
 
-Select Nightjar in the top row of the Home Screen to see up to five recently played games. Selecting a game opens its page. Press Play in Nightjar to start streaming. Games without a cover use a colored tile.
+Select Nightjar in the top row of the Home Screen to see up to five recently played games. Selecting a game opens its page. Press Play in Nightjar to start streaming. Games without a cover use a colored tile. The PC’s desktop and Steam Big Picture are left out.
 
 Everyone who uses the Apple TV can see these titles and images. Sharing is on by default, including on the first upgrade from versions without this setting. To turn it off, go to **Settings › App › Show games outside Nightjar**. Hidden games are excluded and a PIN lock disables sharing.
 
-With an empty list, tvOS uses the static image. If the extension runs but cannot access shared storage, it offers Continue, Games and PCs instead.
+With no game to show, with sharing off or a PIN lock on, or without access to shared storage, three shortcuts show instead. They name no game or PC:
+
+- **Continue** opens the page of the most recent visible, installed game of a paired PC, or the start page if there is none.
+- **Games** opens the library, or the start page if no game is visible.
+- **PCs** opens the list of PCs.
 
 ![Continue, Games and PCs on the Apple TV Home Screen](assets/shots/tvos-top-shelf.jpg)
 
@@ -110,7 +114,7 @@ With a signing tool, keep the app extension when it asks. By hand, put each prof
 ## Troubleshooting
 
 - If no PCs appear, use **Add PC** to enter an address. Nightjar also browses `_nvstream._tcp` over Bonjour.
-- If no game shows on the Home Screen after you played one, sign the app with a tool that keeps app groups and app extensions.
+- If the Home Screen shows Continue, Games and PCs after you played a game, sign the app with a tool that keeps app groups and app extensions.
 - If the signing tool asks for an iPhone profile, check that `DTPlatformName` in the IPA’s `Info.plist` is `appletvos`.
 - If the Siri Remote stops responding while a Bluetooth keyboard is connected, use **Control+Option+Shift+Tab** on the keyboard to open the Control Center. Disconnect the keyboard to return to the remote.
 - If a 4K TV stays at 1080p after waking, reopen Nightjar once the TV is ready.

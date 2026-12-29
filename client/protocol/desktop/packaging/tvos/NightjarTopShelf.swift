@@ -1,5 +1,5 @@
 // The Apple TV's Top Shelf: the games Nightjar left in the folder it shares with this
-// extension (ios_bridge/top_shelf.m). Without any tvOS shows the app's own picture.
+// extension (ios_bridge/top_shelf.m). Without any it shows three fixed shortcuts.
 import Foundation
 import TVServices
 
@@ -26,15 +26,12 @@ final class NightjarTopShelfProvider: TVTopShelfContentProvider {
     ]
 
     override func loadTopShelfContent(completionHandler: @escaping (TVTopShelfContent?) -> Void) {
-        guard let folder = Self.folder else {
-            completionHandler(shortcuts())
-            return
-        }
-        completionHandler(Self.content(in: folder))
+        completionHandler(games() ?? shortcuts())
     }
 
-    private static func content(in folder: URL) -> TVTopShelfContent? {
-        guard let data = try? Data(contentsOf: folder.appendingPathComponent("games.json")),
+    private func games() -> TVTopShelfContent? {
+        guard let folder = Self.folder,
+              let data = try? Data(contentsOf: folder.appendingPathComponent("games.json")),
               let games = try? JSONDecoder().decode([Game].self, from: data), !games.isEmpty
         else { return nil }
         let items = games.map { game in
@@ -48,7 +45,10 @@ final class NightjarTopShelfProvider: TVTopShelfContentProvider {
             item.playAction = TVTopShelfAction(url: game.link)
             return item
         }
-        return TVTopShelfSectionedContent(sections: [TVTopShelfItemCollection(items: items)])
+        let row = TVTopShelfItemCollection(items: items)
+        row.title = Bundle(for: NightjarTopShelfProvider.self)
+            .localizedString(forKey: "Recently played", value: nil, table: nil)
+        return TVTopShelfSectionedContent(sections: [row])
     }
 
     private func shortcuts() -> TVTopShelfContent? {

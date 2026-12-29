@@ -631,7 +631,7 @@ def build_top_shelf(app, info, sdk, arch, entitlements):
     bundle.mkdir(parents=True)
     metadata = top_shelf_info_plist(info)
     (bundle / "Info.plist").write_bytes(plistlib.dumps(metadata, fmt=plistlib.FMT_BINARY))
-    localized_strings(bundle, ("Continue", "Games", "PCs"))
+    localized_strings(bundle, ("Continue", "Games", "PCs", "Recently played"))
     for card in TOP_SHELF_CARDS:
         for scale, size in TOP_SHELF_ART_SIZES.items():
             top_shelf_png(bundle / f"{card}-{scale}.png", card, size)

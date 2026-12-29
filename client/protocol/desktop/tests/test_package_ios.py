@@ -96,7 +96,8 @@ class TopShelfTests(unittest.TestCase):
         self.assertEqual(len({(bundle / f"{card}-2x.png").read_bytes()
                               for card in ("continue", "games", "pcs")}), 3)
         self.assertEqual(plistlib.loads((bundle / "de.lproj/Localizable.strings").read_bytes()),
-                         {"Continue": "Weiter", "Games": "Spiele", "PCs": "PCs"})
+                         {"Continue": "Weiter", "Games": "Spiele", "PCs": "PCs",
+                          "Recently played": "Zuletzt gespielt"})
         self.verify()
 
     def test_extension_targets_for_both_simulators(self):

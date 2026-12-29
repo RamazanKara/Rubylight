@@ -221,7 +221,7 @@ fn kept_form(file: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// The size of a cover shown outside the app, on the Apple TV's Top Shelf.
-pub(crate) const POSTER: (u32, u32) = (600, 900);
+pub(crate) const POSTER: (u32, u32) = (808, 1216);
 
 /// A cover as the Top Shelf shows it: 2:3 like every cover in the app, cut at the sides or at top and
 /// bottom. None when `file` holds no picture, or only the PC's stand-in for one.

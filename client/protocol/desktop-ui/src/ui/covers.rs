@@ -120,6 +120,11 @@ pub fn tile_ends(title: &str) -> (Color32, Color32) {
     tile_colors(tile_pair(title_hash(title)))
 }
 
+/// Whether an app is no game but the PC's desktop or a launcher.
+pub fn is_no_game(title: &str) -> bool {
+    tile_icon(title).is_some()
+}
+
 /// What stands on the tile of an app that is no game, over its name.
 fn tile_icon(title: &str) -> Option<Icon> {
     let title = title.trim().to_lowercase();

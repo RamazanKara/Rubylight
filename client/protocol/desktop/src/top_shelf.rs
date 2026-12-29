@@ -158,32 +158,24 @@ fn tile(title: &str) -> Option<Vec<u8>> {
     Some(out.into_inner())
 }
 
-/// The games played last, the latest first. None while the latest is not known: a PC with a game
-/// played later has no list here yet, as after tvOS cleared the app's caches.
+/// The games played last, the latest first. Those of a PC without a list here are left out: their
+/// pages could not open, and whether one is hidden is not known.
 fn last_played(
     hosts: &[Host],
     recents: &[Recent],
     hidden: &[Favourite],
     store: &Store,
-) -> Option<Vec<Game>> {
+) -> Vec<Game> {
     let sources: Vec<_> = hosts.iter().map(console::Source::of).collect();
-    let shown = console::recently_shown(&sources, recents, &[], hidden, SHOWN);
-    let unread = recents
+    console::recently_shown(&sources, recents, &[], hidden, recents.len())
         .iter()
-        .take_while(|recent| shown.first().is_none_or(|game| recent.at > game.at))
-        .any(|recent| {
-            hosts.iter().any(|host| {
-                host.record.unique_id == recent.host && host.paired() && host.library().is_none()
-            })
-        });
-    if unread {
-        return None;
-    }
-    let games = shown.iter().filter_map(|game| {
-        let host = hosts.iter().find(|host| host.id == game.host)?;
-        Game::of(host, game, store)
-    });
-    Some(games.collect())
+        .filter(|game| !nightjar_desktop_ui::ui::is_no_game(&game.title))
+        .filter_map(|game| {
+            let host = hosts.iter().find(|host| host.id == game.host)?;
+            Game::of(host, game, store)
+        })
+        .take(SHOWN)
+        .collect()
 }
 
 impl crate::App {
@@ -208,10 +200,11 @@ impl crate::App {
         }
         let hosts = self.hosts.ui_view();
         let (recents, hidden) = (&self.launcher.recents, &self.launcher.hidden_games);
-        match last_played(&hosts.list, recents, hidden, &self.store) {
-            None => {}
-            Some(games) if games.is_empty() => self.top_shelf.clear(),
-            Some(games) => self.top_shelf.show(games),
+        let games = last_played(&hosts.list, recents, hidden, &self.store);
+        if games.is_empty() {
+            self.top_shelf.clear();
+        } else {
+            self.top_shelf.show(games);
         }
     }
 

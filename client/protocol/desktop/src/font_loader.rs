@@ -269,11 +269,24 @@ mod faces {
 
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
 fn load(&name: &Face) -> Option<FontData> {
-    use skrifa::{MetadataProvider, string::StringId};
     let font = core_text::font::new_from_name(name, 14.0).ok()?;
     if font.postscript_name() != name {
         return None;
     }
+    // iOS 18's PingFang has only Apple's `hvgl` outlines: its 60 MB file is of no use to egui.
+    let readable = [*b"glyf", *b"CFF ", *b"CFF2"]
+        .into_iter()
+        .any(|tag| font.has_table(u32::from_be_bytes(tag)));
+    readable
+        .then(|| load_file(&font, name))
+        .flatten()
+        .or_else(|| load_outlines(&font))
+}
+
+/// The face called `name` in `font`'s own file.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+fn load_file(font: &core_text::font::CTFont, name: &str) -> Option<FontData> {
+    use skrifa::{MetadataProvider, string::StringId};
     let bytes = std::fs::read(font.url()?.to_path()?).ok()?;
     let index = skrifa::raw::FileRef::new(&bytes)
         .ok()?
@@ -285,6 +298,66 @@ fn load(&name: &Face) -> Option<FontData> {
             })
         })?;
     face_data(bytes, index.try_into().ok()?)
+}
+
+/// `font` rebuilt from the outlines CoreText draws, for a file egui cannot read. Leaves out the
+/// rare Han of Extension A and everything past U+FFFF, which would only make it slower to load.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+fn load_outlines(font: &core_text::font::CTFont) -> Option<FontData> {
+    use crate::outline_font::{Outline, OutlineFont};
+    use core_graphics::{
+        geometry::{CG_AFFINE_TRANSFORM_IDENTITY, CGSize},
+        path::CGPathElementType,
+    };
+    // At this size a point is one font unit.
+    let em = font.units_per_em();
+    let font = font.clone_with_font_size(f64::from(em));
+    let mut built = OutlineFont::new(
+        u16::try_from(em).ok()?,
+        font.ascent().round() as i16,
+        -font.descent().round() as i16,
+        font.leading().round() as i16,
+    );
+    let units: Vec<u16> = (0x20..0x3400)
+        .chain(0x4E00..0xA000)
+        .chain(0xF900..0xFFF0)
+        .collect();
+    let count = isize::try_from(units.len()).ok()?;
+    let mut glyphs = vec![0u16; units.len()];
+    let mut advances = vec![CGSize::new(0.0, 0.0); units.len()];
+    // SAFETY: each array holds `count` items. The first call answers false when some characters
+    // have no glyph and leaves 0 for those.
+    unsafe {
+        font.get_glyphs_for_characters(units.as_ptr(), glyphs.as_mut_ptr(), count);
+        font.get_advances_for_glyphs(
+            core_text::font_descriptor::kCTFontOrientationHorizontal,
+            glyphs.as_ptr(),
+            advances.as_mut_ptr(),
+            count,
+        );
+    }
+    for ((unit, glyph), advance) in units.into_iter().zip(glyphs).zip(advances) {
+        let Some(c) = char::from_u32(unit.into()).filter(|_| glyph != 0) else {
+            continue;
+        };
+        let outline = std::cell::RefCell::new(Outline::default());
+        // A space has no path.
+        if let Ok(path) = font.create_path_for_glyph(glyph, &CG_AFFINE_TRANSFORM_IDENTITY) {
+            path.apply(&|element| {
+                let p = |i: usize| (element.points()[i].x, element.points()[i].y);
+                let mut outline = outline.borrow_mut();
+                match element.element_type {
+                    CGPathElementType::MoveToPoint => outline.move_to(p(0)),
+                    CGPathElementType::AddLineToPoint => outline.line_to(p(0)),
+                    CGPathElementType::AddQuadCurveToPoint => outline.quad_to(p(0), p(1)),
+                    CGPathElementType::AddCurveToPoint => outline.cubic_to(p(0), p(1), p(2)),
+                    CGPathElementType::CloseSubpath => {}
+                }
+            });
+        }
+        built.add(c, advance.width.round() as u16, outline.into_inner());
+    }
+    face_data(built.build()?, 0)
 }
 
 /// Noto ships in most distributions (fonts-noto-core, fonts-noto-cjk); DejaVu is the older default.

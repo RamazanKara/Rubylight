@@ -269,18 +269,56 @@ mod faces {
 
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
 fn load(&name: &Face) -> Option<FontData> {
-    let font = core_text::font::new_from_name(name, 14.0).ok()?;
-    if font.postscript_name() != name {
-        return None;
-    }
-    // iOS 18's PingFang has only Apple's `hvgl` outlines: its 60 MB file is of no use to egui.
-    let readable = [*b"glyf", *b"CFF ", *b"CFF2"]
-        .into_iter()
-        .any(|tag| font.has_table(u32::from_be_bytes(tag)));
-    readable
+    let font = named(name)?;
+    // Without Extension A's rare Han and everything past U+FFFF, which would only take longer.
+    let units = || (0x20..0x3400).chain(0x4E00..0xA000).chain(0xF900..0xFFF0);
+    has_outlines(&font)
         .then(|| load_file(&font, name))
         .flatten()
-        .or_else(|| load_outlines(&font))
+        .or_else(|| load_outlines(&font, units().collect()))
+}
+
+/// The faces for `lang` with only the letters of its own texts, when the whole ones would come
+/// from [`load_outlines`]: about a thousand characters instead of 22,000, so they are there for
+/// the first frame.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+pub fn first_letters(lang: Lang) -> Option<SystemFonts> {
+    let fallback = fallback(lang)?;
+    let font = fallback.regular.iter().find_map(|name| named(name))?;
+    if has_outlines(&font) {
+        return None;
+    }
+    let units: std::collections::BTreeSet<u16> = lang
+        .texts()
+        .chain([lang.name()])
+        .flat_map(str::encode_utf16)
+        .filter(|unit| *unit >= 0x20)
+        .collect();
+    let units: Vec<u16> = units.into_iter().collect();
+    let semibold = fallback.semibold.iter().find_map(|name| named(name));
+    Some(SystemFonts {
+        ahead: fallback.ahead,
+        semibold: semibold.and_then(|font| load_outlines(&font, units.clone())),
+        regular: load_outlines(&font, units),
+        emoji: None,
+    })
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+fn named(name: &str) -> Option<core_text::font::CTFont> {
+    // CoreText answers an unknown name with some other font.
+    core_text::font::new_from_name(name, 14.0)
+        .ok()
+        .filter(|font| font.postscript_name() == name)
+}
+
+/// Whether `font` has outlines egui reads. iOS 18's PingFang has only Apple's `hvgl` ones: its
+/// 60 MB file is of no use.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+fn has_outlines(font: &core_text::font::CTFont) -> bool {
+    [*b"glyf", *b"CFF ", *b"CFF2"]
+        .into_iter()
+        .any(|tag| font.has_table(u32::from_be_bytes(tag)))
 }
 
 /// The face called `name` in `font`'s own file.
@@ -300,10 +338,10 @@ fn load_file(font: &core_text::font::CTFont, name: &str) -> Option<FontData> {
     face_data(bytes, index.try_into().ok()?)
 }
 
-/// `font` rebuilt from the outlines CoreText draws, for a file egui cannot read. Leaves out the
-/// rare Han of Extension A and everything past U+FFFF, which would only make it slower to load.
+/// `font` rebuilt from the outlines CoreText draws, for a file egui cannot read. `units` are the
+/// characters it gets, in ascending order; surrogates are skipped.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
-fn load_outlines(font: &core_text::font::CTFont) -> Option<FontData> {
+fn load_outlines(font: &core_text::font::CTFont, units: Vec<u16>) -> Option<FontData> {
     use crate::outline_font::{Outline, OutlineFont};
     use core_graphics::{
         geometry::{CG_AFFINE_TRANSFORM_IDENTITY, CGSize},
@@ -318,10 +356,6 @@ fn load_outlines(font: &core_text::font::CTFont) -> Option<FontData> {
         -font.descent().round() as i16,
         font.leading().round() as i16,
     );
-    let units: Vec<u16> = (0x20..0x3400)
-        .chain(0x4E00..0xA000)
-        .chain(0xF900..0xFFF0)
-        .collect();
     let count = isize::try_from(units.len()).ok()?;
     let mut glyphs = vec![0u16; units.len()];
     let mut advances = vec![CGSize::new(0.0, 0.0); units.len()];

@@ -61,8 +61,8 @@ impl Drop for Folder {
 #[test]
 fn the_last_played_games_that_are_not_hidden_show() {
     let folder = Folder::new("hidden");
-    let hosts = pc("pc", Some(&[1, 2, 3, 4, 5, 6])).ui_view();
-    let recents: Vec<_> = (1..=6)
+    let hosts = pc("pc", Some(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])).ui_view();
+    let recents: Vec<_> = (1..=12)
         .map(|app| played("pc", app, 100 - u64::from(app)))
         .collect();
     let shown = |hidden: &[Favourite]| -> Vec<String> {
@@ -79,10 +79,13 @@ fn the_last_played_games_that_are_not_hidden_show() {
         app_id,
         title: format!("Game {app_id}"),
     };
-    assert_eq!(shown(&[]), games(&[1, 2, 3, 4, 5]));
-    assert_eq!(shown(&[hide(1)]), games(&[2, 3, 4, 5, 6]));
-    let all: Vec<_> = (1..=6).map(hide).collect();
-    assert_eq!(shown(&all[..4]), games(&[5, 6]));
+    assert_eq!(shown(&[]), games(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]));
+    assert_eq!(
+        shown(&[hide(1)]),
+        games(&[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+    );
+    let all: Vec<_> = (1..=12).map(hide).collect();
+    assert_eq!(shown(&all[..10]), games(&[11, 12]));
     assert!(shown(&all).is_empty());
 }
 

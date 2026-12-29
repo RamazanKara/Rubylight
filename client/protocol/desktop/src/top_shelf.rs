@@ -22,9 +22,6 @@ use crate::{console, ios_bridge, pictures, play_link};
 /// How often the launcher looks for a change. The start of a stream does not wait for it.
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 
-/// How many games the shelf shows at most.
-const SHOWN: usize = 5;
-
 /// What the shelf holds, as far as this run told it.
 #[derive(Default)]
 pub struct TopShelf {
@@ -158,7 +155,7 @@ fn tile(title: &str) -> Option<Vec<u8>> {
     Some(out.into_inner())
 }
 
-/// The games played last, the latest first. Those of a PC without a list here are left out: their
+/// The games played last, the latest first, as many as Nightjar keeps. Those of a PC without a list here are left out: their
 /// pages could not open, and whether one is hidden is not known.
 fn last_played(
     hosts: &[Host],
@@ -174,7 +171,6 @@ fn last_played(
             let host = hosts.iter().find(|host| host.id == game.host)?;
             Game::of(host, game, store)
         })
-        .take(SHOWN)
         .collect()
 }
 

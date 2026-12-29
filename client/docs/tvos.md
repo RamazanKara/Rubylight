@@ -82,7 +82,7 @@ The `aarch64-apple-tvos` target has no prebuilt standard library. The packager u
 
 ## Top Shelf
 
-Select Nightjar in the top row of the Home Screen to see up to five recently played games. Selecting a game opens its page. Press Play in Nightjar to start streaming. Games without a cover use a colored tile. The PC’s desktop and Steam Big Picture are left out.
+Select Nightjar in the top row of the Home Screen to see up to 12 recently played games. Selecting a game opens its page. Press Play in Nightjar to start streaming. Games without a cover use a colored tile. The PC’s desktop and Steam Big Picture are left out.
 
 Everyone who uses the Apple TV can see these titles and images. Sharing is on by default, including on the first upgrade from versions without this setting. To turn it off, go to **Settings › App › Show games outside Nightjar**. Hidden games are excluded and a PIN lock disables sharing.
 

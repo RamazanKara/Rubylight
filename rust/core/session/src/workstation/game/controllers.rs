@@ -74,6 +74,33 @@ impl Exposure {
         }
     }
 
+    /// The check for a game that reads its pad through Rubylight's own
+    /// XInput library ([`PadReader::OwnLibrary`]). That library opens no
+    /// device but the pads our driver keeps to `session`, so every other
+    /// controller the session can see is none of the game's XInput players:
+    /// only the session's own pad has to be there, alone. `own` is what each
+    /// pad of ours that answered from inside `session` said.
+    pub fn with_own_reader(session: u32, own: impl IntoIterator<Item = Owner>) -> Self {
+        if matches!(session, 0 | u32::MAX) {
+            return Self::Unknown;
+        }
+        let mut pads = 0;
+        for owner in own {
+            match owner {
+                Owner::Session(id) if id == session => pads += 1,
+                // The driver let us in and names somebody else's session.
+                Owner::Session(_) => return Self::OtherSession,
+                Owner::Hidden | Owner::Foreign => {}
+            }
+        }
+        match pads {
+            1 => Self::SessionScoped,
+            // The pad is gone, or not there yet.
+            0 => Self::Changed,
+            _ => Self::UnmappedXinput,
+        }
+    }
+
     /// Each entry is one visible game control collection. None means a
     /// positively missing session property. A failed query must instead
     /// discard the observation and return Unknown.
@@ -114,10 +141,66 @@ pub enum Owner {
     Foreign,
 }
 
+/// How a background game reads its pad.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PadReader {
+    /// Through Windows, which shows a game every controller of the PC. The
+    /// game's session may see no controller but its own pad.
+    #[default]
+    Windows,
+    /// Through Rubylight's own XInput library, which the owner of the PC put
+    /// beside the game. It shows the game the pads of its session and nothing
+    /// else. What the game reads past XInput is the owner's to know.
+    OwnLibrary,
+}
+
+impl PadReader {
+    /// `own_library`: the host found the library beside the game when it started it.
+    pub fn of_game(own_library: bool) -> Self {
+        if own_library {
+            Self::OwnLibrary
+        } else {
+            Self::Windows
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Exposure::{self, *};
     use super::{Owner, Refusal};
+
+    #[test]
+    fn a_game_reads_through_windows_unless_the_host_found_the_library() {
+        use super::PadReader;
+        assert_eq!(PadReader::of_game(false), PadReader::Windows);
+        assert_eq!(PadReader::of_game(true), PadReader::OwnLibrary);
+        assert_eq!(PadReader::default(), PadReader::Windows);
+    }
+
+    #[test]
+    fn a_game_with_the_library_needs_its_own_pad_and_minds_no_other() {
+        let check = |own: &[Owner]| Exposure::with_own_reader(3, own.iter().copied());
+        for others in [
+            &[][..],
+            &[Owner::Foreign],
+            &[Owner::Hidden, Owner::Foreign, Owner::Foreign],
+        ] {
+            let mut pads = others.to_vec();
+            assert_eq!(check(&pads), Changed, "{others:?}");
+            pads.push(Owner::Session(3));
+            assert_eq!(check(&pads), SessionScoped, "{others:?}");
+            assert!(!SessionScoped.blocks_launch());
+            // The library would show the game two players.
+            pads.push(Owner::Session(3));
+            assert_eq!(check(&pads), UnmappedXinput, "{others:?}");
+        }
+        assert_eq!(check(&[Owner::Session(3), Owner::Session(1)]), OtherSession);
+        for session in [0, u32::MAX] {
+            let own = [Owner::Session(session)];
+            assert_eq!(Exposure::with_own_reader(session, own), Unknown);
+        }
+    }
 
     #[test]
     fn a_private_pad_counts_only_alone_and_in_its_own_session() {

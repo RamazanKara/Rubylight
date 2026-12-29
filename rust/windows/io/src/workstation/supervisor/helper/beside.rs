@@ -34,10 +34,10 @@ struct Pins {
 }
 
 impl Pins {
-    fn new(identity: WorkerIdentity, sound: &Sound) -> Result<Self> {
+    fn new(identity: WorkerIdentity, sound: &Sound, reader: PadReader) -> Result<Self> {
         Ok(Self {
             speakers: sound.pin(&identity)?,
-            controllers: WorkerDevices::acquire(true)
+            controllers: WorkerDevices::acquire(Some(reader))
                 .map_err(|_| anyhow::anyhow!("controller routes uncertain"))?,
             displays: ChildDisplayPin::desktop(&identity)?,
             identity,
@@ -55,14 +55,14 @@ impl Pins {
 
 /// Until it has its pins, and also if it never gets them, the worker's first thread asks all of
 /// this itself.
-pub(super) fn start(worker: &PrivateWorker) -> Result<()> {
+pub(super) fn start(worker: &PrivateWorker, reader: PadReader) -> Result<()> {
     let beside = worker.beside.get_or_init(Arc::default);
     let beside = Arc::downgrade(beside);
     let (identity, sound) = (worker.identity.clone(), worker.sound.clone());
     std::thread::Builder::new()
         .name("game-checks".into())
         .spawn(move || {
-            let pins = match Pins::new(identity, &sound) {
+            let pins = match Pins::new(identity, &sound, reader) {
                 Ok(pins) => pins,
                 Err(error) => {
                     tracing::warn!(

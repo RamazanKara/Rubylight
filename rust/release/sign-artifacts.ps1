@@ -15,7 +15,8 @@ $binaries = @(
     'butterpollo-setup.exe', 'butterpollo-performance.exe',
     'butterpollo-protocol-performance.exe', 'butterpollo-video-packet-performance.exe',
     'rubylight-mcp.exe',
-    'vulkan-layer/butterpollo_vulkan_layer.dll'
+    'vulkan-layer/butterpollo_vulkan_layer.dll',
+    'own-pad/xinput1_4.dll', 'own-pad/xinput1_3.dll', 'own-pad/xinput9_1_0.dll'
 )
 # The private network libraries, built from source by RUBYLIGHT_NETWORK_SDKS (rust/build.ps1).
 # They carry no version information. Each one's notice names the file's SHA-256.

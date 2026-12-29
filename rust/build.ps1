@@ -337,7 +337,7 @@ try {
     # Build all shipped host, installer, Vulkan layer and diagnostic probe targets in one
     # invocation so workspace features unify once (skipping LTO-linking 48 internal dev probes).
     $buildArgs = @('build',
-        '-p', 'butterpollo', '-p', 'butterpollo-setup', '-p', 'butterpollo-vulkan-layer', '-p', 'butterpollo-probes', '-p', 'rubylight-mcp',
+        '-p', 'butterpollo', '-p', 'butterpollo-setup', '-p', 'butterpollo-vulkan-layer', '-p', 'butterpollo-own-pad-xinput', '-p', 'butterpollo-own-pad-xinput-9', '-p', 'butterpollo-probes', '-p', 'rubylight-mcp',
         '--lib',
         '--bin', 'butterpollo',
         '--bin', 'butterpollo-start',
@@ -402,6 +402,14 @@ try {
         New-Item -ItemType Directory -Path "$distribution\vulkan-layer" -Force | Out-Null
         Copy-Item -LiteralPath (Join-Path $output 'butterpollo_vulkan_layer.dll') -Destination "$distribution\vulkan-layer"
         Copy-Item -LiteralPath (Join-Path $repo 'rust\vulkan-layer\VkLayer_butterpollo_hdr.json') -Destination "$distribution\vulkan-layer"
+        # Rubylight's own XInput library, under each name a game loads XInput by. The owner of
+        # the PC copies all three beside a background game (docs/workstation-mode.md).
+        New-Item -ItemType Directory -Path "$distribution\own-pad" -Force | Out-Null
+        foreach ($name in 'xinput1_4.dll', 'xinput1_3.dll') {
+            Copy-Item -LiteralPath (Join-Path $output 'butterpollo_own_pad_xinput.dll') -Destination "$distribution\own-pad\$name"
+        }
+        # Windows' xinput9_1_0.dll numbers its functions differently, so that name is a build of its own.
+        Copy-Item -LiteralPath (Join-Path $output 'butterpollo_own_pad_xinput_9.dll') -Destination "$distribution\own-pad\xinput9_1_0.dll"
         Get-ChildItem -LiteralPath (Join-Path $repo 'rust\assets\package') -File | Where-Object { $_.Extension -in '.png','.ico' } | Copy-Item -Destination "$distribution\assets"
         Copy-Item -LiteralPath (Join-Path $repo 'rust\assets\package\remote-session') -Destination "$distribution\assets\remote-session" -Recurse -Force
         # The web console, built in a copy: node_modules made by a WSL checkout

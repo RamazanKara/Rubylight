@@ -13,7 +13,7 @@ use crate::process::lifetime;
 use crate::workstation::{
     Readback,
     clipboard::{ClipboardPrivacyWatch, ClipboardRefusal},
-    controllers::WorkerDevices,
+    controllers::{PadReader, WorkerDevices},
     desktop::{SignIn, child_desktop},
     identity::{ApprovedExecutable, WorkerIdentity, WorkerPeer},
     readback_due,
@@ -252,6 +252,8 @@ const LAST_ANSWER: Duration = Duration::from_millis(250);
 struct WindowsVideo<F: WindowFactory> {
     /// The one game of a background game's worker, and whether it is set up.
     game: Option<(u32, bool)>,
+    /// How that game reads its pad.
+    reader: PadReader,
     /// What this worker knows about the controllers it can see. Whoever asks first looks, and
     /// everybody after that shares the look: a second one could disagree with it.
     devices: Option<Rc<WorkerDevices>>,
@@ -266,7 +268,7 @@ impl<F: WindowFactory> WindowsVideo<F> {
         if let Some(devices) = &self.devices {
             return Ok(devices.clone());
         }
-        let devices = WorkerDevices::acquire(self.game.is_some())
+        let devices = WorkerDevices::acquire(self.game.map(|_| self.reader))
             .map_err(|exposure| exposure.reason().into_error())?;
         Ok(self.devices.insert(Rc::new(devices)).clone())
     }
@@ -403,6 +405,7 @@ fn attend<F: WindowFactory>(pipe: &Pipe, args: HelperArgs, mut factory: F) -> Re
         display,
         microphone,
         game,
+        own_pad_library,
     } = loop {
         // Setup fields are bounded and still authenticated by the private
         // control pipe before any role-specific request is served.
@@ -479,6 +482,7 @@ fn attend<F: WindowFactory>(pipe: &Pipe, args: HelperArgs, mut factory: F) -> Re
     );
     let mut video = WindowsVideo {
         game: game.map(|game| (game, false)),
+        reader: PadReader::of_game(own_pad_library),
         devices: None,
         host: args.host,
         factory,

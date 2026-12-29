@@ -20,7 +20,7 @@ Team members use multi-factor authentication for GitHub. Anyone who can push a r
 
 Only files built from this repository's source code by its GitHub Actions workflow ([rust-windows.yml](../.github/workflows/rust-windows.yml)) are signed:
 
-- Rubylight's executables and DLLs: the host, its service and start programs, setup (also installed as `uninstall.exe`), the diagnostic probes and the Vulkan HDR layer.
+- Rubylight's executables and DLLs: the host, its service and start programs, setup (also installed as `uninstall.exe`), the diagnostic probes, the Vulkan HDR layer and Rubylight's XInput library for a background game's own controller (`own-pad\xinput1_4.dll`, `xinput1_3.dll` and `xinput9_1_0.dll`, which have the names of Windows' libraries because a game loads them by those names).
 - The installer that carries them, `rubylight-setup-<version>.exe`.
 - Rubylight's own virtual display and virtual gamepad drivers: their DLLs and catalogs;
 - the two private network libraries, `rltsnet.dll` (Rubylight's interface to Tailscale's tsnet) and `libzt-shared.dll` (ZeroTier Sockets with Rubylight's changes), built from pinned source with the package.

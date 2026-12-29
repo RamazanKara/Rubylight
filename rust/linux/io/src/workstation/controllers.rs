@@ -21,6 +21,16 @@ impl WorkerDevices {
         watch.recheck()?;
         Ok(watch)
     }
+    /// The same for a game that reads its pad through Rubylight's own XInput library.
+    #[cfg(any(test, feature = "test-devices"))]
+    pub fn with_library_pads(
+        session: u32,
+        pads: impl Fn() -> Vec<butterpollo_session::workstation::game::controllers::Owner> + 'static,
+    ) -> Result<Self, Exposure> {
+        let watch = Self(Box::new(move || Exposure::with_own_reader(session, pads())));
+        watch.recheck()?;
+        Ok(watch)
+    }
     pub fn unchanged(&self) -> bool {
         self.recheck().is_ok()
     }

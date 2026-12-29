@@ -3,8 +3,16 @@
 //! Windows restores the same device list before the worker polls again. Mice,
 //! keyboards and other HID devices may come and go, as the inventory never
 //! listed them.
+//!
+//! A game that reads its pad through Rubylight's own XInput library is shown
+//! no other controller by that library. Its watch therefore hears only of
+//! the game's own pad: that one must not go or come again. A second pad for
+//! its session, which only the host could plug in, is found by the next look.
 
-use super::{Exposure, Snapshot, kind::may_be_controller, sample_with_pads, stable};
+use super::{
+    Exposure, PadReader, Snapshot, kind::may_be_controller, sample_own_pads, sample_with_pads,
+    stable,
+};
 use crate::{input::XUSB, workstation::refusal::Number};
 use anyhow::anyhow;
 #[cfg(any(test, feature = "test-devices"))]
@@ -14,7 +22,7 @@ use std::{
     ffi::c_void,
     mem::offset_of,
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, OnceLock, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -42,7 +50,9 @@ const NEXT_LOOK: Duration = Duration::from_millis(10);
 /// Negative evidence only. A quiet watch cannot establish a private input
 /// route, cover every XInput implementation or authorize controller input.
 pub struct ControllerWatch {
-    listener: Listener,
+    told: Arc<Told>,
+    /// No listener for a game with the library: no HID device is one of its players.
+    _listener: Option<Listener>,
     /// An XInput device brings no HID notification of its own.
     _pads: Listener,
     baseline: Snapshot,
@@ -55,13 +65,28 @@ impl ControllerWatch {
     /// For the session of a game with a private pad. It has to be the only
     /// controller there. XInput may still be numbering it.
     pub fn with_private_pad() -> Result<Self, Exposure> {
-        Self::reading(NUMBERED_WITHIN, || Box::new(sample_with_pads))
+        Self::reading(PadReader::Windows, NUMBERED_WITHIN, || {
+            Box::new(sample_with_pads)
+        })
     }
 
-    fn reading(numbered_within: Duration, read: impl Fn() -> Read) -> Result<Self, Exposure> {
+    /// For the session of a game that reads its pad through Rubylight's own
+    /// XInput library. Its own pad has to be there, alone. The driver may
+    /// still be starting it.
+    pub fn with_own_reader() -> Result<Self, Exposure> {
+        Self::reading(PadReader::OwnLibrary, NUMBERED_WITHIN, || {
+            Box::new(sample_own_pads)
+        })
+    }
+
+    fn reading(
+        reader: PadReader,
+        numbered_within: Duration,
+        read: impl Fn() -> Read,
+    ) -> Result<Self, Exposure> {
         let until = Instant::now() + numbered_within;
         loop {
-            match Self::begin(read()) {
+            match Self::begin(reader, read()) {
                 Err(Exposure::Changed | Exposure::Unknown) if Instant::now() < until => {
                     std::thread::sleep(Duration::from_millis(20));
                 }
@@ -70,17 +95,24 @@ impl ControllerWatch {
         }
     }
 
-    fn begin(read: Read) -> Result<Self, Exposure> {
-        let told = Arc::default();
-        let listener = Listener::register(&told, GUID_DEVINTERFACE_HID)?;
+    fn begin(reader: PadReader, read: Read) -> Result<Self, Exposure> {
+        let told = Arc::new(Told::of(reader));
+        let listener = match reader {
+            PadReader::Windows => Some(Listener::register(&told, GUID_DEVINTERFACE_HID)?),
+            PadReader::OwnLibrary => None,
+        };
         let pads = Listener::register(&told, XUSB)?;
         let baseline = stable(&read, &read)?;
         let exposure = baseline.exposure();
         if exposure.blocks_launch() {
             return Err(exposure);
         }
+        if let (Some(own), Some(name)) = (&told.own, baseline.own_pad()) {
+            let _ = own.set(name.to_vec());
+        }
         let watch = Self {
-            listener,
+            told,
+            _listener: listener,
             _pads: pads,
             baseline,
             read,
@@ -93,12 +125,12 @@ impl ControllerWatch {
 
     /// Cheap enough to check on either side of every packet and picture.
     pub fn unchanged(&self) -> bool {
-        self.listener.told.change() == 0
+        self.told.change() == 0
     }
 
     /// Re-enumerate only at launch, selection and capture boundaries.
     pub fn recheck(&self) -> Result<(), Exposure> {
-        verify(&self.listener.told, &self.baseline, || {
+        verify(&self.told, &self.baseline, || {
             stable(&self.read, &self.read)
         })
     }
@@ -111,8 +143,13 @@ impl ControllerWatch {
 pub struct WorkerDevices(Option<ControllerWatch>);
 
 impl WorkerDevices {
-    pub fn acquire(game: bool) -> Result<Self, Exposure> {
-        Self::watched(game, ControllerWatch::with_private_pad)
+    /// `game` is how the worker's game reads its pad. Work has no game.
+    pub fn acquire(game: Option<PadReader>) -> Result<Self, Exposure> {
+        match game {
+            None => Ok(Self(None)),
+            Some(PadReader::Windows) => Self::watched(true, ControllerWatch::with_private_pad),
+            Some(PadReader::OwnLibrary) => Self::watched(true, ControllerWatch::with_own_reader),
+        }
     }
 
     fn watched(
@@ -137,10 +174,32 @@ impl WorkerDevices {
                 slots: (1u8 << players) - 1,
                 collections: Default::default(),
                 pads: Some((0u16..).map(|n| vec![n]).zip(pads).collect()),
+                reader: PadReader::Windows,
             })
         };
         Self::watched(true, || {
-            ControllerWatch::reading(Duration::ZERO, || Box::new(snapshot.clone()))
+            ControllerWatch::reading(PadReader::Windows, Duration::ZERO, || {
+                Box::new(snapshot.clone())
+            })
+        })
+    }
+
+    /// The same for a game that reads its pad through Rubylight's own XInput library.
+    #[cfg(any(test, feature = "test-devices"))]
+    pub fn with_library_pads(
+        session: u32,
+        pads: impl Fn() -> Vec<Owner> + Clone + 'static,
+    ) -> Result<Self, Exposure> {
+        let snapshot = move || {
+            let named = (0u16..)
+                .map(|n| vec![n, 0])
+                .zip(pads().into_iter().map(Some));
+            super::own_pads(session, named)
+        };
+        Self::watched(true, || {
+            ControllerWatch::reading(PadReader::OwnLibrary, Duration::ZERO, || {
+                Box::new(snapshot.clone())
+            })
         })
     }
 
@@ -151,10 +210,7 @@ impl WorkerDevices {
 
     /// Like `unchanged`, but the refusal says what came or went first.
     pub fn check(&self) -> anyhow::Result<()> {
-        let change = self
-            .0
-            .as_ref()
-            .map_or(0, |watch| watch.listener.told.change());
+        let change = self.0.as_ref().map_or(0, |watch| watch.told.change());
         if change == 0 {
             return Ok(());
         }
@@ -215,24 +271,38 @@ struct Told {
     /// be asked in the callback.
     named: Mutex<Vec<(u64, Vec<u16>)>>,
     may_be_controller: fn(&[u16]) -> bool,
+    /// For a game that reads through Rubylight's own XInput library: the name
+    /// of its pad, once the first look has found it. No other device is one
+    /// of its players. `None` for every other game.
+    own: Option<OnceLock<Vec<u16>>>,
 }
 
 impl Default for Told {
     fn default() -> Self {
-        Self {
-            changed: AtomicU64::default(),
-            named: Mutex::default(),
-            may_be_controller,
-        }
+        Self::of(PadReader::Windows)
     }
 }
 
 impl Told {
+    fn of(reader: PadReader) -> Self {
+        Self {
+            changed: AtomicU64::default(),
+            named: Mutex::default(),
+            may_be_controller,
+            own: (reader == PadReader::OwnLibrary).then(OnceLock::new),
+        }
+    }
+
     /// The first change of a controller, zero for none.
     fn change(&self) -> u64 {
         let named = std::mem::take(&mut *self.named.lock().unwrap_or_else(PoisonError::into_inner));
         for (change, name) in named {
-            if (self.may_be_controller)(&name) {
+            let concerns = match &self.own {
+                None => (self.may_be_controller)(&name),
+                // Until the first look has named the game's pad, any could be it.
+                Some(own) => own.get().is_none_or(|own| same_name(own, &name)),
+            };
+            if concerns {
                 self.note(change);
             }
         }
@@ -245,6 +315,13 @@ impl Told {
             .changed
             .compare_exchange(0, change, Ordering::AcqRel, Ordering::Acquire);
     }
+}
+
+/// Whether two terminated device names are the same. Windows doesn't promise
+/// the case of a name.
+fn same_name(a: &[u16], b: &[u16]) -> bool {
+    let lower = |unit: &u16| u8::try_from(*unit).map_or(*unit, |c| c.to_ascii_lowercase().into());
+    a.len() == b.len() && a.iter().map(lower).eq(b.iter().map(lower))
 }
 
 /// Vendor and product in a device interface's name, such as `VID_045E&PID_028E`
@@ -348,7 +425,8 @@ unsafe extern "system" fn notify(
     };
     let unnamed = if class == XUSB { 2 } else { 1 };
     let change = what | u64::from(model(name.iter().copied()).unwrap_or(unnamed));
-    if class == XUSB {
+    // A game with the library hears of XInput devices by name: only its own pad counts.
+    if class == XUSB && told.own.is_none() {
         told.note(change);
         return 0;
     }
@@ -544,16 +622,18 @@ mod tests {
         );
 
         let game = WorkerDevices::watched(true, || {
+            let told = Arc::<Told>::default();
             Ok(ControllerWatch {
-                listener: Listener::register(&Arc::default(), GUID_DEVINTERFACE_HID)?,
-                _pads: Listener::register(&Arc::default(), XUSB)?,
+                told: told.clone(),
+                _listener: Some(Listener::register(&told, GUID_DEVINTERFACE_HID)?),
+                _pads: Listener::register(&told, XUSB)?,
                 baseline: sample_device(),
                 read: Box::new(|| Some(sample_device())),
             })
         })
         .ok()
         .unwrap();
-        let told = &game.0.as_ref().unwrap().listener.told;
+        let told = &game.0.as_ref().unwrap().told;
         signal(told, CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL);
         assert!(!game.unchanged());
         assert_eq!(game.recheck(), Err(Exposure::Changed));
@@ -566,6 +646,87 @@ mod tests {
         );
         assert_eq!(crate::workstation::refusal::status(&error), Some(1));
         assert!(work.check().is_ok());
+    }
+
+    #[test]
+    fn a_game_with_the_library_hears_only_of_its_own_pad() {
+        const COMES: CM_NOTIFY_ACTION = CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL;
+        const GOES: CM_NOTIFY_ACTION = CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL;
+        const OWN: &str = r"\\?\SWD#RubylightXInput#Pad0#{ec87f1e3-c13b-4100-b5f7-8b84d54260cb}";
+        const OTHERS: [&str; 2] = [
+            r"\\?\SWD#RubylightXInput#Pad1#{ec87f1e3-c13b-4100-b5f7-8b84d54260cb}",
+            r"\\?\HID#VID_045E&PID_028E&IG_00#7&1a2b3c#{ec87f1e3-c13b-4100-b5f7-8b84d54260cb}",
+        ];
+        // Until the first look has named the game's pad, any XInput device may be it.
+        let unnamed = Told::of(PadReader::OwnLibrary);
+        event(&unnamed, COMES, XUSB, OTHERS[0]);
+        assert_eq!(unnamed.change(), CAME | 2);
+
+        let named = || {
+            let told = Told::of(PadReader::OwnLibrary);
+            let own = told.own.as_ref().unwrap();
+            own.set(crate::text::to_wide(OWN)).unwrap();
+            told
+        };
+        // A pad of another stream and a controller at the PC come and go beside the game.
+        let told = named();
+        for other in OTHERS {
+            event(&told, COMES, XUSB, other);
+            event(&told, GOES, XUSB, other);
+            assert_eq!(told.change(), 0, "{other}");
+        }
+        assert_eq!(
+            verify(&told, &sample_device(), || Ok(sample_device())),
+            Ok(())
+        );
+        // Its own pad may neither go nor come again. Windows may spell the name another way.
+        event(&told, GOES, XUSB, &OWN.to_ascii_uppercase());
+        assert_eq!(told.change(), GONE | 2);
+        let again = named();
+        event(&again, COMES, XUSB, OWN);
+        assert_eq!(again.change(), CAME | 2);
+        // An event without a name could be about it.
+        let nameless = named();
+        signal(&nameless, GOES);
+        assert_eq!(nameless.change(), GONE | 1);
+    }
+
+    #[test]
+    fn a_game_with_the_library_stays_beside_controllers_and_ends_without_its_pad() {
+        use std::{cell::RefCell, rc::Rc};
+        let pc = Rc::new(RefCell::new(vec![Owner::Foreign]));
+        let pads = {
+            let pc = pc.clone();
+            move || pc.borrow().clone()
+        };
+        // Without its own pad the game does not start.
+        assert_eq!(
+            WorkerDevices::with_library_pads(3, pads.clone()).err(),
+            Some(Exposure::Changed)
+        );
+        pc.borrow_mut().push(Owner::Session(3));
+        let game = WorkerDevices::with_library_pads(3, pads).ok().unwrap();
+        for other in [Owner::Foreign, Owner::Hidden] {
+            pc.borrow_mut().push(other);
+            assert_eq!(game.recheck(), Ok(()));
+            assert!(game.unchanged());
+        }
+        pc.borrow_mut().truncate(2);
+        assert_eq!(game.recheck(), Ok(()));
+        // A second pad of its own would be a second player, and its pad may not go.
+        pc.borrow_mut().push(Owner::Session(3));
+        assert_eq!(game.recheck(), Err(Exposure::Changed));
+        assert!(!game.unchanged());
+        let game = {
+            pc.borrow_mut().truncate(2);
+            let pc = pc.clone();
+            WorkerDevices::with_library_pads(3, move || pc.borrow().clone())
+        }
+        .ok()
+        .unwrap();
+        pc.borrow_mut().pop();
+        assert_eq!(game.recheck(), Err(Exposure::Changed));
+        assert!(game.check().is_err());
     }
 
     #[test]

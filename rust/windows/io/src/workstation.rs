@@ -25,6 +25,7 @@ pub mod credential_guard;
 pub mod desktop;
 pub mod identity;
 pub mod microphone;
+mod own_pad_library;
 pub mod rdp;
 pub mod refusal;
 pub mod session_rate;

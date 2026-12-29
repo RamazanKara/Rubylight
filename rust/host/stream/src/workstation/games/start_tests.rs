@@ -108,13 +108,20 @@ struct Worker {
     up: Rc<RefCell<Option<Up>>>,
     windows: Rc<Windows>,
     started: Rc<Cell<bool>>,
+    /// The game has Rubylight's own XInput library beside it.
+    library: Rc<Cell<bool>>,
 }
 
 impl Worker {
     fn start(&self) -> Result<(), RefusalReason> {
         let seen = self.seen.clone();
-        let devices = WorkerDevices::with_pads(SESSION, move || seen.pc().controllers.clone())
-            .map_err(|exposure| exposure.reason())?;
+        let pads = move || seen.pc().controllers.clone();
+        let devices = if self.library.get() {
+            WorkerDevices::with_library_pads(SESSION, pads)
+        } else {
+            WorkerDevices::with_pads(SESSION, pads)
+        }
+        .map_err(|exposure| exposure.reason())?;
         let devices = Rc::new(devices);
         let windows = self.windows.clone();
         let route = Route::new(APP, devices.clone(), Box::new(move || windows.check()))
@@ -238,6 +245,24 @@ fn a_controller_that_arrives_later_silences_the_game() {
     assert!(Playback::new(worker.route()).is_err());
     plays.tick();
     assert!(!worker.started.get() && !plays.busy());
+}
+
+#[test]
+fn a_game_with_the_library_starts_and_stays_beside_a_controller_at_the_pc() {
+    let (worker, mut plays) = pc(&[Owner::Foreign]);
+    worker.library.set(true);
+    launch(&mut plays).unwrap();
+    plays.attach("one").unwrap();
+    // Somebody plugs in a second one, and a stream at the PC brings a pad of its own.
+    worker.seen.pc().controllers.push(Owner::Foreign);
+    worker.seen.pc().controllers.push(Owner::Hidden);
+    assert!(worker.holds());
+    plays.tick();
+    assert!(worker.started.get() && plays.busy());
+    // The game's own pad still has to stay.
+    let own = Owner::Session(SESSION);
+    worker.seen.pc().controllers.retain(|owner| *owner != own);
+    assert!(!worker.holds());
 }
 
 /// A picture and its sound make a dozen checks. Asking Windows in full each time took longer than

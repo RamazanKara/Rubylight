@@ -39,6 +39,9 @@
       <include path="butterpollo-video-packet-performance.exe" />
       <include path="rubylight-mcp.exe" />
       <include path="vulkan-layer/butterpollo_vulkan_layer.dll" />
+      <include path="own-pad/xinput1_4.dll" />
+      <include path="own-pad/xinput1_3.dll" />
+      <include path="own-pad/xinput9_1_0.dll" />
       <!--
         Rubylight's display and virtual gamepad driver DLLs, once the package
         carries the drivers. Signed here before their catalogs (see driver.xml).

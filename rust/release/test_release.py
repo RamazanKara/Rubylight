@@ -113,7 +113,8 @@ class ReleaseVersions(unittest.TestCase):
                       'butterpollo-win-abi', 'butterpollo-win-graphics', 'butterpollo-win-display',
                       'butterpollo-win-io', 'butterpollo-stream', 'butterpollo-webrtc',
                       'butterpollo-web', 'butterpollo-probes', 'butterpollo-setup',
-                      'butterpollo-vulkan-layer'):
+                      'butterpollo-vulkan-layer', 'butterpollo-own-pad',
+                      'butterpollo-own-pad-xinput', 'butterpollo-own-pad-xinput-9'):
             self.assertEqual(versions.get(crate), new, crate)
         self.assertEqual(versions.get('rubylight-vdisplay-proto'), '0.1.0')
         self.assertEqual(versions.get('rubylight-vgamepad-proto'), '0.1.0')

@@ -274,11 +274,13 @@ pub fn game_launcher(
     app: u32,
     image: identity::ApprovedExecutable,
     video: (&Negotiated, &Config),
-    link: WorkerLink,
+    mut link: WorkerLink,
 ) -> Result<impl VideoLauncher<Media = WorkstationMedia, Handle: Send> + Send + 'static + use<>> {
     let mut approved =
         ApprovedApplication::new(app.into(), image.path(), &image, video.0, video.1)?;
     ensure!(link.3 == Some(app) && link.2.is_some(), "not a game's link");
+    // Its worker checks the controllers before anything else, so it hears with its setup.
+    link.7 = super::own_pad_library::beside(image.path());
     // Open from this order until the game ends. A second look could find it gone.
     approved.program.held = Some(image);
     Ok(Installed {
@@ -432,6 +434,7 @@ impl Helper {
             display,
             microphone,
             game: helper.link.3,
+            own_pad_library: helper.link.7,
         })?;
         Ok(helper)
     }

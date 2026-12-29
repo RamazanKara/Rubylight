@@ -2,7 +2,8 @@
 //! No input registration, reports, buttons or vibration, and no device is
 //! opened but Rubylight's own pads, to ask whose they are. Only a background
 //! game's worker reads its one private pad once, to prove that the pad
-//! arrives there ([`only_pad`]).
+//! arrives there ([`only_pad`]), or reads it through Rubylight's own XInput
+//! library if the game does ([`own_pad`]).
 //! Raw handles and device paths stay private to the observing worker.
 
 mod kind;
@@ -40,7 +41,7 @@ use windows::{
     core::{HRESULT, PCWSTR},
 };
 
-pub use butterpollo_session::workstation::game::controllers::Exposure;
+pub use butterpollo_session::workstation::game::controllers::{Exposure, PadReader};
 use butterpollo_session::workstation::game::{controllers::Owner, pad::State};
 
 #[derive(PartialEq, Eq)]
@@ -57,6 +58,8 @@ struct Snapshot {
     collections: BTreeMap<Vec<u16>, Collection>,
     /// Whose each XInput device is, for a session that has a private pad.
     pads: Option<BTreeMap<Vec<u16>, Owner>>,
+    /// How the game of this session reads its pad, which says what counts.
+    reader: PadReader,
 }
 
 pub fn observe() -> Exposure {
@@ -88,6 +91,17 @@ pub(super) fn only_pad() -> Option<State> {
     })
 }
 
+/// [`only_pad`] for a game that reads through Rubylight's own XInput library:
+/// what that library reads from the only pad of this session, with the code
+/// the game will run. Guide is no button of `XInputGetState`.
+pub(super) fn own_pad() -> Option<State> {
+    butterpollo_own_pad::only_pad().map(|pad| State {
+        buttons: pad.buttons & !butterpollo_own_pad::GUIDE,
+        triggers: [pad.left_trigger, pad.right_trigger],
+        sticks: [pad.left_x, pad.left_y, pad.right_x, pad.right_y],
+    })
+}
+
 fn stable(
     first: impl FnOnce() -> Option<Snapshot>,
     second: impl FnOnce() -> Option<Snapshot>,
@@ -103,9 +117,15 @@ fn stable(
 impl Snapshot {
     fn exposure(&self) -> Exposure {
         let collections = self.collections.values().map(|device| device.owner);
-        match &self.pads {
-            None => Exposure::classify(self.session, collections, self.slots != 0),
-            Some(pads) => Exposure::with_private_pad(
+        match (&self.pads, self.reader) {
+            (Some(pads), PadReader::OwnLibrary) => {
+                Exposure::with_own_reader(self.session, pads.values().copied())
+            }
+            (None, PadReader::OwnLibrary) => Exposure::Unknown,
+            (None, PadReader::Windows) => {
+                Exposure::classify(self.session, collections, self.slots != 0)
+            }
+            (Some(pads), PadReader::Windows) => Exposure::with_private_pad(
                 self.session,
                 collections,
                 pads.values().copied(),
@@ -113,6 +133,63 @@ impl Snapshot {
             ),
         }
     }
+
+    /// The name of the one pad a game with the library reads.
+    fn own_pad(&self) -> Option<&[u16]> {
+        let mut own = (self.pads.iter().flatten())
+            .filter(|(_, owner)| **owner == Owner::Session(self.session));
+        let (name, _) = own.next()?;
+        own.next().is_none().then_some(name.as_slice())
+    }
+}
+
+/// [`sample`] for the session of a game that reads its pad through Rubylight's
+/// own XInput library. Only our pads that this session may read count, and
+/// nothing else is listed or asked: the library opens no other device, so a
+/// controller at the PC is none of the game's players.
+fn sample_own_pads() -> Option<Snapshot> {
+    let session = current_session()
+        .ok()
+        .filter(|id| !matches!(*id, 0 | u32::MAX))?;
+    let interfaces = device_interfaces(&XUSB, None)?;
+    own_pads(
+        session,
+        interfaces.into_iter().map(|path| {
+            let owner = pad_owner(&path);
+            (path, owner)
+        }),
+    )
+}
+
+/// A pad of ours that gives no answer is one that is coming or going. Beside
+/// the session's own pad it is another's, which comes and goes beside the
+/// game. Without the own pad it may be that very pad: `None`, and the caller
+/// looks again instead of ending the game over one late answer.
+fn own_pads(
+    session: u32,
+    interfaces: impl Iterator<Item = (Vec<u16>, Option<Owner>)>,
+) -> Option<Snapshot> {
+    let mut silent = false;
+    let pads: BTreeMap<_, _> = interfaces
+        .filter_map(|(path, owner)| match owner {
+            Some(owner @ Owner::Session(_)) => Some((path, owner)),
+            Some(Owner::Hidden | Owner::Foreign) => None,
+            None => {
+                silent = true;
+                None
+            }
+        })
+        .collect();
+    if silent && !pads.values().any(|owner| *owner == Owner::Session(session)) {
+        return None;
+    }
+    Some(Snapshot {
+        session,
+        slots: 0,
+        collections: BTreeMap::new(),
+        pads: Some(pads),
+        reader: PadReader::OwnLibrary,
+    })
 }
 
 /// [`sample`] for the session of a game that has a pad of its own.
@@ -199,6 +276,7 @@ fn sample() -> Option<Snapshot> {
         slots,
         collections,
         pads: None,
+        reader: PadReader::Windows,
     })
 }
 
@@ -311,6 +389,7 @@ mod tests {
                 },
             )]),
             pads: None,
+            reader: PadReader::Windows,
         }
     }
 
@@ -324,7 +403,48 @@ mod tests {
                 (vec![1, 0], Owner::Session(2)),
                 (vec![2, 0], Owner::Hidden),
             ])),
+            reader: PadReader::Windows,
         }
+    }
+
+    #[test]
+    fn a_game_with_the_library_is_told_only_about_its_own_pad() {
+        let seen = |pads: &[(u16, Option<Owner>)]| {
+            own_pads(2, pads.iter().map(|(name, owner)| (vec![*name, 0], *owner)))
+        };
+        let look = |pads: &[(u16, Option<Owner>)]| seen(pads).unwrap();
+        let alone = look(&[(1, Some(Owner::Session(2)))]);
+        assert_eq!(alone.exposure(), Exposure::SessionScoped);
+        assert_eq!(alone.own_pad(), Some(&[1, 0][..]));
+        // A controller at the PC, a pad of another stream there, another game's pad and one
+        // that is just coming: the same look.
+        let beside = look(&[
+            (7, Some(Owner::Foreign)),
+            (1, Some(Owner::Session(2))),
+            (3, Some(Owner::Hidden)),
+            (4, None),
+        ]);
+        assert!(alone == beside);
+        assert!(stable(|| Some(alone), || Some(beside)).is_ok());
+
+        let gone = look(&[(7, Some(Owner::Foreign)), (3, Some(Owner::Hidden))]);
+        assert_eq!(gone.exposure(), Exposure::Changed);
+        assert_eq!(gone.own_pad(), None);
+        // A pad that gives no answer may be the game's own while that one is not seen: no
+        // look at all, and the next one decides.
+        assert!(seen(&[(7, Some(Owner::Foreign)), (1, None)]).is_none());
+        let late = stable(
+            || seen(&[(1, Some(Owner::Session(2)))]),
+            || seen(&[(1, None)]),
+        );
+        assert!(late == Err(Exposure::Unknown));
+        // The same pad under another name is another pad.
+        let renamed = look(&[(5, Some(Owner::Session(2)))]);
+        assert_eq!(renamed.exposure(), Exposure::SessionScoped);
+        assert!(renamed != look(&[(1, Some(Owner::Session(2)))]));
+        let two = look(&[(1, Some(Owner::Session(2))), (5, Some(Owner::Session(2)))]);
+        assert_eq!(two.exposure(), Exposure::UnmappedXinput);
+        assert_eq!(two.own_pad(), None);
     }
 
     #[test]

@@ -27,6 +27,7 @@ Both hosts, the Moonlight protocol implementation, native helpers, the Windows s
 | [Native API types](../client/protocol/native-api) | The wire types of the [native API](native-api.md), versioned on their own and shared with Nightjar. |
 | [Web console](../rust/web) | Devices, games, settings, stream statistics, logs and maintenance. |
 | [Vulkan layer](../rust/vulkan-layer) | Native HDR integration for Vulkan games. |
+| [Own-pad XInput library](../rust/own-pad-xinput) | An XInput library the owner of the PC can put beside a background game. It shows the game the [pads of its own Windows session](../rust/own-pad) and no other controller. |
 | [Probes](../rust/probes) | The diagnostic probes the package ships: encoder throughput, error correction and video packetization. |
 
 The earlier C++ host was removed after 2.0.0-rc.23; [that tag](https://github.com/RamazanKara/Rubylight/tree/2.0.0-rc.23) keeps its sources. The [Rust build](building.md) uses the workspace at the repository root; the service and the display and virtual gamepad drivers build as workspaces of their own, and Nightjar's protocol crate comes from `client/protocol` by path.

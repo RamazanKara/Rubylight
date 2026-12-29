@@ -1,0 +1,22 @@
+# `butterpollo-own-pad-xinput` once more, with the function numbers of `xinput9_1_0.dll`
+# (../own-pad-xinput/build.rs). It has no source of its own.
+[package]
+name = "butterpollo-own-pad-xinput-9"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+build = "../own-pad-xinput/build.rs"
+
+[lib]
+crate-type = ["cdylib"]
+path = "../own-pad-xinput/src/lib.rs"
+
+[dependencies]
+butterpollo-own-pad = { path = "../own-pad" }
+
+[build-dependencies]
+embed-resource = "3.0.12"
+
+[lints]
+workspace = true

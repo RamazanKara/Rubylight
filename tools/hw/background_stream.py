@@ -105,6 +105,10 @@ def up(args):
         copy_tree(str(f.HOST_DIR), str(STAGE), '*.dll')
         for folder in ('assets', 'vulkan-layer', 'plugins', 'compatibility', 'drivers', 'tools'):
             copy_tree(str(f.HOST_DIR / folder), str(STAGE / folder), '/E')
+        # Rubylight's XInput library, where the installed package has it: the host compares
+        # the copies beside a game with the files beside itself.
+        if (f.HOST_DIR / 'own-pad').is_dir():
+            copy_tree(str(f.HOST_DIR / 'own-pad'), str(STAGE / 'own-pad'), '/E')
         shutil.copy(built, STAGE / 'butterpollo.exe')
         write_profile(args.game, args.nucleus)
         for old in (PROFILE / 'logs').glob('*'):

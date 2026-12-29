@@ -39,6 +39,7 @@ Search the existing issues first, then use the bug or crash form. Attach the sup
 | `rust/service` | The Windows service, a Cargo workspace of its own with its own version. |
 | `rust/drivers` | Rubylight's virtual display driver and its protocol crate, outside the workspace. |
 | `rust/vulkan-layer` | The Vulkan layer that offers HDR formats on virtual displays. |
+| `rust/own-pad`, `rust/own-pad-xinput`, `rust/own-pad-xinput-9` | The XInput library that shows a background game only the controller of its own session. The last builds it once more with the function numbers of `xinput9_1_0.dll`. |
 | `rust/web` | The Svelte web console. |
 | `rust/tests`, `rust/release` | Hand-run harnesses (independent Moonlight client, soak, release checks). |
 

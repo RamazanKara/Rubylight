@@ -37,6 +37,9 @@ pub(super) struct Setup {
     /// The library ID of the one game this worker is for. Work has none.
     #[serde(default)]
     pub game: Option<u32>,
+    /// That game has Rubylight's own XInput library beside it, so only its own pad concerns it.
+    #[serde(default)]
+    pub own_pad_library: bool,
 }
 pub(super) fn last_words(error: &anyhow::Error) -> LastWords {
     LastWords::from_error(error, crate::workstation::refusal::status(error))
@@ -180,6 +183,8 @@ pub struct WorkerLink(
     /// How many pictures a second its session is opened for.
     pub(super) u32,
     pub(super) Arc<Mutex<super::starts::StoreApps>>,
+    /// A game's link: the game has Rubylight's own XInput library beside it.
+    pub(super) bool,
 );
 struct Owner {
     keys: Arc<crate::workstation::webauthn::Bridge>,
@@ -738,6 +743,33 @@ mod tests {
     use super::*;
     use crate::workstation::refusal::Number;
     use std::sync::mpsc;
+
+    #[test]
+    fn only_a_setup_that_says_so_tells_the_worker_of_the_library() {
+        let setup = |own_pad_library| Setup {
+            video: None,
+            playback: true,
+            microphone_enabled: false,
+            display: None,
+            pipes: None,
+            microphone: None,
+            game: Some(7),
+            own_pad_library,
+        };
+        let mut sent = serde_json::to_value(setup(true)).unwrap();
+        let read = |sent: &serde_json::Value| {
+            serde_json::from_value::<Setup>(sent.clone()).map(|setup| setup.own_pad_library)
+        };
+        assert!(read(&sent).unwrap());
+        assert!(!read(&serde_json::to_value(setup(false)).unwrap()).unwrap());
+        // A host that knows nothing of the library, and a link nobody set it on.
+        sent.as_object_mut().unwrap().remove("own_pad_library");
+        assert!(!read(&sent).unwrap());
+        assert!(!WorkerLink::default().7);
+        // Nothing but a plain yes or no is a setup.
+        sent["own_pad_library"] = 1.into();
+        assert!(read(&sent).is_err());
+    }
 
     struct MemoryChannel {
         tx: mpsc::Sender<Vec<u8>>,

@@ -657,7 +657,10 @@ impl Server {
                 }
                 // A stream that is still open keeps what it agreed on.
                 Operation::GameVideo { .. } if !video.feeds.is_empty() => Answer::Denied,
-                Operation::GamePad => Answer::Pad(crate::workstation::controllers::only_pad()),
+                Operation::GamePad => Answer::Pad(match video.reader {
+                    PadReader::Windows => crate::workstation::controllers::only_pad(),
+                    PadReader::OwnLibrary => crate::workstation::controllers::own_pad(),
+                }),
                 Operation::ClearClipboard { pending } => routes
                     .clipboard
                     .clear_except_pending(pending)
@@ -702,7 +705,7 @@ impl Server {
                     .unwrap_or(Answer::Denied),
             };
             if turn == Turn::Starts && matches!(result, Answer::Done) {
-                beside::start(worker)?;
+                beside::start(worker, video.reader)?;
             }
             if watched {
                 worker.check_live()?;

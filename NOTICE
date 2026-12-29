@@ -1221,3 +1221,14 @@ app/streaming/gpuperformancehold.{cpp,h} at bf826108c032e478c5e6724e370e18e8cfec
 Nightjar's client/protocol/desktop-media/src/stream/gpu_clocks/hold.rs uses
 STANDARD on the mapped VA-API render node for selected HEVC streams, opt-in.
 https://github.com/Nonary/moonlight-qt
+
+XInput library for a background game's own pad, 2026-12-28. A private XInput
+library beside a game, which shows that game only its own player's pad at slot
+0, is the idea of Nonary's Multiseat for Amaterasu and Tsuki (Chase Payne,
+crates/multiuser/session-xinput, MIT, https://github.com/Nonary/Multiseat at
+de43c95). No code was taken: that library reads a report its host shares with
+it, and Rubylight's (rust/own-pad, rust/own-pad-xinput) asks Rubylight's own
+gamepad driver. The host notices the library beside a background game
+(rust/windows/io/src/workstation/own_pad_library.rs) and then lets controllers
+at the PC come and go beside that game
+(rust/windows/io/src/workstation/controllers/watch.rs).

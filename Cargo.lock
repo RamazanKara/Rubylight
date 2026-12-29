@@ -641,6 +641,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "butterpollo-own-pad"
+version = "8.1.7"
+dependencies = [
+ "rubylight-vgamepad-proto",
+ "windows",
+]
+
+[[package]]
+name = "butterpollo-own-pad-xinput"
+version = "8.1.7"
+dependencies = [
+ "butterpollo-own-pad",
+ "embed-resource",
+]
+
+[[package]]
+name = "butterpollo-own-pad-xinput-9"
+version = "8.1.7"
+dependencies = [
+ "butterpollo-own-pad",
+ "embed-resource",
+]
+
+[[package]]
 name = "butterpollo-probes"
 version = "8.1.7"
 dependencies = [
@@ -908,6 +932,7 @@ dependencies = [
  "butterpollo-config",
  "butterpollo-input-policy",
  "butterpollo-media-policy",
+ "butterpollo-own-pad",
  "butterpollo-session",
  "butterpollo-win-pnp",
  "libloading",

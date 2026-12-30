@@ -305,6 +305,25 @@ unsafe fn around_selection(
                 -characters,
             )
             .ok()?;
+        // Chrome moves an end past its field, into the text of the page around it.
+        let field = pattern.DocumentRange().ok()?;
+        if before
+            .CompareEndpoints(
+                TextPatternRangeEndpoint_Start,
+                &field,
+                TextPatternRangeEndpoint_Start,
+            )
+            .ok()?
+            < 0
+        {
+            before
+                .MoveEndpointByRange(
+                    TextPatternRangeEndpoint_Start,
+                    &field,
+                    TextPatternRangeEndpoint_Start,
+                )
+                .ok()?;
+        }
         let after = selection.Clone().ok()?;
         after
             .MoveEndpointByRange(
@@ -316,6 +335,23 @@ unsafe fn around_selection(
         after
             .MoveEndpointByUnit(TextPatternRangeEndpoint_End, TextUnit_Character, characters)
             .ok()?;
+        if after
+            .CompareEndpoints(
+                TextPatternRangeEndpoint_End,
+                &field,
+                TextPatternRangeEndpoint_End,
+            )
+            .ok()?
+            > 0
+        {
+            after
+                .MoveEndpointByRange(
+                    TextPatternRangeEndpoint_End,
+                    &field,
+                    TextPatternRangeEndpoint_End,
+                )
+                .ok()?;
+        }
         let before = before.GetText(characters).ok()?.to_string();
         // A selection longer than `characters` is cut; the window core keeps then starts at
         // the selection and ends inside it, so the text after it never shows.

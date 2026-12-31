@@ -229,6 +229,7 @@ impl Launcher {
                 game: true,
                 cover: 1.0,
                 dock: false,
+                bar: 0.0,
                 details: view.hosts.facts(&facts_key),
                 fit: &|ui, offer| {
                     let problem = problem.is_some();
@@ -482,7 +483,7 @@ impl Launcher {
             ui,
             play_rect,
             Id::unique("game-play"),
-            main.stage_face(ui, placed, play_rect),
+            main.stage_face(placed, play_rect),
             main.enabled,
         );
         // A game that ended takes Quit game along: the focus goes to Play.
@@ -514,12 +515,26 @@ impl Launcher {
         {
             self.open_menu(options(), anchor, "play".into());
         }
+        // Beside a round Play a button says its name under it, not in a hint.
+        let named = placed.names_sides();
+        let mut said = (play_rect, main.label.to_owned());
+        let mut name = |r: Response, words: &str, hint: bool| {
+            if named && (r.has_focus() || r.hovered()) {
+                said = (r.rect, words.to_owned());
+            }
+            if hint && !named {
+                r.on_hover_text(words)
+            } else {
+                r
+            }
+        };
         // With Play off, the first button that does something takes the focus: the D-pad has somewhere to
         // start.
         let mut first = !main.enabled;
         if problem {
             let rect = place();
             let r = button_in(ui, rect, Id::unique("game-retry"), retry, true);
+            let r = name(r, tr("Try again"), false);
             self.focus_item(&r, "game-retry", std::mem::take(&mut first));
             if r.clicked() {
                 commands.push(Command::ReadAppsAgain(host.id));
@@ -529,8 +544,8 @@ impl Launcher {
             let words = if worded { pill.words.as_str() } else { "" };
             let face = quiet(Icon::Monitor, words, &pill.said, placed);
             let rect = place();
-            let r = button_in(ui, rect, Id::unique("game-monitor"), face, true)
-                .on_hover_text(&pill.said);
+            let r = button_in(ui, rect, Id::unique("game-monitor"), face, true);
+            let r = name(r, &pill.said, true);
             self.focus_item(&r, "monitor", std::mem::take(&mut first));
             if r.clicked() {
                 let menu = Dialog::MonitorMenu {
@@ -542,8 +557,8 @@ impl Launcher {
             }
         }
         let face = quiet(star_icon, star_word, star_said, placed);
-        let r = button_in(ui, place(), Id::unique("game-star"), face, star.is_some())
-            .on_hover_text(star_said);
+        let r = button_in(ui, place(), Id::unique("game-star"), face, star.is_some());
+        let r = name(r, star_said, true);
         self.focus_item(
             &r,
             "favourite",
@@ -560,6 +575,7 @@ impl Launcher {
         let face = quiet(Icon::Sliders, options_word, tr("Options"), placed);
         let rect = place();
         let r = button_in(ui, rect, Id::unique("game-options"), face, true);
+        let r = name(r, tr("Options"), false);
         self.focus_item(&r, "options", std::mem::take(&mut first));
         if r.clicked() {
             self.open_menu(options(), Anchor::Below(rect), "options".into());
@@ -568,8 +584,8 @@ impl Launcher {
             let face = Face::new(Some(Icon::Power), "", Tone::Danger, Size::STAGE)
                 .said(tr("Quit game"))
                 .on_art(placed.over_art);
-            let r =
-                button_in(ui, place(), Id::unique(QUIT), face, true).on_hover_text(tr("Quit game"));
+            let r = button_in(ui, place(), Id::unique(QUIT), face, true);
+            let r = name(r, tr("Quit game"), true);
             self.focus_item(&r, QUIT, false);
             if r.clicked() {
                 self.focused_key = Some(QUIT.into());
@@ -577,6 +593,7 @@ impl Launcher {
                 self.focus_dialog = true;
             }
         }
+        placed.say(ui, said.0, &said.1);
         if fit.under.is_some() {
             ui.advance_cursor_after_rect(play_rect.union(last));
         }

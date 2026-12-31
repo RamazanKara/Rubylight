@@ -249,12 +249,14 @@ fn the_vbv_is_one_picture_and_what_the_setting_adds() {
 /// Only a constant rate makes AMD's HEVC encoder keep to the buffer (#511).
 #[test]
 fn amd_holds_hevc_to_one_picture_and_everything_else_stays() {
-    assert_eq!(rate_control("amf", 1), Some("rc_mode=CBR"));
-    assert_eq!(rate_control("amf", 0), Some("rc_mode=VBR"));
-    assert_eq!(rate_control("amf", 2), Some("rc_mode=VBR"));
+    let options = |backend, codec, quantizer| rate_control(backend, codec, quantizer);
+    assert_eq!(options("amf", 1, None).unwrap(), "rc_mode=CBR");
+    assert_eq!(options("amf", 1, Some(18)).unwrap(), "rc_mode=CBR:qmin=18");
+    assert_eq!(options("amf", 0, Some(18)).unwrap(), "rc_mode=VBR");
+    assert_eq!(options("amf", 2, Some(18)).unwrap(), "rc_mode=VBR");
     for backend in ["qsv", "nvenc", "software", "pyrowave"] {
         for codec in 0..4 {
-            assert_eq!(rate_control(backend, codec), None, "{backend}");
+            assert_eq!(options(backend, codec, Some(18)), None, "{backend}");
         }
     }
     // The report's stream, 4K at 120 Hz, and a slow link: always one picture's share.
@@ -266,6 +268,31 @@ fn amd_holds_hevc_to_one_picture_and_everything_else_stays() {
     ] {
         assert_eq!(vbv(kbps, rate, increase), kbits);
     }
+}
+
+/// Coarse enough for the first moving picture, fine enough for still text (#511).
+#[test]
+fn the_lowest_quantizer_follows_the_bits_of_a_point() {
+    let lowest = |mbps: u32, fps: u32, width: u64, height: u64, hdr| {
+        lowest_quantizer(mbps * 1000, fps * 1000, width * height, hdr)
+    };
+    // The report's stream, 1080p60 in packed 4:4:4, and ordinary ones
+    for (mbps, fps, width, height) in [
+        (80, 60, 1920, 2160),
+        (40, 60, 1920, 1080),
+        (150, 60, 1920, 1080),
+        (5, 60, 1920, 1080),
+        (150, 120, 3840, 2160),
+        (500, 120, 3840, 2160),
+    ] {
+        assert_eq!(lowest(mbps, fps, width, height, false), Some(18));
+        assert_eq!(lowest(mbps, fps, width, height, true), Some(12), "HDR");
+    }
+    // A fast link gets finer pictures, and then all it can carry.
+    assert_eq!(lowest(300, 60, 1920, 1080, false), Some(14));
+    assert_eq!(lowest(300, 60, 1920, 1080, true), Some(12));
+    assert_eq!(lowest(500, 60, 1920, 1080, false), None);
+    assert_eq!(lowest(500, 60, 1920, 1080, true), None);
 }
 
 #[test]

@@ -325,7 +325,15 @@ static int try_codec(struct rl_av *e, AVBufferRef *frames, char *error, size_t r
 		break;
 	}
 	if (e->kind == NVENC && (ret = hdr_from_start(s, c)) < 0) goto failed;
-	if (e->options && (ret = av_set_options_string(c->priv_data, e->options, "=", ":")) < 0) goto failed;
+	if (e->options) {
+		/* The encoder's own ones, and those of every encoder, as qmin. */
+		AVDictionary *options = NULL;
+		ret = av_dict_parse_string(&options, e->options, "=", ":", 0);
+		if (ret >= 0) ret = av_opt_set_dict2(c, &options, AV_OPT_SEARCH_CHILDREN);
+		if (ret >= 0 && av_dict_count(options)) ret = AVERROR_OPTION_NOT_FOUND;
+		av_dict_free(&options);
+		if (ret < 0) goto failed;
+	}
 #undef SET
 #undef OPTIONAL
 #undef SET_OPTION
@@ -1571,6 +1579,29 @@ int rl_test_nvenc_depth(const char *name, int ten_bit, int bad_preset)
 	return result;
 }
 
+/* The lowest quantizer a VA-API encoder opens with, or an error. No driver is loaded. */
+int rl_test_vaapi_options(const char *options, int *rate_control)
+{
+	struct rl_av e = { .kind = VAAPI, .codec = avcodec_find_encoder_by_name("hevc_vaapi"),
+			   .memory_format = AV_PIX_FMT_NV12, .options = (char *)options,
+			   .s = { .width = 1, .height = 1080, .fps_num = 60, .fps_den = 1,
+				  .bitrate_kbps = 20000, .vbv_kbits = 333, .slices = 1, .references = 1 } };
+	char error[256];
+	int64_t mode = -1;
+	int ret;
+
+	if (!e.codec) return -1;
+	start_log();
+	ret = try_codec(&e, NULL, error, sizeof(error), fake_nvenc);
+	if (ret == 0) {
+		(void)av_opt_get_int(e.ctx->priv_data, "rc_mode", 0, &mode);
+		*rate_control = (int)mode;
+		ret = e.ctx->qmin;
+	}
+	avcodec_free_context(&e.ctx);
+	return ret;
+}
+
 /* What a new bitrate does to a VA-API encoder of which only the options are real: 1 changes it
  * in place, 2 closes it and opens it again, which fails here without a GPU. */
 int rl_test_vaapi_bitrate(int patched, int live)
@@ -1597,6 +1628,7 @@ int rl_test_vaapi_bitrate(int patched, int live)
 	else {
 		*private = (struct private){ &classes[patched], live };
 		open->priv_data = private;
+		open->qmin = 18;
 	}
 	start_log();
 	if (e.codec && open && open->priv_data) {
@@ -1604,7 +1636,7 @@ int rl_test_vaapi_bitrate(int patched, int live)
 		if (e.s.bitrate_kbps != 5000 || e.s.vbv_kbits != 83) ret = -1;
 		else if (ret < 0) ret = e.ctx ? -1 : 2;
 		else ret = e.ctx == open && !ret && open->bit_rate == 5000000 && open->rc_max_rate == 5000000 &&
-			   open->rc_buffer_size == 83000 ? 1 : -1;
+			   open->rc_buffer_size == 83000 && open->qmin == 18 ? 1 : -1;
 	}
 	avcodec_free_context(&e.ctx);
 	return ret;

@@ -395,7 +395,16 @@ fn open(
             nvenc_preset
         },
         nvenc,
-        options: rate_control(backend, stream.codec).map(str::to_owned),
+        options: rate_control(
+            backend,
+            stream.codec,
+            lowest_quantizer(
+                stream.bitrate_kbps,
+                rate,
+                u64::from(width) * u64::from(height),
+                stream.hdr,
+            ),
+        ),
     };
     let started = Instant::now();
     let on_gpu = !in_software && image.is_some_and(takes_buffer);
@@ -590,12 +599,27 @@ const CONSTANT_RATE: &str = "rc_mode=CBR";
 /// peak is the bitrate; at a constant one VCN 5 still takes ten. What a constant rate pads still
 /// pictures with, [`worker`] leaves out. In AV1 that padding hangs VCN 4, so the other codecs stay
 /// at a variable rate.
-fn rate_control(backend: &str, codec: u8) -> Option<&'static str> {
-    (backend == "amf").then_some(if codec == 1 {
-        CONSTANT_RATE
-    } else {
-        "rc_mode=VBR"
+///
+/// The rest of that picture's size comes from its quantizer, as fine as the still picture's before
+/// it. So HEVC also gets a lowest one. It holds for the whole stream: with a bitrate that changes
+/// while it runs, Mesa from 24.3 on does not hand AMD's encoder a new one.
+fn rate_control(backend: &str, codec: u8, lowest_quantizer: Option<u8>) -> Option<String> {
+    (backend == "amf").then(|| match (codec, lowest_quantizer) {
+        (1, Some(quantizer)) => format!("{CONSTANT_RATE}:qmin={quantizer}"),
+        (1, None) => CONSTANT_RATE.into(),
+        _ => "rc_mode=VBR".into(),
     })
+}
+
+/// How fine AMD's HEVC encoder may get in a stream with `points` coded points a picture. At 18,
+/// small still text looks as it does without a limit, and the first moving picture is about half
+/// as large. In HDR the same quantizer takes the colour from small text, and 12 does not: its
+/// codes cover far more brightness. Where a point gets many bits, a limit would only cost
+/// quality. The measurements are in `rust/PERFORMANCE.md`.
+fn lowest_quantizer(kbps: u32, rate_millihz: u32, points: u64, hdr: bool) -> Option<u8> {
+    let bits = f64::from(kbps) * 1e6 / f64::from(rate_millihz.max(1)) / points.max(1) as f64;
+    let quantizer = 26. - 4. * (bits / 0.32).log2();
+    (quantizer >= 12.).then(|| quantizer.min(if hdr { 12. } else { 18. }) as u8)
 }
 
 /// The bits one picture may take beyond the steady rate: its own share, and what the setting

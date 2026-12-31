@@ -344,6 +344,24 @@ in 4:4:4 at 85 Mbps, ten times from still to moving: that picture shrank from
 but still far over its share. Encoding a moving picture takes 4.3 ms instead of
 7.9, and a still screen stays at 1.6 Mbps.
 
+The rest is the quantizer: a still picture gets a very fine one, and so does the
+first moving picture after it. HEVC on AMD now has a lowest quantizer of 18, or
+12 in HDR, for the whole stream, finer above about 1.3 bits a coded point, and
+none above 3.6. In software encodes (x265 at a fixed quantizer), still text in
+RGB against the source, and the first picture after a cut and in a pan:
+
+| Stream | Without (10) | With (18, HDR 12) |
+|---|---|---|
+| 1080p60 4:4:4, 85 Mbps | 52.0 dB, 2.28 and 1.50 MB | 45.1 dB, 1.17 and 0.56 MB |
+| 1080p60 4:2:0, 40 Mbps | 51.0 dB, 1.18 and 0.52 MB | 44.1 dB, 0.63 and 0.14 MB |
+| 4K120 4:2:0, 150 Mbps | 51.7 dB, 4.74 and 2.07 MB | 45.0 dB, 2.52 and 0.54 MB |
+| 1080p60 HDR, 40 Mbps | 43.8 dB, 0.63 and 0.15 MB | 41.9 dB, 0.51 and 0.10 MB |
+
+Small text at these values looked like the source, also three times enlarged. At
+18 in HDR (36.3 dB) it loses colour. 10 stands for no limit, as the reporter's
+picture after a cut had that size; what the card itself does with the limit is
+not measured yet.
+
 ## December 22, each game frame once, as it arrives
 
 Two things held back the frames of a game that runs at or below the

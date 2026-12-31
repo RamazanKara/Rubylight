@@ -129,7 +129,10 @@ impl Worker {
                     metadata: settings.hdr,
                     av1: settings.codec == native::Codec::Av1,
                     padded: settings.codec == native::Codec::Hevc
-                        && settings.options.as_deref() == Some(super::CONSTANT_RATE),
+                        && settings
+                            .options
+                            .as_deref()
+                            .is_some_and(|options| options.starts_with(super::CONSTANT_RATE)),
                     hevc_gop: (settings.codec == native::Codec::Hevc).then_some(0),
                     kbps: settings.bitrate_kbps,
                     vbv_kbits: settings.vbv_kbits,

@@ -114,10 +114,18 @@ pub(super) async fn dispatch(
                 native.hold();
             }
             // Slide a bounded credit window as the consumer drains it.
-            // Refill before the previous grant runs out, even on a long RTT.
-            let room = CREDIT - (granted - sent);
+            // While playing, issue smaller 64 KiB credits (and keep the
+            // outstanding window at 64 KiB on low-RTT links, scaling up to
+            // CREDIT on high-RTT links so BDP stays full) so Busy and
+            // Play-start signals take effect within one chunk.
+            let window = if pressure == rubylight_native::file::pace::Pressure::Idle {
+                CREDIT
+            } else {
+                let rtt_us = device.connection.rtt().as_micros() as u64;
+                (CHUNK as u64).max(rtt_us.saturating_mul(4).min(CREDIT))
+            };
+            let room = window.saturating_sub(granted - sent);
             if granted < length && room >= CHUNK as u64 / 2 {
-                let bytes = room.min(length - granted);
                 while pressure == rubylight_native::file::pace::Pressure::Hold {
                     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
                     pressure = super::pace::pressure(device);
@@ -127,6 +135,12 @@ pub(super) async fn dispatch(
                 } else {
                     native.hold();
                 }
+                let slice = if pressure == rubylight_native::file::pace::Pressure::Idle {
+                    room
+                } else {
+                    room.min(CHUNK as u64)
+                };
+                let bytes = slice.min(length - granted);
                 progress(file.credit_with(granted, bytes, pressure)).await?;
                 granted += bytes;
             }

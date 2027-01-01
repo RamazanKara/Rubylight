@@ -31,8 +31,8 @@ enum Direction {
 impl Direction {
     fn target_us(self) -> u64 {
         match self {
-            Self::Upload => 1_450,
-            Self::Download => 2_500,
+            Self::Upload => 1_000,
+            Self::Download => 2_000,
         }
     }
 }
@@ -54,6 +54,7 @@ pub struct Delivery {
     rtt: AtomicU64,
     smoothed: AtomicU64,
     cap: AtomicU64,
+    lost: AtomicU64,
     pressure: AtomicU8,
     generation: AtomicU64,
     rate: Mutex<Option<Rate>>,
@@ -88,12 +89,13 @@ impl Delivery {
     pub fn window(&self, cubic: u64) -> u64 {
         match self.cap.load(Relaxed) {
             0 => cubic,
-            n => n,
+            n => cubic.min(n),
         }
     }
     /// A blocked writer cannot take a new turn until QUIC delivers
     /// something. Retire lost capacity immediately, even in that gap.
     pub fn lost(&self, bytes: u64) {
+        self.lost.fetch_add(bytes, Relaxed);
         let _ = self.cap.fetch_update(Relaxed, Relaxed, |window| {
             (window > 3 * MTU).then(|| window.saturating_sub(bytes).max(3 * MTU))
         });
@@ -104,6 +106,7 @@ impl Delivery {
         self.rtt.store(0, Relaxed);
         self.smoothed.store(0, Relaxed);
         self.cap.store(0, Relaxed);
+        self.lost.store(0, Relaxed);
     }
     fn take(&self, limit: usize, pressure: Pressure, kib: u32) -> Result<usize, Duration> {
         let mut state = self.rate.lock().unwrap();
@@ -137,15 +140,20 @@ impl Delivery {
             encoded => 2_000_001 - encoded,
         };
         let smoothed = self.smoothed.load(Relaxed);
-        let base = rate.update(now, all, rtt, smoothed, pressure);
+        let (base, sampled) = rate.update(now, all, rtt, smoothed, pressure);
+        if sampled {
+            self.lost.store(0, Relaxed);
+        }
         // Keep at most 16 ms of the admitted rate in the actual receive
         // buffer. Unknown buffer sizes use the conservative 256 KiB value.
         let buffer = u64::from(if kib == 0 { 256 } else { kib }) * 1024;
         let bps = rate.bps.min(buffer * 500);
         // Give Quinn room for one baseline flight and a small queue.
         // Using the current queue-inflated RTT to size the window would
-        // make each delay spike permit an even longer queue.
-        let window = bps * (base + FLIGHT_US) / 8_000_000;
+        // make each delay spike permit an even longer queue. Keep any
+        // loss deduction within the current interval monotonic.
+        let window =
+            (bps * (base + FLIGHT_US) / 8_000_000).saturating_sub(self.lost.load(Relaxed));
         // Until an ACK has crossed this path, use Cubic's starting
         // window. A guessed LAN window could throttle a long path for
         // a whole credit when all of the bytes are already in flight.
@@ -175,7 +183,7 @@ struct Rate {
     sampled: Instant,
     due: Instant,
     active: Instant,
-    bins: [(u64, u64); 10],
+    bins: [(u64, u64, u64); 10],
     busy: bool,
     busy_cut: Option<Instant>,
     generation: u64,
@@ -192,7 +200,7 @@ impl Rate {
             sampled: now,
             due: now,
             active: now,
-            bins: [(0, 0); 10],
+            bins: [(0, 0, 0); 10],
             busy: false,
             busy_cut: None,
             generation: 0,
@@ -207,19 +215,21 @@ impl Rate {
         rtt: u64,
         smoothed: u64,
         pressure: Pressure,
-    ) -> u64 {
+    ) -> (u64, bool) {
         let second = now.duration_since(self.start).as_secs();
         if rtt != 0 {
             self.fastest = self.fastest.min(rtt);
             let bin = &mut self.bins[(second % 10) as usize];
-            if bin.0 != second || bin.1 == 0 || bin.1 > rtt {
-                *bin = (second, rtt);
+            if bin.0 != second {
+                *bin = (second, rtt, 0);
+            } else if bin.1 == 0 || bin.1 > rtt {
+                bin.1 = rtt;
             }
         }
         let base = self
             .bins
             .iter()
-            .filter(|&&(t, d)| d != 0 && second - t < 10)
+            .filter(|&&(t, d, _)| d != 0 && second - t < 10)
             .map(|p| p.1)
             .min()
             .unwrap_or(0);
@@ -242,6 +252,7 @@ impl Rate {
             self.busy_cut = Some(now);
         }
         self.busy = busy;
+        let mut sampled = false;
         if !self.measuring && all > self.last {
             // Path validation and the wait for the first ACK tell us
             // nothing about delivery speed. Time a complete interval.
@@ -250,21 +261,42 @@ impl Rate {
             self.last = all;
             self.fastest = u64::MAX;
         } else if self.measuring && elapsed >= 40_000.max(base) && self.fastest != u64::MAX {
+            sampled = true;
             self.fastest = u64::MAX;
             let delivered = all.saturating_sub(self.last).saturating_mul(8_000_000) / elapsed;
             self.last = all;
             self.sampled = now;
+            let bin = &mut self.bins[(second % 10) as usize];
+            if bin.0 != second {
+                *bin = (second, 0, delivered);
+            } else {
+                bin.2 = bin.2.max(delivered);
+            }
+            // Subtract one full-sized packet's own wire serialization time
+            // (estimated from the recent peak delivery rate) so a slow uplink
+            // (e.g. 5 Mbit/s, ~1.9 ms/packet) does not mistake its own packet
+            // for router queueing.
+            let peak = self
+                .bins
+                .iter()
+                .filter(|&&(t, _, d)| d != 0 && second - t < 10)
+                .map(|p| p.2)
+                .max()
+                .unwrap_or(delivered)
+                .max(1_000_000);
+            let packet_us = MTU * 8_000_000 / peak;
+            let queue = delay.saturating_sub(packet_us);
             let next = if busy {
                 self.bps.min(FIRST)
-            } else if delay > 2 * self.target_us {
+            } else if queue > 2 * self.target_us {
                 self.bps * 7 / 8
-            } else if delay > self.target_us {
+            } else if queue > self.target_us {
                 self.bps * 15 / 16
             } else {
                 // Add no more than a few packets per round trip. A
                 // multiplicative jump alone can fill a long path's
                 // entire queue before the next ACK reports the change.
-                let packets = if delay > self.target_us / 2 { 2 } else { 5 };
+                let packets = if queue > self.target_us / 2 { 2 } else { 5 };
                 let step = packets * MTU * 8_000_000 / base.max(1);
                 self.bps + step.min(self.bps * 3 / 8)
             };
@@ -272,7 +304,7 @@ impl Rate {
             // so that a new baseline can be learned after a route change.
             self.bps = next.min(delivered.saturating_mul(2)).clamp(128_000, TOP);
         }
-        base
+        (base, sampled)
     }
 }
 
@@ -390,11 +422,14 @@ mod tests {
         for direction in [Direction::Upload, Direction::Download] {
             let mut r = Rate::start(start, 0, direction);
             r.update(start, 1000, 60_000, 60_000, Pressure::Playing);
+            // At ~13.1 Mbit/s one packet takes ~732 us to serialize, so 2_000 us
+            // extra RTT is ~1_268 us of queueing: above Upload's 1 ms target and
+            // below Download's 2 ms target.
             r.update(
                 start + Duration::from_millis(61),
                 101_000,
-                61_500,
-                61_500,
+                62_000,
+                62_000,
                 Pressure::Playing,
             );
             match direction {
@@ -402,6 +437,52 @@ mod tests {
                 Direction::Download => assert!(r.bps > FIRST),
             }
         }
+    }
+
+    #[test]
+    fn window_never_exceeds_cubic() {
+        let sender = Delivery::default();
+        sender.cap.store(120_000, Relaxed);
+        assert_eq!(sender.window(40_000), 40_000);
+        assert_eq!(sender.window(200_000), 120_000);
+        sender.ack(20_000, Duration::from_millis(20), Duration::from_millis(20));
+        assert!(sender.take(1200, Pressure::Playing, 1024).is_ok());
+        let before = sender.window(1 << 20);
+        assert!(before > 3 * MTU);
+        sender.lost(before / 2);
+        // Subsequent turns inside the same interval must not overwrite the loss deduction.
+        if let Err(wait) = sender.take(1200, Pressure::Playing, 1024) {
+            std::thread::sleep(wait + Duration::from_millis(1));
+        }
+        assert!(sender.take(1200, Pressure::Playing, 1024).is_ok());
+        assert!(sender.window(1 << 20) <= before - before / 2);
+    }
+
+    #[test]
+    fn slow_five_mbps_uplink_does_not_throttle_itself() {
+        let start = Instant::now();
+        let mut r = Rate::start(start, 0, Direction::Upload);
+        // Baseline from a small packet (60 ms), followed by full MTU packets on
+        // a 5 Mbit/s uplink (+1_920 us wire serialization, zero router queue).
+        let mut all = 100u64;
+        r.update(start, all, 60_000, 60_000, Pressure::Playing);
+        for step in 1..=50 {
+            let dt_ms = 60;
+            let delivered = r.bps.min(5_000_000);
+            all += delivered * dt_ms / 8_000;
+            r.update(
+                start + Duration::from_millis(step * dt_ms),
+                all,
+                61_920,
+                61_920,
+                Pressure::Playing,
+            );
+        }
+        assert!(
+            r.bps >= 4_500_000,
+            "5 Mbit/s uplink must not throttle itself on single-packet serialization: {}",
+            r.bps
+        );
     }
 
     #[test]

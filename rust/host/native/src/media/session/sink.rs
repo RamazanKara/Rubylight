@@ -146,6 +146,7 @@ impl Sink for Active {
                 .iter()
                 .map(|p| p.track)
                 .chain(state.answer.tracks.sounds.iter().map(|s| s.track))
+                .chain(state.answer.tracks.microphone)
             {
                 link.notify(Urgent::TrackEnded {
                     track: track.id,

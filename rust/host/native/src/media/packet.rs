@@ -149,7 +149,7 @@ impl Pictures {
             };
             let n = (all - sent).min(limit);
             self.batch.resize(n * MTU, 0);
-            for packet in self.batch.chunks_exact_mut(MTU) {
+            for packet in self.batch.as_chunks_mut::<MTU>().0 {
                 let (block, index) = self.order.next_shard().unwrap();
                 let b = &self.blocks[usize::from(block)];
                 let s = Shard { index, ..b.shard };

@@ -67,7 +67,7 @@ fn refused(refusal: LaunchRefusal) -> Failure {
     error
 }
 
-fn failed(error: anyhow::Error) -> Failure {
+pub(crate) fn failed(error: anyhow::Error) -> Failure {
     if let Some(refusal) = error.downcast_ref::<LaunchRefusal>() {
         return refused(*refusal);
     }
@@ -177,6 +177,17 @@ struct Native<'a> {
     settings: Negotiated,
 }
 
+// The native track receives sealed microphone data under its attachment.
+// Leave Negotiated.mic off: it selects sessions on the GameStream UDP port.
+pub(crate) fn check_microphone(h: &Shared, launch: &Launch) -> Result<()> {
+    let config = butterpollo_stream::stream::effective_config(h, launch)?;
+    ensure!(
+        config.boolean("stream_mic", true),
+        LaunchRefusal::Forbidden("Client microphones are off on this PC.")
+    );
+    Ok(())
+}
+
 impl DeviceProtocol for Native<'_> {
     type Ticket = ();
     type Started = Result<Answer>;
@@ -203,7 +214,10 @@ impl DeviceProtocol for Native<'_> {
         // The legacy fields must never contain a native connection key.
         Ok((rand::random(), rand::random()))
     }
-    fn prepare(&self, _h: &Shared, launch: &Launch) -> Result<()> {
+    fn prepare(&self, h: &Shared, launch: &Launch) -> Result<()> {
+        if self.launch.plan.microphone {
+            check_microphone(h, launch)?;
+        }
         ensure!(
             launch.options.guest.is_none() && launch.background != Some(true),
             LaunchRefusal::Invalid("This stream needs a separate desktop or guest connection.")
@@ -232,7 +246,11 @@ impl DeviceProtocol for Native<'_> {
             DeviceOutcome::Stream { result, .. } => {
                 result.and_then(|outcome| outcome).map_err(failed)
             }
-            DeviceOutcome::Unauthorized(message) => Err(fail(Reason::Forbidden, message)),
+            DeviceOutcome::Unauthorized(message) => {
+                let mut error = fail(Reason::Forbidden, message);
+                error.0 = 401;
+                Err(error)
+            }
             DeviceOutcome::Refused(failure) => Err(refused(failure)),
             DeviceOutcome::Action(action) => Err(match action {
                 Action::GameChanged => fail(
@@ -318,5 +336,54 @@ impl Native<'_> {
         media.register_native(&launch.id, active);
         negotiate::start(h, launch, media, n, "native_play", || {}).await?;
         Ok(answer)
+    }
+}
+
+#[test]
+fn native_stream_launch_failures_keep_the_shared_reasons_and_status() {
+    use butterpollo_session::multiclient::Refusal as Guest;
+    for (failure, status, reason) in [
+        (LaunchRefusal::Invalid("invalid"), 400, Reason::Invalid),
+        (LaunchRefusal::Unpaired, 401, Reason::Unpaired),
+        (
+            LaunchRefusal::Forbidden("forbidden"),
+            403,
+            Reason::Forbidden,
+        ),
+        (
+            LaunchRefusal::ApplicationNotFound,
+            404,
+            Reason::ApplicationNotFound,
+        ),
+        (LaunchRefusal::Conflict("conflict"), 409, Reason::Conflict),
+        (
+            LaunchRefusal::ConfirmReplacement,
+            410,
+            Reason::ConfirmReplacement,
+        ),
+        (
+            LaunchRefusal::Unavailable("unavailable"),
+            503,
+            Reason::Unavailable,
+        ),
+        (LaunchRefusal::NoEncoder, 503, Reason::NoEncoder),
+    ] {
+        let Failure(code, body) = failed(anyhow::Error::new(failure));
+        assert_eq!((code, body.reason), (status, reason));
+        assert_eq!(body.message, failure.message());
+    }
+    for guest in [
+        Guest::Full,
+        Guest::Denied,
+        Guest::Unanswered,
+        Guest::GameEnded,
+        Guest::Revoked,
+        Guest::Kicked,
+        Guest::InvitedJoinsOnly,
+        Guest::LeaveFirst,
+    ] {
+        let Failure(code, body) = refused(LaunchRefusal::Guest(guest));
+        assert_eq!((code, body.reason), (guest.status(), Reason::Guest));
+        assert_eq!(body.message, guest.message());
     }
 }

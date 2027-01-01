@@ -1,3 +1,9 @@
+2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
+formerly Butterpollo) shares the game stream's fold handling and keyboard with
+Work in Nightjar's client/app/src/main/java/com/limelight/ui/{AdaptiveLayout,
+StreamView}.java, based on Moonlight Android (Cameron Gutman and contributors,
+GPL-3.0) and Moonlight V+ (qiin2333 and contributors, PR #863, GPL-3.0).
+
 2026-12-31 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
 Butterpollo) places the height channels of 7.1.4 through Apple's spatial mixer in Nightjar's
 client/protocol/desktop-media/src/stream/{coreaudio.rs,pipeline/audio.rs}, following Moonlight

@@ -33,6 +33,8 @@ pub const EVERY: Duration = butterpollo_session::launch_curtain::FAST_EVERY;
 #[derive(Default)]
 pub struct Tracker {
     inner: Mutex<Option<Active>>,
+    /// Waiting text set while a `hold: true` command hook pauses a launch.
+    hold_reason: Mutex<Option<String>>,
     /// Grows with every change, so a control peer reads the state only when it changed.
     revision: AtomicU64,
 }
@@ -181,9 +183,38 @@ impl Tracker {
         }
     }
 
+    /// Sets or clears the waiting text shown while a `hold: true` hook pauses a launch.
+    pub fn set_hold_reason(&self, reason: Option<String>) {
+        let mut slot = self
+            .hold_reason
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if *slot != reason {
+            *slot = reason;
+            drop(slot);
+            self.bump();
+        }
+    }
+
+    /// Current waiting text while a `hold: true` hook pauses a launch, if any.
+    pub fn hold_reason(&self) -> Option<String> {
+        self.hold_reason
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     /// The state for `launch_id`'s stream: its curtain's, or a lifted one for a launch without
     /// a curtain (a resume, a curtain replaced by a newer launch).
     pub fn state_for(&self, launch_id: &str) -> CurtainState {
+        if let Some(reason) = self.hold_reason() {
+            return CurtainState {
+                phase: Phase::StartingApp,
+                reason,
+                sequence: self.revision().max(1) as u32,
+                ..Default::default()
+            };
+        }
         match self.locked().as_ref() {
             Some(active) if active.launch_id == launch_id => active.curtain.state().clone(),
             _ => CurtainState {
@@ -268,6 +299,15 @@ impl Tracker {
     /// `GET /session/curtain` for `uuid`.
     pub fn snapshot(&self, uuid: &str) -> LaunchCurtainSnapshot {
         let revision = self.revision();
+        if let Some(reason) = self.hold_reason() {
+            return LaunchCurtainSnapshot {
+                revision,
+                active: true,
+                phase: rubylight_native_api::curtain::CurtainPhase::StartingApp,
+                reason: Some(reason),
+                ..Default::default()
+            };
+        }
         match self.locked().as_ref() {
             Some(active) => active
                 .curtain

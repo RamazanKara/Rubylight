@@ -583,6 +583,42 @@ fn launch_in(
     let baseline = lossless
         .as_ref()
         .map(|_| butterpollo_win_io::process::processes().unwrap_or_default());
+    // Emit `game.launching` and wait for any `hold: true` command hooks before swapping game
+    // files or running prep commands, so a cancelled launch leaves nothing to undo.
+    let cancellation = h.launch_cancellation();
+    let launch_event = h.hooks.emit(
+        "game.launching",
+        serde_json::json!({
+            "app": {"id": app.id(), "name": app.name},
+            "device": {
+                "name": environment.get("SUNSHINE_CLIENT_NAME").map(String::as_str).unwrap_or_default(),
+                "uuid": environment.get("SUNSHINE_CLIENT_UUID").map(String::as_str).unwrap_or_default(),
+            }
+        }),
+    );
+    {
+        struct ClearHoldReason<'a>(&'a crate::launch_curtain::Tracker);
+        impl Drop for ClearHoldReason<'_> {
+            fn drop(&mut self) {
+                self.0.set_hold_reason(None);
+            }
+        }
+        let _clear = ClearHoldReason(&h.curtain);
+        let outcomes = h
+            .hooks
+            .run_holds(&launch_event, cancellation.as_deref(), |msg| {
+                h.curtain.set_hold_reason(Some(msg.to_owned()));
+            });
+        if cancellation
+            .as_deref()
+            .is_some_and(butterpollo_win_io::process::CommandCancellation::requested)
+            || outcomes
+                .iter()
+                .any(|o| matches!(o.result, butterpollo_session::hooks::HoldResult::Cancelled))
+        {
+            anyhow::bail!(LAUNCH_STOPPED);
+        }
+    }
     // The game reads its own settings files as it starts: the device's own go in first (a
     // launch they cannot be swapped for fails), then the stream's keys.
     let settings_swap = crate::launch::timed("game settings", || {
@@ -609,7 +645,6 @@ fn launch_in(
     };
     let exit_grace = std::time::Duration::from_secs(config.game_exit_grace_secs());
     let steam_big_picture = !pair && resolve_steam_big_picture(background, args, &app, &config);
-    let cancellation = h.launch_cancellation();
     let mut running = match RunningApp::with_environment_cancellable_options(
         &app,
         environment,

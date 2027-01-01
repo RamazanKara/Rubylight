@@ -915,6 +915,7 @@ impl Host {
             }
         });
         let webhooks = crate::webhooks::Webhooks::new(crate::webhooks::Policy::DEFAULT)?;
+        let hooks = crate::hooks::Hooks::new(directory.clone());
         let host = Arc::new_cyclic(|weak| Self {
             #[cfg(any(test, feature = "test-support"))]
             reconnect_fixture: std::sync::OnceLock::new(),
@@ -1060,6 +1061,7 @@ impl Host {
             moves: crate::continue_here::Moves::default(),
             wake: Default::default(),
             webhooks,
+            hooks,
             nucleus: crate::nucleus::Registry::on_pc(),
             nvidia_component: Default::default(),
             #[cfg(windows)]

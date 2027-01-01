@@ -613,4 +613,44 @@ mod tests {
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].result, HoldResult::Completed);
     }
+
+    #[tokio::test]
+    async fn host_webhook_feeds_event_bus_and_hold_sets_curtain_reason() {
+        let f = crate::state::test_support::Fixture::new();
+        f.host
+            .webhook("app.started", json!({"app": {"id": 9, "name": "Hades"}}));
+        let replay = f.host.hooks.events.replay_since(0, None);
+        assert_eq!(replay.events.len(), 1);
+        assert_eq!(replay.events[0].event, "app.started");
+
+        let ev = sample_event("game.launching");
+        let cfg = parse_hooks(
+            r#"{"hooks":[{"id":"avr-switch","on":"game.launching","run":"avr","reason":"Switching HDMI","hold":true,"timeout_s":5}]}"#,
+        )
+        .unwrap();
+        let outcomes = f
+            .host
+            .hooks
+            .run_holds_with(&cfg, &ev, None, &FakeRunner, |msg| {
+                f.host.curtain.set_hold_reason(Some(msg.to_owned()));
+                let snap = f.host.curtain.snapshot("dev-1");
+                assert!(snap.active);
+                assert_eq!(
+                    snap.phase,
+                    rubylight_native_api::curtain::CurtainPhase::StartingApp
+                );
+                assert_eq!(
+                    snap.reason.as_deref(),
+                    Some("Waiting for avr-switch: Switching HDMI")
+                );
+                assert_eq!(
+                    f.host.curtain.state_for("launch-1").reason,
+                    "Waiting for avr-switch: Switching HDMI"
+                );
+            });
+        f.host.curtain.set_hold_reason(None);
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].result, HoldResult::Completed);
+        assert!(f.host.curtain.hold_reason().is_none());
+    }
 }

@@ -493,7 +493,9 @@ pub(super) fn virtual_display_identity(
                 app_id,
                 launch
                     .options
-                    .get("uniqueid")
+                    .display
+                    .unique_id
+                    .as_ref()
                     .filter(|value| uuid::Uuid::parse_str(value).is_ok())
                     .unwrap_or(&launch.client.uuid),
             )
@@ -685,10 +687,8 @@ pub fn client_display(launch: &Launch) -> Option<HostDisplay> {
     if launch.role != Role::Stream {
         return None;
     }
-    let value = launch.options.get(HostDisplay::PARAMETER);
-    let choice = value.and_then(|value| HostDisplay::parse(value));
-    if let Some(value) = value
-        && choice.is_none()
+    let choice = launch.options.display.host.as_ref();
+    if let Some(Err(value)) = choice
         && !value.trim().is_empty()
         && value.trim() != "default"
     {
@@ -698,7 +698,7 @@ pub fn client_display(launch: &Launch) -> Option<HostDisplay> {
     // whenever their own virtual display toggle is off, and Apollo reads it as
     // "not forced". Taking it as "physical" (2.5.6 to 2.5.9) overrode the host's
     // virtual display for those clients, which then mirrored the PC's monitor.
-    choice
+    choice.and_then(|selected| selected.as_ref().ok()).copied()
 }
 
 /// The HDR profile the device chose (`hdr_profile`), if any.

@@ -6,7 +6,6 @@ use super::super::virtual_dd::select_virtual_mode;
 use super::*;
 use crate::state::test_support::Fixture;
 use butterpollo_media_policy::launch_monitor::{Prepared as Named, Shown};
-use rubylight_native_api::launch_monitor::LAUNCH_OPTION;
 use rubylight_protocol::launch_warning::{LAUNCH_MONITOR_NOT_ALLOWED, LAUNCH_MONITOR_UNAVAILABLE};
 
 /// A host that streams its monitors, `monitors` of which are on.
@@ -45,7 +44,7 @@ fn on(f: &Fixture, monitors: &[&str]) {
 fn naming(f: &Fixture, monitor: Option<&str>) -> Launch {
     let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
     if let Some(monitor) = monitor {
-        launch.options.insert(LAUNCH_OPTION.into(), monitor.into());
+        launch.options.display.monitor = Some(monitor.into());
     }
     launch
 }

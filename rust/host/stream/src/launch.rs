@@ -50,6 +50,7 @@ pub struct LaunchRequest {
     pub host_audio: bool,
     pub encrypted: bool,
     pub mode: Option<String>,
+    pub display: butterpollo_session::session::DisplayRequest,
     pub hdr: Option<bool>,
     pub sops: bool,
     pub surround_audio_info: Option<String>,
@@ -457,7 +458,9 @@ pub fn start_stream<P: DeviceProtocol>(
         // So does a refused `rlRateChange`, rather than a stream without 0x553C.
         butterpollo_media_policy::rate_change::launch_choice(&launch.options)?;
         // And a display scale Windows does not offer (`rlDisplayScale`).
-        butterpollo_media_policy::display_policy::client_display_scale(&launch.options)?;
+        butterpollo_media_policy::display_policy::client_display_scale(
+            launch.options.display.scale.as_ref(),
+        )?;
         // Co-op entries keep their dedicated path regardless of background settings.
         launch.background = Some(coop.is_none() && validate_background_launch(&h, &launch)?);
         // Beside another device's game a Moonlight stream never ends what that device streams,

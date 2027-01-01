@@ -398,6 +398,7 @@ pub fn build_launch(
         curtain: Default::default(),
         audio_preparation: Default::default(),
         options: butterpollo_session::session::LaunchOptions {
+            display: args.display.clone(),
             confirm_replace: args.confirm_replace,
             remaining: args
                 .options

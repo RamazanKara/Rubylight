@@ -25,6 +25,24 @@ pub(crate) fn request(args: &Args) -> LaunchRequest {
             .get("corever")
             .is_some_and(|s| s.parse::<u32>().unwrap_or(0) >= 1),
         mode: get("mode"),
+        display: butterpollo_session::session::DisplayRequest {
+            host: get("hostDisplay")
+                .map(|v| butterpollo_media_policy::display_policy::HostDisplay::parse(&v).ok_or(v)),
+            virtual_display: args.get("virtualDisplay").map(|s| s != "0"),
+            monitor: get(rubylight_native_api::launch_monitor::LAUNCH_OPTION),
+            unique_id: get("uniqueid"),
+            scale: get("rlDisplayScale")
+                .map(butterpollo_media_policy::display_policy::DisplayScale::parse),
+            render_scale: args.get("scaleFactor").and_then(|v| v.parse().ok()),
+            screen_change: args.get("rlScreenChange").map(|v| v == "1"),
+            other_screen: args
+                .get("rlOtherScreen")
+                .and_then(|v| butterpollo_media_policy::screen_change::parse_size(v)),
+            calibration:
+                butterpollo_media_policy::hdr_calibration::HdrCalibrationVolume::parse_launch(
+                    |key| args.get(key).map(String::as_str),
+                ),
+        },
         hdr: match args.get("hdrMode").map(String::as_str) {
             Some("0") => Some(false),
             Some("1") => Some(true),

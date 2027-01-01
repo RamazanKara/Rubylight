@@ -132,9 +132,25 @@ impl<P, A> Clone for Launch<P, A> {
         }
     }
 }
+/// The choices that can be retained when a paused game gives up its display.
+/// Keep invalid choices until the step that reports or ignores them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DisplayRequest {
+    pub host: Option<Result<butterpollo_media_policy::display_policy::HostDisplay, String>>,
+    pub virtual_display: Option<bool>,
+    pub monitor: Option<String>,
+    pub unique_id: Option<String>,
+    pub scale: Option<butterpollo_media_policy::display_policy::DisplayScale>,
+    pub render_scale: Option<i64>,
+    pub screen_change: Option<bool>,
+    pub other_screen: Option<(u16, u16)>,
+    pub calibration: Option<butterpollo_media_policy::hdr_calibration::HdrCalibrationVolume>,
+}
+
 /// Facts set by admission and choices held through the lifetime of a stream.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LaunchOptions {
+    pub display: DisplayRequest,
     pub guest: Option<u32>,
     pub guest_room: bool,
     pub guest_room_output: Option<String>,

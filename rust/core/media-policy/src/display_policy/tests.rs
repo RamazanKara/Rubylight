@@ -63,22 +63,27 @@ fn node(id: &str, x: i32) -> Node {
 
 #[test]
 fn a_client_display_scale_is_one_windows_offers() {
-    use super::{DISPLAY_SCALE_PARAMETER, client_display_scale};
-    let options = |value: &str| {
-        std::collections::BTreeMap::from([(DISPLAY_SCALE_PARAMETER.to_owned(), value.to_owned())])
-    };
-    assert_eq!(client_display_scale(&Default::default()).unwrap(), None);
-    assert_eq!(client_display_scale(&options("150")).unwrap(), Some(150));
-    assert_eq!(client_display_scale(&options(" 500 ")).unwrap(), Some(500));
+    use super::{DisplayScale, client_display_scale};
+    let read = |s: &str| client_display_scale(Some(&DisplayScale::parse(s.to_owned())));
+    assert_eq!(client_display_scale(None).unwrap(), None);
+    assert_eq!(read("150").unwrap(), Some(150));
+    assert_eq!(read(" 500 ").unwrap(), Some(500));
     for refused in ["0", "275", "-1", "600", "big", ""] {
-        assert!(
-            client_display_scale(&options(refused)).is_err(),
-            "{refused}"
-        );
+        assert!(read(refused).is_err(), "{refused}");
     }
     // The render scale is a separate option and never reads as a display scale.
     let render = std::collections::BTreeMap::from([("scaleFactor".to_owned(), "200".to_owned())]);
-    assert_eq!(client_display_scale(&render).unwrap(), None);
+    assert_eq!(
+        client_display_scale(
+            render
+                .get(super::DISPLAY_SCALE_PARAMETER)
+                .cloned()
+                .map(DisplayScale::parse)
+                .as_ref()
+        )
+        .unwrap(),
+        None
+    );
 }
 
 #[test]

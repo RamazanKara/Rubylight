@@ -26,8 +26,9 @@ mod stats;
 mod warnings;
 pub use frame_warp::{FrameWarpState, Outgoing as FrameWarpOutgoing, Params as FrameWarpParams};
 pub use launch::{
-    AudioPreparation, CLAIM_LIMIT, GUEST_ROOM_OPTION, GUEST_ROOM_OUTPUT_OPTION, LAUNCH_WAIT,
-    Launch, LaunchOptions, Preparation, RETURNED_FOR_OPTION, RTSP_LEASE, Seat, Transport,
+    AudioPreparation, CLAIM_LIMIT, DisplayRequest, GUEST_ROOM_OPTION, GUEST_ROOM_OUTPUT_OPTION,
+    LAUNCH_WAIT, Launch, LaunchOptions, Preparation, RETURNED_FOR_OPTION, RTSP_LEASE, Seat,
+    Transport,
 };
 pub use link::LINK_WARNING;
 pub use registry::Sessions;

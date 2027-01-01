@@ -18,7 +18,6 @@ use butterpollo_session::{
     state::{App, Client, LAUNCH_APPS},
 };
 use butterpollo_win_display::display;
-use rubylight_native_api::launch_monitor::LAUNCH_OPTION;
 use rubylight_protocol::launch_warning::{LAUNCH_MONITOR_NOT_ALLOWED, LAUNCH_MONITOR_UNAVAILABLE};
 
 /// Why a stream shows the host's choice and not the monitor its launch names: the code and the
@@ -107,7 +106,7 @@ pub fn offer(h: &Shared, client: &Client) -> Result<Offer> {
     let monitors = monitors(h)?;
     let ids: Vec<u32> = h.apps.read().unwrap().iter().map(App::id).collect();
     let kind_of = |app_id: u32| {
-        let launch = crate::nvhttp::build_launch(
+        let launch = crate::launch::steps::build_launch(
             std::net::Ipv4Addr::LOCALHOST.into(),
             &Default::default(),
             client.clone(),
@@ -163,7 +162,7 @@ enum Choice<'a> {
 }
 
 fn choice<'a>(launch: &'a Launch, app: Option<&App>, config: &Config) -> Choice<'a> {
-    let Some(name) = policy::named(launch.options.get(LAUNCH_OPTION).map(String::as_str)) else {
+    let Some(name) = policy::named(launch.options.display.monitor.as_deref()) else {
         return Choice::None;
     };
     if launch.role != Role::Stream

@@ -141,9 +141,7 @@ const HDR_PEAK_OVERRIDDEN_KEY: &str = "__runtime_override_hdr_peak_brightness";
 pub fn launch_hdr_calibration(
     launch: &Launch,
 ) -> Option<butterpollo_media_policy::hdr_calibration::HdrCalibrationVolume> {
-    butterpollo_media_policy::hdr_calibration::HdrCalibrationVolume::parse_launch(|key| {
-        launch.options.get(key).map(String::as_str)
-    })
+    launch.options.display.calibration
 }
 
 /// Effective calibrated HDR luminance volume for `launch` under `config`.
@@ -1347,22 +1345,15 @@ mod tests {
 
     #[test]
     fn launch_hdr_calibration_applies_to_effective_config_unless_explicitly_overridden() {
-        use butterpollo_media_policy::hdr_calibration::{
-            HdrCalibrationVolume, MAX_FALL_NITS_PARAMETER, MIN_MILLINITS_PARAMETER,
-            PEAK_NITS_PARAMETER,
-        };
+        use butterpollo_media_policy::hdr_calibration::HdrCalibrationVolume;
         let f = crate::state::test_support::Fixture::new();
         let mut client = f.client(u32::MAX);
         let mut launch = f.launch(client.clone(), Role::Stream);
-        launch
-            .options
-            .insert(MIN_MILLINITS_PARAMETER.into(), "10".into());
-        launch
-            .options
-            .insert(PEAK_NITS_PARAMETER.into(), "1500".into());
-        launch
-            .options
-            .insert(MAX_FALL_NITS_PARAMETER.into(), "550".into());
+        launch.options.display.calibration = Some(HdrCalibrationVolume {
+            min_millinits: 10,
+            peak_nits: 1500,
+            max_fall_nits: 550,
+        });
 
         assert_eq!(
             launch_hdr_calibration(&launch),
@@ -1391,15 +1382,11 @@ mod tests {
             serde_json::json!({"hdr_peak_brightness": 900}),
         );
         let mut overridden_launch = f.launch(client.clone(), Role::Stream);
-        overridden_launch
-            .options
-            .insert(MIN_MILLINITS_PARAMETER.into(), "10".into());
-        overridden_launch
-            .options
-            .insert(PEAK_NITS_PARAMETER.into(), "1500".into());
-        overridden_launch
-            .options
-            .insert(MAX_FALL_NITS_PARAMETER.into(), "1100".into());
+        overridden_launch.options.display.calibration = Some(HdrCalibrationVolume {
+            min_millinits: 10,
+            peak_nits: 1500,
+            max_fall_nits: 1100,
+        });
         let overridden = effective_config(&f.host, &overridden_launch).unwrap();
         assert_eq!(overridden.integer("hdr_peak_brightness", 1000), 900);
         let eff_vol = effective_hdr_calibration(&overridden_launch, &overridden).unwrap();
@@ -1420,15 +1407,11 @@ mod tests {
             .extra
             .insert("rtx-hdr-peak-brightness".into(), serde_json::json!(750));
         let mut app_launch = f.launch(app_client, Role::Stream);
-        app_launch
-            .options
-            .insert(MIN_MILLINITS_PARAMETER.into(), "5".into());
-        app_launch
-            .options
-            .insert(PEAK_NITS_PARAMETER.into(), "1600".into());
-        app_launch
-            .options
-            .insert(MAX_FALL_NITS_PARAMETER.into(), "600".into());
+        app_launch.options.display.calibration = Some(HdrCalibrationVolume {
+            min_millinits: 5,
+            peak_nits: 1600,
+            max_fall_nits: 600,
+        });
         let app_cfg = effective_config(&f.host, &app_launch).unwrap();
         assert_eq!(app_cfg.integer("hdr_peak_brightness", 1000), 750);
         assert_eq!(

@@ -9,7 +9,7 @@ use super::super::window_target::configured_window;
 use crate::state::{Launch, Shared};
 use butterpollo_config::config::{Config, DisplayAdjust};
 use butterpollo_media_policy::display_policy::render_dimensions;
-use butterpollo_media_policy::screen_change::{LAUNCH_PARAMETER, Size, launch_screens};
+use butterpollo_media_policy::screen_change::{Size, launch_screens};
 use butterpollo_session::session::{Role, Transport};
 use butterpollo_session::state::App;
 
@@ -21,7 +21,11 @@ pub(in crate::display_session) fn admitted(
     config: &Config,
     size: Size,
 ) -> Option<[Size; 2]> {
-    let screens = launch_screens(&launch.options, size)?;
+    let screens = launch_screens(
+        launch.options.display.screen_change,
+        launch.options.display.other_screen,
+        size,
+    )?;
     let ordinary = launch.role == Role::Stream
         && launch.transport == Transport::GameStream
         && launch.guest().is_none()
@@ -74,7 +78,7 @@ pub(in crate::display_session) fn free_size(
 
 /// [`offered_screens`] for a launch whose stream has not begun.
 pub fn launch_offers_screens(h: &Shared, launch: &Launch, config: &Config) -> bool {
-    if !launch.options.contains_key(LAUNCH_PARAMETER) {
+    if launch.options.display.screen_change.is_none() {
         return false;
     }
     #[cfg(any(test, feature = "test-support"))]
@@ -98,7 +102,7 @@ pub fn launch_offers_screens(h: &Shared, launch: &Launch, config: &Config) -> bo
 mod tests {
     use super::*;
     use crate::state::test_support::Fixture;
-    use butterpollo_media_policy::screen_change::OTHER_PARAMETER;
+    use butterpollo_media_policy::screen_change::{LAUNCH_PARAMETER, OTHER_PARAMETER, parse_size};
 
     const COVER: Size = (1972, 1248);
     const INNER: Size = (2448, 1848);
@@ -112,7 +116,11 @@ mod tests {
     fn foldable(fixture: &Fixture) -> Launch {
         let mut launch = fixture.launch(fixture.client(u32::MAX), Role::Stream);
         for (name, value) in [(LAUNCH_PARAMETER, "1"), (OTHER_PARAMETER, "2448x1848")] {
-            launch.options.insert(name.to_owned(), value.to_owned());
+            if name == LAUNCH_PARAMETER {
+                launch.options.display.screen_change = Some(value == "1");
+            } else {
+                launch.options.display.other_screen = parse_size(value);
+            }
         }
         launch
     }
@@ -153,7 +161,11 @@ mod tests {
             (OTHER_PARAMETER, "99999x99999"),
         ] {
             let mut launch = foldable(&fixture);
-            launch.options.insert(name.to_owned(), value.to_owned());
+            if name == LAUNCH_PARAMETER {
+                launch.options.display.screen_change = Some(value == "1");
+            } else {
+                launch.options.display.other_screen = parse_size(value);
+            }
             assert!(!admits(&launch, None, PLAIN), "{name}={value}");
         }
     }
@@ -195,7 +207,7 @@ mod tests {
             .insert("remembered_resolution".into(), "1920x1080".into());
         assert!(!admits(&launch, None, PLAIN));
         let mut launch = foldable(&fixture);
-        launch.options.insert("scaleFactor".into(), "50".into());
+        launch.options.display.render_scale = Some(50);
         assert!(!admits(&launch, None, PLAIN));
         // And the app's.
         for (name, value) in [

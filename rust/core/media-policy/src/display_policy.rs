@@ -399,18 +399,26 @@ pub const SECOND_SCREEN_SERVERINFO_FIELD: &str = "SecondScreenVersion";
 /// The display scales Windows offers, in percent.
 pub const DISPLAY_SCALES: [u32; 12] = [100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500];
 
-/// The client's `rlDisplayScale` choice: None when it sent none, an error for
-/// a scale Windows does not offer. A choice comes before the device, app and
-/// host `dd_virtual_display_scale`, as the client's display arrangement does.
-pub fn client_display_scale(
-    options: &std::collections::BTreeMap<String, String>,
-) -> Result<Option<i64>> {
-    let Some(value) = options.get(DISPLAY_SCALE_PARAMETER) else {
-        return Ok(None);
-    };
-    match value.trim().parse::<u32>() {
-        Ok(percent) if DISPLAY_SCALES.contains(&percent) => Ok(Some(i64::from(percent))),
-        _ => bail!(
+/// Keep a refused value for the diagnostic delivered after admission.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DisplayScale {
+    Percent(i64),
+    Invalid(String),
+}
+impl DisplayScale {
+    pub fn parse(value: String) -> Self {
+        match value.trim().parse::<u32>() {
+            Ok(percent) if DISPLAY_SCALES.contains(&percent) => Self::Percent(i64::from(percent)),
+            _ => Self::Invalid(value),
+        }
+    }
+}
+
+pub fn client_display_scale(scale: Option<&DisplayScale>) -> Result<Option<i64>> {
+    match scale {
+        None => Ok(None),
+        Some(DisplayScale::Percent(percent)) => Ok(Some(*percent)),
+        Some(DisplayScale::Invalid(value)) => bail!(
             "invalid {DISPLAY_SCALE_PARAMETER} {value:?}: Windows offers {DISPLAY_SCALES:?} percent"
         ),
     }

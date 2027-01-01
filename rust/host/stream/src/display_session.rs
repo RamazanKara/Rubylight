@@ -97,7 +97,7 @@ pub struct Prepared {
     display_hdr: Option<bool>,
     client_display: Option<HostDisplay>,
     /// What else its launch asked of the display ([`lifecycle::display_options`]).
-    launch_options: crate::nvhttp::Args,
+    launch_options: butterpollo_session::session::DisplayRequest,
     virtual_layout: Option<String>,
     /// The device whose stream this is, when it keeps a layout the user chose
     /// during the stream: a stream on its own virtual display whose client did
@@ -309,10 +309,7 @@ fn command_output_with(
             .map_or_else(|| off(&output), |prior| prior == &output)
     {
         tracing::info!(%output, "using the monitor selected for preparation commands; choose a virtual display explicitly to override it");
-        launch.options.insert(
-            HostDisplay::PARAMETER.into(),
-            HostDisplay::Physical.name().into(),
-        );
+        launch.options.display.host = Some(Ok(HostDisplay::Physical));
     } else if previous.is_some() || request.uses_virtual(false, available) {
         return Ok(None);
     }

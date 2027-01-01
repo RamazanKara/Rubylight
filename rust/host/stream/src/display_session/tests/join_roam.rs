@@ -730,9 +730,8 @@ fn a_retained_headless_fallback_virtual_display_is_reused_on_reconnect() {
     let client = fixture.client(u32::MAX);
     let plain = fixture.launch(client.clone(), Role::Stream);
     let mut physical_pref = fixture.launch(client.clone(), Role::Stream);
-    physical_pref
-        .options
-        .insert(HostDisplay::PARAMETER.into(), "physical".into());
+    physical_pref.options.display.host =
+        Some(HostDisplay::parse("physical").ok_or_else(|| "physical".to_owned()));
 
     // Headless fallback virtual display under `virtual_display_mode = disabled` is reused.
     host.app_display.lock().unwrap().insert(

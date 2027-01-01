@@ -494,10 +494,7 @@ fn virtual_display_active(
         let mode =
             crate::display_session::virtual_display_mode(config, &launch.client, app, windows_11);
         let client_display = crate::display_session::client_display(launch);
-        let client_virtual = launch
-            .options
-            .get("virtualDisplay")
-            .map(|value| value != "0");
+        let client_virtual = launch.options.display.virtual_display;
         return butterpollo_media_policy::display_policy::VirtualDisplayRequest {
             client_requested: client_virtual == Some(true)
                 || matches!(
@@ -859,7 +856,7 @@ mod tests {
 
         // Client requested virtual display via `virtualDisplay=1` overrides disabled host config.
         let mut req_vdd = f.launch(f.client(u32::MAX), Role::Stream);
-        req_vdd.options.insert("virtualDisplay".into(), "1".into());
+        req_vdd.options.display.virtual_display = Some(true);
         assert!(cursor_shape_with(
             &disabled,
             true,
@@ -870,9 +867,8 @@ mod tests {
 
         // Client requested physical display via `hostDisplay=physical` disables cursor offer.
         let mut req_phys = f.launch(f.client(u32::MAX), Role::Stream);
-        req_phys
-            .options
-            .insert(HostDisplay::PARAMETER.into(), "physical".into());
+        req_phys.options.display.host =
+            Some(HostDisplay::parse("physical").ok_or_else(|| "physical".to_owned()));
         assert!(!cursor_shape_with(
             &enabled,
             true,

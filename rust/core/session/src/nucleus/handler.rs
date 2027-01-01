@@ -19,6 +19,8 @@ pub struct Handler {
     pub executable: String,
     pub max_players: u32,
     pub supports_keyboard: bool,
+    /// The handler takes charge of the PC's input, even for pad players.
+    pub locks_input: bool,
     /// The handler hides the Windows taskbar, which the person at the PC
     /// would lose while the game runs.
     pub hides_taskbar: bool,
@@ -235,6 +237,9 @@ pub fn parse(file: &str, text: &str) -> Result<Handler, String> {
         executable,
         max_players,
         supports_keyboard: flag("SupportsKeyboard"),
+        locks_input: ["LockInputAtStart", "LockMouse"]
+            .iter()
+            .any(|key| matches!(last(key), Some(Literal::Bool(true) | Literal::Other))),
         hides_taskbar: flag("HideTaskbar"),
         has_steps: text.contains("ShowOptionAsStep") || text.contains("CustomSteps"),
         own: super::generic::owns(text),

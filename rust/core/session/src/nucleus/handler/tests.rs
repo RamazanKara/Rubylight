@@ -490,3 +490,18 @@ fn find_in_dir_matches_unambiguous_install_folders_and_rejects_roots_or_ambiguit
         assert!(c.find_in_dir(bad).is_none(), "{bad:?}");
     }
 }
+
+#[test]
+fn supporting_a_keyboard_does_not_reserve_the_pcs_focus_but_locking_input_does() {
+    let locks = |options: &str| {
+        parse("test.js", &format!("{HANDLER}\n{options}"))
+            .unwrap()
+            .locks_input
+    };
+    assert!(!locks(""));
+    assert!(locks("Game.LockMouse = true;"));
+    assert!(locks("Game.LockInputAtStart = true;"));
+    assert!(!locks(
+        "Game.LockInputAtStart = true;\nGame.LockInputAtStart = false;"
+    ));
+}

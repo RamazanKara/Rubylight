@@ -43,6 +43,7 @@ pub(crate) struct Fake {
     pub obey: bool,
     /// The windows brought to the front, in order.
     pub fronted: Vec<u64>,
+    pub foreground: Option<(u64, u32)>,
     /// Someone uses the PC: no window is brought to the front.
     pub pc_busy: bool,
 }
@@ -113,6 +114,13 @@ impl Desktop for Fake {
         anyhow::ensure!(!self.covered, "covered");
         self.clicks.push(label);
         Ok(())
+    }
+    fn foreground(&mut self) -> Option<(u64, u32)> {
+        self.foreground
+    }
+    fn return_focus(&mut self, game: (u64, u32), previous: Option<(u64, u32)>) {
+        assert_eq!(self.foreground, Some(game));
+        self.foreground = previous;
     }
     fn to_front(&mut self, window: u64) -> bool {
         self.fronted.push(window);
@@ -829,4 +837,41 @@ fn coop_a_new_player_size_retries_a_stuck_window_once_per_change() {
         desktop.placed,
         [(2, window::parking(SCREEN, 0, size).unwrap())]
     );
+}
+
+#[test]
+fn only_a_parked_game_gives_focus_back_to_the_pc() {
+    let mut keeper = keeper(2);
+    let mut desktop = one_game();
+    desktop.obey = true;
+    desktop.windows.extend([
+        window(3, 40, ON_SCREEN),
+        window(4, 41, ON_SCREEN),
+        window(5, 10, ON_SCREEN),
+    ]);
+    let job = BTreeSet::from([10, 20]);
+    desktop.foreground = Some((2, 20));
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    // A handler locking input keeps charge of the foreground.
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    assert_eq!(desktop.foreground, Some((2, 20)));
+
+    keeper.keep_pc_focus(Some((3, 40)));
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    assert_eq!(desktop.foreground, Some((3, 40)));
+    // The person switched apps. Neither that nor the helper coming to
+    // the front should be interrupted or give the helper the next key.
+    for front in [(4, 41), (5, 10)] {
+        desktop.foreground = Some(front);
+        keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+        assert_eq!(desktop.foreground, Some(front));
+    }
+    desktop.foreground = Some((2, 20));
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    assert_eq!(desktop.foreground, Some((4, 41)));
+    // The app closed. Do not activate a new window with its old handle.
+    desktop.windows[2].pid = 42;
+    desktop.foreground = Some((2, 20));
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    assert_eq!(desktop.foreground, None);
 }

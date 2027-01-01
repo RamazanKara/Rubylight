@@ -35,6 +35,11 @@ pub trait Desktop: Send {
     fn button(&mut self, processes: &BTreeSet<u32>, name: &str) -> Result<Option<u64>>;
     /// Click it as the mouse would; refused while another window covers it.
     fn click(&mut self, label: u64) -> Result<()>;
+    /// The foreground window and its process.
+    fn foreground(&mut self) -> Option<(u64, u32)>;
+    /// Only while the same game is still in front, give the foreground
+    /// back to the PC's last window or, if gone, the Windows desktop.
+    fn return_focus(&mut self, game: (u64, u32), previous: Option<(u64, u32)>);
     /// Bring a window to the front, activated: whether it is in front.
     fn to_front(&mut self, window: u64) -> bool;
     /// Whether nobody uses the PC: no local input for a while, or only the
@@ -226,9 +231,23 @@ pub struct Keeper {
     /// When Nucleus started (FILETIME): an older process is not an instance.
     since: u64,
     slots: Vec<Slot>,
+    pc: Option<PcFocus>,
+}
+
+/// Only pad players, with no handler that locks the PC's input. The helper
+/// can bring a game to the front as it installs hooks. Parking it without
+/// activation leaves that invisible window receiving the PC's keys (#516).
+#[derive(Default)]
+struct PcFocus {
+    previous: Option<(u64, u32)>,
 }
 
 impl Keeper {
+    /// Remember the person's window before the helper opens.
+    pub fn keep_pc_focus(&mut self, previous: Option<(u64, u32)>) {
+        self.pc = Some(PcFocus { previous });
+    }
+
     pub fn new(players: usize, executables: &[String], content: &str, since: u64) -> Self {
         let mut content = content.replace('/', "\\").to_lowercase();
         if !content.ends_with('\\') {
@@ -238,6 +257,7 @@ impl Keeper {
             executables: executables.iter().map(|e| e.to_lowercase()).collect(),
             content,
             since,
+            pc: None,
             slots: (0..players)
                 .map(|_| Slot {
                     root: None,
@@ -569,6 +589,30 @@ impl Keeper {
             }
             if let Err(error) = desktop.place(window.id, parked) {
                 tracing::debug!(%error, slot = index, "The co-op instance window could not be moved");
+            }
+        }
+        if let Some(pc) = &mut self.pc
+            && let Some(front @ (id, pid)) = desktop.foreground()
+        {
+            let usable = |target: (u64, u32)| {
+                !job.contains(&target.1)
+                    && !processes_of_instances.contains(&target.1)
+                    && windows.iter().any(|w| {
+                        (w.id, w.pid) == target
+                            && w.visible
+                            && !w.tool
+                            && window::on_monitor(w.rect, &monitors)
+                    })
+            };
+            if usable(front) {
+                pc.previous = Some(front);
+            } else if pass.windows.contains(&Some(id))
+                && processes_of_instances.contains(&pid)
+                && windows.iter().any(|w| {
+                    (w.id, w.pid) == front && w.visible && !window::on_monitor(w.rect, &monitors)
+                })
+            {
+                desktop.return_focus(front, pc.previous.filter(|&target| usable(target)));
             }
         }
         desktop.unthrottle(&processes_of_instances);

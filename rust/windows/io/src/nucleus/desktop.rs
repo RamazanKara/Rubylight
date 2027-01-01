@@ -796,6 +796,30 @@ impl Desktop for Win32 {
         }
         bail!("UI Automation is unavailable, so the co-op helper's buttons can't be found")
     }
+    fn foreground(&mut self) -> Option<(u64, u32)> {
+        // SAFETY: a plain handle, checked for closure by owner.
+        let id = unsafe { GetForegroundWindow().0 as usize as u64 };
+        self.owner(id).ok().map(|pid| (id, pid))
+    }
+    fn return_focus(&mut self, game: (u64, u32), previous: Option<(u64, u32)>) {
+        // SAFETY: the foreground, owner and visibility can change since
+        // enumeration. Never restore a minimised app or raise a replacement.
+        unsafe {
+            let target = previous
+                .filter(|&(id, pid)| self.owner(id).ok() == Some(pid))
+                .map(|(id, _)| hwnd(id))
+                .filter(|&w| IsWindowVisible(w).as_bool() && !IsIconic(w).as_bool())
+                .unwrap_or_else(|| GetShellWindow());
+            if !target.is_invalid() && self.foreground() == Some(game) {
+                let restored = SetForegroundWindow(target).as_bool();
+                tracing::debug!(
+                    window = game.0,
+                    restored,
+                    "Co-op game took the foreground beside the desktop"
+                );
+            }
+        }
+    }
     fn to_front(&mut self, window: u64) -> bool {
         crate::lossless::to_front_quietly(hwnd(window))
     }

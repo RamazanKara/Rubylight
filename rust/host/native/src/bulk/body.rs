@@ -107,18 +107,26 @@ pub(super) async fn dispatch(
             let Some(pull) = rx.recv().await else {
                 return std::future::pending().await;
             };
+            let mut pressure = super::pace::pressure(device);
+            if pressure == rubylight_native::file::pace::Pressure::Idle {
+                native.resume();
+            } else {
+                native.hold();
+            }
             // Slide a bounded credit window as the consumer drains it.
             // Refill before the previous grant runs out, even on a long RTT.
             let room = CREDIT - (granted - sent);
             if granted < length && room >= CHUNK as u64 / 2 {
                 let bytes = room.min(length - granted);
-                let mut pressure = super::pace::pressure(device);
                 while pressure == rubylight_native::file::pace::Pressure::Hold {
-                    native.hold();
                     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
                     pressure = super::pace::pressure(device);
                 }
-                native.resume();
+                if pressure == rubylight_native::file::pace::Pressure::Idle {
+                    native.resume();
+                } else {
+                    native.hold();
+                }
                 progress(file.credit_with(granted, bytes, pressure)).await?;
                 granted += bytes;
             }

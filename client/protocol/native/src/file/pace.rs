@@ -4,7 +4,7 @@ use std::{
     io,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicU8, AtomicU64, Ordering::Relaxed},
         mpsc,
     },
     time::{Duration, Instant},
@@ -37,13 +37,14 @@ impl Direction {
     }
 }
 
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Pressure {
     #[default]
-    Idle,
-    Playing,
-    Busy,
-    Hold,
+    Idle = 0,
+    Playing = 1,
+    Busy = 2,
+    Hold = 3,
 }
 
 #[derive(Default)]
@@ -53,6 +54,7 @@ pub struct Delivery {
     rtt: AtomicU64,
     smoothed: AtomicU64,
     cap: AtomicU64,
+    pressure: AtomicU8,
     generation: AtomicU64,
     rate: Mutex<Option<Rate>>,
 }
@@ -61,6 +63,17 @@ impl Delivery {
         Self {
             direction: Direction::Download,
             ..Self::default()
+        }
+    }
+    pub fn set_pressure(&self, pressure: Pressure) {
+        self.pressure.store(pressure as u8, Relaxed);
+    }
+    pub fn pressure(&self) -> Pressure {
+        match self.pressure.load(Relaxed) {
+            1 => Pressure::Playing,
+            2 => Pressure::Busy,
+            3 => Pressure::Hold,
+            _ => Pressure::Idle,
         }
     }
     pub fn ack(&self, bytes: u64, rtt: Duration, smoothed: Duration) {
@@ -164,6 +177,7 @@ struct Rate {
     active: Instant,
     bins: [(u64, u64); 10],
     busy: bool,
+    busy_cut: Option<Instant>,
     generation: u64,
     fastest: u64,
     measuring: bool,
@@ -180,6 +194,7 @@ impl Rate {
             active: now,
             bins: [(0, 0); 10],
             busy: false,
+            busy_cut: None,
             generation: 0,
             fastest: u64::MAX,
             measuring: false,
@@ -212,11 +227,19 @@ impl Rate {
         // subtracts that delay from its smoothed estimate.
         let delay = self.fastest.min(smoothed).saturating_sub(base);
         let elapsed = (now - self.sampled).as_micros() as u64;
-        // A report of trouble cuts the rate on the next turn. No report
-        // is required to send, including on paused and microphone streams.
+        // A report of trouble cuts the rate on the next turn, at most once
+        // per interval. No report is required to send, including on paused
+        // and microphone streams.
+        let interval = Duration::from_micros(40_000.max(base));
         let busy = pressure == Pressure::Busy;
-        if busy && !self.busy {
-            self.bps = (self.bps / 2).min(FIRST).max(64_000);
+        if busy
+            && !self.busy
+            && self
+                .busy_cut
+                .is_none_or(|at| now.saturating_duration_since(at) >= interval)
+        {
+            self.bps = (self.bps / 2).min(FIRST).max(128_000);
+            self.busy_cut = Some(now);
         }
         self.busy = busy;
         if !self.measuring && all > self.last {
@@ -406,5 +429,45 @@ mod tests {
         r.bps = 500_000_000;
         r.update(t, 0, 500, 500, Pressure::Busy);
         assert_eq!(r.bps, FIRST);
+    }
+
+    #[test]
+    fn two_uploads_with_different_signals_stay_above_the_floor() {
+        let start = Instant::now();
+        let mut r = Rate::start(start, 0, Direction::Upload);
+        r.bps = 20_000_000;
+        // Rapidly alternating signals within a single interval must cut at most
+        // once and never collapse below the 128 kbit/s floor.
+        for i in 0..40 {
+            let pressure = if i % 2 == 0 {
+                Pressure::Busy
+            } else {
+                Pressure::Playing
+            };
+            r.update(
+                start + Duration::from_millis(i),
+                i * 1200,
+                1000,
+                1000,
+                pressure,
+            );
+            assert!(
+                r.bps >= 128_000,
+                "alternating signals dropped below floor at step {i}: {}",
+                r.bps
+            );
+        }
+        assert_eq!(
+            r.bps, FIRST,
+            "at most one Busy cut may apply inside one 40 ms interval"
+        );
+
+        // Two uploads sharing one Delivery observe one shared connection-level
+        // pressure rather than conflicting per-stream signals.
+        let shared = Delivery::default();
+        shared.set_pressure(Pressure::Busy);
+        assert_eq!(shared.pressure(), Pressure::Busy);
+        shared.set_pressure(Pressure::Playing);
+        assert_eq!(shared.pressure(), Pressure::Playing);
     }
 }

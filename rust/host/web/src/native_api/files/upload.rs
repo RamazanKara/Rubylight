@@ -513,4 +513,78 @@ mod tests {
         assert_eq!(err.code, ErrorCode::Forbidden);
         assert!(!called.load(std::sync::atomic::Ordering::SeqCst));
     }
+
+    #[tokio::test]
+    async fn native_upload_survives_paced_pause_longer_than_grace() {
+        struct TempDir(std::path::PathBuf);
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let raw = std::env::temp_dir().join(format!(
+            "rubylight-upload-hold-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&raw).unwrap();
+        let dir = TempDir(std::fs::canonicalize(&raw).unwrap());
+
+        let run = |hold_during_pause: bool| {
+            let dir = dir.0.clone();
+            async move {
+                let f = Fixture::new();
+                f.host.file_transfers.limit(|l| {
+                    l.grace = Duration::from_millis(80);
+                    l.idle = Duration::from_secs(2);
+                });
+                let native = butterpollo_stream::file_transfers::NativeFile::default();
+                let mut ext = axum::http::Extensions::new();
+                ext.insert(native.clone());
+                let recheck = Recheck::with(|| Ok(())).for_body(&ext);
+                let mut headers = HeaderMap::new();
+                headers.insert(header::CONTENT_LENGTH, HeaderValue::from_static("8"));
+                let (reader, mut writer) = tokio::io::duplex(64);
+                let mut body = Body::from_stream(ReaderStream::new(reader));
+                let hold = native.clone();
+                let feeder = tokio::spawn(async move {
+                    writer.write_all(b"1234").await.unwrap();
+                    if hold_during_pause {
+                        hold.hold();
+                    }
+                    tokio::time::sleep(Duration::from_millis(220)).await;
+                    if hold_during_pause {
+                        hold.resume();
+                    }
+                    let _ = writer.write_all(b"5678").await;
+                });
+                let result = accept(
+                    &f.host,
+                    "dev",
+                    &headers,
+                    &mut body,
+                    recheck,
+                    failure,
+                    move |_, _| {
+                        let folder =
+                            butterpollo_win_io::user_folder::UserFolder::unimpersonated(&dir)?;
+                        folder.create_part("slow.bin")
+                    },
+                )
+                .await;
+                feeder.await.unwrap();
+                result
+            }
+        };
+
+        assert!(
+            run(true).await.is_ok(),
+            "host-paced pause longer than grace must not fail min_rate"
+        );
+        let unheld = run(false).await.unwrap_err();
+        assert_eq!(
+            unheld.code,
+            ErrorCode::IncompleteUpload,
+            "unpaced pause longer than grace must still fail min_rate"
+        );
+    }
 }

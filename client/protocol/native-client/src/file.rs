@@ -79,6 +79,93 @@ enum Event {
     End(io::Result<()>),
 }
 
+#[cfg(windows)]
+mod wait {
+    use std::{ffi::c_void, ptr::null, time::Duration};
+
+    const CREATE_WAITABLE_TIMER_HIGH_RESOLUTION: u32 = 0x0000_0002;
+    const TIMER_ALL_ACCESS: u32 = 0x001F_0003;
+    const INFINITE: u32 = 0xFFFF_FFFF;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateWaitableTimerExW(
+            attrs: *const c_void,
+            name: *const u16,
+            flags: u32,
+            access: u32,
+        ) -> isize;
+        fn SetWaitableTimer(
+            timer: isize,
+            due: *const i64,
+            period: i32,
+            completion: *const c_void,
+            arg: *const c_void,
+            resume: i32,
+        ) -> i32;
+        fn WaitForSingleObject(handle: isize, ms: u32) -> u32;
+        fn CloseHandle(handle: isize) -> i32;
+    }
+
+    struct Timer(isize);
+    impl Timer {
+        fn new() -> Option<Self> {
+            // SAFETY: null attributes/name create a private unnamed timer handle owned by Self.
+            let handle = unsafe {
+                let hi = CreateWaitableTimerExW(
+                    null(),
+                    null(),
+                    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                    TIMER_ALL_ACCESS,
+                );
+                if hi != 0 {
+                    hi
+                } else {
+                    CreateWaitableTimerExW(null(), null(), 0, TIMER_ALL_ACCESS)
+                }
+            };
+            (handle != 0).then_some(Self(handle))
+        }
+
+        fn sleep(&self, duration: Duration) -> bool {
+            let ticks = i64::try_from((duration.as_nanos() / 100).max(1)).unwrap_or(i64::MAX);
+            let due = -ticks;
+            // SAFETY: `self.0` is a live waitable timer handle and `due` lives for the call.
+            unsafe {
+                SetWaitableTimer(self.0, &due, 0, null(), null(), 0) != 0
+                    && WaitForSingleObject(self.0, INFINITE) == 0
+            }
+        }
+    }
+
+    impl Drop for Timer {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` is owned by Self and closed once on thread exit.
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+
+    thread_local! {
+        static TIMER: Option<Timer> = Timer::new();
+    }
+
+    pub(super) fn sleep(duration: Duration) {
+        let ok = TIMER.with(|timer| timer.as_ref().is_some_and(|t| t.sleep(duration)));
+        if !ok {
+            std::thread::sleep(duration);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod wait {
+    pub(super) fn sleep(duration: std::time::Duration) {
+        std::thread::sleep(duration);
+    }
+}
+
 async fn exchange(
     pool: Arc<Pool>,
     route: RouteRequest,
@@ -87,8 +174,6 @@ async fn exchange(
 ) -> io::Result<()> {
     let mut checking = pool.route.as_ref().map(|r| r.checking.subscribe());
     use rubylight_native::file::pace::{Pressure, Turns};
-    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-    let signal = Arc::new(AtomicU64::default());
     let mut turns = None;
     let (conn, file) = timeout(3 * super::CONNECT, pool.open()).await??;
     let mut stream = file.start(&route).await?;
@@ -105,21 +190,24 @@ async fn exchange(
                 {
                     return Err(io::ErrorKind::InvalidData.into());
                 }
-                signal.store(h.transfer, Relaxed);
-                if h.transfer != 0 && turns.is_none() {
-                    let feedback =
-                        Route::file_delivery(&conn).ok_or(io::ErrorKind::NotConnected)?;
-                    let level = signal.clone();
-                    turns = Some(Turns::new(
-                        feedback,
-                        4096,
-                        move || match level.load(Relaxed) {
-                            0 => Pressure::Idle,
-                            1 => Pressure::Playing,
-                            _ => Pressure::Busy,
-                        },
-                        std::thread::sleep,
-                    )?);
+                let pressure = match h.transfer {
+                    0 => Pressure::Idle,
+                    1 => Pressure::Playing,
+                    _ => Pressure::Busy,
+                };
+                if let Some(feedback) = Route::file_delivery(&conn) {
+                    feedback.set_pressure(pressure);
+                    if h.transfer != 0 && turns.is_none() {
+                        let shared = feedback.clone();
+                        turns = Some(Turns::new(
+                            feedback,
+                            4096,
+                            move || shared.pressure(),
+                            wait::sleep,
+                        )?);
+                    }
+                } else if h.transfer != 0 {
+                    return Err(io::ErrorKind::NotConnected.into());
                 }
                 let mut left = h.bytes;
                 while left > 0 {

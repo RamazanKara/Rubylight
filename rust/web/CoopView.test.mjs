@@ -912,6 +912,7 @@ test('Home keeps starting status after Join and never offers a full game to a ne
   const starting = card(coopSession([away, seat(1, null, null)], { phase: 'starting' }));
   assert.match(starting, /Starting the game for 2 players…/);
   assert.doesNotMatch(starting, /Ready\. Closes|Invite a player/);
+  assert.match(starting, /On each device, choose Join in Nightjar/);
   const full = card(coopSession([away, seat(1, 'tv', 'TV', true, 115)], { closes_in: 115 }));
   assert.doesNotMatch(full, /Ready\. Closes|On each device/);
   const free = card(coopSession([away, seat(1, null, null)], { closes_in: 110 }));

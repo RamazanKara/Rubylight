@@ -420,7 +420,7 @@ export function closingGame(seconds: number | null | undefined): string {
 /** What a device does to join once it may. */
 export function joinSteps(session: CoopSession): string {
   if (session.hidden) return 'On each device, choose Join in Nightjar.';
-  if (session.players.every((player) => !player.device)) {
+  if (session.phase === 'starting' || session.players.every((player) => !player.device)) {
     return `On each device, choose Join in Nightjar or open “${entryName(session.title)}” in Moonlight.`;
   }
   return `Open Nightjar or Moonlight on it and pick “${entryName(session.title)}”.`;

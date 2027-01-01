@@ -177,6 +177,7 @@ fn compare(client: &Client, query: &str) {
     assert_eq!(ext.party_audio, trimmed("rlPartyAudio"));
     assert_eq!(ext.motion_cover, on("rlMotionCover"));
     assert_eq!(ext.launch_curtain, on("rlLaunchCurtain"));
+    assert_eq!(ext.launch_curtain_progress, on("rlCurtainProgress"));
     assert_eq!(ext.running_game, on("rlRunningGame"));
     assert_eq!(ext.input_repeat, trimmed("rlInputRepeat"));
     assert_eq!(ext.clipboard_sync, on("rlClipboardSync"));
@@ -295,7 +296,7 @@ fn the_typed_launch_matches_the_old_map_readers() {
     let fixture = butterpollo_stream::state::test_support::Fixture::new();
     let client = fixture.client(u32::MAX);
     compare(&client, "");
-    let keys = "appid appuuid input_only remote_monitor rlMicOnly rlSpeakersOnly rlPauseAndPlay rlConfirmReplace rlUsbStart vrr client_vrr clientVrrRequested localAudioPlayMode corever mode hostDisplay virtualDisplay rlLaunchMonitor uniqueid rlDisplayScale scaleFactor rlScreenChange rlOtherScreen rlHdrMinMillinits rlHdrPeakNits rlHdrMaxFallNits hdrMode rlHdrDynamic rlRtxHdr rlRtxVideo rlFecPercentage rlPartyAudio rlMotionCover rlRunningGame rlInputRepeat rlClipboardSync rlLaunchCurtain rlGuestsChanged rlSessionSwitch rlLtrAck sops audioNightMode audioHeadphoneSurround surroundAudioInfo surroundParams rlControllers gcmap remoteControllersBitmap psmap rlGamepad rlRateChange rlAutoRateKbps rlAutoRateLink rlAutoRatePath rlAutoRateTicket rlGuest rlGuestRoom rlGuestRoomOutput rlReturnedFor rlBrowserOnThisPc rlResumesGame rlFuture unknown clientName clientUuid";
+    let keys = "appid appuuid input_only remote_monitor rlMicOnly rlSpeakersOnly rlPauseAndPlay rlConfirmReplace rlUsbStart vrr client_vrr clientVrrRequested localAudioPlayMode corever mode hostDisplay virtualDisplay rlLaunchMonitor uniqueid rlDisplayScale scaleFactor rlScreenChange rlOtherScreen rlHdrMinMillinits rlHdrPeakNits rlHdrMaxFallNits hdrMode rlHdrDynamic rlRtxHdr rlRtxVideo rlFecPercentage rlPartyAudio rlMotionCover rlRunningGame rlInputRepeat rlClipboardSync rlLaunchCurtain rlCurtainProgress rlGuestsChanged rlSessionSwitch rlLtrAck sops audioNightMode audioHeadphoneSurround surroundAudioInfo surroundParams rlControllers gcmap remoteControllersBitmap psmap rlGamepad rlRateChange rlAutoRateKbps rlAutoRateLink rlAutoRatePath rlAutoRateTicket rlGuest rlGuestRoom rlGuestRoomOutput rlReturnedFor rlBrowserOnThisPc rlResumesGame rlFuture unknown clientName clientUuid";
     for key in keys.split_whitespace() {
         for value in [
             "",

@@ -49,6 +49,14 @@ encoder and FEC negotiation are in gamestream/src/input/encoder.rs and gamestrea
 The shared files include audio/output.rs, video/frames.rs, control/model.rs,
 input/{event,speaker}.rs and session/roam_types.rs.
 
+2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
+Butterpollo) updated the player order in Nightjar's GameMenuActions.java, GameRecovery.java,
+nvstream/NvConnection.java, binding/input/{ControllerHandler,ControllerContextLifecycle,
+ControllerDeviceClassifier,ControllerMotionBridge,ControllerUsbRouter}.java,
+preferences/StreamSettingsFragment.java and ui/StreamMenu.java (Moonlight Android),
+and client/protocol/engine/src/input/{queue.rs,queue/send.rs} (moonlight-common-c),
+by Cameron Gutman and contributors, GPL-3.0.
+
 2026-12-31 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
 Butterpollo) places the height channels of 7.1.4 through Apple's spatial mixer in Nightjar's
 client/protocol/desktop-media/src/stream/{coreaudio.rs,pipeline/audio.rs}, following Moonlight

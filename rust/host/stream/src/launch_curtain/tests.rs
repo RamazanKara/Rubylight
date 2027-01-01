@@ -476,14 +476,14 @@ fn launch_curtain_only_follows_the_requested_steam_game() {
     use butterpollo_config::config::Config;
     use butterpollo_session::session::Role;
     use rubylight_native_api::library::{GameUpdate, UpdateState};
-    use rubylight_protocol::launch_curtain::{DownloadState, LAUNCH_PARAMETER};
+    use rubylight_protocol::launch_curtain::DownloadState;
 
     let f = Fixture::new();
     *f.host.config.write().unwrap() = Config::parse("launch_curtain = true\n").unwrap();
     *f.host.current_app.lock().unwrap() = Some(launching_steam_app());
     let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
-    launch.options.insert(LAUNCH_PARAMETER.into(), "1".into());
-    launch.options.insert(PROGRESS_PARAMETER.into(), "1".into());
+    launch.options.extensions.launch_curtain = true;
+    launch.options.extensions.launch_curtain_progress = true;
     let mut app = App::desktop();
     app.extra.insert("steam-id".into(), "42".into());
     let update = GameUpdate {

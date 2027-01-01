@@ -117,11 +117,13 @@ impl StreamFences {
             }
             ReliableInput::ControllerArrival { controller } if usize::from(controller) < 16 => {
                 let slot = usize::from(controller);
-                self.controller_state[slot] = None;
+                // A new pad can take a live slot immediately after its reliable releases.
+                // Keep those fences until their original deadlines. Only a previous unplug
+                // leaves an inactive mask that cannot describe the arriving controller.
+                if self.controller_state[slot].is_some_and(|(mask, _)| mask & (1 << slot) == 0) {
+                    self.controller_state[slot] = None;
+                }
                 self.controller_nonzero_axes[slot] = 0;
-                self.controller_zero_fence[slot] = [None; 4];
-                self.gyro_park_until[slot] = None;
-                self.touch_end_until[slot] = [None; 4];
             }
             ReliableInput::GyroPark { controller } if usize::from(controller) < 16 => {
                 self.gyro_park_until[usize::from(controller)] = Some(now + RELIABLE_FENCE);
@@ -689,6 +691,48 @@ mod tests {
                 .open_into(addr(50000), &next[..next_len], &mut plain)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn player_handover_keeps_release_fences_without_delaying_a_first_arrival() {
+        let mut fences = StreamFences::default();
+        let now = Instant::now();
+        let arrival = ReliableInput::ControllerArrival { controller: 0 };
+        let stick = controller_payload(0, 3, 0, 0, 0, (1234, 0), (0, 0));
+        let trigger = controller_payload(0, 3, 0, 0, 200, (0, 0), (0, 0));
+        let gyro = gyro_payload(0, 0.1, 0.2, 0.3);
+        let touch = touch_payload(0, 3, 0, 1);
+        let packets: [&[u8]; 4] = [&stick, &trigger, &gyro, &touch];
+        fences.note(arrival, now);
+        for p in packets {
+            assert!(fences.allows(StreamKey::from_payload(p), p, now));
+        }
+        let state = |zero_axes| ReliableInput::Controller {
+            controller: 0,
+            active_mask: 3,
+            buttons: 0,
+            zero_axes,
+        };
+        fences.note(state(0b1001), now);
+        fences.note(state(0b1111), now);
+        fences.note(ReliableInput::GyroPark { controller: 0 }, now);
+        fences.note(
+            ReliableInput::ControllerTouchCancelAll { controller: 0 },
+            now,
+        );
+        fences.note(arrival, now + Duration::from_millis(1));
+        let buttons = controller_payload(0, 3, 1, 0, 0, (0, 0), (0, 0));
+        assert!(!fences.allows(
+            StreamKey::Controller(0),
+            &buttons,
+            now + Duration::from_millis(2)
+        ));
+        fences.note(state(0b1111), now + Duration::from_millis(2));
+        for p in packets {
+            let key = StreamKey::from_payload(p);
+            assert!(!fences.allows(key, p, now + Duration::from_millis(19)));
+            assert!(fences.allows(key, p, now + RELIABLE_FENCE));
+        }
     }
 
     #[test]

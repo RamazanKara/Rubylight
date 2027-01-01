@@ -67,7 +67,7 @@ with `passwd` first.
 ~/.local/bin/rubylight-home remove  # remove Rubylight; settings and pairings stay
 ```
 
-A private Work desktop needs `openbox` and `Xvfb`, which SteamOS doesn't have.
+A private second desktop needs `openbox` and `Xvfb`, which SteamOS doesn't have.
 
 ## Decky Loader plugin
 
@@ -211,12 +211,12 @@ also run `loginctl disable-linger`.
   `/usr/share/rubylight/gnome/README.md`. The package leaves the optional
   extension outside GNOME Shell's search path until you install it yourself.
 - Install `rtkit` to let media threads request real-time scheduling.
-- For a private Work desktop, install `bubblewrap` and `openbox`, plus
+- For a private second desktop, install `bubblewrap` and `openbox`, plus
   `xvfb` and `dbus-daemon` on Debian or Ubuntu, or `xorg-server-xvfb` and
   `dbus` on Arch. With Xwayland 23.1 or later (`xwayland`, or `xorg-xwayland` on Arch)
-  the graphics card draws the desktop. Work needs unprivileged user namespaces and a current
+  the graphics card draws the desktop. The second desktop needs unprivileged user namespaces and a current
   distro package of Bubblewrap with `--bind-fd` and `--ro-bind-fd`.
-  Install `xterm` for the terminal. Work audio needs PipeWire,
+  Install `xterm` for the terminal. Second desktop audio needs PipeWire,
   `pipewire-pulse` and WirePlumber.
 - For private game sessions install Gamescope, libei and Xwayland where
   available (`gamescope`, `libei` and `xorg-xwayland` on Arch).

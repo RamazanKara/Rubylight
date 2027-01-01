@@ -58,18 +58,13 @@
 {:else if start}
   <div class="note">
     <p>
-      Work runs these games in a separate Windows session. Only the device running Nightjar gets the game’s picture,
-      sound and controller. Keyboard, mouse and touch don’t reach the game. The library entry has to start the game’s
-      own .exe without extra options, and games with anti-cheat stay closed. So does everything else while this is on.
+      The second desktop runs these games in a separate Windows session. Only the device running Nightjar gets the game’s picture, sound and controller. Keyboard, mouse and touch don’t reach the game. The library entry has to start the game’s own .exe without extra options, and games with anti-cheat stay closed. So does everything else while this is on.
     </p>
     <p>{WORKSTATION_GAME_LIMITS}</p>
   </div>
 {:else}
   <p class="note">
-    {@render mode()} decides how these games run. Work gives a game a Windows session of its own, with its own
-    sound and one controller, once Games in the background is on in Work setup. For that, this PC needs
-    Windows Pro, Education or Enterprise. Co-op helper runs the games it supports, also on Windows Home. Neither runs
-    games with anti-cheat.
+    {@render mode()} decides how these games run. Second desktop gives a game a Windows session of its own, with its own sound and one controller, once Games in the background is on in Second desktop setup. For that, this PC needs Windows Pro, Education or Enterprise. Co-op helper runs the games it supports, also on Windows Home. Neither runs games with anti-cheat.
   </p>
 {/if}
 

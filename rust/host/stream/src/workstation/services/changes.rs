@@ -87,7 +87,7 @@ pub(super) fn check_windows(h: &Shared) -> std::result::Result<(), &'static str>
     };
     match windows_requirement(build, edition, service, work_encoder(h)) {
         None => Ok(()),
-        Some(Version) => Err("Work needs Windows 10 or 11."),
+        Some(Version) => Err("The second desktop needs Windows 10 or 11."),
         Some(Edition) => Err(super::startup::EDITION),
         Some(Service) => Err(super::startup::NOT_INSTALLED),
         Some(CheckingEncoder) => Err("Rubylight is still checking the video encoder."),
@@ -185,7 +185,7 @@ pub(super) fn make(h: &Shared, switches: &[Switch]) -> std::result::Result<(), &
     check_windows(h)?;
     let _writing = writing(h);
     let Some(noted) = noted(h).map_err(note_error)? else {
-        return Err("Work requires a verified Windows Pro, Education, or Enterprise edition.");
+        return Err("Second desktop requires a verified Windows Pro, Education, or Enterprise edition.");
     };
     for &switch in switches {
         let changed = noted.make(&[switch]).map_err(|error| {

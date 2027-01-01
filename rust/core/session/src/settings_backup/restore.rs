@@ -238,7 +238,7 @@ pub(super) fn summarize_parts(
             "This PC's pairing certificate is replaced. Devices paired since the backup must pair again.",
         );
         if devices > 0 && crate::workstation::access::path(directory).exists() {
-            detail.push_str(" Restored devices need new approval for Work access.");
+            detail.push_str(" Restored devices need new approval for second desktop access.");
         }
         changes.push(Change {
             item: "pairing",

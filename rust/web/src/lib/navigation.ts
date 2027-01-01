@@ -16,9 +16,9 @@ const pages: NavItem[] = [
   { path: '/library', label: 'Games', icon: 'library', keywords: 'library apps covers' },
   {
     path: '/workstations',
-    label: 'Work',
+    label: 'Second desktop',
     icon: 'monitor',
-    keywords: linuxHost ? 'work workstation workstations desktop independent workspace isolation access permissions mcp agent approval takeover' : 'work workstation workstations desktop background independent workspace isolation access permissions',
+    keywords: linuxHost ? 'second desktop work workstation workstations desktop independent workspace isolation access permissions mcp agent approval takeover' : 'second desktop work workstation workstations desktop background independent workspace isolation access permissions',
   },
   { path: '/devices', label: 'Devices', icon: 'devices', keywords: 'clients phones tablets tv paired' },
   { path: '/settings', label: 'Settings', icon: 'settings', keywords: 'preferences options every setting configuration' },

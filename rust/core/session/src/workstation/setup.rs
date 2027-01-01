@@ -430,7 +430,7 @@ impl SetupRepairAction {
         match kind {
             SetupRepairKind::RetryCleanup => Self {
                 kind,
-                title: "Retry Work cleanup".into(),
+                title: "Retry second desktop cleanup".into(),
                 detail: "Close any remaining isolated helper session and verify cleanup before admitting new attachments.".into(),
                 requires_elevation: false,
                 automated: true,
@@ -445,7 +445,7 @@ impl SetupRepairAction {
             SetupRepairKind::EnableChildSessions => Self {
                 kind,
                 title: "Enable Windows child sessions".into(),
-                detail: "Enable native Windows child-session support so Work runs in an isolated session beside the local desktop.".into(),
+                detail: "Enable native Windows child-session support so the second desktop runs in an isolated session beside the local desktop.".into(),
                 requires_elevation: true,
                 automated: true,
             },
@@ -459,7 +459,7 @@ impl SetupRepairAction {
             SetupRepairKind::ConfigureVirtualAudio => Self {
                 kind,
                 title: "Configure isolated virtual audio".into(),
-                detail: "Use separate virtual speakers and a microphone to keep Work audio off the PC’s speakers.".into(),
+                detail: "Use separate virtual speakers and a microphone to keep second desktop audio off the PC’s speakers.".into(),
                 requires_elevation: true,
                 automated: true,
             },
@@ -481,7 +481,7 @@ impl SetupRepairAction {
             SetupRepairKind::ChangeWindows => Self {
                 kind,
                 title: "Let Rubylight change this".into(),
-                detail: "If you turn Work off, Rubylight puts all of this back.".into(),
+                detail: "If you turn the second desktop off, Rubylight puts all of this back.".into(),
                 requires_elevation: false,
                 automated: true,
             },
@@ -495,7 +495,7 @@ impl SetupRepairAction {
             SetupRepairKind::ConfigureApplications => Self {
                 kind,
                 title: "Approve an application".into(),
-                detail: "Choose at least one application that Work may open, then save the setup.".into(),
+                detail: "Choose at least one application that the second desktop may open, then save the setup.".into(),
                 requires_elevation: false,
                 automated: false,
             },
@@ -1274,7 +1274,11 @@ mod tests {
         // The whole desktop can't be chosen before Work has started once.
         let action = SetupRepairAction::for_kind(SetupRepairKind::ConfigureApplications);
         assert_eq!(action.title, "Approve an application");
-        assert!(!action.detail.contains("desktop"), "{}", action.detail);
+        assert!(
+            !action.detail.contains("full desktop") && !action.detail.contains("whole desktop"),
+            "{}",
+            action.detail
+        );
     }
 
     #[test]

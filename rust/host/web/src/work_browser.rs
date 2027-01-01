@@ -143,7 +143,7 @@ pub(super) fn routes() -> Router<Shared> {
         .layer(middleware::from_fn(boundary))
 }
 fn denied() -> Response {
-    error(StatusCode::FORBIDDEN, "You need permission to use Work.")
+    error(StatusCode::FORBIDDEN, "You need permission to use the second desktop.")
 }
 fn parse_port(raw: &str) -> Option<u16> {
     if raw.is_empty() || raw.starts_with('0') || !raw.bytes().all(|b| b.is_ascii_digit()) {

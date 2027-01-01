@@ -63,7 +63,7 @@ fn staging(h: &Shared) -> anyhow::Result<File> {
 
 #[cfg(target_os = "macos")]
 fn staging(_: &Shared) -> anyhow::Result<File> {
-    anyhow::bail!("Work file transfers aren't available on macOS yet.")
+    anyhow::bail!("Second desktop file transfers aren't available on macOS yet.")
 }
 
 #[cfg(windows)]
@@ -188,7 +188,7 @@ impl DesktopServices {
 impl ClipboardFiles<'_> {
     #[cfg(target_os = "macos")]
     pub(super) fn destination(&self, _: &str) -> anyhow::Result<Destination> {
-        anyhow::bail!("Work clipboard files aren't available on macOS yet.")
+        anyhow::bail!("Second desktop clipboard files aren't available on macOS yet.")
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -237,7 +237,7 @@ impl ClipboardFiles<'_> {
         _: &WorkstationProvisioning,
         _: &std::path::Path,
     ) -> anyhow::Result<(File, ShareId)> {
-        anyhow::bail!("Work clipboard files aren't available on macOS yet.")
+        anyhow::bail!("Second desktop clipboard files aren't available on macOS yet.")
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -405,7 +405,7 @@ impl PendingFiles {
     fn publish(self) -> anyhow::Result<Published> {
         ensure!(
             !cfg!(target_os = "macos"),
-            "Work file transfers aren't available on macOS yet."
+            "Second desktop file transfers aren't available on macOS yet."
         );
         let mut staged = self
             .staged
@@ -484,7 +484,7 @@ fn directory_page<T>(
 ) -> anyhow::Result<(Vec<T>, Option<usize>)> {
     ensure!(
         !cfg!(target_os = "macos"),
-        "Work folder browsing isn't available on macOS yet."
+        "Second desktop folder browsing isn't available on macOS yet."
     );
     ensure!(allowed());
     let directory = folder.resolve_relative(parent)?;

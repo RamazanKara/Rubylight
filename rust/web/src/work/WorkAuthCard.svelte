@@ -124,14 +124,14 @@
     </div>
   {:else if phase === 'auth'}
     <header>
-      <h1>Open Work</h1>
+      <h1>Open Second desktop</h1>
       <p>Paste the one-time code you got from the PC’s owner.</p>
     </header>
 
     {#if error}
       <div class="notice danger" role="alert">
         <Icon name="alert" size={18} />
-        <FailureText title="This PC could not start Work." detail={error} />
+        <FailureText title="This PC could not start the second desktop." detail={error} />
       </div>
     {/if}
 

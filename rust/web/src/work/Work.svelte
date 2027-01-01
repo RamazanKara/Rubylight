@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Standalone Browser Workstation (/work/): isolated from the admin console, /play/ and /guest/.
+  // Standalone Second desktop in the browserstation (/work/): isolated from the admin console, /play/ and /guest/.
   // Uses explicit expiring authorization via /work/auth and signalling via /work/signal.
   import { linuxHost } from '../lib/platform';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
@@ -479,7 +479,7 @@
   const cursor = new CursorController(syncCursor);
 
   function defaultBrowserDeviceName(): string {
-    if (typeof navigator === 'undefined') return 'Browser Work';
+    if (typeof navigator === 'undefined') return 'Second desktop in the browser';
     const ua = navigator.userAgent;
     const browser = /Edg\//.test(ua)
       ? 'Edge'
@@ -497,7 +497,7 @@
         : /Linux/.test(ua)
           ? 'Linux'
           : '';
-    return os ? `${browser} on ${os}` : `${browser} Work`;
+    return os ? `${browser} on ${os}` : `Second desktop in ${browser}`;
   }
 
   function loadTheme(): WorkTheme {
@@ -1218,7 +1218,7 @@
             if (request || policyChanged) {
               if (activeDrawer !== 'files') say('Could not load shared folders.', true, 'files', message);
             } else {
-              say('Work couldn’t finish the request.', true, null, message);
+              say('The second desktop couldn’t finish the request.', true, null, message);
             }
           },
           onEnded: async (why) => {
@@ -1435,7 +1435,7 @@
     } else if (result.rejected) {
       ending = describeWorkEnding(
         'disconnected',
-        result.message || 'The PC refused to end Work. This browser is disconnected.',
+        result.message || 'The PC refused to end the second desktop. This browser is disconnected.',
       );
       phase = 'disconnected';
     } else {
@@ -1459,7 +1459,7 @@
       say(`Now showing ${label}.`);
     } catch (error) {
       if (!isAttachmentCurrent(myId, mySignal)) return;
-      say('Work couldn’t switch displays.', true, null, errorMessage(error));
+      say('The second desktop couldn’t switch displays.', true, null, errorMessage(error));
     }
   }
 
@@ -1489,7 +1489,7 @@
       if (!isAttachmentCurrent(myId, mySignal)) return;
       displayError = error instanceof Error ? error.message : String(error);
       // The panel shows it; without the panel (Reset display) it is a notice.
-      tell('display', 'Work couldn’t change the display.', true, displayError);
+      tell('display', 'The second desktop couldn’t change the display.', true, displayError);
     } finally {
       if (isAttachmentCurrent(myId, mySignal)) {
         applyingDisplay = false;
@@ -1540,7 +1540,7 @@
       say(`Now showing ${label}.`);
     } catch (error) {
       if (!isAttachmentCurrent(myId, mySignal)) return;
-      say('Work couldn’t change the view.', true, null, errorMessage(error));
+      say('The second desktop couldn’t change the view.', true, null, errorMessage(error));
     } finally {
       if (isAttachmentCurrent(myId, mySignal)) {
         switchingPresentation = false;
@@ -1580,7 +1580,7 @@
     const mySignal = activeAttachmentSignal;
     const activeStream = stream;
     if (!effectiveCaps?.clipboardWrite || !activeStream || !isAttachmentCurrent(myId, mySignal)) {
-      throw new SignallingError('Clipboard writes are not available in this Work session.', 'clipboard-write-denied');
+      throw new SignallingError('Clipboard writes are not available in this second desktop session.', 'clipboard-write-denied');
     }
     await activeStream.sendClipboardText(text, { signal: mySignal ?? undefined });
     if (!isAttachmentCurrent(myId, mySignal)) return;
@@ -1593,7 +1593,7 @@
     const mySignal = activeAttachmentSignal;
     const activeStream = stream;
     if (!effectiveCaps?.clipboardWrite || !effectiveCaps.clipboardImage || !activeStream || !isAttachmentCurrent(myId, mySignal)) {
-      throw new SignallingError('Clipboard image writes are not available in this Work session.', 'clipboard-write-denied');
+      throw new SignallingError('Clipboard image writes are not available in this second desktop session.', 'clipboard-write-denied');
     }
     await activeStream.sendClipboardImage(mime, bytes, { signal: mySignal ?? undefined });
     if (!isAttachmentCurrent(myId, mySignal)) return;
@@ -1606,7 +1606,7 @@
     const mySignal = activeAttachmentSignal;
     const activeStream = stream;
     if (!effectiveCaps?.clipboardRead || !activeStream || !isAttachmentCurrent(myId, mySignal)) {
-      throw new SignallingError('Clipboard reads are not available in this Work session.', 'clipboard-read-denied');
+      throw new SignallingError('Clipboard reads are not available in this second desktop session.', 'clipboard-read-denied');
     }
     clipboardStatus = 'Asking for the text…';
     try {
@@ -1621,7 +1621,7 @@
     const mySignal = activeAttachmentSignal;
     const activeStream = stream;
     if (!effectiveCaps?.clipboardRead || !effectiveCaps.clipboardImage || !activeStream || !isAttachmentCurrent(myId, mySignal)) {
-      throw new SignallingError('Clipboard image reads are not available in this Work session.', 'clipboard-read-denied');
+      throw new SignallingError('Clipboard image reads are not available in this second desktop session.', 'clipboard-read-denied');
     }
     clipboardStatus = 'Asking for the picture…';
     try {
@@ -1674,7 +1674,7 @@
       });
       tell('files', `Downloading "${entry.name}"…`);
     } catch (error) {
-      say('Work couldn’t download the file.', true, null, errorMessage(error));
+      say('The second desktop couldn’t download the file.', true, null, errorMessage(error));
     }
   }
 
@@ -1696,7 +1696,7 @@
       stream.acceptFileOffer(offer.transferId);
     } catch (error) {
       requestedDownloadIds.delete(offer.transferId);
-      say('Work couldn’t download the file.', true, null, errorMessage(error));
+      say('The second desktop couldn’t download the file.', true, null, errorMessage(error));
       return;
     }
     fileOffers = fileOffers.filter((item) => item.transferId !== offer.transferId);
@@ -2169,7 +2169,7 @@
     <section
       class="stream-stage"
       bind:this={stage}
-      aria-label="Work"
+      aria-label="Second desktop"
       style:--work-bar-space={`${barSpace}px`}
       style:--work-drawer-h={`${activeDrawer ? drawerHeight : 0}px`}
       onpointermove={onStagePointerMove}
@@ -2262,8 +2262,8 @@
         bind:this={surface}
         role="application"
         aria-label={canControl
-          ? `Work. ${INPUT_RELEASE_SHORTCUT_LABEL} gives the keyboard back to this page`
-          : 'Work, view only'}
+          ? `Second desktop. ${INPUT_RELEASE_SHORTCUT_LABEL} gives the keyboard back to this page`
+          : 'Second desktop, view only'}
         tabindex="0"
         style:cursor={cursorCss || undefined}
         onfocus={onSurfaceFocus}
@@ -2420,28 +2420,28 @@
 <Dialog
   instant
   open={confirmDialog === 'restart'}
-  title="Restart Work?"
+  title="Restart the second desktop?"
   description={linuxHost ? 'Only files in ~/Documents are kept. The PC itself keeps running.' : 'Its apps close, and what is not saved is lost. The PC itself and games on it keep running.'}
   onclose={closeConfirmDialog}
 >
   {@render closingApps()}
   {#snippet actions()}
     <WorkButton onclick={closeConfirmDialog}>Cancel</WorkButton>
-    <WorkButton variant="danger" onclick={() => void handleConfirmRestart()}>Restart Work</WorkButton>
+    <WorkButton variant="danger" onclick={() => void handleConfirmRestart()}>Restart second desktop</WorkButton>
   {/snippet}
 </Dialog>
 
 <Dialog
   instant
   open={confirmDialog === 'end'}
-  title="End Work?"
+  title="End the second desktop?"
   description={linuxHost ? 'Only files in ~/Documents are kept. Choose Leave to keep apps running.' : 'Its apps close, and what is not saved is lost. To keep them running, choose Disconnect instead.'}
   onclose={closeConfirmDialog}
 >
   {@render closingApps()}
   {#snippet actions()}
     <WorkButton onclick={closeConfirmDialog}>Cancel</WorkButton>
-    <WorkButton variant="danger" onclick={() => void handleConfirmEnd()}>End Work</WorkButton>
+    <WorkButton variant="danger" onclick={() => void handleConfirmEnd()}>End second desktop</WorkButton>
   {/snippet}
 </Dialog>
 

@@ -11,6 +11,6 @@ pub fn available() -> bool {
 pub fn show(_request: ApprovalRequest) -> std::io::Result<()> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
-        "Work isn't available on macOS yet",
+        "The second desktop isn't available on macOS yet",
     ))
 }

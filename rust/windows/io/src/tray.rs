@@ -841,7 +841,7 @@ mod work_tests {
         assert_eq!(state.badge_status(), Status::Streaming);
         assert_eq!(
             state.tooltip(),
-            "Rubylight — Work: 1 device in control, 1 viewer"
+            "Rubylight — Second desktop: 1 device in control, 1 viewer"
         );
 
         // Work alone must not make gaming controls or live bitrate available.
@@ -856,7 +856,7 @@ mod work_tests {
         );
         assert_eq!(
             find_entry(&idle_menu, Action::DisconnectWork),
-            Some(("Disconnect Work\tCtrl+Alt+Shift+End", true))
+            Some(("Disconnect second desktop\tCtrl+Alt+Shift+End", true))
         );
         assert!(
             !idle_menu
@@ -881,7 +881,7 @@ mod work_tests {
         assert_eq!(state.badge_status(), Status::Streaming);
         assert_eq!(
             state.tooltip(),
-            "Rubylight — Portal 2 on Handheld · Work: 1 device in control, 1 viewer"
+            "Rubylight — Portal 2 on Handheld · Second desktop: 1 device in control, 1 viewer"
         );
         let both_menu = state.menu(false);
         assert!(
@@ -899,7 +899,7 @@ mod work_tests {
         );
         assert_eq!(
             find_entry(&both_menu, Action::DisconnectWork),
-            Some(("Disconnect Work\tCtrl+Alt+Shift+End", true))
+            Some(("Disconnect second desktop\tCtrl+Alt+Shift+End", true))
         );
 
         // Gaming paused and launch failure states are never masked by active Work.
@@ -911,7 +911,7 @@ mod work_tests {
         assert_eq!(state.badge_status(), Status::Attention);
         assert_eq!(
             state.tooltip(),
-            "Rubylight — Needs attention: Portal 2 is paused · Work: 1 device in control, 1 viewer"
+            "Rubylight — Needs attention: Portal 2 is paused · Second desktop: 1 device in control, 1 viewer"
         );
 
         assert!(
@@ -923,7 +923,7 @@ mod work_tests {
         assert_eq!(state.badge_status(), Status::Error);
         assert_eq!(
             state.tooltip(),
-            "Rubylight — Needs attention: Portal 2 closed right after it started · Work: 1 device in control, 1 viewer"
+            "Rubylight — Needs attention: Portal 2 closed right after it started · Second desktop: 1 device in control, 1 viewer"
         );
 
         // Ending the gaming app leaves Work intact and hides gaming controls again.
@@ -931,7 +931,7 @@ mod work_tests {
         assert_eq!(state.badge_status(), Status::Streaming);
         assert_eq!(
             state.tooltip(),
-            "Rubylight — Work: 1 device in control, 1 viewer"
+            "Rubylight — Second desktop: 1 device in control, 1 viewer"
         );
 
         // Disconnect in progress disables Disconnect Work while keeping status truthful.
@@ -946,12 +946,12 @@ mod work_tests {
         assert_eq!(state.badge_status(), Status::Streaming);
         assert_eq!(
             state.tooltip(),
-            "Rubylight — Work: 1 device in control, 1 viewer, disconnecting, further approval at PC"
+            "Rubylight — Second desktop: 1 device in control, 1 viewer, disconnecting, further approval at PC"
         );
         let stopping_menu = state.menu(false);
         assert_eq!(
             find_entry(&stopping_menu, Action::DisconnectWork),
-            Some(("Disconnect Work\tCtrl+Alt+Shift+End", false))
+            Some(("Disconnect second desktop\tCtrl+Alt+Shift+End", false))
         );
 
         // Hidden controls still render status while removing Disconnect Work.
@@ -980,7 +980,7 @@ mod work_tests {
                 None,
                 Some(pending),
             ),
-            "Rubylight — Monitor or input session · Work: request pending"
+            "Rubylight — Monitor or input session · Second desktop: request pending"
         );
         assert!(
             !tooltip_text_with_work(None, Status::Idle, None, Some(pending)).contains("approval")
@@ -995,18 +995,18 @@ mod work_tests {
                     ..pending
                 }),
             ),
-            "Rubylight — Work: request pending, further approval at PC"
+            "Rubylight — Second desktop: request pending, further approval at PC"
         );
         assert_eq!(
-            with_mnemonic("Disconnect Work", Action::DisconnectWork),
-            "&Disconnect Work"
+            with_mnemonic("Disconnect second desktop", Action::DisconnectWork),
+            "&Disconnect second desktop"
         );
         assert_eq!(
             with_mnemonic(
-                "Disconnect Work\tCtrl+Alt+Shift+End",
+                "Disconnect second desktop\tCtrl+Alt+Shift+End",
                 Action::DisconnectWork,
             ),
-            "&Disconnect Work\tCtrl+Alt+Shift+End"
+            "&Disconnect second desktop\tCtrl+Alt+Shift+End"
         );
     }
 

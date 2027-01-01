@@ -52,7 +52,7 @@ test('with nothing typed: recent entries, top games and devices, everyday pages,
   assert.deepEqual(groups.map(group => group.title), ['Games', 'Devices', 'Pages', 'Host actions', 'Diagnostics']);
   assert.deepEqual(labels(groups, 'games'), ['Portal 2', 'The Witcher 3']);
   assert.deepEqual(labels(groups, 'devices'), ['Pixel 9', 'Living room TV', 'Old tablet']);
-  assert.deepEqual(labels(groups, 'pages'), ['Home', 'Games', 'Work', 'Devices', 'Settings', 'Help']);
+  assert.deepEqual(labels(groups, 'pages'), ['Home', 'Games', 'Second desktop', 'Devices', 'Settings', 'Help']);
   assert.deepEqual(labels(groups, 'actions'),
     ['Pair a device', 'Sync games now', 'Restore displays', 'Use the light theme', 'Use the dark theme', 'Restart Rubylight']);
   assert.deepEqual(labels(groups, 'diagnostics'), ['Troubleshoot', 'Sessions', 'Logs', 'Download support bundle']);

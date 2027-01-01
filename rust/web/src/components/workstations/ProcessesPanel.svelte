@@ -37,13 +37,13 @@
   }
 </script>
 
-<WorkSection title="Work processes" meta={count ? `${count} ${count === 1 ? 'process' : 'processes'}` : 'None running'}>
+<WorkSection title="Second desktop processes" meta={count ? `${count} ${count === 1 ? 'process' : 'processes'}` : 'None running'}>
   <p class="intro">
     Only programs running in the private desktop. What runs on this PC’s own desktop is not listed.
   </p>
 
   {#if count === 0}
-    <p class="empty">No user processes are currently reported in the Work session.</p>
+    <p class="empty">No user processes are currently reported in the second desktop session.</p>
   {:else}
     <ul class="items" {@attach keepRowFocus}>
       {#each processes as proc (`${proc.pid}-${proc.start_time_ms}`)}

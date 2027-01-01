@@ -1,6 +1,6 @@
 # Third-party code
 
-On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) updated the Nightjar launch request based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors, GPL-3.0. [NOTICE](../NOTICE) lists the files.
+On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) added the request for Steam update status to Nightjar. The existing HTTP launch code is based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors, GPL-3.0. [NOTICE](../NOTICE) lists the files.
 
 On 2026-12-31 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) added the height channels of 7.1.4 to Nightjar's spatial sound on Apple devices, following [Moonlight V+ PC](https://github.com/qiin2333/moonlight-qt) ([pull request 351](https://github.com/qiin2333/moonlight-qt/pull/351), commit `5e602f6e`, sirius128, qiin2333 and contributors, GPL-3.0). See [NOTICE](../NOTICE) for the files.
 

@@ -50,7 +50,25 @@ struct Active {
     display: Option<Weak<crate::display_session::Ready>>,
     started: Instant,
     curtain: Curtain,
-    download: Option<Download>,
+    download: Option<(Instant, Download)>,
+}
+
+impl Active {
+    fn record_download(
+        &mut self,
+        sample: Result<Option<Download>, butterpollo_session::steam::ManifestUnavailable>,
+        now: Instant,
+    ) {
+        if let Ok(download) = sample {
+            self.download = download.map(|value| (now, value));
+        }
+    }
+
+    fn recent_download(&self, now: Instant) -> Option<Download> {
+        // Keep the last reading across a brief file lock, even if the worker stalls.
+        let (at, value) = self.download?;
+        (now.duration_since(at) < Duration::from_secs(3)).then_some(value)
+    }
 }
 
 /// Why a device may not lift the curtain.
@@ -209,7 +227,7 @@ impl Tracker {
             return;
         };
         let before = active.curtain.state().phase;
-        look.download = active.download;
+        look.download = active.recent_download(Instant::now());
         if active.curtain.look(&look) {
             let after = active.curtain.state().phase;
             if !active.curtain.active() {
@@ -352,7 +370,7 @@ fn watch_download(h: &Shared, generation: String, appid: u32) {
                     let Some(active) = inner.as_mut().filter(|a| current(a)) else {
                         break;
                     };
-                    active.download = download;
+                    active.record_download(download, Instant::now());
                 }
                 drop(h);
                 std::thread::sleep(Duration::from_secs(1));

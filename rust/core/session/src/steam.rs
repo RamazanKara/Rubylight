@@ -40,7 +40,7 @@ pub use sync::{
     reconcile_checked, represented, select, shortcut_rungameid, update_uri,
 };
 pub use tracker::{Process, Tracked, Tracker};
-pub use updates::{add_updates, apps_of, updates};
+pub use updates::{ManifestUnavailable, add_updates, apps_of, launch_update, updates};
 use vdf::appinfo_entries;
 pub use vdf::{Vdf, appinfo};
 

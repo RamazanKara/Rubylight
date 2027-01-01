@@ -833,7 +833,7 @@ fn launch_curtain_steam_progress_requires_both_peers() {
         prompt: PromptKind::Update,
         launcher: "steam".into(),
         download: Some(Download {
-            state: DownloadState::Updating,
+            state: DownloadState::Paused,
             done: 123,
             total: 456,
         }),

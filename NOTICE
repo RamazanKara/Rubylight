@@ -1,5 +1,5 @@
 2027-01-01 — RamazanKara's Rubylight (formerly Butterpollo,
-https://github.com/RamazanKara/Rubylight) added the Steam progress request to
+https://github.com/RamazanKara/Rubylight) added the Steam update status request to
 Nightjar's client/protocol/{client/src/http/launch.rs,policy/src/http/capabilities.rs}.
 The HTTP launch code is based on Moonlight Android (Cameron Gutman and
 contributors, https://github.com/moonlight-stream/moonlight-android, GPL-3.0).

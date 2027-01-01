@@ -1,1 +1,1 @@
-- With the launch curtain on, Nightjar can show Steam’s download progress while you wait for a game to start.
+- When Steam needs to update a game before it starts, the launch curtain can show the download size, whether the update is queued or paused, and how much was downloaded before a pause.

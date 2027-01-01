@@ -531,3 +531,30 @@ fn launch_curtain_only_follows_the_requested_steam_game() {
     assert_eq!(ready.phase, Phase::Ready);
     assert_eq!(ready.download, None);
 }
+
+#[test]
+fn launch_curtain_forgets_stale_samples_and_clears_a_completed_update_at_once() {
+    use rubylight_protocol::launch_curtain::DownloadState;
+    let f = Fixture::new();
+    curtained(&f);
+    let sample = Download {
+        state: DownloadState::Paused,
+        done: 1,
+        total: 2,
+    };
+    let now = Instant::now();
+    let mut slot = f.host.curtain.locked();
+    let active = slot.as_mut().unwrap();
+    active.record_download(Ok(Some(sample)), now);
+    active.record_download(
+        Err(butterpollo_session::steam::ManifestUnavailable),
+        now + Duration::from_secs(1),
+    );
+    assert_eq!(
+        active.recent_download(now + Duration::from_secs(2)),
+        Some(sample)
+    );
+    assert_eq!(active.recent_download(now + Duration::from_secs(3)), None);
+    active.record_download(Ok(None), now + Duration::from_secs(2));
+    assert_eq!(active.recent_download(now + Duration::from_secs(2)), None);
+}

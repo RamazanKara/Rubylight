@@ -44,5 +44,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 embed-resource = "3.0.12"
 
 [dev-dependencies]
+rubylight-native-api = { path = "../../client/protocol/native-api", features = ["test-control-fixtures"] }
 butterpollo-session = { path = "../core/session" }
 tempfile = "3"

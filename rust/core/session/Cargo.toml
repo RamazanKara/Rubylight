@@ -40,6 +40,7 @@ test-internals = []
 toml = "1"
 
 [dev-dependencies]
+rubylight-native-api = { path = "../../../client/protocol/native-api", features = ["test-control-fixtures"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 butterpollo-media-policy = { path = "../media-policy", features = ["test-internals"] }
 proptest = { version = "1", default-features = false, features = ["std"] }

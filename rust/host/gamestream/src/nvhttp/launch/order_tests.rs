@@ -54,9 +54,13 @@ fn args(f: &Fixture) -> Args {
     ])
 }
 
-async fn body(response: Response) -> String {
-    let bytes = axum::body::to_bytes(response.into_body(), 8192)
-        .await
+/// `start` blocks as the server's blocking threads do, so only the body is read in a runtime: in
+/// one, the D-Bus calls of a launch on Linux panic when Nightjar is built along.
+fn body(response: Response) -> String {
+    let bytes = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(axum::body::to_bytes(response.into_body(), 8192))
         .unwrap();
     String::from_utf8(bytes.to_vec()).unwrap()
 }
@@ -151,8 +155,8 @@ fn browser_room_uses_the_hosts_display_and_keeps_the_game() {
     );
 }
 
-#[tokio::test]
-async fn both_launches_queue_before_display_then_roll_back_at_the_second_session_check() {
+#[test]
+fn both_launches_queue_before_display_then_roll_back_at_the_second_session_check() {
     for web in [false, true] {
         let f = fixture();
         let r = browser(&f);
@@ -182,7 +186,7 @@ async fn both_launches_queue_before_display_then_roll_back_at_the_second_session
                 matches!(launch_webrtc(h, r), Err(WebRtcLaunchError::Failed(s)) if s.contains("disconnected"))
             );
         } else {
-            let xml = body(start(h.clone(), f.connection(true), args(&f), false)).await;
+            let xml = body(start(h.clone(), f.connection(true), args(&f), false));
             assert!(xml.contains("disconnected"), "{xml}");
         }
         assert_eq!(fake.session_checks.load(Acquire), 2);
@@ -193,8 +197,8 @@ async fn both_launches_queue_before_display_then_roll_back_at_the_second_session
     }
 }
 
-#[tokio::test]
-async fn losing_guest_admission_during_display_unwinds_even_after_preparation_succeeds() {
+#[test]
+fn losing_guest_admission_during_display_unwinds_even_after_preparation_succeeds() {
     let f = fixture();
     f.client(u32::MAX);
     running(&f, "owner");
@@ -220,7 +224,7 @@ async fn losing_guest_admission_during_display_unwinds_even_after_preparation_su
             .unwrap();
         h.device_guests.kick(&h, id).unwrap();
     }));
-    let xml = body(start(h.clone(), f.connection(true), args(&f), false)).await;
+    let xml = body(start(h.clone(), f.connection(true), args(&f), false));
     assert!(xml.contains("<gamesession>0</gamesession>"), "{xml}");
     assert_eq!(fake.session_checks.load(Acquire), 2, "{xml}");
     assert_eq!(
@@ -230,8 +234,8 @@ async fn losing_guest_admission_during_display_unwinds_even_after_preparation_su
     released(h);
 }
 
-#[tokio::test]
-async fn only_a_fresh_primary_launch_gets_an_auto_rate_check() {
+#[test]
+fn only_a_fresh_primary_launch_gets_an_auto_rate_check() {
     for kind in ["launch", "resume", "running", "join", "second"] {
         let f = fixture();
         let client = f.client(u32::MAX);
@@ -247,7 +251,7 @@ async fn only_a_fresh_primary_launch_gets_an_auto_rate_check() {
             );
         }
         c.second_screen = kind == "second";
-        let xml = body(start(f.host.clone(), c, args, kind == "resume")).await;
+        let xml = body(start(f.host.clone(), c, args, kind == "resume"));
         assert!(xml.contains("status_code=\"200\""), "{kind} {xml}");
         assert_eq!(
             xml.contains("<autoRateCheck>"),
@@ -429,8 +433,8 @@ fn a_pair_without_the_whole_display_refuses_before_changing_a_stream() {
     released(h);
 }
 
-#[tokio::test]
-async fn bad_launch_values_fail_at_the_original_stage_in_the_original_order() {
+#[test]
+fn bad_launch_values_fail_at_the_original_stage_in_the_original_order() {
     let f = fixture();
     f.client(u32::MAX);
     let mut args = args(&f);
@@ -461,8 +465,7 @@ async fn bad_launch_values_fail_at_the_original_stage_in_the_original_order() {
             f.connection(true),
             args.clone(),
             false,
-        ))
-        .await;
+        ));
         assert!(xml.contains(why), "{why} missing in {xml}");
         args.insert(key.into(), fixed);
         released(&f.host);

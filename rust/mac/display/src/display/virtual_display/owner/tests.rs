@@ -23,6 +23,12 @@ struct Fake {
     /// A macOS that takes the setting and stays in SDR.
     ignores_hdr: Cell<bool>,
     refuses_hdr: Cell<bool>,
+    /// The display that loses its HDR with the next mode.
+    drops_hdr: Cell<Option<u32>>,
+    /// A macOS that doesn't say whether a display has HDR.
+    silent: Cell<bool>,
+    /// What the menu bar app tells instead, and from when on.
+    told: Cell<Option<(Instant, bool)>>,
     next_id: Cell<u32>,
     linger: Cell<bool>,
     refused_mode: Cell<Option<Timing>>,
@@ -54,6 +60,9 @@ impl Default for Fake {
             only_sdr: Cell::default(),
             ignores_hdr: Cell::default(),
             refuses_hdr: Cell::default(),
+            drops_hdr: Cell::default(),
+            silent: Cell::default(),
+            told: Cell::default(),
             next_id: Cell::new(200),
             linger: Cell::new(false),
             whole_rates: Cell::default(),
@@ -123,7 +132,13 @@ impl Platform for Fake {
     }
 
     fn has_hdr(&self, id: u32) -> Option<bool> {
-        self.hdr.borrow().get(&id).copied()
+        let known = self.hdr.borrow().get(&id).copied();
+        known.filter(|_| !self.silent.get())
+    }
+
+    fn beyond_white(&self, _: u32) -> Option<bool> {
+        let (from, beyond) = self.told.get()?;
+        (self.now() >= from).then_some(beyond)
     }
 
     fn apply(&self, id: &u32, mode: Timing, look: Look) -> Result<()> {
@@ -141,9 +156,10 @@ impl Platform for Fake {
             self.dots
                 .borrow_mut()
                 .insert(*id, density(mode, look.dense));
+            let dropped = self.drops_hdr.get() == Some(*id);
             self.hdr
                 .borrow_mut()
-                .insert(*id, look.hdr && !self.ignores_hdr.get());
+                .insert(*id, look.hdr && !self.ignores_hdr.get() && !dropped);
         }
         Ok(())
     }
@@ -738,8 +754,8 @@ fn a_display_has_hdr_exactly_while_its_stream_asks_for_it() {
     owner.platform.unplug(first.id);
     let second = owner.feed(key).unwrap();
     assert!(second.id != first.id && hdr(&owner, second));
-    // The device starts again without HDR before its last stream let go: the same display. After
-    // that it gets a new one, for the programs that run already.
+    // The device starts again without HDR while its last stream won't let go, so the host waited in
+    // vain: the same display. Otherwise it gets a new one, for the programs that run already.
     let turned = (1440, 2560, 60_000);
     let next = owner.acquire(key, turned, false, &options).unwrap().0;
     assert!(next.id == second.id && !hdr(&owner, next));
@@ -777,6 +793,85 @@ fn a_macos_without_hdr_for_virtual_displays_gives_sdr() {
     owner.platform.ignores_hdr.set(true);
     assert!(!owner.set_hdr(key, true).unwrap());
     assert!(!owner.view()[&key].look.hdr);
+}
+
+#[test]
+fn hdr_needs_a_yes_from_macos_or_from_the_menu_bar_app() {
+    let late = Duration::from_millis(500);
+    for (told, hdr) in [
+        (None, false),
+        (Some((Duration::ZERO, false)), false),
+        (Some((Duration::ZERO, true)), true),
+        (Some((late, true)), true),
+    ] {
+        let mut owner = Owner::new(Fake::default());
+        let began = owner.platform.now();
+        owner.platform.silent.set(true);
+        owner
+            .platform
+            .told
+            .set(told.map(|(after, beyond)| (began + after, beyond)));
+        let options = VirtualOptions::default();
+        let view = owner.acquire(identity("tablet"), INITIAL, true, &options);
+        assert_eq!(view.unwrap().0.look.hdr, hdr, "{told:?}");
+        assert!(owner.platform.now() - began <= HDR_TOLD, "{told:?}");
+    }
+}
+
+#[test]
+fn a_display_that_lost_its_hdr_is_not_used_again_for_it() {
+    for (mode, silent) in [(SMALLER, false), (INITIAL, false), (INITIAL, true)] {
+        let mut owner = Owner::new(Fake::default());
+        let key = identity("tablet");
+        let options = stream_options("tablet");
+        let first = owner.acquire(key, INITIAL, true, &options).unwrap().0;
+        owner.release(key);
+        owner.platform.silent.set(silent);
+        let now = owner.platform.now();
+        owner.platform.told.set(silent.then_some((now, true)));
+        owner.platform.drops_hdr.set(Some(first.id));
+        if mode == INITIAL {
+            owner.platform.hdr.borrow_mut().insert(first.id, false);
+        }
+        let next = owner.acquire(key, mode, true, &options).unwrap().0;
+        assert!(next.id != first.id && next.look.hdr, "{mode:?} {silent}");
+        assert!(owner.platform.hdr.borrow()[&next.id]);
+    }
+}
+
+#[test]
+fn a_start_with_other_hdr_waits_for_the_last_stream_of_its_device_only() {
+    let mut owner = Owner::new(Fake::default());
+    let key = identity("shared");
+    let (phone, tablet) = (stream_options("phone"), stream_options("tablet"));
+    let first = owner.acquire(key, INITIAL, false, &phone).unwrap().0;
+    let waits = |owner: &Owner<Fake>, client: &str, hdr| {
+        owner.view()[&key].left_with_other_hdr(identity(client), hdr)
+    };
+    assert!(waits(&owner, "phone", true));
+    assert!(!waits(&owner, "phone", false), "nothing changes");
+    assert!(!waits(&owner, "tablet", true), "it joins");
+    // Let go, as the host waited for: a new display, which every program sees as it is.
+    owner.release(key);
+    let next = owner.acquire(key, INITIAL, true, &phone).unwrap().0;
+    assert!(next.id != first.id && next.look.hdr);
+    owner.acquire(key, INITIAL, false, &tablet).unwrap();
+    assert!(!waits(&owner, "phone", false), "another still uses it");
+}
+
+#[test]
+fn a_lost_display_comes_back_without_hdr_rather_than_not_at_all() {
+    let mut owner = Owner::new(Fake::default());
+    let key = identity("tablet");
+    let options = stream_options("tablet");
+    let first = owner.acquire(key, INITIAL, true, &options).unwrap().0;
+    owner.platform.hdr.borrow_mut().insert(first.id, false);
+    owner.repair_mode(key).unwrap();
+    assert!(owner.platform.hdr.borrow()[&first.id], "repaired");
+    owner.platform.refuses_hdr.set(true);
+    owner.platform.unplug(first.id);
+    let second = owner.feed(key).unwrap();
+    assert!(second.id != first.id && !second.look.hdr);
 }
 
 #[test]

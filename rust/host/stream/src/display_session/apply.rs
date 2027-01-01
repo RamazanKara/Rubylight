@@ -437,7 +437,9 @@ impl Prepared {
             display_ask(joined_mode, (width, height), own_rate, request.hdr);
         #[cfg(target_os = "macos")]
         if virtual_mode && joined_mode.is_none() && launch.role == Role::Stream {
-            super::mac_release::before_create(h, &shared_id, (width, height), stop)?;
+            let client = &launch.client.uuid;
+            let hdr = display_hdr == Some(true);
+            super::mac_release::before_create(h, &shared_id, client, (width, height), hdr, stop)?;
         }
         let activates = !virtual_mode
             && !keeps_physical
@@ -713,10 +715,7 @@ impl Prepared {
                 request.hdr,
             )
         } else {
-            // A Mac tells of no HDR state for its own screen. The first picture shows it, and the
-            // fallback to SDR has its own notice.
-            let hdr = request.hdr.filter(|_| !cfg!(target_os = "macos"));
-            (turn.after, request.refresh, hdr)
+            (turn.after, request.refresh, request.hdr)
         };
         let mut mode_report =
             ModeReport::new(launch.warnings.clone(), requested, stream.fps_millihz());

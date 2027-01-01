@@ -195,6 +195,7 @@ impl Guard {
             return Ok(false);
         }
         self.generation = view.generation;
+        self.hdr = self.hdr.filter(|&on| on == view.look.hdr);
         self.output.clone_from(&display.name);
         Ok(true)
     }
@@ -294,7 +295,7 @@ fn live_virtual_guard_expects_the_hdr_it_got_when_a_paused_stream_returns() -> R
     let removed = super::shutdown_virtual_displays();
     drop(awake);
     let mode = (1920, 1080, 60_000);
-    let has = crate::hdr_capture_available();
+    let has = super::virtual_display_hdr();
     assert_eq!(
         states,
         [

@@ -181,6 +181,10 @@ impl Platform for Mac {
         cg::hdr_enabled(id)
     }
 
+    fn beyond_white(&self, id: u32) -> Option<bool> {
+        crate::display::headroom::shows_hdr(id)
+    }
+
     fn apply(&self, display: &Self::Display, mode: Timing, look: Look) -> Result<()> {
         let density = density(mode, look.dense);
         let (width, height, mhz) = mode;

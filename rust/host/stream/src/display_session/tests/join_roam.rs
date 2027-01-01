@@ -279,7 +279,7 @@ fn a_joined_stream_leaves_the_displays_hdr_scale_and_mode_alone() {
 }
 
 #[test]
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn a_joined_sdr_viewer_accepts_the_owners_hdr_only_on_automatic() {
     let auto = Config::default();
     let forced = Config::parse("dd_hdr_option=force_off").unwrap();

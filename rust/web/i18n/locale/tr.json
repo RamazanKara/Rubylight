@@ -1302,7 +1302,7 @@
 "Could not find the current audio capture device ({error}); retaining the previous route. Check the default playback device if sound is missing.": "Geçerli ses yakalama cihazı bulunamadı ({error}); önceki kullanılmaya devam ediyor. Ses yoksa varsayılan çalma cihazını denetleyin.",
 "Could not install Rubylight: {why}": "Rubylight yüklenemedi: {why}",
 "Could not keep the Mac quiet ({error}); it may play the stream's sound too. Check the sound output in System Settings.": "Mac sessiz tutulamadı ({error}); yayının sesini o da çalabilir. Sistem Ayarları'nda ses çıkışını kontrol et.",
-"Could not keep the streaming playback device as default ({error}); game audio may go to another device. Check the default playback device.": "Yayının çalma cihazı varsayılan olarak tutulamadı ({error}); oyun sesi başka bir cihaza gidebilir. varsayılan çalma cihazını denetleyin.",
+"Could not keep the streaming playback device as default ({error}); game audio may go to another device. Check the default playback device.": "Yayının çalma cihazı varsayılan olarak tutulamadı ({error}); oyun sesi başka bir cihaza gidebilir. Varsayılan çalma cihazını denetleyin.",
 "Could not leave on {name}.": "{name} cihazında yayından ayrılınamadı.",
 "Could not leave the stream.": "Yayından ayrılınamadı.",
 "Could not list apps playing sound.": "Ses çalan uygulamalar listelenemedi.",

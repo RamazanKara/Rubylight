@@ -101,7 +101,7 @@ WORKSTATION_INPUTS = (
     'rust/core/session/src/workstation.rs', 'rust/core/session/src/workstation/',
     'rust/core/media-policy/src/workstation.rs', 'rust/core/media-policy/src/workstation/',
     'rust/host/stream/src/workstation.rs', 'rust/host/stream/src/workstation/',
-    'rust/host/stream/src/runtime.rs', 'rust/host/stream/src/nvhttp/launch.rs',
+    'rust/host/stream/src/runtime.rs', 'rust/host/gamestream/src/nvhttp/launch.rs',
     'rust/host/stream/src/launch.rs', 'rust/host/stream/src/launch/',
     'rust/core/session/src/nucleus/mode.rs',
     'rust/core/session/src/tray.rs', 'rust/core/session/src/tray/', 'rust/core/src/tray/',

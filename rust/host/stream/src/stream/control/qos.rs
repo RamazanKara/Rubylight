@@ -7,7 +7,7 @@ use super::peer::ControlPeer;
 use super::socket::ControlSocket;
 
 /// Whether `0x5538` link notices were offered to this stream in DESCRIBE:
-/// `crate::rtsp_server::offers_link_notice` there is `link_rate_adaptation()
+/// `offers_link_notice` in Moonlight's RTSP server there is `link_rate_adaptation()
 /// || congestion_control()` on the host configuration. A session holds no
 /// `Config`, so read the controllers started from that same configuration
 /// instead: the link-rate controller runs unless it is `Off`, and congestion

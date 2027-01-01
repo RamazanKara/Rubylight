@@ -345,7 +345,9 @@ client/app/src/main/java/com/limelight/binding/input/driver/. The Moonlight
 Android attribution below applies. On 2026-12-31 it changed Xbox360Controller.java
 and UsbDriverService.java again: they answer a receiver in Xbox mode sooner and
 leave one that shows up as a Switch pad alone at first. EightBitDoReceiver.java
-in the same folder is new, and no code was copied for it.
+in the same folder is new, and no code was copied for it. On 2027-01-01
+Nightjar updated the same three Moonlight Android files and EightBitDoReceiver.java
+to request access and read Xbox input sooner on the composite 2dc8:310b receiver.
 
 Rubylight updated Nonary's Sunshine Playnite Connector (Vibepollo 2.0.0,
 GPL-3.0) on 2026-12-27. The staged SunshinePlaynite.psm1 now reports the

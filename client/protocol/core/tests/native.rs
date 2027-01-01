@@ -267,7 +267,6 @@ fn record<'a>(v: &Vector, bytes: &'a mut Vec<u8>) -> Any<'a> {
             sound_tracks: v.n("sound_tracks"),
             ciphers: v.n("ciphers"),
             fastest: v.n("fastest"),
-            block_shards: v.n("block_shards"),
             features: v.list("features"),
             kinds: v.list("kinds"),
             codecs: v
@@ -606,9 +605,7 @@ fn defined(module: &str, source: &str, out: &mut BTreeMap<String, u64>) {
             Some(constant) => constant.split_once(": ").and_then(|(name, rest)| {
                 let (kind, text) = rest.split_once(" = ")?;
                 let sized = ["u8", "u16", "u32", "u64"].contains(&kind);
-                // Limits, and three numbers of the kind that are no limit by name.
-                let limit = name.starts_with("MAX_")
-                    || ["GF8_SHARDS", "WANTED_SHARDS", "HAPTICS_HOLD_MS"].contains(&name);
+                let limit = name.starts_with("MAX_") || name == "HAPTICS_HOLD_MS";
                 (sized && !limit).then(|| (name, text.strip_suffix(';').unwrap()))
             }),
             None => inside
@@ -931,8 +928,8 @@ fn feedback(v: &Vector) -> Feedback {
                 track: row[0] as u16,
                 picture: row[1] as u32,
                 block: row[2] as u8,
-                first: row[3] as u16,
-                shards: row[4] as u16,
+                first: row[3] as u8,
+                shards: row[4] as u8,
             })
             .collect(),
         tracks: v

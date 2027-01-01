@@ -5,7 +5,6 @@ Rust code writes, so that the two check each other. To add an example, add a lin
 and give its name to the test that reads the file (`../native.rs`, for `sealed.txt`
 `wire/src/native_media/tests.rs`). `vectors.rs` explains the files. Needs the `cryptography` package.
 """
-import functools
 import hashlib
 import hmac
 import itertools
@@ -166,9 +165,9 @@ def tagged(fields):
     return raw("tagged", data) if data else quiet(b"")
 
 
-def client(name, role, flags, tracks, ciphers, fastest, shards, features, kinds, codecs, tags=()):
+def client(name, role, flags, tracks, ciphers, fastest, features, kinds, codecs, tags=()):
     record(name, 1, u16("version", 1), u8("role", role), u8("flags", flags), u8("picture_tracks", tracks[0]),
-           u8("sound_tracks", tracks[1]), u8("ciphers", ciphers), u8("fastest", fastest), u16("block_shards", shards),
+           u8("sound_tracks", tracks[1]), u8("ciphers", ciphers), u8("fastest", fastest),
            listed("features", "H", [(n,) for n in features]), listed("kinds", "B", [(n,) for n in kinds]),
            listed("codecs", "BBBBHHI", codecs), tagged(tags))
 
@@ -179,12 +178,12 @@ def host(name, cipher, permissions, features, kinds, tags=()):
            listed("features", "H", [(n,) for n in features]), listed("kinds", "B", [(n,) for n in kinds]), tagged(tags))
 
 
-client("client-hello", 1, 1, (4, 2), 3, 2, 255, [7, 300], range(1, 13),
+client("client-hello", 1, 1, (4, 2), 3, 2, [7, 300], range(1, 13),
        [(2, 3, 5, 0, 3840, 2160, 995328), (3, 1, 1, 0, 7680, 4320, 1990656)])
-client("client-hello-bare", 6, 0, (0, 0), 1, 1, 4096, [], [], [])
-client("client-hello-largest", 255, 255, (255, 255), 255, 255, 65535, [65535] * 255, [255] * 255,
+client("client-hello-bare", 6, 0, (0, 0), 1, 1, [], [], [])
+client("client-hello-largest", 255, 255, (255, 255), 255, 255, [65535] * 255, [255] * 255,
        [(255, 255, 255, 255, 65535, 65535, 2**32 - 1)] * 255)
-client("client-hello-tagged", 1, 0, (1, 1), 3, 1, 255, [], [1], [], [(1, b""), (65535, b"\x01\x02"), (0, b"\xff")])
+client("client-hello-tagged", 1, 0, (1, 1), 3, 1, [], [1], [], [(1, b""), (65535, b"\x01\x02"), (0, b"\xff")])
 host("host-hello", 2, 0x010203FF, [300], [1, 2, 3, 5, 6])
 host("host-hello-tagged", 2, 1, [], [], [(300, b"\x05" * 40), (2, b"")])
 host("host-hello-largest", 1, 2**32 - 1, [65535] * 255, [255] * 255)
@@ -276,18 +275,18 @@ def head(kind, flags=0, track=0, epoch=0):
 
 
 def shard(picture, offset, data, parity, index, padding, block, blocks, shard_bytes):
-    return (u32("picture", picture), u32("offset", offset), u16("data", data), u16("parity", parity), u16("index", index),
-            u16("padding", padding), u8("block", block), u8("blocks", blocks), raw("shard", shard_bytes))
+    return (u32("picture", picture), u32("offset", offset), u16("padding", padding), u8("data", data),
+            u8("parity", parity), u8("index", index), u8("block", block), u8("blocks", blocks), raw("shard", shard_bytes))
 
 
 PICTURE = f.add("picture", *head(1, 5, 1, 2), *shard(70000, 1_048_576, 18, 4, 17, 11, 1, 3, bytes(range(16))))
 f.add("picture-coarse", *head(1, 3, 1, 2), *shard(70001, 0, 2, 2, 0, 0, 0, 1, bytes(range(16))))
-# The last block of the largest picture, 4,096 shards with its parity.
-LAST = 3000 * 1144 - 1143
+# The last block of the largest picture, 255 shards with its parity.
+LAST = 200 * 1147 - 1146
 f.add("picture-largest", *head(1, 255, 65535, 65535),
-      *shard(2**32 - 1, (32 << 20) - LAST, 3000, 1096, 2999, 1143, 63, 64, b"\x01" + bytes(1143)))
+      *shard(2**32 - 1, (32 << 20) - LAST, 200, 55, 199, 1146, 254, 255, b"\x01" + bytes(1146)))
 f.add("parity", *head(2, 0, 1, 2), *shard(70000, 1_048_576, 18, 4, 21, 11, 1, 3, bytes(range(16, 32))))
-f.add("parity-largest", *head(2, 0, 1, 2), *shard(1, 0, 1, 4095, 4095, 0, 0, 1, b"\x77" * (8952 - 38 - 18)))
+f.add("parity-largest", *head(2, 0, 1, 2), *shard(1, 0, 1, 254, 254, 0, 0, 1, b"\x77" * (8952 - 38 - 15)))
 
 
 def sound(name, head, position, form, piece, pieces, packet, *copies):
@@ -320,16 +319,16 @@ def feedback(name, flags, base, report, arrival, stride, late, applied, entries,
     f.add(name, *head(6, flags), u64("base", base), u32("report", report), u32("base_arrival_us", arrival),
           quiet(struct.pack("<H", len(entries))), u16("stride", stride), u16("late", late), u16("input_round", applied[0]),
           u32("input_applied", applied[1]), quiet(bytes([len(missing), len(tracks)])),
-          u16("entries", *entries), rows("missing", "HIBHH", missing),
+          u16("entries", *entries), rows("missing", "HIBBB", missing),
           ([("tracks", times(["/".join(map(str, t)) for t in tracks], ","))],
            b"".join(struct.pack("<HHBBIIII", *t[:3], 0, *t[3:]) for t in tracks)))
 
 
 feedback("feedback", 1, 0x0000000123456789, 77, 0xFFFFFF00, 2, 1, (1, 4000), [0, 250, 65535],
-         [(1, 70000, 1, 3, 2), (1, 70001, 0, 0, 4096), (1, 70002, 63, 4095, 1)], [(1, 2, 2, 69999, 120000, 31, 4)])
+         [(1, 70000, 1, 3, 2), (1, 70001, 0, 0, 255), (1, 70002, 254, 254, 1)], [(1, 2, 2, 69999, 120000, 31, 4)])
 feedback("feedback-empty", 0, 0, 0, 0, 1, 0, (0, 0), [], [], [])
 feedback("feedback-largest", 1, 2**63, 2**32 - 1, 2**32 - 1, 64, 65535, (65535, 2**32 - 1), [65534] * 480,
-         [(65535, 2**32 - 1, 63, 0, 4096)] * 32, [(65535, 65535, 1) + (2**32 - 1,) * 4] * 16)
+         [(65535, 2**32 - 1, 254, 0, 255)] * 32, [(65535, 65535, 1) + (2**32 - 1,) * 4] * 16)
 f.add("clock-question", *head(7), u64("asked_us", 123456789012), u64("received_us", 0), u64("answered_us", 0))
 f.add("clock-answer", *head(7, 1), u64("asked_us", 123456789012), u64("received_us", 5_000_000), u64("answered_us", 5_000_040))
 
@@ -384,98 +383,32 @@ f.save()
 
 # --- parity
 f = File("parity.txt", "Parity of a block's shards (`native::picture`). Byte `j` of data shard `i` is `31i + 7j + ij` mod 256.",
-         "`hex` is all parity shards, one after the other, by the code that the block's size asks for.")
-
-
-class Field:
-    """GF(2^bits): `elements` are the field elements that a symbol's bits stand for."""
-    def __init__(self, bits, polynomial, elements):
-        self.order = (1 << bits) - 1
-        powers, x = [], 1
-        for _ in range(self.order):
-            powers.append(x)
-            x = x << 1 ^ (polynomial if x >> bits - 1 else 0)
-        element = [0]
-        for e in elements:
-            element += [e ^ low for low in element]
-        logs = {x: i for i, x in enumerate(powers)}
-        symbol = {x: s for s, x in enumerate(element)}
-        self.log = [None] + [logs[x] for x in element[1:]]
-        self.exp = [symbol[x] for x in powers]
-
-    def sums(self, rows, shards):
-        """For each row of logarithms the sum of every shard times its one."""
-        logs = [[self.log[s] for s in shard] for shard in shards]
-        for row in rows:
-            out = [0] * len(logs[0])
-            for factor, shard in zip(row, logs):
-                for at, log in enumerate(shard):
-                    if log is not None:
-                        out[at] ^= self.exp[(factor + log) % self.order]
-            yield out
-
-
-GF8 = Field(8, 0x11D, [1 << bit for bit in range(8)])
-GF16 = Field(16, 0x1002D, [0x0001, 0xACCA, 0x3C0E, 0x163E, 0xC582, 0xED2E, 0x914C, 0x4012,
-                           0x6C98, 0x10D8, 0x6A72, 0xB900, 0xFDB8, 0xFB34, 0xFF38, 0x991E])
-
-
-def gf8_rows(data, parity):
-    return [[-GF8.log[parity + i ^ j] for i in range(data)] for j in range(parity)]
-
-
-def gf16_rows(data, parity):
-    """Leopard's transforms written out. A polynomial goes through the data at some points and is
-    read at others; points are numbers, and `size` of them in a row are a group. Where there is more
-    parity than data, the data is the first group. Otherwise the parity is, and every `size` data
-    shards have a polynomial of their own; the sum of all is read."""
-    data_size, parity_size = (1 << (n - 1).bit_length() for n in (data, parity))
-    few = data_size < parity_size or data_size == parity_size and data > parity
-    size = data_size if few else parity_size
-    log = GF16.log
-
-    @functools.cache
-    def over(group):
-        """Product of `group ^ point` for all points of the first group but `group` itself."""
-        return sum(log[group ^ point] for point in range(size) if point != group)
-
-    def factor(i, j):
-        at, read = (i, size + j) if few else (size + i, j)
-        # Lagrange: one at `at`, zero at every other point of its group.
-        return over((at ^ read) & -size) - over(0) - log[at ^ read]
-
-    return [[factor(i, j) for i in range(data)] for j in range(parity)]
-
-
-def halves(shard):
-    """Low and high bytes of each symbol's place."""
-    for start in range(0, len(shard), 64):
-        part = shard[start:start + 64]
-        yield part[:len(part) // 2], part[len(part) // 2:]
+         "`hex` is all parity shards, one after the other.")
+POWERS = [1]
+while len(POWERS) < 255:
+    POWERS.append(POWERS[-1] << 1 ^ (0x11D if POWERS[-1] >> 7 else 0))
+LOG = {x: i for i, x in enumerate(POWERS)}
 
 
 def parity(data, count, size):
-    shards = [bytes((31 * i + 7 * j + i * j) % 256 for j in range(size)) for i in range(data)]
-    if data + count <= 255:
-        code, out = 8, [bytes(row) for row in GF8.sums(gf8_rows(data, count), shards)]
-    else:
-        code, out = 16, []
-        symbols = [[a | b << 8 for low, high in halves(shard) for a, b in zip(low, high)] for shard in shards]
-        for row in GF16.sums(gf16_rows(data, count), symbols):
-            parts = [row[start:start + 32] for start in range(0, len(row), 32)]
-            out.append(b"".join(bytes(s & 255 for s in part) + bytes(s >> 8 for s in part) for part in parts))
-    f.add(f"parity-{data}-{count}", ([("data", data), ("parity", count), ("bytes", size), ("code", code)], b"".join(out)))
+    out = bytearray()
+    for j in range(count):
+        for at in range(size):
+            total = 0
+            for i in range(data):
+                byte = (31 * i + 7 * at + i * at) % 256
+                if byte:
+                    total ^= POWERS[(LOG[byte] - LOG[count + i ^ j]) % 255]
+            out.append(total)
+    f.add(f"parity-{data}-{count}", ([("data", data), ("parity", count), ("bytes", size)], bytes(out)))
 
 
 parity(18, 2, 66)
-# The border: 254, 255 and 256 shards.
-for data in [242, 243, 244]:
-    parity(data, 12, 66)
-parity(1, 254, 2)
-# GF(2^16) with more parity than data, about as much, and the largest block.
-parity(120, 136, 2)
-parity(130, 129, 2)
-parity(3840, 256, 2)
+parity(20, 4, 33)
+# Full blocks: with 5 % parity, half of it, and one shard of data.
+parity(243, 12, 66)
+parity(127, 128, 3)
+parity(1, 254, 1)
 f.save()
 
 

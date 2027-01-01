@@ -20,7 +20,7 @@
 //! | 28 | u8 | ranges, at most [`MAX_MISSING`] |
 //! | 29 | u8 | tracks, at most [`MAX_TRACKS`] |
 //! | 30 | u16 × entries | arrival in 4 µs steps, [`NOT_RECEIVED`] for none |
-//! | | 11 × ranges | [`Missing`]: track u16, picture u32, block u8, first shard u16, shards u16 |
+//! | | 9 × ranges | [`Missing`]: track u16, picture u32, block u8, first shard u8, shards u8 |
 //! | | 22 × tracks | [`TrackState`]: track u16, epoch u16, need u8, reserved u8, have u32, shards u32, lost u32, unrepaired u32 |
 //!
 //! A report leaves every 50 ms, one that names a new gap at once. What doesn't fit one datagram
@@ -29,7 +29,7 @@
 use alloc::vec::Vec;
 
 use super::Fields;
-use super::picture::{MAX_BLOCKS, MAX_SHARDS};
+use super::picture::MAX_BLOCKS;
 pub use crate::transport_feedback::{
     INTERVAL_US, MAX_ENTRIES, MAX_OFFSET, MAX_STRIDE, NOT_RECEIVED, TICK_US,
 };
@@ -42,17 +42,17 @@ pub const MAX_MISSING: usize = 32;
 pub const MAX_TRACKS: usize = 16;
 
 const FIXED_BYTES: usize = 30;
-const MISSING_BYTES: usize = 11;
+const MISSING_BYTES: usize = 9;
 const TRACK_BYTES: usize = 22;
 
-/// Shards of one block, below [`MAX_SHARDS`], that didn't come and that parity didn't bring back.
+/// Shards of one block, below [`MAX_SHARDS`](super::picture::MAX_SHARDS), that didn't come and that parity didn't bring back.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Missing {
     pub track: u16,
     pub picture: u32,
     pub block: u8,
-    pub first: u16,
-    pub shards: u16,
+    pub first: u8,
+    pub shards: u8,
 }
 
 /// What a track waits for.
@@ -179,8 +179,8 @@ impl Feedback {
                         track: f.u16()?,
                         picture: f.u32()?,
                         block: f.u8()?,
-                        first: f.u16()?,
-                        shards: f.u16()?,
+                        first: f.u8()?,
+                        shards: f.u8()?,
                     })
                 })
                 .collect::<Option<_>>()?,
@@ -232,7 +232,7 @@ impl Feedback {
                 .is_some()
             && self.missing.iter().all(|range| {
                 range.shards != 0
-                    && range.first.saturating_add(range.shards) <= MAX_SHARDS
+                    && range.first.checked_add(range.shards).is_some()
                     && range.block < MAX_BLOCKS
             })
     }
@@ -241,6 +241,7 @@ impl Feedback {
 #[cfg(test)]
 mod tests {
     use super::super::datagram::{FIRST_DATAGRAM, MIN_DATAGRAM};
+    use super::super::picture::MAX_SHARDS;
     use super::*;
     use alloc::vec;
 

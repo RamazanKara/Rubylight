@@ -1,20 +1,20 @@
 //! Shards of pictures, and the head every picture starts with.
 //!
-//! A picture is cut into blocks and a block into shards of one even size: data first, then
-//! parity ([below](#parity)). Each shard is one datagram ([`super::datagram::kind`]) with, after the part's
+//! A picture is cut into blocks and a block into shards of one size: data first, then parity
+//! ([below](#parity)). Each shard is one datagram ([`super::datagram::kind`]) with, after the part's
 //! head:
 //!
 //! | Off | Type | Field |
 //! |---|---|---|
 //! | 0 | u32 | picture, counted per track from 1, on through every epoch |
 //! | 4 | u32 | where the block starts in the picture |
-//! | 8 | u16 | data shards of the block |
-//! | 10 | u16 | parity shards of the block, with the data at most [`MAX_SHARDS`] |
-//! | 12 | u16 | index in the block, data first |
-//! | 14 | u16 | padding: bytes at the block's end that aren't the picture's |
-//! | 16 | u8 | block |
-//! | 17 | u8 | blocks of the picture, known before the first leaves |
-//! | 18 | | the shard |
+//! | 8 | u16 | padding: bytes at the block's end that aren't the picture's |
+//! | 10 | u8 | data shards of the block |
+//! | 11 | u8 | parity shards of the block, with the data at most [`MAX_SHARDS`] |
+//! | 12 | u8 | index in the block, data first |
+//! | 13 | u8 | block |
+//! | 14 | u8 | blocks of the picture, known before the first leaves |
+//! | 15 | | the shard |
 //!
 //! A track's numbers never begin again, so what names a picture ([`super::feedback::Missing`]) needs
 //! no epoch.
@@ -25,34 +25,29 @@
 //!
 //! # Order
 //!
-//! The sender's rule: every data shard of a picture, of all its blocks, leaves before the first
-//! parity shard, and the last parity shard of the last block that has parity leaves last. So parity
-//! holds up no data, and who has that last one and still too few shards of a block knows that the
-//! picture can't be repaired, but for what the line put out of order. A picture without parity says
-//! so in every shard; the next picture's first shard is its end.
+//! [`SendOrder`] is the sender's rule:
 //!
-//! It holds for pictures that are encoded in slices. A block is a slice or a part of one, so its
-//! own numbers and offset are known when it is cut and only the count of blocks must be known
-//! before. The parity of early blocks waits for the last slice.
+//! - Every data shard of a picture, of all its blocks, leaves before the first parity shard. So
+//!   parity holds up no data.
+//! - Blocks take turns, a shard each, so that a burst of loss costs each of them little. PyroWave's
+//!   coarse blocks go first, among themselves in turns.
+//! - Only blocks that are ready take turns. A slice that is encoded leaves at once and alone when no
+//!   other is; the parity waits for the last slice.
+//! - A block's own shards leave in the order of their index.
+//!
+//! So who has the last parity shard of a block and still fewer shards of it than it has data knows
+//! that the picture can't be repaired, but for what the line put out of order. Without parity, or
+//! when that shard is lost, the next picture's first one says so.
 //!
 //! # Parity
 //!
-//! The block's size says which code it has, and [`code`] is the one place that decides: GF(2^8) up to
-//! [`GF8_SHARDS`] data and parity shards together, GF(2^16) for more. Both cover the whole shard, and
-//! both want an even size, so that shards look the same. With `n` data shards and `m` parity shards,
-//! parity `j` is the sum over `i` of data `i` times:
+//! GF(2^8) over the whole shard, each byte a symbol, polynomial 0x11D. With `n` data shards and `m`
+//! parity shards, parity `j` is the sum over `i` of data `i` times `1 / ((m + i) ^ j)`. That is
+//! Moonlight's video code with its limit of 255; only what it covers differs. Another code would be
+//! another kind of datagram.
 //!
-//! - **GF(2^8)**, each byte a symbol, polynomial 0x11D: `1 / ((m + i) ^ j)`. That is Moonlight's video
-//!   code, whose own limit is the same 255, so nothing differs but what it covers.
-//! - **GF(2^16)**, Leopard's: polynomial 0x1002D, a symbol's bits stand for Leopard's Cantor basis.
-//!   Within 64 bytes the first 32 are the symbols' low bytes and the next 32 their high ones; what is
-//!   left at the end is halved the same way. `tests/native/vectors.py` has its sums.
-//!
-//! The client's hello states the largest block it wants, and the sender cuts a picture into that
-//! many more ([`most_shards`]). A receiver may drop a larger one. 64 blocks of 255 are 16,320 shards:
-//! in datagrams of 1,200 bytes 18.6 MB with their parity, or 16.9 MB of picture at 10 % parity. That
-//! is less than [`MAX_PICTURE`], so for such a client a picture that needs more blocks is too large,
-//! as one past [`MAX_PICTURE`] is for everybody: no part of it is sent.
+//! [`MAX_BLOCKS`] blocks hold [`MAX_PICTURE`] in datagrams of 1,200 bytes with up to 120 % parity,
+//! and less with more. No part of a picture that doesn't fit is sent.
 //!
 //! # Head of a picture
 //!
@@ -88,25 +83,18 @@
 //! | 20 | 13 × u16 | HDR10 static values: red, green, blue and white x and y in 1/50000, most nits, least in 1/10000 nits, brightest sample, brightest average, most nits over the whole picture |
 //! | 46 | u16 | reserved, 0 |
 
+use alloc::collections::VecDeque;
+
 use super::Fields;
 use super::datagram::kind;
 
 /// A picture's bytes, its head included.
 pub const MAX_PICTURE: usize = 32 << 20;
 /// Data and parity of one block together.
-pub const MAX_SHARDS: u16 = 4096;
-pub const MAX_BLOCKS: u8 = 64;
-/// Data and parity of the largest block with GF(2^8) parity.
-pub const GF8_SHARDS: u16 = 255;
-/// The largest block Nightjar wants, for its hello. GF(2^16) has no fast path on 32-bit ARM: there
-/// it takes half a frame's time for 100 KiB.
-pub const WANTED_SHARDS: u16 = if cfg!(target_arch = "arm") {
-    GF8_SHARDS
-} else {
-    MAX_SHARDS
-};
+pub const MAX_SHARDS: u8 = 255;
+pub const MAX_BLOCKS: u8 = 255;
 /// Bytes of [`Shard`] before the shard itself.
-pub const SHARD_BYTES: usize = 18;
+pub const SHARD_BYTES: usize = 15;
 
 /// Part flag: a PyroWave record starts at this shard's first byte.
 pub const RECORD_START: u8 = 1 << 0;
@@ -115,41 +103,15 @@ pub const COARSE: u8 = 1 << 1;
 /// Part flag: the picture is a keyframe.
 pub const KEYFRAME: u8 = 1 << 2;
 
-/// The code of a block's parity.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Code {
-    Gf8,
-    Gf16,
-}
-
-/// The code of a block with so many data and parity shards, for both sides.
-pub const fn code(data: u16, parity: u16) -> Code {
-    if data.saturating_add(parity) <= GF8_SHARDS {
-        Code::Gf8
-    } else {
-        Code::Gf16
-    }
-}
-
-/// The largest block for a client whose hello states `wanted`
-/// ([`block_shards`](super::hello::ClientHello::block_shards)). Every client takes [`GF8_SHARDS`].
-pub const fn most_shards(wanted: u16) -> u16 {
-    match wanted {
-        ..GF8_SHARDS => GF8_SHARDS,
-        MAX_SHARDS.. => MAX_SHARDS,
-        _ => wanted,
-    }
-}
-
 /// Where a shard belongs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Shard {
     pub picture: u32,
     pub offset: u32,
-    pub data: u16,
-    pub parity: u16,
-    pub index: u16,
     pub padding: u16,
+    pub data: u8,
+    pub parity: u8,
+    pub index: u8,
     pub block: u8,
     pub blocks: u8,
 }
@@ -160,12 +122,8 @@ impl Shard {
         let mut out = [0; SHARD_BYTES];
         out[..4].copy_from_slice(&self.picture.to_le_bytes());
         out[4..8].copy_from_slice(&self.offset.to_le_bytes());
-        out[8..10].copy_from_slice(&self.data.to_le_bytes());
-        out[10..12].copy_from_slice(&self.parity.to_le_bytes());
-        out[12..14].copy_from_slice(&self.index.to_le_bytes());
-        out[14..16].copy_from_slice(&self.padding.to_le_bytes());
-        out[16] = self.block;
-        out[17] = self.blocks;
+        out[8..10].copy_from_slice(&self.padding.to_le_bytes());
+        out[10..].copy_from_slice(&[self.data, self.parity, self.index, self.block, self.blocks]);
         out
     }
 
@@ -176,10 +134,10 @@ impl Shard {
         let shard = Self {
             picture: f.u32()?,
             offset: f.u32()?,
-            data: f.u16()?,
-            parity: f.u16()?,
-            index: f.u16()?,
             padding: f.u16()?,
+            data: f.u8()?,
+            parity: f.u8()?,
+            index: f.u8()?,
             block: f.u8()?,
             blocks: f.u8()?,
         };
@@ -205,17 +163,82 @@ impl Shard {
     /// Whether the block keeps every limit with shards of `bytes`.
     #[inline]
     pub fn fits(&self, bytes: usize) -> bool {
-        // At most 2^12 × 2^16 bytes, which no usize overflows with the offset's 2^32 as u64.
         let block = u64::from(self.data) * bytes as u64;
         bytes != 0
-            && bytes.is_multiple_of(2)
             && self.data != 0
-            && self.data.saturating_add(self.parity) <= MAX_SHARDS
-            && self.index < self.data + self.parity
+            // Together at most MAX_SHARDS: what a u8 holds.
+            && self.data.checked_add(self.parity).is_some_and(|all| self.index < all)
             && self.block < self.blocks
-            && self.blocks <= MAX_BLOCKS
             && u64::from(self.padding) < block
             && u64::from(self.offset) + block - u64::from(self.padding) <= MAX_PICTURE as u64
+    }
+}
+
+/// A block whose shards are leaving.
+#[derive(Clone, Copy)]
+struct Turn {
+    block: u8,
+    data: u8,
+    all: u8,
+    next: u8,
+}
+
+/// The order in which a picture's shards leave ([above](self#order)).
+#[derive(Default)]
+pub struct SendOrder {
+    /// Blocks that aren't ready yet.
+    waiting: u8,
+    coarse: VecDeque<Turn>,
+    rest: VecDeque<Turn>,
+    parity: VecDeque<Turn>,
+}
+
+impl SendOrder {
+    /// Begins a picture of `blocks`. What is left of the last one is forgotten.
+    pub fn start(&mut self, blocks: u8) {
+        self.waiting = blocks;
+        for turns in [&mut self.coarse, &mut self.rest, &mut self.parity] {
+            turns.clear();
+        }
+    }
+
+    /// The block is encoded and cut; `coarse` when its shards have [`COARSE`].
+    pub fn ready(&mut self, block: u8, data: u8, parity: u8, coarse: bool) {
+        self.waiting = self.waiting.saturating_sub(1);
+        let turn = Turn {
+            block,
+            data,
+            all: data.saturating_add(parity),
+            next: 0,
+        };
+        let turns = if coarse {
+            &mut self.coarse
+        } else {
+            &mut self.rest
+        };
+        turns.push_back(turn);
+    }
+
+    /// Block and index of the next shard; `None` while none is ready, and at the end.
+    pub fn next_shard(&mut self) -> Option<(u8, u8)> {
+        let data = [&mut self.coarse, &mut self.rest];
+        let turns = match data.into_iter().find(|turns| !turns.is_empty()) {
+            Some(data) => data,
+            None if self.waiting == 0 => &mut self.parity,
+            None => return None,
+        };
+        let mut turn = turns.pop_front()?;
+        let index = turn.next;
+        turn.next += 1;
+        if turn.next < turn.all {
+            let turns = if turn.next == turn.data {
+                &mut self.parity
+            } else {
+                turns
+            };
+            turns.push_back(turn);
+        }
+        Some((turn.block, index))
     }
 }
 
@@ -414,55 +437,118 @@ mod tests {
         Shard {
             picture: 9,
             offset: 1000,
+            padding: 2,
             data: 20,
             parity: 4,
             index: 3,
-            padding: 2,
             block: 1,
             blocks: 2,
         }
     }
 
     #[test]
-    fn a_picture_datagram_costs_56_bytes() {
-        assert_eq!(HEADER_BYTES + PART_HEAD_BYTES + SHARD_BYTES + TAG_BYTES, 56);
+    fn a_picture_datagram_costs_53_bytes() {
+        assert_eq!(HEADER_BYTES + PART_HEAD_BYTES + SHARD_BYTES + TAG_BYTES, 53);
     }
 
     #[test]
-    fn the_size_of_a_block_says_its_code() {
-        for (data, parity, expected) in [
-            (1, 0, Code::Gf8),
-            (1, 253, Code::Gf8),
-            (231, 24, Code::Gf8),
-            (232, 24, Code::Gf16),
-            (1, 255, Code::Gf16),
-            (4000, 96, Code::Gf16),
-            (u16::MAX, u16::MAX, Code::Gf16),
-        ] {
-            assert_eq!(code(data, parity), expected, "{data} {parity}");
-        }
-        for (wanted, most) in [
-            (0, 255),
-            (254, 255),
-            (255, 255),
-            (256, 256),
-            (4096, 4096),
-            (u16::MAX, 4096),
-        ] {
-            assert_eq!(most_shards(wanted), most);
-        }
-        assert_eq!(most_shards(WANTED_SHARDS), WANTED_SHARDS);
+    fn the_largest_picture_fits_with_any_parity_up_to_120_percent() {
+        let shard = super::super::datagram::FIRST_DATAGRAM - 53;
+        let holds = |percent: usize| {
+            let fits = |data: &usize| data + (data * percent).div_ceil(100) <= MAX_SHARDS.into();
+            let data = (1..=MAX_SHARDS.into()).rfind(fits).unwrap();
+            usize::from(MAX_BLOCKS) * data * shard
+        };
+        assert!((0..=120).all(|percent| holds(percent) >= MAX_PICTURE));
+        assert!(holds(125) < MAX_PICTURE);
+        // Its last block is one the decoder takes.
+        let data = 115;
+        let blocks = MAX_PICTURE.div_ceil(data * shard);
+        let (offset, bytes) = ((blocks - 1) * data * shard, blocks * data * shard);
+        let last = Shard {
+            offset: offset as u32,
+            padding: 0,
+            data: (data - (bytes - MAX_PICTURE) / shard) as u8,
+            parity: 138,
+            index: 0,
+            block: (blocks - 1) as u8,
+            blocks: blocks.try_into().unwrap(),
+            picture: 1,
+        };
+        let padding = offset + usize::from(last.data) * shard - MAX_PICTURE;
+        let last = Shard {
+            padding: padding as u16,
+            ..last
+        };
+        assert!(last.fits(shard));
+    }
+
+    /// Every shard of `order`'s picture that can leave now.
+    fn leaving(order: &mut SendOrder) -> Vec<(u8, u8)> {
+        core::iter::from_fn(|| order.next_shard()).collect()
     }
 
     #[test]
-    fn small_blocks_hold_half_of_the_largest_picture() {
-        let shard = super::super::datagram::FIRST_DATAGRAM - 56;
-        let shards = |block: u16| usize::from(MAX_BLOCKS) * usize::from(block);
-        assert_eq!(shards(GF8_SHARDS) * shard, 18_670_080);
-        // 10 % parity: 231 and 24.
-        assert_eq!(shards(231) * shard, 16_912_896);
-        assert!(shards(GF8_SHARDS) * shard < MAX_PICTURE);
-        assert!(shards(MAX_SHARDS / 2) * shard > MAX_PICTURE);
+    fn a_burst_costs_each_block_one_shard() {
+        let mut order = SendOrder::default();
+        // Blocks as a splitter makes them, with one shard more or less.
+        for last in [20, 19] {
+            order.start(4);
+            for block in 0..4 {
+                order.ready(block, if block == 3 { last } else { 20 }, 3, false);
+            }
+            let sent = leaving(&mut order);
+            assert_eq!(sent.len(), 72 + usize::from(last - 1) + 1);
+            for burst in sent.windows(4) {
+                for block in 0..4 {
+                    let hit = burst.iter().filter(|(of, _)| *of == block).count();
+                    assert_eq!(hit, 1, "{burst:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn data_leaves_first_and_coarse_before_the_rest() {
+        let mut order = SendOrder::default();
+        order.start(3);
+        for (block, data, parity) in [(0, 2, 1), (1, 3, 0), (2, 1, 2)] {
+            order.ready(block, data, parity, block == 2);
+        }
+        let expected = [
+            (2, 0),
+            (0, 0),
+            (1, 0),
+            (0, 1),
+            (1, 1),
+            (1, 2),
+            (2, 1),
+            (0, 2),
+            (2, 2),
+        ];
+        assert_eq!(leaving(&mut order), expected);
+        // The largest block, and a picture that was given up half-way.
+        order.start(2);
+        order.ready(0, 1, 254, false);
+        assert_eq!(leaving(&mut order), [(0, 0)]);
+        order.start(1);
+        order.ready(0, 1, 254, false);
+        assert!(leaving(&mut order).into_iter().eq((0..255).map(|i| (0, i))));
+    }
+
+    #[test]
+    fn a_ready_slice_waits_for_no_other() {
+        let mut order = SendOrder::default();
+        order.start(3);
+        assert_eq!(order.next_shard(), None);
+        order.ready(0, 3, 1, false);
+        assert_eq!(leaving(&mut order), [(0, 0), (0, 1), (0, 2)]);
+        order.ready(1, 2, 1, false);
+        assert_eq!(order.next_shard(), Some((1, 0)));
+        // The last one comes while the second still leaves: they take turns, then the parity.
+        order.ready(2, 2, 1, false);
+        let expected = [(1, 1), (2, 0), (2, 1), (0, 3), (1, 2), (2, 2)];
+        assert_eq!(leaving(&mut order), expected);
     }
 
     #[test]
@@ -474,22 +560,21 @@ mod tests {
             Shard::decode(kind, &body).is_some()
         };
         assert!(decode(good, kind::PICTURE, 1144));
+        assert!(decode(good, kind::PICTURE, 1147));
         assert!(!decode(good, kind::PARITY, 1144), "data in a parity part");
-        assert!(!decode(good, kind::PICTURE, 1143), "odd");
         assert!(!decode(good, kind::PICTURE, 0));
         for bad in [
             Shard { data: 0, ..good },
-            Shard { data: 4097, ..good },
             Shard {
-                parity: 4077,
+                parity: 236,
                 ..good
             },
             Shard {
-                parity: u16::MAX,
+                parity: 255,
                 ..good
             },
             Shard { block: 2, ..good },
-            Shard { blocks: 65, ..good },
+            Shard { blocks: 0, ..good },
             Shard {
                 padding: 20 * 1144,
                 ..good
@@ -505,7 +590,7 @@ mod tests {
         ] {
             assert!(!decode(bad, kind::PICTURE, 1144), "{bad:?}");
         }
-        for (data, parity) in [(20, 4076), (4096, 0), (1, 4095)] {
+        for (data, parity) in [(20, 235), (255, 0), (1, 254)] {
             let most = Shard {
                 data,
                 parity,

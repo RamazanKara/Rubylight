@@ -846,6 +846,14 @@ pub(super) fn gamepad_setting(config: &Config) -> &str {
     config.get("gamepad", "auto")
 }
 
+pub(super) fn forward_rumble(config: &Config) -> bool {
+    config.boolean("forward_rumble", true)
+}
+
+pub(super) fn dualsense_rumble(config: &Config) -> bool {
+    config.boolean("dualsense_rumble", true)
+}
+
 pub(super) fn audio_capture_mode_is_game(config: &Config) -> bool {
     config.get("audio_capture_mode", "system") == "game"
 }

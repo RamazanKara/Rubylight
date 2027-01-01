@@ -1,4 +1,6 @@
 {
+"DualSense vibration on other controllers": "在其他手柄上使用 DualSense 振动",
+"Some games send their vibration only to a DualSense. Turns it into ordinary vibration for controllers that can't play it.": "有些游戏只向 DualSense 发送振动信号。此选项会将其转换为普通振动，供无法还原该振动效果的手柄使用。",
 "\n\nOther saved permissions include ": "\n\n其他已保存的权限包括",
 " Restored devices need new approval for second desktop access.": "恢复的设备需要重新获得第二个桌面访问批准。",
 " of {value}": "（{value}）",

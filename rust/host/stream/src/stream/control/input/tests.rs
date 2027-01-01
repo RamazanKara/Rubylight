@@ -499,6 +499,48 @@ fn steam_stick_touch_follows_saves_on_the_active_worker() {
 }
 
 #[test]
+fn rumble_settings_follow_saves_on_the_active_worker() {
+    use crate::controller_sessions::{acquire_for, key};
+    use butterpollo_session::session::Role;
+    let f = crate::state::test_support::Fixture::new();
+    let session = f.session(f.client(u32::MAX), Role::Stream);
+    let mut peer = peer_for(&f.host, &session);
+    let _pads = acquire_for(&f.host, &session.launch, &Default::default()).unwrap();
+    let policy = || {
+        f.host
+            .controller_sessions
+            .policy(&key(&session.launch))
+            .unwrap()
+    };
+    assert!(policy().dualsense_rumble && policy().forward_rumble);
+    for (forward, dualsense) in [(true, false), (false, false), (false, true), (true, true)] {
+        {
+            let mut config = f.host.config.write().unwrap();
+            config
+                .values
+                .insert("forward_rumble".into(), forward.to_string());
+            config
+                .values
+                .insert("dualsense_rumble".into(), dualsense.to_string());
+        }
+        let version = f.host.config_version.fetch_add(1, Ordering::Release) + 1;
+        follow_stick_touch(&f.host, &mut peer, &session, version);
+        assert_eq!(policy().forward_rumble, forward);
+        assert_eq!(policy().dualsense_rumble, dualsense);
+    }
+    f.host.apps.write().unwrap()[0].extra.insert(
+        "config-overrides".into(),
+        serde_json::json!({"dualsense_rumble": false}),
+    );
+    let version = f.host.config_version.fetch_add(1, Ordering::Release) + 1;
+    follow_stick_touch(&f.host, &mut peer, &session, version);
+    assert!(
+        !policy().dualsense_rumble && policy().forward_rumble,
+        "the running game's override wins"
+    );
+}
+
+#[test]
 fn guest_rights_release_the_earlier_remote_input_once_even_without_a_packet() {
     use crate::{multiclient::tests::guest_session, stream::reconnect_harness::Fixture as Seen};
     let f = crate::state::test_support::Fixture::new();

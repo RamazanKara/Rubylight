@@ -875,6 +875,17 @@ test('pending keys are unique, and Foundation ports are neither credited in the 
   }
 });
 
+test('DualSense conversion follows controller vibration and can be turned off separately', () => {
+  const toggle = settings.get('dualsense_rumble');
+  assert.equal(toggle.default, true);
+  assert.equal(toggle.group, 'Controllers');
+  assert.equal(toggle.visibleWhen({}), true);
+  assert.equal(toggle.visibleWhen({ forward_rumble: false }), false);
+  assert.equal(toggle.visibleWhen({ controller: 'disabled' }), false);
+  const draft = { dualsense_rumble: false };
+  assert.deepEqual(computeChanges(settings, draft, {}), draft);
+});
+
 test('haptics from game audio are off by default, unlabelled, and their options follow the toggle', () => {
   const toggle = settings.get('audio_haptics');
   assert.equal(toggle.default, false);
@@ -1352,7 +1363,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 283);
+  assert.equal(parts.length, 284);
 });
 
 test('D3D12 for virtual displays has four choices, keeps what was saved and never calls direct conversion a custom value', () => {

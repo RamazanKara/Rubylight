@@ -74,7 +74,7 @@ export const CASCADE_GROUPS: readonly CascadeGroup[] = [
     ],
   },
   { id: 'sound', title: 'Sound', keys: ['play_audio_on_pc', 'audio_capture_mode', 'virtual_sink', 'stream_mic'] },
-  { id: 'input', title: 'Input', keys: ['mouse_mode', 'controller', 'steam_stick_touch_threshold', 'sdl_gamepad_compatibility', 'back_grip_l4', 'back_grip_r4', 'back_grip_l5', 'back_grip_r5'] },
+  { id: 'input', title: 'Input', keys: ['mouse_mode', 'controller', 'dualsense_rumble', 'steam_stick_touch_threshold', 'sdl_gamepad_compatibility', 'back_grip_l4', 'back_grip_r4', 'back_grip_l5', 'back_grip_r5'] },
   { id: 'steam', title: 'Steam', keys: ['steam_account', ...(linuxHost ? ['gamescope_steam_profile'] : [])] },
 ];
 

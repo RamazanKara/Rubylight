@@ -302,6 +302,9 @@ impl Injector {
     pub fn set_feedback_waker(&mut self, waker: std::sync::Arc<std::net::UdpSocket>) {
         self.input.set_feedback_waker(waker)
     }
+    pub fn set_forward_rumble(&mut self, forward_rumble: bool) {
+        self.input.set_forward_rumble(forward_rumble)
+    }
     pub fn feedback_allowed(&self, kind: u16) -> bool {
         self.input.feedback_allowed(kind)
     }

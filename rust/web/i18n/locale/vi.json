@@ -1,4 +1,6 @@
 {
+"DualSense vibration on other controllers": "Rung DualSense trên các tay cầm khác",
+"Some games send their vibration only to a DualSense. Turns it into ordinary vibration for controllers that can't play it.": "Một số trò chơi chỉ gửi tín hiệu rung đến DualSense. Tùy chọn này chuyển tín hiệu đó thành rung thông thường cho các tay cầm không hỗ trợ kiểu rung này.",
 "\n\nOther saved permissions include ": "\n\nCác quyền khác đã lưu gồm ",
 " Restored devices need new approval for second desktop access.": " Thiết bị được khôi phục cần chấp thuận mới để có quyền Màn hình nền thứ hai.",
 " of {value}": " {value}",

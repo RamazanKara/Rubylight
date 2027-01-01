@@ -168,7 +168,6 @@ pub fn execute(host: &dyn HubHost, op: &str, argument: &str) -> Option<String> {
                 Err(e) => return Some(err_arg(format!("hub.profile.put: {e}"))),
             };
             match host.put_hub_profile(&args.id, &args.if_match, &args.write) {
-                Ok(HubPutResult::Accepted) => ok_val(json!({"status":"ok"})),
                 Ok(HubPutResult::Saved { profile, etag }) => ok_val(json!({
                     "status": "ok",
                     "etag": etag,
@@ -191,7 +190,6 @@ pub fn execute(host: &dyn HubHost, op: &str, argument: &str) -> Option<String> {
                 Err(e) => return Some(err_arg(format!("hub.profile.delete: {e}"))),
             };
             match host.delete_hub_profile(&args.id, &args.if_match) {
-                Ok(HubDeleteResult::Accepted) => ok_val(json!({"status":"ok"})),
                 Ok(HubDeleteResult::Deleted(res)) => ok_val(json!({
                     "status": "ok",
                     "deleted": res.deleted,
@@ -249,6 +247,7 @@ pub fn policy(op: &str, argument: &str) -> String {
                 Err(e) => return err_arg(format!("merge_three_way: {e}")),
             };
             match merge_three_way(args.base.as_ref(), &args.local, &args.remote) {
+                MergeOutcome::Applied => ok_val(json!({"status":"applied"})),
                 MergeOutcome::Merged(write) => ok_val(json!({
                     "status": "merged",
                     "write": write,
@@ -430,6 +429,17 @@ mod tests {
             .to_string(),
         ))
         .unwrap();
+        let mut local = nightjar_policy::hub_sync::profile_to_write(&base);
+        local.stream.bitrate_kbps = Some(35_000);
+        remote.stream.bitrate_kbps = local.stream.bitrate_kbps;
+        for local in [local, nightjar_policy::hub_sync::profile_to_write(&remote)] {
+            let applied: Value = serde_json::from_str(&policy(
+                "merge_three_way",
+                &json!({"base":base, "local":local, "remote":remote}).to_string(),
+            ))
+            .unwrap();
+            assert_eq!(applied["ok"]["status"], "applied");
+        }
         assert_eq!(merged["ok"]["status"], "merged");
         assert_eq!(merged["ok"]["write"]["stream"]["fps"], 90);
         assert_eq!(merged["ok"]["write"]["stream"]["bitrate_kbps"], 35_000);

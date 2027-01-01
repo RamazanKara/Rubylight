@@ -176,7 +176,7 @@ fn persist_epoch_and_seq_guard_against_stale_inflight_writes() {
 }
 
 #[test]
-fn an_unconfirmed_hub_change_leaves_the_outbox_but_an_unreachable_pc_does_not() {
+fn an_unconfirmed_hub_change_stops_replay_until_a_fresh_snapshot() {
     let mut engine = SyncEngine::from_cached(None, Vec::new());
     engine.queue_delete("couch", 1);
     engine.snapshot_etag = Some("old".into());
@@ -184,8 +184,12 @@ fn an_unconfirmed_hub_change_leaves_the_outbox_but_an_unreachable_pc_does_not() 
     assert!(!classify_replay_error(&mut engine, &offline));
     assert_eq!(engine.outbox.len(), 1);
     let lost = nightjar_core::http::page::unknown_outcome();
-    assert!(classify_replay_error(&mut engine, &lost));
-    assert!(engine.outbox.is_empty());
+    engine.queue_put("next".into(), ProfileWrite::default(), 2);
+    assert!(!classify_replay_error(&mut engine, &lost));
+    assert_eq!(engine.status, SyncStatus::OfflineDegraded);
+    assert_eq!(engine.outbox.len(), 2);
+    assert_eq!(engine.outbox[0].id(), "couch");
+    assert_eq!(engine.outbox[1].id(), "next");
     assert!(engine.snapshot_etag.is_none());
     assert_eq!(engine.last_error, Some(lost.to_string()));
 }
@@ -253,4 +257,56 @@ fn permanent_4xx_drops_poisoned_op_safely_and_stale_epoch_event_preserves_inflig
     let _ = hosts.drain(&egui::Context::default());
     assert!(hosts.list[0].hub_inflight);
     assert!(hosts.list[0].hub_resync_pending);
+}
+
+#[test]
+fn a_put_confirmed_by_either_conflict_refresh_allows_the_next_edit_to_run() {
+    use nightjar_core::http::native_api::hub::{HubSnapshot, SyncProfile};
+    for attempts in [1, 2] {
+        let mut engine = SyncEngine::default();
+        let mut pc = SyncProfile {
+            id: "couch".into(),
+            name: "Old".into(),
+            revision: 5,
+            ..Default::default()
+        };
+        let snapshot = |p: &SyncProfile| HubSnapshot {
+            profiles: vec![p.clone()],
+            ..Default::default()
+        };
+        engine.apply_snapshot_200(snapshot(&pc), None);
+        let write = ProfileWrite {
+            name: "New".into(),
+            ..Default::default()
+        };
+        engine.queue_put("couch".into(), write.clone(), 1);
+        engine.queue_delete("next", 2);
+        let mut calls = 0;
+        assert!(replay_put(
+            &mut engine,
+            "couch",
+            5,
+            write,
+            |revision, _| {
+                assert_eq!(revision, (5 + calls).to_string());
+                calls += 1;
+                Ok(HubPutResult::Conflict {
+                    error: Box::new(ApiError::new(ErrorCode::RevisionConflict, "Changed")),
+                    current_revision: Some(5 + calls),
+                })
+            },
+            |engine| {
+                pc.revision += 1;
+                if pc.revision == 5 + attempts {
+                    pc.name = "New".into();
+                }
+                engine.apply_snapshot_200(snapshot(&pc), None);
+                true
+            }
+        ));
+        assert_eq!(calls, attempts);
+        assert!(engine.conflict.is_none());
+        assert_eq!(engine.outbox.len(), 1);
+        assert_eq!(engine.outbox[0].id(), "next");
+    }
 }

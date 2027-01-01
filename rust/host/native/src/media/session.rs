@@ -166,9 +166,8 @@ impl Book {
             crate::launch::check_microphone(&service.h, &session.launch)
                 .map_err(crate::launch::failed)?;
             if session.launch.mic_only()
-                && !device
-                    .current()
-                    .is_some_and(|c| c.allows(butterpollo_session::state::LAUNCH_APPS))
+                && device.current(|c| c.allows(butterpollo_session::state::LAUNCH_APPS))
+                    != Some(true)
             {
                 return Err(fail(
                     Reason::Forbidden,

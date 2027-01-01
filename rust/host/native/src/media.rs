@@ -95,7 +95,7 @@ impl Hub {
             connection: device.connection.clone(),
             host: Arc::downgrade(&device.service),
             certificate: leaf.as_ref().to_vec(),
-            device: device.current().context("lost pairing")?.uuid,
+            device: device.current(|c| c.uuid.clone()).context("lost pairing")?,
             hello,
             events: Default::default(),
             active: Default::default(),

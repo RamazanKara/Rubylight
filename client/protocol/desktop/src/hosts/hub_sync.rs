@@ -488,6 +488,9 @@ pub(crate) fn sync_hub_cycle(
     while engine.conflict.is_none()
         && let Some(op) = engine.outbox.first().cloned()
     {
+        if engine.confirm_saved_head() {
+            continue;
+        }
         match op {
             OutboxOp::Put {
                 id,
@@ -495,7 +498,14 @@ pub(crate) fn sync_hub_cycle(
                 write,
                 ..
             } => {
-                if !replay_put(client, engine, &id, base_revision, &write) {
+                if !replay_put(
+                    engine,
+                    &id,
+                    base_revision,
+                    write,
+                    |revision, write| client.put_hub_profile(&id, revision, write),
+                    |engine| refresh_snapshot_for_conflict(client, engine),
+                ) {
                     break;
                 }
             }
@@ -572,70 +582,47 @@ fn refresh_snapshot_for_conflict(client: &HostClient, engine: &mut SyncEngine) -
 }
 
 fn replay_put(
-    client: &HostClient,
     engine: &mut SyncEngine,
     id: &str,
-    base_revision: u64,
-    write: &ProfileWrite,
+    mut base_revision: u64,
+    mut write: ProfileWrite,
+    mut put: impl FnMut(&str, &ProfileWrite) -> Result<HubPutResult, HttpError>,
+    mut refresh: impl FnMut(&mut SyncEngine) -> bool,
 ) -> bool {
-    match client.put_hub_profile(id, &base_revision.to_string(), write) {
-        Ok(HubPutResult::Accepted) => {
-            engine.on_change_accepted(id);
-            true
-        }
-        Ok(HubPutResult::Saved { profile, .. }) => {
-            engine.on_put_succeeded(profile);
-            true
-        }
-        Ok(HubPutResult::Conflict { .. }) => {
-            if !refresh_snapshot_for_conflict(client, engine) {
-                return false;
+    let mut retried = false;
+    loop {
+        match put(&base_revision.to_string(), &write) {
+            Ok(HubPutResult::Saved { profile, .. }) => {
+                engine.on_put_succeeded(profile);
+                return true;
             }
-            let remote = engine
-                .snapshot
-                .as_ref()
-                .and_then(|s| s.profiles.iter().find(|p| p.id == id))
-                .cloned();
-            if let Some(OutboxOp::Put {
-                base_revision: new_rev,
-                write: merged,
-                ..
-            }) = engine.reconcile_conflict(id, remote.as_ref())
-            {
-                match client.put_hub_profile(id, &new_rev.to_string(), &merged) {
-                    Ok(HubPutResult::Accepted) => {
-                        engine.on_change_accepted(id);
-                        return true;
-                    }
-                    Ok(HubPutResult::Saved { profile, .. }) => {
-                        engine.on_put_succeeded(profile);
-                        return true;
-                    }
-                    Ok(HubPutResult::Conflict { .. }) => {
-                        if !refresh_snapshot_for_conflict(client, engine) {
-                            return false;
-                        }
-                        let fresh_remote = engine
-                            .snapshot
-                            .as_ref()
-                            .and_then(|s| s.profiles.iter().find(|p| p.id == id))
-                            .cloned();
-                        if engine
-                            .reconcile_conflict(id, fresh_remote.as_ref())
-                            .is_some()
-                        {
-                            engine.on_offline(Some("Profile changed again during sync.".into()));
-                        }
-                        return false;
-                    }
-                    Err(err) => {
-                        return classify_replay_error(engine, &err);
-                    }
-                }
-            }
-            false
+            Err(err) => return classify_replay_error(engine, &err),
+            Ok(HubPutResult::Conflict { .. }) => {}
         }
-        Err(err) => classify_replay_error(engine, &err),
+        if !refresh(engine) {
+            return false;
+        }
+        let remote = engine
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.profiles.iter().find(|p| p.id == id))
+            .cloned();
+        let Some(OutboxOp::Put {
+            base_revision: revision,
+            write: merged,
+            ..
+        }) = engine.reconcile_conflict(id, remote.as_ref())
+        else {
+            // A 409 may confirm the edit. Keep draining unless the player must decide.
+            return engine.conflict.is_none();
+        };
+        if retried {
+            engine.on_offline(Some("Profile changed again during sync.".into()));
+            return false;
+        }
+        retried = true;
+        base_revision = revision;
+        write = merged;
     }
 }
 
@@ -646,10 +633,6 @@ fn replay_delete(
     base_revision: u64,
 ) -> bool {
     match client.delete_hub_profile(id, &base_revision.to_string()) {
-        Ok(HubDeleteResult::Accepted) => {
-            engine.on_change_accepted(id);
-            true
-        }
         Ok(HubDeleteResult::Deleted(res)) => {
             engine.on_delete_succeeded(id, res.snapshot_revision);
             true
@@ -674,10 +657,6 @@ fn replay_delete(
             }) = engine.reconcile_conflict(id, remote.as_ref())
             {
                 match client.delete_hub_profile(id, &new_rev.to_string()) {
-                    Ok(HubDeleteResult::Accepted) => {
-                        engine.on_change_accepted(id);
-                        return true;
-                    }
                     Ok(HubDeleteResult::Deleted(res)) => {
                         engine.on_delete_succeeded(id, res.snapshot_revision);
                         return true;
@@ -728,37 +707,33 @@ fn is_permission_error(err: &HttpError) -> bool {
     }
 }
 
-/// A lost outcome must never put the same change back on the wire. Retire that entry
-/// just like a permanent 4xx, keeping the error and refreshing the snapshot.
+/// Keep If-Match writes until a fresh snapshot or the PC confirms their result.
 fn classify_replay_error(engine: &mut SyncEngine, err: &HttpError) -> bool {
-    let uncertain = nightjar_core::http::page::may_have_changed(err);
     if is_permission_error(err) {
         engine.on_forbidden(err.to_string());
-        false
-    } else if !uncertain
-        && !matches!(
-            err,
-            HttpError::Api {
-                status: 400 | 413 | 422,
-                ..
-            }
-        )
-    {
-        engine.on_offline(Some(err.to_string()));
-        false
-    } else {
-        if uncertain {
+        return false;
+    }
+    if !matches!(
+        err,
+        HttpError::Api {
+            status: 400 | 413 | 422,
+            ..
+        }
+    ) {
+        if nightjar_core::http::page::may_have_changed(err) {
             engine.snapshot_etag = None;
         }
-        engine.last_error = Some(err.to_string());
-        if !engine.outbox.is_empty() {
-            engine.outbox.remove(0);
-        }
-        if engine.outbox.is_empty() {
-            engine.status = SyncStatus::Synced;
-        }
-        true
+        engine.on_offline(Some(err.to_string()));
+        return false;
     }
+    engine.last_error = Some(err.to_string());
+    if !engine.outbox.is_empty() {
+        engine.outbox.remove(0);
+    }
+    if engine.outbox.is_empty() {
+        engine.status = SyncStatus::Synced;
+    }
+    true
 }
 
 fn persist_engine(

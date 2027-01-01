@@ -25,8 +25,17 @@ struct State {
     held: bool,
     until: Option<Instant>,
     target: Option<SocketAddr>,
+    probing: Option<SocketAddr>,
+    return_to_old: bool,
     approved: [Option<SocketAddr>; 2],
     recovering: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Interrupt {
+    Superseded,
+    ReturnToOld,
+    HeldOrDisabled,
 }
 
 impl State {
@@ -98,7 +107,15 @@ fn select_recovery_targets(
 
 impl Play {
     pub fn roaming(&self, config: RoamingConfig) {
-        self.live.roam.state.lock().unwrap().config = config;
+        let mut state = self.live.roam.state.lock().unwrap();
+        let disabled = state.config.enabled && !config.enabled;
+        state.config = config;
+        if disabled {
+            state.target = None;
+            state.until = None;
+            state.return_to_old = false;
+            self.live.roam.changed.notify_one();
+        }
     }
 
     pub fn network_changed(&self, hint: NetworkHint) -> NetworkChange {
@@ -112,6 +129,7 @@ impl Play {
         if state.held || !state.config.enabled {
             state.target = None;
             state.until = None;
+            state.return_to_old = false;
             watch.changed.notify_one();
             drop(state);
             if hint.metered {
@@ -125,12 +143,18 @@ impl Play {
             nightjar_policy::roaming::MAX_REARM_TOTAL_MS
         };
         state.until = Some(Instant::now() + Duration::from_millis(window));
-        if let Ok(route) = route
-            && !stays_on(local, route)
-        {
-            state.target = Some(route);
-            watch.changed.notify_one();
-            return NetworkChange::Roamed;
+        if let Ok(route) = route {
+            if !stays_on(local, route) {
+                state.return_to_old = false;
+                state.target = Some(route);
+                watch.changed.notify_one();
+                return NetworkChange::Roamed;
+            }
+            if state.probing.is_some_and(|p| !stays_on(local, p)) {
+                state.target = None;
+                state.return_to_old = true;
+                watch.changed.notify_one();
+            }
         }
         if state.recovering || route.is_err() {
             watch.changed.notify_one();
@@ -140,15 +164,24 @@ impl Play {
 
     /// The same explicit rebind used by the CLI and the loopback fixture.
     pub fn roam_to(&self, ip: Option<IpAddr>) -> io::Result<()> {
+        let local = self.live.current().sockets.local();
         let watch = &self.live.roam;
         let mut state = watch.state.lock().unwrap();
         if !state.config.enabled || state.held {
             return Err(io::ErrorKind::Unsupported.into());
         }
-        state.target = Some(SocketAddr::new(
-            ip.unwrap_or_else(|| self.live.current().sockets.local().ip()),
-            0,
-        ));
+        let target = SocketAddr::new(ip.unwrap_or_else(|| local.ip()), 0);
+        if ip.is_some()
+            && stays_on(local, target)
+            && state.probing.is_some_and(|p| !stays_on(local, p))
+        {
+            state.target = None;
+            state.return_to_old = true;
+            watch.changed.notify_one();
+            return Ok(());
+        }
+        state.return_to_old = false;
+        state.target = Some(target);
         watch.changed.notify_one();
         Ok(())
     }
@@ -165,12 +198,20 @@ impl Live {
 impl Watch {
     // A hint can wake us just before another one replaces the target.
     // Once we have taken that target, its pending wake is harmless.
-    async fn superseded(&self) {
+    async fn superseded(&self) -> Interrupt {
         loop {
             self.changed.notified().await;
-            let state = self.state.lock().unwrap();
-            if state.target.is_some() || state.held || !state.config.enabled {
-                return;
+            let mut state = self.state.lock().unwrap();
+            if state.held || !state.config.enabled {
+                state.return_to_old = false;
+                return Interrupt::HeldOrDisabled;
+            }
+            if state.return_to_old {
+                state.return_to_old = false;
+                return Interrupt::ReturnToOld;
+            }
+            if state.target.is_some() {
+                return Interrupt::Superseded;
             }
         }
     }
@@ -188,8 +229,17 @@ impl Watch {
         let mut since = now_us();
         let mut parked = since;
         let mut retry = Instant::now();
+        let mut restore_backoff = Duration::from_secs(2);
+        let mut last_picture = 0u64;
         let mut tick = tokio::time::interval(Duration::from_millis(50));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let restore_if_probing = || {
+            if !sockets.on_old() {
+                let _ = sockets.restore(endpoint, remote);
+                sockets.route.finish();
+                live.input.wake();
+            }
+        };
         loop {
             tokio::select! {
                 biased;
@@ -197,24 +247,19 @@ impl Watch {
                 _ = tick.tick() => {}
             }
             if live.listener().is_none() {
+                restore_if_probing();
                 since = now_us();
                 continue;
             }
             let now = now_us();
             let local = sockets.local();
             let requested = self.state.lock().unwrap().target.take();
-            if microphone::only(&live.current().answer.plan) {
+            let mic_only = microphone::only(&live.current().answer.plan);
+            if mic_only {
                 // Voice has no playback worker. Keep the same authenticated
                 // heartbeat even while muted or in the background.
                 let _ = sockets.clock_probe(now, None);
-                let rest = sockets.rest.lock().unwrap();
-                for mut d in rest.try_iter().take(32) {
-                    sockets
-                        .receive
-                        .lock()
-                        .unwrap()
-                        .open(&mut d.bytes[..d.size], d.at);
-                }
+                sockets.drain_rest();
             }
             let (last, picture) = {
                 let receive = sockets.receive.lock().unwrap();
@@ -224,6 +269,10 @@ impl Watch {
                 }
                 (receive.last_us.max(since), receive.picture_us)
             };
+            if picture > last_picture {
+                last_picture = picture;
+                restore_backoff = Duration::from_secs(2);
+            }
             // Leave room for two round trips before the host releases
             // held input at one second without authenticated traffic.
             // A NAT can forget just the picture port. Check once after
@@ -235,9 +284,11 @@ impl Watch {
                 picture > since.max(parked) && now.saturating_sub(picture) >= 900_000;
             let quiet = now.saturating_sub(last) >= 650_000 || picture_stalled;
             if requested.is_none() && Instant::now() < retry {
+                restore_if_probing();
                 continue;
             }
             if requested.is_none() && !quiet && Instant::now() < poll {
+                restore_if_probing();
                 continue;
             }
             poll = Instant::now() + Duration::from_secs(1);
@@ -255,7 +306,10 @@ impl Watch {
                 {
                     return None;
                 }
-                _ => continue,
+                _ => {
+                    restore_if_probing();
+                    continue;
+                }
             };
             let (allowed, held) = {
                 let mut state = self.state.lock().unwrap();
@@ -269,6 +323,7 @@ impl Watch {
                 (allowed, state.held)
             };
             if !allowed {
+                restore_if_probing();
                 if now.saturating_sub(last.max(sockets.route.last_ack.load(Ordering::Acquire)))
                     >= 4_000_000
                 {
@@ -279,38 +334,106 @@ impl Watch {
                 }
                 continue;
             }
+            struct Probing<'a>(&'a Mutex<State>);
+            impl Drop for Probing<'_> {
+                fn drop(&mut self) {
+                    let mut state = self.0.lock().unwrap();
+                    state.probing = None;
+                    state.return_to_old = false;
+                }
+            }
+            {
+                let mut state = self.state.lock().unwrap();
+                state.probing = Some(target);
+                state.return_to_old = false;
+            }
+            let probing_guard = Probing(&self.state);
             let started = Instant::now();
             sockets.route.start(quiet);
             live.event(RoamEvent::Started { trigger });
-            let moved = tokio::select! {
-                biased;
-                _=self.superseded()=> false,
-                result=timeout(Duration::from_secs(3), sockets.migrate(endpoint, remote, target))=>matches!(result, Ok(Ok(()))),
+            enum Outcome {
+                Moved,
+                Failed,
+                Interrupted(Interrupt),
+            }
+            let mut heartbeat = tokio::time::interval(Duration::from_millis(250));
+            heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let attempt = timeout(
+                Duration::from_secs(3),
+                sockets.migrate(endpoint, remote, target),
+            );
+            tokio::pin!(attempt);
+            let outcome = loop {
+                tokio::select! {
+                    biased;
+                    why = self.superseded() => break Outcome::Interrupted(why),
+                    result = &mut attempt => break match result {
+                        Ok(Ok(())) => Outcome::Moved,
+                        _ => Outcome::Failed,
+                    },
+                    _ = heartbeat.tick(), if mic_only && !quiet => {
+                        let _ = sockets.clock_probe(now_us(), None);
+                        sockets.drain_rest();
+                    }
+                }
             };
-            let old_heard = sockets.receive.lock().unwrap().last_us > now;
-            let restored = !moved && old_heard && sockets.restore(endpoint, remote).is_ok();
-            if moved || restored {
-                sockets.route.finish();
-                live.input.wake();
+            drop(probing_guard);
+            if mic_only {
+                sockets.drain_rest();
             }
             let elapsed = started.elapsed();
-            if moved {
-                if let Some(session) = live.listener()
-                    && !stays_on(local, target)
-                {
-                    session.packet_route_changed();
+            match outcome {
+                Outcome::Moved => {
+                    sockets.route.finish();
+                    live.input.wake();
+                    restore_backoff = Duration::from_secs(2);
+                    if let Some(session) = live.listener()
+                        && !stays_on(local, target)
+                    {
+                        session.packet_route_changed();
+                    }
+                    live.event(RoamEvent::Roamed { elapsed });
+                    since = now_us();
                 }
-                live.event(RoamEvent::Roamed { elapsed });
-                since = now_us();
-            } else if restored {
-                live.event(RoamEvent::Unneeded { elapsed });
-                retry = Instant::now() + Duration::from_secs(2);
-            } else if self.state.lock().unwrap().target.is_none() {
-                live.event(RoamEvent::Failed {
-                    elapsed,
-                    rejected: Default::default(),
-                });
-                return None;
+                Outcome::Interrupted(Interrupt::HeldOrDisabled) => {
+                    let _ = sockets.restore(endpoint, remote);
+                    sockets.route.finish();
+                    live.input.wake();
+                    since = now_us();
+                }
+                Outcome::Interrupted(Interrupt::ReturnToOld) => {
+                    let _ = sockets.restore(endpoint, remote);
+                    sockets.route.finish();
+                    live.input.wake();
+                    live.event(RoamEvent::Unneeded { elapsed });
+                    since = now_us();
+                }
+                Outcome::Interrupted(Interrupt::Superseded) => {
+                    if self.state.lock().unwrap().target.is_none() {
+                        let _ = sockets.restore(endpoint, remote);
+                        sockets.route.finish();
+                        live.input.wake();
+                        since = now_us();
+                    }
+                }
+                Outcome::Failed => {
+                    let old_heard = sockets.receive.lock().unwrap().last_us > now;
+                    let restored = old_heard && sockets.restore(endpoint, remote).is_ok();
+                    if restored {
+                        sockets.route.finish();
+                        live.input.wake();
+                        live.event(RoamEvent::Unneeded { elapsed });
+                        since = now_us();
+                        retry = Instant::now() + restore_backoff;
+                        restore_backoff = (restore_backoff * 2).min(Duration::from_secs(60));
+                    } else if self.state.lock().unwrap().target.is_none() {
+                        live.event(RoamEvent::Failed {
+                            elapsed,
+                            rejected: Default::default(),
+                        });
+                        return None;
+                    }
+                }
             }
         }
     }

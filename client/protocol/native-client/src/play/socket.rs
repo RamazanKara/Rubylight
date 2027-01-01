@@ -23,7 +23,7 @@ use rubylight_wire::{
     aead_media::{MediaSuite, StreamRole},
     native_media::{self, Handshake, Sealer, Zeroizing},
 };
-use std::sync::mpsc;
+use std::sync::{atomic::AtomicBool, mpsc};
 
 pub(super) struct Datagram {
     pub at: u64,
@@ -83,6 +83,8 @@ pub(super) struct Sockets {
     sound_wake: mpsc::SyncSender<Datagram>,
     pub receive: Mutex<Receiver>,
     seal: Mutex<(Sealer, UdpSocket)>,
+    fallback: Mutex<Option<Arc<rubylight_native::Fallback>>>,
+    on_old: AtomicBool,
 }
 
 impl Sockets {
@@ -146,9 +148,26 @@ impl Sockets {
         });
     }
 
+    pub(in crate::play) fn drain_rest(&self) {
+        let rest = self.rest.lock().unwrap();
+        for mut d in rest.try_iter().take(128) {
+            self.receive
+                .lock()
+                .unwrap()
+                .open(&mut d.bytes[..d.size], d.at);
+        }
+    }
+
+    pub(in crate::play) fn on_old(&self) -> bool {
+        self.on_old.load(Ordering::Acquire)
+    }
+
     pub fn stop(&self) {
         if let Some(inputs) = &self.inputs {
             inputs.closed.store(true, Ordering::Release);
+        }
+        if let Some(fallback) = self.fallback.lock().unwrap().take() {
+            fallback.stop();
         }
         self.seal.lock().unwrap().0.stop();
         self.receive.lock().unwrap().stop();
@@ -177,6 +196,8 @@ impl Sockets {
             sound_wake: tx,
             receive: Mutex::new(Receiver::new(opener)),
             seal: Mutex::new((sealer, udp)),
+            fallback: Mutex::new(None),
+            on_old: AtomicBool::new(true),
         })
     }
 }
@@ -287,6 +308,8 @@ pub(super) async fn open(
         sound_wake: ring,
         receive: Mutex::new(receive),
         seal: Mutex::new((seal, socket)),
+        fallback: Mutex::new(None),
+        on_old: AtomicBool::new(true),
     });
     Ok(Open {
         endpoint,

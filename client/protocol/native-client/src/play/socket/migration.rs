@@ -157,6 +157,12 @@ impl Sockets {
     }
 
     pub(in crate::play) fn restore(&self, endpoint: &Endpoint, host: SocketAddr) -> io::Result<()> {
+        if let Some(fallback) = self.fallback.lock().unwrap().take() {
+            fallback.stop();
+        }
+        if self.on_old.load(Ordering::Acquire) {
+            return Ok(());
+        }
         let socket = self.seal.lock().unwrap().1.try_clone()?;
         rubylight_native::rebind(
             endpoint,
@@ -166,7 +172,9 @@ impl Sockets {
                 ring: self.sound_wake.clone(),
                 checking: None,
             }),
-        )
+        )?;
+        self.on_old.store(true, Ordering::Release);
+        Ok(())
     }
 
     pub(in crate::play) async fn migrate(
@@ -214,7 +222,30 @@ impl Sockets {
             checking: Some(next),
         });
         let began = now_us();
-        let rebind = || rubylight_native::rebind(endpoint, rest.try_clone()?, hook.clone());
+        let rebind = || -> io::Result<()> {
+            if !self.on_old.load(Ordering::Acquire) {
+                let old_socket = self.seal.lock().unwrap().1.try_clone()?;
+                let old_hook = Arc::new(Rest {
+                    host: remote,
+                    ring: self.sound_wake.clone(),
+                    checking: None,
+                });
+                let fallback = rubylight_native::rebind_keeping(
+                    endpoint,
+                    rest.try_clone()?,
+                    hook.clone(),
+                    old_socket,
+                    old_hook,
+                )?;
+                if let Some(previous) = self.fallback.lock().unwrap().replace(fallback) {
+                    previous.stop();
+                }
+            } else {
+                rubylight_native::rebind(endpoint, rest.try_clone()?, hook.clone())?;
+            }
+            self.on_old.store(false, Ordering::Release);
+            Ok(())
+        };
         rebind()?;
         let token = crypto::random();
         let (mut video, mut control) = {
@@ -290,6 +321,10 @@ impl Sockets {
             .commit_pair(control.id, video.as_ref().map(|v| &v.id))
             .map_err(|_| io::ErrorKind::NotConnected)?;
         pair.1 = rest;
+        if let Some(fallback) = self.fallback.lock().unwrap().take() {
+            fallback.stop();
+        }
+        self.on_old.store(true, Ordering::Release);
         self.receive.lock().unwrap().reset_path();
         if let Some(socket) = pictures {
             self.picture_wake.set(socket);
@@ -401,6 +436,8 @@ async fn review_m1_transient_udp_error_retries_within_window() {
         sound_wake: ring,
         receive: Mutex::new(Receiver::new(client_open)),
         seal: Mutex::new((client_seal, old_rest)),
+        fallback: Mutex::new(None),
+        on_old: AtomicBool::new(true),
     };
 
     let responder = tokio::spawn(async move {

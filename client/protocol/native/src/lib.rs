@@ -18,7 +18,7 @@ mod stream;
 pub use config::{Identity, client_config, client_transport, server_config, server_transport};
 pub use quinn;
 pub use rubylight_protocol::native as wire;
-pub use socket::{Packets, endpoint, rebind};
+pub use socket::{Fallback, Packets, endpoint, rebind, rebind_keeping};
 pub use stream::{Answer, Connection, Request, Stream, UrgentReader, UrgentWriter};
 
 #[cfg(test)]

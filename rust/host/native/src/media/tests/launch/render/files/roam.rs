@@ -551,3 +551,279 @@ async fn native_stream_roam_with_upload() {
         run.stop().await;
     }
 }
+
+#[derive(Default)]
+struct Relay {
+    blocked: Arc<std::sync::atomic::AtomicU8>,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+}
+
+impl Relay {
+    fn listen(&mut self, host: SocketAddr) -> u16 {
+        let local = super::super::super::socket();
+        local.set_nonblocking(true).unwrap();
+        let port = local.local_addr().unwrap().port();
+        let local = Arc::new(UdpSocket::from_std(local).unwrap());
+        let blocked = self.blocked.clone();
+        self.task = Some(tokio::spawn(async move {
+            let mut mappings = std::collections::HashMap::new();
+            let mut replies = tokio::task::JoinSet::new();
+            let mut data = vec![0; 65536];
+            loop {
+                let (n, client) = local.recv_from(&mut data).await.unwrap();
+                let bit = match client.ip() {
+                    std::net::IpAddr::V4(ip) if ip.octets()[3] < 8 => 1u8 << ip.octets()[3],
+                    _ => 0,
+                };
+                if blocked.load(Ordering::Acquire) & bit != 0 {
+                    continue;
+                }
+                let upstream = match mappings.entry(client) {
+                    std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        let socket = Arc::new(
+                            UdpSocket::bind(SocketAddr::new(client.ip(), 0))
+                                .await
+                                .unwrap(),
+                        );
+                        socket.connect(host).await.unwrap();
+                        let (rx, tx, mask) = (socket.clone(), local.clone(), blocked.clone());
+                        replies.spawn(async move {
+                            let mut packet = vec![0; 65536];
+                            while let Ok(n) = rx.recv(&mut packet).await {
+                                if mask.load(Ordering::Acquire) & bit == 0 {
+                                    let _ = tx.send_to(&packet[..n], client).await;
+                                }
+                            }
+                        });
+                        e.insert(socket)
+                    }
+                };
+                let _ = upstream.send(&data[..n]).await;
+            }
+        }));
+        port
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn review_m4_metered_hold_keeps_healthy_stream() {
+    use nightjar_engine::session::{NetworkHint, RoamingConfig, roam_types::RoamEvent};
+    let fixture = Fixture::new();
+    let mut relay = Relay::default();
+    relay.blocked.store(1 << 2, Ordering::Release);
+    let run = start_on(&fixture, 1, Output::default(), |addr| relay.listen(addr)).await;
+    let play = &run.started.playback.play;
+    let old = play.answer().attachment;
+    play.roaming(RoamingConfig {
+        enabled: true,
+        metered: false,
+        platform_hints: true,
+    });
+    // Hold A quiet briefly so no packet arrives between roam start and the
+    // metered hint, ensuring restore does not depend on old_heard.
+    relay.blocked.store((1 << 1) | (1 << 2), Ordering::Release);
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    play.roam_to(Some([127, 0, 0, 2].into())).unwrap();
+    until("roam started", WAIT, || {
+        run.out
+            .roam_events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, RoamEvent::Started { .. }))
+    })
+    .await;
+    play.network_changed(NetworkHint { metered: true });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    relay.blocked.store(1 << 2, Ordering::Release);
+    let video = run.out.video.load(Ordering::Relaxed);
+    let audio = run.out.audio.load(Ordering::Relaxed);
+    until("healthy stream kept after metered hold", WAIT, || {
+        run.out.video.load(Ordering::Relaxed) >= video + 10
+            && run.out.audio.load(Ordering::Relaxed) >= audio + 10
+    })
+    .await;
+    assert_eq!(play.answer().attachment, old);
+    assert!(run.link.live());
+    let events = run.out.roam_events.lock().unwrap().clone();
+    assert!(
+        !events.iter().any(|e| matches!(e, RoamEvent::Failed { .. })),
+        "metered hold emitted RoamEvent::Failed: {events:?}"
+    );
+    run.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn review_m4_a_b_a_and_a_b_c_a_keep_healthy_stream() {
+    use nightjar_engine::session::roam_types::RoamEvent;
+    let fixture = Fixture::new();
+    let mut relay = Relay::default();
+    relay.blocked.store((1 << 2) | (1 << 3), Ordering::Release);
+    let run = start_on(&fixture, 1, Output::default(), |addr| relay.listen(addr)).await;
+    let play = &run.started.playback.play;
+    let old = play.answer().attachment;
+
+    // A -> B -> A must return immediately without stalling for the 3 s timeout.
+    play.roam_to(Some([127, 0, 0, 2].into())).unwrap();
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    let back = Instant::now();
+    play.network_changed(Default::default());
+    until(
+        "A-B-A returned promptly",
+        Duration::from_millis(800),
+        || {
+            run.out
+                .roam_events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, RoamEvent::Unneeded { .. }))
+        },
+    )
+    .await;
+    assert!(
+        back.elapsed() < Duration::from_millis(800),
+        "A-B-A stalled for {:?}",
+        back.elapsed()
+    );
+    assert_eq!(play.answer().attachment, old);
+    assert!(run.link.live());
+
+    // A -> B -> C -> A must also return promptly without stalling 3 s.
+    run.out.roam_events.lock().unwrap().clear();
+    play.roam_to(Some([127, 0, 0, 2].into())).unwrap();
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    play.roam_to(Some([127, 0, 0, 3].into())).unwrap();
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    let back_abc = Instant::now();
+    play.roam_to(Some([127, 0, 0, 1].into())).unwrap();
+    until(
+        "A-B-C-A returned promptly",
+        Duration::from_millis(800),
+        || {
+            run.out
+                .roam_events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, RoamEvent::Unneeded { .. }))
+        },
+    )
+    .await;
+    assert!(
+        back_abc.elapsed() < Duration::from_millis(800),
+        "A-B-C-A stalled for {:?}",
+        back_abc.elapsed()
+    );
+    assert_eq!(play.answer().attachment, old);
+    assert!(run.link.live());
+
+    // A -> B -> C timeout must keep A receiving so old_heard restores A.
+    run.out.roam_events.lock().unwrap().clear();
+    play.roam_to(Some([127, 0, 0, 2].into())).unwrap();
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    play.roam_to(Some([127, 0, 0, 3].into())).unwrap();
+    until(
+        "A-B-C timeout restored healthy A",
+        Duration::from_secs(5),
+        || {
+            run.out
+                .roam_events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, RoamEvent::Unneeded { .. }))
+        },
+    )
+    .await;
+    assert_eq!(play.answer().attachment, old);
+    assert!(run.link.live());
+    let events = run.out.roam_events.lock().unwrap().clone();
+    assert!(
+        !events.iter().any(|e| matches!(e, RoamEvent::Failed { .. })),
+        "A-B-C timeout failed instead of restoring A: {events:?}"
+    );
+    run.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn review_m4_microphone_only_restores_old_path() {
+    use butterpollo_session::state::LAUNCH_APPS;
+    use nightjar_engine::session::roam_types::RoamEvent;
+    use rubylight_native_api::stream::{Launch, Plan};
+
+    let fixture = Fixture::new();
+    let client = fixture.client(LAUNCH_APPS);
+    let recorder = Arc::new(reconnect_harness::Fixture::default());
+    fixture.host.set_reconnect_fixture(recorder);
+    let (_app, listener) = desktop(&fixture);
+    let mut relay = Relay::default();
+    relay.blocked.store(1 << 2, Ordering::Release);
+    let port = relay.listen(listener.endpoint.local_addr().unwrap());
+    let id = &fixture.host.identity;
+    let device = ClientIdentity::from_pem(client.uuid, &id.certificate, &id.private_pem).unwrap();
+    let pc = Client::<()>::new("127.0.0.1", port + 5, Arc::new(device))
+        .unwrap()
+        .with_https_port(port);
+    pc.pin_server_certificate_der(Some(id.der.clone()));
+    fixture.host.current_app.lock().unwrap().take();
+    let launch = Launch {
+        plan: Plan {
+            microphone: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let play = tokio::task::spawn_blocking(move || Play::start(&pc, launch))
+        .await
+        .unwrap()
+        .unwrap();
+    let out = Output::default();
+    let shared = Arc::new(Shared::new(Arc::new(out.clone()), false, false));
+    assert!(
+        play.start_microphone(SessionConfig::default().stream, &shared)
+            .is_some()
+    );
+    shared.started();
+    let link = listener
+        .service
+        .hub
+        .as_ref()
+        .unwrap()
+        .player(&id.der)
+        .unwrap();
+    let old = play.answer().attachment;
+    play.roam_to(Some([127, 0, 0, 2].into())).unwrap();
+    until(
+        "microphone-only restored old path",
+        Duration::from_secs(5),
+        || {
+            out.roam_events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, RoamEvent::Unneeded { .. }))
+        },
+    )
+    .await;
+    assert_eq!(play.answer().attachment, old);
+    assert!(link.live());
+    let events = out.roam_events.lock().unwrap().clone();
+    assert!(
+        !events.iter().any(|e| matches!(e, RoamEvent::Failed { .. })),
+        "microphone-only roam failed instead of restoring A: {events:?}"
+    );
+    tokio::task::spawn_blocking(move || drop(play))
+        .await
+        .unwrap();
+    listener.shutdown().await;
+}

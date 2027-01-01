@@ -28,6 +28,7 @@ struct Output {
     clock: Option<std::time::Instant>,
     times: Arc<std::sync::Mutex<[Vec<u64>; 2]>>,
     callbacks: Arc<std::sync::Mutex<[Vec<std::time::Instant>; 2]>>,
+    roam_events: Arc<std::sync::Mutex<Vec<nightjar_engine::session::roam_types::RoamEvent>>>,
     video: Arc<AtomicUsize>,
     audio: Arc<AtomicUsize>,
 }
@@ -47,7 +48,13 @@ impl Output {
         }
     }
 }
-impl Listener for Output {}
+impl Listener for Output {
+    fn control_event(&self, event: nightjar_engine::control::ControlEvent) {
+        if let nightjar_engine::control::ControlEvent::Roam(event) = event {
+            self.roam_events.lock().unwrap().push(event);
+        }
+    }
+}
 impl VideoDecoder for Output {
     fn setup(&mut self, setup: &VideoSetup) -> Result<(), i32> {
         assert_eq!((setup.width, setup.height), (1280, 720));

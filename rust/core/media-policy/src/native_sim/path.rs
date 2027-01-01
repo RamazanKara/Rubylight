@@ -234,7 +234,9 @@ impl Pipe {
             peer,
             rtt_us: 2 * self.link.borrow().base_delay_us(at) + self.low,
             variation_us: self.low.abs_diff(self.previous),
-            growing: self.low > self.previous + 1_000 || self.high > 3_000,
+            growing: self.low > self.previous + 1_000,
+            burst: self.high > 3_000,
+            return_busy: false,
             standing: self.low >= 2_000,
             reader_stalled: self.reader_stalled,
         };

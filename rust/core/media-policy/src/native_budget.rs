@@ -366,6 +366,7 @@ impl Pictures {
         self.clean = if path.reader_stalled
             && !path.standing
             && !path.growing
+            && !path.burst
             && send.clear(now_us)
             && skipped == 0
             && packets[..count].iter().all(|p| p.arrival_us.is_some())

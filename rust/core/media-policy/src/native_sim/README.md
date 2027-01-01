@@ -51,3 +51,27 @@ One socket, 60 fps, eight seeds, no files. The faster probe let picture bursts e
 | Bounded probe | 60.73 / 58.78 | 31.13 / 20.75 | 53.13 / 58.88 |
 
 Only the faster probe lost packets after the first stall report. Neither probe reaches 200 and 70 Mbit/s with equivalent smoothness. The modeled socket holds 119 packets, under 88 Mbit/s on the wire if a 16 ms pause must fit at any time, even before reserving room for control. Keep the bounded probe for simulator work. The fixed allowance is the safer choice for playback pending device evidence.
+
+## Encoder and file checks
+
+The encoder check supplies a seeded 64-sample service-time window. Four samples above one frame period block a raise, three permit it, and cuts remain immediate. The regular matrix supplies no service delay. Actual encoder service measurements are still needed.
+
+Rate history covers the current and previous two seconds. A peak that drains within a report can leave room for a file packet. A rising delay floor, a standing queue or stale reports still close the file window. Each side reports its own pressure without echoing the other side's signal. A zero estimate of spare room requires evidence of faster delivery before a probe. The first additive increase out of a trickle uses the measured rate, with the usual headroom still applied to the grant. Uploads also leave the next scheduled input clear where a packet fits between inputs. Their foreground clock can recover from a slow initial train.
+
+With only a trickle on large rate swings, the worst mean added input p99 was 41.65 ms and one upload stopped entirely. With return pressure and input scheduling it fell to 7.69 ms and all active directions made progress. A competing download could still keep a file paused for 17.46 s.
+
+Counts below give passing case and direction pairs. Each of the 43 media cases has one file-free comparison. Steady cases compare with native without files, changing cases with today's stream and its TCP file. Each group uses all eight seeds.
+
+| Check | 0–7 | 8–15 |
+|---|---:|---:|
+| File-free, late or missing | 42/43 | 41/43 |
+| File-free, uneven or missing | 42/43 | 42/43 |
+| File-free, p99 | 35/43 | 36/43 |
+| File-free, over 50 ms and freezes | 43/43 | 43/43 |
+| File-free, median | 28/43 | 30/43 |
+| File-free, all six | 27/43 | 28/43 |
+| Steady files, all six | 48/68 | 50/68 |
+| Changing links with files, all six | 18/18 | 18/18 |
+| Changing links, also mean added input, sound and mic p99 below 10 ms and no higher than TCP | 15/18 | 14/18 |
+
+The largest file-free deadline miss was beside a clean competing download at 45 Mbit/s, 275.88 vs 179.13 late or missing in the first set and 252.38 vs 175.88 in the second. Before adding the port margin, 35 of 43 cases passed all six checks on the first set. The margin and the receiver probe each cost passing cases. A matching saved table checks repeatability. It does not certify playback quality.

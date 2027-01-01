@@ -701,7 +701,8 @@ impl Run {
                     run.ready[0].push(Work::small(now + 53, Answer, 900));
                     for side in 0..2 {
                         let peer = (case.stress == "air").then(|| run.pipe[1 - side].send.air(now));
-                        if let Some((at, r)) = run.pipe[side].report(peer) {
+                        if let Some((at, mut r)) = run.pipe[side].report(peer) {
+                            r.path.return_busy = run.pipe[1 - side].send.constrained();
                             let bytes = 100 + 2 * r.samples.len() as u64;
                             run.report(side, at, Message::Report(r), bytes);
                         }
@@ -725,11 +726,20 @@ impl Run {
                     if !*active {
                         continue;
                     }
-                    let capture = if side == 0 { next } else { u64::MAX };
+                    // On the return path the analogous deadline is the
+                    // next periodic input. A slower link still needs a gap
+                    // for a single packet even when that takes over 1 ms.
+                    let deadline = if side == 0 {
+                        next
+                    } else if run.pipe[side].path.measured_bps >= WIRE * 8_000 {
+                        at.saturating_sub(31).next_multiple_of(1_000) + 31
+                    } else {
+                        u64::MAX
+                    };
                     if side == 0 && case.stress == "cubic" {
                         run.pipe[side].cross_traffic(at);
                     }
-                    *active = run.dispatch(side, at, capture, directions > side);
+                    *active = run.dispatch(side, at, deadline, directions > side);
                 }
                 if active == [false, false] {
                     break;

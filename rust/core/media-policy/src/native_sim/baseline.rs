@@ -387,7 +387,10 @@ fn paired_runs_repeat() {
         assert!(t.stop <= 2000 && t.unsent == 0 && t.usb > 0);
         assert!(t.answer <= 50_000 + case.rtt * 1000 && t.answers == 400 && t.acks > 0);
         assert!(t.rate() >= legacy.rate());
-        assert!(t.hitches() <= base.hitches() && t.hidden() <= legacy.hidden());
+        let quiet = base.scores(&legacy, case.rtt * 500);
+        let busy = t.scores(&legacy, case.rtt * 500);
+        assert!(busy[0] <= quiet[0] && busy[1] <= quiet[1]);
+        assert!(t.hidden() <= legacy.hidden());
         let mut failures = Vec::new();
         let line = row(case, 2, &base, &t, &legacy, &gf, &mut failures);
         assert!(failures.is_empty(), "{failures:?}");

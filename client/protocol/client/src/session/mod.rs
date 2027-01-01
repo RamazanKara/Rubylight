@@ -47,20 +47,66 @@ use crate::stream_settings::NegotiatedStream;
 /// A running stream. Dropping it stops it.
 pub struct Session {
     parts: Parts,
+    #[cfg(feature = "native-connection")]
+    native: Option<Native>,
+    #[cfg(feature = "native-connection")]
+    road: &'static str,
+}
+
+#[cfg(feature = "native-connection")]
+struct Native {
+    playback: nightjar_native::play::Playback,
+    input: Arc<std::sync::Mutex<InputQueue>>,
 }
 
 /// [`Session::input`] from any thread ([`Session::input_handle`]); input sent after the
 /// session stopped is refused, as on the session itself.
 #[derive(Clone)]
-pub struct InputHandle(ControlHandle);
+pub struct InputHandle(Input);
+
+#[derive(Clone)]
+enum Input {
+    Control(ControlHandle),
+    #[cfg(feature = "native-connection")]
+    Unavailable(Arc<std::sync::Mutex<InputQueue>>),
+}
 
 impl InputHandle {
     pub fn input<R>(&self, f: impl FnOnce(&mut InputQueue) -> R) -> R {
-        self.0.with_input(f)
+        match &self.0 {
+            Input::Control(control) => control.with_input(f),
+            #[cfg(feature = "native-connection")]
+            Input::Unavailable(queue) => f(&mut queue.lock().unwrap_or_else(|p| p.into_inner())),
+        }
     }
 }
 
 impl Session {
+    fn from_parts(parts: Parts) -> Self {
+        Self {
+            #[cfg(feature = "native-connection")]
+            road: parts.outcome.as_ref().map_or("Moonlight", |o|
+                crate::connect::stream::classic_road(&o.config.remote_input_aes_key)),
+            parts,
+            #[cfg(feature = "native-connection")]
+            native: None,
+        }
+    }
+
+    /// The road actually used by this stream, including the fallback reason.
+    pub fn connection_road(&self) -> Option<&'static str> {
+        #[cfg(feature = "native-connection")]
+        { Some(self.road) }
+        #[cfg(not(feature = "native-connection"))]
+        { None }
+    }
+
+    fn teardown(&mut self) -> bool {
+        #[cfg(feature = "native-connection")]
+        drop(self.native.take());
+        self.parts.teardown()
+    }
+
     /// Connects and starts streaming; blocks until the stream runs or a stage fails. Every
     /// stage is reported to `listener` as it starts, completes or fails.
     pub fn start(
@@ -77,6 +123,38 @@ impl Session {
             config.network_priority,
             config.receive_decode_priority,
         );
+        #[cfg(feature = "native-connection")]
+        if let Some(pending) = crate::connect::stream::take(host, &config.stream) {
+            let launched = pending.and_then(|play| {
+                if interrupt.is_interrupted() {
+                    return Err(crate::connect::stream::unavailable());
+                }
+                play.start_media(config, video, audio, parts.shared.clone(), parts.audio_shared.clone())
+            });
+            return match launched {
+                Ok(started) => {
+                    parts.remote = Some(started.playback.play.remote_address());
+                    parts.video_receive_buffer = started.playback.receive_buffer;
+                    parts.outcome = Some(started.outcome);
+                    parts.audio = Some(started.audio);
+                    // Until the native input transport is attached, refuse every offer.
+                    let mut input = InputQueue::new(&Default::default());
+                    input.stop();
+                    let native = Native {
+                        playback: started.playback,
+                        input: Arc::new(std::sync::Mutex::new(input)),
+                    };
+                    parts.shared.started();
+                    Ok(Self { parts, native: Some(native), road: "Native" })
+                }
+                Err(mut error) => {
+                    parts.shared.start_failed();
+                    listener.stage_failed(error.stage, error.code);
+                    error.video_abandoned = !parts.teardown();
+                    Err(error)
+                }
+            };
+        }
         match start(
             &mut parts,
             host,
@@ -90,7 +168,7 @@ impl Session {
                 parts.shared.started();
                 // Only now: a start that failed says nothing about the packets.
                 parts.jumbo_path = jumbo_path;
-                Ok(Session { parts })
+                Ok(Self::from_parts(parts))
             }
             Err(mut error) => {
                 // One report per attempt: the stage failure, never a termination beside it.
@@ -139,10 +217,7 @@ impl Session {
         self.parts.control.as_ref()
     }
 
-    /// The control stream. Invariant, not a reachable panic: a `Session` is constructed
-    /// only at the end of [`Session::start`], after `start` has stored the control handle,
-    /// and teardown stops it without ever clearing the field. Callers that have a
-    /// no-control answer use [`Session::control_opt`] instead.
+    /// Only the GameStream branch has a control handle.
     fn control(&self) -> &ControlHandle {
         self.control_opt()
             .expect("a started session has a control stream")
@@ -202,16 +277,28 @@ impl Session {
     /// Runs `f` on the input queue (`LiSend*`): keyboard, mouse, controllers, touch, pen,
     /// motion and battery events.
     pub fn input<R>(&self, f: impl FnOnce(&mut InputQueue) -> R) -> R {
+        #[cfg(feature = "native-connection")]
+        if let Some(native) = &self.native {
+            return f(&mut native.input.lock().unwrap_or_else(|p| p.into_inner()));
+        }
         self.control().with_input(f)
     }
 
     /// The input queue for another thread, such as the one reading the mouse.
     pub fn input_handle(&self) -> InputHandle {
-        InputHandle(self.control().clone())
+        #[cfg(feature = "native-connection")]
+        if let Some(native) = &self.native {
+            return InputHandle(Input::Unavailable(native.input.clone()));
+        }
+        InputHandle(Input::Control(self.control().clone()))
     }
 
     /// `LiRequestIdrFrame`: drops pending invalidations and asks for a key frame.
     pub fn request_idr_frame(&self) {
+        #[cfg(feature = "native-connection")]
+        if let Some(native) = &self.native {
+            native.playback.request_idr();
+        }
         if let Some(control) = self.control_opt() {
             control.request_idr_frame();
         }
@@ -336,6 +423,10 @@ impl Session {
     /// Frames waiting in the decode queue now ([`SessionStats::decode_queue_len`] without the
     /// rest of the statistics): non-zero while the decoder is behind the stream.
     pub fn decode_queue_len(&self) -> usize {
+        #[cfg(feature = "native-connection")]
+        if let Some(native) = &self.native {
+            return native.playback.video.queue.len();
+        }
         self.parts.video_shared.as_ref().map_or(0, |video| video.queue.len())
     }
 
@@ -343,18 +434,30 @@ impl Session {
     /// the first accepted packet. Both wrap. The frame may still be incomplete or lost.
     #[cfg(any(windows, target_os = "linux"))]
     pub fn incoming_video_timestamp(&self) -> Option<(u32, u32)> {
+        #[cfg(feature = "native-connection")]
+        if let Some(native) = &self.native {
+            return native.playback.video.incoming_video_timestamp();
+        }
         self.parts.video_shared.as_ref()?.incoming_video_timestamp()
     }
 
     /// The control connection's round-trip time and its variance, while connected.
     pub fn rtt(&self) -> Option<(Duration, Duration)> {
+        #[cfg(feature = "native-connection")]
+        if let Some(native) = &self.native {
+            return Some((native.playback.play.rtt(), Duration::ZERO));
+        }
         self.control_opt().and_then(|control| control.round_trip_time())
     }
 
     /// The video figures a decoder may read while it decodes, None without video. They never
     /// take the receiver's lock, which a direct-submit decoder holds while it submits.
     pub fn video_gauges(&self) -> Option<VideoGauges> {
-        self.parts.video_shared.clone().map(VideoGauges)
+        #[cfg(feature = "native-connection")]
+        if let Some(native) = &self.native {
+            return Some(VideoGauges::Native(native.playback.video.clone()));
+        }
+        self.parts.video_shared.clone().map(VideoGauges::Moonlight)
     }
 
     /// The audio figures a caller may read from any thread without taking any lock.
@@ -365,7 +468,7 @@ impl Session {
     pub fn stats(&self) -> SessionStats {
         let control = self.control_opt();
         let mut stats = SessionStats {
-            rtt: control.and_then(|control| control.round_trip_time()),
+            rtt: self.rtt(),
             input_contact_lost: control.is_some_and(|control| control.contact_lost()),
             connection_status: control
                 .map(ControlHandle::connection_status),
@@ -385,7 +488,14 @@ impl Session {
                 .load(Ordering::Relaxed),
             ..Default::default()
         };
+        #[cfg(feature = "native-connection")]
+        if let Some(native) = &self.native {
+            fill_video(&mut stats, &native.playback.video);
+        }
         if let Some(video) = &self.parts.video_shared {
+            fill_video(&mut stats, video);
+        }
+        fn fill_video<R: video::DecoderFeedback>(stats: &mut SessionStats, video: &video::VideoPipeline<R>) {
             stats.video = video.stats();
             stats.frames_submitted = video.counters.submitted.load(Ordering::Relaxed);
             stats.frames_need_idr = video.counters.need_idr.load(Ordering::Relaxed);
@@ -400,7 +510,7 @@ impl Session {
 
     /// `LiStopConnection`: stops every stream; no termination is reported afterwards.
     pub fn stop(mut self) {
-        let _ = self.parts.teardown();
+        let _ = self.teardown();
     }
 
     /// Like [`Self::stop`], returning `true` when the media threads stopped cleanly or `false` if a
@@ -408,13 +518,13 @@ impl Session {
     /// decoder / GPU device. Returns only once the sound output is free for the next stream, however
     /// long that takes: call it on a thread of its own.
     pub fn stop_checked(mut self) -> bool {
-        self.parts.teardown() || self.parts.outlast_audio()
+        self.teardown() || self.parts.outlast_audio()
     }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
-        let _ = self.parts.teardown();
+        let _ = self.teardown();
     }
 }
 

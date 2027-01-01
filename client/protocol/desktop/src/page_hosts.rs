@@ -575,6 +575,11 @@ pub fn connection_lines(
         .iter()
         .any(|row| row.report().0 == "Network")
         .then(|| stream::overlay::connection_line(&streaming.last_measures));
+    let network = match (streaming.session.connection_road(), network) {
+        (Some(road), Some(line)) => Some(format!("{road} · {line}")),
+        (Some(road), None) => Some(road.to_owned()),
+        (None, network) => network,
+    };
     session_page::connection_lines(
         &streaming.facts.host_name,
         stream::codec_name(streaming.facts.format),

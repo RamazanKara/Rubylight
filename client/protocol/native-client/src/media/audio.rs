@@ -115,6 +115,10 @@ impl Audio {
                 .add(sound.piece, sound.pieces, sound.packet, MAX_SOUND_PACKET)
     }
 
+    pub(crate) fn pending(&self) -> bool {
+        self.slots.iter().any(|slot| slot.position.is_some())
+    }
+
     pub fn flush(&mut self, now: u64, mut play: impl FnMut(Option<&[u8]>)) {
         for _ in 0..self.slots.len() {
             let slot = self

@@ -429,6 +429,15 @@ chmod +x "$2"/configure"""
             expected = '1' if name in ('windows', 'linux-package') else '0'
             self.assertEqual(job.get('env', {}).get(key, rw['env'][key]), expected, name)
 
+    def test_archived_tests_ask_nextest_for_the_program(self):
+        # CARGO_BIN_EXE_ is a path on the PC that built the tests; the split jobs run them on others.
+        for path in sorted((ci.ROOT / 'rust').glob('**/tests/**/*.rs')):
+            text = path.read_text(encoding='utf-8')
+            for name in set(re.findall(r'CARGO_BIN_EXE_([\w-]+)', text)):
+                with self.subTest(path=path.relative_to(ci.ROOT).as_posix()):
+                    self.assertIn(f'var_os("NEXTEST_BIN_EXE_{name}")', text)
+                    self.assertEqual(text.count(f'CARGO_BIN_EXE_{name}'), 1)
+
     def test_archive_reports_must_cover_each_runnable_test_once(self):
         import runpy
         verify = runpy.run_path(str(ci.ROOT / CACHE_KEYS).replace('cache_keys.py', 'check_shards.py'))['verify']

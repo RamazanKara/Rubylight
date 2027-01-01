@@ -1,6 +1,9 @@
 //! One paired PC page per app. Its worker owns the socket, including during the handshake.
 //! Repeated UI frames do not restart a failed or expired connection. Returning to the page does.
 
+pub mod input;
+pub mod media;
+pub mod play;
 mod push;
 mod route;
 use nightjar_engine::http::{Client, ClientIdentity, page::Peer, transport};
@@ -319,28 +322,39 @@ async fn connect(
         .connect_with(config, addr, &name)
         .map_err(io::Error::other)?;
     let connection = Connection::new(pending.await?)?;
-    let mut urgent = connection.open(stream::URGENT).await?;
-    let hello = ClientHello {
-        version: wire::VERSION,
-        role: role::PLAY,
-        ciphers: cipher::AES_128_GCM | cipher::CHACHA20_POLY1305,
-        fastest: if chacha {
-            cipher::CHACHA20_POLY1305
-        } else {
-            cipher::AES_128_GCM
+    let (urgent, reply) = greet(
+        &connection,
+        ClientHello {
+            version: wire::VERSION,
+            role: role::PLAY,
+            ciphers: cipher::AES_128_GCM | cipher::CHACHA20_POLY1305,
+            fastest: if chacha {
+                cipher::CHACHA20_POLY1305
+            } else {
+                cipher::AES_128_GCM
+            },
+            ..Default::default()
         },
-        ..Default::default()
-    };
+    )
+    .await?;
+    Ok((endpoint, connection, urgent, reply.run))
+}
+
+async fn greet(connection: &Connection, hello: ClientHello) -> io::Result<(Stream, HostHello)> {
+    let mut urgent = connection.open(stream::URGENT).await?;
     let mut buf = Vec::new();
     if !hello.encode_into(&mut buf) {
         return Err(io::ErrorKind::InvalidData.into());
     }
     urgent.write_record(&buf).await?;
     let reply = HostHello::decode(urgent.read_record(&mut buf).await?)
-        .filter(|reply| reply.version == wire::VERSION && reply.run != [0; 16])
+        .filter(|reply| reply.version == wire::VERSION)
         .ok_or(io::ErrorKind::InvalidData)?;
+    if reply.run == [0; 16] {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     connection.paired();
-    Ok((endpoint, connection, urgent, reply.run))
+    Ok((urgent, reply))
 }
 
 async fn control(stream: &mut Stream) -> io::Result<()> {

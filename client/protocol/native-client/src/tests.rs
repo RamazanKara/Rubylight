@@ -16,6 +16,11 @@ fn first_address_starts_without_registering_a_timer() {
 }
 
 fn pair() -> (Endpoint, HostClient) {
+    let (endpoint, pc, _) = pair_with(Arc::new(()));
+    (endpoint, pc)
+}
+
+fn pair_with(hook: Arc<dyn rubylight_native::Packets>) -> (Endpoint, HostClient, UdpSocket) {
     let host = fixture_host();
     let client = fixture();
     let mut roots = RootCertStore::empty();
@@ -34,16 +39,16 @@ fn pair() -> (Endpoint, HostClient) {
         }
     };
     let server = endpoint(
-        socket,
+        socket.try_clone().unwrap(),
         Some(server_config(identity(&host), verifier).unwrap()),
-        Arc::new(()),
+        hook,
     )
     .unwrap();
     let pc = HostClient::new("127.0.0.1", port + 5, Arc::new(client))
         .unwrap()
         .with_https_port(port);
     pc.pin_server_certificate_der(Some(host.certificate_der().to_vec()));
-    (server, pc)
+    (server, pc, socket)
 }
 
 async fn hello(server: &Endpoint) -> (Connection, Stream) {
@@ -927,3 +932,5 @@ async fn cancelling_after_dispatch_does_not_make_a_write_safe_to_repeat() {
     .await
     .unwrap();
 }
+
+mod play;

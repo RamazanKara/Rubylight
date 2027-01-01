@@ -78,6 +78,7 @@ public class StreamConfiguration {
     private boolean sops;
     private boolean playLocalAudio;
     private int maxPacketSize;
+    private boolean wasNative;
     private int resumePacketSize;
     private long resumePacketNetwork;
     private int remote;
@@ -122,6 +123,11 @@ public class StreamConfiguration {
         /** Null for ordinary starts, empty for a shortcut without a name, which starts by its UUID or its number alone. */
         public StreamConfiguration.Builder setShortcutTitle(String title) {
             config.shortcutTitle = title;
+            return this;
+        }
+
+        public StreamConfiguration.Builder setWasNative(boolean wasNative) {
+            config.wasNative = wasNative;
             return this;
         }
 
@@ -522,6 +528,10 @@ public class StreamConfiguration {
 
     public NvApp getApp() {
         return app;
+    }
+
+    public boolean recoveringNative() {
+        return isAutomaticReconnect() && wasNative;
     }
 
     public int getResumePacketSize() {

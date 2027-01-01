@@ -109,6 +109,7 @@ struct Late {
 
 #[derive(Default)]
 struct Inner {
+    owner_revision: u64,
     notes: BTreeMap<String, Note>,
     claim: Option<Claim>,
     /// Displaced devices whose kept display goes now that the new stream runs.
@@ -162,8 +163,14 @@ impl Moves {
             claim.returned.remove(device);
         }
     }
+    /// Every explicit move invalidates automatic returns, including one
+    /// from a new connection of the previous owner.
+    pub fn owner_revision(&self) -> u64 {
+        locked(&self.0).owner_revision
+    }
     fn begin(&self, claim: Claim) {
         let mut inner = locked(&self.0);
+        inner.owner_revision = inner.owner_revision.saturating_add(1);
         let since_unix_ms = unix_ms();
         for device in &claim.displaced {
             inner.notes.insert(

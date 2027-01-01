@@ -88,6 +88,7 @@ pub(super) struct Consumer {
     direct_note: Mutex<Option<&'static str>>,
     signal: Signal,
     released: AtomicU64,
+    paused: AtomicBool,
     session: Weak<crate::state::Session>,
     recovery_pending: AtomicBool,
 }
@@ -163,6 +164,8 @@ pub(super) struct Latest<T> {
     pub(super) conversion: Mutex<butterpollo_media_policy::display_conversion::State>,
     state: Mutex<State<T>>,
     changed: Mutex<Vec<Weak<Consumer>>>,
+    resumed: std::sync::Condvar,
+    check_paused: AtomicBool,
     origin: Instant,
     trace_source_id: u64,
     recovering: AtomicBool,
@@ -194,6 +197,8 @@ impl<T> Latest<T> {
                 direct: None,
             }),
             changed: Mutex::new(Vec::new()),
+            resumed: Default::default(),
+            check_paused: AtomicBool::new(false),
             origin: Instant::now(),
             trace_source_id: NEXT_SOURCE_ID.fetch_add(1, Ordering::Relaxed),
             recovering: AtomicBool::new(false),
@@ -222,14 +227,62 @@ impl<T> Latest<T> {
             direct_note: Mutex::new(None),
             // A new subscriber owns nothing from an earlier generation.
             released: AtomicU64::new(state.join_generation()),
+            paused: AtomicBool::new(false),
             session,
             recovery_pending: AtomicBool::new(false),
         });
         let mut waiters = self.changed.lock().unwrap();
         waiters.retain(|waiter| waiter.strong_count() > 0);
         waiters.push(Arc::downgrade(&signal));
+        self.resumed.notify_one();
         Ok(signal)
     }
+    /// Only a native stream parks its subscription. Other viewers keep the source live.
+    pub(super) fn pause(&self, consumer: &Consumer, paused: bool) {
+        if consumer.paused.swap(paused, Ordering::AcqRel) != paused {
+            let _guard = self.changed.lock().unwrap();
+            self.check_paused.store(true, Ordering::Release);
+            self.resumed.notify_one();
+        }
+    }
+
+    pub(super) fn stop_capture(&self, stop: &AtomicBool) {
+        let _guard = self.changed.lock().unwrap();
+        stop.store(true, Ordering::Release);
+        self.resumed.notify_one();
+    }
+
+    pub(super) fn wait_while_paused(
+        &self,
+        stop: &AtomicBool,
+        interval: std::time::Duration,
+        progress: impl Fn(),
+    ) {
+        if !self.check_paused.load(Ordering::Acquire) {
+            return;
+        }
+        let mut waiters = self.changed.lock().unwrap();
+        loop {
+            let mut active = false;
+            let mut paused = false;
+            for waiter in waiters.iter().filter_map(Weak::upgrade) {
+                if waiter.paused.load(Ordering::Acquire) {
+                    paused = true;
+                } else {
+                    active = true;
+                }
+            }
+            self.check_paused.store(paused, Ordering::Release);
+            if active || !paused || stop.load(Ordering::Acquire) {
+                return;
+            }
+            // Keep the stall watch informed, and also notice a subscription
+            // dropped without a final resume.
+            progress();
+            waiters = self.resumed.wait_timeout(waiters, interval).unwrap().0;
+        }
+    }
+
     /// Reopens follow the applied encoder sizes, including rollbacks. Before the
     /// first subscription the opening session supplies the initial request.
     #[cfg(target_os = "macos")]

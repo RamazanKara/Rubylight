@@ -29,6 +29,8 @@ use std::{
 };
 
 pub const APPLICATION_NOT_FOUND: &str = "application not found";
+const SPEAKERS_PERMISSION: u32 =
+    butterpollo_session::state::VIEW_STREAMS | butterpollo_session::state::LAUNCH_APPS;
 
 /// What a client wants to launch. Invalid individual choices are checked at the step
 /// that uses them, after authorization and in the same order as a successful launch.
@@ -85,6 +87,12 @@ pub trait DeviceProtocol {
     type Ticket;
     type Started;
     type Reply;
+    fn transport(&self) -> Transport {
+        Transport::GameStream
+    }
+    fn check_turn(&self, _h: &Shared, _client: &Client) -> Result<()> {
+        Ok(())
+    }
     fn stream_key(&self) -> Result<([u8; 16], u32)>;
     fn prepare(&self, h: &Shared, launch: &Launch) -> Result<Self::Ticket>;
     fn started(
@@ -93,7 +101,7 @@ pub trait DeviceProtocol {
         launch: &Launch,
         control: Option<Control>,
         ticket: Self::Ticket,
-    ) -> Self::Started;
+    ) -> Result<Self::Started>;
     fn log_parameters(&self, _launch: &Launch, _resume: bool, _mode: &str) {}
     fn reply(&self, outcome: DeviceOutcome<Self::Started>) -> Self::Reply;
 }
@@ -276,6 +284,9 @@ pub fn start_stream<P: DeviceProtocol>(
         }
         break (guest, transition);
     };
+    if let Err(error) = protocol.check_turn(&h, &client) {
+        return failed(error);
+    }
     // If the running game exited (or changed) before the launch lock was acquired, a
     // View-streams-only client admitted for guest-join or an invite must not fall through
     // to launching an app.
@@ -343,7 +354,7 @@ pub fn start_stream<P: DeviceProtocol>(
     };
     // A guest streams the running game, also when it named the game in a `/launch`.
     let required_permission = Some(if request.speakers_only {
-        butterpollo_session::state::VIEW_STREAMS | butterpollo_session::state::LAUNCH_APPS
+        SPEAKERS_PERMISSION
     } else if resume
         || invited_view
         || guest.is_some()
@@ -416,6 +427,7 @@ pub fn start_stream<P: DeviceProtocol>(
             key,
             key_id,
         );
+        launch.transport = protocol.transport();
         launch.timeline = timing.0.clone();
         crate::session_return::bind(&h, &mut launch)?;
         launch.options.guest = guest;
@@ -447,6 +459,9 @@ pub fn start_stream<P: DeviceProtocol>(
         {
             return Err(LaunchRefusal::Conflict(WEBRTC_HELD_BY_OTHER).into());
         }
+        if launch.transport == Transport::Native && coop.is_some() {
+            return Err(LaunchRefusal::Invalid("This game needs a separate desktop.").into());
+        }
         let ticket = protocol.prepare(&h, &launch)?;
         let launch = launch_back_half(
             &h,
@@ -473,7 +488,9 @@ pub fn start_stream<P: DeviceProtocol>(
             let lost = h.device_guests.place_lost(id, &launch.client);
             return Err(LaunchRefusal::Guest(lost).into());
         }
-        let response = protocol.started(&h, &launch, control, ticket);
+        // Continue here rolls back under this turn. Without it a newer
+        // launch could already own the claim and the prepared GPU devices.
+        let response = protocol.started(&h, &launch, control, ticket)?;
         if !resume
             && control.is_none()
             && !joins_running

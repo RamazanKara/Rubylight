@@ -258,7 +258,23 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHttpJni_launchApp
         };
         let timeout =
             Duration::from_millis(u64::try_from(read_timeout_ms.max(1)).unwrap_or(120_000));
-        match client.launch_with_capabilities(verb, &req, &caps, nvidia != JNI_FALSE, timeout) {
+        let classic =
+            || client.launch_with_capabilities(verb, &req, &caps, nvidia != JNI_FALSE, timeout);
+        let result = if nightjar_core::host_page::ENABLED
+            && let Ok(mut raw) = serde_json::from_str::<Value>(&raw_req)
+            && let Some(data) = raw.get_mut("play")
+        {
+            use nightjar_core::connect::stream::{Offer, launch};
+            let Ok(mut offer) = serde_json::from_value::<Offer>(data.take()) else {
+                return error_json(&Error::InvalidArgument("Invalid stream offer".into()));
+            };
+            offer.resume = verb == LaunchVerb::Resume;
+            offer.server_formats = caps.trusted_codec_mode_support(offer.server_formats);
+            launch(&client, &req, &caps, None, offer, classic)
+        } else {
+            classic()
+        };
+        match result {
             Ok(Some(launched)) => ok_json(json!({
                 "ok": true,
                 "session_url": launched.ticket.rtsp_session_url(),
@@ -276,6 +292,9 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHttpJni_launchApp
             Ok(None) => ok_json(json!({
                 "ok": false,
             })),
+            Err(Error::InvalidArgument(message)) if nightjar_core::host_page::ENABLED => {
+                json!({"error":{"kind":"play_refused","message":message}}).to_string()
+            }
             Err(Error::Status { code: 410, message }) => ok_json(json!({
                 "ok": false,
                 "confirming": true,

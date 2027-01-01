@@ -78,7 +78,7 @@ pub(in crate::stream) fn control_wait_timeout(remaining: Duration, events: usize
 /// Whether the ENet control worker should see a peer for `session`. A WebRTC
 /// session carries control and input on its DataChannels, so it never has one.
 pub(in crate::stream) fn expects_enet_control(session: &Session) -> bool {
-    session.launch.transport != butterpollo_session::session::Transport::WebRtc
+    session.launch.transport == butterpollo_session::session::Transport::GameStream
 }
 
 /// How often the control worker looks for sessions without a control peer when no peer

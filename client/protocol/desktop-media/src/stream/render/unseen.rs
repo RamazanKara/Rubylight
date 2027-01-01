@@ -1,5 +1,5 @@
 //! A minimized or hidden window: nobody sees the stream, so its pictures are taken and passed on
-//! undrawn. Sound, input and decoding go on, and the newest picture is there when the window is.
+//! undrawn. Native Play can pause just the picture track while the window is away.
 
 use super::*;
 
@@ -64,9 +64,11 @@ impl Streaming {
                 && SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN) != 0
         };
         let now = session::now_us();
-        #[cfg(target_vendor = "apple")]
         let before = self.unseen;
         let pass = self.unseen.pass(away, needed);
+        if self.unseen.resting() != before.resting() {
+            self.session.pause_pictures(self.unseen.resting());
+        }
         #[cfg(target_vendor = "apple")]
         if let Some(paused) = self.unseen.link_pause(before)
             && let Some(link) = &mut self.macos_display_link

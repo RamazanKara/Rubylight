@@ -67,6 +67,9 @@ impl SessionThread<'_> {
             fixture_preparation,
             coop_watch: _coop_watch,
         } = workers;
+        if s.launch.transport == butterpollo_session::session::Transport::Native {
+            m.remove_native(&s.launch.id, result.is_err());
+        }
         if let Err(e) = result {
             s.launch.warnings.set("stream_failure", format!("Stream ended: {e:#}"));
             s.fail_with(&e);
@@ -445,6 +448,7 @@ mod tests {
             workers_stop: Arc::new(AtomicBool::new(false)),
             mic: None,
             peers: Mutex::default(),
+            native: Mutex::default(),
             captures: Mutex::new(HashMap::new()),
             bind: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
             shutdown_requested: AtomicBool::new(false),
@@ -511,6 +515,7 @@ mod tests {
             workers_stop: Arc::new(AtomicBool::new(false)),
             mic: None,
             peers: Mutex::default(),
+            native: Mutex::default(),
             captures: Mutex::new(HashMap::new()),
             bind: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
             shutdown_requested: AtomicBool::new(false),

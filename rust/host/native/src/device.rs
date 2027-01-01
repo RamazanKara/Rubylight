@@ -19,10 +19,26 @@ use rubylight_native::{
 };
 use serde_json::json;
 use std::{net::SocketAddr, sync::Arc, time::Duration};
+use tokio::sync::mpsc;
 use tokio::time::{Instant, interval, timeout, timeout_at};
 
 const UNKNOWN_TIME: Duration = Duration::from_secs(15);
 const APPROVAL_TIME: Duration = Duration::from_secs(300);
+
+pub(crate) struct Event {
+    expires: Instant,
+    bytes: Vec<u8>,
+}
+impl Event {
+    pub fn new(record: Urgent<'_>) -> Result<Self> {
+        let mut bytes = Vec::new();
+        ensure!(record.encode_into(&mut bytes));
+        Ok(Self {
+            bytes,
+            expires: Instant::now() + Duration::from_secs(3),
+        })
+    }
+}
 
 #[derive(Clone)]
 pub(super) struct Device {
@@ -30,10 +46,11 @@ pub(super) struct Device {
     pub connection: Connection,
     pub peer: tls::Connection,
     id: Option<String>,
+    pub link: Option<Arc<crate::media::Link>>,
 }
 
 impl Device {
-    fn current<T>(&self, read: impl FnOnce(&Client) -> T) -> Option<T> {
+    pub(super) fn current<T>(&self, read: impl FnOnce(&Client) -> T) -> Option<T> {
         let paired = self.service.h.paired.read().ok()?;
         let client = paired.client_by_certificate(self.peer.certificate.as_deref()?)?;
         (!invites::invited_expired(client)).then(|| read(client))
@@ -59,46 +76,92 @@ impl Device {
         }
     }
 
-    async fn hello(&self) -> Result<Stream> {
+    async fn hello(
+        &self,
+        events: mpsc::Sender<Event>,
+    ) -> Result<(Stream, Option<crate::media::Guard>)> {
         let mut urgent = self.connection.accept().await?;
         ensure!(urgent.kind() == stream::URGENT);
         let mut bytes = vec![];
         let hello = ClientHello::decode(urgent.read_record(&mut bytes).await?)
             .ok_or_else(|| anyhow::anyhow!("bad hello"))?;
-        ensure!(hello.version == VERSION && hello.role == role::PLAY);
+        ensure!(
+            hello.version == VERSION
+                && matches!(hello.role, role::PLAY | role::SPEAKERS | role::MICROPHONE)
+        );
         let mut reply = HostHello {
             version: VERSION,
             ..Default::default()
         };
+        let mut media = None;
         if self.id.is_some() {
             ensure!(self.authorized());
             reply.run = self.service.run;
             reply.nonce = rand::random();
             reply.permissions = self.current(|c| c.perm).unwrap_or_default();
             self.connection.paired();
+            if let Some(hub) = &self.service.hub {
+                media = hub.admit(self, hello, &mut reply, events)?;
+            }
         }
         bytes.clear();
         ensure!(reply.encode_into(&mut bytes));
         urgent.write_record(&bytes).await?;
-        Ok(urgent)
+        Ok((urgent, media))
     }
 
-    async fn control(&self, mut urgent: Stream) -> Result<()> {
-        let mut bytes = vec![];
-        loop {
-            let kind = urgent.read_record(&mut bytes).await?.kind;
-            if kind & record::ACTION != 0 {
-                bytes.clear();
-                ensure!(
-                    Urgent::Refused {
-                        kind,
-                        reason: record::reason::UNKNOWN
-                    }
-                    .encode_into(&mut bytes)
-                );
-                urgent.write_record(&bytes).await?;
+    pub fn viewer(&self) -> bool {
+        self.authorized()
+            && butterpollo_stream::device_access::status_client(&self.service.h, &self.peer)
+                .is_ok_and(|client| client.perm & butterpollo_stream::device_access::VIEW != 0)
+    }
+
+    async fn control(
+        &self,
+        urgent: Stream,
+        tx: mpsc::Sender<Event>,
+        mut rx: mpsc::Receiver<Event>,
+    ) -> Result<()> {
+        let (mut reader, mut writer) = urgent.split_urgent()?;
+        let read = async {
+            let mut bytes = vec![];
+            loop {
+                let record = match reader.read_record(&mut bytes).await {
+                    Ok(record) => record,
+                    Err(error) => return Err::<(), anyhow::Error>(error.into()),
+                };
+                if let Some(link) = &self.link {
+                    link.received_control();
+                }
+                let kind = record.kind;
+                if kind & record::ACTION == 0 {
+                    continue;
+                }
+                let refused = match (&self.link, Urgent::decode(record)) {
+                    (Some(link), Some(action)) if self.viewer() => link.action(action).err(),
+                    (Some(_), Some(_)) => Some(record::reason::NO_RIGHT),
+                    _ => Some(record::reason::UNKNOWN),
+                };
+                if let Some(reason) = refused {
+                    tx.try_send(Event::new(Urgent::Refused { kind, reason })?)?;
+                }
             }
-        }
+        };
+        let write = async {
+            let mut tick = interval(Duration::from_millis(200));
+            loop {
+                tokio::select! {
+                    _=tick.tick(),if self.link.is_some()=>ensure!(self.viewer()),
+                    event=rx.recv()=>{
+                        let Some(event)=event else {return Ok::<_,anyhow::Error>(())};
+                        ensure!(self.link.is_none() || self.viewer());
+                        ensure!(event.expires>Instant::now());
+                        timeout_at(event.expires,writer.write_record(&event.bytes)).await??;
+                    }
+                }
+            }
+        };
+        tokio::select! {result=read=>result,result=write=>result}
     }
 
     async fn run(&self) -> Result<()> {
@@ -116,13 +179,18 @@ impl Device {
         };
         let mut exit = self.id.is_none().then(|| limits.unknown(ip));
         let expires = Instant::now() + UNKNOWN_TIME;
-        let urgent = tokio::select! {
-            hello=timeout(Duration::from_secs(10),self.hello())=>hello??,
+        // Ready before admission publishes the link. At most 16 urgent
+        // records (1 KiB each) for 3 s, without parking a media worker.
+        let (tx, rx) = mpsc::channel(16);
+        let (urgent, media) = tokio::select! {
+            hello=timeout(Duration::from_secs(10),self.hello(tx.clone()))=>hello??,
             _=evicted(&mut exit)=>return Ok(()),
         };
+        let mut caller = self.clone();
+        caller.link = media.as_ref().map(|guard| guard.link.clone());
         tokio::select! {
-            result=self.control(urgent)=>result,
-            result=self.requests(exit,expires)=>result,
+            result=caller.control(urgent, tx, rx)=>result,
+            result=caller.requests(exit,expires)=>result,
         }
     }
 
@@ -222,6 +290,11 @@ impl Device {
         mut stream: Stream,
         commands: tokio::sync::mpsc::Sender<crate::push::Command>,
     ) -> Result<()> {
+        if matches!(stream.kind(), stream::TEXT | stream::STATE)
+            && let Some(link) = &self.link
+        {
+            return link.input_records(stream).await;
+        }
         if stream.kind() != stream::REQUEST {
             stream.reset(close::NOT_ALLOWED);
             return Ok(());
@@ -241,6 +314,7 @@ impl Device {
                             | method::RESUME
                             | method::END
                             | method::PLAN
+                            | method::FETCH
                             | method::TEST
                     )
                 },
@@ -260,6 +334,9 @@ impl Device {
                 },
             )
             .await?;
+        if let Some(link) = &self.link {
+            link.received_control();
+        }
         let method = request.method;
         if matches!(method, method::SUBSCRIBE | method::UNSUBSCRIBE) {
             if let Err(err) = commands.try_send((stream, request)) {
@@ -297,7 +374,14 @@ impl Device {
         };
         let before = grant(&caller)?;
         let end = tls::ConnectionEnd::default();
-        let answer = if method == method::ROUTE {
+        let answer = if method == method::FETCH {
+            caller
+                .link
+                .as_ref()
+                .map_or_else(|| json_answer(403, json!({})), |link| link.fetch(&request))
+        } else if method == method::ROUTE
+            || (caller.link.is_some() && crate::launch::handles(method))
+        {
             let device = caller.clone();
             let notify = end.clone();
             let cancelled = stream.cancelled();
@@ -355,6 +439,12 @@ impl Device {
             method::PAIR_START | method::PAIR_APPROVAL | method::PAIR_FINISH if !paired => {
                 pair(&self.service, &self.peer, request).await?
             }
+            method if paired && crate::launch::handles(method) && !self.viewer() => json_answer(
+                403,
+                json!({
+                    "reason":"forbidden", "message":"This device cannot view streams."
+                }),
+            ),
             method::LAUNCH | method::RESUME | method::END | method::PLAN | method::TEST => {
                 json_answer(501, json!({"error":"not_yet"}))
             }
@@ -388,6 +478,7 @@ pub(super) async fn serve(service: Arc<Service>, local: SocketAddr, connection: 
         connection,
         peer,
         id: None,
+        link: None,
     };
     device.id = device.current(|c| c.uuid.clone());
     let code = tokio::select! {

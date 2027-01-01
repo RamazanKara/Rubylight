@@ -2,6 +2,8 @@
 
 mod admission;
 mod device;
+mod launch;
+mod media;
 mod operations;
 mod pairing;
 mod play;
@@ -42,6 +44,7 @@ impl Listener {
     fn stop(&self) {
         self.endpoint.close(close::DONE.into(), b"");
         self.service.stopping.send_replace(true);
+        self.service.sessions.expire(true);
     }
 
     /// Tell clients and stop accepting immediately. Only the drain needs to be
@@ -95,6 +98,9 @@ struct Service {
     operations: operations::Operations,
     publisher: publisher::Publisher,
     run: [u8; 16],
+    hub: Option<Arc<media::Hub>>,
+    pipeline: Option<Arc<butterpollo_stream::stream::Media>>,
+    sessions: media::Book,
 }
 
 /// No socket, feature or new behavior while the rollout gate is closed.
@@ -123,7 +129,7 @@ pub fn listen(
     packets: Arc<dyn Packets>,
     router: Router,
 ) -> Result<Listener> {
-    listen_on(h, socket, packets, router, false)
+    listen_on(h, socket, packets, router, false, None)
 }
 
 fn listen_on(
@@ -132,8 +138,22 @@ fn listen_on(
     packets: Arc<dyn Packets>,
     router: Router,
     play: bool,
+    pipeline: Option<Arc<butterpollo_stream::stream::Media>>,
 ) -> Result<Listener> {
-    let config = server_config(identity(&h)?, tls::native_proof())?;
+    let mut config = server_config(identity(&h)?, tls::native_proof())?;
+    let hub = (rubylight_protocol::native_ports::ENABLED
+        || cfg!(test) && socket.local_addr()?.ip().is_loopback())
+    .then(|| media::Hub::new(&socket, packets.clone()))
+    .transpose()?;
+    let packets: Arc<dyn Packets> = match &hub {
+        Some(hub) => {
+            let mut transport = rubylight_native::server_transport();
+            transport.congestion_controller_factory(Arc::new(media::window::Factory));
+            config.transport_config(Arc::new(transport));
+            hub.clone()
+        }
+        None => packets,
+    };
     let endpoint = endpoint(socket, Some(config), packets)?;
     let address = endpoint.local_addr()?;
     let service = Arc::new(Service {
@@ -144,6 +164,9 @@ fn listen_on(
         operations: Default::default(),
         publisher: Default::default(),
         run: rand::random(),
+        hub,
+        pipeline,
+        sessions: Default::default(),
     });
     #[cfg(test)]
     let handshakes = service.limits.handshakes.clone();

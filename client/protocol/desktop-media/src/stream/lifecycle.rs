@@ -35,6 +35,7 @@ impl Streaming {
         display: Display,
         locked: bool,
     ) -> Self {
+        connecting.plan.was_native = session.connection_road() == Some("Native");
         let min_interval = display.refresh_interval_us().unwrap_or(0);
         crate::sdl::alt_f4_to_host(facts.keeps_alt_f4());
         crate::sdl::keep_screen_awake(true);
@@ -660,6 +661,11 @@ impl Streaming {
         streaming.dvr_start();
         if quality_failed {
             streaming.show_toast(tr(MSG_AUTO_QUALITY_NO_MODE));
+        }
+        if let Some(notice) = nightjar_core::connect::stream::fallback_notice(
+            streaming.session.connection_road(),
+        ) {
+            streaming.show_toast(notice);
         }
         streaming
     }

@@ -486,8 +486,16 @@ impl SessionThread<'_> {
                 );
                 continue;
             }
+            // The encoder and its capture subscription must agree even if
+            // a resume arrives between parking the two.
+            let parked = webrtc_sender
+                .as_ref()
+                .is_some_and(|sender| !sender.has_receivers());
+            if s.launch.transport == butterpollo_session::session::Transport::Native {
+                latest.pause(&capture_wake, parked);
+            }
             if let Some(sender) = webrtc_sender
-                && !sender.has_receivers()
+                && parked
             {
                 latest.device_recovered_unwatched(&latest.warnings);
                 // Park GPU conversion and hardware encode while a PC-owned guest room has zero

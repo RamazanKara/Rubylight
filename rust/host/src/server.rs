@@ -760,7 +760,7 @@ async fn run_logged(
         Arc::new(WebRtcRuntime::install(&h, Some(media.clone())));
     let mut tasks = tokio::task::JoinSet::new();
     let gamestream = GamestreamState::new(h.clone());
-    let native = butterpollo_native::start_play(&h, bind, ports.http, || {
+    let native = butterpollo_native::start_play(&h, bind, ports.http, Some(media.clone()), || {
         let routes = native_api::router().merge(nvhttp::native_page_routes(gamestream.clone()));
         paired_https::router(h.clone(), routes)
     });

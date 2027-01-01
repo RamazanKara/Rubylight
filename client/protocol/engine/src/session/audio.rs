@@ -6,6 +6,7 @@
 //! Modified 2026-12-27 by RamazanKara and contributors for [Rubylight](https://github.com/RamazanKara/Rubylight)
 //! to check for a drained socket after a block of live audio.
 //! Modified 2026-12-30 by [Rubylight](https://github.com/RamazanKara/Rubylight) for timed audio recovery.
+//! Modified 2027-01-01 by RamazanKara and contributors for Rubylight to wake queued audio before joining native workers.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -502,9 +503,14 @@ impl AudioStream {
         Ok(stream)
     }
 
-    fn shutdown_inner(&mut self, deadline: Instant) -> Option<Box<dyn AudioRenderer>> {
+    /// Wake queued playback before waiting on any of the stream's workers.
+    pub fn signal_stop(&self) {
         self.stop.store(true, Ordering::Release);
         self.shared.queue.shutdown();
+    }
+
+    fn shutdown_inner(&mut self, deadline: Instant) -> Option<Box<dyn AudioRenderer>> {
+        self.signal_stop();
         let session = self.session.clone();
         let log = |line: &str| session.warn(line);
         let (receive, decode) = (self.receive.take(), self.decode.take());

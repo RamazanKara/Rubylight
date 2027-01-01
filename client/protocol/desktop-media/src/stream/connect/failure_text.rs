@@ -16,6 +16,7 @@ pub(super) use nightjar_desktop_config::failure_text::{
 /// A request to the PC that failed before the stream's own connections were made.
 pub(super) fn request_text(error: &HttpError) -> String {
     match error {
+        HttpError::InvalidArgument(why) if nightjar_core::host_page::ENABLED => why.clone(),
         HttpError::CertificateMismatch => tr(shared::ANOTHER_PC_ANSWERS).to_owned(),
         HttpError::NotPaired => not_paired_text(),
         HttpError::Status { code, message } => refused_text(*code, message),

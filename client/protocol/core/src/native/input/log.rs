@@ -204,6 +204,18 @@ impl InputSender {
         }
     }
 
+    /// A scheduler must keep its next edge while this is false.
+    pub fn ready(&self) -> bool {
+        self.ending.is_none() && self.log.log_has_room()
+    }
+
+    /// The incarnation to use on the state and feedback paths.
+    pub fn generation(&self, controller: u8) -> Option<u16> {
+        let device = CONTROLLER.checked_add(controller)?;
+        slot(device)?;
+        self.stamp(device)
+    }
+
     /// Numbers an edge and logs it. `surface` is where it happened, for a controller's contact its
     /// touchpad. The focus has [`Self::focus`], long text and attributes have [`Self::long_edge`].
     pub fn edge(&mut self, device: u8, surface: u16, what: What<'_>) -> Taken {
@@ -465,6 +477,8 @@ pub trait Pc {
     fn focus(&mut self, lease: u16, surface: u16, button: u8, place: Option<Place>) -> bool;
     /// An automatic resume was refused by the log. Tell Nightjar via FocusLost.
     fn lost(&mut self, lease: u16);
+    /// A packet under an old lease or for a controller no longer here.
+    fn rejected(&mut self) {}
     /// Gets each device's other events in order. Reset releases all held input before replay.
     /// An arrival with the generation and type of the controller already there, and attributes
     /// it has, change nothing.
@@ -545,6 +559,8 @@ impl<P: Pc> Takes for Gate<'_, P> {
             self.holds.surface = taken.then_some(event.surface);
         } else if let Some(how) = self.holds.judge(device, &mut event) {
             self.pc.apply(device, &event, how);
+        } else {
+            self.pc.rejected();
         }
     }
 }

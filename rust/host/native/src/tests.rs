@@ -436,7 +436,7 @@ async fn refusal_after_the_unknown_device_deadline_is_delivered() {
     assert_eq!(call(&c, method::PAIR_APPROVAL, json!({})).await.status, 403);
 }
 
-fn second_device(f: &Fixture) -> Endpoint {
+pub(crate) fn second_device(f: &Fixture) -> Endpoint {
     let cert = include_str!("../../../core/crypto/testdata/moonlight-tv-client.pem");
     let private = include_str!("../../../core/crypto/testdata/moonlight-tv-client.key");
     let mut second = f.host.paired.read().unwrap().clients[0].clone();

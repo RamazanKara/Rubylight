@@ -26,6 +26,27 @@ pub const PORT_OFFSET: u16 = 12;
 /// Samples per second; the stream is mono.
 pub const RATE: usize = 48_000;
 
+/// Mono Opus packet duration in samples at 48 kHz, from the TOC.
+/// Nightjar sends either 10 ms (desktop) or 20 ms (mobile).
+pub fn samples(packet: &[u8]) -> Option<u32> {
+    let &toc = packet.first()?;
+    if toc & 4 != 0 {
+        return None;
+    }
+    let frame = match toc >> 3 {
+        n @ 0..=11 => [480, 960, 1920, 2880][(n & 3) as usize],
+        n @ 12..=15 => 480 << (n & 1),
+        n => 120 << (n & 3),
+    };
+    let count = match toc & 3 {
+        0 => 1,
+        1 | 2 => 2,
+        _ => u32::from(packet.get(1)? & 63),
+    };
+    let samples = frame * count;
+    matches!(samples, 480 | 960).then_some(samples)
+}
+
 /// The `DESCRIBE` lines that offer the stream. Clients look for the
 /// `rtpmap` line to decide whether the host takes a microphone.
 pub fn sdp(port: u16) -> String {

@@ -86,7 +86,7 @@ mod tests {
             let mut t = Trial::start(path(&dir, "write", "a"), &mut 1392).unwrap();
             t.status = Some(Status::Watching);
             *parts.shared.packet_trial.lock().unwrap() = Some(t);
-            Session { parts }
+            Session::from_parts(parts)
         };
         let original = open();
         let write = || {
@@ -134,7 +134,7 @@ mod tests {
         t.status = Some(Status::Watching);
         let delayed = t.write(true);
         *parts.shared.packet_trial.lock().unwrap() = Some(t);
-        let session = Session { parts };
+        let session = Session::from_parts(parts);
         let initial = session.packet_generation();
         super::super::roam::pending_poll_move(&session.parts.shared, || {
             assert_eq!(session.packet_generation(), initial);
@@ -159,7 +159,7 @@ mod tests {
         t.before = t.window.evidence();
         t.status = Some(Status::Watching);
         *parts.shared.packet_trial.lock().unwrap() = Some(t);
-        let session = Session { parts };
+        let session = Session::from_parts(parts);
         let old = session.packet_generation();
         let tick = |ms| {
             session.packet_sample(

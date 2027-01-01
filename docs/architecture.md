@@ -407,6 +407,28 @@ the previous holder’s queued pointer events and releases buttons ahead of any
 remaining keyboard input. The next worker waits for the
 release, up to 100 ms from the handoff. The control loop keeps serving peers.
 
+### Native Play input
+
+Nightjar's [input driver](../client/protocol/native-client/src/play/input.rs) wakes on a queue change,
+a confirmation or a due retry. It parks without a timer when the queue and log are clear.
+The application queue holds 150 entries and reserves another eight for releases.
+It batches motion for 0.5 to 1 ms and lets earlier key events settle for 10 ms before text.
+The driver drops the queue mutex before sending. The numbered log holds up to 64 transitions
+within 512 bytes. After a second without progress it restarts the round and restores held state.
+A second stall ends the connection. The socket order mutex covers the budget, sealing and a
+single nonblocking send. The picture decoder and request handlers run independently.
+
+Each [host inbox](../rust/host/native/src/media/session/input.rs) holds up to 32 datagrams of
+1,200 bytes each. A full inbox refuses new packets and the control worker skips packets
+older than 32 ms. Reliable text and device state each have a separate stream writer with
+eight queued batches, one in flight and a one-second deadline. Text batches hold up to
+10 KiB. The host retains one record per stream until its turn in the input order.
+The control worker copies the attachment binding under a short lock, drains the inbox
+and checks live rights again before [injection](../rust/host/stream/src/stream/control/devices.rs).
+A lock, takeover, revocation, disconnect or a second of silence releases held input.
+On systems without lock notifications a background worker queries the login every 100 ms
+and treats a failed query as locked.
+
 ## Stream extensions
 
 Each of these sits beside the paths above; none replaces one.

@@ -11,6 +11,52 @@ use crate::full_chroma::PACKED_444_REFUSED;
 use crate::launch::CLIENT_ERROR_DECODER;
 use crate::recovery::transport_termination;
 
+/// Local Play errors. Keep these out of the transport retry set, including
+/// when the first picture had not arrived yet.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(i32)]
+pub enum NativeFailure {
+    Identity = -112,
+    Denied = -113,
+    Revoked = -114,
+    Format = -115,
+    Limit = -116,
+    Refused = -117,
+    Transport = -118,
+}
+
+impl NativeFailure {
+    pub fn from_code(code: i32) -> Option<Self> {
+        [
+            Self::Identity,
+            Self::Denied,
+            Self::Revoked,
+            Self::Format,
+            Self::Limit,
+            Self::Refused,
+            Self::Transport,
+        ]
+        .into_iter()
+        .find(|&reason| reason as i32 == code)
+    }
+
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Identity => "The secure connection failed. Check the PC’s identity and pairing.",
+            Self::Denied => "The PC did not allow this device to stream.",
+            Self::Revoked => {
+                "The PC withdrew this device’s access. Check pairing and permissions on the PC."
+            }
+            Self::Format => "The PC and this device could not read each other’s stream messages.",
+            Self::Limit => "The native connection exceeded a limit set by the PC.",
+            Self::Refused => "The PC refused the native connection.",
+            Self::Transport => {
+                "The native connection failed. Check that the PC and this device are up to date."
+            }
+        }
+    }
+}
+
 /// Connection stage label key, unifying Desktop's `stage_text` and Android's
 /// `GameConnection.stageText`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -160,7 +206,7 @@ impl NoPicture {
 /// all. `said`: what it answered then, empty when nothing went wrong there and `None` when no
 /// answer came.
 pub fn no_picture(code: i32, keeps_why: bool, said: Option<&str>) -> Option<NoPicture> {
-    if transport_termination(code) {
+    if NativeFailure::from_code(code).is_some() || transport_termination(code) {
         return None;
     }
     match (classify_termination(code), said.map(str::trim)) {

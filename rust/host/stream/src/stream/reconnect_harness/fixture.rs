@@ -1,4 +1,4 @@
-//! Loopback fixture doubles for host display, audio, app launch, and WebRTC/Moonlight streams.
+//! Loopback doubles for display, audio and app launch on all stream transports.
 use super::super::{
     Media,
     audio::audio_layout,
@@ -42,6 +42,8 @@ pub struct Fixture {
     pub fail_app_preparation: AtomicBool,
     pub apps_prepared: AtomicUsize,
     pub resources_retained: AtomicUsize,
+    pub pad_feedback: Mutex<Vec<(u16, Vec<u8>)>>,
+    pub screen_locked: Arc<AtomicBool>,
     pub input_releases: AtomicUsize,
     /// What the control worker did with the clients' text input requests (0x553B), in place
     /// of starting the desktop's focus watcher.
@@ -354,7 +356,7 @@ impl Fixture {
         require_hdr_source(s, || self.display_in_hdr(), false)?;
         s.source_checked.store(true, Ordering::Release);
         // As `spawn_audio`: the audio end first, then the video worker takes the link.
-        let mut audio = WebRtcAudio(
+        let audio = WebRtcAudio(
             h.webrtc_links
                 .audio_sender(&s.launch.id)
                 .context("the WebRTC audio link is missing")?,
@@ -366,6 +368,18 @@ impl Fixture {
             .take(&s.launch.id)
             .context("the WebRTC link is missing")?
             .into_video_sink();
+        self.stream_encoded(h, s, layout, audio, sender, true)
+    }
+
+    fn stream_encoded(
+        &self,
+        h: &Shared,
+        s: &Session,
+        layout: OpusLayout,
+        mut audio: impl AudioSink,
+        sender: Box<dyn crate::webrtc_bridge::WebRtcVideoSink>,
+        sound: bool,
+    ) -> Result<()> {
         *s.encoder.write().unwrap() = "reconnect fixture".into();
         let mut claims = butterpollo_media_policy::performance::Claims::default();
         let codec = s.config.codec;
@@ -377,9 +391,15 @@ impl Fixture {
                 require_hdr_source(s, || self.display_in_hdr(), true)?;
                 // Two 5 ms packets per tick; the payload names the layout the encoder would use.
                 let payload = audio_payload(&layout);
-                for _ in 0..2 {
+                for _ in 0..if sound { 2 } else { 0 } {
                     AudioSink::send(&mut audio, &payload, Instant::now(), position)?;
                     position += 240;
+                }
+                if s.launch.transport == butterpollo_session::session::Transport::Native
+                    && !sender.has_receivers()
+                {
+                    sender.wait_for_receivers(Duration::from_millis(10));
+                    continue;
                 }
                 let idr = s.idr.swap(false, Ordering::AcqRel) || first;
                 first = false;
@@ -423,6 +443,18 @@ impl Fixture {
             return self.stream_webrtc(h, s);
         }
         let _audio = s.launch.audio_preparation.lock().unwrap().take();
+        if let Some(sink) = media.native_sink(s)? {
+            use super::super::native::{Audio, Video};
+            let sound = sink.has_sound();
+            return self.stream_encoded(
+                h,
+                s,
+                audio_layout(s, None)?,
+                Audio(sink.clone()),
+                Box::new(Video(sink)),
+                sound,
+            );
+        }
         let mut packetizer = VideoPacketizer {
             sequence: 0,
             iv_counter: 0,
@@ -627,4 +659,20 @@ pub fn audio_payload(layout: &OpusLayout) -> Vec<u8> {
     payload.extend_from_slice(&layout.mapping);
     payload.extend_from_slice(&((layout.bitrate / 1000) as u16).to_be_bytes());
     payload
+}
+
+/// A small separated pointer, as from a display that reports its shape and place.
+pub fn cursor(s: &Session) {
+    s.client_cursor.note_with_position(
+        Some(butterpollo_input_policy::client_cursor::Pointer {
+            width: 2,
+            height: 2,
+            hotspot: [0, 0],
+            logic: false,
+            pixels: &Arc::from([255; 16]),
+        }),
+        "",
+        Some([30, 20]),
+        (1280, 720),
+    );
 }

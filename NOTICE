@@ -1,4 +1,31 @@
 2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
+Butterpollo) shared the semantic input drain with native Play in client/protocol/
+engine/src/input/{queue.rs,queue/poll.rs} and gamestream/src/input/{encoder.rs,queue/tests.rs}.
+The moonlight-common-c credits below (Cameron Gutman and contributors, GPL-3.0) apply.
+
+2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
+Butterpollo) added a hidden Play transport to Nightjar's session facade
+(client/protocol/client/src/session/), audio worker (client/protocol/engine/src/session/audio.rs)
+and Android launch, recovery and details
+(client/app/src/main/java/com/limelight/{GameMenuActions.java,console/ConnectionInfo.java,
+GameBackground.java,GameConnection.java,GameRecovery.java,GameStreamUiSetup.java,
+GameTerminationFlow.java,nvstream/{ConnectionContext.java,NvConnectionPreflight.java,
+StreamConfiguration.java,http/{NvHTTP.java,NvHttpJson.java,NvHttpLaunch.java},
+jni/{NightjarJni.java,NightjarSessionJni.java}}}).
+The moonlight-common-c and Moonlight Android credits below (Cameron Gutman and
+contributors, GPL-3.0) apply.
+
+2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
+Butterpollo) added optional decoder progress reports in Nightjar's shared video queue and
+direct submission (client/protocol/engine/src/session/{video.rs,video/sink.rs}). The
+moonlight-common-c credits below (Cameron Gutman and contributors, GPL-3.0) apply.
+
+2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
+Butterpollo) shared Nightjar's GF(2^8) code in client/protocol/engine/src/{fec.rs,fec/simd.rs},
+from gamestream/src/. The nanors (Joseph Calderon, MIT) and moonlight-common-c (Cameron
+Gutman and contributors, GPL-3.0) credits below still apply.
+
+2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
 Butterpollo) connected Nightjar's paired PC page to an optional native transport in
 client/protocol/engine/src/http/ and client/app/src/main/java/com/limelight/{AppView.java,
 AppViewChrome.java,computers/ComputerManagerService.java}. The Moonlight Android ports by

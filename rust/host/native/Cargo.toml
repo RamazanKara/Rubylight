@@ -11,6 +11,9 @@ serde.workspace = true
 serde_json.workspace = true
 butterpollo-stream = { path = "../stream" }
 butterpollo-web = { path = "../web" }
+butterpollo-media-policy = { path = "../../core/media-policy" }
+rubylight-native-api = { path = "../../../client/protocol/native-api" }
+rubylight-wire = { path = "../../../client/protocol/wire" }
 butterpollo-session = { path = "../../core/session" }
 rubylight-native = { path = "../../../client/protocol/native", default-features = false, features = ["pq"] }
 rubylight-protocol = { path = "../../../client/protocol/core" }
@@ -18,16 +21,23 @@ axum = "0.8"
 tower = { version = "0.5", features = ["util"] }
 tokio = { version = "1.48", features = ["macros", "sync", "time"] }
 rustls-pemfile = "2"
+quinn-proto = { version = "0.11.19", default-features = false }
 rand = "0.8"
 sha2 = "0.10"
 
 [dev-dependencies]
+nightjar-gamestream = { path = "../../../client/protocol/gamestream" }
+nightjar-engine = { path = "../../../client/protocol/engine" }
+nightjar-native = { path = "../../../client/protocol/native-client" }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 butterpollo-stream = { path = "../stream", features = ["test-support"] }
 butterpollo-web = { path = "../web", features = ["test-support"] }
 hex = "0.4"
 butterpollo-crypto = { path = "../../core/crypto" }
 tokio = { version = "1.48", features = ["rt-multi-thread"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc = "0.2"
 
 [lints]
 workspace = true

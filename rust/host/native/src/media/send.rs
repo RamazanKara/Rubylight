@@ -1,0 +1,618 @@
+//! One turn per batch, one packet for sound or metadata. Producers keep
+//! their own buffers, including while waiting for the pacer outside the lock.
+use super::feedback::Reports;
+use anyhow::{Result, ensure};
+use butterpollo_media_policy::network_pacing;
+use rubylight_native::{
+    quinn::{
+        AsyncUdpSocket,
+        udp::{Transmit, UdpSocketState},
+    },
+    wire::datagram::{self as dg, FIRST_DATAGRAM as MTU, PartHead, Step, kind},
+};
+use rubylight_wire::{
+    native_budget::{Budget, Class},
+    native_media::{Candidate, Sealer},
+};
+use std::{
+    io,
+    net::{SocketAddr, UdpSocket},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+/// Never more than one 64 KiB UDP segmentation request.
+pub(super) const BATCH: usize = 65507 / MTU;
+
+pub(super) struct Socket {
+    udp: UdpSocket,
+    state: UdpSocketState,
+}
+
+impl Socket {
+    pub fn new(udp: UdpSocket) -> io::Result<Arc<Self>> {
+        udp.set_nonblocking(true)?;
+        let state = UdpSocketState::new((&udp).into())?;
+        Ok(Arc::new(Self { udp, state }))
+    }
+
+    pub(super) fn send(
+        &self,
+        destination: SocketAddr,
+        bytes: &[u8],
+        stride: usize,
+    ) -> io::Result<()> {
+        let segments = self.state.max_gso_segments().clamp(1, BATCH);
+        for contents in bytes.chunks(stride * segments) {
+            let tx = Transmit {
+                destination,
+                ecn: None,
+                contents,
+                segment_size: (contents.len() > stride).then_some(stride),
+                src_ip: None,
+            };
+            if let Err(error) = self.state.try_send((&self.udp).into(), &tx) {
+                fallback(error, contents, stride, |packet| {
+                    self.udp.send_to(packet, destination).map(|_| ())
+                })?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A route may reject offload even when the socket supports it. Local
+/// pressure or a temporary route failure just loses the rest of this batch.
+fn fallback(
+    error: io::Error,
+    contents: &[u8],
+    stride: usize,
+    mut send: impl FnMut(&[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    use butterpollo_stream::network::datagram_lost;
+    if datagram_lost(&error) {
+        return Ok(());
+    }
+    if contents.len() <= stride {
+        return Err(error);
+    }
+    for packet in contents.chunks(stride) {
+        if let Err(error) = send(packet) {
+            return if datagram_lost(&error) {
+                Ok(())
+            } else {
+                Err(error)
+            };
+        }
+    }
+    Ok(())
+}
+
+struct Pictures {
+    peer: SocketAddr,
+    token: [u8; 16],
+    candidate: Candidate,
+    confirmed: bool,
+}
+
+struct Order {
+    #[cfg(test)]
+    batches: [usize; 2],
+    winner: Option<Class>,
+    link: Option<std::sync::Weak<super::Link>>,
+    budget: Budget,
+    pictures: Option<Pictures>,
+    reports: Reports,
+    stopped: bool,
+    window: Option<Arc<super::window::Window>>,
+    playing: bool,
+}
+
+impl Order {
+    fn refresh(&self, now: u64) {
+        if self.playing
+            && let Some(window) = &self.window
+        {
+            window.update(&self.budget, now);
+        }
+    }
+}
+
+const CLASSES: [Class; 5] = [
+    Class::Sound,
+    Class::Metadata,
+    Class::Haptics,
+    Class::Picture,
+    Class::Parity,
+];
+
+pub(super) struct Output {
+    pub peer: SocketAddr,
+    pub start: Instant,
+    socket: Arc<Socket>,
+    sealer: Sealer,
+    order: Mutex<Order>,
+    heads: [AtomicUsize; CLASSES.len()],
+    changed: Condvar,
+    quic_bytes: AtomicUsize,
+}
+
+impl Output {
+    pub fn new(socket: Arc<Socket>, peer: SocketAddr, sealer: Sealer) -> Self {
+        Self {
+            socket,
+            peer,
+            start: Instant::now(),
+            sealer,
+            order: Mutex::new(Order {
+                #[cfg(test)]
+                batches: [0; 2],
+                winner: None,
+                link: None,
+                budget: Budget::default(),
+                pictures: None,
+                reports: Reports::default(),
+                stopped: false,
+                window: None,
+                playing: false,
+            }),
+            heads: Default::default(),
+            changed: Condvar::new(),
+            quic_bytes: AtomicUsize::new(0),
+        }
+    }
+
+    pub fn bind(&self, link: &Arc<super::Link>) {
+        let mut order = self.order.lock().unwrap();
+        order.link = Some(Arc::downgrade(link));
+        order.window = Some(link.window.clone());
+    }
+
+    pub fn end_stream(&self) {
+        let mut order = self.order.lock().unwrap();
+        order.playing = false;
+        if let Some(window) = &order.window {
+            window.clear();
+        }
+    }
+
+    pub fn now(&self) -> u64 {
+        self.start.elapsed().as_micros() as u64
+    }
+
+    pub fn configure(&self, rate_kbps: u32, buffer_kib: u32, period: Duration) {
+        let slots = (u64::from(rate_kbps) * 500 / (8 * MTU as u64)).clamp(2048, 131072);
+        let mut budget = Budget::new(slots as usize);
+        let reports = Reports::new(rate_kbps, period);
+        let mut order = self.order.lock().unwrap();
+        budget.receiver(
+            buffer_kib,
+            order.pictures.as_ref().is_some_and(|p| p.confirmed),
+        );
+        order.budget = budget;
+        order.reports = reports;
+        order.playing = true;
+        order.refresh(self.now());
+    }
+
+    pub fn feedback(
+        &self,
+        report: &rubylight_native::wire::feedback::Feedback,
+        rtt: Duration,
+    ) -> bool {
+        let mut order = self.order.lock().unwrap();
+        let Order {
+            budget, reports, ..
+        } = &mut *order;
+        let applied = reports.apply(budget, report, self.now(), rtt);
+        order.refresh(self.now());
+        applied
+    }
+
+    pub fn repeat_sound(&self) -> bool {
+        let order = self.order.lock().unwrap();
+        self.now() < order.reports.sound_loss_until
+    }
+
+    pub fn retry_fits(&self, deadline: Instant) -> bool {
+        let order = self.order.lock().unwrap();
+        order.budget.clear(self.now())
+            && deadline.saturating_duration_since(Instant::now()) > order.reports.retry_delay()
+    }
+
+    pub fn pace(&self, requested: u64) -> u64 {
+        self.order.lock().unwrap().reports.pace(requested)
+    }
+
+    pub fn stop(&self) {
+        let mut order = self.order.lock().unwrap();
+        order.stopped = true;
+        self.sealer.stop();
+        self.changed.notify_all();
+    }
+
+    /// One grant stays with its producer, even if a waiting picture becomes
+    /// overdue before that producer runs. Only media workers wait here.
+    fn turn<T>(&self, class: Class, send: impl FnOnce(&mut Order, u64) -> T) -> T {
+        let head = CLASSES
+            .iter()
+            .position(|&c| c == class)
+            .map(|i| &self.heads[i]);
+        if let Some(head) = head {
+            head.fetch_add(1, Ordering::SeqCst);
+        }
+        let mut order = self.order.lock().unwrap();
+        if let Some(head) = head {
+            while !order.stopped {
+                if order.winner.is_none() {
+                    let ready = CLASSES
+                        .into_iter()
+                        .zip(&self.heads)
+                        .filter_map(|(c, n)| (n.load(Ordering::SeqCst) > 0).then_some(c));
+                    order.winner = Some(
+                        order
+                            .budget
+                            .grant(self.now(), 0, ready)
+                            .expect("a foreground head")
+                            .class,
+                    );
+                    self.changed.notify_all();
+                }
+                if order.winner == Some(class) {
+                    order.winner = None;
+                    break;
+                }
+                order = self
+                    .changed
+                    .wait_timeout(order, Duration::from_millis(1))
+                    .unwrap()
+                    .0;
+            }
+            head.fetch_sub(1, Ordering::SeqCst);
+        }
+        let result = send(&mut order, self.now());
+        self.charge_quic(&mut order);
+        self.changed.notify_all();
+        result
+    }
+
+    fn charge_quic(&self, order: &mut Order) {
+        let bytes = self.quic_bytes.swap(0, Ordering::Relaxed);
+        if bytes != 0 {
+            let now = self.now();
+            order.budget.quic_sent(now, Class::Urgent, bytes as u32);
+            order.refresh(now);
+        }
+    }
+
+    /// The endpoint driver never queues behind a media batch. When a
+    /// producer holds the budget it picks up this charge on its way out.
+    pub fn quic(&self, socket: &dyn AsyncUdpSocket, tx: &Transmit<'_>) -> io::Result<()> {
+        socket.try_send(tx)?;
+        let len = tx.contents.len();
+        let n = len.div_ceil(tx.segment_size.unwrap_or(len).max(1));
+        let bytes = len + n * network_pacing::overhead(self.peer.is_ipv6());
+        self.note_quic(bytes);
+        Ok(())
+    }
+
+    fn note_quic(&self, bytes: usize) {
+        self.quic_bytes.fetch_add(bytes, Ordering::Relaxed);
+        if let Ok(mut order) = self.order.try_lock() {
+            self.charge_quic(&mut order);
+        }
+    }
+
+    /// A second receive socket is bound to the proven peer's IP. Only a
+    /// sealed echo of our challenge can redirect picture batches to its port.
+    pub fn path(&self, from: SocketAddr, path: dg::Path) -> Result<()> {
+        ensure!(
+            path.class == dg::Class::Pictures && self.peer.ip() == from.ip() && from != self.peer
+        );
+        self.turn(Class::Feedback, |order, now| {
+            ensure!(!order.stopped);
+            match path.step {
+                Step::Probe => {
+                    if order.pictures.as_ref().is_none_or(|p| p.peer != from) {
+                        ensure!(!order.pictures.as_ref().is_some_and(|p| p.confirmed));
+                        let candidate = self
+                            .sealer
+                            .candidate(from)
+                            .map_err(|_| io::Error::from(io::ErrorKind::NotConnected))?;
+                        order.pictures = Some(Pictures {
+                            peer: from,
+                            candidate,
+                            token: rand::random(),
+                            confirmed: false,
+                        });
+                    }
+                }
+                Step::Confirm => {
+                    let p = order
+                        .pictures
+                        .as_mut()
+                        .ok_or(io::Error::from(io::ErrorKind::NotConnected))?;
+                    ensure!(p.peer == from && p.token == path.token);
+                    p.confirmed = true;
+                }
+                _ => anyhow::bail!("unexpected path step"),
+            }
+            let p = order.pictures.as_ref().unwrap();
+            let answer = dg::Path {
+                step: if path.step == Step::Probe {
+                    Step::Challenge
+                } else {
+                    Step::Moved
+                },
+                token: p.token,
+                ..path
+            };
+            let mut packet = [0; dg::MIN_DATAGRAM + dg::PATH_BYTES];
+            let head = PartHead {
+                kind: kind::PATH,
+                ..Default::default()
+            };
+            let at = dg::HEADER_BYTES + dg::PART_HEAD_BYTES;
+            packet[dg::HEADER_BYTES..at].copy_from_slice(&head.encode());
+            packet[at..at + dg::PATH_BYTES].copy_from_slice(&answer.encode());
+            self.seal_send(order, now, Class::Feedback, 0, 0, &mut packet, true)
+        })
+    }
+
+    pub fn send(&self, class: Class, track: u16, picture: u32, bytes: &mut [u8]) -> Result<()> {
+        let video = matches!(class, Class::Picture | Class::Parity | Class::Resend);
+        ensure!(
+            !bytes.is_empty()
+                && if video {
+                    bytes.len().is_multiple_of(MTU) && bytes.len() <= BATCH * MTU
+                } else {
+                    bytes.len() <= MTU
+                }
+        );
+        self.turn(class, |order, now| {
+            self.seal_send(order, now, class, track, picture, bytes, video)
+        })
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one grant identifies both the batch and its destination"
+    )]
+    fn seal_send(
+        &self,
+        order: &mut Order,
+        now: u64,
+        class: Class,
+        track: u16,
+        picture: u32,
+        bytes: &mut [u8],
+        video: bool,
+    ) -> Result<()> {
+        ensure!(!order.stopped);
+        // Check after winning the turn. Even producers already waiting here
+        // must not send a second batch on either socket after a stop.
+        if let Some(link) = &order.link {
+            ensure!(link.upgrade().is_some_and(|link| link.may_send()));
+        }
+        let stride = bytes.len().min(MTU);
+        let count = (bytes.len() / stride) as u16;
+        let mut batch = match &order.pictures {
+            // A challenge is the sole reply to an unconfirmed candidate.
+            Some(p) if video && (p.confirmed || class == Class::Feedback) => {
+                self.sealer.claim_for(&p.candidate, count)
+            }
+            _ => self.sealer.claim(count),
+        }
+        .map_err(|_| io::Error::from(io::ErrorKind::NotConnected))?;
+        let destination = batch.destination();
+        let wire = (stride + network_pacing::overhead(destination.is_ipv6())) as u32;
+        for packet in bytes.chunks_exact_mut(stride) {
+            let class = if class == Class::Picture && packet[dg::HEADER_BYTES] == kind::PARITY {
+                Class::Parity
+            } else {
+                class
+            };
+            order
+                .budget
+                .media(now, track, picture, class, wire, || batch.seal(packet))
+                .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
+        }
+        self.socket.send(destination, bytes, stride)?;
+        #[cfg(test)]
+        {
+            order.batches[usize::from(destination != self.peer)] += 1;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+impl Output {
+    pub(super) fn batches(&self) -> [usize; 2] {
+        self.order.lock().unwrap().batches
+    }
+
+    pub(super) fn model_path(&self, standing: bool) {
+        let path = rubylight_wire::native_budget::Path {
+            measured_bps: 80_000_000,
+            delivery_bps: 80_000_000,
+            rtt_us: 900,
+            standing,
+            ..Default::default()
+        };
+        self.order.lock().unwrap().budget.feedback(self.now(), path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rubylight_wire::{
+        aead_media::{MediaSuite, StreamRole},
+        native_media::{Zeroizing, connection},
+    };
+    use std::{sync::mpsc, thread};
+
+    fn output() -> Arc<Output> {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let peer = socket.local_addr().unwrap();
+        let (seal, _) = connection(
+            Zeroizing::new([2; 32]),
+            MediaSuite::Aes128Gcm,
+            StreamRole::Host,
+            peer,
+        );
+        Arc::new(Output::new(Socket::new(socket).unwrap(), peer, seal))
+    }
+
+    #[test]
+    fn native_stream_datagram_loss_does_not_end_the_worker() {
+        use io::ErrorKind::{Unsupported, WouldBlock};
+        let offload = || io::Error::from(Unsupported);
+        for lost in [
+            io::Error::from(WouldBlock),
+            io::Error::from_raw_os_error(if cfg!(windows) {
+                10051
+            } else if cfg!(target_os = "macos") {
+                51
+            } else {
+                101
+            }),
+        ] {
+            let same = || {
+                lost.raw_os_error().map_or_else(
+                    || io::Error::from(lost.kind()),
+                    io::Error::from_raw_os_error,
+                )
+            };
+            fallback(same(), &[0; 8], 4, |_| panic!("do not retry lost packets")).unwrap();
+            fallback(same(), &[0; 4], 4, |_| unreachable!()).unwrap();
+            fallback(offload(), &[0; 8], 4, |_| Err(same())).unwrap();
+        }
+        assert!(fallback(offload(), &[0; 8], 4, |_| Err(offload())).is_err());
+        assert!(fallback(offload(), &[0; 4], 4, |_| unreachable!()).is_err());
+    }
+
+    #[test]
+    fn native_stream_repro_output_turn_deadlock() {
+        let out = output();
+        let (done, rx) = mpsc::channel();
+        // Sound has presented its head but is preempted before taking the
+        // lock. Picture picks it, then becomes overdue while it is away.
+        let sound = &out.heads[CLASSES.iter().position(|&c| c == Class::Sound).unwrap()];
+        sound.fetch_add(1, Ordering::SeqCst);
+        let guard = out.order.lock().unwrap();
+        let worker = out.clone();
+        let report = done.clone();
+        let picture = thread::spawn(move || {
+            worker.turn(Class::Picture, |_, _| report.send(Class::Picture).unwrap());
+        });
+        let (order, _) = out
+            .changed
+            .wait_timeout_while(guard, Duration::from_secs(2), |order| {
+                order.winner.is_none()
+            })
+            .unwrap();
+        assert_eq!(order.winner, Some(Class::Sound));
+        thread::sleep(Duration::from_millis(3));
+        // Even while a worker holds the order lock, Quinn must progress.
+        let driver = out.clone();
+        let report = done.clone();
+        let urgent = thread::spawn(move || {
+            driver.note_quic(100);
+            report.send(Class::Urgent).unwrap();
+        });
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            Class::Urgent
+        );
+        sound.fetch_sub(1, Ordering::SeqCst);
+        drop(order);
+        out.turn(Class::Sound, |_, _| done.send(Class::Sound).unwrap());
+        for class in [Class::Sound, Class::Picture] {
+            assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), class);
+        }
+        urgent.join().unwrap();
+        picture.join().unwrap();
+        assert_eq!(out.quic_bytes.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn native_stream_overdue_picture_goes_before_more_sound() {
+        let out = output();
+        let classes = [Class::Sound, Class::Picture];
+        let first = out
+            .order
+            .lock()
+            .unwrap()
+            .budget
+            .grant(0, 0, classes)
+            .unwrap();
+        assert_eq!(first.class, Class::Sound);
+        thread::sleep(Duration::from_millis(3));
+        // Both workers have work again, and sound takes the lock first.
+        let picture = &out.heads[CLASSES.iter().position(|&c| c == Class::Picture).unwrap()];
+        picture.fetch_add(1, Ordering::SeqCst);
+        let guard = out.order.lock().unwrap();
+        let worker = out.clone();
+        let (done, rx) = mpsc::channel();
+        let sound = thread::spawn(move || {
+            worker.turn(Class::Sound, |_, _| done.send(()).unwrap());
+        });
+        let (order, _) = out
+            .changed
+            .wait_timeout_while(guard, Duration::from_secs(2), |order| {
+                order.winner.is_none()
+            })
+            .unwrap();
+        assert_eq!(order.winner, Some(Class::Picture));
+        picture.fetch_sub(1, Ordering::SeqCst);
+        drop(order);
+        out.turn(Class::Picture, |_, _| assert!(rx.try_recv().is_err()));
+        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        sound.join().unwrap();
+    }
+
+    #[test]
+    fn native_stream_concurrent_media_and_driver_make_progress() {
+        let out = output();
+        let (done, rx) = mpsc::channel();
+        let classes = [
+            Class::Picture,
+            Class::Parity,
+            Class::Sound,
+            Class::Urgent,
+            Class::Feedback,
+            Class::Resend,
+            Class::Metadata,
+            Class::Haptics,
+        ];
+        let start = Arc::new(std::sync::Barrier::new(classes.len()));
+        let mut threads = Vec::new();
+        for class in classes {
+            let (out, done, start) = (out.clone(), done.clone(), start.clone());
+            threads.push(thread::spawn(move || {
+                start.wait();
+                for _ in 0..256 {
+                    if class == Class::Urgent {
+                        out.note_quic(16);
+                    } else {
+                        out.turn(class, |_, _| ());
+                    }
+                }
+                done.send(()).unwrap();
+            }));
+        }
+        let deadline = Instant::now() + Duration::from_secs(4);
+        for _ in &threads {
+            rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap();
+        }
+        for thread in threads {
+            thread.join().unwrap();
+        }
+    }
+}

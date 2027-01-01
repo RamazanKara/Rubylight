@@ -32,6 +32,7 @@ pub mod privacy_curtain;
 pub mod quick_suspend;
 pub mod radeon;
 pub mod session;
+pub mod stream;
 pub mod usb;
 pub mod wake;
 pub mod wake_relay;

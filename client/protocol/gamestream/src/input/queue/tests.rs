@@ -888,3 +888,33 @@ fn another_encoder_gets_batched_events_and_ordered_releases() {
         ]
     );
 }
+
+#[test]
+fn semantic_drain_preserves_the_front_when_the_log_is_full() {
+    struct Drain(usize, usize);
+    impl<T> InputEncoder<T> for Drain {
+        fn ready(&self) -> bool { self.0 != 0 }
+        fn text(&mut self, text: &[u8]) -> Option<usize> {
+            self.0 -= 1;
+            self.1 += 1;
+            Some(text.len().min(1))
+        }
+        fn encode(&mut self, _: &mut T, event: &InputEvent, _: Delivery) {
+            assert!(matches!(event, InputEvent::MouseButton { .. }));
+            assert_eq!(self.1, 2);
+            self.0 -= 1;
+            self.1 += 1;
+        }
+    }
+    let mut queue = InputQueue::for_events(0);
+    queue.send_text("ab").unwrap();
+    queue.send_mouse_button(1, true).unwrap();
+    let mut out = Drain(1, 0);
+    for expected in 1..=3 {
+        out.0 = 1;
+        let (_, blocked) = queue.poll_into(Instant::now(), false, true, false, &mut out);
+        assert_eq!(blocked, expected != 3);
+        assert_eq!(out.1, expected);
+    }
+    assert!(queue.is_empty());
+}

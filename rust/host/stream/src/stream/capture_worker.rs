@@ -208,7 +208,7 @@ fn apply_cursor_policy(
 
 impl Drop for Source {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
+        self.latest.stop_capture(&self.stop);
         if let Some(worker) = self.thread.take() {
             finish_worker(worker, "capture");
         }
@@ -695,6 +695,12 @@ impl Media {
                 let mut quiet = QuietAfterChange::default();
                 let mut origin = 0u64;
                 while !worker_stop.load(Ordering::Acquire) {
+                    if rubylight_protocol::native_ports::ENABLED {
+                        worker.wait_while_paused(&worker_stop, Duration::from_millis(100), || {
+                            progress.mark(crate::stall_watch::Phase::Capture);
+                        });
+                        if worker_stop.load(Ordering::Acquire) {break;}
+                    }
                     apply_cursor_policy(
                         active_capture.as_mut().expect("active capture"),
                         &worker_cursor_policies,

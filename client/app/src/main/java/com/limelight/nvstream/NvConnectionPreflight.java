@@ -38,7 +38,10 @@ import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.http.NvHTTP;
 import com.limelight.nvstream.http.PairingManager;
 import com.limelight.nvstream.jni.CurtainBridge;
+import com.limelight.nvstream.jni.Json;
 import com.limelight.nvstream.jni.MoonBridge;
+import com.limelight.nvstream.jni.NightjarHostsJni;
+import com.limelight.nvstream.jni.NightjarJni;
 import com.limelight.nvstream.jni.NightjarPolicyJni;
 import com.limelight.nvstream.jni.NightjarSessionJni;
 import com.limelight.preferences.HostDisplayChoice;
@@ -657,6 +660,14 @@ final class NvConnectionPreflight {
         return conn.launchOrResume(h, context, details, app, serverInfo);
     }
 
+    private static NvConnectionAudio.Passthrough passthrough(PreferenceConfiguration prefs,
+            ConnectionContext context, AudioRenderer renderer) {
+        return NvConnectionAudio.passthrough(prefs, context.streamConfig.getApp(), renderer,
+                context.streamConfig.getAudioConfiguration().channelCount, prefs.audioPassthroughSpdif
+                        ? channels -> AudioPassthrough.takesSpdif() ? AudioPassthrough.CODEC_AC3 : 0
+                        : AudioPassthrough::playableCodecs);
+    }
+
     static void runConnection(NvConnection conn, AudioRenderer audioRenderer,
             VideoDecoderRenderer videoDecoderRenderer, NvConnectionListener connectionListener) {
         ConnectionContext context = conn.context;
@@ -680,6 +691,15 @@ final class NvConnectionPreflight {
             acquired = true;
             // Asked for before the last stream ended, the PC's state may still name its game.
             if (waits) conn.dropPrefetched();
+            if (NightjarJni.isAvailable() && NightjarHostsJni.nativeConnectionEnabled()) {
+                PreferenceConfiguration prefs = PreferenceConfiguration.readPreferences(appContext);
+                String mode = android.preference.PreferenceManager.getDefaultSharedPreferences(appContext)
+                        .getString(PreferenceConfiguration.CONNECTION_MODE_PREF_STRING, "automatic");
+                context.playOffer = Json.obj().put("mode", mode)
+                        .put("microphone", NvConnection.microphoneWanted(prefs, context.streamConfig.getApp())
+                                && NvConnectionAudio.hasMicrophonePermission(appContext))
+                        .put("audio_passthrough", passthrough(prefs, context, audioRenderer).codecs());
+            }
             if (!startApp(conn, videoDecoderRenderer)) {
                 if (!conn.stopRequested && !context.launchActionCompleted) {
                     context.connListener.stageFailed(appName, 0, 0);
@@ -734,11 +754,7 @@ final class NvConnectionPreflight {
                     MoonBridge.requestReceiveCoalescing(true);
                     MoonBridge.setDecodeQueueBound(15);
                     MoonBridge.requestRoaming(hintPrefs.clientRoaming, hintPrefs.roamingMetered);
-                    NvConnectionAudio.Passthrough passthrough = NvConnectionAudio.passthrough(
-                            hintPrefs, context.streamConfig.getApp(), audioRenderer,
-                            context.streamConfig.getAudioConfiguration().channelCount, hintPrefs.audioPassthroughSpdif
-                                    ? channels -> AudioPassthrough.takesSpdif() ? AudioPassthrough.CODEC_AC3 : 0
-                                    : AudioPassthrough::playableCodecs);
+                    NvConnectionAudio.Passthrough passthrough = passthrough(hintPrefs, context, audioRenderer);
                     MoonBridge.requestAudioPassthrough(passthrough.codecs());
                     MoonBridge.requestFrameWarp(hintPrefs.frameWarp, frameWarp.isSupported(), frameWarpHostTooOld);
                     MoonBridge.requestMotionCover(context.streamConfig.getMotionCover() &&
@@ -807,6 +823,11 @@ final class NvConnectionPreflight {
             Thread.currentThread().interrupt();
         } catch (NvConnection.SessionEndedException e) {
             if (!conn.stopRequested) context.connListener.connectionTerminated(MoonBridge.ML_ERROR_GRACEFUL_TERMINATION);
+        } catch (NvHTTP.PlayRefusedException e) {
+            if (!conn.stopRequested) {
+                conn.reportStartupFailure(0, e.getMessage());
+                context.connListener.stageFailed(appName, 0, 0);
+            }
         } catch (NvHTTP.LaunchTimeoutException e) {
             if (!conn.stopRequested) {
                 LimeLog.warning("The PC did not answer the start within " + e.seconds + " s");

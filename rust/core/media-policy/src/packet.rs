@@ -20,10 +20,11 @@ mod cauchy;
 mod parallel;
 pub mod slab;
 mod streamed;
+pub use cauchy::cauchy_encode_slab;
 #[cfg(test)]
 use cauchy::{AFFINE, INVERSES, cauchy_encode_with, gf_mul, inverse};
 pub use cauchy::{avx512_gfni_active, cauchy_encode, gfni_active, use_gfni};
-use cauchy::{axpy, cauchy_encode_offset, cauchy_encode_slab};
+use cauchy::{axpy, cauchy_encode_offset};
 pub(crate) use parallel::{concurrency as parallel_concurrency, for_each as parallel_for_each};
 pub use slab::{PacketSlab, RECYCLED_SLAB_MAX_BYTES, RECYCLED_SLAB_POOL_MAX_BYTES, SlabPool};
 pub use streamed::{SliceOverflow, StreamedBlock, StreamedFrame};

@@ -28,6 +28,7 @@ pub trait AudioPreparation<T>: Send + Sync {
 pub enum Transport {
     #[default]
     GameStream,
+    Native,
     WebRtc,
 }
 

@@ -241,20 +241,24 @@ fn has_active_nucleus_stream(h: &Shared, client: &str) -> bool {
         .any(|l| l.role == Role::Stream && l.client.uuid == client && l.nucleus.is_some())
 }
 
+#[cfg(target_os = "linux")]
+fn gamescope_stream_of_other(h: &Shared, client: &str) -> bool {
+    use butterpollo_session::session::Transport;
+    let sessions = h.sessions.lock().unwrap();
+    [Transport::GameStream, Transport::Native]
+        .into_iter()
+        .any(|transport| sessions.held_by_other(Role::Stream, transport, client))
+}
+
 fn switch_refused(h: &Shared, client: &str, stop_app: bool) -> bool {
     if stop_app {
         return terminate_refused(h, client);
     }
-    // A browser switch stops GameStream before it attempts the new launch.
+    // A browser switch stops existing streams before it attempts the new launch.
     // Don't evict the owner or their admitted guests for an incompatible switch.
     #[cfg(target_os = "linux")]
     if butterpollo_win_io::process::gamescope::reserved()
-        && (terminate_refused(h, client)
-            || h.sessions.lock().unwrap().held_by_other(
-                Role::Stream,
-                butterpollo_session::session::Transport::GameStream,
-                client,
-            ))
+        && (terminate_refused(h, client) || gamescope_stream_of_other(h, client))
     {
         return true;
     }
@@ -697,6 +701,23 @@ pub fn quit_running(h: &Shared, client: &str, target: Option<QuitTarget>) -> Qui
 mod stream_tests;
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_stream_gamescope_switch_protects_the_other_receiver() {
+        use butterpollo_session::session::{Role, Transport};
+        let f = crate::state::test_support::Fixture::new();
+        let client = f.client(u32::MAX);
+        for transport in [Transport::Native, Transport::GameStream] {
+            let mut launch = f.launch(client.clone(), Role::Stream);
+            launch.transport = transport;
+            let session = f.stream(launch);
+            assert!(super::gamescope_stream_of_other(&f.host, "other"));
+            assert!(!super::gamescope_stream_of_other(&f.host, &client.uuid));
+            session.stop();
+            assert!(!super::gamescope_stream_of_other(&f.host, "other"));
+        }
+    }
+
     #[test]
     fn a_slow_teardown_blocks_the_next_launch_after_the_wait() {
         use super::{Duration, Instant, Mutex, Sessions, wait_for_teardown};

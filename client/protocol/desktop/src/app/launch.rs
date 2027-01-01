@@ -1820,6 +1820,7 @@ impl App {
             resume,
             launch_monitor,
             reconnecting: false,
+            was_native: false,
             pyrowave_fallback_shown: false,
             full_color_lost_shown: false,
             negotiated_packet_size: 0,

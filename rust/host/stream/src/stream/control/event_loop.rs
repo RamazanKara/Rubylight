@@ -105,6 +105,7 @@ impl Media {
             .roaming
             .set_enabled(loop_config.client_roaming);
         let mut injected_peers: Vec<PeerID> = Vec::new();
+        let mut native_inputs = super::devices::Peers::default();
         let mut wake_ready = true;
         while !h.stop.load(Ordering::Acquire) {
             let pass_started = Instant::now();
@@ -218,6 +219,7 @@ impl Media {
                 received,
                 &mut injected_peers,
             );
+            native_inputs.poll(&h, &m, &mut menus, &monitor_switches);
             for commit in host.socket_mut().roaming.take_commits() {
                 follow_roam(&h, &m, &mut host, &peers, &socket, commit);
             }
@@ -319,7 +321,7 @@ impl Media {
                     .retain_launches(control_live.iter().map(|(id, key)| (id.as_str(), key)));
             }
             menus.retain(|id| {
-                peers
+                native_inputs.contains(id) || peers
                     .values()
                     .any(|p| p.id == id && p.session.as_ref().is_some_and(|s| !s.stopping()))
             });
@@ -339,7 +341,7 @@ impl Media {
                 );
             }
             host.flush();
-            if peers.is_empty() {
+            if peers.is_empty() && native_inputs.is_empty() {
                 priority = None;
             } else if priority.is_none() {
                 priority = Some((
@@ -370,7 +372,7 @@ impl Media {
             let timeout = if idle_park {
                 -1
             } else {
-                let due = if peers.is_empty() {
+                let due = if peers.is_empty() && native_inputs.is_empty() {
                     now + Duration::from_millis(250)
                 } else {
                     peers
@@ -389,7 +391,7 @@ impl Media {
                         .fold(feedback_at, Instant::min)
                 };
                 // And for the unattended sweep's timer.
-                let due = due.min(unattended_sweep.next());
+                let due = native_inputs.due(due.min(unattended_sweep.next()));
                 control_wait_timeout(due.saturating_duration_since(now), serviced)
             };
             // Release strong `Arc<Media>` before blocking so dropping `Media` fires
@@ -409,6 +411,7 @@ impl Media {
                 }
             };
         }
+        native_inputs.clear(&h);
         // The host stops: every client hears its forwarded USB devices detach and the
         // 0x0109 termination through the path a normal stop uses, before the control
         // socket closes. `Media::clients_told_of_shutdown` waits a second for this.

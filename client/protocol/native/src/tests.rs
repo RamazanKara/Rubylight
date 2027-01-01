@@ -106,6 +106,25 @@ async fn fresh_proof_on_reconnect_and_both_stream_directions() {
                 HostHello::decode(s.read_record(&mut bytes).await.unwrap()),
                 Some(reply)
             );
+            let (mut client_key, mut host_key) = ([0; 32], [0; 32]);
+            c.export_media(b"tested context", &mut client_key).unwrap();
+            h.export_media(b"tested context", &mut host_key).unwrap();
+            assert!(client_key == host_key);
+            let (mut read, _write) = s.split_urgent().unwrap();
+            let (_read, mut write) = t.split_urgent().unwrap();
+            bytes.clear();
+            let ready = wire::record::Urgent::TrackReady {
+                track: 1,
+                epoch: 1,
+                picture: 1,
+                format: 0,
+            };
+            assert!(ready.encode_into(&mut bytes));
+            write.write_record(&bytes).await.unwrap();
+            assert_eq!(
+                wire::record::Urgent::decode(read.read_record(&mut bytes).await.unwrap()),
+                Some(ready)
+            );
             let route = RouteRequest {
                 verb: "POST".into(),
                 target: "/api/example".into(),

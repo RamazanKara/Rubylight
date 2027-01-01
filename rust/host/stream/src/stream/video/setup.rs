@@ -122,7 +122,7 @@ impl SessionThread<'_> {
             *s.output.write().unwrap() = monitor.display_name.clone();
             workers.client_commands = Some(crate::process::ClientCommands::start(&h, &s)?);
             let mut dummy_video = (s.launch.transport
-                != butterpollo_session::session::Transport::WebRtc)
+                == butterpollo_session::session::Transport::GameStream)
                 .then(|| {
                     crate::stream::input_only_video::InputOnlyVideo::new(
                         s.config.codec,
@@ -454,7 +454,10 @@ impl SessionThread<'_> {
         workers.client_commands = Some(crate::process::ClientCommands::start(&h, &s)?);
         // Stream DVR arms before the audio thread so it hears the Opus layout.
         let _ = crate::stream::dvr::start(&h, &s, c);
-        workers.audio = Some(m.spawn_audio(&h, &s)?);
+        let native = m.native_sink(s)?;
+        if native.as_ref().is_none_or(|sink| sink.has_sound()) {
+            workers.audio = Some(m.spawn_audio(&h, &s)?);
+        }
         // Packet adaptation is opt-in, or automatic for a client that
         // reports a wireless route. Explicit pacing and host bitrate
         // adaptation keep their own policies.
@@ -506,7 +509,9 @@ impl SessionThread<'_> {
                 media_epoch_qpc_ms: start_qpc_ms,
             },
         );
-        workers.webrtc_sender = if s.launch.transport == butterpollo_session::session::Transport::WebRtc {
+        workers.webrtc_sender = if let Some(sink) = native {
+            Some(Box::new(crate::stream::native::Video(sink)))
+        } else if s.launch.transport == butterpollo_session::session::Transport::WebRtc {
             Some(
                 h.webrtc_links
                     .take(&s.launch.id)
@@ -514,7 +519,7 @@ impl SessionThread<'_> {
                     .into_video_sink(),
             )
         } else { None };
-        workers.pyrowave_sender = if s.config.codec == 3 { Some(crate::pyrowave_send::Sender::new(m.video.clone(),s.clone(),c.clone(),h.clone(),start,present_stamper.take())?) } else { None };
+        workers.pyrowave_sender = if s.config.codec == 3 && s.launch.transport != butterpollo_session::session::Transport::Native { Some(crate::pyrowave_send::Sender::new(m.video.clone(),s.clone(),c.clone(),h.clone(),start,present_stamper.take())?) } else { None };
         Ok(Started { present_stamper, start, claims, next_wire_frame, packetizer, automatic_pacing })
     }
 }

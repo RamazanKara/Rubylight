@@ -112,8 +112,24 @@ pub mod method {
     pub const UNSUBSCRIBE: u16 = 22;
     /// Arms a speed test or keep-awake.
     pub const TEST: u16 = 23;
+    /// A cursor image or small clipboard item, on its own Play attachment.
+    pub const FETCH: u16 = 24;
     /// Any route of the HTTPS API ([`route`](super::super::route)).
     pub const ROUTE: u16 = 256;
+}
+
+/// Closed list of FETCH kinds. Limits include the existing control payload header.
+pub mod fetch {
+    pub const CURSOR: u16 = 1;
+    pub const TEXT: u16 = 2;
+    pub const IMAGE: u16 = 3;
+    pub const fn limit(kind: u16) -> Option<usize> {
+        match kind {
+            CURSOR => Some(crate::cursor_shape::MAX_PAYLOAD),
+            TEXT | IMAGE => Some(crate::clipboard_sync::MAX_FRAME_BYTES),
+            _ => None,
+        }
+    }
 }
 
 pub const REQUEST_HEAD_BYTES: usize = 16;
@@ -127,6 +143,8 @@ pub const MAX_JSON: u32 = 256 << 10;
 pub const fn json_limit(method: u16) -> u32 {
     match method {
         method::ROUTE => super::route::MAX_JSON,
+        method::FETCH => 128,
+        method::LAUNCH | method::RESUME | method::PLAN | method::END => 16 << 10,
         _ => MAX_JSON,
     }
 }
@@ -265,7 +283,10 @@ mod tests {
     #[test]
     fn json_is_bounded_by_method() {
         for (method, limit) in [
-            (method::LAUNCH, 256 << 10),
+            (method::LAUNCH, 16 << 10),
+            (method::RESUME, 16 << 10),
+            (method::PLAN, 16 << 10),
+            (method::END, 16 << 10),
             (method::ROUTE, 8 << 10),
             (u16::MAX, 256 << 10),
         ] {

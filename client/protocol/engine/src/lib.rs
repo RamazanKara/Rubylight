@@ -7,6 +7,7 @@ pub mod color;
 pub mod connect;
 pub mod connectivity;
 pub mod control;
+pub mod fec;
 pub mod frame_gen;
 pub mod frame_warp;
 pub mod frame_warp_v2;

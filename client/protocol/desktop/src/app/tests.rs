@@ -1546,6 +1546,7 @@ pub(super) fn launch_plan(settings: config::Settings) -> LaunchPlan {
         resume: false,
         launch_monitor: None,
         reconnecting: false,
+        was_native: false,
         pyrowave_fallback_shown: false,
         full_color_lost_shown: false,
         negotiated_packet_size: 0,

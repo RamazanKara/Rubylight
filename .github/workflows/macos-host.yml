@@ -1,5 +1,7 @@
 name: macOS host
 on:
+  push:
+    branches: [main]
   # Only when the maintainer asks with the label `full checks`, for the commit the pull request is at then
   # (docs/building.md, "What a pull request runs"). A later push runs nothing here and stops what still runs.
   pull_request:
@@ -24,7 +26,7 @@ permissions:
   contents: read
 # A run by hand, such as a release's or a beta's, is never cancelled and never waits.
 concurrency:
-  group: macos-host-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}${{ github.event.action == 'labeled' && github.event.label.name != 'full checks' && github.run_id || '' }}
+  group: macos-host-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'full checks' && github.run_id || '' }}
   cancel-in-progress: true
 jobs:
   package:

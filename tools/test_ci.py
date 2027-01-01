@@ -1295,8 +1295,7 @@ class PullRequestRunners(unittest.TestCase):
             self.assertEqual(groups[0], groups[1], name)
             self.assertNotEqual(groups[0], groups[2], name)
             self.assertIs(workflow['concurrency']['cancel-in-progress'], True, name)
-            if name != 'macos-host':  # Runs on main only when a release or a beta starts it.
-                self.assertLessEqual(self._started(workflow, self.PUSH), asked[name] | {'gate', 'trim-cache'}, name)
+            self.assertLessEqual(self._started(workflow, self.PUSH), asked[name] | {'gate', 'trim-cache'}, name)
         self.assertIn('build', asked['nightjar-android'])
         self.assertEqual(set(asked), {'rust-windows', 'developer-tools', 'nightjar-android', 'nightjar-macos', 'nightjar-ios',
                                       'nightjar-windows', 'nightjar-windows-arm64', 'macos-host'})
@@ -1311,6 +1310,22 @@ class PullRequestRunners(unittest.TestCase):
         self.assertEqual(started['developer-tools'], {'gate', 'checks', 'login', 'linux', 'decky'})
         self.assertEqual(started['nightjar-ios'], {'gate', 'ios-device', 'ios-simulator', 'tvos'})
         self.assertLessEqual({'desktop', 'universal', 'kosmickrisp'}, started['nightjar-macos'])
+
+    def test_host_mac_pushes_replace_only_each_other_and_never_sign(self):
+        workflow = yaml.safe_load((ci.ROOT / '.github/workflows/macos-host.yml').read_text(encoding='utf-8'))
+        self.assertEqual(workflow[True]['push'], {'branches': ['main']})
+        self.assertEqual(self._started(workflow, self.PUSH), {'package'})
+        group = workflow['concurrency']['group']
+        self.assertTrue(workflow['concurrency']['cancel-in-progress'])
+        manual = self.PUSH | {'github.event_name': 'workflow_dispatch'}
+        self.assertEqual(_filled(group, self.PUSH), _filled(group, self.PUSH | {'github.run_id': '78'}))
+        self.assertEqual(len({_filled(group, event) for event in
+                              (self.PUSH, manual, manual | {'github.run_id': '78'}, self.ASKED)}), 4)
+        package = workflow['jobs']['package']
+        self.assertEqual(_filled(package['environment'], self.PUSH), 'macos-host-test')
+        for step in package['steps']:
+            if 'secrets.' in str(step):
+                self.assertEqual(step['if'], 'inputs.release')
 
     def test_long_jobs_of_pull_requests_share_a_few_runners(self):
         lanes = set()

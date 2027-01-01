@@ -861,3 +861,260 @@ async fn review_l2_plan_bitrate_survives_roam() {
     );
     run.stop().await;
 }
+
+struct LossyRelay {
+    blocked: Arc<std::sync::atomic::AtomicU8>,
+    loss_pct: u64,
+    delay_ms: u64,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for LossyRelay {
+    fn drop(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+}
+
+impl LossyRelay {
+    fn new(loss_pct: u64, delay_ms: u64) -> Self {
+        Self {
+            blocked: Arc::new(std::sync::atomic::AtomicU8::new(0)),
+            loss_pct,
+            delay_ms,
+            task: None,
+        }
+    }
+
+    fn listen(&mut self, host: SocketAddr) -> u16 {
+        let local = super::super::super::socket();
+        local.set_nonblocking(true).unwrap();
+        let port = local.local_addr().unwrap().port();
+        let local = Arc::new(UdpSocket::from_std(local).unwrap());
+        let blocked = self.blocked.clone();
+        let loss_pct = self.loss_pct;
+        let delay = Duration::from_millis(self.delay_ms);
+        self.task = Some(tokio::spawn(async move {
+            let mut rng = 0x9e37_79b9_7f4a_7c15u64;
+            let mut drop_packet = || -> bool {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                loss_pct > 0 && (rng % 100) < loss_pct
+            };
+            let (up_tx, mut up_rx) =
+                tokio::sync::mpsc::channel::<(tokio::time::Instant, Arc<UdpSocket>, Vec<u8>)>(256);
+            let (down_tx, mut down_rx) =
+                tokio::sync::mpsc::channel::<(tokio::time::Instant, SocketAddr, Vec<u8>)>(256);
+            let mut workers = tokio::task::JoinSet::new();
+            workers.spawn(async move {
+                while let Some((due, sock, bytes)) = up_rx.recv().await {
+                    let now = tokio::time::Instant::now();
+                    if due > now {
+                        tokio::time::sleep_until(due).await;
+                    }
+                    let _ = sock.send(&bytes).await;
+                }
+            });
+            let local_tx = local.clone();
+            workers.spawn(async move {
+                while let Some((due, client, bytes)) = down_rx.recv().await {
+                    let now = tokio::time::Instant::now();
+                    if due > now {
+                        tokio::time::sleep_until(due).await;
+                    }
+                    let _ = local_tx.send_to(&bytes, client).await;
+                }
+            });
+
+            let mut mappings = std::collections::HashMap::new();
+            let mut data = vec![0; 65536];
+            loop {
+                let (n, client) = local.recv_from(&mut data).await.unwrap();
+                let bit = match client.ip() {
+                    std::net::IpAddr::V4(ip) if ip.octets()[3] < 8 => 1u8 << ip.octets()[3],
+                    _ => 0,
+                };
+                if blocked.load(Ordering::Acquire) & bit != 0 || drop_packet() {
+                    continue;
+                }
+                let upstream = match mappings.entry(client) {
+                    std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        let socket = Arc::new(
+                            UdpSocket::bind(SocketAddr::new(client.ip(), 0))
+                                .await
+                                .unwrap(),
+                        );
+                        socket.connect(host).await.unwrap();
+                        let (rx, tx, mask) = (socket.clone(), down_tx.clone(), blocked.clone());
+                        let mut rev_rng =
+                            0xd1b5_4a32_d192_ed03u64 ^ u64::from(client.port()).wrapping_mul(17);
+                        workers.spawn(async move {
+                            let mut packet = vec![0; 65536];
+                            while let Ok(n) = rx.recv(&mut packet).await {
+                                if mask.load(Ordering::Acquire) & bit != 0 {
+                                    continue;
+                                }
+                                rev_rng ^= rev_rng << 13;
+                                rev_rng ^= rev_rng >> 7;
+                                rev_rng ^= rev_rng << 17;
+                                if loss_pct > 0 && (rev_rng % 100) < loss_pct {
+                                    continue;
+                                }
+                                let _ = tx.try_send((
+                                    tokio::time::Instant::now() + delay,
+                                    client,
+                                    packet[..n].to_vec(),
+                                ));
+                            }
+                        });
+                        e.insert(socket)
+                    }
+                };
+                let _ = up_tx.try_send((
+                    tokio::time::Instant::now() + delay,
+                    upstream.clone(),
+                    data[..n].to_vec(),
+                ));
+            }
+        }));
+        port
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn native_stream_roam_twenty_quick_flips_on_lossy_line() {
+    use nightjar_engine::session::{RoamingConfig, roam_types::RoamEvent};
+    let fixture = Fixture::new();
+    let mut relay = LossyRelay::new(5, 4);
+    let run = start_on(&fixture, 1, Output::default(), |addr| relay.listen(addr)).await;
+    let play = &run.started.playback.play;
+    let old = play.answer().attachment;
+    play.roaming(RoamingConfig {
+        enabled: true,
+        metered: false,
+        platform_hints: true,
+    });
+
+    // 12 rapid burst flips (15 ms apart) across four addresses on a 5%-loss line.
+    let burst = [2u8, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 2];
+    for octet in burst {
+        play.roam_to(Some([127, 0, 0, octet].into())).unwrap();
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    until(
+        "settled on .2 after 12 rapid flips",
+        Duration::from_secs(6),
+        || run.link.peer().ip() == std::net::IpAddr::from([127, 0, 0, 2]),
+    )
+    .await;
+
+    // Followed by 8 sequential completed flips on the same lossy line (20 flips total).
+    let sequential = [3u8, 4, 1, 2, 3, 4, 1, 2];
+    for octet in sequential {
+        let target = std::net::IpAddr::from([127, 0, 0, octet]);
+        play.roam_to(Some(target)).unwrap();
+        until(
+            "completed sequential lossy flip",
+            Duration::from_secs(6),
+            || run.link.peer().ip() == target,
+        )
+        .await;
+    }
+
+    let video = run.out.video.load(Ordering::Relaxed);
+    let audio = run.out.audio.load(Ordering::Relaxed);
+    until("media flowing after 20 lossy flips", WAIT, || {
+        run.out.video.load(Ordering::Relaxed) >= video + 10
+            && run.out.audio.load(Ordering::Relaxed) >= audio + 10
+    })
+    .await;
+    assert_eq!(play.answer().attachment, old);
+    assert!(run.link.live());
+    let events = run.out.roam_events.lock().unwrap().clone();
+    assert!(
+        !events.iter().any(|e| matches!(e, RoamEvent::Failed { .. })),
+        "20 quick flips on lossy line emitted RoamEvent::Failed: {events:?}"
+    );
+    run.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn native_stream_roam_a_b_c_a_on_lossy_line() {
+    use nightjar_engine::session::{RoamingConfig, roam_types::RoamEvent};
+    let fixture = Fixture::new();
+    let mut relay = LossyRelay::new(5, 4);
+    relay.blocked.store((1 << 2) | (1 << 3), Ordering::Release);
+    let run = start_on(&fixture, 1, Output::default(), |addr| relay.listen(addr)).await;
+    let play = &run.started.playback.play;
+    let old = play.answer().attachment;
+    play.roaming(RoamingConfig {
+        enabled: true,
+        metered: false,
+        platform_hints: true,
+    });
+
+    // A -> B (blackholed) -> C (blackholed) -> A (lossy healthy) returns promptly.
+    play.roam_to(Some([127, 0, 0, 2].into())).unwrap();
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    play.roam_to(Some([127, 0, 0, 3].into())).unwrap();
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    let back = Instant::now();
+    play.roam_to(Some([127, 0, 0, 1].into())).unwrap();
+    until(
+        "A-B-C-A returned promptly on lossy line",
+        Duration::from_secs(1),
+        || {
+            run.out
+                .roam_events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, RoamEvent::Unneeded { .. }))
+        },
+    )
+    .await;
+    assert!(
+        back.elapsed() < Duration::from_secs(1),
+        "A-B-C-A stalled for {:?}",
+        back.elapsed()
+    );
+    assert_eq!(play.answer().attachment, old);
+    assert!(run.link.live());
+
+    // A -> B -> C timeout keeps lossy A receiving and restores A cleanly.
+    run.out.roam_events.lock().unwrap().clear();
+    play.roam_to(Some([127, 0, 0, 2].into())).unwrap();
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    play.roam_to(Some([127, 0, 0, 3].into())).unwrap();
+    until(
+        "A-B-C timeout restored lossy A",
+        Duration::from_secs(6),
+        || {
+            run.out
+                .roam_events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, RoamEvent::Unneeded { .. }))
+        },
+    )
+    .await;
+    assert_eq!(play.answer().attachment, old);
+    assert!(run.link.live());
+
+    // Unblock B and confirm in-place roaming still succeeds after the failed flips.
+    relay.blocked.store(0, Ordering::Release);
+    play.roam_to(Some([127, 0, 0, 2].into())).unwrap();
+    run.moving(false).await;
+    assert_eq!(play.answer().attachment, old);
+    assert!(run.link.live());
+    let events = run.out.roam_events.lock().unwrap().clone();
+    assert!(
+        !events.iter().any(|e| matches!(e, RoamEvent::Failed { .. })),
+        "A-B-C-A on lossy line emitted RoamEvent::Failed: {events:?}"
+    );
+    run.stop().await;
+}

@@ -239,3 +239,20 @@ fn native_input_releases_and_discards_old_packets_before_replay() {
     assert_eq!(pc.events.len(), before);
     assert!(devices.dropped > 0);
 }
+
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+pub(in crate::media) struct Recorder(Capture, Devices);
+#[cfg(target_os = "linux")]
+impl Recorder {
+    pub fn native(&mut self, rx: &mut InputReceiver, part: &[u8]) {
+        take(rx, &mut self.1, &mut self.0, part)
+    }
+    pub fn classic(&mut self, input: Input) {
+        assert!((&mut self.0).submit(input));
+    }
+    pub fn take(&mut self) -> Input {
+        assert_eq!(self.0.events.len(), 1);
+        self.0.events.pop().unwrap()
+    }
+}

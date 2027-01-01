@@ -626,6 +626,7 @@ impl Active {
                 applied,
             );
             p.bitrate_kbps = applied;
+            link.output.set_bitrate(applied);
         }
         answer.plan = wanted;
         Ok(answer.clone())

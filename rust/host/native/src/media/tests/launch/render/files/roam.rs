@@ -827,3 +827,37 @@ async fn review_m4_microphone_only_restores_old_path() {
         .unwrap();
     listener.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn review_l2_plan_bitrate_survives_roam() {
+    use rubylight_native_api::stream::PlanRequest;
+    let fixture = Fixture::new();
+    let run = start(&fixture, 1, Output::default()).await;
+    let active = run.link.current().unwrap();
+    let mut plan = run.started.playback.play.answer().plan;
+    let initial = plan.pictures[0].bitrate_kbps;
+    let target = (initial / 2).max(1000);
+    assert_ne!(target, initial);
+    plan.pictures[0].bitrate_kbps = target;
+    let revised = active
+        .revise(
+            &run.link,
+            PlanRequest {
+                attachment: run.started.playback.play.answer().attachment,
+                plan,
+            },
+        )
+        .ok()
+        .unwrap();
+    let applied = revised.plan.pictures[0].bitrate_kbps;
+    assert_ne!(applied, initial);
+    assert_eq!(run.link.output.max_bitrate_kbps(), Some(applied));
+    run.signal(2);
+    run.moving(false).await;
+    assert_eq!(
+        run.link.output.max_bitrate_kbps(),
+        Some(applied),
+        "PLAN bitrate reverted after roam"
+    );
+    run.stop().await;
+}

@@ -18,10 +18,10 @@ use rubylight_wire::{
 };
 use std::{
     io,
-    net::{SocketAddr, UdpSocket},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, UdpSocket},
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering, fence},
     },
     time::{Duration, Instant},
 };
@@ -149,8 +149,85 @@ const CLASSES: [Class; 7] = [
     Class::Parity,
 ];
 
+/// Lock-free single-writer seqlock for the proven peer address, read on every
+/// incoming datagram without taking a lock or allocating.
+struct PeerAddr {
+    seq: AtomicU64,
+    words: [AtomicU64; 4],
+}
+
+impl PeerAddr {
+    fn new(addr: SocketAddr) -> Self {
+        Self {
+            seq: AtomicU64::new(0),
+            words: Self::encode(addr).map(AtomicU64::new),
+        }
+    }
+
+    fn encode(addr: SocketAddr) -> [u64; 4] {
+        match addr {
+            SocketAddr::V4(v4) => [u64::from(u32::from(*v4.ip())), 0, u64::from(v4.port()), 0],
+            SocketAddr::V6(v6) => {
+                let bytes = v6.ip().octets();
+                [
+                    u64::from_ne_bytes(bytes[..8].try_into().unwrap()),
+                    u64::from_ne_bytes(bytes[8..].try_into().unwrap()),
+                    (1u64 << 63) | (u64::from(v6.scope_id()) << 16) | u64::from(v6.port()),
+                    u64::from(v6.flowinfo()),
+                ]
+            }
+        }
+    }
+
+    fn decode(words: [u64; 4]) -> SocketAddr {
+        let port = words[2] as u16;
+        if (words[2] >> 63) == 0 {
+            SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::from(words[0] as u32), port))
+        } else {
+            let mut bytes = [0u8; 16];
+            bytes[..8].copy_from_slice(&words[0].to_ne_bytes());
+            bytes[8..].copy_from_slice(&words[1].to_ne_bytes());
+            let scope = ((words[2] >> 16) & 0xffff_ffff) as u32;
+            let flow = words[3] as u32;
+            SocketAddr::V6(SocketAddrV6::new(Ipv6Addr::from(bytes), port, flow, scope))
+        }
+    }
+
+    fn load(&self) -> SocketAddr {
+        loop {
+            let s1 = self.seq.load(Ordering::Acquire);
+            if s1 & 1 != 0 {
+                std::hint::spin_loop();
+                continue;
+            }
+            let words = [
+                self.words[0].load(Ordering::Relaxed),
+                self.words[1].load(Ordering::Relaxed),
+                self.words[2].load(Ordering::Relaxed),
+                self.words[3].load(Ordering::Relaxed),
+            ];
+            fence(Ordering::Acquire);
+            if s1 == self.seq.load(Ordering::Relaxed) {
+                return Self::decode(words);
+            }
+        }
+    }
+
+    /// Writers must be serialized (always called under `Output::order`).
+    fn store(&self, addr: SocketAddr) {
+        let encoded = Self::encode(addr);
+        let s = self.seq.load(Ordering::Relaxed);
+        self.seq.store(s.wrapping_add(1), Ordering::Relaxed);
+        fence(Ordering::Release);
+        for (slot, value) in self.words.iter().zip(encoded) {
+            slot.store(value, Ordering::Relaxed);
+        }
+        self.seq.store(s.wrapping_add(2), Ordering::Release);
+    }
+}
+
 pub(super) struct Output {
-    peer: std::sync::RwLock<SocketAddr>,
+    peer: PeerAddr,
     pub start: Instant,
     socket: Arc<Socket>,
     sealer: Sealer,
@@ -164,7 +241,7 @@ impl Output {
     pub fn new(socket: Arc<Socket>, peer: SocketAddr, sealer: Sealer) -> Self {
         Self {
             socket,
-            peer: peer.into(),
+            peer: PeerAddr::new(peer),
             start: Instant::now(),
             sealer,
             order: Mutex::new(Order {
@@ -250,6 +327,24 @@ impl Output {
 
     pub fn pace(&self, requested: u64) -> u64 {
         self.order.lock().unwrap().reports.pace(requested)
+    }
+
+    pub fn set_bitrate(&self, rate_kbps: u32) {
+        let mut order = self.order.lock().unwrap();
+        if let Some((kbps, _)) = &mut order.settings {
+            *kbps = rate_kbps;
+        }
+        order.reports.set_max_kbps(rate_kbps);
+    }
+
+    #[cfg(test)]
+    pub fn max_bitrate_kbps(&self) -> Option<u32> {
+        self.order
+            .lock()
+            .unwrap()
+            .reports
+            .max_bps()
+            .map(|bps| (bps / 1000) as u32)
     }
 
     pub fn stop(&self) {
@@ -731,5 +826,36 @@ mod tests {
             payload.len() + network_pacing::overhead(false),
             "IPv4-mapped IPv6 address must use IPv4 overhead (28 B), not IPv6 (48 B)"
         );
+    }
+
+    #[test]
+    fn review_l2_peer_addr_seqlock_roundtrip_and_concurrency() {
+        let v4 = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 42), 51234));
+        let v6 = SocketAddr::V6(SocketAddrV6::new(
+            Ipv6Addr::new(0xfe80, 0, 0, 0, 1, 2, 3, 4),
+            61234,
+            0x12345,
+            9,
+        ));
+        let cell = Arc::new(PeerAddr::new(v4));
+        assert_eq!(cell.load(), v4);
+        cell.store(v6);
+        assert_eq!(cell.load(), v6);
+        let reader = cell.clone();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let done = stop.clone();
+        let t = thread::spawn(move || {
+            let mut reads = 0usize;
+            while !done.load(Ordering::Relaxed) || reads < 1000 {
+                let addr = reader.load();
+                assert!(addr == v4 || addr == v6, "torn read: {addr:?}");
+                reads += 1;
+            }
+        });
+        for i in 0..2000 {
+            cell.store(if i % 2 == 0 { v4 } else { v6 });
+        }
+        stop.store(true, Ordering::Relaxed);
+        t.join().unwrap();
     }
 }

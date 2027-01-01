@@ -43,7 +43,7 @@ fn ended(_: SealError) -> io::Error {
 
 impl Output {
     pub fn peer(&self) -> SocketAddr {
-        *self.peer.read().unwrap()
+        self.peer.load()
     }
 
     #[cfg(test)]
@@ -177,7 +177,7 @@ impl Output {
                     )
                     .map_err(ended)?;
                 paths.proven[0] = Some(rest.proof);
-                *self.peer.write().unwrap() = remote;
+                self.peer.store(remote);
                 order.budget.reset(now);
                 order.files = Default::default();
                 order.reports = order
@@ -185,6 +185,9 @@ impl Output {
                     .map_or_else(Reports::default, |(kbps, period)| {
                         Reports::new(kbps, period)
                     });
+                if order.playing {
+                    window.update(&order.budget, now);
+                }
                 order.window = Some(window);
                 self.quic_bytes.store(0, Ordering::Relaxed);
             }

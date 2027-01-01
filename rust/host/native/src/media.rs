@@ -222,14 +222,15 @@ impl Packets for Hub {
         else {
             return;
         };
+        let peer = link.output.peer();
         // Before proof, the only possible traffic is one fixed-size
         // path message. Keep other sources out of the media queue.
         if bytes.len() > dg::FIRST_DATAGRAM
-            || bytes.len() != dg::MIN_DATAGRAM + dg::PATH_BYTES && from != link.output.peer()
+            || bytes.len() != dg::MIN_DATAGRAM + dg::PATH_BYTES && from != peer
         {
             return;
         }
-        link.receive(from, link.output.now(), bytes);
+        link.receive(from, peer, link.output.now(), bytes);
     }
 
     fn try_send(&self, socket: &dyn AsyncUdpSocket, tx: &Transmit<'_>) -> io::Result<()> {
@@ -435,7 +436,13 @@ impl Link {
     }
     // Quinn lends us its datagram buffer. Open once, in place. The
     // opener guard ends before any queue, wake or processing of a reply.
-    fn receive(self: &Arc<Self>, from: SocketAddr, received_us: u64, packet: &mut [u8]) {
+    fn receive(
+        self: &Arc<Self>,
+        from: SocketAddr,
+        peer: SocketAddr,
+        received_us: u64,
+        packet: &mut [u8],
+    ) {
         let Ok(opened) = self.opener.lock().unwrap().open(packet) else {
             return;
         };
@@ -459,7 +466,7 @@ impl Link {
             }
             return;
         }
-        if from != self.output.peer() {
+        if from != peer {
             return;
         }
         if !matches!(head.kind, kind::INPUT | kind::MICROPHONE) {

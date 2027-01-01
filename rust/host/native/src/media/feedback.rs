@@ -25,6 +25,18 @@ impl Reports {
         }
     }
 
+    pub fn set_max_kbps(&mut self, kbps: u32) {
+        if let Some(c) = &mut self.controller {
+            let max = u64::from(kbps).max(1) * 1000;
+            c.set_bounds(max.min(1_000_000), max);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn max_bps(&self) -> Option<u64> {
+        self.controller.as_ref().map(|c| c.max_bps())
+    }
+
     pub fn pace(&self, requested: u64) -> u64 {
         let Some(c) = &self.controller else {
             return requested;

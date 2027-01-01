@@ -44,6 +44,7 @@ pub struct Route {
     files: Mutex<Files>,
     generation: AtomicU64,
     pub(in crate::play) silent: AtomicBool,
+    checking_fast: AtomicBool,
     pub(crate) checking: tokio::sync::watch::Sender<bool>,
     pub(in crate::play) last_ack: AtomicU64,
 }
@@ -115,11 +116,13 @@ impl Route {
     }
     pub(in crate::play) fn start(&self, silent: bool) {
         self.silent.store(silent, Ordering::Release);
+        self.checking_fast.store(true, Ordering::Release);
         self.checking.send_replace(true);
         self.generation.fetch_add(1, Ordering::AcqRel);
     }
     pub(in crate::play) fn finish(&self) {
         self.silent.store(false, Ordering::Release);
+        self.checking_fast.store(false, Ordering::Release);
         self.checking.send_replace(false);
     }
 }
@@ -190,7 +193,7 @@ impl Controller for Path {
         self.cubic.on_mtu_update(mtu);
     }
     fn window(&self) -> u64 {
-        if self.file && *self.route.checking.borrow() {
+        if self.file && self.route.checking_fast.load(Ordering::Acquire) {
             // Smaller than one packet. The pacer divides by this value.
             1
         } else if self.generation != self.route.generation.load(Ordering::Acquire) {

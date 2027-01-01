@@ -345,7 +345,11 @@ if (home === 'streaming') {
   replies['/api/privacy-curtain'] = { status: true, mode: 'blank', active: true, emergency_dismissed: false, can_toggle: true, monitors_covered: 1 };
 }
 const assistant = process.env.SHOT_ASSISTANT || 'off';
-const asking = { id: 'demo', client: 'My assistant', reason: 'Find out why the stream stutters.', remaining_seconds: 265 };
+const germanDemo = locale.startsWith('de');
+const asking = {
+  id: 'demo', client: germanDemo ? 'Mein Assistent' : 'My assistant', remaining_seconds: 265,
+  reason: germanDemo ? 'Finde heraus, warum der Stream ruckelt.' : 'Find out why the stream stutters.',
+};
 const helper = '"/opt/rubylight/rubylight-mcp" --assistant --target host';
 replies['/api/assistant'] = {
   status: true, requests: assistant !== 'off', enabled: assistant !== 'off', notice: 0,
@@ -360,7 +364,7 @@ replies['/api/assistant'] = {
   agent: {
     enabled: true, active: assistant === 'active', paused: false, killed: false, hotkey: 'Ctrl+Alt+Esc',
     awaiting_approval: assistant === 'control', pending_request_id: assistant === 'control' ? 'demo' : null,
-    reason: 'Fill in the test form.', remaining_seconds: 2720, takeover_hotkey_registered: true, recent_actions: [],
+    reason: germanDemo ? 'Fülle das Testformular aus.' : 'Fill in the test form.', remaining_seconds: 2720, takeover_hotkey_registered: true, recent_actions: [],
   },
 };
 if (replies['/api/config'].mcp_allow_requests) {

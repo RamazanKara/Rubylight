@@ -188,6 +188,8 @@ impl Operations {
             return route::dispatch(device, request, end).await;
         }
         let before = grant(device)?;
+        // Hash the full encoded route including its conditions. Equal bodies
+        // decided against different revisions are different operations.
         let call = Sha256::new()
             .chain_update(request.method.to_le_bytes())
             .chain_update((request.json.len() as u64).to_le_bytes())

@@ -10,7 +10,7 @@ use butterpollo_stream::tls::ConnectionEnd;
 use rubylight_native::{
     Answer, Request as Call,
     wire::{
-        route::{HEADERS, MAX_BYTES, RouteAnswer, RouteRequest},
+        route::{HEADERS, MAX_BYTES, REQUEST_HEADERS, RouteAnswer, RouteRequest},
         stream::close,
     },
 };
@@ -23,6 +23,21 @@ fn path(target: &str) -> &str {
 
 pub fn request_limit(json: &[u8]) -> Result<(usize, bool), u32> {
     let route = RouteRequest::decode(json).ok_or(close::FORMAT)?;
+    // The extensible wire reader skips unknown keys. Never silently discard a
+    // request condition the sender could be relying on before running a change.
+    #[derive(serde::Deserialize)]
+    struct Fields {
+        #[serde(default)]
+        headers: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+    }
+    let fields = serde_json::from_slice::<Fields>(json).map_err(|_| close::FORMAT)?;
+    if fields
+        .headers
+        .keys()
+        .any(|key| !REQUEST_HEADERS.contains(&key.as_str()))
+    {
+        return Err(close::NOT_ALLOWED);
+    }
     let path = path(&route.target);
     if matches!(path, PAKE_START_PATH | PAKE_FINISH_PATH) && route.verb == "POST" {
         return Err(close::NOT_ALLOWED);
@@ -75,6 +90,10 @@ pub async fn dispatch(device: &Device, request: Call, end: ConnectionEnd) -> Res
         .header(header::CONTENT_LENGTH, route.bytes);
     if let Some(kind) = route.kind {
         builder = builder.header(header::CONTENT_TYPE, kind)
+    }
+    // RouteRequest::decode retains only the wire's conditional-header allowlist.
+    for (name, value) in route.headers {
+        builder = builder.header(name, value);
     }
     let Ok(http) = builder.body(Body::from(request.body)) else {
         return Ok(refuse(StatusCode::BAD_REQUEST));

@@ -203,3 +203,122 @@ async fn repeated_changes_bind_the_device_body_target_and_rights_across_reconnec
     assert_eq!(c.request(&status, 0).await.unwrap().status, 403);
     assert_eq!(effects.load(Ordering::Relaxed), 1);
 }
+
+#[tokio::test]
+async fn hub_conditions_and_the_conflicting_revision_round_trip() {
+    fn conditional(mut call: Request, name: &'static str, value: &str) -> Request {
+        let mut meta = RouteRequest::decode(&call.json).unwrap();
+        meta.headers.push((name, value.into()));
+        call.json = meta.encode().unwrap().into_bytes();
+        call
+    }
+    fn header(answer: &Answer, name: &str) -> String {
+        RouteAnswer::decode(&answer.json)
+            .unwrap()
+            .headers
+            .into_iter()
+            .find(|(key, _)| *key == name)
+            .unwrap()
+            .1
+    }
+    let f = role_fixture("owner");
+    let artwork = f.host.directory.join("conditional.png");
+    std::fs::write(
+        &artwork,
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x02X\x00\x00\x03\x84\x08\x06\0\0\0",
+    )
+    .unwrap();
+    let app = {
+        let mut apps = f.host.apps.write().unwrap();
+        apps[0].extra.insert("image-path".into(), json!(artwork));
+        apps[0].id()
+    };
+    let ready = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let (begin, finish) = (ready.clone(), release.clone());
+    let routes = native_api::router().layer(axum::middleware::from_fn(
+        move |req: axum::extract::Request, next: axum::middleware::Next| {
+            let (begin, finish) = (begin.clone(), finish.clone());
+            async move {
+                let response = next.run(req).await;
+                if response.status() == 201 {
+                    begin.notify_one();
+                    finish.notified().await;
+                }
+                response
+            }
+        },
+    ));
+    let (h, client) = setup_with(&f, routes);
+    let addr = h.endpoint.local_addr().unwrap();
+    let (c, _urgent, _) = connect(addr, &client).await;
+    for target in [
+        "/api/native/v1/hub/snapshot".into(),
+        format!("/api/native/v1/hub/covers/{app}"),
+    ] {
+        let get = request("GET", &target, vec![], 0);
+        let first = c.request(&get, 1 << 20).await.unwrap();
+        assert_eq!(first.status, 200, "{target}");
+        assert!(!first.body.is_empty());
+        let cached = conditional(get, "if-none-match", &header(&first, "etag"));
+        let same = c.request(&cached, 1 << 20).await.unwrap();
+        assert_eq!(same.status, 304, "{target}");
+        assert!(same.body.is_empty());
+    }
+    let save = |name: &str, revision: u64, operation: u64| {
+        conditional(
+            request(
+                "PUT",
+                "/api/native/v1/hub/profiles/p1",
+                serde_json::to_vec(&json!({"scope":"device","name":name})).unwrap(),
+                operation,
+            ),
+            "if-match",
+            &format!("\"{revision}\""),
+        )
+    };
+    let lost = c.clone();
+    let first = tokio::spawn(async move { lost.request(&save("Mine", 0, 10), 1 << 20).await });
+    timeout(Duration::from_secs(5), ready.notified())
+        .await
+        .unwrap();
+    c.close(close::DONE);
+    assert!(first.await.unwrap().is_err());
+    release.notify_one();
+    let (c, _urgent, _) = connect(addr, &client).await;
+    // The first save was accepted, but no bytes of its answer got to the client.
+    let created = c.request(&save("Mine", 0, 10), 1 << 20).await.unwrap();
+    assert_eq!(created.status, 201);
+    assert_eq!(header(&created, "etag"), "\"1\"");
+    assert_eq!(
+        c.request(&save("Mine", 1, 10), 1 << 20)
+            .await
+            .unwrap()
+            .status,
+        409
+    );
+    for revision in [0, 7] {
+        let stale = c
+            .request(&save("Changed", revision, 11 + revision), 1 << 20)
+            .await
+            .unwrap();
+        assert_eq!(stale.status, 409);
+        assert_eq!(header(&stale, "x-hub-current-revision"), "1");
+    }
+    let updated = c.request(&save("Changed", 1, 20), 1 << 20).await.unwrap();
+    assert_eq!(updated.status, 200);
+    assert_eq!(header(&updated, "etag"), "\"2\"");
+    // A forged, non-allowlisted field cannot be dropped and the write run anyway.
+    let mut invalid = save("Unexpected", 2, 21);
+    let mut meta: Value = serde_json::from_slice(&invalid.json).unwrap();
+    meta["headers"]["if-modified-since"] = json!("unsupported");
+    invalid.json = serde_json::to_vec(&meta).unwrap();
+    assert!(c.request(&invalid, 1 << 20).await.is_err());
+    assert_eq!(
+        c.request(&save("Allowed", 2, 21), 1 << 20)
+            .await
+            .unwrap()
+            .status,
+        200
+    );
+}

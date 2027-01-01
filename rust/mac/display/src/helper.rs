@@ -9,7 +9,7 @@ use objc2_core_graphics::{
     CGConfigureOption, CGDisplayConfigRef, CGError,
 };
 use std::{
-    io::Read,
+    io::{Read, Write},
     os::fd::AsRawFd,
     process::{Child, Command, Stdio},
     ptr,
@@ -108,6 +108,13 @@ impl Helper {
         Ok(helper)
     }
 
+    /// Writes to its standard input. A helper that can't read any more has ended, which is noticed.
+    pub(crate) fn nudge(&mut self) {
+        if let Some(input) = self.0.as_mut().and_then(|child| child.stdin.as_mut()) {
+            let _ = input.write_all(b".");
+        }
+    }
+
     /// Only a particular successful wait result can signal a deliberate dismissal.
     pub(crate) fn exited_with(&mut self, code: i32) -> bool {
         self.0
@@ -163,6 +170,20 @@ mod tests {
         drop(held);
         // SAFETY: signal 0 only asks whether the process is there.
         assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+    }
+
+    #[test]
+    fn a_nudged_helper_hears_it() {
+        let mut held = script("echo done; head -c 2 > /dev/null", PLENTY).unwrap();
+        held.nudge();
+        assert!(!held.ended());
+        held.nudge();
+        let until = Instant::now() + PLENTY;
+        while !held.ended() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        held.nudge();
     }
 
     #[test]

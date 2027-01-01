@@ -753,7 +753,7 @@ pub(crate) fn prepare_launch_display(
         bail!("launch mode must be WIDTHxHEIGHTxFPS");
     }
     let rate = parse_launch_mode_rate(dimensions[2])?;
-    let mut stream = butterpollo_media_policy::rtsp::Negotiated {
+    let mut stream = butterpollo_media_policy::stream_settings::Negotiated {
         // Encoders need even sizes. Moonlight rounds only the
         // height, and only later; a 2556x1179 phone was refused.
         width: dimensions[0]

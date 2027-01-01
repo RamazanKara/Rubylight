@@ -55,10 +55,25 @@ pub fn prompt<P: WorkstationProvider>(
     let local = local_turn(host);
     let host = Arc::downgrade(host);
     let available = move || host.upgrade().is_some_and(|host| local(&host));
-    let Some((request, pending)) = coordinator.prepare_local_approval(attempt, available)? else {
+    let Some((request, pending)) = (match coordinator.prepare_local_approval(attempt, available) {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            tracing::warn!(
+                ?error,
+                "workstation approval refused before dialog: local prompt unavailable"
+            );
+            return Err(error);
+        }
+    }) else {
         return Ok(None);
     };
-    if request.cooling_down() || butterpollo_win_io::workstation::approval::show(request).is_err() {
+    if request.cooling_down() {
+        tracing::info!("workstation approval skipped: device is cooling down after a decline");
+        coordinator.cancel_start(attempt)?;
+        return Err(CoordinatorError::ConfirmationRequired);
+    }
+    if let Err(error) = butterpollo_win_io::workstation::approval::show(request) {
+        tracing::warn!(%error, "workstation approval refused: could not show dialog");
         coordinator.cancel_start(attempt)?;
         return Err(CoordinatorError::ConfirmationRequired);
     }
@@ -93,9 +108,18 @@ pub fn confirm_desktop(
         || host.work_access.snapshot(&pairs()?.clients),
         move || caller.strong_count() != 0 && paired() && access() && local(&h),
         #[cfg(windows)]
-        |request| butterpollo_win_io::workstation::approval::show(request).is_ok(),
+        |request| match butterpollo_win_io::workstation::approval::show(request) {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(%error, "workstation desktop consent refused: could not show dialog");
+                false
+            }
+        },
         #[cfg(not(windows))]
-        |_| false,
+        |_| {
+            tracing::warn!("workstation desktop consent refused: local dialog unavailable");
+            false
+        },
     )
 }
 
@@ -131,12 +155,24 @@ fn ask_desktop(
         return Ok(DesktopConsent::Allowed);
     }
     if recently_declined(id) {
+        tracing::info!(
+            "workstation desktop consent skipped: device is cooling down after a decline"
+        );
         return Ok(DesktopConsent::CoolingDown);
     }
     let allowed = butterpollo_session::workstation::provider::approval::confirm_desktop(
         &name, id, duplicate, current, show,
     );
-    (allowed && question()? == (name, duplicate, saved))
+    if !allowed {
+        tracing::warn!("workstation desktop consent not granted");
+        return Err(AccessError::Invalid);
+    }
+    (question()? == (name, duplicate, saved))
         .then_some(DesktopConsent::Allowed)
-        .ok_or(AccessError::Invalid)
+        .ok_or_else(|| {
+            tracing::warn!(
+                "workstation desktop consent rejected: device grant changed during prompt"
+            );
+            AccessError::Invalid
+        })
 }

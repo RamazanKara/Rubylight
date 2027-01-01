@@ -31,7 +31,7 @@ enum Direction {
 impl Direction {
     fn target_us(self) -> u64 {
         match self {
-            Self::Upload => 1_000,
+            Self::Upload => 1_450,
             Self::Download => 2_500,
         }
     }

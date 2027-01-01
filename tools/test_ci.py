@@ -424,6 +424,10 @@ chmod +x "$2"/configure"""
         self.assertEqual(jobs['test-run']['needs'], 'test-build')
         self.assertEqual(jobs['test-run']['strategy']['matrix']['shard'], [1, 2])
         self.assertIn('check_shards.py', str(jobs['test']['steps']))
+        # nextest unpacks only into a folder that is there, and reports below the workspace.
+        run = next(step['run'] for step in jobs['test-run']['steps'] if 'nextest run' in step.get('run', ''))
+        self.assertLess(run.index('New-Item -ItemType Directory "$suite\\run"'), run.index('--extract-to "$suite\\run"'))
+        self.assertIn('Copy-Item "target\\nextest\\ci\\$report"', run)
         for fast_job in ('test-build', 'lint', 'web-lint'):
             self.assertEqual(jobs[fast_job]['needs'], ['tag', 'gate'], fast_job)
 

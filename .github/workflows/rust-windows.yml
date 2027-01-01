@@ -503,11 +503,11 @@ jobs:
           $report = 'shard-${{ matrix.shard }}.xml'
           Copy-Item .config/nextest.toml "$suite\nextest.toml"
           Add-Content "$suite\nextest.toml" "`n[profile.ci.junit]`npath = '$report'"
+          # nextest wants the folder to be there, and writes its report under the workspace.
+          New-Item -ItemType Directory "$suite\run" | Out-Null
           & "$suite\cargo-nextest.exe" nextest run --archive-file "$suite\tests.tar.zst" --workspace-remap "$env:GITHUB_WORKSPACE" --extract-to "$suite\run" --partition hash:${{ matrix.shard }}/2 --config-file "$suite\nextest.toml" --profile ci
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $xml = @(Get-ChildItem "$suite\run" -Recurse -Filter $report)
-          if ($xml.Count -ne 1) { throw 'Expected one nextest report' }
-          Copy-Item $xml[0].FullName "$suite\$report"
+          Copy-Item "target\nextest\ci\$report" "$suite\$report" -ErrorAction Stop
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: host-test-report-${{ matrix.shard }}

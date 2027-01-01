@@ -1,4 +1,6 @@
 {
+"Another device has the same name. Check the ID.": "Otro dispositivo tiene el mismo nombre. Comprueba el ID.",
+"ID · <id/>": "ID · <id/>",
 "\n\nOther saved permissions include ": "\n\nOtros permisos guardados: ",
 " Restored devices need new approval for Work access.": " Los dispositivos restaurados necesitan una nueva aprobación para acceder a Trabajo.",
 " of {value}": " de {value}",
@@ -4341,7 +4343,7 @@
 "Save as a file": "Guardar como archivo",
 "Save changes": "Guardar cambios",
 "Save clip": "Guardar clip",
-"Save control of the whole Work desktop?": "¿Guardar el permiso para controlar todo el escritorio de Trabajo?",
+"Save control of the whole second desktop?": "¿Guardar el control de todo el segundo escritorio?",
 "Save current layout": "Guardar disposición actual",
 "Save draft": "Guardar borrador",
 "Save idle policy": "Guardar política",

@@ -1261,7 +1261,7 @@
 
 <Dialog
   open={pendingGrant !== null}
-  title={pendingGrant ? `Confirm sensitive access for ${deviceDisplayName(pendingGrant.device.name)}?` : ''}
+  title={pendingGrant?.grant.whole_desktop ? 'Save control of the whole second desktop?' : pendingGrant ? `Confirm sensitive access for ${deviceDisplayName(pendingGrant.device.name)}?` : ''}
   description={linuxHost ? 'Work runs under your Linux account. Review the access this device will have.' : 'Work sessions run under your signed-in Windows account. Review the access this device will have.'}
   dismissible={savingDeviceId === null}
   onclose={() => {
@@ -1270,6 +1270,13 @@
 >
   {#if pendingGrant}
     <div class="confirm-body">
+      {#if pendingGrant.grant.whole_desktop}
+        {@const chosen = pendingGrant.device}
+        <p><bdi>{deviceDisplayName(chosen.name)}</bdi> · <bdi>{chosen.id.slice(0, 8)}</bdi></p>
+        {#if devices.some(d => d.id !== chosen.id && d.name.toLowerCase() === chosen.name.toLowerCase())}
+          <p>Another device has the same name. Check the ID.</p>
+        {/if}
+      {/if}
       <ul class="sensitive-list">
         {#if pendingGrant.diff.approval === 'unattended'}
           <li>

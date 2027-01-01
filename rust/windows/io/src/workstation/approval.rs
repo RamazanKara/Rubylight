@@ -45,17 +45,46 @@ thread_local! {
     static DIALOG: RefCell<Option<Dialog>> = const { RefCell::new(None) };
 }
 
+// The dialog owns the console exclusively. Keep the read guard until
+// Windows has taken the entire injection, including any retries. Neither
+// side waits for the other. In particular a queued event must not follow
+// an open dialog past a check of the stream or assistant state.
+static CONSOLE: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+pub fn try_console_input() -> Option<std::sync::RwLockReadGuard<'static, ()>> {
+    CONSOLE.try_read().ok()
+}
+
+pub(crate) fn try_local_approval() -> Option<std::sync::RwLockWriteGuard<'static, ()>> {
+    CONSOLE.try_write().ok()
+}
+
+pub fn showing() -> bool {
+    try_console_input().is_none()
+}
+
+#[test]
+fn desktop_permission_excludes_program_input_and_never_queues_it() {
+    let injection = try_console_input().unwrap();
+    assert!(CONSOLE.try_write().is_err());
+    drop(injection);
+    let dialog = CONSOLE.try_write().unwrap();
+    assert!(showing());
+    assert!(try_console_input().is_none());
+    drop(dialog);
+    assert!(!showing());
+}
+
 /// The caller retains PendingApproval. Dropping it dismisses this window.
 /// A missing resource, unavailable console or thread failure always denies.
 pub fn show(request: ApprovalRequest) -> std::io::Result<()> {
     // Cancellation invalidates an answer immediately, but the previous
     // window can remain visible until its next timer tick. Never put a
     // replacement question over it or queue one for later presentation.
-    static OPEN: std::sync::Mutex<()> = std::sync::Mutex::new(());
     std::thread::Builder::new()
         .name("workstation-approval".into())
         .spawn(move || {
-            let Ok(_window) = OPEN.try_lock() else {
+            let Some(_window) = try_local_approval() else {
                 return;
             };
             if !request.current() {

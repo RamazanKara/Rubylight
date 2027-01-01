@@ -84,7 +84,7 @@
   const rights = $derived(
     [
       !device.enabled && { text: 'Disabled', risk: true },
-      { text: choices.find(option => grantsEqual(option.grant, saved))?.label ??
+      { text: choices.find(option => grantsEqual(option.grant, { ...saved, whole_desktop: false }))?.label ??
         (savedLevel === 'control' ? 'Control' : savedLevel === 'view' ? 'View' : 'No access') },
       saved.whole_desktop && { text: 'Whole desktop', risk: true },
       saved.wan && { text: 'Internet', risk: true },
@@ -237,6 +237,9 @@
         </fieldset>
         {#if currentDraft.control && (!linuxHost || currentDraft.whole_desktop)}
           {@render fields(['whole_desktop'])}
+          {#if currentDraft.whole_desktop}
+            <p class="trust-note">ID · <bdi>{device.id.slice(0, 8)}</bdi></p>
+          {/if}
         {/if}
         {#if selected === 'custom'}
           {#each GRANT_GROUPS as group (group.id)}

@@ -1,4 +1,6 @@
 {
+"Another device has the same name. Check the ID.": "同じ名前のデバイスがあります。ID を確認してください。",
+"ID · <id/>": "ID · <id/>",
 "\n\nOther saved permissions include ": "\n\nその他の保存済みの権限: ",
 " Restored devices need new approval for Work access.": "復元したデバイスには、仕事へのアクセスの新しい承認が必要です。",
 " of {value}": "（{value}）",
@@ -4341,7 +4343,7 @@
 "Save as a file": "ファイルとして保存",
 "Save changes": "変更を保存",
 "Save clip": "クリップを保存",
-"Save control of the whole Work desktop?": "仕事用デスクトップ全体の操作権限を保存しますか？",
+"Save control of the whole second desktop?": "2 つ目のデスクトップ全体の操作権限を保存しますか？",
 "Save current layout": "現在の配置を保存",
 "Save draft": "下書きを保存",
 "Save idle policy": "無操作時の動作を保存",

@@ -87,6 +87,10 @@ impl Desktop {
                     match next {
                         Some(Work::Update(update)) => update(&mut device),
                         Some(Work::Input(mut batch)) => {
+                            let Some(_turn) = crate::workstation::approval::try_console_input()
+                            else {
+                                continue;
+                            };
                             device.follow_keyboard_layout();
                             let errors = Dispatch(&mut device)
                                 .apply_if_current(&batch.events, || {

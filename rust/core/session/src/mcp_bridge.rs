@@ -592,6 +592,7 @@ pub struct HostMcpDispatcher {
     human_epoch: Arc<AtomicU64>,
     request_id_prefix: String,
     next_request_gen: AtomicU64,
+    console_generation: AtomicU64,
     backend: Arc<dyn HostMcpBackend>,
     allow_dev: bool,
 }
@@ -609,6 +610,7 @@ impl HostMcpDispatcher {
             human_epoch: Arc::new(AtomicU64::new(0)),
             request_id_prefix: uuid::Uuid::new_v4().simple().to_string(),
             next_request_gen: AtomicU64::new(1),
+            console_generation: AtomicU64::new(0),
             backend,
             allow_dev,
         }
@@ -632,10 +634,18 @@ impl HostMcpDispatcher {
     /// A physical consent dialog cannot run while an assistant can
     /// operate the desktop or is awaiting its own local approval.
     pub fn console_idle(&self, now_ms: u64) -> bool {
+        self.console_idle_generation(now_ms).is_some()
+    }
+
+    /// Compare the generation as well as the state. A complete control turn
+    /// between two checks still invalidates an outstanding local question.
+    pub fn console_idle_generation(&self, now_ms: u64) -> Option<u64> {
+        let guard = self.lock_guard();
         matches!(
-            self.lock_guard().state(now_ms),
+            guard.state(now_ms),
             AgentState::Disabled | AgentState::Idle | AgentState::Killed
         )
+        .then(|| self.console_generation.load(Ordering::Acquire))
     }
 
     /// Returns the currently effective [`AgentGuardConfig`].
@@ -661,6 +671,9 @@ impl HostMcpDispatcher {
         prev_state: AgentState,
         new_state: AgentState,
     ) {
+        // Called with the guard still locked on every successful acquisition,
+        // including the path that doesn't have to wait for human approval.
+        self.console_generation.fetch_add(1, Ordering::Release);
         if new_state == AgentState::AwaitingApproval {
             if prev_state != AgentState::AwaitingApproval || leases.pending_request_id.is_none() {
                 let req_gen = self.next_request_gen.fetch_add(1, Ordering::Relaxed);
@@ -4757,6 +4770,30 @@ mod tests {
         assert!(!r3.ok);
         assert_eq!(r3.error.unwrap().code, McpErrorCode::Disabled);
         assert_eq!(dispatcher.hud_snapshot(12).state, AgentState::Disabled);
+    }
+
+    #[test]
+    fn desktop_permission_latches_control_even_between_two_idle_observations() {
+        for approval in [false, true] {
+            let dispatcher =
+                HostMcpDispatcher::new(enabled_cfg(approval, 10), FakeBackend::new(), false);
+            let before = dispatcher.console_idle_generation(100).unwrap();
+            assert!(
+                dispatcher
+                    .handle_request(request_control_req(1, Some("assist")), 101)
+                    .ok
+            );
+            assert!(dispatcher.console_idle_generation(102).is_none());
+            assert!(
+                dispatcher
+                    .handle_request(
+                        agent_control_req(2, AgentControlAction::ReleaseControl, None),
+                        103
+                    )
+                    .ok
+            );
+            assert_ne!(dispatcher.console_idle_generation(104).unwrap(), before);
+        }
     }
 
     #[test]

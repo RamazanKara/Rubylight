@@ -981,13 +981,24 @@ pub(super) async fn store_apps(method: Method) -> Response {
 }
 
 /// A console login alone is insufficient, including one on loopback in a stream.
-fn desktop_consent(host: &Shared, revision: u64, id: &str) -> bool {
+fn desktop_consent(
+    host: &Shared,
+    revision: u64,
+    id: &str,
+    caller: std::sync::Weak<()>,
+) -> Result<(), AccessError> {
     #[cfg(windows)]
-    return butterpollo_stream::workstation::approval::confirm_desktop(host, revision, id);
+    {
+        butterpollo_stream::workstation::approval::confirm_desktop(host, revision, id, caller)
+    }
     #[cfg(not(windows))]
     {
-        let _ = (host, revision, id);
-        false
+        let _ = (caller, id);
+        let paired = host.paired.read().map_err(|_| AccessError::Unavailable)?;
+        if revision != host.work_access.snapshot(&paired.clients)?.revision {
+            return Err(AccessError::Conflict);
+        }
+        Err(AccessError::Invalid)
     }
 }
 
@@ -1137,6 +1148,9 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
             Err(_) => return refused(AccessError::Unavailable),
         }
     }
+    // A disconnected console drops its end even while the modal task is blocked.
+    let caller = std::sync::Arc::new(());
+    let pending = std::sync::Arc::downgrade(&caller);
     if let Some(runtime) = h.work_runtime.get() {
         let op = match method {
             Method::GET if body.is_empty() => Management::Status,
@@ -1148,7 +1162,7 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
                 );
             }
             Method::POST => match serde_json::from_slice(&body) {
-                Ok(Management::Grant { grant, .. }) if grant.security_key && !grant.control => {
+                Ok(Management::Grant { grant, .. }) if !grant.has_dependencies_met() => {
                     return refused(AccessError::Invalid);
                 }
                 Ok(op) => op,
@@ -1165,9 +1179,14 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
                 grant,
             } = &op
                 && grant.whole_desktop
-                && (!grant.control || !desktop_consent(&h, *expected_revision, id))
             {
-                return Err(rubylight_native_api::error::ErrorCode::PermissionRequired);
+                desktop_consent(&h, *expected_revision, id, pending).map_err(
+                    |reason| match reason {
+                        AccessError::Conflict => ErrorCode::RevisionConflict,
+                        AccessError::Invalid => ErrorCode::PermissionRequired,
+                        AccessError::Unavailable => ErrorCode::Internal,
+                    },
+                )?;
             }
             let mut value = runtime.management(&h, op)?;
             if status {
@@ -1223,7 +1242,7 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
             );
         }
         Method::POST => match serde_json::from_slice::<Update>(&body) {
-            Ok(Update::Grant { grant, .. }) if grant.security_key && !grant.control => {
+            Ok(Update::Grant { grant, .. }) if !grant.has_dependencies_met() => {
                 return refused(AccessError::Invalid);
             }
             Ok(request) => Some(request),
@@ -1261,9 +1280,8 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
             grant,
         } = &request
             && grant.whole_desktop
-            && (!grant.control || !desktop_consent(&h, *expected_revision, id))
         {
-            return Err(AccessError::Invalid);
+            desktop_consent(&h, *expected_revision, id, pending)?;
         }
         // Keep the pairing list stable through the compare-and-swap. Never
         // hold the pairing lock during provider teardown.

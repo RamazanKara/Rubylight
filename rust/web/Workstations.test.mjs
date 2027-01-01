@@ -72,6 +72,11 @@ test('Work presets are exact local grants, with Custom for internet or unattende
     device: { id: 'one', name: 'Desk', enabled: true, grant: control }, draft: control, open: true,
   } }).body;
   assert.equal((html.match(/type="radio"/g) ?? []).length, 4);
+  const desktop = { ...full, whole_desktop: true };
+  const badge = render(DeviceGrantCard, { props: {
+    device: { id: 'one', name: 'Desk', enabled: true, grant: desktop }, draft: desktop, open: false,
+  } }).body;
+  assert.match(badge, /Full access.*Whole desktop/s);
   assert.match(html, /Control the whole desktop/);
   assert.match(html, /start any program/);
   assert.doesNotMatch(html, /Integrated terminal|Allow over the internet/);

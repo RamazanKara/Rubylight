@@ -1,4 +1,6 @@
 {
+"Another device has the same name. Check the ID.": "Інший пристрій має таку саму назву. Перевірте ідентифікатор.",
+"ID · <id/>": "Ідентифікатор · <id/>",
 "\n\nOther saved permissions include ": "\n\nІнші збережені дозволи: ",
 " Restored devices need new approval for Work access.": " Відновлені пристрої потребують нового дозволу на доступ до розділу «Робота».",
 " of {value}": " «{value}»",
@@ -4341,7 +4343,7 @@
 "Save as a file": "Зберегти у файл",
 "Save changes": "Зберегти зміни",
 "Save clip": "Зберегти кліп",
-"Save control of the whole Work desktop?": "Зберегти дозвіл на керування всім робочим столом для роботи?",
+"Save control of the whole second desktop?": "Зберегти дозвіл на керування всім другим робочим столом?",
 "Save current layout": "Зберегти поточне розташування",
 "Save draft": "Зберегти чернетку",
 "Save idle policy": "Зберегти правила",

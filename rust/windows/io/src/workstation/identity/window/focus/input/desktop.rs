@@ -193,7 +193,12 @@ impl DesktopInput {
 
 impl Endpoint for DesktopInput {
     fn recheck_input(&mut self) -> Result<bool, ProviderError> {
-        Ok(self.check().is_ok())
+        if self.check().is_err() {
+            return Ok(false);
+        }
+        // A held native pen still belongs to the foreground window, even
+        // while a mouse can cross it. A negative check closes the route.
+        self.pen.as_mut().map_or(Ok(true), Endpoint::recheck_input)
     }
 
     fn deliver(&mut self, event: Event) -> Result<bool, ProviderError> {

@@ -69,6 +69,18 @@ fn calls() -> Vec<Vec<INPUT>> {
     CALLS.take()
 }
 
+#[test]
+fn desktop_permission_blocks_a_pending_button_even_below_the_stream_queue() {
+    let device = recording();
+    let input = [Injector::button(1, true)];
+    let dialog = crate::workstation::approval::try_local_approval().unwrap();
+    assert_eq!(device.deliver(&input, &[], None), 0);
+    assert!(calls().is_empty());
+    drop(dialog);
+    assert_eq!(device.deliver(&input, &[], None), 1);
+    assert_eq!(calls().len(), 1);
+}
+
 fn mouse_calls() -> Vec<Vec<(i32, i32, u32, MOUSE_EVENT_FLAGS)>> {
     calls()
         .into_iter()

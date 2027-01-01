@@ -91,13 +91,33 @@ pub struct ApprovalRequest {
 fn desktop_permission_requires_a_live_local_choice_and_safe_label() {
     use std::sync::atomic::AtomicBool;
     let never = |_| panic!("a stream or an unsafe label cannot prompt");
-    assert!(!confirm_desktop("Tablet", || false, never));
-    assert!(!confirm_desktop("Bad\nName", || true, never));
-    assert!(!confirm_desktop("Tablet", || true, |_| false));
+    assert!(!confirm_desktop(
+        "Tablet",
+        "1234abcd",
+        false,
+        || false,
+        never
+    ));
+    assert!(!confirm_desktop(
+        "Bad\nName",
+        "1234abcd",
+        false,
+        || true,
+        never
+    ));
+    assert!(!confirm_desktop(
+        "Tablet",
+        "1234abcd",
+        false,
+        || true,
+        |_| false
+    ));
     let idle = Arc::new(AtomicBool::new(true));
     let watch = idle.clone();
     assert!(!confirm_desktop(
         "Tablet",
+        "1234abcd",
+        false,
         move || watch.load(Ordering::Acquire),
         |prompt| {
             prompt.allow_once();
@@ -107,6 +127,8 @@ fn desktop_permission_requires_a_live_local_choice_and_safe_label() {
     ));
     assert!(confirm_desktop(
         "Tablet",
+        "1234abcd",
+        false,
         || true,
         |prompt| {
             assert!(prompt.persistent());
@@ -132,16 +154,24 @@ pub fn confirm_browser(
 /// A browser with the console open cannot approve a persistent device permission.
 pub fn confirm_desktop(
     name: &str,
+    id: &str,
+    duplicate: bool,
     available: impl Fn() -> bool + Send + Sync + 'static,
     show: impl FnOnce(ApprovalRequest) -> bool,
 ) -> bool {
-    if !text::safe_label(name) {
+    if !text::safe_label(name) || id.len() != 8 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return false;
     }
+    let label = if duplicate {
+        let warning = "Another device has the same name. Check the ID.";
+        format!("{name}\n{warning}")
+    } else {
+        name.to_owned()
+    };
     confirm(
-        "Save control of the whole Work desktop?",
+        "Save control of the whole second desktop?",
         format!(
-            "Paired device\n{name}\n\nThis device can start any program under your Windows account. This permission stays until you remove it in Work. Save only if you just asked for this change."
+            "Paired device · ID {id}\n{label}\n\nIt can start any program under your Windows account. This lasts until you remove it in Second desktop. Save only if you requested it."
         ),
         true,
         available,

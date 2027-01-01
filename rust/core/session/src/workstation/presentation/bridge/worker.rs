@@ -245,6 +245,7 @@ where
             .take()
             .ok_or(ProviderError::Unavailable)?
             .close(stream)?;
+        self.source.input_closed();
         self.closed = Some(stream);
         Ok(())
     }

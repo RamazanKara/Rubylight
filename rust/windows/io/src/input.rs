@@ -384,12 +384,18 @@ impl Injector {
             .map_or(Ok(()), Err)
     }
     pub fn apply_all(&mut self, events: &[Event]) -> Vec<anyhow::Error> {
+        let Some(_turn) = crate::workstation::approval::try_console_input() else {
+            return vec![anyhow::anyhow!("local approval is open")];
+        };
         self.dispatch_pass(events)
     }
     pub fn next_due(&self) -> Option<std::time::Instant> {
         self.input.next_due()
     }
     pub fn due(&mut self) -> Result<()> {
+        let Some(_turn) = crate::workstation::approval::try_console_input() else {
+            anyhow::bail!("local approval is open");
+        };
         Dispatch(self).due()
     }
     pub fn refresh(&mut self) -> Result<()> {

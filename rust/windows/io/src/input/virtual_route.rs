@@ -162,6 +162,11 @@ impl Injector {
         routes: &[MouseRoute],
         forced: Option<MouseRoute>,
     ) -> usize {
+        // Teardown and delayed releases can reach either driver without
+        // passing through the ordinary input queue again.
+        let Some(_turn) = crate::workstation::approval::try_console_input() else {
+            return 0;
+        };
         let routed = self.virtual_mouse_ready();
         let kb_routed = self.virtual_keyboard_ready();
         if self.virtual_mouse

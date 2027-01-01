@@ -174,6 +174,8 @@ pub trait WindowSource {
         }
         self.open_input()
     }
+    /// Drop any target checks scoped to a now closed input route.
+    fn input_closed(&mut self) {}
     /// Maximum amount a presentation timestamp can lead the captured pixels.
     /// Apply this uncertainty only at subscription, never to the media clock.
     fn capture_lead(&self) -> Duration {

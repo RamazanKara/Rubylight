@@ -1,4 +1,6 @@
 {
+"Another device has the same name. Check the ID.": "Có thiết bị khác trùng tên. Hãy kiểm tra ID.",
+"ID · <id/>": "ID · <id/>",
 "\n\nOther saved permissions include ": "\n\nCác quyền khác đã lưu gồm ",
 " Restored devices need new approval for Work access.": " Thiết bị được khôi phục cần chấp thuận mới để có quyền Làm việc.",
 " of {value}": " {value}",
@@ -4341,7 +4343,7 @@
 "Save as a file": "Lưu thành tệp",
 "Save changes": "Lưu thay đổi",
 "Save clip": "Lưu clip",
-"Save control of the whole Work desktop?": "Lưu quyền điều khiển toàn bộ màn hình nền làm việc?",
+"Save control of the whole second desktop?": "Lưu quyền điều khiển toàn bộ màn hình nền thứ hai?",
 "Save current layout": "Lưu bố cục hiện tại",
 "Save draft": "Lưu bản nháp",
 "Save idle policy": "Lưu thiết lập",

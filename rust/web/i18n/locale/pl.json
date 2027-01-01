@@ -1,4 +1,6 @@
 {
+"Another device has the same name. Check the ID.": "Inne urządzenie ma tę samą nazwę. Sprawdź identyfikator.",
+"ID · <id/>": "Identyfikator · <id/>",
 "\n\nOther saved permissions include ": "\n\nPozostałe zapisane uprawnienia: ",
 " Restored devices need new approval for Work access.": " Przywrócone urządzenia potrzebują nowej zgody na dostęp do funkcji „Praca”.",
 " of {value}": " „{value}”",
@@ -4341,7 +4343,7 @@
 "Save as a file": "Zapisz jako plik",
 "Save changes": "Zapisz zmiany",
 "Save clip": "Zapisz klip",
-"Save control of the whole Work desktop?": "Zapisać uprawnienie do sterowania całym pulpitem roboczym?",
+"Save control of the whole second desktop?": "Zapisać uprawnienie do sterowania całym drugim pulpitem?",
 "Save current layout": "Zapisz obecny układ",
 "Save draft": "Zapisz szkic",
 "Save idle policy": "Zapisz zasady bezczynności",

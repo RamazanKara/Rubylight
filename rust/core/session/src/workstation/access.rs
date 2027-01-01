@@ -142,7 +142,7 @@ impl Grant {
         }
     }
 
-    fn has_dependencies_met(&self) -> bool {
+    pub fn has_dependencies_met(&self) -> bool {
         let requires_control = self.whole_desktop
             || self.terminal
             || self.clipboard_read

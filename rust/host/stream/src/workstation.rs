@@ -958,12 +958,18 @@ impl WindowSource for WindowVideo {
         Ok(input)
     }
 
+    #[cfg(windows)]
+    fn input_closed(&mut self) {
+        self.whole_desktop = false;
+    }
+
     fn open_input(
         &mut self,
     ) -> Result<
         Option<Box<dyn butterpollo_session::workstation::presentation::feed::input::Endpoint>>,
         ProviderError,
     > {
+        self.input_closed();
         if self.sound.is_some() {
             return Ok(None);
         }

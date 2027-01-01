@@ -1,4 +1,6 @@
 {
+"Another device has the same name. Check the ID.": "У другого устройства такое же имя. Проверьте идентификатор.",
+"ID · <id/>": "ИД · <id/>",
 "\n\nOther saved permissions include ": "\n\nДругие сохранённые разрешения: ",
 " Restored devices need new approval for Work access.": " Восстановленным устройствам нужно новое подтверждение доступа к «Работа».",
 " of {value}": " «{value}»",
@@ -4341,7 +4343,7 @@
 "Save as a file": "Сохранить в файл",
 "Save changes": "Сохранить изменения",
 "Save clip": "Сохранить клип",
-"Save control of the whole Work desktop?": "Сохранить право на управление всем рабочим столом для работы?",
+"Save control of the whole second desktop?": "Сохранить управление всем вторым рабочим столом?",
 "Save current layout": "Сохранить текущее",
 "Save draft": "Сохранить черновик",
 "Save idle policy": "Сохранить правила",

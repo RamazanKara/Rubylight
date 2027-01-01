@@ -1885,12 +1885,10 @@ impl Services for DesktopServices {
         let Some(idle) = idle else { return false };
         let mark = self.epoch.load(Ordering::Acquire);
         let epoch = self.epoch.clone();
+        let local = super::approval::local_turn(&h);
         let allowed = butterpollo_session::workstation::provider::approval::confirm_browser(
             move || {
-                idle.current()
-                    && live(&h)
-                    && super::approval::local_only(&h)
-                    && epoch.load(Ordering::Acquire) == mark
+                idle.current() && live(&h) && local(&h) && epoch.load(Ordering::Acquire) == mark
             },
             |request| workstation::approval::show(request).is_ok(),
         );

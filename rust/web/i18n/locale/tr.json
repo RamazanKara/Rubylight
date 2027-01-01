@@ -1,4 +1,6 @@
 {
+"Another device has the same name. Check the ID.": "Aynı adda başka bir cihaz var. Kimliği kontrol edin.",
+"ID · <id/>": "Kimlik · <id/>",
 "\n\nOther saved permissions include ": "\n\nDiğer kayıtlı izinler: ",
 " Restored devices need new approval for Work access.": " Geri yüklenen cihazların İş erişimi için yeniden onay gerekir.",
 " of {value}": " ({value})",
@@ -4341,7 +4343,7 @@
 "Save as a file": "Dosya olarak kaydet",
 "Save changes": "Değişiklikleri kaydet",
 "Save clip": "Klibi kaydet",
-"Save control of the whole Work desktop?": "İş masaüstünün tamamını denetleme izni kaydedilsin mi?",
+"Save control of the whole second desktop?": "İkinci masaüstünün tümünü denetleme izni kaydedilsin mi?",
 "Save current layout": "Geçerli düzeni kaydet",
 "Save draft": "Taslağı kaydet",
 "Save idle policy": "Boşta kalma ilkesini kaydet",

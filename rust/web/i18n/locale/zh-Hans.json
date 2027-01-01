@@ -1,4 +1,6 @@
 {
+"Another device has the same name. Check the ID.": "有另一台设备的名称相同。请核对 ID。",
+"ID · <id/>": "ID · <id/>",
 "\n\nOther saved permissions include ": "\n\n其他已保存的权限包括",
 " Restored devices need new approval for Work access.": "恢复的设备需要重新获得工作访问批准。",
 " of {value}": "（{value}）",
@@ -4341,7 +4343,7 @@
 "Save as a file": "保存为文件",
 "Save changes": "保存更改",
 "Save clip": "保存片段",
-"Save control of the whole Work desktop?": "保存控制整个工作桌面的权限吗？",
+"Save control of the whole second desktop?": "保存对整个第二个桌面的控制权限？",
 "Save current layout": "保存当前布局",
 "Save draft": "保存草稿",
 "Save idle policy": "保存空闲策略",

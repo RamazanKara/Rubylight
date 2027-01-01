@@ -93,9 +93,8 @@ fn the_wheel_and_extra_buttons_do_not_share_a_data_field() {
         size,
     )
     .unwrap();
-    // SAFETY: this button produces a move and a button transition.
-    assert_eq!(
-        unsafe { right[1].Anonymous.mi.dwFlags },
-        MOUSEEVENTF_RIGHTDOWN
-    );
+    assert_eq!(right[1].r#type, INPUT_MOUSE);
+    // SAFETY: the button transition above is a mouse record.
+    let flags = unsafe { right[1].Anonymous.mi.dwFlags };
+    assert_eq!(flags, MOUSEEVENTF_RIGHTDOWN);
 }

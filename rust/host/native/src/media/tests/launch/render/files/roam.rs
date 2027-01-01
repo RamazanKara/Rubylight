@@ -271,70 +271,94 @@ async fn native_stream_roam_while_holding_a_key_and_while_paused() {
 #[ignore = "real outages of 3, 15 and 40 seconds"]
 async fn native_stream_roam_after_outage() {
     for seconds in [3, 15, 40] {
-        let fixture = Fixture::new();
-        let mut line = Line::default();
-        let run = start_on(&fixture, 1, Output::default(), |addr| line.listen(addr)).await;
-        let play = &run.started.playback.play;
-        let old = play.answer().attachment;
-        let media = run.host.service.pipeline.clone().unwrap();
-        let mut poll = media.recorded_input(&fixture.host);
-        let (driver, send) = run.keyboard();
-        send.send(true).unwrap();
-        driver.waker().unpark();
-        until("down before cut", WAIT, || {
+        outage(seconds, false).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+#[ignore = "PC locks during a 15 second outage"]
+async fn native_stream_roam_locked_on_return() {
+    outage(15, true).await;
+}
+
+async fn outage(seconds: u64, locked: bool) {
+    let fixture = Fixture::new();
+    let mut line = Line::default();
+    let run = start_on(&fixture, 1, Output::default(), |addr| line.listen(addr)).await;
+    let play = &run.started.playback.play;
+    let old = play.answer().attachment;
+    let media = run.host.service.pipeline.clone().unwrap();
+    let mut poll = media.recorded_input(&fixture.host);
+    let (driver, send) = run.keyboard();
+    send.send(true).unwrap();
+    driver.waker().unpark();
+    until("down before cut", WAIT, || {
+        poll();
+        run.edges() == [true]
+    })
+    .await;
+    let releases = || run.recorder.input_releases.load(Ordering::Acquire);
+    let before = releases();
+    line.generation.store(usize::MAX, Ordering::Release);
+    let cut = Instant::now();
+    while cut.elapsed() < Duration::from_secs(seconds) {
+        poll();
+        tokio::time::sleep(Duration::from_millis(8)).await;
+    }
+    let video = run.out.video.load(Ordering::Relaxed);
+    let audio = run.out.audio.load(Ordering::Relaxed);
+    assert!(
+        releases() > before,
+        "the host must release held keys on silence"
+    );
+    if locked {
+        // The old workers have gone. The new input worker starts on
+        // the sign-in desktop, with the original key still down.
+        run.recorder.forwarded_inputs.lock().unwrap().clear();
+        run.recorder.screen_locked.store(true, Ordering::Release);
+    }
+    line.generation.store(1, Ordering::Release);
+    until(
+        "same session after line returns",
+        Duration::from_secs(8),
+        || {
             poll();
-            run.edges() == [true]
-        })
-        .await;
-        let releases = || run.recorder.input_releases.load(Ordering::Acquire);
-        let before = releases();
-        line.generation.store(usize::MAX, Ordering::Release);
-        let cut = Instant::now();
-        while cut.elapsed() < Duration::from_secs(seconds) {
-            poll();
-            tokio::time::sleep(Duration::from_millis(8)).await;
-        }
-        let video = run.out.video.load(Ordering::Relaxed);
-        let audio = run.out.audio.load(Ordering::Relaxed);
+            run.out.video.load(Ordering::Relaxed) > video + 10
+                && run.out.audio.load(Ordering::Relaxed) > audio + 10
+        },
+    )
+    .await;
+    let returned = play.answer().attachment;
+    assert_eq!((old.run, old.session), (returned.run, returned.session));
+    eprintln!("outage {seconds}s resumed={}", returned.id != old.id);
+    send.send(false).unwrap();
+    driver.waker().unpark();
+    let mark = Instant::now();
+    while mark.elapsed() < Duration::from_millis(250) {
+        poll();
+        tokio::time::sleep(Duration::from_millis(4)).await;
+    }
+    let edges = run.edges();
+    eprintln!(
+        "outage {seconds}s input={edges:?}, host release calls={}",
+        releases() - before
+    );
+    if locked {
+        assert_ne!(returned.id, old.id);
         assert!(
-            releases() > before,
-            "the host must release held keys on silence"
+            run.recorder.forwarded_inputs.lock().unwrap().is_empty(),
+            "pre-lock input reached the sign-in desktop: {edges:?}"
         );
-        line.generation.store(1, Ordering::Release);
-        until(
-            "same session after line returns",
-            Duration::from_secs(8),
-            || {
-                poll();
-                run.out.video.load(Ordering::Relaxed) > video + 10
-                    && run.out.audio.load(Ordering::Relaxed) > audio + 10
-            },
-        )
-        .await;
-        let returned = play.answer().attachment;
-        assert_eq!((old.run, old.session), (returned.run, returned.session));
-        eprintln!("outage {seconds}s resumed={}", returned.id != old.id);
-        send.send(false).unwrap();
-        driver.waker().unpark();
-        let mark = Instant::now();
-        while mark.elapsed() < Duration::from_millis(250) {
-            poll();
-            tokio::time::sleep(Duration::from_millis(4)).await;
-        }
-        let edges = run.edges();
-        eprintln!(
-            "outage {seconds}s input={edges:?}, host release calls={}",
-            releases() - before
-        );
+    } else {
         assert_eq!(
             edges,
             [true, true, false],
             "reassert held state, then release on key up"
         );
-        run.gaps("outage");
-        drop(driver);
-        run.stop().await;
     }
+    run.gaps("outage");
+    drop(driver);
+    run.stop().await;
 }
 
 impl Running {

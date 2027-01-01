@@ -13,7 +13,8 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 pub(super) use butterpollo_media_policy::display_policy::virtual_identity as identity;
 use std::{
-    collections::BTreeMap,
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
 
@@ -67,7 +68,7 @@ pub(in crate::display) trait Platform {
 /// What a mode leaves open: the pixels per point and the brightness above white.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::display) struct Look {
-    /// Double density was asked for, also where macOS would not choose it.
+    /// Double density was asked for, also where macOS would not choose it, and macOS didn't refuse.
     pub dense: bool,
     pub hdr: bool,
 }
@@ -137,6 +138,8 @@ pub(in crate::display) struct Owner<P: Platform> {
     live: BTreeMap<Identity, Live<P>>,
     idle: Option<handoff::Idle<P>>,
     retiring: Vec<Retiring<P>>,
+    /// Sizes macOS refused to show at double density. Nothing asks for it there again.
+    plain: RefCell<BTreeSet<Size>>,
     stopping: bool,
 }
 
@@ -158,6 +161,7 @@ impl<P: Platform> Owner<P> {
             live: BTreeMap::new(),
             idle: None,
             retiring: Vec::new(),
+            plain: RefCell::default(),
             stopping: false,
         }
     }
@@ -206,16 +210,30 @@ impl<P: Platform> Owner<P> {
         }
     }
 
-    fn shows(&self, id: u32, timing: Timing, dense: bool) -> bool {
+    /// `look` as it can be had at the size of `mode`.
+    fn possible(&self, (w, h, _): Timing, look: Look) -> Look {
+        let dense = look.dense && !self.plain.borrow().contains(&(w, h));
+        Look { dense, ..look }
+    }
+
+    fn at(&self, id: u32, timing: Timing) -> bool {
         self.platform
             .shown(id)
             .is_some_and(|shown| timing_matches_exact(timing, shown))
-            && self.platform.dots(id) == Some(density(timing, dense))
     }
 
-    /// What of `look` a display that shows its mode has: macOS may leave it in SDR. HDR needs a
-    /// yes, or an SDR picture would be sent as an HDR one.
-    fn reached(&self, id: u32, look: Look) -> Look {
+    fn shows(&self, id: u32, timing: Timing, dense: bool) -> bool {
+        self.at(id, timing) && self.platform.dots(id) == Some(density(timing, dense))
+    }
+
+    /// What of `look` a display that shows `mode` has: macOS may leave it at one pixel a point or
+    /// in SDR. HDR needs a yes, or an SDR picture would be sent as an HDR one.
+    fn reached(&self, id: u32, mode: Timing, mut look: Look) -> Look {
+        if density(mode, true) != density(mode, false)
+            && let Some(dots) = self.platform.dots(id)
+        {
+            look.dense = dots == 2;
+        }
         if !look.hdr {
             return look;
         }
@@ -230,7 +248,8 @@ impl<P: Platform> Owner<P> {
         Look { hdr, ..look }
     }
 
-    /// Applies `mode` and waits until the display shows it.
+    /// Applies `mode` and waits until the display shows it. The density may stay another, see
+    /// [`Self::reached`]: no stream ends for that.
     fn put(&self, native: &Native<P>, mode: Timing, look: Look) -> Result<()> {
         self.platform.apply(&native.display, mode, look)?;
         self.await_mode(native, mode, look.dense, self.platform.now() + CHANGE)
@@ -256,13 +275,23 @@ impl<P: Platform> Owner<P> {
             && self.platform.awake()?
             && let Err(error) = self.platform.pick(native.id, mode, dense, until)
         {
+            let error = format!("{error:#}");
+            let (w, h, _) = mode;
+            if dense && !left().is_zero() && self.at(native.id, mode) {
+                self.plain.borrow_mut().insert((w, h));
+                tracing::warn!(
+                    error,
+                    "macOS doesn't show a virtual display of {w}x{h} at 200%, so it stays at 100%"
+                );
+                return Ok(());
+            }
             tracing::warn!(
-                error = format!("{error:#}"),
+                error,
                 "macOS could not be asked for the virtual display's mode"
             );
         }
         ensure!(
-            self.wait(left(), shows)?,
+            self.wait(left(), shows)? || self.at(native.id, mode),
             "macOS did not show the virtual display at {mode:?}, but at {:?}",
             self.platform.shown(native.id)
         );
@@ -314,7 +343,7 @@ impl<P: Platform> Owner<P> {
             }
             created => created?,
         };
-        let look = self.reached(native.id, look);
+        let look = self.reached(native.id, mode, look);
         Ok((native, look))
     }
 
@@ -332,6 +361,7 @@ impl<P: Platform> Owner<P> {
         };
         let mode = offered(mode);
         ensure!(valid_mode(mode), "invalid virtual display mode");
+        let look = self.possible(mode, look);
         let client = options
             .relaunch_client
             .as_deref()
@@ -410,6 +440,7 @@ impl<P: Platform> Owner<P> {
     fn change_to(&mut self, key: Identity, mode: Timing, look: Look) -> Result<View> {
         let mode = offered(mode);
         ensure!(valid_mode(mode), "invalid virtual display mode");
+        let look = self.possible(mode, look);
         let before = self.lease(key)?.view;
         let same = before.mode == mode
             && before.look.hdr == look.hdr
@@ -418,7 +449,7 @@ impl<P: Platform> Owner<P> {
         if !same || lost || !self.shows(before.id, mode, look.dense) {
             self.change_shown(key, before, mode, look)?;
         }
-        let look = self.reached(before.id, look);
+        let look = self.reached(before.id, mode, look);
         let live = self.lease_mut(key)?;
         live.view.mode = mode;
         live.view.look = look;

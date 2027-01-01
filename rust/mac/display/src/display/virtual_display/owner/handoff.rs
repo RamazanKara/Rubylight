@@ -97,13 +97,14 @@ impl<P: Platform> Owner<P> {
             self.retire(key, native);
             return None;
         }
-        if self.reached(id, look) != look {
+        let reached = self.reached(id, mode, look);
+        if reached.hdr != look.hdr {
             self.retire(key, native);
             return None;
         }
         let view = View {
             mode,
-            look,
+            look: reached,
             client,
             users: 1,
             ..idle.view

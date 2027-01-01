@@ -21,15 +21,14 @@ pub(crate) use startup::set_cleanup_pending_for_test;
 pub(super) use startup::settle_pause;
 pub use startup::{
     STALE_SETUP, StartupBlocker, blocker, change_windows, check_opens_child, checking,
-    cleanup_pending, configure, got_past_sign_in, host_reserved_ports, left_out, missing_folders,
-    named, provisioning, provisioning_revision, readiness, setup_state, start, waits_for_sign_out,
-    without,
+    cleanup_pending, configure, host_reserved_ports, left_out, missing_folders, named,
+    provisioning, provisioning_revision, readiness, setup_state, start, without,
 };
 pub(crate) use startup::{Setup, cleanup_pending_at, still_closing};
 #[cfg(windows)]
 pub use startup::{listener_starting, repair_sound};
 #[cfg(any(test, feature = "test-support"))]
-pub use startup::{pretend_checked, pretend_refused, pretend_sign_out};
+pub use startup::{pretend_checked, pretend_refused};
 
 use super::{
     recovery::{Mutation, Outcome, Recovery, Step},

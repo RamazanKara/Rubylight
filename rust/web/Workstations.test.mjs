@@ -589,9 +589,9 @@ test('everything in the way of Work stands on the page at once, and what it open
   const press = (id, more) => ({ id, label: 'x', summary: 'y', automated: true, ...more });
   const sent = [
     { id: 'child_sessions_off', blocks: true, solver: 'rubylight', detail: 'No second session yet.',
-      action: { label: 'Allow a second session', repair: press('enable_child_sessions', { requires_sign_out: true }) } },
+      action: { label: 'Allow a second session', repair: press('enable_child_sessions') } },
     { id: 'encoder', blocks: true, solver: 'person', detail: 'No encoder.', action: { label: 'Open the encoder settings', open: 'encoder' } },
-    { id: 'sign_in_again', blocks: true, solver: 'person', detail: 'You used a PIN.', action: { label: 'Sign in with your password.' } },
+    { id: 'console_sign_in', blocks: true, solver: 'person', detail: 'Nobody is there.', action: { label: 'Sign in at the PC.' } },
     { id: 'sound', blocks: false, solver: 'button', detail: 'No sound.',
       action: { label: 'Use the PC’s speakers again', repair: press('restore_pc_speakers', { speakers: 'Desk speakers' }) } },
     { id: 'folders', blocks: false, solver: 'person', detail: 'Plans is gone.', action: { label: 'Review the setup', open: 'setup' } },
@@ -600,7 +600,7 @@ test('everything in the way of Work stands on the page at once, and what it open
   ];
   const access = { revision: 1, profile: 'balanced', devices: [] };
   const { obstacles } = workstations.normalizeStatus({ access, obstacles: sent });
-  assert.deepEqual(obstacles.map((one) => one.id), ['child_sessions_off', 'encoder', 'sign_in_again', 'sound', 'folders', 'from_a_newer_host']);
+  assert.deepEqual(obstacles.map((one) => one.id), ['child_sessions_off', 'encoder', 'console_sign_in', 'sound', 'folders', 'from_a_newer_host']);
   assert.equal(obstacles[5].action.open, undefined);
   assert.equal(workstations.normalizeStatus({ access }).obstacles, undefined, 'an earlier host sends no list');
 
@@ -609,10 +609,11 @@ test('everything in the way of Work stands on the page at once, and what it open
     props: { checks, obstacles, setupState: 'blocked', setupMessage: 'The first reason.', onrepair() {}, onsetup() {}, ...props },
   }).body;
   const [lead] = panel().split('<details');
-  const places = ['In the way on this PC', 'No second session yet', 'No encoder', 'You used a PIN', 'Something new',
+  assert.doesNotMatch(lead, /One new sign-in at the end is enough/);
+  const places = ['In the way on this PC', 'No second session yet', 'No encoder', 'Nobody is there', 'Something new',
     'Work opens without these', 'No sound', 'Plans is gone'].map((text) => lead.indexOf(text));
   assert.ok(places.every((at, i) => at > (places[i - 1] ?? -1)), String(places));
-  assert.match(lead, /One new sign-in at the end is enough/);
+  assert.match(lead, /Go through this list from top to bottom\./);
   assert.doesNotMatch(lead, /The first reason|The check’s own words/);
   assert.match(lead, /setting=encoder/);
   assert.equal(lead.match(/<button/g).length, 3, 'two repairs and the way into the setup');
@@ -1494,7 +1495,6 @@ test('workstations API saveSetup and runRepair match Wave 19A action contract an
           label: 'Enable child sessions',
           summary: 'Enables Windows child sessions.',
           requires_elevation: true,
-          requires_sign_out: true,
           automated: true,
         },
       },
@@ -1510,12 +1510,12 @@ test('workstations API saveSetup and runRepair match Wave 19A action contract an
       return new Response(JSON.stringify(fullStatus), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     if (body?.action === 'repair') {
-      // Wrapped { status, message, requires_sign_out } response shape.
+      // Wrapped { status, message, requires_restart } response shape.
       return new Response(
         JSON.stringify({
-          status: { ...fullStatus, setup_state: 'needs_sign_out' },
-          message: 'Child sessions enabled. Sign out and back in to activate.',
-          requires_sign_out: true,
+          status: { ...fullStatus, setup_state: 'needs_restart' },
+          message: 'Child sessions enabled. Restart to activate.',
+          requires_restart: true,
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
@@ -1531,14 +1531,14 @@ test('workstations API saveSetup and runRepair match Wave 19A action contract an
   assert.equal(saved.status.capabilities.desktop_presentation, false);
   assert.equal(saved.status.provisioning.applications.length, 1);
   assert.equal(saved.status.provisioning.shared_folders[0].read_only, true);
-  assert.equal(saved.status.checks[0].repair.requires_sign_out, true);
+  assert.equal(saved.status.checks[0].repair.requires_elevation, true);
   assert.equal(saved.status.checks[0].repair.automated, true);
 
   const repaired = await api.workstations.runRepair({ id: 'enable_child_sessions' });
   assert.deepEqual(sent[1].body, { action: 'repair', repair_id: 'enable_child_sessions' });
-  assert.equal(repaired.requires_sign_out, true);
-  assert.match(repaired.message, /Sign out and back in/);
-  assert.equal(repaired.status.setup_state, 'needs_sign_out');
+  assert.equal(repaired.requires_restart, true);
+  assert.match(repaired.message, /Restart to activate/);
+  assert.equal(repaired.status.setup_state, 'needs_restart');
 });
 
 test('SetupPanel renders all 4 guided steps, safety hints, impact badges and never mentions workstation-windows.json', () => {
@@ -1562,7 +1562,7 @@ test('SetupPanel renders all 4 guided steps, safety hints, impact badges and nev
             label: 'Enable child sessions',
             summary: 'Enable Windows child-session support.',
             requires_elevation: true,
-            requires_sign_out: true,
+            requires_restart: true,
             automated: true,
           },
         },
@@ -1571,8 +1571,8 @@ test('SetupPanel renders all 4 guided steps, safety hints, impact badges and nev
         ...workstations.DEFAULT_WORKSTATION_CAPABILITIES,
         desktop_presentation: false,
       },
-      setupState: 'needs_sign_out',
-      setupMessage: 'Sign out and back in to activate child sessions.',
+      setupState: 'needs_restart',
+      setupMessage: 'Restart to activate child sessions.',
       open: true,
       onsave: () => {},
       onreset: () => {},
@@ -1585,11 +1585,11 @@ test('SetupPanel renders all 4 guided steps, safety hints, impact badges and nev
   assert.match(body, /Match device[^<]*Automatic matching requires Nightjar\./);
   assert.match(body, /Drive roots like C:\\ are blocked for safety/);
   assert.match(body, /Enable child sessions/);
-  assert.match(body, /Needs administrator confirmation and signing out of Windows\./);
+  assert.match(body, /Needs administrator confirmation and a Windows restart\./);
   assert.match(body, /Import from Games/);
   assert.match(body, /Not verified on this host/);
   assert.match(body, /Enable &amp; verify Work/);
-  assert.match(body, /Sign out and back in to activate child sessions/);
+  assert.match(body, /Restart to activate child sessions/);
   assert.doesNotMatch(body, /workstation-windows\.json/i);
   assert.doesNotMatch(body, /This build can.t stream/i);
   assert.doesNotMatch(body, /Experimental/i);

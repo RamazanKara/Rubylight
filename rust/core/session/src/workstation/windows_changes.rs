@@ -170,8 +170,8 @@ impl TryFrom<Box<RawValue>> for Entry {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Note {
-    /// Work is being turned off. Only then does anything go back: what is noted may also have been
-    /// changed for a setup that waits for a new sign-in.
+    /// Work is being turned off. An unfinished setup may also have made changes.
+    /// Only saving Work as on again cancels a pending restore.
     #[serde(default)]
     undo: bool,
     changes: Vec<Entry>,
@@ -281,8 +281,6 @@ impl<W: Windows> Changes<W> {
                 Stands::At(value) => value,
                 Stands::Away => return Err(io::Error::other("nobody is signed in at the PC")),
             };
-            let undo = note.undo;
-            note.undo = false;
             // Somebody switched it back since an earlier yes, and that is how it stood before.
             note.forget(switch, account.as_deref());
             let change = Change {
@@ -299,10 +297,13 @@ impl<W: Windows> Changes<W> {
             let set = self.windows.set(switch, account.as_deref(), wanted);
             let now = self.windows.stands(switch, account.as_deref());
             if set.is_err() || !matches!(now, Ok(Stands::At(value)) if value == wanted) {
-                // A failed press must not claim a later change made by hand.
-                note.changes.pop();
-                note.undo = undo;
-                self.write(&note)?;
+                // A flush can fail after Windows has changed, and the account may
+                // have left between writing and checking. Only a confirmed original
+                // value means this press cannot have left anything to undo.
+                if matches!(now, Ok(Stands::At(value)) if value == before) {
+                    note.changes.pop();
+                    self.write(&note)?;
+                }
                 set?;
                 now?;
                 return Err(io::Error::other("the switch did not keep its value"));
@@ -370,8 +371,7 @@ impl<W: Windows> Changes<W> {
         self.restore(note, true).map(|_| ())
     }
 
-    /// Only after actually putting Remote Desktop back. An uncertain firewall
-    /// does not turn a successful restore into a failure.
+    /// Remote Desktop stayed on because the firewall could not be compared.
     pub fn firewall_unknown(&self) -> bool {
         self.firewall_unknown.get()
     }
@@ -436,6 +436,12 @@ impl<W: Windows> Changes<W> {
         let now = (switch == Switch::RemoteDesktop)
             .then(|| self.windows.reachable())
             .flatten();
+        if switch == Switch::RemoteDesktop && (reachable.is_none() || now.is_none()) {
+            // We cannot establish whether somebody opened it in the meantime.
+            // Hand it over permanently, just as for a known new exception.
+            self.firewall_unknown.set(true);
+            return Ok(true);
+        }
         let opened = reachable == Some(false) && now == Some(true);
         if opened || self.windows.in_use(switch)? {
             tracing::info!(
@@ -446,9 +452,6 @@ impl<W: Windows> Changes<W> {
             return Ok(true);
         }
         self.windows.set(switch, account, before)?;
-        if switch == Switch::RemoteDesktop && (reachable.is_none() || now.is_none()) {
-            self.firewall_unknown.set(true);
-        }
         tracing::info!(?switch, ?before, "put back in Windows, as Work is off");
         Ok(true)
     }
@@ -480,6 +483,9 @@ mod tests {
         writes: Cell<u32>,
         lose_note: Cell<bool>,
         ignored: Cell<bool>,
+        flush_fails: Cell<bool>,
+        verify_fails: Cell<bool>,
+        leave_after_set: Cell<bool>,
     }
 
     impl Pc {
@@ -499,6 +505,9 @@ mod tests {
                 writes: Cell::new(0),
                 lose_note: Cell::new(false),
                 ignored: Cell::new(false),
+                flush_fails: Cell::new(false),
+                verify_fails: Cell::new(false),
+                leave_after_set: Cell::new(false),
             }
         }
         fn work(&self) -> Changes<&Self> {
@@ -531,6 +540,9 @@ mod tests {
 
     impl Windows for &Pc {
         fn stands(&self, switch: Switch, account: Option<&str>) -> io::Result<Stands> {
+            if self.writes.get() > 0 && self.verify_fails.replace(false) {
+                return Err(io::Error::other("could not verify the write"));
+            }
             if account.is_some() && account != *self.person.borrow() {
                 return Ok(Stands::Away);
             }
@@ -553,6 +565,12 @@ mod tests {
             }
             self.writes.set(self.writes.get() + 1);
             self.put((switch, account.map(str::to_owned)), value);
+            if self.flush_fails.replace(false) {
+                return Err(io::Error::other("the write succeeded but the flush failed"));
+            }
+            if self.leave_after_set.replace(false) {
+                *self.person.borrow_mut() = None;
+            }
             Ok(())
         }
         fn account(&self) -> io::Result<String> {
@@ -647,22 +665,40 @@ mod tests {
         assert!(pc.turn_off().unwrap());
         assert_eq!(pc.at(RemoteDesktop), Some(0));
 
-        // It was open all along, so that says nothing. Neither does a firewall that can't be read.
+        // A known exception that has not changed still belongs to the old setup.
+        let pc = Pc::new();
+        pc.reachable.set(Some(true));
+        pc.work().make(&[RemoteDesktop]).unwrap();
+        assert!(pc.turn_off().unwrap());
+        assert_eq!(pc.at(RemoteDesktop), Some(1));
+    }
+
+    #[test]
+    fn an_unknown_firewall_leaves_remote_desktop_on_and_tells_the_owner() {
         for (then, now) in [
-            (Some(true), Some(true)),
             (Some(false), None),
+            (Some(true), None),
             (None, Some(true)),
+            (None, Some(false)),
             (None, None),
         ] {
-            let pc = Pc::new();
-            pc.reachable.set(then);
-            pc.work().make(&[RemoteDesktop]).unwrap();
-            pc.reachable.set(now);
-            let work = pc.work();
-            work.undo_once_off(true).unwrap();
-            assert!(work.put_back().unwrap());
-            assert_eq!(work.firewall_unknown(), then.is_none() || now.is_none());
-            assert_eq!(pc.at(RemoteDesktop), Some(1), "{then:?} {now:?}");
+            for uninstall in [false, true] {
+                let pc = Pc::new();
+                pc.reachable.set(then);
+                pc.work().make(&[RemoteDesktop, ChildSessions]).unwrap();
+                pc.reachable.set(now);
+                let work = pc.work();
+                if uninstall {
+                    work.uninstall().unwrap();
+                } else {
+                    work.undo_once_off(true).unwrap();
+                    assert!(work.put_back().unwrap());
+                }
+                assert_eq!(pc.at(RemoteDesktop), Some(0), "{then:?} {now:?}");
+                assert!(work.firewall_unknown());
+                assert_eq!(pc.at(ChildSessions), Some(0));
+                assert!(!pc.noted(), "a later retry must not turn it off");
+            }
         }
     }
 
@@ -717,10 +753,10 @@ mod tests {
     }
 
     #[test]
-    fn a_setup_that_waits_for_a_new_sign_in_keeps_its_changes() {
+    fn an_unfinished_setup_keeps_its_changes_after_a_restart() {
         let pc = Pc::new();
         pc.work().make(&ALL).unwrap();
-        // Work is not on yet, and the host starts anew after the sign-out.
+        // Work is not on yet, and the host starts anew.
         pc.work().recover(false).unwrap();
         assert!(pc.work().put_back().unwrap());
         assert_eq!(pc.all(), FOR_WORK);
@@ -792,6 +828,38 @@ mod tests {
     }
 
     #[test]
+    fn a_write_that_may_have_taken_effect_stays_noted_until_restored() {
+        for (switch, flush, read, away) in [
+            (RemoteDesktop, true, false, false),
+            (RemoteDesktop, false, true, false),
+            (ClipboardHistory, false, false, true),
+        ] {
+            let pc = Pc::new();
+            let before = pc.at(switch);
+            pc.flush_fails.set(flush);
+            pc.verify_fails.set(read);
+            pc.leave_after_set.set(away);
+            pc.work().make(&[switch]).unwrap_err();
+            assert_ne!(pc.at(switch), before);
+            assert_eq!(pc.work().made().unwrap(), [switch]);
+            *pc.person.borrow_mut() = Some("ann");
+            assert!(pc.turn_off().unwrap());
+            assert_eq!(pc.at(switch), before);
+        }
+    }
+
+    #[test]
+    fn a_new_change_alone_does_not_cancel_an_earlier_pending_restore() {
+        let pc = Pc::new();
+        pc.work().make(&[RemoteDesktop]).unwrap();
+        pc.work().undo_once_off(true).unwrap();
+        pc.work().make(&[ClipboardHistory]).unwrap();
+        pc.work().recover(false).unwrap();
+        assert!(pc.work().put_back().unwrap());
+        assert_eq!(pc.at(RemoteDesktop), Some(1));
+    }
+
+    #[test]
     fn a_failed_change_is_never_claimed_after_a_manual_repair() {
         for ignored in [false, true] {
             let pc = Pc::new();
@@ -824,19 +892,31 @@ mod tests {
 
     #[test]
     fn a_downgrade_keeps_new_switches_and_restores_the_ones_it_knows() {
-        let pc = Pc::new();
-        let path = pc.folder.path().join(NOTE);
-        let newer = serde_json::json!({"switch":"newer","extra":[3,4]});
-        let note = serde_json::json!({"changes":[newer, {"switch":"remote_desktop","before":1}]});
-        std::fs::write(&path, note.to_string()).unwrap();
-        pc.put((RemoteDesktop, None), Some(0));
-        pc.work().make(&[ChildSessions]).unwrap();
-        assert!(pc.turn_off().is_err());
-        assert_eq!(pc.at(RemoteDesktop), Some(1));
-        assert_eq!(pc.at(ChildSessions), Some(0));
-        let left: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        assert_eq!(left["changes"], serde_json::json!([newer]));
+        use serde_json::json;
+        for (rdp, expected) in [
+            (
+                json!({"switch":"remote_desktop","before":1,"reachable":false}),
+                1,
+            ),
+            // Earlier versions have no firewall observation to compare against.
+            (json!({"switch":"remote_desktop","before":1}), 0),
+        ] {
+            let pc = Pc::new();
+            let path = pc.folder.path().join(NOTE);
+            let newer = json!({"switch":"newer","extra":[3,4]});
+            std::fs::write(&path, json!({"changes":[newer, rdp]}).to_string()).unwrap();
+            pc.put((RemoteDesktop, None), Some(0));
+            let work = pc.work();
+            work.make(&[ChildSessions]).unwrap();
+            work.undo_once_off(true).unwrap();
+            assert!(work.put_back().is_err());
+            assert_eq!(pc.at(RemoteDesktop), Some(expected));
+            assert_eq!(work.firewall_unknown(), expected == 0);
+            assert_eq!(pc.at(ChildSessions), Some(0));
+            let left: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            assert_eq!(left["changes"], json!([newer]));
+        }
     }
 
     #[test]

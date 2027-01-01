@@ -19,7 +19,6 @@ fn work(policy: &WorkstationProvisioning) -> Work<'_> {
         ready: false,
         open: false,
         game: false,
-        signed_in: false,
         refusal: None,
         without: Missing::default(),
         programs: vec![],
@@ -43,15 +42,14 @@ fn a_pc_with_nothing_in_the_way_has_an_empty_list() {
     assert_eq!(list(on_windows(&prepared()), &work(&policy)), []);
 }
 
-/// Each of them used to cost a round of its own, and the sign-out one more.
+/// Each of them used to cost a round of its own.
 #[test]
-fn one_look_names_everything_and_one_sign_out_at_the_end_is_enough() {
+fn one_look_names_everything() {
     let policy = on();
     let mut d = prepared();
     d.children = Some(false);
     d.listener = Some(false);
     d.listener_step = Some(RefusalStep::RemoteDesktopOff);
-    d.sign_in = "pin";
     d.clipboard = ClipboardPreflight::BothEnabled;
     d.encoder = Some("");
     steams_speakers_play(&mut d);
@@ -60,6 +58,7 @@ fn one_look_names_everything_and_one_sign_out_at_the_end_is_enough() {
         &Work {
             folders: vec!["Plans".into()],
             programs: vec!["Editor".into()],
+            refusal: Some(("game_left", "Still open.".into())),
             ..work(&policy)
         },
     );
@@ -70,7 +69,7 @@ fn one_look_names_everything_and_one_sign_out_at_the_end_is_enough() {
             "!remote_desktop_off",
             "!clipboard",
             "!encoder",
-            "!sign_in_again",
+            "!game_left",
             "sound",
             "programs",
             "folders"
@@ -120,13 +119,13 @@ fn one_yes_changes_exactly_what_the_list_names() {
         );
         let press = one_press(&all).unwrap();
         assert_eq!(press["id"], "change_windows");
-        assert_eq!(press["requires_sign_out"], false);
+        assert!(press.get("requires_sign_out").is_none());
         let named: Vec<_> = [RemoteDesktop].into_iter().chain(switches).collect();
         assert_eq!(press["changes"], json!(named));
     }
     d.children = Some(false);
     let press = one_press(&list(on_windows(&d), &work(&policy))).unwrap();
-    assert_eq!(press["requires_sign_out"], true);
+    assert!(press.get("requires_sign_out").is_none());
     // A PC that can't open Work is not changed for it.
     d.edition = Some(Edition::Home);
     let all = list(on_windows(&d), &work(&policy));
@@ -241,42 +240,19 @@ fn sound_that_is_fine_or_just_changing_is_no_obstacle() {
     assert_eq!(list(on_windows(&d), &work(&silent)), []);
 }
 
-/// RL#332: a PIN, and somebody who signed in with a password and only unlocked with the PIN.
+/// Only an actual refusal can speak for this sign-in.
 #[test]
-fn a_pin_is_named_before_the_first_try_and_never_once_work_has_opened() {
+fn the_live_sign_in_is_never_guessed_from_a_pin() {
     let policy = on();
-    let mut d = prepared();
-    for how in ["pin", "face", "fingerprint"] {
-        d.sign_in = how;
-        assert_eq!(
-            ids(&list(on_windows(&d), &work(&policy))),
-            ["!sign_in_again"]
-        );
+    let d = prepared();
+    for reason in ["check", "programs"] {
+        let refused = Work {
+            refusal: Some((reason, "What the check said.".into())),
+            ..work(&policy)
+        };
+        assert_eq!(ids(&list(on_windows(&d), &refused)), [format!("!{reason}")]);
     }
-    let refused = |id| Work {
-        refusal: Some((id, "What the check said.".into())),
-        ..work(&policy)
-    };
-    // The refused sign-in and the PIN are one thing.
-    assert_eq!(
-        ids(&list(on_windows(&d), &refused("sign_in_again"))),
-        ["!sign_in_again"]
-    );
-    // This check got further than the sign-in, and these two gave up before it.
-    let past = Work {
-        signed_in: true,
-        ..refused("check")
-    };
-    assert_eq!(ids(&list(on_windows(&d), &past)), ["!check"]);
-    for before in ["check", "programs"] {
-        let seen = ids(&list(on_windows(&d), &refused(before)));
-        assert_eq!(seen, [format!("!{before}"), "!sign_in_again".into()]);
-    }
-    let ready = Work {
-        ready: true,
-        ..work(&policy)
-    };
-    assert_eq!(list(on_windows(&d), &ready), []);
+    assert!(list(on_windows(&d), &work(&policy)).is_empty());
 }
 
 /// RL#332 and #335: a program for several people at once had taken over Remote Desktop.
@@ -356,8 +332,7 @@ fn what_stops_the_next_start_shows_although_the_check_passed() {
     };
     let seen = |change: fn(&mut Discovery), work: Work| {
         let mut d = prepared();
-        // Neither says anything about a PC on which Work opened.
-        d.sign_in = "pin";
+        // It says nothing about a PC on which Work opened.
         d.encoder = Some("");
         change(&mut d);
         ids(&list(on_windows(&d), &work))
@@ -381,7 +356,6 @@ fn what_stops_the_next_start_shows_although_the_check_passed() {
     assert!(seen(busy, game).is_empty());
     let left = Work {
         refusal: Some(("game_left", "Still open.".into())),
-        signed_in: true,
         ..work(&policy)
     };
     assert_eq!(seen(busy, left), ["!encoder", "!game_left"]);
@@ -395,7 +369,6 @@ fn a_pc_or_a_copy_that_cant_open_work_shows_only_that() {
     d.children = Some(false);
     d.clipboard = ClipboardPreflight::BothEnabled;
     d.listener = Some(false);
-    d.sign_in = "pin";
     steams_speakers_play(&mut d);
     let only = |d: &Discovery| {
         let all = list(on_windows(d), &work(&policy));

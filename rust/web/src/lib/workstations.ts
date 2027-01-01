@@ -13,7 +13,6 @@ export interface WorkstationRepairAction {
   summary: string;
   requires_elevation?: boolean;
   requires_restart?: boolean;
-  requires_sign_out?: boolean;
   automated?: boolean;
   /** The speakers this repair switches to. The host refuses it for any others. */
   speakers?: string;
@@ -300,8 +299,7 @@ export type WorkstationSetupState =
   | 'repairing'
   | 'ready'
   | 'blocked'
-  | 'needs_restart'
-  | 'needs_sign_out';
+  | 'needs_restart';
 
 export type WorkstationPresentationDefault = 'apps' | 'desktop';
 
@@ -462,7 +460,6 @@ export interface WorkstationActionReply {
   status?: WorkstationStatus;
   access?: WorkstationAccess;
   message?: string;
-  requires_sign_out?: boolean;
   requires_restart?: boolean;
 }
 
@@ -888,7 +885,6 @@ const VALID_SETUP_STATES = new Set<string>([
   'ready',
   'blocked',
   'needs_restart',
-  'needs_sign_out',
 ]);
 const VALID_PRESENTATION_DEFAULTS = new Set<string>(['apps', 'desktop']);
 
@@ -1478,7 +1474,6 @@ function normalizeRepairAction(entry: unknown): WorkstationRepairAction | undefi
     summary: hostText(entry.summary) ?? '',
     requires_elevation: entry.requires_elevation === true,
     requires_restart: entry.requires_restart === true,
-    ...(entry.requires_sign_out === true ? { requires_sign_out: true } : {}),
     ...(typeof entry.automated === 'boolean' ? { automated: entry.automated } : {}),
     ...(typeof entry.speakers === 'string' ? { speakers: entry.speakers } : {}),
     ...(Array.isArray(entry.changes) ? { changes: windowsSwitches(entry.changes) } : {}),
@@ -2382,7 +2377,6 @@ export function isOptionalWorkstationCheck(
 export function repairNeeds(repair: WorkstationRepairAction): string {
   const needs = [
     repair.requires_elevation && 'administrator confirmation',
-    repair.requires_sign_out && 'signing out of Windows',
     repair.requires_restart && 'a Windows restart',
   ].filter((need): need is string => Boolean(need));
   const listed = needs.length ? `Needs ${joinNames(needs)}.` : '';
@@ -2441,8 +2435,6 @@ export function setupStateLabel(state?: WorkstationSetupState): string {
       return 'Starting Work';
     case 'repairing':
       return 'Applying repair';
-    case 'needs_sign_out':
-      return 'Sign out required';
     case 'needs_restart':
       return 'Restart required';
     case 'blocked':
@@ -2461,7 +2453,6 @@ export function setupStatePill(state?: WorkstationSetupState): 'ready' | 'warnin
     case 'checking':
     case 'starting':
     case 'repairing':
-    case 'needs_sign_out':
     case 'needs_restart':
       return 'warning';
     case 'blocked':
@@ -2993,9 +2984,8 @@ function normalizeIsolatedGame(raw: unknown): IsolatedGame | undefined {
 
 function normalizeActionReply(record: unknown): WorkstationActionReply {
   if (!isRecord(record)) return {};
-  const extras: Pick<WorkstationActionReply, 'message' | 'requires_sign_out' | 'requires_restart'> = {
+  const extras: Pick<WorkstationActionReply, 'message' | 'requires_restart'> = {
     ...(typeof record.message === 'string' && record.message.trim() ? { message: neutral(record.message.trim()) } : {}),
-    ...(record.requires_sign_out === true ? { requires_sign_out: true } : {}),
     ...(record.requires_restart === true ? { requires_restart: true } : {}),
   };
   if ('status' in record && isRecord(record.status)) {

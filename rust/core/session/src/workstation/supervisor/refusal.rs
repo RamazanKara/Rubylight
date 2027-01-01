@@ -259,7 +259,7 @@ impl RefusalReason {
                 "The Windows Remote Desktop control could not start or stay active in the background. Check the local Remote Desktop components and retry from the unlocked PC."
             }
             Self::OwnerSignIn => {
-                "Windows could not sign in to the child session. This can happen if you signed in to Windows with a PIN, face or fingerprint, or if child sessions were enabled after you signed in. Save your work, sign out of Windows and sign in again with your password."
+                "Windows did not sign in to its second session by itself. Restart this PC once, then try again."
             }
             Self::OwnerIdentity => {
                 "Remote Desktop connected, but Windows could not verify a new child session for the current sign-in. Check for an existing child session before retrying."
@@ -277,7 +277,7 @@ impl RefusalReason {
                 "The private Remote Desktop security key channel could not start. Check the Rubylight installation and Windows policies for Remote Desktop plug-ins."
             }
             Self::ChildDesktop => {
-                "Windows could not verify the isolated child desktop after sign-in. If you recently enabled child sessions, save your work, sign out of Windows, and sign back in before retrying."
+                "Windows could not verify the isolated child desktop after sign-in. Check again. If that does not help, restart the PC."
             }
             Self::ClipboardHistory => {
                 "Windows Clipboard history is turned on for the signed-in account. Turn off Clipboard history and sync (or use Repair), then try again."

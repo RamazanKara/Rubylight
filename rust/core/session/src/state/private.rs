@@ -49,6 +49,17 @@ fn same(a: &OsStr, b: &OsStr) -> bool {
 
 /// Whether `path` is `folder` or in it, once each `..` in it is followed, as Windows does by name.
 fn inside(path: &Path, folder: &Path) -> bool {
+    // The target may be brand new. Compare its existing parent with the installed
+    // folder as Windows resolves it, including an administrator's junction and
+    // verbatim drive names. Never resolve a potentially linked target file.
+    inside_by_name(path, folder)
+        || path.parent().is_some_and(|parent| {
+            matches!((parent.canonicalize(), folder.canonicalize()),
+                (Ok(parent), Ok(folder)) if inside_by_name(&parent, &folder))
+        })
+}
+
+fn inside_by_name(path: &Path, folder: &Path) -> bool {
     let mut parts = Vec::new();
     for part in path.components() {
         if part == Component::ParentDir {
@@ -78,7 +89,11 @@ fn applies(path: &Path, installed: &Path) -> bool {
 
 /// Creates `new`, the file that takes the place of `target` once it is written.
 pub(crate) fn create_for(new: &Path, target: &Path) -> std::io::Result<File> {
-    if applies(target, &paths::data_root()) {
+    create_for_in(new, target, &paths::data_root())
+}
+
+fn create_for_in(new: &Path, target: &Path, installed: &Path) -> std::io::Result<File> {
+    if applies(target, installed) {
         // SYSTEM takes instructions from this file. Never fall back to inherited access.
         if target.file_name() == Some(OsStr::new(crate::workstation::windows_changes::NOTE)) {
             return create_restricted(new);
@@ -312,6 +327,37 @@ mod tests {
         for account in ["(A;;FA;;;SY)", "(A;;FA;;;BA)"] {
             assert!(list.contains(account), "{list}");
         }
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn the_private_note_keeps_its_acl_through_a_junction_and_verbatim_name() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("real");
+        let alias = temp.path().join("installed");
+        let profile = root.join("config");
+        std::fs::create_dir_all(&profile)?;
+        let result = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(&alias)
+            .arg(&root)
+            .output()?;
+        assert!(result.status.success(), "{result:?}");
+        let target = profile
+            .canonicalize()?
+            .join(crate::workstation::windows_changes::NOTE);
+        for (i, installed) in [&root, &alias].into_iter().enumerate() {
+            assert!(applies(&target, installed));
+            let new = profile.join(format!("write-{i}.tmp"));
+            drop(create_for_in(&new, &target, installed)?);
+            assert_restricted(&new)?;
+        }
+        assert!(!applies(
+            &temp.path().join(crate::workstation::windows_changes::NOTE),
+            &alias
+        ));
+        std::fs::remove_dir(&alias)?;
         Ok(())
     }
 

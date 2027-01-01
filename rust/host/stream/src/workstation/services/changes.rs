@@ -113,8 +113,31 @@ fn noted(h: &Shared) -> io::Result<Option<Changes<ThisPc>>> {
     Ok(None)
 }
 
+fn writing(h: &Shared) -> std::sync::RwLockWriteGuard<'_, ()> {
+    // The lock protects no in-memory state. Each attempt reopens and validates the file.
+    h.work_setup
+        .windows_note
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// The switches that Rubylight changed for Work, and puts back when it is turned off.
 pub fn changed_in_windows(h: &Shared) -> io::Result<Vec<Switch>> {
+    use std::sync::TryLockError;
+    // Give the last rename or deletion a chance to finish. A slow Windows
+    // operation can outlast this request. Then the next status poll takes over.
+    let mut retries = 4;
+    let _reading = loop {
+        match h.work_setup.windows_note.try_read() {
+            Ok(guard) => break guard,
+            Err(TryLockError::WouldBlock) if retries > 0 => {
+                retries -= 1;
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(TryLockError::WouldBlock) => return Err(io::ErrorKind::WouldBlock.into()),
+            Err(TryLockError::Poisoned(error)) => break error.into_inner(),
+        }
+    };
     match noted(h)? {
         Some(noted) => noted.made(),
         None => Ok(vec![]),
@@ -122,7 +145,7 @@ pub fn changed_in_windows(h: &Shared) -> io::Result<Vec<Switch>> {
 }
 
 const FIREWALL_UNKNOWN: &str =
-    "Rubylight could not check the firewall. It put Remote Desktop back as it was.";
+    "Rubylight left Remote Desktop on because it couldn’t check the firewall.";
 
 /// For the uninstaller, once the host has ended. Never infer ownership of a session from a journal.
 #[cfg(windows)]
@@ -160,6 +183,7 @@ pub(super) fn make(h: &Shared, switches: &[Switch]) -> std::result::Result<(), &
     }
     #[cfg(any(windows, test))]
     check_windows(h)?;
+    let _writing = writing(h);
     let Some(noted) = noted(h).map_err(note_error)? else {
         return Err("Work requires a verified Windows Pro, Education, or Enterprise edition.");
     };
@@ -178,30 +202,28 @@ pub(super) fn make(h: &Shared, switches: &[Switch]) -> std::result::Result<(), &
         if changed.contains(&Switch::RemoteDesktop) {
             h.warnings.clear("work_firewall");
         }
-        // Windows passes a sign-in on only if it allowed this before.
-        if changed.contains(&Switch::ChildSessions) {
-            h.work_setup.sign_out.store(true, Ordering::Release);
-        }
     }
     Ok(())
 }
 
-/// Before `policy` is saved over `existing`, and with `saved: false` if that failed.
+/// Mark the transition to off before saving, and retract the mark if the save fails.
+/// Turning on must leave a pending restore alone until the new policy is on disk.
 pub(super) fn before_saving(
     h: &Shared,
     existing: Option<&WorkstationProvisioning>,
     policy: &WorkstationProvisioning,
-    saved: bool,
+    saving: bool,
 ) -> std::result::Result<(), &'static str> {
-    let was_on = existing.is_some_and(|existing| existing.enabled);
-    // A draft of a setup that was never on changes nothing here.
-    if !was_on && !policy.enabled {
-        return Ok(());
+    if !policy.enabled && existing.is_some_and(|p| p.enabled) {
+        mark_for_restore(h, saving)?;
     }
+    Ok(())
+}
+
+pub(super) fn mark_for_restore(h: &Shared, undo: bool) -> std::result::Result<(), &'static str> {
+    let _writing = writing(h);
     if let Some(noted) = noted(h).map_err(note_error)? {
-        noted
-            .undo_once_off(saved && !policy.enabled)
-            .map_err(note_error)?;
+        noted.undo_once_off(undo).map_err(note_error)?;
     }
     Ok(())
 }
@@ -209,6 +231,7 @@ pub(super) fn before_saving(
 /// Once when the host starts, before its first check.
 pub(super) fn recover(h: &Shared) {
     let on = provisioning(h).map_or(true, |policy| policy.enabled);
+    let _writing = writing(h);
     if let Err(error) = noted(h).and_then(|note| note.map(|n| n.recover(on)).transpose()) {
         tracing::warn!(%error, "what Work changed in Windows could not be looked at yet");
     }
@@ -246,6 +269,7 @@ pub(super) fn put_back(h: &Shared, check: u64) {
 
 /// Whether nothing is left to do.
 fn put_back_now(h: &Shared) -> bool {
+    let _writing = writing(h);
     let noted = match noted(h) {
         Ok(Some(noted)) => noted,
         Ok(None) => return true,
@@ -260,12 +284,6 @@ fn put_back_now(h: &Shared) -> bool {
     });
     if noted.firewall_unknown() {
         h.warnings.set("work_firewall", FIREWALL_UNKNOWN);
-    }
-    if noted
-        .made()
-        .is_ok_and(|made| !made.contains(&Switch::ChildSessions))
-    {
-        h.work_setup.sign_out.store(false, Ordering::Release);
     }
     over
 }
@@ -339,6 +357,61 @@ mod tests {
         );
         start(&f.host, Ipv4Addr::LOCALHOST.into(), Arc::new(NoBrowser));
         assert!(STARTING.take().is_none());
+    }
+
+    #[test]
+    fn status_during_restore_waits_for_the_note_instead_of_reporting_damage() {
+        use crate::state::test_support::Fixture;
+        thread_local! {
+            static DURING_RESTORE: std::cell::RefCell<Option<Shared>> = const { std::cell::RefCell::new(None) };
+        }
+        let f = Fixture::load(std::fs::canonicalize(Fixture::profile()).unwrap());
+        let h = &f.host;
+        assert!(
+            h.work_setup
+                .windows
+                .set(|| {
+                    if let Some(host) = DURING_RESTORE.take() {
+                        assert_eq!(
+                            changed_in_windows(&host).unwrap_err().kind(),
+                            io::ErrorKind::WouldBlock
+                        );
+                    }
+                    Box::new(Pretend)
+                })
+                .is_ok()
+        );
+        make(h, &[Switch::RemoteDesktop]).unwrap();
+        noted(h).unwrap().unwrap().undo_once_off(true).unwrap();
+        DURING_RESTORE.set(Some(h.clone()));
+        assert!(put_back_now(h));
+        assert!(DURING_RESTORE.take().is_none());
+        assert!(changed_in_windows(h).unwrap().is_empty());
+    }
+
+    #[test]
+    fn interrupted_or_failed_turn_on_keeps_the_pending_restore() {
+        use crate::state::test_support::Fixture;
+        for failed in [false, true] {
+            let f = Fixture::load(std::fs::canonicalize(Fixture::profile()).unwrap());
+            let h = &f.host;
+            assert!(h.work_setup.windows.set(|| Box::new(Pretend)).is_ok());
+            let off = WorkstationProvisioning::default();
+            let on = WorkstationProvisioning {
+                enabled: true,
+                ..Default::default()
+            };
+            let note = noted(h).unwrap().unwrap();
+            make(h, &[Switch::RemoteDesktop]).unwrap();
+            note.undo_once_off(true).unwrap();
+            before_saving(h, Some(&off), &on, true).unwrap();
+            if failed {
+                before_saving(h, Some(&off), &on, false).unwrap();
+            }
+            note.recover(false).unwrap();
+            assert!(note.put_back().unwrap());
+            assert!(note.made().unwrap().is_empty());
+        }
     }
 
     #[test]
@@ -426,10 +499,9 @@ mod tests {
             Switch::ClipboardSync,
         ];
         make(&first.host, &all).unwrap();
-        assert!(first.host.work_setup.sign_out.load(Ordering::Acquire));
         let for_work = now();
         assert_ne!(for_work, before);
-        // A draft while Work is still off, and the restart after the sign-out.
+        // A draft while Work is still off, and a restart.
         let mut policy = WorkstationProvisioning::default();
         configure(&first.host, Some(policy.clone()), None, None).unwrap();
         settled(&first.host);

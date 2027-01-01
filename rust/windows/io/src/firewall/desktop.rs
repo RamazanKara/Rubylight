@@ -32,6 +32,7 @@ fn policy_rules() -> Result<bool> {
 struct Desktop {
     allowed: i32,
     blocked: i32,
+    partial_blocks: i32,
 }
 
 impl Desktop {
@@ -58,10 +59,8 @@ impl Desktop {
             ensure!(expand_env_path(app).eq_ignore_ascii_case(&svchost.to_string_lossy()));
         }
         let ports = rule.local_ports.unwrap_or_default();
-        if wildcard_field(ports) {
-            // A service-wide exception is not evidence that the listener is closed.
-            ensure!(!rule.for_others && wildcard_field(app));
-        } else {
+        let service_wide = wildcard_field(ports) && (rule.for_others || !wildcard_field(app));
+        if !wildcard_field(ports) {
             // Windows also has symbolic ports. Don't guess their meaning.
             for entry in ports.split(',') {
                 let (lo, hi) = entry.split_once('-').unwrap_or((entry, entry));
@@ -71,9 +70,12 @@ impl Desktop {
                 return Ok(());
             }
         }
-        ensure!(networks & active != 0 && !rule.limited);
         match rule.action {
-            NET_FW_ACTION_ALLOW => self.allowed |= networks,
+            NET_FW_ACTION_ALLOW => {
+                ensure!(networks & active != 0 && !rule.limited && !service_wide);
+                self.allowed |= networks;
+            }
+            NET_FW_ACTION_BLOCK if rule.limited || service_wide => self.partial_blocks |= networks,
             NET_FW_ACTION_BLOCK => self.blocked |= networks,
             _ => anyhow::bail!("unrecognised firewall action"),
         }
@@ -82,6 +84,8 @@ impl Desktop {
 
     fn reachable(&self, active: i32) -> Result<bool> {
         let open = self.allowed & !self.blocked;
+        // A narrow block matters only where something might otherwise let RDP in.
+        ensure!(open & self.partial_blocks == 0);
         // A block might cover just the active part of a wider exception.
         ensure!(open == 0 || open & active != 0);
         Ok(open != 0)
@@ -95,7 +99,7 @@ impl Desktop {
 unsafe fn no_adapters(mut interfaces: VARIANT) -> Result<bool> {
     // SAFETY: the caller passes a live value and this function clears it once.
     unsafe {
-        let empty = interfaces.Anonymous.Anonymous.vt == VT_EMPTY;
+        let empty = matches!(interfaces.Anonymous.Anonymous.vt, VT_EMPTY | VT_NULL);
         VariantClear(&mut interfaces)?;
         Ok(empty)
     }
@@ -110,50 +114,99 @@ impl RuleSummary<'_> {
     }
 }
 
-/// A disabled or open profile can become active on the next network. Only
-/// profiles that block all inbound traffic can safely be omitted from the rule scan.
+/// Package rules do not apply to svchost. Windows can also expose a packaged
+/// app rule with no package ID but an owner. Without local user conditions the
+/// owner alone restricts the traffic (INetFwRule3::get_LocalUserOwner).
+fn unrelated_app(
+    packaged: bool,
+    owner: &str,
+    user_conditions: bool,
+    network_service: bool,
+) -> bool {
+    packaged
+        || (network_service && !user_conditions && !wildcard_field(owner) && owner != "S-1-5-20")
+}
+
+#[derive(Default)]
+struct Profiles {
+    scan: i32,
+    default_allow: i32,
+    off: bool,
+}
+
 fn rule_profiles(
     active: i32,
     mut read: impl FnMut(NET_FW_PROFILE_TYPE2) -> Result<(bool, NET_FW_ACTION, bool)>,
-) -> Result<i32> {
+) -> Result<Profiles> {
     ensure!(active != 0);
-    let mut profiles = 0;
+    let mut profiles = Profiles::default();
     for profile in [
         NET_FW_PROFILE2_DOMAIN,
         NET_FW_PROFILE2_PRIVATE,
         NET_FW_PROFILE2_PUBLIC,
     ] {
         let (enabled, default, block_all) = read(profile)?;
-        ensure!(enabled && default == NET_FW_ACTION_BLOCK);
-        if !block_all {
-            profiles |= profile.0;
+        let here = active & profile.0 != 0;
+        if !enabled {
+            profiles.off |= here;
+            // No rule can close this network. If only inactive networks are
+            // left open after all blocks, reachable() must still say unknown.
+            profiles.default_allow |= profile.0;
+        } else if !block_all {
+            profiles.scan |= profile.0;
+            if default == NET_FW_ACTION_ALLOW {
+                profiles.default_allow |= profile.0;
+            } else {
+                ensure!(default == NET_FW_ACTION_BLOCK);
+            }
         }
     }
+    ensure!(profiles.default_allow == 0 || profiles.default_allow & active != 0);
     Ok(profiles)
+}
+
+fn known_policy(state: NET_FW_MODIFY_STATE) -> bool {
+    matches!(
+        state,
+        NET_FW_MODIFY_STATE_OK | NET_FW_MODIFY_STATE_INBOUND_BLOCKED
+    )
 }
 
 impl Policy {
     pub(super) fn remote_desktop_reachable(&self) -> Result<bool> {
         // SAFETY: COM is initialised for the lifetime of the policy, products and rules.
         unsafe {
-            ensure!(self.policy.LocalPolicyModifyState()? == NET_FW_MODIFY_STATE_OK);
+            ensure!(known_policy(self.policy.LocalPolicyModifyState()?));
             ensure!(!policy_rules()?);
             let products: INetFwProducts =
                 CoCreateInstance(&NetFwProducts, None, CLSCTX_INPROC_SERVER)?;
             ensure!(products.Count()? == 0);
             let active = self.policy.CurrentProfileTypes()?;
             let profiles = rule_profiles(active, |profile| {
+                let enabled = self.policy.get_FirewallEnabled(profile)?.as_bool();
+                ensure!(!enabled || no_adapters(self.policy.get_ExcludedInterfaces(profile)?)?);
                 Ok((
-                    self.policy.get_FirewallEnabled(profile)?.as_bool()
-                        && no_adapters(self.policy.get_ExcludedInterfaces(profile)?)?,
+                    enabled,
                     self.policy.get_DefaultInboundAction(profile)?,
                     self.policy.get_BlockAllInboundTraffic(profile)?.as_bool(),
                 ))
             })?;
 
-            // Read only relevant fields. Unlike a best-effort list of host rules, no failed
-            // getter, cast or partial enumeration may produce a negative answer here.
-            let mut desktop = Desktop::default();
+            if profiles.off {
+                return Ok(true);
+            }
+            // Default allow still yields to an explicit block on the same network.
+            let mut desktop = Desktop {
+                allowed: profiles.default_allow,
+                ..Default::default()
+            };
+            let account = crate::steam::registry_string(
+                HKEY_LOCAL_MACHINE,
+                r"SYSTEM\CurrentControlSet\Services\TermService",
+                "ObjectName",
+            )
+            .ok_or_else(|| anyhow!("could not read the Remote Desktop service account"))?;
+            let network_service = account.eq_ignore_ascii_case(r"NT AUTHORITY\NetworkService");
             self.each_rule(|rule| {
                 let enabled = rule.Enabled()?.as_bool();
                 let direction = rule.Direction()?;
@@ -166,7 +219,8 @@ impl Policy {
                     return Ok(());
                 }
                 let service = rule.ServiceName()?.to_string();
-                if !wildcard_field(&service) && !service.eq_ignore_ascii_case("TermService") {
+                let service_specific = !wildcard_field(&service);
+                if service_specific && !service.eq_ignore_ascii_case("TermService") {
                     return Ok(());
                 }
                 let app = rule.ApplicationName()?.to_string();
@@ -176,7 +230,15 @@ impl Policy {
                     String::new()
                 };
                 let extra: INetFwRule3 = rule.cast()?;
-                let limited = !no_adapters(rule.Interfaces()?)?
+                let packaged = !wildcard_field(&extra.LocalAppPackageId()?.to_string());
+                let owner = extra.LocalUserOwner()?.to_string();
+                let users = !wildcard_field(&extra.LocalUserAuthorizedList()?.to_string());
+                if unrelated_app(packaged, &owner, users, network_service) {
+                    return Ok(());
+                }
+                let limited = users
+                    || !wildcard_field(&owner)
+                    || !no_adapters(rule.Interfaces()?)?
                     || extra.SecureFlags()? != 0
                     || !wildcard_field(&rule.LocalAddresses()?.to_string())
                     || !wildcard_field(&rule.RemoteAddresses()?.to_string())
@@ -186,9 +248,6 @@ impl Policy {
                         .InterfaceTypes()?
                         .to_string()
                         .eq_ignore_ascii_case("All")
-                    || !wildcard_field(&extra.LocalAppPackageId()?.to_string())
-                    || !wildcard_field(&extra.LocalUserOwner()?.to_string())
-                    || !wildcard_field(&extra.LocalUserAuthorizedList()?.to_string())
                     || !wildcard_field(&extra.RemoteUserAuthorizedList()?.to_string())
                     || !wildcard_field(&extra.RemoteMachineAuthorizedList()?.to_string());
                 let summary = RuleSummary {
@@ -200,10 +259,10 @@ impl Policy {
                     profiles: rule.Profiles()?,
                     app_name: Some(&app),
                     local_ports: Some(&ports),
-                    for_others: !service.is_empty(),
+                    for_others: service_specific,
                     ..Default::default()
                 };
-                desktop.record(&summary, profiles, active)
+                desktop.record(&summary, profiles.scan, active)
             })?;
             desktop.reachable(active)
         }
@@ -211,7 +270,7 @@ impl Policy {
 }
 
 #[cfg(test)]
-mod tests {
+mod masks {
     use super::*;
 
     #[test]
@@ -319,8 +378,11 @@ mod tests {
         }
         let all = rule_profiles(private, |_| Ok(closed)).unwrap();
         assert_eq!(
-            all,
+            all.scan,
             private | NET_FW_PROFILE2_PUBLIC.0 | NET_FW_PROFILE2_DOMAIN.0
         );
     }
 }
+
+#[cfg(test)]
+mod tests;

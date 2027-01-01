@@ -125,6 +125,8 @@ class Reading(unittest.TestCase):
             du.allowed('O:BAG:SY')
         private = (pathlib.Path(du.__file__).parents[2] / 'rust/core/session/src/private_files.rs').read_text(encoding='utf-8')
         lists = [re.search(rf'const {name}: [^=]+= \[([^\]]+)\]', private)[1] for name in ('FILES', 'FOLDERS')]
+        self.assertIn('work-windows-changes.json', du.PRIVATE)
+        self.assertIn('workstation-accounts.json', du.PRIVATE)
         self.assertEqual(tuple(re.findall(r'"([^"]+)"', ' '.join(lists))), du.PRIVATE)
 
 

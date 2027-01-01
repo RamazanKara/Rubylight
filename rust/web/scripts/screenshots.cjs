@@ -372,7 +372,7 @@ if (work) {
       done ? { id: 'provider', state: 'pass', title: 'Child sessions', detail: 'Enabled.' }
         : { id: 'provider', state: 'blocked', title: 'Child sessions', detail: 'Windows child sessions are disabled.',
           repair: { id: 'enable_child_sessions', label: 'Enable child sessions', summary: 'Enables native Windows child-session support.',
-            requires_elevation: true, requires_sign_out: true, automated: true } },
+            requires_elevation: true, automated: true } },
       { id: 'rdp', state: 'pass', title: 'Loopback RDP', detail: 'Local TermService listener passed checks.' },
       { id: 'encoder', state: 'pass', title: 'Hardware encoder', detail: 'AMD AMF passed the host codec probe.' },
       { id: 'playback', state: done ? 'pass' : 'pending', title: 'Audio routes', detail: 'Dedicated virtual output ready for verification.' },
@@ -398,19 +398,16 @@ if (work) {
     // The host's own sentences (rust/host/web/src/web/workstations/obstacles.rs).
     const press = (id, label, summary, more) => ({ label, repair: { id, label, summary, automated: true, ...more } });
     const windows = (...changes) => press('change_windows', 'Let Rubylight change this',
-      'If you turn Work off, Rubylight puts all of this back.', { requires_sign_out: changes.includes('child_sessions'), changes }).repair;
+      'If you turn Work off, Rubylight puts all of this back.', { changes }).repair;
     const change = (label, ...changes) => ({ label, repair: windows(...changes) });
     const blocks = [
       { id: 'child_sessions_off', detail: 'Windows doesn’t allow a second session beside yours yet.',
-        action: change('Rubylight allows it. Windows then needs one new sign-in with your password.', 'child_sessions') },
+        action: change('Enable Windows child sessions', 'child_sessions') },
       { id: 'remote_desktop_off', detail: 'Remote Desktop is switched off in Windows, and Work runs on it.',
         action: change('Rubylight switches it on. The Windows firewall stays as it is, so other PCs still can’t connect.', 'remote_desktop') },
       { id: 'clipboard',
         detail: 'Windows keeps a history of what you copy or sends it to your other devices, and what is copied in Work could go along.',
         action: change('Rubylight switches the clipboard history and the clipboard sync off.', 'clipboard_history', 'clipboard_sync') },
-      { id: 'sign_in_again',
-        detail: 'You last used a PIN, your face or a fingerprint at this PC, and Windows can pass only a password on to Work.',
-        action: { label: 'Save your work, sign out of Windows and sign in again with your password.' } },
     ].map(one => ({ ...one, blocks: true }));
     const extras = [
       { id: 'sound', detail: 'Windows plays through the virtual speakers that Work needs, so Work has no sound.',

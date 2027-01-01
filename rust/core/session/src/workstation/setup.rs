@@ -419,8 +419,6 @@ pub struct SetupRepairAction {
     #[serde(default)]
     pub requires_elevation: bool,
     #[serde(default)]
-    pub requires_sign_out: bool,
-    #[serde(default)]
     pub automated: bool,
 }
 
@@ -433,7 +431,6 @@ impl SetupRepairAction {
                 title: "Retry Work cleanup".into(),
                 detail: "Close any remaining isolated helper session and verify cleanup before admitting new attachments.".into(),
                 requires_elevation: false,
-                requires_sign_out: false,
                 automated: true,
             },
             SetupRepairKind::EnableChildSessions => Self {
@@ -441,7 +438,6 @@ impl SetupRepairAction {
                 title: "Enable Windows child sessions".into(),
                 detail: "Enable native Windows child-session support so Work runs in an isolated session beside the local desktop.".into(),
                 requires_elevation: true,
-                requires_sign_out: false,
                 automated: true,
             },
             SetupRepairKind::VerifyRdpListener => Self {
@@ -449,7 +445,6 @@ impl SetupRepairAction {
                 title: "Verify Remote Desktop Services".into(),
                 detail: "Ensure the local Remote Desktop Services (TermService) dependency required by child sessions is running.".into(),
                 requires_elevation: true,
-                requires_sign_out: false,
                 automated: true,
             },
             SetupRepairKind::ConfigureVirtualAudio => Self {
@@ -457,7 +452,6 @@ impl SetupRepairAction {
                 title: "Configure isolated virtual audio".into(),
                 detail: "Use separate virtual speakers and a microphone to keep Work audio off the PC’s speakers.".into(),
                 requires_elevation: true,
-                requires_sign_out: false,
                 automated: true,
             },
             SetupRepairKind::RestorePcSpeakers => Self {
@@ -466,7 +460,6 @@ impl SetupRepairAction {
                 // The page names the speakers.
                 detail: "Use the PC’s speakers again".into(),
                 requires_elevation: false,
-                requires_sign_out: false,
                 automated: true,
             },
             SetupRepairKind::AddVirtualSpeakers => Self {
@@ -474,7 +467,6 @@ impl SetupRepairAction {
                 title: "Add the virtual speakers".into(),
                 detail: "Rubylight adds the virtual speakers that come with Steam. Windows keeps playing through the speakers it uses now.".into(),
                 requires_elevation: false,
-                requires_sign_out: false,
                 automated: true,
             },
             SetupRepairKind::ChangeWindows => Self {
@@ -482,7 +474,6 @@ impl SetupRepairAction {
                 title: "Let Rubylight change this".into(),
                 detail: "If you turn Work off, Rubylight puts all of this back.".into(),
                 requires_elevation: false,
-                requires_sign_out: false,
                 automated: true,
             },
             SetupRepairKind::DisableClipboardSync => Self {
@@ -490,7 +481,6 @@ impl SetupRepairAction {
                 title: "Disable Windows clipboard sync".into(),
                 detail: "Turn off Windows clipboard history and cloud sync to keep copied content inside the private desktop.".into(),
                 requires_elevation: false,
-                requires_sign_out: false,
                 automated: false,
             },
             SetupRepairKind::ConfigureApplications => Self {
@@ -498,7 +488,6 @@ impl SetupRepairAction {
                 title: "Approve an application".into(),
                 detail: "Choose at least one application that Work may open, then save the setup.".into(),
                 requires_elevation: false,
-                requires_sign_out: false,
                 automated: false,
             },
             SetupRepairKind::RevalidatePolicy => Self {
@@ -506,7 +495,6 @@ impl SetupRepairAction {
                 title: "Re-run isolation verification".into(),
                 detail: "Re-check session, display, input, audio, and clipboard boundaries against the saved provisioning policy.".into(),
                 requires_elevation: false,
-                requires_sign_out: false,
                 automated: true,
             },
         }

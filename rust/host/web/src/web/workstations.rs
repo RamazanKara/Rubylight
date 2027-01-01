@@ -195,8 +195,6 @@ struct Discovery {
     remote_desktop: RemoteDesktop,
     /// Another program handles Remote Desktop.
     replaced: bool,
-    /// How somebody signed in or unlocked last, as far as Windows says.
-    sign_in: &'static str,
     routes: RouteChecks,
     sound: PcSound,
     controllers: Exposure,
@@ -335,7 +333,6 @@ impl Discovery {
             listener_step: step.flatten(),
             remote_desktop,
             replaced: workstation::rdp::replacement_configured(),
-            sign_in: workstation::sign_in::last_used(),
             routes,
             sound,
             controllers,
@@ -393,7 +390,7 @@ impl Discovery {
         let (provider, reason) = match (self.children, self.child_busy, self.listener) {
             (Some(false), _, _) => (
                 Blocked,
-                "Windows child sessions are disabled. Automatic sign-in requires them to be enabled before you sign in at the PC. Keep your current Windows and firewall settings while support is being verified.",
+                "Windows doesn’t allow a second session beside yours yet.",
             ),
             (Some(true), Some(true), _) if self.own_child => {
                 (Pass, "The supervised child session is running.")
@@ -759,7 +756,6 @@ fn repair(kind: SetupRepairKind, blocker: Option<StartupBlocker>) -> Value {
         action.detail = "Work can't start with the saved setup. Check the approved applications, the shared folders and the port, then save it.".to_owned();
     }
     let summary = match kind {
-        EnableChildSessions => "Enable Windows child sessions. Save your work, sign out of Windows and sign in again with your password.".to_owned(),
         DisableClipboardSync => "Turn off clipboard history and cloud sync for the signed-in Windows account. Confirm to change both settings.".to_owned(),
         VerifyRdpListener => "Ask the PC administrator to verify Remote Desktop Services, Network Level Authentication and the local RDP listener on port 3389. Keep firewall protections in place.".to_owned(),
         ConfigureVirtualAudio => "Work plays its sound through Steam Streaming Speakers. Enable it in the Windows sound settings without making it a default device, or turn off playback. The microphone needs no virtual device.".to_owned(),
@@ -767,7 +763,6 @@ fn repair(kind: SetupRepairKind, blocker: Option<StartupBlocker>) -> Value {
     };
     json!({"id":kind,"label":action.title,"summary":summary,
         "requires_elevation":action.requires_elevation,"requires_restart":false,
-        "requires_sign_out":kind==EnableChildSessions,
         "automated":matches!(kind, RetryCleanup | EnableChildSessions | DisableClipboardSync | ChangeWindows | RestorePcSpeakers | AddVirtualSpeakers | RevalidatePolicy)})
 }
 
@@ -853,8 +848,8 @@ fn enrich(
     value["provisioning_revision"] = json!(services::provisioning_revision(h));
     let configured = services::provisioning(h);
     let (mut state, mut message) = services::setup_state(h);
-    // A new check says nothing new while one runs, or before Windows has signed out.
-    let answers = !matches!(state, "checking" | "needs_sign_out");
+    // A new check says nothing new while one runs.
+    let answers = state != "checking";
     if let Err(reason) = configured.as_ref() {
         state = "blocked";
         message = (*reason).into();
@@ -928,7 +923,6 @@ fn enrich(
         unreadable
             .or_else(|| Some(services::readiness(&h.directory)))
             .and_then(services::named)
-            .or_else(|| services::waits_for_sign_out(h).then_some("sign_in_again"))
     };
     use services::WindowsRequirement;
     if matches!(
@@ -964,7 +958,6 @@ fn enrich(
                 .background_games
                 .get()
                 .is_some_and(|games| games.busy() || games.status().is_some()),
-            signed_in: services::got_past_sign_in(h),
             refusal: refusal.map(|id| (id, message.clone())),
             without,
             programs: services::left_out(h)
@@ -981,6 +974,10 @@ fn enrich(
     value["obstacles"] = json!(list);
     match services::changed_in_windows(h) {
         Ok(made) => value["changed_in_windows"] = json!(made),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+            value["setup_state"] = json!("checking");
+            value["setup_message"] = json!("Checking the Windows session…");
+        }
         Err(error) => {
             tracing::warn!(%error, "could not read the changes Work made in Windows");
             value["setup_state"] = json!("blocked");
@@ -1515,7 +1512,6 @@ mod tests {
             listener_step: None,
             remote_desktop: RemoteDesktop::default(),
             replaced: false,
-            sign_in: "password",
             routes: RouteChecks {
                 playback: Err(PinRefusal::Unknown),
             },
@@ -1724,7 +1720,7 @@ mod tests {
         assert_eq!(d.checks()[2].state, State::Unknown);
         d.children = Some(false);
         assert_eq!(d.checks()[2].state, State::Blocked);
-        assert!(d.checks()[2].detail.contains("before you sign in"));
+        assert!(d.checks()[2].detail.contains("second session"));
         d.children = Some(true);
         d.child_busy = Some(true);
         d.listener = Some(true);
@@ -1749,7 +1745,6 @@ mod tests {
                 remote_desktop: RemoteDesktop::default(),
                 listener_step: None,
                 replaced: false,
-                sign_in: "password",
                 routes: RouteChecks { playback: Ok(()) },
                 sound: quiet_pc(),
                 controllers: Exposure::NoneVisible,
@@ -2009,7 +2004,6 @@ mod tests {
             remote_desktop: RemoteDesktop::default(),
             listener_step: None,
             replaced: false,
-            sign_in: "password",
             routes: RouteChecks { playback: Ok(()) },
             sound: quiet_pc(),
             controllers: Exposure::NoneVisible,
@@ -2082,6 +2076,24 @@ mod tests {
             );
             assert!(page["one_press"].is_null());
         }
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn enabling_child_sessions_never_predicts_a_sign_out() {
+        let f = with_setup(&one_application());
+        let d = Discovery {
+            children: Some(false),
+            ..prepared()
+        };
+        let page = setup_page(&f.host, &d, Value::Null);
+        assert!(page["one_press"].get("requires_sign_out").is_none());
+        assert!(
+            check(&page, "provider")["repair"]
+                .get("requires_sign_out")
+                .is_none()
+        );
+        assert!(!page["obstacles"].to_string().contains("sign_in_again"));
     }
 
     #[cfg(any(windows, target_os = "linux"))]
@@ -2209,25 +2221,6 @@ mod tests {
                 let offered = row["repair"]["id"].as_str();
                 assert_eq!(offered, enabled.then_some("revalidate_policy"));
             }
-        }
-    }
-
-    #[cfg(any(windows, target_os = "linux"))]
-    #[test]
-    fn no_new_check_is_offered_before_windows_has_signed_out() {
-        let f = with_setup(&WorkstationProvisioning {
-            enabled: true,
-            ..one_application()
-        });
-        services::pretend_sign_out(&f.host);
-        let d = Discovery {
-            encoder: Some(""),
-            ..prepared()
-        };
-        let page = setup_page(&f.host, &d, Value::Null);
-        assert_eq!(page["setup_state"], "needs_sign_out");
-        for row in page["checks"].as_array().unwrap() {
-            assert_eq!(row.get("repair"), None, "{row}");
         }
     }
 

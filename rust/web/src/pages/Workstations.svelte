@@ -117,11 +117,7 @@
   let repairing = $state(false);
   let liveAgent = $state<WorkstationAgentState | null | undefined>(undefined);
   let pendingRepair = $state<WorkstationRepairAction | null>(null);
-  let repairNotice = $state<{
-    message: string;
-    requiresSignOut: boolean;
-    requiresRestart: boolean;
-  } | null>(null);
+  let repairNotice = $state<string | null>(null);
 
   let pendingGrant = $state<{
     device: WorkstationDevice;
@@ -893,17 +889,11 @@
       const reply = await api.workstations.runRepair(action);
       pendingRepair = null;
       await applyActionReply(reply);
-      if (reply.requires_sign_out || reply.requires_restart) {
-        repairNotice = {
-          message:
-            reply.message ||
-            (reply.requires_sign_out
-              ? 'Save open work, sign out of Windows, and sign in again with your password to finish activating this change.'
-              : 'Restart Windows before this change takes effect.'),
-          requiresSignOut: Boolean(reply.requires_sign_out),
-          requiresRestart: Boolean(reply.requires_restart),
-        };
+      if (reply.requires_restart) {
+        repairNotice = reply.message || 'Restart Windows before this change takes effect.';
       }
+      // The page itself follows the question from here on.
+      if (action.id === 'ask_for_password') return;
       const nextState = reply.status?.setup_state ?? status?.setup_state;
       notify(
         reply.message ||
@@ -1047,12 +1037,10 @@
       <Banner
         tone="warn"
         live
-        title={repairNotice.requiresSignOut
-          ? 'Sign out and back in to finish'
-          : 'Windows restart required'}
+        title="Windows restart required"
         ondismiss={() => (repairNotice = null)}
       >
-        {repairNotice.message}
+        {repairNotice}
       </Banner>
     {/if}
 
@@ -1377,13 +1365,10 @@
 >
   {#if pendingRepair}
     <div class="confirm-body">
-      {#if pendingRepair.requires_elevation || pendingRepair.requires_sign_out || pendingRepair.requires_restart}
+      {#if pendingRepair.requires_elevation || pendingRepair.requires_restart}
         <div class="repair-impact-badges">
           {#if pendingRepair.requires_elevation}
             <Badge tone="warn">Administrator confirmation</Badge>
-          {/if}
-          {#if pendingRepair.requires_sign_out}
-            <Badge tone="warn">Windows sign-out required</Badge>
           {/if}
           {#if pendingRepair.requires_restart}
             <Badge tone="warn">Windows restart required</Badge>
@@ -1392,9 +1377,6 @@
       {/if}
       {#if pendingRepair.requires_elevation}
         <p class="confirm-note">Windows may show an administrator confirmation prompt before applying this change.</p>
-      {/if}
-      {#if pendingRepair.requires_sign_out}
-        <p class="confirm-note">After applying, save open work on this PC, sign out of Windows, and sign in again with your password, not a PIN, face or fingerprint.</p>
       {/if}
       {#if pendingRepair.requires_restart}
         <p class="confirm-note">A Windows restart is required after applying this change before it takes effect.</p>

@@ -797,12 +797,7 @@ async fn console_setup_has_a_stable_contract_before_and_after_registration() {
             for field in ["id", "label", "summary"] {
                 assert!(!repair[field].as_str().unwrap().is_empty());
             }
-            for field in [
-                "requires_elevation",
-                "requires_restart",
-                "requires_sign_out",
-                "automated",
-            ] {
+            for field in ["requires_elevation", "requires_restart", "automated"] {
                 assert!(repair[field].is_boolean());
             }
         };

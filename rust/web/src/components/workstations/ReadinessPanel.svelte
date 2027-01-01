@@ -54,7 +54,6 @@
     onsetup?: () => void;
   } = $props();
 
-  const signsOut = $derived(Boolean(obstacles?.some((one) => one.id === 'sign_in_again')));
   const inTheWay = $derived(obstacles?.filter((one) => one.blocks).length ?? 0);
 
   // Keep the host's explanation intact. Platform and sign-in restrictions
@@ -112,7 +111,6 @@
     if (setupState === 'checking') return 'Checking Work isolation…';
     if (setupState === 'starting') return 'Starting Work…';
     if (setupState === 'repairing') return 'Applying Work repair…';
-    if (setupState === 'needs_sign_out') return 'Sign out and back in to finish setup';
     if (setupState === 'needs_restart') return 'Restart Windows to finish setup';
     if (setupState === 'blocked') return 'Work setup needs attention';
     if (setupState === 'ready' || (!linuxHost && enabled)) {
@@ -125,11 +123,9 @@
   const leadBody = $derived.by(() => {
     if (stale) return 'Check again to confirm this PC’s status and saved permissions.';
     // The list says it in full.
-    if ((setupState === 'blocked' || setupState === 'needs_sign_out' || setupState === 'ready') && inTheWay) {
+    if ((setupState === 'blocked' || setupState === 'ready') && inTheWay) {
       if (inTheWay === 1) return 'One thing is in the way.';
-      return signsOut
-        ? 'Go through this list from top to bottom. One new sign-in at the end is enough for all of it.'
-        : 'Go through this list from top to bottom.';
+      return 'Go through this list from top to bottom.';
     }
     if (setupMessage) return setupMessage;
     if (setupState === 'checking') {
@@ -140,9 +136,6 @@
     }
     if (setupState === 'repairing') {
       return 'Rubylight is applying the requested Work repair and re-verifying PC readiness.';
-    }
-    if (setupState === 'needs_sign_out') {
-      return 'Save your open work, sign out of Windows and sign in again with your password, not a PIN, face or fingerprint. Then come back here.';
     }
     if (setupState === 'needs_restart') {
       return 'Applied Work changes require a Windows restart before isolated sessions can start.';

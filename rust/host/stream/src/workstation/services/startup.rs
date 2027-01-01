@@ -49,7 +49,8 @@ const PORT_TAKEN: &str =
 #[cfg(target_os = "linux")]
 const PARENT: &str = "Sign in to a graphical desktop on this PC and check Work again.";
 #[cfg(windows)]
-const PARENT: &str = "Enable Windows child sessions before signing in. Close any existing child session and sign in at the PC.";
+const PARENT: &str =
+    "Sign in to Windows at this PC, then check again. If that does not help, restart the PC.";
 #[cfg(any(windows, all(test, target_os = "linux")))]
 const LISTENER: &str = "Windows Remote Desktop must own the loopback RDP listener.";
 #[cfg(any(windows, test))]
@@ -80,7 +81,6 @@ const APPS_READY: &str =
     "Work applications are ready. The private desktop did not produce a verified picture.";
 #[cfg(windows)]
 const APPS_READY: &str = "Work applications are ready. Windows could not verify isolated full desktop capture. Check the child monitor and hardware encoder, then run verification again.";
-const SIGN_OUT: &str = "Save your work, sign out of Windows and sign in again with your password, not a PIN, face or fingerprint.";
 const BUSY: &str =
     "Save your changes, end the current Work session, then apply these settings again.";
 const MEASURE: &str = RefusalReason::WorkerCheck.text();
@@ -150,7 +150,6 @@ pub fn blocker(path: &Path) -> Option<StartupBlocker> {
 pub fn named(reason: &'static str) -> Option<&'static str> {
     #[cfg(any(windows, all(test, target_os = "linux")))]
     match reason {
-        RDP_LOGON => return Some("sign_in_again"),
         CREDENTIAL_GUARD => return Some("credential_guard"),
         RDP_SOCKET | LISTENER => return Some("remote_desktop_listener"),
         _ => {}
@@ -164,9 +163,6 @@ pub fn named(reason: &'static str) -> Option<&'static str> {
         #[cfg(windows)]
         NOT_INSTALLED => "host_service",
         PARENT => "second_session",
-        SIGN_OUT => "sign_in_again",
-        #[cfg(windows)]
-        OWNER_SIGN_IN => "sign_in_again",
         CONFIG => "setup",
         NOTHING_OPENS => "programs",
         PORT_OVERLAP | PORT_TAKEN => "port",
@@ -199,8 +195,7 @@ fn sign_in_reason(
         (Some(RefusalStep::Disconnected), Some(516)) => return RDP_SOCKET,
         (Some(RefusalStep::Disconnected), Some(2055))
         | (Some(RefusalStep::Disconnected2055), _) => true,
-        // Windows had nothing to pass on, as after a sign-in with a PIN. Then only a new
-        // sign-in helps. Any other answer leaves the cause open.
+        // Windows had no credentials to pass on. Other answers leave the cause open.
         (Some(RefusalStep::Disconnected2055Credentials), Some(status)) => status != NO_CREDENTIALS,
         (Some(RefusalStep::Disconnected | RefusalStep::ExtendedDisconnect), _) => false,
         _ => return OWNER_SIGN_IN,
@@ -254,23 +249,6 @@ pub fn checking(path: &Path) -> bool {
     readiness(path) == CHECKING
 }
 
-/// Whether the last check got past Windows' sign-in to its child session.
-pub fn got_past_sign_in(h: &Shared) -> bool {
-    h.work_setup.signed_in.load(Ordering::Acquire)
-}
-
-/// The owner of the session gives its own reasons before or at the sign-in. Everything else was
-/// seen from inside, or came later.
-fn past_sign_in<T>(proof: &Result<T>) -> bool {
-    use RefusalReason::*;
-    proof.as_ref().err().is_none_or(|error| {
-        !matches!(
-            RefusalReason::from_error(error),
-            Some(OwnerConsole | OwnerControl | OwnerSignIn | OwnerPlayback | OwnerMicrophone)
-        )
-    })
-}
-
 /// Whether the check under way has asked Windows for a child session. Windows had none right
 /// before, so one that is open now is the check's own.
 pub fn check_opens_child(h: &Shared) -> bool {
@@ -282,16 +260,16 @@ pub(crate) struct Setup {
     // Lives on Host even before first registration. No global peers or host ownership cycle.
     transport: OnceLock<(IpAddr, Arc<dyn BrowserPeers>)>,
     pub(super) busy: AtomicBool,
+    /// Status reads the note outside the setup claim. Never let a status handle
+    /// prevent a replacement, or race the file's final removal.
+    pub(super) windows_note: std::sync::RwLock<()>,
     #[cfg(windows)]
     listener_since: Mutex<Option<Instant>>,
-    pub(super) sign_out: AtomicBool,
     revision: AtomicU64,
     /// Counts the checks, so that waiting for the end of an earlier one stops.
     checks: AtomicU64,
     /// The check under way found no child session in Windows and then asked for its own.
     asked: AtomicBool,
-    /// The last check got past Windows' sign-in to its child session.
-    signed_in: AtomicBool,
     /// A check began once more by itself, and none has succeeded since.
     repeated: AtomicBool,
     /// The check whose child session Windows is still closing, for the first rounds of asking.
@@ -465,12 +443,6 @@ pub fn pretend_refused(h: &Shared, row: StartupBlocker) -> &'static str {
     reason
 }
 
-/// Let a test stand where Windows has to sign out before a new check can say anything else.
-#[cfg(any(test, feature = "test-support"))]
-pub fn pretend_sign_out(h: &Shared) {
-    report(&h.directory, SIGN_OUT);
-}
-
 #[cfg(all(test, not(target_os = "macos")))]
 pub(crate) fn set_cleanup_pending_for_test(path: &Path, pending: bool) {
     report(path, if pending { RECOVER } else { DISABLED });
@@ -481,7 +453,6 @@ pub fn setup_state(h: &Shared) -> (&'static str, String) {
         CHECKING => "checking",
         DISABLED => "unconfigured",
         READY | APPS_READY => "ready",
-        SIGN_OUT => "needs_sign_out",
         _ => "blocked",
     };
     let names = left_out(h)
@@ -742,6 +713,9 @@ fn set_up(
             report(&h.directory, ACL);
             return Err(ACL);
         }
+        if policy.enabled && !existing.is_some_and(|policy| policy.enabled) {
+            changes::mark_for_restore(h, false)?;
+        }
         if by_hand || !policy.enabled {
             note_account(h, policy.enabled);
         }
@@ -769,10 +743,6 @@ fn set_up(
     }
     if by_hand && let Ok(policy) = provisioning(h) {
         note_account(h, policy.enabled);
-    }
-    if setup.sign_out.load(Ordering::Acquire) && provisioning(h)?.enabled {
-        report(&h.directory, SIGN_OUT);
-        return Ok(());
     }
     let check = begin(h);
     let host = h.clone();
@@ -940,8 +910,7 @@ fn check_for_whoever_signs_in(
 /// runs on it. `None` once `check` is no longer the last one, or the host ends.
 fn after_sign_in(h: &Shared, check: u64, pc: &Pc) -> Option<Checking> {
     let (mut who, mut looks) = (None, 0);
-    // The setup may also want the person to sign out first, which ends this host.
-    let over = || !is_last(h, check) || h.work_setup.sign_out.load(Ordering::Acquire);
+    let over = || !is_last(h, check);
     loop {
         std::thread::sleep(pc.look);
         if over() {
@@ -1019,14 +988,8 @@ pub(super) fn is_off(h: &Shared) -> bool {
     readiness(&h.directory) == DISABLED
 }
 
-/// Windows allows a second session since this sign-in only, so Work needs a new one.
-pub fn waits_for_sign_out(h: &Shared) -> bool {
-    h.work_setup.sign_out.load(Ordering::Acquire)
-}
-
 fn begin(h: &Shared) -> u64 {
     h.work_setup.asked.store(false, Ordering::Release);
-    h.work_setup.signed_in.store(false, Ordering::Release);
     // What the last check went without says nothing about this one.
     h.work_setup.offered.lock().unwrap().newest = WorkerLink::default();
     report(&h.directory, CHECKING);
@@ -1105,7 +1068,7 @@ fn settle(
             continue;
         };
         if current() && gone() {
-            // The setup may have something newer to say, such as signing out first.
+            // The setup may have something newer to say.
             let unchanged = readiness(&h.directory) == stopped.now;
             if unchanged {
                 report(&h.directory, stopped.after.unwrap_or(MEASURE));
@@ -1467,9 +1430,6 @@ fn install(
         h.work_setup.asked.store(true, Ordering::Release);
         drop(gate);
         let proof = measure(&mut check, &services, generation);
-        h.work_setup
-            .signed_in
-            .fetch_or(past_sign_in(&proof), Ordering::AcqRel);
         let unopened = check.unopened_applications().to_vec();
         #[cfg(windows)]
         let mut unopened = unopened;
@@ -2055,7 +2015,7 @@ mod tests {
         assert_eq!(blocker(dir), Some(StartupBlocker::Audio));
         report(dir, CHILD_DESKTOP);
         assert_eq!(blocker(dir), Some(StartupBlocker::Isolation));
-        report(dir, SIGN_OUT);
+        report(dir, RDP_LOGON);
         assert_eq!(blocker(dir), Some(StartupBlocker::Provider));
         report(dir, DISABLED);
     }
@@ -2357,13 +2317,13 @@ mod tests {
             Err(RECOVER.into()),
             |_| Duration::ZERO,
             || {
-                report(&host.directory, SIGN_OUT);
+                report(&host.directory, PORT_TAKEN);
                 clear_note(&host.directory, &slow_pc(1)).is_ok()
             },
-            || panic!("the setup waits for the sign-out"),
+            || panic!("the setup said something newer"),
         );
         assert!(!host.workstation_busy());
-        assert_eq!(readiness(&host.directory), SIGN_OUT);
+        assert_eq!(readiness(&host.directory), PORT_TAKEN);
     }
 
     #[test]
@@ -2597,29 +2557,6 @@ mod tests {
         assert_eq!(readiness(&host.directory), NOT_THEIRS);
     }
 
-    /// The page says to sign in with a password only when that can still be what is missing.
-    #[test]
-    fn a_check_says_whether_it_got_past_the_sign_in() {
-        use RefusalReason::*;
-        for (why, past) in [
-            (OwnerConsole, false),
-            (OwnerControl, false),
-            (OwnerSignIn, false),
-            (OwnerPlayback, false),
-            (ChildDesktop, true),
-            (ClipboardHistory, true),
-            (WorkerCheck, true),
-        ] {
-            assert_eq!(past_sign_in::<()>(&Err(why.into_error())), past, "{why}");
-        }
-        assert!(past_sign_in(&Ok(())));
-        let fixture = crate::state::test_support::Fixture::new();
-        let host = &fixture.host;
-        host.work_setup.signed_in.store(true, Ordering::Release);
-        begin(host);
-        assert!(!got_past_sign_in(host), "each check finds out anew");
-    }
-
     struct Plays;
     impl crate::workstation::games::BackgroundGames for Plays {
         fn check(
@@ -2720,7 +2657,7 @@ mod tests {
         assert_eq!(looks, 40 + UP as usize + 1);
     }
 
-    /// What stays after "sign out and in again": the setup that the person saved with the button,
+    /// What stays after a restart: the setup that the person saved with the button,
     /// whatever the check said then. The next host begins with it.
     #[test]
     fn work_that_was_turned_on_is_still_on_for_the_next_host() {
@@ -2734,14 +2671,8 @@ mod tests {
         // Kept until the end, or the folder goes with it.
         let before = Fixture::load(folder.clone());
         setup::save_provisioning(&before.host.directory, &on).unwrap();
-        let sign_out = &before.host.work_setup.sign_out;
-        sign_out.store(true, Ordering::Release);
         let after = Fixture::load(folder);
         let host = &after.host;
-        assert!(
-            !host.work_setup.sign_out.load(Ordering::Acquire),
-            "the sign-out is behind this host"
-        );
         let says = |by_itself| {
             assert!(asks(host));
             needs_a_person(by_itself)
@@ -2749,7 +2680,7 @@ mod tests {
         let script = [at_least(3, NOBODY), at_least(1, person(7))];
         let (_, checks) = sit_down(host, script, &says, &|_| ());
         assert_eq!(checks, [false, true]);
-        assert!(!matches!(setup_state(host).0, "blocked" | "needs_sign_out"));
+        assert_ne!(setup_state(host).0, "blocked");
     }
 
     /// Setup's list of obstacles has a name for every refusal, and none where nothing is wrong.
@@ -2759,8 +2690,7 @@ mod tests {
             assert_eq!(named(fine), None);
         }
         for (reason, name) in [
-            (RDP_LOGON, "sign_in_again"),
-            (SIGN_OUT, "sign_in_again"),
+            (RDP_LOGON, "check"),
             (CREDENTIAL_GUARD, "credential_guard"),
             (LISTENER, "remote_desktop_listener"),
             (RDP_SOCKET, "remote_desktop_listener"),
@@ -2845,13 +2775,7 @@ mod tests {
 
     #[test]
     fn a_wait_ends_with_another_check_or_the_host() {
-        for end in [
-            "check again",
-            "work turned off",
-            "stop",
-            "restart",
-            "sign out first",
-        ] {
+        for end in ["check again", "work turned off", "stop", "restart"] {
             let fixture = crate::state::test_support::Fixture::new();
             let host = &fixture.host;
             let script = [at_least(5, NOBODY), at_least(1, person(7))];
@@ -2862,7 +2786,6 @@ mod tests {
                 match end {
                     "stop" => host.stop.store(true, Ordering::Release),
                     "restart" => host.restart.store(true, Ordering::Release),
-                    "sign out first" => host.work_setup.sign_out.store(true, Ordering::Release),
                     _ => {
                         let guard = claim_setup(host, None).ok().unwrap();
                         let check = begin(host);

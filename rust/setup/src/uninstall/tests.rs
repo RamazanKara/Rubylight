@@ -96,7 +96,7 @@ fn what_work_changed_in_windows_goes_back_while_the_host_is_still_there() {
         })
     };
     assert_eq!(asked(Ok((0, String::new()))), None);
-    let warning = "Rubylight could not check the firewall. It put Remote Desktop back as it was.";
+    let warning = "Rubylight left Remote Desktop on because it couldn’t check the firewall.";
     assert_eq!(
         asked(Ok((0, format!("INFO …\r\nNOTICE: {warning}\r\n")))).as_deref(),
         Some(warning)

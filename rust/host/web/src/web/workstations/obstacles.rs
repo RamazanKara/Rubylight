@@ -1,8 +1,7 @@
 //! Everything that keeps Work from opening, or costs it an extra, in one list: what a look at the
 //! PC finds and what the last check said, each thing once. The order is the order to do them in:
-//! what blocks comes first, what a press here settles before what the person does, and signing out
-//! of Windows last, so that one sign-out is enough for all of it. Everything that Rubylight can
-//! switch in Windows by itself is one yes together ([`one_press`]).
+//! blockers first, and within each group the buttons before the manual steps.
+//! The Windows changes share one confirmation ([`one_press`]).
 
 use super::repair;
 #[cfg(any(windows, test))]
@@ -131,7 +130,7 @@ impl Obstacle {
 
     fn place(&self) -> (bool, u8) {
         let by = match self.solver {
-            _ if SIGN_OUT.contains(&self.id) => 3,
+            _ if self.id == "game_left" => 3,
             Solver::Rubylight => 0,
             Solver::Button => 1,
             Solver::Person => 2,
@@ -139,12 +138,6 @@ impl Obstacle {
         (!self.blocks, by)
     }
 }
-
-/// What a new sign-in settles.
-const SIGN_OUT: [&str; 2] = [SIGN_IN_AGAIN, "game_left"];
-const SIGN_IN_AGAIN: &str = "sign_in_again";
-const NEW_SIGN_IN: &str =
-    "Save your work, sign out of Windows and sign in again with your password.";
 
 fn tell(label: &str) -> Action {
     Action {
@@ -165,7 +158,6 @@ pub(super) fn without_windows_changes(list: &mut Vec<Obstacle>) {
 fn change(switches: &[Switch]) -> Value {
     let mut change = repair(SetupRepairKind::ChangeWindows, None);
     change["changes"] = json!(switches);
-    change["requires_sign_out"] = json!(switches.contains(&Switch::ChildSessions));
     change
 }
 
@@ -199,8 +191,6 @@ pub(super) struct Work<'a> {
     pub open: bool,
     /// Another session beside the person's own belongs to a background game.
     pub game: bool,
-    /// The last check got past the sign-in, so how the person signed in was good enough.
-    pub signed_in: bool,
     /// What the last check, or the host since, says is in the way.
     pub refusal: Option<(&'static str, String)>,
     pub without: Missing,
@@ -223,7 +213,6 @@ pub(super) fn list(found: Vec<Obstacle>, work: &Work) -> Vec<Obstacle> {
             "controllers" => work.policy.background_games,
             _ if work.open => false,
             "second_session" if work.game || left_open => false,
-            SIGN_IN_AGAIN => !work.signed_in && !work.ready,
             // A check that passed knows better than the last look at the encoder. Everything else
             // can have changed since then, and then the next start fails.
             "encoder" => !work.ready,
@@ -315,11 +304,6 @@ fn add_refusal(list: &mut Vec<Obstacle>, id: &'static str, message: &str) {
     }
     let again = |id| Obstacle::button(id, message, CHECK_AGAIN, SetupRepairKind::RevalidatePolicy);
     list.push(match id {
-        SIGN_IN_AGAIN => Obstacle::person(
-            id,
-            "Windows needs a new sign-in with your password before Work can open.",
-            NEW_SIGN_IN,
-        ),
         "credential_guard" => Obstacle::person(
             id,
             "Credential Guard runs on this PC and does not let Windows pass your sign-in on to Work.",
@@ -435,7 +419,7 @@ pub(super) fn on_windows(d: &Discovery) -> Vec<Obstacle> {
         found.push(Obstacle::rubylight(
             "child_sessions_off",
             "Windows doesn’t allow a second session beside yours yet.",
-            "Rubylight allows it. Windows then needs one new sign-in with your password.",
+            "Enable Windows child sessions",
             &[Switch::ChildSessions],
         ));
     }
@@ -456,13 +440,6 @@ pub(super) fn on_windows(d: &Discovery) -> Vec<Obstacle> {
         ));
     } else if d.listener == Some(false) {
         found.push(remote_desktop(d.listener_step, d.remote_desktop));
-    }
-    if matches!(d.sign_in, "pin" | "face" | "fingerprint") {
-        found.push(Obstacle::person(
-            SIGN_IN_AGAIN,
-            "You last used a PIN, your face or a fingerprint at this PC, and Windows can pass only a password on to Work.",
-            NEW_SIGN_IN,
-        ));
     }
     if d.missing() == Some(Encoder) {
         found.push(Obstacle::page(

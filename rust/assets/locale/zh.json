@@ -1534,5 +1534,10 @@
     "source": "由此电脑根据设备报告的数据测得。未向任何地方发送数据。",
     "promise": "此更改将从下次串流起限制 {device} 的码率。再玩几个晚上后，Rubylight 会检查是否有帮助。"
   },
-  "mcp_troubleshooting_enabled": "允许 AI 助手查找串流问题"
+  "mcp_troubleshooting_enabled": "允许 AI 助手查找串流问题",
+  "work_password": {
+    "title": "Windows 需要你的密码",
+    "text": "Rubylight 正在这台电脑上打开第二个桌面。Windows 会在自己的窗口中询问密码，只有 Windows 能看到你输入的内容。",
+    "button": "输入密码"
+  }
 }

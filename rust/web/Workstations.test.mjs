@@ -609,7 +609,6 @@ test('everything in the way of Work stands on the page at once, and what it open
     props: { checks, obstacles, setupState: 'blocked', setupMessage: 'The first reason.', onrepair() {}, onsetup() {}, ...props },
   }).body;
   const [lead] = panel().split('<details');
-  assert.doesNotMatch(lead, /One new sign-in at the end is enough/);
   const places = ['In the way on this PC', 'No second session yet', 'No encoder', 'Nobody is there', 'Something new',
     'Work opens without these', 'No sound', 'Plans is gone'].map((text) => lead.indexOf(text));
   assert.ok(places.every((at, i) => at > (places[i - 1] ?? -1)), String(places));
@@ -632,7 +631,7 @@ test('everything in the way of Work stands on the page at once, and what it open
   // A new look asks for no yes, so its press opens no dialog that could stay open.
   const { readFileSync } = await import('node:fs');
   const page = readFileSync(new URL('./src/pages/Workstations.svelte', import.meta.url), 'utf8');
-  assert.match(page, /'revalidate_policy' \|\| action\.id === 'change_windows'\) void confirmRepair\(action\);\s*else pendingRepair = action;/);
+  assert.match(page, /\['revalidate_policy', 'change_windows', 'ask_for_password'\]\.includes\(action\.id\)\) void confirmRepair\(action\);\s*else pendingRepair = action;/);
 
   // A yes names the speakers, so the host gets that name back.
   const fetch = globalThis.fetch;
@@ -1539,6 +1538,38 @@ test('workstations API saveSetup and runRepair match Wave 19A action contract an
   assert.equal(repaired.requires_restart, true);
   assert.match(repaired.message, /Restart to activate/);
   assert.equal(repaired.status.setup_state, 'needs_restart');
+});
+
+test('a missing Windows password is one press, and the page follows the question at the PC', () => {
+  const press = { id: 'ask_for_password', label: 'Enter the password', summary: 'x', automated: true };
+  const password = (detail) => ({ id: 'password', blocks: true, solver: 'button', detail, action: { label: 'Enter the password', repair: press } });
+  const access = { revision: 1, profile: 'balanced', devices: [] };
+  const panel = (status) => {
+    const { setup_state, setup_message, asking, obstacles } = workstations.normalizeStatus({ access, ...status });
+    return render(ReadinessPanel, {
+      props: { checks: [], setupState: setup_state, setupMessage: setup_message, asking, obstacles, onrepair() {} },
+    }).body;
+  };
+  for (const why of ['Windows needs it.', 'The window was closed.', 'Nobody typed it.']) {
+    const body = panel({ setup_state: 'blocked', setup_message: why, obstacles: [password(why)] });
+    assert.match(body, /Windows needs your password/);
+    assert.match(body, /A small window opens on the PC’s screen, and from there Windows asks for your password\./);
+    assert.ok(body.includes(why));
+    assert.equal(body.match(/<button/g).length, 1);
+    assert.doesNotMatch(body, /needs attention|Blocked|sign out/i);
+  }
+  // With more in the way the list leads, and the password is one of its rows.
+  const encoder = { id: 'encoder', blocks: true, detail: 'No encoder.', action: { label: 'Open the encoder settings', open: 'encoder' } };
+  assert.match(panel({ setup_state: 'blocked', obstacles: [password('Windows needs it.'), encoder] }), /Work setup needs attention/);
+
+  const said = { button: /Press the button on the PC’s screen/, windows: /Type your password into the window from Windows/,
+    again: /Windows did not accept that password/, signing_in: /Work is opening…/ };
+  for (const [asking, heading] of Object.entries(said)) {
+    const body = panel({ setup_state: 'checking', setup_message: 'Checks.', asking, obstacles: [] });
+    assert.match(body, heading);
+    assert.doesNotMatch(body, /Checking|Checks\.|<button/, asking);
+  }
+  assert.match(panel({ setup_state: 'checking', setup_message: 'Checks.', asking: 'from_a_newer_host' }), /Checks\./);
 });
 
 test('SetupPanel renders all 4 guided steps, safety hints, impact badges and never mentions workstation-windows.json', () => {

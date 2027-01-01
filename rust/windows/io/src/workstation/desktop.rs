@@ -20,9 +20,11 @@
 //! The 2026-12-18 update checks both WTS sign-ins during supervised bursts.
 //! The 2026-12-21 update reports fixed refusal codes for supervised startup.
 //! The 2026-12-22 update names the failing step and its Windows status number.
+//! The 2027-01-01 update lets Windows ask for the password itself, after a press in our own window.
 //! The child-session API is documented by Microsoft at
 //! <https://learn.microsoft.com/windows/win32/termserv/child-sessions>.
 
+mod ask;
 mod events;
 pub(super) mod resize;
 use super::refusal::{Number, at, classify};
@@ -32,11 +34,13 @@ use crate::{
     workstation::{ConnectionStatus, Inventory, ProbeLogon, SessionProtocol, inventory},
 };
 use anyhow::{Context, Result, bail, ensure};
+pub use ask::Words;
+pub(super) use ask::{Question, language};
 use butterpollo_session::workstation::{
     child::ChildSessions,
     provider::ProviderError,
     retained::{DesktopOwner, LOOK_AGAIN, RetainedDesktop},
-    supervisor::{Refusal, RefusalReason, RefusalStep},
+    supervisor::{Asking, Refusal, RefusalReason, RefusalStep},
 };
 use resize::DisplayPipe;
 use std::{
@@ -51,9 +55,10 @@ use std::{
 use windows::{
     Win32::{
         Foundation::{
-            ERROR_CLASS_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT,
+            COLORREF, ERROR_CLASS_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT,
             VARIANT_BOOL, VARIANT_FALSE, VARIANT_TRUE, WPARAM,
         },
+        Security::Authentication::Identity::{GetUserNameExW, NameSamCompatible},
         System::{
             Com::{
                 DISPATCH_FLAGS, DISPATCH_METHOD, DISPATCH_PROPERTYGET, DISPATCH_PROPERTYPUT,
@@ -75,12 +80,13 @@ use windows::{
         },
         UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled},
         UI::WindowsAndMessaging::{
-            CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-            GetForegroundWindow, IDC_ARROW, IsWindow, IsWindowVisible, KillTimer, LoadCursorW, MSG,
-            PM_REMOVE, PeekMessageW, PostQuitMessage, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE,
-            SetTimer, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_CLOSE, WM_DESTROY, WM_QUIT,
-            WM_TIMER, WNDCLASSW, WS_CHILD, WS_DISABLED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-            WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
+            GetSystemMetrics, IDC_ARROW, IsWindow, IsWindowVisible, KillTimer, LWA_ALPHA,
+            LoadCursorW, MSG, PM_REMOVE, PeekMessageW, PostQuitMessage, RegisterClassW,
+            SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW, SetLayeredWindowAttributes, SetTimer,
+            ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_CLOSE, WM_DESTROY, WM_QUIT, WM_TIMER,
+            WNDCLASSW, WS_CHILD, WS_DISABLED, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
         },
     },
     core::{
@@ -103,17 +109,20 @@ const DESKTOP_HEIGHT: i32 = 720;
 /// A hidden session's size in pixels as it opens.
 type Size = (u32, u32);
 const DESKTOP_SIZE: Size = (DESKTOP_WIDTH as u32, DESKTOP_HEIGHT as u32);
-const AUTO_CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
-const PROMPT_CONNECT_TIMEOUT: Duration = Duration::from_secs(120);
+/// A sign-in that Windows passes on took up to 23.4 seconds on a busy PC, and one with a typed
+/// password 44.
+const AUTO_CONNECT_TIMEOUT: Duration = Duration::from_secs(45);
+/// How long our window waits for a press, and Windows' window for the password.
+pub(super) const PROMPT_CONNECT_TIMEOUT: Duration = Duration::from_secs(120);
 // Keep the control alive while the audio channel drains. Windows can
 // still report a connected control five seconds after Disconnect returns.
 const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const WTS_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const CHILD_TRANSITION_TIMEOUT: Duration = Duration::from_secs(8);
 /// From the control's "connected" to a session that Windows names with its sign-in. Two seconds
-/// were 0.7 too short on a desktop PC with a fast processor (#364). It ends as soon as the
-/// session is there, or the connection or the console is lost.
-const CHILD_ENUMERATION_TIMEOUT: Duration = Duration::from_secs(10);
+/// were 0.7 too short on a desktop PC with a fast processor (#364), and a busy one took 36. It
+/// ends as soon as the session is there, or the connection or the console is lost.
+const CHILD_ENUMERATION_TIMEOUT: Duration = Duration::from_secs(45);
 /// What the checks and the control take around the sign-in.
 const OPEN_MARGIN: Duration = Duration::from_secs(6);
 const CHILD_LOGOFF_TIMEOUT: Duration = Duration::from_secs(15);
@@ -596,6 +605,10 @@ impl Rdp {
     fn configure(&self, allow_prompt: bool, size: Size) -> Result<()> {
         let control = &self.control;
         put(control, "Server", &Variant::text("127.0.0.1"))?;
+        if allow_prompt && let Some(name) = account_name() {
+            // Else Windows asks for the name too. It goes nowhere but into that window.
+            put(control, "UserName", &Variant::text(&name))?;
+        }
         put(control, "DesktopWidth", &Variant::int(size.0.cast_signed()))?;
         put(
             control,
@@ -658,6 +671,24 @@ fn disconnect_step(
     }
 }
 
+/// This account as `PC\name`.
+fn account_name() -> Option<String> {
+    let mut name = [0u16; 512];
+    let mut length = name.len() as u32;
+    // SAFETY: the buffer and its length are live, and Windows writes at most that much.
+    let known = unsafe {
+        GetUserNameExW(
+            NameSamCompatible,
+            Some(windows::core::PWSTR(name.as_mut_ptr())),
+            &mut length,
+        )
+    };
+    known
+        .then(|| String::from_utf16(name.get(..length as usize)?).ok())
+        .flatten()
+        .filter(|name| !name.is_empty())
+}
+
 struct OleGuard;
 impl OleGuard {
     fn init() -> Result<Self> {
@@ -696,13 +727,22 @@ impl ControlWindow {
             // ATL can request focus while constructing the control, before
             // Connect or the first message pump. Disable automatic owners at
             // creation and never show them, even with a startup show flag.
-            let (extended, style, position) = if allow_prompt {
-                (WINDOW_EX_STYLE(0), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT)
+            // Windows puts its own window over the middle of this one and gives it
+            // the keyboard only if this one has it. Nobody sees it all the same.
+            let (extended, style, (x, y)) = if allow_prompt {
+                (
+                    WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED,
+                    WS_POPUP,
+                    (
+                        (GetSystemMetrics(SM_CXSCREEN) - DESKTOP_WIDTH) / 2,
+                        (GetSystemMetrics(SM_CYSCREEN) - DESKTOP_HEIGHT) / 2,
+                    ),
+                )
             } else {
                 (
                     WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
                     WS_POPUP | WS_DISABLED,
-                    -32000,
+                    (-32000, -32000),
                 )
             };
             let hwnd = CreateWindowExW(
@@ -710,28 +750,37 @@ impl ControlWindow {
                 w!("RubylightWorkstationOwner"),
                 w!("Rubylight Work sign-in"),
                 style,
-                position,
-                position,
-                DESKTOP_WIDTH + 32,
-                DESKTOP_HEIGHT + 80,
+                x,
+                y,
+                DESKTOP_WIDTH,
+                DESKTOP_HEIGHT,
                 None,
                 None,
                 Some(HINSTANCE(module.0)),
                 None,
             )
             .context("creating the workstation sign-in window")?;
-            if allow_prompt {
-                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            }
             let millis = u32::try_from(timeout.as_millis())
                 .unwrap_or(u32::MAX - 1)
                 .max(1);
             let timer = SetTimer(Some(hwnd), TIMER_ID, millis, None);
             let window = Self { hwnd, timer };
+            if allow_prompt {
+                SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA)
+                    .context("hiding the workstation sign-in window")?;
+            }
             ensure!(timer != 0, "could not bound the sign-in window lifetime");
             Ok(window)
         }
     }
+    /// For the diagnostic, which was started by hand and has no window of ours before it.
+    fn show(&self) {
+        // SAFETY: this is the control's own top-level window on its STA thread.
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_SHOW);
+        }
+    }
+
     // Sign-in is complete. Keep the provider session alive, without
     // presenting a duplicate of the work desktop on the physical display.
     fn background(&self) -> Result<()> {
@@ -1016,13 +1065,31 @@ fn child_state(s: &Inventory, child: u32) -> Option<ConnectionStatus> {
     }
 }
 
-fn wait_for_connected(rdp: &Rdp, timeout: Duration, allow_prompt: bool) -> Result<()> {
+/// `front` is our window that Windows' one gets the keyboard from, after a press.
+fn wait_for_connected(
+    rdp: &Rdp,
+    timeout: Duration,
+    allow_prompt: bool,
+    front: Option<HWND>,
+) -> Result<()> {
     let started = Instant::now();
-    let deadline = started + timeout;
     let mut saw_connecting = false;
     let mut last_state = 0;
 
     loop {
+        let heard = rdp.events.as_ref().and_then(events::Events::heard);
+        if heard.is_none() && front.is_some_and(|window| !ask::is_in_front(window)) {
+            return Err(at(
+                RefusalStep::PasswordFront,
+                "another window came to the front before Windows asked for the password",
+            ));
+        }
+        // Each of Windows' windows gets the whole time, and so does the sign-in after it.
+        let deadline = match heard {
+            Some((Asking::SigningIn, since)) => since + AUTO_CONNECT_TIMEOUT,
+            Some((_, since)) => since + timeout,
+            None => started + timeout,
+        };
         if TIMED_OUT.get() || Instant::now() >= deadline {
             return Err(anyhow::anyhow!(
                 "timed out after {}s waiting for the child session (last RDP state {last_state}, extended reason {})",
@@ -1354,15 +1421,22 @@ impl SignIn {
         }
     }
 
-    /// Everything until the desktop is open. Every wait in it fits, one after the other.
+    /// Everything until the desktop is open. Every wait in it fits, one after the other. Windows
+    /// can ask for the password more than once, and the host ends that, see
+    /// [`super::supervisor`].
     pub(super) fn open_limit(self) -> Duration {
-        self.timeout() + CHILD_ENUMERATION_TIMEOUT + OPEN_MARGIN
+        let asked = match self {
+            Self::Automatic => Duration::ZERO,
+            Self::LocalWindowsPrompt => 3 * PROMPT_CONNECT_TIMEOUT,
+        };
+        asked + self.timeout() + CHILD_ENUMERATION_TIMEOUT + OPEN_MARGIN
     }
 }
 
 /// A generation-scoped owner for the active physical user's interactive
 /// process. No network or Windows changes occur until the coordinator starts
-/// it. RDP audio and all peripheral redirection remain disabled.
+/// it. RDP audio and all peripheral redirection remain disabled. With
+/// [`SignIn::LocalWindowsPrompt`] Windows' window opens without one of ours before it.
 pub fn child_desktop(sign_in: SignIn) -> RetainedDesktop {
     desktop(sign_in, None)
 }
@@ -1421,23 +1495,19 @@ impl Observation {
 }
 
 fn desktop(sign_in: SignIn, observation: Option<Observation>) -> RetainedDesktop {
-    retained(sign_in, observation, None, DESKTOP_SIZE)
+    retained(sign_in, None, observation, None, DESKTOP_SIZE)
 }
 /// The installed session retains the speaker pin on its owning helper.
 /// Only an explicit local diagnostic delays sign-out to observe disconnect.
+/// Without a `question` Windows signs in by itself or not at all.
 pub(super) fn provisioned(
-    sign_in: SignIn,
+    question: Option<Question>,
     pin: Option<&PlaybackCandidate>,
     microphone: bool,
     display: DisplayPipe,
     size: Option<Size>,
 ) -> Result<RetainedDesktop> {
     let speakers = if let Some(pin) = pin {
-        if !matches!(sign_in, SignIn::Automatic) {
-            return Err(
-                anyhow::anyhow!("automatic sign-in required").context(RefusalReason::OwnerSignIn)
-            );
-        }
         let speakers = pin
             .speaker_binding()
             .context(RefusalReason::OwnerPlayback)?;
@@ -1456,8 +1526,13 @@ pub(super) fn provisioned(
         remained: Arc::default(),
         cleanup_failure: Arc::default(),
     });
+    let sign_in = match question {
+        Some(_) => SignIn::LocalWindowsPrompt,
+        None => SignIn::Automatic,
+    };
     Ok(retained(
         sign_in,
+        question,
         observation,
         Some(display),
         size.unwrap_or(DESKTOP_SIZE),
@@ -1465,6 +1540,7 @@ pub(super) fn provisioned(
 }
 fn retained(
     sign_in: SignIn,
+    question: Option<Question>,
     observation: Option<Observation>,
     display: Option<DisplayPipe>,
     size: Size,
@@ -1473,6 +1549,7 @@ fn retained(
         move || {
             Box::new(Owner {
                 sign_in,
+                question: question.clone(),
                 observation: observation.clone(),
                 last_inventory: None,
                 connection: None,
@@ -1491,6 +1568,8 @@ struct Owner {
     display: Option<DisplayPipe>,
     size: Size,
     sign_in: SignIn,
+    /// Our own window before the one of Windows, and who hears where the question stands.
+    question: Option<Question>,
     observation: Option<Observation>,
     last_inventory: Option<Instant>,
     connection: Option<Connection>,
@@ -1534,7 +1613,13 @@ impl Owner {
         let timeout = self.sign_in.timeout();
         let prompt = matches!(self.sign_in, SignIn::LocalWindowsPrompt);
         let ole = OleGuard::init().context(RefusalStep::ControlCreate)?;
-        let window = ControlWindow::create(prompt, timeout).context(RefusalStep::ControlWindow)?;
+        let life = if prompt {
+            // Its timer must not fire in the middle of somebody's typing.
+            deadline.saturating_duration_since(Instant::now())
+        } else {
+            timeout
+        };
+        let window = ControlWindow::create(prompt, life).context(RefusalStep::ControlWindow)?;
         let rdp = Rdp::create(window.hwnd).context(RefusalStep::ControlCreate)?;
         if !prompt {
             window.check_background()?;
@@ -1600,6 +1685,18 @@ impl Owner {
             keys,
             _reservation: reservation,
         });
+        let mut front = None;
+        if let Some(question) = &self.question {
+            let control = connection.window.hwnd;
+            (question.tell)(Asking::Button);
+            ask::ask(&question.words, control, PROMPT_CONNECT_TIMEOUT).context(OwnerSignIn)?;
+            front = Some(control);
+            if let Some(events) = &connection.rdp.events {
+                events.tell(question.tell.clone());
+            }
+        } else if prompt {
+            connection.window.show();
+        }
         let before = process::now();
         ensure!(before != 0, "missing connection timestamp");
         let timeout = timeout.min(deadline.saturating_duration_since(Instant::now()));
@@ -1608,7 +1705,7 @@ impl Owner {
             .rdp
             .connect()
             .context(RefusalStep::Connect)
-            .and_then(|_| wait_for_connected(&connection.rdp, timeout, prompt))
+            .and_then(|_| wait_for_connected(&connection.rdp, timeout, prompt, front))
             .context(OwnerSignIn);
         connection.window.stop_timer();
         connection.window.background()?;
@@ -1616,7 +1713,7 @@ impl Owner {
             attempt?;
         } else {
             attempt.context(
-                "Automatic child connection failed. Check that the current PC sign-in used the password, not Windows Hello or a smart card, and that Windows child sessions were enabled before it.",
+                "Automatic child connection failed. Windows passes a sign-in on only if child sessions were enabled before it, and never with Credential Guard.",
             )?;
         }
         let child = connected_child(&connection.rdp, parent, before).context(OwnerIdentity)?;

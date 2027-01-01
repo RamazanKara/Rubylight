@@ -94,7 +94,7 @@ pub struct Facts {
 
 /// How somebody signed in or unlocked last. An unlock counts too, so somebody who signed in with
 /// a password can be at "pin" here.
-pub fn last_used() -> &'static str {
+fn last_used() -> &'static str {
     crate::steam::registry_string(
         HKEY_LOCAL_MACHINE,
         r"SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI",

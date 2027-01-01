@@ -735,6 +735,101 @@ fn startup_checks_both_helpers_and_survives_repeated_observations() {
     );
 }
 
+/// Windows asked for the password to open this session, and a new one would ask again.
+#[test]
+fn a_kept_session_is_handed_over_once_and_later_ones_open_without_a_question() {
+    let (mut d, s) = fixture();
+    d.connect(4).unwrap();
+    let evidence = d.session_evidence(4).unwrap();
+    d.keep(&[]);
+    s.events.borrow_mut().clear();
+    assert_eq!(d.connect(4).unwrap(), PAIR);
+    assert!(!s.events.borrow().contains(&"open"), "no second session");
+    assert_eq!(d.session_evidence(4).unwrap(), evidence);
+    assert!(d.connect(4).is_err() && d.connect(5).is_err(), "only once");
+    d.end(4).unwrap();
+    assert!(!d.prompt);
+}
+
+#[test]
+fn a_kept_session_that_was_lost_since_is_ended_like_any_other() {
+    let (mut d, s) = fixture();
+    d.connect(4).unwrap();
+    d.keep(&[]);
+    s.fail.set("parent_check");
+    assert!(d.connect(4).is_err());
+    s.fail.set("");
+    d.end(4).unwrap();
+    assert!(d.connect(4).is_err(), "nothing is kept any more");
+}
+
+#[test]
+fn only_a_sign_in_that_windows_could_not_pass_on_needs_the_password() {
+    use RefusalStep::*;
+    let at = |step, status| Refusal {
+        status,
+        ..RefusalReason::OwnerSignIn.at(step)
+    };
+    for needs in [
+        at(Disconnected, Some(2055)),
+        at(Disconnected2055, Some(5)),
+        at(Disconnected2055Credentials, Some(-2_146_893_042)),
+    ] {
+        assert!(needs.needs_password(), "{needs}");
+        assert_eq!(needs.unanswered(), None);
+    }
+    for other in [
+        // A limit of ours is no answer of Windows: a slow sign-in is not asked about.
+        at(ConnectTimeout, Some(2)),
+        at(Disconnected, Some(516)),
+        at(Disconnected, None),
+        at(ExtendedDisconnect, Some(2055)),
+        RefusalReason::OwnerControl.at(Disconnected2055),
+        at(PasswordClosed, None),
+    ] {
+        assert!(!other.needs_password(), "{other}");
+    }
+}
+
+#[test]
+fn every_question_without_a_password_says_how_it_ended() {
+    use RefusalStep::*;
+    for step in [PasswordClosed, PasswordLate, PasswordLocked, PasswordFront] {
+        assert_eq!(RefusalReason::OwnerSignIn.at(step).unanswered(), Some(step));
+    }
+    let ended = |status| Refusal {
+        status: Some(status),
+        ..RefusalReason::OwnerSignIn.at(Disconnected)
+    };
+    // Closed at once, and closed after a wrong password.
+    for closed in [7943, 1] {
+        assert_eq!(ended(closed).unanswered(), Some(PasswordClosed));
+    }
+    for other in [2055, 516] {
+        assert_eq!(ended(other).unanswered(), None);
+    }
+    let locked = RefusalReason::OwnerConsole.at(InputDesktop);
+    assert_eq!(locked.unanswered(), Some(PasswordLocked));
+    assert_eq!(RefusalReason::OwnerSignIn.at(Connect).unanswered(), None);
+}
+
+/// Nothing but where the question stands: no name, no text, no password.
+#[test]
+fn a_progress_word_has_room_for_nothing_else() {
+    for &asking in Asking::ALL {
+        let bytes = serde_json::to_vec(&Progress { asking }).unwrap();
+        assert!(serde_json::from_slice::<Reply>(&bytes).is_err());
+        let back: Progress = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(back.asking, asking);
+    }
+    for raw in [
+        r#"{"asking":"windows","user":"x"}"#,
+        r#"{"asking":"somebody"}"#,
+    ] {
+        assert!(serde_json::from_str::<Progress>(raw).is_err());
+    }
+}
+
 #[test]
 fn what_an_opening_needs_stays_until_the_first_program_has_the_desktop() {
     let (mut d, s) = fixture();

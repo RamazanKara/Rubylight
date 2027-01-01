@@ -304,10 +304,12 @@ fn add_refusal(list: &mut Vec<Obstacle>, id: &'static str, message: &str) {
     }
     let again = |id| Obstacle::button(id, message, CHECK_AGAIN, SetupRepairKind::RevalidatePolicy);
     list.push(match id {
-        "credential_guard" => Obstacle::person(
+        // The message says how the last question ended, or why Windows asks at every start.
+        "password" => Obstacle::button(
             id,
-            "Credential Guard runs on this PC and does not let Windows pass your sign-in on to Work.",
-            "Work can’t start while it is on. If someone else manages this PC, ask them.",
+            message,
+            "Enter the password",
+            SetupRepairKind::AskForPassword,
         ),
         "windows_edition" => edition(),
         "remote_desktop_replaced" => replaced(),
@@ -319,7 +321,7 @@ fn add_refusal(list: &mut Vec<Obstacle>, id: &'static str, message: &str) {
         ),
         "cleanup" => Obstacle::button(
             id,
-            "Work could not confirm that its last desktop is closed.",
+            "Work could not confirm that its last desktop is closed. If cleaning up does not help, restart the PC.",
             "Clean up the last desktop",
             SetupRepairKind::RetryCleanup,
         ),
@@ -419,7 +421,7 @@ pub(super) fn on_windows(d: &Discovery) -> Vec<Obstacle> {
         found.push(Obstacle::rubylight(
             "child_sessions_off",
             "Windows doesn’t allow a second session beside yours yet.",
-            "Enable Windows child sessions",
+            "Rubylight allows it. Windows then asks for your password once.",
             &[Switch::ChildSessions],
         ));
     }

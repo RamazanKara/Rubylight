@@ -1534,5 +1534,10 @@
     "source": "Bu bilgisayar, cihazın bildirdiklerine göre ölçtü. Hiçbir yere bir şey gönderilmedi.",
     "promise": "Değişiklik, bir sonraki yayından itibaren {device} için bit hızını sınırlar. Birkaç akşam daha oynandıktan sonra Rubylight işe yarayıp yaramadığını denetler."
   },
-  "mcp_troubleshooting_enabled": "Bir yapay zekâ asistanının yayın sorunlarını bulmasına izin ver"
+  "mcp_troubleshooting_enabled": "Bir yapay zekâ asistanının yayın sorunlarını bulmasına izin ver",
+  "work_password": {
+    "title": "Windows parolanıza ihtiyaç duyuyor",
+    "text": "Rubylight bu bilgisayarda ikinci bir masaüstü açıyor. Windows parolanızı kendi penceresinde sorar ve yazdıklarınızı yalnızca Windows görür.",
+    "button": "Parolayı gir"
+  }
 }

@@ -380,6 +380,8 @@ impl WorkstationProvisioning {
 pub enum SetupRepairKind {
     /// Retry cleanup after a blocked or uncertain worker release.
     RetryCleanup,
+    /// Let Windows ask for the password, in its own window on the PC's screen.
+    AskForPassword,
     /// Enable Windows child sessions / RDP loopback prerequisites.
     EnableChildSessions,
     /// Verify or start the Windows Remote Desktop Services listener.
@@ -430,6 +432,13 @@ impl SetupRepairAction {
                 kind,
                 title: "Retry Work cleanup".into(),
                 detail: "Close any remaining isolated helper session and verify cleanup before admitting new attachments.".into(),
+                requires_elevation: false,
+                automated: true,
+            },
+            SetupRepairKind::AskForPassword => Self {
+                kind,
+                title: "Enter the password".into(),
+                detail: "Windows asks for your password in its own window on this PC.".into(),
                 requires_elevation: false,
                 automated: true,
             },
@@ -1248,6 +1257,7 @@ mod tests {
     fn repair_actions_provide_canonical_guidance() {
         for kind in [
             SetupRepairKind::RetryCleanup,
+            SetupRepairKind::AskForPassword,
             SetupRepairKind::EnableChildSessions,
             SetupRepairKind::VerifyRdpListener,
             SetupRepairKind::ConfigureVirtualAudio,

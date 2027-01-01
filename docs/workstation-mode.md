@@ -16,13 +16,13 @@ Rubylight checks the following requirements on the PC before accepting connectio
 
 - **Windows edition:** verified **Windows Pro**, **Windows Education**, or **Windows Enterprise**. Home editions are not supported.
 - **Installed service and local sign-in:** Rubylight must run as the installed Windows service (`SYSTEM`) while a user is signed in to the local console session. The portable host cannot start Work.
-- **Windows child sessions:** child sessions must be enabled before local sign-in, with no leftover child session active. Rubylight can enable them for you.
-- **Password sign-in:** sign in to Windows with your password. After a sign-in with a PIN, face, fingerprint or smart card, Windows may not be able to open the child session.
+- **Windows child sessions:** they must be enabled, with no leftover child session active. Rubylight can enable them for you.
+- **Your Windows password, once:** on the day you set Work up, Windows asks for it in its own window on this PC. After the next restart it no longer asks, no matter whether you sign in with a PIN or with the password. Only [Credential Guard](#windows-password) makes Windows ask at every start.
 - **Remote Desktop:** it must be switched on in Windows, on its usual port 3389 and with Network Level Authentication, and Windows itself must own the listener. Rubylight can switch it on for you, and nothing else of it.
 - **Clipboard history and roaming off:** both **Clipboard history** and **Sync across your devices** must stay off under **Windows Settings → System → Clipboard** for isolated clipboard access. Rubylight can switch both off for you.
 - **Dedicated free TCP port:** choose an unused port outside Rubylight's streaming range (`47984–48010` by default). The guided setup defaults to **`55421`**.
 
-Before opening the listener, Rubylight unwinds its recovery journal, opens an empty child session to verify the private display, encoder, input, audio, clipboard and device routes, then signs that child session out and confirms cleanup. If any check fails, Work stays off and **Work** in the console explains what needs attention. An approved application that can't be opened doesn't count as such: Work starts with the others, and **Work** names the one that is missing. After a restart of the PC, Rubylight starts before anybody has signed in, so it runs this check by itself about ten seconds after you sign in, as soon as the PC is unlocked and nothing streams or plays. It does so only for a Windows account that somebody turned Work on with: for anybody else on the same PC, Work waits until **Check again** is pressed while that account is signed in. That is one check for each sign-in: if you signed in with a PIN, face or fingerprint, **Work** then says that Windows needs your password. If Windows closes that empty session later than expected, Rubylight keeps asking until it is gone. Until then the PC counts as busy, so an update waits. While a second account is signed in, or nobody has signed in since a restart, Windows may not confirm it. Rubylight then waits until that account signs out or somebody signs in.
+Before opening the listener, Rubylight unwinds its recovery journal, opens an empty child session to verify the private display, encoder, input, audio, clipboard and device routes, then signs that child session out and confirms cleanup. If you typed your password for the check, that session stays open instead and your device continues in it. If any check fails, Work stays off and **Work** in the console explains what needs attention. An approved application that can't be opened doesn't count as such: Work starts with the others, and **Work** names the one that is missing. After a restart of the PC, Rubylight starts before anybody has signed in, so it runs this check by itself about ten seconds after you sign in, as soon as the PC is unlocked and nothing streams or plays. It does so only for a Windows account that somebody turned Work on with: for anybody else on the same PC, Work waits until **Check again** is pressed while that account is signed in. That is one check for each sign-in. It never opens a window: if Windows wants your password, **Work** says so and waits for your press. If Windows closes that empty session later than expected, Rubylight keeps asking until it is gone. Until then the PC counts as busy, so an update waits. While a second account is signed in, or nobody has signed in since a restart, Windows may not confirm it. Rubylight then waits until that account signs out or somebody signs in.
 
 ## Guided setup in the console
 
@@ -158,11 +158,11 @@ No. Select **Work → Set up** in the console and choose **Enable & verify Work*
 
 <a id="whats-in-the-way"></a>
 **What’s in the way, and what does Work open without?**
-**Work** in the console lists everything in the way on this PC at once. Go through the list from top to bottom. What needs a new sign-in comes last, so one sign-out is enough for all of it. If you had turned Work on before, it checks by itself once you have signed in again with the same Windows account, also after a restart.
+**Work** in the console lists everything in the way on this PC at once. Go through the list from top to bottom. If you had turned Work on before, it checks by itself once you have signed in again with the same Windows account, also after a restart.
 
 At the top stands what Rubylight can change in Windows by itself. Each line says what it does, and one press does exactly these:
 
-- It allows a second Windows session beside yours. Windows then needs one new sign-in with your password.
+- It allows a second Windows session beside yours. Windows then asks for your password [once](#windows-password).
 - It switches Remote Desktop on. The Windows firewall stays as it is, so other PCs still can't connect. If the firewall already lets them, the line says so.
 - It switches the clipboard history and the clipboard sync off for the account at the PC.
 
@@ -178,14 +178,27 @@ Below that stands what Work opens without:
 **What happens to Windows when I turn Work off?**
 Rubylight puts back what it changed: the second session, Remote Desktop, the clipboard history and the clipboard sync. The page names them beside **Turn off Work**. Something stays as it is if it was set that way before, if somebody has changed it since, or if somebody needs it by then, for example while a Remote Desktop connection is open or after the firewall was opened for it. The clipboard settings belong to one Windows account, so they go back once that account is signed in at the PC. Uninstalling Rubylight does the same and names what it couldn't put back. Your choice of speakers stays. So does what a version before this one changed, because it kept no note of it.
 
-If you allowed the changes but never turned Work on, they stay until you turn Work on and off again or uninstall Rubylight. After you turn Work off and on again, Windows needs one new sign-in with your password.
+If you allowed the changes but never turned Work on, they stay until you turn Work on and off again or uninstall Rubylight. After you turn Work off and on again, Windows asks for your password once more.
+
+<a id="windows-password"></a>
+**Why does Windows want my password?**
+Windows passes your sign-in on to Work only if it already allowed a second session when you signed in. On the day you set Work up it did not, so it asks once. The **Work** page then shows **Enter the password**. This is what happens:
+
+1. A small window of Rubylight opens on the screen of this PC, in front of everything else. Nothing else happens until you click its button.
+2. Windows opens its own window, **Windows Security**, with your account already filled in. Type the password of your Windows account there, not the PIN.
+3. Work opens. You can connect right away.
+
+Rubylight never sees, saves or logs the password. It goes only into Windows' own window.
+
+- **How often?** Once. After the next restart of the PC, or after you sign out and in again, Windows opens Work without asking. If you end Work on the first day and start it again in the same sign-in, it asks again.
+- **With Credential Guard,** Windows never passes a sign-in on, so it asks at every start of Work. Rubylight only reads whether Credential Guard is running and never changes it.
+- **Starting from a device:** nothing opens on the PC by itself, so nobody is interrupted there. The device says that somebody at the PC has to open **Work** in the console and enter the password.
+- **If it didn't work,** the page says why and shows the button again: the window was closed, nobody typed the password within two minutes, the PC was locked, or another window came to the front before Windows could ask. After a wrong password Windows asks again in the same window.
 
 **Why do isolation checks fail?**
-Confirm you are on Windows Pro, Education, or Enterprise, running the installed Rubylight service (not portable), signed in locally with your password and with Windows child sessions enabled before sign-in, with no leftover child session, Windows Remote Desktop owning the loopback RDP listener, and both Windows clipboard history and roaming disabled. Use the buttons in the list in **Work** where offered.
+Confirm you are on Windows Pro, Education, or Enterprise, running the installed Rubylight service (not portable), signed in locally and with Windows child sessions enabled, with no leftover child session, Windows Remote Desktop owning the loopback RDP listener, and both Windows clipboard history and roaming disabled. Use the buttons in the list in **Work** where offered.
 
-If the message says that Windows could not sign in to the child session, save your work, sign out of Windows and sign in again with your password, not with a PIN, face or fingerprint. If the sign-in screen offers no password, open **Windows Settings → Accounts → Sign-in options** and turn off **For improved security, only allow Windows Hello sign-in for Microsoft accounts on this device**, then sign out. The same message appears if child sessions were enabled after you signed in, and signing out and in again solves that too. Work requires a Windows account with a password.
-
-If it names **Credential Guard**, a new sign-in changes nothing: Credential Guard keeps Windows from passing your sign-in on to the child session. Work can't start while it is on. Rubylight only reads whether Credential Guard is running and never changes it.
+If the message says that Windows needs your password, choose **Enter the password** ([why](#windows-password)). If Windows still doesn't open Work with the right password, restart the PC and try again. Work requires a Windows account with a password.
 
 Work checks which service DLL Windows has configured for Remote Desktop. Another program can replace it while the listener still belongs to the same service. Rubylight only reads this setting. Code 516 means the local connection failed. Code 2055 means sign-in failed. After a restart, Work waits up to 20 seconds for Windows' Remote Desktop service. For a handshake failure, check the Windows System log for a Schannel event at the same time and share only its event ID and error code.
 

@@ -12,6 +12,7 @@
     setupStateLabel,
     setupStatePill,
     summarizeChecks,
+    type WorkstationAsking,
     type WorkstationCapabilities,
     type WorkstationCheck,
     type WorkstationObstacle,
@@ -25,6 +26,7 @@
     enabled = false,
     setupState,
     setupMessage,
+    asking,
     stale = false,
     repair = null,
     repairing = false,
@@ -40,6 +42,8 @@
     enabled?: boolean;
     setupState?: WorkstationSetupState;
     setupMessage?: string;
+    /** Where the question for the Windows password stands. */
+    asking?: WorkstationAsking;
     stale?: boolean;
     repair?: WorkstationRepairAction | null;
     repairing?: boolean;
@@ -55,6 +59,10 @@
   } = $props();
 
   const inTheWay = $derived(obstacles?.filter((one) => one.blocks).length ?? 0);
+  // Nothing is broken then: Windows only wants to hear the password.
+  const onlyPassword = $derived(
+    setupState === 'blocked' && inTheWay === 1 && Boolean(obstacles?.some((one) => one.id === 'password')),
+  );
 
   // Keep the host's explanation intact. Platform and sign-in restrictions
   // come first, then a failed encoder with a direct route to its settings.
@@ -108,6 +116,11 @@
 
   const heading = $derived.by(() => {
     if (stale) return 'Work status is out of date';
+    if (asking === 'button') return 'Press the button on the PC’s screen';
+    if (asking === 'windows') return 'Type your password into the window from Windows';
+    if (asking === 'again') return 'Windows did not accept that password';
+    if (asking === 'signing_in') return 'Work is opening…';
+    if (onlyPassword) return 'Windows needs your password';
     if (setupState === 'checking') return 'Checking Work isolation…';
     if (setupState === 'starting') return 'Starting Work…';
     if (setupState === 'repairing') return 'Applying Work repair…';
@@ -122,10 +135,16 @@
 
   const leadBody = $derived.by(() => {
     if (stale) return 'Check again to confirm this PC’s status and saved permissions.';
+    if (asking === 'button') return 'A small Rubylight window is on top there. Press its button, and Windows asks for your password.';
+    if (asking === 'windows') return 'The password goes only to Windows. Rubylight doesn’t see or save it.';
+    if (asking === 'again') return 'Its window asks once more. Type the password of your Windows account, not a PIN.';
+    if (asking === 'signing_in') return 'Windows is signing in. This can take up to a minute.';
+    if (onlyPassword) {
+      return 'A small window opens on the PC’s screen, and from there Windows asks for your password. Rubylight doesn’t see or save it.';
+    }
     // The list says it in full.
     if ((setupState === 'blocked' || setupState === 'ready') && inTheWay) {
-      if (inTheWay === 1) return 'One thing is in the way.';
-      return 'Go through this list from top to bottom.';
+      return inTheWay === 1 ? 'One thing is in the way.' : 'Go through this list from top to bottom.';
     }
     if (setupMessage) return setupMessage;
     if (setupState === 'checking') {
@@ -157,8 +176,8 @@
 <section class="readiness" aria-labelledby="work-availability">
   <div class="title-row">
     <h2 id="work-availability" aria-live="polite">{heading}</h2>
-    <!-- The heading already says that it is ready or not set up. -->
-    {#if !stale && effectiveSetupState !== 'ready' && effectiveSetupState !== 'unconfigured'}
+    <!-- The heading already says that it is ready, not set up or waits for the password. -->
+    {#if !stale && !asking && !onlyPassword && effectiveSetupState !== 'ready' && effectiveSetupState !== 'unconfigured'}
       <StatusPill status={setupStatePill(effectiveSetupState)} label={setupStateLabel(effectiveSetupState)} />
     {/if}
   </div>

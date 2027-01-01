@@ -301,6 +301,9 @@ export type WorkstationSetupState =
   | 'blocked'
   | 'needs_restart';
 
+/** Where the question for the Windows password stands, as `Asking::code` in `refusal.rs` names it. */
+export type WorkstationAsking = 'button' | 'windows' | 'again' | 'signing_in';
+
 export type WorkstationPresentationDefault = 'apps' | 'desktop';
 
 export interface WorkstationApprovedApp {
@@ -439,6 +442,8 @@ export interface WorkstationStatus {
   port_reservations?: HostPortReservations;
   setup_state?: WorkstationSetupState;
   setup_message?: string;
+  /** Only while a check asks for the Windows password. */
+  asking?: WorkstationAsking;
   /** Approved apps from the Microsoft Store that the last start could not open, by application ID. */
   left_out?: Record<number, StoreAppReason>;
   profile_capabilities?: WorkstationProfileCapabilities;
@@ -886,6 +891,7 @@ const VALID_SETUP_STATES = new Set<string>([
   'blocked',
   'needs_restart',
 ]);
+const VALID_ASKING = new Set<string>(['button', 'windows', 'again', 'signing_in']);
 const VALID_PRESENTATION_DEFAULTS = new Set<string>(['apps', 'desktop']);
 
 const VALID_PROFILES = new Set<string>(PROFILE_OPTIONS.map((option) => option.id));
@@ -2953,6 +2959,9 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
     ...(port_reservations !== undefined ? { port_reservations } : {}),
     ...(setup_state !== undefined ? { setup_state } : {}),
     ...(setup_message !== undefined ? { setup_message } : {}),
+    ...(typeof data.asking === 'string' && VALID_ASKING.has(data.asking)
+      ? { asking: data.asking as WorkstationAsking }
+      : {}),
     ...(leftOut !== undefined ? { left_out: leftOut } : {}),
     ...(profileCapabilities !== undefined ? { profile_capabilities: profileCapabilities } : {}),
     ...(session !== undefined ? { session } : {}),

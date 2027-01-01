@@ -12,6 +12,7 @@ use ErrorCode::{
 };
 use anyhow::{Result as AnyResult, ensure};
 use butterpollo_session::workstation::setup::WorkstationProvisioning;
+use butterpollo_session::workstation::supervisor::{SupervisedDesktop, VideoLauncher};
 use butterpollo_session::{
     state::Client,
     workstation::{
@@ -27,11 +28,8 @@ use butterpollo_session::{
         },
     },
 };
+use butterpollo_win_io::ipc::WorkstationMedia;
 use butterpollo_win_io::session_lock::{By, Lock, SessionLockWatch};
-use butterpollo_win_io::workstation::{
-    desktop::SignIn,
-    supervisor::{ApprovedApplication, provisioned_desktop},
-};
 use rubylight_native_api::{error::ErrorCode, workstation as wire};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -604,6 +602,31 @@ fn without_picture(e: &CoordinatorError, starting: bool) -> Option<&'static str>
         "Work is still running on the PC, but none of its windows can be shown right now. Try again in a moment."
     })
 }
+/// The session that the local check left open, until this runtime is there for devices. Without
+/// one nobody could reach it, so it ends.
+struct Standing<D: ChildDesktop + Send + 'static> {
+    live: Arc<Mutex<Live<D>>>,
+    resources: Arc<Resources>,
+    generation: Option<u64>,
+}
+impl<D: ChildDesktop + Send + 'static> Drop for Standing<D> {
+    fn drop(&mut self) {
+        if let Some(generation) = self.generation {
+            let ended = self
+                .live
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .end_locally(generation)
+                .is_ok();
+            let restored = self.resources.recover().is_ok();
+            tracing::warn!(
+                ended,
+                restored,
+                "Work could not go on with its checked session"
+            );
+        }
+    }
+}
 pub(super) fn runtime(h: &Shared) -> Arc<WorkstationRuntime> {
     h.work_runtime.get().expect("registered engine")
 }
@@ -611,29 +634,24 @@ impl WorkstationRuntime {
     /// No default or discovery-based entry point. The caller owns binding
     /// the dedicated socket, provisioned images and independently measured
     /// evidence. The installed host calls this only after a successful live measurement.
+    /// `standing` is the session in `desktop` that this measurement left open.
     pub fn register(
         h: &Shared,
         evidence: &IsolationEvidence,
         services: Arc<super::services::DesktopServices>,
         socket: TcpListener,
-        sign_in: SignIn,
-        apps: Vec<ApprovedApplication>,
-        needs_one: bool,
+        desktop: SupervisedDesktop<
+            impl VideoLauncher<Media = WorkstationMedia, Handle: Send> + Send + 'static,
+        >,
+        standing: Option<u64>,
     ) -> AnyResult<()> {
-        let desktop = provisioned_desktop(
-            sign_in,
-            apps,
-            services.worker.clone(),
-            services.playback,
-            services.microphone,
-            needs_one,
-        )?;
         Self::install(
             h,
             evidence,
             services,
             socket,
             desktop,
+            standing,
             Hooks {
                 serve: listener::supervised,
                 start_browser: listener::start_browser,
@@ -661,6 +679,7 @@ impl WorkstationRuntime {
             services,
             socket,
             desktop,
+            None,
             Hooks {
                 serve: listener::fixture::connect,
                 start_browser: listener::fixture::start,
@@ -697,6 +716,7 @@ impl WorkstationRuntime {
         services: Arc<dyn Services>,
         socket: TcpListener,
         desktop: D,
+        standing: Option<u64>,
         hooks: Hooks<D>,
     ) -> AnyResult<()> {
         let Hooks {
@@ -730,13 +750,21 @@ impl WorkstationRuntime {
             services: services.clone(),
             journal: Mutex::new(RecoveryJournalV2::open(&h.directory)?),
         });
-        resources
-            .recover()
-            .map_err(|_| anyhow::anyhow!("Work recovery needs local repair"))?;
+        if standing.is_none() {
+            resources
+                .recover()
+                .map_err(|_| anyhow::anyhow!("Work recovery needs local repair"))?;
+        }
+        let book = Book::load(h)?;
         let live = Arc::new(Mutex::new(Coordinator::new(ChildProvider::new(
             desktop,
             Worker::new(resources.clone(), verified),
         ))));
+        let mut standing = standing.map(|generation| Standing {
+            live: live.clone(),
+            resources: resources.clone(),
+            generation: Some(generation),
+        });
         {
             let mut session = live
                 .lock()
@@ -745,6 +773,11 @@ impl WorkstationRuntime {
                 session.set_share_policy(revision, policy)?;
             }
             session.set_desktop_presentation_verified(services.capabilities().desktop_presentation);
+            if let Some(generation) = standing.as_ref().and_then(|s| s.generation) {
+                session
+                    .take_over(generation, book.preferences.lock_policy())
+                    .map_err(|e| anyhow::anyhow!("the checked session: {e:?}"))?;
+            }
         }
         let games = services.games().is_some();
         let endpoint =
@@ -754,7 +787,7 @@ impl WorkstationRuntime {
             live,
             auth_epoch: auth_epoch.clone(),
             resources: resources.clone(),
-            book: Mutex::new(Book::load(h)?),
+            book: Mutex::new(book),
             publisher: Mutex::default(),
             serve,
             start_browser,
@@ -794,6 +827,10 @@ impl WorkstationRuntime {
         h.work_runtime
             .set(instance)
             .map_err(|_| anyhow::anyhow!("Work runtime busy"))?;
+        // From here on devices and the PC's page reach it.
+        if let Some(standing) = &mut standing {
+            standing.generation = None;
+        }
         start
             .send(())
             .map_err(|_| anyhow::anyhow!("Work listener unavailable"))?;
@@ -1585,6 +1622,20 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                                 if fresh && !live.has_pending_cleanup() {
                                     self.resources.recover().map_err(|_| Unavailable)?
                                 }
+                                // Windows asks for the password only at the PC, and only after a
+                                // press there.
+                                #[cfg(windows)]
+                                if fresh
+                                    && let CoordinatorError::Provider(error) = &e
+                                    && let Some(why) =
+                                        super::services::password_for_a_device(h, error)
+                                {
+                                    return Ok(refused(
+                                        id,
+                                        wire::RefusalReason::RevisionConflict,
+                                        why,
+                                    ));
+                                }
                                 return match without_picture(&e, fresh) {
                                     Some(why) => {
                                         let why =
@@ -1595,6 +1646,12 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                                 };
                             }
                         };
+                        if fresh {
+                            super::services::opened_for_a_device(
+                                h,
+                                self.resources.services.capabilities().desktop_presentation,
+                            );
+                        }
                         if handoff {
                             // Drop the retired controller's visit and receipts
                             // before publishing the replacement.
@@ -2837,6 +2894,133 @@ mod readiness_tests {
         assert_eq!(status_readiness(&live, &journal), (false, false));
         live.cancel_start(resume).unwrap();
         assert_eq!(status_readiness(&live, &journal), (false, true));
+    }
+
+    /// A desktop and its services that say whether their session was ended.
+    #[derive(Clone)]
+    struct Checked {
+        stub: Arc<StubProvider>,
+        isolated: bool,
+        ended: Arc<AtomicBool>,
+    }
+    impl butterpollo_session::workstation::child::ChildDesktop for Checked {
+        fn connect(
+            &mut self,
+            _: u64,
+        ) -> super::super::worker::Result<butterpollo_session::workstation::child::ChildSessions>
+        {
+            Ok(butterpollo_session::workstation::child::ChildSessions {
+                parent: 1,
+                child: 2,
+            })
+        }
+        fn recheck(
+            &mut self,
+            generation: u64,
+        ) -> super::super::worker::Result<butterpollo_session::workstation::child::ChildSessions>
+        {
+            self.connect(generation)
+        }
+        fn pinned_worker(&self, _: u64) -> super::super::worker::Result<Option<SessionEvidence>> {
+            Ok(Some(self.stub.evidence(StubProvider::identity()).session))
+        }
+        fn end(&mut self, _: u64) -> super::super::worker::Result<()> {
+            self.ended.store(true, Ordering::Release);
+            Ok(())
+        }
+    }
+    impl crate::workstation::recovery::Recovery for Checked {
+        fn restore_if_owned(
+            &self,
+            _: &Mutation,
+        ) -> anyhow::Result<crate::workstation::recovery::Outcome> {
+            anyhow::ensure!(self.ended.load(Ordering::Acquire), "still open");
+            Ok(crate::workstation::recovery::Outcome::AlreadyReleased)
+        }
+    }
+    impl Services for Checked {
+        fn interrupt(&self) {}
+        fn approved(&self) -> Option<butterpollo_session::workstation::catalog::Approved> {
+            Some(Default::default())
+        }
+        fn observe(&self, s: &ProviderSession) -> super::super::worker::Result<IsolationEvidence> {
+            let mut evidence = self.stub.evidence(s.identity.clone());
+            evidence.input.console_isolated = self.isolated;
+            Ok(evidence)
+        }
+        fn first_frame(
+            &self,
+            _: &ProviderSession,
+            _: PresentationId,
+        ) -> super::super::worker::Result<ProviderFrame> {
+            panic!("nobody is connected yet")
+        }
+        fn effects(&self, _: u64, _: Effects) -> super::super::worker::Result<()> {
+            Ok(())
+        }
+        fn hung(&self) -> bool {
+            false
+        }
+        fn shutdown(&self, _: u64) -> super::super::worker::Result<()> {
+            Ok(())
+        }
+        fn inventory(&self, _: &ProviderSession) -> super::super::worker::Result<Inventory> {
+            Ok(Inventory::default())
+        }
+        fn plan(&self, _: u64, _: &Action) -> super::super::worker::Result<Vec<Mutation>> {
+            Ok(vec![])
+        }
+        fn execute(
+            &self,
+            _: &ProviderSession,
+            _: &Action,
+            _: &dyn Fn() -> bool,
+        ) -> super::super::worker::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Somebody typed the password for the session of the check. It stands for the first device,
+    /// and where it can't, it is not left behind.
+    #[test]
+    fn the_checked_session_waits_for_a_device_or_ends() {
+        for isolated in [true, false] {
+            let f = crate::state::test_support::Fixture::new();
+            let checked = Checked {
+                stub: Arc::new(StubProvider::new()),
+                isolated,
+                ended: Arc::default(),
+            };
+            RecoveryJournalV2::open(&f.host.directory)
+                .unwrap()
+                .prepare(4, vec![super::super::services::desktop(4)])
+                .unwrap();
+            let registered = WorkstationRuntime::install(
+                &f.host,
+                &checked.stub.evidence(StubProvider::identity()),
+                Arc::new(checked.clone()),
+                TcpListener::bind("127.0.0.1:0").unwrap(),
+                checked.clone(),
+                Some(4),
+                Hooks {
+                    serve: listener::fixture::connect,
+                    start_browser: listener::fixture::start,
+                    watch_lock: |_, _| (),
+                    #[cfg(target_os = "linux")]
+                    browser_control_supported: false,
+                    launch_app: |_, _, _, _, _| panic!("no device is there"),
+                },
+            );
+            assert_eq!(registered.is_ok(), isolated, "{registered:?}");
+            assert_eq!(f.host.work_runtime.get().is_some(), isolated);
+            assert_eq!(checked.ended.load(Ordering::Acquire), !isolated);
+            let journal = RecoveryJournalV2::open(&f.host.directory).unwrap();
+            assert_eq!(journal.checkpoint() != 0, isolated, "its note");
+            if let Some(runtime) = f.host.work_runtime.get() {
+                assert!(runtime.is_busy(), "the second desktop runs");
+                assert!(!checked.ended.load(Ordering::Acquire));
+            }
+        }
     }
 
     #[test]

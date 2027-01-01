@@ -1539,5 +1539,10 @@
     "source": "Measured by this PC from what the device reported. Nothing was sent anywhere.",
     "promise": "The change sets a bitrate limit for {device} from the next stream. After a few more evenings, Rubylight checks whether it helped."
   },
-  "mcp_troubleshooting_enabled": "Let an AI assistant find stream problems"
+  "mcp_troubleshooting_enabled": "Let an AI assistant find stream problems",
+  "work_password": {
+    "title": "Windows needs your password",
+    "text": "Rubylight is opening a second desktop on this PC. Windows asks for your password in its own window, and only Windows sees what you type.",
+    "button": "Enter the password"
+  }
 }

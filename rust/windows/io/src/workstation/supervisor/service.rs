@@ -15,7 +15,9 @@ pub(super) use butterpollo_session::workstation::supervisor::rpc::{
     FenceScope, inventory_answer, media_wire,
 };
 use butterpollo_session::workstation::{
-    IsolationEvidence, SessionEvidence, provider::ProviderSession, supervisor::extras::Without,
+    IsolationEvidence, SessionEvidence,
+    provider::ProviderSession,
+    supervisor::{Asking, extras::Without},
 };
 use serde::{Deserialize, Serialize};
 use std::sync::{
@@ -181,6 +183,8 @@ pub struct WorkerLink(
     pub(super) u32,
     pub(super) Arc<Mutex<super::starts::StoreApps>>,
     Without,
+    /// Where the question for the Windows password stands, while there is one.
+    Arc<Mutex<Option<Asking>>>,
 );
 struct Owner {
     keys: Arc<crate::workstation::webauthn::Bridge>,
@@ -215,6 +219,13 @@ impl WorkerLink {
     /// The extras that the newest session goes on without.
     pub fn without(&self) -> Without {
         self.7.clone()
+    }
+    /// Where the question for the Windows password stands right now.
+    pub fn asking(&self) -> Option<Asking> {
+        *self.8.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    pub fn ask(&self, asking: Option<Asking>) {
+        *self.8.lock().unwrap_or_else(|e| e.into_inner()) = asking;
     }
     /// Replaces the list of the session before.
     pub fn leave_out(&self, programs: super::LeftOut) {

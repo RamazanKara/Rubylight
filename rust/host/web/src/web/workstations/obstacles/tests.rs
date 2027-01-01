@@ -124,8 +124,14 @@ fn one_yes_changes_exactly_what_the_list_names() {
         assert_eq!(press["changes"], json!(named));
     }
     d.children = Some(false);
-    let press = one_press(&list(on_windows(&d), &work(&policy))).unwrap();
-    assert!(press.get("requires_sign_out").is_none());
+    let all = list(on_windows(&d), &work(&policy));
+    assert!(all[0].action.label.contains("asks for your password once"));
+    assert!(
+        one_press(&all).unwrap()["changes"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(ChildSessions))
+    );
     // A PC that can't open Work is not changed for it.
     d.edition = Some(Edition::Home);
     let all = list(on_windows(&d), &work(&policy));
@@ -238,6 +244,26 @@ fn sound_that_is_fine_or_just_changing_is_no_obstacle() {
     let mut silent = on();
     silent.playback = false;
     assert_eq!(list(on_windows(&d), &work(&silent)), []);
+}
+
+/// RL#332: how somebody signed in is nobody's fault. Windows asks for the password once, after a
+/// press, and the sentence says how the last question ended.
+#[test]
+fn a_missing_password_is_one_press_and_keeps_its_sentence() {
+    let policy = on();
+    for message in ["Windows needs it.", "The window was closed."] {
+        let refused = Work {
+            refusal: Some(("password", message.into())),
+            ..work(&policy)
+        };
+        let all = list(on_windows(&prepared()), &refused);
+        assert_eq!(ids(&all), ["!password"]);
+        assert_eq!(all[0].detail, message);
+        assert_eq!(all[0].solver, Solver::Button);
+        let repair = all[0].action.repair.as_ref().unwrap();
+        assert_eq!(repair["id"], "ask_for_password");
+        assert_eq!(repair["automated"], true);
+    }
 }
 
 /// Only an actual refusal can speak for this sign-in.
@@ -470,7 +496,6 @@ fn an_open_desktop_blocks_nothing() {
 fn a_refusal_without_words_of_its_own_keeps_the_checks_sentence() {
     let policy = on();
     for id in [
-        "credential_guard",
         "windows_edition",
         "host_service",
         "game_left",

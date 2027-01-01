@@ -33,7 +33,7 @@ pub use endpoint::{Endpoint, HelperPlatform, WorkerHandler};
 pub use launch::{LaunchBackend, LaunchQueue, LaunchReply, LaunchRequest, LaunchTicket};
 use provision::Approvals;
 pub use provision::{ApprovalKey, Provision};
-pub use refusal::{InputStop, Refusal, RefusalReason, RefusalStep};
+pub use refusal::{Asking, InputStop, Refusal, RefusalReason, RefusalStep};
 pub use rubylight_native_api::workspace::{Application, MAX_APPLICATIONS};
 
 type Result<T> = std::result::Result<T, ProviderError>;
@@ -202,6 +202,14 @@ impl Reply {
             _ => None,
         }
     }
+}
+
+/// What a helper sends while an [`Command::Open`] still waits for the person at the PC. The
+/// answer itself stays a [`Reply`].
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Progress {
+    pub asking: Asking,
 }
 
 impl Request {
@@ -586,7 +594,10 @@ impl<H: Channel> Link<H> {
 /// requests sign-out. No session proof can grant a media or input capability.
 pub struct SupervisedDesktop<L: Launcher> {
     launcher: L,
+    /// Let Windows ask for the password. Else it signs in by itself or not at all.
     prompt: bool,
+    /// The check opened this session and left it open, see [`Self::keep`].
+    kept: bool,
     /// An End of this generation failed before.
     end_failed: bool,
     /// What the owner gave as its reason when it was asked to end this generation.
@@ -610,6 +621,7 @@ impl<L: Launcher> SupervisedDesktop<L> {
         Self {
             launcher,
             prompt,
+            kept: false,
             end_failed: false,
             last_word: None,
             repeated: false,
@@ -649,6 +661,17 @@ impl<L: Launcher> SupervisedDesktop<L> {
             "the PC's sound changed during the check of Work"
         );
         again
+    }
+
+    /// The next [`connect`](ChildDesktop::connect) gets the session that is open now, instead of a
+    /// new one: somebody typed the Windows password for it, and would have to once more. Every
+    /// later session opens without a question, and without the applications in `unopened`.
+    pub fn keep(&mut self, unopened: &[u64]) {
+        self.kept = true;
+        self.prompt = false;
+        for &id in unopened {
+            self.launcher.forget_application(id);
+        }
     }
 
     /// The approved programs that the newest session goes on without.
@@ -870,6 +893,9 @@ impl<L: Launcher> ChildDesktop for SupervisedDesktop<L> {
     }
 
     fn connect(&mut self, generation: u64) -> Result<ChildSessions> {
+        if std::mem::take(&mut self.kept) {
+            return self.recheck(generation);
+        }
         require(generation > self.generation && self.owner.is_none() && self.worker.is_none())?;
         if !std::mem::take(&mut self.goes_on)
             && let Some(extras) = self.launcher.extras()
@@ -957,6 +983,7 @@ impl<L: Launcher> ChildDesktop for SupervisedDesktop<L> {
     fn end(&mut self, generation: u64) -> Result<()> {
         require(generation != 0 && generation == self.generation)?;
         self.evidence = None;
+        self.kept = false;
         // The authority and encoder settings are for one worker lifetime.
         // Leave no pins for a later sign-in, even on failed initialization.
         self.launcher.finish_applications();

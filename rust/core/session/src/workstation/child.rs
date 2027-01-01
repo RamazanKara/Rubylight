@@ -828,6 +828,39 @@ mod tests {
         assert!(coordinator.published_frame().is_none());
     }
 
+    /// The check's session, for which somebody typed the Windows password. A second one would
+    /// ask for it again.
+    #[test]
+    fn a_session_taken_over_stays_open_for_the_first_device() {
+        let harness = Harness::new();
+        let mut coordinator = harness.coordinator();
+        coordinator.take_over(2, LockPolicy::default()).unwrap();
+        assert_eq!(coordinator.phase(), CoordinatorPhase::Detached);
+        assert_eq!(coordinator.workstation().unwrap().attachments().count(), 0);
+        assert!(coordinator.start(start_request()).is_err(), "one at a time");
+
+        let generation = coordinator.workstation().unwrap().generation();
+        coordinator.end_locally(generation).unwrap();
+        let state = harness.state();
+        assert_eq!(state.connect_calls, [2]);
+        assert_eq!(state.end_calls, [2]);
+        drop(state);
+        // The next one is a session of its own.
+        coordinator.start(start_request()).unwrap();
+        assert!(harness.state().connect_calls[1] > 2);
+    }
+
+    #[test]
+    fn a_session_that_proves_nothing_is_not_taken_over() {
+        let harness = Harness::new();
+        let mut coordinator = harness.coordinator();
+        let refused = Err(ProviderError::Unavailable);
+        harness.state.borrow_mut().bind_plan.push_back(refused);
+        assert!(coordinator.take_over(1, LockPolicy::default()).is_err());
+        assert_eq!(coordinator.phase(), CoordinatorPhase::Idle);
+        assert_eq!(harness.state().end_calls, [1]);
+    }
+
     #[test]
     fn desktop_loss_or_replacement_across_frame_blocks_and_never_reuses_identity() {
         let cases = [

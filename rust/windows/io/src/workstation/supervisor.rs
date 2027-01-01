@@ -18,9 +18,9 @@ use butterpollo_session::workstation::{
     presentation::bridge::Port,
     provider::ProviderError,
     supervisor::{
-        AccountKey, Channel, Command, LaunchRequest, Launcher, MAX_APPLICATIONS, Provision,
-        RefusalReason, RefusalStep, Reply, Request, SupervisedDesktop, VideoLauncher, WorkerStamp,
-        extras::Extras,
+        AccountKey, Channel, Command, LaunchRequest, Launcher, MAX_APPLICATIONS, Progress,
+        Provision, Refusal, RefusalReason, RefusalStep, Reply, Request, SupervisedDesktop,
+        VideoLauncher, WorkerStamp, extras::Extras,
     },
 };
 use std::time::{Duration, Instant};
@@ -256,7 +256,6 @@ pub fn provisioned_desktop(
                 .iter()
                 .all(|b| a.id != b.id && !a.program.same_file(&b.program)))
     );
-    ensure!((!playback && !microphone) || matches!(sign_in, super::desktop::SignIn::Automatic));
     Ok(SupervisedDesktop::new(
         Installed {
             apps,
@@ -505,12 +504,23 @@ impl Helper {
             Command::End {} => Duration::from_secs(55),
             _ => Duration::from_secs(10),
         };
+        let asks = matches!(command, Command::Open { prompt: true, .. });
         let start = Awake::now();
+        // When the helper last said where the question for the password stands.
+        let mut heard = start;
         let generation = request.generation();
         self.pipe.send(&request)?;
-        while start.elapsed() < timeout {
+        while start.elapsed() < timeout && (!asks || heard.elapsed() < QUESTION_LIMIT) {
             // The very last response can be buffered after a clean exit.
             if let Some(bytes) = self.pipe.receive_bytes()? {
+                // The control can say a last word about its window after the answer.
+                if let Ok(Progress { asking }) = serde_json::from_slice(&bytes) {
+                    if asks {
+                        heard = Awake::now();
+                        self.link.ask(Some(asking));
+                    }
+                    continue;
+                }
                 let reply: Reply = serde_json::from_slice(&bytes).inspect_err(|_| {
                     self.last_words = serde_json::from_slice(&bytes).ok();
                 })?;
@@ -538,7 +548,18 @@ impl Helper {
                 }
                 return Ok(reply);
             }
-            wait_for_pipe(Duration::from_micros(500));
+            wait_for_pipe(if asks {
+                POLL
+            } else {
+                Duration::from_micros(500)
+            });
+        }
+        if asks {
+            // The window of Windows stays open, and its control does not listen, until this
+            // helper is gone.
+            self.process.stop()?;
+            return Err(anyhow::anyhow!("nobody typed the password in time")
+                .context(RefusalReason::OwnerSignIn.at(RefusalStep::PasswordLate)));
         }
         anyhow::bail!("workstation helper response timed out")
     }
@@ -564,11 +585,16 @@ fn private_stage<T>(stage: &'static str, started: Instant, result: Result<T>) ->
     })
 }
 
-/// How long the host waits for an opened desktop. The helper gives up before that, see
-/// [`super::desktop::SignIn::open_limit`], so that the reason still arrives.
+/// How long the host waits for an opened desktop. Without a question the helper gives up before
+/// that, see [`super::desktop::SignIn::open_limit`], so that the reason still arrives. With one
+/// it is the other way round: only the host can close Windows' window.
 fn open_answer_limit(prompt: bool) -> Duration {
-    Duration::from_secs(if prompt { 140 } else { 45 })
+    Duration::from_secs(if prompt { 360 } else { 100 })
 }
+
+/// How long each window may stay without an answer. Ours closes itself a moment before.
+const QUESTION_LIMIT: Duration =
+    super::desktop::PROMPT_CONNECT_TIMEOUT.saturating_add(Duration::from_secs(5));
 
 fn command_stage(command: &Command) -> &'static str {
     match command {
@@ -595,7 +621,9 @@ impl Channel for Helper {
     fn exchange(&mut self, request: Request) -> ProviderResult<Reply> {
         let stage = command_stage(&request.command());
         let started = Instant::now();
-        let reply = self.request(request).map_err(|error| {
+        let reply = self.request(request);
+        self.link.ask(None);
+        let reply = reply.map_err(|error| {
             // Only numbers. The text can hold paths or identities. A helper
             // that crashed breaks its pipe a moment before it exits.
             let last = self.last_words();
@@ -608,7 +636,8 @@ impl Channel for Helper {
                 exit_code = self.process.wait(Duration::from_millis(20)).ok(),
                 "Workstation helper gave no answer"
             );
-            ProviderError::Unavailable
+            (error.downcast_ref::<Refusal>())
+                .map_or(ProviderError::Unavailable, |refusal| refusal.into_error())
         })?;
         if reply.is_refused() {
             let mut refusal = reply.refusal();
@@ -914,14 +943,28 @@ mod tests {
 
     #[test]
     fn a_desktop_that_opens_too_slowly_says_so_before_the_host_stops_listening() {
-        for (prompt, sign_in) in [
-            (false, SignIn::Automatic),
-            (true, SignIn::LocalWindowsPrompt),
-        ] {
-            // Time for the answer itself on a busy PC.
-            let answered = sign_in.open_limit() + Duration::from_secs(3);
-            assert!(answered <= open_answer_limit(prompt), "prompt {prompt}");
-        }
+        // Time for the answer itself on a busy PC.
+        let answered = SignIn::Automatic.open_limit() + Duration::from_secs(3);
+        assert!(answered <= open_answer_limit(false));
+    }
+
+    /// Windows reports the control as connected first and signs the person in after that.
+    #[test]
+    fn a_slow_sign_in_does_not_cost_the_typed_password() {
+        let spare = SignIn::Automatic.open_limit() - SignIn::Automatic.timeout();
+        assert!(spare > Duration::from_secs(40), "a busy PC took 36 seconds");
+        // Both windows answered at the last moment, and then a PC this slow.
+        let asked = 2 * QUESTION_LIMIT + SignIn::Automatic.open_limit();
+        assert!(asked <= open_answer_limit(true));
+    }
+
+    /// The control does not hear its own timer while Windows' window is open.
+    #[test]
+    fn the_host_ends_a_question_that_nobody_answers_before_the_helper_forgets_it() {
+        let asked = SignIn::LocalWindowsPrompt;
+        assert!(QUESTION_LIMIT > asked.timeout());
+        assert!(QUESTION_LIMIT < open_answer_limit(true));
+        assert!(open_answer_limit(true) < asked.open_limit());
     }
 
     #[test]

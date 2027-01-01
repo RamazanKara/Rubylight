@@ -1534,5 +1534,10 @@
     "source": "Mesuré par ce PC d’après ce que l’appareil a signalé. Rien n’a été envoyé.",
     "promise": "Le changement limite le débit pour {device} dès le prochain stream. Après quelques soirées de plus, Rubylight vérifie s’il a aidé."
   },
-  "mcp_troubleshooting_enabled": "Autoriser un assistant IA à chercher les problèmes de streaming"
+  "mcp_troubleshooting_enabled": "Autoriser un assistant IA à chercher les problèmes de streaming",
+  "work_password": {
+    "title": "Windows a besoin de votre mot de passe",
+    "text": "Rubylight ouvre un deuxième bureau sur ce PC. Windows demande votre mot de passe dans sa propre fenêtre, et seul Windows voit ce que vous tapez.",
+    "button": "Saisir le mot de passe"
+  }
 }

@@ -756,6 +756,7 @@ fn repair(kind: SetupRepairKind, blocker: Option<StartupBlocker>) -> Value {
         action.detail = "Work can't start with the saved setup. Check the approved applications, the shared folders and the port, then save it.".to_owned();
     }
     let summary = match kind {
+        EnableChildSessions => "Enable Windows child sessions. Windows then asks for your password once, in its own window on this PC.".to_owned(),
         DisableClipboardSync => "Turn off clipboard history and cloud sync for the signed-in Windows account. Confirm to change both settings.".to_owned(),
         VerifyRdpListener => "Ask the PC administrator to verify Remote Desktop Services, Network Level Authentication and the local RDP listener on port 3389. Keep firewall protections in place.".to_owned(),
         ConfigureVirtualAudio => "Work plays its sound through Steam Streaming Speakers. Enable it in the Windows sound settings without making it a default device, or turn off playback. The microphone needs no virtual device.".to_owned(),
@@ -763,7 +764,7 @@ fn repair(kind: SetupRepairKind, blocker: Option<StartupBlocker>) -> Value {
     };
     json!({"id":kind,"label":action.title,"summary":summary,
         "requires_elevation":action.requires_elevation,"requires_restart":false,
-        "automated":matches!(kind, RetryCleanup | EnableChildSessions | DisableClipboardSync | ChangeWindows | RestorePcSpeakers | AddVirtualSpeakers | RevalidatePolicy)})
+        "automated":matches!(kind, RetryCleanup | AskForPassword | EnableChildSessions | DisableClipboardSync | ChangeWindows | RestorePcSpeakers | AddVirtualSpeakers | RevalidatePolicy)})
 }
 
 /// Open Setup only when the last start refused the saved setup itself (an application
@@ -858,6 +859,8 @@ fn enrich(
         value["session"]["phase"].as_str(),
         Some("starting" | "active" | "detached" | "ending")
     );
+    // A check can pass and keep its session while this view is made, which then has none to show.
+    let open = open || value["session"].is_null() && matches!(state, "checking" | "ready");
     let recovery = services::cleanup_pending(h, open) || value["repair"]["id"] == "retry_cleanup";
     let isolation_lost = !recovery && value["session"]["phase"] == "blocked";
     if recovery {
@@ -914,6 +917,12 @@ fn enrich(
         .map(|app| json!({ "id": app.id, "reason": app.reason.map(Refusal::code) }))
         .collect();
     value["setup_state"] = json!(state);
+    // Where the question for the Windows password stands, while a check asks for it.
+    if state == "checking"
+        && let Some(asking) = services::asking(h)
+    {
+        value["asking"] = json!(asking.code());
+    }
     value["setup_message"] = json!(message);
     let refusal = if recovery {
         Some("cleanup")
@@ -1295,6 +1304,7 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
             command,
             SetupCommand::Repair {
                 repair_id: EnableChildSessions
+                    | AskForPassword
                     | DisableClipboardSync
                     | ChangeWindows
                     | VerifyRdpListener
@@ -1983,6 +1993,11 @@ mod tests {
                 assert!(message.starts_with(expected), "{phase}: {message}");
                 assert_eq!(said(phase, left_over()), None, "{phase}");
             }
+            let page = setup_page(&f.host, &unavailable(), Value::Null);
+            assert_eq!(
+                page["setup_state"], "ready",
+                "a view begun during the check"
+            );
             // Without a session the same note is what one left behind.
             for phase in ["idle", "blocked"] {
                 assert_eq!(said(phase, Value::Null), None, "{phase}");
@@ -2221,6 +2236,28 @@ mod tests {
                 let offered = row["repair"]["id"].as_str();
                 assert_eq!(offered, enabled.then_some("revalidate_policy"));
             }
+        }
+    }
+
+    /// RL#332: the page blamed the PIN and sent people out of Windows.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn a_missing_password_shows_one_button_and_says_when_it_is_asked_each_time() {
+        let f = with_setup(&WorkstationProvisioning {
+            enabled: true,
+            ..one_application()
+        });
+        for each_time in [false, true] {
+            services::pretend_password(&f.host, each_time);
+            let page = setup_page(&f.host, &prepared(), Value::Null);
+            assert_eq!(page["setup_state"], "blocked");
+            let obstacles = page["obstacles"].as_array().unwrap();
+            assert_eq!(obstacles.len(), 1, "{obstacles:?}");
+            assert_eq!(obstacles[0]["id"], "password");
+            assert_eq!(obstacles[0]["action"]["repair"]["id"], "ask_for_password");
+            let detail = obstacles[0]["detail"].as_str().unwrap();
+            assert_eq!(detail.contains("each time"), each_time, "{detail}");
+            assert_eq!(page.get("asking"), None, "nothing is asked right now");
         }
     }
 

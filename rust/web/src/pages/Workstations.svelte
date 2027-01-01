@@ -1100,6 +1100,7 @@
         capabilities={workstationCapabilities}
         setupState={status.setup_state}
         setupMessage={status.setup_message}
+        asking={status.asking}
         {stale}
         repair={status.repair ?? null}
         {repairing}
@@ -1108,8 +1109,9 @@
         obstacles={status.obstacles}
         onePress={status.one_press}
         onrepair={(action) => {
-          // A new look changes nothing, and the list itself asked about the changes in Windows.
-          if (action.id === 'revalidate_policy' || action.id === 'change_windows') void confirmRepair(action);
+          // A new look changes nothing, the list itself asked about the changes in Windows, and the
+          // password is confirmed at the PC itself.
+          if (['revalidate_policy', 'change_windows', 'ask_for_password'].includes(action.id)) void confirmRepair(action);
           else pendingRepair = action;
         }}
         onsetup={() => void openAndScrollToSetup()}

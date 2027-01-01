@@ -104,6 +104,14 @@ codes! {
         /// The number is the control's last connection state.
         ConnectTimeout = "connect_timeout",
         ConnectionLost = "connection_lost",
+        // How the question for the Windows password ended without one.
+        /// Somebody closed our window before it, or Windows' own.
+        PasswordClosed = "password_closed",
+        /// Nobody answered in time.
+        PasswordLate = "password_late",
+        PasswordLocked = "password_locked",
+        /// Another window was in front when Windows was to ask, so Windows was not told to.
+        PasswordFront = "password_front",
         ChildMissing = "child_missing",
         ChildLogon = "child_logon",
         PlaybackInventory = "playback_inventory",
@@ -159,6 +167,21 @@ codes! {
 }
 
 codes! {
+    /// Where the question for the Windows password stands. The helper tells the host while it
+    /// waits, and the console shows it. Nothing of what is typed is known to either.
+    Asking {
+        /// Our own window waits for a press at the PC.
+        Button = "button",
+        /// Windows asks in its own window.
+        Windows = "windows",
+        /// It asks once more, because the password before was not the right one.
+        Again = "again",
+        /// It has an answer and signs in.
+        SigningIn = "signing_in",
+    }
+}
+
+codes! {
     /// Why the PC ended the input of a window, or why a press on the full desktop did nothing.
     /// Only the host log shows it.
     InputStop {
@@ -189,7 +212,49 @@ impl InputStop {
     }
 }
 
+/// The control's own numbers for a window of Windows that somebody closed: the first one, and the
+/// one that comes back after a wrong password, which ends as its plain "local disconnect".
+const CLOSED_BY_THE_PERSON: [i32; 2] = [7943, 1];
+
 impl Refusal {
+    /// Windows had no sign-in to pass on to the session, which its number 2055 stands for. Only
+    /// whoever knows the password can open it then.
+    pub fn needs_password(self) -> bool {
+        self.reason == RefusalReason::OwnerSignIn
+            && match self.step {
+                Some(RefusalStep::Disconnected) => self.status == Some(2055),
+                Some(RefusalStep::Disconnected2055 | RefusalStep::Disconnected2055Credentials) => {
+                    true
+                }
+                _ => false,
+            }
+    }
+
+    /// How a question for the password ended that got no answer. Only for an opening that asked.
+    pub fn unanswered(self) -> Option<RefusalStep> {
+        match (self.reason, self.step?) {
+            (RefusalReason::OwnerSignIn, RefusalStep::Disconnected)
+                if self
+                    .status
+                    .is_some_and(|status| CLOSED_BY_THE_PERSON.contains(&status)) =>
+            {
+                Some(RefusalStep::PasswordClosed)
+            }
+            // The PC was locked before our window could open.
+            (RefusalReason::OwnerConsole, RefusalStep::InputDesktop) => {
+                Some(RefusalStep::PasswordLocked)
+            }
+            (
+                RefusalReason::OwnerSignIn,
+                step @ (RefusalStep::PasswordClosed
+                | RefusalStep::PasswordLate
+                | RefusalStep::PasswordLocked
+                | RefusalStep::PasswordFront),
+            ) => Some(step),
+            _ => None,
+        }
+    }
+
     /// Only the PC's own virtual speakers stirred, or the look at the sound devices came too
     /// late. After a restart Windows writes a setting of them when they are opened for the first
     /// time, so this says nothing about the next opening. Every other device and every default

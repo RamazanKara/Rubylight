@@ -1534,5 +1534,10 @@
     "source": "Změřeno tímto počítačem z hlášení zařízení. Nic se nikam neodeslalo.",
     "promise": "Změna od příštího streamu omezí datový tok. Zařízení: {device}. Po několika dalších večerech Rubylight ověří, zda pomohla."
   },
-  "mcp_troubleshooting_enabled": "Povolit asistentovi AI hledat problémy se streamem"
+  "mcp_troubleshooting_enabled": "Povolit asistentovi AI hledat problémy se streamem",
+  "work_password": {
+    "title": "Windows potřebuje vaše heslo",
+    "text": "Rubylight otevírá na tomto počítači druhou plochu. Windows se na heslo zeptá ve vlastním okně a jen Windows vidí, co napíšete.",
+    "button": "Zadat heslo"
+  }
 }

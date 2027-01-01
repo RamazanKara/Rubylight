@@ -6,11 +6,13 @@ use crate::nvhttp::test_support::ensure_streaming_session as ensure_windows_stre
 #[cfg(test)]
 use crate::nvhttp::{Args, start};
 use crate::{
-    nvhttp::{
-        APPLICATION_NOT_FOUND, CLIENT_DISABLED, CLIENT_NOT_PAIRED, CLIENT_NOT_PERMITTED, VIEW,
-        release_parked_pads, remote_owner, same_device, wait_for_teardown,
+    device_access::{
+        CLIENT_DISABLED, CLIENT_NOT_PAIRED, CLIENT_NOT_PERMITTED, VIEW, authenticated,
+        authenticated_viewer, remote_owner, same_device,
     },
+    quit::{QuitTarget, release_parked_pads, wait_for_teardown},
     state::{AppStop, Launch, Shared},
+    tls::Connection,
 };
 use anyhow::{Context, Result, bail, ensure};
 use butterpollo_config::config::Config;
@@ -29,6 +31,8 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+
+pub const APPLICATION_NOT_FOUND: &str = "application not found";
 
 /// What a client wants to launch. Invalid individual choices are checked at the step
 /// that uses them, after authorization and in the same order as a successful launch.
@@ -70,10 +74,6 @@ pub struct LaunchRequest {
 pub mod bitrate;
 pub(crate) mod negotiate;
 pub(crate) mod steps;
-use crate::{
-    nvhttp::{QuitTarget, authenticated, authenticated_viewer},
-    tls::Connection,
-};
 use std::ops::ControlFlow;
 pub use steps::Action;
 use steps::*;

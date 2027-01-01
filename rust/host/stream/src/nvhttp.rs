@@ -52,13 +52,14 @@ pub use crate::clipboard_service::{
     ClipboardType, IMAGE_TURNS, ImageTurns, RefusalLog, UNPAIRED_REFUSAL_LOG_INTERVAL,
     UNPAIRED_REFUSAL_LOG_PEERS,
 };
+#[cfg(test)]
+use crate::device_access::CLIENT_NOT_PAIRED;
 pub use crate::device_access::{
     CLIENT_DISABLED, CLIENT_NOT_PERMITTED, VIEW, as_requested, authenticated, authenticated_viewer,
     end_all_devices, end_device, release_all_devices, release_device, remote_owner, same_device,
 };
 use crate::device_access::{
-    CLIENT_NOT_PAIRED, comes_back, mark_second_screen, note_client_agent, paired_connection,
-    switched_off,
+    comes_back, mark_second_screen, note_client_agent, paired_connection, switched_off,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::launch::keep_background_sound_off_the_pc;
@@ -72,8 +73,10 @@ pub use crate::launch::steps::{
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::launch::steps::{validate_background_launch, validate_launch_client};
+pub use crate::launch::{
+    APPLICATION_NOT_FOUND, WebRtcLaunch, WebRtcLaunchError, check_streaming_session, launch_webrtc,
+};
 use crate::launch::{LaunchRefusal, STARTUP_CODEC_WAIT, names_game, remote_game};
-pub use crate::launch::{WebRtcLaunch, WebRtcLaunchError, check_streaming_session, launch_webrtc};
 #[cfg(test)]
 use crate::quit::quit_vacated_background;
 use crate::quit::{QUIT_REFUSED, game_target};
@@ -123,7 +126,6 @@ pub mod test_support;
 /// [`CLIENT_DISABLED`] for a peer that only named the certificate, as plain `/pair` does: a
 /// certificate is no secret, so this doesn't say that the PC knows it.
 const CLIENT_MAY_BE_DISABLED: &str = "This PC did not accept this device. In the Rubylight console, open Devices. If this device is listed there, turn on Allow this device to connect.";
-pub const APPLICATION_NOT_FOUND: &str = "application not found";
 fn is_xml10_char(c: char) -> bool {
     matches!(
         c as u32,

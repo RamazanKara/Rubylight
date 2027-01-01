@@ -81,10 +81,48 @@ impl Play {
             .map_err(|_| SendError::Stopped)
     }
 }
+fn fetched(live: &Live, key: Fetch, bytes: Vec<u8>) {
+    let Some(shared) = live
+        .listener()
+        .filter(|s| !s.stopping.load(Ordering::Acquire))
+    else {
+        return;
+    };
+    let event = if key.kind == body::CURSOR {
+        let Some(CursorShape::Image { id, image }) = CursorShape::decode(&bytes) else {
+            return;
+        };
+        if u64::from(id) != key.revision {
+            return;
+        }
+        Event::CursorShape(Shape::Image {
+            id,
+            width: image.width,
+            height: image.height,
+            hotspot_x: image.hotspot_x,
+            hotspot_y: image.hotspot_y,
+            scale_percent: image.scale,
+            original_width: image.original_width,
+            original_height: image.original_height,
+            rgba: image.pixels,
+        })
+    } else {
+        let Some(frame) = fetch::clipboard(key, &bytes) else {
+            return;
+        };
+        Event::ClipboardSync(frame)
+    };
+    shared.listener.control_event(event);
+}
 async fn read(live: &Live, mut stream: Stream) -> io::Result<()> {
+    let mut pending = fetch::Pending::default();
     let mut bytes = Vec::new();
     loop {
-        let record = stream.read_record(&mut bytes).await?;
+        let record = pending
+            .read(&mut stream, &mut bytes, |key, bytes| {
+                fetched(live, key, bytes)
+            })
+            .await?;
         let active = live.current();
         let Some(p) = active.answer.tracks.pictures.first() else {
             continue;
@@ -94,36 +132,20 @@ async fn read(live: &Live, mut stream: Stream) -> io::Result<()> {
         };
         let event = match State::decode(record) {
             Some(State::CursorShape { track, cursor, id }) if track == p.track.id => {
+                pending.forget_cursor();
                 let shape = match cursor {
                     Cursor::Default => Shape::Default,
                     Cursor::Hidden => Shape::Hide,
                     Cursor::Image => {
-                        let key = Fetch {
-                            kind: body::CURSOR,
-                            revision: id.into(),
-                        };
-                        let Some(bytes) = fetch::get(&active.connection, key, None).await else {
-                            continue;
-                        };
-                        let Some(CursorShape::Image { id: key, image }) =
-                            CursorShape::decode(&bytes)
-                        else {
-                            continue;
-                        };
-                        if id != key {
-                            continue;
-                        }
-                        Shape::Image {
-                            id,
-                            width: image.width,
-                            height: image.height,
-                            hotspot_x: image.hotspot_x,
-                            hotspot_y: image.hotspot_y,
-                            scale_percent: image.scale,
-                            original_width: image.original_width,
-                            original_height: image.original_height,
-                            rgba: image.pixels,
-                        }
+                        pending.start(
+                            &active.connection,
+                            Fetch {
+                                kind: body::CURSOR,
+                                revision: id.into(),
+                            },
+                            None,
+                        );
+                        continue;
                     }
                 };
                 Event::CursorShape(shape)
@@ -144,6 +166,7 @@ async fn read(live: &Live, mut stream: Stream) -> io::Result<()> {
                     }
                     SHAPE => {
                         if let Some(CursorShape::Show { id }) = CursorShape::decode(m.payload) {
+                            pending.forget_cursor();
                             Event::CursorShape(Shape::Show { id })
                         } else {
                             continue;
@@ -160,15 +183,8 @@ async fn read(live: &Live, mut stream: Stream) -> io::Result<()> {
                 let Some(key) = fetch::item(formats, revision) else {
                     continue;
                 };
-                let Some(bytes) = fetch::get(&active.connection, key, Some(size)).await else {
-                    continue;
-                };
-                let Some(frame) =
-                    Frame::decode(&bytes).filter(|frame| fetch::format(frame) == Some(formats))
-                else {
-                    continue;
-                };
-                Event::ClipboardSync(frame)
+                pending.start(&active.connection, key, Some(size));
+                continue;
             }
             _ => continue,
         };

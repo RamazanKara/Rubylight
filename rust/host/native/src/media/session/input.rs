@@ -145,11 +145,16 @@ impl Link {
             return Ok(());
         }
         let mut bytes = Vec::new();
+        let mut pending = rubylight_native::fetch::Pending::default();
         loop {
-            let item = stream.read_record(&mut bytes).await?;
+            let item = pending
+                .read(&mut stream, &mut bytes, |key, bytes| {
+                    self.fetched(key, bytes)
+                })
+                .await?;
             if !text
                 && let Some(state) = State::decode(item)
-                && self.desktop_record(state).await
+                && self.desktop_record(state, &mut pending)
             {
                 continue;
             }

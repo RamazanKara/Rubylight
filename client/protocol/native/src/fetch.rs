@@ -121,6 +121,63 @@ impl Offers {
         }
     }
 }
+type Body = std::pin::Pin<Box<dyn Future<Output = (Fetch, Option<Vec<u8>>)> + Send>>;
+
+/// Pump up to one fetch of each kind alongside a single STATE read. Dropping
+/// the slot cancels a superseded request, without abandoning a partial header.
+#[derive(Default)]
+pub struct Pending([Option<Body>; 3]);
+
+impl Pending {
+    pub fn start(&mut self, connection: &Connection, key: Fetch, size: Option<u64>) {
+        if fetch::limit(key.kind).is_none() {
+            return;
+        }
+        let connection = connection.clone();
+        self.0[usize::from(key.kind - 1)] =
+            Some(Box::pin(
+                async move { (key, get(&connection, key, size).await) },
+            ));
+    }
+    pub fn forget_cursor(&mut self) {
+        self.0[0] = None;
+    }
+    async fn next(&mut self) -> (Fetch, Option<Vec<u8>>) {
+        use std::task::Poll;
+        std::future::poll_fn(|cx| {
+            for slot in &mut self.0 {
+                if let Some(pending) = slot
+                    && let Poll::Ready(result) = pending.as_mut().poll(cx)
+                {
+                    *slot = None;
+                    return Poll::Ready(result);
+                }
+            }
+            Poll::Pending
+        })
+        .await
+    }
+    pub async fn read<'a>(
+        &mut self,
+        stream: &mut crate::Stream,
+        bytes: &'a mut Vec<u8>,
+        mut receive: impl FnMut(Fetch, Vec<u8>),
+    ) -> std::io::Result<crate::wire::record::Record<'a>> {
+        let record = stream.read_record(bytes);
+        tokio::pin!(record);
+        loop {
+            tokio::select! {
+                record=&mut record=>return record,
+                (key,body)=self.next()=> if let Some(body)=body {receive(key,body)},
+            }
+        }
+    }
+}
+
+pub fn clipboard(key: Fetch, body: &[u8]) -> Option<Frame> {
+    let frame = Frame::decode(body)?;
+    (item(format(&frame)?, key.revision)? == key).then_some(frame)
+}
 pub async fn get(connection: &Connection, key: Fetch, size: Option<u64>) -> Option<Vec<u8>> {
     let max = fetch::limit(key.kind)?;
     if size.is_some_and(|s| s == 0 || s > max as u64) {
@@ -145,6 +202,54 @@ pub async fn get(connection: &Connection, key: Fetch, size: Option<u64>) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn native_input_fetch_does_not_stop_state_or_deliver_an_old_cursor() {
+        use crate::tests::{connect, pair};
+        use crate::wire::stream;
+        let (server, client) = pair(false);
+        let (host, device) = connect(&server, &client).await;
+        let mut tx = host.open(stream::STATE).await.unwrap();
+        let mut rx = device.accept().await.unwrap();
+        let mut pending = Pending::default();
+        pending.start(
+            &device,
+            Fetch {
+                kind: fetch::CURSOR,
+                revision: 1,
+            },
+            None,
+        );
+        let mut bytes = Vec::new();
+        let unblock = async {
+            let mut stalled = host.accept().await.unwrap();
+            let request = stalled.read_request(|_, _| Ok(0)).await.unwrap();
+            let key = Fetch::decode(&request.json).unwrap();
+            assert_eq!(key.revision, 1);
+            let mut msg = vec![];
+            assert!(
+                State::Battery {
+                    controller: 1,
+                    generation: 1,
+                    state: 1,
+                    percent: 10
+                }
+                .encode_into(&mut msg)
+            );
+            tx.write_record(&msg).await.unwrap();
+            stalled
+        };
+        let (stalled, got) = tokio::join!(
+            unblock,
+            pending.read(&mut rx, &mut bytes, |_, _| panic!("premature body"))
+        );
+        assert!(matches!(
+            State::decode(got.unwrap()),
+            Some(State::Battery { .. })
+        ));
+        pending.forget_cursor();
+        assert!(pending.0.iter().all(Option::is_none));
+        drop(stalled);
+    }
     #[test]
     fn native_input_fetch_vector_is_scoped_bounded_and_rechecked() {
         let offers = Offers::default();

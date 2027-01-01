@@ -146,7 +146,7 @@ impl Link {
             }
         }
     }
-    pub(super) async fn desktop_record(&self, record: State<'_>) -> bool {
+    pub(super) fn desktop_record(&self, record: State<'_>, pending: &mut fetch::Pending) -> bool {
         let bytes = match record {
             State::Message(m) if m.id == REQUEST => {
                 let Some(active) = self.current() else {
@@ -187,24 +187,25 @@ impl Link {
                 if !self.access(key.kind, true) {
                     return true;
                 }
-                let Some(data) = fetch::get(&self.connection, key, Some(size)).await else {
-                    return true;
-                };
-                if !self.access(key.kind, true)
-                    || Frame::decode(&data).as_ref().and_then(fetch::format) != Some(formats)
-                {
-                    return true;
-                }
-                data
+                pending.start(&self.connection, key, Some(size));
+                return true;
             }
             _ => return false,
         };
+        self.copy(bytes);
+        true
+    }
+    pub(super) fn fetched(&self, key: rubylight_native::wire::route::Fetch, bytes: Vec<u8>) {
+        if self.access(key.kind, true) && fetch::clipboard(key, &bytes).is_some() {
+            self.copy(bytes);
+        }
+    }
+    fn copy(&self, bytes: Vec<u8>) {
         let mut queue = self.desktop.copies.lock().unwrap();
         if queue.len() < 4 {
             queue.push_back(bytes);
             self.wake_input();
         }
-        true
     }
 }
 

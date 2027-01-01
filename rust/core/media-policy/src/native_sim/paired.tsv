@@ -7,7 +7,7 @@ air-150-60-20-0-20-1-50	1	file	0	0	within	7	-8	19	500.000	within	-2.5	-18	12	200
 air-150-60-20-0-20-1-50	1	null	0	0	within	0	0	0	500.000	within	0	0	0	2000.000	within
 air-150-60-20-0-20-1-50	2	file	0	0	within	41	33.5	56	500.000	within	148	118.5	213	2000.000	within
 air-150-60-20-0-20-1-50	2	null	0	0	within	0	0	0	500.000	within	0	0	0	2000.000	within
-air-900-120-20-1-20-1-50	1	file	0	0	within	4.5	1	12	500.000	within	4	-12	26	2000.000	within
+air-900-120-20-1-20-1-50	1	file	0	0	within	4.5	1.5	13	500.000	within	4	-12	26	2000.000	within
 air-900-120-20-1-20-1-50	1	null	0	0	within	0	0	0	500.000	within	0	0	0	2000.000	within
 air-900-120-20-1-20-1-50	2	file	0	0	within	124	116	131	500.000	within	113.5	84	124	2000.000	within
 air-900-120-20-1-20-1-50	2	null	0	0	within	0	0	0	500.000	within	0	0	0	2000.000	within
@@ -19,22 +19,22 @@ cubic-150-60-20--3-20-1-50	1	file	250	250	within	0	0	0	500.000	within	0	0	0	2000
 cubic-150-60-20--3-20-1-50	1	null	250	250	within	0	0	0	500.000	within	0	0	0	2000.000	within
 cubic-150-60-20--3-20-1-50	2	file	250	250	within	-0.5	-4	2	500.000	within	0	-35	31	2000.000	within
 cubic-150-60-20--3-20-1-50	2	null	250	250	within	0	0	0	500.000	within	0	0	0	2000.000	within
-cubic-150-60-20-0-20-1-50	1	file	118	113	within	29.5	-250.5	945	500.000	not shown	-11.5	-231	128	2000.000	within
+cubic-150-60-20-0-20-1-50	1	file	118	113	within	29.5	-221	945	500.000	not shown	-11.5	-212	161	2000.000	within
 cubic-150-60-20-0-20-1-50	1	null	118	113	within	-41.5	-496	367	500.000	within	-6	-86.5	169	2000.000	within
-cubic-150-60-20-0-20-1-50	2	file	118	122	worse	3.5	-891	152	500.000	within	76	-151.5	214	2000.000	within
+cubic-150-60-20-0-20-1-50	2	file	118	122	worse	3.5	-870	138	500.000	within	76	-148	214	2000.000	within
 cubic-150-60-20-0-20-1-50	2	null	118	113	within	-41.5	-496	367	500.000	within	-6	-86.5	169	2000.000	within
 cubic-150-60-20-1-20-1-50	1	file	0	0	within	0	-0.5	0	500.000	within	0	0	0	2000.000	within
 cubic-150-60-20-1-20-1-50	1	null	0	0	within	0	-2.5	0	500.000	within	0	0	0	2000.000	within
 cubic-150-60-20-1-20-1-50	2	file	0	0	within	-1	-7	5	500.000	within	0	0	22	2000.000	within
 cubic-150-60-20-1-20-1-50	2	null	0	0	within	0	-2.5	0	500.000	within	0	0	0	2000.000	within
-cubic-45-60-20--3-20-1-50	1	file	1737	1728	within	-0.5	-2.5	13.5	500.000	within	-70.5	-465	0	2000.000	within
+cubic-45-60-20--3-20-1-50	1	file	1737	1728	within	-0.5	-2.5	13	500.000	within	-70.5	-465	0	2000.000	within
 cubic-45-60-20--3-20-1-50	1	null	1737	1737	within	0	0	0	500.000	within	0	0	0	2000.000	within
 cubic-45-60-20--3-20-1-50	2	file	1737	1738	within	-0.5	-10	1	500.000	within	0	-205	0	2000.000	within
 cubic-45-60-20--3-20-1-50	2	null	1737	1737	within	0	0	0	500.000	within	0	0	0	2000.000	within
 cubic-45-60-20-0-20-1-50	1	file	143	120	within	-26	-547	1017	500.000	not shown	-29	-680	302.5	2000.000	within
-cubic-45-60-20-0-20-1-50	1	null	143	108	within	351.5	-15.5	519	500.000	not shown	85	-183	228	2000.000	within
+cubic-45-60-20-0-20-1-50	1	null	143	108	within	351.5	112	519	500.000	not shown	85	-183	228	2000.000	within
 cubic-45-60-20-0-20-1-50	2	file	143	135	within	-372	-1131	101	500.000	within	-136.5	-544	315	2000.000	within
-cubic-45-60-20-0-20-1-50	2	null	143	108	within	351.5	-15.5	519	500.000	not shown	85	-183	228	2000.000	within
+cubic-45-60-20-0-20-1-50	2	null	143	108	within	351.5	112	519	500.000	not shown	85	-183	228	2000.000	within
 cubic-45-60-20-1-20-1-50	1	file	4	4	within	-21.5	-50	-7	500.000	within	-177.5	-392	-27	2000.000	within
 cubic-45-60-20-1-20-1-50	1	null	4	4	within	0	-6	2	500.000	within	0	0	0	2000.000	within
 cubic-45-60-20-1-20-1-50	2	file	4	4	within	-11.5	-21	5	500.000	within	-140	-324	15	2000.000	within
@@ -60,9 +60,9 @@ internet-900-60-20-0-20-1-50	1	null	885	885	within	0	0	0	500.000	within	0	0	0	20
 internet-900-60-20-0-20-1-50	2	file	885	885	within	0	0	0	500.000	within	0	0	0	2000.000	within
 internet-900-60-20-0-20-1-50	2	null	885	885	within	0	0	0	500.000	within	0	0	0	2000.000	within
 link-10-60-20-0-200-1-50	1	file	0	0	within	0	0	0	500.000	within	0	0	0	2000.000	within
-link-10-60-20-0-200-1-50	1	null	0	0	within	1	0	28	500.000	within	0	0	3.5	2000.000	within
+link-10-60-20-0-200-1-50	1	null	0	0	within	1	0	28	500.000	within	0	0	3	2000.000	within
 link-10-60-20-0-200-1-50	2	file	0	0	within	19.5	4	32	500.000	within	248.5	209.5	254	2000.000	within
-link-10-60-20-0-200-1-50	2	null	0	0	within	1	0	28	500.000	within	0	0	3.5	2000.000	within
+link-10-60-20-0-200-1-50	2	null	0	0	within	1	0	28	500.000	within	0	0	3	2000.000	within
 link-150-120-20--3-20-1-50	1	file	3675	3675	within	0	0	0	500.000	within	0	0	0	2000.000	within
 link-150-120-20--3-20-1-50	1	null	3675	3675	within	0	0	0	500.000	within	0	0	0	2000.000	within
 link-150-120-20--3-20-1-50	2	file	3675	3675	within	0	0	0	500.000	within	0	0	0	2000.000	within
@@ -97,7 +97,7 @@ link-150-60-20-0-50-1-150	2	file	58	55	within	0	-22	0	500.000	within	0	-68.5	12	
 link-150-60-20-0-50-1-150	2	null	58	58	within	0	0	0	500.000	within	0	0	0	2849.050	within
 link-150-60-20-0-50-1-90	1	file	1	1	within	0	0	0	500.000	within	0	0	0	2121.575	within
 link-150-60-20-0-50-1-90	1	null	1	1	within	0	0	0	500.000	within	0	0	0	2121.575	within
-link-150-60-20-0-50-1-90	2	file	1	1	within	24	18	31	500.000	within	43.5	18	60	2121.575	within
+link-150-60-20-0-50-1-90	2	file	1	1	within	24	18	30	500.000	within	43.5	18	60	2121.575	within
 link-150-60-20-0-50-1-90	2	null	1	1	within	0	0	0	500.000	within	0	0	0	2121.575	within
 link-150-60-60--3-20-4-50	1	file	2784	2837	within	0	0	0	500.000	within	0	0	0	2101.375	within
 link-150-60-60--3-20-4-50	1	null	2784	2863	worse	0	0	0	500.000	within	0	0	0	2101.375	within
@@ -124,9 +124,9 @@ link-45-60-2-0-20-1-50	1	null	0	0	within	0	0	0	500.000	within	0	0	0	2000.000	wit
 link-45-60-2-0-20-1-50	2	file	0	0	within	0	0	0	500.000	within	0	0	0	2000.000	within
 link-45-60-2-0-20-1-50	2	null	0	0	within	0	0	0	500.000	within	0	0	0	2000.000	within
 link-5-60-20-0-200-1-50	1	file	0	0	within	0	0	0	500.000	within	0	0	0	4897.950	within
-link-5-60-20-0-200-1-50	1	null	0	0	within	1191	1026	1605.5	500.000	worse	2285.5	1853.5	2560.5	4897.950	within
-link-5-60-20-0-200-1-50	2	file	0	0	within	320	320	343.5	500.000	within	320	320	320.5	4897.950	within
-link-5-60-20-0-200-1-50	2	null	0	0	within	1191	1026	1605.5	500.000	worse	2285.5	1853.5	2560.5	4897.950	within
+link-5-60-20-0-200-1-50	1	null	0	0	within	1191	1026	1599	500.000	worse	2285.5	1742	2560.5	4897.950	within
+link-5-60-20-0-200-1-50	2	file	0	0	within	320	320	321	500.000	within	320	320	320.5	4897.950	within
+link-5-60-20-0-200-1-50	2	null	0	0	within	1191	1026	1599	500.000	worse	2285.5	1742	2560.5	4897.950	within
 link-900-120-20-3-200-1-50	1	file	0	0	within	0	0	0	500.000	within	0	0	0	2000.000	within
 link-900-120-20-3-200-1-50	1	null	0	0	within	0	0	0	500.000	within	0	0	0	2000.000	within
 link-900-120-20-3-200-1-50	2	file	0	0	within	0	0	0	500.000	within	0	0	0	2000.000	within
@@ -164,9 +164,9 @@ small-900-60-20-0-20-1-50	1	null	881	881	within	0	0	0	500.000	within	0	0	0	2000.
 small-900-60-20-0-20-1-50	2	file	881	881	within	0	0	0	500.000	within	0	0	0	2000.000	within
 small-900-60-20-0-20-1-50	2	null	881	881	within	0	0	0	500.000	within	0	0	0	2000.000	within
 swing-150-60-20-0-100-1-30	1	file	1669	1663	within	0	-0.5	2	500.000	within	0	-3008	334.5	2746.125	within
-swing-150-60-20-0-100-1-30	1	null	1669	1643	within	0	0	3.5	500.000	within	0	0	3077.5	2746.125	not shown
-swing-150-60-20-0-100-1-30	2	file	1669	1644	within	1	-0.5	3	500.000	within	3.5	0	491	2746.125	within
-swing-150-60-20-0-100-1-30	2	null	1669	1643	within	0	0	3.5	500.000	within	0	0	3077.5	2746.125	not shown
+swing-150-60-20-0-100-1-30	1	null	1669	1643	within	0	-0.5	3.5	500.000	within	0	0	2592	2746.125	within
+swing-150-60-20-0-100-1-30	2	file	1669	1644	within	1	0	3	500.000	within	3.5	0	494.5	2746.125	within
+swing-150-60-20-0-100-1-30	2	null	1669	1643	within	0	-0.5	3.5	500.000	within	0	0	2592	2746.125	within
 usb-150-60-20-0-20-1-50	1	file	0	0	within	0	0	0	500.000	within	0	0	0	2000.000	within
 usb-150-60-20-0-20-1-50	1	null	0	0	within	0	0	0	500.000	within	0	0	0	2000.000	within
 usb-150-60-20-0-20-1-50	2	file	0	0	within	0	0	0	500.000	within	0	0	0	2000.000	within

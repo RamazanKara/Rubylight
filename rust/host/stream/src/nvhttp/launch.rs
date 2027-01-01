@@ -318,3 +318,6 @@ impl DeviceProtocol for Moonlight {
 
 #[cfg(test)]
 mod order_tests;
+
+#[cfg(test)]
+mod reference_tests;

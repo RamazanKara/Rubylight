@@ -1078,3 +1078,48 @@ proptest::proptest! {
         }
     }
 }
+
+/// Command-free fixture. Compare the complete environment (or the first error)
+/// from the original argument map and the closed set passed by a typed launch.
+#[test]
+fn the_typed_launch_keeps_the_prep_and_game_environment() {
+    let fixture = Fixture::new();
+    let app: App = serde_json::from_value(json!({"name":"Game","uuid":"game-id"})).unwrap();
+    let check = |mut args: HashMap<String, String>| {
+        let mut closed = crate::nvhttp::launch::request(&args).process_args();
+        for values in [&mut args, &mut closed] {
+            values.insert("clientName".into(), "Phone".into());
+            values.insert("clientUuid".into(), "device".into());
+        }
+        let environment = |values: &HashMap<String, String>| {
+            launch_with_environment(&fixture.host, &app, values, Ok(BTreeMap::new()))
+                .map(|running| running.environment.clone())
+                .map_err(|error| error.to_string())
+        };
+        assert_eq!(environment(&closed), environment(&args), "{args:?}");
+    };
+    check(HashMap::new());
+    let mut args = HashMap::from([
+        ("mode".into(), "1920x1080x59.940".into()),
+        ("scaleFactor".into(), "150".into()),
+        ("gcmap".into(), "3".into()),
+        ("psmap".into(), "2".into()),
+        ("hdrMode".into(), "1".into()),
+        ("localAudioPlayMode".into(), "1".into()),
+        ("sops".into(), "1".into()),
+        ("surroundAudioInfo".into(), "-163643380".into()),
+        ("surroundParams".into(), "006".into()),
+        ("other".into(), "ignored".into()),
+    ]);
+    check(args.clone());
+    for name in args.clone().keys() {
+        for value in ["", "0", "00", " 1", "-1", "4294967296", "bad"] {
+            let mut changed = args.clone();
+            changed.insert(name.clone(), value.to_owned());
+            check(changed);
+        }
+    }
+    args.insert("scaleFactor".into(), "-1".into());
+    args.insert("surroundAudioInfo".into(), "not numeric".into());
+    check(args);
+}

@@ -153,6 +153,16 @@ impl UsbForwarding {
         }
     }
 
+    /// Release pre-launch devices even when a stream never took them over.
+    pub fn end_ahead(&self, uuid: &str) {
+        let start = self.registry().ahead.starts.remove(uuid);
+        if let Some(start) = start
+            && start.stream.is_none()
+        {
+            self.give_back(uuid, &start.name);
+        }
+    }
+
     fn give_back(&self, uuid: &str, start: &str) {
         drop(self.end_session(&session_of(uuid, start)));
     }

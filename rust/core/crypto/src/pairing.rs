@@ -66,6 +66,8 @@ pub fn command_device_name(name: &str) -> String {
 /// (`PairedState::paired_device_rights`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Offer {
+    /// An owner-selected access period, starting only if the pairing completes.
+    pub seconds: Option<u32>,
     pub permission: u32,
     /// "Approve new devices", which only the first device gets.
     pub approve: bool,

@@ -47,3 +47,20 @@ test('the pad that works without focus says who else receives its input', () => 
   assert.match(body('xinput_x360'), /Every open XInput game on this PC receives its input/);
   assert.doesNotMatch(body('vhf_xbox'), /Every open XInput game/);
 });
+
+test('renaming a timed device keeps the exact deadline, even when choosing the same period would restart it', () => {
+  const end = 1900000037;
+  const device = client({ access_end: end, access_duration: '1d' });
+  const html = render(DeviceEditor, { props: { client: device, sleepUnavailable: null } }).body;
+  const before = toDraft(device);
+  assert.deepEqual(changes(before, { ...before, name: 'New' }), { name: 'New' });
+  assert.deepEqual(changes(before, { ...before, access_duration: '1d' }), { access_duration: '1d' });
+  assert.deepEqual(changes(before, { ...before, access_duration: 'never' }), { access_duration: 'never' });
+  assert.ok(html.includes(new Date(end * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })));
+});
+
+test('every new PIN request starts at Never', async () => {
+  const actions = (await server.ssrLoadModule('/src/components/devices/PairingActions.svelte')).default;
+  const html = render(actions, { props: { request: { name: 'New TV', uniqueid: 'device' } } }).body;
+  assert.match(html, /<option value="never"[^>]* selected[^>]*>Never/);
+});

@@ -862,7 +862,7 @@ fn client(h: &Shared, s: &Session, not_paired: &str) -> Result<Client, Failure> 
         .clients
         .iter()
         .find(|client| {
-            client.enabled
+            client.active()
                 && client.uuid == butterpollo_session::state::device_uuid(&s.launch.client.uuid)
         })
         .cloned()

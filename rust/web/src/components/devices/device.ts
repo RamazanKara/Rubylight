@@ -1,7 +1,7 @@
 // Paired-device permissions and the editable form of a device's settings.
 import { showField, storeField } from '../../lib/stream-units';
 import type { Tristate } from '../TristateField.svelte';
-import { PERM, PERM_ALL, type Client } from '../../lib/api';
+import { PERM, PERM_ALL, type AccessDuration, type Client } from '../../lib/api';
 import { joinsCoop, storedCoopJoin } from '../../lib/coop-view';
 import { VIRTUAL_DISPLAY_KEYS, layerValues } from '../library/earlier-overrides';
 import { grantsValue, readGrants, type FolderGrants } from '../../lib/shared-folders';
@@ -69,6 +69,7 @@ export interface CommandRow {
 export interface Draft {
   name: string;
   enabled: boolean;
+  access_duration: AccessDuration | 'current';
   perm: number;
   output_name_override: string;
   /** WIDTHxHEIGHTxREFRESH, empty for the mode the device asks for. */
@@ -337,6 +338,7 @@ export function toDraft(client: Client): Draft {
   const nested = Object.entries((client.config_overrides as Record<string, unknown> | null | undefined) ?? {}).filter(([key]) => VIRTUAL_DISPLAY_KEYS.includes(key));
   return {
     name: client.name,
+    access_duration: client.access_end || client.access_ended ? 'current' : 'never',
     enabled: flag(client.enabled) !== false,
     perm: client.perm & PERM_ALL,
     output_name_override: text(client.output_name_override),
@@ -455,6 +457,7 @@ function serialise(draft: Draft): Changes {
   return {
     name: draft.name.trim(),
     enabled: draft.enabled,
+    access_duration: draft.access_duration,
     perm: draft.perm,
     output_name_override: draft.output_name_override || null,
     display_mode: storeField('display_mode', draft.display_mode.trim()) || null,

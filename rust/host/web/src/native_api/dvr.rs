@@ -202,6 +202,31 @@ pub async fn delete(
     }
 }
 
+/// Keep the console's range and response headers, but check a paired caller
+/// before handing each complete chunk to the network.
+struct ClipBody {
+    body: axum::body::Body,
+    permit: super::files::Recheck,
+}
+
+impl hyper::body::Body for ClipBody {
+    type Data = axum::body::Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+        let frame = std::task::ready!(std::pin::Pin::new(&mut self.body).poll_frame(cx));
+        if matches!(frame, Some(Ok(_))) && self.permit.check().is_err() {
+            return std::task::Poll::Ready(Some(Err(axum::Error::new(std::io::Error::from(
+                std::io::ErrorKind::PermissionDenied,
+            )))));
+        }
+        std::task::Poll::Ready(frame)
+    }
+}
+
 /// `GET /dvr/clips/{id}/content`: streams a saved MP4 clip with RFC-9110 byte-range support.
 pub async fn content(
     State(h): State<Shared>,
@@ -242,7 +267,13 @@ pub async fn content(
         crate::web::dvr::stream_clip_file(file, meta.len(), &id, &headers, true, "attachment")
             .await
             .map_err(|error| Failure::internal("stream the clip", error))?;
-    Ok(response)
+    let mut permit = super::files::Recheck::with(move || {
+        let client = caller(&h, &c)?;
+        may_see_clips(&h, &client)?;
+        Ok(client.access_end())
+    });
+    permit.force_check()?;
+    Ok(response.map(|body| axum::body::Body::new(ClipBody { body, permit })))
 }
 
 #[cfg(test)]
@@ -274,6 +305,54 @@ mod tests {
             recovered: false,
         };
         dvr_store::write_sidecar(dir, &summary).unwrap();
+    }
+
+    #[tokio::test]
+    async fn access_ends_interrupts_open_clip_downloads_including_byte_ranges() {
+        use butterpollo_session::state::access;
+        use hyper::body::Body as _;
+        for range in [false, true] {
+            let f = Fixture::new();
+            f.client(u32::MAX);
+            let dir = f.host.directory.join("clips");
+            f.host
+                .config
+                .write()
+                .unwrap()
+                .values
+                .insert("dvr_directory".into(), dir.display().to_string());
+            let id = "20261220-110000-replay-aaaa";
+            write_test_clip(&dir, id, &vec![7; 128 * 1024]);
+            let mut headers = HeaderMap::new();
+            if range {
+                headers.insert(header::RANGE, "bytes=1-".parse().unwrap());
+            }
+            let response = content(
+                State(f.host.clone()),
+                Extension(f.connection(true)),
+                Path(id.into()),
+                headers,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                response.status(),
+                if range {
+                    StatusCode::PARTIAL_CONTENT
+                } else {
+                    StatusCode::OK
+                }
+            );
+            let mut body = response.into_body();
+            let first =
+                std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx)).await;
+            assert!(first.unwrap().is_ok());
+            f.host.paired.write().unwrap().clients[0]
+                .extra
+                .insert(access::WINDOW.into(), serde_json::Value::Null);
+            tokio::time::sleep(super::super::files::PACE_CHECK).await;
+            assert!(to_bytes(body, 256 * 1024).await.is_err());
+        }
     }
 
     #[tokio::test]

@@ -150,6 +150,7 @@ fn send_pin(
             device.clone(),
             permission,
             Some(client.uuid.clone()),
+            None,
         ))
         .is_err()
     {

@@ -20,7 +20,7 @@
   import { accessLabel, accessSummary } from '../components/devices/access';
   import { api, type Client, type UsbAttachment, type UsbHostState } from '../lib/api';
   import { confirm, failed } from '../lib/feedback.svelte';
-  import { poll } from '../lib/format';
+  import { poll, when } from '../lib/format';
   import { guardNavigation, link, navigate, query } from '../lib/router.svelte';
 
   // The list comes first, and no QR code is made until someone wants to pair: by the
@@ -348,7 +348,10 @@
                 {:else}<StatusPill status="offline" />{/if}
                 {#if client.webrtc}<Badge>WebRTC</Badge>{/if}
               </div>
-              {#if client.enabled}
+              {#if client.access_ended}
+                <p class="permission">Access ended</p>
+              {:else if client.enabled}
+                {#if client.access_end}<p class="permission">Access ends {when(client.access_end)}</p>{/if}
                 <p class="permission">{accessSummary(client.perm)}</p>
               {/if}
               <div class="meta muted">
@@ -365,6 +368,14 @@
               {/if}
               <ClientAgent {client} />
             {#snippet action()}
+              {#if client.access_ended && client.enabled && client.access_duration && client.access_duration !== 'never'}
+                <Button size="sm" disabled={acting || editorDirty}
+                  busy={busy === `renew:${client.uuid}`}
+                  onclick={() => run(`renew:${client.uuid}`, () => api.clients.update({ uuid: client.uuid, access_duration: client.access_duration }), 'Saving the device failed')}>
+                  {#if client.access_duration === '1d'}Allow for 1 day{:else if client.access_duration === '7d'}Allow for 7 days{:else}Allow for 4 hours{/if}
+                  <span class="visually-hidden"> {client.name}</span>
+                </Button>
+              {/if}
               <Button size="sm" disabled={acting} icon={open ? 'x' : 'settings'} onclick={() => toggleEditor(client.uuid)}>
                 {open ? 'Close' : 'Settings'}<span class="visually-hidden"> {client.name}</span>
               </Button>

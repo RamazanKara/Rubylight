@@ -196,6 +196,8 @@ pub struct Offered {
     /// (`rlScreenChange=1`, `rlOtherScreen`) and got a display of its own that lists them.
     pub screen_change_stream: bool,
     /// The host can report guest changes. Only a stream that asked gets the ID.
+    pub access_notice: bool,
+    pub access_notice_stream: bool,
     pub guests_changed: bool,
     pub guests_changed_stream: bool,
     /// The Steam game the stream shows (0x555D), in the DESCRIBE of a stream whose launch asked.
@@ -249,6 +251,8 @@ impl Offered {
         wifi_keepawake: false,
         screen_change: false,
         screen_change_stream: false,
+        access_notice: false,
+        access_notice_stream: false,
         guests_changed: false,
         guests_changed_stream: false,
         running_game_stream: false,
@@ -433,6 +437,12 @@ impl Offered {
                 screen_change::SERVERINFO_VERSION.to_string(),
             ));
         }
+        if self.access_notice {
+            fields.push((
+                rubylight_protocol::access::SERVERINFO_FIELD,
+                rubylight_protocol::access::SERVERINFO_VERSION.to_string(),
+            ));
+        }
         if self.guests_changed {
             fields.push((
                 guests_changed::SERVERINFO_FIELD,
@@ -576,6 +586,10 @@ impl Offered {
             (
                 self.screen_change_stream,
                 screen_change::SCREEN_CHANGE_MESSAGE_TYPE,
+            ),
+            (
+                self.access_notice_stream,
+                rubylight_protocol::access::ACCESS_UPDATE_MESSAGE_TYPE,
             ),
             (
                 self.guests_changed_stream,

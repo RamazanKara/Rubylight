@@ -255,7 +255,7 @@ impl Connection {
                     "The pairing request was cancelled",
                 ));
             }
-            Outcome::Entered(Ok((entered, name, _, approver))) => {
+            Outcome::Entered(Ok((entered, name, _, approver, offer))) => {
                 let seal_nonce = if pairing.sealed_to.is_some() {
                     let Some(nonce) =
                         pairing_nonce.or_else(|| self.challenge.nonce().map(str::to_owned))
@@ -283,7 +283,7 @@ impl Connection {
                         &request_id,
                         &entered,
                         &entered_name,
-                        approver.as_deref(),
+                        (approver.as_deref(), offer.and_then(|o| o.seconds)),
                         peer_ip,
                     )
                 })
@@ -413,7 +413,7 @@ mod tests {
         assert_eq!(state.challenge.nonce(), Some(nonce.as_str()));
 
         out.clear();
-        let outcome = Outcome::Entered(Ok(("4321".into(), "TV".into(), None, None)));
+        let outcome = Outcome::Entered(Ok(("4321".into(), "TV".into(), None, None, None)));
         let _ = state.finish_pairing(outcome, &mut out).await;
         let Some(ServerMessage::Paired {
             client_id,
@@ -456,7 +456,7 @@ mod tests {
         });
 
         let mut out = Vec::new();
-        let outcome = Outcome::Entered(Ok(("4321".into(), "TV".into(), None, None)));
+        let outcome = Outcome::Entered(Ok(("4321".into(), "TV".into(), None, None, None)));
         let _ = state.finish_pairing(outcome, &mut out).await;
         assert!(matches!(
             out.as_slice(),

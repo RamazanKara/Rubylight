@@ -16,14 +16,23 @@ pub const CLIENT_DISABLED: &str = "This device is switched off on the PC. In the
 /// This device is paired and enabled but lacks the permission this launch needs.
 pub const CLIENT_NOT_PERMITTED: &str =
     "Turn on Launch apps for this device in the Rubylight console, under Devices.";
-/// Whether the device with this certificate is paired but switched off in the console. Pairing it
-/// again would change nothing: its record is kept as it is.
-pub fn switched_off(h: &Shared, der: &[u8]) -> bool {
-    let state = h.paired.read().unwrap();
-    state.client_by_certificate(der).is_none()
-        && state
-            .refused_by_certificate(der)
-            .is_some_and(|known| !known.enabled)
+/// Only for the proven holder of a timed device certificate.
+pub const CLIENT_ACCESS_ENDED: &str = rubylight_protocol::access::ENDED_REASON;
+
+/// Re-pairing the same certificate cannot lift an owner restriction.
+pub fn pairing_refusal(
+    state: &butterpollo_session::state::PairedState,
+    der: &[u8],
+) -> Option<&'static str> {
+    if state.client_by_certificate(der).is_some() {
+        return None;
+    }
+    let known = state.refused_by_certificate(der)?;
+    if known.access_ended() {
+        Some(CLIENT_ACCESS_ENDED)
+    } else {
+        (!known.enabled).then_some(CLIENT_DISABLED)
+    }
 }
 pub fn authenticated(h: &Shared, connection: &Connection, permission: u32) -> Result<Client> {
     if !connection.tls {
@@ -36,6 +45,7 @@ pub fn authenticated(h: &Shared, connection: &Connection, permission: u32) -> Re
     let state = h.paired.read().unwrap();
     let Some(c) = state.client_by_certificate(der) else {
         bail!(match state.refused_by_certificate(der) {
+            Some(known) if known.access_ended() => CLIENT_ACCESS_ENDED,
             Some(known) if !known.enabled => CLIENT_DISABLED,
             Some(_) => CLIENT_NOT_PERMITTED,
             None => CLIENT_NOT_PAIRED,
@@ -187,6 +197,8 @@ pub fn release_device(h: &Shared, device: &str) {
         device.to_owned(),
         butterpollo_session::state::second_screen_uuid(device),
     ] {
+        h.nucleus.release_device(&uuid);
+        h.usb.end_ahead(&uuid);
         h.controller_sessions.unplug_device(&uuid);
         h.radeon.release_device(&uuid);
         h.game_files.release_device(&h.directory, &uuid);

@@ -115,7 +115,7 @@ impl Link {
 
 const CANCEL_POLL: Duration = Duration::from_millis(50);
 
-fn operation(method: &str) -> Option<u64> {
+pub(super) fn operation(method: &str) -> Option<u64> {
     if method == "GET" {
         return Some(0);
     }

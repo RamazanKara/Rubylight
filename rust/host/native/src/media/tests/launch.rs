@@ -308,6 +308,25 @@ async fn native_stream_launch_plan_pause_return_and_takeover() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     first.pause(false).await;
     first.ready(2, false, true).await;
+    // Lose this attachment while its picture track is still parked.
+    first.pause(true).await;
+    until("parked before disconnect", WAIT, || {
+        use butterpollo_stream::stream::native::Sink;
+        let routes = listener
+            .service
+            .hub
+            .as_ref()
+            .unwrap()
+            .routes
+            .lock()
+            .unwrap();
+        routes.peers.values().any(|weak| {
+            weak.upgrade()
+                .and_then(|l| l.current())
+                .is_some_and(|s| s.paused())
+        })
+    })
+    .await;
     let prepared = harness.apps_prepared.load(Ordering::Acquire);
     first.conn.close(stream::close::DONE);
     until("old connection closed", WAIT, || {

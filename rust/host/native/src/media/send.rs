@@ -541,6 +541,42 @@ mod tests {
     }
 
     #[test]
+    fn native_stream_overdue_picture_goes_before_more_sound() {
+        let out = output();
+        let classes = [Class::Sound, Class::Picture];
+        let first = out
+            .order
+            .lock()
+            .unwrap()
+            .budget
+            .grant(0, 0, classes)
+            .unwrap();
+        assert_eq!(first.class, Class::Sound);
+        thread::sleep(Duration::from_millis(3));
+        // Both workers have work again, and sound takes the lock first.
+        let picture = &out.heads[CLASSES.iter().position(|&c| c == Class::Picture).unwrap()];
+        picture.fetch_add(1, Ordering::SeqCst);
+        let guard = out.order.lock().unwrap();
+        let worker = out.clone();
+        let (done, rx) = mpsc::channel();
+        let sound = thread::spawn(move || {
+            worker.turn(Class::Sound, |_, _| done.send(()).unwrap());
+        });
+        let (order, _) = out
+            .changed
+            .wait_timeout_while(guard, Duration::from_secs(2), |order| {
+                order.winner.is_none()
+            })
+            .unwrap();
+        assert_eq!(order.winner, Some(Class::Picture));
+        picture.fetch_sub(1, Ordering::SeqCst);
+        drop(order);
+        out.turn(Class::Picture, |_, _| assert!(rx.try_recv().is_err()));
+        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        sound.join().unwrap();
+    }
+
+    #[test]
     fn native_stream_concurrent_media_and_driver_make_progress() {
         let out = output();
         let (done, rx) = mpsc::channel();

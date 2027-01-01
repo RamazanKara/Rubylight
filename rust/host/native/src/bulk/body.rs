@@ -78,22 +78,26 @@ pub(super) async fn dispatch(
     file: &mut File,
     route: RouteRequest,
     end: ConnectionEnd,
-    _receive_kib: u32,
+    receive_kib: u32,
 ) -> Result<(), u32> {
     let length = route.bytes;
-    let mut pace = super::pace::Pace::new(device);
+    let mut pace = super::pace::Pace::new(device, receive_kib);
     let (request, mut rx) = mpsc::channel(1);
     let source = Upload {
         left: length,
         request,
         pending: None,
     };
-    let http = http_request(device, route, end, Body::new(source)).map_err(|_| close::FORMAT)?;
+    let mut http =
+        http_request(device, route, end, Body::new(source)).map_err(|_| close::FORMAT)?;
+    let native = butterpollo_stream::file_transfers::NativeFile::default();
+    http.extensions_mut().insert(native.clone());
     if !device.authorized() {
         return Err(close::REVOKED);
     }
     let route = device.service.router.clone().oneshot(http);
     tokio::pin!(route);
+    let mut data = vec![0; length.min(CHUNK as u64) as usize];
     let (mut sent, mut granted) = (0u64, 0u64);
     // Keep polling the handler (including its rate, access and deadline
     // checks) during credit waits, reads and the final FIN. A short read
@@ -103,20 +107,30 @@ pub(super) async fn dispatch(
             let Some(pull) = rx.recv().await else {
                 return std::future::pending().await;
             };
-            if sent == granted {
-                let n = pace
-                    .take(device, (length - sent).min(CREDIT) as usize, false)
-                    .await?;
-                progress(file.credit(sent, n as u64)).await?;
-                granted += n as u64;
+            // Slide a bounded credit window as the consumer drains it.
+            // Refill before the previous grant runs out, even on a long RTT.
+            let room = CREDIT - (granted - sent);
+            if granted < length && room >= CHUNK as u64 / 2 {
+                let bytes = room.min(length - granted);
+                let mut pressure = super::pace::pressure(device);
+                while pressure == rubylight_native::file::pace::Pressure::Hold {
+                    native.hold();
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                    pressure = super::pace::pressure(device);
+                }
+                native.resume();
+                progress(file.credit_with(granted, bytes, pressure)).await?;
+                granted += bytes;
             }
-            let mut data = vec![0; (granted - sent).min(CHUNK as u64) as usize];
-            let n = progress(file.read(&mut data)).await?.ok_or(close::FORMAT)?;
-            data.truncate(n);
+            let want = (granted - sent).min(CHUNK as u64) as usize;
+            let n = progress(file.read(&mut data[..want]))
+                .await?
+                .ok_or(close::FORMAT)?;
             if sent + n as u64 == length {
                 progress(file.eof()).await?;
             }
-            pull.send(data.into()).map_err(|_| close::CANCELLED)?;
+            pull.send(Bytes::copy_from_slice(&data[..n]))
+                .map_err(|_| close::CANCELLED)?;
             Ok::<_, u32>(n)
         };
         tokio::select! {
@@ -125,7 +139,7 @@ pub(super) async fn dispatch(
             result=next=> {
                 let n=result?;
                 sent+=n as u64;
-                pace.received(n);
+
             },
             _=tokio::time::sleep(STALL)=>return Err(close::TIME),
         }
@@ -172,7 +186,7 @@ pub(super) async fn dispatch(
         }
         let mut left = &data[..];
         while !left.is_empty() {
-            let n = pace.take(device, left.len().min(CHUNK), true).await?;
+            let n = pace.take(device, left.len().min(CHUNK)).await?;
             progress(file.write(&left[..n])).await?;
             left = &left[n..];
         }

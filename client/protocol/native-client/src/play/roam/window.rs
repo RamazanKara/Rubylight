@@ -6,7 +6,7 @@ use quinn_proto::{
     RttEstimator, TransportConfig,
     congestion::{Controller, ControllerFactory, Cubic, CubicConfig},
 };
-use rubylight_native::{quinn::Endpoint, wire::stream::close};
+use rubylight_native::{file::pace::Delivery, quinn::Endpoint, wire::stream::close};
 use std::{
     any::Any,
     sync::{
@@ -33,6 +33,16 @@ pub struct Route {
 }
 
 impl Route {
+    pub(crate) fn file_delivery(
+        connection: &rubylight_native::Connection,
+    ) -> Option<Arc<Delivery>> {
+        connection
+            .congestion_state()
+            .into_any()
+            .downcast::<Path>()
+            .ok()
+            .map(|p| p.delivery)
+    }
     /// Internet Play sets this when it has proven only the shared port.
     /// Drop the child connection on a transition to a punched path. A
     /// subsequent file attempt must use the existing Play endpoint.
@@ -90,6 +100,7 @@ impl ControllerFactory for Factory {
         Box::new(Path {
             route: self.0.clone(),
             file: self.1,
+            delivery: Default::default(),
             since: now,
             generation: self.0.generation.load(Ordering::Acquire),
             cubic: Cubic::new(Arc::new(CubicConfig::default()), now, mtu),
@@ -101,6 +112,7 @@ impl ControllerFactory for Factory {
 struct Path {
     route: Arc<Route>,
     file: bool,
+    delivery: Arc<Delivery>,
     since: Instant,
     generation: u64,
     cubic: Cubic,
@@ -110,6 +122,7 @@ impl Path {
         let next = self.route.generation.load(Ordering::Acquire);
         if next != self.generation {
             self.generation = next;
+            self.delivery.reset();
             self.since = now;
             self.cubic = Cubic::new(Arc::new(CubicConfig::default()), now, 1200);
         }
@@ -131,7 +144,9 @@ impl Controller for Path {
     ) {
         self.reset_if_moved(now);
         if sent >= self.since {
-            if !self.file {
+            if self.file {
+                self.delivery.ack(bytes, rtt.get());
+            } else {
                 self.route.last_ack.store(now_us(), Ordering::Release);
             }
             self.cubic.on_ack(now, sent, bytes, limited, rtt);
@@ -156,7 +171,7 @@ impl Controller for Path {
         } else if self.generation != self.route.generation.load(Ordering::Acquire) {
             self.initial_window()
         } else {
-            self.cubic.window()
+            self.delivery.window(self.cubic.window())
         }
     }
     fn initial_window(&self) -> u64 {

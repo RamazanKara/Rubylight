@@ -248,9 +248,6 @@ async fn bulk_beside_timing() {
     };
     let fixture = Fixture::new();
     let run = start(&fixture, SIZE, out()).await;
-    if std::env::var("RUBYLIGHT_LINE_MBPS").as_deref() == Ok("50") {
-        run.link.output.high_guess();
-    }
     measure("native", run.client.clone(), &run.out).await;
     run.stop().await;
     if std::env::var_os("RUBYLIGHT_NATIVE_ONLY").is_some() {

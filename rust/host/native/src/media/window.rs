@@ -21,8 +21,7 @@ pub(crate) struct Window {
     received_us: AtomicU64,
     limit: AtomicU64,
     in_flight: AtomicU64,
-    delivered: AtomicU64,
-    delay_us: AtomicU64,
+    pub files: Arc<rubylight_native::file::pace::Delivery>,
 }
 
 impl Window {
@@ -54,26 +53,6 @@ impl Window {
             Ordering::Relaxed,
         );
     }
-    pub fn delivered(&self, n: u64) {
-        self.delivered.fetch_add(n, Ordering::Relaxed);
-    }
-    pub fn sample(&self) -> (u64, u64) {
-        (
-            self.delivered.swap(0, Ordering::Relaxed),
-            self.delay_us.swap(0, Ordering::Relaxed),
-        )
-    }
-    pub fn file_room(&self, budget: &Budget, now: u64, queued: u64) -> u64 {
-        let flight = Flight {
-            in_flight: self.in_flight.load(Ordering::Relaxed),
-            queued,
-        };
-        let room = budget.window(now, Class::File, flight);
-        // ACKs, stream headers and probes must still make progress while
-        // new file payload is stopped. Zero here means unrestricted Cubic.
-        self.limit.store(room.bytes.max(1500), Ordering::Relaxed);
-        room.writable
-    }
     pub fn clear(&self) {
         self.limit.store(0, Ordering::Relaxed);
     }
@@ -89,8 +68,7 @@ impl ControllerFactory for Factory {
                 received_us: AtomicU64::new(0),
                 limit: AtomicU64::new(0),
                 in_flight: AtomicU64::new(0),
-                delivered: AtomicU64::new(0),
-                delay_us: Default::default(),
+                files: Default::default(),
             }),
         })
     }
@@ -115,13 +93,7 @@ impl Controller for Play {
         limited: bool,
         rtt: &RttEstimator,
     ) {
-        self.window.delivered(bytes);
-        let delay = rtt.get().saturating_sub(rtt.min()).as_micros() as u64;
-        // A short burst can raise the smoothed RTT by a millisecond
-        // all by itself. Stop admitting data on a longer queue.
-        if delay > 2500 {
-            self.window.delay_us.fetch_max(delay, Ordering::Relaxed);
-        }
+        self.window.files.ack(bytes, rtt.get());
         self.window.received(now);
         self.quic.on_ack(now, sent, bytes, limited, rtt);
     }
@@ -139,7 +111,7 @@ impl Controller for Play {
     }
     fn window(&self) -> u64 {
         match self.window.limit.load(Ordering::Relaxed) {
-            0 => self.quic.window(),
+            0 => self.window.files.window(self.quic.window()),
             limit => self.quic.window().min(limit),
         }
     }

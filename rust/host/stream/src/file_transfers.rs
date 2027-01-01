@@ -77,9 +77,32 @@ struct Pacing {
     checked: Option<Instant>,
 }
 
+/// Installed only by the native FILE adapter. A remote header cannot
+/// exempt a slow sender from the upload rate check.
+#[derive(Clone, Default)]
+pub struct NativeFile(std::sync::Arc<Mutex<(Duration, Option<Instant>)>>);
+impl NativeFile {
+    pub fn hold(&self) {
+        self.0.lock().unwrap().1.get_or_insert_with(Instant::now);
+    }
+    pub fn resume(&self) {
+        let mut clock = self.0.lock().unwrap();
+        if let Some(at) = clock.1.take() {
+            clock.0 += at.elapsed();
+        }
+    }
+    pub fn held(&self) -> Duration {
+        let (held, start) = *self.0.lock().unwrap();
+        held + start.map_or(Duration::ZERO, |t| t.elapsed())
+    }
+}
+
 impl Transfers {
     /// How long to wait before moving `bytes`: unpaced unless a stream runs.
     pub fn pace(&self, h: &Shared, bytes: u64) -> Duration {
+        self.pace_body(h, bytes, false)
+    }
+    pub fn pace_body(&self, h: &Shared, bytes: u64, native: bool) -> Duration {
         let now = Instant::now();
         let mut pacing = self.pacing.lock().unwrap_or_else(PoisonError::into_inner);
         if pacing
@@ -98,6 +121,11 @@ impl Transfers {
             if pacing.pacer.rate() != want {
                 pacing.pacer.set_rate(want, now);
             }
+        }
+        // The native child already yields to media. Keep a deliberately
+        // lower user ceiling, shared across both transports.
+        if native && pacing.pacer.rate().is_none_or(|rate| rate >= 50 * 125_000) {
+            return Duration::ZERO;
         }
         pacing.pacer.take(bytes, now)
     }

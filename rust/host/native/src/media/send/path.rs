@@ -179,7 +179,7 @@ impl Output {
                 paths.proven[0] = Some(rest.proof);
                 *self.peer.write().unwrap() = remote;
                 order.budget.reset(now);
-                order.files = Default::default();
+                self.files.start();
                 order.reports = order
                     .settings
                     .map_or_else(Reports::default, |(kbps, period)| {

@@ -60,8 +60,21 @@ impl Hub {
         }))
     }
 
-    /// A page upload may already be running when Play starts. Match the
-    /// paired identity on this listener even across two different sockets.
+    /// The listener and its uplink are shared by all players. Take the
+    /// tightest signal without acquiring any player lock under the table.
+    pub(crate) fn pressure(&self) -> rubylight_native::file::pace::Pressure {
+        self.routes
+            .lock()
+            .unwrap()
+            .peers
+            .values()
+            .filter_map(Weak::upgrade)
+            .map(|link| link.output.pressure())
+            .max()
+            .unwrap_or_default()
+    }
+
+    #[cfg(test)]
     pub fn player(&self, certificate: &[u8]) -> Option<Arc<Link>> {
         self.routes
             .lock()
@@ -389,15 +402,6 @@ impl Link {
                 .push(Direction::Send(class), self.output.now(), bytes)
     }
 
-    pub fn file_turn(
-        &self,
-        window: &window::Window,
-        limit: usize,
-        destination: Option<SocketAddr>,
-    ) -> Result<usize, std::time::Duration> {
-        self.output
-            .file_turn(window, limit, destination == Some(self.output.peer()))
-    }
     pub(crate) fn received_control(&self) {
         self.window
             .read()

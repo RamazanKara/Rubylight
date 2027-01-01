@@ -20,7 +20,7 @@ use axum::{
     Extension,
     body::{Body, HttpBody},
     extract::{Path, Request, State, rejection::PathRejection},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
 };
 use butterpollo_config::config::SharedFolderConfig;
@@ -269,7 +269,7 @@ pub(super) async fn content(
         root.open_file(&refs(&names))
     })
     .await?;
-    let mut recheck = recheck(&h, &c, &folder, false);
+    let mut recheck = recheck(&h, &c, &folder, false).for_body(request.extensions());
     // Recheck after opening on the blocking pool in case the grant was revoked meanwhile.
     recheck.force_check()?;
     Ok(files::send_file(h, slot, file, length, recheck))
@@ -298,16 +298,7 @@ pub(super) async fn upload(
             return files::closing(super::ApiFailure(refusal).into_response());
         }
     };
-    let received = receive(
-        &h,
-        &c,
-        &client,
-        &folder,
-        parts.uri.query(),
-        &parts.headers,
-        &mut body,
-    )
-    .await;
+    let received = receive(&h, &c, &client, &folder, &parts, &mut body).await;
     let mut response = match received {
         Ok(response) => response,
         Err(failure) => {
@@ -315,7 +306,12 @@ pub(super) async fn upload(
             failure.into_response()
         }
     };
-    if !body.is_end_stream() {
+    if !body.is_end_stream()
+        && parts
+            .extensions
+            .get::<butterpollo_stream::file_transfers::NativeFile>()
+            .is_none()
+    {
         files::spawn_drain(h, body);
         response = files::closing(response);
     }
@@ -333,11 +329,10 @@ async fn receive(
     c: &Connection,
     client: &Client,
     folder: &SharedFolderConfig,
-    query: Option<&str>,
-    headers: &HeaderMap,
+    parts: &axum::http::request::Parts,
     body: &mut Body,
 ) -> Reply {
-    let mut names = names_of(query)?;
+    let mut names = names_of(parts.uri.query())?;
     let Some(name) = names.pop() else {
         return Err(Failure::new(
             ErrorCode::InvalidName,
@@ -351,9 +346,9 @@ async fn receive(
     let uploaded = files::accept(
         h,
         butterpollo_session::state::device_uuid(&client.uuid),
-        headers,
+        &parts.headers,
         body,
-        recheck,
+        recheck.for_body(&parts.extensions),
         failure,
         move |slot, length| {
             let root = open_root(&target)?;

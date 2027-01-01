@@ -1,5 +1,6 @@
 //! One streaming ROUTE per FILE. Only a successful producer sends FIN. Dropping
 //! an unfinished producer must reset it, including on panic or task cancellation.
+pub mod pace;
 use crate::{
     Connection, Stream,
     wire::{
@@ -179,6 +180,14 @@ impl File {
     }
 
     pub async fn credit(&mut self, offset: u64, bytes: u64) -> io::Result<()> {
+        self.credit_with(offset, bytes, pace::Pressure::Idle).await
+    }
+    pub async fn credit_with(
+        &mut self,
+        offset: u64,
+        bytes: u64,
+        pressure: pace::Pressure,
+    ) -> io::Result<()> {
         let mut data = [0; stream::ANSWER_HEAD_BYTES + stream::FILE_HEAD_BYTES];
         data[..stream::ANSWER_HEAD_BYTES].copy_from_slice(
             &AnswerHead {
@@ -190,7 +199,7 @@ impl File {
         );
         data[stream::ANSWER_HEAD_BYTES..].copy_from_slice(
             &FileHead {
-                transfer: 0,
+                transfer: pressure as u64,
                 offset,
                 bytes,
             }
@@ -220,7 +229,9 @@ impl File {
             let mut raw = [0; stream::FILE_HEAD_BYTES];
             self.inner.read(&mut raw).await?;
             let credit = FileHead::decode(&raw)
-                .filter(|h| h.transfer == 0 && (1..=CREDIT).contains(&h.bytes))
+                .filter(|h| {
+                    h.transfer <= pace::Pressure::Busy as u64 && (1..=CREDIT).contains(&h.bytes)
+                })
                 .ok_or_else(invalid)?;
             return Ok(Response::Credit(credit));
         }

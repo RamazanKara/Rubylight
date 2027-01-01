@@ -48,23 +48,19 @@ pub(in crate::native_api) async fn upload(
             return closing(ApiFailure(refusal).into_response());
         }
     };
-    let mut response = match receive(
-        &h,
-        &c,
-        &client,
-        parts.uri.query(),
-        &parts.headers,
-        &mut body,
-    )
-    .await
-    {
+    let mut response = match receive(&h, &c, &client, &parts, &mut body).await {
         Ok(response) => response,
         Err(failure) => {
             refused_upload(&c, &failure.0);
             failure.into_response()
         }
     };
-    if !body.is_end_stream() {
+    if !body.is_end_stream()
+        && parts
+            .extensions
+            .get::<butterpollo_stream::file_transfers::NativeFile>()
+            .is_none()
+    {
         spawn_drain(h, body);
         response = closing(response);
     }
@@ -181,11 +177,10 @@ async fn receive(
     h: &Shared,
     c: &Connection,
     client: &Client,
-    query: Option<&str>,
-    headers: &HeaderMap,
+    parts: &axum::http::request::Parts,
     body: &mut Body,
 ) -> Reply {
-    let name = name_of(query)?;
+    let name = name_of(parts.uri.query())?;
     butterpollo_session::file_transfer::check_name(&name)
         .map_err(|error| failure("check the name", error.into()))?;
     let dir = transfer_dir(h);
@@ -193,9 +188,9 @@ async fn receive(
     let uploaded = accept(
         h,
         butterpollo_session::state::device_uuid(&client.uuid),
-        headers,
+        &parts.headers,
         body,
-        recheck,
+        recheck.for_body(&parts.extensions),
         failure,
         move |slot, length| {
             let folder = open_folder(dir.as_deref())?;
@@ -266,8 +261,11 @@ pub(in crate::native_api) async fn accept(
         }
         let stalled = last + limits.idle;
         // When the average falls below `min_rate`, once `grace` is over.
+        let paused = || recheck.native.as_ref().map_or(Duration::ZERO, |t| t.held());
+        let credit_wait = paused();
         let slow = started
             + held
+            + credit_wait
             + limits.grace.max(Duration::from_millis(
                 received.saturating_mul(1000) / limits.min_rate,
             ));
@@ -280,7 +278,7 @@ pub(in crate::native_api) async fn accept(
                         "The upload stalled after {received} of {length} bytes."
                     )));
                 }
-                if now >= slow {
+                if now >= slow + paused().saturating_sub(credit_wait) {
                     break Err(incomplete(format!(
                         "The upload arrived slower than {} KiB/s; {received} of {length} bytes came.",
                         limits.min_rate / 1024
@@ -294,9 +292,9 @@ pub(in crate::native_api) async fn accept(
                     "The upload ended after {received} of {length} bytes."
                 )));
             }
-            Ok(Some(Err(error))) => {
+            Ok(Some(Err(_))) => {
                 break Err(incomplete(format!(
-                    "The upload broke off after {received} of {length} bytes: {error}."
+                    "The upload broke off after {received} of {length} bytes."
                 )));
             }
             Ok(Some(Ok(chunk))) => chunk,
@@ -309,7 +307,9 @@ pub(in crate::native_api) async fn accept(
             ));
         }
         let holding = Instant::now();
-        let wait = h.file_transfers.pace(h, chunk.len() as u64);
+        let wait = h
+            .file_transfers
+            .pace_body(h, chunk.len() as u64, recheck.native.is_some());
         if let Err(refusal) = paced(wait, &mut recheck).await {
             break Err(refusal);
         }

@@ -37,7 +37,7 @@ struct Files {
 pub(super) fn register(
     peer: Arc<Peer>,
     play: Option<(Arc<Route>, Arc<Pictures>)>,
-    config: rubylight_native::quinn::ClientConfig,
+    mut config: rubylight_native::quinn::ClientConfig,
     parent: &Connection,
     run: [u8; 16],
 ) -> (impl Drop + use<>, oneshot::Receiver<()>) {
@@ -46,6 +46,9 @@ pub(super) fn register(
         .into_owned();
     let (route, pictures) = play.unzip();
     let play = route.is_some();
+    if !play {
+        config.transport_config(Arc::new(Route::default()).transport(true));
+    }
     let pool = Arc::new(Pool {
         route,
         pictures,
@@ -83,7 +86,11 @@ async fn exchange(
     mut spare: buffers::Receiver<Vec<u8>>,
 ) -> io::Result<()> {
     let mut checking = pool.route.as_ref().map(|r| r.checking.subscribe());
-    let (_conn, file) = timeout(3 * super::CONNECT, pool.open()).await??;
+    use rubylight_native::file::pace::{Pressure, Turns};
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    let signal = Arc::new(AtomicU64::default());
+    let mut turns = None;
+    let (conn, file) = timeout(3 * super::CONNECT, pool.open()).await??;
     let mut stream = file.start(&route).await?;
     let send = |event| tx.send(event).map_err(|_| io::ErrorKind::Interrupted);
     let mut sent = 0;
@@ -97,6 +104,22 @@ async fn exchange(
                         .is_none_or(|end| end > route.bytes)
                 {
                     return Err(io::ErrorKind::InvalidData.into());
+                }
+                signal.store(h.transfer, Relaxed);
+                if h.transfer != 0 && turns.is_none() {
+                    let feedback =
+                        Route::file_delivery(&conn).ok_or(io::ErrorKind::NotConnected)?;
+                    let level = signal.clone();
+                    turns = Some(Turns::new(
+                        feedback,
+                        4096,
+                        move || match level.load(Relaxed) {
+                            0 => Pressure::Idle,
+                            1 => Pressure::Playing,
+                            _ => Pressure::Busy,
+                        },
+                        std::thread::sleep,
+                    )?);
                 }
                 let mut left = h.bytes;
                 while left > 0 {
@@ -112,7 +135,15 @@ async fn exchange(
                             }
                         }
                     }
-                    stream.write(&upload[..want]).await?;
+                    let mut data = &upload[..want];
+                    while !data.is_empty() {
+                        let n = match turns.as_ref() {
+                            Some(turns) => turns.take(data.len()).await?,
+                            None => data.len(),
+                        };
+                        stream.write(&data[..n]).await?;
+                        data = &data[n..];
+                    }
                     left -= want as u64;
                     sent += want as u64;
                 }

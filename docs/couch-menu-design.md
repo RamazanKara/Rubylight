@@ -568,7 +568,7 @@ No preference keys are renamed or added.
 
 **Test.**
 - `.\gradlew.bat :app:testDebugUnitTest --tests com.limelight.ui.StreamMenuTest --tests com.limelight.nativeapi.NativeApiClientTest --tests com.limelight.binding.input.ControllerHandlerTest --offline`
-- `cd protocol; cargo test -p nightjar-desktop gamepad; cargo test -p nightjar-desktop session_page; cargo test -p nightjar-core native`
+- `cd protocol; cargo test -p nightjar-desktop gamepad; cargo test -p nightjar-desktop session_page; cargo test -p nightjar-core -p nightjar-engine native`
 
 **Cost check.** Not applicable; the client does no work for the menu beyond one POST.
 

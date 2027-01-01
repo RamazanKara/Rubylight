@@ -750,7 +750,7 @@ General rules for every brief:
 
 - `.\gradlew.bat :app:testDebugUnitTest --tests "com.limelight.nvstream.wol.*" --tests "com.limelight.console.*Wake*" --offline`
 - In `C:\src\rubylight-android\protocol`, first `$env:PATH = "C:\msys64\ucrt64\bin;$env:USERPROFILE\.cargo\bin;" + $env:PATH`, then:
-  - `cargo test -p nightjar-core native`
+  - `cargo test -p nightjar-core -p nightjar-engine native`
   - `cargo test -p nightjar-android native_api`
   - `cargo test -p nightjar-desktop wol`
 
@@ -788,7 +788,7 @@ General rules for every brief:
 **Tests**
 
 - `.\gradlew.bat :app:testDebugUnitTest --tests "*SettingsKeysTest" --tests "*NativeAudio*" --tests "*NvHTTP*" --offline`
-- In `protocol`: `cargo test -p nightjar-core launch native` and `cargo test -p nightjar-android native_api`.
+- In `protocol`: `cargo test -p nightjar-core -p nightjar-engine -p nightjar-gamestream launch`, `cargo test -p nightjar-engine native` and `cargo test -p nightjar-android native_api`.
 
 **Acceptance**
 

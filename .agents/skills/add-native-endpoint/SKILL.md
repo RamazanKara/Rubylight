@@ -13,4 +13,4 @@ Keep `/api/native/v1` additive. Preview `python3 tools/scaffold.py native-endpoi
 4. Advertise the feature via `rubylight_native_api::feature`. Wire `Feature` and `with_native` under `client/protocol/policy/src/http/`, Android `feature_key` and Java `HostCapabilities`. Add the call in `client/protocol/engine/src/http/native.rs` and both apps.
 5. Document contract, permissions and errors in `docs/native-api.md`. Register tests under `tests/host/tests/nvhttp_parity/native_tests/` for fixture bytes, no-store and 403 (`permission_required` or `host_control_required`).
 
-Test `rubylight-native-api`, `nightjar-policy`, `nightjar-core` and `butterpollo-session`. On Windows test `butterpollo-web` and run `python tools/dev.py cargo -- nextest run --locked -p butterpollo-host-tests --test nvhttp_parity`.
+Test `rubylight-native-api`, `nightjar-policy`, `nightjar-core`, `nightjar-engine` and `butterpollo-session`. On Windows test `butterpollo-web` and run `python tools/dev.py cargo -- nextest run --locked -p butterpollo-host-tests --test nvhttp_parity`.

@@ -12,4 +12,4 @@ description: Add a negotiated host and Nightjar control message over ENet or Web
 5. In `client/protocol/gamestream/src/control/` update messages, events and session. Send only IDs announced via `a=x-rl-control` (`negotiation.rs`, `announcement`). Wire Android engine, JNI, listener, bridge, `NightjarJni` and `RustBridge`, plus `client/protocol/desktop-media/src/stream/`.
 6. Document framing and negotiation in `docs/control-messages.md`. Cover `control_messages_contract.rs`, `MoonBridgeControlMessagesTest` and host `extension_tests.rs`. Add reconnect and interop tests for cross-peer state.
 
-Run `python3 tools/dev.py cargo --client -- nextest run --locked -p rubylight-protocol -p nightjar-core`. On Windows run `python tools/dev.py cargo -- nextest run --locked -p butterpollo-host-tests --test reconnect_tests` and test `rubylight-interop`.
+Run `python3 tools/dev.py cargo --client -- nextest run --locked -p rubylight-protocol -p nightjar-core -p nightjar-engine -p nightjar-gamestream`. On Windows run `python tools/dev.py cargo -- nextest run --locked -p butterpollo-host-tests --test reconnect_tests` and test `rubylight-interop`.

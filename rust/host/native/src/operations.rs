@@ -69,7 +69,8 @@ pub(super) fn device_key(device: &Device) -> Result<Hash> {
 
 pub(super) fn grant(device: &Device) -> Result<Hash> {
     ensure!(device.authorized());
-    let mut client = butterpollo_web::native_api::caller(&device.service.h, &device.peer())
+    let peer = device.peer();
+    let mut client = butterpollo_web::native_api::caller(&device.service.h, &peer)
         .map_err(|_| anyhow::anyhow!("device revoked"))?;
     // Starting the media worker updates presence. It changes no right.
     client.extra.remove("last_seen");
@@ -79,10 +80,18 @@ pub(super) fn grant(device: &Device) -> Result<Hash> {
         .operations
         .grant_checks
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (reach, outside_home) = crate::device::peer_strictness(peer.local, peer.peer);
+    let reach = match reach {
+        butterpollo_stream::network::Reach::Pc => 0u8,
+        butterpollo_stream::network::Reach::Lan => 1u8,
+        butterpollo_stream::network::Reach::Wan => 2u8,
+    };
     let config = device.service.h.config.read().unwrap();
     Ok(Sha256::digest(serde_json::to_vec(&(
         client,
         device.peer.second_screen,
+        reach,
+        outside_home,
         &config.values,
     ))?)
     .into())

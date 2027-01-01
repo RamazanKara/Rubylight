@@ -109,40 +109,88 @@ impl Play {
                 let active = live.current();
                 let sockets = &active.sockets;
                 let Some(inputs) = &sockets.inputs else { break };
-                // No input can leave on a silent path. In particular do
-                // not exhaust the input retry rounds while PATH is still
-                // checking or RESUME is waiting for a line.
+                // No input can leave on a silent path. Keep absorbing local
+                // transitions into Sender's held state so releases and queued
+                // events during silence/outage/backgrounding are never replayed.
                 if inputs.closed.load(Ordering::Acquire)
                     || sockets.route.silent.load(Ordering::Acquire)
                 {
+                    sender.begin_offline();
+                    if let Some(lease) = live.input.next.lock().unwrap().lost.take() {
+                        sender.lost(lease);
+                    }
+                    let _ = drain(Instant::now(), &mut sender);
                     thread::park();
                     continue;
                 }
                 inputs.driver.get_or_init(thread::current);
-                if id != active.answer.attachment.id {
-                    id = active.answer.attachment.id;
-                    sender.text.clear();
-                    sender.state.clear();
-                    sender.log.restart(&mut sender.text);
-                    sender.restore();
-                }
                 let now = Instant::now();
+                let returned_from_offline = if sender.offline() {
+                    let _ = drain(now, &mut sender);
+                    sender.end_offline()
+                } else {
+                    None
+                };
                 let ms = now.duration_since(origin).as_millis() as u64;
                 let next = std::mem::take(&mut *live.input.next.lock().unwrap());
                 if let Some(lease) = next.lost {
                     sender.lost(lease);
                 }
-                let progress = match next.ack {
-                    Some((round, n)) => sender.log.confirmed(ms, round, n, &mut sender.text),
-                    None => sender.log.timeout(ms, &mut sender.text),
-                };
-                match progress {
-                    Confirmed::NewRound => sender.restore(),
-                    Confirmed::Close(code) => {
-                        active.connection.close(code);
-                        break;
+                let mut new_round = false;
+                if id != active.answer.attachment.id {
+                    id = active.answer.attachment.id;
+                    if returned_from_offline.is_none() {
+                        sender.begin_offline();
+                        let _ = drain(now, &mut sender);
+                        let _ = sender.end_offline();
                     }
-                    Confirmed::Here => {}
+                    sender.forget_offline_departures();
+                    sender.text.clear();
+                    sender.state.clear();
+                    sender.log.restart(&mut sender.text);
+                    new_round = true;
+                } else {
+                    let will_new_round = next
+                        .ack
+                        .is_some_and(|(round, _)| round != 0 && newer(round, sender.log.round()))
+                        || sender.log.deadline_ms().is_some_and(|due| ms >= due);
+                    if will_new_round {
+                        if returned_from_offline.is_none() {
+                            sender.begin_offline();
+                            let _ = drain(now, &mut sender);
+                            let _ = sender.end_offline();
+                        }
+                        sender.forget_offline_departures();
+                    }
+                    let mut attrs = Vec::new();
+                    let progress = match next.ack {
+                        Some((round, n)) => sender.log.confirmed(ms, round, n, &mut attrs),
+                        None => sender.log.timeout(ms, &mut attrs),
+                    };
+                    match progress {
+                        Confirmed::NewRound => {
+                            if returned_from_offline.is_none() && !will_new_round {
+                                sender.begin_offline();
+                                let _ = drain(now, &mut sender);
+                                let _ = sender.end_offline();
+                            }
+                            sender.text = attrs;
+                            sender.state.clear();
+                            new_round = true;
+                        }
+                        Confirmed::Close(code) => {
+                            active.connection.close(code);
+                            break;
+                        }
+                        Confirmed::Here => {
+                            sender.text.extend_from_slice(&attrs);
+                        }
+                    }
+                }
+                if new_round {
+                    sender.restore();
+                } else if let Some(before) = returned_from_offline {
+                    sender.reconcile(before);
                 }
                 sender.replay();
                 let due = drain(now, &mut sender);

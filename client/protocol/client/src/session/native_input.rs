@@ -41,7 +41,9 @@ impl Attached {
         let driver = play
             .start_input(move |now, output| {
                 let mut queue = take.lock().unwrap_or_else(|p| p.into_inner());
-                queue.poll_into(now, false, false, false, output).0
+                queue
+                    .poll_into(now, false, output.offline(), false, output)
+                    .0
             })
             .map_err(|_| crate::connect::stream::unavailable())?;
         if driver.is_none() {

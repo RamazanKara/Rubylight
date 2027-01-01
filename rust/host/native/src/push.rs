@@ -165,6 +165,8 @@ pub(super) async fn serve(device: &Device, mut commands: mpsc::Receiver<Command>
     let mut subscribed = BTreeSet::new();
     let mut state = None;
     let mut updates = device.service.publisher.subscribe();
+    let mut roamed = device.link.as_ref().map(|link| link.roam_watch());
+    let mut last_peer = device.peer().peer;
     let mut heartbeat = Instant::now() + QUIET;
     loop {
         let changed = tokio::select! {
@@ -181,11 +183,36 @@ pub(super) async fn serve(device: &Device, mut commands: mpsc::Receiver<Command>
             command=commands.recv()=>{
                 let Some(command)=command else{return Ok(())};
                 timeout(WAIT, change(&mut device,&mut active,&mut subscribed,command)).await??;
+                if let Some(rx) = &mut roamed {
+                    rx.borrow_and_update();
+                }
+                last_peer = device.peer().peer;
                 false
             }
             result=updates.changed(),if !active.is_empty()=>{ result?; true }
-            _=sleep_until(heartbeat),if !subscribed.is_empty()=>false,
+            result=async {
+                match &mut roamed {
+                    Some(rx)=>rx.changed().await,
+                    None=>std::future::pending().await,
+                }
+            },if !active.is_empty()=>{
+                if result.is_err() {
+                    roamed = None;
+                    false
+                } else {
+                    true
+                }
+            }
+            _=sleep_until(heartbeat),if !subscribed.is_empty()=>{
+                let current = device.peer().peer;
+                let moved = current != last_peer;
+                last_peer = current;
+                moved
+            }
         };
+        if changed {
+            last_peer = device.peer().peer;
+        }
         if subscribed.is_empty() {
             continue;
         }

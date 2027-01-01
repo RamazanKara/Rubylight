@@ -107,9 +107,7 @@ impl Hub {
         let (work, mut packets) = PacketQueue::channel();
         let link = Arc::new(Link {
             work,
-            window: window::Window::of(&device.connection)
-                .context("missing Play controller")?
-                .into(),
+            window: window::Window::of(&device.connection).context("missing Play controller")?,
             connection: device.connection.clone(),
             host: Arc::downgrade(&device.service),
             certificate: leaf.as_ref().to_vec(),
@@ -124,6 +122,7 @@ impl Hub {
             desktop: Default::default(),
             opener: Mutex::new(opener),
             ids_changed: Default::default(),
+            roam_tx: tokio::sync::watch::channel(0).0,
         });
         link.output.bind(&link);
         let mut routes = self.routes.write().unwrap();
@@ -222,9 +221,9 @@ impl Packets for Hub {
         else {
             return;
         };
-        let peer = link.output.peer();
         // Before proof, the only possible traffic is one fixed-size
         // path message. Keep other sources out of the media queue.
+        let peer = link.output.peer();
         if bytes.len() > dg::FIRST_DATAGRAM
             || bytes.len() != dg::MIN_DATAGRAM + dg::PATH_BYTES && from != peer
         {
@@ -327,7 +326,7 @@ impl PacketQueue {
 
 pub(crate) struct Link {
     work: PacketQueue,
-    window: std::sync::RwLock<Arc<window::Window>>,
+    window: Arc<window::Window>,
     connection: Connection,
     host: Weak<crate::Service>,
     certificate: Vec<u8>,
@@ -343,6 +342,7 @@ pub(crate) struct Link {
     desktop: session::desktop::Desktop,
     opener: Mutex<Opener>,
     ids_changed: std::sync::atomic::AtomicBool,
+    roam_tx: tokio::sync::watch::Sender<u64>,
 }
 
 fn distinct(ids: &[ConnectionId]) -> bool {
@@ -352,6 +352,10 @@ fn distinct(ids: &[ConnectionId]) -> bool {
 impl Link {
     pub(crate) fn peer(&self) -> SocketAddr {
         butterpollo_stream::network::udp_peer(self.output.peer())
+    }
+
+    pub(crate) fn roam_watch(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.roam_tx.subscribe()
     }
 
     // Only the packet worker publishes ids. Guard::drop removes all routes
@@ -411,10 +415,7 @@ impl Link {
             .file_turn(window, limit, destination == Some(self.output.peer()))
     }
     pub(crate) fn received_control(&self) {
-        self.window
-            .read()
-            .unwrap()
-            .received(std::time::Instant::now());
+        self.window.received(std::time::Instant::now());
     }
 
     /// Check the live certificate entry without allocating a Client for each
@@ -491,7 +492,7 @@ impl Link {
     fn arrival(&self, received_us: u64) -> std::time::Instant {
         self.heard(received_us);
         let at = self.output.start + std::time::Duration::from_micros(received_us);
-        self.window.read().unwrap().received(at);
+        self.window.received(at);
         at
     }
 
@@ -503,27 +504,20 @@ impl Link {
             return;
         };
         let old = self.output.peer();
-        let migration = if self.current().is_some() {
-            let Some(window) = window::Window::of(&self.connection) else {
-                return;
-            };
-            Some((self.connection.remote_address(), window))
-        } else {
-            None
-        };
-        let _ = self.output.check(from, counter, path, migration.clone());
+        let migration = self
+            .current()
+            .is_some()
+            .then(|| self.connection.remote_address());
+        let _ = self.output.check(from, counter, path, migration);
         if self.output.peer() != old {
             if !self.publish(None) {
                 self.connection
                     .close(rubylight_native::wire::stream::close::AGAIN);
                 return;
             }
-            if let Some((_, window)) = migration {
-                window.received(std::time::Instant::now());
-                *self.window.write().unwrap() = window;
-                self.roamed();
-                self.heard(received_us);
-            }
+            self.window.received(std::time::Instant::now());
+            self.roamed();
+            self.heard(received_us);
         }
     }
 

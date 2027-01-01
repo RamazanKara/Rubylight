@@ -45,6 +45,12 @@ pub(super) struct PadState {
     suspended: bool,
 }
 
+impl PadState {
+    pub(super) fn suspend(&mut self) {
+        self.suspended = self.generation.is_some();
+    }
+}
+
 #[derive(Default)]
 struct Pad {
     state: PadState,

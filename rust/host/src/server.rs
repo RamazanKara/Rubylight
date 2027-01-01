@@ -464,6 +464,7 @@ fn stop_inactive_login(h: &state::Shared) -> impl Fn() + Send + 'static {
     move || {
         butterpollo_win_io::input::UsbipDriver::revoke();
         if let Some(host) = host.upgrade() {
+            host.note_session_switch();
             let canceled = host
                 .sessions
                 .lock()

@@ -21,7 +21,7 @@ use axum::Router;
 use butterpollo_stream::{network, state::Shared, tls};
 use rubylight_native::{
     Connection, Identity, Packets, endpoint,
-    quinn::{Endpoint, Incoming},
+    quinn::{Endpoint, Incoming, ServerConfig},
     server_config,
     wire::stream::close,
 };
@@ -101,6 +101,7 @@ struct Service {
     publisher: publisher::Publisher,
     run: [u8; 16],
     hub: Option<Arc<media::Hub>>,
+    server_config: Option<(ServerConfig, Duration)>,
     pipeline: Option<Arc<butterpollo_stream::stream::Media>>,
     sessions: media::Book,
 }
@@ -147,18 +148,20 @@ fn listen_on(
         || cfg!(test) && socket.local_addr()?.ip().is_loopback())
     .then(|| media::Hub::new(&socket, packets.clone()))
     .transpose()?;
-    let packets: Arc<dyn Packets> = match &hub {
+    let (packets, per_connection): (Arc<dyn Packets>, Option<(ServerConfig, Duration)>) = match &hub
+    {
         Some(hub) => {
-            let mut transport = rubylight_native::server_transport();
             // A muted microphone or a paused display may have no datagrams.
             // Allow at least three chances to receive a QUIC acknowledgement.
             let timeout = butterpollo_stream::network::ping_timeout(&h.config.read().unwrap());
-            transport.keep_alive_interval(Some((timeout / 3).min(Duration::from_secs(5))));
-            transport.congestion_controller_factory(Arc::new(media::window::Factory));
+            let keep_alive = (timeout / 3).min(Duration::from_secs(5));
+            let mut transport = rubylight_native::server_transport();
+            transport.keep_alive_interval(Some(keep_alive));
+            transport.congestion_controller_factory(Arc::new(media::window::Factory::new()));
             config.transport_config(Arc::new(transport));
-            hub.clone()
+            (hub.clone(), Some((config.clone(), keep_alive)))
         }
-        None => packets,
+        None => (packets, None),
     };
     let endpoint = endpoint(socket, Some(config), packets)?;
     let address = endpoint.local_addr()?;
@@ -172,6 +175,7 @@ fn listen_on(
         publisher: Default::default(),
         run: rand::random(),
         hub,
+        server_config: per_connection,
         pipeline,
         sessions: Default::default(),
     });
@@ -257,7 +261,17 @@ fn accept_one(service: &Arc<Service>, bound: SocketAddr, incoming: Incoming) {
         incoming.ignore();
         return;
     };
-    let Ok(connecting) = incoming.accept() else {
+    let connecting = if let Some((base, keep_alive)) = &service.server_config {
+        let mut config = base.clone();
+        let mut transport = rubylight_native::server_transport();
+        transport.keep_alive_interval(Some(*keep_alive));
+        transport.congestion_controller_factory(Arc::new(media::window::Factory::new()));
+        config.transport_config(Arc::new(transport));
+        incoming.accept_with(Arc::new(config))
+    } else {
+        incoming.accept()
+    };
+    let Ok(connecting) = connecting else {
         return;
     };
     let owner = service.clone();

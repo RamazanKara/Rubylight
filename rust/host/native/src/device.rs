@@ -49,6 +49,41 @@ pub(super) struct Device {
     pub link: Option<Arc<crate::media::Link>>,
 }
 
+/// Order access scope from least strict (`Pc`, at home) to strictest (`Wan`,
+/// outside home). Higher values grant fewer rights.
+pub(crate) fn peer_strictness(
+    local: SocketAddr,
+    peer: SocketAddr,
+) -> (butterpollo_stream::network::Reach, bool) {
+    (
+        butterpollo_stream::network::peer_reach(peer),
+        !butterpollo_stream::network::peer_at_home(peer, local),
+    )
+}
+
+/// Choose the effective peer address for access checks.
+///
+/// An address counts for "this PC only" (`Reach::Pc`) and "same network only"
+/// (`Reach::Lan` / `peer_at_home`) rights only once proven by a fresh host
+/// secret returned over this connection (initial TLS handshake or confirmed
+/// media path). Until `observed` matches `proven`, the stricter of the two
+/// counts; on equal strictness, `proven` wins so an unproven address is never
+/// trusted.
+pub(crate) fn effective_peer(
+    local: SocketAddr,
+    proven: SocketAddr,
+    observed: SocketAddr,
+) -> SocketAddr {
+    if crate::canonical(proven) == crate::canonical(observed) {
+        return proven;
+    }
+    if peer_strictness(local, observed) > peer_strictness(local, proven) {
+        observed
+    } else {
+        proven
+    }
+}
+
 impl Device {
     pub(super) fn current<T>(&self, read: impl FnOnce(&Client) -> T) -> Option<T> {
         let paired = self.service.h.paired.read().ok()?;
@@ -58,27 +93,44 @@ impl Device {
     fn playing(&self) -> bool {
         self.link.as_ref().is_some_and(|l| l.current().is_some())
     }
-    pub(super) fn peer(&self) -> tls::Connection {
+    pub(crate) fn proven_peer(&self) -> SocketAddr {
+        self.link
+            .as_ref()
+            .map_or(self.peer.peer, |link| link.peer())
+    }
+    pub(crate) fn peer(&self) -> tls::Connection {
         let mut peer = self.peer.clone();
-        if self.playing() {
-            // Access checks concern the request's own authenticated QUIC
-            // path, including a file child while media proof is pending.
-            peer.peer = butterpollo_stream::network::udp_peer(self.connection.remote_address());
-        }
+        let observed = butterpollo_stream::network::udp_peer(self.connection.remote_address());
+        peer.peer = effective_peer(self.peer.local, self.proven_peer(), observed);
         peer
     }
     pub fn authorized(&self) -> bool {
         self.id.is_some()
             && self.current(|c| Some(&c.uuid) == self.id.as_ref()) == Some(true)
             && (self.playing()
-                || self.peer.peer
-                    == butterpollo_stream::network::udp_peer(self.connection.remote_address()))
+                || crate::canonical(self.proven_peer())
+                    == crate::canonical(butterpollo_stream::network::udp_peer(
+                        self.connection.remote_address(),
+                    )))
     }
 
     async fn invalidated(&self) -> u32 {
         let mut tick = interval(Duration::from_millis(200));
+        let mut roamed = self.link.as_ref().map(|link| link.roam_watch());
         loop {
-            tick.tick().await;
+            tokio::select! {
+                _ = tick.tick() => {}
+                result = async {
+                    match &mut roamed {
+                        Some(rx) => rx.changed().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    if result.is_err() {
+                        roamed = None;
+                    }
+                }
+            }
             if self.playing() {
                 if !self.viewer() {
                     return close::REVOKED;
@@ -86,7 +138,7 @@ impl Device {
                 continue;
             }
             if let Some(code) = invalidation(
-                self.peer.peer,
+                self.proven_peer(),
                 butterpollo_stream::network::udp_peer(self.connection.remote_address()),
                 self.id.is_none() || self.authorized(),
             ) {
@@ -183,10 +235,18 @@ impl Device {
             let mut tick = interval(Duration::from_millis(200));
             loop {
                 tokio::select! {
-                    _=tick.tick(),if self.link.is_some()=>ensure!(self.viewer()),
+                    _=tick.tick(),if self.link.is_some()=>{
+                        if !self.viewer() {
+                            self.connection.close(close::REVOKED);
+                            anyhow::bail!("viewer revoked");
+                        }
+                    }
                     event=rx.recv()=>{
                         let Some(event)=event else {return Ok::<_,anyhow::Error>(())};
-                        ensure!(self.link.is_none() || self.viewer());
+                        if self.link.is_some() && !self.viewer() {
+                            self.connection.close(close::REVOKED);
+                            anyhow::bail!("viewer revoked");
+                        }
                         ensure!(event.expires>Instant::now());
                         timeout_at(event.expires,writer.write_record(&event.bytes)).await??;
                     }
@@ -318,8 +378,21 @@ impl Device {
     }
 
     pub(super) async fn grant_changed(&self, before: [u8; 32]) {
+        let mut roamed = self.link.as_ref().map(|link| link.roam_watch());
         loop {
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis(200)) => {}
+                result = async {
+                    match &mut roamed {
+                        Some(rx) => rx.changed().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    if result.is_err() {
+                        roamed = None;
+                    }
+                }
+            }
             if grant(self).ok() != Some(before) {
                 return;
             }
@@ -386,7 +459,6 @@ impl Device {
             return Ok(());
         }
         let mut caller = self.clone();
-        caller.peer = self.peer();
         caller.peer.second_screen = match method {
             method::ROUTE => {
                 let meta = rubylight_native::wire::route::RouteRequest::decode(&request.json)
@@ -440,6 +512,10 @@ impl Device {
                 }
             });
             let Some(answer) = task.await?.transpose()?.flatten() else {
+                if grant(&caller).ok() != Some(before) {
+                    stream.reset(close::REVOKED);
+                }
+                end.finish(false);
                 return Ok(());
             };
             answer
@@ -467,11 +543,14 @@ impl Device {
 
     async fn dispatch(&self, request: Request) -> Result<Answer> {
         let paired = self.id.is_some();
-        ensure!(
-            self.peer.peer
-                == butterpollo_stream::network::udp_peer(self.connection.remote_address())
-                && (!paired || self.authorized())
-        );
+        ensure!(if paired {
+            self.authorized()
+        } else {
+            crate::canonical(self.peer.peer)
+                == crate::canonical(butterpollo_stream::network::udp_peer(
+                    self.connection.remote_address(),
+                ))
+        });
         Ok(match request.method {
             method::OPERATION if paired => self.service.operations.status(self, &request).await?,
             method::IDENTIFY => json_answer(
@@ -558,5 +637,132 @@ mod tests {
         assert_eq!(invalidation(a, b, false), Some(close::AGAIN));
         assert_eq!(invalidation(a, a, false), Some(close::REVOKED));
         assert_eq!(invalidation(a, a, true), None);
+    }
+
+    #[test]
+    fn effective_peer_requires_proof_to_widen_and_immediately_narrows() {
+        let local: SocketAddr = "192.168.1.10:47984".parse().unwrap();
+        let pc: SocketAddr = "127.0.0.1:1000".parse().unwrap();
+        let pc2: SocketAddr = "127.0.0.2:1001".parse().unwrap();
+        let lan: SocketAddr = "192.168.1.5:1002".parse().unwrap();
+        let cgnat: SocketAddr = "100.64.0.5:1003".parse().unwrap();
+        let wan: SocketAddr = "203.0.113.5:1004".parse().unwrap();
+        let tunnel: SocketAddr = "127.77.1.1:1005".parse().unwrap();
+
+        // Spoofing a more privileged address never widens rights before proof.
+        assert_eq!(effective_peer(local, wan, lan), wan);
+        assert_eq!(effective_peer(local, wan, pc), wan);
+        assert_eq!(effective_peer(local, lan, pc), lan);
+        assert_eq!(effective_peer(local, cgnat, lan), cgnat);
+        assert_eq!(effective_peer(local, tunnel, pc), tunnel);
+
+        // Moving to a stricter address narrows immediately before proof.
+        assert_eq!(effective_peer(local, pc, lan), lan);
+        assert_eq!(effective_peer(local, pc, wan), wan);
+        assert_eq!(effective_peer(local, lan, wan), wan);
+        assert_eq!(effective_peer(local, lan, cgnat), cgnat);
+        assert_eq!(effective_peer(local, pc, tunnel), tunnel);
+
+        // Equal strictness keeps the proven address until the new one is proven.
+        assert_eq!(effective_peer(local, pc, pc2), pc);
+        assert_eq!(effective_peer(local, pc, pc), pc);
+
+        // CGNAT-to-CGNAT counts as at home (Tailscale).
+        let tailnet: SocketAddr = "100.64.0.10:47984".parse().unwrap();
+        assert_eq!(effective_peer(tailnet, lan, cgnat), lan);
+    }
+
+    #[tokio::test]
+    async fn review_h1_grant_changes_across_network_reach() {
+        use butterpollo_stream::state::test_support::Fixture;
+        let f = Fixture::new();
+        f.client(u32::MAX);
+        let host = crate::listen(
+            f.host.clone(),
+            std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+            Arc::new(()),
+            butterpollo_stream::paired_https::router(
+                f.host.clone(),
+                butterpollo_web::native_api::router(),
+            ),
+        )
+        .unwrap();
+        let server_cfg = rubylight_native::server_config(
+            crate::identity(&f.host).unwrap(),
+            butterpollo_stream::tls::native_proof(),
+        )
+        .unwrap();
+        let server = rubylight_native::endpoint(
+            std::net::UdpSocket::bind("0.0.0.0:0").unwrap(),
+            Some(server_cfg),
+            Arc::new(()),
+        )
+        .unwrap();
+        let server_port = server.local_addr().unwrap().port();
+        let connect_from = |bind: &str| {
+            let mut ep = rubylight_native::endpoint(
+                std::net::UdpSocket::bind(bind).unwrap(),
+                None,
+                Arc::new(()),
+            )
+            .unwrap();
+            ep.set_default_client_config(
+                rubylight_native::client_config(
+                    crate::identity(&f.host).unwrap(),
+                    Some(&f.host.identity.der),
+                    false,
+                )
+                .unwrap(),
+            );
+            ep
+        };
+        let ep_pc = connect_from("127.0.0.1:0");
+        let ep_wan = connect_from("127.77.1.1:0");
+        let target_pc: SocketAddr = format!("127.0.0.1:{server_port}").parse().unwrap();
+        let target_wan: SocketAddr = format!("127.77.1.1:{server_port}").parse().unwrap();
+        let (client_pc, accepted_pc) =
+            tokio::join!(ep_pc.connect(target_pc, "localhost").unwrap(), async {
+                server.accept().await.unwrap().await.unwrap()
+            });
+        let _client_pc = client_pc.unwrap();
+        let (client_wan, accepted_wan) =
+            tokio::join!(ep_wan.connect(target_wan, "localhost").unwrap(), async {
+                server.accept().await.unwrap().await.unwrap()
+            });
+        let _client_wan = client_wan.unwrap();
+        let make = |conn: Connection, local: SocketAddr| {
+            let remote = butterpollo_stream::network::udp_peer(conn.remote_address());
+            Device {
+                service: host.service.clone(),
+                connection: conn,
+                peer: tls::Connection {
+                    local,
+                    peer: remote,
+                    tls: true,
+                    certificate: Some(f.host.identity.der.clone()),
+                    second_screen: false,
+                },
+                id: Some(f.host.paired.read().unwrap().clients[0].uuid.clone()),
+                link: None,
+            }
+        };
+        let d_pc = make(Connection::new(accepted_pc).unwrap(), target_pc);
+        let d_wan = make(Connection::new(accepted_wan).unwrap(), target_wan);
+        assert_eq!(
+            butterpollo_stream::network::peer_reach(d_pc.peer().peer),
+            butterpollo_stream::network::Reach::Pc
+        );
+        assert_eq!(
+            butterpollo_stream::network::peer_reach(d_wan.peer().peer),
+            butterpollo_stream::network::Reach::Wan
+        );
+        let g_pc = grant(&d_pc).unwrap();
+        let g_wan = grant(&d_wan).unwrap();
+        assert_ne!(
+            g_pc, g_wan,
+            "grant hash must differ between Reach::Pc and Reach::Wan"
+        );
+        server.close(0u32.into(), b"");
+        host.shutdown().await;
     }
 }

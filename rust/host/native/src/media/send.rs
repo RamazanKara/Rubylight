@@ -270,7 +270,7 @@ impl Output {
     pub fn bind(&self, link: &Arc<super::Link>) {
         let mut order = self.order.lock().unwrap();
         order.link = Some(Arc::downgrade(link));
-        order.window = Some(link.window.read().unwrap().clone());
+        order.window = Some(link.window.clone());
     }
 
     pub fn end_stream(&self) {
@@ -297,6 +297,14 @@ impl Output {
         order.files = Default::default();
         order.playing = true;
         order.refresh(self.now());
+    }
+
+    pub fn set_bitrate(&self, rate_kbps: u32) {
+        let mut order = self.order.lock().unwrap();
+        if let Some((_, period)) = order.settings {
+            order.settings = Some((rate_kbps, period));
+        }
+        order.reports.set_bitrate(rate_kbps);
     }
 
     pub fn feedback(
@@ -329,24 +337,6 @@ impl Output {
 
     pub fn pace(&self, requested: u64) -> u64 {
         self.order.lock().unwrap().reports.pace(requested)
-    }
-
-    pub fn set_bitrate(&self, rate_kbps: u32) {
-        let mut order = self.order.lock().unwrap();
-        if let Some((kbps, _)) = &mut order.settings {
-            *kbps = rate_kbps;
-        }
-        order.reports.set_max_kbps(rate_kbps);
-    }
-
-    #[cfg(test)]
-    pub fn max_bitrate_kbps(&self) -> Option<u32> {
-        self.order
-            .lock()
-            .unwrap()
-            .reports
-            .max_bps()
-            .map(|bps| (bps / 1000) as u32)
     }
 
     pub fn stop(&self) {
@@ -539,6 +529,19 @@ impl Output {
     }
     pub(super) fn batches(&self) -> [usize; 2] {
         self.order.lock().unwrap().batches
+    }
+
+    pub(crate) fn configured_bitrate_kbps(&self) -> Option<u32> {
+        self.order.lock().unwrap().settings.map(|(kbps, _)| kbps)
+    }
+
+    pub(crate) fn report_max_kbps(&self) -> Option<u32> {
+        self.order
+            .lock()
+            .unwrap()
+            .reports
+            .max_bps()
+            .map(|bps| (bps / 1000) as u32)
     }
 
     pub(super) fn model_path(&self, standing: bool) {

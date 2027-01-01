@@ -296,7 +296,7 @@ pub async fn stream_configured(
     let stream = Stream::start(
         &HostInfo {
             address: "127.0.0.1".into(),
-            app_version: info.app_version.clone().expect("appversion"),
+            app_version: info.game_stream().app_version.clone().expect("appversion"),
             rtsp_session_url: launched.rtsp_session_url,
             server_codec_mode_support: info.server_codec_mode_support,
         },

@@ -249,7 +249,7 @@ Modifications to ported code on 2026-12-27
 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, GPL-3.0-only)
 updated Nightjar's Moonlight connection setup, audio startup and input
 scheduling in client/protocol/client/src/ with changes to session/{start.rs,
-audio.rs}, rtsp/{mod.rs,handshake.rs,transport.rs,tests/parallel.rs},
+audio.rs}, gamestream/rtsp/{mod.rs,handshake.rs,transport.rs,tests/parallel.rs},
 audio/{mod.rs,tests.rs}, control/{negotiation.rs,driver/direct_input.rs}
 and input/queue/{poll.rs,repeat.rs,send.rs,repeat/tests.rs,tests/order.rs}.
 The moonlight-common-c attribution below applies.

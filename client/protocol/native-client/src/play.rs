@@ -463,6 +463,20 @@ type Change = (
     Arc<nightjar_engine::session::Shared>,
 );
 
+// Once a RESUME has left, its answer may already own the stream. Give
+// that one exchange a short chance to identify which attachment to end.
+const RETURN_ON_STOP: Duration = Duration::from_millis(150);
+
+async fn end(open: &Open, attachment: Attachment) {
+    let end = change(
+        &open.connection,
+        method::END,
+        serde_json::to_vec(&attachment),
+    );
+    let _ = timeout(Duration::from_millis(30), end).await;
+    open.connection.close(close::DONE);
+}
+
 async fn drive(
     dial: Dial,
     mut open: Open,
@@ -595,14 +609,10 @@ async fn drive(
         let attachment = old.answer.attachment;
         if let Some(reason) = reason {
             if pause.has_changed().is_err() {
-                let end = change(
-                    &open.connection,
-                    method::END,
-                    serde_json::to_vec(&attachment),
-                );
-                let _ = timeout(Duration::from_secs(2), end).await;
+                end(&open, attachment).await;
+            } else {
+                open.connection.close(close::DONE);
             }
-            open.connection.close(close::DONE);
             let _ = timeout(Duration::from_millis(250), open.endpoint.wait_idle()).await;
             return reason;
         }
@@ -628,12 +638,18 @@ async fn drive(
             live.input.wake();
             Ok(next)
         };
+        tokio::pin!(reconnect);
         tokio::select! {
-            next = reconnect => match next {
+            next = &mut reconnect => match next {
                 Ok(next) => open=next,
                 Err(failure) => return failure.termination(),
             },
-            _ = async { while pause.changed().await.is_ok() {} } => return error::GRACEFUL,
+            _ = async { while pause.changed().await.is_ok() {} } => {
+                if let Ok(Ok(next)) = timeout(RETURN_ON_STOP,&mut reconnect).await {
+                    end(&next,live.current().answer.attachment).await;
+                }
+                return error::GRACEFUL;
+            }
         }
     }
 }

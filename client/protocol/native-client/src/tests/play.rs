@@ -775,3 +775,77 @@ async fn revoked_while_reconnecting_ends_play_without_an_app_retry() {
     .await
     .unwrap()
 }
+async fn start_for_stop(
+    server: &Endpoint,
+    pc: HostClient,
+    socket: &UdpSocket,
+    incoming: &mut mpsc::Receiver<(SocketAddr, Vec<u8>)>,
+) -> (Play, Connection, Stream) {
+    let player = tokio::task::spawn_blocking(move || Play::start(&pc, launch()));
+    let (conn, urgent) = admit(server, socket, incoming).await;
+    let (s, q) = request(&conn).await;
+    s.answer(
+        q.method,
+        &Answer {
+            status: 200,
+            json: serde_json::to_vec(&answer(1)).unwrap(),
+            body: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    (player.await.unwrap().unwrap(), conn, urgent)
+}
+
+async fn expect_end(conn: &Connection, id: u32) {
+    let (s, q) = request(conn).await;
+    assert_eq!(q.method, method::END);
+    assert_eq!(
+        serde_json::from_slice::<Attachment>(&q.json).unwrap(),
+        answer(id).attachment
+    );
+    s.answer(
+        q.method,
+        &Answer {
+            status: 200,
+            json: vec![],
+            body: vec![],
+        },
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn dropping_during_resume_ends_the_returned_attachment() {
+    timeout(Duration::from_secs(5), async {
+        let (tx, mut incoming) = mpsc::channel(16);
+        let (server, pc, socket) = pair_with(Arc::new(Hook(tx)));
+        let (play, conn, _urgent) = start_for_stop(&server, pc, &socket, &mut incoming).await;
+        conn.close(close::AGAIN);
+        let (next, _control) = admit(&server, &socket, &mut incoming).await;
+        let (s, q) = request(&next).await;
+        assert_eq!(q.method, method::RESUME);
+        let (stopping, stop) = tokio::sync::oneshot::channel();
+        let dropped = tokio::task::spawn_blocking(move || {
+            stopping.send(()).unwrap();
+            drop(play);
+        });
+        stop.await.unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        s.answer(
+            q.method,
+            &Answer {
+                status: 200,
+                json: serde_json::to_vec(&answer(2)).unwrap(),
+                body: vec![],
+            },
+        )
+        .await
+        .unwrap();
+        expect_end(&next, 2).await;
+        dropped.await.unwrap();
+    })
+    .await
+    .unwrap()
+}

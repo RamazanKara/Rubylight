@@ -4,7 +4,7 @@ use super::*;
 use nightjar_engine::video::{BufferType, FrameBuffer};
 use rubylight_native::wire::{
     datagram::item,
-    picture::{PictureKind, codec},
+    picture::{HDR_VALUES, PictureKind, codec},
 };
 use rubylight_protocol::{
     cursor_shape::CursorState,
@@ -73,6 +73,42 @@ impl Source {
         {
             shared.terminate(error::UNUSABLE_ANSWER);
             return None;
+        }
+        if let Some(desc) = picture.head.description {
+            let enabled = desc.hdr != 0;
+            let metadata = (enabled && desc.flags & HDR_VALUES != 0).then(|| {
+                let [
+                    rx,
+                    ry,
+                    gx,
+                    gy,
+                    bx,
+                    by,
+                    wx,
+                    wy,
+                    max,
+                    min,
+                    light,
+                    average,
+                    full,
+                ] = desc.hdr_values;
+                nightjar_engine::control::HdrMetadata {
+                    display_primaries: [(rx, ry), (gx, gy), (bx, by)],
+                    white_point: (wx, wy),
+                    max_display_luminance: max,
+                    min_display_luminance: min,
+                    max_content_light_level: light,
+                    max_frame_average_light_level: average,
+                    max_full_frame_luminance: full,
+                }
+            });
+            let next = (enabled, metadata);
+            let old = std::mem::replace(&mut *active.hdr.lock().unwrap(), next);
+            if old != next {
+                shared
+                    .listener
+                    .control_event(ControlEvent::HdrMode { enabled, metadata });
+            }
         }
         let warp = config.frame_warp.as_ref();
         self.video.metadata(&picture, |kind, _, bytes| match kind {

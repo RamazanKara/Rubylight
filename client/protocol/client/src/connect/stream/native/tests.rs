@@ -170,3 +170,34 @@ fn expired_local_ticket_is_never_an_rtsp_url() {
         Some(Err(_))
     ));
 }
+
+#[test]
+fn existing_desktop_reuses_its_app_id_and_dpi_is_windows_scale() {
+    let caps = HostCapabilities::from_server_info_xml(
+        "<root><PairStatus>1</PairStatus><GameIsDesktop>1</GameIsDesktop></root>",
+    )
+    .unwrap();
+    let req = LaunchRequest {
+        app_id: 7,
+        virtual_display_dpi: 125,
+        ..Default::default()
+    };
+    let offer = Offer {
+        resume: true,
+        formats: VIDEO_FORMAT_H264,
+        server_formats: SCM_H264,
+        bitrate_kbps: 12000,
+        ..Default::default()
+    };
+    assert_eq!(needs_classic(&req, &caps, offer), None);
+    let play = build(&req, &caps, offer).unwrap();
+    assert_eq!(play.app_id, 7);
+    assert!(play.running.is_none());
+    assert!(matches!(
+        play.plan.pictures[0].source,
+        PictureSource::Display {
+            scale_percent: Some(125),
+            ..
+        }
+    ));
+}

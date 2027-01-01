@@ -26,6 +26,8 @@ www/**/*.png binary
 www/**/*.webp binary
 
 rust/core/session/src/library/fixtures/*.db binary
+# The simulated files beside a stream are compared byte by byte.
+rust/core/media-policy/src/native_sim/*.tsv text eol=lf
 # The HRIR data is checked by its SHA-256.
 rust/core/media-policy/src/audio_dsp/*.bin binary
 

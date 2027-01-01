@@ -344,6 +344,10 @@ impl Session {
 
     /// Sends a Vibepollo / Rubylight capture-clock probe (0x5510) stamped `client_us`.
     pub fn send_capture_clock_probe(&self, client_us: u64) -> Result<(), SendError> {
+        #[cfg(feature = "native-connection")]
+        if let Some(native) = &self.native {
+            return native.playback.play.capture_clock_probe(client_us).map_err(|_| SendError::Stopped);
+        }
         match self.control_opt() {
             Some(control) => control.send_capture_clock_probe(client_us),
             None => Err(SendError::Stopped),

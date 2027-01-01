@@ -151,13 +151,6 @@ fn another_page_after_a_rest_takes_less_of_the_ordinary_control() {
         sdr_10bit: true,
         ..stream(1, width, height)
     };
-    // On virtual Macs without the faster encoder mode the rate controller
-    // can take several seconds to respond. The target still has to reach
-    // the changed picture there. Check the actual saving on capable Macs.
-    let fast = Encoder::new_gpu(&stream(1, 3840, 2160), &old)
-        .unwrap()
-        .plan
-        .throughput();
     let after_rest = |cap: Option<u64>| {
         let mut encoder = Encoder::new_gpu(&config, &old).unwrap();
         if let Some(cap) = cap {
@@ -174,8 +167,13 @@ fn another_page_after_a_rest_takes_less_of_the_ordinary_control() {
         out[0].bytes.len()
     };
     let (free, held) = (after_rest(None), after_rest(Some(390_000)));
-    println!("fast mode {fast}, {held} bytes, {free} without a cap");
-    if fast {
+    println!("{held} bytes, {free} without a cap");
+    if crate::host_diag::virtual_machine() {
+        // The virtual encoder can still overshoot after one second at rest.
+        // A change in the encoder plan must never relax the hardware test.
+        println!("Skipping the 10% saving check on a virtual Mac. Allowing at most 10% growth.");
+        assert!(held * 10 <= free * 11, "{held} bytes, {free} without a cap");
+    } else {
         assert!(held * 10 < free * 9, "{held} bytes, {free} without a cap");
     }
 }

@@ -90,6 +90,14 @@ async fn while_held(stop: Stop) {
     let driver = play
         .start_input(move |now, sender| {
             if pending.swap(false, Ordering::Acquire) {
+                if again && stop == Stop::Lock {
+                    // Same device and generation. A fresh change of its
+                    // controls must work without having to reconnect it.
+                    for e in script(false).into_iter().chain(script(true)) {
+                        queue.offer_event(e).unwrap();
+                    }
+                    return queue.poll_into(now, false, false, false, sender).0;
+                }
                 if again && stop == Stop::Picture {
                     queue.offer_event(script(false)[0].clone()).unwrap();
                     queue.offer_event(script(true)[0].clone()).unwrap();

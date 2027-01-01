@@ -21,14 +21,58 @@ impl Default for Keys {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct Report {
+    buttons: u32,
+    triggers: [u8; 2],
+    sticks: [i16; 4],
+}
+#[derive(Clone, Copy)]
+struct Setup {
+    family: u8,
+    capabilities: u16,
+    buttons: u32,
+    vendor: u16,
+    product: u16,
+}
+
+#[derive(Default)]
+struct Pad {
+    last: Option<Report>,
+    suspended: Option<u16>,
+    setup: Option<Setup>,
+    attributes: Option<SteamAttributes>,
+}
+
 #[derive(Default)]
 pub(super) struct Devices {
+    reports: [Pad; 16],
     keys: Keys,
     pub pads: [Option<u16>; 16],
     buttons: u8,
     place: Option<Place>,
     fingers: u16,
     pub dropped: u64,
+}
+
+impl Devices {
+    // An automatic input round after silence may restore the held state.
+    // On a host revocation, keep the old generation neutral even if the
+    // client's round confirmation beats the reliable focus notification.
+    pub(super) fn release(&mut self, revoke: bool) {
+        for (report, generation) in self.reports.iter_mut().zip(self.pads) {
+            if revoke && generation.is_some() {
+                report.suspended = generation;
+            } else if report.suspended.is_none() {
+                *report = Pad::default();
+            }
+        }
+        self.pads.fill(None);
+        self.keys = Keys::default();
+        self.buttons = 0;
+        self.place = None;
+        self.fingers = 0;
+    }
 }
 
 pub(super) struct Apply<'a, T> {
@@ -122,7 +166,25 @@ impl<T: Target> Apply<'_, T> {
             .enumerate()
             .fold(0, |mask, (i, p)| mask | (u16::from(p.is_some()) << i))
     }
+    fn attach(&mut self, id: u8, generation: u16, setup: Setup) {
+        if (setup.vendor, setup.product) != (0, 0) {
+            self.emit(Input::ControllerIdentity(ControllerIdentity {
+                controller: id,
+                vendor: setup.vendor,
+                product: setup.product,
+            }));
+        }
+        if self.emit(Input::Arrival {
+            id,
+            kind: setup.family,
+            capabilities: setup.capabilities,
+            buttons: setup.buttons,
+        }) {
+            self.devices.pads[id as usize] = Some(generation);
+        }
+    }
     fn left(&mut self, id: u8) {
+        self.devices.reports[id as usize] = Pad::default();
         if self.devices.pads[id as usize].take().is_some() {
             self.emit(Input::Controller {
                 id: id.into(),
@@ -172,10 +234,17 @@ impl<T: Target> Pc for Apply<'_, T> {
             self.rejected();
             return;
         }
+        let suspended =
+            controller && self.devices.reports[id as usize].suspended == Some(event.lease);
         if controller
             && (event.lease == 0
-                || (!matches!(event.what, What::Arrival { .. })
-                    && self.devices.pads[id as usize] != Some(event.lease)))
+                || self.devices.pads[id as usize] != Some(event.lease)
+                    && !matches!(event.what, What::Arrival { .. })
+                    && !(suspended
+                        && matches!(
+                            event.what,
+                            What::Attributes(_) | What::Left | What::Pad { .. }
+                        )))
         {
             self.rejected();
             return;
@@ -183,10 +252,7 @@ impl<T: Target> Pc for Apply<'_, T> {
         let input = match event.what {
             What::Reset => {
                 self.target.release();
-                *self.devices = Devices {
-                    dropped: self.devices.dropped,
-                    ..Default::default()
-                };
+                self.devices.release(false);
                 return;
             }
             What::Controllers(mask) => {
@@ -249,21 +315,20 @@ impl<T: Target> Pc for Apply<'_, T> {
                 if self.devices.pads[id as usize] == Some(event.lease) {
                     return;
                 }
-                self.left(id);
-                if (vendor, product) != (0, 0) {
-                    self.emit(Input::ControllerIdentity(ControllerIdentity {
-                        controller: id,
-                        vendor,
-                        product,
-                    }));
-                }
-                if self.emit(Input::Arrival {
-                    id,
-                    kind: family,
+                let setup = Setup {
+                    family,
                     capabilities,
                     buttons,
-                }) {
-                    self.devices.pads[id as usize] = Some(event.lease);
+                    vendor,
+                    product,
+                };
+                if suspended {
+                    // Hold the automatic arrival until the player changes
+                    // a button, trigger or stick on this particular pad.
+                    self.devices.reports[id as usize].setup = Some(setup);
+                } else {
+                    self.left(id);
+                    self.attach(id, event.lease, setup);
                 }
                 return;
             }
@@ -276,6 +341,10 @@ impl<T: Target> Pc for Apply<'_, T> {
                     self.rejected();
                     return;
                 }
+                if suspended {
+                    self.devices.reports[id as usize].attributes = Some(attributes);
+                    return;
+                }
                 Input::SteamAttributes(attributes)
             }
             What::Left => {
@@ -286,14 +355,40 @@ impl<T: Target> Pc for Apply<'_, T> {
                 buttons,
                 triggers: [left_trigger, right_trigger],
                 sticks,
-            } => Input::Controller {
-                id: id.into(),
-                active: self.mask(),
-                buttons,
-                left_trigger,
-                right_trigger,
-                sticks,
-            },
+            } => {
+                let report = Report {
+                    buttons,
+                    triggers: [left_trigger, right_trigger],
+                    sticks,
+                };
+                if suspended {
+                    let pad = &self.devices.reports[id as usize];
+                    if pad.last == Some(report) {
+                        return;
+                    }
+                    let Some(setup) = pad.setup else {
+                        return;
+                    };
+                    let attributes = pad.attributes;
+                    self.attach(id, event.lease, setup);
+                    if self.devices.pads[id as usize].is_none() {
+                        return;
+                    }
+                    self.devices.reports[id as usize] = Pad::default();
+                    if let Some(a) = attributes {
+                        self.emit(Input::SteamAttributes(a));
+                    }
+                }
+                self.devices.reports[id as usize].last = Some(report);
+                Input::Controller {
+                    id: id.into(),
+                    active: self.mask(),
+                    buttons,
+                    left_trigger,
+                    right_trigger,
+                    sticks,
+                }
+            }
             What::Motion { sensor, xyz } => Input::Motion {
                 id,
                 kind: sensor,

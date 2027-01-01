@@ -262,9 +262,7 @@ impl Receiver {
             self.motors.follow(link, &[None; 16], Instant::now());
         }
         desk.release();
-        let dropped = self.devices.dropped;
-        self.devices = Devices::default();
-        self.devices.dropped = dropped;
+        self.devices.release(revoke);
         self.log.release();
         self.released = true;
     }

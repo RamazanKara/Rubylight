@@ -171,6 +171,12 @@ impl Running {
     }
 
     fn keyboard(&self) -> (nightjar_native::play::Driver, std::sync::mpsc::Sender<bool>) {
+        self.controls(false)
+    }
+    fn controls(
+        &self,
+        pad: bool,
+    ) -> (nightjar_native::play::Driver, std::sync::mpsc::Sender<bool>) {
         use crate::media::session::input_tests::script;
         self.recorder.record_inputs.store(true, Ordering::Release);
         let (send, receive) = std::sync::mpsc::channel();
@@ -181,6 +187,17 @@ impl Running {
             .play
             .start_input(move |now, sender| {
                 for down in receive.try_iter() {
+                    if pad && down {
+                        queue
+                            .offer_event(nightjar_engine::input::InputEvent::ControllerArrival {
+                                number: 0,
+                                kind: 2,
+                                capabilities: 0,
+                                supported_buttons: 0,
+                            })
+                            .unwrap();
+                        queue.offer_event(script(down)[5].clone()).unwrap();
+                    }
                     queue.offer_event(script(down)[0].clone()).unwrap();
                 }
                 queue.poll_into(now, false, false, false, sender).0
@@ -289,12 +306,25 @@ async fn outage(seconds: u64, locked: bool) {
     let old = play.answer().attachment;
     let media = run.host.service.pipeline.clone().unwrap();
     let mut poll = media.recorded_input(&fixture.host);
-    let (driver, send) = run.keyboard();
+    let (driver, send) = run.controls(locked);
     send.send(true).unwrap();
     driver.waker().unpark();
     until("down before cut", WAIT, || {
         poll();
         run.edges() == [true]
+            && (!locked
+                || run
+                    .recorder
+                    .forwarded_inputs
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|e| {
+                        matches!(
+                            e,
+                            rubylight_wire::input::Input::Controller { buttons: 1, .. }
+                        )
+                    }))
     })
     .await;
     let releases = || run.recorder.input_releases.load(Ordering::Acquire);

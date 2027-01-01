@@ -52,6 +52,20 @@ pub(super) struct Frame<'a> {
     pub period: Duration,
 }
 
+/// Nightjar reserves entire shards, including the last one's padding.
+fn data_shards(size: usize) -> Result<usize> {
+    let count = size.div_ceil(SHARD);
+    ensure!(count <= picture::MAX_PICTURE / SHARD);
+    Ok(count)
+}
+
+#[test]
+fn native_stream_padded_picture_fits_the_receive_slot() {
+    let limit = picture::MAX_PICTURE / SHARD * SHARD;
+    assert_eq!(data_shards(limit).unwrap(), limit / SHARD);
+    assert!(data_shards(limit + 1).is_err());
+}
+
 impl Pictures {
     fn prepare(&mut self, frame: &Frame<'_>) -> Result<usize> {
         let (head, len) = frame
@@ -60,7 +74,7 @@ impl Pictures {
             .ok_or_else(|| anyhow::anyhow!("invalid picture description"))?;
         ensure!(!frame.data.is_empty() && frame.data.len() <= picture::MAX_PICTURE - len);
         let size = len + frame.data.len();
-        let data = size.div_ceil(SHARD);
+        let data = data_shards(size)?;
         let parity = |n: usize| (n * usize::from(frame.fec)).div_ceil(100);
         let limit = 25500 / (100 + usize::from(frame.fec));
         let blocks = data.div_ceil(limit);

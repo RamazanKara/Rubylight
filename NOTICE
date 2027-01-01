@@ -1131,7 +1131,8 @@ land in:
 - The deterministic bitrate and pacing simulator (crates/core/punktfunk-core/src/abr/sim/):
   rust/core/media-policy/src/abr_sim/. On 2027-01-01 RamazanKara's Rubylight
   (https://github.com/RamazanKara/Rubylight) shared the link and socket models with
-  the native budget simulations in rust/core/media-policy/src/native_sim/.
+  the native budget simulations in rust/core/media-policy/src/native_sim/ and
+  moved its wiring of the controllers to rust/core/media-policy/src/picture_control.rs.
   How much the speed of its restaurant Wi-Fi and mobile network varies is measured on the
   recordings of SparkTraces (https://github.com/hkust-spark/SparkTraces, GPL-3.0;
   Meng et al., SIGCOMM 2022).

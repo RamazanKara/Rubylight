@@ -202,6 +202,7 @@ pub mod overlay;
 pub mod packet;
 pub mod performance;
 pub mod phase_sync;
+pub mod picture_control;
 pub mod pipeline_rates;
 pub mod present_timing;
 pub mod pyrowave;

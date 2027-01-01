@@ -4,7 +4,8 @@
 //! running, and returns {}. All changes carry an operation in the request head.
 //! Track lifecycle, pause and immediate stop use native::record::Urgent.
 use crate::session::GameTarget;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
+use std::{fmt, marker::PhantomData};
 
 /// Check before decoding. No stream request carries a raw body.
 pub const MAX_REQUEST: usize = 16 << 10;
@@ -29,6 +30,7 @@ pub struct Options {
     pub host_audio: bool,
     pub pause_and_play: Option<String>,
     pub confirm_replace: Option<bool>,
+    /// Pre-attach before starting games that enumerate controllers only once.
     pub controllers: Option<String>,
     pub clipboard_sync: bool,
     pub launch_curtain: bool,
@@ -46,15 +48,44 @@ impl Options {
     }
 }
 
-/// Whole desired set. One display, one mix and an optional microphone in v1.
+/// Never reserve from an untrusted count or decode an extra entry.
+fn bounded<'de, D: Deserializer<'de>, T: Deserialize<'de>, const N: usize>(
+    d: D,
+) -> Result<Vec<T>, D::Error> {
+    struct List<T, const N: usize>(PhantomData<T>);
+    impl<'de, T: Deserialize<'de>, const N: usize> de::Visitor<'de> for List<T, N> {
+        type Value = Vec<T>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "at most {N} entries")
+        }
+        fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<T>, A::Error> {
+            let mut list = Vec::new();
+            while list.len() < N {
+                let Some(entry) = seq.next_element()? else {
+                    return Ok(list);
+                };
+                list.push(entry);
+            }
+            if seq.next_element::<de::IgnoredAny>()?.is_some() {
+                return Err(de::Error::invalid_length(N + 1, &self));
+            }
+            Ok(list)
+        }
+    }
+    d.deserialize_seq(List::<T, N>(PhantomData))
+}
+
+/// Whole desired set. Entry ids come from the client and are stable across revisions.
 /// A plan either succeeds in full or leaves the holding plan untouched.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
     /// Zero at launch. For PLAN, the revision last seen in the answer.
     pub revision: u64,
-    pub picture: Picture,
-    pub sound: Sound,
+    #[serde(deserialize_with = "bounded::<_, _, 8>")]
+    pub pictures: Vec<Picture>,
+    #[serde(deserialize_with = "bounded::<_, _, 16>")]
+    pub sounds: Vec<Sound>,
     #[serde(default)]
     pub microphone: bool,
 }
@@ -62,6 +93,8 @@ pub struct Plan {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Picture {
+    pub id: u8,
+    pub source: PictureSource,
     pub width: u16,
     pub height: u16,
     pub rate_millihz: u32,
@@ -75,16 +108,44 @@ pub struct Picture {
     pub hdr: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fec_percent: Option<u8>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub monitor: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub display: Option<Display>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scale_percent: Option<u16>,
     #[serde(default)]
     pub vrr: bool,
     #[serde(default)]
     pub full_range: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PictureSource {
+    Display {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        monitor: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        display: Option<Display>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scale_percent: Option<u16>,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+impl Default for PictureSource {
+    fn default() -> Self {
+        Self::Display {
+            monitor: None,
+            display: None,
+            scale_percent: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SoundSource {
+    #[default]
+    Mix,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,6 +159,8 @@ pub enum Display {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Sound {
+    pub id: u8,
+    pub source: SoundSource,
     /// One audio_ext::CODEC_* bit. Packets never contain RTP or chunk headers.
     pub codec: u8,
     pub channels: u8,
@@ -136,14 +199,28 @@ pub struct Track {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Tracks {
-    pub picture: Track,
-    pub sound: Track,
-    pub microphone: Option<Track>,
+pub struct PictureTrack {
+    pub entry: u8,
+    pub track: Track,
     pub surface: u16,
     pub transform: u16,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SoundTrack {
+    pub entry: u8,
+    pub track: Track,
     /// The sound revision in TrackReady and every sound datagram.
     pub format: u8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tracks {
+    #[serde(deserialize_with = "bounded::<_, _, 8>")]
+    pub pictures: Vec<PictureTrack>,
+    #[serde(deserialize_with = "bounded::<_, _, 16>")]
+    pub sounds: Vec<SoundTrack>,
+    pub microphone: Option<Track>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -186,6 +263,7 @@ pub enum Reason {
     Unavailable,
     NoEncoder,
     OtherAccount,
+    UnsupportedSource,
     EncoderLimit,
     DecoderLimit,
     DisplayBusy,

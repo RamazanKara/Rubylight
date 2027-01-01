@@ -2667,16 +2667,20 @@ impl HostMcpBackend for StreamMcpBackend {
                 format!("host clipboard write failed: {err}"),
             )
         };
-        #[cfg(target_os = "linux")]
+        #[cfg(any(windows, target_os = "linux"))]
         {
+            #[cfg(target_os = "linux")]
             self.check_linux_desktop(guard)?;
             let submit = butterpollo_win_io::clipboard::prepare_write(text).map_err(failed)?;
+            #[cfg(target_os = "linux")]
             self.check_linux_desktop(guard)?;
+            #[cfg(windows)]
+            self.verify_execution_guard(guard)?;
             submit().map_err(failed)
         }
-        #[cfg(any(windows, target_os = "macos"))]
+        #[cfg(target_os = "macos")]
         {
-            guard.check_human_epoch()?;
+            self.verify_execution_guard(guard)?;
             butterpollo_win_io::clipboard::write(text).map_err(failed)
         }
     }
@@ -3126,8 +3130,8 @@ impl StreamMcpBridge {
             .require_sign(move || sign::show(&host_for_sign, false));
         let backend = Arc::new(live_backend);
         backend.set_runtime_metadata(resolved_endpoint.clone(), allow_dev);
-        // The socket must never admit a control request before the physical input
-        // monitor is ready, including while its first subscription is starting.
+        // The shortcut protects a pending request. Only an owner's approval
+        // starts the input monitor, which must be healthy before control begins.
         backend.physical_input_monitor.set_enforced(true);
         let dispatcher = Arc::new(HostMcpDispatcher::new(
             config,
@@ -3478,12 +3482,8 @@ impl StreamMcpBridge {
             COMPUTER_USE_SEEN.store(true, Ordering::Release);
         }
         if !enabled && self.server_running.load(Ordering::Acquire) {
-            let now = unix_time_ms();
-            if self.dispatcher.decisions_blocked(now) {
-                let until = now.saturating_add(10_000);
-                DECISIONS_HELD_UNTIL.fetch_max(until, Ordering::AcqRel);
-                self.dispatcher.hold_decisions_until(until);
-            }
+            let until = self.dispatcher.hold_on_shutdown(unix_time_ms());
+            DECISIONS_HELD_UNTIL.fetch_max(until, Ordering::AcqRel);
         }
         let held = self.dispatcher.update_config(config);
         if self.server_running.load(Ordering::Acquire) {

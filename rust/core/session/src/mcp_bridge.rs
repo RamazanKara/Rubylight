@@ -802,6 +802,10 @@ impl HostMcpDispatcher {
         self.lock_guard().hold_decisions_until(deadline);
     }
 
+    pub fn hold_on_shutdown(&self, now_ms: u64) -> u64 {
+        self.lock_guard().hold_on_shutdown(now_ms)
+    }
+
     pub fn control_state(&self, now: u64) -> AgentState {
         self.lock_guard().state(now)
     }
@@ -4493,6 +4497,7 @@ mod tests {
     struct FakeBackend {
         sign: Mutex<Option<crate::assist::AccessSign>>,
         desktop: AtomicU64,
+        monitor_starts: AtomicU64,
         state: Mutex<FakeBackendState>,
         seq: AtomicU64,
     }
@@ -4502,6 +4507,7 @@ mod tests {
             Arc::new(Self {
                 sign: Mutex::default(),
                 desktop: AtomicU64::new(0),
+                monitor_starts: AtomicU64::new(0),
                 state: Mutex::new(FakeBackendState::default()),
                 seq: AtomicU64::new(1),
             })
@@ -4513,6 +4519,9 @@ mod tests {
     }
 
     impl HostMcpBackend for FakeBackend {
+        fn begin_control_monitoring(&self) {
+            self.monitor_starts.fetch_add(1, Ordering::Relaxed);
+        }
         fn show_control(&self) -> Result<Option<crate::assist::AccessSign>, McpIpcError> {
             Ok(self.sign.lock().unwrap().take())
         }
@@ -5306,6 +5315,34 @@ mod tests {
             dispatcher.approve_local_for_request(&id, clicked),
             Ok(AgentState::Active)
         );
+    }
+
+    #[test]
+    fn clipboard_access_keeps_the_approval_clock_and_desktop_through_a_blocking_read() {
+        let backend = FakeBackend::new();
+        backend.desktop.store(1, Ordering::Release);
+        let disp = HostMcpDispatcher::new(enabled_cfg(true, 10), backend.clone(), false);
+        assert!(disp.handle_request(request_control_req(1, None), 10).ok);
+        disp.approve_local(11).unwrap();
+        for tool in ["clipboard_get", "clipboard_set"] {
+            let guard = disp.clipboard_guard(None, 12, tool, 0).unwrap();
+            assert!(guard.deadline.is_some());
+            assert_eq!(guard.desktop_generation, Some(1));
+        }
+        backend.state().clipboard = Some("private".to_owned());
+        let moved = backend.clone();
+        backend.state().on_clipboard_get = Some(Box::new(move || {
+            moved.desktop.store(2, Ordering::Release);
+        }));
+        for op in [
+            McpOp::ClipboardGet,
+            McpOp::ClipboardSet { text: "new".into() },
+        ] {
+            let response = disp.handle_request(req(2, McpProfile::ComputerUse, op), 13);
+            assert!(response.result.is_none());
+            assert_eq!(response.error.unwrap().code, McpErrorCode::Preempted);
+        }
+        assert_eq!(backend.state().clipboard.as_deref(), Some("private"));
     }
 
     #[test]
@@ -7249,9 +7286,12 @@ mod tests {
             AgentState::AwaitingApproval
         );
         assert!(disp_appr.active_spectator_display_id().is_none());
+        assert_eq!(backend2.monitor_starts.load(Ordering::Relaxed), 0);
+        assert!(backend2.state().spectator_acquired.is_empty());
 
         // Approve fails closed when virtual display driver is unavailable -> remains AwaitingApproval.
         let err_approve = disp_appr.approve_local(110).unwrap_err();
+        assert_eq!(backend2.monitor_starts.load(Ordering::Relaxed), 1);
         assert_eq!(err_approve.code, McpErrorCode::Unsupported);
         assert_eq!(
             disp_appr.hud_snapshot(110).state,
@@ -7626,6 +7666,18 @@ mod tests {
             disp.active_spectator_display_id().as_deref(),
             Some(r"\\.\DISPLAY9")
         );
+    }
+
+    #[test]
+    fn a_recreated_listener_checks_the_delay_even_for_an_unbound_local_approval() {
+        let disp = HostMcpDispatcher::new(enabled_cfg(true, 10), FakeBackend::new(), false);
+        disp.hold_decisions_until(10_001);
+        assert!(disp.handle_request(request_control_req(1, None), 10).ok);
+        assert_eq!(
+            disp.approve_local(10_000).unwrap_err().code,
+            McpErrorCode::Preempted
+        );
+        assert_eq!(disp.approve_local(10_001).unwrap(), AgentState::Active);
     }
 
     #[test]

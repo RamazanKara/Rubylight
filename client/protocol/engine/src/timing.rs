@@ -1,6 +1,10 @@
 //! The active player's timing report. Its lifetime follows the stream, never
 //! the menu. A single worker owns requests and cursors on both transports.
+mod capture;
+mod local;
+mod transfer;
 use crate::http::{Client, Feature, HostCapabilities, HostClientCanceller, TimingReply};
+pub use capture::{Sample, Tap};
 pub use nightjar_policy::timing::{Phase, Press, View};
 use rubylight_native_api::timing_report::{Action, MAJOR, Request, Status, ZIP_BYTES};
 use std::path::PathBuf;
@@ -71,6 +75,7 @@ impl Channel {
 #[derive(Default)]
 pub struct Report {
     channel: OnceLock<Channel>,
+    pub tap: Arc<Tap>,
 }
 impl Drop for Report {
     fn drop(&mut self) {
@@ -80,10 +85,37 @@ impl Drop for Report {
     }
 }
 impl Report {
+    pub fn with_tap(tap: Arc<Tap>) -> Self {
+        Self {
+            tap,
+            channel: OnceLock::new(),
+        }
+    }
     pub fn connect<P: 'static>(&self, pc: &Client<P>, caps: HostCapabilities) {
+        let host = pc.detached();
+        self.start(move |tap, shared, notifications, rx| {
+            if caps.has(Feature::NativeApi)
+                && let Ok(list) = host.timing_capabilities()
+            {
+                let caps = caps.with_native(&list);
+                if caps.has(Feature::TimingReport) {
+                    run(host, caps, shared, notifications, rx, tap);
+                    return;
+                }
+            }
+            local::run(tap, shared, notifications, rx)
+        });
+    }
+    pub fn local(&self) {
+        self.start(local::run);
+    }
+    fn start(
+        &self,
+        run: impl FnOnce(Arc<Tap>, &Mutex<Ui>, &AtomicU8, Receiver<Command>) + Send + 'static,
+    ) {
         self.channel.get_or_init(|| {
             let (tx, rx) = mpsc::sync_channel(4);
-            let host = pc.detached();
+            let tap = self.tap.clone();
             let ui = Arc::new(Mutex::new(Ui::default()));
             let shared = ui.clone();
             let events = Arc::new(AtomicU8::default());
@@ -91,16 +123,8 @@ impl Report {
             let _ = std::thread::Builder::new()
                 .name("timing-client".into())
                 .spawn(move || {
-                    if caps.has(Feature::NativeApi)
-                        && let Ok(list) = host.timing_capabilities()
-                    {
-                        let caps = caps.with_native(&list);
-                        if caps.has(Feature::TimingReport) {
-                            run(host, caps, &shared, &notifications, rx);
-                            return;
-                        }
-                    }
-                    shared.lock().unwrap().view.local = true;
+                    crate::priority::background();
+                    run(tap, &shared, &notifications, rx);
                 });
             Channel { tx, ui, events }
         });
@@ -185,6 +209,7 @@ fn run<P>(
     shared: &Mutex<Ui>,
     events: &AtomicU8,
     rx: Receiver<Command>,
+    tap: Arc<Tap>,
 ) {
     let discover = Request {
         version: MAJOR,
@@ -205,20 +230,64 @@ fn run<P>(
         }
         ui.observe(s);
     };
+    let mut transfer = transfer::Transfer::default();
+    let mut ending = false;
     observe(&status);
     loop {
+        transfer.observe(&status, &tap);
+        if ending
+            && !matches!(
+                status.phase,
+                Phase::Recording | Phase::Draining | Phase::Waiting
+            )
+        {
+            return;
+        }
+        if transfer.stalled() {
+            if ending {
+                return;
+            }
+            shared.lock().unwrap().view.failed = true;
+        }
         let wait = host.detached();
         let cmd = {
             let mut ui = shared.lock().unwrap();
-            let cmd = rx.try_recv();
+            let cmd = if ending {
+                Err(mpsc::TryRecvError::Empty)
+            } else {
+                rx.try_recv()
+            };
             if matches!(cmd, Err(mpsc::TryRecvError::Empty)) {
                 ui.waiting = Some(wait.canceller());
             }
             cmd
         };
         let response = match cmd {
-            Ok(Command::End) | Err(mpsc::TryRecvError::Disconnected) => return,
+            Ok(Command::End) | Err(mpsc::TryRecvError::Disconnected) => {
+                if status.consent != Some(true)
+                    || !matches!(
+                        status.phase,
+                        Phase::Recording | Phase::Draining | Phase::Waiting
+                    )
+                {
+                    return;
+                }
+                ending = true;
+                if status.phase != Phase::Recording {
+                    continue;
+                }
+                host.timing_report(&caps, &request(&status, Action::Stop))
+            }
+            Err(mpsc::TryRecvError::Empty) if let Some(chunk) = transfer.pending(&status) => {
+                shared.lock().unwrap().waiting.take();
+                let answer = host.timing_report(&caps, &request(&status, Action::Append(chunk)));
+                transfer.acknowledged(answer.is_ok());
+                answer
+            }
             Err(mpsc::TryRecvError::Empty) => {
+                if ending && status.phase == Phase::Waiting {
+                    return;
+                }
                 let mut call = discover.clone();
                 call.action = Action::Wait {
                     revision: status.revision,
@@ -231,12 +300,21 @@ fn run<P>(
             }
             Ok(Command::Save(dir)) => {
                 shared.lock().unwrap().view.saving = true;
-                let file = fetch(&host, &caps, &status).and_then(|b| publish(dir, &b).ok());
+                let bytes = if transfer.stalled() {
+                    transfer.local_copy(&status)
+                } else {
+                    fetch(&host, &caps, &status)
+                };
+                let file = bytes.and_then(|b| publish(dir, &b).ok());
                 let mut ui = shared.lock().unwrap();
                 ui.view.saving = false;
                 ui.view.failed = file.is_none();
                 ui.saved = file;
                 events.store(if ui.view.failed { 4 } else { 3 }, Ordering::Release);
+                continue;
+            }
+            Ok(Command::Press(Press::Retry)) if transfer.stalled() => {
+                transfer.acknowledged(true);
                 continue;
             }
             Ok(Command::Press(Press::Download)) => continue,
@@ -258,6 +336,8 @@ fn run<P>(
                 if let Ok(TimingReply::State(next)) = host.timing_report(&caps, &discover) {
                     status = next;
                     observe(&status);
+                } else if ending {
+                    return;
                 }
             }
         }
@@ -268,7 +348,8 @@ fn fetch<P>(host: &Client<P>, caps: &HostCapabilities, s: &Status) -> Option<Vec
     if s.phase != Phase::Ready || !(1..=ZIP_BYTES).contains(&(s.bytes as usize)) {
         return None;
     }
-    let mut bytes = Vec::with_capacity(s.bytes as usize);
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(s.bytes as usize).ok()?;
     while bytes.len() < s.bytes as usize {
         let call = request(
             s,
@@ -286,3 +367,6 @@ fn fetch<P>(host: &Client<P>, caps: &HostCapabilities, s: &Status) -> Option<Vec
     }
     Some(bytes)
 }
+
+#[cfg(test)]
+mod tests;

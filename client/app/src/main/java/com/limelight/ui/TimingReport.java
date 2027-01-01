@@ -192,6 +192,7 @@ public final class TimingReport {
                 }
                 break;
             case "ready":
+                if (!local && !tv) note(group, R.string.timing_saved);
                 ActionSheetRows.addNote(activity, group, String.format(Locale.getDefault(),
                         "stream-timing.zip · %s · %s · %.1f MiB", activity.getText(ends),
                         elapsed, view.optInt("bytes", 0) / 1048576.0), false, spacing);

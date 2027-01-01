@@ -1,4 +1,5 @@
 //! The last group in stream diagnostics, also used in LG's stream health view.
+use super::{Icon, Tone, icons};
 use crate::{menu_style as menu, strings::tr, theme};
 use nightjar_policy::timing::{Phase, Press, View};
 
@@ -14,7 +15,10 @@ pub fn show(ui: &mut egui::Ui, v: View, export: Export) -> Option<Press> {
         return None;
     }
     let mut pressed = None;
-    menu::group(ui, |ui| {
+    ui.add_space(theme::space::S);
+    egui::Frame::new().fill(*theme::SURFACE_HIGH).stroke((1.,*theme::OUTLINE_VARIANT)).inner_margin(theme::space::M).corner_radius(theme::radius::PANEL).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y=theme::space::S;
         let phase = v.phase.unwrap_or(Phase::Idle);
         let ready = phase == Phase::Ready;
         let heading = match phase {
@@ -30,11 +34,16 @@ pub fn show(ui: &mut egui::Ui, v: View, export: Export) -> Option<Press> {
         } else {
             *theme::ACCENT_TEXT
         };
-        ui.label(
-            egui::RichText::new(heading)
-                .font(theme::semibold(theme::text::LABEL))
-                .color(ink),
-        );
+        ui.horizontal_wrapped(|ui|{
+            let (rect,_)=ui.allocate_exact_size(egui::vec2(20.,20.),egui::Sense::hover());
+            icons::paint(ui.painter(),if ready{Icon::Check}else{Icon::Stats},rect,ink);
+            ui.label(egui::RichText::new(heading).font(theme::semibold(theme::text::CONTROL)).color(ink));
+            if phase==Phase::Recording{
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                    ui.label(egui::RichText::new(v.clock()).color(ink).strong());
+                });
+            }
+        });
         if v.local && export == Export::Pc {
             menu::note(ui, tr("Update Rubylight on your PC to record timings."));
             return;
@@ -53,7 +62,8 @@ pub fn show(ui: &mut egui::Ui, v: View, export: Export) -> Option<Press> {
             menu::problem(ui, tr("Couldn’t prepare the report."));
         }
         let mut primary = |ui: &mut egui::Ui, s: &str, p| {
-            if menu::primary(ui, s, None).clicked() {
+            let icon=match p {Press::Start=>Icon::Play,Press::Stop=>Icon::Stop,Press::Download=>Icon::Download,Press::Retry=>Icon::Refresh,_=>Icon::Check};
+            if menu::wide(ui, s, Some(icon),Tone::Primary).clicked() {
                 pressed = Some(p)
             }
         };
@@ -71,7 +81,7 @@ pub fn show(ui: &mut egui::Ui, v: View, export: Export) -> Option<Press> {
                 primary(ui, tr("Start timing report"), Press::Start);
             }
             Phase::Recording => {
-                menu::note(ui, &format!("{} · {}", ends, v.clock()));
+                menu::note(ui, ends);
                 if v.consent.is_none() && !v.local {
                     menu::question(ui, tr("Include Nightjar timings?"));
                     menu::note(ui, privacy);
@@ -93,10 +103,15 @@ pub fn show(ui: &mut egui::Ui, v: View, export: Export) -> Option<Press> {
                 }
             }
             Phase::Ready => {
+                if export==Export::Share && !v.local {
+                    menu::note(ui,tr("Saved on your PC under Help. You can also share the same file from this phone."));
+                }
+                ui.separator();
+                menu::name(ui,"stream-timing.zip");
                 menu::note(
                     ui,
                     &format!(
-                        "stream-timing.zip · {ends} · {} · {:.1} MiB",
+                        "{ends} · {} · {:.1} MiB",
                         v.clock(),
                         v.bytes as f32 / 1048576.
                     ),
@@ -119,12 +134,6 @@ pub fn show(ui: &mut egui::Ui, v: View, export: Export) -> Option<Press> {
                         },
                         Press::Download,
                     );
-                    if export == Export::Share {
-                        menu::note(
-                            ui,
-                            tr("Choose where to send the file. Nothing has been posted."),
-                        );
-                    }
                 }
             }
             Phase::Failed => primary(ui, tr("Retry"), Press::Retry),
@@ -133,10 +142,16 @@ pub fn show(ui: &mut egui::Ui, v: View, export: Export) -> Option<Press> {
         }
         if !v.saving
             && matches!(phase, Phase::Waiting | Phase::Failed | Phase::Ready)
-            && menu::button(ui, tr("Discard")).clicked()
+            && menu::wide(ui, tr("Discard"),None,Tone::Quiet).clicked()
         {
             pressed = Some(Press::Discard);
         }
     });
+    if export == Export::Share && v.phase == Some(Phase::Ready) {
+        menu::note(
+            ui,
+            tr("Choose where to send the file. Nothing has been posted."),
+        );
+    }
     pressed
 }

@@ -18,10 +18,10 @@
     {#snippet actions()}<Button href="/troubleshoot" icon="maintenance">Troubleshoot</Button>{/snippet}
   </PageHeader>
   <TimingReportPanel />
+  <SupportBundlePanel metadata={session.metadata} />
   <ConnectionHelp metadata={session.metadata} />
   <LogAnalysisPanel />
   {#if !macHost}<GraphicsCheckPanel />{/if}
-  <SupportBundlePanel metadata={session.metadata} />
   <footer class="about-footer">
     <span>Rubylight{#if session.metadata?.version}{' '}<span class="num">{session.metadata.version}</span>{/if} · GPL-3.0</span>
     <span class="about-links">

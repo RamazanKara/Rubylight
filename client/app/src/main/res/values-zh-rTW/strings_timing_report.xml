@@ -27,4 +27,5 @@
     <string name="timing_notice">正在記錄時間 · 可在診斷或說明中停止</string>
     <string name="timing_phone">請選擇檔案傳送位置。尚未發佈任何內容。</string>
     <string name="timing_left">剩餘時間</string>
+    <string name="timing_saved">已儲存在電腦的「說明」中。你也可以從這支手機分享同一個檔案。</string>
 </resources>

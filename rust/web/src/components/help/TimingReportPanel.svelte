@@ -11,14 +11,18 @@
   let busy = $state(false);
   let failed = $state(false);
   let sequence = 0;
+  let refreshing = false;
   let time = (ms: number) => [Math.floor(ms / 60000), Math.floor(ms / 1000) % 60].map(n => String(n).padStart(2, '0')).join(':');
 
   async function refresh() {
+    if (refreshing) return;
+    refreshing = true;
     const turn = sequence;
     try {
       const result = await api.timing.list();
       if (turn === sequence) reports = result;
     } catch { if (turn === sequence) failed = true; }
+    finally { refreshing = false; }
   }
   onMount(() => {
     void refresh();

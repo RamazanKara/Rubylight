@@ -27,4 +27,5 @@
     <string name="timing_notice">Recording timings · Stop in Diagnostics or Help</string>
     <string name="timing_phone">Choose where to send the file. Nothing has been posted.</string>
     <string name="timing_left">Time left</string>
+    <string name="timing_saved">Saved on your PC under Help. You can also share the same file from this phone.</string>
 </resources>

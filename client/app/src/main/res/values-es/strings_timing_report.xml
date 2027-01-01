@@ -27,4 +27,5 @@
     <string name="timing_notice">Registrando tiempos · Detén en Diagnóstico o Ayuda</string>
     <string name="timing_phone">Elige dónde enviar el archivo. No se ha publicado nada.</string>
     <string name="timing_left">Tiempo restante</string>
+    <string name="timing_saved">Guardado en tu PC en Ayuda. También puedes compartir el mismo archivo desde este teléfono.</string>
 </resources>

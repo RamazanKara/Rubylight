@@ -107,22 +107,40 @@ fn control_center_screenshots() {
         return;
     };
     std::fs::create_dir_all(&dir).expect("the folder for the screenshots");
+    use nightjar_policy::timing::{Phase, View as ReportView};
     for (name, place) in [("phone", PHONE), ("tv", TV), ("desktop", DESK)] {
-        for (i, phase) in ["idle", "recording", "ready", "waiting", "failed"]
-            .iter()
-            .enumerate()
-        {
-            shoot(
-                &dir,
-                &format!("timing-{name}-{phase}"),
-                place,
-                Night,
-                false,
-                |demo, _| {
-                    demo.kbps = i as u32;
-                    demo.sub_page = Some("Overlay & diagnostics");
-                },
-            );
+        for (locale, lang) in [("en", En), ("de", De)] {
+            for (tone, look) in [("light", Look::Day), ("dark", Night)] {
+                for (state, phase) in [
+                    ("idle", Phase::Idle),
+                    ("recording", Phase::Recording),
+                    ("ready", Phase::Ready),
+                    ("consent", Phase::Recording),
+                    ("waiting", Phase::Waiting),
+                    ("failed", Phase::Failed),
+                ] {
+                    shoot(
+                        &dir,
+                        &format!("timing-{name}-{locale}-{tone}-{state}"),
+                        place,
+                        look,
+                        tone == "light",
+                        |demo, _| {
+                            demo.lang = Some(lang);
+                            demo.timing = Some(ReportView {
+                                phase: Some(phase),
+                                consent: (state != "consent").then_some(true),
+                                elapsed: 47_000,
+                                remaining: 1_629_000,
+                                bytes: 1468006,
+                                host_only: phase == Phase::Waiting,
+                                ..Default::default()
+                            });
+                            demo.sub_page = Some("Overlay & diagnostics");
+                        },
+                    );
+                }
+            }
         }
     }
     let japanese = std::env::var_os("NIGHTJAR_SHOTS_JA_FONT").is_some();

@@ -27,4 +27,5 @@
     <string name="timing_notice">Запись задержек · Остановите в диагностике или справке</string>
     <string name="timing_phone">Выберите, куда отправить файл. Ничего не опубликовано.</string>
     <string name="timing_left">Осталось</string>
+    <string name="timing_saved">Файл сохранён на ПК в разделе «Помощь». Им можно поделиться и с этого телефона.</string>
 </resources>

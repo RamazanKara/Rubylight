@@ -651,6 +651,20 @@ pub fn primary(ui: &mut Ui, label: &str, keys: Option<&str>) -> Response {
     }
 }
 
+/// A full-width action in a diagnostics card. Keep its spoken label
+/// intact on narrow windows where the icon has to give way.
+pub(crate) fn wide(ui: &mut Ui, label: &str, icon: Option<Line>, tone: Tone) -> Response {
+    let width = ui.available_width();
+    let (id, rect) = ui.allocate_space(vec2(width, row_height(ui)));
+    let (face, cut) = fitting(ui, width, icon, label, tone);
+    let response = button_in(ui, rect, id, face.said(label), ui.is_enabled());
+    if cut {
+        response.on_hover_text(label)
+    } else {
+        response
+    }
+}
+
 /// A smaller action inside a fold or beside others (Copy report, Apply). A label wider than the room
 /// (a PC command's name) ends in an ellipsis and shows whole on hover.
 pub fn button(ui: &mut Ui, label: &str) -> Response {

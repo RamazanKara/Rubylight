@@ -27,4 +27,5 @@
     <string name="timing_notice">Pomiar czasu trwa · Zatrzymaj w diagnostyce lub pomocy</string>
     <string name="timing_phone">Wybierz, gdzie wysłać plik. Nic nie opublikowano.</string>
     <string name="timing_left">Pozostały czas</string>
+    <string name="timing_saved">Zapisano na komputerze w sekcji Pomoc. Ten sam plik możesz też udostępnić z tego telefonu.</string>
 </resources>

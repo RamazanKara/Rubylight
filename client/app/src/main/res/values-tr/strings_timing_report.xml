@@ -27,4 +27,5 @@
     <string name="timing_notice">Ölçüm sürüyor · Tanılama veya Yardım’dan durdurun</string>
     <string name="timing_phone">Dosyayı nereye göndereceğinizi seçin. Hiçbir şey yayımlanmadı.</string>
     <string name="timing_left">Kalan süre</string>
+    <string name="timing_saved">Bilgisayarınızda Yardım bölümüne kaydedildi. Aynı dosyayı bu telefondan da paylaşabilirsiniz.</string>
 </resources>

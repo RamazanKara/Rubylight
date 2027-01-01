@@ -384,8 +384,29 @@ async fn native_stream_picture_socket_requires_sealed_challenge_on_paired_connec
             ..challenge
         }
     );
-    conn.close(stream::close::DONE);
+    // A withdrawn peer can still seal a new id before the connection
+    // shuts down. Its probe must neither get an answer nor rotate routes.
     let hub = listener.service.hub.as_ref().unwrap().clone();
+    let ids = || {
+        hub.routes
+            .read()
+            .unwrap()
+            .ids
+            .keys()
+            .copied()
+            .collect::<Vec<_>>()
+    };
+    let before = ids();
+    assert!(!before.is_empty());
+    f.host.paired.write().unwrap().clients[0].perm &= !butterpollo_stream::device_access::VIEW;
+    sender.commit(sender.candidate(address).unwrap()).unwrap();
+    pictures
+        .send_to(&seal(dg::Step::Probe, [4; 16]), address)
+        .await
+        .unwrap();
+    silent().await;
+    assert!(ids().iter().all(|id| before.contains(id)));
+    conn.close(stream::close::DONE);
     listener.shutdown().await;
     assert!(hub.routes.read().unwrap().ids.is_empty());
 }

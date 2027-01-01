@@ -4,6 +4,10 @@ use crate::http::{Client, Feature, HostCapabilities, HostClientCanceller, Timing
 pub use nightjar_policy::timing::{Phase, Press, View};
 use rubylight_native_api::timing_report::{Action, MAJOR, Request, Status, ZIP_BYTES};
 use std::path::PathBuf;
+mod shares;
+use shares::{Lease, publish};
+#[cfg(target_os = "ios")]
+pub use shares::{clean_previous_shares, share_directory};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::{
     sync::{
@@ -18,10 +22,23 @@ struct Ui {
     view: View,
     shown: Option<Instant>,
     saved: Option<PathBuf>,
+    lease: Option<Lease>,
+    handle: u64,
+    discarding: bool,
+    ending: bool,
     waiting: Option<HostClientCanceller>,
 }
 impl Ui {
     fn observe(&mut self, s: &Status) {
+        let gone = s.phase == Phase::Idle
+            && !self.discarding
+            && (self.view.gone || self.view.phase == Some(Phase::Ready));
+        if s.phase != Phase::Ready || self.handle != s.handle {
+            self.saved = None;
+            self.lease = None;
+        }
+        self.discarding = false;
+        self.handle = s.handle;
         self.view = View {
             phase: Some(s.phase),
             consent: s.consent,
@@ -30,11 +47,12 @@ impl Ui {
             bytes: s.bytes,
             partial: s.partial,
             host_only: s.host_only,
+            gone,
+            // Enable with the collector. Without it a start would promise
+            // device data and leave the PC waiting for an upload.
+            can_start: false,
             ..Default::default()
         };
-        if s.phase != Phase::Ready {
-            self.saved = None;
-        }
         self.shown = Some(Instant::now());
     }
     fn current(&self) -> View {
@@ -44,7 +62,24 @@ impl Ui {
             v.elapsed = v.elapsed.saturating_add(delta).min(1_800_000);
         }
         v.remaining = v.remaining.saturating_sub(delta);
+        if v.phase == Some(Phase::Ready) && v.remaining == 0 {
+            return Self::missing();
+        }
         v
+    }
+    fn missing() -> View {
+        View {
+            gone: true,
+            phase: Some(Phase::Idle),
+            ..Default::default()
+        }
+    }
+    fn forget(&mut self) {
+        *self = Self {
+            view: Self::missing(),
+            ending: self.ending,
+            ..Default::default()
+        };
     }
 }
 enum Command {
@@ -60,10 +95,31 @@ struct Channel {
 impl Channel {
     fn send(&self, cmd: Command) {
         let mut ui = self.ui.lock().unwrap();
-        if self.tx.try_send(cmd).is_ok()
-            && let Some(wait) = ui.waiting.take()
-        {
-            wait.cancel();
+        if matches!(cmd, Command::End) {
+            ui.ending = true;
+        }
+        let discard = matches!(cmd, Command::Press(Press::Discard) | Command::End);
+        let save = matches!(cmd, Command::Save(_));
+        if save && (ui.view.saving || ui.discarding || ui.current().phase != Some(Phase::Ready)) {
+            return;
+        }
+        match self.tx.try_send(cmd) {
+            Ok(()) => {
+                if discard {
+                    ui.discarding = true;
+                    ui.saved = None;
+                    ui.lease = None;
+                    self.events.store(0, Ordering::Release);
+                }
+                if save {
+                    ui.view.saving = true;
+                }
+                if let Some(wait) = ui.waiting.take() {
+                    wait.cancel();
+                }
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => *ui = Ui::default(),
+            Err(mpsc::TrySendError::Full(_)) => ui.view.failed = true,
         }
     }
 }
@@ -91,16 +147,27 @@ impl Report {
             let _ = std::thread::Builder::new()
                 .name("timing-client".into())
                 .spawn(move || {
-                    if caps.has(Feature::NativeApi)
-                        && let Ok(list) = host.timing_capabilities()
-                    {
-                        let caps = caps.with_native(&list);
-                        if caps.has(Feature::TimingReport) {
-                            run(host, caps, &shared, &notifications, rx);
-                            return;
+                    let _clear = OnExit(&shared);
+                    if !caps.has(Feature::NativeApi) {
+                        return;
+                    }
+                    let mut delay = 1;
+                    loop {
+                        match host.timing_capabilities() {
+                            Ok(list) => {
+                                let caps = caps.clone().with_native(&list);
+                                if caps.has(Feature::TimingReport) {
+                                    run(host, caps, &shared, &notifications, rx);
+                                }
+                                return;
+                            }
+                            Err(_) => {
+                                if !retry(&rx, &mut delay) {
+                                    return;
+                                }
+                            }
                         }
                     }
-                    shared.lock().unwrap().view.local = true;
                 });
             Channel { tx, ui, events }
         });
@@ -130,7 +197,12 @@ impl Report {
         match c.events.swap(0, Ordering::Acquire) {
             1 => Some(Event::Consent),
             2 => Some(Event::Recording),
-            3 => c.ui.lock().unwrap().saved.take().map(Event::Saved),
+            3 => {
+                let mut ui = c.ui.lock().unwrap();
+                let path = ui.saved.take()?;
+                (!ui.discarding && ui.current().phase == Some(Phase::Ready))
+                    .then_some(Event::Saved(path))
+            }
             4 => Some(Event::Failed),
             _ => None,
         }
@@ -144,29 +216,39 @@ pub enum Event {
     Failed,
 }
 
-fn publish(dir: PathBuf, bytes: &[u8]) -> std::io::Result<PathBuf> {
-    use std::io::Write;
-    std::fs::create_dir_all(&dir)?;
-    for index in 0..1000 {
-        let path = dir.join(if index == 0 {
-            "stream-timing.zip".to_owned()
-        } else {
-            format!("stream-timing-{index}.zip")
-        });
-        match std::fs::File::create_new(&path) {
-            Ok(mut file) => {
-                if let Err(e) = file.write_all(bytes).and_then(|_| file.flush()) {
-                    drop(file);
-                    let _ = std::fs::remove_file(path);
-                    return Err(e);
-                }
-                return Ok(path);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
-        }
+struct OnExit<'a>(&'a Mutex<Ui>);
+impl Drop for OnExit<'_> {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Ui::default();
     }
-    Err(std::io::ErrorKind::AlreadyExists.into())
+}
+fn unavailable(error: &crate::http::Error) -> bool {
+    use crate::http::Error;
+    matches!(
+        error,
+        Error::NotPaired
+            | Error::NotFound(_)
+            | Error::Api {
+                status: 401 | 403 | 404,
+                ..
+            }
+            | Error::Status {
+                code: 401 | 403 | 404,
+                ..
+            }
+    )
+}
+fn backoff(delay: &mut u64) -> Duration {
+    let wait = Duration::from_secs(*delay);
+    *delay = (*delay * 2).min(15);
+    wait
+}
+fn retry(rx: &Receiver<Command>, delay: &mut u64) -> bool {
+    let wait = backoff(delay);
+    !matches!(
+        rx.recv_timeout(wait),
+        Ok(Command::End) | Err(mpsc::RecvTimeoutError::Disconnected)
+    )
 }
 
 fn request(s: &Status, action: Action) -> Request {
@@ -193,9 +275,16 @@ fn run<P>(
         handle: 0,
         action: Action::Status,
     };
-    let Ok(TimingReply::State(mut status)) = host.timing_report(&caps, &discover) else {
-        return;
+    let mut delay = 1;
+    let mut status = loop {
+        if let Ok(TimingReply::State(s)) = host.timing_report(&caps, &discover) {
+            break s;
+        }
+        if !retry(&rx, &mut delay) {
+            return;
+        }
     };
+    delay = 1;
     let observe = |s: &Status| {
         let mut ui = shared.lock().unwrap();
         if s.phase == Phase::Recording
@@ -230,10 +319,29 @@ fn run<P>(
                 answer
             }
             Ok(Command::Save(dir)) => {
-                shared.lock().unwrap().view.saving = true;
-                let file = fetch(&host, &caps, &status).and_then(|b| publish(dir, &b).ok());
+                let mobile = cfg!(any(target_os = "android", target_os = "ios"));
+                let mut file = fetch(&host, &caps, &status).and_then(|b| {
+                    if mobile {
+                        publish(dir, &b).ok()
+                    } else {
+                        shares::save(dir, &b).ok()
+                    }
+                });
                 let mut ui = shared.lock().unwrap();
                 ui.view.saving = false;
+                if ui.discarding || ui.current().phase != Some(Phase::Ready) {
+                    drop(ui);
+                    if mobile && let Some(path) = file {
+                        let _ = std::fs::remove_file(path);
+                    }
+                    continue;
+                }
+                if mobile && let Some(path) = &file {
+                    ui.lease = Lease::new(path.clone(), ui.current().remaining).ok();
+                    if ui.lease.is_none() {
+                        file = None;
+                    }
+                }
                 ui.view.failed = file.is_none();
                 ui.saved = file;
                 events.store(if ui.view.failed { 4 } else { 3 }, Ordering::Release);
@@ -246,18 +354,48 @@ fn run<P>(
         };
         match response {
             Ok(TimingReply::State(next)) => {
+                delay = 1;
                 status = next;
                 observe(&status);
             }
-            _ => {
+            failed => {
                 let mut ui = shared.lock().unwrap();
-                ui.view.failed = true;
-                ui.saved = None;
+                if failed.as_ref().is_err_and(unavailable) || ui.current().gone {
+                    ui.forget();
+                    events.store(0, Ordering::Release);
+                } else {
+                    ui.view.failed = true;
+                }
                 drop(ui);
-                std::thread::sleep(Duration::from_secs(2));
-                if let Ok(TimingReply::State(next)) = host.timing_report(&caps, &discover) {
-                    status = next;
-                    observe(&status);
+                // Commands arriving during rediscovery are kept in the bounded
+                // queue. Only replay them against the very same attachment.
+                let pending = (status.stream.clone(), status.attachment, status.handle);
+                loop {
+                    std::thread::sleep(backoff(&mut delay));
+                    if shared.lock().unwrap().ending {
+                        return;
+                    }
+                    match host.timing_report(&caps, &discover) {
+                        Ok(TimingReply::State(next)) => {
+                            if (&next.stream, next.attachment, next.handle)
+                                != (&pending.0, pending.1, pending.2)
+                            {
+                                while let Ok(cmd) = rx.try_recv() {
+                                    if matches!(cmd, Command::End) {
+                                        return;
+                                    }
+                                }
+                            }
+                            status = next;
+                            observe(&status);
+                            break;
+                        }
+                        Err(e) if unavailable(&e) => {
+                            shared.lock().unwrap().forget();
+                            events.store(0, Ordering::Release);
+                        }
+                        _ => {}
+                    }
                 }
             }
         }

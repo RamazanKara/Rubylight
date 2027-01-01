@@ -45,3 +45,27 @@ fn timing_report_no_live_start_button_with_a_closed_worker() {
         Some(Phase::Idle)
     );
 }
+
+#[test]
+fn timing_report_backoff_grows_to_fifteen_seconds() {
+    let mut seconds = 1;
+    assert_eq!(
+        [1, 2, 4, 8, 15, 15, 15],
+        std::array::from_fn(|_| backoff(&mut seconds).as_secs())
+    );
+}
+
+#[test]
+fn timing_report_cancel_suppresses_a_saved_event() {
+    let (tx, _rx) = mpsc::sync_channel(2);
+    let channel = Channel {
+        tx,
+        ui: Default::default(),
+        events: Default::default(),
+    };
+    channel.ui.lock().unwrap().saved = Some("stream-timing.zip".into());
+    channel.events.store(3, Ordering::Release);
+    channel.send(Command::Press(Press::Discard));
+    assert!(channel.ui.lock().unwrap().saved.is_none());
+    assert_eq!(channel.events.load(Ordering::Acquire), 0);
+}

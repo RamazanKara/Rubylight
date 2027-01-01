@@ -1223,9 +1223,11 @@ test('the host reads every switch and number with the default the console shows'
 
 test('"Applies after a restart" marks exactly the settings the host answers a save of with a restart', async () => {
   const { readFile } = await import('node:fs/promises');
-  // RESTART_KEYS in host/web/src/web/config.rs, which restart_required checks.
-  const source = await readFile(new URL('../host/web/src/web/config.rs', import.meta.url), 'utf8');
-  const list = source.match(/const RESTART_KEYS: &\[&str\] = &\[([\s\S]*?)\];/)?.[1] ?? '';
+  // host/web/src/web/config.rs reuses the generated butterpollo_config::config::RESTART_KEYS.
+  const webConfig = await readFile(new URL('../host/web/src/web/config.rs', import.meta.url), 'utf8');
+  assert(webConfig.includes('use butterpollo_config::config::RESTART_KEYS;'));
+  const source = await readFile(new URL('../core/config/src/config/catalog_gen.rs', import.meta.url), 'utf8');
+  const list = source.match(/pub const RESTART_KEYS: &\[&str\] = &\[([\s\S]*?)\];/)?.[1] ?? '';
   const restartKeys = [...list.replace(/\/\/.*$/gm, '').matchAll(/"([a-z0-9_]+)"/g)].map(match => match[1]);
   assert(restartKeys.length > 20, `only ${restartKeys.length} keys found: the pattern no longer matches the code`);
   const marked = schema.settings.filter(setting => setting.restart).map(setting => setting.key).sort();

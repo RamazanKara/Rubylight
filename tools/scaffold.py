@@ -485,7 +485,7 @@ def generate_setting_stub(
             steps.append(f'Add "{key}" to PER_DEVICE in rust/core/config/src/config/settings30.rs')
     steps.append('Raise `parts.length` in rust/web/SettingsSchema.test.mjs (one row per catalog entry)')
     if restart:
-        steps.append(f'Add "{key}" to the hand-written RESTART_KEYS in rust/host/web/src/web/config.rs (catalog_parity.rs compares them)')
+        steps.append(f'Regenerate host settings (`python tools/generated_docs.py`) so "{key}" enters butterpollo_config::config::RESTART_KEYS')
     steps.append('[web] tier lists: only for a non-everyday setting (everyday settings need none)')
     if not accessor:
         steps.append('No rust_accessor emitted: add one, or hand-write it on Config, if code reads the key')

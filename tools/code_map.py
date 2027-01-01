@@ -2,6 +2,7 @@
 
 usage: python tools/code_map.py find WORDS... [--in PATH] [--top N]
        python tools/code_map.py index PATH [PATH ...] [--dirs]
+       python tools/code_map.py generate PATH [PATH ...]
        python tools/code_map.py with FILE [--since DATE] [--top N]
        python tools/code_map.py hot [PATH ...] [--since DATE] [--top N]
        python tools/code_map.py check [MAP ...]
@@ -533,9 +534,19 @@ def _hot_rows(history, include_deleted=False, root=ROOT):
     ]
 
 
+def render_markdown_table(paths):
+    """Render a deterministic Markdown table of source files and their header sentences."""
+    rows = index(paths)
+    out = ['| File | Lines | Tests | Summary |', '| --- | ---: | ---: | --- |']
+    for path, lines, tests, text in rows:
+        summary_cell = (text or '').replace('|', '\\|')
+        out.append(f'| `{path}` | {lines} | {tests or ""} | {summary_cell} |')
+    return '\n'.join(out) + '\n'
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('command', choices=['find', 'index', 'with', 'hot', 'check'])
+    parser.add_argument('command', choices=['find', 'index', 'generate', 'with', 'hot', 'check'])
     parser.add_argument('paths', nargs='*')
     parser.add_argument('--dirs', action='store_true', help='index: one line per folder')
     parser.add_argument('--in', dest='inside', action='append', default=[], metavar='PATH', help='find: only under this path')
@@ -566,6 +577,11 @@ def main(argv=None):
                 print(f'{name}:{number}: {target}: {what}')
         print(f'{found} stale reference(s)' if found else 'the maps are current')
         return 1 if found else 0
+    if args.command == 'generate':
+        if not paths:
+            parser.error('generate needs one or more paths')
+        sys.stdout.write(render_markdown_table(paths))
+        return 0
     if args.command == 'index':
         if not paths:
             parser.error('index needs a path: the whole tree is over three thousand files')

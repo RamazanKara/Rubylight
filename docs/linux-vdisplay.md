@@ -86,10 +86,12 @@ miss it. `Display::wait_lit` in the crate waits for the mode set and replugs if 
 **Identity.** The caller's 16 bytes choose the connector and the crate derives the EDID's
 serial number from them, so compositors find the client's saved scale and position again.
 
-**Cursor.** With `RVD_DISPLAY_CURSOR` the pointer has its own plane: position, picture and
-hotspot come through `RVD_IOC_CURSOR`, and moving it does not make a frame. Compositors tell
-the hotspot only if the module option `cursor_hotspot` is on, which hides the plane
-from those that do not know it.
+**Cursor.** The compositor can use a cursor plane from the first mode set. Request
+`RVD_DISPLAY_CURSOR` to read its position, picture and hotspot through `RVD_IOC_CURSOR`.
+Moving the plane does not make a frame. A compositor can also draw the pointer into the
+picture. Capture waits for an actual cursor image before reporting a separate pointer.
+The `cursor_hotspot` module option is off by default. Turning it on hides the plane
+from compositors that do not request hotspot support.
 
 **HDR and colour.** This too depends on the compositor; [stock KWin on a real GPU sends 8-bit
 SDR pictures only](#compositors-and-gpus). `HDR_OUTPUT_METADATA`, `Colorspace` and `max bpc` pass through with the
@@ -139,6 +141,18 @@ buffers of the first GPU directly, with explicit modifiers only (`init_mgpu_rend
 
 **mutter.** `init_secondary_gpu_data` chooses its zero-copy mode for cards without hardware
 rendering, and shared surfaces are allocated linear without 10-bit formats.
+
+## Driver changes
+
+**1.0.1 (2027-01-01)** fixes a blank desktop on GNOME Wayland. Mutter can put the
+pointer in the first mode set, before older hosts ask for cursor delivery. Each of the
+16 outputs keeps its cursor plane. The driver retains the initial pointer until capture
+enables delivery. It accepts a neutral gamma ramp without requiring colour processing.
+A colour matrix or a ramp that changes colours still needs `RVD_DISPLAY_COLOR`.
+
+The interface stays at ABI 1.0. The updated host requests cursor delivery when it plugs
+in the display and reads the current shape again when capture restarts. An older host can
+use the updated driver. An older driver may still reject a gamma reset on GNOME.
 
 ## Limits
 

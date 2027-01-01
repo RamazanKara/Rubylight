@@ -238,11 +238,15 @@ fn config(
     identity: [u8; 16],
     mode: Timing,
     options: &VirtualOptions,
-    hdr: bool,
+    features: driver::Features,
 ) -> driver::DisplayConfig {
     let mode = driver::Mode::new(mode.0, mode.1, mode.2);
     let mut config = driver::DisplayConfig::for_client(identity, "Rubylight", mode);
-    if hdr {
+    // Mutter can include its cursor in the first modeset, before capture opens.
+    if features.contains(driver::Features::CURSOR) {
+        config.properties |= driver::Properties::CURSOR;
+    }
+    if features.contains(driver::Features::HDR) {
         let caps = driver::edid::HdrCaps {
             max_nits: options.peak_nits,
             ..Default::default()
@@ -513,8 +517,7 @@ fn plug(identity: [u8; 16], mode: Timing, options: &VirtualOptions) -> Result<(S
     }
     let refused = match driver::Driver::open() {
         Ok(opened) => {
-            let hdr = opened.info().features.contains(driver::Features::HDR);
-            match opened.create(&config(identity, mode, options, hdr)) {
+            match opened.create(&config(identity, mode, options, opened.info().features)) {
                 Ok(display) => {
                     let name = display.id().connector.clone();
                     return Ok((Source::Driver(display), name));
@@ -596,6 +599,27 @@ pub fn joinable_mode(id: &str) -> Option<Timing> {
     let display = lock_unpoisoned(&slot).upgrade()?;
     let mode = lock_unpoisoned(&display).modes();
     Some(mode)
+}
+
+#[test]
+fn the_driver_gets_the_cursor_request_before_lighting_the_display() {
+    use driver::{Features, Properties};
+    let make = |features| {
+        config(
+            [1; 16],
+            (1920, 1080, 60_000),
+            &VirtualOptions::default(),
+            features,
+        )
+        .properties
+    };
+    assert_eq!(make(Features::empty()), Properties::empty());
+    assert_eq!(make(Features::HDR), Properties::HDR);
+    assert_eq!(make(Features::CURSOR), Properties::CURSOR);
+    assert_eq!(
+        make(Features::CURSOR | Features::HDR | Features::COLOR),
+        Properties::CURSOR | Properties::HDR
+    );
 }
 
 #[test]

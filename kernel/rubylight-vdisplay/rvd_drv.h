@@ -54,7 +54,7 @@
 #define drm_gem_vunmap		drm_gem_vunmap_unlocked
 #endif
 
-#define RVD_VERSION		"1.0.0"
+#define RVD_VERSION		"1.0.1"
 
 #define RVD_SLOTS		16	/* DRM allows 32 planes: two per slot */
 #define RVD_MAX_MODES		64
@@ -74,7 +74,7 @@
 
 /* DRM warns about a driver without a date when a program asks for its version. */
 #ifdef RVD_HAVE_DRIVER_DATE
-#define RVD_DRIVER_DATE		.date = "20261231",
+#define RVD_DRIVER_DATE		.date = "20270101",
 #else
 #define RVD_DRIVER_DATE
 #endif
@@ -292,6 +292,7 @@ struct rvd_display {
 
 	/* Read without a lock. */
 	u32 flags;
+	bool cursor_disabled;	/* consumer explicitly turned off the cursor plane */
 	u32 grace_ms;
 	u32 hold_vblanks;
 	u32 vrr_min_mhz;

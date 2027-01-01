@@ -27,6 +27,10 @@
 
 #include "rubylight_vdisplay.h"
 
+#ifndef DRM_CLIENT_CAP_CURSOR_PLANE_HOTSPOT
+#define DRM_CLIENT_CAP_CURSOR_PLANE_HOTSPOT 6
+#endif
+
 #define PTR(p) ((uint64_t)(uintptr_t)(p))
 #define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
 
@@ -75,7 +79,7 @@ struct buffer {
 
 struct comp {
 	int fd;
-	uint32_t connector, crtc, primary, cursor;
+	uint32_t connector, crtc, crtc_index, primary, cursor;
 	drmModeModeInfo mode;
 	uint32_t mode_blob;
 	uint32_t vblank;	/* of the last flip event */
@@ -166,6 +170,10 @@ static inline int comp_open(struct comp *c, uint32_t connector, uint32_t crtc)
 	if (drmSetClientCap(c->fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1) ||
 	    drmSetClientCap(c->fd, DRM_CLIENT_CAP_ATOMIC, 1))
 		return -errno;
+	/* The module option can turn hotspot support off. */
+	if (drmSetClientCap(c->fd, DRM_CLIENT_CAP_CURSOR_PLANE_HOTSPOT, 1) &&
+	    errno != EOPNOTSUPP)
+		return -errno;
 	c->connector = connector;
 	c->crtc = crtc;
 	res = drmModeGetResources(c->fd);
@@ -173,6 +181,9 @@ static inline int comp_open(struct comp *c, uint32_t connector, uint32_t crtc)
 		if (res->crtcs[i] == crtc)
 			index = i;
 	drmModeFreeResources(res);
+	if (index < 0)
+		return -ENOENT;
+	c->crtc_index = index;
 	planes = drmModeGetPlaneResources(c->fd);
 	for (uint32_t i = 0; i < planes->count_planes; i++) {
 		drmModePlanePtr plane = drmModeGetPlane(c->fd, planes->planes[i]);

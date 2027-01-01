@@ -501,6 +501,16 @@ class Signing(unittest.TestCase):
             self.assertEqual(calls_made, [[host, gamescope], [host]])
             self.assertIn(told, said)
             self.assertEqual(run(system, '')[0], [[host]])
+            # NixOS gets pointed straight to the flake guide instead of "no package".
+            (folder / 'ostree-booted').unlink()
+            (folder / 'os-release').write_text('ID=nixos\nVERSION_ID="25.11"\n')
+            nixos = subprocess.run(['sh'], input=script, capture_output=True, text=True,
+                                   env={'PATH': f'{commands}:/usr/bin:/bin', 'HOME': str(folder), 'OLD': ''})
+            self.assertNotEqual(nixos.returncode, 0)
+            self.assertIn('docs/linux-nixos.md', nixos.stderr)
+            # Fedora without mesa-va-drivers-freeworld prints the RPM Fusion hint.
+            _, fedora_out = run('ID=fedora\nVERSION_ID=45', '')
+            self.assertIn('mesa-va-drivers-freeworld', fedora_out)
 
     @unittest.skipUnless(sys.platform == 'linux', 'a shell script for Linux')
     def test_a_copy_in_the_home_folder_is_replaced_given_back_and_removed(self):

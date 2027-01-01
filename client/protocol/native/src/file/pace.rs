@@ -14,6 +14,9 @@ use tokio::sync::oneshot;
 const FIRST: u64 = 5_000_000;
 const TOP: u64 = 1_000_000_000;
 const MTU: u64 = 1200;
+// Leave space for QUIC headers, authentication and control frames. A
+// 1200-byte write can cost two queue slots on a path with a 1200-byte MTU.
+const PAYLOAD: u64 = MTU - 80;
 const TARGET_US: u64 = 1_500;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -94,9 +97,10 @@ impl Delivery {
         // buffer. Unknown buffer sizes use the conservative 256 KiB value.
         let buffer = u64::from(if kib == 0 { 256 } else { kib }) * 1024;
         let bps = rate.bps.min(buffer * 500);
-        // Quinn also paces at window / smoothed RTT. Use the same
-        // clock here so a delayed ACK cannot compound two rate cuts.
-        let window = bps * (base.max(smoothed) + 2 * TARGET_US) / 8_000_000;
+        // Give Quinn room for one baseline flight and a small queue.
+        // Using the current queue-inflated RTT to size the window would
+        // make each delay spike permit an even longer queue.
+        let window = bps * (base + TARGET_US) / 8_000_000;
         // Until an ACK has crossed this path, use Cubic's starting
         // window. A guessed LAN window could throttle a long path for
         // a whole credit when all of the bytes are already in flight.
@@ -110,7 +114,8 @@ impl Delivery {
         );
         // Limit a turn to about half a millisecond. Carry a small amount
         // of late wake-up time forward without building a catch-up burst.
-        let bytes = (limit as u64).min((bps / 16_000).max(MTU));
+        let packets = (bps / 16_000 / PAYLOAD).max(1);
+        let bytes = (limit as u64).min(packets * PAYLOAD);
         let elapsed = Duration::from_nanos(bytes * 8_000_000_000 / bps.max(1));
         rate.due = rate.due.max(now - elapsed / 3) + elapsed;
         Ok(bytes as usize)
@@ -128,6 +133,7 @@ struct Rate {
     busy: bool,
     generation: u64,
     fastest: u64,
+    measuring: bool,
 }
 impl Rate {
     fn start(now: Instant, all: u64) -> Self {
@@ -142,6 +148,7 @@ impl Rate {
             busy: false,
             generation: 0,
             fastest: u64::MAX,
+            measuring: false,
         }
     }
     fn update(
@@ -178,7 +185,17 @@ impl Rate {
             self.bps = (self.bps / 2).min(FIRST).max(64_000);
         }
         self.busy = busy;
-        if elapsed >= 40_000.max(base + base / 2) && self.fastest != u64::MAX {
+        if !self.measuring && all > self.last {
+            // Path validation and the wait for the first ACK tell us
+            // nothing about delivery speed. Time a complete interval.
+            self.measuring = true;
+            self.sampled = now;
+            self.last = all;
+            self.fastest = u64::MAX;
+        } else if self.measuring
+            && elapsed >= 40_000.max(base + base / 2)
+            && self.fastest != u64::MAX
+        {
             self.fastest = u64::MAX;
             let delivered = all.saturating_sub(self.last).saturating_mul(8_000_000) / elapsed;
             self.last = all;
@@ -186,13 +203,16 @@ impl Rate {
             let next = if busy {
                 self.bps.min(FIRST)
             } else if delay > 2 * TARGET_US {
-                self.bps / 2
-            } else if delay > TARGET_US {
                 self.bps * 7 / 8
-            } else if delay > TARGET_US / 2 {
-                self.bps * 17 / 16
+            } else if delay > TARGET_US {
+                self.bps * 15 / 16
             } else {
-                self.bps * 11 / 8
+                // Add no more than a few packets per round trip. A
+                // multiplicative jump alone can fill a long path's
+                // entire queue before the next ACK reports the change.
+                let packets = if delay > TARGET_US / 2 { 2 } else { 8 };
+                let step = packets * MTU * 8_000_000 / base.max(1);
+                self.bps + step.min(self.bps * 3 / 8)
             };
             // Missing ACKs cannot grow the rate. Keep a packet trickle
             // so that a new baseline can be learned after a route change.
@@ -274,6 +294,40 @@ mod tests {
             }
             assert!(r.bps >= 10_000_000);
         }
+    }
+
+    #[test]
+    fn first_ack_and_sparse_delayed_acks_do_not_cut_delivery() {
+        let start = Instant::now();
+        let mut r = Rate::start(start, 0);
+        let first = start + Duration::from_secs(1);
+        r.update(first, 1200, 400, 400, Pressure::Playing);
+        assert_eq!(r.bps, FIRST);
+        // ACK timer delays the wire sample, while the adjusted RTT stays low.
+        r.update(
+            first + Duration::from_millis(40),
+            1200 + 25_000,
+            4400,
+            400,
+            Pressure::Playing,
+        );
+        assert!(r.bps > FIRST && r.bps <= 2 * FIRST);
+    }
+    #[test]
+    fn a_long_rtt_bounds_the_extra_flight_even_with_fast_delivery() {
+        let start = Instant::now();
+        let mut r = Rate::start(start, 0);
+        r.bps = 15_000_000;
+        r.update(start, 1200, 60000, 60000, Pressure::Playing);
+        r.update(
+            start + Duration::from_millis(100),
+            201_200,
+            60000,
+            60000,
+            Pressure::Playing,
+        );
+        assert!(r.bps > 15_000_000);
+        assert!((r.bps - 15_000_000) * 60_000 <= 8 * MTU * 8_000_000);
     }
 
     #[test]

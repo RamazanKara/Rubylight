@@ -1,5 +1,5 @@
-//! Keep Quinn's loss response. Its connection window may shrink further to
-//! the foreground allowance of the same budget that admits picture batches.
+//! Media and idle paths use Cubic. An active file transfer follows its
+//! own delay and delivery window, independent of the picture allowance.
 //! A controller is called under Quinn's lock. Only atomics cross that lock.
 use quinn_proto::{
     RttEstimator,
@@ -104,8 +104,8 @@ impl Controller for Play {
         self.quic.on_end_acks(now, flight, limited, largest);
     }
     fn on_congestion_event(&mut self, now: Instant, sent: Instant, persistent: bool, lost: u64) {
-        // Cubic already responds to random loss. The file pacer must
-        // retreat on a queue, not continuously restart on a lossy path.
+        // Keep Cubic current for idle periods. The active file controller
+        // sees lost capacity in acknowledged bytes.
         self.quic.on_congestion_event(now, sent, persistent, lost);
     }
     fn on_mtu_update(&mut self, mtu: u16) {

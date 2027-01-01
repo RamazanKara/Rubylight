@@ -36,6 +36,11 @@ impl Pace {
         };
         let peer = device.connection.remote_address();
         if self.peer != peer {
+            // Quinn reuses the old controller on a port-only move. Its
+            // queue and delivery samples may describe a different line.
+            if let Some(window) = Window::of(&device.connection) {
+                window.files.reset();
+            }
             self.turns = None;
             self.peer = peer;
         }

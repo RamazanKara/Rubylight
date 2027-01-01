@@ -54,17 +54,32 @@ impl Connection {
         self.0
             .export_keying_material(&mut first, b"EXPORTER-Rubylight-Bulk-v1", crate::wire::ALPN)
             .map_err(|_| invalid())?;
-        Ok(BulkHello { first })
+        Ok(BulkHello {
+            first,
+            receive_kib: 0,
+        })
     }
 
     pub async fn bind_bulk(&self, parent: &Self, run: [u8; 16]) -> io::Result<Stream> {
+        self.bind_bulk_sized(parent, run, 0).await
+    }
+    pub async fn bind_bulk_sized(
+        &self,
+        parent: &Self,
+        run: [u8; 16],
+        receive_kib: u32,
+    ) -> io::Result<Stream> {
         if self.peer_certificate()? != parent.peer_certificate()? || parent.close_reason().is_some()
         {
             return Err(invalid());
         }
         let mut stream = self.open(stream::URGENT).await?;
         let mut bytes = vec![];
-        parent.bulk_hello()?.encode_into(&mut bytes);
+        BulkHello {
+            receive_kib,
+            ..parent.bulk_hello()?
+        }
+        .encode_into(&mut bytes);
         stream.write_record(&bytes).await?;
         HostHello::decode(stream.read_record(&mut bytes).await?)
             .filter(|reply| {
@@ -76,8 +91,20 @@ impl Connection {
     }
 
     pub async fn file(&self, route: &RouteRequest) -> io::Result<File> {
+        let file = self.open_file().await?;
+        file.start(route).await
+    }
+    /// Opening a stream sends only its type. It is safe to retry this
+    /// part on an expired child, before committing any request bytes.
+    pub async fn open_file(&self) -> io::Result<File> {
+        File::new(self.open(stream::FILE).await?)
+    }
+}
+
+impl File {
+    pub async fn start(mut self, route: &RouteRequest) -> io::Result<Self> {
         let json = route.encode_file().map_err(|_| invalid())?;
-        let mut file = File::new(self.open(stream::FILE).await?)?;
+        let file = &mut self;
         let head = RequestHead {
             method: method::ROUTE,
             json: json.len() as u32,
@@ -88,7 +115,7 @@ impl Connection {
         if route.bytes == 0 {
             file.finish()?;
         }
-        Ok(file)
+        Ok(self)
     }
 }
 
@@ -143,8 +170,7 @@ impl File {
         let json = self.inner.bytes(head.json as usize).await?;
         let route = RouteRequest::decode_file(&json).map_err(|_| invalid())?;
         if !supported(&route.verb, &route.target) || (route.verb == "GET" && route.bytes != 0) {
-            self.reset(close::NOT_ALLOWED);
-            return Err(invalid());
+            return Err(io::ErrorKind::PermissionDenied.into());
         }
         if route.bytes == 0 {
             self.eof().await?;

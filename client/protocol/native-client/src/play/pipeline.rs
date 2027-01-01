@@ -404,6 +404,9 @@ fn receive(
                 let at = batch.arrival_us(i).unwrap_or(now);
                 let bytes = batch.datagram_mut(i);
                 let size = bytes.len();
+                if sockets.files.forward(bytes) {
+                    continue;
+                }
                 let opened = sockets.receive.lock().unwrap().open(bytes, at);
                 match opened {
                     Some((head, Part::Shard(shard, data))) => {

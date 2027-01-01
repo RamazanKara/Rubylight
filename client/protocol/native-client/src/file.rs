@@ -1,5 +1,6 @@
-//! The page or player lends its pinned endpoint. The worker keeps all local
-//! I/O and callbacks. Only QUIC and bounded handoffs run on the socket thread.
+//! Keep borrowed I/O on the caller. A separate worker owns file QUIC.
+mod pictures;
+mod pool;
 use crate::play::Route;
 use nightjar_engine::http::{
     Error,
@@ -9,10 +10,11 @@ use nightjar_engine::http::{
     },
     transport::{self, Response, Throttle},
 };
+pub(crate) use pictures::Pictures;
+use pool::{Pool, Worker};
 use rubylight_native::{
-    Connection, Stream,
+    Connection,
     file::{CHUNK, Response as Reply, STALL},
-    quinn::Endpoint,
     wire::route::{FILE_HEADERS, FileAnswer, RouteRequest},
 };
 use std::{
@@ -21,85 +23,50 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
-    runtime::Handle,
-    sync::{Mutex, Semaphore, mpsc as buffers, oneshot},
+    sync::{Semaphore, mpsc as buffers, oneshot},
     time::timeout,
 };
 
-struct Child {
-    connection: Connection,
-    _urgent: Stream,
-}
-struct Pool {
-    parent: Connection,
-    endpoint: Endpoint,
-    name: String,
-    run: [u8; 16],
-    child: Mutex<Option<Child>>,
-    route: Option<Arc<Route>>,
-}
 struct Files {
     pool: Arc<Pool>,
-    owner: Handle,
+    owner: std::sync::Mutex<Option<Worker>>,
     slots: Arc<Semaphore>,
+    _drained: oneshot::Sender<()>,
 }
 
 pub(super) fn register(
     peer: Arc<Peer>,
-    route: Option<Arc<Route>>,
-    endpoint: &Endpoint,
+    play: Option<(Arc<Route>, Arc<Pictures>)>,
+    config: rubylight_native::quinn::ClientConfig,
     parent: &Connection,
     run: [u8; 16],
-) -> (impl Drop + use<>, Arc<Semaphore>) {
+) -> (impl Drop + use<>, oneshot::Receiver<()>) {
     let name = transport::tls_server_name(&peer.host, parent.remote_address())
         .to_str()
         .into_owned();
+    let (route, pictures) = play.unzip();
     let play = route.is_some();
     let pool = Arc::new(Pool {
         route,
-        endpoint: endpoint.clone(),
+        pictures,
+        config,
         parent: parent.clone(),
         name,
         run,
-        child: Mutex::default(),
+        child: Default::default(),
     });
-    let slots = Arc::new(Semaphore::new(rubylight_native::file::FILES));
+    let (closed, drained) = oneshot::channel();
     let entry = file::register(
         peer,
         play,
         Arc::new(Files {
             pool,
-            owner: Handle::current(),
-            slots: slots.clone(),
+            owner: Default::default(),
+            slots: Arc::new(Semaphore::new(rubylight_native::file::FILES)),
+            _drained: closed,
         }),
     );
-    (entry, slots)
-}
-
-impl Pool {
-    async fn get(&self) -> io::Result<Connection> {
-        let mut slot = self.child.lock().await;
-        if self.parent.close_reason().is_some() {
-            return Err(io::ErrorKind::NotConnected.into());
-        }
-        if let Some(child) = slot
-            .as_ref()
-            .filter(|c| c.connection.close_reason().is_none())
-        {
-            return Ok(child.connection.clone());
-        }
-        let pending = self
-            .endpoint
-            .connect(self.parent.remote_address(), &self.name)
-            .map_err(io::Error::other)?;
-        let connection = Connection::new(pending.await?)?;
-        let urgent = connection.bind_bulk(&self.parent, self.run).await?;
-        *slot = Some(Child {
-            connection: connection.clone(),
-            _urgent: urgent,
-        });
-        Ok(connection)
-    }
+    (entry, drained)
 }
 
 enum Event {
@@ -116,15 +83,19 @@ async fn exchange(
     mut spare: buffers::Receiver<Vec<u8>>,
 ) -> io::Result<()> {
     let mut checking = pool.route.as_ref().map(|r| r.checking.subscribe());
-    let conn = timeout(super::CONNECT, pool.get()).await??;
-    let mut stream = conn.file(&route).await?;
+    let (_conn, file) = timeout(3 * super::CONNECT, pool.open()).await??;
+    let mut stream = file.start(&route).await?;
     let send = |event| tx.send(event).map_err(|_| io::ErrorKind::Interrupted);
     let mut sent = 0;
     let mut upload = Vec::new();
     let declared = loop {
         match stream.response().await? {
             Reply::Credit(h) => {
-                if h.offset != sent || h.offset + h.bytes > route.bytes {
+                if h.offset != sent
+                    || h.offset
+                        .checked_add(h.bytes)
+                        .is_none_or(|end| end > route.bytes)
+                {
                     return Err(io::ErrorKind::InvalidData.into());
                 }
                 let mut left = h.bytes;
@@ -192,12 +163,8 @@ impl file::Transport for Files {
         if call.cancel.is_cancelled() || call.transfer.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        let _slot = self.slots.try_acquire().map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "Too many transfers are already in progress.",
-            )
-        })?;
+        let owner = Worker::spawn(&self.owner, &self.pool.parent)?;
+        let slots = self.slots.clone();
         let headers = call
             .headers
             .iter()
@@ -223,7 +190,12 @@ impl file::Transport for Files {
         let pool = self.pool.clone();
         let (tx, rx) = mpsc::channel();
         let (recycle, spare) = buffers::channel(2);
-        let task = self.owner.spawn(async move {
+        let task = owner.spawn(async move {
+            // copy() observes cancellation and the stall limit even while
+            // queued. Aborting this task also drops the waiting permit.
+            let Ok(_slot) = slots.acquire_owned().await else {
+                return;
+            };
             let result = exchange(pool, route, &tx, spare).await;
             let _ = tx.send(Event::End(result));
         });

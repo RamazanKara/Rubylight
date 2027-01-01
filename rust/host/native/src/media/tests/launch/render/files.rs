@@ -1,5 +1,5 @@
 //! Exercise the real media worker, file worker and receiver together. A
-//! standing queue closes only the bulk window. QUIC stays on the same socket.
+//! standing queue closes only the bulk window. Sound has its own socket.
 #[cfg(target_os = "linux")]
 mod line;
 mod roam;
@@ -225,9 +225,17 @@ async fn bulk_wait_cancel_resume_and_expire_beside_play() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bulk_play_clipboard_blob_roundtrip() {
+    clipboard_on_path(false).await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bulk_punched_path_roundtrip_on_picture_socket() {
+    clipboard_on_path(true).await;
+}
+async fn clipboard_on_path(punched: bool) {
     use rubylight_protocol::clipboard_sync::MIME_PNG;
     let fixture = Fixture::new();
     let run = start(&fixture, 1, Output::default()).await;
+    run.started.playback.play.set_punched(punched);
     let client = run.client.clone();
     tokio::task::spawn_blocking(move || {
         let cancel = TransferCancel::new();

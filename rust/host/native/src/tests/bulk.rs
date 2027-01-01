@@ -163,7 +163,9 @@ async fn bulk_upload_credit_waits_for_the_body_consumer() {
         panic!()
     };
     assert_eq!((credit.offset, credit.bytes), (0, CREDIT));
-    upload.write(&vec![0; CREDIT as usize]).await.unwrap();
+    // A STREAM header consumes some initial QUIC window too. Don't
+    // require a sender to finish that whole write while the disk waits.
+    upload.write(&vec![0; CHUNK]).await.unwrap();
     // A credit may never run ahead of both the consumer and the allowance.
     assert!(
         timeout(Duration::from_millis(100), upload.response())
@@ -171,6 +173,10 @@ async fn bulk_upload_credit_waits_for_the_body_consumer() {
             .is_err()
     );
     next.notify_one();
+    upload
+        .write(&vec![0; CREDIT as usize - CHUNK])
+        .await
+        .unwrap();
     let Response::Credit(credit) = upload.response().await.unwrap() else {
         panic!()
     };
@@ -325,4 +331,63 @@ async fn bulk_ignores_fps_change_but_revokes_on_access_change() {
         );
         assert_eq!(call(&parent, method::IDENTIFY, json!({})).await.status, 200);
     }
+}
+
+#[tokio::test]
+async fn bulk_parent_binding_checks_identity_address_and_route() {
+    use rubylight_native::quinn::ReadError;
+    let f = Fixture::new();
+    f.client(u32::MAX);
+    let (h, client) = setup(&f);
+    let addr = h.endpoint.local_addr().unwrap();
+    let (parent, _guard, hello) = connect(addr, &client).await;
+    let second = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let mut device = f.host.paired.read().unwrap().clients[0].clone();
+    device.uuid = "second-device".into();
+    device.cert = second.cert.pem();
+    f.host.paired.write().unwrap().clients.push(device);
+    let dial = |socket, id| {
+        let mut ep = endpoint(socket, None, Arc::new(())).unwrap();
+        ep.set_default_client_config(client_config(id, Some(&f.host.identity.der), false).unwrap());
+        ep
+    };
+    let other = dial(
+        udp(),
+        Identity {
+            certificate: second.cert.der().clone(),
+            key: second.signing_key.serialize_der().try_into().unwrap(),
+        },
+    );
+    // A paired peer, even on the same host, cannot use another certificate's exporter.
+    let (_paired, _channel, reply) = connect(addr, &other).await;
+    assert_ne!(reply.permissions, 0);
+    let conn = Connection::new(other.connect(addr, "localhost").unwrap().await.unwrap()).unwrap();
+    assert!(conn.bind_bulk(&parent, hello.run).await.is_err());
+    #[cfg(target_os = "linux")]
+    {
+        let wrong = dial(
+            UdpSocket::bind("127.0.0.2:0").unwrap(),
+            identity(&f.host).unwrap(),
+        );
+        let conn =
+            Connection::new(wrong.connect(addr, "localhost").unwrap().await.unwrap()).unwrap();
+        assert!(conn.bind_bulk(&parent, hello.run).await.is_err());
+    }
+    let separate = dial(udp(), identity(&f.host).unwrap());
+    assert_ne!(separate.local_addr().unwrap(), client.local_addr().unwrap());
+    let (conn, _bulk) = child(&parent, &separate, hello.run).await;
+    for target in ["/launch", "/api/native/v1/session/end"] {
+        let mut file = conn
+            .file(&RouteRequest {
+                target: target.into(),
+                ..get()
+            })
+            .await
+            .unwrap();
+        let err = file.response().await.err().expect("route must be refused");
+        assert!(
+            matches!(err.get_ref().and_then(|e|e.downcast_ref::<ReadError>()),Some(ReadError::Reset(code)) if code.into_inner()==u64::from(close::NOT_ALLOWED))
+        );
+    }
+    assert_eq!(call(&parent, method::IDENTIFY, json!({})).await.status, 200);
 }

@@ -220,11 +220,11 @@ impl Device {
             code=self.invalidated()=>{self.connection.close(code);return Ok(())},
         };
         let mut caller = self.clone();
-        if let bulk::Binding::Child(link) = binding {
-            caller.link = link.clone();
+        if let bulk::Binding::Child(link, receive_kib) = binding {
+            caller.link = link;
             return tokio::select! {
                 code=caller.invalidated()=>{self.connection.close(code);Ok(())},
-                result=bulk::serve(&caller, urgent, link)=>result,
+                result=bulk::serve(&caller, urgent, receive_kib)=>result,
             };
         }
         caller.link = media.as_ref().map(|guard| guard.link.clone());

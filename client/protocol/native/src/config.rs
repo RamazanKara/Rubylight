@@ -35,7 +35,7 @@ fn transport(client: bool) -> TransportConfig {
         .stream_receive_window((256u32 << 10).into())
         .receive_window((512u32 << 10).into())
         .send_window(2 << 20)
-        .max_idle_timeout(Some(quinn::VarInt::from_u32(15_000).into()))
+        .max_idle_timeout(Some(quinn::VarInt::from_u32(25_000).into()))
         .keep_alive_interval(Some(Duration::from_secs(5)))
         .min_mtu(1200)
         .initial_mtu(1200)

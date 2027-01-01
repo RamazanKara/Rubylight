@@ -74,6 +74,7 @@ pub(super) struct Sockets {
     pub voice: Mutex<super::microphone::Voice>,
     pub motors: Mutex<super::motors::Motors>,
     pub pictures: Mutex<Option<UdpSocket>>,
+    pub files: Arc<crate::file::Pictures>,
     pub route: Arc<super::roam::Route>,
     location: StreamLocation,
     split: bool,
@@ -154,6 +155,7 @@ impl Sockets {
 
 pub(super) struct Open {
     pub endpoint: Endpoint,
+    pub config: rubylight_native::quinn::ClientConfig,
     pub connection: Connection,
     pub urgent: Stream,
     pub hello: HostHello,
@@ -185,14 +187,14 @@ pub(super) async fn open(
         checking: None,
         ring: ring.clone(),
     };
-    let mut endpoint = endpoint(socket.try_clone()?, None, Arc::new(hook))?;
+    let endpoint = endpoint(socket.try_clone()?, None, Arc::new(hook))?;
     let name = transport::tls_server_name(&peer.host, addr)
         .to_str()
         .into_owned();
     let route = Arc::new(super::roam::Route::default());
     let mut files = config.clone();
     files.transport_config(route.transport(true));
-    endpoint.set_default_client_config(files);
+
     let mut config = config;
     config.transport_config(route.transport(false));
     let pending = endpoint
@@ -243,6 +245,7 @@ pub(super) async fn open(
     };
     let kib = [buffer, audio].map(|b| b.map_or(0, |b| b.granted_kib()));
     let sockets = Arc::new(Sockets {
+        files: Arc::new(crate::file::Pictures::new(pictures.as_ref(), kib[0])?),
         voice: Default::default(),
         motors: Default::default(),
         inputs: (!microphone_only && hello.kinds.contains(&kind::INPUT))
@@ -259,6 +262,7 @@ pub(super) async fn open(
         seal: Mutex::new((seal, socket)),
     });
     Ok(Open {
+        config: files,
         endpoint,
         connection,
         urgent,

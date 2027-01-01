@@ -78,6 +78,7 @@ pub(super) async fn dispatch(
     file: &mut File,
     route: RouteRequest,
     end: ConnectionEnd,
+    _receive_kib: u32,
 ) -> Result<(), u32> {
     let length = route.bytes;
     let mut pace = super::pace::Pace::new(device);

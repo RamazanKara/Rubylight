@@ -69,12 +69,14 @@ struct Page {
     target: Arc<Peer>,
     link: Arc<Link>,
     // Dropping the sender also cancels DNS, connect and the hello.
-    _stop: oneshot::Sender<()>,
+    stop: Option<oneshot::Sender<()>>,
 }
 
 impl Drop for Page {
     fn drop(&mut self) {
-        self.link.close();
+        if self.stop.is_some() {
+            self.link.close();
+        }
     }
 }
 
@@ -111,9 +113,10 @@ impl Pages {
     }
 
     fn retire(&self, page: &mut Option<Page>) {
-        if let Some(old) = page.take()
-            && let Some(&at) = old.link.timed_out.get()
-        {
+        let Some(mut old) = page.take() else { return };
+        old.link.detach();
+        let _ = old.stop.take().unwrap().send(());
+        if let Some(&at) = old.link.timed_out.get() {
             let mut misses = self.misses.lock().unwrap();
             if misses.len() == 64 {
                 misses.remove(0);
@@ -158,7 +161,7 @@ impl Pages {
             target: target.clone(),
             policy,
             link: link.clone(),
-            _stop: stop,
+            stop: Some(stop),
         });
         if policy == Policy::Unavailable || self.blocked(&target) {
             link.close();
@@ -186,7 +189,7 @@ async fn run(target: Arc<Peer>, device: Identity, mut closed: oneshot::Receiver<
     let until = tokio::time::Instant::now() + PAGE_LIMIT;
     let mut previous: Option<([u8; 16], push::Revisions)> = None;
     loop {
-        let (endpoint, connection, mut urgent, run) = tokio::select! {
+        let (endpoint, connection, mut urgent, run, config) = tokio::select! {
             _ = &mut closed => return,
             _ = tokio::time::sleep_until(until) => return,
             result = timeout(CONNECT, handshake(&target, &device)) => match result {
@@ -211,7 +214,7 @@ async fn run(target: Arc<Peer>, device: Identity, mut closed: oneshot::Receiver<
             target.clone(),
             revisions.clone(),
         ));
-        let (_files, slots) = file::register(target.clone(), None, &endpoint, &connection, run);
+        let (files, drained) = file::register(target.clone(), None, config, &connection, run);
         link.ready(Arc::new(Live {
             push,
             connection: connection.clone(),
@@ -220,12 +223,15 @@ async fn run(target: Arc<Peer>, device: Identity, mut closed: oneshot::Receiver<
         }));
         let retry = tokio::select! {
             biased;
-            _ = &mut closed => false,
-            // The page lifetime must not cut a large transfer off at five
-            // minutes. Hide, quit and revocation still end both immediately.
             _ = async {
-                tokio::time::sleep_until(until).await;
-                let _idle = slots.acquire_many(rubylight_native::file::FILES as u32).await;
+                tokio::select!{
+                    result=&mut closed=>if result.is_err(){return;},
+                    _=tokio::time::sleep_until(until)=>{},
+                }
+                // Stop dispatching new work first. Existing calls, including
+                // queued ones, hold the transport until their I/O returns.
+                drop(files);
+                let _=drained.await;
             } => false,
             error = connection.closed() => retryable(error),
             result = control(&mut urgent) => result.is_err()
@@ -253,10 +259,7 @@ fn retryable(error: ConnectionError) -> bool {
     }
 }
 
-async fn handshake(
-    target: &Peer,
-    device: &Identity,
-) -> io::Result<(Endpoint, Connection, Stream, [u8; 16])> {
+async fn handshake(target: &Peer, device: &Identity) -> io::Result<Ready> {
     let device = Identity {
         certificate: device.certificate.clone(),
         key: device.key.clone_key(),
@@ -269,7 +272,13 @@ async fn handshake(
     race(&target.host, addresses(target).await?, config).await
 }
 
-type Ready = (Endpoint, Connection, Stream, [u8; 16]);
+type Ready = (
+    Endpoint,
+    Connection,
+    Stream,
+    [u8; 16],
+    rubylight_native::quinn::ClientConfig,
+);
 
 // A timer for "now" can still sleep until the next Windows clock tick.
 // Only the stagger between outstanding attempts needs a timer.
@@ -325,7 +334,7 @@ async fn connect(
     };
     let mut endpoint = endpoint(socket, None, Arc::new(()))?;
     let chacha = rubylight_wire::aead_media::current_target_prefers_chacha20();
-    endpoint.set_default_client_config(config);
+    endpoint.set_default_client_config(config.clone());
     let pending = endpoint.connect(addr, &name).map_err(io::Error::other)?;
     let connection = Connection::new(pending.await?)?;
     let (urgent, reply) = greet(
@@ -343,7 +352,7 @@ async fn connect(
         },
     )
     .await?;
-    Ok((endpoint, connection, urgent, reply.run))
+    Ok((endpoint, connection, urgent, reply.run, config))
 }
 
 async fn greet(connection: &Connection, hello: ClientHello) -> io::Result<(Stream, HostHello)> {

@@ -194,6 +194,8 @@ pub struct Capture {
     check: device::Pending<Result<()>>,
     returning: device::Pending<(String, bool)>,
     next_check: Instant,
+    next_return: Instant,
+    format_due: bool,
 }
 
 impl Capture {
@@ -369,6 +371,8 @@ impl Capture {
             check: device::Pending::default(),
             returning: device::Pending::default(),
             next_check: Instant::now() + MODE_CHECK,
+            next_return: Instant::now(),
+            format_due: false,
         })
     }
 
@@ -383,7 +387,9 @@ impl Capture {
         if let Some((name, present)) = self.returning.take() {
             return name == output && present;
         }
-        if !self.returning.busy() {
+        let now = Instant::now();
+        if now >= self.next_return && !self.returning.busy() {
+            self.next_return = now + MODE_CHECK;
             let name = output.to_owned();
             self.returning.start(move || {
                 let present = display_present(&name);
@@ -398,6 +404,7 @@ impl Capture {
     fn check_mode(&mut self, now: Instant) -> Result<()> {
         if let Some(result) = self.check.take() {
             result?;
+            self.format_due = true;
         }
         if now >= self.next_check {
             self.next_check = now + MODE_CHECK;
@@ -412,10 +419,13 @@ impl Capture {
     /// Re-evaluate the live subscribers on the existing mode-check cadence.
     /// A size change can leave the display alone while the encoder starts scaling.
     pub fn refresh_format(&mut self, current: impl FnOnce() -> Option<Yuv420>) -> Result<()> {
-        if self.gpu.hdr || !self.gpu.request.available() || Instant::now() < self.next_check {
+        if self.gpu.hdr || !self.gpu.request.available() {
             return Ok(());
         }
         self.check_mode(Instant::now())?;
+        if self.check.busy() || !std::mem::take(&mut self.format_due) {
+            return Ok(());
+        }
         let wanted = self.gpu.matching_format(current());
         if self.gpu.yuv != wanted {
             let mut gpu = self.gpu.clone();

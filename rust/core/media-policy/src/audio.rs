@@ -816,14 +816,14 @@ impl HostLossReport {
         let mut lost = Vec::new();
         let mut advice = Vec::new();
         if self.late_reads > 0 {
-            let system = match std::env::consts::OS {
-                "macos" => "macOS",
-                "linux" => "Linux",
-                "windows" => "Windows",
-                _ => "The host",
+            let (system, subject) = match std::env::consts::OS {
+                "macos" => ("macOS", "macOS"),
+                "linux" => ("Linux", "Linux"),
+                "windows" => ("Windows", "Windows"),
+                _ => ("The host", "the host"),
             };
             lost.push(format!(
-                "{system} dropped {} of captured sound because the audio sender read late {} (longest wait {}; {system} keeps {:.1} ms)",
+                "{system} dropped {} of captured sound because the audio sender read late {} (longest wait {}; {subject} keeps {:.1} ms)",
                 span(self.lost),
                 {
                     let n = u64::from(self.late_reads);

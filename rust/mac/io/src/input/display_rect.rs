@@ -15,7 +15,7 @@ use std::{
 pub(super) struct Lookup {
     pub(super) output: String,
     pub(super) started: Instant,
-    /// First pointer events after opening or resizing, discarded with a stale reply.
+    /// Desktop events starting with an absolute move that needs new bounds.
     positions: Vec<Event>,
     /// `None` once its result has been consumed.
     pub(super) reply: Option<mpsc::Receiver<Result<DisplayGeometry>>>,
@@ -295,6 +295,7 @@ impl Injector {
             .as_ref()
             .is_some_and(|lookup| !lookup.output.eq_ignore_ascii_case(output))
         {
+            self.finish_unmapped();
             self.lookup = None;
         }
         self.settle_lookup();
@@ -377,14 +378,22 @@ impl Injector {
         });
     }
 
+    /// Finish key releases before discarding a stale mouse mapping.
+    pub(super) fn finish_unmapped(&mut self) {
+        if let Some(lookup) = &mut self.lookup {
+            let positions = std::mem::take(&mut lookup.positions);
+            self.flush_positions(&positions);
+        }
+    }
+
     pub(super) fn discard_positions(&mut self) {
         if let Some(lookup) = &mut self.lookup {
             lookup.positions.clear();
         }
     }
 
-    /// Keep a click with the absolute move that aimed it. Never hold up keyboard,
-    /// controller or network processing behind a CoreGraphics read.
+    /// Relative input needs no bounds. Once an absolute move needs them, preserve
+    /// the entire following desktop sequence, including modifiers and releases.
     pub(super) fn apply_positions(&mut self, events: &[Event]) -> Vec<anyhow::Error> {
         self.settle_lookup();
         if self.rect.is_none()
@@ -393,23 +402,34 @@ impl Injector {
             && lookup.reply.is_some()
             && lookup.started.elapsed() < FIRST_POSITION_WAIT
         {
-            let mut ready = Vec::new();
-            for event in events {
-                if matches!(event, Event::Absolute { .. } | Event::MouseButton { .. }) {
-                    if matches!(event, Event::Absolute { .. })
-                        && matches!(lookup.positions.last(), Some(Event::Absolute { .. }))
-                    {
-                        lookup.positions.pop();
-                    }
-                    if lookup.positions.len() >= 128 {
-                        lookup.positions.clear();
-                    }
-                    lookup.positions.push(event.clone());
-                } else {
-                    ready.push(event.clone());
+            let from = if lookup.positions.is_empty() {
+                events
+                    .iter()
+                    .position(|event| matches!(event, Event::Absolute { .. }))
+                    .unwrap_or(events.len())
+            } else {
+                0
+            };
+            if from < events.len() {
+                if lookup.positions.len() + events.len() - from > 128 {
+                    // Dispatch in order without a mapping. The shared input policy drops
+                    // unpositioned presses but still sends key and button releases.
+                    let pending = std::mem::take(&mut lookup.positions);
+                    let mut dispatch = Dispatch(self);
+                    let mut errors = dispatch.apply_all(&pending);
+                    errors.extend(dispatch.apply_all(events));
+                    return errors;
                 }
+                let mut ready = events[..from].to_vec();
+                for event in &events[from..] {
+                    if butterpollo_session::input_dispatch::is_gamepad_event(event) {
+                        ready.push(event.clone());
+                    } else {
+                        lookup.positions.push(event.clone());
+                    }
+                }
+                return Dispatch(self).apply_all(&ready);
             }
-            return Dispatch(self).apply_all(&ready);
         }
         Dispatch(self).apply_all(events)
     }
@@ -419,21 +439,37 @@ impl Injector {
             return;
         };
         let Some(reply) = &lookup.reply else { return };
-        let result = match reply.try_recv() {
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Err(anyhow::anyhow!("display lookup ended")),
-            Ok(result) => result,
-        };
-        lookup.reply = None;
-        let output = lookup.output.clone();
-        let positions = std::mem::take(&mut lookup.positions);
         let timely = lookup.started.elapsed() < FIRST_POSITION_WAIT;
-        let found = result.is_ok();
-        self.found(output, result);
-        if timely && found && !self.resizing && !positions.is_empty() {
-            for error in Dispatch(self).apply_all(&positions) {
-                tracing::warn!(%error, "could not send the first pointer events");
+        let result = match reply.try_recv() {
+            Err(mpsc::TryRecvError::Empty) if timely || lookup.positions.is_empty() => return,
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Some(Err(anyhow::anyhow!("display lookup ended")))
             }
+            Ok(result) => Some(result),
+        };
+        let positions = std::mem::take(&mut lookup.positions);
+        let output = lookup.output.clone();
+        if result.is_some() {
+            lookup.reply = None;
+        }
+        if !timely {
+            self.flush_positions(&positions);
+        }
+        if let Some(result) = result {
+            self.found(output, result);
+        }
+        if timely {
+            self.flush_positions(&positions);
+        }
+    }
+
+    fn flush_positions(&mut self, positions: &[Event]) {
+        if positions.is_empty() {
+            return;
+        }
+        for error in Dispatch(self).apply_all(positions) {
+            tracing::warn!(%error, "could not send the first input events");
         }
     }
 

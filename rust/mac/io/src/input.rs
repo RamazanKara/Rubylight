@@ -238,7 +238,7 @@ impl Injector {
     }
 
     pub fn release_mouse(&mut self) {
-        self.discard_positions();
+        self.finish_unmapped();
         Dispatch(self).release_mouse()
     }
 

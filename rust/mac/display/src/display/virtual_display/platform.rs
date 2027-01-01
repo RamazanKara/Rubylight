@@ -218,6 +218,7 @@ impl Platform for Mac {
                     applied.as_bool(),
                     "macOS refused to apply the virtual display settings"
                 );
+                crate::display_arrangement::virtual_changed();
                 Ok(())
             }
         })
@@ -225,6 +226,7 @@ impl Platform for Mac {
 
     fn pick(&self, id: u32, mode: Timing, dense: bool, until: Instant) -> Result<()> {
         pick::pick(id, mode, density(mode, dense), until)
+            .inspect(|()| crate::display_arrangement::virtual_changed())
     }
 
     fn visible(&self, id: u32) -> bool {
@@ -241,6 +243,7 @@ impl Platform for Mac {
 
     fn release(&self, display: Self::Display) {
         autoreleasepool(|_| drop(display));
+        crate::display_arrangement::virtual_changed();
     }
 }
 

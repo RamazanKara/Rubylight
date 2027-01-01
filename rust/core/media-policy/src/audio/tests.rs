@@ -403,7 +403,12 @@ fn host_audio_loss_blames_the_cause_it_saw() {
     } else {
         "The host"
     };
-    assert!(text.contains(&format!("{system} dropped 10 ms of captured sound because the audio sender read late 1 time (longest wait 32.0 ms; {system} keeps 22.0 ms)")), "{text}");
+    let subject = if system == "The host" {
+        "the host"
+    } else {
+        system
+    };
+    assert!(text.contains(&format!("{system} dropped 10 ms of captured sound because the audio sender read late 1 time (longest wait 32.0 ms; {subject} keeps 22.0 ms)")), "{text}");
     assert!(text.contains("not by video bitrate"), "{text}");
     assert!(!text.contains("lower the video bitrate"), "{text}");
     let unsent = HostLossReport {

@@ -34,6 +34,7 @@ use objc2_core_graphics::{
     CGDisplayBounds, CGDisplayMirrorsDisplay, CGDisplayVendorNumber, CGError, CGMainDisplayID,
 };
 use std::{
+    collections::BTreeSet,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -65,6 +66,13 @@ const LOOK: Duration = Duration::from_millis(20);
 /// left, or macOS refuses.
 const LOOKS_IN_A_ROW: u32 = 50;
 
+// Virtual mode changes, including HDR, can break a mirror just like an unplug.
+static HOST_CHANGE: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub(crate) fn virtual_changed() {
+    *crate::lock(&HOST_CHANGE) = Some(Instant::now());
+}
+
 struct Active {
     target: String,
     /// Its CoreGraphics id when it was last made the main one.
@@ -82,6 +90,7 @@ struct Active {
     last_log: Option<Instant>,
     /// How often a helper ended by itself.
     ended: u8,
+    main_repairs: u8,
     /// Each stream on this display, and whether it asked to be on the only one.
     users: Vec<bool>,
     /// Dropping it ends the watch.
@@ -343,6 +352,10 @@ struct Showing {
 }
 
 impl Showing {
+    fn black_only(&self, leave_main: bool) -> bool {
+        leave_main && self.desktops.is_empty() && !self.mirrors.is_empty()
+    }
+
     fn any(&self) -> bool {
         !self.desktops.is_empty() || !self.mirrors.is_empty()
     }
@@ -363,6 +376,7 @@ fn watch(target: String) -> mpsc::Sender<()> {
                 let screen = crate::awake::state();
                 // Nobody logs in on a sleeping screen, and nothing here may wake it.
                 if screen.asleep {
+                    virtual_changed();
                     continue;
                 }
                 let settling = logins.settling(screen.locked, Instant::now());
@@ -401,7 +415,7 @@ fn lost_its_helper(target: &str) -> bool {
     let Some(active) = state.as_mut().filter(|active| active.target == target) else {
         return false;
     };
-    active.note_ended() && active.ended <= REPLACEMENTS
+    active.note_ended()
 }
 
 /// Whether something is to be done about other displays beside a stream's that is to be the only
@@ -411,13 +425,18 @@ fn needs_repair(target: &str, main: u32, settling: bool) -> bool {
     let Some(active) = state.as_mut().filter(|active| active.target == target) else {
         return false;
     };
+    if active.reversed() {
+        return true;
+    }
     if active.ended > REPLACEMENTS {
         return false;
     }
-    if settling && main != 0 && main != active.id && !active.away.kept(main) {
-        return true;
-    }
-    if active.reversed() {
+    if settling
+        && active.main_repairs < REPLACEMENTS
+        && main != 0
+        && main != active.id
+        && !active.away.kept(main)
+    {
         return true;
     }
     active
@@ -497,6 +516,12 @@ impl Active {
             return false;
         }
         self.ended = self.ended.saturating_add(1);
+        if self.ended > REPLACEMENTS {
+            self.end_helper();
+            self.away
+                .kept_on
+                .store(self.only.load(Ordering::Acquire), Ordering::Release);
+        }
         tracing::warn!(
             times = self.ended,
             layout,
@@ -533,6 +558,9 @@ impl Active {
         // A helper that has configured displays cannot discover one that came back.
         self.dark.retain(|d| online.contains(d));
         for &other in online {
+            if self.away.kept(other) {
+                continue;
+            }
             if mirrors(other) {
                 if !self.dark.contains(&other)
                     && !self
@@ -542,7 +570,7 @@ impl Active {
                 {
                     showing.mirrors.push(other);
                 }
-            } else if active.contains(&other) && !self.away.kept(other) {
+            } else if active.contains(&other) {
                 showing.desktops.push(other);
             }
         }
@@ -551,7 +579,14 @@ impl Active {
 
     fn make_main(&mut self, queued: Instant) -> Result<bool> {
         let began = Instant::now();
-        let initial = self.id == 0;
+        let initial = !self.away.established;
+        self.note_ended();
+        if self.ended > REPLACEMENTS {
+            if self.only.load(Ordering::Acquire) {
+                clean_up(self.id, &self.before);
+            }
+            return Ok(false);
+        }
         // A mirror follower may no longer be in the active display list. Never
         // keep blackening its source while waiting for the stream to reappear.
         if self.reversed() {
@@ -568,33 +603,36 @@ impl Active {
             .find(|monitor| monitor.device_id == self.target)
             .context("the stream's display is not on")?
             .core_graphics_id();
+        let host_changed = self.id != id
+            || crate::lock(&HOST_CHANGE)
+                .is_some_and(|at| began.saturating_duration_since(at) < Duration::from_secs(3));
         self.id = id;
-        self.note_ended();
-        ensure!(
-            self.ended <= REPLACEMENTS,
-            "its helper keeps ending by itself"
-        );
         let showing = self.others_show(id)?;
         let main = CGMainDisplayID();
-        if main == id && !showing.any() {
+        let leave_main = main == id
+            || main == 0
+            || self.away.kept(main)
+            || (self.only.load(Ordering::Acquire) && self.main_repairs >= REPLACEMENTS);
+        if leave_main && !showing.any() {
+            if main == id {
+                self.away.established = true;
+            }
             return Ok(false);
         }
         let main_was = kind(main, id);
         let mirrors = showing.mirrors.len();
-        let black_only = main == id && showing.desktops.is_empty();
+        let black_only = showing.black_only(leave_main);
         let read_ms = began.elapsed().as_millis();
+        let mut returned = showing
+            .desktops
+            .iter()
+            .copied()
+            .filter_map(crate::cg::id_of)
+            .collect::<BTreeSet<_>>();
+        let release = self.away.returning(&mut returned, began, host_changed);
         let repaired = if black_only {
             self.black_mirrors(id, showing.mirrors)
         } else {
-            // While locked, macOS may also repeatedly promote a mirror or a
-            // different virtual display with no separate desktop showing.
-            let returned = if showing.desktops.is_empty() && main != 0 && main != id {
-                std::slice::from_ref(&main)
-            } else {
-                &showing.desktops
-            };
-            let release =
-                !initial && self.only.load(Ordering::Acquire) && self.away.returning(returned);
             if release {
                 tracing::warn!("another display keeps coming back on; it stays on");
                 self.end_helper();
@@ -602,6 +640,24 @@ impl Active {
             }
             self.arrange(id)
         };
+        if repaired.is_ok() {
+            if !initial && !host_changed && !black_only && showing.desktops.is_empty() && main != id
+            {
+                self.main_repairs = self.main_repairs.saturating_add(1);
+            }
+            // It may have left between the initial scan and the helper's transaction.
+            if !returned.is_empty() {
+                let mirrored = self
+                    .dark
+                    .iter()
+                    .copied()
+                    .filter(|&other| CGDisplayMirrorsDisplay(other) == id)
+                    .filter_map(crate::cg::id_of)
+                    .collect::<BTreeSet<_>>();
+                returned.retain(|key| mirrored.contains(key));
+            }
+            self.away.repaired(returned, Instant::now());
+        }
         if self
             .last_log
             .is_none_or(|last| last.elapsed() >= Duration::from_secs(2))
@@ -651,15 +707,14 @@ impl Active {
 
     fn arrange(&mut self, id: u32) -> Result<()> {
         if self.only.load(Ordering::Acquire) {
-            match self.start(id, true) {
-                Ok(()) => return Ok(()),
-                Err(error) => tracing::warn!(
-                    error = format!("{error:#}"),
-                    "the other displays stay on for now"
-                ),
-            }
+            let Err(error) = self.start(id, true) else {
+                return Ok(());
+            };
             self.end_helper();
             clean_up(id, &self.before);
+            self.start(id, false)?;
+            // Main-only fallback is not a successful Exclusive repair. Back off and retry.
+            return Err(error.context("the other displays stay on for now"));
         }
         self.start(id, false)
     }
@@ -759,6 +814,7 @@ fn hold(target: String, only: bool, main: u32) -> Active {
         helper: None,
         dark: Vec::new(),
         ended: 0,
+        main_repairs: 0,
         users: vec![only],
         _watch: watch(target),
     };
@@ -1010,6 +1066,7 @@ mod tests {
             helper: None,
             dark: Vec::new(),
             ended: 0,
+            main_repairs: 0,
             users: users.to_vec(),
             _watch: mpsc::channel().0,
         }
@@ -1026,6 +1083,31 @@ mod tests {
         let showing = active.classify(&[2, 3], &[2, 3], |id| id == 2);
         assert_eq!(showing.mirrors, [2]);
         assert_eq!(showing.desktops, [3]);
+    }
+
+    #[test]
+    fn a_released_main_beside_a_new_mirror_never_needs_a_layout() {
+        let showing = Showing {
+            desktops: vec![],
+            mirrors: vec![9],
+        };
+        assert!(showing.black_only(true));
+        assert!(!showing.black_only(false));
+    }
+
+    #[test]
+    fn exhausting_extra_helpers_releases_the_layout_and_warns() {
+        let mut active = active(&[true]);
+        active.ended = REPLACEMENTS;
+        active.helper = Some(helper::script("echo done; exec cat", SETTLE).unwrap());
+        active.extra = Some((helper::script("echo done", SETTLE).unwrap(), vec![2]));
+        let until = Instant::now() + SETTLE;
+        while !active.note_ended() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(active.helper.is_none() && active.extra.is_none());
+        assert!(active.away.kept_on.load(Ordering::Acquire));
     }
 
     #[test]

@@ -31,7 +31,7 @@ impl Target for &mut Injector {
     }
 
     fn resizing(&self) -> bool {
-        self.resizing
+        self.resizing || self.rect.is_none()
     }
 
     fn mapping(&mut self) -> Option<Mapping> {

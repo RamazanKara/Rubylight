@@ -3,6 +3,7 @@
 mod primary;
 
 use primary::Primary;
+pub(crate) use primary::virtual_changed;
 pub use primary::{hold_main_display, part_from_display};
 
 use crate::display::{Monitor, Snapshot, Topology};

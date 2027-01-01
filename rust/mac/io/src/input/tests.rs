@@ -301,6 +301,78 @@ fn first_click_is_discarded_on_revocation_or_timeout() {
     }
 }
 
+#[test]
+fn first_click_keeps_desktop_order_and_relative_clicks_never_wait() {
+    let _guard = lock_tests();
+    let sink = MockSink::new((1., 1.));
+    let mut injector = make_injector("display-1", "", sink.clone(), dual_displays, Duration::ZERO);
+    let (release, paused) = std::sync::mpsc::channel();
+    injector.hold_positions(true);
+    injector.display_queue.exec_async(move || {
+        let _ = paused.recv_timeout(Duration::from_secs(3));
+    });
+    injector.hold_positions(false);
+    let press = Event::MouseButton {
+        button: 2,
+        down: true,
+    };
+    let up = Event::MouseButton {
+        button: 2,
+        down: false,
+    };
+    let movement = Event::Relative { x: 1, y: 1 };
+    assert!(
+        injector
+            .apply_all(&[movement.clone(), press.clone(), up.clone()])
+            .is_empty()
+    );
+    assert!(
+        sink.take_events()
+            .iter()
+            .any(|e| matches!(e, PostedEvent::MouseButton { down: true, .. }))
+    );
+    let aim = Event::Absolute {
+        x: 3,
+        y: 2,
+        width: 10,
+        height: 10,
+    };
+    let scroll = Event::Scroll {
+        amount: 120,
+        horizontal: false,
+    };
+    let sequence = [
+        aim,
+        press,
+        up,
+        scroll,
+        key_event(0x41, true),
+        key_event(0x41, false),
+        movement,
+    ];
+    assert!(injector.apply_all(&sequence[..2]).is_empty());
+    assert!(injector.apply_all(&sequence[2..]).is_empty());
+    assert!(sink.take_events().is_empty());
+    release.send(()).unwrap();
+    wait_for_lookup(&mut injector);
+    let events = sink.take_events();
+    assert!(
+        matches!(events.first(), Some(PostedEvent::MouseMove { .. })),
+        "{events:?}"
+    );
+    assert!(
+        matches!(
+            events.get(1),
+            Some(PostedEvent::MouseButton { down: true, .. })
+        ),
+        "{events:?}"
+    );
+    assert!(
+        matches!(events.last(), Some(PostedEvent::MouseMove { .. })),
+        "{events:?}"
+    );
+}
+
 fn make_injector(
     output: &str,
     config_text: &str,

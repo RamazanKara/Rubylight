@@ -1757,6 +1757,49 @@ async fn workstation_windows_policy_rejects_claimed_isolation_before_registratio
 }
 
 #[tokio::test]
+async fn switch_presentation_without_a_catalog_at_discovery_keeps_the_controller() {
+    let s = Setup::with(VIEW_BIT);
+    register_stub_with(&s, true, false);
+    grant_owner_control(&s);
+    // Nightjar discovers the PC before starting Work. Saved workspaces require an
+    // active controller, whereas desktop capture is a property of the worker.
+    let caps = api(&s.f, &s.connection, "GET", "/capabilities").await;
+    let capabilities: Capabilities = serde_json::from_slice(&caps.body).unwrap();
+    let offers = |name| capabilities.features.iter().any(|k| k == name);
+    assert!(offers(feature::WORKSTATION_CONTROL));
+    assert!(!offers(feature::WORKSTATION_WORKSPACES));
+    let mut previous = start_ticket(&s).await;
+    assert_eq!(previous.scope, "apps");
+    for (id, target) in (2..).zip(["desktop", "apps", "desktop", "apps"]) {
+        let status = status_json(&s, &s.connection).await;
+        assert_eq!(status["capabilities"]["desktop_presentation"], true);
+        let reply = post_json(
+            &s,
+            &s.connection,
+            wire::SESSION_PATH,
+            session_body(
+                &previous.attachment_token,
+                id,
+                previous.generation,
+                status["revision"].as_u64().unwrap(),
+                json!({"action":"switch_presentation","target":target}),
+            ),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        let next: wire::AttachmentTicket =
+            serde_json::from_value(reply.json()["ticket"].clone()).unwrap();
+        assert_eq!(next.scope, target);
+        assert_eq!(next.attachment_token, previous.attachment_token);
+        assert_eq!(next.generation, previous.generation);
+        assert_eq!(next.work_port, previous.work_port);
+        assert!(next.resume_binding.is_some());
+        assert_ne!(next.resume_binding, previous.resume_binding);
+        previous = next;
+    }
+}
+
+#[tokio::test]
 async fn switch_presentation_enforces_capability_viewer_consent_and_atomic_disconnect() {
     use butterpollo_webrtc::test_support::Ws;
     butterpollo_webrtc::sdp::testing::install_crypto();

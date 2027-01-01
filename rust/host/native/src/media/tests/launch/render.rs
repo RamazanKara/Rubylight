@@ -124,7 +124,7 @@ async fn render(revoke: bool) {
         let hub = listener.service.hub.as_ref().unwrap();
         let link = hub
             .routes
-            .lock()
+            .read()
             .unwrap()
             .peers
             .values()
@@ -165,7 +165,7 @@ async fn render(revoke: bool) {
             .as_ref()
             .unwrap()
             .routes
-            .lock()
+            .read()
             .unwrap();
         routes.peers.values().any(|weak| {
             weak.upgrade()

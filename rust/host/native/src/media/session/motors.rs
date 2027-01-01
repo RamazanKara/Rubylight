@@ -1,5 +1,5 @@
 //! Feedback from the same pad worker as GameStream. A motor zero on
-//! reliable control and a datagram share the same serial number space.
+//! reliable control shares its sequence with levels only.
 use super::Link;
 use rubylight_native::wire::{
     datagram::{self as dg, Haptics, Levels, PartHead, haptic, kind},
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 struct Motor {
     generation: u16,
-    counter: u16,
+    counters: [u16; 3],
     levels: Levels,
     repeat: Option<Instant>,
 }
@@ -89,14 +89,18 @@ impl Motors {
     }
 }
 impl Motor {
+    fn next(&mut self, kind: u8) -> u16 {
+        let n = &mut self.counters[usize::from(kind - 1)];
+        *n = n.wrapping_add(1);
+        *n
+    }
     fn stop(&mut self, link: &Link, controller: u8) {
         self.levels = Levels::default();
         self.repeat = None;
-        self.counter = self.counter.wrapping_add(1);
         link.notify(Urgent::MotorZero {
             controller,
             generation: self.generation,
-            counter: self.counter,
+            counter: self.next(haptic::LEVELS),
         });
     }
     fn levels(&mut self, link: &Link, controller: u8, out: &mut Vec<u8>, now: Instant) {
@@ -104,7 +108,6 @@ impl Motor {
         self.send(link, controller, haptic::LEVELS, &self.levels.encode(), out);
     }
     fn send(&mut self, link: &Link, controller: u8, what: u8, bytes: &[u8], out: &mut Vec<u8>) {
-        self.counter = self.counter.wrapping_add(1);
         out.clear();
         out.resize(dg::HEADER_BYTES, 0);
         out.extend_from_slice(
@@ -118,7 +121,7 @@ impl Motor {
             controller,
             what,
             generation: self.generation,
-            counter: self.counter,
+            counter: self.next(what),
             bytes,
         };
         if h.encode_into(out) {

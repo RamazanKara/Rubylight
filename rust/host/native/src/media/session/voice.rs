@@ -43,26 +43,36 @@ impl Microphone for Link {
         let service = self.host.upgrade()?;
         let active = self.current()?;
         let s = active.session()?;
-        let state = active.state.lock().unwrap();
-        let mic = state.answer.tracks.microphone?;
-        if state.ending
-            || !state.on(self)
+        let route = active.input_route.lock().unwrap().clone();
+        let key = (u32::from(track) << 16) | u32::from(epoch);
+        if key == 0
+            || self.voice_track.load(std::sync::atomic::Ordering::Acquire) != key
+            || !std::ptr::eq(route.link.as_ptr(), self)
             || s.stopping()
             || !self.live()
-            || (mic.id, mic.epoch) != (track, epoch)
-            || service.h.moves.owner_revision() != state.answer.attachment.owner_revision
-            || active.screen.get().is_none_or(|screen| screen.locked())
+            || service.h.moves.owner_revision() != route.attachment.owner_revision
+            || active.screen.get().is_none_or(|screen| screen.private())
         {
             return None;
         }
-        drop(state);
         let rights = self.rights();
         if rights == 0
             || s.launch.mic_only() && rights & butterpollo_session::state::LAUNCH_APPS == 0
         {
             return None;
         }
-        crate::launch::check_microphone(&service.h, &s.launch).ok()?;
-        Some(s)
+        let version = service
+            .h
+            .config_version
+            .load(std::sync::atomic::Ordering::Acquire);
+        let mut policy = active.mic_policy.lock().unwrap();
+        if let Some((old, permitted)) = *policy
+            && version == old
+        {
+            return permitted.then_some(s);
+        }
+        let permitted = crate::launch::check_microphone(&service.h, &s.launch).is_ok();
+        *policy = Some((version, permitted));
+        permitted.then_some(s)
     }
 }

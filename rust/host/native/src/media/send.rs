@@ -469,6 +469,25 @@ impl Output {
 
 #[cfg(test)]
 impl Output {
+    pub(super) fn with_picture_turn(&self, check: impl FnOnce()) {
+        // A sender stalled in a picture syscall may hold the turn indefinitely.
+        std::thread::scope(|scope| {
+            let (ready, wait) = std::sync::mpsc::channel();
+            let (finish, done) = std::sync::mpsc::channel();
+            let worker = scope.spawn(move || {
+                let _turn = self.order.lock().unwrap();
+                ready.send(()).unwrap();
+                done.recv_timeout(Duration::from_secs(2)).is_ok()
+            });
+            wait.recv().unwrap();
+            check();
+            let _ = finish.send(());
+            assert!(
+                worker.join().unwrap(),
+                "control worker waited for a picture"
+            );
+        });
+    }
     #[cfg(target_os = "linux")]
     pub(super) fn high_guess(&self) {
         self.order.lock().unwrap().files.high = true;

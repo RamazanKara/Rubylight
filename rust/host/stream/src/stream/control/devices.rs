@@ -8,18 +8,25 @@ type Switches = std::sync::mpsc::SyncSender<(Arc<Session>, u8)>;
 
 #[derive(Default)]
 pub(super) struct Peers {
-    peers: Vec<ControlPeer>,
+    peers: Vec<(ControlPeer, Arc<dyn native::Sink>)>,
     snapshot: Vec<Arc<dyn native::Sink>>,
 }
 
 impl Peers {
     pub fn clear(&mut self, h: &Shared) {
-        for mut peer in self.peers.drain(..) {
-            dispatch::release_input(h, &mut peer, true);
+        self.remove_from(h, 0);
+    }
+    fn remove_from(&mut self, h: &Shared, start: usize) {
+        for (mut peer, sink) in self.peers.drain(start..) {
+            sink.stop_input();
+            crate::dsu::forget(&peer.id);
+            if !peer.input_released {
+                dispatch::release_input(h, &mut peer, true);
+            }
         }
     }
     pub fn contains(&self, id: &str) -> bool {
-        self.peers.iter().any(|p| p.id == id)
+        self.peers.iter().any(|(p, _)| p.id == id)
     }
     pub fn is_empty(&self) -> bool {
         self.peers.is_empty()
@@ -27,7 +34,7 @@ impl Peers {
     pub fn due(&self, at: Instant) -> Instant {
         self.peers
             .iter()
-            .flat_map(|p| {
+            .flat_map(|(p, _)| {
                 [
                     p.injector.as_ref().and_then(Injector::next_due),
                     p.pads_wait.retry_at(),
@@ -44,6 +51,7 @@ impl Peers {
         m: &Media,
         menus: &mut crate::couch_menu::Workers,
         switches: &Switches,
+        refresh: bool,
     ) {
         // Never hold the media table across permission checks, sending or injection.
         self.snapshot
@@ -53,7 +61,7 @@ impl Peers {
             let Some(s) = sink.input_session().filter(|s| !s.stopping()) else {
                 continue;
             };
-            if let Some(i) = self.peers[n..].iter().position(|p| {
+            if let Some(i) = self.peers[n..].iter().position(|(p, _)| {
                 p.session
                     .as_ref()
                     .is_some_and(|session| Arc::ptr_eq(session, &s))
@@ -68,10 +76,11 @@ impl Peers {
                     &m.control_seqs,
                 );
                 peer.inputs.reserve(128);
-                self.peers.insert(n, peer);
+                self.peers.insert(n, (peer, sink.clone()));
             }
-            let p = &mut self.peers[n];
+            let p = &mut self.peers[n].0;
             n += 1;
+            dispatch::follow_guest_access(h, p);
             if let Some(kind) = h.device_guests.take_release(&s) {
                 dispatch::apply_guest_release(p, kind);
             }
@@ -82,14 +91,11 @@ impl Peers {
                 menus,
                 switches,
                 wake: &m.control_wake,
+                refresh,
             };
             sink.input(&mut desk);
         }
-        for mut p in self.peers.drain(n..) {
-            if !p.input_released {
-                dispatch::release_input(h, &mut p, true);
-            }
-        }
+        self.remove_from(h, n);
     }
 }
 
@@ -102,6 +108,7 @@ pub struct InputDesk<'a> {
     menus: &'a mut crate::couch_menu::Workers,
     switches: &'a Switches,
     wake: &'a Arc<UdpSocket>,
+    refresh: bool,
 }
 
 impl InputDesk<'_> {
@@ -148,6 +155,18 @@ impl InputDesk<'_> {
             );
         }
         super::cursor::native_updates(self.wake, self.p, self.s, emit);
+    }
+
+    pub fn desktop_due(&self) -> bool {
+        self.refresh
+            || self
+                .s
+                .client_cursor
+                .next_due()
+                .is_some_and(|at| at <= Instant::now())
+    }
+    pub fn pause_clipboard(&mut self) {
+        self.p.clipboard_sync.pause();
     }
 
     pub fn clipboard(&mut self, rights: u32, packet: Option<&[u8]>, mut emit: impl FnMut(Vec<u8>)) {
@@ -241,6 +260,8 @@ impl InputDesk<'_> {
         if let Some(i) = &mut p.injector {
             let _ = if super::haptics::game_suspended(self.h, self.s) {
                 i.flush_suspended()
+            } else if self.refresh {
+                i.refresh()
             } else {
                 i.flush_virtual_left_release().and_then(|()| i.due())
             };
@@ -262,7 +283,79 @@ impl Media {
                 h.reconnect_fixture()
                     .is_some_and(|f| f.record_inputs.load(Ordering::Acquire))
             );
-            peers.poll(h, self, &mut menus, &switches)
+            peers.poll(h, self, &mut menus, &switches, true)
         }
     }
+}
+
+#[test]
+fn native_input_permission_changes_after_controller_setup() {
+    use crate::stream::reconnect_harness::Fixture as Seen;
+    let f = crate::state::test_support::Fixture::new();
+    let seen = Arc::new(Seen {
+        record_inputs: AtomicBool::new(true),
+        ..Default::default()
+    });
+    f.host.set_reconnect_fixture(seen.clone());
+    let session = f.session(f.client(u32::MAX), Role::Stream);
+    let media = Media::loopback().unwrap();
+    let mut peer = ControlPeer::new(
+        &f.host,
+        &session.launch,
+        PeerID(0),
+        Some(session.clone()),
+        &media.control_seqs,
+    );
+    let (switches, _) = std::sync::mpsc::sync_channel(1);
+    let mut desk = InputDesk {
+        h: &f.host,
+        s: &session,
+        p: &mut peer,
+        menus: &mut Default::default(),
+        switches: &switches,
+        wake: &media.control_wake,
+        refresh: true,
+    };
+    let now = Instant::now();
+    desk.p.pads_wait.failed(now);
+    let pad = Input::Controller {
+        id: 0,
+        active: 1,
+        buttons: 1,
+        left_trigger: 0,
+        right_trigger: 0,
+        sticks: [1; 4],
+    };
+    assert!(desk.submit(pad, u32::MAX, false));
+    assert!(desk.finish(None, || Some(u32::MAX)));
+    assert_eq!(desk.p.pads_wait.held.len(), 1);
+    let held = desk
+        .p
+        .pads_wait
+        .retry(now + Duration::from_secs(60), || Ok(()))
+        .unwrap();
+    desk.p.inputs.extend(held);
+    assert!(desk.submit(
+        Input::MouseButton {
+            button: 1,
+            down: true
+        },
+        u32::MAX,
+        false
+    ));
+    assert!(desk.finish(None, || Some(0)));
+    assert!(seen.forwarded_inputs.lock().unwrap().is_empty());
+    assert!(desk.submit(
+        Input::MouseButton {
+            button: 1,
+            down: true
+        },
+        u32::MAX,
+        false
+    ));
+    assert!(!desk.finish(None, || None));
+    desk.release();
+    assert!(seen.forwarded_inputs.lock().unwrap().is_empty());
+    assert!(desk.p.inputs.is_empty() && desk.p.pads_wait.held.is_empty());
+    assert_eq!(seen.input_releases.load(Ordering::Acquire), 1);
 }

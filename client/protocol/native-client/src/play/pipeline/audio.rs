@@ -57,7 +57,8 @@ pub(super) fn receive(
             };
             let mut play = play;
             match received {
-                Ok(d) if d.size == 0 => break,
+                // Recheck stopping, attachment and controller generations without resetting sound.
+                Ok(d) if d.size == 0 => continue,
                 Ok(mut d) if now.saturating_sub(d.at) <= 50_000 => {
                     let opened = sockets
                         .receive

@@ -42,7 +42,7 @@ impl std::fmt::Debug for Rest {
 }
 
 impl Packets for Rest {
-    fn receive(&self, from: SocketAddr, packet: Packet, bytes: &[u8]) {
+    fn receive(&self, from: SocketAddr, packet: Packet, bytes: &mut [u8]) {
         if from != self.host
             || packet != Packet::Ours
             || !(datagram::MIN_DATAGRAM..=FIRST_DATAGRAM).contains(&bytes.len())
@@ -115,6 +115,9 @@ impl Sockets {
     /// marker is local, so no peer can send one or receive one.
     pub(super) fn wake_readers(&self) {
         self.picture_wake.wake_for_stop();
+        self.wake_sound();
+    }
+    pub(super) fn wake_sound(&self) {
         let _ = self.sound_wake.try_send(Datagram {
             at: 0,
             size: 0,

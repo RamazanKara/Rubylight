@@ -23,7 +23,7 @@ use tokio::sync::mpsc;
 #[derive(Debug)]
 struct Hook(mpsc::Sender<(SocketAddr, Vec<u8>)>);
 impl Packets for Hook {
-    fn receive(&self, from: SocketAddr, packet: Packet, bytes: &[u8]) {
+    fn receive(&self, from: SocketAddr, packet: Packet, bytes: &mut [u8]) {
         if packet == Packet::Ours {
             let _ = self.0.try_send((from, bytes.to_vec()));
         }

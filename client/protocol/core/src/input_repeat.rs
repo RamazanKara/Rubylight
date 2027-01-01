@@ -616,6 +616,9 @@ impl<P: Packets> SenderOf<P> {
     pub fn log_has_room(&self) -> bool {
         self.log.len() < LOG_ENTRIES
     }
+    pub(crate) fn spare_edges(&self) -> usize {
+        LOG_ENTRIES.saturating_sub(self.log.len())
+    }
 
     /// Whether something was added that no datagram has carried.
     pub fn fresh(&self) -> bool {

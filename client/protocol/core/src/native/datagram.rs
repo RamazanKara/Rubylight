@@ -489,8 +489,9 @@ pub struct Haptics<'a> {
     pub what: u8,
     /// The generation its arrival had.
     pub generation: u16,
-    /// Shared with [`super::record::Urgent::MotorZero`]. What isn't [`newer`] than the last is
-    /// dropped.
+    /// Advances separately per controller, generation and kind. Only [`haptic::LEVELS`]
+    /// shares its counter with [`super::record::Urgent::MotorZero`]. Drop a counter
+    /// unless it is [`newer`] than the last of its kind.
     pub counter: u16,
     pub bytes: &'a [u8],
 }

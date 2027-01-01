@@ -81,8 +81,7 @@ WINDOWS_ONLY_HOST_PREFIXES = (
     'tests/interop',
 )
 # Cross-crate files compiled directly by rust/setup/src/main.rs via #[path = "../../..."].
-# Because rust/setup does not declare a Cargo dependency on rust/windows/io, edits here must
-# explicitly pull rust/setup into host_dirs so dev.py catches standalone-compilation breaks.
+# Keep direct includes covered even when their features differ from Cargo dependencies.
 SETUP_PATH_INPUTS = (
     'rust/core/media-policy/src/encoder_gpu.rs',
     'rust/core/session/src/acl.rs',

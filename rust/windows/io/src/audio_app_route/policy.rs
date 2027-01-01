@@ -32,7 +32,7 @@ pub(super) struct FactoryVtbl {
         unsafe extern "system" fn(*mut c_void, u32, EDataFlow, ERole, *mut HSTRING) -> HRESULT,
     clear_all: usize,
 }
-/// The factory's interface from Windows 10 21H2 (build 21390) on.
+/// The factory's newer interface ID. Probe both IDs instead of checking the OS version.
 #[repr(transparent)]
 #[derive(Clone)]
 struct Factory(IInspectable);
@@ -42,7 +42,7 @@ unsafe impl Interface for Factory {
     type Vtable = FactoryVtbl;
     const IID: GUID = GUID::from_u128(0xab3d4648_e242_459f_b02f_541c70306324);
 }
-/// The same interface under its IID before 21H2.
+/// The same interface under its earlier ID.
 #[repr(transparent)]
 #[derive(Clone)]
 struct EarlierFactory(IInspectable);
@@ -73,6 +73,49 @@ pub(super) fn refusal(
 
 /// The calls the routing needs, so the journal logic runs against a fake.
 pub(super) trait Apps {
+    fn owner(&self) -> Option<String> {
+        crate::process::user_sid()
+    }
+    fn executable_missing(&self, exe: &str) -> bool {
+        // Access denied or a temporarily missing drive is not evidence that
+        // the program was removed. Never probe a network share from a journal.
+        let path = Path::new(exe);
+        matches!(path.components().next(), Some(std::path::Component::Prefix(prefix))
+            if matches!(prefix.kind(), std::path::Prefix::Disk(_)))
+            && matches!(path.try_exists(), Ok(false))
+            && path.ancestors().last().is_some_and(Path::exists)
+    }
+
+    fn package_registered(&self, owner: &str, family: &str) -> Result<bool> {
+        use windows::Management::Deployment::PackageManager;
+        let packages = PackageManager::new()?.FindPackagesByUserSecurityIdPackageFamilyName(
+            &HSTRING::from(owner),
+            &HSTRING::from(family),
+        )?;
+        Ok(packages.First()?.HasCurrent()?)
+    }
+
+    fn uninstalled(&self, exe: &str, owner: &str) -> bool {
+        // A Store update removes the old executable but keeps the family's
+        // per-user audio choice. Only a successful empty lookup rules it out.
+        self.executable_missing(exe)
+            && packaged(exe).is_none_or(|(family, _)| {
+                matches!(self.package_registered(owner, &family), Ok(false))
+            })
+    }
+
+    /// Pin the PID during recovery. Another user on the PC may have opened
+    /// the same program while the original owner was signed out.
+    fn voice_process(
+        &self,
+        pid: u32,
+        exe: &str,
+        owner: &str,
+    ) -> Option<crate::process::AudioProcess> {
+        let (process, path) = super::voice::program(pid, owner)?;
+        same_program(&path, exe).then_some(process)
+    }
+
     /// The process's own playback device for `role`: "" when it follows
     /// the default.
     fn get(&self, pid: u32, role: ERole) -> Result<String>;
@@ -163,7 +206,7 @@ impl Starts for WindowsStarts {
     }
 }
 
-fn file_name(path: &str) -> &str {
+pub(super) fn file_name(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 /// A Store game's package family (`Name_PublisherId` from
@@ -188,19 +231,69 @@ pub(super) struct App {
     pub(super) exe: String,
     /// Its own device for each of [`super::ROLES`] before the stream: "" for none.
     pub(super) before: [String; 2],
+    /// Present only on voice routes. Game routes never own communications.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) voice: Option<Voice>,
+
     pub(super) applied: String,
     /// Previous virtual sink applied by this host while switching `applied` to a
     /// new sink, so rollback or crash recovery still restores roles on the old sink.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) previous_applied: Option<String>,
 }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Voice {
+    pub(super) owner: String,
+    pub(super) communications: String,
+    pub(super) change: [bool; 3],
+}
+
+/// Windows endpoint IDs are opaque. Require the complete playback device
+/// interface, never a bare endpoint, a recording device or Windows Default.
+fn playback(device: &str) -> bool {
+    use super::{MMDEVAPI, RENDER_INTERFACE};
+    let Some((prefix, rest)) = device.split_at_checked(MMDEVAPI.len()) else {
+        return false;
+    };
+    let Some(end) = rest.len().checked_sub(RENDER_INTERFACE.len()) else {
+        return false;
+    };
+    let Some((id, suffix)) = rest.split_at_checked(end) else {
+        return false;
+    };
+    prefix.eq_ignore_ascii_case(MMDEVAPI)
+        && suffix.eq_ignore_ascii_case(RENDER_INTERFACE)
+        && !id.trim().is_empty()
+        && !id.contains(['#', '\0', '\\', '/'])
+}
+
 impl App {
+    fn valid(&self) -> bool {
+        let saved = |device: &str| device.is_empty() || playback(device);
+        Path::new(&self.exe).is_absolute()
+            && !self.exe.contains('\0')
+            && playback(&self.applied)
+            && self.previous_applied.as_deref().is_none_or(playback)
+            && self.before.iter().all(|d| saved(d))
+            && self
+                .voice
+                .as_ref()
+                .is_none_or(|v| !v.owner.trim().is_empty() && saved(&v.communications))
+    }
+
     pub(super) fn matches_applied(&self, device: &str) -> bool {
-        device.eq_ignore_ascii_case(&self.applied)
-            || self
-                .previous_applied
-                .as_deref()
-                .is_some_and(|prev| device.eq_ignore_ascii_case(prev))
+        playback(device)
+            && (device.eq_ignore_ascii_case(&self.applied)
+                || self
+                    .previous_applied
+                    .as_deref()
+                    .is_some_and(|prev| device.eq_ignore_ascii_case(prev)))
+    }
+
+    pub(super) fn for_user(&self, owner: Option<&str>) -> bool {
+        self.voice
+            .as_ref()
+            .is_none_or(|voice| Some(voice.owner.as_str()) == owner)
     }
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -224,23 +317,22 @@ fn unreadable(directory: &Path) -> PathBuf {
 pub(super) fn load(directory: &Path) -> Result<Journal> {
     let file = path(directory);
     match std::fs::read(&file) {
-        Ok(bytes) => match serde_json::from_slice(&bytes) {
-            Ok(journal) => Ok(journal),
-            // Never in the way of the next stream: moved aside, and the games
-            // it lists are named for a reset by hand.
-            Err(error) => {
+        Ok(bytes) => match serde_json::from_slice::<Journal>(&bytes) {
+            Ok(journal) if journal.apps.iter().all(App::valid) => Ok(journal),
+            // Keep the entire record for manual recovery. A deserialization
+            // error can quote private values, so never log its contents.
+            _ => {
                 let aside = unreadable(directory);
                 std::fs::rename(&file, &aside).with_context(|| {
                     format!(
-                        "the record of the games' audio devices, {}, can't be read ({error}) or moved aside",
+                        "the app audio record, {}, can't be read or moved aside",
                         file.display()
                     )
                 })?;
                 JOURNAL_GENERATION.fetch_add(1, Ordering::Release);
                 tracing::warn!(
-                    error = %error,
                     kept = %aside.display(),
-                    "the record of the games' audio devices can't be read: the games it lists may still play on the virtual playback device; reset them in Settings > System > Sound > Volume mixer"
+                    "the app audio record is invalid. Reset affected apps in Settings > System > Sound > Volume mixer"
                 );
                 Ok(Journal::default())
             }
@@ -250,6 +342,11 @@ pub(super) fn load(directory: &Path) -> Result<Journal> {
     }
 }
 pub(super) fn save(directory: &Path, journal: &Journal) -> Result<()> {
+    // Never apply something that a later recovery would have to reject.
+    anyhow::ensure!(
+        journal.apps.iter().all(App::valid),
+        "invalid app audio device record"
+    );
     butterpollo_session::state::write_json(&path(directory), journal)?;
     JOURNAL_GENERATION.fetch_add(1, Ordering::Release);
     Ok(())

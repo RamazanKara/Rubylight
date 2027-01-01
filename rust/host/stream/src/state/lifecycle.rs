@@ -347,6 +347,14 @@ impl Host {
         );
         drop(displays);
         crate::remote_display::disconnect(self, None);
+        // Windows may stop the audio service as soon as WM_ENDSESSION returns.
+        // Give back the speakers after waking the monitors, before waiting for
+        // scale changes or a game which may ignore its close request.
+        #[cfg(windows)]
+        {
+            let audio = self.app_audio.lock().unwrap().take();
+            drop(audio);
+        }
         // Also what a stream that just ended still does: Windows would keep the scales as they are.
         #[cfg(windows)]
         butterpollo_win_display::display_recovery::join_pending_restore();
@@ -434,10 +442,10 @@ impl Host {
         let held_for_app = hold && app.is_some();
         let on_desktop = app.as_ref().is_some_and(|app| app.is_desktop());
         drop(app);
-        let idle = {
+        let (idle, active) = {
             let audio = self.app_audio.lock().unwrap();
             let mut idle_since = self.app_audio_idle_since.lock().unwrap();
-            match audio.as_ref() {
+            let idle = match audio.as_ref() {
                 Some(route) if Arc::strong_count(route) == 1 => {
                     let started = match idle_since.as_ref() {
                         Some((prev, since))
@@ -458,18 +466,24 @@ impl Host {
                     *idle_since = None;
                     None
                 }
-            }
+            };
+            (idle, audio.is_some())
         };
         let mut sound = self.desktop_sound.lock().unwrap();
         // A watch's thread is joined as it drops: outside the lock.
         let Some((idle_route, idle)) = idle else {
             let ended = std::mem::take(&mut *sound);
+            if active {
+                sound.slept = ended.slept;
+            }
             drop(sound);
             drop(ended);
             return;
         };
-        if held_for_app && sound.person(&*self.lost_connections.pc()) {
-            tracing::info!("somebody uses the PC; it gets its own speakers back");
+        if held_for_app
+            && let Some(reason) = sound.release_reason(&*self.lost_connections.pc(), now)
+        {
+            tracing::info!(reason, "the PC gets its own speakers back");
         } else {
             let held = held_for_app && (!on_desktop || sound.holds(now, idle, revert_delay));
             if held || idle < revert_delay {
@@ -537,12 +551,12 @@ impl Host {
                     if Arc::strong_count(route) == 1
                         && std::ptr::eq(idle.as_ptr(), Arc::as_ptr(route)) =>
                 {
-                    Some((route.sink.clone(), *since))
+                    Some((route.sink.clone(), *since, idle.clone()))
                 }
                 _ => None,
             }
         };
-        let Some((sink, since)) = left else {
+        let Some((sink, since, _idle)) = left else {
             return;
         };
         if !self.desktop_sound.lock().unwrap().due(now) {
@@ -553,6 +567,14 @@ impl Host {
             tracing::debug!(error = %format!("{error:#}"), "could not read what plays on the virtual speakers");
             vec![]
         });
+        #[cfg(windows)]
+        let players = {
+            let mut players = players;
+            if let Some(route) = _idle.upgrade() {
+                route.exclude_voice(&mut players);
+            }
+            players
+        };
         self.desktop_sound.lock().unwrap().note(
             now,
             now.saturating_duration_since(since),
@@ -1819,7 +1841,12 @@ mod drop_outside_lock_tests {
             .unwrap()
             .insert("client-1".into(), (display, None));
         assert!(f.host.has_displays_to_release());
+        *f.host.app_audio.lock().unwrap() = Some(Arc::new(
+            butterpollo_win_io::audio_route::Route::detached(&f.host.directory),
+        ));
         f.host.release_displays_for_shutdown();
+        #[cfg(windows)]
+        assert!(f.host.app_audio.lock().unwrap().is_none());
         assert!(!f.host.has_displays_to_release());
         assert!(f.host.app_display.lock().unwrap().is_empty());
     }

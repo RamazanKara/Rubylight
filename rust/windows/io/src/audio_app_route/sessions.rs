@@ -138,16 +138,47 @@ pub fn players_on(sink: &str) -> Result<Vec<Player>> {
 
 /// Active playback sessions: process ID and endpoint ID.
 pub(super) fn active_sessions() -> Result<Vec<(u32, String)>> {
-    sessions(true)
+    sessions(|control, id| {
+        // SAFETY: the enumerator holds the session throughout this call.
+        unsafe {
+            (control.GetState().ok()? == AudioSessionStateActive)
+                .then(|| (control.GetProcessId().unwrap_or(0), id.to_owned()))
+        }
+    })
+}
+
+fn voice_candidate(state: AudioSessionState, id: &str, sink: &str) -> bool {
+    state == AudioSessionStateActive
+        || (state == AudioSessionStateInactive && id.eq_ignore_ascii_case(sink))
+}
+
+/// A new session can be open before its first buffer plays. Route it at
+/// that point, but only report a failed move for a session still active.
+pub(super) fn voice_sessions(sink: &str) -> Result<Vec<(u32, String, bool)>> {
+    sessions(|control, id| {
+        // SAFETY: the enumerator holds the session throughout this call.
+        unsafe {
+            let state = control.GetState().ok()?;
+            voice_candidate(state, id, sink).then(|| {
+                (
+                    control.GetProcessId().unwrap_or(0),
+                    id.to_owned(),
+                    state == AudioSessionStateActive,
+                )
+            })
+        }
+    })
 }
 /// The processes with a playback session, active or not: those that opened
 /// their sound.
 pub(super) fn sound_pids() -> Result<Vec<u32>> {
-    Ok(sessions(false)?.into_iter().map(|(pid, _)| pid).collect())
+    // SAFETY: the enumerator holds the session throughout this call.
+    sessions(|control, _| Some(unsafe { control.GetProcessId() }.unwrap_or(0)))
 }
-/// Playback sessions (only active ones when `active`): process ID and
-/// endpoint ID.
-fn sessions(active: bool) -> Result<Vec<(u32, String)>> {
+/// Inspect playback sessions while their device and enumerator are alive.
+fn sessions<T>(
+    mut inspect: impl FnMut(&IAudioSessionControl2, &str) -> Option<T>,
+) -> Result<Vec<T>> {
     let _com = crate::os_helpers::ComGuard::new()?;
     // SAFETY: COM is initialised by `_com`; every interface used is live and owned here.
     unsafe {
@@ -180,15 +211,27 @@ fn sessions(active: bool) -> Result<Vec<(u32, String)>> {
                 let Ok(control): Result<IAudioSessionControl2, _> = session.cast() else {
                     continue;
                 };
-                if !active
-                    || control
-                        .GetState()
-                        .is_ok_and(|state| state == AudioSessionStateActive)
-                {
-                    sessions.push((control.GetProcessId().unwrap_or(0), id.clone()));
+                if let Some(item) = inspect(&control, &id) {
+                    sessions.push(item);
                 }
             }
         }
         Ok(sessions)
     }
+}
+
+#[test]
+fn voice_chat_takes_an_opening_session_only_on_the_captured_device() {
+    assert!(voice_candidate(
+        AudioSessionStateInactive,
+        "Stream",
+        "stream"
+    ));
+    assert!(!voice_candidate(AudioSessionStateInactive, "pc", "stream"));
+    assert!(!voice_candidate(
+        AudioSessionStateExpired,
+        "stream",
+        "stream"
+    ));
+    assert!(voice_candidate(AudioSessionStateActive, "pc", "stream"));
 }

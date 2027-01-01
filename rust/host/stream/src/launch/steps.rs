@@ -1173,6 +1173,7 @@ pub fn retain_launch_app(
                 .as_ref()
                 .map(|route| route.route())
         {
+            h.audio_stream_started();
             let previous = h.app_audio.lock().unwrap().replace(route);
             drop(previous);
         }

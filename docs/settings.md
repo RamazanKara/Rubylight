@@ -155,6 +155,8 @@ Every setting in the console, with its key and the default an unset key uses, in
 | **Sound: Stream audio** | `stream_audio` | `true` | Send this PC's audio to the client device. Turn off for video-only remote monitor streams. |
 | Sound: Keep PC audio playing | `play_audio_on_pc` | `false` | Keep audio playing on this PC's speakers while streaming instead of muting them with virtual speakers. |
 | Sound: Audio source | `audio_capture_mode` | `system` (System audio) | Stream all PC sound, the launched game, or the frontmost app on each streamed display. |
+| Voice chat: Leave voice chat out | `voice_chat_exclusion` | `false` | Play the selected apps on the PC while the stream keeps game and desktop sound. Chat needs a separate playback device. |
+| Voice chat: Voice chat apps | `voice_chat_apps` | `["Discord.exe", "TeamSpeak.exe", "Mumble.exe"]` | These apps play on the PC only. Others appear here while they play sound. |
 | Audio devices: Audio output device | `audio_sink` | empty | Windows playback device to capture when PC audio stays active or no virtual speakers are used. System default follows Windows. |
 | Audio devices: Virtual audio device | `virtual_sink` | empty | Virtual speakers set as the Windows default during a stream so your PC stays silent. Automatic uses Steam Streaming Speakers. |
 | Audio devices: Capture without switching default | `audio_sink_capture_only` | `false` | Capture the chosen Audio output device without making it the Windows default. Only apps routed to that device will be heard. |

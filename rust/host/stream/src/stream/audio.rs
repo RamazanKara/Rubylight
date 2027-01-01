@@ -55,6 +55,7 @@ fn retain_app_audio(h: &Shared, s: &Session, route: &Arc<Route>) {
         if s.stopping() {
             return;
         }
+        h.audio_stream_started();
         retained.replace(route.clone())
     };
     drop(previous);
@@ -180,6 +181,19 @@ fn route_upkeep(
     }
 }
 
+#[cfg(windows)]
+fn warn_no_chat_app(warnings: &butterpollo_session::session::Warnings) {
+    warnings.set(
+        "voice_chat",
+        "Voice chat is in the stream. Choose a chat app in Sound & controls on the PC.",
+    );
+}
+
+#[cfg(windows)]
+fn warn_voice_chat(warnings: &butterpollo_session::session::Warnings) {
+    warnings.set("voice_chat", "Voice chat may still be heard. Use a separate playback device for chat and set the app’s output to Default.");
+}
+
 /// The audio route's upkeep, on its own thread: once a second and at once on
 /// an endpoint change. Each round asks the Windows audio service for the
 /// default devices, several COM calls; on the audio sender they held up the
@@ -198,6 +212,7 @@ impl RouteUpkeep {
         route: Arc<Route>,
         config: Config,
         warnings: Arc<butterpollo_session::session::Warnings>,
+        #[cfg(windows)] voice_apps: Option<Vec<String>>,
     ) -> Result<Self> {
         let sink = Arc::new(Mutex::new(route_upkeep(
             &route,
@@ -232,7 +247,27 @@ impl RouteUpkeep {
                     })
                     .ok();
                 let mut last_round = Instant::now();
+                #[cfg(windows)]
+                let mut voice = butterpollo_win_io::audio_app_route::voice::Routes::default();
                 loop {
+                    // The initial sink is ready too. Discover chat sessions here,
+                    // never on the sender or while holding the sink lock.
+                    #[cfg(windows)]
+                    if let Some(apps) = &voice_apps && !voice.unsupported() {
+                        let current = sink.lock().unwrap().clone();
+                        if apps.is_empty() {
+                            warn_no_chat_app(&warnings);
+                        } else if voice.update(&route, &current, apps).is_err() {
+                            if voice.unsupported() {
+                                // Warnings logs each condition once until it clears.
+                                warnings.set("voice_chat", "Windows cannot change the audio output for individual apps. Voice chat may still be heard in the stream.");
+                            } else {
+                                warn_voice_chat(&warnings);
+                            }
+                        } else {
+                            warnings.clear("voice_chat");
+                        }
+                    }
                     notify::park_until_round(last_round);
                     if stop.load(Ordering::Acquire) {
                         break;
@@ -246,6 +281,8 @@ impl RouteUpkeep {
                         changed.store(true, Ordering::Release);
                     }
                 }
+                #[cfg(windows)]
+                route.hold_voice(voice);
             }
         })?;
         Ok(Self {
@@ -629,6 +666,10 @@ impl Media {
                         Some(upkeep) => {
                             if !upkeep_dead_warned {
                                 upkeep_dead_warned = true;
+                                #[cfg(windows)]
+                                if super::config::voice_chat_apps(&config, &s.launch).is_some() {
+                                    warn_voice_chat(&s.launch.warnings);
+                                }
                                 tracing::warn!(
                                     "audio route upkeep thread ended; re-querying the capture sink on the audio thread"
                                 );
@@ -640,6 +681,8 @@ impl Media {
                                 route.clone(),
                                 config.clone(),
                                 s.launch.warnings.clone(),
+                                #[cfg(windows)]
+                                super::config::voice_chat_apps(&config, &s.launch),
                             )?)
                             .sink(),
                     };
@@ -994,6 +1037,14 @@ mod tests {
     use butterpollo_media_policy::audio::HostLoss;
     use std::collections::VecDeque;
     use std::time::{Duration, Instant};
+
+    #[cfg(windows)]
+    #[test]
+    fn voice_chat_empty_selection_points_to_the_console_tab() {
+        let warnings = butterpollo_session::session::Warnings::default();
+        super::warn_no_chat_app(&warnings);
+        assert!(warnings.snapshot()[0].message.contains("Sound & controls"));
+    }
 
     #[test]
     fn idle_hires_tap_skips_resampling_and_restarts_with_fresh_five_ms_blocks() {

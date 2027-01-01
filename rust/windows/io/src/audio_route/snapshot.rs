@@ -22,6 +22,21 @@ pub fn pre_stream_physical_endpoint(directory: &Path) -> Option<Endpoint> {
     select_physical_speaker(&available, &before).cloned()
 }
 
+pub(super) fn voice_output<'a>(
+    available: &'a [Endpoint],
+    before: &[Option<String>; 3],
+    sink: &str,
+) -> Option<&'a Endpoint> {
+    let output = before[2].as_ref().or(before[0].as_ref())?;
+    available.iter().find(|ep| {
+        !sink.is_empty()
+            && ep.id.eq_ignore_ascii_case(output)
+            && !ep.id.eq_ignore_ascii_case(sink)
+            && !ep.virtual_sink
+            && !host_owned(available, &ep.id)
+    })
+}
+
 pub(crate) fn select_physical_speaker<'a>(
     available: &'a [Endpoint],
     before: &[Option<String>; 3],
@@ -87,6 +102,7 @@ pub(crate) fn verify_active_sink(
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PreDisplayDefaults {
     pub playback: [Option<String>; 3],
+    pub(super) speakers: Vec<super::journal::replacement::Speaker>,
     pub capture: [Option<String>; 3],
 }
 
@@ -123,7 +139,16 @@ pub fn snapshot_before_display(directory: &Path) -> Option<PreDisplayDefaults> {
             })
             .unwrap_or_default()
     };
-    Some(PreDisplayDefaults { playback, capture })
+    let previous = pending
+        .as_ref()
+        .map(|j| j.replacement.speakers.as_slice())
+        .unwrap_or_default();
+    let speakers = super::journal::replacement::remember(&playback, &all, previous);
+    Some(PreDisplayDefaults {
+        playback,
+        capture,
+        speakers,
+    })
 }
 
 /// Prefer non-host defaults captured before display preparation over whatever
@@ -200,7 +225,7 @@ pub(super) fn snapshot_defaults(
     // puts the user's back: a stream must journal the user's device, not the
     // moved endpoint.
     let current = match install {
-        Some(SteamInstall::Installing { before, .. } | SteamInstall::Unrestored { before, .. }) => {
+        Some(SteamInstall::Installing { before, .. }) => {
             butterpollo_media_policy::audio_defaults::with_pending(current, Some(before), owned)
         }
         _ => current,

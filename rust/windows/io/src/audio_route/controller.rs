@@ -2,7 +2,7 @@
 //! PC. The host attaches controllers of its own over USB/IP, the virtual DualSense and forwarded
 //! ones, and those leave with the stream.
 
-use super::workstation::adapter::{parent, text};
+use super::workstation::adapter::{guid, parent, text};
 use std::time::{Duration, SystemTime};
 use windows::{
     Win32::Devices::{
@@ -10,8 +10,8 @@ use windows::{
             CM_Get_DevNode_PropertyW, CM_LOCATE_DEVNODE_NORMAL, CM_Locate_DevNodeW, CR_SUCCESS,
         },
         Properties::{
-            DEVPKEY_Device_InstanceId, DEVPKEY_Device_LastArrivalDate, DEVPROP_TYPE_FILETIME,
-            DEVPROPTYPE,
+            DEVPKEY_Device_ContainerId, DEVPKEY_Device_InstanceId, DEVPKEY_Device_LastArrivalDate,
+            DEVPROP_TYPE_FILETIME, DEVPROPTYPE,
         },
     },
     core::PCWSTR,
@@ -31,6 +31,21 @@ pub(super) fn plugged_in_before(endpoint: &str, moment: SystemTime) -> bool {
     line(endpoint).is_some_and(|line| line.plugged_in_before(moment))
 }
 
+/// Software-only drivers and USB/IP devices lack a physical bus ancestor.
+pub(super) fn physical(endpoint: &str) -> bool {
+    line(endpoint).is_some_and(|line| line.real_port())
+}
+
+/// A dedicated device container can survive a new endpoint ID. The
+/// computer itself groups unrelated onboard outputs and is ambiguous.
+pub(super) fn container(endpoint: &str) -> Option<String> {
+    let key = &DEVPKEY_Device_ContainerId;
+    let node = locate(Some(&format!(r"SWD\MMDEVAPI\{endpoint}")))?;
+    let id = guid(node, key)?;
+    (id != windows::core::GUID::zeroed() && id != guid(locate(None)?, key)?)
+        .then(|| format!("{id:?}"))
+}
+
 /// What a speaker hangs on, up to the computer.
 #[derive(Default)]
 struct Line {
@@ -41,17 +56,20 @@ struct Line {
 }
 
 impl Line {
-    fn plugged_in_before(&self, moment: SystemTime) -> bool {
+    fn real_port(&self) -> bool {
         // The USB controller of a real port is a device of the board. One that is only a driver,
         // such as usbip-win2's, hangs on the computer itself.
-        let real_port = self.devices.iter().any(|id| {
+        self.devices.iter().any(|id| {
             id.split_once('\\').is_some_and(|(bus, _)| {
                 ["PCI", "ACPI", "ACPI_HAL"]
                     .iter()
                     .any(|board| bus.eq_ignore_ascii_case(board))
             })
-        });
-        real_port
+        })
+    }
+
+    fn plugged_in_before(&self, moment: SystemTime) -> bool {
+        self.real_port()
             && self.arrivals.iter().max().is_some_and(|last| {
                 moment
                     .duration_since(*last)

@@ -7,6 +7,14 @@ use nightjar_engine::http::{
 use rubylight_native::server_config;
 use rustls::{RootCertStore, server::WebPkiClientVerifier};
 
+#[test]
+fn first_address_starts_without_registering_a_timer() {
+    // No timer driver here. Even a timer due immediately needs one.
+    let mut start = std::pin::pin!(wait_for_attempt(tokio::time::Instant::now()));
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(start.as_mut().poll(&mut cx).is_ready());
+}
+
 fn pair() -> (Endpoint, HostClient) {
     let (endpoint, pc, _) = pair_with(Arc::new(()));
     (endpoint, pc)

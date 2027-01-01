@@ -381,3 +381,82 @@ fn native_input_controllers_only_is_optional_and_round_trips() {
             .controllers_only
     );
 }
+
+fn touchpad(event: u8, pointer_id: u32) -> E {
+    E::Touchpad {
+        event,
+        buttons: 0,
+        pointer_id,
+        x: 0.5,
+        y: 0.5,
+        pressure: 0.,
+        rotation: 0,
+        width_mm: 100,
+        height_mm: 100,
+        contact_major: 0.,
+        contact_minor: 0.,
+    }
+}
+
+#[test]
+fn native_input_deliberate_down_recovers_without_mouse() {
+    let pen = E::Pen {
+        event: 1,
+        tool: 1,
+        buttons: 0,
+        x: 0.5,
+        y: 0.5,
+        pressure_or_distance: 1.,
+        contact_major: 0.,
+        contact_minor: 0.,
+        rotation: 0,
+        tilt: 0,
+        roll: 0,
+    };
+    for event in [&script(true)[0], &script(true)[4], &pen, &touchpad(1, 1)] {
+        let mut sender = Sender::new(1, 1);
+        let mut rx = InputReceiver::default();
+        let mut pc = Capture::default();
+        let mut devices = Devices::default();
+        let mut bytes = vec![];
+        assert!(sender.log.write(0, &mut bytes));
+        take(&mut rx, &mut devices, &mut pc, &bytes);
+        let (round, number) = rx.applied();
+        sender.log.confirmed(1, round, number, &mut sender.text);
+        sender.lost(rx.unfocus().unwrap());
+        sender.event(event, Delivery::Reliable);
+        bytes.clear();
+        assert!(sender.log.write(2, &mut bytes));
+        take(&mut rx, &mut devices, &mut pc, &bytes);
+        assert!(matches!(
+            pc.events.as_slice(),
+            [Input::Keyboard { .. }
+                | Input::Pen { .. }
+                | Input::Touch { .. }
+                | Input::Touchpad { .. }]
+        ));
+    }
+}
+
+#[test]
+fn native_input_partial_and_last_touchpad_lifts() {
+    use rubylight_native::wire::input::action;
+    let mut sender = Sender::new(1, 1);
+    let mut rx = InputReceiver::default();
+    let mut pc = Capture::default();
+    let mut devices = Devices::default();
+    for (n, (event, id)) in [(1, 0), (1, 1), (2, 0), (2, 1)].into_iter().enumerate() {
+        sender.event(&touchpad(event, id), Delivery::Reliable);
+        let mut bytes = vec![];
+        assert!(sender.log.write(n as u64, &mut bytes));
+        take(&mut rx, &mut devices, &mut pc, &bytes);
+        let (round, number) = rx.applied();
+        sender
+            .log
+            .confirmed(n as u64, round, number, &mut sender.text);
+        if event == action::UP {
+            assert!(pc.events.iter().any(|e| matches!(e,Input::Touchpad{contacts,contacts_len,..} if contacts[..*contacts_len as usize].iter().any(|c| c.event==action::UP && c.id==id))));
+        }
+        pc.events.clear();
+    }
+}

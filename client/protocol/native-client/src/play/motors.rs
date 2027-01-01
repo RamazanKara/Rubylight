@@ -27,7 +27,7 @@ struct Pad {
 }
 
 impl Pad {
-    fn accept(&mut self, current: u16, generation: u16, counter: u16) -> bool {
+    fn accept(&mut self, current: u16, generation: u16, counter: u16, _kind: u8) -> bool {
         if current == 0 || current != generation {
             return false;
         }
@@ -66,7 +66,7 @@ impl Active {
         let mut motors = self.sockets.motors.lock().unwrap();
         let pad = &mut motors.0[index];
         let current = live.input.generations[index].load(Ordering::Acquire);
-        if !pad.accept(current, h.generation, h.counter) {
+        if !pad.accept(current, h.generation, h.counter, h.what) {
             return;
         }
         let controller = h.controller.into();
@@ -169,12 +169,23 @@ mod tests {
     #[test]
     fn native_input_stale_generation_and_rumble_behind_urgent_zero() {
         let mut p = Pad::default();
-        assert!(!p.accept(0, 0, 1));
-        assert!(p.accept(1, 1, 65534));
-        assert!(p.accept(1, 1, 0));
-        assert!(!p.accept(1, 1, 65535));
-        assert!(!p.accept(2, 1, 1));
-        assert!(p.accept(2, 2, 1));
-        assert!(!p.accept(2, 2, 1));
+        assert!(!p.accept(0, 0, 1, haptic::LEVELS));
+        assert!(p.accept(1, 1, 65534, haptic::LEVELS));
+        assert!(p.accept(1, 1, 0, haptic::LEVELS));
+        assert!(!p.accept(1, 1, 65535, haptic::LEVELS));
+        assert!(!p.accept(2, 1, 1, haptic::LEVELS));
+        assert!(p.accept(2, 2, 1, haptic::LEVELS));
+        assert!(!p.accept(2, 2, 1, haptic::LEVELS));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn native_input_samples_cannot_cancel_urgent_zero() {
+    let mut pad = Pad::default();
+    assert!(pad.accept(1, 1, 7, haptic::LEVELS));
+    assert!(pad.accept(1, 1, 9, haptic::SAMPLES));
+    assert!(pad.accept(1, 1, 10, haptic::REPORT));
+    assert!(pad.accept(1, 1, 8, haptic::LEVELS));
+    assert!(!pad.accept(1, 1, 7, haptic::LEVELS));
 }

@@ -160,6 +160,21 @@ async fn while_held(stop: Stop) {
         ),
         (0x5502, vec![0, 0, 1, 2, 3]),
     ]);
+    if stop == Stop::Disconnect {
+        let link = listener
+            .service
+            .hub
+            .as_ref()
+            .unwrap()
+            .routes
+            .lock()
+            .unwrap()
+            .peers
+            .values()
+            .find_map(|l| l.upgrade())
+            .unwrap();
+        link.output.with_picture_turn(&mut poll);
+    }
     until("pad feedback returns", WAIT, || {
         poll();
         running()
@@ -305,7 +320,15 @@ async fn while_held(stop: Stop) {
         driver.waker().unpark();
         tokio::time::sleep(Duration::from_millis(80)).await;
         poll();
-        assert!(recorder.forwarded_inputs.lock().unwrap().is_empty());
+        if stop == Stop::Lock {
+            until("new input reaches sign-in", WAIT, || {
+                poll();
+                held()
+            })
+            .await;
+        } else {
+            assert!(recorder.forwarded_inputs.lock().unwrap().is_empty());
+        }
     }
     drop(poll);
     tokio::task::spawn_blocking(move || drop((driver, started)))

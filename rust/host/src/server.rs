@@ -1036,6 +1036,9 @@ async fn run_logged(
             "the host restarts for a Windows session switch; a device in use may come back to the next one"
         );
     }
+    // Send the native close alongside the control worker's notice. The listener
+    // drains with the others after the displays are back and Windows may go on.
+    let native_drain = native.map(butterpollo_native::Listener::shutdown);
     match media.clients_told_of_shutdown(left(session_end.time_for(session_end::Step::Clients))) {
         Some((clients, elapsed_ms)) => {
             tracing::info!(clients, elapsed_ms, "shutdown: clients told")
@@ -1048,9 +1051,6 @@ async fn run_logged(
     // peer still held; the clients told above detach theirs already.
     h.usb.disable();
     h.stop.store(true, Ordering::Release);
-    if let Some(listener) = native {
-        let _ = tokio::time::timeout(left(Duration::from_secs(2)), listener.shutdown()).await;
-    }
     h.rehearsal_note.host_stops();
     h.encoder_starts.host_stops();
     // A background game closes with its own Windows session, which can take longer than the
@@ -1126,6 +1126,12 @@ async fn run_logged(
     drop(webrtc);
     guest_listener.abort();
     tasks.abort_all();
+    if let Some(drain) = native_drain {
+        tasks.spawn(async move {
+            drain.await;
+            Ok(())
+        });
+    }
     // Bounded drain: a listener task that ignores its abort must not hold
     // the shutdown past the service's 20 s kill window. What is left is
     // aborted again when the set drops.

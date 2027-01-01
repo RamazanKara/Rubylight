@@ -78,6 +78,47 @@ async fn call(c: &Connection, method: u16, json: Value) -> Answer {
 }
 
 #[tokio::test]
+async fn native_shutdown_releases_displays_before_a_silent_client_drains() {
+    use butterpollo_stream::{
+        display_session::test_support::retained_display,
+        session_end::{SessionEnd, Step},
+    };
+
+    let f = Fixture::new();
+    f.client(u32::MAX);
+    let display = retained_display(&f.host, &f.host.config_snapshot());
+    f.host
+        .app_display
+        .lock()
+        .unwrap()
+        .insert("client".into(), (display, None));
+    let (h, client) = setup(&f);
+    let (c, _urgent, _) = connect(h.endpoint.local_addr().unwrap(), &client).await;
+    // Send only the stream header. Hold a handler's stop receiver so that
+    // even a fast loopback close cannot let the listener finish draining.
+    let _unfinished = c.open(stream::REQUEST).await.unwrap();
+    let handler = h.service.stopping.subscribe();
+    let end = SessionEnd::default();
+    assert!(!end.ended(Duration::ZERO));
+    let drain = h.shutdown();
+    assert!(*handler.borrow());
+    assert!(!end.time_for(Step::Clients).is_zero());
+    assert!(f.host.has_displays_to_release());
+    f.host.release_displays_for_shutdown();
+    assert!(!f.host.has_displays_to_release());
+    assert!(!end.time_for(Step::Displays).is_zero());
+    end.ready();
+
+    let reason = timeout(Duration::from_secs(2), c.closed()).await.unwrap();
+    assert!(
+        matches!(reason, rubylight_native::quinn::ConnectionError::ApplicationClosed(e)
+        if e.error_code == close::DONE.into())
+    );
+    drop(handler);
+    drain.await;
+}
+
+#[tokio::test]
 async fn unpaired_gets_only_identity_and_pairing_with_shared_lockouts() {
     let f = Fixture::new();
     let (h, client) = setup(&f);

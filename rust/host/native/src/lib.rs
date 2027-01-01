@@ -40,13 +40,18 @@ pub struct Listener {
 
 impl Listener {
     fn stop(&self) {
-        self.service.stopping.send_replace(true);
         self.endpoint.close(close::DONE.into(), b"");
+        self.service.stopping.send_replace(true);
     }
 
-    /// Withdraw the advertised port even if a peer stopped reading its last reply.
-    pub async fn shutdown(mut self) {
+    /// Tell clients and stop accepting immediately. Only the drain needs to be
+    /// awaited, so a silent peer cannot delay restoring displays at sign-out.
+    pub fn shutdown(self) -> impl Future<Output = ()> {
         self.stop();
+        self.drain()
+    }
+
+    async fn drain(mut self) {
         let accept = self.accept.take();
         let drain = async {
             if let Some(thread) = accept {

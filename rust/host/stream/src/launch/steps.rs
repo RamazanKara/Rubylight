@@ -390,6 +390,11 @@ pub fn build_launch(
         limiter_policy: Default::default(),
         vrr_requested: args.vrr,
         host_audio: args.speakers_only || args.host_audio,
+        requested_size: args
+            .mode
+            .as_deref()
+            .and_then(|mode| parse_launch_mode(mode).ok())
+            .map(|(width, height, _)| (width, height)),
         requested_rate: args
             .mode
             .as_ref()

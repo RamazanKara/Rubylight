@@ -35,6 +35,7 @@ fn pending_idr_is_served_within_the_short_poll_instead_of_a_stream_period() -> R
             limiter_policy: Default::default(),
             vrr_requested: false,
             host_audio: false,
+            requested_size: None,
             requested_rate: 0,
             options: Default::default(),
             curtain: Default::default(),

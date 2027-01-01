@@ -345,14 +345,15 @@ fn keeping_the_encoder_fast_costs_no_picture_and_no_level_beyond_5_2() {
 
 #[test]
 fn only_streams_that_macos_would_slow_down_are_hurried() {
-    let hurried = |codec, width, height, fps| {
+    let told = |codec, width, height, fps, fast| {
         let config = Negotiated {
             fps,
             ..stream(codec, width, height)
         };
         let plan = Plan::new(&config, &Config::default()).unwrap();
-        plan.hurried_fps()
+        plan.hurried_fps(fast)
     };
+    let hurried = |codec, width, height, fps| told(codec, width, height, fps, true);
     // Twice the rate put it off by three seconds only.
     assert!(hurried(1, 2560, 1440, 120).is_some_and(|fps| fps >= 10_000.));
     assert!(hurried(0, 2560, 1440, 120).is_some_and(|fps| fps >= 10_000.));
@@ -367,11 +368,9 @@ fn only_streams_that_macos_would_slow_down_are_hurried() {
     assert_eq!(hurried(1, 1280, 720, 120), Some(240.));
     let capped = hurried(0, 1728, 1080, 126).unwrap();
     assert!((240. ..250.).contains(&capped), "{capped}");
-    // Where macOS gives no picture at the high rate, every later session expects the former one.
-    plan::expect_fast(false);
-    let former = hurried(1, 2560, 1440, 120);
-    plan::expect_fast(true);
-    assert_eq!(former, Some(240.));
+    // Where macOS refuses the high rate.
+    assert_eq!(told(1, 2560, 1440, 120, false), Some(240.));
+    assert_eq!(told(1, 1728, 1080, 60, false), Some(120.));
 }
 
 #[test]

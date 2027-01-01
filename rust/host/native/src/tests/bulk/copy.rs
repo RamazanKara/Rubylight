@@ -20,7 +20,7 @@ use std::{
     time::Instant,
 };
 
-fn pc(f: &Fixture, port: u16) -> Arc<Client<()>> {
+pub(crate) fn pc(f: &Fixture, port: u16) -> Arc<Client<()>> {
     let id = &f.host.identity;
     let device =
         ClientIdentity::from_pem("parity-device", &id.certificate, &id.private_pem).unwrap();
@@ -140,7 +140,7 @@ impl Write for Checksum {
     }
 }
 
-fn generated(size: u64) -> Router<Shared> {
+pub(crate) fn generated(size: u64) -> Router<Shared> {
     Router::new()
         .route(
             "/api/native/v1/files",

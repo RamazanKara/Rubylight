@@ -474,7 +474,7 @@ jobs:
           key: ${{ steps.shader-cache.outputs.cache-primary-key }}
   test-run:
     needs: test-build
-    if: ${{ !inputs.beta }}
+    if: ${{ !cancelled() && needs.test-build.result == 'success' && !inputs.beta }}
     runs-on: windows-2022
     timeout-minutes: 45
     permissions:

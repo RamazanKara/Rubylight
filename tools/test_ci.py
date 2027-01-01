@@ -1398,6 +1398,28 @@ def _needs(job):
     return [needs] if isinstance(needs, str) else needs
 
 
+class WorkflowDependencies(unittest.TestCase):
+    def test_skipped_ancestors_do_not_silently_skip_downstream_jobs(self):
+        # A normal dependency (e.g. a PR gate) must pass. A job that uses a
+        # status function can instead pass *despite* a skipped dependency.
+        # GitHub's implicit success() still sees that skipped ancestor.
+        explicit = re.compile(r'\b(?:cancelled|always|failure)\s*\(\s*\)')
+        for directory in ('.github/workflows', 'client/.github/workflows'):
+            for path in (ci.ROOT / directory).glob('*.yml'):
+                jobs = yaml.safe_load(path.read_text(encoding='utf-8'))['jobs']
+
+                def optional_ancestor(name):
+                    return any('if' in jobs[parent] or optional_ancestor(parent)
+                               for parent in _needs(jobs[name]))
+
+                for name, job in jobs.items():
+                    if explicit.search(str(job.get('if', ''))):
+                        continue
+                    for parent in _needs(job):
+                        if explicit.search(str(jobs[parent].get('if', ''))) and optional_ancestor(parent):
+                            self.fail(f'{path.name}: {name} needs an explicit status check after {parent}')
+
+
 class ForkWorkflows(unittest.TestCase):
     def _workflow(self, name, *, client=False):
         root = ci.ROOT / 'client' if client else ci.ROOT

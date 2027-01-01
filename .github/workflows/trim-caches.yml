@@ -5,7 +5,7 @@ name: Trim caches
 # caches. It checks out main's own script and runs no build.
 on:
   workflow_run:
-    workflows: [Rubylight Windows, Nightjar Android, Nightjar Windows, Nightjar macOS, Nightjar iOS, Nightjar webOS]
+    workflows: [Rubylight Windows, Nightjar Android, Nightjar Windows, Nightjar macOS, Nightjar iOS, Nightjar webOS, macOS host]
     types: [completed]
     branches: [main]
   delete:

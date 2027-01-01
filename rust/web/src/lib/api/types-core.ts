@@ -72,6 +72,15 @@ export interface WebSession {
   remote_address: string;
   device_label: string;
 }
+export interface FailedSignIn {
+  id: string;
+  source: string;
+  count: number;
+  first_at: number;
+  last_at: number;
+  reason: 'invalid_credentials' | 'locked_out' | 'not_configured' | 'flood';
+  grouped: boolean;
+}
 export interface TokenScope {
   path: string;
   methods: string[];

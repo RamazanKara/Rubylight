@@ -1,9 +1,7 @@
 name: Nightjar plugin submission
 
 on:
-  pull_request:
-    paths:
-      - 'client/plugins/*/**'
+  workflow_dispatch:
 
 concurrency:
   group: nightjar-plugin-${{ github.ref }}

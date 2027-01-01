@@ -43,6 +43,8 @@
     targetLabel = 'Streams here',
     editable = false,
     onapply,
+    draftBoxes = $bindable<LayoutBox[] | null>(null),
+    announcement = $bindable(''),
   }: {
     /** `null` while the list loads. */
     displays: readonly DisplayDevice[] | null;
@@ -55,14 +57,18 @@
     editable?: boolean;
     /** Persist the arranged display coordinates via the host API. */
     onapply?: (displays: ArrangeDisplayItem[]) => Promise<void>;
+    /** Optional bound draft boxes, e.g. loaded from a saved display layout. */
+    draftBoxes?: LayoutBox[] | null;
+    /** Status announcement shown beside the arrangement controls. */
+    announcement?: string;
   } = $props();
 
   const initialBoxes = $derived(displays ? boxesFromDisplays(displays) : null);
-  let draftBoxes = $state<LayoutBox[] | null>(null);
   let selected = $state('');
   let lit = $state('');
   let applying = $state(false);
-  let announcement = $state('');
+  let undoBoxes = $state<LayoutBox[] | null>(null);
+  let keepUndoOnce = false;
   let mapEl = $state<HTMLDivElement>();
 
   interface DragSession {
@@ -88,12 +94,27 @@
       lastSignature = initialSignature;
       draftBoxes = null;
       drag = null;
-      announcement = '';
+      if (keepUndoOnce) {
+        keepUndoOnce = false;
+      } else {
+        undoBoxes = null;
+        announcement = '';
+      }
     }
   });
 
   const activeBoxes = $derived(draftBoxes ?? initialBoxes);
   const canArrange = $derived(Boolean(editable && onapply && initialBoxes && initialBoxes.length > 1));
+  const canUndo = $derived(
+    Boolean(
+      canArrange &&
+        undoBoxes &&
+        initialBoxes &&
+        undoBoxes.length === initialBoxes.length &&
+        undoBoxes.every((u) => initialBoxes.some((b) => b.id === u.id)) &&
+        arrangementChanged(initialBoxes, undoBoxes),
+    ),
+  );
   const previewDisplays = $derived(
     displays && draftBoxes ? applyBoxesToDisplays(displays, draftBoxes) : displays,
   );
@@ -233,11 +254,38 @@
 
   async function apply() {
     if (!canArrange || !onapply || !activeBoxes || !dirty || validationError || applying) return;
+    const ok = await confirm({
+      title: 'Apply display arrangement?',
+      message: 'Moves your monitors to match the preview on this PC.',
+      confirm: 'Apply arrangement',
+    });
+    if (!ok) return;
+    const previous = initialBoxes ? normalizeOrigin(initialBoxes.map((b) => ({ ...b }))) : null;
     applying = true;
+    keepUndoOnce = true;
     try {
       await onapply(toArrangePayload(activeBoxes));
       draftBoxes = null;
+      undoBoxes = previous;
       announcement = 'Display arrangement applied.';
+    } catch (error) {
+      keepUndoOnce = false;
+      throw error;
+    } finally {
+      applying = false;
+    }
+    await focusTile();
+  }
+
+  async function undo() {
+    if (!canUndo || !onapply || !undoBoxes || applying) return;
+    applying = true;
+    const restore = undoBoxes;
+    try {
+      await onapply(toArrangePayload(restore));
+      undoBoxes = null;
+      draftBoxes = null;
+      announcement = 'Previous display arrangement restored.';
     } finally {
       applying = false;
     }
@@ -336,6 +384,9 @@
             Apply arrangement
           </Button>
           <Button size="sm" disabled={applying} onclick={confirmReset}>Reset</Button>
+        {/if}
+        {#if !dirty && canUndo}
+          <Button size="sm" disabled={applying} onclick={undo}>Undo</Button>
         {/if}
         {#if selectedTile && !selectedTile.primary}
           <Button size="sm" disabled={applying} onclick={() => makePrimary(selectedTile.id)}>Make {selectedTile.name} primary</Button>

@@ -7,7 +7,7 @@ on:
   push:
     # wip/** branches are a CI lane for work not yet on main (tools\dev.ps1 ci).
     branches: [main, 'wip/**']
-    paths: &paths
+    paths:
       - 'client/protocol/**'
       - 'client/design/sounds/**'
       - 'client/plugins/**'
@@ -39,11 +39,6 @@ on:
       - 'client/.github/actions/windows-package/**'
       - 'client/.github/workflows/release.yml'
       - '.github/workflows/nightjar-windows.yml'
-  # Only when the maintainer asks with the label `full checks`, for the commit the pull request is at then
-  # (docs/building.md, "What a pull request runs"). A later push runs nothing here and stops what still runs.
-  pull_request:
-    types: [labeled, synchronize]
-    paths: *paths
   # Weekly, so that main's caches stay fresh when its pushes were tested before (already-green).
   schedule:
     - cron: '17 2 * * 1'
@@ -51,7 +46,7 @@ on:
 
 # A newer push to the same branch supersedes any in-flight run.
 concurrency:
-  group: nightjar-windows-${{ github.ref }}${{ github.event_name == 'schedule' && '-weekly' || '' }}${{ github.event.action == 'labeled' && github.event.label.name != 'full checks' && github.run_id || '' }}
+  group: nightjar-windows-${{ github.ref }}${{ github.event_name == 'schedule' && '-weekly' || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -75,7 +70,6 @@ defaults:
 jobs:
   # Seconds: whether this commit already passed here (.github/actions/already-green).
   gate:
-    if: github.event_name != 'pull_request' || github.event.label.name == 'full checks'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

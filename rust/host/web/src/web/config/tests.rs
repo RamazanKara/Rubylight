@@ -663,6 +663,54 @@ fn saving_virtual_display_layout_persists_across_restarts_and_clears_stale_unmar
 }
 
 #[test]
+fn saved_display_layouts_persist_across_restarts_and_refuse_empty_display_lists() {
+    let fixture = Fixture::new();
+    let host = &fixture.host;
+    let layouts = json!([
+        {
+            "id": "work-a1b2",
+            "name": "Work",
+            "displays": [
+                { "device_id": "{d1}", "display_name": "\\\\.\\DISPLAY1", "label": "Desk", "x": 0, "y": 0, "width": 1920, "height": 1080, "primary": true },
+                { "device_id": "{d2}", "display_name": "\\\\.\\DISPLAY2", "label": "TV", "x": 1920, "y": 0, "width": 1920, "height": 1080, "primary": false }
+            ]
+        }
+    ]);
+    handle(
+        host,
+        "PATCH",
+        "/api/config",
+        &json!({ "saved_display_layouts": layouts }),
+    )
+    .unwrap();
+
+    // Refuses saving an arrangement without a usable display, keeping the stored one intact.
+    assert!(
+        handle(
+            host,
+            "PATCH",
+            "/api/config",
+            &json!({ "saved_display_layouts": [{ "id": "bad", "name": "Empty", "displays": [] }] }),
+        )
+        .is_err()
+    );
+
+    // Survives full host reload from sunshine.conf.
+    let reloaded = Host::load(host.directory.clone(), host.assets.clone(), None).unwrap();
+    let shown = handle(&reloaded, "GET", "/api/config", &Value::Null).unwrap();
+    assert_eq!(shown["saved_display_layouts"][0]["name"], "Work");
+    assert_eq!(
+        reloaded
+            .config
+            .read()
+            .unwrap()
+            .saved_display_layouts()
+            .len(),
+        1
+    );
+}
+
+#[test]
 fn saving_a_library_setting_scans_the_launchers_again() {
     use butterpollo_session::native::Scan;
     let fixture = Fixture::new();

@@ -166,7 +166,7 @@ pub(in crate::audio_route) fn parent(node: u32) -> Option<u32> {
     (unsafe { CM_Get_Parent(&mut parent, node, 0) } == CR_SUCCESS).then_some(parent)
 }
 
-fn guid(node: u32, key: &DEVPROPKEY) -> Option<GUID> {
+pub(in crate::audio_route) fn guid(node: u32, key: &DEVPROPKEY) -> Option<GUID> {
     let mut value = GUID::zeroed();
     let mut kind = DEVPROPTYPE::default();
     let mut len = size_of::<GUID>() as u32;

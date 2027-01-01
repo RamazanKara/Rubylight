@@ -55,6 +55,7 @@ fn retain_app_audio(h: &Shared, s: &Session, route: &Arc<Route>) {
         if s.stopping() {
             return;
         }
+        h.audio_stream_started();
         retained.replace(route.clone())
     };
     drop(previous);

@@ -359,9 +359,19 @@ impl Running {
 /// announces focus before any key is pressed and needs host polls throughout.
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn native_stream_roam_while_uploading() {
+    upload_across_move(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn bulk_punched_path_moves_while_uploading() {
+    upload_across_move(true).await;
+}
+
+async fn upload_across_move(punched: bool) {
     const SIZE: u64 = 16_000_000;
     let fixture = Fixture::new();
     let run = start(&fixture, SIZE, Output::default()).await;
+    run.started.playback.play.set_punched(punched);
     let old = run.started.playback.play.answer().attachment;
     let media = run.host.service.pipeline.clone().unwrap();
     let mut poll = media.recorded_input(&fixture.host);

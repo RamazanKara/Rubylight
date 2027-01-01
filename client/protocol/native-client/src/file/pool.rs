@@ -106,9 +106,9 @@ impl Pool {
                 let Some(pictures) = &self.pictures else {
                     return Err(error);
                 };
-                let ep = Arc::new(pictures.endpoint()?);
+                let (ep, kib) = pictures.endpoint()?;
                 let connection = self.connect(&ep).await?;
-                (ep, pictures.kib, connection)
+                (ep, kib, connection)
             }
         };
         let urgent = connection

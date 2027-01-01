@@ -173,14 +173,17 @@ async fn bulk_upload_credit_waits_for_the_body_consumer() {
             .is_err()
     );
     next.notify_one();
+    // A sliding window refills while most of the initial grant is
+    // still unused. Waiting until CREDIT drains would cost a round trip.
+    let Ok(Ok(Response::Credit(credit))) = timeout(Duration::from_secs(2), upload.response()).await
+    else {
+        panic!("no refill while the first grant is in flight")
+    };
+    assert_eq!((credit.offset, credit.bytes), (CREDIT, 1));
     upload
         .write(&vec![0; CREDIT as usize - CHUNK])
         .await
         .unwrap();
-    let Response::Credit(credit) = upload.response().await.unwrap() else {
-        panic!()
-    };
-    assert_eq!((credit.offset, credit.bytes), (CREDIT, 1));
     upload.write(&[0]).await.unwrap();
     upload.finish().unwrap();
     assert!(matches!(

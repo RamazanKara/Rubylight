@@ -127,14 +127,13 @@ impl Sockets {
                 true,
                 |_| {},
             )
-            .map(|p| p.0)
         };
-        let rest = bind(256 << 10, Qos::Audio)?;
+        let (rest, _) = bind(256 << 10, Qos::Audio)?;
         let pictures = if self.split {
-            let video = bind(4 << 20, Qos::Video)?;
+            let (video, buffer) = bind(4 << 20, Qos::Video)?;
             video.connect(remote)?;
             video.set_nonblocking(true)?;
-            Some((AsyncUdp::from_std(video.try_clone()?)?, video))
+            Some((AsyncUdp::from_std(video.try_clone()?)?, video, buffer))
         } else {
             None
         };
@@ -169,7 +168,7 @@ impl Sockets {
                     delay=(delay*2).min(Duration::from_millis(100));
                     let pair = self.seal.lock().unwrap();
                     control.send(&rest,&pair.0)?;
-                    if let (Some(check),Some((_,socket)))=(&video,&pictures) {
+                    if let (Some(check),Some((_,socket,_)))=(&video,&pictures) {
                         check.send(socket,&pair.0)?;
                     }
                 }
@@ -204,8 +203,10 @@ impl Sockets {
             .map_err(|_| io::ErrorKind::NotConnected)?;
         pair.1 = rest;
         self.receive.lock().unwrap().reset_path();
-        if let Some((reader, socket)) = pictures {
+        if let Some((reader, socket, buffer)) = pictures {
             drop(reader);
+            self.files
+                .moved(&socket, buffer.map_or(0, |b| b.granted_kib()));
             self.picture_wake.set(socket);
         }
         drop(pair);

@@ -298,8 +298,7 @@ pub(super) fn list(found: Vec<Obstacle>, work: &Work) -> Vec<Obstacle> {
 const SOUND: &str = "sound";
 pub(super) const NO_SOUND: &str =
     "The second desktop opens without sound, because this PC could not keep it apart from its own.";
-pub(super) const NO_MICROPHONE: &str =
-    "The second desktop opens without the microphone, because this PC could not give it one of its own.";
+pub(super) const NO_MICROPHONE: &str = "The second desktop opens without the microphone, because this PC could not give it one of its own.";
 const CHECK_AGAIN: &str = "Check again";
 
 fn add_refusal(list: &mut Vec<Obstacle>, id: &'static str, message: &str) {

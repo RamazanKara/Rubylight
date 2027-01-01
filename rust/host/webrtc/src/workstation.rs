@@ -578,7 +578,9 @@ impl Driver {
             reliability: Reliability::Reliable,
             ..Default::default()
         });
-        let (offer, pending) = api.apply().context("Second desktop negotiation unavailable")?;
+        let (offer, pending) = api
+            .apply()
+            .context("Second desktop negotiation unavailable")?;
         Ok((
             Self {
                 rtc,

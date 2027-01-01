@@ -616,7 +616,10 @@ mod work_tests {
 
     #[test]
     fn work_header_formats_every_compact_truthful_state() {
-        assert_eq!(work_header(WorkStatus::default()), "Second desktop: no remote access");
+        assert_eq!(
+            work_header(WorkStatus::default()),
+            "Second desktop: no remote access"
+        );
         assert_eq!(
             work_header(WorkStatus {
                 controller: true,
@@ -745,7 +748,10 @@ mod work_tests {
 
         let items = menu_with_work(Status::Idle, None, false, bitrate, Some(with_shortcut));
         assert_clean_separators(&items);
-        assert_eq!(headers(&items), ["Second desktop: 1 device in control, 1 viewer"]);
+        assert_eq!(
+            headers(&items),
+            ["Second desktop: 1 device in control, 1 viewer"]
+        );
         assert!(
             !items
                 .iter()
@@ -801,7 +807,11 @@ mod work_tests {
             assert_eq!(badge_status(Status::Idle, Some(work)), Status::Streaming);
             let items = menu_with_work(Status::Idle, None, false, None, Some(work));
             assert_clean_separators(&items);
-            assert!(entries(&items).contains(&(Action::DisconnectWork, "Disconnect second desktop", true)));
+            assert!(entries(&items).contains(&(
+                Action::DisconnectWork,
+                "Disconnect second desktop",
+                true
+            )));
         }
     }
 
@@ -826,7 +836,9 @@ mod work_tests {
         assert_clean_separators(&items);
         assert_eq!(
             headers(&items),
-            ["Second desktop: 1 device in control, 1 viewer, disconnecting, further approval at PC"]
+            [
+                "Second desktop: 1 device in control, 1 viewer, disconnecting, further approval at PC"
+            ]
         );
         assert!(entries(&items).contains(&(
             Action::DisconnectWork,
@@ -848,7 +860,11 @@ mod work_tests {
             headers(&items),
             ["Second desktop: no remote access, further approval at PC"]
         );
-        assert!(entries(&items).contains(&(Action::DisconnectWork, "Disconnect second desktop", false)));
+        assert!(entries(&items).contains(&(
+            Action::DisconnectWork,
+            "Disconnect second desktop",
+            false
+        )));
     }
 
     #[test]

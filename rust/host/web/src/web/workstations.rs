@@ -1089,7 +1089,8 @@ fn enrich(
                 }
                 Some("playback") if state == "ready" => {
                     row["state"] = json!("pass");
-                    row["detail"] = json!("The second desktop verified its isolated playback route.");
+                    row["detail"] =
+                        json!("The second desktop verified its isolated playback route.");
                     continue;
                 }
                 Some("audio")
@@ -1115,7 +1116,8 @@ fn enrich(
                         row["detail"] = json!("Microphone forwarding is off.");
                     } else if state == "ready" {
                         row["state"] = json!("pass");
-                        row["detail"] = json!("The second desktop verified its isolated microphone route.");
+                        row["detail"] =
+                            json!("The second desktop verified its isolated microphone route.");
                     }
                     continue;
                 }
@@ -1243,7 +1245,10 @@ async fn check_grant(h: &Shared, revision: u64, id: &str, grant: Grant) -> Resul
             StatusCode::TOO_MANY_REQUESTS,
             "The PC declined. Wait 60 seconds before asking again.",
         )),
-        Ok(Err(AccessError::Invalid)) => Err(error(StatusCode::FORBIDDEN, "Second desktop access denied.")),
+        Ok(Err(AccessError::Invalid)) => Err(error(
+            StatusCode::FORBIDDEN,
+            "Second desktop access denied.",
+        )),
         Ok(Err(reason)) => Err(refused(reason)),
         Err(_) => Err(refused(AccessError::Unavailable)),
     }
@@ -2071,7 +2076,10 @@ mod tests {
             enrich(&f.host, true, &mut value, unavailable().hints(), None).unwrap();
             let message = value["setup_message"].as_str().unwrap().to_owned();
             let offered = value["repair"]["id"] == "retry_cleanup";
-            assert_eq!(message.starts_with("Second desktop cleanup is pending"), offered);
+            assert_eq!(
+                message.starts_with("Second desktop cleanup is pending"),
+                offered
+            );
             assert_eq!(
                 value["setup_state"] == "blocked",
                 offered,
@@ -2082,7 +2090,10 @@ mod tests {
         let left_over = || json!({"id": "retry_cleanup"});
         for (gone, expected) in [
             (&[][..], "The second desktop is ready."),
-            (&["Mail"][..], "The second desktop is ready, but can't open Mail."),
+            (
+                &["Mail"][..],
+                "The second desktop is ready, but can't open Mail.",
+            ),
         ] {
             services::pretend_checked(&f.host, gone);
             for phase in ["starting", "active", "detached"] {

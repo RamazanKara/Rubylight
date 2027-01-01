@@ -185,7 +185,9 @@ pub(super) fn make(h: &Shared, switches: &[Switch]) -> std::result::Result<(), &
     check_windows(h)?;
     let _writing = writing(h);
     let Some(noted) = noted(h).map_err(note_error)? else {
-        return Err("Second desktop requires a verified Windows Pro, Education, or Enterprise edition.");
+        return Err(
+            "Second desktop requires a verified Windows Pro, Education, or Enterprise edition.",
+        );
     };
     for &switch in switches {
         let changed = noted.make(&[switch]).map_err(|error| {

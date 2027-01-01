@@ -76,7 +76,9 @@ impl Refusal {
             Self::NotReady => {
                 "To play games in the background, finish setting up the second desktop in Rubylight’s console."
             }
-            Self::WorkOpen => "End the active second desktop session on this PC before starting the game.",
+            Self::WorkOpen => {
+                "End the active second desktop session on this PC before starting the game."
+            }
             Self::OtherPlayer => {
                 "Another device is playing a background game on this PC. Only one can run at a time."
             }

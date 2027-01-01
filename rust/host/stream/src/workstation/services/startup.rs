@@ -43,13 +43,16 @@ const APPS_READY: &str = "Second desktop applications are ready.";
 #[cfg(target_os = "macos")]
 const RECOVER: &str = "Second desktop recovery isn't available on macOS yet.";
 
-const DISABLED: &str = "The second desktop is off. Choose approved applications and turn it on in Setup.";
-const CONFIG: &str = "Review approved applications, local folder paths and the second desktop port in Setup.";
+const DISABLED: &str =
+    "The second desktop is off. Choose approved applications and turn it on in Setup.";
+const CONFIG: &str =
+    "Review approved applications, local folder paths and the second desktop port in Setup.";
 const PORT_OVERLAP: &str = "The second desktop port overlaps a host service. Choose another port.";
 const PORT_TAKEN: &str =
     "The configured second desktop TLS port is unavailable. Choose a free port in Setup.";
 #[cfg(target_os = "linux")]
-const PARENT: &str = "Sign in to a graphical desktop on this PC and check the second desktop again.";
+const PARENT: &str =
+    "Sign in to a graphical desktop on this PC and check the second desktop again.";
 #[cfg(windows)]
 const PARENT: &str =
     "Sign in to Windows at this PC, then check again. If that does not help, restart the PC.";
@@ -58,8 +61,7 @@ const LISTENER: &str = "Windows Remote Desktop must own the loopback RDP listene
 #[cfg(any(windows, test))]
 pub(super) const EDITION: &str =
     "Second desktop requires a verified Windows Pro, Education, or Enterprise edition.";
-const NOT_THEIRS: &str =
-    "The second desktop doesn’t start by itself for this Windows account yet. Check again to use it with this account.";
+const NOT_THEIRS: &str = "The second desktop doesn’t start by itself for this Windows account yet. Check again to use it with this account.";
 #[cfg(any(windows, test))]
 pub(super) const NOT_INSTALLED: &str =
     "Start the installed host service in the signed-in console session.";
@@ -70,8 +72,7 @@ const RDP_SOCKET: &str = "The second desktop could not connect to Remote Desktop
 /// Windows had no sign-in to pass on to Work, and only whoever sits at the PC can help it.
 const PASSWORD: &str = "Windows needs your password before the second desktop can open.";
 /// The same at every start, so the reason has to be said.
-const PASSWORD_EACH_TIME: &str =
-    "Credential Guard is running. Windows may ask for your password each time the second desktop opens.";
+const PASSWORD_EACH_TIME: &str = "Credential Guard is running. Windows may ask for your password each time the second desktop opens.";
 const PASSWORD_CLOSED: &str =
     "The window for your Windows password was closed, so the second desktop did not open.";
 const PASSWORD_LATE: &str = "The sign-in window timed out. Try again.";
@@ -90,8 +91,7 @@ const CHECKING: &str = "Checking the isolated Windows child and the saved second
 const READY: &str = "The second desktop is ready.";
 const NOTHING_OPENS: &str = RefusalReason::Application.text();
 #[cfg(target_os = "linux")]
-const APPS_READY: &str =
-    "Second desktop applications are ready. The private desktop did not produce a verified picture.";
+const APPS_READY: &str = "Second desktop applications are ready. The private desktop did not produce a verified picture.";
 #[cfg(windows)]
 const APPS_READY: &str = "Second desktop applications are ready. Windows could not verify isolated full desktop capture. Check the child monitor and hardware encoder, then run verification again.";
 const BUSY: &str =
@@ -808,8 +808,7 @@ fn set_up(
         changes::before_saving(h, existing.as_ref(), &policy, true)?;
         if setup::save_provisioning(&h.directory, &policy).is_err() {
             changes::before_saving(h, existing.as_ref(), &policy, false)?;
-            let message =
-                "Second desktop settings could not be saved. Check profile permissions and available space.";
+            let message = "Second desktop settings could not be saved. Check profile permissions and available space.";
             if h.work_runtime.get().is_none() {
                 report(&h.directory, message);
             }
@@ -883,7 +882,10 @@ fn set_up(
             );
         })
         .map_err(|_| {
-            report(&h.directory, "The second desktop startup check could not start.");
+            report(
+                &h.directory,
+                "The second desktop startup check could not start.",
+            );
             "The second desktop startup check could not start."
         })?;
     Ok(())

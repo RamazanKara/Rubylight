@@ -41,7 +41,9 @@ pub(super) fn describe(prompt: &super::super::LocalPrompt<'_>) -> Option<(String
         if *prompt.grant != expected {
             return None;
         }
-        body.push_str("This device can see the shared view only and cannot control the second desktop.");
+        body.push_str(
+            "This device can see the shared view only and cannot control the second desktop.",
+        );
     } else {
         if prompt.handoff {
             body.push_str("The other device will lose control. ");

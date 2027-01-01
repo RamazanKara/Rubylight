@@ -52,7 +52,9 @@ fn failure(code: ErrorCode) -> Failure {
             "The second desktop changed on the PC, so check its status before continuing."
         }
         ErrorCode::NoSession => "The second desktop isn’t running on this PC.",
-        ErrorCode::InvalidRequest | ErrorCode::InvalidValue => "This second desktop request is invalid.",
+        ErrorCode::InvalidRequest | ErrorCode::InvalidValue => {
+            "This second desktop request is invalid."
+        }
         ErrorCode::SessionBusy => "Another second desktop request is in progress.",
         ErrorCode::TemporarilyUnavailable => "This second desktop action is unavailable.",
         _ => "Control of the second desktop is unavailable.",

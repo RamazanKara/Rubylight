@@ -83,9 +83,9 @@ pub fn installed(audio: bool) -> bool {
                 .all(available))
 }
 
-pub const DESKTOP_REQUIRED: &str =
-    "The second desktop needs Bubblewrap, Xvfb, Openbox and D-Bus. Install the missing programs and check again.";
-pub const AUDIO_REQUIRED: &str = "Second desktop audio needs PipeWire, pipewire-pulse and WirePlumber.";
+pub const DESKTOP_REQUIRED: &str = "The second desktop needs Bubblewrap, Xvfb, Openbox and D-Bus. Install the missing programs and check again.";
+pub const AUDIO_REQUIRED: &str =
+    "Second desktop audio needs PipeWire, pipewire-pulse and WirePlumber.";
 
 /// Sound has programs of its own, and Work opens without them.
 pub fn preflight() -> Result<(), &'static str> {
@@ -96,9 +96,9 @@ pub fn preflight() -> Result<(), &'static str> {
 }
 
 pub fn signed_in() -> Result<(), &'static str> {
-    super::sandbox::Login::current()
-        .map(|_| ())
-        .map_err(|_| "Sign in to a graphical desktop on this PC and check the second desktop again.")
+    super::sandbox::Login::current().map(|_| ()).map_err(
+        |_| "Sign in to a graphical desktop on this PC and check the second desktop again.",
+    )
 }
 
 /// Bubblewrap keeps the profile lock until its PID namespace is gone. Never

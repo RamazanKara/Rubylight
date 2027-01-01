@@ -2761,10 +2761,28 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         # One fixed name: Decky users type releases/latest/download/nightjar-decky.zip.
         self.assertIn('cp decky-plugin/nightjar-decky.zip out/', next(s['run'] for s in steps if s.get('id') == 'publish'))
 
+    def test_release_builds_both_android_variants_with_a_runner_local_cache(self):
+        android = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))['jobs']['android']
+        steps = {step.get('name'): step for step in android['steps']}
+        build = steps['Build the signed release']['run']
+        self.assertEqual(build, steps['Build the Android candidate with the disposable key']['run'])
+        self.assertEqual(build.count('--daemon --build-cache'), 2)
+        self.assertLess(build.index(':app:assembleRelease'), build.index('apk-mapping/mapping.txt'))
+        self.assertLess(build.index('apk-mapping/mapping.txt'), build.index('-PgithubUpdates=false :app:bundleRelease'))
+        stop = steps['Stop the release Gradle daemon']
+        self.assertIn('always()', stop['if'])
+        self.assertEqual(stop['run'], 'bash gradlew --stop')
+
     def test_a_release_has_both_packages_for_lg_tvs(self):
         jobs = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))['jobs']
         self.assertEqual([name for name in jobs if 'webos' in name], ['webos'])
         self.assertNotIn('continue-on-error', jobs['webos'])
+        self.assertEqual(jobs['webos']['strategy'], {'fail-fast': False, 'matrix': {'variant': ['standard', 'root']}})
+        self.assertEqual(jobs['tv-packages']['needs'], ['preflight', 'webos'])
+        self.assertIn('tv-packages', jobs['release']['needs'])
+        self.assertIn("needs.tv-packages.result == 'success'", jobs['release']['if'])
+        self.assertIn('webos-release', str(jobs['tv-packages']))
+        self.assertIn("test -s", str(jobs['tv-packages']))
         # The first package alone took up to 14 minutes, and the second one's link another 6.
         self.assertGreaterEqual(jobs['webos']['timeout-minutes'], 45)
         self.assertIn("needs.webos.result == 'success'", jobs['release']['if'])
@@ -2897,10 +2915,15 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         build = next(s for s in action['runs']['steps'] if s.get('id') == 'build')
         for folder in ('client', '.'):
             packed = 'cd "$(dirname "$0")"; mkdir -p target/webos; touch target/webos/com.butterpollo.nightjar_8.0.2_arm.ipk'
-            for script, code, said in ((f'{packed} target/webos/com.butterpollo.nightjar.root_8.0.2_arm-rooted.ipk', 0, ''),
-                                       (packed, 2, 'nightjar.root_*_arm-rooted.ipk'),
-                                       ('echo "error: no such crate"; exit 101', 101, 'no such crate')):
-                with self.subTest(folder=folder, code=code), tempfile.TemporaryDirectory() as td:
+            root_ipk = 'target/webos/com.butterpollo.nightjar.root_8.0.2_arm-rooted.ipk'
+            for variant, script, code, said in (
+                    ('both', f'{packed} {root_ipk}', 0, ''),
+                    ('standard', packed, 0, ''),
+                    ('root', f'{packed} {root_ipk}', 0, ''),
+                    ('root', packed, 2, 'nightjar.root_*_arm-rooted.ipk'),
+                    ('both', packed, 2, 'nightjar.root_*_arm-rooted.ipk'),
+                    ('both', 'echo "error: no such crate"; exit 101', 101, 'no such crate')):
+                with self.subTest(folder=folder, code=code, variant=variant), tempfile.TemporaryDirectory() as td:
                     root = pathlib.Path(td) / folder
                     for part in ('.github/actions/webos-package', 'protocol', 'scripts', 'zig'):
                         (root / part).mkdir(parents=True)
@@ -2912,15 +2935,16 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
                         ['bash', '--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', build['run']], cwd=td,
                         capture_output=True, text=True,
                         env=dict(os.environ, GITHUB_ACTION_PATH=str(root / '.github/actions/webos-package'), RUNNER_TEMP=td,
-                                 VERSION='8.0.2', ZIG=str(root / 'zig')))
+                                 VERSION='8.0.2', VARIANT=variant, ZIG=str(root / 'zig')))
                     log = (pathlib.Path(td) / 'webos-package.log').read_text()
                     self.assertEqual(ran.returncode, code, ran.stderr)
                     self.assertIn(said, log)
                     checked = [line for line in log.splitlines() if line.startswith('checked')]
                     self.assertEqual(checked, [] if code else [
                         f'checked protocol/target/webos/{name} --max-glibc 2.24 --version 8.0.2'
-                        for name in ('com.butterpollo.nightjar_8.0.2_arm.ipk',
-                                     'com.butterpollo.nightjar.root_8.0.2_arm-rooted.ipk')])
+                        for kind, name in [('standard', 'com.butterpollo.nightjar_8.0.2_arm.ipk'),
+                                           ('root', 'com.butterpollo.nightjar.root_8.0.2_arm-rooted.ipk')]
+                        if variant in ('both', kind)])
 
     @unittest.skipUnless(sys.platform == 'linux' and shutil.which('jq'), 'runs the step with bash and jq')
     def test_a_releases_build_starts_once_and_only_for_mains_newest_commit(self):

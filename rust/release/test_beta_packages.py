@@ -22,7 +22,7 @@ class Prepared(unittest.TestCase):
                         path='.github/workflows/release.yml')
         self.jobs = [dict(name=name, conclusion='success') for name in [
             'preflight', 'desktop-linux (x86_64)', 'desktop-linux (aarch64)', 'desktop-windows (x86_64)',
-            'desktop-windows (arm64)', 'android', 'webos']]
+            'desktop-windows (arm64)', 'android', 'webos (root)', 'webos (standard)', 'tv-packages']]
         self.data = archive(**{'nightjar.apk': 'app'})
         self.files = [dict(name=name, id=i, expired=False, digest='sha256:' + hashlib.sha256(self.data).hexdigest())
                       for i, name in enumerate(sorted(packages.ARTIFACTS))]

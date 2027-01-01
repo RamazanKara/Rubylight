@@ -612,7 +612,7 @@ fn a_sound_output_stuck_in_play_is_waited_for_unless_it_can_be_left_behind() {
             .shared
             .video_abandoned
             .store(abandoned, Ordering::Release);
-        let stopping = std::thread::spawn(move || Session { parts }.stop_checked());
+        let stopping = std::thread::spawn(move || Session::from_parts(parts).stop_checked());
         let deadline = Instant::now() + std::time::Duration::from_secs(20);
         while !heard.warnings.lock().unwrap().iter().any(|line| line.contains("AudioDec")) {
             assert!(Instant::now() < deadline, "the log names the stuck thread");

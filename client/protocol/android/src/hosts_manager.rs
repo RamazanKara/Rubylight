@@ -96,6 +96,11 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_nativeConnect
         };
         Some(id)
     };
+    if uuid.is_none() && nightjar_core::host_page::ENABLED
+        && let Some(road) = crate::engine::with_session(None, |session| session.connection_road())
+    {
+        return new_jstring(&env, road);
+    }
     nightjar_core::host_page::road_for(uuid.as_deref())
         .map_or(ptr::null_mut(), |road| new_jstring(&env, road))
 }

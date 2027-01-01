@@ -17,6 +17,7 @@ import java.util.Locale;
  */
 public final class ConnectionInfo {
     public final String hostName;
+    public final String road;
     /** The video format flags of the stream (MoonBridge.VIDEO_FORMAT_*). */
     public final int videoFormat;
     public final int width, height, fps;
@@ -28,6 +29,12 @@ public final class ConnectionInfo {
 
     public ConnectionInfo(String hostName, int videoFormat, int width, int height, int fps, int bitrateKbps,
                           WifiFacts link, int rttMs) {
+        this(hostName, videoFormat, width, height, fps, bitrateKbps, link, rttMs, null);
+    }
+
+    public ConnectionInfo(String hostName, int videoFormat, int width, int height, int fps, int bitrateKbps,
+                          WifiFacts link, int rttMs, String road) {
+        this.road = road;
         this.hostName = hostName;
         this.videoFormat = videoFormat;
         this.width = width;
@@ -63,6 +70,7 @@ public final class ConnectionInfo {
     public List<Line> lines(Context context) {
         List<Line> lines = new ArrayList<>();
         lines.add(new Line(R.string.native_info_host, hostName));
+        if (road != null) lines.add(new Line(R.string.pc_settings_connection, road));
         lines.add(new Line(R.string.native_info_codec, codec(videoFormat)));
         // Unknown until the decoder is set up for the negotiated size.
         if (width > 0 && height > 0) {

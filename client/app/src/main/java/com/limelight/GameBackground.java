@@ -8,6 +8,7 @@ import android.os.SystemClock;
 import android.view.Surface;
 
 import com.limelight.nvstream.http.NvApp;
+import com.limelight.nvstream.jni.NightjarJni;
 import com.limelight.pin.PinGate;
 import com.limelight.preferences.LinkGate;
 import com.limelight.ui.UiSoundscape;
@@ -29,6 +30,8 @@ final class GameBackground {
     GameBackground(Game game) {
         this.game = game;
     }
+
+    private boolean picturesPaused;
 
     boolean held() { return deadline != 0; }
 
@@ -58,7 +61,8 @@ final class GameBackground {
         }
         game.decoderRenderer.setInView(false);
         game.lifecycle.silenceForAppSwitch();
-        game.bitrateHandler.postDelayed(lowerBitrate, 1000);
+        picturesPaused = NightjarJni.isAvailable() && NightjarJni.pausePictures(true);
+        if (!picturesPaused) game.bitrateHandler.postDelayed(lowerBitrate, 1000);
         game.bitrateHandler.postDelayed(timeout, GRACE_MS);
         showLiveTask();
         return true;
@@ -159,7 +163,8 @@ final class GameBackground {
                 || !game.isScreenInteractive() || game.isKeyguardLocked()) {
             expire();
         } else if (!detached) {
-            resumeBitrate();
+            if (picturesPaused) NightjarJni.pausePictures(false);
+            else resumeBitrate();
             clear();
             game.lifecycle.restoreAfterAppSwitch();
             resumePending();
@@ -204,6 +209,7 @@ final class GameBackground {
     }
 
     private void clear() {
+        picturesPaused = false;
         deadline = 0;
         if (game.decoderRenderer != null) game.decoderRenderer.setInView(true);
         game.bitrateHandler.removeCallbacks(lowerBitrate);

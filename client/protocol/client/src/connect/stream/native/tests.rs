@@ -1,0 +1,203 @@
+//! Selections at the one boundary where Moonlight may take over.
+use super::*;
+use rubylight_native_api::stream::{Reason, Refusal};
+
+fn classic() -> Result<Option<Launched>, Error> {
+    Ok(Some(Launched {
+        game_target: None,
+        targeted_quit: false,
+        desktop: false,
+        controllers_only: false,
+        stream_address: None,
+        ticket: SessionTicket::GameStream {
+            rtsp_session_url: None,
+        },
+        warning: None,
+    }))
+}
+fn never() -> Result<Option<Launched>, Error> {
+    panic!("a second launch was attempted")
+}
+
+#[test]
+fn fallback_is_pre_dispatch_automatic_only_and_keeps_a_notice() {
+    let result = complete(Mode::Automatic, Err(Failure::Offline), &[0; 16], classic)
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.warning.unwrap().message.as_deref(), Some(TIMEOUT));
+    assert!(complete(Mode::Native, Err(Failure::Offline), &[0; 16], never).is_err());
+    let unknown = complete(Mode::Automatic, Err(Failure::Unknown), &[0; 16], never).unwrap_err();
+    assert!(crate::http::page::may_have_changed(&unknown));
+    for (status, reason) in [
+        (403, Reason::Forbidden),
+        (409, Reason::Conflict),
+        (410, Reason::ConfirmReplacement),
+        (503, Reason::NoEncoder),
+        (409, Reason::Moved),
+        (503, Reason::EncoderLimit),
+    ] {
+        let refusal = Refusal {
+            reason,
+            message: "as on the PC".into(),
+            holding: None,
+        };
+        let failure = Failure::Refused(status, Box::new(refusal));
+        let Err(Error::Status { code, message }) =
+            complete(Mode::Automatic, Err(failure), &[0; 16], never)
+        else {
+            panic!()
+        };
+        assert_eq!(code, i32::from(status));
+        assert_eq!(message, "as on the PC");
+    }
+}
+
+#[test]
+fn a_missing_offer_or_a_second_screen_cannot_start_native() {
+    let caps =
+        HostCapabilities::from_server_info_xml("<root><PairStatus>1</PairStatus></root>").unwrap();
+    let mut listing:NativeCapabilities=serde_json::from_str(
+        r#"{"api_version":1,"host":{"name":"RL","version":"9","unique_id":"rl"},"features":[],"permissions":{"list":true,"view":true,"launch":true,"host_control":false}}"#
+    ).unwrap();
+    let pc = HostClient::new_unauthenticated("127.0.0.1", 1234, "test").unwrap();
+    let req = LaunchRequest::default();
+    let launch =
+        |mode, listing: &NativeCapabilities, classic: fn() -> Result<Option<Launched>, Error>| {
+            super::launch(
+                &pc,
+                &req,
+                &caps,
+                Some(listing),
+                Offer {
+                    mode,
+                    ..Default::default()
+                },
+                classic,
+            )
+        };
+    assert!(launch(Mode::Native, &listing, never).is_err());
+    assert_eq!(
+        launch(Mode::Automatic, &listing, classic).unwrap(),
+        classic().unwrap()
+    );
+    listing
+        .capabilities
+        .features
+        .push(rubylight_native_api::feature::NATIVE_CONNECTION.into());
+    assert_eq!(
+        launch(Mode::Moonlight, &listing, classic).unwrap(),
+        classic().unwrap()
+    );
+    for (offer, reason) in [
+        (
+            Offer {
+                usb: true,
+                ..Default::default()
+            },
+            USB,
+        ),
+        (
+            Offer {
+                guest: true,
+                ..Default::default()
+            },
+            GUEST,
+        ),
+        (
+            Offer {
+                resume: true,
+                ..Default::default()
+            },
+            RESUME,
+        ),
+    ] {
+        let result = super::launch(&pc, &req, &caps, Some(&listing), offer, classic)
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.warning.unwrap().message.as_deref(), Some(reason));
+    }
+    let req = LaunchRequest {
+        other_screen: Some((720, 480)),
+        ..Default::default()
+    };
+    assert_eq!(needs_classic(&req, &caps, Offer::default()), Some(SCREENS));
+}
+
+#[test]
+fn plan_requires_a_common_decoder_and_keeps_the_exact_rate() {
+    let caps = HostCapabilities::UNKNOWN;
+    let req = LaunchRequest {
+        app_id: 3,
+        hdr: true,
+        launch_refresh_rate_x100: 5994,
+        fec: Some(FecChoice::Fixed(17)),
+        ..Default::default()
+    };
+    let mut offer = Offer {
+        formats: VIDEO_FORMAT_H265_MAIN10 | VIDEO_FORMAT_H264,
+        server_formats: SCM_H264,
+        bitrate_kbps: 12400,
+        ..Default::default()
+    };
+    assert!(build(&req, &caps, offer).is_none());
+    offer.server_formats |= SCM_HEVC_MAIN10;
+    let launch = build(&req, &caps, offer).unwrap();
+    let p = &launch.plan.pictures[0];
+    assert_eq!(p.rate_millihz, 59940);
+    assert_eq!(p.bitrate_kbps, 12400);
+    assert_eq!(p.fec_percent, Some(17));
+    assert_eq!(p.hdr, hdr::PQ);
+    assert_eq!(
+        nightjar_native::play::video_format(p),
+        Some(VIDEO_FORMAT_H265_MAIN10)
+    );
+    assert_eq!(launch.plan.sounds[0].codec, audio::CODEC_OPUS);
+    assert!(launch.running.is_none());
+}
+
+#[test]
+fn expired_local_ticket_is_never_an_rtsp_url() {
+    let mut host = HostInfo {
+        address: "127.0.0.1".into(),
+        app_version: String::new(),
+        rtsp_session_url: None,
+        server_codec_mode_support: 0,
+    };
+    assert!(take(&host, &StreamConfig::default()).is_none());
+    host.rtsp_session_url = Some(TICKET.to_owned());
+    assert!(matches!(
+        take(&host, &StreamConfig::default()),
+        Some(Err(_))
+    ));
+}
+
+#[test]
+fn existing_desktop_reuses_its_app_id_and_dpi_is_windows_scale() {
+    let caps = HostCapabilities::from_server_info_xml(
+        "<root><PairStatus>1</PairStatus><GameIsDesktop>1</GameIsDesktop></root>",
+    )
+    .unwrap();
+    let req = LaunchRequest {
+        app_id: 7,
+        virtual_display_dpi: 125,
+        ..Default::default()
+    };
+    let offer = Offer {
+        resume: true,
+        formats: VIDEO_FORMAT_H264,
+        server_formats: SCM_H264,
+        bitrate_kbps: 12000,
+        ..Default::default()
+    };
+    assert_eq!(needs_classic(&req, &caps, offer), None);
+    let play = build(&req, &caps, offer).unwrap();
+    assert_eq!(play.app_id, 7);
+    assert!(play.running.is_none());
+    assert!(matches!(
+        play.plan.pictures[0].source,
+        PictureSource::Display {
+            scale_percent: Some(125),
+            ..
+        }
+    ));
+}

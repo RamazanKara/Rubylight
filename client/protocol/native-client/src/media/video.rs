@@ -30,7 +30,9 @@ pub struct Video {
     repair: Repair,
     spare: Vec<Arc<Vec<u8>>>,
     last: Option<u32>,
+    anchor: Option<u32>,
     pub(super) gap: bool,
+    idr_only: bool,
 }
 
 impl Video {
@@ -48,8 +50,31 @@ impl Video {
             repair: Default::default(),
             spare: Vec::with_capacity(4),
             last: None,
+            anchor: None,
             gap: false,
+            idr_only: false,
         }
+    }
+
+    // A queued decoder can finish an older picture after the epoch or
+    // connection changed. Only report references from this anchor onwards.
+    pub(crate) fn decoded(&mut self, number: u32) {
+        if let (Some(first), Some(last)) = (self.anchor, self.last)
+            && !is_before32(number, first)
+            && !is_before32(last, number)
+        {
+            self.state.have = number;
+        }
+    }
+
+    pub(crate) fn refresh(&mut self) {
+        self.state.need = Need::Keyframe;
+        self.gap = true;
+    }
+
+    pub(crate) fn idr_only(&mut self) {
+        self.idr_only = true;
+        self.refresh();
     }
 
     pub fn change(&mut self, epoch: u16) {
@@ -57,6 +82,10 @@ impl Video {
             self.state.epoch = epoch;
             self.state.need = Need::Keyframe;
             self.state.have = 0;
+            // The PC restarts numbering at one on resume. Its keyframe
+            // can win the race with TrackChanged on the urgent stream.
+            self.last = None;
+            self.anchor = None;
             for slot in &mut self.slots {
                 if slot.epoch != epoch {
                     slot.number = 0;
@@ -68,8 +97,9 @@ impl Video {
     fn accepts(&self, head: PartHead, picture: u32) -> bool {
         head.track == self.state.track
             && picture != 0
-            && (head.epoch == self.state.epoch || newer(head.epoch, self.state.epoch))
-            && self.last.is_none_or(|last| is_before32(last, picture))
+            && (newer(head.epoch, self.state.epoch)
+                || (head.epoch == self.state.epoch
+                    && self.last.is_none_or(|last| is_before32(last, picture))))
     }
 
     pub fn beside(&mut self, head: PartHead, piece: Beside<'_>) {
@@ -96,7 +126,7 @@ impl Video {
             self.stats.frame_drops += 1;
             self.gap = true;
             if self.state.need == Need::Nothing {
-                self.state.need = if self.state.have == 0 {
+                self.state.need = if self.idr_only || self.state.have == 0 {
                     Need::Keyframe
                 } else {
                     Need::After
@@ -136,6 +166,7 @@ impl Video {
         {
             return None;
         }
+        self.change(head.epoch);
         self.stats.packets_received += 1;
         if shard.is_parity() {
             self.stats.packet_count_fec = self.stats.packet_count_fec.wrapping_add(1);
@@ -188,14 +219,13 @@ impl Video {
             .is_some_and(|last| last.wrapping_add(1) != shard.picture)
             && self.state.need == Need::Nothing
         {
-            self.state.need = if self.state.have == 0 {
+            self.state.need = if self.idr_only || self.state.have == 0 {
                 Need::Keyframe
             } else {
                 Need::After
             };
             self.gap = true;
         }
-        self.change(head.epoch);
         let usable = match parsed.kind {
             PictureKind::Keyframe => true,
             PictureKind::Recovery => {
@@ -210,6 +240,10 @@ impl Video {
             return None;
         }
         self.state.need = Need::Nothing;
+        if parsed.kind == PictureKind::Keyframe {
+            self.anchor = Some(shard.picture);
+            self.state.have = 0;
+        }
         self.last = Some(shard.picture);
         self.stats.frames_completed += 1;
         self.stats.newest_frame = shard.picture;
@@ -226,7 +260,7 @@ impl Video {
         self.recycle_data(picture.data);
     }
 
-    pub(super) fn recycle_data(&mut self, bytes: FrameBytes) {
+    pub(crate) fn recycle_data(&mut self, bytes: FrameBytes) {
         if self.spare.len() < 4
             && let Some(data) = bytes.reclaim()
         {

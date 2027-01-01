@@ -32,6 +32,8 @@ use crate::video::{Frame, FrameType, VideoSignal, VideoSink, VideoStats};
 /// Feedback from the decoder to its frame source. The transport selects a concrete source
 /// once at startup. Clean inter frames do not need the lock or a call back into the source.
 pub trait DecoderFeedback {
+    /// A receiver that reports decoder progress on its transport opts in at compile time.
+    const TRACK_DECODED: bool = false;
     fn stats(&self) -> VideoStats;
     fn frame_decoded(&mut self, kind: FrameType);
     fn request_decoder_refresh(&mut self, sink: &mut impl VideoSink);
@@ -48,6 +50,10 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Default)]
 pub struct VideoCounters {
     pub submitted: AtomicU64,
+    /// The last frame accepted by the decoder and the keyframe it follows.
+    /// The enqueue stamp distinguishes repeated numbers across track changes.
+    pub decoded_picture: std::sync::atomic::AtomicU32,
+    pub decoded_key_us: AtomicU64,
     pub need_idr: AtomicU64,
     pub queue_overflows: AtomicU64,
     /// Early chunks dropped because the decoder fell behind (the decoder then decodes the
@@ -130,6 +136,20 @@ impl<R: DecoderFeedback> VideoPipeline<R> {
     pub fn with_launch(mut self, launch: Arc<Timeline>, session: Arc<Shared>) -> Self {
         self.launch = Some((launch, session));
         self
+    }
+
+    #[inline]
+    fn decoded(&self, frame: &Frame) {
+        if R::TRACK_DECODED {
+            self.counters
+                .decoded_picture
+                .store(frame.number, Ordering::Release);
+            if frame.frame_type == FrameType::Idr {
+                self.counters
+                    .decoded_key_us
+                    .store(frame.enqueue_time_us, Ordering::Release);
+            }
+        }
     }
 
     /// Hands a frame to the decoder with `submit`, and counts it.
@@ -486,6 +506,9 @@ pub fn decode_loop<R: DecoderFeedback>(
         let need_idr = status == DecodeStatus::NeedIdr;
         let decoded_idr = status == DecodeStatus::Ok
             && (std::mem::take(&mut skipped_idr) || frame.frame_type == FrameType::Idr);
+        if status == DecodeStatus::Ok {
+            shared.decoded(&frame);
+        }
         if status == DecodeStatus::Ok && frame.ltr {
             signals.push(VideoSignal::FrameReceived {
                 frame: frame.number,

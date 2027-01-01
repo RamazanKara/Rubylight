@@ -37,8 +37,9 @@ impl Receiver {
         let (head, part) = Part::decode(opened.part, Side::Host)?;
         if let Part::Clock(clock) = part
             && head.flags & datagram::CLOCK_ANSWER != 0
+            && !self.clock.answer(clock, now)
         {
-            self.clock.answer(clock, now);
+            return None;
         }
         Some((head, part))
     }

@@ -1,0 +1,572 @@
+//! Play uses its own lifetime: hiding a PC page cannot tear down a stream.
+//! Dispatch is a one-way boundary. Only an unanswered connection attempt can
+//! authorize the caller's automatic Moonlight fallback.
+
+mod pipeline;
+mod rate;
+mod setup;
+mod socket;
+use super::{CONNECT, addresses, greet, identity, retryable, route};
+use nightjar_engine::{
+    http::{Client, page::Peer, transport},
+    session::error,
+};
+pub use pipeline::{Playback, Source, Started};
+use rubylight_native::{
+    Connection, Identity, Request, Stream, client_config, endpoint,
+    quinn::Endpoint,
+    wire::{
+        self,
+        datagram::kind,
+        hello::{ClientHello, CodecOffer, HostHello, role, samples},
+        picture::chroma,
+        record::{self, Urgent},
+        stream::{close, method},
+    },
+};
+use rubylight_native_api::stream::{
+    Answer, Attachment, Launch, MAX_REQUEST, Plan, PlanRequest, Refusal,
+};
+pub use setup::video_format;
+use socket::{Open, Sockets};
+use std::{
+    io,
+    net::{SocketAddr, UdpSocket},
+    sync::{
+        Arc, Mutex, OnceLock, RwLock,
+        atomic::{AtomicU16, AtomicU32, Ordering},
+        mpsc,
+    },
+    time::Duration,
+};
+use tokio::{runtime::Builder, sync::watch, time::timeout};
+
+#[derive(Debug)]
+pub enum Failure {
+    /// Before dispatch only.
+    Offline,
+    Invalid,
+    Refused(u16, Box<Refusal>),
+    /// Lost answer. Never repeat a change, even over another protocol.
+    Unknown,
+    Stale,
+}
+
+fn offer(plan: &Plan) -> Result<ClientHello, Failure> {
+    let ([p], [_]) = (&plan.pictures[..], &plan.sounds[..]) else {
+        return Err(Failure::Invalid);
+    };
+    let (ciphers, fastest) = rubylight_wire::native_media::ciphers();
+    let mut flags = if p.bits == 10 { samples::BITS_10 } else { 0 };
+    flags |= match p.chroma {
+        chroma::YUV444 => samples::YUV444,
+        chroma::PACKED444 => samples::PACKED444,
+        chroma::YUV420 => 0,
+        _ => return Err(Failure::Invalid),
+    };
+    let rate = u64::from(p.width) * u64::from(p.height) * u64::from(p.rate_millihz);
+    Ok(ClientHello {
+        version: wire::VERSION,
+        role: role::PLAY,
+        ciphers,
+        fastest,
+        picture_tracks: 1,
+        sound_tracks: 1,
+        codecs: vec![CodecOffer {
+            codec: p.codec,
+            samples: flags,
+            hdr: p.hdr,
+            width: p.width,
+            height: p.height,
+            rate: rate
+                .div_ceil(1_000_000)
+                .try_into()
+                .map_err(|_| Failure::Invalid)?,
+            flags: 0,
+        }],
+        kinds: vec![
+            kind::PICTURE,
+            kind::PARITY,
+            kind::BESIDE,
+            kind::SOUND,
+            kind::CLOCK,
+            kind::FEEDBACK,
+            kind::PATH,
+        ],
+        ..Default::default()
+    })
+}
+
+struct Dial {
+    peer: Arc<Peer>,
+    device: Identity,
+}
+
+impl Dial {
+    async fn connect(&self, plan: &Plan) -> Result<Open, Failure> {
+        let hello = offer(plan)?;
+        let device = Identity {
+            certificate: self.device.certificate.clone(),
+            key: self.device.key.clone_key(),
+        };
+        let config = client_config(
+            device,
+            Some(&self.peer.pin),
+            rubylight_wire::aead_media::current_target_prefers_chacha20(),
+        )
+        .map_err(|_| Failure::Invalid)?;
+        timeout(CONNECT, async {
+            let mut list = addresses(&self.peer).await.map_err(|_| Failure::Offline)?.into_iter();
+            let mut tasks = tokio::task::JoinSet::<io::Result<Open>>::new();
+            let mut next = tokio::time::Instant::now();
+
+            loop {
+                tokio::select! {
+                    result = tasks.join_next(), if !tasks.is_empty() => {
+                        match result.unwrap().map_err(|_| Failure::Invalid)? {
+                            Ok(open) => return Ok(open),
+                            Err(err) => {
+                                if matches!(err.kind(),io::ErrorKind::InvalidData | io::ErrorKind::PermissionDenied) {
+                                    return Err(Failure::Invalid);
+                                }
+                                next = tokio::time::Instant::now();
+                            }
+                        }
+                    }
+                    _ = tokio::time::sleep_until(next), if list.len() > 0 => {
+                        let (peer, addr, config, hello) = (self.peer.clone(), list.next().unwrap(), config.clone(), hello.clone());
+                        tasks.spawn(async move { socket::open(&peer, addr, config, hello).await });
+                        next = tokio::time::Instant::now() + transport::HAPPY_EYEBALLS_DELAY;
+                    }
+                    else => return Err(Failure::Offline),
+                }
+            }
+        }).await.map_err(|_| Failure::Offline)?
+    }
+}
+
+async fn change(
+    conn: &Connection,
+    method: u16,
+    json: serde_json::Result<Vec<u8>>,
+) -> Result<Vec<u8>, Failure> {
+    let json = json.map_err(|_| Failure::Invalid)?;
+    if json.len() > MAX_REQUEST {
+        return Err(Failure::Invalid);
+    }
+    let request = Request {
+        method,
+        json,
+        operation: route::operation("POST").ok_or(Failure::Invalid)?,
+        body: vec![],
+    };
+    let answer = timeout(Duration::from_secs(120), conn.request(&request, 0))
+        .await
+        .map_err(|_| Failure::Unknown)?
+        .map_err(|_| Failure::Unknown)?;
+    if answer.status != 200 {
+        let refusal = serde_json::from_slice(&answer.json).map_err(|_| Failure::Invalid)?;
+        return Err(Failure::Refused(answer.status, refusal));
+    }
+    Ok(answer.json)
+}
+
+fn validate(
+    bytes: &[u8],
+    run: [u8; 16],
+    desired: &Plan,
+    old: Option<Attachment>,
+) -> Result<Answer, Failure> {
+    let answer: Answer = serde_json::from_slice(bytes).map_err(|_| Failure::Invalid)?;
+    let a = answer.attachment;
+    if a.run != run
+        || a.id == 0
+        || a.session == 0
+        || answer.plan.revision == 0
+        || old.is_some_and(|o| {
+            o.run != a.run || o.session != a.session || o.owner_revision != a.owner_revision
+        })
+    {
+        return Err(Failure::Stale);
+    }
+    let ([p], [s], [video], [audio]) = (
+        &answer.plan.pictures[..],
+        &answer.plan.sounds[..],
+        &answer.tracks.pictures[..],
+        &answer.tracks.sounds[..],
+    ) else {
+        return Err(Failure::Invalid);
+    };
+    let ([want], [mix]) = (&desired.pictures[..], &desired.sounds[..]) else {
+        return Err(Failure::Invalid);
+    };
+    if video.entry != p.id
+        || audio.entry != s.id
+        || p.id != want.id
+        || s.id != mix.id
+        || video.track.id == 0
+        || audio.track.id == 0
+        || audio.track.id == video.track.id
+        || p.codec != want.codec
+        || p.bits != want.bits
+        || p.chroma != want.chroma
+        || p.hdr != want.hdr
+        || p.source != want.source
+        || p.width != want.width
+        || p.height != want.height
+        || p.width == 0
+        || p.height == 0
+        || p.rate_millihz == 0
+        || p.rate_millihz > want.rate_millihz
+        || s != mix
+        || answer.plan.microphone != desired.microphone
+        || answer.tracks.microphone.is_some() != desired.microphone
+    {
+        return Err(Failure::Invalid);
+    }
+    Ok(answer)
+}
+
+struct Active {
+    pub answer: Answer,
+    pub sockets: Arc<Sockets>,
+    pub connection: Connection,
+    pub video_epoch: AtomicU16,
+    pub audio_epoch_format: AtomicU32,
+    audio_report: Mutex<Option<wire::feedback::TrackState>>,
+    hdr: Mutex<(bool, Option<nightjar_engine::control::HdrMetadata>)>,
+}
+
+impl Active {
+    fn concerns(&self, what: u8, id: u32) -> bool {
+        match what {
+            record::target::DEVICE => id == 0,
+            record::target::ATTACHMENT => id == self.answer.attachment.id,
+            record::target::TRACK => {
+                id == u32::from(self.answer.tracks.pictures[0].track.id)
+                    || id == u32::from(self.answer.tracks.sounds[0].track.id)
+            }
+            _ => false,
+        }
+    }
+
+    fn new(connection: Connection, sockets: Arc<Sockets>, answer: Answer) -> Arc<Self> {
+        let video = answer.tracks.pictures[0];
+        let audio = answer.tracks.sounds[0];
+        Arc::new(Self {
+            video_epoch: AtomicU16::new(video.track.epoch),
+            audio_report: Mutex::new(None),
+            hdr: Mutex::new((false, None)),
+            audio_epoch_format: AtomicU32::new(sound_id(audio.track.epoch, audio.format)),
+            answer,
+            sockets,
+            connection,
+        })
+    }
+}
+
+fn sound_id(epoch: u16, format: u8) -> u32 {
+    (u32::from(epoch) << 8) | u32::from(format)
+}
+
+struct Live {
+    pub active: RwLock<Arc<Active>>,
+    termination: OnceLock<i32>,
+    rate_change: bool,
+}
+
+impl Live {
+    pub fn current(&self) -> Arc<Active> {
+        self.active.read().unwrap().clone()
+    }
+}
+
+/// A launch that has an answer. The control task ends when its one owner drops it.
+pub struct Play {
+    live: Arc<Live>,
+    paused: watch::Sender<bool>,
+    plans: tokio::sync::mpsc::Sender<Change>,
+}
+
+impl Play {
+    pub fn start<P>(client: &Client<P>, mut launch: Launch) -> Result<Self, Failure> {
+        let peer = client
+            .page_peer()
+            .filter(|p| !p.second)
+            .ok_or(Failure::Invalid)?;
+        let dial = Dial {
+            peer: Arc::new(peer),
+            device: identity(client.identity().ok_or(Failure::Invalid)?),
+        };
+        let (ready, wait) = mpsc::sync_channel(1);
+        let (paused, pause) = watch::channel(false);
+        let (plans, requests) = tokio::sync::mpsc::channel(1);
+        std::thread::Builder::new()
+            .name("native-play".into())
+            .spawn(move || {
+                let Ok(runtime) = Builder::new_current_thread().enable_all().build() else {
+                    return;
+                };
+                runtime.block_on(async move {
+                    let started = async {
+                        let open = dial.connect(&launch.plan).await?;
+                        launch.options.receive_kib = open.kib;
+                        let bytes = change(
+                            &open.connection,
+                            method::LAUNCH,
+                            serde_json::to_vec(&launch),
+                        )
+                        .await?;
+                        let answer = validate(&bytes, open.hello.run, &launch.plan, None)?;
+                        let live = Arc::new(Live {
+                            active: RwLock::new(Active::new(
+                                open.connection.clone(),
+                                open.sockets.clone(),
+                                answer,
+                            )),
+                            termination: OnceLock::new(),
+                            rate_change: launch.options.rate_change == Some(true),
+                        });
+                        Ok((open, live))
+                    }
+                    .await;
+                    match started {
+                        Ok((open, live)) => {
+                            let _ = ready.send(Ok(live.clone()));
+                            let reason = drive(dial, open, &live, pause, requests).await;
+                            live.current().sockets.stop();
+                            let _ = live.termination.set(reason);
+                        }
+                        Err(error) => {
+                            let _ = ready.send(Err(error));
+                        }
+                    }
+                });
+                runtime.shutdown_background();
+            })
+            .map_err(|_| Failure::Invalid)?;
+        Ok(Self {
+            live: wait.recv().map_err(|_| Failure::Unknown)??,
+            paused,
+            plans,
+        })
+    }
+
+    pub fn ended(&self) -> bool {
+        self.live.termination.get().is_some()
+    }
+    pub fn answer(&self) -> Answer {
+        self.live.current().answer.clone()
+    }
+    pub fn remote_address(&self) -> SocketAddr {
+        self.live.current().connection.remote_address()
+    }
+    pub fn hdr(&self) -> (bool, Option<nightjar_engine::control::HdrMetadata>) {
+        *self.live.current().hdr.lock().unwrap()
+    }
+    pub fn rtt(&self) -> Duration {
+        self.live.current().connection.rtt()
+    }
+    pub fn capture_clock_probe(&self, client_us: u64) -> io::Result<()> {
+        self.live
+            .current()
+            .sockets
+            .clock_probe(nightjar_engine::session::now_us(), Some(client_us))
+    }
+    pub fn pause(&self, paused: bool) {
+        self.paused.send_replace(paused);
+    }
+    pub fn plan(&self, plan: Plan) -> Result<Answer, Failure> {
+        offer(&plan)?;
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.plans
+            .try_send(Change::Plan(plan, tx))
+            .map_err(|_| Failure::Stale)?;
+        rx.recv().map_err(|_| Failure::Unknown)?
+    }
+}
+
+enum Change {
+    Plan(Plan, mpsc::SyncSender<Result<Answer, Failure>>),
+    Rate(
+        rubylight_protocol::rate_change::RateChangeRequest,
+        Arc<nightjar_engine::session::Shared>,
+    ),
+}
+type Plans = tokio::sync::mpsc::Receiver<Change>;
+
+async fn drive(
+    dial: Dial,
+    mut open: Open,
+    live: &Live,
+    mut pause: watch::Receiver<bool>,
+    mut plans: Plans,
+) -> i32 {
+    loop {
+        let Ok((mut reader, mut writer)) = open.urgent.split_urgent() else {
+            return error::HOST_FAILED;
+        };
+        let mut buf = vec![];
+        let (reject, mut rejections) = tokio::sync::mpsc::channel(8);
+        let listen =
+            async {
+                loop {
+                    let incoming = reader.read_record(&mut buf).await?;
+                    let active = live.current();
+                    match Urgent::decode(incoming) {
+                        Some(Urgent::Revoke { what, id, .. } | Urgent::Stop { what, id })
+                            if active.concerns(what, id) =>
+                        {
+                            return Ok::<_, io::Error>(error::GRACEFUL);
+                        }
+                        Some(Urgent::TrackEnded { track, reason })
+                            if active.concerns(record::target::TRACK, track.into()) =>
+                        {
+                            return Ok(if reason == record::reason::ENCODER {
+                                error::HOST_FAILED
+                            } else {
+                                error::GRACEFUL
+                            });
+                        }
+                        Some(
+                            Urgent::TrackReady {
+                                track,
+                                epoch,
+                                format,
+                                ..
+                            }
+                            | Urgent::TrackChanged {
+                                track,
+                                epoch,
+                                format,
+                                ..
+                            },
+                        ) => {
+                            if track == active.answer.tracks.pictures[0].track.id {
+                                active.video_epoch.store(epoch, Ordering::Release);
+                            } else if track == active.answer.tracks.sounds[0].track.id {
+                                active
+                                    .audio_epoch_format
+                                    .store(sound_id(epoch, format), Ordering::Release);
+                            }
+                        }
+                        None if incoming.kind & record::ACTION != 0 => reject
+                            .try_send(incoming.kind)
+                            .map_err(|_| io::ErrorKind::InvalidData)?,
+                        _ => {}
+                    }
+                }
+            };
+        let command = async {
+            if *pause.borrow() {
+                pause.mark_changed();
+            }
+            loop {
+                tokio::select! {
+                    updated = pause.changed() => {
+                        if updated.is_err() { return Ok::<(), io::Error>(()); }
+                        let mut out = vec![];
+                        Urgent::TrackPause { track:live.current().answer.tracks.pictures[0].track.id, paused:*pause.borrow_and_update() }.encode_into(&mut out);
+                        writer.write_record(&out).await?;
+                    }
+                    Some(kind) = rejections.recv() => {
+                        let mut out = vec![];
+                        Urgent::Refused { kind, reason:record::reason::UNKNOWN }.encode_into(&mut out);
+                        writer.write_record(&out).await?;
+                    }
+                }
+            }
+        };
+        let planning = async {
+            while let Some(change) = plans.recv().await {
+                let active = live.current();
+                match change {
+                    Change::Plan(plan, reply) => {
+                        let _ = reply.send(apply(live, &active, plan).await);
+                    }
+                    Change::Rate(request, session) => {
+                        rate::change(live, &active, request, &session).await
+                    }
+                }
+            }
+        };
+        // A takeover, a refusal or a deliberate stop must also stop the
+        // app's recovery loop. DISCONNECTED there would start a fresh launch.
+        let closed = |e| (!retryable(e)).then_some(error::GRACEFUL);
+        let reason = tokio::select! {
+            biased;
+            result = command => result.map_or_else(|_| open.connection.close_reason().and_then(closed), |_| Some(error::GRACEFUL)),
+            _ = planning => Some(error::GRACEFUL),
+            error = open.connection.closed() => closed(error),
+            result = listen => result.map_or_else(|_| open.connection.close_reason().and_then(closed), Some),
+        };
+        open.sockets.stop();
+        let old = live.current();
+        let attachment = old.answer.attachment;
+        if let Some(reason) = reason {
+            if pause.has_changed().is_err() {
+                let end = change(
+                    &open.connection,
+                    method::END,
+                    serde_json::to_vec(&attachment),
+                );
+                let _ = timeout(Duration::from_secs(2), end).await;
+            }
+            open.connection.close(close::DONE);
+            let _ = timeout(Duration::from_millis(250), open.endpoint.wait_idle()).await;
+            return reason;
+        }
+        let reconnect = async {
+            let next = dial.connect(&old.answer.plan).await?;
+            if next.hello.run != attachment.run {
+                return Err(Failure::Stale);
+            }
+            let bytes = change(
+                &next.connection,
+                method::RESUME,
+                serde_json::to_vec(&attachment),
+            )
+            .await?;
+            let answer = validate(&bytes, next.hello.run, &old.answer.plan, Some(attachment))?;
+            if answer.attachment.id == attachment.id {
+                return Err(Failure::Stale);
+            }
+            *live.active.write().unwrap() =
+                Active::new(next.connection.clone(), next.sockets.clone(), answer);
+            Ok(next)
+        };
+        tokio::select! {
+            next = reconnect => match next {
+                Ok(next) => open=next,
+                Err(Failure::Offline) => return error::DISCONNECTED,
+                Err(Failure::Stale | Failure::Refused(..)) => return error::GRACEFUL,
+                Err(Failure::Invalid | Failure::Unknown) => return error::HOST_FAILED,
+            },
+            _ = async { while pause.changed().await.is_ok() {} } => return error::GRACEFUL,
+        }
+    }
+}
+
+async fn apply(live: &Live, active: &Active, plan: Plan) -> Result<Answer, Failure> {
+    let attachment = active.answer.attachment;
+    if plan.revision != active.answer.plan.revision {
+        return Err(Failure::Stale);
+    }
+    let json = serde_json::to_vec(&PlanRequest {
+        attachment,
+        plan: plan.clone(),
+    });
+    let bytes = change(&active.connection, method::PLAN, json).await?;
+    let answer = validate(&bytes, attachment.run, &plan, Some(attachment))?;
+    if answer.attachment != attachment || answer.plan.revision <= plan.revision {
+        return Err(Failure::Stale);
+    }
+    let replacement = Active::new(
+        active.connection.clone(),
+        active.sockets.clone(),
+        answer.clone(),
+    );
+    *replacement.hdr.lock().unwrap() = *active.hdr.lock().unwrap();
+    *live.active.write().unwrap() = replacement;
+    Ok(answer)
+}

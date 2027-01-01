@@ -116,7 +116,7 @@ impl Arrivals {
 /// Keep the signed difference wide even for a host that reports nonsense.
 #[derive(Default)]
 pub struct ClockSync {
-    pending: Option<u64>,
+    pending: Option<(u64, u64)>,
     next: u64,
     sample: Option<(u64, u64, i128)>,
 }
@@ -126,38 +126,42 @@ impl ClockSync {
         if now < self.next {
             return None;
         }
-        self.next = now + 250_000;
-        self.pending = Some(now);
-        Some(Clock {
-            asked_us: now,
-            ..Default::default()
-        })
+        Some(self.probe(now, now))
     }
 
-    pub fn answer(&mut self, clock: Clock, now: u64) {
-        if self.pending != Some(clock.asked_us) {
-            return;
+    /// The app matches its own stamp, which on Android is CLOCK_MONOTONIC
+    /// since boot. Measure elapsed time and host offset on the session clock.
+    pub(crate) fn probe(&mut self, now: u64, client_us: u64) -> Clock {
+        self.next = now.saturating_add(250_000);
+        self.pending = Some((client_us, now));
+        Clock {
+            asked_us: client_us,
+            ..Default::default()
         }
-        let Some(service) = clock.answered_us.checked_sub(clock.received_us) else {
-            return;
+    }
+
+    pub fn answer(&mut self, clock: Clock, now: u64) -> bool {
+        let Some((_, sent)) = self.pending.filter(|(stamp, _)| *stamp == clock.asked_us) else {
+            return false;
         };
-        let Some(rtt) = now
-            .checked_sub(clock.asked_us)
-            .and_then(|n| n.checked_sub(service))
-        else {
-            return;
+        let Some(service) = clock.answered_us.checked_sub(clock.received_us) else {
+            return false;
+        };
+        let Some(rtt) = now.checked_sub(sent).and_then(|n| n.checked_sub(service)) else {
+            return false;
         };
         self.pending = None;
         if self
             .sample
             .is_none_or(|(at, best, _)| now.saturating_sub(at) >= 2_000_000 || rtt <= best)
         {
-            let offset = (i128::from(clock.received_us) - i128::from(clock.asked_us)
+            let offset = (i128::from(clock.received_us) - i128::from(sent)
                 + i128::from(clock.answered_us)
                 - i128::from(now))
                 / 2;
             self.sample = Some((now, rtt, offset));
         }
+        true
     }
 
     pub fn rtt_us(&self) -> Option<u64> {

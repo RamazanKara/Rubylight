@@ -507,24 +507,54 @@ pub(crate) fn connect(
                     &plan.info.capabilities,
                     move |wait| told.notify(Notice::StartWaits(wait)),
                     || {
-                        if plan.resume {
-                            match client.resume(&request, &plan.info) {
-                                Err(HttpError::Status { code, message })
-                                    if plan.start_or_resume
-                                        && nightjar_policy::continue_here::nothing_to_resume(
-                                            code, &message,
-                                        ) =>
-                                {
-                                    eprintln!(
-                                        "nightjar: the game closed before it could be resumed ({code}): starting it"
-                                    );
-                                    client.launch(&request, &plan.info)
+                        let classic = || {
+                            if plan.resume {
+                                match client.resume(&request, &plan.info) {
+                                    Err(HttpError::Status { code, message })
+                                        if plan.start_or_resume
+                                            && nightjar_policy::continue_here::nothing_to_resume(
+                                                code, &message,
+                                            ) =>
+                                    {
+                                        eprintln!(
+                                            "nightjar: the game closed before it could be resumed ({code}): starting it"
+                                        );
+                                        client.launch(&request, &plan.info)
+                                    }
+                                    answer => answer,
                                 }
-                                answer => answer,
+                            } else {
+                                client.launch(&request, &plan.info)
                             }
-                        } else {
-                            client.launch(&request, &plan.info)
+                        };
+                        if !nightjar_core::host_page::ENABLED {
+                            return classic();
                         }
+                        use nightjar_core::connect::stream::{Offer, launch};
+                        launch(&client, &request, &plan.info.capabilities, native, Offer {
+                            mode: settings.connection_mode,
+                            resume: plan.resume,
+                            guest: plan.join || plan.joined,
+                            usb: usb.is_some() || !plan.usb.devices.is_empty(),
+                            wireless: client_wireless,
+                            microphone: settings.microphone,
+                            formats: offer.formats,
+                            server_formats: scm,
+                            bitrate_kbps: bitrate,
+                            packed: packed444,
+                            full_range: settings.full_range,
+                            hdr_format: asked_hdr_format(settings_hdr_format(
+                                settings,
+                                plan.info.capabilities.evidence().map_or(-1, |e| e.hdr_formats),
+                                offer.formats,
+                                reads_dolby_vision(),
+                                packed444,
+                            )),
+                            audio_passthrough: pipeline::passthrough_codecs(
+                                settings.audio_passthrough && !spatial_sound.placed(),
+                                settings.mute_audio,
+                            ),
+                        }, classic)
                     },
                 )
             })

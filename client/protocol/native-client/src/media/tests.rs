@@ -371,3 +371,53 @@ fn clock_matches_one_question_removes_service_and_extends_sound_wrap() {
     assert!(clock.ask(250_099).is_none());
     assert!(clock.ask(250_100).is_some());
 }
+
+#[test]
+fn app_clock_echo_is_distinct_from_the_receiver_time_origin() {
+    let mut sync = ClockSync::default();
+    let question = sync.probe(100, 9_000_000_000);
+    let response = Clock {
+        asked_us: question.asked_us,
+        received_us: 1010,
+        answered_us: 1020,
+    };
+    assert_eq!(question.asked_us, 9_000_000_000);
+    assert!(!sync.answer(
+        Clock {
+            asked_us: 100,
+            ..response
+        },
+        130
+    ));
+    assert!(sync.answer(response, 130));
+    assert_eq!(sync.rtt_us(), Some(20));
+    assert_eq!(sync.host_us(150), Some(1050));
+    assert!(!sync.answer(response, 131));
+}
+
+#[test]
+fn epoch_can_restart_picture_numbers_before_or_after_track_changed() {
+    for urgent_first in [false, true] {
+        let mut video = Video::new(1, 2);
+        let old = video_head();
+        let new = PartHead { epoch: 3, ..old };
+        let key = picture(true);
+        assert!(video.push(old, one(64), &key, 0).is_some());
+        video.decoded(64);
+        assert!(
+            video
+                .push(old, Shard { data: 2, ..one(65) }, &key[..100], 1)
+                .is_none()
+        );
+        if urgent_first {
+            video.change(3);
+        }
+        let frame = video.push(new, one(1), &key, 2).unwrap();
+        assert_eq!((frame.epoch, frame.number), (3, 1));
+        assert_eq!(video.state.have, 0);
+        video.change(3);
+        assert!(video.push(old, one(66), &key, 3).is_none());
+        assert!(video.push(new, one(1), &key, 4).is_none());
+        assert!(video.push(new, one(2), &picture(false), 5).is_some());
+    }
+}

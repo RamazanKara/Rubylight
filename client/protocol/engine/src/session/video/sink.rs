@@ -150,6 +150,7 @@ impl Direct {
             }
             let need_idr = match shared.submitted(|| self.decoder.submit(&frame)) {
                 DecodeStatus::Ok => {
+                    shared.decoded(&frame);
                     if frame.frame_type == FrameType::Idr {
                         self.decoded_key_frame = true;
                         self.refresh.key_frame_decoded(frame.number, signals);

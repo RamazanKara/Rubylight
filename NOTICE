@@ -740,7 +740,8 @@ NickMagic25 adapted src/render/metal/SDL_render_metal.m in SDL 3.4.20
 (https://github.com/libsdl-org/SDL, zlib, Copyright (C) 1997-2026 Sam Lantinga) on 2026-12-26.
 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight) integrated the HDR10
 presentation pass and changed SDR restoration and error handling on 2026-12-27 in
-client/protocol/vendor/sdl3-src/patches/tvos-pq-present.patch. The original notice remains
+client/protocol/vendor/sdl3-src/patches/tvos-pq-present.patch. On 2027-01-01 Rubylight added
+half-float HDR output for older Apple TV GPUs. The original notice remains
 in the source and in third-party/licenses/SDL-LICENSE.txt.
 
 SDL (Back on Apple TV in Nightjar)

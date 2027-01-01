@@ -161,7 +161,7 @@ fn a_background_stream_nucleus_cannot_run_is_refused_with_the_reason() {
         assert_eq!(err.status, 503);
         assert!(
             err.message
-                .contains("Work did not pass its checks for background games")
+                .contains("The second desktop did not pass its checks for background games")
         );
     }
     // Where Nucleus Co-op can't run, the reason.

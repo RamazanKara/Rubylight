@@ -136,10 +136,11 @@ impl Order {
     }
 }
 
-const CLASSES: [Class; 5] = [
+const CLASSES: [Class; 6] = [
     Class::Sound,
     Class::Metadata,
     Class::Haptics,
+    Class::Resend,
     Class::Picture,
     Class::Parity,
 ];
@@ -251,7 +252,7 @@ impl Output {
     }
 
     /// One grant stays with its producer, even if a waiting picture becomes
-    /// overdue before that producer runs. Only media workers wait here.
+    /// overdue before that producer runs. Only the media workers and the blocking receive worker wait here.
     fn turn<T>(&self, class: Class, send: impl FnOnce(&mut Order, u64) -> T) -> T {
         let head = CLASSES
             .iter()
@@ -513,6 +514,24 @@ mod tests {
             assert_eq!(sent, 2);
             assert_eq!(disable, rejected);
         }
+    }
+
+    #[test]
+    fn native_stream_recheck_resend_bypasses_sound_winner_repro() {
+        let out = output();
+        out.order.lock().unwrap().winner = Some(Class::Sound);
+        let (done, rx) = mpsc::channel();
+        let worker = out.clone();
+        let resend = thread::spawn(move || {
+            worker.turn(Class::Resend, |_, _| done.send(()).unwrap());
+        });
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        out.turn(Class::Sound, |_, _| assert!(rx.try_recv().is_err()));
+        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        resend.join().unwrap();
     }
 
     #[test]

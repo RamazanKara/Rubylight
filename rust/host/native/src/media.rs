@@ -27,10 +27,10 @@ use rubylight_wire::{
     native_media::{self, ConnectionId, Handshake, Opener, Zeroizing},
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fmt, io,
     net::{SocketAddr, UdpSocket},
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Condvar, Mutex, Weak},
 };
 
 #[derive(Default)]
@@ -92,9 +92,9 @@ impl Hub {
         let peer = device.connection.remote_address();
         let (sealer, opener) = native_media::connection(secret, suite, StreamRole::Host, peer);
         let ids = opener.ids().collect::<Vec<_>>();
-        let (incoming, mut packets) = tokio::sync::mpsc::channel::<Incoming>(32);
+        let packets = Arc::new(IncomingQueue::default());
         let link = Arc::new(Link {
-            incoming,
+            incoming: packets.clone(),
             window: window::Window::of(&device.connection).context("missing Play controller")?,
             connection: device.connection.clone(),
             host: Arc::downgrade(&device.service),
@@ -126,8 +126,12 @@ impl Hub {
         // Path, clock and resend work can contend with a worker sealing a
         // batch. Keep it off Quinn's endpoint driver, in arrival order.
         let owner = Arc::downgrade(&link);
-        device.service.spawn(async move {
-            while let Some(mut packet) = packets.recv().await {
+        let stop = device.service.stopping.subscribe();
+        tokio::task::spawn_blocking(move || {
+            // The guard wakes us on disconnect. Keep the listener's drain
+            // open until this worker releases its last packet.
+            let _stop = stop;
+            while let Some(mut packet) = packets.take() {
                 let Some(link) = owner.upgrade() else { break };
                 link.receive(packet.from, packet.at, &mut packet.bytes[..packet.len]);
             }
@@ -182,16 +186,7 @@ impl Packets for Hub {
         if bytes.len() > dg::FIRST_DATAGRAM || from.ip() != link.output.peer.ip() {
             return;
         }
-        if let Ok(slot) = link.incoming.try_reserve() {
-            let mut packet = Incoming {
-                from,
-                at: link.output.now(),
-                len: bytes.len(),
-                bytes: [0; dg::FIRST_DATAGRAM],
-            };
-            packet.bytes[..bytes.len()].copy_from_slice(bytes);
-            slot.send(packet);
-        }
+        link.incoming.push(from, link.output.now(), bytes);
     }
 
     fn try_send(&self, socket: &dyn AsyncUdpSocket, tx: &Transmit<'_>) -> io::Result<()> {
@@ -222,6 +217,7 @@ impl Drop for Guard {
             routes.ids.retain(|_, owner| !Weak::ptr_eq(&link, owner));
             routes.peers.remove(&self.link.output.peer);
         }
+        self.link.incoming.close();
         self.link.disconnect();
         self.link.input.lock().unwrap().opener.stop();
         self.link.output.stop();
@@ -240,8 +236,60 @@ struct Incoming {
     bytes: [u8; dg::FIRST_DATAGRAM],
 }
 
+/// Endpoint input cannot wait for the worker. Before opening the packet
+/// its kind is unknown, so retain the newest window of all kinds in order.
+struct IncomingQueue {
+    packets: Mutex<Option<VecDeque<Incoming>>>,
+    changed: Condvar,
+}
+
+const QUEUE_SIZE: usize = 32;
+
+impl Default for IncomingQueue {
+    fn default() -> Self {
+        Self {
+            packets: Mutex::new(Some(VecDeque::with_capacity(QUEUE_SIZE))),
+            changed: Condvar::new(),
+        }
+    }
+}
+
+impl IncomingQueue {
+    fn push(&self, from: SocketAddr, at: u64, bytes: &[u8]) {
+        let Ok(mut guard) = self.packets.try_lock() else {
+            return;
+        };
+        let Some(queue) = guard.as_mut() else { return };
+        if queue.len() == QUEUE_SIZE {
+            queue.pop_front();
+        }
+        let mut packet = Incoming {
+            from,
+            at,
+            len: bytes.len(),
+            bytes: [0; dg::FIRST_DATAGRAM],
+        };
+        packet.bytes[..bytes.len()].copy_from_slice(bytes);
+        queue.push_back(packet);
+        self.changed.notify_one();
+    }
+    fn take(&self) -> Option<Incoming> {
+        let mut guard = self
+            .changed
+            .wait_while(self.packets.lock().unwrap(), |q| {
+                q.as_ref().is_some_and(VecDeque::is_empty)
+            })
+            .unwrap();
+        guard.as_mut()?.pop_front()
+    }
+    fn close(&self) {
+        *self.packets.lock().unwrap() = None;
+        self.changed.notify_one();
+    }
+}
+
 pub(crate) struct Link {
-    incoming: tokio::sync::mpsc::Sender<Incoming>,
+    incoming: Arc<IncomingQueue>,
     window: Arc<window::Window>,
     connection: Connection,
     host: Weak<crate::Service>,

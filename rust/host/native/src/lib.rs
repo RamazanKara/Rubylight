@@ -154,6 +154,9 @@ fn listen_on(
             // Allow at least three chances to receive a QUIC acknowledgement.
             let timeout = butterpollo_stream::network::ping_timeout(&h.config.read().unwrap());
             transport.keep_alive_interval(Some((timeout / 3).min(Duration::from_secs(5))));
+            let mut ack = rubylight_native::quinn::AckFrequencyConfig::default();
+            ack.max_ack_delay(Some(Duration::from_millis(2)));
+            transport.ack_frequency_config(Some(ack));
             transport.congestion_controller_factory(Arc::new(media::window::Factory));
             config.transport_config(Arc::new(transport));
             hub.clone()

@@ -187,7 +187,7 @@ impl Controller for Path {
         if sent >= self.since {
             if self.file {
                 self.delivery
-                    .ack(bytes, now.saturating_duration_since(sent));
+                    .ack(bytes, now.saturating_duration_since(sent), rtt.get());
             } else {
                 self.route.last_ack.store(now_us(), Ordering::Release);
             }

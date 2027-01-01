@@ -317,3 +317,105 @@ async fn bulk_quiet_screen_still_delivers_and_yields_when_pictures_return() {
     assert!(resumed - returned < 256 << 10);
     run.stop().await;
 }
+
+#[tokio::test]
+async fn bulk_tightest_player_also_slows_a_different_device() {
+    use super::super::{Peer, desktop_with, hello, socket};
+    use rubylight_native::{
+        Connection, Identity, client_config, endpoint,
+        file::{Response, pace::Pressure},
+        wire::route::RouteRequest,
+    };
+    let f = Fixture::new();
+    let mut second = f.client(u32::MAX);
+    let id = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    second.uuid = "another-device".into();
+    second.cert = id.cert.pem();
+    f.host.paired.write().unwrap().clients.push(second);
+    let (_app, host) = desktop_with(
+        &f,
+        axum::Router::new().route(
+            "/api/native/v1/files/content",
+            axum::routing::get(|| async { vec![0u8; 65536] }),
+        ),
+    );
+    let addr = host.endpoint.local_addr().unwrap();
+    let a = Peer::new(&f, addr).await;
+    let b = Peer::new(&f, addr).await;
+    let hub = host.service.hub.as_ref().unwrap();
+    let link = |peer: &Peer| {
+        hub.routes.lock().unwrap().peers[&peer._endpoint.local_addr().unwrap()]
+            .upgrade()
+            .unwrap()
+    };
+    let first = link(&a);
+    let other = link(&b);
+    for stream in [&first, &other] {
+        stream
+            .output
+            .configure(5000, 256, Duration::from_millis(10));
+    }
+    for stream in [&first, &other] {
+        stream.output.close_file_window(true);
+        assert_eq!(hub.pressure(), Pressure::Hold);
+        stream.output.close_file_window(false);
+        assert_eq!(hub.pressure(), Pressure::Playing);
+    }
+    let ep = || {
+        let mut ep = endpoint(socket(), None, Arc::new(())).unwrap();
+        ep.set_default_client_config(
+            client_config(
+                Identity {
+                    certificate: id.cert.der().clone(),
+                    key: id.signing_key.serialize_der().try_into().unwrap(),
+                },
+                Some(&f.host.identity.der),
+                false,
+            )
+            .unwrap(),
+        );
+        ep
+    };
+    let foreign = Peer::on(ep(), addr, hello()).await;
+    let separate = ep();
+    let child =
+        Connection::new(separate.connect(addr, "localhost").unwrap().await.unwrap()).unwrap();
+    let _guard = child
+        .bind_bulk_sized(&foreign.conn, host.service.run, 256)
+        .await
+        .unwrap();
+    // Exactly the main addresses are billed for primary traffic, so
+    // file overhead and retransmissions cannot inflate the media rate.
+    assert!(
+        !hub.routes
+            .lock()
+            .unwrap()
+            .peers
+            .contains_key(&separate.local_addr().unwrap())
+    );
+    other.output.close_file_window(true);
+    let mut file = child
+        .file(&RouteRequest {
+            verb: "GET".into(),
+            target: "/api/native/v1/files/content".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        file.response().await.unwrap(),
+        Response::Answer(200, _)
+    ));
+    let mut buf = [0; 4096];
+    assert!(
+        tokio::time::timeout(Duration::from_millis(150), file.read(&mut buf))
+            .await
+            .is_err()
+    );
+    other.output.end_stream();
+    let mut received = 0;
+    while let Some(n) = file.read(&mut buf).await.unwrap() {
+        received += n;
+    }
+    assert_eq!(received, 65536);
+}

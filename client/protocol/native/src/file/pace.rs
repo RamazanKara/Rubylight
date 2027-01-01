@@ -1,5 +1,5 @@
-//! One rate per sending connection, shared by its file streams. Cubic still
-//! owns loss recovery. Its ACK callback only publishes counters, never waits.
+//! One delay controller per file sender, shared across its streams. Before
+//! Play or a path sample, retain Cubic. ACK callbacks only publish counters.
 use std::{
     io,
     sync::{
@@ -29,12 +29,15 @@ pub enum Pressure {
 pub struct Delivery {
     bytes: AtomicU64,
     rtt: AtomicU64,
+    smoothed: AtomicU64,
     cap: AtomicU64,
     generation: AtomicU64,
     rate: Mutex<Option<Rate>>,
 }
 impl Delivery {
-    pub fn ack(&self, bytes: u64, rtt: Duration) {
+    pub fn ack(&self, bytes: u64, rtt: Duration, smoothed: Duration) {
+        self.smoothed
+            .store((smoothed.as_micros() as u64).clamp(1, 2_000_000), Relaxed);
         self.bytes.fetch_add(bytes, Relaxed);
         // The smoothed RTT in QUIC can still describe the previous
         // network. Keep the quickest new delivery in this sample.
@@ -44,13 +47,14 @@ impl Delivery {
     pub fn window(&self, cubic: u64) -> u64 {
         match self.cap.load(Relaxed) {
             0 => cubic,
-            n => cubic.min(n),
+            n => n,
         }
     }
     pub fn reset(&self) {
         self.generation.fetch_add(1, Relaxed);
         self.bytes.store(0, Relaxed);
         self.rtt.store(0, Relaxed);
+        self.smoothed.store(0, Relaxed);
         self.cap.store(0, Relaxed);
     }
     fn take(&self, limit: usize, pressure: Pressure, kib: u32) -> Result<usize, Duration> {
@@ -84,12 +88,15 @@ impl Delivery {
             0 => 0,
             encoded => 2_000_001 - encoded,
         };
-        let base = rate.update(now, all, rtt, pressure);
+        let smoothed = self.smoothed.load(Relaxed);
+        let base = rate.update(now, all, rtt, smoothed, pressure);
         // Keep at most 16 ms of the admitted rate in the actual receive
         // buffer. Unknown buffer sizes use the conservative 256 KiB value.
         let buffer = u64::from(if kib == 0 { 256 } else { kib }) * 1024;
         let bps = rate.bps.min(buffer * 500);
-        let window = bps * (base + 2 * TARGET_US) / 8_000_000;
+        // Quinn also paces at window / smoothed RTT. Use the same
+        // clock here so a delayed ACK cannot compound two rate cuts.
+        let window = bps * (base.max(smoothed) + 2 * TARGET_US) / 8_000_000;
         // Until an ACK has crossed this path, use Cubic's starting
         // window. A guessed LAN window could throttle a long path for
         // a whole credit when all of the bytes are already in flight.
@@ -137,7 +144,14 @@ impl Rate {
             fastest: u64::MAX,
         }
     }
-    fn update(&mut self, now: Instant, all: u64, rtt: u64, pressure: Pressure) -> u64 {
+    fn update(
+        &mut self,
+        now: Instant,
+        all: u64,
+        rtt: u64,
+        smoothed: u64,
+        pressure: Pressure,
+    ) -> u64 {
         let second = now.duration_since(self.start).as_secs();
         if rtt != 0 {
             self.fastest = self.fastest.min(rtt);
@@ -153,7 +167,9 @@ impl Rate {
             .map(|p| p.1)
             .min()
             .unwrap_or(0);
-        let delay = self.fastest.saturating_sub(base);
+        // A single packet can wait for the peer's ACK timer. Quinn
+        // subtracts that delay from its smoothed estimate.
+        let delay = self.fastest.min(smoothed).saturating_sub(base);
         let elapsed = (now - self.sampled).as_micros() as u64;
         // A report of trouble cuts the rate on the next turn. No report
         // is required to send, including on paused and microphone streams.
@@ -162,7 +178,7 @@ impl Rate {
             self.bps = (self.bps / 2).min(FIRST).max(64_000);
         }
         self.busy = busy;
-        if elapsed >= 40_000.max(base * 2) && self.fastest != u64::MAX {
+        if elapsed >= 40_000.max(base + base / 2) && self.fastest != u64::MAX {
             self.fastest = u64::MAX;
             let delivered = all.saturating_sub(self.last).saturating_mul(8_000_000) / elapsed;
             self.last = all;
@@ -174,9 +190,9 @@ impl Rate {
             } else if delay > TARGET_US {
                 self.bps * 7 / 8
             } else if delay > TARGET_US / 2 {
-                self.bps
+                self.bps * 17 / 16
             } else {
-                self.bps * 5 / 4
+                self.bps * 11 / 8
             };
             // Missing ACKs cannot grow the rate. Keep a packet trickle
             // so that a new baseline can be learned after a route change.
@@ -248,6 +264,7 @@ mod tests {
                     start + Duration::from_millis(step * 40),
                     all,
                     rtt,
+                    rtt,
                     Pressure::Playing,
                 );
                 assert!(r.bps <= 20_000_000);
@@ -270,7 +287,7 @@ mod tests {
         let t = Instant::now();
         let mut r = Rate::start(t, 0);
         r.bps = 500_000_000;
-        r.update(t, 0, 500, Pressure::Busy);
+        r.update(t, 0, 500, 500, Pressure::Busy);
         assert_eq!(r.bps, FIRST);
     }
 }

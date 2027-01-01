@@ -233,6 +233,12 @@ impl Budget {
 
     /// Sustained full-size data rate while leaving room for control traffic.
     pub fn receiver_bps(&self, datagram: u64) -> u64 {
+        self.picture_bps(datagram, 0)
+    }
+
+    /// Probe only the target. Grants still reserve the control burst
+    /// and charge every actual datagram against the 16 ms window.
+    pub fn picture_bps(&self, datagram: u64, clean_reports: u8) -> u64 {
         let n = self.sockets[0].packets as u64;
         if n == 0 {
             return u64::MAX;
@@ -240,7 +246,7 @@ impl Budget {
         // On a shared socket account for small packets already in the
         // window as well as the eight slots kept clear for a control burst and ACKs.
         let reserve = if self.split { 0 } else { 20.min(n / 2) };
-        (n - reserve)
+        (n - reserve.saturating_sub(u64::from(clean_reports)))
             .saturating_mul(datagram)
             .saturating_mul(8_000_000)
             / DRAIN_US

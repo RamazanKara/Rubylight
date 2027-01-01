@@ -38,3 +38,16 @@ With the eight saved seeds, one repair in flight per track and a two-capture adm
 Feeding the current controller's block reaction into this pace improved swing p99 from 62.97 to 59.26 ms, but left the same 28 of 43 cases within the spread on all six measures. The late-or-missing comparison passed in 41 cases instead of 42, and steady file comparisons passing all six fell from 50 to 48 of 68. Keep the aggregate reaction. Neither variant used the post-loss slowdown.
 
 At 150 Mbit/s, 120 fps, 2 ms round trip, 3% burst loss, a 20 ms queue and one track asking for half the link, timely resends reduced late or missing pictures from 104.13 to 91.88 and hidden pictures from 99.50 to 86.38. Mean target rose from 14.95 to 23.48 Mbit/s. The roughly 75 Mbit/s seen in a previous single run occurred in only one of these eight seeds.
+
+## Receiver cap
+
+One socket, 60 fps, eight seeds, no files. The faster probe let picture bursts exceed the rolling socket window after a clean report. The bounded probe reclaims one packet of the target allowance after each clean report. It withdraws the increase on loss, a growing or standing queue or stale feedback. Actual grants still count every datagram against the 16 ms limit, including control traffic. Files get no increase.
+
+| Receiver | Mbit/s at 900 / 150 | Late or missing at 900 / 150 | Uneven or missing at 900 / 150 |
+|---|---:|---:|---:|
+| Today | 238.66 / 75.00 | 80.25 / 15.50 | 120.75 / 30.75 |
+| Fixed after a stall | 55.65 / 53.35 | 14.25 / 8.75 | 27.13 / 24.63 |
+| Faster probe | 95.05 / 73.31 | 49.38 / 29.88 | 64.13 / 52.13 |
+| Bounded probe | 60.73 / 58.78 | 31.13 / 20.75 | 53.13 / 58.88 |
+
+Only the faster probe lost packets after the first stall report. Neither probe reaches 200 and 70 Mbit/s with equivalent smoothness. The modeled socket holds 119 packets, under 88 Mbit/s on the wire if a 16 ms pause must fit at any time, even before reserving room for control. Keep the bounded probe for simulator work. The fixed allowance is the safer choice for playback pending device evidence.

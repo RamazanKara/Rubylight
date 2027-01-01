@@ -63,6 +63,7 @@ pub struct Pictures {
     expected: Option<u64>,
     datagram: u64,
     port_bps: u64,
+    clean: u8,
     retried: Box<[u64]>,
 }
 
@@ -94,6 +95,7 @@ impl Pictures {
             lost: [false; PICTURES],
             expected: None,
             port_bps: u64::from(mode.pyrowave_client_link_mbps) * 1_000_000,
+            clean: 0,
             datagram: mode.packet_size as u64 + 16 + network_pacing::overhead(false) as u64,
             retried: vec![u64::MAX; SHARDS].into_boxed_slice(),
         }
@@ -358,6 +360,20 @@ impl Pictures {
             bytes,
         );
         path.standing |= self.cc.queue_stands();
+        // A quiet delivery sample can reflect what we sent. Reclaim
+        // one packet of the conservative allowance per clean report,
+        // keeping the actual rolling socket window at dispatch.
+        self.clean = if path.reader_stalled
+            && !path.standing
+            && !path.growing
+            && send.clear(now_us)
+            && skipped == 0
+            && packets[..count].iter().all(|p| p.arrival_us.is_some())
+        {
+            self.clean.saturating_add(1)
+        } else {
+            0
+        };
         send.feedback(now_us, path);
     }
 
@@ -401,7 +417,8 @@ impl Pictures {
         // On evidence of a pause, keep sustained demand within the drain allowance.
         let mut ceiling = limit;
         let capacity = if path.reader_stalled {
-            bound.min(send.receiver_bps(self.datagram))
+            let clean = if send.clear(now_us) { self.clean } else { 0 };
+            bound.min(send.picture_bps(self.datagram, clean))
         } else {
             bound
         };
@@ -458,6 +475,34 @@ impl Pictures {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_clean_matched_report_can_raise_the_receiver_target() {
+        let mut p = Pictures::new(&Negotiated::default(), Instant::now());
+        let mut send = Budget::new(8);
+        send.receiver(256, None);
+        let path = Path {
+            measured_bps: 150_000_000,
+            reader_stalled: true,
+            ..Default::default()
+        };
+        send.feedback(0, path);
+        let floor = send.receiver_bps(1474);
+        for (i, lost) in [false, true, false, false].into_iter().enumerate() {
+            let at = i as u64 * 50_000;
+            let seq = i as u64;
+            send.media(at, 0, 0, Class::Feedback, 120, || Ok::<_, ()>(seq))
+                .unwrap();
+            let report = Path {
+                growing: i == 3,
+                ..path
+            };
+            let arrival = (!lost).then_some(at + 1_000);
+            p.feedback(&mut send, at + 2_000, report, &[(seq, arrival)], 1, 120);
+            assert_eq!(send.picture_bps(1474, p.clean) > floor, !lost && i != 3);
+            assert_eq!(send.receiver_bps(1474), floor);
+        }
+    }
 
     #[test]
     fn picture_pace_respects_both_the_port_and_the_path() {

@@ -221,7 +221,13 @@ impl Budget {
     /// The caller subtracts the receiver's delay before sending the ACK.
     pub fn bulk_delayed(&mut self, now_us: u64) {
         self.room_bps = 0;
-        self.bulk_due = self.bulk_due.max(now_us);
+        self.pause_bulk_until(now_us);
+    }
+
+    /// Let a short queue drain without saving up credit for a burst.
+    /// A later report may lower the rate or stop bulk entirely.
+    pub fn pause_bulk_until(&mut self, until_us: u64) {
+        self.bulk_due = self.bulk_due.max(until_us);
     }
 
     /// Keep a bulk transmission below two milliseconds even on slow uplinks.
@@ -855,6 +861,11 @@ mod tests {
         let initial = b.window(0, File, Flight::default()).writable;
         b.feedback(50_000, path());
         assert!(b.window(50_000, File, Flight::default()).writable > initial);
+        b.pause_bulk_until(54_000);
+        b.pause_bulk_until(53_000);
+        assert!(b.grant(53_999, 0, [File]).is_none());
+        assert!(b.grant(53_999, 0, [Picture]).is_some());
+        assert!(b.grant(54_000, 0, [File]).is_some());
         b.bulk_delayed(55_000);
         assert!(b.grant(55_000, 0, [File]).is_none());
         assert!(b.grant(0, 0, [Picture]).is_some());

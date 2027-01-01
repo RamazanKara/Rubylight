@@ -103,7 +103,7 @@ pub(super) async fn dispatch(
         };
         if sent == granted {
             let n = pace
-                .take(device, (length - sent).min(CREDIT) as usize)
+                .take(device, (length - sent).min(CREDIT) as usize, false)
                 .await?;
             progress(file.credit(sent, n as u64)).await?;
             granted += n as u64;
@@ -163,7 +163,7 @@ pub(super) async fn dispatch(
         }
         let mut left = &data[..];
         while !left.is_empty() {
-            let n = pace.take(device, left.len().min(CHUNK)).await?;
+            let n = pace.take(device, left.len().min(CHUNK), true).await?;
             progress(file.write(&left[..n])).await?;
             left = &left[n..];
         }

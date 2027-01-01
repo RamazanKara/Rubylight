@@ -22,7 +22,7 @@ pub(crate) struct Window {
     limit: AtomicU64,
     in_flight: AtomicU64,
     delivered: AtomicU64,
-    delayed: std::sync::atomic::AtomicBool,
+    delay_us: AtomicU64,
 }
 
 impl Window {
@@ -57,16 +57,16 @@ impl Window {
     pub fn delivered(&self, n: u64) {
         self.delivered.fetch_add(n, Ordering::Relaxed);
     }
-    pub fn sample(&self) -> (u64, bool) {
+    pub fn sample(&self) -> (u64, u64) {
         (
             self.delivered.swap(0, Ordering::Relaxed),
-            self.delayed.swap(false, Ordering::Relaxed),
+            self.delay_us.swap(0, Ordering::Relaxed),
         )
     }
-    pub fn file_room(&self, budget: &Budget, now: u64) -> u64 {
+    pub fn file_room(&self, budget: &Budget, now: u64, queued: u64) -> u64 {
         let flight = Flight {
             in_flight: self.in_flight.load(Ordering::Relaxed),
-            queued: 0,
+            queued,
         };
         let room = budget.window(now, Class::File, flight);
         // ACKs, stream headers and probes must still make progress while
@@ -90,7 +90,7 @@ impl ControllerFactory for Factory {
                 limit: AtomicU64::new(0),
                 in_flight: AtomicU64::new(0),
                 delivered: AtomicU64::new(0),
-                delayed: Default::default(),
+                delay_us: Default::default(),
             }),
         })
     }
@@ -116,8 +116,11 @@ impl Controller for Play {
         rtt: &RttEstimator,
     ) {
         self.window.delivered(bytes);
-        if rtt.get().saturating_sub(rtt.min()) > std::time::Duration::from_millis(3) {
-            self.window.delayed.store(true, Ordering::Relaxed);
+        let delay = rtt.get().saturating_sub(rtt.min()).as_micros() as u64;
+        // A short burst can raise the smoothed RTT by a millisecond
+        // all by itself. Stop admitting data on a longer queue.
+        if delay > 2500 {
+            self.window.delay_us.fetch_max(delay, Ordering::Relaxed);
         }
         self.window.received(now);
         self.quic.on_ack(now, sent, bytes, limited, rtt);
@@ -127,7 +130,8 @@ impl Controller for Play {
         self.quic.on_end_acks(now, flight, limited, largest);
     }
     fn on_congestion_event(&mut self, now: Instant, sent: Instant, persistent: bool, lost: u64) {
-        self.window.delayed.store(true, Ordering::Relaxed);
+        // Cubic already responds to random loss. The file pacer must
+        // retreat on a queue, not continuously restart on a lossy path.
         self.quic.on_congestion_event(now, sent, persistent, lost);
     }
     fn on_mtu_update(&mut self, mtu: u16) {

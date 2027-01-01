@@ -4,7 +4,8 @@ use super::{Class, Duration, Ordering, Output};
 use crate::media::window::Window;
 use rubylight_wire::native_budget::{Budget, Path};
 
-const FIRST: u64 = 1_000_000;
+const FIRST: u64 = 5_000_000;
+const RESET_US: u64 = 6_000;
 const PAYLOAD: u64 = 1100;
 const OVERHEAD: u64 = 100;
 const REPORT: u64 = rubylight_native::wire::feedback::INTERVAL_US;
@@ -13,7 +14,11 @@ const REPORT: u64 = rubylight_native::wire::feedback::INTERVAL_US;
 pub(in crate::media) struct Rate {
     touched: Option<u64>,
     delivered: u64,
-    delayed: bool,
+    delay: u64,
+    sampled_at: u64,
+    limited_until: u64,
+    queued: u64,
+    queued_at: u64,
     probe: u64,
     picture: Option<u64>,
     deadline: u64,
@@ -33,22 +38,40 @@ impl Rate {
         if self.high {
             path.measured_bps = 1_000_000_000;
         }
+        let mut earned = 0;
         if self
             .touched
             .is_some_and(|t| now.saturating_sub(t) < 3 * REPORT)
         {
-            let delivered = std::mem::take(&mut self.delivered);
-            if std::mem::take(&mut self.delayed) || path.growing {
-                path.standing = true;
-                self.probe = FIRST;
+            let interval = now.saturating_sub(self.sampled_at).max(REPORT / 2);
+            let delivered = std::mem::take(&mut self.delivered) * 8_000_000 / interval;
+            let delay = std::mem::take(&mut self.delay);
+            // Stop on a large step. Near the knee use a smaller cut
+            // and slow growth, then probe again after 12 clean reports.
+            if delay > 0 || path.growing {
+                if delay > RESET_US {
+                    self.probe = FIRST;
+                    self.limited_until = 0;
+                } else {
+                    let cut = if self.limited_until == 0 { 4 } else { 8 };
+                    self.probe = (self.probe - self.probe / cut).max(FIRST);
+                    self.limited_until = now + 12 * REPORT;
+                }
             } else if delivered > 0 {
-                let increase = (delivered * 8_000_000 / REPORT / 4).min(self.probe / 4);
-                self.probe = self.probe.saturating_add(increase).min(1_000_000_000);
+                let step = if self.limited_until == 0 {
+                    2
+                } else if now >= self.limited_until {
+                    8
+                } else {
+                    96
+                };
+                self.probe = (self.probe + delivered.min(self.probe) / step).min(1_000_000_000);
             }
-            // The one-datagram probe fits inside an existing valid report.
-            // Count foreground demand separately from the clean file rate.
-            let measured = budget.air(now).used_bps.saturating_add(self.probe);
-            path.measured_bps = if path.measured_bps == 0 {
+            earned = self.probe;
+            let measured = budget.air(now).used_bps.saturating_add(earned);
+            // The media estimate comes from short, spaced picture trains.
+            // A clean file delivery can already exceed that older estimate.
+            path.measured_bps = if path.measured_bps == 0 || delivered > 0 {
                 measured
             } else {
                 path.measured_bps.min(measured)
@@ -58,7 +81,19 @@ impl Rate {
                 path.standing |= self.closed;
             }
         }
-        budget.feedback(now, path);
+        self.sampled_at = now;
+        budget.feedback_with_bulk(now, path, earned);
+    }
+
+    // Only the sending socket also reports the bytes already admitted by
+    // file_turn. Count header overage, retries and control traffic once.
+    pub(super) fn unpaid(&mut self, now: u64, bytes: u64) -> u64 {
+        if now.saturating_sub(self.queued_at) >= REPORT {
+            self.queued = 0;
+        }
+        let paid = self.queued.min(bytes);
+        self.queued -= paid;
+        bytes - paid
     }
 }
 
@@ -72,20 +107,28 @@ impl Output {
             .is_none_or(|t| now.saturating_sub(t) > 3 * REPORT);
         if quiet && order.files.touched.is_some() {
             order.files.probe = FIRST;
+            order.files.limited_until = 0;
+            order.files.delivered = 0;
             order.budget.bulk_delayed(now);
         }
         order.files.picture = Some(now);
         order.files.deadline = now + period.as_micros() as u64;
     }
 
-    pub fn file_turn(&self, window: &Window, limit: usize) -> Result<usize, Duration> {
+    pub fn file_turn(
+        &self,
+        window: &Window,
+        limit: usize,
+        same_socket: bool,
+    ) -> Result<usize, Duration> {
         let mut order = self.order.lock().unwrap();
         if !order.playing || order.stopped {
             window.clear();
             return Ok(limit);
         }
         let now = self.now();
-        let (delivered, delayed) = window.sample();
+        self.charge_quic(&mut order);
+        let (delivered, delay) = window.sample();
         if order
             .files
             .touched
@@ -93,20 +136,32 @@ impl Output {
         {
             order.files.probe = FIRST;
             order.files.delivered = 0;
+            order.files.limited_until = 0;
             order.budget.bulk_delayed(now);
         } else {
             order.files.delivered += delivered;
         }
         order.files.touched = Some(now);
-        if delayed {
-            order.files.delayed = true;
-            order.budget.bulk_delayed(now);
+        if delay > 0 {
+            order.files.delay = order.files.delay.max(delay);
+            if delay > RESET_US {
+                order.budget.bulk_delayed(now);
+            } else {
+                // Yield one measured queue drain. Losing a whole report
+                // for a 3 ms queue starves a file even on a clear path.
+                order.budget.pause_bulk_until(now + delay);
+            }
         }
-        let room = window.file_room(&order.budget, now);
+        order.files.unpaid(now, 0);
+        let room = window.file_room(&order.budget, now, order.files.queued);
         if room == 0 {
             return Err(Duration::from_millis(2));
         }
-        let soon = Duration::from_micros(300);
+        let soon = Duration::from_micros(if order.files.probe >= 100_000_000 {
+            80
+        } else {
+            250
+        });
         if self
             .heads
             .iter()
@@ -139,6 +194,67 @@ impl Output {
                 .quic_sent(now, Class::File, (part + OVERHEAD) as u32);
             left -= part;
         }
+        if same_socket {
+            order.files.queued += n;
+            order.files.queued_at = now;
+        }
         Ok(n as usize)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rubylight_wire::native_budget::Flight;
+
+    #[test]
+    fn bulk_reservations_debit_one_payload_and_expire_if_abandoned() {
+        let mut files = Rate {
+            queued_at: 4,
+            queued: 5000,
+            ..Default::default()
+        };
+        assert_eq!(files.unpaid(5, 1200), 0);
+        assert_eq!(files.unpaid(6, 4300), 500);
+        assert_eq!(files.unpaid(7, 1200), 1200);
+        files.queued = 5000;
+        assert_eq!(files.unpaid(REPORT + 4, 600), 600);
+        assert_eq!(files.queued, 0);
+    }
+
+    #[test]
+    fn bulk_earns_more_only_on_delivery_and_yields_on_delay() {
+        let mut files = Rate {
+            touched: Some(0),
+            probe: FIRST,
+            ..Default::default()
+        };
+        let mut budget = Budget::default();
+        for interval in 1..=4 {
+            let at = interval * REPORT;
+            files.touched = Some(at);
+            files.feedback(at, &mut budget, Path::default());
+            assert_eq!(files.probe, FIRST);
+        }
+        files.delivered = 40_000;
+        files.feedback(
+            5 * REPORT,
+            &mut budget,
+            Path {
+                measured_bps: 2_000_000,
+                ..Default::default()
+            },
+        );
+        assert!(budget.air(5 * REPORT).speed_bps > 2_000_000);
+        assert!(files.probe > FIRST);
+        files.delay = 7000;
+        files.feedback(6 * REPORT, &mut budget, Path::default());
+        assert_eq!(files.probe, FIRST);
+        assert_eq!(
+            budget
+                .window(9 * REPORT, Class::File, Flight::default())
+                .writable,
+            0
+        );
     }
 }

@@ -262,8 +262,10 @@ impl Link {
         &self,
         window: &window::Window,
         limit: usize,
+        destination: Option<SocketAddr>,
     ) -> Result<usize, std::time::Duration> {
-        self.output.file_turn(window, limit)
+        self.output
+            .file_turn(window, limit, destination == Some(self.output.peer))
     }
     pub(crate) fn received_control(&self) {
         self.window.received(std::time::Instant::now());

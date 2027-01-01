@@ -7,6 +7,7 @@ use tokio::sync::oneshot;
 
 struct Pull {
     limit: usize,
+    download: bool,
     ready: oneshot::Sender<usize>,
 }
 
@@ -29,7 +30,12 @@ impl Pace {
         }
     }
 
-    pub async fn take(&mut self, device: &Device, limit: usize) -> Result<usize, u32> {
+    pub async fn take(
+        &mut self,
+        device: &Device,
+        limit: usize,
+        download: bool,
+    ) -> Result<usize, u32> {
         let Some(hub) = &device.service.hub else {
             return Ok(limit);
         };
@@ -43,6 +49,7 @@ impl Pace {
             }
             let window = self.window.clone().ok_or(close::CANCELLED)?;
             let hub = hub.clone();
+            let peer = device.connection.remote_address();
             let certificate = certificate.clone();
             // The producer can have exactly one pull outstanding. Dropping
             // the task releases both a blocked receiver and a waiting turn.
@@ -57,7 +64,11 @@ impl Pace {
                                 let _ = pull.ready.send(pull.limit);
                                 break;
                             };
-                            match player.file_turn(&window, pull.limit) {
+                            match player.file_turn(
+                                &window,
+                                pull.limit,
+                                pull.download.then_some(peer),
+                            ) {
                                 Ok(bytes) => {
                                     let _ = pull.ready.send(bytes);
                                     break;
@@ -74,7 +85,11 @@ impl Pace {
         self.sender
             .as_ref()
             .unwrap()
-            .send(Pull { limit, ready })
+            .send(Pull {
+                limit,
+                download,
+                ready,
+            })
             .map_err(|_| close::CANCELLED)?;
         tokio::time::timeout(STALL, grant)
             .await

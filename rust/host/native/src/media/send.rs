@@ -290,7 +290,10 @@ impl Output {
         let bytes = self.quic_bytes.swap(0, Ordering::Relaxed);
         if bytes != 0 {
             let now = self.now();
-            order.budget.quic_sent(now, Class::Urgent, bytes as u32);
+            let extra = order.files.unpaid(now, bytes as u64);
+            if extra != 0 {
+                order.budget.quic_sent(now, Class::Urgent, extra as u32);
+            }
             order.refresh(now);
         }
     }

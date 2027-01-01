@@ -14,12 +14,12 @@ on:
     # it itself. The host builds Nightjar's shared
     # protocol crates (core, wire, native-api, traverse, client, policy,
     # vendor/rusty_enet) from client/protocol by path, not desktop/android/ffi/cli.
-    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', '!client/protocol/vendor/egui_glow/**', 'tests/**', '!tests/**/*.md', 'packaging/linux/**', 'packaging/debian/**', 'packaging/dkms/**', 'kernel/rubylight-vdisplay/**', 'client/app/src/main/jni/pyrowave-renderer/prebuilt/include/**', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**', 'tools/wincheck*.py']
+    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', '!client/protocol/vendor/egui_glow/**', 'tests/**', '!tests/**/*.md', 'packaging/linux/**', 'packaging/debian/**', 'packaging/dkms/**', 'kernel/rubylight-vdisplay/**', 'client/app/src/main/jni/pyrowave-renderer/prebuilt/include/**', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**', '.github/actions/network-inputs/**', 'tools/wincheck*.py']
   # Only the Linux jobs, unless the maintainer asks for all with the label `full checks`, for the commit the pull
   # request is at then (docs/building.md, "What a pull request runs").
   pull_request:
     types: [opened, reopened, synchronize, labeled]
-    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', '!client/protocol/vendor/egui_glow/**', 'tests/**', '!tests/**/*.md', 'packaging/linux/**', 'packaging/debian/**', 'packaging/dkms/**', 'kernel/rubylight-vdisplay/**', 'client/app/src/main/jni/pyrowave-renderer/prebuilt/include/**', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**', 'tools/wincheck*.py']
+    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', '!client/protocol/vendor/egui_glow/**', 'tests/**', '!tests/**/*.md', 'packaging/linux/**', 'packaging/debian/**', 'packaging/dkms/**', 'kernel/rubylight-vdisplay/**', 'client/app/src/main/jni/pyrowave-renderer/prebuilt/include/**', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**', '.github/actions/network-inputs/**', 'tools/wincheck*.py']
   # Weekly, so that main's caches stay fresh when its pushes were tested before (gate below).
   schedule:
     - cron: '47 2 * * 1'
@@ -106,6 +106,7 @@ jobs:
               '.cargo/**',
               '.signpath/**',
               '.github/actions/setup-windows-rust/**',
+              '.github/actions/network-inputs/**',
               '.github/workflows/rust-windows.yml',
               '.github/workflows/driver-update.yml',
               # What else the driver update test covers (WATCHED in rust/release/driver_update.py).
@@ -460,12 +461,10 @@ jobs:
         with: &sdk-save
           path: *sdk-paths
           key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
-      # Under 1 MB, so wip/** keeps them too: a branch with a new shader otherwise compiled them
-      # for 10 minutes in every job of every run. Kept after a failed test or a cancelled run,
-      # but only when every shader is there.
+      # Save complete shaders from the default branch, including after a later test failure.
       - name: Check for new compiled shaders
         id: new-shaders
-        if: ${{ always() && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && steps.shader-cache.outcome == 'success' && steps.shader-cache.outputs.cache-hit != 'true' }}
+        if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.shader-cache.outcome == 'success' && steps.shader-cache.outputs.cache-hit != 'true' }}
         run: python .github/actions/setup-windows-rust/cache_keys.py shaders-complete
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         if: ${{ always() && steps.new-shaders.outputs.complete == 'true' }}
@@ -678,14 +677,25 @@ jobs:
           sudo apt-get $apt -y --no-install-recommends build-dep ./packaging
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
         id: codecs
-        with: &linux-codecs
-          path: ${{ runner.temp }}/package-cache/codecs
+        with:
+          # A main package may later ship. Seed the checks without restoring compiled output.
+          lookup-only: &package-promotable ${{ github.ref == 'refs/heads/main' || github.ref_type == 'tag' || inputs.publish || inputs.beta != '' }}
+          path: &linux-codecs-path ${{ runner.temp }}/package-cache/codecs
           key: linux-codecs-${{ hashFiles('rust/tools/build_codecs_linux.sh', 'client/protocol/desktop-media/ffmpeg-deps-linux.sh') }}
       - name: Install Go for the private network SDKs
         uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
         with:
           go-version: '1.27.5'
           cache: false
+      - uses: ./.github/actions/network-inputs
+        if: &package-check ${{ !inputs.beta && !inputs.publish && github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        if: *package-check
+        with:
+          workspaces: '. -> ../../_temp/pool/1'
+          key: linux-package
+          lookup-only: *package-promotable
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check native network SDK tools
         if: env.RUBYLIGHT_NETWORK_SDKS == '1'
         run: |
@@ -738,7 +748,9 @@ jobs:
       # Saved by main only, as rust-cache: a branch run must not use up the repository cache.
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         if: github.ref == 'refs/heads/main' && steps.codecs.outputs.cache-hit != 'true'
-        with: *linux-codecs
+        with:
+          path: *linux-codecs-path
+          key: ${{ steps.codecs.outputs.cache-primary-key }}
   # The release build and package, and a release's signing.
   windows:
     needs: [tag, changes]
@@ -1127,6 +1139,7 @@ jobs:
         id: nvidia-cache
         if: needs.tag.outputs.sign != 'true'
         with:
+          lookup-only: *package-promotable
           path: |
             ~/AppData/Local/ButterpolloRust/sdk/RTX_Video_SDK_v1.1.0.zip
             ~/.cargo/registry

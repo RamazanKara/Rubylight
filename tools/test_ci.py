@@ -9,6 +9,8 @@ import ci  # noqa: E402
 import release_nightjar  # noqa: E402
 
 CACHE_KEYS = '.github/actions/setup-windows-rust/cache_keys.py'
+# Removed when the parallel Windows packaging changes land.
+WINDOWS_PROMOTION_CACHE_TODO = {'sdk-cache', 'shader-cache', 'Swatinem/rust-cache', 'iddcx-cache'}
 
 
 def cache_key(kind, cwd, env):
@@ -268,6 +270,47 @@ chmod +x "$2"/configure"""
                         self.assertIn('${{ env.DEPENDENCY_CACHE }}', cache, f'{name}/{job_name}')
                         self.assertNotIn('hashFiles', cache, f'{name}/{job_name}')
 
+    def test_promotable_host_packages_do_not_restore_compiled_output(self):
+        jobs = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))['jobs']
+        for name in ('linux-package', 'windows', 'nvidia'):
+            for step in jobs[name]['steps']:
+                action = step.get('uses', '').split('@')[0]
+                if action not in ('actions/cache', 'actions/cache/restore', 'Swatinem/rust-cache'):
+                    continue
+                cache = step.get('id', action)
+                if name == 'windows' and cache in WINDOWS_PROMOTION_CACHE_TODO:
+                    continue
+                for event in ({}, {'inputs.beta': 'version-commit'}, {'inputs.publish': True},
+                              {'github.ref_type': 'tag', 'github.ref': 'refs/tags/v1'}):
+                    values = PullRequestRunners.PUSH | {'github.ref_type': 'branch', 'env.SIGNPATH_ENABLED': 'false'} | event
+                    with self.subTest(job=name, cache=cache, event=event):
+                        if _expression(str(step.get('if', 'true')), values):
+                            self.assertTrue(_expression(str(step['with'].get('lookup-only', 'false')), values))
+
+    def test_network_input_cache_is_limited_to_validation_jobs(self):
+        action = './.github/actions/network-inputs'
+        users = set()
+        for folder in ('.github/workflows', 'client/.github/workflows'):
+            for path in (ci.ROOT / folder).glob('*.yml'):
+                workflow = yaml.safe_load(path.read_text(encoding='utf-8'))
+                for name, job in workflow['jobs'].items():
+                    for step in job.get('steps', []):
+                        if step.get('uses') == action:
+                            users.add((folder, path.stem, name))
+                            if name == 'linux-package':
+                                for guard in ('!inputs.beta', '!inputs.publish', "github.ref_type != 'tag'"):
+                                    self.assertIn(guard, step['if'])
+                self.assertNotIn('RUBYLIGHT_CI_LIBZT', str(workflow))
+        self.assertEqual(users, {('.github/workflows', 'nightjar-ios', job)
+                                 for job in ('ios-device', 'ios-simulator', 'tvos')} |
+                         {('.github/workflows', 'rust-windows', 'linux-package'),
+                          ('.github/workflows', 'nightjar-webos', 'package')})
+        setup = yaml.safe_load((ci.ROOT / '.github/actions/setup-windows-rust/action.yml').read_text(encoding='utf-8'))
+        [use] = [step for step in setup['runs']['steps'] if step.get('uses') == action]
+        self.assertIn("env.SIGNPATH_ENABLED == 'false'", use['if'])
+        self.assertIn("startsWith(github.ref, 'refs/heads/wip/')", use['if'])
+        self.assertNotIn('main', use['if'])
+
     def test_only_host_package_jobs_enable_private_networks(self):
         rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
         self.assertNotIn('private_networks', rw[True]['workflow_dispatch']['inputs'])
@@ -520,6 +563,7 @@ chmod +x "$2"/configure"""
                 '.cargo/config.toml',
                 '.signpath/binaries.xml',
                 '.github/actions/setup-windows-rust/action.yml',
+                '.github/actions/network-inputs/action.yml',
                 '.github/workflows/rust-windows.yml',
                 'Cargo.toml',
                 'Cargo.lock',
@@ -674,7 +718,10 @@ chmod +x "$2"/configure"""
             check = next(s for s in steps if s.get('id') == 'new-shaders')
             save = steps[steps.index(check) + 1]
             self.assertEqual(check['run'], f'python {CACHE_KEYS} shaders-complete', name)
-            self.assertIn("startsWith(github.ref, 'refs/heads/')", check['if'], name)
+            if name == 'test-build':
+                self.assertIn("github.ref == 'refs/heads/main'", check['if'], name)
+            else:
+                self.assertIn("startsWith(github.ref, 'refs/heads/')", check['if'], name)
             self.assertEqual("env.SIGNPATH_ENABLED != 'true'" in check['if'], name == 'windows', name)
             self.assertEqual(save['if'], "${{ always() && steps.new-shaders.outputs.complete == 'true' }}", name)
             self.assertEqual(save['with']['key'], '${{ steps.shader-cache.outputs.cache-primary-key }}', name)

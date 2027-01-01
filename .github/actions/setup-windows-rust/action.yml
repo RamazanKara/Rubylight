@@ -32,6 +32,9 @@ runs:
           mingw-w64-ucrt-x86_64-opus
           mingw-w64-ucrt-x86_64-nasm
           make
+    # A host package from main can go to Certum after this workflow finishes.
+    - uses: ./.github/actions/network-inputs
+      if: github.job == 'windows' && env.SIGNPATH_ENABLED == 'false' && (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/wip/'))
     - name: Rust toolchain
       shell: pwsh
       env:

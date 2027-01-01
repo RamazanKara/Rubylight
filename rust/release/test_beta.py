@@ -728,7 +728,8 @@ class Workflow(unittest.TestCase):
         ours = set(beta.SOURCES) | {f'!{path}' for path in beta.NOT_SOURCES}
         self.assertEqual(ours - set(paths), {'packaging/macos/**', '!rust/release/**', '!rust/tests/**'})
         self.assertEqual(set(paths) - ours, {'tests/**', '!tests/**/*.md', '.signpath/**', 'clippy.toml', '.github/workflows/rust-windows.yml',
-                                             '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**', 'tools/wincheck*.py'})
+                                             '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**',
+                                             '.github/actions/network-inputs/**', 'tools/wincheck*.py'})
 
 
 if __name__ == '__main__':

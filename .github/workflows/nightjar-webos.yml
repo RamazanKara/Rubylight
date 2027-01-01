@@ -32,6 +32,7 @@ on:
       - 'client/CONTRIBUTORS.md'
       - 'client/scripts/*webos*'
       - 'client/.github/actions/webos-package/**'
+      - '.github/actions/network-inputs/**'
       - '.github/workflows/nightjar-webos.yml'
   # Same paths as push, so a pull request is gated before it lands.
   pull_request:
@@ -112,6 +113,7 @@ jobs:
             ~/.cache/nightjar-webos
             client/protocol/target/webos-deps/*/*.tar.gz
           key: webos-downloads-${{ hashFiles('client/.github/actions/webos-package/action.yml', 'client/protocol/build-webos.sh') }}
+      - uses: ./.github/actions/network-inputs
       - name: Build, pack and check
         uses: ./client/.github/actions/webos-package
       # Saved by main only, as rust-cache: a branch run must not use up the repository cache.

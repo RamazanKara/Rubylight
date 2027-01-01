@@ -1,0 +1,42 @@
+name: Pinned network SDK sources
+description: Share source downloads across validation targets. Build every SDK locally.
+runs:
+  using: composite
+  steps:
+    # All targets use the same source archive and Go module versions. Only the
+    # Linux package job fills this cache. No binaries or extracted trees in it.
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      id: sources
+      with:
+        enableCrossOsArchive: true
+        path: |
+          .network-inputs/sources.tar.gz
+          .network-inputs/go/cache/download
+        key: network-sources-all-targets-go1.27.5-${{ hashFiles('.github/actions/network-inputs/**', 'client/protocol/traverse/*.py', 'client/protocol/traverse/tsnet/**', 'client/protocol/traverse/libzt/**') }}
+    - if: steps.sources.outputs.cache-hit != 'true' && github.job == 'linux-package' && github.ref == 'refs/heads/main'
+      id: seed
+      shell: bash
+      run: |
+        mkdir -p .network-inputs
+        curl --retry 3 -fsSL -o .network-inputs/sources.tar.gz https://github.com/RamazanKara/Rubylight/releases/download/v8.3.2-beta.1/rubylight-network-sdk-sources.tar.gz || exit 0
+        export GOMODCACHE="$PWD/.network-inputs/go" GOTOOLCHAIN=local GOWORK=off
+        cd client/protocol/traverse/tsnet
+        go mod download
+        go mod verify
+        git diff --exit-code -- go.mod go.sum
+        test -n "$(find "$GOMODCACHE/cache/download" -name '*.zip' -size +0 -print -quit)"
+        echo "complete=true" >> "$GITHUB_OUTPUT"
+    - if: steps.sources.outputs.cache-hit == 'true' || steps.seed.outputs.complete == 'true'
+      shell: bash
+      run: |
+        python=python3
+        if [ "$RUNNER_OS" = Windows ]; then python=python; fi
+        "$python" "$GITHUB_ACTION_PATH/prepare.py"
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: github.ref == 'refs/heads/main' && steps.seed.outputs.complete == 'true'
+      with:
+        enableCrossOsArchive: true
+        path: |
+          .network-inputs/sources.tar.gz
+          .network-inputs/go/cache/download
+        key: ${{ steps.sources.outputs.cache-primary-key }}

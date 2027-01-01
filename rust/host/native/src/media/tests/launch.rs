@@ -81,6 +81,9 @@ impl Peer {
             )
             .unwrap(),
         );
+        Self::on(endpoint, address, offers).await
+    }
+    async fn on(endpoint: Endpoint, address: SocketAddr, offers: ClientHello) -> Self {
         let conn = Connection::new(
             endpoint
                 .connect(address, "localhost")
@@ -309,6 +312,25 @@ async fn native_stream_launch_plan_pause_return_and_takeover() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     first.pause(false).await;
     first.ready(2, false, true).await;
+    // Lose this attachment while its picture track is still parked.
+    first.pause(true).await;
+    until("parked before disconnect", WAIT, || {
+        use butterpollo_stream::stream::native::Sink;
+        let routes = listener
+            .service
+            .hub
+            .as_ref()
+            .unwrap()
+            .routes
+            .lock()
+            .unwrap();
+        routes.peers.values().any(|weak| {
+            weak.upgrade()
+                .and_then(|l| l.current())
+                .is_some_and(|s| s.paused())
+        })
+    })
+    .await;
     let prepared = harness.apps_prepared.load(Ordering::Acquire);
     first.conn.close(stream::close::DONE);
     until("old connection closed", WAIT, || {
@@ -325,6 +347,15 @@ async fn native_stream_launch_plan_pause_return_and_takeover() {
     })
     .await;
     assert!(!session.stopping());
+    let other = Peer::on(crate::tests::second_device(&f), address, hello()).await;
+    let refused = other.call(method::RESUME, 12, answer.attachment).await;
+    assert_eq!(
+        serde_json::from_slice::<Refusal>(&refused.json)
+            .unwrap()
+            .reason,
+        Reason::Stale
+    );
+    other.conn.close(stream::close::DONE);
     let mut next = Peer::new(&f, address).await;
     let invalid = Attachment {
         id: 0,
@@ -337,6 +368,11 @@ async fn native_stream_launch_plan_pause_return_and_takeover() {
             .reason,
         Reason::Stale
     );
+    harness.session_disconnected.store(true, Ordering::Release);
+    let disconnected = next.call(method::RESUME, 11, answer.attachment).await;
+    assert_ne!(disconnected.status, 200);
+    assert!(!session.stopping());
+    harness.session_disconnected.store(false, Ordering::Release);
     let returned = next.change(method::RESUME, 6, answer.attachment).await;
     assert_eq!(returned.plan, new.plan);
     assert_eq!(returned.tracks.microphone.unwrap().epoch, 2);
@@ -399,6 +435,60 @@ fn native_stream_check_pcm_layout_and_opus_duration_before_launch() {
         ..Default::default()
     };
     assert!(plan::check(&caps, &request.plan).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_stream_speakers_return_rechecks_live_permissions_and_system_audio() {
+    use butterpollo_session::state::{LAUNCH_APPS, VIEW_STREAMS};
+    let f = Fixture::new();
+    f.client(VIEW_STREAMS | LAUNCH_APPS);
+    f.host
+        .set_reconnect_fixture(Arc::new(reconnect_harness::Fixture::default()));
+    let (_, listener) = desktop(&f);
+    let address = listener.endpoint.local_addr().unwrap();
+    let first = Peer::new(&f, address).await;
+    let mut request = launch(0);
+    request.plan.pictures.clear();
+    let configure = |key: &str, value: &str| {
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert(key.into(), value.into());
+    };
+    configure("stream_audio", "true");
+    configure("audio_capture_mode", "system");
+    let id = first.change(method::LAUNCH, 1, request).await.attachment;
+    let next = Peer::new(&f, address).await;
+    for (op, perm) in [(2, VIEW_STREAMS), (3, LAUNCH_APPS)] {
+        f.host.paired.write().unwrap().clients[0].perm = perm;
+        let refusal = next.call(method::RESUME, op, id).await;
+        assert_eq!(
+            serde_json::from_slice::<Refusal>(&refusal.json)
+                .unwrap()
+                .reason,
+            Reason::Forbidden
+        );
+    }
+    f.host.paired.write().unwrap().clients[0].perm = VIEW_STREAMS | LAUNCH_APPS;
+    configure("stream_audio", "false");
+    assert_ne!(next.call(method::RESUME, 4, id).await.status, 200);
+    configure("stream_audio", "true");
+    configure("audio_capture_mode", "game");
+    assert_ne!(next.call(method::RESUME, 5, id).await.status, 200);
+    configure("audio_capture_mode", "system");
+    let returned = next.change(method::RESUME, 6, id).await;
+    assert_eq!(returned.attachment.session, id.session);
+    assert_eq!(
+        next.call(method::END, 7, returned.attachment).await.status,
+        200
+    );
+    until("speakers off", WAIT, || {
+        f.host.sessions.lock().unwrap().idle()
+    })
+    .await;
+    listener.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -468,5 +558,164 @@ async fn native_stream_only_microphone_starts_no_display_app_or_speakers() {
     })
     .await;
     peer.conn.close(stream::close::DONE);
+    listener.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_stream_silence_uses_one_ping_timeout_without_waiting_for_quic_close() {
+    let f = Arc::new(Fixture::new());
+    f.client(u32::MAX);
+    f.host
+        .set_reconnect_fixture(Arc::new(reconnect_harness::Fixture::default()));
+    f.host
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("ping_timeout".into(), "1000".into());
+    let (app, listener) = desktop(&f);
+    let address = listener.endpoint.local_addr().unwrap();
+    // Stop driving the client runtime after startup. No END, close, ACK or
+    // feedback can get through, and the listener's runtime keeps running.
+    let device = f.clone();
+    let (runtime, peer) = tokio::task::spawn_blocking(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let peer = runtime.block_on(async {
+            let mut peer = Peer::new(&device, address).await;
+            peer.change(method::LAUNCH, 1, launch(app.id())).await;
+            peer.ready(1, true, false).await;
+            peer
+        });
+        (runtime, peer)
+    })
+    .await
+    .unwrap();
+    assert!(!f.host.sessions.lock().unwrap().idle());
+    until("one ping timeout", Duration::from_secs(3), || {
+        f.host.sessions.lock().unwrap().idle()
+    })
+    .await;
+    tokio::task::spawn_blocking(move || {
+        let mut peer = peer;
+        runtime.block_on(async {
+            let mut bytes = vec![];
+            let record = tokio::time::timeout(WAIT, peer.urgent.read_record(&mut bytes))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(matches!(
+                Urgent::decode(record),
+                Some(Urgent::TrackEnded {
+                    reason: reason::GONE,
+                    ..
+                })
+            ));
+        });
+    })
+    .await
+    .unwrap();
+    listener.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_stream_listener_shutdown_stops_even_a_parked_session() {
+    let f = Fixture::new();
+    f.client(u32::MAX);
+    f.host
+        .set_reconnect_fixture(Arc::new(reconnect_harness::Fixture::default()));
+    let (app, listener) = desktop(&f);
+    let peer = Peer::new(&f, listener.endpoint.local_addr().unwrap()).await;
+    peer.change(method::LAUNCH, 1, launch(app.id())).await;
+    peer.conn.close(stream::close::DONE);
+    until("parked", WAIT, || {
+        listener
+            .service
+            .hub
+            .as_ref()
+            .unwrap()
+            .routes
+            .lock()
+            .unwrap()
+            .ids
+            .is_empty()
+    })
+    .await;
+    let s = f
+        .host
+        .sessions
+        .lock()
+        .unwrap()
+        .active
+        .values()
+        .next()
+        .unwrap()
+        .clone();
+    assert!(!s.stopping());
+    let drain = listener.shutdown();
+    assert!(s.stopping());
+    until("parked session stopped", Duration::from_secs(3), || {
+        f.host.sessions.lock().unwrap().idle()
+    })
+    .await;
+    drain.await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_stream_failed_start_gives_back_the_claim_without_ending_unstarted_tracks() {
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    f.host
+        .set_reconnect_fixture(Arc::new(reconnect_harness::Fixture {
+            ffmpeg_directory_unknown: AtomicBool::new(true),
+            ..Default::default()
+        }));
+    let (app, listener) = desktop(&f);
+    f.host.current_app.lock().unwrap().as_mut().unwrap().owner = "previous".into();
+    let mut peer = Peer::new(&f, listener.endpoint.local_addr().unwrap()).await;
+    f.host.continue_here(&client).unwrap();
+    assert!(f.host.claimed_by(&client.uuid));
+    let refused = peer.call(method::LAUNCH, 1, launch(app.id())).await;
+    assert_ne!(refused.status, 200);
+    assert!(!f.host.claim_live());
+    assert_eq!(
+        f.host.current_app.lock().unwrap().as_ref().unwrap().owner,
+        "previous"
+    );
+    assert!(f.host.sessions.lock().unwrap().idle());
+
+    // A refusal even later, between registration and session creation.
+    let service = &listener.service;
+    let hub = service.hub.as_ref().unwrap();
+    let link = hub
+        .routes
+        .lock()
+        .unwrap()
+        .peers
+        .values()
+        .find_map(|p| p.upgrade())
+        .unwrap();
+    let answer = Answer {
+        plan: launch(app.id()).plan,
+        ..Default::default()
+    };
+    let (active, _) = service
+        .sessions
+        .begin(service, [1; 32], &link, answer, 256)
+        .unwrap();
+    let media = service.pipeline.as_ref().unwrap();
+    media.register_native("refused", active);
+    media.remove_native("refused", true);
+    let mut bytes = vec![];
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(100),
+            peer.urgent.read_record(&mut bytes)
+        )
+        .await
+        .is_err()
+    );
     listener.shutdown().await;
 }

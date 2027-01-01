@@ -52,6 +52,20 @@ pub(super) struct Frame<'a> {
     pub period: Duration,
 }
 
+/// Nightjar reserves entire shards, including the last one's padding.
+fn data_shards(size: usize) -> Result<usize> {
+    let count = size.div_ceil(SHARD);
+    ensure!(count <= picture::MAX_PICTURE / SHARD);
+    Ok(count)
+}
+
+#[test]
+fn native_stream_padded_picture_fits_the_receive_slot() {
+    let limit = picture::MAX_PICTURE / SHARD * SHARD;
+    assert_eq!(data_shards(limit).unwrap(), limit / SHARD);
+    assert!(data_shards(limit + 1).is_err());
+}
+
 impl Pictures {
     fn prepare(&mut self, frame: &Frame<'_>) -> Result<usize> {
         let (head, len) = frame
@@ -60,7 +74,7 @@ impl Pictures {
             .ok_or_else(|| anyhow::anyhow!("invalid picture description"))?;
         ensure!(!frame.data.is_empty() && frame.data.len() <= picture::MAX_PICTURE - len);
         let size = len + frame.data.len();
-        let data = size.div_ceil(SHARD);
+        let data = data_shards(size)?;
         let parity = |n: usize| (n * usize::from(frame.fec)).div_ceil(100);
         let limit = 25500 / (100 + usize::from(frame.fec));
         let blocks = data.div_ceil(limit);
@@ -307,7 +321,7 @@ impl Small {
 #[derive(Default)]
 pub(super) struct Sounds {
     small: Small,
-    previous: Small,
+    previous: Vec<u8>,
     last: Option<(Track, u8)>,
     origin: u32,
     position: u32,
@@ -326,7 +340,7 @@ impl Sounds {
         const BYTES: usize = MTU - dg::MIN_DATAGRAM - 12;
         if self.last != Some((track, format)) {
             self.last = Some((track, format));
-            self.previous.0.clear();
+            self.previous.clear();
             self.origin = position;
         }
         let position = position.wrapping_sub(self.origin);
@@ -344,14 +358,14 @@ impl Sounds {
                 copies: [None; 2],
             };
             if pieces == 1
-                && !self.previous.0.is_empty()
+                && !self.previous.is_empty()
                 && let Ok(back) = u16::try_from(position.wrapping_sub(self.position))
                 && back != 0
                 && out.repeat_sound()
             {
                 part.copies[0] = Some(dg::SoundCopy {
                     back,
-                    packet: &self.previous.0,
+                    packet: &self.previous,
                 });
                 if part.encoded_len(kind::SOUND) + dg::MIN_DATAGRAM > MTU {
                     part.copies[0] = None;
@@ -360,9 +374,9 @@ impl Sounds {
             ensure!(part.encode_into(kind::SOUND, &mut self.small.0));
             self.small.send(out, Class::Sound, track, 0)?;
         }
-        self.previous.0.clear();
+        self.previous.clear();
         if pieces == 1 {
-            self.previous.0.extend_from_slice(data);
+            self.previous.extend_from_slice(data);
             self.position = position;
         }
         Ok(())

@@ -430,6 +430,22 @@ pub async fn check(
     Ok(None)
 }
 
+/// Final gate for PLAY and for returning to an existing native session.
+/// The desktop, device permissions and audio policy can change while away.
+pub fn check_attachment(h: &Shared, launch: &Launch, phase: &'static str) -> Result<()> {
+    super::check_streaming_session(h, phase)?;
+    crate::session_return::allowed(h, launch)?;
+    if launch.speakers_only() {
+        super::recheck_launch_client(
+            &h.paired.read().unwrap().clients,
+            &launch.client,
+            super::SPEAKERS_PERMISSION,
+        )?;
+        crate::stream::check_speakers(&crate::stream::effective_config(h, launch)?)?;
+    }
+    Ok(())
+}
+
 /// Release the microphone reservation after the last session check. On
 /// cancellation, release the pending preparation off the worker and outside locks.
 pub async fn start(
@@ -442,7 +458,8 @@ pub async fn start(
 ) -> Result<()> {
     let check = {
         let h = h.clone();
-        tokio::task::spawn_blocking(move || super::check_streaming_session(&h, phase))
+        let launch = launch.clone();
+        tokio::task::spawn_blocking(move || check_attachment(&h, &launch, phase))
             .await
             .context("streaming session check task failed")?
     };

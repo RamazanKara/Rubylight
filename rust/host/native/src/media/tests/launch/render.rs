@@ -74,6 +74,15 @@ impl AudioRenderer for Output {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_stream_both_sockets_reach_nightjar_and_audio_survives_pause() {
+    render(false).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_stream_losing_view_stops_both_sockets() {
+    render(true).await
+}
+
+async fn render(revoke: bool) {
     let fixture = Fixture::new();
     let client = fixture.client(u32::MAX);
     fixture
@@ -109,6 +118,44 @@ async fn native_stream_both_sockets_reach_nightjar_and_audio_survives_pause() {
         video() >= 3 && audio() >= 3
     })
     .await;
+    if revoke {
+        use rubylight_wire::native_budget::Class;
+        use std::time::Duration;
+        let hub = listener.service.hub.as_ref().unwrap();
+        let link = hub
+            .routes
+            .lock()
+            .unwrap()
+            .peers
+            .values()
+            .find_map(|p| p.upgrade())
+            .unwrap();
+        assert!(link.output.batches().iter().all(|n| *n > 0));
+        fixture.host.paired.write().unwrap().clients[0].perm &=
+            !butterpollo_stream::device_access::VIEW;
+        // Taking the send lock allows the one batch already underway to finish.
+        let last = link.output.batches();
+        for class in [
+            Class::Sound,
+            Class::Feedback,
+            Class::Picture,
+            Class::Parity,
+            Class::Resend,
+        ] {
+            let mut datagram = [0; rubylight_native::wire::datagram::FIRST_DATAGRAM];
+            assert!(link.output.send(class, 1, 1, &mut datagram).is_err());
+        }
+        until("revoked stream stopped", Duration::from_secs(3), || {
+            !link.live() && fixture.host.sessions.lock().unwrap().idle()
+        })
+        .await;
+        assert_eq!(link.output.batches(), last);
+        tokio::task::spawn_blocking(move || drop(started))
+            .await
+            .unwrap();
+        listener.shutdown().await;
+        return;
+    }
     let play = &started.playback.play;
     play.pause(true);
     until("host parks the picture", WAIT, || {

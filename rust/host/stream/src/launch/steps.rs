@@ -244,9 +244,7 @@ pub fn resolve_launch_app(
             "Speakers only needs a new session without a microphone or remote action"
         );
         ensure!(
-            client.allows(
-                butterpollo_session::state::LAUNCH_APPS | butterpollo_session::state::VIEW_STREAMS
-            ),
+            client.allows(super::SPEAKERS_PERMISSION),
             "Speakers only needs permission to view streams and launch apps"
         );
         return Ok((role, None, 0, None));

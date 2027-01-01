@@ -19,6 +19,7 @@ use rubylight_native::{
 };
 use serde_json::json;
 use std::{net::SocketAddr, sync::Arc, time::Duration};
+use tokio::sync::mpsc;
 use tokio::time::{Instant, interval, timeout, timeout_at};
 
 const UNKNOWN_TIME: Duration = Duration::from_secs(15);
@@ -75,7 +76,10 @@ impl Device {
         }
     }
 
-    async fn hello(&self) -> Result<(Stream, Option<crate::media::Guard>, bulk::Binding)> {
+    async fn hello(
+        &self,
+        events: mpsc::Sender<Event>,
+    ) -> Result<(Stream, Option<crate::media::Guard>, bulk::Binding)> {
         let mut urgent = self.connection.accept().await?;
         ensure!(urgent.kind() == stream::URGENT);
         let mut bytes = vec![];
@@ -103,7 +107,7 @@ impl Device {
             );
             if paired {
                 if let Some(hub) = &self.service.hub {
-                    media = hub.admit(self, hello, &mut reply)?;
+                    media = hub.admit(self, hello, &mut reply, events)?;
                 }
                 self.service.parents.register(self, media.as_ref())?
             } else {
@@ -125,14 +129,13 @@ impl Device {
                 .is_ok_and(|client| client.perm & butterpollo_stream::device_access::VIEW != 0)
     }
 
-    async fn control(&self, urgent: Stream) -> Result<()> {
+    async fn control(
+        &self,
+        urgent: Stream,
+        tx: mpsc::Sender<Event>,
+        mut rx: mpsc::Receiver<Event>,
+    ) -> Result<()> {
         let (mut reader, mut writer) = urgent.split_urgent()?;
-        // At most 16 urgent records (1 KiB each), for 3 s. A stalled reader loses
-        // this connection rather than parking a media worker.
-        let (tx, mut rx) = tokio::sync::mpsc::channel::<Event>(16);
-        if let Some(link) = &self.link {
-            let _ = link.events.set(tx.clone());
-        }
         let read = async {
             let mut bytes = vec![];
             loop {
@@ -140,6 +143,9 @@ impl Device {
                     Ok(record) => record,
                     Err(error) => return Err::<(), anyhow::Error>(error.into()),
                 };
+                if let Some(link) = &self.link {
+                    link.received_control();
+                }
                 let kind = record.kind;
                 if kind & record::ACTION == 0 {
                     continue;
@@ -186,8 +192,11 @@ impl Device {
         };
         let mut exit = self.id.is_none().then(|| limits.unknown(ip));
         let expires = Instant::now() + UNKNOWN_TIME;
+        // Ready before admission publishes the link. At most 16 urgent
+        // records (1 KiB each) for 3 s, without parking a media worker.
+        let (tx, rx) = mpsc::channel(16);
         let (urgent, media, binding) = tokio::select! {
-            hello=timeout(Duration::from_secs(10),self.hello())=>hello??,
+            hello=timeout(Duration::from_secs(10),self.hello(tx.clone()))=>hello??,
             _=evicted(&mut exit)=>return Ok(()),
         };
         if let bulk::Binding::Child(link) = binding {
@@ -196,7 +205,7 @@ impl Device {
         let mut caller = self.clone();
         caller.link = media.as_ref().map(|guard| guard.link.clone());
         tokio::select! {
-            result=caller.control(urgent)=>result,
+            result=caller.control(urgent, tx, rx)=>result,
             result=caller.requests(exit,expires)=>result,
         }
     }
@@ -320,11 +329,6 @@ impl Device {
                     )
                 },
                 |kind, json| {
-                    if crate::launch::handles(kind)
-                        && json.len() > rubylight_native_api::stream::MAX_REQUEST
-                    {
-                        return Err(close::LIMIT);
-                    }
                     if kind != method::ROUTE {
                         return Ok(0);
                     }
@@ -340,6 +344,9 @@ impl Device {
                 },
             )
             .await?;
+        if let Some(link) = &self.link {
+            link.received_control();
+        }
         let method = request.method;
         if matches!(method, method::SUBSCRIBE | method::UNSUBSCRIBE) {
             if let Err(err) = commands.try_send((stream, request)) {

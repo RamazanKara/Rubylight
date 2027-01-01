@@ -611,10 +611,10 @@ fn native_stream_capture_parks_only_when_all_consumers_pause() -> Result<()> {
     let finished = stop.clone();
     let (next, go) = std::sync::mpsc::channel();
     let thread = std::thread::spawn(move || {
-        worker.wait_while_paused(&finished);
+        worker.wait_while_paused(&finished, Duration::from_millis(100), || {});
         sent.send(()).unwrap();
         if go.recv().is_ok() {
-            worker.wait_while_paused(&finished);
+            worker.wait_while_paused(&finished, Duration::from_millis(100), || {});
             sent.send(()).unwrap();
         }
     });
@@ -629,5 +629,34 @@ fn native_stream_capture_parks_only_when_all_consumers_pause() -> Result<()> {
     shared?;
     assert_eq!(parked, Err(std::sync::mpsc::RecvTimeoutError::Timeout));
     resumed?;
+    Ok(())
+}
+
+#[test]
+fn native_stream_parked_capture_reports_progress_and_wakes_on_stop() -> Result<()> {
+    let source = Arc::new(Latest::<u8>::new());
+    let viewer = source.subscribe(Weak::new())?;
+    source.pause(&viewer, true);
+    let worker = source.clone();
+    let stop = Arc::new(AtomicBool::new(false));
+    let finished = stop.clone();
+    let (progress, ticks) = std::sync::mpsc::channel();
+    let (done, ended) = std::sync::mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        // A long timeout makes this a test of the wake, even on a busy PC.
+        worker.wait_while_paused(&finished, Duration::from_secs(30), || {
+            progress.send(()).unwrap()
+        });
+        done.send(()).unwrap();
+    });
+    ticks.recv_timeout(Duration::from_secs(2))?;
+    {
+        let _guard = source.changed.lock().unwrap();
+        source.resumed.notify_one();
+    }
+    ticks.recv_timeout(Duration::from_secs(2))?;
+    source.stop_capture(&stop);
+    ended.recv_timeout(Duration::from_secs(2))?;
+    thread.join().unwrap();
     Ok(())
 }

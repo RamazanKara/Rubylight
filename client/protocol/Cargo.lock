@@ -2984,6 +2984,7 @@ dependencies = [
  "quinn",
  "rcgen",
  "rubylight-protocol",
+ "rubylight-wire",
  "rustls",
  "serde",
  "tokio",

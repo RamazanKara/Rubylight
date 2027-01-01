@@ -19,6 +19,11 @@ pub trait Packets: Debug + Send + Sync + 'static {
     fn punched(&self, _from: SocketAddr) -> Option<(bool, bool)> {
         None
     }
+    /// One nonblocking send. A Play connection can charge QUIC traffic under
+    /// the same send lock as media. Forward directly before admission.
+    fn try_send(&self, socket: &dyn AsyncUdpSocket, transmit: &Transmit<'_>) -> io::Result<()> {
+        socket.try_send(transmit)
+    }
     fn receive(&self, _from: SocketAddr, _kind: Packet, _bytes: &[u8]) {}
 }
 impl Packets for () {}
@@ -74,7 +79,7 @@ impl AsyncUdpSocket for Socket {
         self.inner.clone().create_io_poller()
     }
     fn try_send(&self, transmit: &Transmit<'_>) -> io::Result<()> {
-        self.inner.try_send(transmit)
+        self.packets.try_send(self.inner.as_ref(), transmit)
     }
     fn local_addr(&self) -> io::Result<SocketAddr> {
         self.inner.local_addr()

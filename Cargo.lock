@@ -4131,6 +4131,7 @@ version = "0.1.0"
 dependencies = [
  "quinn",
  "rubylight-protocol",
+ "rubylight-wire",
  "rustls",
  "serde",
  "tokio",

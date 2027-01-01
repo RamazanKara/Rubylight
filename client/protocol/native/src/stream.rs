@@ -42,6 +42,17 @@ impl Connection {
             .and_then(|c| c.into_iter().next())
             .ok_or_else(invalid)
     }
+    /// Both sides call this after admission with Handshake::exporter_context.
+    pub fn export_media(&self, context: &[u8], out: &mut [u8; 32]) -> io::Result<()> {
+        self.0
+            .export_keying_material(out, rubylight_wire::native_media::EXPORTER_LABEL, context)
+            .map_err(|_| invalid())
+    }
+
+    pub fn rtt(&self) -> Duration {
+        self.0.rtt()
+    }
+
     pub fn remote_address(&self) -> SocketAddr {
         self.0.remote_address()
     }
@@ -293,6 +304,15 @@ impl Stream {
         })
     }
 
+    /// After both hellos, read and write independently. A pending read
+    /// may have consumed part of a head and must survive an outgoing event.
+    pub fn split_urgent(self) -> io::Result<(UrgentReader, UrgentWriter)> {
+        if self.kind != stream::URGENT || self.first_read || self.first_write {
+            return Err(invalid());
+        }
+        Ok((UrgentReader(self.recv), UrgentWriter(self.send)))
+    }
+
     /// Decide whether to admit the method and how many raw bytes this route may take
     /// before the body is read. The deadline covers the entire request, including FIN.
     pub async fn read_request(
@@ -397,6 +417,47 @@ impl Stream {
         };
         self.write_message(&head.encode(), &answer.json, &answer.body)
             .await
+    }
+}
+
+#[derive(Debug)]
+pub struct UrgentReader(RecvStream);
+#[derive(Debug)]
+pub struct UrgentWriter(SendStream);
+
+impl UrgentReader {
+    pub async fn read_record<'a>(
+        &mut self,
+        buf: &'a mut Vec<u8>,
+    ) -> io::Result<record::Record<'a>> {
+        let mut head = [0; 4];
+        self.0
+            .read_exact(&mut head)
+            .await
+            .map_err(io::Error::other)?;
+        let n = usize::from(u16::from_le_bytes([head[2], head[3]]));
+        if n > record::MAX_URGENT {
+            let _ = self.0.stop(close::LIMIT.into());
+            return Err(limit());
+        }
+        buf.resize(n, 0);
+        self.0.read_exact(buf).await.map_err(io::Error::other)?;
+        Ok(record::Record {
+            kind: u16::from_le_bytes([head[0], head[1]]),
+            body: buf,
+        })
+    }
+}
+
+impl UrgentWriter {
+    pub async fn write_record(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if record::next(bytes, record::MAX_URGENT)
+            .map_err(|_| limit())?
+            .is_none_or(|(_, n)| n != bytes.len())
+        {
+            return Err(invalid());
+        }
+        self.0.write_all(bytes).await.map_err(io::Error::other)
     }
 }
 

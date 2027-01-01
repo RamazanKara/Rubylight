@@ -452,12 +452,6 @@ mod tests {
         );
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tests::{connect, pair};
 
     #[tokio::test]
     async fn denied_methods_do_not_wait_for_json_and_records_grow_only_as_received() {

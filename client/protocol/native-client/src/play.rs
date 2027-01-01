@@ -2,6 +2,8 @@
 //! Dispatch is a one-way boundary. Only an unanswered connection attempt can
 //! authorize the caller's automatic Moonlight fallback.
 
+mod input;
+pub use input::Driver;
 mod pipeline;
 mod rate;
 mod setup;
@@ -91,6 +93,7 @@ fn offer(plan: &Plan) -> Result<ClientHello, Failure> {
             kind::SOUND,
             kind::CLOCK,
             kind::FEEDBACK,
+            kind::HAPTICS,
             kind::PATH,
         ],
         ..Default::default()
@@ -272,6 +275,7 @@ fn sound_id(epoch: u16, format: u8) -> u32 {
 struct Live {
     pub active: RwLock<Arc<Active>>,
     termination: OnceLock<i32>,
+    input: input::Signal,
     rate_change: bool,
 }
 
@@ -325,6 +329,7 @@ impl Play {
                                 answer,
                             )),
                             termination: OnceLock::new(),
+                            input: Default::default(),
                             rate_change: launch.options.rate_change == Some(true),
                         });
                         Ok((open, live))
@@ -336,6 +341,7 @@ impl Play {
                             let reason = drive(dial, open, &live, pause, requests).await;
                             live.current().sockets.stop();
                             let _ = live.termination.set(reason);
+                            live.input.wake();
                         }
                         Err(error) => {
                             let _ = ready.send(Err(error));
@@ -414,6 +420,7 @@ async fn drive(
                     let incoming = reader.read_record(&mut buf).await?;
                     let active = live.current();
                     match Urgent::decode(incoming) {
+                        Some(Urgent::FocusLost { lease }) => live.input.lost(lease),
                         Some(Urgent::Revoke { what, id, .. } | Urgent::Stop { what, id })
                             if active.concerns(what, id) =>
                         {
@@ -533,6 +540,7 @@ async fn drive(
             }
             *live.active.write().unwrap() =
                 Active::new(next.connection.clone(), next.sockets.clone(), answer);
+            live.input.wake();
             Ok(next)
         };
         tokio::select! {

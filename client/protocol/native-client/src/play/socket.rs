@@ -70,6 +70,7 @@ impl Packets for Rest {
 }
 
 pub(super) struct Sockets {
+    pub inputs: super::input::Records,
     pub pictures: UdpSocket,
     pub buffer: Option<ReceiveBuffer>,
     pub rest: Mutex<mpsc::Receiver<Datagram>>,
@@ -117,6 +118,7 @@ impl Sockets {
     }
 
     pub fn stop(&self) {
+        self.inputs.closed.store(true, Ordering::Release);
         self.seal.stop();
         self.receive.lock().unwrap().stop();
     }
@@ -188,6 +190,7 @@ pub(super) async fn open(
     pictures.set_read_timeout(Some(Duration::from_millis(50)))?;
     let kib = [buffer, audio].map(|b| b.map_or(0, |b| b.granted_kib()));
     let sockets = Arc::new(Sockets {
+        inputs: super::input::Records::new(&connection, hello.kinds.contains(&kind::INPUT)),
         pictures,
         buffer,
         rest: Mutex::new(rest),

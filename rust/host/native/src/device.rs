@@ -281,6 +281,11 @@ impl Device {
         mut stream: Stream,
         commands: tokio::sync::mpsc::Sender<crate::push::Command>,
     ) -> Result<()> {
+        if matches!(stream.kind(), stream::TEXT | stream::STATE)
+            && let Some(link) = &self.link
+        {
+            return link.input_records(stream).await;
+        }
         if stream.kind() != stream::REQUEST {
             stream.reset(close::NOT_ALLOWED);
             return Ok(());

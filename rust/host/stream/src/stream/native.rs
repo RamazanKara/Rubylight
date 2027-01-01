@@ -117,36 +117,56 @@ impl WebRtcVideoSink for Video {
 /// Subscribe outside the input pass. OS queries and login manager calls
 /// must never be made from an input packet.
 pub struct Screen {
-    _watch: Option<butterpollo_win_io::session_lock::SessionLockWatch>,
-    locked: Arc<std::sync::atomic::AtomicBool>,
+    watch: std::sync::OnceLock<butterpollo_win_io::session_lock::SessionLockWatch>,
+    locked: std::sync::atomic::AtomicBool,
+    ready: std::sync::atomic::AtomicBool,
 }
 
 impl Screen {
-    pub fn watch(media: &Arc<Media>) -> Self {
+    pub fn watch(media: &Arc<Media>) -> Arc<Self> {
         use butterpollo_win_io::session_lock::{Lock, SessionLockWatch};
         use std::sync::atomic::{AtomicBool, Ordering};
-        let locked = Arc::new(AtomicBool::new(false));
-        let state = locked.clone();
+        let screen = Arc::new(Self {
+            watch: Default::default(),
+            locked: AtomicBool::new(false),
+            ready: AtomicBool::new(false),
+        });
+        let owner = screen.clone();
         let wake = Arc::downgrade(media);
-        let watch = SessionLockWatch::start(move |lock| {
-            state.store(!matches!(lock, Lock::Unlocked), Ordering::Release);
-            if let Some(media) = wake.upgrade() {
-                media.input_ready();
-            }
-        })
-        .ok();
-        if watch.is_none() {
-            locked.store(
-                butterpollo_win_io::process::session_locked().unwrap_or(cfg!(windows)),
-                Ordering::Release,
-            );
-        }
-        Self {
-            _watch: watch,
-            locked,
-        }
+        // Linux's login manager client drives its own runtime. Never start it
+        // inside the QUIC task, or stall the input worker on an OS lookup.
+        let _ = std::thread::Builder::new()
+            .name("input-lock".into())
+            .spawn(move || {
+                let state = Arc::downgrade(&owner);
+                let changed = wake.clone();
+                let watch = SessionLockWatch::start(move |lock| {
+                    if let Some(state) = state.upgrade() {
+                        state
+                            .locked
+                            .store(!matches!(lock, Lock::Unlocked), Ordering::Release);
+                    }
+                    if let Some(media) = changed.upgrade() {
+                        media.input_ready();
+                    }
+                });
+                if let Ok(watch) = watch {
+                    let _ = owner.watch.set(watch);
+                } else {
+                    owner.locked.store(
+                        butterpollo_win_io::process::session_locked().unwrap_or(cfg!(windows)),
+                        Ordering::Release,
+                    );
+                }
+                owner.ready.store(true, Ordering::Release);
+                if let Some(media) = wake.upgrade() {
+                    media.input_ready();
+                }
+            });
+        screen
     }
     pub fn locked(&self) -> bool {
-        self.locked.load(std::sync::atomic::Ordering::Acquire)
+        use std::sync::atomic::Ordering;
+        !self.ready.load(Ordering::Acquire) || self.locked.load(Ordering::Acquire)
     }
 }

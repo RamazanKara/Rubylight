@@ -1,6 +1,8 @@
 //! An attachment is replaceable. The session, display, app, and workers are
 //! held exactly once by the shared host. No return can start or evict a game.
+pub(super) mod input;
 mod sink;
+mod translate;
 use super::{Link, packet};
 use crate::{
     Service,
@@ -101,6 +103,8 @@ impl Book {
             session: OnceLock::new(),
             state: Mutex::new(state),
             wake: Condvar::new(),
+            devices: Default::default(),
+            screen: Default::default(),
             video: Mutex::default(),
             audio: Mutex::default(),
         });
@@ -214,6 +218,7 @@ impl Link {
             self.output
                 .configure(1_000, buffer, Duration::from_millis(10));
         }
+        self.heard(self.output.now());
         *current = Arc::downgrade(active);
         Ok(())
     }
@@ -233,6 +238,7 @@ impl Link {
     }
     pub(super) fn disconnect(&self) {
         self.closed.store(true, Ordering::Release);
+        self.wake_input();
         let Some(active) = self.current() else { return };
         let mut state = active.state.lock().unwrap();
         if state.ending || !state.on(self) {
@@ -364,6 +370,8 @@ pub(crate) struct Active {
     state: Mutex<State>,
     wake: Condvar,
     // These are scratch buffers, each used by exactly one producer.
+    devices: Mutex<input::Receiver>,
+    screen: OnceLock<Arc<butterpollo_stream::stream::native::Screen>>,
     video: Mutex<sink::Video>,
     audio: Mutex<packet::Sounds>,
 }
@@ -462,3 +470,6 @@ impl Active {
         }
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod input_tests;

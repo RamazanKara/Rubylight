@@ -16,6 +16,8 @@
 //! Android JNI bridge and the desktop clients use the same API.
 
 mod gauges;
+#[cfg(feature = "native-connection")]
+mod native_input;
 mod packets;
 mod usb;
 pub use nightjar_engine::session::*;
@@ -56,7 +58,7 @@ pub struct Session {
 #[cfg(feature = "native-connection")]
 struct Native {
     playback: nightjar_native::play::Playback,
-    input: Arc<std::sync::Mutex<InputQueue>>,
+    input: native_input::Attached,
 }
 
 /// [`Session::input`] from any thread ([`Session::input_handle`]); input sent after the
@@ -68,7 +70,7 @@ pub struct InputHandle(Input);
 enum Input {
     Control(ControlHandle),
     #[cfg(feature = "native-connection")]
-    Unavailable(Arc<std::sync::Mutex<InputQueue>>),
+    Native(native_input::Handle),
 }
 
 impl InputHandle {
@@ -76,7 +78,7 @@ impl InputHandle {
         match &self.0 {
             Input::Control(control) => control.with_input(f),
             #[cfg(feature = "native-connection")]
-            Input::Unavailable(queue) => f(&mut queue.lock().unwrap_or_else(|p| p.into_inner())),
+            Input::Native(handle) => handle.input(f),
         }
     }
 }
@@ -129,21 +131,16 @@ impl Session {
                 if interrupt.is_interrupted() {
                     return Err(crate::connect::stream::unavailable());
                 }
-                play.start_media(config, video, audio, parts.shared.clone(), parts.audio_shared.clone())
+                let input = native_input::Attached::new(&play)?;
+                play.start_media(config, video, audio, parts.shared.clone(), parts.audio_shared.clone()).map(|started| (started,input))
             });
             return match launched {
-                Ok(started) => {
+                Ok((started,input)) => {
                     parts.remote = Some(started.playback.play.remote_address());
                     parts.video_receive_buffer = started.playback.receive_buffer;
                     parts.outcome = Some(started.outcome);
                     parts.audio = Some(started.audio);
-                    // Until the native input transport is attached, refuse every offer.
-                    let mut input = InputQueue::new(&Default::default());
-                    input.stop();
-                    let native = Native {
-                        playback: started.playback,
-                        input: Arc::new(std::sync::Mutex::new(input)),
-                    };
+                    let native = Native { playback: started.playback, input };
                     parts.shared.started();
                     Ok(Self { parts, native: Some(native), road: "Native" })
                 }
@@ -279,7 +276,7 @@ impl Session {
     pub fn input<R>(&self, f: impl FnOnce(&mut InputQueue) -> R) -> R {
         #[cfg(feature = "native-connection")]
         if let Some(native) = &self.native {
-            return f(&mut native.input.lock().unwrap_or_else(|p| p.into_inner()));
+            return native.input.handle.input(f);
         }
         self.control().with_input(f)
     }
@@ -288,7 +285,7 @@ impl Session {
     pub fn input_handle(&self) -> InputHandle {
         #[cfg(feature = "native-connection")]
         if let Some(native) = &self.native {
-            return InputHandle(Input::Unavailable(native.input.clone()));
+            return InputHandle(Input::Native(native.input.handle.clone()));
         }
         InputHandle(Input::Control(self.control().clone()))
     }

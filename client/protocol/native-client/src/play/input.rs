@@ -1,0 +1,223 @@
+//! Input gets its own wake and one send turn. The queue lock covers only the
+//! semantic drain. QUIC writes and decoder work never run on this thread.
+use super::*;
+use std::sync::atomic::AtomicBool;
+use crate::input::Sender;
+use rubylight_native::wire::{
+    datagram::{FIRST_DATAGRAM, HEADER_BYTES, TAG_BYTES, newer},
+    input::Confirmed,
+    stream,
+};
+use rubylight_wire::native_budget::Class;
+use std::{thread, time::Instant};
+
+#[derive(Default)]
+pub(super) struct Signal {
+    wake: OnceLock<thread::Thread>,
+    next: Mutex<Notice>,
+}
+
+#[derive(Default)]
+struct Notice {
+    ack: Option<(u16, u32)>,
+    lost: Option<u16>,
+}
+
+impl Signal {
+    pub fn wake(&self) {
+        if let Some(thread) = self.wake.get() {
+            thread.unpark();
+        }
+    }
+    pub fn ack(&self, round: u16, number: u32) {
+        if round == 0 {
+            return;
+        }
+        let mut next = self.next.lock().unwrap();
+        if next
+            .ack
+            .is_none_or(|(old, n)| newer(round, old) || round == old && number > n)
+        {
+            next.ack = Some((round, number));
+        }
+        drop(next);
+        self.wake();
+    }
+    pub fn lost(&self, lease: u16) {
+        self.next.lock().unwrap().lost = Some(lease);
+        self.wake();
+    }
+}
+
+pub struct Driver {
+    stop: Arc<AtomicBool>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+impl Driver {
+    pub fn waker(&self) -> thread::Thread {
+        self.worker.as_ref().unwrap().thread().clone()
+    }
+}
+impl Drop for Driver {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(worker) = self.worker.take() {
+            worker.thread().unpark();
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Play {
+    pub fn start_input(
+        &self,
+        mut drain: impl FnMut(Instant, &mut Sender) -> Option<Instant> + Send + 'static,
+    ) -> io::Result<Option<Driver>> {
+        let active = self.live.current();
+        if !active.sockets.inputs.enabled {
+            return Ok(None);
+        }
+        let Some(p) = active.answer.tracks.pictures.first().copied() else {
+            return Ok(None);
+        };
+        let live = self.live.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = stop.clone();
+        let worker = thread::Builder::new().name("Input".into()).spawn(move || {
+            let _ = live.input.wake.set(thread::current());
+            let mut id = active.answer.attachment.id;
+            drop(active);
+            let mut sender = Sender::new(p.surface, p.transform);
+            let mut buf = Vec::with_capacity(FIRST_DATAGRAM);
+            let mut retry = None;
+            let origin = Instant::now();
+            while !stopping.load(Ordering::Acquire) && live.termination.get().is_none() {
+                let active = live.current();
+                let sockets = &active.sockets;
+                if !sockets.inputs.enabled {
+                    break;
+                }
+                if sockets.inputs.closed.load(Ordering::Acquire) {
+                    thread::park();
+                    continue;
+                }
+                if id != active.answer.attachment.id {
+                    id = active.answer.attachment.id;
+                    sender.log.restart(&mut sender.text);
+                    sender.restore();
+                }
+                let now = Instant::now();
+                let ms = now.duration_since(origin).as_millis() as u64;
+                let next = std::mem::take(&mut *live.input.next.lock().unwrap());
+                if let Some(lease) = next.lost {
+                    sender.lost(lease);
+                }
+                let progress = match next.ack {
+                    Some((round, n)) => sender.log.confirmed(ms, round, n, &mut sender.text),
+                    None => sender.log.timeout(ms, &mut sender.text),
+                };
+                match progress {
+                    Confirmed::NewRound => sender.restore(),
+                    Confirmed::Close(code) => {
+                        active.connection.close(code);
+                        break;
+                    }
+                    Confirmed::Here => {}
+                }
+                sender.replay();
+                let due = drain(now, &mut sender);
+                if sender.log.fresh() || retry.is_some_and(|at| now >= at) {
+                    buf.clear();
+                    buf.resize(HEADER_BYTES, 0);
+                    if sender.log.write(ms, &mut buf) {
+                        buf.resize(buf.len() + TAG_BYTES, 0);
+                        let _ = sockets.send(&mut buf, Class::Input, 0);
+                    }
+                    retry = sender
+                        .log
+                        .repeat_after_ms()
+                        .map(|delay| now + Duration::from_millis(delay.into()));
+                } else if sender.log.repeat_after_ms().is_none() {
+                    retry = None
+                }
+                if !sockets.inputs.queue(&mut sender.text, &mut sender.state) {
+                    active.connection.close(close::INPUT_STALLED);
+                    break;
+                }
+                let deadline = sender
+                    .log
+                    .deadline_ms()
+                    .map(|at| origin + Duration::from_millis(at));
+                match [due, retry, deadline].into_iter().flatten().min() {
+                    Some(at) => thread::park_timeout(at.saturating_duration_since(Instant::now())),
+                    None => thread::park(),
+                }
+            }
+        })?;
+        Ok(Some(Driver {
+            stop,
+            worker: Some(worker),
+        }))
+    }
+}
+
+type Batch = (Instant, Vec<u8>);
+pub(super) struct Records {
+    enabled: bool,
+    pub closed: AtomicBool,
+    text: tokio::sync::mpsc::Sender<Batch>,
+    state: tokio::sync::mpsc::Sender<Batch>,
+}
+impl Records {
+    pub fn new(connection: &Connection, enabled: bool) -> Self {
+        Self {
+            enabled,
+            closed: AtomicBool::new(false),
+            text: writer(connection, stream::TEXT),
+            state: writer(connection, stream::STATE),
+        }
+    }
+    fn queue(&self, text: &mut Vec<u8>, state: &mut Vec<u8>) -> bool {
+        for (tx, buf) in [(&self.text, text), (&self.state, state)] {
+            if !buf.is_empty() && tx.try_send((Instant::now(), std::mem::take(buf))).is_err() {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+// Separate streams, each with at most eight batches (text <= 10 KiB,
+// battery <= 2 KiB per batch) plus the one being written, for at most 1 s.
+fn writer(connection: &Connection, kind: u16) -> tokio::sync::mpsc::Sender<Batch> {
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Batch>(8);
+    let conn = connection.clone();
+    tokio::spawn(async move {
+        let mut stream = None;
+        while let Some((at, bytes)) = rx.recv().await {
+            let send = async {
+                if stream.is_none() {
+                    stream = Some(conn.open(kind).await?);
+                }
+                let mut rest = &bytes[..];
+                while !rest.is_empty() {
+                    let (_, n) = record::next(rest, record::MAX_TEXT)
+                        .ok()
+                        .flatten()
+                        .ok_or(io::ErrorKind::InvalidData)?;
+                    stream.as_mut().unwrap().write_record(&rest[..n]).await?;
+                    rest = &rest[n..];
+                }
+                Ok::<_, io::Error>(())
+            };
+            if !matches!(
+                timeout(Duration::from_secs(1).saturating_sub(at.elapsed()), send).await,
+                Ok(Ok(()))
+            ) {
+                conn.close(close::INPUT_STALLED);
+                break;
+            }
+        }
+    });
+    tx
+}

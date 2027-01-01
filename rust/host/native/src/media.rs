@@ -101,6 +101,7 @@ impl Hub {
             active: Default::default(),
             closed: Default::default(),
             output: send::Output::new(self.socket.clone(), peer, sealer),
+            inbox: Default::default(),
             input: Mutex::new(Input {
                 opener,
                 clock_at: None,
@@ -117,6 +118,9 @@ impl Hub {
         routes.peers.insert(peer, Arc::downgrade(&link));
         reply.cipher = suite.cipher_mask_bit();
         reply.kinds = vec![kind::FEEDBACK, kind::CLOCK, kind::PATH];
+        if link.hello.role == role::PLAY {
+            reply.kinds.push(kind::INPUT);
+        }
         if link.hello.role != role::SPEAKERS
             && device
                 .service
@@ -209,6 +213,7 @@ pub(crate) struct Link {
     active: Mutex<Weak<Active>>,
     closed: std::sync::atomic::AtomicBool,
     output: send::Output,
+    inbox: session::input::Inbox,
     input: Mutex<Input>,
 }
 
@@ -255,7 +260,12 @@ impl Link {
         if from != self.output.peer {
             return;
         }
+        self.heard(received_us);
         match part {
+            Part::Input(part) if head.track == 0 => {
+                drop(input);
+                self.enqueue(head.epoch, part);
+            }
             Part::Clock(mut clock) if head.flags & dg::CLOCK_ANSWER == 0 => {
                 if input.clock_at.is_some_and(|last| {
                     received_us.saturating_sub(last)

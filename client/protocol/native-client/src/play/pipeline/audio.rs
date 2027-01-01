@@ -61,6 +61,11 @@ pub(super) fn receive(
                         .unwrap()
                         .open(&mut d.bytes[..d.size], d.at);
                     match opened {
+                        Some((_, Part::Feedback(report)))
+                            if Arc::ptr_eq(sockets, &live.current().sockets) =>
+                        {
+                            live.input.ack(report.input_round, report.input_applied);
+                        }
                         Some((head, Part::Sound(sound))) => {
                             shared.received(d.size);
                             audio.push(head, sound, d.at, |bytes| play(d.at, bytes));

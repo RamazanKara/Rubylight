@@ -1,0 +1,366 @@
+//! Translate only events admitted by the shared focus and generation gate.
+//! The last check of device rights belongs to the injector, including on replay.
+use rubylight_native::wire::input::*;
+use rubylight_protocol::{
+    controller_identity::ControllerIdentity, steam_controller::SteamAttributes,
+};
+use rubylight_wire::input::{Contact, Input};
+
+pub(super) trait Target {
+    fn submit(&mut self, event: Input) -> bool;
+    fn release(&mut self);
+    fn lost(&mut self, lease: u16);
+}
+
+#[derive(Default)]
+pub(super) struct Devices {
+    pub pads: [Option<u16>; 16],
+    buttons: u8,
+    place: Option<Place>,
+    fingers: u16,
+    pub dropped: u64,
+}
+
+pub(super) struct Apply<'a, T> {
+    pub target: T,
+    pub surface: u16,
+    pub transform: u16,
+    pub devices: &'a mut Devices,
+}
+
+fn normal(value: u16) -> f32 {
+    f32::from(value) / 65535.
+}
+
+impl<T: Target> Apply<'_, T> {
+    fn emit(&mut self, event: Input) -> bool {
+        let accepted = self.target.submit(event);
+        if !accepted {
+            self.rejected();
+        }
+        accepted
+    }
+    fn position(&mut self, place: Option<Place>) -> bool {
+        let Some(p) = place else { return true };
+        if p.revision != self.transform {
+            self.rejected();
+            return false;
+        }
+        if self.devices.place == place {
+            return true;
+        }
+        let scale = |v: u16| ((u32::from(v) * 32767 + 32767) / 65535) as i16;
+        if !self.emit(Input::Absolute {
+            x: scale(p.x),
+            y: scale(p.y),
+            width: 32767,
+            height: 32767,
+        }) {
+            return false;
+        }
+        self.devices.place = place;
+        true
+    }
+    fn button(&mut self, button: u8, down: bool) -> bool {
+        if !self.emit(Input::MouseButton { button, down }) {
+            return false;
+        }
+        let bit = 1 << (button - 1);
+        if down {
+            self.devices.buttons |= bit;
+        } else {
+            self.devices.buttons &= !bit;
+        }
+        true
+    }
+    fn mask(&self) -> u16 {
+        self.devices
+            .pads
+            .iter()
+            .enumerate()
+            .fold(0, |mask, (i, p)| mask | (u16::from(p.is_some()) << i))
+    }
+    fn left(&mut self, id: u8) {
+        if self.devices.pads[id as usize].take().is_some() {
+            self.emit(Input::Controller {
+                id: id.into(),
+                active: self.mask(),
+                buttons: 0,
+                left_trigger: 0,
+                right_trigger: 0,
+                sticks: [0; 4],
+            });
+        }
+    }
+}
+
+impl<T: Target> Pc for Apply<'_, T> {
+    fn lost(&mut self, lease: u16) {
+        self.target.lost(lease);
+        self.rejected();
+    }
+    fn rejected(&mut self) {
+        self.devices.dropped = self.devices.dropped.saturating_add(1);
+    }
+    fn focus(&mut self, lease: u16, surface: u16, button: u8, place: Option<Place>) -> bool {
+        if lease == 0
+            || surface != self.surface
+            || !self.position(place)
+            || (button != 0 && !self.button(button, true))
+        {
+            self.lost(lease);
+            return false;
+        }
+        true
+    }
+    fn apply(&mut self, device: u8, event: &Event<'_>, how: Applies) {
+        let id = device.wrapping_sub(CONTROLLER);
+        let controller = id < 16;
+        if how != Applies::Whole
+            || (device != CONTROLLERS && !controller && event.surface != self.surface)
+        {
+            self.rejected();
+            return;
+        }
+        if controller
+            && (event.lease == 0
+                || (!matches!(event.what, What::Arrival { .. })
+                    && self.devices.pads[id as usize] != Some(event.lease)))
+        {
+            self.rejected();
+            return;
+        }
+        let input = match event.what {
+            What::Reset => {
+                self.target.release();
+                *self.devices = Devices {
+                    dropped: self.devices.dropped,
+                    ..Default::default()
+                };
+                return;
+            }
+            What::Controllers(mask) => {
+                for n in 0..16 {
+                    if mask & (1 << n) == 0 {
+                        self.left(n);
+                    }
+                }
+                return;
+            }
+            What::Move { dx, dy } => {
+                self.devices.place = None;
+                Input::Relative { x: dx, y: dy }
+            }
+            What::Button {
+                button,
+                down,
+                place,
+            } => {
+                if self.position(place) {
+                    self.button(button, down);
+                }
+                return;
+            }
+            What::Wheel { x, y, place } => {
+                if self.position(place) {
+                    for (amount, horizontal) in [(x, true), (y, false)] {
+                        if amount != 0 {
+                            self.emit(Input::Scroll { amount, horizontal });
+                        }
+                    }
+                }
+                return;
+            }
+            What::Pointer { buttons, place } => {
+                if self.position(place) {
+                    for i in 0..5 {
+                        if (self.devices.buttons ^ buttons) & (1 << i) != 0 {
+                            self.button(i + 1, buttons & (1 << i) != 0);
+                        }
+                    }
+                }
+                return;
+            }
+            What::Key {
+                key,
+                modifiers,
+                flags,
+                down,
+            } => Input::Keyboard {
+                key: key.into(),
+                modifiers,
+                flags,
+                down,
+            },
+            What::Text(text) => Input::Text(text.to_owned()),
+            What::Arrival {
+                family,
+                capabilities,
+                buttons,
+                vendor,
+                product,
+            } => {
+                if self.devices.pads[id as usize] == Some(event.lease) {
+                    return;
+                }
+                self.left(id);
+                if (vendor, product) != (0, 0) {
+                    self.emit(Input::ControllerIdentity(ControllerIdentity {
+                        controller: id,
+                        vendor,
+                        product,
+                    }));
+                }
+                if self.emit(Input::Arrival {
+                    id,
+                    kind: family,
+                    capabilities,
+                    buttons,
+                }) {
+                    self.devices.pads[id as usize] = Some(event.lease);
+                }
+                return;
+            }
+            What::Attributes(bytes) => {
+                let Ok(attributes) = SteamAttributes::decode(bytes) else {
+                    self.rejected();
+                    return;
+                };
+                if attributes.controller != id {
+                    self.rejected();
+                    return;
+                }
+                Input::SteamAttributes(attributes)
+            }
+            What::Left => {
+                self.left(id);
+                return;
+            }
+            What::Pad {
+                buttons,
+                triggers: [left_trigger, right_trigger],
+                sticks,
+            } => Input::Controller {
+                id: id.into(),
+                active: self.mask(),
+                buttons,
+                left_trigger,
+                right_trigger,
+                sticks,
+            },
+            What::Motion { sensor, xyz } => Input::Motion {
+                id,
+                kind: sensor,
+                xyz,
+            },
+            What::Contact {
+                contact,
+                action,
+                place,
+                pressure,
+                major,
+                minor,
+                rotation,
+            } => {
+                let (x, y, pressure) = (normal(place.x), normal(place.y), normal(pressure));
+                if controller {
+                    let Ok(touchpad) = event.surface.try_into() else {
+                        self.rejected();
+                        return;
+                    };
+                    Input::ControllerTouch {
+                        id,
+                        event: action,
+                        touchpad,
+                        pointer: contact.into(),
+                        x,
+                        y,
+                        pressure,
+                    }
+                } else {
+                    if place.revision != self.transform {
+                        self.rejected();
+                        return;
+                    }
+                    Input::Touch {
+                        event: action,
+                        id: contact.into(),
+                        x,
+                        y,
+                        pressure,
+                        major: normal(major),
+                        minor: normal(minor),
+                        rotation,
+                    }
+                }
+            }
+            What::Pen {
+                action,
+                tool,
+                buttons,
+                tilt,
+                place,
+                pressure,
+                rotation,
+                roll,
+            } => {
+                if place.revision != self.transform {
+                    self.rejected();
+                    return;
+                }
+                Input::Pen {
+                    event: action,
+                    tool,
+                    buttons,
+                    tilt,
+                    x: normal(place.x),
+                    y: normal(place.y),
+                    pressure: normal(pressure),
+                    rotation,
+                    roll,
+                }
+            }
+            What::Touchpad {
+                buttons,
+                width_mm,
+                height_mm,
+                contacts,
+            } => {
+                let mut out = [Contact {
+                    event: 0,
+                    id: 0,
+                    x: 0.,
+                    y: 0.,
+                }; 5];
+                let mut next = 0u16;
+                let mut count = 0;
+                for (id, x, y) in contacts.into_iter().flatten() {
+                    let event = if self.devices.fingers & (1 << id) == 0 {
+                        action::DOWN
+                    } else {
+                        action::MOVE
+                    };
+                    out[count] = Contact {
+                        event,
+                        id: id.into(),
+                        x: normal(x),
+                        y: normal(y),
+                    };
+                    count += 1;
+                    next |= 1 << id;
+                }
+                self.devices.fingers = next;
+                Input::Touchpad {
+                    frame: true,
+                    buttons,
+                    width_mm,
+                    height_mm,
+                    contacts: out,
+                    contacts_len: count as u8,
+                }
+            }
+            What::HeldKeys { .. } | What::Focus { .. } | What::Resume(_) => return,
+        };
+        self.emit(input);
+    }
+}

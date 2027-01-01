@@ -121,9 +121,11 @@ while pictures stay small, and until the pace has caught up (`worker.rs`, `Hold`
 expect far more pictures than the stream has, because macOS slows the media engine down after
 three seconds' worth of them (`plan.rs`, `KEEPS_FAST`).
 
-Bounded HEVC can repair a loss with a VideoToolbox long-term reference. Only a token on a
-delivered picture confirmed by the client before the gap is eligible. A first loss, a single
-reference, an old confirmation or an unsupported session still calls for a keyframe. High-rate
+The Mac advertises repair when the probe and launch mode allow bounded 8-bit HEVC. The client
+picks its codec later, so the encoder checks the actual session too. Only a confirmed picture
+before the gap can anchor a repair. The host checks the HEVC slice references against the
+client's history before marking a repair. A first loss, a single reference, an old confirmation
+or an unsupported session still calls for a keyframe. High-rate
 H.264 can omit the decoder buffer limits even with reordering disabled. For its single-reference
 SPS the host signals zero reorder delay and one buffered picture.
 

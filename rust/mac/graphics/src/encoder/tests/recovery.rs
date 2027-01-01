@@ -363,11 +363,12 @@ fn hevc_repairs_a_gap_from_a_picture_the_decoder_received() {
     let mut complete = Decoder::default();
     let mut impaired = Decoder::default();
     encoder.set_next_frame(101);
-    for n in 101..=165 {
+    let mut last_mark = None;
+    for n in 101..=180 {
+        encoder.acknowledge_references(&acks.for_repair(Instant::now()));
         let idr = match n {
             105 | 161 => {
                 acks.on_loss(Instant::now());
-                encoder.acknowledge_references(&acks.for_repair(Instant::now()));
                 let repair = encoder.invalidate_ref_frames(n - 3, n - 1);
                 assert_eq!(repair, n == 161);
                 !repair
@@ -386,6 +387,10 @@ fn hevc_repairs_a_gap_from_a_picture_the_decoder_received() {
         }
         let actual = impaired.decode(1, false, &frame.bytes);
         if acks.extra_flags(frame.ltr_marked, Instant::now()) != 0 {
+            if let Some(last) = last_mark {
+                assert!(n >= last + 10);
+            }
+            last_mark = Some(n);
             acks.on_ack(n as u32);
         }
         if n == 105 {

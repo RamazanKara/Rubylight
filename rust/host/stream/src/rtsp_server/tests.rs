@@ -499,9 +499,11 @@ async fn a_codec_turned_off_for_the_device_is_neither_described_nor_accepted() {
 #[test]
 fn software_reference_repair_needs_the_linux_x264_probe() {
     let config = butterpollo_config::config::Config::default();
-    assert!(!offers_invalidation(0, "software", &config));
+    let f = crate::state::test_support::Fixture::new();
+    let launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
+    assert!(!offers_invalidation(0, "software", &config, &launch));
     assert_eq!(
-        offers_invalidation(0x40000000, "software", &config),
+        offers_invalidation(0x40000000, "software", &config, &launch),
         cfg!(target_os = "linux")
     );
 }
@@ -565,4 +567,34 @@ async fn a_tailnet_launch_is_answered_only_for_its_own_device() {
     let answer = ask(Some(device)).await;
     assert!(answer.starts_with("RTSP/1.0 200 OK"), "{answer}");
     server.abort();
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn videotoolbox_offers_repair_only_for_probed_low_latency_hevc() {
+    for (flags, mode, hdr, offered) in [
+        (0x40000101, "1280x720x60", false, true),
+        (0x101, "1280x720x60", false, false),
+        (0x40000201, "1280x720x60", false, false),
+        (0x40000301, "1280x720x60", true, false),
+        (0x40000101, "3840x2160x120", false, false),
+    ] {
+        let f = crate::state::test_support::Fixture::new();
+        *f.host.probed_encoder.lock().unwrap() = "videotoolbox";
+        f.host
+            .codecs
+            .store(flags, std::sync::atomic::Ordering::Release);
+        let mut launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
+        launch.options.insert("mode".into(), mode.into());
+        launch
+            .options
+            .insert("hdrMode".into(), u8::from(hdr).to_string());
+        let described = Rtsp::new(&f.host, launch, "").describe().await;
+        assert!(described.starts_with("RTSP/1.0 200 "), "{described}");
+        assert_eq!(
+            described.contains("a=x-nv-video[0].refPicInvalidation:1\r\n"),
+            offered,
+            "{mode}, flags={flags:#x}, HDR={hdr}"
+        );
+    }
 }

@@ -50,7 +50,7 @@ pub fn focus_cursor(image: &GpuImage, target: (u32, u32)) -> Option<(i32, i32)> 
 
 pub struct Encoder {
     worker: Worker,
-    repair: Option<butterpollo_media_policy::ltr::Repair>,
+    ltr: bool,
     plan: Plan,
     adapter: String,
     /// The GPU its pictures come from.
@@ -76,6 +76,12 @@ pub struct Encoder {
 /// needs scaling, HDR, higher precision or a different chroma layout.
 pub fn native_capture(stream: &Negotiated, config: &Config) -> Option<crate::capture::Yuv420> {
     Plan::new(stream, config).ok()?.native_capture()
+}
+
+/// DESCRIBE comes before a client chooses a codec or bitrate. Only offer repair
+/// when 8-bit HEVC fits low-latency control even at the lowest bitrate.
+pub fn offers_invalidation(stream: &Negotiated, config: &Config) -> bool {
+    Plan::new(stream, config).is_ok_and(|plan| plan.can_repair())
 }
 
 fn open(stream: &Negotiated, device: &Device, tuning: &Config, probe: bool) -> Result<Encoder> {
@@ -112,7 +118,7 @@ fn session_for<S>(mut plan: Plan, open: impl Fn(&Plan) -> Result<S>) -> Result<(
 
 fn start(plan: Plan, session: session::Session, device: &Device, probe: bool) -> Result<Encoder> {
     Ok(Encoder {
-        repair: session.ltr.then(Default::default),
+        ltr: session.view.is_some(),
         worker: Worker::start(plan, session, probe)?,
         plan,
         adapter: device.display.adapter.clone(),
@@ -447,25 +453,21 @@ impl Encoder {
     }
 
     pub fn supports_invalidation(&self) -> bool {
-        self.repair.is_some()
+        self.ltr
     }
 
     pub fn invalidate_ref_frames(&mut self, first: u64, last: u64) -> bool {
-        self.repair.as_mut().is_some_and(|repair| {
-            let accepted = self.worker.repair(first, last, repair);
-            repair.confirmed.clear();
-            accepted
-        })
+        self.ltr && self.worker.repair(first, last)
     }
 
     pub fn acknowledge_references(&mut self, repair: &butterpollo_media_policy::ltr::Repair) {
-        if let Some(acks) = &mut self.repair {
-            acks.clone_from(repair);
+        if self.ltr && !repair.confirmed.is_empty() {
+            self.worker.acknowledge(repair);
         }
     }
 
     pub fn needs_recovery_confirmation(&self) -> bool {
-        self.repair.is_some()
+        self.ltr
     }
 
     pub fn poll(&mut self) -> Result<Vec<Encoded>> {
@@ -489,9 +491,8 @@ impl Encoder {
     pub fn join_slices(&mut self) {}
 
     pub fn set_next_frame(&mut self, frame: u64) {
-        self.next = frame.max(1);
-        if let Some(acks) = &mut self.repair {
-            acks.confirmed.clear();
+        self.next = frame;
+        if self.ltr {
             self.worker.restart(self.next);
         }
     }

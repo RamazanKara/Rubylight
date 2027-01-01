@@ -65,7 +65,7 @@ pub(super) struct Session {
     rhythm: Option<Rhythm>,
     /// Pictures until it is certain that macOS takes them at the rate it was told to expect.
     pub untried: u32,
-    pub ltr: bool,
+    pub view: Option<butterpollo_media_policy::bitstream::ClientView>,
 }
 
 /// The times of pictures above 60 fps. The rate control counts bits by them, and macOS sets the media
@@ -173,7 +173,7 @@ impl Session {
             rhythm: (plan.control == Control::Streaming && plan.rate_millihz > 60_000)
                 .then(|| Rhythm::new(plan.fps())),
             untried,
-            ltr: false,
+            view: None,
         };
         this.configure(plan)?;
         // SAFETY: The session is live.
@@ -254,10 +254,10 @@ impl Session {
                 &CFNumber::new_i32(5),
             )?;
         }
-        if plan.codec == Codec::Hevc && plan.control == Control::Bounded && plan.references != 1 {
+        if plan.can_repair() {
             // SAFETY: VideoToolbox takes a boolean. Support is optional, even in low latency mode.
             let key = unsafe { objc2_video_toolbox::kVTCompressionPropertyKey_EnableLTR };
-            self.ltr = self.set(key, yes).is_ok();
+            self.view = self.set(key, yes).ok().map(|()| Default::default());
         }
         self.set_kbps(plan.kbps)
     }
@@ -379,7 +379,7 @@ impl Session {
         &mut self,
         picture: &CVPixelBuffer,
         keyframe: bool,
-        refresh: Option<i64>,
+        feedback: Option<super::references::Feedback>,
         repeat: bool,
         at: Instant,
         answer: impl Fn(Answer) + Send + Sync + 'static,
@@ -399,8 +399,8 @@ impl Session {
                 &[key],
                 &[CFBoolean::new(true)],
             ))
-        } else if let Some(token) = refresh {
-            let tokens = CFArray::from_objects(&[&*CFNumber::new_i64(token)]);
+        } else if let Some(ack) = feedback {
+            let tokens = CFArray::from_objects(&[&*CFNumber::new_i64(ack.token)]);
             // SAFETY: The keys are constants. VideoToolbox takes an array of numbers and a boolean.
             let keys = unsafe {
                 [
@@ -408,9 +408,11 @@ impl Session {
                     objc2_video_toolbox::kVTEncodeFrameOptionKey_ForceLTRRefresh,
                 ]
             };
+            let values: [&CFType; 2] = [&tokens, CFBoolean::new(true)];
+            let count = if ack.first_lost.is_some() { 2 } else { 1 };
             Some(CFDictionary::<CFString, CFType>::from_slices(
-                &keys,
-                &[&tokens, CFBoolean::new(true)],
+                &keys[..count],
+                &values[..count],
             ))
         } else {
             None

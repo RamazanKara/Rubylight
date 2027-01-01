@@ -107,6 +107,10 @@ fn refuse<T>(reason: &str) -> Result<T> {
 }
 
 impl Plan {
+    pub fn can_repair(&self) -> bool {
+        self.codec == Codec::Hevc && self.control == Control::Bounded && self.references != 1
+    }
+
     /// From 0.05 bits per pixel at the reduced bitrate, QP 35 gave smaller
     /// 10-bit HEVC keyframes than the former rate hint. Below that, or
     /// with a tight packet budget, a sharper start can delay the next picture.
@@ -247,6 +251,35 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_low_latency_hevc_with_room_for_references_can_repair() {
+        let hevc = || Negotiated {
+            codec: 1,
+            ..Default::default()
+        };
+        let can = |stream| Plan::new(&stream, &Config::default()).unwrap().can_repair();
+        assert!(can(hevc()));
+        assert!(!can(Negotiated::default()));
+        assert!(!can(Negotiated { codec: 2, ..hevc() }));
+        assert!(!can(Negotiated {
+            references: 1,
+            ..hevc()
+        }));
+        assert!(!can(Negotiated {
+            yuv444: true,
+            ..hevc()
+        }));
+        assert!(!can(Negotiated {
+            hdr: true,
+            ..hevc()
+        }));
+        assert!(!can(Negotiated {
+            sdr_10bit: true,
+            ..hevc()
+        }));
+        assert!(!can(Negotiated { fps: 120, ..hevc() }));
+    }
 
     #[test]
     fn a_sharper_start_needs_room_at_the_keyframes_own_bitrate() {

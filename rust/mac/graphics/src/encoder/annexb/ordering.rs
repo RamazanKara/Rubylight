@@ -25,6 +25,7 @@ pub(super) fn restrict(unit: &mut Vec<u8>) {
         "1",   // rbsp_stop_one_bit
     );
     let start = data.len() * 8 - data[data.len() - 1].trailing_zeros() as usize - 2;
+    data[(start + 1) / 8] &= !(1 << (7 - (start + 1) % 8)); // old stop bit
     data.resize((start + fields.len()).div_ceil(8), 0);
     for (i, bit) in fields.bytes().enumerate() {
         data[(start + i) / 8] |= (bit - b'0') << (7 - (start + i) % 8);
@@ -114,8 +115,9 @@ mod tests {
             nal::h264_sps(&unit).unwrap(),
             nal::h264_sps(&original).unwrap()
         );
-        let mut bits = Bits::new(&unit);
-        bits.skip(120).unwrap();
+        let data = nal::rbsp(&unit[1..]);
+        let mut bits = Bits::new(&data);
+        bits.skip(112).unwrap();
         assert_eq!(bits.bits(2), Some(3));
         for value in [0, 0, 15, 15, 0, 1] {
             assert_eq!(bits.ue(), Some(value));

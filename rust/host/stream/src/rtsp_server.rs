@@ -384,7 +384,7 @@ async fn connection(
                     // natively. Flag 0x40000000: the driver took the settings for it when the
                     // probe opened the encoder. No loss was tried.
                     let backend = *h.probed_encoder.lock().unwrap();
-                    if offers_invalidation(flags, backend, &config) {
+                    if offers_invalidation(flags, backend, &config, &launch) {
                         body.extend_from_slice(b"a=x-nv-video[0].refPicInvalidation:1\r\n");
                     }
                     if let Some(custom) = launch.options.get("surroundParams")
@@ -972,12 +972,42 @@ fn offers_invalidation(
     flags: u32,
     backend: &str,
     config: &butterpollo_config::config::Config,
+    _launch: &Launch,
 ) -> bool {
-    flags & 0x40000000 != 0
-        && (backend == "nvenc"
-            || (cfg!(target_os = "linux") && backend == "software")
-            || (matches!(backend, "amf" | "qsv")
-                && butterpollo_media_policy::encoder_policy::amf_offers_invalidation(config)))
+    if flags & 0x40000000 == 0 {
+        return false;
+    }
+    #[cfg(target_os = "macos")]
+    if backend == "videotoolbox" {
+        // This is a stream-wide capability. The client chooses its profile
+        // in ANNOUNCE. Recheck the actual session on every repair request.
+        if flags & 0x100 == 0 || _launch.isolated || _launch.sound_only() {
+            return false;
+        }
+        let mode = _launch
+            .options
+            .get("mode")
+            .map_or(config.get("fallback_mode", "1920x1080x60"), String::as_str);
+        let Some((width, height, rate)) =
+            butterpollo_media_policy::display_policy::parse_display_mode(mode)
+        else {
+            return false;
+        };
+        let stream = Negotiated {
+            width,
+            height,
+            codec: 1,
+            rate_millihz: rate.0,
+            bitrate_kbps: 1,
+            hdr: _launch.options.get("hdrMode").is_some_and(|v| v == "1"),
+            ..Default::default()
+        };
+        return butterpollo_win_graphics::encoder::offers_invalidation(&stream, config);
+    }
+    backend == "nvenc"
+        || (cfg!(target_os = "linux") && backend == "software")
+        || (matches!(backend, "amf" | "qsv")
+            && butterpollo_media_policy::encoder_policy::amf_offers_invalidation(config))
 }
 
 /// Whether the host's `DESCRIBE` advertises `0x5538` link notices: only when at least one

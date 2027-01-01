@@ -140,15 +140,14 @@ impl Worker {
         Ok(Self(shared))
     }
 
-    pub fn repair(
-        &self,
-        first: u64,
-        last: u64,
-        repair: &butterpollo_media_policy::ltr::Repair,
-    ) -> bool {
+    pub fn acknowledge(&self, repair: &butterpollo_media_policy::ltr::Repair) {
+        lock(&self.0.output).references.acknowledge(repair);
+    }
+
+    pub fn repair(&self, first: u64, last: u64) -> bool {
         lock(&self.0.output)
             .references
-            .repair(first, last, repair, self.backlog())
+            .repair(first, last, self.backlog())
     }
 
     pub fn restart(&self, next: u64) {
@@ -752,11 +751,12 @@ fn bounded(
     shared: &Shared,
 ) -> Result<Option<Encoded>> {
     let deadline = Instant::now() + Duration::from_secs(2);
-    let refresh = if session.ltr {
-        lock(&shared.output).references.pending.take()
+    let (wire, feedback) = if session.view.is_some() {
+        lock(&shared.output).references.next()
     } else {
-        None
+        (0, None)
     };
+    let refresh = feedback.and_then(super::references::Feedback::anchor);
     let mut floor = limit.floor(keyframe, asked.cap);
     let mut attempt = 0;
     let mut before = None;
@@ -767,7 +767,7 @@ fn bounded(
         session.encode(
             &input.picture,
             keyframe,
-            refresh,
+            feedback,
             asked.repeat,
             asked.submitted,
             bounded_callback(send, input.loan.clone()),
@@ -792,19 +792,36 @@ fn bounded(
             shared.reencoded.fetch_add(1, Ordering::Relaxed);
             continue;
         }
+        let repaired_from = if made.keyframe { None } else { refresh };
+        if let Some(view) = &mut session.view {
+            let verified = super::references::verified(
+                view,
+                wire,
+                &made.bytes,
+                feedback.filter(|_| !made.keyframe),
+            );
+            if !verified && repaired_from.is_some() {
+                anyhow::ensure!(
+                    !keyframe,
+                    "the encoder did not produce the requested keyframe"
+                );
+                butterpollo_media_policy::frame_pool::give(made.bytes);
+                keyframe = true;
+                floor = limit.floor(true, asked.cap);
+                continue;
+            }
+        }
         let room = asked
             .cap
             .map(|cap| room(cap, asked.share, began.elapsed(), asked.period));
         limit.sent(made.keyframe, floor, bytes, room);
-        let marked = session.ltr && made.token.is_some();
-        if session.ltr {
-            lock(&shared.output)
+        let marked = session.view.is_some()
+            && lock(&shared.output)
                 .references
-                .record(made.keyframe, made.token);
-        }
+                .record(made.keyframe, made.token, repaired_from);
         let mut output = asked.output(made, attempt > 0, shared);
         output.ltr_marked = marked;
-        output.after_invalidation = refresh.is_some() && !output.idr;
+        output.after_invalidation = repaired_from.is_some();
         return Ok(Some(output));
     }
 }

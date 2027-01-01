@@ -640,7 +640,8 @@ final class GameMenuActions {
         return new com.limelight.console.ConnectionInfo(details.name, game.decoderRenderer.getActiveVideoFormat(),
                 game.streamWidth, game.streamHeight, game.streamFps, game.currentBitrate == 0 ? game.prefConfig.bitrate : game.currentBitrate,
                 game.wifiDiagnostics != null ? game.wifiDiagnostics.latest() : null,
-                com.limelight.console.ConnectionInfo.rttMs(MoonBridge.getEstimatedRttInfo()));
+                com.limelight.console.ConnectionInfo.rttMs(MoonBridge.getEstimatedRttInfo()),
+                com.limelight.nvstream.jni.NightjarJni.connectionRoad());
     }
 
     private void onStreamMenuItem(com.limelight.ui.StreamMenu.Item item) {

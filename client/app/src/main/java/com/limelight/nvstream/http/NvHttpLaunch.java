@@ -135,6 +135,18 @@ final class NvHttpLaunch {
                 .put("launch_curtain", app != null && role == NvApp.Role.STREAM && app.getControl() == NvApp.Control.NONE)
                 // Opt in to 0x554C for any real stream launch/resume; nightjar-core still gates on PartyAudioVersion >= 1.
                 .put("party_audio", app != null && role == NvApp.Role.STREAM && app.getControl() != NvApp.Control.TERMINATE);
+        if (ctx.playOffer != null) {
+            j.put("play", ctx.playOffer
+                    .put("formats", ctx.negotiatedVideoFormats)
+                    .put("server_formats", ctx.serverCodecModeSupport)
+                    .put("bitrate_kbps", ctx.startBitrateKbps)
+                    .put("packed", sc.isPacked444())
+                    .put("full_range", sc.getColorRange() != 0)
+                    .put("hdr_format", ctx.hdrFormat)
+                    .put("usb", ctx.usbLaunch != 0)
+                    .put("guest", sc.isJoinRunning())
+                    .put("wireless", ctx.linkHints != null && ctx.linkHints.wireless));
+        }
         if (sc.getPauseAndPlay() != null) j.put("pause_and_play", sc.getPauseAndPlay());
         j.put("hdr_static_only", sc.getHdrStaticOnly());
         // nightjar-core asks only a PC that offers it.

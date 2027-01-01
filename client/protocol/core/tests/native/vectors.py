@@ -137,10 +137,10 @@ def route(name, **fields):
     f.add(name, ([(key, LONG.get(value, value)) for key, value in [*fields.items(), *headers.items()]], data))
 
 
-route("request-get", verb="GET", target="/api/v1/library?all=1&name=%C3%A4", bytes=0)
-route("request-put", verb="PUT", target="/api/v1/settings", type_="application/json", bytes=812)
-route("request-create", verb="PUT", target="/api/v1/hub/profiles/couch", type_="application/json", bytes=96, headers={"if-match": '"0"'})
-route("request-unchanged", verb="GET", target="/api/v1/hub/covers/7", bytes=0, headers={"if-match": '"7"', "if-none-match": '"7f3a", W/"8"'})
+route("request-get", verb="GET", target="/api/native/v1/library?all=1&name=%C3%A4", bytes=0)
+route("request-put", verb="PUT", target="/api/native/v1/hub/profiles/couch", type_="application/json", bytes=812)
+route("request-create", verb="PUT", target="/api/native/v1/hub/profiles/couch", type_="application/json", bytes=96, headers={"if-match": '"0"'})
+route("request-unchanged", verb="GET", target="/api/native/v1/hub/covers/7", bytes=0, headers={"if-match": '"7"', "if-none-match": '"7f3a", W/"8"'})
 route("request-largest", verb="ABCDEFGHIJKLMNOP", target="/a" * 1024, type_="b" * 1024, bytes=32 << 20)
 route("answer-empty", bytes=0, headers={})
 route("answer-json", type_="application/json", bytes=5_000_000, headers={"etag": '"7f3a"', "cache-control": "no-store"})
@@ -291,19 +291,20 @@ f.add("parity", *head(2, 0, 1, 2), *shard(70000, 1_048_576, 18, 4, 21, 11, 1, 3,
 f.add("parity-largest", *head(2, 0, 1, 2), *shard(1, 0, 1, 254, 254, 0, 0, 1, b"\x77" * (8952 - 38 - 15)))
 
 
-def sound(name, head, position, form, piece, pieces, packet, *copies):
+def sound(name, head, position, captured, form, piece, pieces, packet, *copies):
     table = b"".join(struct.pack("<HH", back, len(data)) for back, data in copies)
     fields = [(f"copy{i}", f"{back}/{hx(data)}") for i, (back, data) in enumerate(copies, 1)]
-    return f.add(name, *head, u32("position", position), u8("format", form), u8("piece", piece), u8("pieces", pieces),
+    stamp = [] if captured is None else [u32("captured_us", captured)]
+    return f.add(name, *head, u32("position", position), *stamp, u8("format", form), u8("piece", piece), u8("pieces", pieces),
                  u8("copies", len(copies)), (fields, table), raw("packet", packet), quiet(b"".join(d for _, d in copies)))
 
 
 opus = bytes([0xFC, 1, 2, 3, 4])
-sound("sound", head(3, 0, 2, 0), 4_294_967_056, 1, 0, 1, opus, (240, bytes([0xA0, 0xA1])), (480, bytes([0xB0, 0xB1, 0xB2])))
-sound("sound-piece", head(3, 0, 2, 1), 1536, 2, 1, 4, bytes(range(12)))
-sound("sound-last-piece", head(3, 0, 2, 1), 1536, 2, 3, 4, bytes(range(5)))
-sound("sound-largest", head(3, 0, 2, 1), 2**32 - 1, 255, 0, 1, b"\x0b" * 4096, (65535, b"\x0a" * 4096))
-MICROPHONE = sound("microphone", head(4, 0, 9, 0), 960, 0, 0, 1, opus)
+sound("sound", head(3, 0, 2, 0), 4_294_967_056, 0xFFFFFFFF, 1, 0, 1, opus, (240, bytes([0xA0, 0xA1])), (480, bytes([0xB0, 0xB1, 0xB2])))
+sound("sound-piece", head(3, 0, 2, 1), 1536, 0x12345678, 2, 1, 4, bytes(range(12)))
+sound("sound-last-piece", head(3, 0, 2, 1), 1536, 0x12345678, 2, 3, 4, bytes(range(5)))
+sound("sound-largest", head(3, 0, 2, 1), 2**32 - 1, 0, 255, 0, 1, b"\x0b" * 4096, (65535, b"\x0a" * 4096))
+MICROPHONE = sound("microphone", head(4, 0, 9, 0), 960, None, 0, 0, 1, opus)
 
 
 def entry(device, number, report, total, packet):
@@ -517,6 +518,9 @@ add_event("pointer", event(14, 2, 4, u8("buttons", 5), quiet(bytes([2])), place(
 add_event("move", event(15, 2, 4, i16("dx", -300), i16("dy", 5)))
 add_event("controllers", controllers(0x8001))
 add_event("attributes", attributes(2))
+add_event("marker", quiet(b"\x00"))
+add_event("resume", event(18, 1, 4, u16("previous", 65535)))
+add_event("reset", event(19, 0, 0))
 
 
 def part(name, *entries):

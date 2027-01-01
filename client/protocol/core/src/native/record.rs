@@ -301,12 +301,15 @@ pub enum Urgent<'a> {
         generation: u16,
         counter: u16,
     },
-    /// Nightjar's, for a picture track of its own. Paused (1 on the wire, else 0): the PC stops
-    /// capturing, encoding and sending the track; sound, input and the connection go on. That is no
-    /// error, ends nothing and has no time limit. Going on: the PC answers with
-    /// [`Self::TrackChanged`], a new epoch for [`reason::RESUMED`] that starts with a keyframe. The
-    /// state the track has already changes nothing. After a reconnect every track runs until this
-    /// says otherwise.
+    /// Nightjar sets the desired state of its own picture track. Last on urgent wins, even
+    /// across an epoch change. Repeating the current state does nothing. Ignore requests for
+    /// ended tracks: [`Self::TrackEnded`] is final and already on its way.
+    ///
+    /// Paused (1, running is 0): stop sending to this viewer indefinitely. Stop capture and
+    /// encoding only when no other viewer needs them. Sound, input and the connection continue.
+    /// On resume the PC sends [`Self::TrackChanged`] with [`reason::RESUMED`] (12), a new epoch
+    /// and a keyframe for this viewer. Other viewers keep their epochs. Neither a late change
+    /// nor its keyframe can undo a later pause. After reconnect all tracks start running.
     TrackPause {
         track: u16,
         paused: bool,

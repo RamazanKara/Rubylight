@@ -1,7 +1,7 @@
 # Every number the native protocol has on the wire, by what it counts. A number is given once: one
 # that is no longer used stays here as `7 retired: what it was`, and nothing else gets it.
 #
-# First the constants' place in `client/protocol/core/src/native`, then what they are, then a line
+# First the fixed number space (module or module/field) in `client/protocol/core/src/native`, then what they are, then a line
 # for each. `every_number_is_in_the_list_and_given_once` in `native.rs` compares it with the code.
 # Limits and sizes are not in it. Control messages inside a record keep their numbers of
 # `client/protocol/core/src/ids.rs`.
@@ -13,13 +13,13 @@ sort bits of a QUIC packet's first byte
 0x40 QUIC_FIXED
 0x80 QUIC_LONG
 
-datagram first byte of our datagrams
+datagram/magic first byte of our datagrams
 0xA8 MAGIC
 
-stream versions of a stream
+stream/version versions of a stream
 1 VERSION
 
-stream types of a stream
+stream/type types of a stream
 1 URGENT
 2 TEXT
 3 STATE
@@ -38,6 +38,9 @@ stream::close close codes of a stream and of the connection
 7 MOVED
 8 TIME
 9 AGAIN
+10 INPUT_STALLED
+11 USE_FILE
+12 RANGE
 
 stream::method methods of a request
 1 IDENTIFY
@@ -80,7 +83,7 @@ hello::feature features beyond version 1, in both hellos: none yet
 
 hello::tag tagged fields of both hellos: none yet
 
-record the bit of an action in a record's type
+record/action the bit of an action in a record's type
 0x8000 ACTION
 
 record::kind types of a record
@@ -139,7 +142,7 @@ record::clipboard formats of a clipboard offer, bits
 2 IMAGE
 4 FILES
 
-record flags of a clipboard offer, bits
+record/clipboard flags of a clipboard offer, bits
 1 FETCH
 
 record::resource what changed, and what is subscribed to
@@ -165,7 +168,7 @@ datagram::kind kinds of a datagram's part
 11 TEST
 12 KEEP_AWAKE
 
-datagram flags of a clock part, bits
+datagram/clock flags of a clock part, bits
 1 CLOCK_ANSWER
 
 datagram::item what goes beside a picture
@@ -190,18 +193,18 @@ datagram::Class what a client's socket is for
 0 Rest
 1 Pictures
 
-picture flags of a shard's part, bits
+picture/shard flags of a shard's part, bits
 1 RECORD_START
 2 COARSE
 4 KEYFRAME
 
-picture versions of a picture's head
+picture/version versions of a picture's head
 1 HEAD_VERSION
 
-picture flags of a picture's head, bits
+picture/head flags of a picture's head, bits
 1 HEAD_DESCRIBED
 
-picture flags of a description, bits
+picture/description flags of a description, bits
 1 FULL_RANGE
 2 HDR_VALUES
 
@@ -229,7 +232,7 @@ feedback::Need what a track needs
 1 Keyframe
 2 After
 
-input devices of the log, one more for each controller after the first
+input/device devices of the log, one more for each controller after the first
 0x01 CONTROLLERS
 0x02 KEYBOARD
 3 MOUSE
@@ -257,6 +260,8 @@ input::event kinds of an event
 15 MOVE
 16 CONTROLLERS
 17 ATTRIBUTES
+18 RESUME
+19 RESET
 
 input::action actions of a finger or a pen
 0 HOVER
@@ -268,12 +273,12 @@ input::action actions of a finger or a pen
 6 LEAVE
 7 CANCEL_ALL
 
-input flags of a key, button or click, bits
+input/button flags of a key, button or click, bits
 1 DOWN
 2 PLACED
 
-input flags of a long edge's text, bits
+input/held flags of held keys, bits
 1 MORE
 
-input a slot without a finger
+input/contact a slot without a finger
 0xFF NO_CONTACT

@@ -143,7 +143,8 @@ public final class TimingReport {
         boolean failed = view.optBoolean("failed");
         boolean solo = view.optBoolean("host_only");
         String state = phase + consent + saving + failed + solo + local + view.optBoolean("consent");
-        String elapsed = time(view.optInt("elapsed", 0));
+        int elapsedMs = view.optInt("elapsed", 0);
+        String elapsed = time("ready".equals(phase) ? Math.min(120000, elapsedMs) : elapsedMs);
         int minutes = view.optInt("remaining", 0) / 60000;
         String timer = !"ready".equals(phase) ? elapsed : minutes < 2
                 ? activity.getString(R.string.timing_removed)

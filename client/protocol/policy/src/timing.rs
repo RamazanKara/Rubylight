@@ -18,7 +18,11 @@ pub struct View {
 }
 impl View {
     pub fn clock(&self) -> String {
-        let n = self.elapsed / 1000;
+        let n = if self.phase == Some(Phase::Ready) {
+            self.elapsed.min(120_000)
+        } else {
+            self.elapsed
+        } / 1000;
         format!("{:02}:{:02}", n / 60, n % 60)
     }
     pub fn paired(&self) -> bool {
@@ -66,7 +70,14 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(v.clock(), "00:42");
-        assert_eq!(v.remaining / 60_000, 1);
+        let mut long = View {
+            phase: Some(Phase::Recording),
+            elapsed: 831_000,
+            ..v
+        };
+        assert_eq!(long.clock(), "13:51");
+        long.phase = Some(Phase::Ready);
+        assert_eq!(long.clock(), "02:00");
         assert!(!v.paired());
     }
 }

@@ -91,7 +91,7 @@ impl DatagramSend {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SegmentedFailure {
+pub enum SegmentedFailure {
     DisableOffload,
     FallbackDatagrams,
     DropBatch,
@@ -120,6 +120,19 @@ pub(super) fn classify_segmented_error(error: Code) -> SegmentedFailure {
         SegmentedFailure::DropBatch
     } else {
         SegmentedFailure::Fatal
+    }
+}
+
+/// Classify a segmented UDP failure from an external socket implementation.
+/// A rejected super-packet can still be sent as individual datagrams.
+pub fn segmented_failure(error: &std::io::Error) -> SegmentedFailure {
+    match error.raw_os_error() {
+        Some(code) => classify_segmented_error(Code(code)),
+        None if error.kind() == std::io::ErrorKind::WouldBlock => {
+            SegmentedFailure::FallbackDatagrams
+        }
+        None if error.kind() == std::io::ErrorKind::Unsupported => SegmentedFailure::DisableOffload,
+        None => SegmentedFailure::Fatal,
     }
 }
 

@@ -4,6 +4,7 @@
 pub mod input;
 pub(in crate::workstation) mod opening;
 mod pacing;
+mod rates;
 pub mod video;
 pub use pacing::{StreamFormat, Tick, TickState};
 
@@ -162,6 +163,19 @@ pub trait WindowSource {
     fn open_input(&mut self) -> Result<Option<Box<dyn input::Endpoint>>, ProviderError> {
         Ok(None)
     }
+    /// Chosen by the host at input binding, never by the client. A window
+    /// source cannot be widened into a desktop by a stale selection.
+    fn open_input_for(
+        &mut self,
+        whole_desktop: bool,
+    ) -> Result<Option<Box<dyn input::Endpoint>>, ProviderError> {
+        if whole_desktop {
+            return Ok(None);
+        }
+        self.open_input()
+    }
+    /// Drop any target checks scoped to a now closed input route.
+    fn input_closed(&mut self) {}
     /// Maximum amount a presentation timestamp can lead the captured pixels.
     /// Apply this uncertainty only at subscription, never to the media clock.
     fn capture_lead(&self) -> Duration {
@@ -172,6 +186,11 @@ pub trait WindowSource {
     fn refresh_capture(&mut self) -> Result<(), ProviderError> {
         Ok(())
     }
+    /// WGC notifications for this monitor alone, if supported.
+    fn windows_updates(&self) -> Option<u64> {
+        None
+    }
+
     /// Whether a picture came since the last look. None: this source can't tell, so it is
     /// looked at in every turn. It only allows a look and proves nothing about the window.
     fn arrived(&mut self) -> Result<Option<bool>, ProviderError> {
@@ -229,6 +248,7 @@ pub trait WindowSource {
 pub struct Feed<S: WindowSource> {
     input: Option<input::Lease>,
     pacing: Option<pacing::Pacing>,
+    rates: Option<rates::Rates>,
     surface: Surface,
     source: Option<S>,
     // Only the saved-workspace endpoint can supply the approved document.
@@ -247,11 +267,20 @@ pub struct Feed<S: WindowSource> {
 }
 
 impl<S: WindowSource> Feed<S> {
+    /// Count exactly one fully sent controller picture, never a partial
+    /// access unit, a packet or a copy sent to an additional viewer.
+    pub fn controller_picture_sent(&mut self) {
+        if let Some(rates) = &mut self.rates {
+            rates.sent += 1;
+        }
+    }
+
     pub fn new(surface: Surface, source: S) -> Self {
         let now = Instant::now();
         Self {
             input: None,
             pacing: None,
+            rates: None,
             surface,
             source: Some(source),
             saved_application: None,
@@ -698,6 +727,9 @@ impl<S: WindowSource> Feed<S> {
             let Some((captured, image)) = frame else {
                 return self.idle_capture(lock);
             };
+            if let Some(rates) = &mut self.rates {
+                rates.captured += 1;
+            }
             let started = Instant::now();
             if captured > started {
                 return Err(unavailable());
@@ -740,6 +772,9 @@ impl<S: WindowSource> Feed<S> {
                 self.recheck_isolation_now(&mut host)?;
                 if let Some(pacing) = &mut self.pacing {
                     pacing.completed(started.elapsed());
+                }
+                if let Some(rates) = &mut self.rates {
+                    rates.encoded += 1;
                 }
                 self.last_completed = ticket.sequence;
                 self.ready = Some(ticket.finish(data, independent));

@@ -574,6 +574,7 @@ impl Gamepads {
     }
 
     pub fn apply(&mut self, event: &Event) -> Result<()> {
+        let _turn = crate::workstation::approval::stream_input();
         self.finish_attaches()?;
         match event {
             Event::Controller {

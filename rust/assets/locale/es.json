@@ -1537,5 +1537,10 @@
     "source": "Medido por este PC según lo que comunicó el dispositivo. No se ha enviado nada a ninguna parte.",
     "promise": "El cambio limita la tasa de bits de {device} desde la próxima transmisión. Tras unas cuantas noches más, Rubylight comprueba si ha ayudado."
   },
-  "mcp_troubleshooting_enabled": "Permitir que un asistente de IA busque problemas de transmisión"
+  "mcp_troubleshooting_enabled": "Permitir que un asistente de IA busque problemas de transmisión",
+  "work_password": {
+    "title": "Windows necesita tu contraseña",
+    "text": "Rubylight está abriendo un segundo escritorio en este PC. Windows pide tu contraseña en su propia ventana.",
+    "button": "Introducir la contraseña"
+  }
 }

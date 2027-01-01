@@ -620,6 +620,19 @@ class CliAndDevIntegrationTests(unittest.TestCase):
             self.assertEqual(stale, ['missing_headers.rust: src/already_fixed.rs'])
 
 
+class SetupDependencyTests(unittest.TestCase):
+    def test_setup_keeps_windows_host_dlls_out_even_under_an_alias(self):
+        manifest = 'rust/setup/Cargo.toml'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write_configs(root)
+            for name in ('butterpollo-win-io = "1"', 'io = { package = "butterpollo-win-io" }',
+                         'io = { path = "../windows/io" }'):
+                _write_files(root, {manifest: f"[target.'cfg(windows)'.dependencies]\n{name}\n"})
+                self.assertIn((manifest, 2, 'setup-dependency'),
+                              [item[:3] for item in arch_check.check_repo(root)])
+
+
 class MoonlightCrateTests(unittest.TestCase):
     def found(self, files):
         with tempfile.TemporaryDirectory() as tmp:

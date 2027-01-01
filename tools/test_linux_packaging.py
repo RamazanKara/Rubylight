@@ -87,7 +87,7 @@ class LinuxPackaging(unittest.TestCase):
         reset = [
             f'{command} /dev/{device}' if command.startswith('ch') else command.format(device)
             for device in ('uinput', 'uhid')
-            for command in ('chown root:root', 'chmod 0600', 'udevadm control --reload', 'udevadm trigger --settle --action=add --name-match={}')
+            for command in ('chown root:root', 'chmod 0600', 'udevadm control --reload', 'udevadm trigger --action=add --name-match={}', 'udevadm settle --timeout=10')
         ]
         with tempfile.TemporaryDirectory() as folder:
             folder = pathlib.Path(folder)
@@ -211,15 +211,29 @@ class LinuxPackaging(unittest.TestCase):
         shell = _posix_shell('bash')
         if not shell:
             self.skipTest('needs bash')
-        tools = 'modprobe() { echo modprobe "$@"; }; udevadm() { echo udevadm "$@"; }; setcap() { :; }; '
+        tools = 'modprobe() { echo modprobe "$@"; }; udevadm() { echo udevadm "$@"; }; setcap() { :; }; timeout() { shift; "$@"; }; '
         def run(script):
             shown = subprocess.run([shell, '-c', tools + script], capture_output=True, text=True, check=True).stdout
             return [line for line in shown.splitlines() if line.startswith(('modprobe', 'udevadm'))]
         expected = run((ROOT / 'postinstall.sh').read_text(encoding='utf-8'))
         self.assertIn('modprobe -a uinput uhid', expected)
+        self.assertEqual(expected[-1], 'udevadm settle --timeout=10')
         install = (ROOT.parent / 'arch/rubylight.install').read_text(encoding='utf-8')
         for hook in ('post_install', 'post_upgrade'):
             self.assertEqual(run(f'{install}\n{hook}'), expected, hook)
+
+
+    def test_no_package_script_waits_for_udev_without_an_end(self):
+        # `udevadm trigger --settle` can wait for good, and then the update never ends (#595).
+        scripts = [path for path in ROOT.parent.rglob('*') if path.is_file() and 'udevadm' in path.read_bytes().decode('utf-8', 'replace')]
+        self.assertGreaterEqual(len(scripts), 5)
+        for script in scripts:
+            for line in script.read_text(encoding='utf-8').splitlines():
+                if line.lstrip().startswith('#'):
+                    continue
+                self.assertNotRegex(line, r'udevadm trigger .*--settle', script)
+                if 'udevadm settle' in line:
+                    self.assertRegex(line, r'timeout \d+ udevadm settle --timeout=\d+', script)
 
 
 if __name__ == '__main__':

@@ -9,7 +9,7 @@ use super::{
 use butterpollo_session::workstation::{
     SessionEvidence,
     provider::ProviderSession,
-    supervisor::{Command, MAX_APPLICATIONS, Provision},
+    supervisor::{Command, MAX_APPLICATIONS, Provision, extras::Extras},
 };
 use std::{
     os::fd::AsFd,
@@ -23,8 +23,7 @@ use std::{
 pub(super) struct Private {
     link: WorkerLink,
     apps: Vec<ApprovedApplication>,
-    playback: bool,
-    microphone: bool,
+    extras: Extras,
     needs_one: bool,
     /// The processor encodes this desktop, whatever the settings say: the graphics card can't.
     without_card: bool,
@@ -126,10 +125,9 @@ impl Private {
                     .all(|b| a.id != b.id && !a.program.same_file(&b.program)))
         );
         Ok(Self {
+            extras: Extras::new(playback, microphone, link.without()),
             link,
             apps,
-            playback,
-            microphone,
             needs_one,
             without_card: false,
         })
@@ -245,8 +243,8 @@ impl Private {
             parent: pair.parent,
             child: pair.child,
             video: self.video(self.link.video.as_ref().context("missing Work video")?)?,
-            playback: self.playback,
-            microphone: self.microphone,
+            playback: self.extras.playback(),
+            microphone: self.extras.microphone(),
         };
         let client = self.link.connect(session.clone(), &pipe, &setup)?;
         if let Some(report) = &session.report {
@@ -400,6 +398,9 @@ impl Launcher for Private {
     type Handle = Handle;
     fn owner(&mut self) -> ProviderResult<(Handle, u32)> {
         private(self.launch())
+    }
+    fn extras(&self) -> Option<&Extras> {
+        Some(&self.extras)
     }
     fn worker(
         &mut self,

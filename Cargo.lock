@@ -758,7 +758,6 @@ dependencies = [
  "butterpollo-config",
  "butterpollo-crypto",
  "butterpollo-session",
- "butterpollo-win-io",
  "embed-resource",
  "png",
  "serde",

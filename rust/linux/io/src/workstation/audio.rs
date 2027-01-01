@@ -9,7 +9,7 @@ use crate::ipc::WorkstationMedia;
 use crate::pw::{self, Connection};
 use anyhow::{Context, Result, ensure};
 use butterpollo_session::workstation::provider::audio::Direction;
-use butterpollo_session::workstation::supervisor::rpc::media_wire::Stereo;
+use butterpollo_session::workstation::supervisor::{RefusalReason, rpc::media_wire::Stereo};
 use microphone::Microphone;
 use playback::Playback;
 use server::Server;
@@ -50,9 +50,11 @@ impl Audio {
         };
         if playback || microphone {
             let (connection, pulse) = audio.server.audio()?;
+            // Work can go on with the sound alone.
             audio.microphone = microphone
                 .then(|| Microphone::open(&connection))
-                .transpose()?;
+                .transpose()
+                .context(RefusalReason::ChildMicrophone)?;
             let sink = playback
                 .then(|| connection.create_sink(OUTPUT, "Work speakers", 2))
                 .transpose()?;

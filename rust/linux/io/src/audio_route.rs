@@ -17,6 +17,7 @@ pub(crate) use butterpollo_session::state::recovery as hooks;
 pub(crate) use gamescope::game_sink;
 mod microphone;
 pub mod notify;
+pub mod work;
 pub mod workstation;
 
 pub use microphone::{

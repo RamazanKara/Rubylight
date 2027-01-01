@@ -167,6 +167,9 @@ fn tap_ctrl() -> bool {
         super::inject(&[input]) == 1
     };
     std::thread::spawn(move || {
+        let Some(_turn) = crate::workstation::approval::try_console_input() else {
+            return false;
+        };
         let down = send(KEYBD_EVENT_FLAGS(0));
         std::thread::sleep(Duration::from_millis(40));
         let up = send(KEYEVENTF_KEYUP);

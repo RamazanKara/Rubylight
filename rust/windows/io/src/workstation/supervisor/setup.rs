@@ -1,4 +1,4 @@
-//! Windows trust checks and explicit local owner repairs for Work setup.
+//! Windows trust checks for Work setup.
 use anyhow::{Result, ensure};
 use std::{
     fs::{File, OpenOptions},
@@ -16,7 +16,7 @@ use windows::{
             *,
         },
         Storage::FileSystem::*,
-        System::{Registry::*, RemoteDesktop::WTSEnableChildSessions},
+        System::Registry::*,
     },
     core::{Owned, PCWSTR, w},
 };
@@ -57,6 +57,16 @@ pub fn policy_exists(path: &Path) -> Result<bool> {
 /// Keep the directory fixed until the caller finishes loading or saving.
 /// The file is checked separately: neither may be a link or another name.
 pub fn pin_policy(path: &Path, directory: bool) -> Result<Vec<File>> {
+    pin(path, directory, false)
+}
+
+/// The note instructs SYSTEM to change Windows. A profile still awaiting a permissions
+/// repair is fine for reading setup guidance, never for these instructions.
+pub fn pin_private(path: &Path, directory: bool) -> Result<Vec<File>> {
+    pin(path, directory, true)
+}
+
+fn pin(path: &Path, directory: bool, strict: bool) -> Result<Vec<File>> {
     // Use the host identity, never the interactive user's share token.
     let mut pins = if directory {
         super::share::pin_directories(path)?
@@ -66,9 +76,15 @@ pub fn pin_policy(path: &Path, directory: bool) -> Result<Vec<File>> {
                 .ok_or_else(|| anyhow::anyhow!("missing profile"))?,
         )?
     };
-    let file = OpenOptions::new()
-        .access_mode(READ_CONTROL.0 | FILE_READ_ATTRIBUTES.0)
-        .share_mode(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0)
+    let mut open = OpenOptions::new();
+    if strict && !directory {
+        // Read through this handle. No writer or replacement can race the check.
+        open.read(true).share_mode(FILE_SHARE_READ.0);
+    } else {
+        open.access_mode(READ_CONTROL.0 | FILE_READ_ATTRIBUTES.0)
+            .share_mode(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0);
+    }
+    let file = open
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
         .open(path)?;
     let meta = file.metadata()?;
@@ -86,7 +102,9 @@ pub fn pin_policy(path: &Path, directory: bool) -> Result<Vec<File>> {
     }
     // Setup and its repair take the profile back. Until then that is no reason to keep Work closed
     // (#331).
-    if administrators_alone(&file).is_err() {
+    if strict {
+        administrators_alone(&file)?;
+    } else if administrators_alone(&file).is_err() {
         tracing::warn!(
             "{} may be changed by others than SYSTEM and Administrators",
             path.display()
@@ -140,62 +158,6 @@ fn administrators_alone(file: &File) -> Result<()> {
             }
         }
     }
-    Ok(())
-}
-
-pub fn enable_children() -> Result<()> {
-    ensure!(crate::process::is_system());
-    // SAFETY: explicit local repair. Never enable RDP or change NLA or firewall policy.
-    unsafe {
-        WTSEnableChildSessions(true).ok()?;
-    }
-    ensure!(crate::workstation::inventory()?.child_sessions_enabled == Some(true));
-    Ok(())
-}
-
-pub fn disable_clipboard_sync() -> Result<()> {
-    ensure!(crate::process::current_session()? == crate::process::console_session());
-    crate::user_folder::as_user(|| -> Result<()> {
-        // SAFETY: open the impersonated user's hive explicitly. Never use
-        // cached HKCU, the SYSTEM profile, or change machine-wide policy.
-        unsafe {
-            let mut hive = HKEY::default();
-            RegOpenCurrentUser((KEY_READ | KEY_WRITE).0, &mut hive).ok()?;
-            let hive = Owned::new(hive);
-            let mut key = HKEY::default();
-            RegCreateKeyExW(
-                *hive,
-                w!(r"Software\Microsoft\Clipboard"),
-                None,
-                None,
-                REG_OPTION_NON_VOLATILE,
-                KEY_SET_VALUE | KEY_QUERY_VALUE,
-                None,
-                &mut key,
-                None,
-            )
-            .ok()?;
-            let key = Owned::new(key);
-            for name in [w!("EnableCloudClipboard"), w!("EnableClipboardHistory")] {
-                RegSetValueExW(*key, name, None, REG_DWORD, Some(&[0; 4])).ok()?;
-                let mut value = u32::MAX;
-                let mut len = 4;
-                RegGetValueW(
-                    *key,
-                    None,
-                    name,
-                    RRF_RT_REG_DWORD,
-                    None,
-                    Some((&raw mut value).cast()),
-                    Some(&mut len),
-                )
-                .ok()?;
-                ensure!(len == 4 && value == 0);
-            }
-        }
-        Ok(())
-    })??;
-    // The child WinRT privacy watch must independently confirm both values.
     Ok(())
 }
 
@@ -309,6 +271,28 @@ pub fn clipboard_privacy_preflight() -> ClipboardPreflight {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_pins_refuse_writable_profiles_notes_and_other_names() -> Result<()> {
+        let scratch = tempfile::tempdir()?;
+        let root = scratch.path().canonicalize()?;
+        let note = root.join("note");
+        std::fs::write(&note, b"{}")?;
+        for path in [&root, &note] {
+            let status = std::process::Command::new("icacls.exe")
+                .arg(path)
+                .args(["/grant", "*S-1-1-0:(W)"])
+                .status()?;
+            ensure!(status.success());
+            let directory = path == &root;
+            pin_policy(path, directory)?;
+            assert!(pin_private(path, directory).is_err());
+        }
+        std::fs::hard_link(&note, root.join("other"))?;
+        assert!(pin_policy(&note, false).is_err());
+        assert!(pin_private(&note, false).is_err());
+        Ok(())
+    }
 
     #[test]
     fn clipboard_preflight_flags_enabled_history_or_roaming_unless_policy_disabled() {

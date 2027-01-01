@@ -99,6 +99,8 @@ mod paired_routes_tests;
 mod remote_monitor_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+#[cfg(test)]
+mod whole_router_tests;
 /// [`CLIENT_DISABLED`] for a peer that only named the certificate, as plain `/pair` does: a
 /// certificate is no secret, so this doesn't say that the PC knows it.
 const CLIENT_MAY_BE_DISABLED: &str = "This PC did not accept this device. In the Rubylight console, open Devices. If this device is listed there, turn on Allow this device to connect.";

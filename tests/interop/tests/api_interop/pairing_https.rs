@@ -450,7 +450,7 @@ fn pairing_https_launch_and_cancel_against_the_hosts_pairing() {
     };
     let launched = client.launch(&request, &info).unwrap().unwrap();
     assert_eq!(
-        launched.rtsp_session_url.as_deref(),
+        launched.ticket.rtsp_session_url(),
         Some("rtspenc://127.0.0.1:48010")
     );
     let args = host.state.lock().unwrap().launches[0].clone();

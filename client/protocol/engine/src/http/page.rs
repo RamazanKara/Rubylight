@@ -37,6 +37,8 @@ pub struct Call<'a> {
 }
 
 pub trait Transport: Sync {
+    fn status(&self, peer: &Peer) -> Option<super::ServerInfo>;
+
     /// None authorizes HTTPS. An accepted operation with a missing reply must return Some(Err).
     fn send(&self, call: Call<'_>) -> Option<Result<Response, Error>>;
 }

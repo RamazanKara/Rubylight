@@ -67,10 +67,24 @@ impl<P> Client<P> {
             .map(|info| (info, InfoPath::Plain))
     }
 
+    /// Only a background poll may use pushed host status. Pairing, launch checks and
+    /// explicit verification still require their own fresh serverinfo answer.
+    #[doc(hidden)]
+    pub fn poll_status(&self, likely_online: bool) -> Result<(ServerInfo, InfoPath), Error> {
+        if let Some(page) = page::TRANSPORT.get()
+            && !self.is_cancelled()
+            && let Some(peer) = self.page_peer()
+            && let Some(status) = page.status(&peer)
+        {
+            return Ok((status, InfoPath::Pinned));
+        }
+        self.server_info_checked(likely_online)
+    }
+
     /// [`crate::http::Client::server_info_checked`] for a poll. A bare 401 is not the PC's GameStream
     /// service, so the address failed: it must neither end the pairing nor become the PC's.
     pub fn server_info_polled(&self, likely_online: bool) -> Result<(ServerInfo, InfoPath), Error> {
-        match self.server_info_checked(likely_online)? {
+        match self.poll_status(likely_online)? {
             (_, InfoPath::Unauthorized) => Err(Error::Status {
                 code: 401,
                 message: "Unauthorized".into(),

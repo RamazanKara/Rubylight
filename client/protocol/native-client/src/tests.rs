@@ -18,21 +18,31 @@ fn pair() -> (Endpoint, HostClient) {
     )
     .build()
     .unwrap();
+    let (socket, port) = loop {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = socket.local_addr().unwrap().port();
+        if port <= u16::MAX - 5 {
+            break (socket, port);
+        }
+    };
     let server = endpoint(
-        UdpSocket::bind("127.0.0.1:0").unwrap(),
+        socket,
         Some(server_config(identity(&host), verifier).unwrap()),
         Arc::new(()),
     )
     .unwrap();
-    let port = server.local_addr().unwrap().port();
-    let pc = HostClient::new("127.0.0.1", port.checked_add(5).unwrap(), Arc::new(client))
+    let pc = HostClient::new("127.0.0.1", port + 5, Arc::new(client))
         .unwrap()
         .with_https_port(port);
     pc.pin_server_certificate_der(Some(host.certificate_der().to_vec()));
     (server, pc)
 }
 
-async fn accept(server: &Endpoint) -> (Connection, Stream) {
+async fn hello(server: &Endpoint) -> (Connection, Stream) {
+    hello_for(server, [1; 16]).await
+}
+
+async fn hello_for(server: &Endpoint, run: [u8; 16]) -> (Connection, Stream) {
     let conn = Connection::new(server.accept().await.unwrap().await.unwrap()).unwrap();
     let mut stream = conn.accept().await.unwrap();
     assert_eq!(stream.kind(), stream::URGENT);
@@ -44,13 +54,19 @@ async fn accept(server: &Endpoint) -> (Connection, Stream) {
         HostHello {
             version: wire::VERSION,
             cipher: hello.fastest,
-            run: [1; 16],
+            run,
             ..Default::default()
         }
         .encode_into(&mut buf)
     );
     stream.write_record(&buf).await.unwrap();
     conn.paired();
+    (conn, stream)
+}
+
+async fn accept(server: &Endpoint) -> (Connection, Stream) {
+    let (conn, stream) = hello(server).await;
+    subscribe(&conn, &[]).await;
     (conn, stream)
 }
 
@@ -177,9 +193,13 @@ async fn page_routes_typed_calls_and_never_resends_a_lost_post() {
         let (_s, lost) = request(&conn).await;
         assert_ne!(post.operation, lost.operation);
         conn.close(close::AGAIN);
-        let (next, _urgent) = accept(&server).await;
+        let (next, _urgent) = hello(&server).await;
         for status in [202, 404] {
-            let (s, check) = request(&next).await;
+            let (s, check) = if status == 202 {
+                recovery(&next).await
+            } else {
+                request(&next).await
+            };
             assert_eq!(check.method, method::OPERATION);
             assert_eq!(check.operation, lost.operation);
             assert_eq!(check.json, b"{}");
@@ -259,4 +279,359 @@ async fn page_without_a_hello_falls_back_to_pinned_https_before_dispatch() {
     })
     .await
     .unwrap();
+}
+
+use rubylight_native::{
+    push::{Refused, Subscribe, Subscribed},
+    wire::record::{
+        FETCH, State,
+        resource::{AUDIO, DISPLAYS, GUESTS, HOST, SESSION},
+    },
+};
+
+// OPERATION (or a state GET after a PC restart) and SUBSCRIBE are independent.
+// Require exactly one of each and allow either request stream to open first.
+async fn recovery(conn: &Connection) -> (Stream, Request) {
+    let first = request(conn).await;
+    let second = request(conn).await;
+    let (subscription, recovery) = if first.1.method == method::SUBSCRIBE {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    answer_subscription(subscription, &[]).await;
+    recovery
+}
+
+async fn subscribe(conn: &Connection, accepted: &[u16]) {
+    answer_subscription(request(conn).await, accepted).await;
+}
+
+async fn answer_subscription((s, ask): (Stream, Request), accepted: &[u16]) {
+    assert_eq!(ask.method, method::SUBSCRIBE);
+    let list: Subscribe = serde_json::from_slice(&ask.json).unwrap();
+    assert_eq!(list.resources, [SESSION, GUESTS, DISPLAYS, AUDIO, HOST]);
+    let reply = Subscribed {
+        accepted: accepted.to_vec(),
+        refused: list
+            .resources
+            .into_iter()
+            .filter(|id| !accepted.contains(id))
+            .map(|resource| Refused {
+                resource,
+                reason: record::reason::NO_RIGHT,
+            })
+            .collect(),
+    };
+    s.answer(
+        method::SUBSCRIBE,
+        &Answer {
+            status: 200,
+            json: serde_json::to_vec(&reply).unwrap(),
+            body: Vec::new(),
+        },
+    )
+    .await
+    .unwrap();
+}
+
+async fn push(state: &mut Stream, change: State<'_>) {
+    let mut buf = vec![];
+    assert!(change.encode_into(&mut buf));
+    state.write_record(&buf).await.unwrap();
+}
+
+fn changed(resource: u16, revision: u64, json: &[u8]) -> State<'_> {
+    State::Changed {
+        resource,
+        revision,
+        flags: if json.is_empty() { FETCH } else { 0 },
+        json,
+    }
+}
+
+const SESSION_BODY: &[u8] =
+    br#"{"revision":7,"state":"idle","owner":"none","game_running":false,"actions":[]}"#;
+const HOST_BODY: &[u8] = br#"<root status_code="200"><uniqueid>PC</uniqueid><PairStatus>1</PairStatus><state>SUNSHINE_SERVER_FREE</state></root>"#;
+
+async fn until(mut condition: impl FnMut() -> bool) {
+    timeout(Duration::from_secs(2), async {
+        while !condition() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn page_push_replaces_only_the_corresponding_get_after_its_first_body() {
+    use nightjar_engine::http::page::Transport;
+    let _guard = installed().await;
+    timeout(Duration::from_secs(10), async {
+        let (server, pc) = pair();
+        GLOBAL.show(&pc);
+        let (conn, _urgent) = hello(&server).await;
+        subscribe(&conn, &[SESSION, GUESTS, DISPLAYS, AUDIO, HOST]).await;
+        let mut state = conn.open(stream::STATE).await.unwrap();
+        // An accepted resource is still polled before its first Changed.
+        let borrower = pc.detached();
+        let reading = tokio::task::spawn_blocking(move || borrower.session().unwrap());
+        let (s, poll) = request(&conn).await;
+        assert!(
+            RouteRequest::decode(&poll.json)
+                .unwrap()
+                .target
+                .starts_with("/api/native/v1/session?")
+        );
+        answer_route(s, 200, SESSION_BODY).await;
+        let session = reading.await.unwrap();
+        for change in [
+            changed(SESSION, 1, SESSION_BODY),
+            changed(GUESTS, 5, br#"{"manage":true}"#),
+            changed(GUESTS, 4, br#"{"manage":false}"#),
+            changed(DISPLAYS, 0, br#"{"eligible":true}"#),
+            changed(AUDIO, 1, br#"{"revision":1,"settings":[]}"#),
+            changed(AUDIO, 2, br#"{"revision":2,"settings":[]}"#),
+            changed(HOST, 1, b""),
+        ] {
+            push(&mut state, change).await;
+        }
+        let peer = pc.page_peer().unwrap();
+        let (s, fetch) = request(&conn).await;
+        let route = RouteRequest::decode(&fetch.json).unwrap();
+        assert!(route.target.starts_with("/serverinfo?uniqueid="));
+        assert!(GLOBAL.status(&peer).is_none());
+        answer_route(s, 200, HOST_BODY).await;
+        until(|| GLOBAL.status(&peer).is_some()).await;
+        let borrower = pc.detached();
+        let reads = tokio::task::spawn_blocking(move || {
+            assert_eq!(borrower.session().unwrap(), session);
+            assert!(borrower.session_guests().unwrap().manage);
+            assert!(borrower.session_displays().unwrap().eligible);
+            assert_eq!(borrower.audio().unwrap().revision, 2);
+            assert_eq!(borrower.server_info_polled(true).unwrap().0.unique_id, "PC");
+        });
+        reads.await.unwrap();
+        assert!(
+            timeout(Duration::from_millis(100), conn.accept())
+                .await
+                .is_err()
+        );
+        // Retiring guests cannot affect the session. A stale push cannot reinstate it.
+        push(
+            &mut state,
+            State::SubscriptionEnded {
+                resource: GUESTS,
+                reason: 1,
+            },
+        )
+        .await;
+        push(&mut state, changed(GUESTS, 6, br#"{"manage":true}"#)).await;
+        push(&mut state, changed(HOST, 2, b"")).await;
+        let (s, _) = request(&conn).await;
+        answer_route(s, 200, HOST_BODY).await;
+        let borrower = pc.detached();
+        let reads = tokio::task::spawn_blocking(move || {
+            assert_eq!(borrower.session().unwrap().revision, 7);
+            assert!(!borrower.session_guests().unwrap().manage);
+        });
+        let (s, guests) = request(&conn).await;
+        assert!(
+            RouteRequest::decode(&guests.json)
+                .unwrap()
+                .target
+                .starts_with("/api/native/v1/session/guests?")
+        );
+        answer_route(s, 200, b"{}").await;
+        reads.await.unwrap();
+        until(|| GLOBAL.status(&peer).is_some()).await;
+        // An unrecognized form withdraws all cached replies.
+        push(
+            &mut state,
+            State::Changed {
+                resource: SESSION,
+                revision: 2,
+                flags: 0x80,
+                json: b"",
+            },
+        )
+        .await;
+        until(|| GLOBAL.status(&peer).is_none()).await;
+        let read = tokio::task::spawn_blocking(move || pc.session().unwrap());
+        let (s, _) = request(&conn).await;
+        answer_route(s, 200, SESSION_BODY).await;
+        read.await.unwrap();
+        GLOBAL.hide();
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn page_push_cannot_restore_an_ended_fetch_or_survive_loss_or_hide() {
+    use nightjar_engine::http::page::Transport;
+    let _guard = installed().await;
+    timeout(Duration::from_secs(8), async {
+        let (server, pc) = pair();
+        let peer = pc.page_peer().unwrap();
+        for hide in [true, false] {
+            GLOBAL.show(&pc);
+            let (conn, _urgent) = hello(&server).await;
+            subscribe(&conn, &[SESSION, HOST]).await;
+            let mut state = conn.open(stream::STATE).await.unwrap();
+            push(&mut state, changed(SESSION, 1, b"")).await;
+            let (pending, _) = request(&conn).await;
+            push(
+                &mut state,
+                State::SubscriptionEnded {
+                    resource: SESSION,
+                    reason: record::reason::NO_RIGHT,
+                },
+            )
+            .await;
+            push(&mut state, changed(HOST, 1, b"")).await;
+            let (host, _) = request(&conn).await;
+            answer_route(host, 200, HOST_BODY).await;
+            until(|| GLOBAL.status(&peer).is_some()).await;
+            // The late FETCH may already have been reset on the wire.
+            let meta = RouteAnswer {
+                bytes: SESSION_BODY.len() as u64,
+                ..Default::default()
+            };
+            let _ = pending
+                .answer(
+                    method::ROUTE,
+                    &Answer {
+                        status: 200,
+                        json: meta.encode().unwrap().into_bytes(),
+                        body: SESSION_BODY.to_vec(),
+                    },
+                )
+                .await;
+            let pc = pc.detached();
+            let read = tokio::task::spawn_blocking(move || pc.session().unwrap());
+            let (s, poll) = request(&conn).await;
+            assert!(
+                RouteRequest::decode(&poll.json)
+                    .unwrap()
+                    .target
+                    .starts_with("/api/native/v1/session?")
+            );
+            answer_route(s, 200, SESSION_BODY).await;
+            read.await.unwrap();
+            if hide {
+                GLOBAL.hide();
+            } else {
+                conn.close(close::REVOKED);
+            }
+            until(|| GLOBAL.status(&peer).is_none()).await;
+            assert!(
+                timeout(Duration::from_millis(100), server.accept())
+                    .await
+                    .is_err()
+            );
+        }
+        GLOBAL.hide();
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn page_recovers_only_a_finished_status_and_forgets_ids_after_restart() {
+    let _guard = installed().await;
+    timeout(Duration::from_secs(10), async {
+        for status in [Some(200), Some(403), Some(410), None] {
+            let (server, pc) = pair();
+            GLOBAL.show(&pc);
+            let (conn, _urgent) = accept(&server).await;
+            let worker =
+                tokio::task::spawn_blocking(move || pc.add_to_library("game").unwrap_err());
+            let (_s, lost) = request(&conn).await;
+            conn.close(close::AGAIN);
+            let run = if status.is_some() { [1; 16] } else { [2; 16] };
+            let (next, _urgent) = hello_for(&server, run).await;
+            let first = recovery(&next).await;
+            let (s, refresh) = if let Some(status) = status {
+                let (s, check) = first;
+                assert_eq!(check.method, method::OPERATION);
+                assert_eq!(check.operation, lost.operation);
+                let body = if status == 200 {
+                    r#"{"status":409}"#
+                } else {
+                    "{}"
+                };
+                s.answer(
+                    method::OPERATION,
+                    &Answer {
+                        status,
+                        json: body.as_bytes().to_vec(),
+                        body: vec![],
+                    },
+                )
+                .await
+                .unwrap();
+                if status == 200 {
+                    assert_eq!(worker.await.unwrap().http_status(), Some(409));
+                    GLOBAL.hide();
+                    continue;
+                }
+                request(&next).await
+            } else {
+                first
+            };
+            assert_eq!(refresh.method, method::ROUTE);
+            assert_eq!(refresh.operation, 0);
+            let route = RouteRequest::decode(&refresh.json).unwrap();
+            assert_eq!(route.verb, "GET");
+            assert!(route.target.starts_with("/api/native/v1/library?uniqueid="));
+            answer_route(s, 200, b"{}").await;
+            assert!(matches!(worker.await.unwrap(), Error::Io(_)));
+            GLOBAL.hide();
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn page_push_revisions_follow_the_run_and_bodies_never_cross_connections() {
+    use nightjar_engine::http::page::Transport;
+    let _guard = installed().await;
+    timeout(Duration::from_secs(8), async {
+        for same_run in [true, false] {
+            let (server, pc) = pair();
+            let peer = pc.page_peer().unwrap();
+            GLOBAL.show(&pc);
+            let (conn, _urgent) = hello(&server).await;
+            subscribe(&conn, &[HOST]).await;
+            let mut state = conn.open(stream::STATE).await.unwrap();
+            push(&mut state, changed(HOST, 5, b"")).await;
+            let (s, _) = request(&conn).await;
+            answer_route(s, 200, HOST_BODY).await;
+            until(|| GLOBAL.status(&peer).is_some()).await;
+            conn.close(close::AGAIN);
+            let run = if same_run { [1; 16] } else { [2; 16] };
+            let (next, _urgent) = hello_for(&server, run).await;
+            subscribe(&next, &[HOST]).await;
+            assert!(GLOBAL.status(&peer).is_none());
+            let mut state = next.open(stream::STATE).await.unwrap();
+            push(&mut state, changed(HOST, 4, b"")).await;
+            if same_run {
+                assert!(
+                    timeout(Duration::from_millis(100), next.accept())
+                        .await
+                        .is_err()
+                );
+                push(&mut state, changed(HOST, 5, b"")).await;
+            }
+            let (s, _) = request(&next).await;
+            answer_route(s, 200, HOST_BODY).await;
+            until(|| GLOBAL.status(&peer).is_some()).await;
+            GLOBAL.hide();
+        }
+    })
+    .await
+    .unwrap()
 }

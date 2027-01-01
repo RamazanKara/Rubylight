@@ -1,6 +1,7 @@
 //! One paired PC page per app. Its worker owns the socket, including during the handshake.
 //! Repeated UI frames do not restart a failed or expired connection. Returning to the page does.
 
+mod push;
 mod route;
 use nightjar_engine::http::{Client, ClientIdentity, page::Peer};
 use route::{Link, Live};
@@ -114,7 +115,7 @@ impl Pages {
 
 async fn run(target: Arc<Peer>, device: Identity, mut closed: oneshot::Receiver<()>, link: &Link) {
     let until = tokio::time::Instant::now() + PAGE_LIMIT;
-    let mut retried = false;
+    let mut previous: Option<([u8; 16], push::Revisions)> = None;
     loop {
         let (endpoint, connection, mut urgent, run) = tokio::select! {
             _ = &mut closed => return,
@@ -124,7 +125,21 @@ async fn run(target: Arc<Peer>, device: Identity, mut closed: oneshot::Receiver<
                 _ => return,
             }
         };
+        let push = Arc::new(push::Push::default());
+        // Carry only the revision numbers across a reconnect to the same PC run.
+        // Even an equal revision needs a fresh body under the current permissions.
+        let revisions = previous
+            .as_ref()
+            .filter(|(id, _)| *id == run)
+            .map(|(_, revisions)| revisions.clone())
+            .unwrap_or_default();
+        let listener = tokio::spawn(push.clone().listen(
+            connection.clone(),
+            target.clone(),
+            revisions.clone(),
+        ));
         link.ready(Arc::new(Live {
+            push,
             connection: connection.clone(),
             runtime: tokio::runtime::Handle::current(),
             run,
@@ -139,10 +154,11 @@ async fn run(target: Arc<Peer>, device: Identity, mut closed: oneshot::Receiver<
             },
             _ = control(&mut urgent) => false,
         };
+        listener.abort();
         // One new handshake on loss or AGAIN. Do not reconnect to a revoked device or
-        // keep waking a PC that has gone away. All state belongs to this connection.
-        if retry && !retried && link.reconnect() {
-            retried = true;
+        // keep waking a PC that has gone away.
+        if retry && previous.is_none() && link.reconnect() {
+            previous = Some((run, revisions));
             continue;
         }
         link.close();

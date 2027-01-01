@@ -287,7 +287,7 @@ pub fn try_poll_ip_with_client(
     has_pinned_cert: bool,
     likely_online: bool,
 ) -> Result<PollIpSuccess, PollIpError> {
-    match client.server_info_checked(likely_online) {
+    match client.poll_status(likely_online) {
         Ok((info, path)) => {
             if let Some(expected) = expected_uuid
                 && !expected.is_empty()

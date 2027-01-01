@@ -27,6 +27,7 @@ use tokio::runtime::Handle;
 pub(super) struct Live {
     pub connection: Connection,
     pub runtime: Handle,
+    pub push: Arc<super::push::Push>,
     pub run: [u8; 16],
 }
 
@@ -149,6 +150,19 @@ fn read_only(method: &str, target: &str) -> bool {
 }
 
 impl Transport for Pages {
+    fn status(
+        &self,
+        peer: &nightjar_engine::http::page::Peer,
+    ) -> Option<nightjar_engine::http::ServerInfo> {
+        let pages = self.0.lock().unwrap();
+        let page = pages.as_ref().filter(|p| *p.target == *peer)?;
+        let phase = page.link.phase.lock().unwrap();
+        let Phase::Ready(live) = &*phase else {
+            return None;
+        };
+        live.push.status(peer.base)
+    }
+
     fn send(&self, call: Call<'_>) -> Option<Result<Response, Error>> {
         let link = {
             let pages = self.0.lock().unwrap();
@@ -161,6 +175,11 @@ impl Transport for Pages {
         let live = link.wait(request.timeouts.connect.min(budget), None)?;
         if call.cancel.is_cancelled() {
             return Some(Err(Error::Cancelled));
+        }
+        if call.method == "GET"
+            && let Some(reply) = live.push.get(request.target, request.body_limit)
+        {
+            return Some(Ok(reply));
         }
         let route = RouteRequest {
             verb: call.method.into(),

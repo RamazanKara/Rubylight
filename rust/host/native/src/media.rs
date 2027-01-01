@@ -91,7 +91,9 @@ impl Hub {
         let peer = device.connection.remote_address();
         let (sealer, opener) = native_media::connection(secret, suite, StreamRole::Host, peer);
         let ids = opener.ids().collect::<Vec<_>>();
+        let (incoming, mut packets) = tokio::sync::mpsc::channel::<Incoming>(32);
         let link = Arc::new(Link {
+            incoming,
             connection: device.connection.clone(),
             host: Arc::downgrade(&device.service),
             certificate: leaf.as_ref().to_vec(),
@@ -115,6 +117,16 @@ impl Hub {
             routes.ids.insert(id, Arc::downgrade(&link));
         }
         routes.peers.insert(peer, Arc::downgrade(&link));
+        drop(routes);
+        // Path, clock and resend work can contend with a worker sealing a
+        // batch. Keep it off Quinn's endpoint driver, in arrival order.
+        let owner = Arc::downgrade(&link);
+        device.service.spawn(async move {
+            while let Some(mut packet) = packets.recv().await {
+                let Some(link) = owner.upgrade() else { break };
+                link.receive(packet.from, packet.at, &mut packet.bytes[..packet.len]);
+            }
+        });
         reply.cipher = suite.cipher_mask_bit();
         reply.kinds = vec![kind::FEEDBACK, kind::CLOCK, kind::PATH];
         if link.hello.role != role::SPEAKERS
@@ -146,26 +158,35 @@ impl Packets for Hub {
         let Some(header) = Header::decode(bytes) else {
             return;
         };
-        let link = self
+        let Some(link) = self
             .routes
-            .lock()
-            .unwrap()
-            .ids
-            .get(&header.connection)
-            .and_then(Weak::upgrade);
-        if let Some(link) = link {
-            link.receive(from, bytes);
+            .try_lock()
+            .ok()
+            .and_then(|routes| routes.ids.get(&header.connection)?.upgrade())
+        else {
+            return;
+        };
+        if bytes.len() > dg::FIRST_DATAGRAM || from.ip() != link.output.peer.ip() {
+            return;
+        }
+        if let Ok(slot) = link.incoming.try_reserve() {
+            let mut packet = Incoming {
+                from,
+                at: link.output.now(),
+                len: bytes.len(),
+                bytes: [0; dg::FIRST_DATAGRAM],
+            };
+            packet.bytes[..bytes.len()].copy_from_slice(bytes);
+            slot.send(packet);
         }
     }
 
     fn try_send(&self, socket: &dyn AsyncUdpSocket, tx: &Transmit<'_>) -> io::Result<()> {
         let link = self
             .routes
-            .lock()
-            .unwrap()
-            .peers
-            .get(&tx.destination)
-            .and_then(Weak::upgrade);
+            .try_lock()
+            .ok()
+            .and_then(|routes| routes.peers.get(&tx.destination)?.upgrade());
         match link {
             Some(link) => link.output.quic(socket, tx),
             None => self.other.try_send(socket, tx),
@@ -199,7 +220,15 @@ struct Input {
     clock_at: Option<u64>,
 }
 
+struct Incoming {
+    from: SocketAddr,
+    at: u64,
+    len: usize,
+    bytes: [u8; dg::FIRST_DATAGRAM],
+}
+
 pub(crate) struct Link {
+    incoming: tokio::sync::mpsc::Sender<Incoming>,
     connection: Connection,
     host: Weak<crate::Service>,
     certificate: Vec<u8>,
@@ -230,14 +259,7 @@ impl Link {
                     && !butterpollo_stream::invites::invited_expired(client)
             })
     }
-    fn receive(&self, from: SocketAddr, bytes: &[u8]) {
-        let received_us = self.output.now();
-        if bytes.len() > dg::FIRST_DATAGRAM || from.ip() != self.output.peer.ip() {
-            return;
-        }
-        let mut scratch = [0; dg::FIRST_DATAGRAM];
-        let packet = &mut scratch[..bytes.len()];
-        packet.copy_from_slice(bytes);
+    fn receive(&self, from: SocketAddr, received_us: u64, packet: &mut [u8]) {
         let mut input = self.input.lock().unwrap();
         let Ok(opened) = input.opener.open(packet) else {
             return;

@@ -75,7 +75,7 @@
       {@const paired = idle ? job.available : job.consent && job.partial !== 3}
       {@const ends = paired ? 'PC and Nightjar' : 'PC only'}
       {#if idle}<p>If the stream stutters or feels slow, start a timing report. Keep playing until it happens again, then stop the report here or in Nightjar.</p>{/if}
-      <div class="row spread">
+      <div class="row spread" class:ready>
         <div>
           <strong role="status" class:live={recording}>
             {#if idle}{ends}
@@ -85,7 +85,7 @@
             {:else if job.phase === 'failed'}Couldn’t prepare the report.
             {:else}Preparing report{/if}
           </strong>
-          {#if !idle}<p class="num">{ends} · {time(recording ? job.elapsed_ms : Math.min(job.elapsed_ms,120000))}{#if ready} · {(job.bytes / 1048576).toFixed(1)} MiB{/if}</p>{/if}
+          {#if !idle}<p class="num">{ends} · {time(recording ? job.elapsed_ms : Math.min(job.elapsed_ms,120000))}{#if ready}<span class="size">· {(job.bytes / 1048576).toFixed(1)} MiB</span>{/if}</p>{/if}
         </div>
         {#if idle}
           <Button variant="primary" icon="play" disabled={busy} onclick={() => run('start')}>Start timing report</Button>
@@ -108,7 +108,9 @@
           <Button variant="ghost" disabled={busy} onclick={() => run('discard')}>Discard</Button>
         </div>
         {#if ready}<p>Attach stream-timing.zip to your issue. GitHub issues are public. Nothing has been posted.</p>{/if}
-        <p class="num">Time left · {time(job.remaining_ms)}</p>
+        {@const minutes = Math.floor(job.remaining_ms / 60000)}
+        {#if minutes >= 2}<p>Kept for another {minutes} minutes</p>
+        {:else}<p>Removed in less than two minutes</p>{/if}
       {/if}
     {/if}
   </div>
@@ -116,6 +118,10 @@
 
 <style>
   .spread { justify-content: space-between; gap: var(--space-3); }
+  .size { margin-inline-start: .33em; white-space: nowrap; }
+  @media (max-width: 600px) {
+    .ready { padding-block-start: var(--space-1); }
+  }
   p { color: var(--muted); }
   strong { display: flex; align-items: center; gap: var(--space-2); }
   strong::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }

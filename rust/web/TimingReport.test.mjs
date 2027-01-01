@@ -18,6 +18,7 @@ test('Help never arms a future stream or opens a prefilled issue', () => {
   assert.match(page('recording'), /00:42/);
   assert.match(page('waiting'), /Save PC only/);
   assert.match(page('ready'), /Download report/);
+  assert.match(page('ready'), /Kept for another 30 minutes/);
   assert.match(page('ready'), /timing-report.yml/);
   assert.match(page('ready',false,2), /PC only/);
   assert.doesNotMatch(page('ready'), /private-id|18446744073709551614|version=|pc=/);

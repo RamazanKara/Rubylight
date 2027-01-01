@@ -105,6 +105,9 @@ of one capture may borrow up to three surfaces in total. Further submissions and
 menus use private copies. If native capture fails, the worker stays on BGRA across
 reopens. It checks the current viewer sizes when the display mode is checked.
 Other SDR formats and scaling use BGRA capture and VideoToolbox conversion.
+At native size, HDR 4:2:0 uses Metal to average six samples in linear light around the left
+column. VideoToolbox supplies the luma range conversion and handles the whole picture while
+the shader compiles or if Metal is unavailable.
 HEVC keyframes carry static mastering data. An encoder must return a picture before the
 host publishes its profile. AV1 needs a complete sequence header in the bitstream.
 

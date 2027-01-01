@@ -415,7 +415,7 @@ def quiet(tag, commit, minutes=180):
             if time.monotonic() > end:
                 raise
             print(reason, flush=True)
-            time.sleep(180)
+            time.sleep(20)
     if why := patient(lambda: signing_logins.refusal()):
         raise Refused(why)
     if version := patient(lambda: under_way(newest(releases(), beta=False))):
@@ -444,7 +444,7 @@ def wait(run, minutes):
             return
         if time.monotonic() > end:
             raise Refused(f'{PAGE}/actions/runs/{run} is still not done after {minutes} minutes')
-        time.sleep(30)
+        time.sleep(10)
 
 
 def delete(tag, made, tagged, repository=REPOSITORY):

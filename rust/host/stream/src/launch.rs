@@ -611,7 +611,7 @@ fn resume_seat(
 /// The game this device can resume when its usual game is absent. Never
 /// replace its desktop, a guest's return path, or a remote monitor. The
 /// slot and the launcher use the same permission and lifetime checks.
-pub fn held_coop_for(
+pub(crate) fn held_coop_for(
     h: &Shared,
     client: &Client,
     game: Option<&remote::Game>,

@@ -1,5 +1,4 @@
 //! `/serverinfo`: what the host says of itself to a paired and to an unpaired device, and the facts it caches for that.
-//! The stream crate chooses a device's held co-op game for Resume. This route only translates it.
 
 use super::*;
 
@@ -244,14 +243,6 @@ pub fn serverinfo_response(
             })
         })
         .map_or(0, |game| game.app.id);
-    let current = if current == 0 {
-        client
-            .as_ref()
-            .and_then(|client| butterpollo_stream::launch::held_coop_for(h, client, game.as_ref()))
-            .map_or(0, |(_, app_id)| app_id)
-    } else {
-        current
-    };
     let current_uuid = game
         .as_ref()
         .filter(|game| game.app.id == current && current != 0)
@@ -878,15 +869,7 @@ pub(crate) mod tests {
                 instances: None,
             })
             .unwrap();
-        let mut other = client.clone();
-        other.uuid = "another".into();
-        let other_before = serverinfo_xml(&f.host, Some(&other)).await;
-        assert!(other_before.contains("<currentgame>0</currentgame>"));
         f.host.nucleus.leave(seat, "grace-launch");
-        let held = serverinfo_xml(&f.host, Some(&client)).await;
-        assert!(held.contains(&format!("<currentgame>{}</currentgame>", coop.id())));
-        assert!(held.contains("<GameQuitTarget>none</GameQuitTarget>"));
-        assert_eq!(other_before, serverinfo_xml(&f.host, Some(&other)).await);
         let open = async || {
             let info = serverinfo_xml(&f.host, None).await;
             assert!(info.contains("<RustHostSessionCount>0</RustHostSessionCount>"));
@@ -895,11 +878,6 @@ pub(crate) mod tests {
         assert!(open().await, "a quiet update would close the game");
         f.host.nucleus.end(seat.session);
         assert!(!open().await);
-        assert!(
-            serverinfo_xml(&f.host, Some(&client))
-                .await
-                .contains("<currentgame>0</currentgame>")
-        );
     }
 
     #[tokio::test]

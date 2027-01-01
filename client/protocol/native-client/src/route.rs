@@ -41,6 +41,7 @@ enum Phase {
 
 #[derive(Default)]
 pub(super) struct Link {
+    pub(super) timed_out: OnceLock<Instant>,
     phase: Mutex<Phase>,
     changed: Condvar,
 }
@@ -151,7 +152,7 @@ fn limits(method: &str, target: &str, bytes: usize) -> Option<usize> {
 impl Pages {
     /// None for no page. A pending handshake and an expired page both use HTTPS.
     pub fn connected(&self) -> Option<bool> {
-        let pages = self.0.lock().unwrap();
+        let pages = self.page.lock().unwrap();
         Some(pages.as_ref()?.link.current().is_some())
     }
 }
@@ -161,7 +162,7 @@ impl Transport for Pages {
         &self,
         peer: &nightjar_engine::http::page::Peer,
     ) -> Option<nightjar_engine::http::ServerInfo> {
-        let pages = self.0.lock().unwrap();
+        let pages = self.page.lock().unwrap();
         let page = pages.as_ref().filter(|p| *p.target == *peer)?;
         page.link.current()?.push.status(peer.base)
     }
@@ -174,7 +175,7 @@ impl Transport for Pages {
         )?
         .min(call.request.body_limit);
         let link = {
-            let pages = self.0.lock().unwrap();
+            let pages = self.page.lock().unwrap();
             let page = pages.as_ref().filter(|p| *p.target == call.peer)?;
             page.link.clone()
         };

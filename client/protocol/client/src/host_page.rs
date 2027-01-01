@@ -28,6 +28,11 @@ pub fn visible(
     let _ = (pc, caps, listing, mode);
 }
 
+pub(crate) fn reset_network() {
+    #[cfg(feature = "native-connection")]
+    PAGES.reset_network();
+}
+
 pub fn hide() {
     #[cfg(feature = "native-connection")]
     if let Some(native) = PAGES.connected() {

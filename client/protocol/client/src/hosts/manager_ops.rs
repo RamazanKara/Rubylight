@@ -714,6 +714,7 @@ impl HostManager {
         self.inner.resetting_network.fetch_add(1, Ordering::AcqRel);
         let _reset_guard = ResetGuard(&self.inner.resetting_network);
         self.inner.network_epoch.fetch_add(1, Ordering::AcqRel);
+        crate::host_page::reset_network();
         self.inner.pool.clear();
         let arcs: Vec<_> = self
             .inner

@@ -3,7 +3,7 @@
 
 mod push;
 mod route;
-use nightjar_engine::http::{Client, ClientIdentity, page::Peer};
+use nightjar_engine::http::{Client, ClientIdentity, page::Peer, transport};
 use route::{Link, Live};
 use rubylight_native::{
     Connection, Identity, Stream, client_config, endpoint,
@@ -19,27 +19,30 @@ use std::{
     io,
     net::{SocketAddr, UdpSocket},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{runtime::Builder, sync::oneshot, time::timeout};
 
 const CONNECT: Duration = Duration::from_secs(2);
 const PAGE_LIMIT: Duration = Duration::from_secs(5 * 60);
 
-async fn address(target: &Peer) -> io::Result<SocketAddr> {
+async fn addresses(target: &Peer) -> io::Result<Vec<SocketAddr>> {
     let port = target
         .base
         .checked_sub(5)
         .filter(|n| *n != 0)
         .ok_or(io::ErrorKind::InvalidInput)?;
-    let mut addr = tokio::net::lookup_host((target.host.name.as_str(), port))
+    let mut all: Vec<_> = tokio::net::lookup_host((target.host.name.as_str(), port))
         .await?
-        .next()
-        .ok_or(io::ErrorKind::AddrNotAvailable)?;
-    if let SocketAddr::V6(v6) = &mut addr {
-        v6.set_scope_id(target.host.scope_id);
+        .collect();
+    for addr in &mut all {
+        if let SocketAddr::V6(v6) = addr
+            && target.host.scope_id != 0
+        {
+            v6.set_scope_id(target.host.scope_id);
+        }
     }
-    Ok(addr)
+    Ok(transport::interleave_address_families(&all))
 }
 
 fn identity(id: &ClientIdentity) -> Identity {
@@ -63,19 +66,63 @@ impl Drop for Page {
 }
 
 #[derive(Default)]
-pub struct Pages(Mutex<Option<Page>>);
+pub struct Pages {
+    page: Mutex<Option<Page>>,
+    misses: Mutex<Vec<Miss>>,
+}
+
+struct Miss {
+    host: transport::Host,
+    base: u16,
+    at: Instant,
+}
+
+const RETRY_AFTER: Duration = Duration::from_secs(10 * 60);
 
 impl Pages {
     pub const fn new() -> Self {
-        Self(Mutex::new(None))
+        Self {
+            page: Mutex::new(None),
+            misses: Mutex::new(Vec::new()),
+        }
     }
 
     pub fn hide(&self) {
-        self.0.lock().unwrap().take();
+        self.retire(&mut self.page.lock().unwrap());
+    }
+
+    pub fn reset_network(&self) {
+        let mut page = self.page.lock().unwrap();
+        page.take();
+        self.misses.lock().unwrap().clear();
+    }
+
+    fn retire(&self, page: &mut Option<Page>) {
+        if let Some(old) = page.take()
+            && let Some(&at) = old.link.timed_out.get()
+        {
+            let mut misses = self.misses.lock().unwrap();
+            if misses.len() == 64 {
+                misses.remove(0);
+            }
+            misses.push(Miss {
+                host: old.target.host.clone(),
+                base: old.target.base,
+                at,
+            });
+        }
+    }
+
+    fn blocked(&self, target: &Peer) -> bool {
+        let mut misses = self.misses.lock().unwrap();
+        misses.retain(|m| m.at.elapsed() < RETRY_AFTER);
+        misses
+            .iter()
+            .any(|m| m.host == target.host && m.base == target.base)
     }
 
     pub fn show<P>(&self, pc: &Client<P>) {
-        let mut page = self.0.lock().unwrap();
+        let mut page = self.page.lock().unwrap();
         let peer = pc.page_peer();
         if page
             .as_ref()
@@ -83,13 +130,23 @@ impl Pages {
         {
             return;
         }
-        page.take();
+        self.retire(&mut page);
         let (Some(target), Some(device)) = (peer, pc.identity()) else {
             return;
         };
         let target = Arc::new(target);
         let remote = target.clone();
         let link = Arc::new(Link::default());
+        if self.blocked(&target) {
+            link.close();
+            let (stop, _) = oneshot::channel();
+            *page = Some(Page {
+                target,
+                link,
+                _stop: stop,
+            });
+            return;
+        }
         let worker = link.clone();
         let device = identity(device);
         let (stop, closed) = oneshot::channel();
@@ -122,7 +179,11 @@ async fn run(target: Arc<Peer>, device: Identity, mut closed: oneshot::Receiver<
             _ = tokio::time::sleep_until(until) => return,
             result = timeout(CONNECT, handshake(&target, &device)) => match result {
                 Ok(Ok(ready)) => ready,
-                _ => return,
+                Err(_) => {
+                    let _ = link.timed_out.set(Instant::now());
+                    return;
+                }
+                Ok(Err(_)) => return,
             }
         };
         let push = Arc::new(push::Push::new(target.second));
@@ -182,7 +243,51 @@ async fn handshake(
         certificate: device.certificate.clone(),
         key: device.key.clone_key(),
     };
-    let addr = address(target).await?;
+    let config = client_config(
+        device,
+        Some(&target.pin),
+        rubylight_wire::aead_media::current_target_prefers_chacha20(),
+    )?;
+    race(&target.host, addresses(target).await?, config).await
+}
+
+type Ready = (Endpoint, Connection, Stream, [u8; 16]);
+
+// Start the other family after the same stagger as HTTPS. A fast error
+// advances immediately. Dropping the set cancels every losing handshake.
+async fn race(
+    host: &transport::Host,
+    addresses: Vec<SocketAddr>,
+    config: rubylight_native::quinn::ClientConfig,
+) -> io::Result<Ready> {
+    let mut attempts = tokio::task::JoinSet::new();
+    let mut addresses = addresses.into_iter();
+    let mut last = io::ErrorKind::AddrNotAvailable.into();
+    let mut next = tokio::time::Instant::now();
+    loop {
+        tokio::select! {
+            result = attempts.join_next(), if !attempts.is_empty() => {
+                match result.unwrap().map_err(io::Error::other)? {
+                    Ok(ready) => return Ok(ready),
+                    Err(error) => { last = error; next = tokio::time::Instant::now(); }
+                }
+            },
+            _ = tokio::time::sleep_until(next), if addresses.len() > 0 => {
+                let addr = addresses.next().unwrap();
+                let name = transport::tls_server_name(host, addr).to_str().into_owned();
+                attempts.spawn(connect(addr, name, config.clone()));
+                next = tokio::time::Instant::now() + transport::HAPPY_EYEBALLS_DELAY;
+            }
+            else => return Err(last),
+        }
+    }
+}
+
+async fn connect(
+    addr: SocketAddr,
+    name: String,
+    config: rubylight_native::quinn::ClientConfig,
+) -> io::Result<Ready> {
     let socket = if addr.ip().is_loopback() {
         UdpSocket::bind((addr.ip(), 0))?
     } else {
@@ -194,9 +299,8 @@ async fn handshake(
     };
     let endpoint = endpoint(socket, None, Arc::new(()))?;
     let chacha = rubylight_wire::aead_media::current_target_prefers_chacha20();
-    let config = client_config(device, Some(&target.pin), chacha)?;
     let pending = endpoint
-        .connect_with(config, addr, &target.host.name)
+        .connect_with(config, addr, &name)
         .map_err(io::Error::other)?;
     let connection = Connection::new(pending.await?)?;
     let mut urgent = connection.open(stream::URGENT).await?;

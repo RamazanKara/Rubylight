@@ -737,7 +737,7 @@ async fn second_screen_state_needs_the_right_role_and_a_live_publisher() {
         answer_route(s, 200, HOST_BODY).await;
         until(|| GLOBAL.status(&peer).is_some()).await;
         {
-            let page = GLOBAL.0.lock().unwrap();
+            let page = GLOBAL.page.lock().unwrap();
             let page = page.as_ref().unwrap();
             let live = page.link.current().unwrap();
             let second = peer.get_target("api/native/v1/session");
@@ -758,4 +758,59 @@ async fn second_screen_state_needs_the_right_role_and_a_live_publisher() {
     })
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn non_dns_name_uses_the_peer_ip_and_a_silent_first_family_cannot_block_ipv4() {
+    let (server, pc) = pair();
+    let peer = pc.page_peer().unwrap();
+    let config = client_config(identity(pc.identity().unwrap()), Some(&peer.pin), false).unwrap();
+    let silent = UdpSocket::bind("[::1]:0").unwrap();
+    let v6 = silent.local_addr().unwrap();
+    let v4 = server.local_addr().unwrap();
+    let addresses = transport::interleave_address_families(&[v6, v6, v4]);
+    assert_eq!(addresses[1], v4);
+    let name = transport::Host::parse("GAMING PC").unwrap();
+    let (connected, _server) = timeout(CONNECT, async {
+        tokio::join!(race(&name, addresses, config), hello(&server))
+    })
+    .await
+    .unwrap();
+    let (_endpoint, conn, _urgent, _) = connected.unwrap();
+    assert_eq!(conn.remote_address(), v4);
+}
+
+#[tokio::test]
+async fn unanswered_udp_is_remembered_per_host_until_network_reset_or_ten_minutes() {
+    let pages = Pages::new();
+    let (server, pc) = pair();
+    let peer = pc.page_peer().unwrap();
+    pages.show(&pc);
+    let initial = timeout(CONNECT, server.accept()).await.unwrap().unwrap();
+    tokio::time::sleep(CONNECT + Duration::from_millis(150)).await;
+    pages.hide();
+    assert!(pages.blocked(&peer));
+    pages.show(&pc);
+    assert!(
+        timeout(Duration::from_millis(200), server.accept())
+            .await
+            .is_err()
+    );
+    pages.misses.lock().unwrap()[0].at -= RETRY_AFTER;
+    assert!(!pages.blocked(&peer));
+    pages.misses.lock().unwrap().push(Miss {
+        host: peer.host.clone(),
+        base: peer.base,
+        at: Instant::now(),
+    });
+    drop(initial);
+    pages.reset_network();
+    assert_eq!(pages.connected(), None);
+    assert!(!pages.blocked(&peer));
+    pages.show(&pc);
+    let (conn, _urgent) = timeout(CONNECT, accept(&server)).await.unwrap();
+    pages.reset_network();
+    timeout(Duration::from_secs(1), conn.closed())
+        .await
+        .unwrap();
 }

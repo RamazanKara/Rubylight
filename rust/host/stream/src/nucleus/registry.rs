@@ -3,6 +3,7 @@
 use super::*;
 
 mod admit;
+pub use admit::start_on_pc;
 mod sessions;
 #[cfg(test)]
 mod tests;
@@ -180,6 +181,39 @@ impl Registry {
         self.entries(apps, configured)
             .into_iter()
             .find(|coop| coop.id() == id)
+    }
+
+    /// Nightjar launches the id returned by Join even if it is hidden.
+    /// Keep library, cover and direct launch resolution unchanged for
+    /// everyone without a live seat. Admission checks the seat again.
+    pub(crate) fn resolve_launch(
+        &self,
+        apps: &[App],
+        configured: &str,
+        id: u32,
+        client: &Client,
+    ) -> Option<CoopApp> {
+        if let Some(coop) = self.resolve(apps, configured, id) {
+            return Some(coop);
+        }
+        let session = self
+            .lock()
+            .sessions
+            .values()
+            .filter(|e| e.app_id == id)
+            .find_map(|e| {
+                e.instance.session(|s| {
+                    (s.kind == Kind::Coop && !s.ended() && s.slot_of(&client.uuid).is_some())
+                        .then_some(s.id)
+                })
+            })?;
+        let folder = self.pc().installed(configured).ok()??;
+        let catalog = self.catalog(&folder, false).ok()?;
+        let mut coop = apps::available(&catalog, apps)
+            .into_iter()
+            .find(|c| c.id() == id && !entry_shown(&c.app))?;
+        coop.joined_session = Some(session);
+        Some(coop)
     }
 
     /// The handlers and games of `folder`, read again when `fresh` or once
@@ -524,7 +558,7 @@ impl Registry {
             .zip(apps)
             .map(|(listing, app)| match listing {
                 Listing::Listed(coop) => ready(coop.handler),
-                Listing::Hidden(handler) => ready(handler),
+                Listing::Hidden(coop) => ready(coop.handler),
                 Listing::Taken => GameStatus::Taken {
                     entry: entry_name(&app.name),
                 },

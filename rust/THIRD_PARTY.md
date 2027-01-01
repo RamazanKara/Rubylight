@@ -250,6 +250,8 @@ Nightjar Android's `SHARE_FROM_END` (`client/app/src/main/java/com/limelight/bin
 
 ## Nightjar's streaming engine, connectivity test and stage names from moonlight-common-c
 
+On 2027-01-01 [RamazanKara’s Rubylight](https://github.com/RamazanKara/Rubylight) added startup packet counts to Nightjar’s video receiver in `client/protocol/gamestream/src/session/video_recv.rs`.
+
 Nightjar’s audio and video receive paths are ports of [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c) by Cameron Gutman and contributors (GPL-3.0). On 2026-12-24, [RamazanKara’s Rubylight](https://github.com/RamazanKara/Rubylight) updated audio startup and video packet counters. See the [modification notice](../NOTICE).
 
 Nightjar's client connectivity test (`client/protocol/engine/src/connectivity.rs`) and its connection stage names and port flags (`client/app/src/main/java/com/limelight/nvstream/jni/PortFlags.java`) are ported from [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c) (`LiTestClientConnectivity`, `LiGetStageName`, `LiGetPortFlagsFromStage`, `LiGetPortFlagsFromTerminationErrorCode`, `LiStringifyPortFlags`) and shown as in [Moonlight Android](https://github.com/moonlight-stream/moonlight-android), both GPL-3.0 by Cameron Gutman and contributors. The Android app no longer carries the C library; the licence is GPL-3.0, as Rubylight's own (`LICENSE`).

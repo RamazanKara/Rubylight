@@ -540,7 +540,7 @@ pub(super) fn overview(h: &Shared) -> Option<Value> {
     Some(value)
 }
 
-fn agent_hud_json(h: &Shared) -> Option<Value> {
+pub(super) fn agent_hud_json(h: &Shared) -> Option<Value> {
     use butterpollo_session::mcp_bridge::unix_time_ms;
     use rubylight_native_api::mcp_ipc::AgentState;
     let bridge = butterpollo_stream::mcp_bridge::active_bridge(h)?;
@@ -561,6 +561,9 @@ fn agent_hud_json(h: &Shared) -> Option<Value> {
         .collect();
     let mut payload = json!({
         "enabled": hud.enabled,
+        "reason": snap.control_reason,
+        "remaining_seconds": snap.remaining_seconds,
+        "signed_in": snap.signed_in || !snap.config.prefer_spectator_virtual_display,
         "active": hud.active,
         "paused": hud.paused,
         "awaiting_approval": hud.state == AgentState::AwaitingApproval,

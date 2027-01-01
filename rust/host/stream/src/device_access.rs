@@ -206,10 +206,11 @@ pub fn release_device(h: &Shared, device: &str) {
     }
     crate::internet_play::refresh(h);
 }
-/// Releases guest places, parked controllers, Radeon settings, game files, and Internet Play
-/// rendezvous entries for all devices (called on unpair-all).
+/// Releases guest places, co-op seats, parked controllers, Radeon settings, game files,
+/// and Internet Play rendezvous entries for all devices (called on unpair-all).
 pub fn release_all_devices(h: &Shared) {
     h.device_guests.remove_all(h);
+    h.nucleus.release_all_devices();
     h.controller_sessions.unplug_all();
     h.radeon.release_all();
     h.game_files.release_all(&h.directory);

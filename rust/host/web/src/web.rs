@@ -225,6 +225,11 @@ async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Respons
             return error(StatusCode::UNAUTHORIZED, "console session required");
         }
     }
+    // Running game copies on the PC requires a console session. Never
+    // accept a scoped API token or fall back to Basic credentials here.
+    if path == "/api/coop/start" && (api_token || access(request.headers()).is_none()) {
+        return error(StatusCode::UNAUTHORIZED, "console session required");
+    }
     // Work grants are private console state. Automation scopes must never
     // confer workstation administration, even through a future wildcard.
     if api_token && path.starts_with(workstations::PATH) {
@@ -435,7 +440,12 @@ pub(crate) async fn api(
         return workstations::store_apps(method).await;
     }
     if path == assistant::PATH {
-        return assistant::handle(&h, method, body).await;
+        let local = butterpollo_stream::network::browser_on_this_pc(
+            connection.peer,
+            connection.local,
+            &headers,
+        );
+        return assistant::handle(&h, method, body, local).await;
     }
     // Settings backup: `inspect` takes the archive itself as the body.
     if path.starts_with("/api/backup/") {
@@ -639,6 +649,18 @@ pub(crate) async fn api(
     }
     if method == Method::POST && path == "/api/password" {
         return auth::change_password_http(&h, &connection, &data).await;
+    }
+    if path == "/api/config"
+        && method != Method::GET
+        && headers.contains_key(axum::http::header::AUTHORIZATION)
+        && data
+            .as_object()
+            .is_some_and(|fields| fields.keys().any(|key| key.starts_with("mcp_")))
+    {
+        return error(
+            StatusCode::FORBIDDEN,
+            "assistant settings require a signed-in console",
+        );
     }
     let result = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
         let path = uri.path();

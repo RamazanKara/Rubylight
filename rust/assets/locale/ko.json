@@ -1463,7 +1463,10 @@
     "curtain_warning": "일부 화면이 가려지지 않았습니다. PC 화면이 보일 수 있습니다.",
     "curtain_unknown": "가림 여부 미확인",
     "curtain_dismiss": "커튼 해제",
-    "curtain_end": "스트리밍을 종료하면 커튼이 해제됩니다."
+    "curtain_end": "스트리밍을 종료하면 커튼이 해제됩니다.",
+    "assistant_control": "화면 제어 중",
+    "assistant_measurements": "측정값 읽는 중",
+    "assistant_end": "종료"
   },
   "support": {
     "bundle_desc": "지원 번들에는 문제 해결을 위한 호스트 로그와 진단 정보가 들어 있으며, 주소, 사용자 및 기기 이름, 게임 제목은 표시로 바뀝니다.",

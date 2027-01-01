@@ -259,10 +259,10 @@ jobs:
           # tested on Linux in nightjar-android.yml; run desktop/Apple crate tests here.
           # The mouse-pace loopback test measures wall-clock gaps for an idle machine; the shared
           # macOS runners' scheduling misses its 3 ms (p90 5.9 ms, 2026-11-10); run it on a Mac by hand.
-          cargo nextest run --config profile.dev.package.nightjar-desktop-ui.opt-level=1 --config-file ../../.config/nextest.toml --profile ci --locked --no-fail-fast -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb -E 'not test(unbatched_mouse_motion_reaches_the_host_at_the_mouse_pace)'
+          cargo nextest run --config-file ../../.config/nextest.toml --profile ci --locked --no-fail-fast -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb -E 'not test(unbatched_mouse_motion_reaches_the_host_at_the_mouse_pace)'
           # Keep Darwin-only syscall/errno tests running on macOS (skipped on Linux/iOS).
-          cargo nextest run --config profile.dev.package.nightjar-desktop-ui.opt-level=1 --config-file ../../.config/nextest.toml --profile ci --locked --no-fail-fast --lib -p nightjar-core -p nightjar-engine -p nightjar-gamestream -p rubylight-traverse -E '((package(nightjar-core) | package(nightjar-engine) | package(nightjar-gamestream)) & (test(macos) | test(control::driver::tests))) | (package(rubylight-traverse) & (test(congestion_errors_are_classified_separately_from_route_errors) | test(transient_recv_errors_skip_sleep) | test(recv_error_backoff_prevents_spin_on_netdown_and_repeated_enobufs) | test(unreachable_send_errors_classify_route_and_family_failures) | test(nonblocking_send_to_unread_peer_is_bounded_and_counts_congestion_drops)))'
-          cargo test --doc --config profile.dev.package.nightjar-desktop-ui.opt-level=1 --locked -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb
+          cargo nextest run --config-file ../../.config/nextest.toml --profile ci --locked --no-fail-fast --lib -p nightjar-core -p nightjar-engine -p nightjar-gamestream -p rubylight-traverse -E '((package(nightjar-core) | package(nightjar-engine) | package(nightjar-gamestream)) & (test(macos) | test(control::driver::tests))) | (package(rubylight-traverse) & (test(congestion_errors_are_classified_separately_from_route_errors) | test(transient_recv_errors_skip_sleep) | test(recv_error_backoff_prevents_spin_on_netdown_and_repeated_enobufs) | test(unreachable_send_errors_classify_route_and_family_failures) | test(nonblocking_send_to_unread_peer_is_bounded_and_counts_congestion_drops)))'
+          cargo test --doc --locked -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb
       - &check-media
         name: Check the regular prefix before caching it
         run: &verify-prefix |
@@ -290,7 +290,7 @@ jobs:
           export NIGHTJAR_FFMPEG_DIR="$native_prefix" PKG_CONFIG_PATH="$native_prefix/lib/pkgconfig" PKG_CONFIG_LIBDIR="$native_prefix/lib/pkgconfig"
           mkdir -p "$NIGHTJAR_SHOTS"
           # Keep the exact same -p package set as the nextest step above so Cargo reuses its feature-unified test binaries without recompiling.
-          cargo nextest run --config profile.dev.package.nightjar-desktop-ui.opt-level=1 --config-file ../../.config/nextest.toml --profile ci --locked --no-fail-fast -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb --run-ignored ignored-only -E '(package(nightjar-desktop) | package(nightjar-desktop-ui)) & test(screenshot)'
+          cargo nextest run --config-file ../../.config/nextest.toml --profile ci --locked --no-fail-fast -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb --run-ignored ignored-only -E '(package(nightjar-desktop) | package(nightjar-desktop-ui)) & test(screenshot)'
       - *clear-native
 
   # Build both slices on one machine while the desktop tests run. ditto keeps

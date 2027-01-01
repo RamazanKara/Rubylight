@@ -270,3 +270,25 @@ fn guest_in_slot_zero_does_not_steal_owner_status_on_join() {
     s.leave("owner", start);
     assert_eq!(s.join("owner", "Phone", false), Ok(Joined::Returned(2)));
 }
+
+#[test]
+fn console_coop_grace_starts_at_ready_even_after_an_early_join() {
+    for delay in [GRACE / 2, GRACE * 2] {
+        let start = Instant::now();
+        let mut session = Session::new(1, Kind::Coop, "g", "Game", &[0, 1], None).unwrap();
+        // Nightjar reserves a seat until the stream arrives.
+        session.join("phone", "Phone", true).unwrap();
+        session.leave("phone", start);
+        session.tick(start);
+        assert!(session.empty_left(start).is_none());
+        let ready = start + delay;
+        session.tick(ready);
+        assert!(!session.ended());
+        session.running(&[Some(1), Some(2)]);
+        session.tick(ready);
+        assert_eq!(session.empty_left(ready), Some(GRACE));
+        session.tick(ready + GRACE / 2);
+        assert_eq!(session.empty_left(ready + GRACE / 2), Some(GRACE / 2));
+        assert_eq!(session.tick(ready + GRACE), [Event::Ended(End::Empty)]);
+    }
+}

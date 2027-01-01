@@ -28,7 +28,7 @@ rubylight-linux-desktop = { path = "../desktop" }
 rubylight-transport = { path = "../../transport" }
 wayland-server = "0.31"
 wayland-protocols = { version = "0.32", features = ["server", "staging", "unstable"] }
-x11rb = { version = "0.13", features = ["xtest", "res", "xkb"] }
+x11rb = { version = "0.13", features = ["xtest", "res", "xkb", "shape"] }
 rustix = { version = "1", features = ["event", "net", "stdio", "process", "fs", "time"] }
 uuid = { version = "1.18", features = ["v4"] }
 sdl3-sys = { version = "0.7", default-features = false, features = ["no-link"] }

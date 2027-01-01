@@ -425,9 +425,9 @@ Per-listener game/voice balance, voice ducking, per-guest spatial panning, and o
 
 Each trailing 12-byte `SlotSummary` in `StateSync` carries `slot_id u32`, `flags u16` (bit 0 `muted`, bit 1 `speaking`, bit 2 `is_self`, bit 3 `is_owner`, bit 4 `mic_active`), `gain_q15 u16`, `pan_q15 i16`, and `reserved u16` (`0`). Clients coalesce continuous slider drags to at most 20 Hz (50 ms) and flush the final value on release or sheet close. Only the session owner (or a device with Host control) may send `SetHostOutput`; a guest's `SetHostOutput` is refused and answered with an authoritative `StateSync`. Every slot always excludes its own microphone from its own headphone mix.
 
-### 0x5548 launch curtain (17 bytes and three texts)
+### 0x5548 launch curtain (17 bytes, three texts and optional Steam progress)
 
-Where the start of a game on the PC is, so a client can keep its own screen over the stream until the game's window is in front ([configuration](configuration.md#launch-curtain)). A host lists `LaunchCurtainVersion` `1` while `launch_curtain` is on; a launch or resume that sends `rlLaunchCurtain=1` gets `0x5548` in its `DESCRIBE` (not a guest's, a co-op player's or a background stream's), and the host sends the state reliable and encrypted when the stream's control peer first polls, on every change, and unchanged every 2 s while the curtain is up. Little-endian:
+Where the start of a game on the PC is, so a client can keep its own screen over the stream until the game's window is in front ([configuration](configuration.md#launch-curtain)). A host lists `LaunchCurtainVersion` `2` while `launch_curtain` is on; a launch or resume that sends `rlLaunchCurtain=1` gets `0x5548` in its `DESCRIBE` (not a guest's, a co-op player's or a background stream's), and the host sends the state reliable and encrypted when the stream's control peer first polls, on every change, and unchanged every 2 s while the curtain is up. Little-endian:
 
 | Bytes | Field | Meaning |
 | --- | --- | --- |
@@ -441,6 +441,8 @@ Where the start of a game on the PC is, so a client can keep its own screen over
 | 13-14 | `title_len u16` | at most 256 |
 | 15-16 | `reason_len u16` | at most 256 |
 | 17- | texts | the launcher id (`steam`, `epic`, `ea`, `ubisoft`, `xbox`, `battlenet`, `gog`, `riot`, `windows`), the prompt window's title and the reason, UTF-8 |
+
+Starting with `LaunchCurtainVersion=2`, a client may also send `rlCurtainProgress=1`. Only then can an 18-byte block follow the texts while Steam updates the game. It carries version `1` (u8), state (u8, `1` updating, `2` waiting, `3` paused), bytes downloaded (u64) and total bytes (u64, zero for unknown). Ignore unknown or incomplete blocks and counts above the total. The base frame stays at version 1. Samples come from Steam at most once a second, without extrapolation.
 
 Phases `5` to `8` lift the curtain for good. The host looks at the PC every 250 ms while the curtain is up, off the stream's threads: the game's window in front for two looks in a row is `5`; a launcher prompt that `launcher_watch` holds for two looks, or Windows' secure desktop at once, is `4`; the launched app ending is `8`; 45 s after the launch it is `7` whatever the PC shows. `POST /api/native/v1/session/curtain/dismiss` makes it `6`. A launch with no game window to wait for, a resume and a stream whose launch has no curtain get `5` with `0x01` at once. The host only reads the PC: it never clicks or types into a launcher or a prompt.
 
@@ -616,7 +618,7 @@ Each is absent until the host offers it.
 | serverinfo | `RustHostInternetPlayVersion` | paired only: `1` while `internet_play` is on (else `0`): the host serves `GET /internet-play/v1` on the paired port and answers hole punches ([Play over the internet](internet-play.md)) |
 | serverinfo | `ExternalIP` | paired only: the router's public IPv4 address, while `upnp` or `internet_play` is on and the host knows it (Moonlight's remote address) |
 | serverinfo | `QuickSuspendVersion` | `1` while `quick_suspend` is `manual`: the host takes `0x554B` and serves `/api/native/v1/session/suspend` and `/session/resume` (feature `session.quick_suspend`) |
-| serverinfo | `LaunchCurtainVersion` | `1` while `launch_curtain` is on: a launch may ask with `rlLaunchCurtain=1` for `0x5548`, and the host serves `/api/native/v1/session/curtain` (feature `session.launch_curtain`) |
+| serverinfo | `LaunchCurtainVersion` | `2` while `launch_curtain` is on: a launch may ask with `rlLaunchCurtain=1` for `0x5548`, and the host serves `/api/native/v1/session/curtain` (feature `session.launch_curtain`) |
 | launch | `rlLaunchCurtain` | `1`: this launch's stream gets `0x5548` in its `DESCRIBE` and the curtain's state |
 | serverinfo | `FrameWarpProtocol` | `2` while `frame_warp` is on: the host takes the 12-byte `0x5543` and sends `0x5544` to `0x5546` and `0x5549`. Hosts before 6.5 listed `FrameWarpVersion` `1` instead, which a current host no longer sends |
 | serverinfo | `MotionCoverVersion` | `1`: a launch may ask with `rlMotionCover=1` for `0x5559`, the picture's moves |

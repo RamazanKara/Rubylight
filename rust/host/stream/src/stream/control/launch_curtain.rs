@@ -6,7 +6,7 @@
 use super::super::*;
 use super::peer::ControlPeer;
 use super::socket::ControlSocket;
-use rubylight_protocol::launch_curtain::LAUNCH_CURTAIN_STATE_MESSAGE_TYPE;
+use rubylight_protocol::launch_curtain::{LAUNCH_CURTAIN_STATE_MESSAGE_TYPE, PROGRESS_PARAMETER};
 
 /// One peer's curtain: whether its stream asked, the tracker's revision and the sequence it
 /// last sent, and whether it sent a lifted state.
@@ -49,7 +49,12 @@ pub(super) fn send(
         p.launch_curtain.revision = Some(revision);
         return;
     }
-    let Some(frame) = state.encode() else {
+    let progress = s
+        .launch
+        .options
+        .get(PROGRESS_PARAMETER)
+        .is_some_and(|v| v == "1");
+    let Some(frame) = state.encode_for(progress) else {
         p.launch_curtain.revision = Some(revision);
         tracing::warn!("launch curtain state does not fit its frame");
         return;

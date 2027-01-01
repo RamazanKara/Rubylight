@@ -2,7 +2,8 @@
 //! (`docs/native-api.md`, "Updates of games").
 //!
 //! Only Steam's manifests say so ([`steam::updates`]). They are read when a device reads the
-//! library, when it asks for an update and when a game starts, never on a timer.
+//! library, when it asks for an update and when a game starts. A launch curtain that asked
+//! for progress samples the launched game's update once a second on its own worker.
 use crate::{library, power_action, session_actions::Failure, state::Shared};
 use butterpollo_session::{
     native::{self, Scan},
@@ -95,7 +96,7 @@ pub fn add(h: &Shared, library: &mut Library) {
 }
 
 /// The Steam app behind an app of the library, while it is installed or not known to be gone.
-fn steam_app(app: &App, scan: Option<&Scan>) -> Option<u32> {
+pub(crate) fn steam_app(app: &App, scan: Option<&Scan>) -> Option<u32> {
     let game_id = native::game_id(app, scan)?;
     if scan.and_then(|scan| scan.installed_for(app, &game_id)) == Some(false) {
         return None;
@@ -139,6 +140,27 @@ pub fn ask(h: &Shared, install_id: &str) -> Result<UpdateReply, Failure> {
     Ok(UpdateReply {
         asked: wanted,
         update,
+    })
+}
+
+/// One sample for a launch curtain. As for the library, a missing manifest means no update.
+pub(crate) fn download(
+    h: &Shared,
+    appid: u32,
+) -> Option<rubylight_protocol::launch_curtain::Download> {
+    use rubylight_protocol::launch_curtain::{Download, DownloadState};
+    let update = read(h, &BTreeSet::from([appid])).remove(&appid)?;
+    let state = match update.state {
+        UpdateState::Updating => DownloadState::Updating,
+        UpdateState::Waiting => DownloadState::Waiting,
+        UpdateState::Paused => DownloadState::Paused,
+        UpdateState::Unknown => return None,
+    };
+    let total = update.bytes_total.unwrap_or_default();
+    Some(Download {
+        state,
+        total,
+        done: update.bytes_done.unwrap_or_default().min(total),
     })
 }
 

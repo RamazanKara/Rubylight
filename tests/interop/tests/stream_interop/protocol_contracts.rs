@@ -804,3 +804,53 @@ async fn control_messages_0x5548_0x554a_0x554b_0x554c_round_trip_over_live_enet(
     .await;
     h.finish().await
 }
+
+#[test]
+fn launch_curtain_steam_progress_requires_both_peers() {
+    use nightjar_policy::http::HostCapabilities;
+    use rubylight_protocol::launch_curtain::{
+        CurtainState, Download, DownloadState, Phase, PromptKind,
+    };
+
+    let request = LaunchRequest {
+        launch_curtain: true,
+        ..Default::default()
+    };
+    let query = |version| {
+        let xml = format!("<root><LaunchCurtainVersion>{version}</LaunchCurtainVersion></root>");
+        request.query(
+            &HostCapabilities::from_server_info_xml(&xml).unwrap(),
+            false,
+        )
+    };
+    let old = query(1);
+    assert!(old.contains("&rlLaunchCurtain=1") && !old.contains("rlCurtainProgress"));
+    let new = query(2);
+    assert!(new.contains("&rlLaunchCurtain=1&rlCurtainProgress=1"));
+
+    let frame = CurtainState {
+        phase: Phase::AttentionNeeded,
+        prompt: PromptKind::Update,
+        launcher: "steam".into(),
+        download: Some(Download {
+            state: DownloadState::Updating,
+            done: 123,
+            total: 456,
+        }),
+        ..Default::default()
+    };
+    // A v1 client never opts in. A v1 host sends exactly these same bytes to the new client.
+    let v1 = frame.encode_for(false).unwrap();
+    assert_eq!(
+        &v1,
+        b"\x01\x04\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x05\x00\x00\x00\x00steam"
+    );
+    let now = Instant::now();
+    let mut curtain = nightjar_policy::launch_curtain::Curtain::new(now);
+    curtain.heard(now, CurtainState::decode(&v1).unwrap());
+    assert_eq!(curtain.view().attention.unwrap().words.en, "{} is updating");
+
+    let v2 = frame.encode_for(true).unwrap();
+    assert!(v2.starts_with(&v1));
+    assert_eq!(CurtainState::decode(&v2), Some(frame));
+}

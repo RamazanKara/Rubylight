@@ -1,0 +1,1 @@
+- With the launch curtain on, Nightjar can show Steam’s download progress while you wait for a game to start.

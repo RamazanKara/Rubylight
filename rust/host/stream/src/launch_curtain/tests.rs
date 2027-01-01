@@ -382,7 +382,7 @@ fn launch_curtain_holds_only_weak_display_and_clears_it_on_finish_or_dismiss() {
         .insert(LAUNCH_PARAMETER.to_owned(), "1".to_owned());
     *launch.preparation.lock().unwrap() = Some(Box::new(stream_prep));
 
-    begin_for(&f.host, &launch, false);
+    begin_for(&f.host, &launch, false, None);
     drop(launch);
     assert_eq!(
         Arc::strong_count(&ready),
@@ -475,4 +475,59 @@ fn launch_curtain_holds_only_weak_display_and_clears_it_on_finish_or_dismiss() {
         f.host.curtain.locked().as_ref().unwrap().display.is_none(),
         "dismissing the curtain must clear Active.display"
     );
+}
+
+#[test]
+fn launch_curtain_only_follows_the_requested_steam_game() {
+    use butterpollo_config::config::Config;
+    use butterpollo_session::session::Role;
+    use rubylight_native_api::library::{GameUpdate, UpdateState};
+    use rubylight_protocol::launch_curtain::{DownloadState, LAUNCH_PARAMETER};
+
+    let f = Fixture::new();
+    *f.host.config.write().unwrap() = Config::parse("launch_curtain = true\n").unwrap();
+    *f.host.current_app.lock().unwrap() = Some(launching_steam_app());
+    let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
+    launch.options.insert(LAUNCH_PARAMETER.into(), "1".into());
+    launch.options.insert(PROGRESS_PARAMETER.into(), "1".into());
+    let mut app = App::desktop();
+    app.extra.insert("steam-id".into(), "42".into());
+    let update = GameUpdate {
+        state: UpdateState::Paused,
+        bytes_done: Some(12),
+        bytes_total: Some(70),
+    };
+    crate::game_updates::fake::seed(
+        &f.host,
+        [
+            (42, update),
+            (
+                43,
+                GameUpdate {
+                    bytes_done: Some(50),
+                    ..update
+                },
+            ),
+        ]
+        .into(),
+    );
+    begin_for(&f.host, &launch, false, Some(&app));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while f.host.curtain.state_for(&launch.id).download.is_none() && Instant::now() < deadline {
+        look_missing(&f);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        f.host.curtain.state_for(&launch.id).download,
+        Some(Download {
+            state: DownloadState::Paused,
+            done: 12,
+            total: 70,
+        })
+    );
+    look_in_front(&f);
+    look_in_front(&f);
+    let ready = f.host.curtain.state_for(&launch.id);
+    assert_eq!(ready.phase, Phase::Ready);
+    assert_eq!(ready.download, None);
 }

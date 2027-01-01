@@ -5077,6 +5077,7 @@
 "The PC's bitrate limit is now below the bitrate from before the trial, so it cannot go back.": "電腦的位元速率上限現在低於測試前的位元速率，因此無法恢復。",
 "The PC's graphics driver isn't responding. Wait until the PC shows its picture again, then start the stream. If the picture doesn't return, restart the PC.": "電腦的顯示卡驅動程式沒有回應。請等電腦重新顯示畫面後再開始串流。如果畫面沒有恢復，請重新啟動電腦。",
 "The PC's graphics driver stopped responding, so Rubylight ended the stream. Restart the game, or the PC if it happens again.": "電腦的顯示卡驅動程式停止回應，因此 Rubylight 結束了串流。請重新啟動遊戲；如果再次發生，請重新啟動電腦。",
+"The PC's screens are off and didn't turn on, so Windows draws no new picture of the game; turn a screen on at the PC": "電腦的螢幕已關閉且未能點亮，因此 Windows 不會繪製遊戲的新畫面；請在電腦上開啟一個螢幕",
 "The PC’s default settings are unavailable.": "無法取得電腦的預設值。",
 "The PC’s graphics card could not start another stream. End a stream or recording there, then try again.": "電腦的顯示卡無法再開始一個串流。請在電腦上結束一個串流或錄影，然後再試一次。",
 "The PC’s graphics card has too little free memory for another game. Close a game or program there, then try again.": "電腦顯示卡的可用記憶體太少，無法再執行一個遊戲。請在電腦上關閉一個遊戲或程式，然後再試一次。",

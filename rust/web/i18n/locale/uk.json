@@ -5077,6 +5077,7 @@
 "The PC's bitrate limit is now below the bitrate from before the trial, so it cannot go back.": "Обмеження бітрейту на ПК тепер нижче за бітрейт до проби, тому повернути його не можна.",
 "The PC's graphics driver isn't responding. Wait until the PC shows its picture again, then start the stream. If the picture doesn't return, restart the PC.": "Графічний драйвер ПК не відповідає. Зачекайте, доки на ПК знову з’явиться зображення, а тоді запустіть трансляцію. Якщо зображення не повернеться, перезавантажте ПК.",
 "The PC's graphics driver stopped responding, so Rubylight ended the stream. Restart the game, or the PC if it happens again.": "Графічний драйвер ПК перестав відповідати, тому Rubylight завершив трансляцію. Перезапустіть гру, а якщо це повториться, перезавантажте ПК.",
+"The PC's screens are off and didn't turn on, so Windows draws no new picture of the game; turn a screen on at the PC": "Екрани ПК вимкнені й не ввімкнулися, тому Windows не малює нових кадрів гри; увімкніть екран на ПК",
 "The PC’s default settings are unavailable.": "Типові налаштування ПК недоступні.",
 "The PC’s graphics card could not start another stream. End a stream or recording there, then try again.": "Відеокарта ПК не змогла почати ще одну трансляцію. Завершіть на ПК трансляцію чи запис і спробуйте знову.",
 "The PC’s graphics card has too little free memory for another game. Close a game or program there, then try again.": "У відеокарти ПК замало вільної пам’яті для ще однієї гри. Закрийте на ПК гру чи програму й спробуйте знову.",

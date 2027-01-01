@@ -5077,6 +5077,7 @@
 "The PC's bitrate limit is now below the bitrate from before the trial, so it cannot go back.": "PC のビットレートの上限が、試用前のビットレートより低くなったため、元に戻せません。",
 "The PC's graphics driver isn't responding. Wait until the PC shows its picture again, then start the stream. If the picture doesn't return, restart the PC.": "PC のグラフィックドライバーが応答していません。PC の画面が再び表示されるまで待ってから、ストリームを開始してください。画面が戻らない場合は、PC を再起動してください。",
 "The PC's graphics driver stopped responding, so Rubylight ended the stream. Restart the game, or the PC if it happens again.": "PC のグラフィックドライバーが応答しなくなったため、Rubylight はストリームを終了しました。ゲームを再起動してください。再発する場合は、PC を再起動してください。",
+"The PC's screens are off and didn't turn on, so Windows draws no new picture of the game; turn a screen on at the PC": "PCの画面がオフのままで点灯しなかったため、Windowsはゲームの新しい画面を描画しません。PCで画面をオンにしてください",
 "The PC’s default settings are unavailable.": "PC のデフォルト設定を利用できません。",
 "The PC’s graphics card could not start another stream. End a stream or recording there, then try again.": "PC のグラフィックカードで新しいストリームを開始できませんでした。PC でストリームか録画を終了してから、もう一度お試しください。",
 "The PC’s graphics card has too little free memory for another game. Close a game or program there, then try again.": "PC のグラフィックカードの空きメモリが少なすぎるため、もう 1 つゲームを動かせません。PC でゲームかプログラムを閉じてから、もう一度お試しください。",

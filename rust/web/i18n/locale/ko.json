@@ -5077,6 +5077,7 @@
 "The PC's bitrate limit is now below the bitrate from before the trial, so it cannot go back.": "이제 PC의 비트레이트 제한이 시험 전의 비트레이트보다 낮아 되돌릴 수 없습니다.",
 "The PC's graphics driver isn't responding. Wait until the PC shows its picture again, then start the stream. If the picture doesn't return, restart the PC.": "PC의 그래픽 드라이버가 응답하지 않습니다. PC에 화면이 다시 나타날 때까지 기다린 다음 스트림을 시작하세요. 화면이 돌아오지 않으면 PC를 다시 시작하세요.",
 "The PC's graphics driver stopped responding, so Rubylight ended the stream. Restart the game, or the PC if it happens again.": "PC의 그래픽 드라이버가 응답을 멈춰 Rubylight가 스트림을 종료했습니다. 게임을 다시 시작하고, 다시 발생하면 PC를 다시 시작하세요.",
+"The PC's screens are off and didn't turn on, so Windows draws no new picture of the game; turn a screen on at the PC": "PC 화면이 꺼져 있고 켜지지 않아 Windows가 게임의 새 화면을 그리지 않습니다. PC에서 화면을 켜세요",
 "The PC’s default settings are unavailable.": "PC의 기본 설정을 사용할 수 없습니다.",
 "The PC’s graphics card could not start another stream. End a stream or recording there, then try again.": "PC 그래픽 카드에서 스트림을 하나 더 시작하지 못했습니다. PC에서 스트림이나 녹화를 종료한 다음 다시 시도하세요.",
 "The PC’s graphics card has too little free memory for another game. Close a game or program there, then try again.": "PC 그래픽 카드의 남은 메모리가 부족해 게임을 하나 더 실행할 수 없습니다. PC에서 게임이나 프로그램을 닫은 다음 다시 시도하세요.",

@@ -195,10 +195,6 @@ public class HubSyncControllerTest {
 
             @Override
             public Json.Obj putProfile(String id, String ifMatch, Json.Obj w) throws NativeApiException {
-                if ("uncertain".equals(id)) {
-                    throw new NativeApiException(NativeApiException.Kind.NETWORK, "PC did not confirm",
-                            0, "outcome_unknown", null, 0L);
-                }
                 throw new NativeApiException(NativeApiException.Kind.API, "Invalid setting", 422, "invalid_value", null, 0L);
             }
 
@@ -211,11 +207,6 @@ public class HubSyncControllerTest {
         assertEquals(HubSyncController.SyncStatus.SYNCED, cleared.status);
         assertTrue(cleared.outbox.isEmpty());
         assertEquals("Invalid setting", cleared.lastError);
-
-        HubSyncController.queueProfilePut(app, HOST_UUID, "uncertain", 0L, null, write, null);
-        HubSyncController.HostState lost = HubSyncController.syncOnce(app, HOST_UUID, permanentErr, Collections.emptyMap());
-        assertTrue(lost.outbox.isEmpty());
-        assertEquals("PC did not confirm", lost.lastError);
 
         // Permission error stops outbox cleanly with PERMISSION_DENIED.
         HubSyncController.queueProfilePut(app, HOST_UUID, "couch2", 0L, null, write, null);
@@ -244,6 +235,57 @@ public class HubSyncControllerTest {
         if (serial == 1L) return com.limelight.nvstream.http.TestHttpServer.hostCert();
         if (serial == 2L) return com.limelight.nvstream.http.TestHttpServer.otherCert();
         return NativeApiFixtures.certificate();
+    }
+
+    @Test
+    public void unknownHubOutcomesKeepBothEditsUntilAFreshSnapshotConfirmsThem() {
+        Application app = RuntimeEnvironment.getApplication();
+        Json.Obj write = Json.obj().put("scope", "device").put("name", "Couch");
+        HubSyncController.queueProfilePut(app, HOST_UUID, "first", 0L, null, write, null);
+        HubSyncController.HostState seed = HubSyncStore.loadFromDisk(app.getFilesDir(), HOST_UUID);
+        seed.outbox.add(Json.obj().put("op", "delete").put("id", "next").put("base_revision", 5L));
+        HubSyncStore.saveToDisk(app.getFilesDir(), HOST_UUID, seed);
+        AtomicInteger puts = new AtomicInteger();
+        AtomicInteger deletes = new AtomicInteger();
+        HubSyncController.HubBackend pc = new HubSyncController.HubBackend() {
+            @Override public Json.Obj fetchSnapshot(String tag, boolean all) {
+                assertEquals(null, tag);
+                Json.Arr profiles = Json.arr();
+                if (puts.get() > 0) profiles.add(Json.obj().put("id", "first").put("revision", 1L).put("name", "Couch"));
+                if (deletes.get() == 0) profiles.add(Json.obj().put("id", "next").put("revision", 5L));
+                return Json.obj().put("status", "ok").put("etag", "fresh")
+                        .put("snapshot", Json.obj().put("profiles", profiles).put("covers", Json.arr()));
+            }
+            @Override public Json.Obj putProfile(String id, String match, Json.Obj w) throws NativeApiException {
+                puts.incrementAndGet();
+                throw new NativeApiException(NativeApiException.Kind.NETWORK, "PC did not confirm",
+                        0, "outcome_unknown", null, 0L);
+            }
+            @Override public Json.Obj deleteProfile(String id, String match) throws NativeApiException {
+                deletes.incrementAndGet();
+                throw new NativeApiException(NativeApiException.Kind.NETWORK, "PC did not confirm",
+                        0, "outcome_unknown", null, 0L);
+            }
+            @Override public Json.Obj mergeThreeWay(Json.Obj base, Json.Obj local, Json.Obj remote) {
+                assertEquals(local.getString("name"), remote.getString("name"));
+                return Json.obj().put("status", "applied");
+            }
+            @Override public Json.Obj fetchCoverToFile(int id, String tag, File file) { return Json.obj(); }
+            @Override public Json.Arr coversToFetch(Json.Arr rc, Json.Obj le) { return Json.arr(); }
+        };
+        for (int count : new int[]{2, 1}) {
+            HubSyncController.HostState st = HubSyncController.syncOnce(app, HOST_UUID, pc, Collections.emptyMap());
+            assertEquals(HubSyncController.SyncStatus.OFFLINE_DEGRADED, st.status);
+            assertEquals("PC did not confirm", st.lastError);
+            assertEquals(count, st.outbox.size());
+            assertEquals(2 - count, deletes.get());
+            assertEquals(null, HubSyncStore.loadFromDisk(app.getFilesDir(), HOST_UUID).snapshotEtag);
+        }
+        HubSyncController.HostState saved = HubSyncController.syncOnce(app, HOST_UUID, pc, Collections.emptyMap());
+        assertTrue(saved.outbox.isEmpty());
+        assertEquals(HubSyncController.SyncStatus.SYNCED, saved.status);
+        assertEquals(1, puts.get());
+        assertEquals(1, deletes.get());
     }
 
     @Test
@@ -295,9 +337,13 @@ public class HubSyncControllerTest {
         HubSyncController.HubBackend goneBackend = new HubSyncController.HubBackend() {
             @Override
             public Json.Obj fetchSnapshot(String ifNoneMatch, boolean allDevices) {
+                Json.Arr profiles = Json.arr();
+                if (goneDeleteCalls.get() == 0) {
+                    profiles.add(Json.obj().put("id", "already-gone").put("revision", 2L));
+                }
                 return Json.obj().put("status", "ok").put("etag", "\"rev:8:0002\"")
                         .put("snapshot", Json.obj().put("snapshot_revision", 8L)
-                                .put("profiles", Json.arr()).put("covers", Json.arr()));
+                                .put("profiles", profiles).put("covers", Json.arr()));
             }
 
             @Override public Json.Obj putProfile(String id, String ifMatch, Json.Obj w) { return Json.obj(); }

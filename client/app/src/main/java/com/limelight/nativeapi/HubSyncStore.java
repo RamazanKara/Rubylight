@@ -123,8 +123,11 @@ final class HubSyncStore {
     static void saveToDisk(File filesDir, String hostUuid, HubSyncController.HostState state) {
         File dir = hostDir(filesDir, hostUuid);
         if (state.snapshot != null) writeAtomicText(new File(dir, "snapshot.json"), state.snapshot.toString());
+        File etagFile = new File(dir, "snapshot_etag.txt");
         if (state.snapshotEtag != null && !state.snapshotEtag.isEmpty()) {
-            writeAtomicText(new File(dir, "snapshot_etag.txt"), state.snapshotEtag);
+            writeAtomicText(etagFile, state.snapshotEtag);
+        } else if (etagFile.exists()) {
+            etagFile.delete();
         }
         if (state.status != null) {
             writeAtomicText(new File(dir, "status.txt"), state.status.name());

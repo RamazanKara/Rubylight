@@ -221,6 +221,59 @@ impl Drop for EndpointWatch {
     }
 }
 
+#[implement(IAudioSessionNotification)]
+struct SessionListener {
+    wake: Wake,
+}
+
+impl IAudioSessionNotification_Impl for SessionListener_Impl {
+    fn OnSessionCreated(
+        &self,
+        _: windows::core::Ref<IAudioSessionControl>,
+    ) -> windows::core::Result<()> {
+        (self.wake)();
+        Ok(())
+    }
+}
+
+/// Wake the voice route worker when a program opens sound on the captured
+/// device. Only that worker touches the session list and playback policy.
+pub(crate) struct SessionWatch {
+    source: IAudioSessionManager2,
+    client: IAudioSessionNotification,
+}
+
+impl SessionWatch {
+    pub(crate) fn new(sink: &str) -> Result<Self> {
+        let worker = thread::current();
+        let client: IAudioSessionNotification = SessionListener {
+            wake: Arc::new(move || worker.unpark()),
+        }
+        .into();
+        let device = super::policy::endpoint(sink)?;
+        // SAFETY: upkeep owns the COM apartment and both live interfaces.
+        // Register before enumerating. Windows starts notifications only
+        // after GetCount. Drop the watch even if that first count fails.
+        unsafe {
+            let source: IAudioSessionManager2 =
+                device.Activate(windows::Win32::System::Com::CLSCTX_ALL, None)?;
+            source.RegisterSessionNotification(&client)?;
+            let watch = Self { source, client };
+            watch.source.GetSessionEnumerator()?.GetCount()?;
+            Ok(watch)
+        }
+    }
+}
+
+impl Drop for SessionWatch {
+    fn drop(&mut self) {
+        // SAFETY: the source and its registered client are still live here.
+        if let Err(error) = unsafe { self.source.UnregisterSessionNotification(&self.client) } {
+            tracing::debug!(%error, "audio session notifications not unregistered");
+        }
+    }
+}
+
 /// Wait for the next upkeep round: until a wake unparks this thread or
 /// [`POLL`] passes, then at least [`MIN_GAP`] after `last_round`. A wake
 /// during the gap is kept by the park token and runs one more round after it.

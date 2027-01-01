@@ -10,6 +10,13 @@ use super::{
 use anyhow::{Result, bail};
 use std::path::PathBuf;
 
+/// Playback programs selected when voice chat routing is first enabled.
+pub const DEFAULT_VOICE_CHAT_APPS: &[&str] = &[
+    "Discord.exe",
+    "TeamSpeak.exe",
+    "Mumble.exe",
+];
+
 /// Hardware metrics the host may report (`hardware_metrics_selection`).
 pub const HARDWARE_METRICS: &[&str] = &[
     "cpu_usage_percent",

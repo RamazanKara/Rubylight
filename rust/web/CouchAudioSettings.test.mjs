@@ -248,7 +248,25 @@ test('voice chat is optional and its app list belongs to system sound', () => {
   assert.equal(apps.visibleWhen({}), false);
   assert.equal(apps.visibleWhen({ voice_chat_exclusion: true }), true);
   assert.equal(apps.visibleWhen({ voice_chat_exclusion: true, audio_capture_mode: 'display' }), false);
-  assert.deepEqual(apps.default, []);
+  assert.deepEqual(apps.default, ['Discord.exe', 'TeamSpeak.exe', 'Mumble.exe']);
+  assert.deepEqual(normalise(apps, undefined), apps.default);
+  assert.deepEqual(normalise(apps, []), []);
   assert.deepEqual(patchValue(apps, ['Talk.exe|key']), ['Talk.exe|key']);
-  assert.equal(patchValue(apps, []), null);
+  assert.deepEqual(patchValue(apps, []), []);
+});
+
+test('chat apps use descriptions, distinguish duplicate names and only warn about selected browsers', async () => {
+  const { voiceChoices, includesBrowser } = await server.ssrLoadModule('/src/components/settings/voice-apps.ts');
+  const defaults = shipped.get('voice_chat_apps').default;
+  const call = { id: 'tool.exe|one', name: 'Calling', file: 'tool.exe' };
+  const chat = { id: 'chat.exe|two', name: 'Calling', file: 'chat.exe' };
+  const rows = voiceChoices(defaults, [...defaults, 'custom.exe|off'], [call, chat]);
+  assert.equal(rows.find(r => r.id === 'Mumble.exe').running, false);
+  assert.equal(rows.find(r => r.id === 'custom.exe|off').name, 'custom');
+  assert.equal(rows.find(r => r.id === call.id).name, 'Calling');
+  assert.equal(rows.find(r => r.id === call.id).detail, call.file);
+  assert.equal(voiceChoices([], [], [chat])[0].detail, '');
+  assert.equal(includesBrowser(defaults), false);
+  assert.equal(includesBrowser(['game.exe|one']), false);
+  assert.equal(includesBrowser(['msedge.exe|two']), true);
 });

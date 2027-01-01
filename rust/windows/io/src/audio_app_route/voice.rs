@@ -1,14 +1,18 @@
 //! Keep selected playback programs on the user's pre-stream output. Only
 //! their per-app defaults move. Capture, channel layout and volume stay put.
 use super::{
-    App, AppRoute, Apps, MMDEVAPI, RENDER_INTERFACE, ROLES, Routed, STATE, State, Windows,
-    active_sessions, load, policy::Voice, same_program, save, watch,
+    App, AppRoute, Apps, MMDEVAPI, RENDER_INTERFACE, ROLES, Routed, STATE, State, Windows, load,
+    policy::Voice, same_program, save, sessions::voice_sessions, watch,
 };
 use crate::process::{self, AudioProcess};
 use anyhow::{Context, Result, ensure};
+use butterpollo_config::config::DEFAULT_VOICE_CHAT_APPS;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::Path};
 use windows::Win32::Media::Audio::eCommunications;
+
+mod names;
+pub use names::playing_apps;
 
 /// Keep the PID alive and check both the desktop session and account. A
 /// program started with "Run as different user" can be on the same desktop.
@@ -27,10 +31,13 @@ pub(super) fn program(pid: u32, owner: &str) -> Option<(AudioProcess, String)> {
     Some((guard, process::image_path(pid)?.to_lowercase()))
 }
 
-/// A file name for the picker and an opaque identifier so another copy or
-/// account cannot match it. No path or account name goes to the console.
+/// Built-in choices follow the executable name across updates. Additional
+/// choices are bound to an account and full path, neither sent to the picker.
 fn key(exe: &str, owner: &str) -> String {
-    let name = exe.rsplit(['\\', '/']).next().unwrap_or(exe);
+    let name = super::policy::file_name(exe);
+    if let Some(default) = known(name) {
+        return default.into();
+    }
     let digest = Sha256::new()
         .chain_update(owner)
         .chain_update([0])
@@ -39,16 +46,11 @@ fn key(exe: &str, owner: &str) -> String {
     format!("{name}|{digest:x}")
 }
 
-pub fn playing_apps() -> Result<Vec<String>> {
-    let owner = process::user_sid().context("no signed-in account")?;
-    let mut keys: Vec<_> = active_sessions()?
-        .into_iter()
-        .filter_map(|(pid, _)| program(pid, &owner))
-        .map(|(_, exe)| key(&exe, &owner))
-        .collect();
-    keys.sort();
-    keys.dedup();
-    Ok(keys)
+fn known(file: &str) -> Option<&'static str> {
+    DEFAULT_VOICE_CHAT_APPS
+        .iter()
+        .copied()
+        .find(|app| app.eq_ignore_ascii_case(file))
 }
 
 pub(super) struct Target<'a> {
@@ -134,6 +136,8 @@ pub(super) fn pin(
 /// the executable across a restart. Dropping the last token restores it.
 #[derive(Default)]
 pub struct Routes {
+    watched: String,
+    sessions: Option<crate::audio_route::notify::SessionWatch>,
     output: String,
     held: BTreeMap<String, AppRoute>,
 }
@@ -145,6 +149,14 @@ impl Routes {
         sink: &str,
         selected: &[String],
     ) -> Result<()> {
+        if self.watched != sink {
+            sink.clone_into(&mut self.watched);
+            self.sessions = crate::audio_route::notify::SessionWatch::new(sink)
+                .inspect_err(|error| {
+                    tracing::debug!(%error, "checking chat sessions at the regular interval");
+                })
+                .ok();
+        }
         let output = route
             .voice_output(sink)
             .and_then(|output| output.context("no separate chat output"))
@@ -159,7 +171,7 @@ impl Routes {
         let device = format!("{MMDEVAPI}{}{RENDER_INTERFACE}", output.id);
         let mut failed = false;
         let mut seen = std::collections::BTreeSet::new();
-        for (pid, endpoint) in active_sessions()? {
+        for (pid, endpoint, active) in voice_sessions(sink)? {
             let Some((_guard, exe)) = program(pid, &owner) else {
                 continue;
             };
@@ -169,7 +181,7 @@ impl Routes {
             if self.held.contains_key(&exe) {
                 // A program using an explicit device may ignore Windows' choice.
                 // Keep the user's choice and report any sound still on the stream.
-                failed |= endpoint.eq_ignore_ascii_case(sink) && !seen.contains(&exe);
+                failed |= active && endpoint.eq_ignore_ascii_case(sink) && !seen.contains(&exe);
                 continue;
             }
             if !endpoint.eq_ignore_ascii_case(sink) && !endpoint.eq_ignore_ascii_case(&output.id) {
@@ -232,6 +244,24 @@ impl Routes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn voice_chat_defaults_follow_updates_but_never_select_a_browser_or_game() {
+        for file in ["Discord.exe", "Mumble.exe", "TeamSpeak.exe"] {
+            assert_eq!(
+                key(&format!(r"c:\new\{}", file.to_lowercase()), "owner"),
+                file
+            );
+        }
+        for file in [
+            "msedge.exe",
+            "game.exe",
+            "discord.exe.bak",
+            "notdiscord.exe",
+        ] {
+            assert!(known(file).is_none());
+        }
+    }
+
     #[test]
     fn voice_chat_matches_one_program_and_account_without_showing_paths() {
         let app = key(r"c:\a\call.exe", "first");

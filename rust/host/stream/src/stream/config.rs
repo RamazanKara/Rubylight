@@ -852,13 +852,22 @@ pub(crate) fn routes_pc_sound(config: &Config, launch: &Launch) -> bool {
 /// Only a full system mix can send chat to another output. Private and
 /// background games keep their own per-program routing.
 #[cfg(windows)]
-pub(super) fn voice_chat_apps(config: &Config, launch: &Launch) -> Option<Vec<String>> {
+pub fn voice_chat_apps(config: &Config, launch: &Launch) -> Option<Vec<String>> {
     (config.boolean("voice_chat_exclusion", false)
         && audio_stream_enabled(config)
         && audio_capture_mode_setting(config) == "system"
         && launch.plain_stream()
         && launch.guest().is_none())
-    .then(|| config.list("voice_chat_apps"))
+    .then(|| {
+        if config.values.contains_key("voice_chat_apps") {
+            config.list("voice_chat_apps")
+        } else {
+            butterpollo_config::config::DEFAULT_VOICE_CHAT_APPS
+                .iter()
+                .map(|&name| name.to_owned())
+                .collect()
+        }
+    })
 }
 
 /// Whether the stream carries sound at all (`stream_audio`).
@@ -1186,6 +1195,12 @@ mod tests {
         let f = crate::state::test_support::Fixture::new();
         let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
         assert_eq!(voice_chat_apps(&Config::default(), &launch), None);
+        let mut enabled = Config::parse("voice_chat_exclusion = true").unwrap();
+        let defaults = voice_chat_apps(&enabled, &launch).unwrap();
+        assert!(defaults.iter().any(|name| name == "Discord.exe"));
+        assert!(!defaults.iter().any(|name| name == "msedge.exe"));
+        enabled.values.insert("voice_chat_apps".into(), "[]".into());
+        assert_eq!(voice_chat_apps(&enabled, &launch), Some(vec![]));
         let mut config = Config::parse(
             "voice_chat_exclusion = true\nvoice_chat_apps = [\"chat.exe|a\", \"call.exe|b\"]",
         )

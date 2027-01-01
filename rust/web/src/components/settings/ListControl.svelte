@@ -54,7 +54,7 @@
 </script>
 
 {#if setting.key === 'voice_chat_apps'}
-  <VoiceApps {id} {items} {label} {onchange} {describedby} />
+  <VoiceApps {id} defaults={toList(setting.default)} {items} {label} {onchange} {describedby} />
 {:else if control.kind === 'list'}
   <div class="setting-rows" {id} bind:this={rowsElement} {@attach keepRowFocus}>
     {#each items as item, index}

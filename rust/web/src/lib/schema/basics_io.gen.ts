@@ -40,7 +40,7 @@ export const settings: Setting[] = [
     key: 'voice_chat_exclusion',
     label: 'Leave voice chat out',
     description: 'Play the selected apps on the PC while the stream keeps game and desktop sound. Chat needs a separate playback device.',
-    details: 'Use virtual speakers for the stream and leave the chat app on Default. Chat may come through briefly when the app starts.',
+    details: 'Use virtual speakers for the stream and leave the chat app on Default. If you open the app while streaming, the first sound may come through briefly.',
     category: 'audio',
     group: 'Voice chat',
     control: { kind: 'toggle' },
@@ -50,11 +50,11 @@ export const settings: Setting[] = [
   {
     key: 'voice_chat_apps',
     label: 'Voice chat apps',
-    description: 'Pick apps playing sound now and reconnect. This affects the whole app, including every browser tab.',
+    description: 'These apps play on the PC only. Others appear here while they play sound.',
     category: 'audio',
     group: 'Voice chat',
     control: { kind: 'list' },
-    default: [],
+    default: ['Discord.exe', 'TeamSpeak.exe', 'Mumble.exe'],
     visibleWhen: (values) => systemAudio(values) && on(values, 'voice_chat_exclusion', false),
   },
   {

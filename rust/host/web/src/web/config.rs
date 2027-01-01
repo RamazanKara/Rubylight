@@ -125,6 +125,22 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
                 state::atomic_write(&h.config_path, next.text().as_bytes())?;
             }
             let mut warnings = Vec::new();
+            #[cfg(windows)]
+            if object.contains_key("voice_chat_exclusion") || object.contains_key("voice_chat_apps")
+            {
+                use butterpollo_stream::stream::voice_chat_apps;
+                let current = h.config.read().unwrap().clone();
+                if h.sessions.lock().unwrap().active.values().any(|session| {
+                    !session.stopping()
+                        && voice_chat_apps(&current, &session.launch)
+                            != voice_chat_apps(&next, &session.launch)
+                }) {
+                    warnings.push(
+                        "Settings saved. Reconnect the current stream to apply the voice chat changes."
+                            .to_owned(),
+                    );
+                }
+            }
             if let Some(key) = &steamgriddb_key {
                 match butterpollo_stream::steamgriddb::store_key(h, Some(key)) {
                     Ok(()) => butterpollo_stream::steamgriddb::key_changed(h),
@@ -222,7 +238,8 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
         }
         #[cfg(windows)]
         ("GET", "/api/config/audio-apps") => {
-            json!({"apps": butterpollo_win_io::audio_app_route::voice::playing_apps()?})
+            let selected = h.config.read().unwrap().list("voice_chat_apps");
+            json!({"apps": butterpollo_win_io::audio_app_route::voice::playing_apps(&selected)?})
         }
         ("GET", "/api/configLocale") => {
             json!({"status":true,"locale":h.config.read().unwrap().get("locale","en")})

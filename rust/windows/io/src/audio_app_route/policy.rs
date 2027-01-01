@@ -175,7 +175,7 @@ impl Starts for WindowsStarts {
     }
 }
 
-fn file_name(path: &str) -> &str {
+pub(super) fn file_name(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 /// A Store game's package family (`Name_PublisherId` from

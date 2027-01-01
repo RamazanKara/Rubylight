@@ -673,15 +673,44 @@ async fn voice_chat_selection_is_optional_and_only_the_console_lists_playback_ap
         .await
     };
     assert_ne!(read().await["voice_chat_exclusion"], true);
+    // Saving can also return machine-specific warnings, e.g. for the Vulkan layer.
+    let reconnects = |response: &Value| {
+        response["warning"]
+            .as_str()
+            .unwrap_or("")
+            .matches("Reconnect the current stream to apply the voice chat changes.")
+            .count()
+    };
     for on in [true, false] {
         let changes = json!({"voice_chat_exclusion": on, "voice_chat_apps": ["call.exe|key"]});
-        value(
+        let response = value(
             request(&f, "PATCH", "/api/config", changes).await,
             StatusCode::OK,
         )
         .await;
+        assert_eq!(reconnects(&response), 0);
         let saved = read().await;
         assert_eq!(saved["voice_chat_exclusion"], on);
         assert_eq!(saved["voice_chat_apps"], json!(["call.exe|key"]));
+    }
+    let _stream = f.session(f.client(0x071f1f00), Role::Stream);
+    for (changes, reconnect) in [
+        (json!({"voice_chat_apps": []}), false),
+        (json!({"voice_chat_exclusion": true}), true),
+        (
+            json!({"voice_chat_exclusion": true, "voice_chat_apps": []}),
+            false,
+        ),
+        (json!({"voice_chat_apps": ["call.exe|key"]}), true),
+    ] {
+        let result = value(
+            request(&f, "PATCH", "/api/config", changes.clone()).await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(reconnects(&result), usize::from(reconnect), "{result}");
+        if let Some(apps) = changes.get("voice_chat_apps") {
+            assert_eq!(read().await["voice_chat_apps"], *apps);
+        }
     }
 }

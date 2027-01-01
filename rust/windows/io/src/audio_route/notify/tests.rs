@@ -9,6 +9,19 @@ use std::sync::{
 };
 use windows::core::{Interface, w};
 
+#[test]
+fn voice_chat_session_creation_only_wakes_route_upkeep() {
+    let (wakes, wake) = counter();
+    let client: IAudioSessionNotification = SessionListener { wake }.into();
+    // SAFETY: our callback must never follow a borrowed session pointer.
+    unsafe {
+        client
+            .OnSessionCreated(None::<&IAudioSessionControl>)
+            .unwrap()
+    };
+    assert_eq!(wakes.load(Ordering::SeqCst), 1);
+}
+
 #[derive(Default)]
 struct Fake {
     held: Mutex<Option<IMMNotificationClient>>,

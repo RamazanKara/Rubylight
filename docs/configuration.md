@@ -536,22 +536,26 @@ On Windows, choose **System audio** and use separate outputs for the stream and 
 For example, use the PC's virtual speakers for the stream and your usual headset for calls.
 Leave the chat app's output on **Default**.
 
-1. Start a call or play a sound in the chat app.
-2. In the PC console, open **Settings → Sound & controls → Voice chat** and turn on
-   **Leave voice chat out**. Select the programs to keep on the PC. Choose **Refresh**
-   if an app has just started. A browser selection includes every tab.
-3. Save and reconnect. The game and desktop keep their usual sound, including surround.
-   If a program moves after an update, select it again.
+1. In the PC console, open **Settings → Sound & controls → Voice chat** and turn on
+   **Leave voice chat out**. Discord, TeamSpeak and Mumble are already selected.
+   Clear any you want to hear in the stream, even if they aren't running.
+2. To add another app, play sound in it and choose **Refresh**. Select the app by
+   name. Selecting a browser includes every tab.
+3. Save. The next stream uses your choices. If you're already streaming, reconnect
+   to apply the change now. Game and desktop sound keep their usual layout, including
+   surround. If an app you added moves after an update, select it again.
 
 The choice applies to the whole program on that Windows account. The PC uses the
 communications device it had before streaming. If the stream captures that same device
 (for example with **Keep PC audio playing**), the stream keeps its full sound and shows
-a warning. An app that ignores Windows’ output choice may still be heard. Chat can
-also come through while an app starts. Don't rely on this setting for private calls.
+a warning. An app that ignores Windows’ output choice may still be heard. If you open
+a chat app midstream, its first sound may come through briefly. Don't rely on this
+setting for private calls.
 
 When the stream ends, Rubylight restores the per-app choices in Volume mixer and keeps
-any output you selected during the stream. If an app has closed, its setting goes back
-when it next plays sound. Recovery also runs after a host restart. To remove an app
+any output you selected during the stream. If an app has closed, Windows needs it to open
+sound again before its output can be restored. This can take around 30 seconds
+after reopening. Recovery also runs after a host restart. To remove an app
 from the list, uncheck it even if it is closed. Game only, Display app, background
 games and co-op instances use their own audio routing.
 

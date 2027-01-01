@@ -25,6 +25,8 @@ members = [
     "rust/mac/graphics",
     "rust/mac/io",
     "rust/host",
+    "rust/host/gamestream",
+    "rust/host/native",
     "rust/host/stream",
     "rust/host/webrtc",
     "rust/host/web",

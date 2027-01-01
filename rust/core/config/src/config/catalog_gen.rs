@@ -175,6 +175,7 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
 
 /// Settings read only when the host starts (`restart_required`).
 pub const RESTART_KEYS: &[&str] = &[
+    "native_connection",
     "port",
     "address_family",
     "bind_address",
@@ -209,6 +210,7 @@ pub const RESTART_KEYS: &[&str] = &[
 
 /// What the host starts with when one of [`RESTART_KEYS`] is not set, as `sunshine.conf` would spell it.
 pub(super) const RESTART_DEFAULTS: &[(&str, &str)] = &[
+    ("native_connection", "false"),
     ("port", "47989"),
     ("address_family", "ipv4"),
     ("bind_address", ""),
@@ -794,6 +796,10 @@ impl Config {
     /// Whether a client's USB network adapter may be attached (`usb_network_adapters`, off by default).
     pub fn usb_network_adapters(&self) -> bool {
         self.boolean("usb_network_adapters", false)
+    }
+    /// Whether to start Nightjar's own listener once the host supports it.
+    pub fn native_connection(&self) -> bool {
+        self.boolean("native_connection", false)
     }
     /// Away wake relay (`away_wake_relay`): an always-on paired device on this PC's network wakes it for a device that is away.
     pub fn away_wake_relay(&self) -> bool {

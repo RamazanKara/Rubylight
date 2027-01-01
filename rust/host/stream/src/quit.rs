@@ -371,7 +371,7 @@ impl QuitTarget {
         Self::capture(h).filter(|target| target.generation.as_deref() == Some(generation))
     }
 
-    pub(crate) fn preparing(
+    pub fn preparing(
         &self,
         cancel: &std::sync::Arc<butterpollo_win_io::process::CommandCancellation>,
     ) -> bool {
@@ -498,7 +498,7 @@ pub fn game_target(
 /// A separate launch never falls back to the device's foreground game.
 /// Match the device as well as the stream UUID, including when a client
 /// has already torn down RTSP and the host retains only its slot.
-pub(crate) fn quit_separate(
+pub fn quit_separate(
     h: &Shared,
     client: &str,
     target: &rubylight_native_api::session::GameTarget,
@@ -693,6 +693,8 @@ pub fn quit_running(h: &Shared, client: &str, target: Option<QuitTarget>) -> Qui
     QuitOutcome::Done
 }
 
+#[cfg(test)]
+mod stream_tests;
 #[cfg(test)]
 mod tests {
     #[test]

@@ -19,6 +19,7 @@ pub mod clipboard;
 pub mod collections;
 pub mod color_lut;
 pub mod connect_text;
+pub mod connection;
 pub mod connection_test;
 pub mod console;
 pub mod continue_here;

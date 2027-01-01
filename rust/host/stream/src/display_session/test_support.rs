@@ -157,6 +157,8 @@ pub(crate) fn test_prepared(host: &Shared) -> Prepared {
         framegen,
         _arrangement: None,
         _activation: None,
+        #[cfg(target_os = "macos")]
+        pause: Default::default(),
         _profile: None,
         _retained: None,
         _vulkan: None,

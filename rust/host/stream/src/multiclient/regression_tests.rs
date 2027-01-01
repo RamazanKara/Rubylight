@@ -32,7 +32,7 @@ fn sweep_unplugs_guest_pads_outside_state_lock() {
     // Structural regression guard: `controller_sessions.evict` must happen after the
     // `guests.state` lock scope ends in `sweep`.
     let source = include_str!("../multiclient.rs").replace("\r\n", "\n");
-    let sweep_fn = &source[source.find("pub(crate) fn sweep(").unwrap()..];
+    let sweep_fn = &source[source.find("fn sweep(").unwrap()..];
     let sweep_end = sweep_fn.find("\n/// Watches the PC's own").unwrap();
     let body = &sweep_fn[..sweep_end];
     let state_lock = body.find("locked(&guests.state)").unwrap();

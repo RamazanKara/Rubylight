@@ -245,6 +245,25 @@ impl Targets {
         (target, is_override)
     }
 
+    /// The capture of a game window got no new picture for a while.
+    pub(super) fn still(&self) {
+        if let Some(ready) = self.live() {
+            ready.still();
+        }
+    }
+
+    /// It got one.
+    pub(super) fn picture(&self) {
+        if let Some(ready) = self.live() {
+            ready.picture();
+        }
+    }
+
+    fn live(&self) -> Option<Arc<crate::display_session::Ready>> {
+        let state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        state.attached.iter().find_map(Weak::upgrade)
+    }
+
     /// Whether only guests are left, whose player is away.
     pub(super) fn wait_for_their_player(&self) -> bool {
         let live = {
@@ -503,9 +522,104 @@ impl CursorPolicyTracker {
     }
 }
 
+/// Notices a game window whose capture gets no new pictures of it.
+#[derive(Default)]
+pub(super) struct StillWindow {
+    window: String,
+    pictures: u32,
+    told: Option<Instant>,
+}
+impl StillWindow {
+    /// A window Windows doesn't draw where it is gives a picture or two.
+    const MOVED: u32 = 30;
+    const NEVER_MOVED_FOR: Duration = Duration::from_secs(2);
+    /// One that did move may only be loading.
+    const STOPPED_FOR: Duration = Duration::from_secs(10);
+
+    /// Another window than before starts anew.
+    fn follow(&mut self, window: &str) {
+        if self.window != window {
+            *self = Self {
+                window: window.to_owned(),
+                ..Default::default()
+            };
+        }
+    }
+
+    /// A picture of `window` came.
+    pub(super) fn picture(&mut self, window: &str) {
+        self.follow(window);
+        self.pictures = self.pictures.saturating_add(1);
+    }
+
+    /// Whether to tell now, once for each time the pictures of `window` stop.
+    pub(super) fn due(&mut self, window: &str, last_frame: Instant, now: Instant) -> bool {
+        self.follow(window);
+        let wait = if self.pictures < Self::MOVED {
+            Self::NEVER_MOVED_FOR
+        } else {
+            Self::STOPPED_FOR
+        };
+        now.saturating_duration_since(last_frame) >= wait
+            && self.told.replace(last_frame) != Some(last_frame)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_still_window_is_told_once_and_a_loading_game_later() {
+        let at = |ms| Duration::from_millis(ms);
+        let (start, mut still) = (Instant::now(), StillWindow::default());
+        still.picture("launcher");
+        assert!(!still.due("launcher", start, start + at(1999)));
+        assert!(still.due("launcher", start, start + at(2000)));
+        assert!(
+            !still.due("launcher", start, start + at(9000)),
+            "told already"
+        );
+        // It moves now, then loads for a while.
+        (0..StillWindow::MOVED).for_each(|_| still.picture("launcher"));
+        let last = start + at(20_000);
+        assert!(!still.due("launcher", last, last + at(9999)));
+        assert!(still.due("launcher", last, last + at(10_000)));
+        assert!(!still.due("launcher", last, last + at(11_000)));
+        // What the launcher gave says nothing about the game's window, which may give nothing.
+        assert!(still.due("game", last, last + at(12_000)));
+        assert!(!still.due("game", last, last + at(13_000)));
+    }
+
+    #[test]
+    fn a_still_window_is_told_to_whoever_names_the_streams_window() {
+        const WINDOW: &str = r"window:5/9@\\.\DISPLAY1";
+        let fixture = crate::state::test_support::Fixture::new();
+        let (told, heard) = std::sync::mpsc::channel();
+        let window = crate::display_session::Ready::window(
+            &fixture.host,
+            &Default::default(),
+            &Config::default(),
+            WINDOW.into(),
+            Box::new(move |still, pictures| {
+                let _ = told.send((still, pictures));
+                Ok(WINDOW.into())
+            }),
+            Default::default(),
+        )
+        .unwrap();
+        let targets = Targets::new(&window.display);
+        let hear = || heard.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(hear(), (false, 0));
+        targets.picture();
+        targets.still();
+        let since = Instant::now();
+        while hear() != (true, 1) {
+            assert!(since.elapsed() < Duration::from_secs(10), "never told");
+        }
+        // Once.
+        assert_eq!(hear(), (false, 1));
+    }
 
     #[cfg(target_os = "macos")]
     #[test]

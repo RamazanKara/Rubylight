@@ -40,7 +40,7 @@ pub struct HostInvites {
 }
 
 impl HostInvites {
-    fn locked(&self) -> MutexGuard<'_, Invites> {
+    pub(crate) fn locked(&self) -> MutexGuard<'_, Invites> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -323,7 +323,7 @@ pub fn remove(h: &Shared, uuid: &str) -> Result<bool> {
 }
 
 /// The live invite whose PIN `auth` (`otpauth`, hex) answers with `salt`: its id and PIN.
-pub(crate) fn matching(h: &Shared, auth: &str, salt: &str) -> Option<(u32, String)> {
+pub fn matching(h: &Shared, auth: &str, salt: &str) -> Option<(u32, String)> {
     let auth = hex::decode(auth).ok()?;
     let invites = h.invites.locked();
     invites

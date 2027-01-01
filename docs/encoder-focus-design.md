@@ -528,7 +528,7 @@ Steps:
 
 Test commands:
 
-- `cargo test --manifest-path C:\src\rubylight-android\protocol\Cargo.toml -p nightjar-core native`
+- `cargo test --manifest-path C:\src\rubylight-android\protocol\Cargo.toml -p nightjar-core -p nightjar-engine native`
 - `cargo test --manifest-path C:\src\rubylight-android\protocol\Cargo.toml -p nightjar-android native_api`
 - `cargo test --manifest-path C:\src\rubylight-android\protocol\Cargo.toml -p nightjar-desktop stream_settings`
 - `.\gradlew.bat :app:testDebugUnitTest --tests "com.limelight.nativeapi.*" --tests "com.limelight.console.StreamSettingsControllerTest" --tests "com.limelight.preferences.SettingsKeysTest"`

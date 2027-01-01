@@ -102,7 +102,7 @@ export const settings: Setting[] = [
   {
     key: 'notify_pre_releases',
     label: 'Beta releases',
-    description: 'Offers the daily beta releases too, for experienced players. New features and fixes arrive early, with a rough edge now and then.',
+    description: 'Offers beta releases too, for experienced players. New features and fixes arrive early, with a rough edge now and then.',
     category: 'general',
     group: 'Updates',
     control: { kind: 'toggle' },
@@ -267,6 +267,17 @@ export const settings: Setting[] = [
     default: false,
     inactiveHint: 'Turn USB devices on to use this setting.',
     visibleWhen: (values) => on(values, 'usb_forwarding', false),
+  },
+  {
+    key: 'native_connection',
+    label: "Nightjar's own connection",
+    description: 'Let Nightjar receive changes while the PC page is open. Leave this off if your network blocks the additional UDP port.',
+    category: 'network',
+    group: 'Ports and addresses',
+    control: { kind: 'toggle' },
+    default: false,
+    restart: true,
+    pending: true,
   },
   {
     key: 'port',

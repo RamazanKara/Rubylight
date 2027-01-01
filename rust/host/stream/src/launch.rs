@@ -2,9 +2,7 @@
 //! and the order of a launch.
 
 #[cfg(any(test, feature = "test-support"))]
-use crate::nvhttp::test_support::ensure_streaming_session as ensure_windows_streaming_session;
-#[cfg(test)]
-use crate::nvhttp::{Args, start};
+use self::test_support::ensure_streaming_session as ensure_windows_streaming_session;
 use crate::{
     device_access::{
         CLIENT_DISABLED, CLIENT_NOT_PAIRED, CLIENT_NOT_PERMITTED, VIEW, authenticated,
@@ -25,8 +23,6 @@ use butterpollo_session::{
 };
 #[cfg(not(any(test, feature = "test-support")))]
 use butterpollo_win_io::process::ensure_streaming_session as ensure_windows_streaming_session;
-#[cfg(test)]
-use serde_json::json;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -72,8 +68,8 @@ pub struct LaunchRequest {
     pub rate_change: butterpollo_media_policy::extensions::LaunchSwitch,
 }
 pub mod bitrate;
-pub(crate) mod negotiate;
-pub(crate) mod steps;
+pub mod negotiate;
+pub mod steps;
 use std::ops::ControlFlow;
 use steps::*;
 pub use steps::{
@@ -516,7 +512,7 @@ pub fn start_stream<P: DeviceProtocol>(
 /// standard codecs took 0.6–1.3 s to publish on test PCs; five seconds also
 /// cover a driver still starting with Windows. A probe stuck longer keeps
 /// each request for no more than that, where 2.2.1 waited ten seconds.
-pub(crate) const STARTUP_CODEC_WAIT: Duration = Duration::from_secs(5);
+pub const STARTUP_CODEC_WAIT: Duration = Duration::from_secs(5);
 /// A refusal the transport should report as such, distinct from a preparation error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaunchRefusal {
@@ -550,7 +546,7 @@ impl std::fmt::Display for LaunchRefusal {
     }
 }
 impl std::error::Error for LaunchRefusal {}
-pub(crate) fn remote_game(h: &Shared) -> Option<butterpollo_session::remote::Game> {
+pub fn remote_game(h: &Shared) -> Option<butterpollo_session::remote::Game> {
     let (id, name, owner, generation, desktop) =
         h.current_app.lock().unwrap().as_ref().map(|app| {
             (
@@ -588,7 +584,7 @@ pub(crate) fn remote_game(h: &Shared) -> Option<butterpollo_session::remote::Gam
 }
 /// Whether `requested` names the running game, also by an id its app had before: a device can have
 /// an older app list, and joining a game asks its owner whatever the device calls it.
-pub(crate) fn names_game(
+pub fn names_game(
     h: &Shared,
     requested: u32,
     game: Option<&butterpollo_session::remote::Game>,
@@ -660,7 +656,7 @@ pub fn keep_background_sound_off_the_pc(launch: &mut Launch) {
 }
 
 /// A launch's turn: nobody else starts, resumes or quits until it drops.
-pub(crate) struct Turn<'a> {
+pub struct Turn<'a> {
     // Drops first: whoever stops launches looks for a name while the lock is held.
     pub(crate) _started: crate::session_control::LaunchStarted<'a>,
     pub(crate) _transition: std::sync::MutexGuard<'a, ()>,
@@ -678,7 +674,7 @@ pub(crate) struct Turn<'a> {
     clippy::too_many_arguments,
     reason = "the launch's parts, as both transports parse them"
 )]
-pub(crate) fn launch_back_half(
+pub fn launch_back_half(
     h: &Shared,
     args: &LaunchRequest,
     launch: Launch,
@@ -1568,12 +1564,16 @@ fn client_launch_refusal(entry: Option<(bool, bool)>) -> Option<LaunchRefusal> {
 /// A failed app lookup keeps its own typed status. An unknown app is refused by its producers
 /// as `LaunchRefusal::ApplicationNotFound`; statuses are never guessed from message
 /// text, so a failure that merely says the same words keeps the status it arrived with.
-pub(crate) fn launch_app_error(error: anyhow::Error) -> anyhow::Error {
+pub fn launch_app_error(error: anyhow::Error) -> anyhow::Error {
     error
 }
 
 #[cfg(test)]
+mod app_tests;
+#[cfg(test)]
 mod coop_tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1849,41 +1849,6 @@ mod tests {
             remote::Owner::None,
             false
         ));
-
-        // End-to-end check: an invited client without LAUNCH_APPS sending `/launch` when the
-        // requested app is not running starts no app, and is told that it can only join: never
-        // which permission to turn on in the console of a friend's PC.
-        let f = crate::state::test_support::Fixture::new();
-        let _ = f.client(
-            butterpollo_session::state::LIST_APPS | butterpollo_session::state::VIEW_STREAMS,
-        );
-        {
-            let mut paired = f.host.paired.write().unwrap();
-            paired.clients[0].extra.insert(
-                butterpollo_session::invites::MARKER.into(),
-                json!({"until": u64::MAX, "permission": "view"}),
-            );
-            assert!(crate::invites::invited_live(&paired.clients[0]));
-        }
-        let app_id = f.host.apps.read().unwrap()[0].id();
-        let mut args = Args::new();
-        args.insert("appid".into(), app_id.to_string());
-        args.insert("rikey".into(), "00112233445566778899aabbccddeeff".into());
-        args.insert("rikeyid".into(), "1".into());
-        let response = start(f.host.clone(), f.connection(true), args, false);
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
-        let body = runtime
-            .block_on(axum::body::to_bytes(response.into_body(), 64 * 1024))
-            .unwrap();
-        let xml_body = String::from_utf8_lossy(&body);
-        assert!(
-            xml_body.contains("status_code=\"409\"")
-                && xml_body.contains(butterpollo_session::multiclient::INVITED_JOINS_ONLY),
-            "expected the invited device's refusal, got: {xml_body}"
-        );
-        assert!(f.host.current_app.lock().unwrap().is_none());
     }
 
     #[test]

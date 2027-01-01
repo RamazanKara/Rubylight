@@ -7,6 +7,7 @@ package com.limelight.preferences;
 public class SettingsCatalogGen {
     SettingsCatalogGen() {}
 
+    public static final String CONNECTION_MODE_PREF_STRING = "connection_mode";
     static final String LEGACY_RES_FPS_PREF_STRING = "list_resolution_fps";
     static final String LEGACY_ENABLE_51_SURROUND_PREF_STRING = "checkbox_51_surround";
     static final String RESOLUTION_PREF_STRING = "list_resolution";

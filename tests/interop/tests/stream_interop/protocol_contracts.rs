@@ -6,6 +6,7 @@
 use crate::common::{LOADED, device, stream, stream_asking, stream_configured};
 use anyhow::Result;
 use butterpollo_crypto::aead_media::MediaSuite;
+use butterpollo_gamestream::reconnect_harness::{Harness, until};
 use butterpollo_input_policy::input::Input;
 use butterpollo_media_policy::{
     audio_passthrough::pcm_s24le_into,
@@ -17,7 +18,6 @@ use butterpollo_media_policy::{
 use butterpollo_session::direct_input::{
     DirectInputKeys, DirectInputTable, ReliableInput, seal_into,
 };
-use butterpollo_stream::stream::reconnect_harness::{Harness, until};
 use nightjar_core::{
     audio::{AudioConfig, AudioEncryption, AudioOutput, AudioReceiver},
     control::{ClientMessage, ControlEvent, FrameFecStatus},
@@ -43,6 +43,7 @@ use std::time::{Duration, Instant};
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn gf16_and_0x5502_0x5539_feedback_drive_host_controllers_over_live_enet() -> Result<()> {
     let h = Harness::configured(10_000, 1, "").await?;
+    h.h.offers_gf16.store(true, Ordering::Release);
     let client = device(&h, u32::MAX, &[])?;
     let (_launch, session, stream, recorder) = stream_configured(
         &h,

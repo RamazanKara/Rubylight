@@ -125,7 +125,7 @@ async fn gamestream_pake_routes() {
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(data.to_string()))
             .unwrap();
-        router(f.host.clone(), true)
+        router(f.gamestream.clone(), true)
             .layer(Extension(f.connection(true)))
             .oneshot(request)
     };

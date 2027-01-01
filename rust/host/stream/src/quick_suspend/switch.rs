@@ -249,7 +249,7 @@ impl<'a> Switch<'a> {
         Self::park(h, &generation, by)
     }
 
-    fn park(h: &'a Host, generation: &str, by: String) -> Option<Self> {
+    pub fn park(h: &'a Host, generation: &str, by: String) -> Option<Self> {
         let mut slot = h.quick_suspend.lock();
         if slot.as_ref().is_some_and(|s| !s.complete) {
             return None;
@@ -576,5 +576,7 @@ pub(crate) fn close(h: &Host, why: AppStop<'_>) {
     h.end_app(Some(parked.app), why);
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 #[cfg(test)]
 mod tests;

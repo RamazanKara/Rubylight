@@ -512,7 +512,9 @@ name = "butterpollo"
 version = "8.3.1"
 dependencies = [
  "anyhow",
+ "butterpollo-gamestream",
  "butterpollo-media-policy",
+ "butterpollo-native",
  "butterpollo-session",
  "butterpollo-stream",
  "butterpollo-web",
@@ -568,6 +570,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "butterpollo-gamestream"
+version = "8.3.1"
+dependencies = [
+ "anyhow",
+ "axum",
+ "butterpollo-config",
+ "butterpollo-crypto",
+ "butterpollo-input-policy",
+ "butterpollo-media-policy",
+ "butterpollo-session",
+ "butterpollo-stream",
+ "butterpollo-win-display",
+ "butterpollo-win-io",
+ "hex",
+ "proptest",
+ "rand 0.8.8",
+ "reqwest",
+ "rubylight-native-api",
+ "rubylight-protocol",
+ "rubylight-traverse",
+ "rusty_enet",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "tracing",
+ "url",
+ "uuid",
+ "xmltree",
+]
+
+[[package]]
 name = "butterpollo-host-tests"
 version = "0.0.0"
 dependencies = [
@@ -575,6 +609,7 @@ dependencies = [
  "axum",
  "butterpollo-config",
  "butterpollo-crypto",
+ "butterpollo-gamestream",
  "butterpollo-input-policy",
  "butterpollo-media-policy",
  "butterpollo-session",
@@ -647,6 +682,28 @@ dependencies = [
  "tempfile",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "butterpollo-native"
+version = "8.3.1"
+dependencies = [
+ "anyhow",
+ "axum",
+ "butterpollo-crypto",
+ "butterpollo-session",
+ "butterpollo-stream",
+ "butterpollo-web",
+ "hex",
+ "rand 0.8.8",
+ "rubylight-native",
+ "rubylight-protocol",
+ "rustls-pemfile",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tower",
 ]
 
 [[package]]
@@ -2606,10 +2663,24 @@ dependencies = [
 name = "nightjar-core"
 version = "0.1.0"
 dependencies = [
- "aes",
- "aes-gcm",
- "cbc",
  "if-addrs",
+ "nightjar-engine",
+ "nightjar-gamestream",
+ "nightjar-policy",
+ "ring",
+ "rubylight-native-api",
+ "rubylight-protocol",
+ "rubylight-traverse",
+ "rubylight-wire",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "nightjar-engine"
+version = "0.1.0"
+dependencies = [
+ "aes",
  "libc",
  "nightjar-policy",
  "rand_core 0.6.4",
@@ -2621,7 +2692,6 @@ dependencies = [
  "rubylight-traverse",
  "rubylight-wire",
  "rustls",
- "rusty_enet",
  "serde",
  "serde_json",
  "socket2",
@@ -2629,6 +2699,28 @@ dependencies = [
  "windows-sys 0.61.2",
  "zbus",
  "zeroize",
+]
+
+[[package]]
+name = "nightjar-gamestream"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "aes-gcm",
+ "cbc",
+ "libc",
+ "nightjar-engine",
+ "nightjar-policy",
+ "rand_core 0.6.4",
+ "ring",
+ "rubylight-native-api",
+ "rubylight-protocol",
+ "rubylight-traverse",
+ "rubylight-wire",
+ "rusty_enet",
+ "serde_json",
+ "socket2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3321,6 +3413,7 @@ version = "0.11.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e750cca55fe4f0439a15d0bb529da9651e79993e8e72c61a899a36d462befbe"
 dependencies = [
+ "aws-lc-rs",
  "bytes",
  "getrandom 0.4.3",
  "lru-slab",
@@ -3718,6 +3811,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "butterpollo-crypto",
+ "butterpollo-gamestream",
  "butterpollo-input-policy",
  "butterpollo-media-policy",
  "butterpollo-session",
@@ -4013,6 +4107,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rubylight-native"
+version = "0.1.0"
+dependencies = [
+ "quinn",
+ "rubylight-protocol",
+ "rustls",
+ "serde",
+ "tokio",
+ "x509-parser",
+]
+
+[[package]]
 name = "rubylight-native-api"
 version = "1.1.0"
 dependencies = [
@@ -4133,6 +4239,7 @@ version = "0.23.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4ac0e747c10d93d873fd4c50b26ef47ad92d1bfb48f6922003bb514070f6e88c"
 dependencies = [
+ "aws-lc-rs",
  "once_cell",
  "ring",
  "rustls-pki-types",
@@ -4178,6 +4285,7 @@ version = "0.103.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a0760a887c14823fca5a1c970b01d47c328c696c0c64829d1df50e8f853fd5"
 dependencies = [
+ "aws-lc-rs",
  "ring",
  "rustls-pki-types",
  "untrusted 0.9.0",

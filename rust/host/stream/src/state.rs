@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result};
 use butterpollo_config::config::Config;
-use butterpollo_crypto::{crypto::Identity, pairing::Pairings};
+use butterpollo_crypto::crypto::Identity;
 use butterpollo_session::{
     session::Warnings,
     state::{App, Credentials, PairedState, ProfileFiles},
@@ -49,7 +49,7 @@ use library_file::{load_library, normalize_library};
 pub(crate) use lifecycle::drop_displays_then_audio;
 pub(crate) use lifecycle::{AppIdentity, app_identity};
 pub use lifecycle::{AppStop, RetainedDisplay, take_retained};
-pub(crate) use packed_probe::packed_modes_allowed;
+pub use packed_probe::packed_modes_allowed;
 #[cfg(test)]
 use packed_probe::{PACKED_SESSION_TRIES, packed_mode_names};
 pub use pairing::{
@@ -126,7 +126,6 @@ pub struct Host {
     pub sessions: Mutex<Sessions>,
     pub controller_sessions: crate::controller_sessions::Pool,
     pub hardware_metrics: Mutex<Option<std::sync::mpsc::SyncSender<crate::telemetry::Request>>>,
-    pub pairings: Mutex<Pairings>,
     /// Active cert-bound SPAKE2 pairing ceremonies (`/access/v1/pake/*`).
     pub pake_sessions: Mutex<crate::pairing::pake::PakeStore>,
     /// Pairing requests waiting for a PIN in the console. A request with an
@@ -138,10 +137,12 @@ pub struct Host {
     pub webrtc_clients_epoch: Arc<tokio::sync::watch::Sender<u64>>,
     /// The media transport of each WebRTC session between its signalling task and its stream.
     pub webrtc_links: crate::webrtc_bridge::WebRtcLinks,
+    /// Set only while the native listener is accepting connections.
+    pub native_listening: std::sync::atomic::AtomicBool,
     /// Shared network/port-mapping state for browser guests.
     pub guest_net: Arc<crate::webrtc_bridge::GuestNetworkState>,
     /// Installed WebRTC web-service implementation (`butterpollo_webrtc::WebRtcRuntime`).
-    pub(crate) webrtc_service: Mutex<Option<Arc<dyn crate::webrtc_bridge::WebRtcWebService>>>,
+    pub webrtc_service: Mutex<Option<Arc<dyn crate::webrtc_bridge::WebRtcWebService>>>,
     /// Paired devices joining another device's game as guests (`multiclient`).
     pub device_guests: crate::multiclient::DeviceGuests,
     /// Invites to play over the internet (`invites`).
@@ -172,6 +173,10 @@ pub struct Host {
     /// Whether that driver makes a display with a second size (`CAP_ADD_PAIR`), for a
     /// foldable's two screens. Probed with the cursor.
     pub vdisplay_second_size: std::sync::atomic::AtomicBool,
+    /// Whether streams are offered error correction in GF(2^16). Only the LG app ever asked for it,
+    /// and its 32-bit chips have no fast path for it: four lost packets made a picture late. So
+    /// only tests switch it on, until its code goes.
+    pub offers_gf16: std::sync::atomic::AtomicBool,
     /// Why the startup check found an enhancement unavailable, per
     /// enhancement, for the console; empty in other builds.
     pub nvidia_enhancement_errors: Mutex<Vec<(&'static str, String)>>,
@@ -215,12 +220,12 @@ pub struct Host {
     /// True once the startup pass has also probed the packed 4:4:4 modes (or left them to a
     /// later probe), so `packed_modes` is what the host knows. Only `/serverinfo`, which
     /// offers the mask to clients, waits for it; a launch needs the standard codecs alone.
-    pub(crate) startup_packed: tokio::sync::watch::Sender<bool>,
+    pub startup_packed: tokio::sync::watch::Sender<bool>,
     pub warnings: Warnings,
     pub current_app: Mutex<Option<crate::process::RunningApp>>,
     pub launch_transition: Mutex<()>,
     /// A legacy Quit retry must notice even a whole launch between two lock attempts.
-    pub(crate) launch_epoch: std::sync::atomic::AtomicU64,
+    pub launch_epoch: std::sync::atomic::AtomicU64,
     /// The launch holding `launch_transition`: its device and what stops its preparation
     /// commands (`Host::stop_launch`). Taken only to read or signal, never across a wait.
     pub(crate) launch_cancel: Mutex<
@@ -289,7 +294,6 @@ pub struct Host {
     pub(crate) monitors_ending: crate::remote_display::Ending,
     pub updates: Mutex<Value>,
     pub metadata: Mutex<Option<(Instant, Value)>>,
-    pub serverinfo_cache: Mutex<crate::nvhttp::ServerInfoCache>,
     /// The `User-Agent` of each paired device's latest `/serverinfo`, by
     /// device UUID, for the console's client warnings. Not saved.
     pub client_agents: Mutex<BTreeMap<String, String>>,
@@ -435,6 +439,12 @@ impl Host {
             self.reconnect_fixture.set(fixture).is_ok(),
             "reconnect_fixture already set on host"
         );
+    }
+
+    /// As while the console sets up Work.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_work_busy_for_test(&self, busy: bool) {
+        self.work_setup.set_busy_for_test(busy);
     }
 
     /// Asks the installed virtual display driver again what it can do.

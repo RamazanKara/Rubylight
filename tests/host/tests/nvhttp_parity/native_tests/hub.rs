@@ -8,7 +8,7 @@ use rubylight_native_api::hub::{
     HEADER_CURRENT_REVISION, HubSnapshot, ProfileDeleteResult, ProfileScope, SyncProfile,
 };
 
-async fn send_with_headers(
+pub(super) async fn send_with_headers(
     f: &Fixture,
     connection: &Connection,
     method: &str,
@@ -16,13 +16,30 @@ async fn send_with_headers(
     headers: &[(&str, &str)],
     body: Vec<u8>,
 ) -> Reply {
-    let mut request = Request::builder()
-        .method(method)
-        .uri(format!("{PREFIX}{path}"));
+    send_target(
+        f,
+        connection,
+        method,
+        &format!("{PREFIX}{path}"),
+        headers,
+        body,
+    )
+    .await
+}
+
+pub(super) async fn send_target(
+    f: &Fixture,
+    connection: &Connection,
+    method: &str,
+    target: &str,
+    headers: &[(&str, &str)],
+    body: Vec<u8>,
+) -> Reply {
+    let mut request = Request::builder().method(method).uri(target);
     for (k, v) in headers {
         request = request.header(*k, *v);
     }
-    let response = nvhttp::router_with(f.host.clone(), true, Some(native_api::router()))
+    let response = nvhttp::router_with(f.gamestream.clone(), true, Some(native_api::router()))
         .layer(Extension(connection.clone()))
         .layer(Extension(butterpollo_stream::tls::ConnectionEnd::default()))
         .oneshot(request.body(Body::from(body)).unwrap())
@@ -36,7 +53,7 @@ async fn send_with_headers(
     }
 }
 
-fn png_bytes(w: u32, h: u32) -> Vec<u8> {
+pub(super) fn png_bytes(w: u32, h: u32) -> Vec<u8> {
     let mut png = vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
     png.extend_from_slice(&13u32.to_be_bytes());
     png.extend_from_slice(b"IHDR");
@@ -46,7 +63,7 @@ fn png_bytes(w: u32, h: u32) -> Vec<u8> {
     png
 }
 
-fn add_device(f: &Fixture, uuid: &str, perm: u32, host_control: bool) -> Connection {
+pub(super) fn add_device(f: &Fixture, uuid: &str, perm: u32, host_control: bool) -> Connection {
     let identity = unused_test_identity(&f.host);
     let mut client = Client {
         name: format!("Device {uuid}"),

@@ -1,0 +1,284 @@
+# Every number the native protocol has on the wire, by what it counts. A number is given once: one
+# that is no longer used stays here as `7 retired: what it was`, and nothing else gets it.
+#
+# First the fixed number space (module or module/field) in `client/protocol/core/src/native`, then what they are, then a line
+# for each. `every_number_is_in_the_list_and_given_once` in `native.rs` compares it with the code.
+# Limits and sizes are not in it. Control messages inside a record keep their numbers of
+# `client/protocol/core/src/ids.rs`.
+
+native versions of the protocol, in both hellos
+1 VERSION
+
+sort bits of a QUIC packet's first byte
+0x40 QUIC_FIXED
+0x80 QUIC_LONG
+
+datagram/magic first byte of our datagrams
+0xA8 MAGIC
+
+stream/version versions of a stream
+1 VERSION
+
+stream/type types of a stream
+1 URGENT
+2 TEXT
+3 STATE
+4 REQUEST
+5 USB
+6 FILE
+
+stream::close close codes of a stream and of the connection
+0 DONE
+1 FORMAT
+2 LIMIT
+3 UNKNOWN_STREAM
+4 NOT_ALLOWED
+5 CANCELLED
+6 REVOKED
+7 MOVED
+8 TIME
+9 AGAIN
+10 INPUT_STALLED
+11 USE_FILE
+12 RANGE
+
+stream::method methods of a request
+1 IDENTIFY
+2 PAIR_START
+3 PAIR_FINISH
+4 PAIR_APPROVAL
+16 LAUNCH
+17 RESUME
+18 PLAN
+19 END
+20 OPERATION
+21 SUBSCRIBE
+22 UNSUBSCRIBE
+23 TEST
+256 ROUTE
+
+hello::role what a device comes for
+1 PLAY
+2 GUEST
+3 MONITOR
+4 BACKGROUND
+5 INPUT
+6 MICROPHONE
+7 SPEAKERS
+8 WORK
+
+hello::cipher ciphers, bits
+1 AES_128_GCM
+2 CHACHA20_POLY1305
+
+hello flags of Nightjar's hello, bits
+1 WINDOWS
+
+hello::samples samples a decoder takes, bits
+1 BITS_10
+2 YUV444
+4 PACKED444
+
+hello::feature features beyond version 1, in both hellos: none yet
+
+hello::tag tagged fields of both hellos: none yet
+
+record/action the bit of an action in a record's type
+0x8000 ACTION
+
+record::kind types of a record
+1 CLIENT_HELLO
+2 HOST_HELLO
+3 BULK_HELLO
+4 REFUSED
+16 TRACK_READY
+17 TRACK_CHANGED
+18 TRACK_ENDED
+19 FOCUS_LOST
+32 CURSOR_SHAPE
+33 CLIPBOARD_OFFER
+34 CHANGED
+35 SUBSCRIPTION_ENDED
+36 BATTERY
+48 LONG_EDGE
+64 MESSAGE
+80 USB_DATA
+0x8001 CANCEL
+0x8002 STOP
+0x8003 REVOKE
+0x8004 MOTOR_ZERO
+0x8005 TRACK_PAUSE
+0x8040 MESSAGE_ACTION
+
+record::reason reasons
+0 OTHER
+1 UNKNOWN
+2 NO_RIGHT
+3 GONE
+4 ASKED
+5 ENCODER
+6 SIZE
+7 CODEC
+8 COLOUR
+9 SOURCE
+10 MOVED
+11 LOCKED
+12 RESUMED
+
+record::target what stop and revoke name
+1 DEVICE
+2 ATTACHMENT
+3 TRACK
+4 TEST
+5 USB
+
+record::Cursor cursor shapes
+0 Hidden
+1 Default
+2 Image
+
+record::clipboard formats of a clipboard offer, bits
+1 TEXT
+2 IMAGE
+4 FILES
+
+record/clipboard flags of a clipboard offer, bits
+1 FETCH
+
+record::resource what changed, and what is subscribed to
+1 SESSION
+2 GUESTS
+3 ACCESS
+4 DISPLAYS
+5 CLIPBOARD
+6 AUDIO
+7 HOST
+
+datagram::kind kinds of a datagram's part
+1 PICTURE
+2 PARITY
+3 SOUND
+4 MICROPHONE
+5 INPUT
+6 FEEDBACK
+7 CLOCK
+8 BESIDE
+9 HAPTICS
+10 PATH
+11 TEST
+12 KEEP_AWAKE
+
+datagram/clock flags of a clock part, bits
+1 CLOCK_ANSWER
+
+datagram::item what goes beside a picture
+1 CURSOR
+2 WARP_TAGS
+3 WARP_META
+4 WARP_MASK
+5 MOTION
+
+datagram::haptic what a haptics part has
+1 LEVELS
+2 SAMPLES
+3 REPORT
+
+datagram::Step steps of a move to another address
+1 Probe
+2 Challenge
+3 Confirm
+4 Moved
+
+datagram::Class what a client's socket is for
+0 Rest
+1 Pictures
+
+picture/shard flags of a shard's part, bits
+1 RECORD_START
+2 COARSE
+4 KEYFRAME
+
+picture/version versions of a picture's head
+1 HEAD_VERSION
+
+picture/head flags of a picture's head, bits
+1 HEAD_DESCRIBED
+
+picture/description flags of a description, bits
+1 FULL_RANGE
+2 HDR_VALUES
+
+picture::PictureKind kinds of a picture
+0 Follows
+1 Keyframe
+2 Recovery
+
+picture::codec codecs
+1 H264
+2 HEVC
+3 AV1
+4 PYROWAVE
+
+picture::chroma chroma formats
+1 YUV420
+2 YUV444
+3 PACKED444
+
+feedback flags of feedback, bits
+1 SKIPPED
+
+feedback::Need what a track needs
+0 Nothing
+1 Keyframe
+2 After
+
+input/device devices of the log, one more for each controller after the first
+0x01 CONTROLLERS
+0x02 KEYBOARD
+3 MOUSE
+0x04 PEN
+0x05 TOUCH
+0x06 TOUCHPAD
+0x10 CONTROLLER
+
+input::event kinds of an event
+0 NOTHING
+1 KEY
+2 TEXT
+3 BUTTON
+4 WHEEL
+5 FOCUS
+6 CONTACT
+7 PEN
+8 TOUCHPAD
+9 ARRIVAL
+10 LEFT
+11 PAD
+12 MOTION
+13 HELD_KEYS
+14 POINTER
+15 MOVE
+16 CONTROLLERS
+17 ATTRIBUTES
+18 RESUME
+19 RESET
+
+input::action actions of a finger or a pen
+0 HOVER
+1 DOWN
+2 UP
+3 MOVE
+4 CANCEL
+5 BUTTON
+6 LEAVE
+7 CANCEL_ALL
+
+input/button flags of a key, button or click, bits
+1 DOWN
+2 PLACED
+
+input/held flags of held keys, bits
+1 MORE
+
+input/contact a slot without a finger
+0xFF NO_CONTACT

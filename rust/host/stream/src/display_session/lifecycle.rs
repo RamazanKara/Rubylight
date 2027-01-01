@@ -210,6 +210,9 @@ pub struct Ready {
     /// One game window's stream (`Ready::window`): never kept for a
     /// reconnect, whose launch prepares and checks the window again.
     game_window: bool,
+    /// Its capture got no new picture of that window for a while.
+    still: Arc<AtomicBool>,
+    pictures: Arc<AtomicU64>,
     /// Whether this `Ready` owns an active slot on its bound [`MonitorOverride`]
     /// (`is_owner = true` for primary/shared owners, `false` for joined non-owners/guests).
     override_membership: Mutex<OverrideMembership>,
@@ -224,6 +227,10 @@ pub struct Ready {
     retained: Option<Arc<Retained>>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
+
+/// Names the window of [`Ready::window`]. It hears whether the capture got no new picture of it for
+/// a while ([`Ready::still`]), and how many it got so far.
+pub type FollowWindow = Box<dyn FnMut(bool, u64) -> Result<String> + Send>;
 
 impl Ready {
     pub fn prepare((prepared, limiter): (Prepared, limiter::Lease)) -> Result<StreamPreparation> {
@@ -379,6 +386,8 @@ impl Ready {
             joined,
             launch_monitor,
             game_window: false,
+            still: Default::default(),
+            pictures: Default::default(),
             override_membership,
             framegen: Mutex::new(framegen),
             mode_report,
@@ -397,13 +406,14 @@ impl Ready {
     }
 
     /// A stream of one game window, a Nucleus Co-op player's: no display is
-    /// prepared, changed or kept, and no frame limit is set.
+    /// prepared, changed or kept, and no frame limit is set. `follow` names
+    /// the window.
     pub fn window(
         h: &Shared,
         stream: &Negotiated,
         config: &Config,
         first: String,
-        follow: Box<dyn FnMut() -> Result<String> + Send>,
+        follow: FollowWindow,
         warnings: Arc<Warnings>,
     ) -> Result<StreamPreparation> {
         Self::game_target(h, stream, config, first, Some(follow), warnings)
@@ -416,7 +426,7 @@ impl Ready {
         stream: &Negotiated,
         config: &Config,
         first: String,
-        follow: Option<Box<dyn FnMut() -> Result<String> + Send>>,
+        follow: Option<FollowWindow>,
         warnings: Arc<Warnings>,
     ) -> Result<StreamPreparation> {
         let mut framegen =
@@ -439,14 +449,18 @@ impl Ready {
             mode_report.clone(),
         );
         let stop = Arc::new(AtomicBool::new(false));
+        let still = Arc::new(AtomicBool::new(false));
+        let pictures = Arc::new(AtomicU64::new(0));
         let worker = follow.map(|mut follow| std::thread::Builder::new()
             .name("game-window".into())
             .spawn({
                 let (target, stop) = (target.clone(), stop.clone());
+                let (still, pictures) = (still.clone(), pictures.clone());
                 move || {
                     let mut last = first;
                     while !stop.load(Ordering::Acquire) {
-                        match follow() {
+                        let still = still.swap(false, Ordering::AcqRel);
+                        match follow(still, pictures.load(Ordering::Acquire)) {
                             Ok(next) => {
                                 if next != last {
                                     tracing::info!(from = %last, to = %next, "the stream's game window was replaced");
@@ -493,6 +507,8 @@ impl Ready {
             joined: false,
             launch_monitor: Default::default(),
             game_window: true,
+            still,
+            pictures,
             override_membership,
             framegen: Mutex::new(framegen),
             mode_report,
@@ -544,6 +560,8 @@ impl Ready {
                 });
                 #[cfg(not(windows))]
                 let renewed = true;
+                #[cfg(target_os = "macos")]
+                prepared.take_other_displays();
                 let warm = renewed.then(|| prepared.try_warm_resume()).flatten();
                 resume_or_fallback(
                     warm,
@@ -561,6 +579,9 @@ impl Ready {
                         #[cfg(not(windows))]
                         let fed = prepared.display.as_mut().map_or(Ok(false), Guard::resume);
                         prepared.finish_feed_with(fed, false)?;
+                        // The display may have come back only now.
+                        #[cfg(target_os = "macos")]
+                        prepared.take_other_displays();
                         if prepared._arrangement.is_some() {
                             prepared.lay_out_again()?;
                             if let Some(display) = &prepared.display {
@@ -672,13 +693,15 @@ impl Ready {
         *self.framegen.lock().unwrap() = framegen;
         self.framegen_rate
             .store(stream.fps_millihz(), Ordering::Release);
-        prepared.machine.hold_layout_while_paused = holds_layout_while_paused(
-            config,
-            prepared
-                ._arrangement
-                .as_ref()
-                .is_some_and(display_arrangement::Lease::exclusive),
-        );
+        let exclusive = prepared
+            ._arrangement
+            .as_ref()
+            .is_some_and(display_arrangement::Lease::exclusive);
+        prepared.machine.hold_layout_while_paused = holds_layout_while_paused(config, exclusive);
+        #[cfg(target_os = "macos")]
+        {
+            prepared.pause = super::pause::Pause::new(config, exclusive);
+        }
         let applies = prepared.mode.3 && !prepared.joined;
         let Some(profile) = resumed_profile(
             applies,
@@ -888,6 +911,16 @@ impl Ready {
                 .map(|(key, value)| (key.clone(), value.clone())),
         );
         std::borrow::Cow::Owned(config)
+    }
+
+    /// The capture of its game window got no new picture for a while.
+    pub fn still(&self) {
+        self.still.store(true, Ordering::Release);
+    }
+
+    /// The capture of its game window got a new picture.
+    pub fn picture(&self) {
+        self.pictures.fetch_add(1, Ordering::AcqRel);
     }
 
     pub fn capture_target(&self) -> (String, u64) {

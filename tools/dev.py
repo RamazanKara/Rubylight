@@ -101,7 +101,7 @@ WORKSTATION_INPUTS = (
     'rust/core/session/src/workstation.rs', 'rust/core/session/src/workstation/',
     'rust/core/media-policy/src/workstation.rs', 'rust/core/media-policy/src/workstation/',
     'rust/host/stream/src/workstation.rs', 'rust/host/stream/src/workstation/',
-    'rust/host/stream/src/runtime.rs', 'rust/host/stream/src/nvhttp/launch.rs',
+    'rust/host/stream/src/runtime.rs', 'rust/host/gamestream/src/nvhttp/launch.rs',
     'rust/host/stream/src/launch.rs', 'rust/host/stream/src/launch/',
     'rust/core/session/src/nucleus/mode.rs',
     'rust/core/session/src/tray.rs', 'rust/core/session/src/tray/', 'rust/core/src/tray/',
@@ -113,12 +113,12 @@ WORKSTATION_INPUTS = (
     'rust/windows/io/src/ipc/workstation.rs',
     'rust/windows/io/src/audio_route/workstation.rs', 'rust/windows/io/src/audio_route/workstation/',
     'rust/windows/io/src/process/spawn/workstation.rs', 'rust/windows/io/src/process/spawn/workstation/',
-    'client/protocol/client/src/work_audio.rs',
-    'client/protocol/client/src/work_input.rs',
+    'client/protocol/engine/src/work_audio.rs',
+    'client/protocol/engine/src/work_input.rs',
     'client/protocol/client/src/work_video.rs',
-    'client/protocol/client/src/work_files.rs',
-    'client/protocol/client/src/work_clipboard.rs',
-    'client/protocol/client/src/work_connection.rs',
+    'client/protocol/engine/src/work_files.rs',
+    'client/protocol/engine/src/work_clipboard.rs',
+    'client/protocol/engine/src/work_connection.rs',
     'client/protocol/wire/src/work_bind.rs', 'client/protocol/wire/src/work_bind/',
     'client/protocol/wire/src/work_audio.rs',
     'client/protocol/wire/src/work_input.rs',
@@ -127,7 +127,7 @@ WORKSTATION_INPUTS = (
     'client/protocol/wire/src/work_clipboard.rs', 'client/protocol/wire/src/work_clipboard/',
     'client/protocol/native-api/src/workspace.rs', 'client/protocol/native-api/src/workstation_workspaces.rs',
     'client/protocol/policy/src/workstation.rs', 'client/protocol/policy/src/workstation/',
-    'client/protocol/client/src/workspaces.rs', 'client/protocol/client/src/http/native_workstation_workspaces.rs',
+    'client/protocol/client/src/workspaces.rs', 'client/protocol/engine/src/http/native_workstation_workspaces.rs',
 )
 WINDOWS_ONLY_DRIVER_DIRS = (
     'rust/drivers/rubylight-vdisplay',
@@ -657,6 +657,10 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             tools_items = narrowed
     checks = []
     local_tests = local and not fast
+    # Host probes and interop consume Nightjar through the facade. A change to
+    # either of its dependencies must select the same host checks as the facade.
+    affected_clients = dependants(client, client_dirs)
+    host_dirs.update(affected_clients & host_paths)
     if host_dirs:
         affected = dependants(host, host_dirs)
         # Host adapters call into the session crate alongside the
@@ -691,7 +695,7 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
         checks.append(Check('drivers', 'driver', ordered_drivers, skip=skip_reason))
     if client_dirs or client_all:
         # A lock file change checks the default members; a crate changed with it still gets its own check.
-        dirs = dependants(client, client_dirs) | (set(client_default) if client_all else set())
+        dirs = affected_clients | (set(client_default) if client_all else set())
         edited = client_dirs if local_tests and not client_all else ()
         checks.append(crate_check('client-protocol', 'client', client, dirs, edited))
     if interop_hit and not interop_in_host:

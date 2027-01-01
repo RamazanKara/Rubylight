@@ -7,11 +7,11 @@
 
 use anyhow::Result;
 use butterpollo_crypto::aead_media::{MediaSuite, derive_chacha20_session_key};
+use butterpollo_gamestream::reconnect_harness::Harness;
 use butterpollo_media_policy::{
     fec_gf16::Gf16Fec,
     packet::{AudioPacketizer, ControlCiphers, FrameOptions, VideoPacketizer},
 };
-use butterpollo_stream::stream::reconnect_harness::Harness;
 use nightjar_core::{
     audio::{AudioConfig, AudioEncryption, AudioOutput, AudioReceiver},
     control::wire::{Opener as ControlOpener, Sealer as ControlSealer},
@@ -390,7 +390,8 @@ async fn spake2_pairing_over_real_host_https_succeeds_and_rejects_wrong_pin() ->
         info.capabilities
             .has(nightjar_core::http::Feature::PakePairing)
     );
-    assert!(info.capabilities.has(nightjar_core::http::Feature::Gf16Fec));
+    // A host offers the ordinary code only.
+    assert!(!info.capabilities.has(nightjar_core::http::Feature::Gf16Fec));
     assert!(
         info.capabilities
             .has(nightjar_core::http::Feature::HiResPcm)

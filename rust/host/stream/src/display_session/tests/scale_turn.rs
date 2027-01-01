@@ -697,7 +697,7 @@ fn a_window_stream_is_not_kept_for_a_reconnect_and_a_display_stream_is() {
         &stream,
         &config,
         r"window:5/9@\\.\DISPLAY1".into(),
-        Box::new(|| Ok(r"window:5/9@\\.\DISPLAY1".into())),
+        Box::new(|_, _| Ok(r"window:5/9@\\.\DISPLAY1".into())),
         Default::default(),
     )
     .unwrap();
@@ -748,16 +748,15 @@ fn a_rebuilt_display_keeps_the_scale_and_brightness_its_launch_asked_for() {
         f.client(u32::MAX),
         butterpollo_session::session::Role::Stream,
     );
-    let asked = [
-        ("scaleFactor", "150"),
-        ("rlDisplayScale", "200"),
-        ("rlHdrPeakNits", "800"),
-        ("uniqueid", "0123"),
-    ]
-    .map(|(key, value)| (key.to_owned(), value.to_owned()));
-    let mut args = crate::nvhttp::Args::from(asked);
-    args.insert("rikey".into(), "secret".into());
-    launch.options.display = crate::nvhttp::launch::request(&args).display;
+    launch.options.display = butterpollo_session::session::DisplayRequest {
+        render_scale: Some(150),
+        scale: Some(butterpollo_media_policy::display_policy::DisplayScale::parse("200".into())),
+        calibration: butterpollo_media_policy::hdr_calibration::HdrCalibrationVolume::parse_launch(
+            |key| (key == "rlHdrPeakNits").then_some("800"),
+        ),
+        unique_id: Some("0123".into()),
+        ..Default::default()
+    };
     let mut prepared = test_prepared(&f.host);
     prepared.launch_options = lifecycle::display_options(&launch);
     let config = Config::default();

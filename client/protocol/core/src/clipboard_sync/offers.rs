@@ -439,7 +439,7 @@ pub fn content_hash_file_offer(offer: &FileOffer) -> u64 {
 
 // ── Minimal no_std JSON Codec ────────────────────────────────────────────────
 
-fn json_escape(s: &str) -> String {
+pub(crate) fn json_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
         match ch {
@@ -455,14 +455,14 @@ fn json_escape(s: &str) -> String {
     out
 }
 
-struct Parser<'a> {
+pub(crate) struct Parser<'a> {
     src: &'a str,
     pos: usize,
     depth: usize,
 }
 
 impl<'a> Parser<'a> {
-    fn new(src: &'a str) -> Self {
+    pub(crate) fn new(src: &'a str) -> Self {
         Self {
             src,
             pos: 0,
@@ -470,7 +470,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn skip_ws(&mut self) {
+    pub(crate) fn skip_ws(&mut self) {
         while let Some(b) = self.src.as_bytes().get(self.pos) {
             if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
                 self.pos += 1;
@@ -480,11 +480,11 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn peek(&self) -> Option<char> {
+    pub(crate) fn peek(&self) -> Option<char> {
         self.src[self.pos..].chars().next()
     }
 
-    fn expect_char(&mut self, expected: char) -> Option<()> {
+    pub(crate) fn expect_char(&mut self, expected: char) -> Option<()> {
         self.skip_ws();
         let ch = self.peek()?;
         if ch == expected {
@@ -495,7 +495,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_string(&mut self) -> Option<String> {
+    pub(crate) fn parse_string(&mut self) -> Option<String> {
         self.expect_char('"')?;
         let mut out = String::new();
         while self.pos < self.src.len() {
@@ -551,7 +551,7 @@ impl<'a> Parser<'a> {
         None
     }
 
-    fn parse_u64(&mut self) -> Option<u64> {
+    pub(crate) fn parse_u64(&mut self) -> Option<u64> {
         self.skip_ws();
         let start = self.pos;
         while let Some(b) = self.src.as_bytes().get(self.pos) {
@@ -653,7 +653,7 @@ impl<'a> Parser<'a> {
         Some(out)
     }
 
-    fn skip_value(&mut self) -> Option<()> {
+    pub(crate) fn skip_value(&mut self) -> Option<()> {
         self.skip_ws();
         if self.depth >= 16 {
             return None;

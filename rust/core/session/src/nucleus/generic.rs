@@ -32,7 +32,7 @@ pub const MARKER: &str = "// Rubylight one-player handler";
 pub const OWNER: &str = "// Written for ";
 /// Bumped when the template changes; a handler with another version is
 /// rewritten.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 /// Whether a handler's text is one Rubylight wrote.
 pub fn owns(text: &str) -> bool {
@@ -283,6 +283,17 @@ impl Setup {
             "Game.HideTaskbar = false;",
             "// The game runs from its own folder and nothing is written there: no links, copies, DLLs or tools that need administrator rights.",
             "Game.Hook.CustomDllEnabled = false;",
+            // When the game's process is gone, Nucleus 2.4.2 looks for the
+            // game by this title and takes every process with it for the
+            // game (`GenericGameHandler.cs`, twice), which it ends with the
+            // session (`ProcessUtil.KillRemainingProcess`). Left empty, as
+            // it is by default, that is every process of the user without a
+            // titled window: Explorer and all that runs in the background.
+            // With a title alone it would wait for the game's window to have
+            // it (`GlobalWindowMethods.cs`); a dynamic one it doesn't.
+            "// If the game ends early, the co-op helper looks for a window with this title. None has it, so it takes no other program for the game and ends none.",
+            "Game.Hook.ForceFocusWindowName = \"Rubylight: no window has this title\";",
+            "Game.HasDynamicWindowTitle = true;",
         ];
         let way: &[&str] = match self.inject {
             Inject::Runtime => &[

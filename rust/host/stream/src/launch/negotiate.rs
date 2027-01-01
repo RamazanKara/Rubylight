@@ -10,7 +10,7 @@ use std::sync::Arc;
 /// The encoder packs PyroWave records on shard boundaries. Give it the same
 /// tunnel limit as the sender, or those boundaries and their parity are lost.
 /// Resolve the route at PLAY, before locking the session table.
-pub(crate) fn cap_pyrowave_packets(config: &mut Negotiated, peer: std::net::IpAddr) {
+pub fn cap_pyrowave_packets(config: &mut Negotiated, peer: std::net::IpAddr) {
     if config.codec == 3 {
         config.packet_size = crate::video_send::tunnel_capped_packet_size(
             config.packet_size,
@@ -30,7 +30,7 @@ fn ffmpeg_directory(h: &Shared) -> Result<std::path::PathBuf> {
     let _ = h;
     crate::stream::audio_encoder::ffmpeg_directory()
 }
-pub(crate) fn offers_invalidation(
+pub fn offers_invalidation(
     flags: u32,
     backend: &str,
     config: &butterpollo_config::config::Config,
@@ -43,7 +43,7 @@ pub(crate) fn offers_invalidation(
 }
 
 /// Whether the host takes client microphones on this stream.
-pub(crate) fn takes_mic(
+pub fn takes_mic(
     config: &butterpollo_config::config::Config,
     media: &crate::stream::Media,
 ) -> bool {
@@ -63,7 +63,7 @@ fn encryption_refusal(peer: SocketAddr) -> String {
 }
 /// Whether `launch` was already replaced by a newer pending or live session of the same
 /// client and role, so its late RTSP failure must not overwrite the newer launch's state.
-pub(crate) fn is_superseded(h: &Shared, launch: &Launch) -> bool {
+pub fn is_superseded(h: &Shared, launch: &Launch) -> bool {
     let sessions = h.sessions.lock().unwrap();
     !sessions.pending.contains_key(&launch.id)
         && !sessions.active.contains_key(&launch.id)
@@ -80,7 +80,7 @@ pub(crate) fn is_superseded(h: &Shared, launch: &Launch) -> bool {
 
 /// Probe off the async worker. The chosen codec's check is consumed only after
 /// the stream and its extensions pass validation.
-pub(crate) async fn probe_audio(
+pub async fn probe_audio(
     h: &Shared,
     launch: &Launch,
     announcement: impl FnOnce() -> Option<Negotiated>,
@@ -124,7 +124,7 @@ pub(crate) async fn probe_audio(
     .and_then(|probed| probed)
 }
 
-pub(crate) struct Offer {
+pub struct Offer {
     pub config: Config,
     pub flags: u32,
     pub encryption_mode: u32,
@@ -132,7 +132,7 @@ pub(crate) struct Offer {
     pub mic: bool,
 }
 
-pub(crate) fn offer(
+pub fn offer(
     h: &Shared,
     launch: &Launch,
     peer: SocketAddr,
@@ -176,7 +176,7 @@ pub(crate) fn offer(
 }
 
 /// Transport-independent decisions for an otherwise valid stream request.
-pub(crate) enum Refusal {
+pub enum Refusal {
     Encryption,
     Codec,
     #[cfg(windows)]
@@ -186,7 +186,7 @@ pub(crate) enum Refusal {
 
 /// Apply stream policy in admission order. Consult microphone ownership only
 /// after validating the settings, and refresh a claim after a blocking probe.
-pub(crate) async fn check(
+pub async fn check(
     h: &Shared,
     launch: &Launch,
     peer: SocketAddr,
@@ -432,7 +432,7 @@ pub(crate) async fn check(
 
 /// Release the microphone reservation after the last session check. On
 /// cancellation, release the pending preparation off the worker and outside locks.
-pub(crate) async fn start(
+pub async fn start(
     h: &Shared,
     launch: &Launch,
     media: &Arc<crate::stream::Media>,

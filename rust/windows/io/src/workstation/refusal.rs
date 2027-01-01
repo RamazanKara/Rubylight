@@ -57,8 +57,8 @@ fn playback(refusal: PinRefusal) -> RefusalStep {
         Com | Watch | Unknown => RefusalStep::PlaybackWatch,
         Inventory => RefusalStep::PlaybackInventory,
         RenderCandidate | CaptureCandidate => RefusalStep::PlaybackMissing,
-        DefaultOutput | DefaultMicrophone | DefaultContainer => RefusalStep::PlaybackDefault,
-        SharedContainer | SharedEndpoint => RefusalStep::PlaybackShared,
+        DefaultOutput | DefaultMicrophone => RefusalStep::PlaybackDefault,
+        SharedContainer | SharedEndpoint | DefaultContainer => RefusalStep::PlaybackShared,
         Notification | UnstableInventory => RefusalStep::PlaybackChanged,
     }
 }
@@ -103,10 +103,15 @@ mod tests {
             classify(&error, RefusalReason::OwnerControl),
             RefusalReason::OwnerControl.into()
         );
-        let pinned = anyhow::Error::from(PinRefusal::DefaultOutput);
-        assert_eq!(
-            classify(&pinned, RefusalReason::OwnerPlayback),
-            RefusalReason::OwnerPlayback.at(RefusalStep::PlaybackDefault)
-        );
+        // Being the PC's default output is one thing, sharing a device with it another (#332).
+        for (pin, step) in [
+            (PinRefusal::DefaultOutput, RefusalStep::PlaybackDefault),
+            (PinRefusal::DefaultContainer, RefusalStep::PlaybackShared),
+        ] {
+            assert_eq!(
+                classify(&pin.into(), RefusalReason::OwnerPlayback),
+                RefusalReason::OwnerPlayback.at(step)
+            );
+        }
     }
 }

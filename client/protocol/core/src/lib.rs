@@ -39,6 +39,8 @@ pub mod launch_curtain;
 pub mod launch_warning;
 pub mod mic;
 pub mod motion_cover;
+pub mod native;
+pub mod native_ports;
 pub mod nvidia_enhance;
 pub mod packed444;
 pub mod pairing_uri;

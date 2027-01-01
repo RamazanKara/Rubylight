@@ -149,8 +149,19 @@ fn json_unless_known<T: Serialize>(headers: &HeaderMap, body: &T) -> Response {
 
 /// The router for the HTTPS service.
 pub fn router() -> Router<Shared> {
+    registered(|_| {})
+}
+
+#[cfg(feature = "test-support")]
+pub fn registered_paths() -> Vec<String> {
+    let mut paths = Vec::new();
+    let _ = registered(|p| paths.push(p.to_owned()));
+    paths
+}
+
+fn registered(visit: impl FnMut(&str)) -> Router<Shared> {
     let path = |rest: &str| format!("{}{rest}", native_api::PREFIX);
-    Router::new()
+    butterpollo_stream::paired_https::Routes::new(visit)
         .route(&path("/capabilities"), get(capabilities))
         .route(&path("/library"), get(core_routes::library))
         .route(&path("/library/update"), post(game_updates::update))
@@ -315,6 +326,7 @@ pub fn router() -> Router<Shared> {
             &path(native_api::usb::ATTACH_PATH),
             post(usb_attach::attach),
         )
+        .finish()
         // Wrong methods share the JSON 404 for unknown paths. Axum applies
         // this only to endpoints already registered above.
         .method_not_allowed_fallback(unknown)
@@ -365,7 +377,7 @@ fn paired_caller(h: &Shared, connection: &Connection) -> Result<Client, Failure>
 }
 
 /// Apply guest rights after releasing the pairing lock, on every live recheck.
-pub(super) fn caller(h: &Shared, connection: &Connection) -> Result<Client, Failure> {
+pub fn caller(h: &Shared, connection: &Connection) -> Result<Client, Failure> {
     let mut client = paired_caller(h, connection)?;
     if let Some(id) = h.device_guests.guest_id(h, &client.uuid) {
         h.device_guests.restrict_guest(&mut client, id);
@@ -647,6 +659,11 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         // While another device may join the running game as a guest.
         .chain(guests.then_some(feature::SESSION_GUESTS))
         .chain(pairing.then_some(feature::GUEST_INVITES))
+        .chain(
+            (rubylight_protocol::native_ports::ENABLED
+                && h.native_listening.load(std::sync::atomic::Ordering::Acquire))
+                .then_some(feature::NATIVE_CONNECTION),
+        )
         .chain(extension_features)
         // A Mac's sound is stereo to begin with; the rest isn't there yet.
         .filter(|name| {

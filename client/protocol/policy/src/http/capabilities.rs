@@ -110,6 +110,12 @@ impl HostCapabilities {
         self.evidence.as_ref()
     }
 
+    /// A paired device needs an explicit offer in the authenticated capabilities listing.
+    pub fn offers_native_connection(&self, listing: &NativeCapabilities) -> bool {
+        self.evidence().is_some_and(|e| e.paired)
+            && listing.has_feature(rubylight_native_api::feature::NATIVE_CONNECTION)
+    }
+
     /// Where the host stands with USB devices from this device, once its native capabilities
     /// said so ([`Self::with_native`]).
     pub fn usb_state(&self) -> Option<rubylight_native_api::usb::UsbHostState> {

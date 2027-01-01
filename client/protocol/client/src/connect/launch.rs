@@ -131,14 +131,6 @@ impl LaunchTransport for HostClientLaunch<'_> {
     }
 }
 
-impl HostClient {
-    /// Keep a replacement tied to the foreground game shown before launch.
-    pub fn quit_app(&self, info: &HostStatus) -> Result<bool, http::Error> {
-        let target = info.capabilities.confirmed_quit(info.current_game as u32)?;
-        self.cancel_game(target.as_ref())
-    }
-}
-
 /// Checks whether a resume target moved to another device before `/resume` is called.
 pub fn resume_moved_to(
     paired: bool,
@@ -730,6 +722,7 @@ mod tests {
                     game_target: None,
                     targeted_quit: false,
                     desktop: false,
+                    controllers_only: false,
                     stream_address: None,
                     ticket: SessionTicket::GameStream {
                         rtsp_session_url: Some("rtsp://127.0.0.1".into()),

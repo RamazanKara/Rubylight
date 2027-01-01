@@ -251,6 +251,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
 /// setting also read at startup for part of what it does stays here.
 const RESTART_KEYS: &[&str] = &[
     // The listeners: their ports and the address they bind to.
+    "native_connection",
     "port",
     "address_family",
     "bind_address",
@@ -583,7 +584,7 @@ fn metadata(
         status["permission"] = json!(allowed.missing());
         status
     };
-    // A Mac can capture HDR on a physical screen from macOS 15, but it
+    // A Mac can capture HDR from macOS 15, but it
     // also needs an encoder that actually produced a Main10 picture.
     #[cfg(target_os = "macos")]
     let hdr = codecs & 0x200 != 0 && butterpollo_win_graphics::capture::hdr_capture_available();

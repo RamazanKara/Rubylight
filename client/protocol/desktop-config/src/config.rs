@@ -336,6 +336,9 @@ pub struct Settings {
     /// (0 follows the stream's route and the setting). Never above the PC's per-stream offer.
     #[serde(skip)]
     pub packet_size: u32,
+    /// The private PC page transport. Preserve older settings files at the default.
+    #[serde(skip_serializing_if = "nightjar_policy::connection::Mode::is_automatic")]
+    pub connection_mode: nightjar_policy::connection::Mode,
     /// "Play over the internet" (Android's `checkbox_internet_play`): after the local network,
     /// IPv6 and a forwarded port, reach a PC that offers it through a punched path
     /// (`nightjar_core::internet`). On by default: at home the local network answers first.
@@ -464,6 +467,10 @@ pub struct Settings {
     /// The first run's offer to use Moonlight's PCs was answered: it stays away, and Add PC still
     /// has it. No setting, as `settings_more_open`.
     pub moonlight_offer_seen: bool,
+    /// How long an invited browser's visit may last, as last chosen: one of `nightjar-policy`'s
+    /// `workstation::browser::VISIT_CHOICES`, anything else means its default. No setting, as
+    /// `settings_more_open`.
+    pub work_browser_seconds: u32,
     /// The Control Center was opened once on this device: the connecting screen stops saying how.
     pub control_center_opened: bool,
     /// The first game said how to get to the Control Center and out: no other one does.

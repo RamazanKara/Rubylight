@@ -13,6 +13,7 @@ mod input_shared_magic_tests;
 pub mod launch_timeline;
 pub mod mic;
 pub mod native_budget;
+pub mod native_media;
 pub mod packet;
 pub mod rtsp;
 pub mod spake2;

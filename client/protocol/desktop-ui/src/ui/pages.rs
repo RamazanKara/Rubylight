@@ -467,6 +467,11 @@ impl Launcher {
         column(ui, SETTINGS_W, |ui| {
             section(ui, "PC");
             value_row(ui, tr("Streaming app"), &software);
+            if let Some((pc, road)) = self.connection
+                && pc == id
+            {
+                value_row(ui, tr("Connection"), road);
+            }
             value_row(ui, tr("Address"), host.connect_address());
             if host.reach == Reach::Offline
                 && !host.checking

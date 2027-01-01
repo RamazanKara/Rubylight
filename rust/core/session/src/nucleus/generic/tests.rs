@@ -170,10 +170,10 @@ fn a_game_that_refused_the_hooks_gets_the_next_way_down_to_none() {
     let runtime = hooked.handler_of(owner);
     // The first way's text, whole: v2 filtered the PC's keyboard and
     // mouse messages too (#56), v3 a DirectInput game's raw input
-    // (NieR:Automata), so the handlers earlier versions wrote are
-    // rewritten.
-    let runtime_v3 = [
-        "// Rubylight one-player handler v3: Rubylight writes this file for background streams and rewrites it when it changes. A hub handler for this game takes its place.",
+    // (NieR:Automata), v4 names a window title no program has, so the
+    // handlers earlier versions wrote are rewritten.
+    let runtime_v4 = [
+        "// Rubylight one-player handler v4: Rubylight writes this file for background streams and rewrites it when it changes. A hub handler for this game takes its place.",
         "// Written for S-1-5-21-1-2-3-1001",
         format!("Game.GUID = \"{}\";", hooked.guid()).as_str(),
         "Game.GameName = \"Assassin's Creed \\\"IV\\\"\";",
@@ -185,6 +185,9 @@ fn a_game_that_refused_the_hooks_gets_the_next_way_down_to_none() {
         "Game.HideTaskbar = false;",
         "// The game runs from its own folder and nothing is written there: no links, copies, DLLs or tools that need administrator rights.",
         "Game.Hook.CustomDllEnabled = false;",
+        "// If the game ends early, the co-op helper looks for a window with this title. None has it, so it takes no other program for the game and ends none.",
+        "Game.Hook.ForceFocusWindowName = \"Rubylight: no window has this title\";",
+        "Game.HasDynamicWindowTitle = true;",
         "// The game keeps running and reading its pad without focus, and never sees the PC's keyboard or moves its cursor.",
         "Game.FakeFocus = true;",
         "Game.ProtoInput.InjectStartup = false;",
@@ -207,7 +210,7 @@ fn a_game_that_refused_the_hooks_gets_the_next_way_down_to_none() {
     ]
     .join("\r\n")
         + "\r\n";
-    assert_eq!(runtime, runtime_v3);
+    assert_eq!(runtime, runtime_v4);
     // A game reading DirectInput (NieR:Automata) gets its raw input
     // taken too, after the rest; any other keeps it, so a pad it reads
     // through raw input (SDL, Rewired) still reaches it.
@@ -223,7 +226,7 @@ fn a_game_that_refused_the_hooks_gets_the_next_way_down_to_none() {
     ];
     assert_eq!(
         direct_input,
-        runtime_v3.clone() + &raw_input.join("\r\n") + "\r\n"
+        runtime_v4.clone() + &raw_input.join("\r\n") + "\r\n"
     );
     assert!(!runtime.contains("RawInput"), "{runtime}");
     let hook_lines = |text: &str| {
@@ -248,6 +251,15 @@ fn a_game_that_refused_the_hooks_gets_the_next_way_down_to_none() {
         let text = setup.handler_of(owner);
         assert!(owns(&text));
         let says = |line: &str| text.lines().any(|l| l == line);
+        // Without a title, Nucleus takes every program without a titled
+        // window for a game that is gone and ends it with the session:
+        // Explorer and all that runs in the background. With a title and no
+        // dynamic one it waits for the game's window to have it.
+        let title = text
+            .lines()
+            .find_map(|l| l.strip_prefix("Game.Hook.ForceFocusWindowName = "));
+        assert!(title.is_some_and(|title| title.len() > 4), "{text}");
+        assert!(says("Game.HasDynamicWindowTitle = true;"), "{text}");
         // Nucleus' own focus messages are no hook, but without ProtoInput's
         // cursor hooks they make a game take the PC's mouse back every
         // second, however often its person clicks away (#59).

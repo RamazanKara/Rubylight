@@ -290,13 +290,28 @@ fn put_back(state: &mut State) {
     let result = (|| {
         // What the user changed meanwhile stays, unless displays of theirs are off.
         if disabled_original_displays(&before.nodes, &applied) || unchanged(&applied)? {
-            before.restore_excluding(&retained)?;
+            restore(
+                || before.restore_excluding(&retained),
+                crate::compositor::reload,
+            )?;
         }
         crate::display_recovery::layout(None)
     })();
     if let Err(error) = result {
         tracing::warn!(error = %format!("{error:#}"), "the display layout from before the stream could not be restored; the next start tries again");
     }
+}
+/// Hyprland makes no change while it draws nothing, and once the stream's display is gone there may
+/// be none left to draw on: the user's own would stay off. Then it has to `reload`, which makes the
+/// change at once. Other desktops can't, and a stopping host has no time to ask them again.
+fn restore(put: impl Fn() -> Result<()>, reload: impl Fn() -> Option<Result<()>>) -> Result<()> {
+    put().or_else(|error| {
+        let Some(reloaded) = reload() else {
+            return Err(error);
+        };
+        tracing::warn!(error = %format!("{error:#}"), ?reloaded, "the display layout from before the stream could not be restored; had Hyprland read its configuration again, trying once more");
+        put()
+    })
 }
 /// Switches on a selected, connected display that is off, for as long as it is streamed.
 pub struct Activation {
@@ -422,4 +437,28 @@ pub fn display_resized() -> Result<()> {
         }
         Ok(())
     })
+}
+
+#[test]
+fn a_restore_hyprland_missed_is_made_again() {
+    let calls = std::cell::Cell::new(0);
+    let missed = |times| {
+        calls.set(0);
+        let calls = &calls;
+        move || {
+            calls.set(calls.get() + 1);
+            anyhow::ensure!(calls.get() > times, "no answer");
+            Ok(())
+        }
+    };
+    let reloads = std::cell::Cell::new(0);
+    for (hyprland, times, made) in [(true, 0, 1), (true, 1, 2), (true, 2, 2), (false, 1, 1)] {
+        reloads.set(0);
+        let reload = || {
+            reloads.set(reloads.get() + 1);
+            hyprland.then(|| Ok(()))
+        };
+        assert_eq!(restore(missed(times), reload).is_ok(), times < made);
+        assert_eq!((calls.get(), reloads.get()), (made, times.min(1)));
+    }
 }

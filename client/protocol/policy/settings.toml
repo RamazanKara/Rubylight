@@ -680,6 +680,13 @@ reason = "Lower bitrate when the network is busy, before folding into lower_bitr
 
 # ---------- Android PreferenceConfiguration constants ----------
 
+# No Android row or desktop control while the private connection is disabled.
+[[android_const]]
+name = "CONNECTION_MODE_PREF_STRING"
+vis = "public"
+type = "String"
+value = "connection_mode"
+
 [[android_const]]
 name = "LEGACY_RES_FPS_PREF_STRING"
 vis = "package"
@@ -4478,7 +4485,7 @@ kind = "bool"
 xml_default = "false"
 scope = "global"
 desktop_key = "beta_releases"
-advice = "Turn on to be offered new versions sooner, about every day. They can have bugs. You still choose whether to install each one. Turned off again, you keep the version you have until the next full release. Hidden when the app was installed from Google Play."
+advice = "Turn on to be offered new versions sooner. They can have bugs. You still choose whether to install each one. Turned off again, you keep the version you have until the next full release. Hidden when the app was installed from Google Play."
 
 [[android_setting]]
 key = "checkbox_small_icon_mode"
@@ -5682,6 +5689,13 @@ scope = "runtime"
 override_allowed = false
 
 [[desktop_setting]]
+key = "connection_mode"
+rust_type = "nightjar_policy::connection::Mode"
+default_expr = "nightjar_policy::connection::Mode::Automatic"
+scope = "global"
+override_allowed = false
+
+[[desktop_setting]]
 key = "internet_play"
 rust_type = "bool"
 default_expr = "true"
@@ -6054,6 +6068,13 @@ override_allowed = false
 key = "moonlight_offer_seen"
 rust_type = "bool"
 default_expr = "false"
+scope = "ui_state"
+override_allowed = false
+
+[[desktop_setting]]
+key = "work_browser_seconds"
+rust_type = "u32"
+default_expr = "3600"
 scope = "ui_state"
 override_allowed = false
 

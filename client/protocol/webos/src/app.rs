@@ -931,6 +931,7 @@ impl<'a> App<'a> {
     }
 
     pub fn shutdown(&mut self) -> bool {
+        nightjar_core::host_page::hide();
         self.cancel_start();
         self.launcher.finish_plugins();
         self.save_open_page();

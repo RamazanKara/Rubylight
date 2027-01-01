@@ -6,7 +6,9 @@ The Rust code of both Nightjar clients, and the wire formats Rubylight's host an
 | --- | --- | --- |
 | `rubylight-protocol` | `core/` | The wire formats shared with the Rubylight host: `no_std` with `alloc` and no dependencies, so the host takes it as an ordinary dependency. |
 | `rubylight-protocol-ffi` | `ffi/` | Its C ABI for the Android app (`ffi/include/rubylight_protocol.h`). |
-| `nightjar-core` | `client/` | The streaming engine: pairing and host HTTP, RTSP/SDP, the encrypted control stream, input, video and audio receive with FEC, timing. |
+| `nightjar-core` | `client/` | Application API, running sessions and the concrete host client. |
+| `nightjar-engine` | `engine/` | Session contracts, media and input queues, host storage, TLS, native API and device services. |
+| `nightjar-gamestream` | `gamestream/` | Frozen pairing, launch, RTSP/SDP, control and media protocol. The recordings cover compatibility. |
 | `nightjar-policy` | `policy/` | Stream policies both clients need, with no I/O and no clock: bitrate, PyroWave bitrate, quality, health, recovery, launch, collections, open-play, stream menu, shortcuts and more. |
 | `nightjar-android` | `android/` | `libnightjar_core.so`, the JNI bridge over `nightjar-core` behind the app's "New streaming engine" setting. |
 | `nightjar-desktop` | `desktop/` | The desktop client for Windows, Linux and macOS ([README](desktop/README.md)). Not a default member: it needs SDL3 and FFmpeg. |
@@ -21,6 +23,7 @@ These are the Rubylight host's extensions, so the crate, its C header and the st
 
 - `pyrowave`: the client side of PyroWave framing, the packet container and the record reassembly that lets a frame with lost packets still decode.
 - `phase_lock` and `present_clock`: the client's report of how early frames are ready before its display latch, the host controller that times frames to land just before it, and the client's presentation schedule from the host's frame times.
+- `native`: version 1 of the native protocol, every byte of it. Its byte vectors are in `core/tests/native/`, with the independent program that makes them; `rubylight-wire`'s `native_media` seals its datagrams.
 - `roaming`: the client roaming wire format v1 ([client roaming](../docs/protocol/client-roaming.md)), with known answers for the AES-GCM the host and client seal it with.
 - `cursor_shape` ([cursor shape](../docs/protocol/cursor-shape.md)), `hdr`, `packed444`, `rate_change`, `fec_report`, `pipeline_rates`, `text_input`, `keyboard_layout`, `pen`, `clipboard_sync`, `pairing_uri`, `usb` and `usbip`: the other control messages and formats.
 

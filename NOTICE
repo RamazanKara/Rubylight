@@ -1,17 +1,35 @@
 2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
+Butterpollo) connected Nightjar's paired PC page to an optional native transport in
+client/protocol/engine/src/http/ and client/app/src/main/java/com/limelight/{AppView.java,
+computers/ComputerManagerService.java}. The Moonlight Android ports by Cameron Gutman and
+contributors retain their GPL-3.0 credits below.
+
+2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
+Butterpollo) split Nightjar's client into three crates under client/protocol. The historical
+paths below refer to the same ports. Their licenses and acknowledgements apply in full.
+* gamestream/src/ contains the former client/src/gamestream/ files, control/handle.rs,
+  connect/request.rs, fec.rs, fec/, fec_gf16.rs and fec_gf16/. FEC negotiation is now in
+  fec/negotiation.rs. GameStream session resources are in session/parts.rs.
+* engine/src/ contains the shared queue, media, control model and network code, session
+  contracts in session/types.rs, host records, TLS, native HTTP, Work and device services.
+* client/src/ keeps the application facade, including session/mod.rs and http/mod.rs.
+  This split preserves the moonlight-common-c and Moonlight Android ports by Cameron Gutman
+  and contributors (GPL-3.0) and nanors by Joseph Calderon (MIT).
+
+2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
 Butterpollo) separated Nightjar's GameStream receivers from the shared session, video, audio
-and input queues in client/protocol/client/src/. The following source paths now start with
-gamestream/ and retain the original credits below for moonlight-common-c and Moonlight
+and input queues in client/protocol/engine/src/. The following source paths now start with
+client/protocol/gamestream/src/ and retain the original credits below for moonlight-common-c and Moonlight
 Android (Cameron Gutman and contributors, GPL-3.0) and the Nightjar patches:
 audio/{mod.rs,queue.rs,tests.rs}, video/{mod.rs,decrypt.rs,depacketizer.rs,depacketizer/,
 numbers.rs,queue.rs,queue/,tests.rs,tests/}, control/{driver.rs,driver/,events.rs,events/,
 messages.rs,negotiation.rs,ps_speaker.rs,session.rs,session/,wire.rs}, input/{microphone.rs,
 packets.rs,packets/}, session/{start.rs,roam.rs,trace.rs}, roaming.rs, roaming/ and crypto.rs.
-input/queue/repeat.rs and its tests are now gamestream/input/repeat.rs and repeat/.
+input/queue/repeat.rs and its tests are now gamestream/src/input/repeat.rs and repeat/.
 The socket loops, pings and microphone framing from session/{video,audio,net,mod,shared}.rs
-are in gamestream/session/{video_recv,audio_recv,ping,microphone}.rs. The input packet
-encoder and FEC negotiation are in gamestream/input/encoder.rs and gamestream/fec.rs.
-The shared files include audio/output.rs, video/frames.rs, control/{model,handle}.rs,
+are in gamestream/src/session/{video_recv,audio_recv,ping,microphone}.rs. The input packet
+encoder and FEC negotiation are in gamestream/src/input/encoder.rs and gamestream/src/fec/negotiation.rs.
+The shared files include audio/output.rs, video/frames.rs, control/model.rs,
 input/{event,speaker}.rs and session/roam_types.rs.
 
 2026-12-31 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
@@ -100,13 +118,14 @@ https://github.com/RamazanKara/Rubylight — Nightjar updated guest notification
 Game.java, GameConnection.java, GameLifecycle.java, nvstream/{NvConnection,
 NvConnectionActions,NvConnectionListener}.java, nvstream/jni/{MoonBridge,
 MoonBridgeConstants}.java and nvstream/http/HostCapabilities.java (Moonlight
-Android), and the corresponding HTTP and control paths in client/protocol/client
-(Moonlight Android and moonlight-common-c), Cameron Gutman and contributors, GPL-3.0.
+Android), and the corresponding HTTP and control paths in client/protocol/{client,
+engine,gamestream} (Moonlight Android and moonlight-common-c), Cameron Gutman and contributors, GPL-3.0.
 
 On 2026-12-30 RamazanKara's Rubylight (formerly Butterpollo,
 https://github.com/RamazanKara/Rubylight) added HEVC startup diagnostics in
-client/protocol/client/src/{session/video.rs,video/mod.rs,video/depacketizer.rs,
-control/session/fec.rs}, based on moonlight-common-c by Cameron Gutman and
+client/protocol/engine/src/session/video.rs and
+client/protocol/gamestream/src/{video/mod.rs,video/depacketizer.rs,control/session/fec.rs},
+based on moonlight-common-c by Cameron Gutman and
 contributors (GPL-3.0).
 
 2026-12-30 — Rubylight retries the NVIDIA image enhancement capability check in
@@ -114,12 +133,13 @@ rust/host/stream/src/nvidia_enhance.rs (Foundation Sunshine, AlkaidLab
 and contributors, GPL-3.0).
 
 2026-12-30 — Nightjar moved the display wake movements to the control thread in
-client/protocol/client/src/{session/start.rs,control/driver.rs}
+client/protocol/gamestream/src/{session/start.rs,control/driver.rs}
 (moonlight-common-c, Cameron Gutman and contributors, GPL-3.0).
 
 2026-12-30 — Nightjar overlapped video receive, decoder and audio startup
 and bounded the initial backlog for queued and direct decoders in
-client/protocol/client/src/session/{mod.rs,start.rs,video.rs,video/queue.rs,video/sink.rs}
+client/protocol/client/src/session/mod.rs, client/protocol/gamestream/src/session/start.rs
+and client/protocol/engine/src/session/{video.rs,video/queue.rs,video/sink.rs}
 (moonlight-common-c, Cameron Gutman and contributors, GPL-3.0).
 
 2026-12-30 — Nightjar updated app-list launch by UUID in
@@ -132,7 +152,7 @@ client/app/src/main/java/com/limelight/nvstream/{ConnectionContext,NvConnectionP
 
 2026-12-30 — Nightjar checked already concealed losses in client/app/src/main/java/com/limelight/nvstream/jni/MoonBridge.java (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
 
-2026-12-30 — Nightjar updated chunked Dolby startup in client/protocol/client/src/audio/{mod.rs,tests.rs} (moonlight-common-c, Cameron Gutman and contributors, GPL-3.0).
+2026-12-30 — Nightjar updated chunked Dolby startup in client/protocol/gamestream/src/audio/{mod.rs,tests.rs} (moonlight-common-c, Cameron Gutman and contributors, GPL-3.0).
 
 2026-12-30 — Nightjar updated callback monitoring in binding/video/MediaCodecDecoderRenderer.java (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
 
@@ -149,7 +169,7 @@ client/app/src/main/java/com/limelight/binding/video/FrameLatencyStats.java.
 
 2026-12-30 — RamazanKara's Rubylight (formerly Butterpollo)
 https://github.com/RamazanKara/Rubylight — GPL-3.0-only
-Nightjar updated client/protocol/client/src/control/{messages.rs,driver.rs}
+Nightjar updated client/protocol/gamestream/src/control/{messages.rs,driver.rs}
 (moonlight-common-c, Cameron Gutman and contributors, GPL-3.0) and the shared
 rusty_enet queue in client/protocol/vendor/rusty_enet/src/{peer.rs,c/peer.rs,c/protocol.rs}
 (MIT, see rusty_enet and ENet below) for clipboard and cursor transfers.
@@ -157,18 +177,19 @@ rusty_enet queue in client/protocol/vendor/rusty_enet/src/{peer.rs,c/peer.rs,c/p
 2026-12-30 — RamazanKara's Rubylight (formerly Butterpollo)
 https://github.com/RamazanKara/Rubylight — GPL-3.0-only
 Nightjar updated audio reordering and timeout handling in
-client/protocol/client/src/audio/{queue.rs,mod.rs} and session/audio.rs
+client/protocol/gamestream/src/audio/{queue.rs,mod.rs} and client/protocol/engine/src/session/audio.rs
 (moonlight-common-c, Cameron Gutman and contributors, GPL-3.0).
 
-2026-12-30 — Nightjar updated PyroWave bitrate fallback in GameConnection.java, nvstream/NvConnection.java and NvConnectionPreflight.java (Moonlight Android) and client/protocol/client/src/gamestream/rtsp/handshake.rs (moonlight-common-c), Cameron Gutman and contributors, GPL-3.0.
+2026-12-30 — Nightjar updated PyroWave bitrate fallback in GameConnection.java, nvstream/NvConnection.java and NvConnectionPreflight.java (Moonlight Android) and client/protocol/gamestream/src/rtsp/handshake.rs (moonlight-common-c), Cameron Gutman and contributors, GPL-3.0.
 
-2026-12-30 — Nightjar updated HEVC Main10 negotiation in client/protocol/client/src/gamestream/rtsp/describe.rs (Moonlight Android and moonlight-common-c, Cameron Gutman and contributors, GPL-3.0).
+2026-12-30 — Nightjar updated HEVC Main10 negotiation in client/protocol/gamestream/src/rtsp/describe.rs (Moonlight Android and moonlight-common-c, Cameron Gutman and contributors, GPL-3.0).
 
 2026-12-28 — RamazanKara's Rubylight (formerly Butterpollo)
 https://github.com/RamazanKara/Rubylight — GPL-3.0-only
 
 2026-12-30 — Nightjar added an optional packet-size trial in
-client/protocol/client/src/session/{mod.rs,start.rs,shared.rs} and the Android
+client/protocol/client/src/session/mod.rs, client/protocol/gamestream/src/session/start.rs,
+client/protocol/engine/src/session/shared.rs and the Android
 launch path in client/app/src/main/java/com/limelight/nvstream/NvConnectionPreflight.java.
 The moonlight-common-c and Moonlight Android credits below apply.
 
@@ -200,11 +221,11 @@ place while changing settings.
 
 2026-12-29 — Rubylight adjusted short UDP batch tails in rust/transport/src/
 (batch.rs and tests.rs, ouryuk attribution below). Nightjar updated receive
-splitting and Windows socket handoff in client/protocol/client/src/session/net/
+splitting and Windows socket handoff in client/protocol/engine/src/session/net/
 (batch.rs, uro.rs and tests/batch.rs, moonlight-common-c attribution below).
 
 2026-12-29 — Nightjar places reordered packets by sequence offset in
-client/protocol/client/src/gamestream/video/queue.rs, tested in
+client/protocol/gamestream/src/video/queue.rs, tested in
 queue/tests.rs beside it. The moonlight-common-c attribution below applies.
 
 client/protocol/traverse/src/overlay/ and tsnet/main.go implement optional
@@ -248,10 +269,10 @@ Modifications to ported code on 2026-12-27
 
 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, GPL-3.0-only)
 updated Nightjar's Moonlight connection setup, audio startup and input
-scheduling in client/protocol/client/src/ with changes to session/{start.rs,
-audio.rs}, gamestream/rtsp/{mod.rs,handshake.rs,transport.rs,tests/parallel.rs},
-audio/{mod.rs,tests.rs}, control/{negotiation.rs,driver/direct_input.rs}
-and input/queue/{poll.rs,repeat.rs,send.rs,repeat/tests.rs,tests/order.rs}.
+scheduling in client/protocol/gamestream/src/ with changes to session/start.rs,
+rtsp/{mod.rs,handshake.rs,transport.rs,tests/parallel.rs}, audio/{mod.rs,tests.rs},
+control/{negotiation.rs,driver/direct_input.rs}, input/{repeat.rs,repeat/tests.rs,queue/tests/order.rs}
+and in client/protocol/engine/src/ to session/audio.rs and input/queue/{poll.rs,send.rs}.
 The moonlight-common-c attribution below applies.
 
 On 2026-12-27 RamazanKara's Rubylight (formerly Butterpollo,
@@ -263,8 +284,9 @@ app/streaming/video/ffmpeg-renderers/{compositionpresentpolicy.h,pacer/vrrpacing
 inform Nightjar's repeat decisions in client/protocol/desktop-media/src/stream/
 {lfc.rs,lfc/tests.rs,even_refresh.rs,render.rs,render/pacing.rs,render/pump.rs}.
 Nightjar also corrected repeat measurements in even_refresh.rs and lifecycle.rs.
-The receive path in client/protocol/client/src/{session/mod.rs,session/video.rs,
-session/video/sink.rs,session/video/tests.rs,video/mod.rs,video/queue.rs} exposes
+The receive path in client/protocol/client/src/session/mod.rs,
+client/protocol/engine/src/session/{video.rs,video/sink.rs} and
+client/protocol/gamestream/src/{session/video/tests.rs,video/mod.rs,video/queue.rs} exposes
 the first accepted timestamp. The moonlight-common-c attribution below applies.
 
 Nightjar added direct recovery for one to three missing packets in
@@ -303,9 +325,9 @@ Modifications to ported code on 2026-12-26
 
 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, GPL-3.0-only)
 updated how Nightjar receives spaced and burst UDP packets on Linux in
-client/protocol/client/src/session/net.rs, net/batch.rs, net/mmsg.rs and
+client/protocol/engine/src/session/net.rs, net/batch.rs, net/mmsg.rs and
 net/tests/batch.rs. Nightjar also reduced the work of receiving video in
-client/protocol/client/src/video/mod.rs, depacketizer.rs, queue.rs,
+client/protocol/gamestream/src/video/mod.rs, depacketizer.rs, queue.rs,
 queue/tests.rs, tests/early_chunks.rs and tests/multi_block.rs.
 The moonlight-common-c attribution below applies.
 
@@ -322,8 +344,9 @@ Modifications to ported code on 2026-12-24
 
 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, GPL-3.0-only)
 updated Nightjar’s Moonlight audio receive and video counters. The audio
-changes are in client/protocol/client/src/audio/mod.rs, audio/queue.rs and
-session/audio.rs, and the video changes are in session/video.rs and its
+changes are in client/protocol/gamestream/src/audio/{mod.rs,queue.rs} and
+client/protocol/engine/src/session/audio.rs, and the video changes are in
+client/protocol/engine/src/session/video.rs and its
 shared counters. The moonlight-common-c attribution below applies.
 
 Modifications to ported code on 2026-12-21
@@ -566,7 +589,8 @@ rust/core/input-policy/src/menu_commands.rs) follow Foundation Sunshine's menu c
 (src/process.cpp, src/nvhttp/apps.cpp); the undo is Rubylight's.
 On 2026-12-30 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
 formerly Butterpollo) restricted these menu commands and device hooks for guests
-in rust/host/stream/src/{couch_menu,nvhttp/serverinfo,process/commands}.rs.
+in rust/host/stream/src/{couch_menu,process/commands}.rs and
+rust/host/gamestream/src/nvhttp/serverinfo.rs.
 Settings backup and restore from the console and the tray
 (rust/core/session/src/settings_backup.rs, rust/host/stream/src/settings_backup.rs) follow
 Foundation Sunshine v2025.1011.143611's tray export, import and restore (pull
@@ -599,10 +623,11 @@ suppression, and Linux Wayland data-control) follows AlkaidLab/foundation-sunshi
 On 2026-12-30 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
 formerly Butterpollo) added pacing, progress, stall limits and live clipboard permission checks in
 rust/host/stream/src/{clipboard_service.rs,clipboard_service/transfer.rs},
-rust/host/stream/src/nvhttp/{clipboard_route.rs,clipboard_route/transfer.rs} and
+rust/host/gamestream/src/nvhttp/clipboard_route.rs,
+rust/host/stream/src/paired_https/{clipboard.rs,clipboard/transfer.rs} and
 rust/host/stream/src/stream/{clipboard_blobs.rs,clipboard_sync.rs,clipboard_sync/watch.rs,control/clipboard.rs},
 changed clipboard downloads to use the file transfer timeout in
-client/protocol/client/src/http/{clipboard_image.rs,transport.rs,transport/transfer.rs},
+client/protocol/engine/src/http/{clipboard_image.rs,transport.rs,transport/transfer.rs},
 and let a newer copy cancel an older transfer there and in
 client/protocol/desktop-media/src/stream/{clipboard_sync.rs,mod.rs}.
 
@@ -804,7 +829,7 @@ GPL-3.0, Jays2Kings, Ryochan7, schmaldeo and contributors). Its settings
 
 moonlight-common-c
 
-Nightjar's client connectivity test (client/protocol/client/src/connectivity.rs) is
+Nightjar's client connectivity test (client/protocol/engine/src/connectivity.rs) is
 ported from the LiTestClientConnectivity of moonlight-common-c
 (https://github.com/moonlight-stream/moonlight-common-c, GPL-3.0, Cameron Gutman and
 contributors): the ports and their flags, a TCP connect or UDP echo for each port, and
@@ -814,7 +839,7 @@ limelight/nvstream/jni/PortFlags.java) are those of its LiGetStageName,
 LiGetPortFlagsFromStage, LiGetPortFlagsFromTerminationErrorCode and LiStringifyPortFlags,
 as Moonlight Android (https://github.com/moonlight-stream/moonlight-android, GPL-3.0,
 Cameron Gutman and contributors) shows them. Nightjar's receive path, control stream
-and their tests in client/protocol/client were ported from the same library, which
+and their tests in client/protocol/{client,engine,gamestream} were ported from the same library, which
 Nightjar's Android app carried until its Rust engine replaced it.
 
 Artemis
@@ -944,7 +969,7 @@ Nintendo Joy-Con Left+Right combining and Linux BTN_DPAD_* scan-code fallback
 (JoyConPairing.java, JoyConMapping.java, JoyConControllerSupport.java), password-encrypted
 full-client backup and SAF folder sync workflow (backup/BackupCrypto.java,
 ClientBackupManager.java, BackupSyncActivity.java, and the desktop's
-client/protocol/client/src/backup.rs, which writes the same envelope), configurable Android home-screen PC
+client/protocol/engine/src/backup.rs, which writes the same envelope), configurable Android home-screen PC
 widgets (widget/PcWidgetProvider.java, WidgetConfigurationActivity.java), and embedded
 TLS-pinned host web console viewer (HostWebUiActivity.java, hardened to fail-closed X.509
 SHA-256 pinning) are adapted from or inspired by Moonlight V+ (commit 5840bab3, GPL-3.0).
@@ -1025,8 +1050,8 @@ follow Nonary's wire format and rules, read on 2026-11-26 from src/ControllerSpe
 Nonary/moonlight-common-c (merge 8101f711 of pull request 2) and src/controller_speaker_pcm.h
 and docs/controller_speaker_pcm.md of Nonary/vibeshine (merge c90dadd2 of pull request 337),
 both GPL-3.0-or-later: client/protocol/core/src/ps_speaker_pcm.rs,
-rust/core/input-policy/src/ps_speaker.rs, client/protocol/client/src/gamestream/control/ps_speaker.rs
-and client/protocol/client/src/input/speaker.rs are Rubylight's own Rust implementation of it.
+rust/core/input-policy/src/ps_speaker.rs, client/protocol/gamestream/src/control/ps_speaker.rs
+and client/protocol/engine/src/input/speaker.rs are Rubylight's own Rust implementation of it.
 Nightjar desktop's DualSense speaker and haptics over Bluetooth
 (client/protocol/desktop-media/src/dualsense_bt_audio.rs: report 0x36's layout, the
 512-to-480 frame resampling and the Opus settings) was ported on 2026-11-26 from Nonary's
@@ -1114,7 +1139,7 @@ its header comment. The landed parts, by Punktfunk source and the Rubylight file
 land in:
 
 - GF(2^16) video FEC (crates/core/punktfunk-core/src/fec/gf16.rs and fec/mod.rs):
-  client/protocol/core/src/fec_gf16.rs, client/protocol/client/src/fec_gf16.rs,
+  client/protocol/core/src/fec_gf16.rs, client/protocol/gamestream/src/fec_gf16.rs,
   client/protocol/wire/src/fec.rs (shared cached encoder and decoder, adapted 2026-12-21)
   and rust/core/media-policy/src/fec_gf16.rs. The GF(2^16) arithmetic is the
   reed-solomon-simd crate 3.1 (MIT, Anders Trier Olesen; a port of Christopher A.
@@ -1256,7 +1281,7 @@ Clipboard sync (control message 0x5508) uses Moonlight V+'s frame and behaviour
 (moonlight-common-c PR #5 in the V+ fork, ClipboardSyncManager.kt, MoonBridge.java;
 GPL-3.0), so a V+ client syncs with the host unchanged: the frame and its echo tokens
 in client/protocol/core/src/clipboard_sync.rs, the rules in
-client/protocol/client/src/control/clipboard_sync.rs, the host's side in
+client/protocol/engine/src/control/clipboard_sync.rs, the host's side in
 rust/host/stream/src/stream/clipboard_sync.rs and rust/host/stream/src/stream/clipboard_sync/, and Nightjar's in
 client/app/src/main/java/com/limelight/utils/ClipboardSync.java and
 client/protocol/desktop-media/src/stream/clipboard_sync.rs.
@@ -1605,10 +1630,10 @@ Added and changed for Nightjar on 2026-12-28:
   controllers (commit a0ba2068, upstream Moonlight Android pull request 1621), and the LED and
   authentication packets sent to every controller (commit 6d254ff0).
 Its moonlight-common-c (https://github.com/moonlight-stream/moonlight-common-c, GPL-3.0) brought
-three fixes by Cameron Gutman, adapted in client/protocol/client/src/ on the same day: text on the
-keyboard channel (17d684d, input/packets.rs and input/queue.rs), reliable changes of the pen's tool
-(1f82657, input/queue/send.rs and poll.rs) and no sound packets without content (412c37d and
-4757559, audio/queue.rs and audio/mod.rs).
+three fixes by Cameron Gutman, adapted in client/protocol/ on the same day: text on the
+keyboard channel (17d684d, gamestream/src/input/packets.rs and engine/src/input/queue.rs),
+reliable changes of the pen's tool (1f82657, engine/src/input/queue/{send.rs,poll.rs}) and
+no sound packets without content (412c37d and 4757559, gamestream/src/audio/{queue.rs,mod.rs}).
 
 Share on wired Xbox controllers (Nightjar Android)
 

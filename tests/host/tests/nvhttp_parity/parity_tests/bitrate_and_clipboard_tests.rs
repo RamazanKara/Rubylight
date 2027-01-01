@@ -289,7 +289,7 @@ async fn post_png(
     if let Some(length) = length {
         request = request.header(header::CONTENT_LENGTH, length);
     }
-    router(f.host.clone(), true)
+    router(f.gamestream.clone(), true)
         .layer(Extension(f.connection(true)))
         .oneshot(request.body(Body::from(body)).unwrap())
         .await
@@ -486,7 +486,7 @@ async fn an_unpaired_device_over_the_clipboard_limit_is_logged_once() {
             .header(header::CONTENT_LENGTH, 2 * 1024 * 1024)
             .body(Body::empty())
             .unwrap();
-        let status = router(f.host.clone(), true)
+        let status = router(f.gamestream.clone(), true)
             .layer(Extension(unpaired.clone()))
             .oneshot(request)
             .await

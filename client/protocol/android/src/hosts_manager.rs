@@ -73,6 +73,62 @@ impl ManagedHostBridge {
 }
 
 pub(crate) static HOST_MANAGERS: Slab<ManagedHostBridge> = Slab::new();
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHostsJni_nativeConnectionEnabled(
+    _: JNIEnv,
+    _: JClass,
+) -> jboolean {
+    nightjar_core::host_page::ENABLED.into()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_nativeConnectionRoad(
+    env: JNIEnv,
+    _: JClass,
+) -> jstring {
+    nightjar_core::host_page::road().map_or(ptr::null_mut(), |road| new_jstring(&env, road))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHostsJni_visibleHostPage(
+    mut env: JNIEnv,
+    _: JClass,
+    handle: jlong,
+    uuid: JString,
+    listing: JString,
+    mode: JString,
+) {
+    use nightjar_core::host_page;
+    if !host_page::ENABLED {
+        return;
+    }
+    if let Some(bridge) = HOST_MANAGERS.get(handle)
+        && let Some(uuid) = jstr(&mut env, &uuid)
+        && let Some(snap) = bridge.manager.get_snapshot(&uuid)
+        && snap.state == HostReachState::Online
+        && snap.paired
+        && !snap.another_certificate
+        && let Some(info) = &snap.server_info
+    {
+        let endpoint = snap.request_endpoint();
+        let listing = jstr(&mut env, &listing).and_then(|s| serde_json::from_str(&s).ok());
+        if let Ok(pc) = bridge.manager.pool().borrow(
+            &endpoint.address,
+            endpoint.port,
+            snap.request_https_port(),
+            snap.entry.server_certificate_der().as_deref(),
+        ) {
+            let mode = jstr(&mut env, &mode)
+                .and_then(|s| serde_json::from_value(serde_json::Value::String(s)).ok())
+                .unwrap_or_default();
+            host_page::visible(&pc, &info.capabilities, listing.as_ref(), mode);
+            return;
+        }
+    }
+    host_page::hide();
+}
+
 static PENDING_DESTROYS: Mutex<Vec<std::thread::JoinHandle<()>>> = Mutex::new(Vec::new());
 
 #[derive(Default, Deserialize)]

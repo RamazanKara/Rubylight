@@ -16,6 +16,10 @@ pub(crate) struct Fake {
     pub placed: Vec<(u64, Rect)>,
     /// The windows whose frames were taken away, in order.
     pub unframed: Vec<u64>,
+    /// The windows made layered, in order.
+    pub layered: Vec<u64>,
+    /// Windows that don't take a change, as those of a game that hangs.
+    pub hung: BTreeSet<u64>,
     /// Frames come back as soon as they are taken away, as a game that
     /// sets its own window style does.
     pub keep_frames: bool,
@@ -75,6 +79,14 @@ impl Desktop for Fake {
             && let Some(w) = self.windows.iter_mut().find(|w| w.id == window)
         {
             w.framed = false;
+        }
+        Ok(())
+    }
+    fn layer(&mut self, window: u64) -> Result<()> {
+        anyhow::ensure!(!self.hung.contains(&window), "not responding");
+        self.layered.push(window);
+        if let Some(w) = self.windows.iter_mut().find(|w| w.id == window) {
+            w.layered = true;
         }
         Ok(())
     }
@@ -191,6 +203,7 @@ pub(crate) fn window(id: u64, pid: u32, rect: Rect) -> Window {
         owned: false,
         tool: false,
         framed: false,
+        layered: false,
     }
 }
 pub(crate) const ON_SCREEN: Rect = Rect {
@@ -586,6 +599,107 @@ fn a_framed_window_loses_its_frame_then_takes_its_place() {
     }
     assert_eq!(stuck, [0]);
     assert_eq!(desktop.unframed.len(), TRIES as usize);
+}
+
+/// #516: Windows doesn't draw an older game's window beside the desktop
+/// unless it is layered, so its stream stayed black.
+#[test]
+fn a_window_without_new_pictures_is_made_layered_where_it_stands() {
+    let job = BTreeSet::from([20]);
+    let mut keeper = keeper(1);
+    let mut desktop = Fake {
+        obey: true,
+        ..one_game()
+    };
+    // Said before the window shows, or of a slot there isn't: nothing.
+    keeper.still(0);
+    keeper.still(7);
+    // A stream larger than the monitor is parked at its size all the same.
+    let wide = [(3840, 1440)];
+    let parked = window::parking(SCREEN, 0, wide[0]).unwrap();
+    for _ in 0..3 {
+        keeper.pass(&mut desktop, &job, &wide).unwrap();
+    }
+    assert!(desktop.layered.is_empty());
+    keeper.still(0);
+    for _ in 0..3 {
+        keeper.pass(&mut desktop, &job, &wide).unwrap();
+    }
+    assert_eq!(desktop.layered, [2], "once");
+    assert_eq!(desktop.windows[0].rect, parked);
+    assert_eq!(desktop.placed.len(), 1, "never moved for it");
+    // Its pictures stopped once more, as with the PC's screens: layered anew, once.
+    keeper.still(0);
+    for _ in 0..3 {
+        keeper.pass(&mut desktop, &job, &wide).unwrap();
+    }
+    assert_eq!(desktop.layered, [2, 2]);
+    // On a locked PC the list is the lock screen's. Once the window is back it is told, once.
+    let windows = std::mem::take(&mut desktop.windows);
+    keeper.pass(&mut desktop, &job, &wide).unwrap();
+    keeper.still(0);
+    keeper.pass(&mut desktop, &job, &wide).unwrap();
+    desktop.windows = windows;
+    for _ in 0..3 {
+        keeper.pass(&mut desktop, &job, &wide).unwrap();
+    }
+    assert_eq!(desktop.layered, [2, 2, 2]);
+    // So is one that is told only after that.
+    desktop.layered.pop();
+    keeper.still(0);
+    keeper.pass(&mut desktop, &job, &wide).unwrap();
+    assert_eq!(desktop.layered, [2, 2, 2]);
+    desktop.layered.pop();
+    // A game that sets its own style loses it: again, but not at every pass for ever.
+    for _ in 0..TRIES + 2 * BACKOFF {
+        desktop.windows[0].layered = false;
+        keeper.pass(&mut desktop, &job, &wide).unwrap();
+    }
+    assert_eq!(desktop.layered.len() as u32, 2 + TRIES + 2);
+    // Once it keeps it, every loss counts anew.
+    desktop.windows[0].layered = true;
+    keeper.pass(&mut desktop, &job, &wide).unwrap();
+    desktop.windows[0].layered = false;
+    keeper.pass(&mut desktop, &job, &wide).unwrap();
+    assert!(desktop.windows[0].layered);
+    // The window it replaces that one with may be drawn anyway.
+    desktop.windows = vec![window(3, 20, ON_SCREEN)];
+    keeper.pass(&mut desktop, &job, &wide).unwrap();
+    assert!(!desktop.windows[0].layered);
+    keeper.still(0);
+    keeper.pass(&mut desktop, &job, &wide).unwrap();
+    assert!(desktop.windows[0].layered);
+}
+
+/// A game that hangs as its window should change costs the other player
+/// nothing, and itself nothing for good.
+#[test]
+fn a_hung_game_keeps_no_other_window_from_being_layered() {
+    let mut keeper = keeper(2);
+    let mut desktop = Fake {
+        obey: true,
+        hung: BTreeSet::from([2]),
+        ..fake(
+            vec![
+                process(20, 10, 110, "Game.exe"),
+                process(30, 10, 120, "Game.exe"),
+            ],
+            vec![window(2, 20, ON_SCREEN), window(3, 30, ON_SCREEN)],
+        )
+    };
+    let job = BTreeSet::from([20, 30]);
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    keeper.still(0);
+    keeper.still(1);
+    for _ in 0..2 * TRIES {
+        keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    }
+    assert_eq!(desktop.layered, [3]);
+    desktop.hung.clear();
+    for _ in 0..BACKOFF {
+        keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    }
+    assert_eq!(desktop.layered, [3, 2]);
 }
 
 #[test]

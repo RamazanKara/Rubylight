@@ -16,7 +16,7 @@ use std::{
 impl crate::launch::LaunchRequest {
     // Commands parse some of these again and expose the original spelling, including
     // negative Java speaker masks. Never pass any other client values to a process.
-    pub(crate) fn process_args(&self) -> HashMap<String, String> {
+    pub fn process_args(&self) -> HashMap<String, String> {
         let mut args = HashMap::new();
         for (key, value) in [
             ("mode", &self.mode),
@@ -181,8 +181,8 @@ pub(crate) fn launch_after_prep(
         after_prep,
     )
 }
-#[cfg(test)]
-pub(super) fn launch_with_environment(
+#[cfg(any(test, feature = "test-support"))]
+pub fn launch_with_environment(
     h: &crate::state::Shared,
     app: &App,
     args: &HashMap<String, String>,

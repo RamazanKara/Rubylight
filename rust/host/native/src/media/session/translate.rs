@@ -36,10 +36,18 @@ struct Setup {
     product: u16,
 }
 
+// Retain the last report only for comparison. An automatic arrival in
+// the same generation must stay neutral if the PC locked during silence.
+#[derive(Clone, Copy, Default)]
+pub(super) struct PadState {
+    last: Option<Report>,
+    generation: Option<u16>,
+    suspended: bool,
+}
+
 #[derive(Default)]
 struct Pad {
-    last: Option<Report>,
-    suspended: Option<u16>,
+    state: PadState,
     setup: Option<Setup>,
     attributes: Option<SteamAttributes>,
 }
@@ -56,15 +64,26 @@ pub(super) struct Devices {
 }
 
 impl Devices {
+    pub(super) fn previous(&self) -> [PadState; 16] {
+        self.reports.each_ref().map(|pad| pad.state)
+    }
+    pub(super) fn returning(previous: [PadState; 16]) -> Self {
+        Self {
+            reports: previous.map(|state| Pad {
+                state,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
     // An automatic input round after silence may restore the held state.
     // On a host revocation, keep the old generation neutral even if the
     // client's round confirmation beats the reliable focus notification.
     pub(super) fn release(&mut self, revoke: bool) {
-        for (report, generation) in self.reports.iter_mut().zip(self.pads) {
-            if revoke && generation.is_some() {
-                report.suspended = generation;
-            } else if report.suspended.is_none() {
-                *report = Pad::default();
+        if revoke {
+            for pad in &mut self.reports {
+                pad.state.suspended = pad.state.generation.is_some();
             }
         }
         self.pads.fill(None);
@@ -181,6 +200,7 @@ impl<T: Target> Apply<'_, T> {
             buttons: setup.buttons,
         }) {
             self.devices.pads[id as usize] = Some(generation);
+            self.devices.reports[id as usize].state.generation = Some(generation);
         }
     }
     fn left(&mut self, id: u8) {
@@ -234,8 +254,10 @@ impl<T: Target> Pc for Apply<'_, T> {
             self.rejected();
             return;
         }
-        let suspended =
-            controller && self.devices.reports[id as usize].suspended == Some(event.lease);
+        let suspended = controller && {
+            let state = self.devices.reports[id as usize].state;
+            state.suspended && state.generation == Some(event.lease)
+        };
         if controller
             && (event.lease == 0
                 || self.devices.pads[id as usize] != Some(event.lease)
@@ -363,7 +385,7 @@ impl<T: Target> Pc for Apply<'_, T> {
                 };
                 if suspended {
                     let pad = &self.devices.reports[id as usize];
-                    if pad.last == Some(report) {
+                    if pad.state.last == Some(report) {
                         return;
                     }
                     let Some(setup) = pad.setup else {
@@ -379,7 +401,11 @@ impl<T: Target> Pc for Apply<'_, T> {
                         self.emit(Input::SteamAttributes(a));
                     }
                 }
-                self.devices.reports[id as usize].last = Some(report);
+                self.devices.reports[id as usize].state = PadState {
+                    last: Some(report),
+                    generation: Some(event.lease),
+                    suspended: false,
+                };
                 Input::Controller {
                     id: id.into(),
                     active: self.mask(),

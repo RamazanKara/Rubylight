@@ -2,7 +2,7 @@
 //! sender or picture lock is held by the socket hook while it queues input.
 use super::{
     Active, Link,
-    translate::{Apply, Devices, Target},
+    translate::{Apply, Devices, PadState, Target},
 };
 use butterpollo_stream::stream::native::InputDesk;
 use rubylight_native::{
@@ -250,6 +250,7 @@ pub(super) struct Receiver {
 #[derive(Clone, Copy, Default)]
 pub(super) struct Focus {
     lease: Option<(u16, u16)>,
+    pads: [PadState; 16],
     rights: u32,
 }
 
@@ -257,12 +258,14 @@ impl Receiver {
     pub(super) fn focus(&self) -> Focus {
         Focus {
             lease: self.log.resumable_focus(),
+            pads: self.devices.previous(),
             rights: self.rights,
         }
     }
     pub(super) fn returning(focus: Focus) -> Self {
         Self {
             log: InputReceiver::returning(focus.lease),
+            devices: Devices::returning(focus.pads),
             // The first pass must revoke even the saved lease on a loss
             // of rights. Desk::submit still checks every individual event.
             rights: focus.rights,
@@ -277,6 +280,9 @@ impl Receiver {
             link.notify(Urgent::FocusLost { lease });
         }
         if self.released {
+            if revoke {
+                self.devices.release(true);
+            }
             return;
         }
         if let Some(link) = link {

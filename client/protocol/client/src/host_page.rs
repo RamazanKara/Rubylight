@@ -95,6 +95,11 @@ pub fn road() -> Option<&'static str> {
     road_for(None)
 }
 
+#[cfg(all(feature = "native-connection", feature = "test-support"))]
+pub fn wait_ready(budget: std::time::Duration) -> bool {
+    PAGES.wait_ready(budget)
+}
+
 pub fn road_for(uuid: Option<&str>) -> Option<&'static str> {
     #[cfg(feature = "native-connection")]
     {

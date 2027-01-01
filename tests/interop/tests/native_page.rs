@@ -48,8 +48,9 @@ struct Traffic {
     https: Mutex<Vec<String>>,
     native: Mutex<Vec<String>>,
     offer_once: AtomicBool,
+    hold_status: AtomicBool,
     hold_put: AtomicBool,
-    saved: Notify,
+    held: Notify,
     release: Notify,
 }
 
@@ -64,6 +65,7 @@ impl Traffic {
                 let path = request.uri().path();
                 let offer = !native && path == CAPS && log.offer_once.swap(false, Ordering::SeqCst);
                 let put = request.method() == "PUT" && path == PROFILE;
+                let status = path == "/serverinfo" && request.uri().query().is_some();
                 if request.uri().query().is_some() || path == "/power-actions/v1" {
                     let calls = if native { &log.native } else { &log.https };
                     calls.lock().unwrap().push(path.into());
@@ -82,9 +84,12 @@ impl Traffic {
                     parts.headers.remove(axum::http::header::CONTENT_LENGTH);
                     return axum::response::Response::from_parts(parts, json.to_string().into());
                 }
-                if native && put && log.hold_put.swap(false, Ordering::SeqCst) {
-                    assert_eq!(response.status(), 201);
-                    log.saved.notify_one();
+                if native
+                    && (put && log.hold_put.swap(false, Ordering::SeqCst)
+                        || status && log.hold_status.swap(false, Ordering::SeqCst))
+                {
+                    assert_eq!(response.status(), if put { 201 } else { 200 });
+                    log.held.notify_one();
                     log.release.notified().await;
                 }
                 response
@@ -351,6 +356,7 @@ async fn real_host_page() {
         assert!(h.polls() == initial);
         h.log.take() == (vec![], vec![])
     });
+    h.log.hold_status.store(true, Ordering::SeqCst);
     let device = h.fixture.host.paired.read().unwrap().clients[0].clone();
     let stream = h.fixture.session(device, Role::Stream);
     h.displays
@@ -371,6 +377,12 @@ async fn real_host_page() {
     h.fixture
         .host
         .page_changed(rubylight_protocol::native::record::resource::DISPLAYS);
+    // Poll between the HOST change and the reply to its native FETCH.
+    tokio::time::timeout(common::LOADED, h.log.held.notified())
+        .await
+        .unwrap();
+    let during_fetch = pc.server_info_polled(true).unwrap().0;
+    h.log.release.notify_one();
     until(|| {
         let Some(info) = transport.status(&pc.page_peer().unwrap()) else {
             return false;
@@ -383,10 +395,15 @@ async fn real_host_page() {
             && info.hostname == "Changed"
     });
     let (https, native) = h.log.take();
-    assert!(https.is_empty());
+    assert!(https.is_empty(), "unexpected HTTPS requests {https:?}");
+    assert_eq!(during_fetch.hostname, initial.4.hostname);
     assert_eq!(native, ["/serverinfo"]); // HOST uses FETCH. All four JSON bodies are pushed.
     let changed = h.polls();
     assert_eq!(h.log.take(), (vec![], vec![]));
+
+    // An explicit player check still obtains its own fresh, pinned response.
+    assert_eq!(pc.server_info_refreshed(true).unwrap().0, changed.4);
+    assert_eq!(h.log.take(), (vec!["/serverinfo".to_owned()], vec![]));
 
     h.native.take();
     until(|| host_page::road() == Some("Moonlight"));
@@ -462,7 +479,7 @@ async fn real_host_page() {
             },
         )
     });
-    tokio::time::timeout(common::LOADED, h.log.saved.notified())
+    tokio::time::timeout(common::LOADED, h.log.held.notified())
         .await
         .unwrap();
     h.native.take();

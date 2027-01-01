@@ -84,7 +84,20 @@ impl<P> Client<P> {
     /// [`crate::http::Client::server_info_checked`] for a poll. A bare 401 is not the PC's GameStream
     /// service, so the address failed: it must neither end the pairing nor become the PC's.
     pub fn server_info_polled(&self, likely_online: bool) -> Result<(ServerInfo, InfoPath), Error> {
-        match self.poll_status(likely_online)? {
+        Self::poll_reply(self.poll_status(likely_online)?)
+    }
+
+    /// A check following a player action needs a fresh reply even if the page
+    /// has a complete status from before that action.
+    pub fn server_info_refreshed(
+        &self,
+        likely_online: bool,
+    ) -> Result<(ServerInfo, InfoPath), Error> {
+        Self::poll_reply(self.server_info_checked(likely_online)?)
+    }
+
+    fn poll_reply(reply: (ServerInfo, InfoPath)) -> Result<(ServerInfo, InfoPath), Error> {
+        match reply {
             (_, InfoPath::Unauthorized) => Err(Error::Status {
                 code: 401,
                 message: "Unauthorized".into(),
@@ -126,7 +139,6 @@ impl<P> Client<P> {
         )?;
         ServerInfo::parse(&raw, self.http_port)
     }
-
 }
 
 impl<P: Protocol> Client<P> {
@@ -250,7 +262,6 @@ impl<P: Protocol> Client<P> {
         }
         result
     }
-
 }
 
 impl<P> Client<P> {

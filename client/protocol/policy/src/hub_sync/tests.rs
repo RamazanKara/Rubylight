@@ -253,7 +253,7 @@ fn another_devices_fps_edit_does_not_repeat_an_acknowledged_bitrate_write() {
     assert!(conflict.reconcile_conflict("couch", Some(&saved)).is_none());
     for confirmed in [engine, conflict] {
         assert!(confirmed.outbox.is_empty() && confirmed.conflict.is_none());
-        assert_eq!(confirmed.snapshot.unwrap().profiles, [saved.clone()]);
+        assert_eq!(confirmed.snapshot.unwrap().profiles, std::slice::from_ref(&saved));
     }
 }
 

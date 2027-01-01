@@ -5,10 +5,13 @@ The moonlight-common-c credits below (Cameron Gutman and contributors, GPL-3.0) 
 
 2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
 Butterpollo) added a hidden Play transport to Nightjar's session facade
-(client/protocol/client/src/session/) and Android launch and details
+(client/protocol/client/src/session/), audio worker (client/protocol/engine/src/session/audio.rs)
+and Android launch, recovery and details
 (client/app/src/main/java/com/limelight/{GameMenuActions.java,console/ConnectionInfo.java,
-GameBackground.java,GameConnection.java,nvstream/{ConnectionContext.java,NvConnectionPreflight.java,
-http/NvHttpLaunch.java,jni/NightjarJni.java}}).
+GameBackground.java,GameConnection.java,GameRecovery.java,GameStreamUiSetup.java,
+GameTerminationFlow.java,nvstream/{ConnectionContext.java,NvConnectionPreflight.java,
+StreamConfiguration.java,http/{NvHTTP.java,NvHttpJson.java,NvHttpLaunch.java},
+jni/{NightjarJni.java,NightjarSessionJni.java}}}).
 The moonlight-common-c and Moonlight Android credits below (Cameron Gutman and
 contributors, GPL-3.0) apply.
 

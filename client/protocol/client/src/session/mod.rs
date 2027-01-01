@@ -9,7 +9,8 @@
 //! microphone with the last stage), its network grace and video receive buffer patches.
 //! Modified 2026-12-24 by RamazanKara and contributors for [Rubylight](https://github.com/RamazanKara/Rubylight)
 //! to read packet and frame counters together. On 2026-12-29, pass the optional retry
-//! interval to both the video and control streams at startup.
+//! interval to both the video and control streams at startup. On 2027-01-01,
+//! support native Play and share watched decoder teardown between transports.
 //!
 //! Applications plug in a [`VideoDecoder`], an [`AudioRenderer`] and a [`Listener`]; the
 //! session never decodes, renders or plays anything itself. It is platform-neutral: the
@@ -105,7 +106,9 @@ impl Session {
 
     fn teardown(&mut self) -> bool {
         #[cfg(feature = "native-connection")]
-        drop(self.native.take());
+        if let Some(native) = self.native.take() {
+            native.teardown(&mut self.parts);
+        }
         self.parts.teardown()
     }
 

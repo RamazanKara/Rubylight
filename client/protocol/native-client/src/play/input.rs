@@ -57,14 +57,28 @@ impl Driver {
     pub fn waker(&self) -> thread::Thread {
         self.worker.as_ref().unwrap().thread().clone()
     }
+    pub fn signal_stop(&self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(worker) = &self.worker {
+            worker.thread().unpark();
+        }
+    }
+
+    pub fn join_until(&mut self, deadline: Instant) {
+        self.signal_stop();
+        if let Some(worker) = self.worker.take() {
+            let _ = nightjar_engine::session::shared::join_bounded(
+                worker,
+                "native input",
+                deadline,
+                &|line| eprintln!("nightjar: {line}"),
+            );
+        }
+    }
 }
 impl Drop for Driver {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        if let Some(worker) = self.worker.take() {
-            worker.thread().unpark();
-            let _ = worker.join();
-        }
+        self.join_until(Instant::now() + nightjar_engine::session::shared::TEARDOWN_JOIN_BUDGET);
     }
 }
 

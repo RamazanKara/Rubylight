@@ -350,6 +350,8 @@ pub struct Play {
     live: Arc<Live>,
     paused: watch::Sender<bool>,
     plans: tokio::sync::mpsc::Sender<Change>,
+    stop: Option<tokio::sync::oneshot::Sender<mpsc::SyncSender<()>>>,
+    worker: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Play {
@@ -365,7 +367,8 @@ impl Play {
         let (ready, wait) = mpsc::sync_channel(1);
         let (paused, pause) = watch::channel(false);
         let (plans, requests) = tokio::sync::mpsc::channel(1);
-        std::thread::Builder::new()
+        let (stop, stopping) = tokio::sync::oneshot::channel();
+        let worker = std::thread::Builder::new()
             .name("native-play".into())
             .spawn(move || {
                 let Ok(runtime) = Builder::new_current_thread().enable_all().build() else {
@@ -403,7 +406,7 @@ impl Play {
                     match started {
                         Ok((open, live)) => {
                             let _ = ready.send(Ok(live.clone()));
-                            let reason = drive(dial, open, &live, pause, requests).await;
+                            let reason = drive(dial, open, &live, pause, requests, stopping).await;
                             let latest = live.current();
                             latest.sockets.stop();
                             let _ = live.termination.set(reason);
@@ -427,7 +430,41 @@ impl Play {
             live: wait.recv().map_err(|_| Failure::Unknown)??,
             paused,
             plans,
+            stop: Some(stop),
+            worker: Some(worker),
         })
+    }
+
+    /// Request END before waiting for a worker or entering a decoder driver.
+    /// Even a stalled control loop cannot hold up the media stop signals.
+    pub fn begin_stop(&mut self) {
+        let Some(stop) = self.stop.take() else { return };
+        let (done, wait) = mpsc::sync_channel(1);
+        if stop.send(done).is_ok() {
+            if let Some(session) = self.live.listener() {
+                session.stopping.store(true, Ordering::SeqCst);
+            }
+            let _ = wait.recv_timeout(END_WAIT);
+        }
+    }
+
+    fn join_control(&mut self) {
+        let Some(worker) = self.worker.take() else {
+            return;
+        };
+        let deadline = std::time::Instant::now() + RETURN_ON_STOP + END_WAIT + END_WAIT;
+        let _ = nightjar_engine::session::shared::join_bounded(
+            worker,
+            "native-play",
+            deadline,
+            &|line| {
+                if let Some(session) = self.live.listener() {
+                    session.warn(line);
+                } else {
+                    eprintln!("nightjar: {line}");
+                }
+            },
+        );
     }
 
     pub fn ended(&self) -> bool {
@@ -458,6 +495,13 @@ impl Play {
     }
 }
 
+impl Drop for Play {
+    fn drop(&mut self) {
+        self.begin_stop();
+        self.join_control();
+    }
+}
+
 type Change = (
     rubylight_protocol::rate_change::RateChangeRequest,
     Arc<nightjar_engine::session::Shared>,
@@ -466,15 +510,12 @@ type Change = (
 // Once a RESUME has left, its answer may already own the stream. Give
 // that one exchange a short chance to identify which attachment to end.
 const RETURN_ON_STOP: Duration = Duration::from_millis(150);
+const END_WAIT: Duration = Duration::from_millis(25);
 
-async fn end(open: &Open, attachment: Attachment) {
-    let end = change(
-        &open.connection,
-        method::END,
-        serde_json::to_vec(&attachment),
-    );
-    let _ = timeout(Duration::from_millis(30), end).await;
-    open.connection.close(close::DONE);
+async fn end(connection: &Connection, attachment: Attachment) {
+    let end = change(connection, method::END, serde_json::to_vec(&attachment));
+    let _ = timeout(END_WAIT, end).await;
+    connection.close(close::DONE);
 }
 
 async fn drive(
@@ -483,6 +524,7 @@ async fn drive(
     live: &Live,
     mut pause: watch::Receiver<bool>,
     mut plans: tokio::sync::mpsc::Receiver<Change>,
+    mut stop: tokio::sync::oneshot::Receiver<mpsc::SyncSender<()>>,
 ) -> i32 {
     loop {
         let Ok((mut reader, mut writer)) = open.urgent.split_urgent() else {
@@ -598,6 +640,11 @@ async fn drive(
         let ended = |e: io::Error| Cause::stream(&e).termination();
         let reason = tokio::select! {
             biased;
+            done = &mut stop => {
+                end(&open.connection, live.current().answer.attachment).await;
+                if let Ok(done) = done { let _ = done.send(()); }
+                return error::GRACEFUL;
+            }
             result = command => result.map_or_else(ended, |_| Some(error::GRACEFUL)),
             _ = planning => Some(error::GRACEFUL),
             result = desktop::serve(live) => result.map_or_else(ended, |_| Some(error::GRACEFUL)),
@@ -608,12 +655,8 @@ async fn drive(
         let old = live.current();
         let attachment = old.answer.attachment;
         if let Some(reason) = reason {
-            if pause.has_changed().is_err() {
-                end(&open, attachment).await;
-            } else {
-                open.connection.close(close::DONE);
-            }
-            let _ = timeout(Duration::from_millis(250), open.endpoint.wait_idle()).await;
+            open.connection.close(close::DONE);
+            let _ = timeout(END_WAIT, open.endpoint.wait_idle()).await;
             return reason;
         }
         let reconnect = async {
@@ -644,10 +687,11 @@ async fn drive(
                 Ok(next) => open=next,
                 Err(failure) => return failure.termination(),
             },
-            _ = async { while pause.changed().await.is_ok() {} } => {
+            done = &mut stop => {
                 if let Ok(Ok(next)) = timeout(RETURN_ON_STOP,&mut reconnect).await {
-                    end(&next,live.current().answer.attachment).await;
+                    end(&next.connection, live.current().answer.attachment).await;
                 }
+                if let Ok(done) = done { let _ = done.send(()); }
                 return error::GRACEFUL;
             }
         }

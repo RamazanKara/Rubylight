@@ -12,7 +12,7 @@ pub(super) struct Handle {
 
 pub(super) struct Attached {
     pub handle: Handle,
-    _driver: Option<nightjar_native::play::Driver>,
+    driver: Option<nightjar_native::play::Driver>,
 }
 impl Handle {
     pub fn input<R>(&self, f: impl FnOnce(&mut InputQueue) -> R) -> R {
@@ -52,7 +52,7 @@ impl Attached {
                 queue,
                 wake: driver.as_ref().map(|d| d.waker()),
             },
-            _driver: driver,
+            driver,
         })
     }
 }
@@ -83,6 +83,35 @@ impl Source {
         match self {
             Self::Picture(p) => Some(p),
             Self::Microphone(_) => None,
+        }
+    }
+}
+
+impl Native {
+    /// END, then signal every producer and consumer, then join them on the
+    /// same deadline. Hand both devices to the usual watched release path.
+    pub(super) fn teardown(mut self, parts: &mut Parts) {
+        use std::time::Instant;
+        match &mut self.source {
+            Source::Picture(picture) => picture.signal_stop(),
+            Source::Microphone(play) => play.begin_stop(),
+        }
+        if let Some(audio) = &parts.audio {
+            audio.signal_stop();
+        }
+        if let Some(input) = &self.input.driver {
+            input.signal_stop();
+        }
+
+        let deadline = Instant::now() + shared::TEARDOWN_JOIN_BUDGET;
+        if let Source::Picture(picture) = &mut self.source {
+            parts.video_decoder = picture.join_until(deadline);
+        }
+        if let Some(audio) = parts.audio.take() {
+            parts.audio_renderer = audio.stop_until(deadline);
+        }
+        if let Some(input) = &mut self.input.driver {
+            input.join_until(deadline);
         }
     }
 }

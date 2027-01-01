@@ -223,26 +223,49 @@ impl Playback {
     pub fn request_idr(&self) {
         lock(&self.video.receiver).video.refresh();
     }
-}
 
-impl Drop for Playback {
-    fn drop(&mut self) {
+    /// Wake both socket readers and queued decode before the first join.
+    pub fn signal_stop(&mut self) {
+        self.play.begin_stop();
         self.session.stopping.store(true, Ordering::SeqCst);
         self.play.live.current().sockets.wake_readers();
         self.video.queue.shutdown();
-        let deadline = Instant::now() + TEARDOWN_JOIN_BUDGET;
+    }
+
+    /// The facade hands the decoder back to Parts for its watched cleanup.
+    pub fn join_until(&mut self, deadline: Instant) -> Option<Box<dyn VideoDecoder>> {
+        let mut returned = None;
         for worker in [self.receive.take(), self.decoder.take()]
             .into_iter()
             .flatten()
         {
             match join_bounded(worker, "native video", deadline, &|s| self.session.warn(s)) {
-                Some(Some(mut decoder)) => {
-                    decoder.stop();
-                    decoder.cleanup();
-                }
+                Some(Some(decoder)) => returned = Some(decoder),
                 None => self.session.video_abandoned.store(true, Ordering::Release),
                 _ => {}
             }
+        }
+        self.play.join_control();
+        returned
+    }
+}
+
+impl Drop for Playback {
+    fn drop(&mut self) {
+        if self.receive.is_none() && self.decoder.is_none() {
+            return;
+        }
+        // Partial startup and standalone Play owners have no facade Parts.
+        self.signal_stop();
+        if let Some(mut decoder) = self.join_until(Instant::now() + TEARDOWN_JOIN_BUDGET) {
+            let session = self.session.clone();
+            let _watch =
+                nightjar_engine::hang::HangWatch::start("closing the video decoder", move |line| {
+                    session.warn(line)
+                });
+            decoder.stop();
+            decoder.cleanup();
+            drop(decoder);
         }
     }
 }

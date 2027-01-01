@@ -86,6 +86,7 @@ use crate::stream_types::{
     Display, pyrowave_bitrate_warning, stream_mode, stream_mode_default_bitrate,
 };
 use crate::strings::{en, tr, trf};
+use crate::theme::plugin::in_grid;
 use crate::theme::*;
 pub use about::SOURCE as ABOUT_SOURCE;
 pub use cards::focus_has_options;
@@ -101,7 +102,7 @@ pub use from_moonlight::FromMoonlight;
 pub use hdr_calibration::{HdrCalibrationNotice, calibration_notice};
 pub use home::tip::{TipAction, TipSays, TipView};
 pub use home::tip_flow::{TipPc, TipStream};
-pub use launch_scene::{Failure, settings_line};
+pub use launch_scene::{Failure, front::Kept as KeptStart, settings_line};
 use library::*;
 pub use library::{
     asked_start, at_sentence_start, join_target, playing_elsewhere, policy_role, quit_question,
@@ -113,7 +114,7 @@ pub(crate) use widgets::{name_field, slider_field};
 use widgets::*;
 pub use widgets::{Combo, Tone, field_name};
 pub(crate) use widgets::{
-    DIALOG_MARGIN, Face, Size, ToTop, button_in, clicked_for, column, focus_ring,
+    DIALOG_MARGIN, Face, Size, ToTop, button_in, clicked_for, column, face_in, focus_ring,
     focus_ring_around, glass_behind, group_row, lift_shapes, name_for_readers, page_scroll_from,
     pin_key, pin_slots, primary_button, quiet_button, round_button, row, section, switch_shapes,
     toggle,
@@ -309,6 +310,9 @@ pub struct Launcher {
     follow: home::Follow,
     /// Where the arrow keys go between Home's stage and its games.
     walk: home::Walk,
+    screens: home::Screens,
+    /// What a press on a game of Home left.
+    pressed: home::cover_play::Pressed,
     /// Current, eligible Work page only. The local preference lives on the PC record.
     work_host: Option<u64>,
     /// Only a check requested here should keep the Work action busy during a native read.
@@ -335,6 +339,8 @@ pub struct Launcher {
     scroll_inset: f32,
     /// How far the page has scrolled, for the ground under the bar.
     page_scrolled: f32,
+    /// The stage with a round Play that was drawn last, for a start that keeps it.
+    before_start: Option<launch_scene::front::Before>,
     /// The stream menu's demo page, over its still.
     #[cfg(any(test, feature = "demo-library"))]
     pub demo_menu: Option<demo::DemoMenu>,
@@ -611,6 +617,8 @@ impl Launcher {
             hero: None,
             follow: Default::default(),
             walk: Default::default(),
+            screens: Default::default(),
+            pressed: Default::default(),
             work_host: None,
             work_check: None,
             work_offer: None,
@@ -625,6 +633,7 @@ impl Launcher {
             library_query: String::new(),
             scroll_inset: 0.0,
             page_scrolled: 0.0,
+            before_start: None,
             #[cfg(any(test, feature = "demo-library"))]
             demo_menu: None,
             #[cfg(any(test, feature = "demo-library"))]
@@ -1083,7 +1092,7 @@ impl Launcher {
                         let to_top = self.chrome_to_top();
                         let area = page_area(self.screen);
                         self.page_scrolled = stage_scroll(ui, area, to_top, |ui| {
-                            self.apps(ui, &view, id, &mut commands);
+                            in_grid(|| self.apps(ui, &view, id, &mut commands));
                         });
                     }
                     screen => {
@@ -1091,9 +1100,13 @@ impl Launcher {
                         self.page_scrolled = page_scroll(ui, page_area(screen), to_top, |ui| {
                             self.header(ui, &view, &mut commands);
                             match screen {
-                                Screen::AllGames => self.all_games(ui, &view, &mut commands),
+                                Screen::AllGames => {
+                                    in_grid(|| self.all_games(ui, &view, &mut commands))
+                                }
                                 Screen::Hosts => self.hosts(ui, &view, &mut commands),
-                                Screen::Apps(id) => self.apps(ui, &view, id, &mut commands),
+                                Screen::Apps(id) => {
+                                    in_grid(|| self.apps(ui, &view, id, &mut commands))
+                                }
                                 Screen::HostDetails(id) => {
                                     self.host_details(ui, &view, id, &mut commands)
                                 }

@@ -1,6 +1,7 @@
 //! What Home's stage says of the game at hand, and the two buttons under it.
 
 use super::*;
+use crate::ui::launch_scene::front::Before;
 use crate::ui::pcs::PcAction;
 use crate::ui::stage::{Ask, Fit, Line, Offer, Placed, Stage, action_gap, icon_row, played_words};
 
@@ -11,6 +12,9 @@ const REST: f64 = 0.3;
 const GROUND_REST: f64 = 0.15;
 /// A pointer faster than this, in points a second, is on its way across a game, not at it.
 const PASSING: f32 = 400.0;
+
+/// The focus keys of its buttons.
+pub(in crate::ui) const STAGE: [&str; 4] = ["hero-play", "hero-star", "hero-retry", "hero-options"];
 
 /// The game a stage follows the player to: a TV's, and one whose artwork is the ground of the whole page.
 #[derive(Clone, Debug, Default)]
@@ -25,6 +29,7 @@ pub(in crate::ui) struct Follow {
 }
 
 /// What is known of a game beyond its name.
+#[derive(Default)]
 pub(in crate::ui) struct Known {
     pub store: String,
     pub genres: Vec<String>,
@@ -161,6 +166,14 @@ pub(in crate::ui) fn live_running(host: &Host, state: &PlayState) -> bool {
                 || host.native.session.as_ref().is_some_and(|s| s.game_running)))
 }
 
+impl Follow {
+    /// Shows `game` at once.
+    pub(super) fn show(&mut self, game: Hero) {
+        self.next = None;
+        self.shown = Some(game);
+    }
+}
+
 impl Launcher {
     /// Whether the stage turns to the game the player is at. A TV's does, and one whose artwork is the ground of the whole
     /// page; elsewhere it stays with the game to continue.
@@ -168,7 +181,7 @@ impl Launcher {
         self.tv || self.stage_is_ground()
     }
 
-    fn stage_is_ground(&self) -> bool {
+    pub(super) fn stage_is_ground(&self) -> bool {
         self.plugins
             .look
             .as_ref()
@@ -252,8 +265,9 @@ impl Launcher {
         let Some((game, _)) = self.follow.next.take() else {
             return;
         };
-        let on_stage = ["hero-play", "hero-retry", "hero-options", "hero-cover"]
+        let on_stage = STAGE
             .iter()
+            .chain(&["hero-cover"])
             .any(|id| ctx.memory(|m| m.has_focus(Id::unique(id))));
         if on_stage {
             self.follow.shown = Some(game);
@@ -383,6 +397,10 @@ impl Launcher {
         };
         let limit =
             shelves::low_room(ui.ctx()).map(|room| room - cover_height(self.shelf_cover(ui.ctx())));
+        let bar = f32::from(self.walk.bar);
+        let facts = lines.iter().filter(|l| l.rows == 1).cloned().collect();
+        let room = ui.available_rect_before_wrap();
+        let rest = std::cell::Cell::new(0);
         let placed = Stage {
             id: Id::unique("home-stage"),
             game: Id::unique(("stage", hero.host, hero.app)),
@@ -400,17 +418,47 @@ impl Launcher {
                 game: false,
                 cover: self.home_view().size.scale(),
                 dock,
+                back: None,
+                bar: spring::glide(ui.ctx(), Id::unique("bar-over"), bar),
                 details,
                 fit: &|ui, offer| {
-                    self.home_buttons(ui, host, game, &state, problem.is_some(), offer)
-                        .1
+                    let fit = self
+                        .home_buttons(ui, host, game, &state, problem.is_some(), offer)
+                        .1;
+                    rest.set(fit.rest.len());
+                    fit
                 },
             },
         );
+        let scrolled = if dock { 0.0 } else { self.page_scrolled };
+        self.before_start = placed.round.map(|_| Before {
+            strip: placed.is_strip(),
+            host: hero.host,
+            app: hero.app,
+            page: false,
+            room: Before::room(ui.ctx(), room, &placed, scrolled),
+            window: ui.ctx().content_rect().size(),
+            over: 0.0,
+            cover: self.home_view().size.scale(),
+            dock,
+            back: None,
+            facts,
+            rest: rest.get(),
+        });
 
+        // Left and Right go through the games at once where the first row stands whole under the stage. A TV and a finger start
+        // on Play.
+        let row = self.look_cells(ui.ctx()).map_or(0.0, |cells| cells.row);
+        let games_first = self.stage_is_ground()
+            && !self.tv
+            && !safe_area::is_touch_device(ui.ctx())
+            && placed.stage.height() + row <= frame::page_rect(ui.ctx()).height();
+        let mut later = false;
+        let first = if games_first { &mut later } else { first };
         self.stage_actions(
             ui,
             host,
+            source,
             game,
             &state,
             problem.is_some(),
@@ -424,6 +472,17 @@ impl Launcher {
         Some(placed)
     }
 
+    /// Whether the focus passes the title by. Over a round Play under a hidden bar Up goes to the bar, and Options lead to the
+    /// game's page.
+    fn passes_title(&self, placed: &Placed) -> bool {
+        let hidden = self
+            .plugins
+            .look
+            .as_ref()
+            .is_some_and(|p| p.parts.home.bar == nightjar_policy::plugin::Bar::Hidden);
+        hidden && placed.round.is_some()
+    }
+
     /// The title and the sharp cover open the game's page; a right-click opens its menu.
     fn stage_title(&mut self, ui: &mut Ui, hero: &Hero, status: Option<&Line>, placed: &Placed) {
         let mut room = placed.title.expand2(vec2(8.0, 2.0));
@@ -432,8 +491,10 @@ impl Launcher {
             room =
                 Rect::from_center_size(room.center(), vec2(room.width(), room.height().max(48.0)));
         }
+        let passed = self.passes_title(placed);
+        let sense = if passed { Sense::CLICK } else { Sense::click() };
         let title = ui
-            .interact(room, Id::unique("hero-cover"), Sense::click())
+            .interact(room, Id::unique("hero-cover"), sense)
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         title.widget_info(|| {
             let said = status.map_or_else(
@@ -450,7 +511,9 @@ impl Launcher {
             &title,
             crate::theme::plugin_metrics::control_u8(radius::CONTROL),
         );
-        self.focus_item(&title, "hero-cover", false);
+        if !passed {
+            self.focus_item(&title, "hero-cover", false);
+        }
         let mut press = title;
         if let Some(cover) = placed.cover {
             let cover = ui
@@ -465,16 +528,18 @@ impl Launcher {
             });
         }
         if let Some(anchor) = menu_request(ui, &press, None) {
-            self.open_menu(hero.menu(), anchor, "hero-cover".into());
+            let back = if passed { "hero-play" } else { "hero-cover" };
+            self.open_menu(hero.menu(), anchor, back.into());
         }
     }
 
-    /// Resume or Play, or what the PC needs first, then More.
+    /// Resume or Play, or what the PC needs first, then Options. A round Play also has Favourite, on its other side.
     #[allow(clippy::too_many_arguments)]
     fn stage_actions(
         &mut self,
         ui: &mut Ui,
         host: &Host,
+        source: &Source<'_>,
         game: &rubylight_native_api::library::Game,
         state: &PlayState,
         problem: bool,
@@ -494,7 +559,25 @@ impl Launcher {
         let (play_rect, rest) = placed.buttons(&fit);
         let mut rest = rest.into_iter();
         let id = Id::unique("hero-play");
+        let round = placed.round.is_some();
+        let star = console::favourite_of(source, game).filter(|_| round);
+        if placed.is_strip() {
+            let line = [
+                ("hero-cover", true),
+                ("hero-retry", problem),
+                ("hero-star", star.is_some()),
+                ("hero-options", true),
+                ("hero-play", main.enabled),
+            ];
+            let line: Vec<_> = line
+                .iter()
+                .filter(|part| part.1)
+                .map(|part| part.0)
+                .collect();
+            self.walk_strip(ui, &line);
+        }
         if self.plugins.look.is_some()
+            && !placed.is_strip()
             && matches!(self.dialog, Dialog::None)
             && !self.plugin_modal()
             && !self.plugins.focused_trial_bar()
@@ -514,17 +597,26 @@ impl Launcher {
                 .look
                 .as_ref()
                 .is_some_and(|p| p.parts.home.bar == nightjar_policy::plugin::Bar::Hidden);
-            let key = if at_play && hidden {
+            // Up is for the hidden bar: the title is past the first button.
+            let at_first = if hidden && star.is_some() {
+                ui.memory(|m| m.has_focus(Id::unique("hero-star")))
+            } else {
+                at_play
+            };
+            let key = if at_first && hidden {
                 Key::ArrowLeft
-            } else if at_play {
+            } else if at_first {
                 Key::ArrowUp
             } else {
                 Key::ArrowDown
             };
-            if (at_play || at_title) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key))
+            if (at_first || at_title) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key))
             {
                 ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
-                self.restore_key = Some(if at_play { "hero-cover" } else { "hero-play" }.into());
+                if !(at_first && self.passes_title(placed)) {
+                    self.restore_key =
+                        Some(if at_first { "hero-cover" } else { "hero-play" }.into());
+                }
             }
         }
         if !main.enabled && self.restore_key.as_deref() == Some("hero-play") {
@@ -537,15 +629,25 @@ impl Launcher {
                 .into(),
             );
         }
-        let face = main.stage_face(ui, placed, play_rect);
-        let play = button_in(ui, play_rect, id, face, main.enabled);
+        let face = main.stage_face(placed, play_rect);
+        self.pressed.stage_seen = ui.clip_rect().contains_rect(play_rect);
+        let mut play = button_in(ui, play_rect, id, face, main.enabled);
+        if placed.is_strip() {
+            play = play.on_hover_text(main.label);
+        }
         let takes = *first && main.enabled;
         if takes {
             *first = false;
         }
         self.focus_item(&play, "hero-play", takes);
         let options = Id::unique("hero-options");
-        placed.sideways(&play, None, options);
+        let last = if round && problem {
+            Id::unique("hero-retry")
+        } else {
+            options
+        };
+        let left = star.as_ref().map(|_| Id::unique("hero-star"));
+        placed.sideways(&play, left, last);
         fit.down(&play, options);
         if game_action_clicked(&play, host, game, main.label, main.working) {
             self.press_main(ui.ctx(), host, game, state, &main, commands);
@@ -562,26 +664,66 @@ impl Launcher {
         {
             self.open_menu(menu(), anchor, "hero-play".into());
         }
+        let mut said = (play_rect, main.label);
+        let mut name = |r: &Response, words: &'static str| {
+            if placed.names_sides() && safe_area::is_at(r) {
+                said = (r.rect, words);
+            }
+        };
+        if round {
+            let rect = rest.next().expect("the place of Favourite");
+            let starred = console::is_starred(source, game, &self.favourites);
+            let (icon, does) = if starred {
+                (Icon::StarOn, en("Remove from favourites"))
+            } else {
+                (Icon::Star, en("Add to favourites"))
+            };
+            let face = Face::new(Some(icon), "", Tone::Quiet, Size::STAGE)
+                .said(tr(does))
+                .on_art(placed.over_art);
+            let mut r = button_in(ui, rect, Id::unique("hero-star"), face, star.is_some());
+            if placed.is_strip() {
+                r = r.on_hover_text(tr(does));
+            }
+            self.focus_item(&r, "hero-star", false);
+            name(&r, tr(does));
+            if r.clicked()
+                && let Some(star) = star
+            {
+                commands.push(Command::ToggleFavourite(star));
+            }
+            if let Some(anchor) = menu_request_going(ui, &r, None, does) {
+                self.open_menu(menu(), anchor, "hero-star".into());
+            }
+        }
+        // Beside a round Play it is the last one: Favourite and Options keep their places.
+        let options_rect = round.then(|| rest.next().expect("the place of Options"));
         if problem {
             let rect = rest.next().expect("the place of Try again");
             let r = button_in(ui, rect, Id::unique("hero-retry"), retry_face, true);
             self.focus_item(&r, "hero-retry", std::mem::take(first));
+            name(&r, tr("Try again"));
             if r.clicked() {
                 commands.push(Command::ReadAppsAgain(host.id));
             }
         }
-        let rect = rest.next().expect("the place of Options");
-        let face = Face::new(Some(Icon::Dots), "", Tone::Quiet, Size::STAGE)
+        let rect = options_rect.unwrap_or_else(|| rest.next().expect("the place of Options"));
+        let icon = if round { Icon::Sliders } else { Icon::Dots };
+        let face = Face::new(Some(icon), "", Tone::Quiet, Size::STAGE)
             .said(tr("Options"))
             .on_art(placed.over_art);
-        let options = button_in(ui, rect, Id::unique("hero-options"), face, true)
-            .on_hover_text(tr("Options"));
+        let mut options = button_in(ui, rect, Id::unique("hero-options"), face, true);
+        if !placed.names_sides() {
+            options = options.on_hover_text(tr("Options"));
+        }
+        name(&options, tr("Options"));
         self.focus_item(&options, "hero-options", std::mem::take(first));
         let asked = menu_request_going(ui, &options, None, en("Options"));
         let pressed = options.clicked().then_some(Anchor::Below(rect));
         if let Some(anchor) = asked.or(pressed) {
             self.open_menu(menu(), anchor, "hero-options".into());
         }
+        placed.say(ui, said.0, said.1);
     }
 
     /// The word of Try again where it and Options have room in one row.
@@ -596,7 +738,8 @@ impl Launcher {
         }
     }
 
-    /// How Home's buttons use what the stage offers them: Play, Try again after a failed read, and Options.
+    /// How Home's buttons use what the stage offers them: Play, Try again after a failed read, and Options. Beside a round Play
+    /// they are icons, with Favourite first.
     fn home_buttons(
         &self,
         ui: &Ui,
@@ -623,6 +766,9 @@ impl Launcher {
                     retry.width(ui)
                 },
             );
+        }
+        if offer.round {
+            rest.push(height);
         }
         let left = offer.width - rest.iter().map(|width| width + gap).sum::<f32>();
         let main = self.main_action(ui, host, game, state, left);
@@ -736,20 +882,11 @@ pub(in crate::ui) struct MainAction {
 }
 
 impl MainAction {
-    /// The button for its place `rect` on a stage. A round one has its word under it.
-    pub(in crate::ui) fn stage_face(&self, ui: &Ui, placed: &Placed, rect: Rect) -> Face<'static> {
+    /// The button for its place `rect` on a stage. A round one has its word under it, see [`Placed::say`].
+    pub(in crate::ui) fn stage_face(&self, placed: &Placed, rect: Rect) -> Face<'static> {
         if placed.round.is_none() {
             return self.face().on_art(placed.over_art);
         }
-        let mut job = egui::text::LayoutJob::simple_singleline(
-            self.label.into(),
-            semibold(16.0),
-            Color32::WHITE,
-        );
-        job.wrap = egui::text::TextWrapping::truncate_at_width(placed.actions.width());
-        let word = ui.painter().layout_job(job);
-        let at = pos2(rect.center().x - word.size().x / 2.0, placed.word_top());
-        ui.painter().galley(at, word, Color32::WHITE);
         let size = Size {
             height: rect.height(),
             ..Size::PLAY

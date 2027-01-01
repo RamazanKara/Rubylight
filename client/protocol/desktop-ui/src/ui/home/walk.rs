@@ -13,22 +13,55 @@ pub(in crate::ui) struct Walk {
     pub(super) led: bool,
     /// The game the player left for the stage, by its focus key.
     pub(super) came: Option<String>,
+    /// The cards of Your games as they were drawn last, each with its game.
+    pub(in crate::ui) yours: Vec<(String, String)>,
+    /// The game the player left for the grid of all games under its row, by its focus key.
+    pub(super) left: Option<String>,
     /// What the focus was sent to in the last frame, by its key: it has the focus, but was not drawn with it yet. It must be in
     /// the next frame too, however far off, and the next arrow counts from there.
     pub(in crate::ui) sent: Option<String>,
+    /// When Up was pressed last, in the time of the context.
+    up: Option<f64>,
+    /// A TV's hidden bar was drawn over the page.
+    pub(in crate::ui) bar: bool,
+    /// A game's page that opens on its stage alone, as it was drawn last.
+    pub(in crate::ui) front: Option<crate::ui::game::front::Front>,
 }
 
+/// Presses of Up closer than this are one swipe or a held button.
+const ONE_SWIPE: f64 = 0.25;
+
 impl Walk {
+    /// Whether Up is pressed in this frame as part of the swipe or the hold before it.
+    pub(in crate::ui) fn up_goes_on(&mut self, ctx: &egui::Context) -> bool {
+        let (up, now) = ctx.input(|i| (i.key_pressed(Key::ArrowUp), i.time));
+        up && self
+            .up
+            .replace(now)
+            .is_some_and(|last| now - last < ONE_SWIPE)
+    }
+
     /// The key of what has the focus, also in the frame after it was sent there.
     pub(in crate::ui) fn at<'a>(&'a self, focused: &'a Option<String>) -> Option<&'a str> {
         self.sent.as_deref().or(focused.as_deref())
     }
+
+    /// The game the player left for the grid, while it still is in the `row` over it.
+    pub(super) fn left_in(&mut self, row: &[CoverItem<'_>]) -> Option<String> {
+        let there = |key: &String| row.iter().any(|item| item.key == *key);
+        self.left = self.left.take().filter(there);
+        self.left.clone()
+    }
 }
+
+/// What stands over the first row.
+pub(super) const PLAY: &str = "hero-play";
 
 /// The games under one heading, as many beside each other as `columns`.
 pub(super) struct Line<'a> {
     pub heading: &'a str,
-    pub leads: bool,
+    /// What Up from the first line goes to, by its focus key. None where the page finds it.
+    pub up: Option<&'a str>,
     pub count: usize,
     pub columns: usize,
 }
@@ -58,6 +91,7 @@ impl Launcher {
                 "game-monitor",
                 "game-star",
                 "game-options",
+                crate::ui::game::QUIT,
             ];
             let over = rect(focused).zip(rect(Id::unique("game-play")));
             if self.plugins.look.is_none()
@@ -82,6 +116,46 @@ impl Launcher {
         !std::mem::replace(&mut self.walk.led, true)
     }
 
+    /// Down to the grid of all games and through it. From a game of the `row` over it to the one under that, past the heading, and
+    /// Up comes back to where they were. From a line to the next one, which a phone's destinations may cover.
+    pub(super) fn walk_down_grid(
+        &mut self,
+        ui: &Ui,
+        row: &[CoverItem<'_>],
+        grid: CoverGrid,
+        count: usize,
+        key: impl Fn(usize) -> String,
+    ) {
+        let down = ui.input(|i| i.modifiers.is_none() && i.key_pressed(Key::ArrowDown));
+        if !down || count == 0 || !matches!(self.dialog, Dialog::None) {
+            return;
+        }
+        let Some(from) = self.walk.at(&self.focused_key).map(str::to_owned) else {
+            return;
+        };
+        let Some(focus) = ui.memory(|m| m.focused()) else {
+            return;
+        };
+        let next = if row.iter().any(|item| item.key == from) {
+            let Some(card) = ui.ctx().read_response(focus) else {
+                return;
+            };
+            let along = card.rect.center().x - ui.max_rect().left();
+            let column = (along / (grid.width + grid.gap)).max(0.0) as usize;
+            self.walk.left = Some(from);
+            column.min(grid.columns.min(count) - 1)
+        } else {
+            let Some(at) = (0..count).find(|n| key(*n) == from) else {
+                return;
+            };
+            if at / grid.columns + 1 == grid.rows(count) {
+                return;
+            }
+            (at + grid.columns).min(count - 1)
+        };
+        self.walk(ui, Key::ArrowDown, Some(key(next)));
+    }
+
     /// The arrow pressed while something on the page has the focus.
     fn arrow(&self, ui: &Ui) -> Option<Key> {
         let keys = [Key::ArrowUp, Key::ArrowLeft, Key::ArrowRight];
@@ -99,6 +173,23 @@ impl Launcher {
         if next.is_some() {
             self.restore_key = next;
         }
+    }
+
+    /// Left and Right along the `line` of a strip, which are the focus keys from its name to Play, and no further.
+    pub(super) fn walk_strip(&mut self, ui: &Ui, line: &[&str]) {
+        let Some(arrow) = self.arrow(ui).filter(|key| *key != Key::ArrowUp) else {
+            return;
+        };
+        let focused = self.walk.at(&self.focused_key);
+        let Some(at) = line.iter().position(|key| focused == Some(*key)) else {
+            return;
+        };
+        let next = match arrow {
+            Key::ArrowLeft => at.checked_sub(1),
+            _ => Some(at + 1),
+        };
+        let next = next.and_then(|n| line.get(n)).map(|key| (*key).to_owned());
+        self.walk(ui, arrow, next);
     }
 
     /// From a game: beside it its neighbour, over the first row Play. What stands on the way there, the row's heading or its View
@@ -120,14 +211,18 @@ impl Launcher {
                 None
             }
             Key::ArrowRight if shelf => Some(key(at + 1)),
-            Key::ArrowUp if line.leads && self.walk.staged && at < line.columns => {
-                self.walk.came = Some(key(at));
+            Key::ArrowUp if line.up.is_some() && at < line.columns => {
+                if line.up == Some(PLAY) {
+                    self.walk.came = Some(key(at));
+                }
                 let from = ui
                     .memory(|m| m.focused())
                     .and_then(|id| ui.ctx().read_response(id))
                     .map(|game| game.rect.x_range());
                 let over = [format!("heading:{}", line.heading), "home-view".to_owned()]
                     .into_iter()
+                    // On a TV View is beside the heading alone: a swipe up does not end on it.
+                    .filter(|key| !self.tv || key != "home-view")
                     .find(|key| {
                         let button = ui.ctx().read_response(Id::unique(key.as_str()));
                         button.zip(from).is_some_and(|(button, from)| {
@@ -135,15 +230,15 @@ impl Launcher {
                                 && (ui.cursor().top() - button.rect.bottom()).abs() < 1.0
                         })
                     });
-                Some(over.unwrap_or_else(|| "hero-play".to_owned()))
+                over.or(line.up.map(str::to_owned))
             }
             _ => return,
         };
         self.walk(ui, arrow, next);
     }
 
-    /// From a heading and the View button at its end, which stand in one row: over the first is Play.
-    pub(super) fn walk_heading(&mut self, ui: &Ui, heading: &str, view: bool, leads: bool) {
+    /// From a heading and the View button at its end, which stand in one row: Up goes to `up`, over the first Play.
+    pub(super) fn walk_heading(&mut self, ui: &Ui, heading: &str, view: bool, up: Option<&str>) {
         let Some(arrow) = self.arrow(ui) else {
             return;
         };
@@ -154,7 +249,7 @@ impl Launcher {
             return;
         }
         let next = match arrow {
-            Key::ArrowUp if leads && self.walk.staged => Some("hero-play".to_owned()),
+            Key::ArrowUp if up.is_some() => up.map(str::to_owned),
             Key::ArrowRight if at_name && view => Some("home-view".to_owned()),
             Key::ArrowLeft if at_view => Some(format!("heading:{heading}")),
             Key::ArrowLeft | Key::ArrowRight => None,

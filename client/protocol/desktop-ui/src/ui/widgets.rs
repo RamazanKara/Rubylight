@@ -10,7 +10,7 @@ mod words;
 pub use buttons::Tone;
 pub(crate) use buttons::{
     Face, Size, button, button_at_least, button_in, button_with, clicked_for, danger_button,
-    pin_key, primary_button, quiet_button, round_button, segments,
+    face_in, pin_key, primary_button, quiet_button, round_button, segments, still_button,
 };
 pub(super) use buttons::{cover_page, link_button, quiet_icon, quiet_icon_inset, text_button};
 pub(crate) use rows::{Sharing, WordLine, name_width, row, words_and_control};
@@ -432,11 +432,13 @@ pub(super) fn spinner(ui: &mut Ui, radius: f32) {
 }
 
 /// What a page's scroll position does this frame.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) enum ToTop {
     No,
     Glide,
     Now,
+    /// This far down, whatever a finger does.
+    At(f32),
 }
 
 /// A page that scrolls whole: the area is the window, so what it holds passes beneath the bar and runs out
@@ -494,10 +496,13 @@ pub(super) fn scroll_area(
     add: impl FnOnce(&mut Ui),
 ) -> f32 {
     let (left, right) = frame::margins(ui.ctx());
+    let area_size = area.size();
     ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
         let mut area = egui::ScrollArea::vertical().id_salt(id).auto_shrink(false);
-        if to_top == ToTop::Now {
-            area = area.vertical_scroll_offset(0.0);
+        match to_top {
+            ToTop::Now => area = area.vertical_scroll_offset(0.0),
+            ToTop::At(offset) => area = area.vertical_scroll_offset(offset),
+            ToTop::No | ToTop::Glide => {}
         }
         // iPhone Duo: the bar only shows how far the page is, beside the rail rather than in the strip
         // outside it, where a thumb aiming at the rail dragged the page instead. The page itself
@@ -515,6 +520,13 @@ pub(super) fn scroll_area(
             ui.spacing_mut().scroll.bar_outer_margin = bar_margin;
             crate::gui::follow_focus_under(ui, id, under);
             let page = ui.available_rect_before_wrap();
+            if let ToTop::At(offset) = to_top {
+                // Being sent anywhere ends the area's coasting. As high as the page and to its middle: egui keeps the
+                // page's spacing over what goes to the top.
+                let place = Rect::from_min_size(page.min + vec2(0.0, offset), area_size);
+                let at_once = egui::style::ScrollAnimation::none();
+                ui.scroll_to_rect_animation(place, Some(Align::Center), at_once);
+            }
             if to_top == ToTop::Glide {
                 ui.scroll_to_rect(
                     Rect::from_min_size(page.min, Vec2::splat(1.0)),
@@ -573,7 +585,10 @@ pub(super) fn scroll_area(
         } else if frame::hints_at(ui.ctx()).is_some() {
             scroll_bottom_fade(ui, &list, frame::canvas(ui.ctx()), frame::FOOT_FADE);
         }
-        list.state.clamped_offset().y
+        match to_top {
+            ToTop::At(offset) => offset,
+            _ => list.state.clamped_offset().y,
+        }
     })
     .inner
 }

@@ -25,17 +25,28 @@ pub(in crate::ui) struct Fit {
     pub between: f32,
 }
 
-/// A round Play in the middle of a stage.
+/// A round Play in the middle of a stage, or at the end of a strip.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::ui) struct Round {
     pub play: f32,
     /// The others stand in a row under its word instead of beside it.
     pub below: bool,
+    /// It stands at the end of a strip, after the others, and its word has no place.
+    pub last: bool,
+    /// Its word has no place under it.
+    pub bare: bool,
 }
 
 /// Between Play and its word, and between that and the buttons under it.
 const WORD_GAP: f32 = 12.0;
 const WORD_LINE: f32 = 20.0;
+
+/// Between a round Play and the first button beside it.
+const ROUND_GAP: f32 = 28.0;
+
+/// The buttons before Play in a strip, and between them.
+const STRIP_ICON: f32 = 44.0;
+const STRIP_GAP: f32 = 12.0;
 
 const LEAST_GAP: f32 = 4.0;
 
@@ -93,15 +104,31 @@ impl Round {
     pub(super) fn new(play: f32, below: bool, count: usize, width: f32) -> Self {
         let step = Size::STAGE.height + action_gap();
         // The side with more of them decides: Play stands in the middle.
-        let side = count.div_ceil(2) as f32 * step;
+        let side = count.div_ceil(2) as f32 * step + ROUND_GAP - action_gap();
         Self {
             play,
             below: count > 0 && (below || play + 2.0 * side > width),
+            last: false,
+            bare: false,
         }
     }
 
+    pub(super) fn last(play: f32) -> Self {
+        Self {
+            play,
+            below: false,
+            last: true,
+            bare: true,
+        }
+    }
+
+    /// What Play at the end of a strip and `count` others before it take.
+    pub(super) fn strip(self, count: usize) -> f32 {
+        self.play + count as f32 * (STRIP_ICON + STRIP_GAP)
+    }
+
     pub(super) fn height(self) -> f32 {
-        let word = self.play + WORD_GAP + WORD_LINE;
+        let word = self.play + if self.bare { 0.0 } else { WORD_GAP + WORD_LINE };
         if self.below {
             word + 16.0 + Size::STAGE.height
         } else {
@@ -139,6 +166,34 @@ impl Placed {
         });
     }
 
+    /// Whether the buttons beside a round Play say their names under them, as Play does.
+    pub(in crate::ui) fn names_sides(&self) -> bool {
+        self.round.is_some_and(|round| !round.below && !round.bare)
+    }
+
+    /// Whether the words and the buttons stand in one slim line.
+    pub(in crate::ui) fn is_strip(&self) -> bool {
+        self.round.is_some_and(|round| round.last)
+    }
+
+    /// `words` under `button`, in the line under a round Play.
+    pub(in crate::ui) fn say(&self, ui: &Ui, button: Rect, words: &str) {
+        let Some(round) = self.round.filter(|round| !round.bare) else {
+            return;
+        };
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            words.to_owned(),
+            semibold(16.0),
+            Color32::WHITE,
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(self.actions.width());
+        let word = ui.painter().layout_job(job);
+        let most = (self.actions.right() - word.size().x).max(self.actions.left());
+        let x = (button.center().x - word.size().x / 2.0).clamp(self.actions.left(), most);
+        let y = self.actions.top() + round.play + WORD_GAP;
+        ui.painter().galley(pos2(x, y), word, Color32::WHITE);
+    }
+
     /// Where the word under a round Play starts.
     pub(in crate::ui) fn word_top(&self) -> f32 {
         self.actions.top() + self.round.map_or(0.0, |round| round.play) + WORD_GAP
@@ -148,6 +203,20 @@ impl Placed {
     pub(in crate::ui) fn buttons(&self, fit: &Fit) -> (Rect, Vec<Rect>) {
         let (room, gap, height) = (self.actions, action_gap(), Size::STAGE.height);
         let step = height + gap;
+        if let Some(round) = self.round.filter(|round| round.last) {
+            let end = room.right_center();
+            let play = end - vec2(round.play * 0.5, 0.0);
+            // The first two, Favourite and Options, keep their places next to Play.
+            let place = |n: usize| {
+                let from_play = if n < 2 { 1 - n } else { n };
+                let x = end.x - round.strip(from_play + 1) + STRIP_ICON * 0.5;
+                Rect::from_center_size(pos2(x, end.y), Vec2::splat(STRIP_ICON))
+            };
+            return (
+                Rect::from_center_size(play, Vec2::splat(round.play)),
+                (0..fit.rest.len()).map(place).collect(),
+            );
+        }
         if let Some(round) = self.round {
             let play = Rect::from_min_size(
                 pos2(room.center().x - round.play * 0.5, room.top()),
@@ -163,10 +232,10 @@ impl Placed {
                     let at = pos2(left + n as f32 * step, room.bottom() - height);
                     return Rect::from_min_size(at, vec2(icon, height));
                 } else if n < before {
-                    let x = play.left() - (before - n) as f32 * step;
+                    let x = play.left() - ROUND_GAP + gap - (before - n) as f32 * step;
                     pos2(x, play.center().y - height * 0.5)
                 } else {
-                    let x = play.right() + gap + (n - before) as f32 * step;
+                    let x = play.right() + ROUND_GAP + (n - before) as f32 * step;
                     pos2(x, play.center().y - height * 0.5)
                 };
                 Rect::from_min_size(at, Vec2::splat(height))

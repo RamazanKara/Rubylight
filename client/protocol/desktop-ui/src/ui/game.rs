@@ -8,10 +8,12 @@ use super::glass;
 use super::home::{Known, MainAction, game_lines, live_running};
 use super::stage::{Ask, Fit, Line, Offer, Picture, Placed, Stage, action_gap, icon_row};
 use super::*;
+use crate::ui::launch_scene::front::Before;
 use egui::Shape;
 
 mod about;
 mod blocks;
+pub(super) mod front;
 #[cfg(test)]
 pub(super) use blocks::table as table_of;
 pub(super) mod monitor;
@@ -101,6 +103,9 @@ impl GameRow {
     }
 }
 
+/// The focus key of Quit game beside a round Play.
+pub(super) const QUIT: &str = "game-quit";
+
 /// Under this width the two columns stand under each other.
 const COLUMNS_FROM: f32 = 680.0;
 /// The widest the rows get when nothing stands beside them.
@@ -132,6 +137,8 @@ impl Launcher {
         commands: &mut Vec<Command>,
     ) {
         ui.spacing_mut().item_spacing.y = 0.0;
+        self.walk.front = None;
+        let before = self.focused_key.clone();
         let Some(host) = view.hosts.get(host_id) else {
             self.leave();
             return;
@@ -175,6 +182,16 @@ impl Launcher {
         let update = console::update_line(source, game)
             .filter(|_| state.detail.state == GameState::Idle && !game.running);
         known.update = update;
+        let look = self.plugins.look.as_deref();
+        let fronts = look.is_some_and(|look| stage::fronts(ui.ctx(), look));
+        let store = known.store.clone();
+        if fronts {
+            // The line of facts and About say the rest.
+            known = Known {
+                update,
+                ..Default::default()
+            };
+        }
         let (status, facts_line) = game_lines(host, &state, running, known, String::new());
         let problem = state.list_problem(host);
         let note = state
@@ -204,6 +221,17 @@ impl Launcher {
         let picture = self.stage_picture(ui, view, host, app_id, &game.title, Some(game), commands);
         let monitor = self.monitor_pill(ui, host, game, &state);
         let monitor = monitor.as_ref();
+        let target = GameTarget::Library {
+            app: app_id,
+            favourite: false,
+        };
+        let quit = self.end_game_prompt(host, target);
+        let quits = quit.is_some();
+        let facts = lines.iter().filter(|l| l.rows == 1).cloned().collect();
+        let room = ui.available_rect_before_wrap();
+        let back = ui.ctx().read_response(Id::unique("back"));
+        let back = back.map(|back| back.rect.right());
+        let rest = std::cell::Cell::new(0);
         let placed = Stage {
             id: Id::unique("game-stage"),
             game: Id::unique(("stage", host_id, app_id)),
@@ -221,14 +249,35 @@ impl Launcher {
                 game: true,
                 cover: 1.0,
                 dock: false,
+                back,
+                bar: 0.0,
                 details: view.hosts.facts(&facts_key),
                 fit: &|ui, offer| {
                     let problem = problem.is_some();
-                    self.game_buttons(ui, host, source, game, &state, problem, monitor, offer)
-                        .1
+                    let fit = self
+                        .game_buttons(
+                            ui, host, source, game, &state, problem, monitor, quits, offer,
+                        )
+                        .1;
+                    rest.set(fit.rest.len());
+                    fit
                 },
             },
         );
+        self.before_start = placed.round.map(|_| Before {
+            strip: placed.is_strip(),
+            host: host_id,
+            app: app_id,
+            page: true,
+            room: Before::room(ui.ctx(), room, &placed, self.page_scrolled),
+            window: ui.ctx().content_rect().size(),
+            over: self.over_stage(ui.ctx()),
+            cover: 1.0,
+            dock: false,
+            back,
+            facts,
+            rest: rest.get(),
+        });
         let heading = ui.interact(placed.title, Id::unique("game-title"), Sense::hover());
         heading.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Heading, true, &game.title));
         self.way_back(ui, view, placed.stage.top());
@@ -241,6 +290,7 @@ impl Launcher {
             &state,
             problem.is_some(),
             monitor,
+            quit,
             &placed,
             commands,
         );
@@ -254,6 +304,7 @@ impl Launcher {
 
         let form = Form::of(ui.ctx());
         ui.add_space(match form {
+            _ if fronts => frame::page_top(ui.ctx()) + crate::theme::plugin_metrics::gap(space::S),
             _ if placed.upright => crate::theme::plugin_metrics::gap(space::XXL),
             Form::Desktop => crate::theme::plugin_metrics::gap(space::L),
             _ => crate::theme::plugin_metrics::gap(space::XS),
@@ -264,13 +315,21 @@ impl Launcher {
             .filter(|f| about::says_something(f));
         use nightjar_policy::plugin::{Block, Facts as Style};
         let minutes = minutes.or(game.playtime_minutes);
-        let personal = about::personal(source, game, steam);
+        let mut personal = about::personal(source, game, steam);
+        if fronts {
+            let played = about::last_played(source, game);
+            front::show(ui, &placed, &front::short_facts(minutes, played, facts));
+            if !store.is_empty() {
+                personal.insert(0, (tr("Store"), store));
+            }
+        }
         let recipe = self.plugins.look.as_ref().map(|l| &l.parts.game);
         let blocks = recipe
             .map(|p| p.blocks.as_slice())
             .filter(|b| !b.is_empty());
         let alike = blocks.is_some_and(|b| b.contains(&Block::Alike));
-        let style = recipe.map_or(Style::Line, |p| p.facts);
+        // Under a first screen of its own, About has room for all of them.
+        let style = recipe.map_or(Style::Line, |p| if fronts { Style::Line } else { p.facts });
         let blocks = blocks.map(|b| [b.contains(&Block::Ratings), b.contains(&Block::Time)]);
         if style == Style::Tiles
             && let Some(l) = &self.plugins.look
@@ -326,6 +385,8 @@ impl Launcher {
             None => ROWS_MOST,
         };
         let mut bottom = page.top();
+        // Where the first row of each column may start.
+        let mut columns = Vec::new();
         let room = |rect: Rect| {
             UiBuilder::new()
                 .max_rect(rect)
@@ -336,16 +397,21 @@ impl Launcher {
                 ui.set_max_width(left.width().min(most));
                 if clips {
                     column_heading(ui, tr("Clips"));
+                    columns.push(ui.cursor().min);
                     self.clip_rows(ui, host_id, |clip| clip.app_title == game.title);
                     ui.add_space(crate::theme::plugin_metrics::gap(space::XL));
                 }
                 if info {
-                    about::show(ui, facts, personal, self.tv, blocks, style, minutes);
+                    let low = self.tv && !fronts;
+                    about::show(ui, facts, personal, low, blocks, style, minutes);
                 }
                 if alike {
                     self.alike(ui, view, &sources, &facts_key, commands);
                 }
                 if !online.is_empty() {
+                    if !clips {
+                        columns.push(ui.cursor().min);
+                    }
                     self.paint_rows(ui, &online, host, commands);
                     flush_group_run(ui.ctx());
                 }
@@ -357,6 +423,7 @@ impl Launcher {
         } else {
             right
         };
+        let mut option = None;
         ui.scope_builder(room(controls), |ui| {
             ui.set_max_width(controls.width().min(most));
             column_heading(ui, tr("Options"));
@@ -382,6 +449,8 @@ impl Launcher {
             if open {
                 rows.splice(at + 1..at + 1, self.stream_controls(host, &state));
             }
+            columns.push(ui.cursor().min);
+            option = rows.iter().find(|row| row.enabled).map(|r| r.key.clone());
             self.paint_rows(ui, &rows, host, commands);
             flush_group_run(ui.ctx());
             let end = ui.cursor().top();
@@ -395,6 +464,12 @@ impl Launcher {
             );
             bottom = bottom.max(notice.max(end));
         });
+        if fronts {
+            let second = placed.stage.bottom();
+            self.follow_front(ui, second, option, columns, before.as_deref());
+            // A few rows leave room for the page to go up whole.
+            bottom = bottom.max(second + frame::page_rect(ui.ctx()).height());
+        }
         ui.advance_cursor_after_rect(Rect::from_min_max(page.min, pos2(page.right(), bottom)));
     }
 
@@ -432,8 +507,9 @@ impl Launcher {
     }
 
     /// Resume or Play, or what the PC needs first, then the monitor it starts on where there is a
-    /// choice, Favourite and Options. Where there is no room for their words these are icons, and on
-    /// a phone they go under a main button that needs the width.
+    /// choice, Favourite and Options, and beside a round Play Quit game while it runs. Where there is
+    /// no room for their words these are icons, and on a phone they go under a main button that needs
+    /// the width.
     #[allow(clippy::too_many_arguments)]
     fn game_actions(
         &mut self,
@@ -444,6 +520,7 @@ impl Launcher {
         state: &PlayState,
         problem: bool,
         monitor: Option<&monitor::Pill>,
+        quit: Option<Dialog>,
         placed: &Placed,
         commands: &mut Vec<Command>,
     ) {
@@ -461,8 +538,11 @@ impl Launcher {
             favourite: false,
         };
         let offer = placed.offer();
-        let (main, fit, way, retry_word) =
-            self.game_buttons(ui, host, source, game, state, problem, monitor, offer);
+        let quit = quit.filter(|_| offer.round);
+        let quits = quit.is_some();
+        let (main, fit, way, retry_word) = self.game_buttons(
+            ui, host, source, game, state, problem, monitor, quits, offer,
+        );
         let (worded, star_word, options_word) = way.words();
         let retry = quiet(Icon::Refresh, retry_word, tr("Try again"), placed);
         let (play_rect, rest) = placed.buttons(&fit);
@@ -473,9 +553,14 @@ impl Launcher {
             ui,
             play_rect,
             Id::unique("game-play"),
-            main.stage_face(ui, placed, play_rect),
+            main.stage_face(placed, play_rect),
             main.enabled,
         );
+        // A game that ended takes Quit game along: the focus goes to Play.
+        let wanted = self.restore_key.as_ref().or(self.focused_key.as_ref());
+        if !quits && matches!(self.dialog, Dialog::None) && wanted.is_some_and(|key| key == QUIT) {
+            self.restore_key = Some("play".into());
+        }
         if !main.enabled && self.restore_key.as_deref() == Some("play") {
             self.restore_key = None;
             self.focus_screen = true;
@@ -500,12 +585,26 @@ impl Launcher {
         {
             self.open_menu(options(), anchor, "play".into());
         }
+        // Beside a round Play a button says its name under it, not in a hint.
+        let named = placed.names_sides();
+        let mut said = (play_rect, main.label.to_owned());
+        let mut name = |r: Response, words: &str, hint: bool| {
+            if named && safe_area::is_at(&r) {
+                said = (r.rect, words.to_owned());
+            }
+            if hint && !named {
+                r.on_hover_text(words)
+            } else {
+                r
+            }
+        };
         // With Play off, the first button that does something takes the focus: the D-pad has somewhere to
         // start.
         let mut first = !main.enabled;
         if problem {
             let rect = place();
             let r = button_in(ui, rect, Id::unique("game-retry"), retry, true);
+            let r = name(r, tr("Try again"), false);
             self.focus_item(&r, "game-retry", std::mem::take(&mut first));
             if r.clicked() {
                 commands.push(Command::ReadAppsAgain(host.id));
@@ -515,8 +614,8 @@ impl Launcher {
             let words = if worded { pill.words.as_str() } else { "" };
             let face = quiet(Icon::Monitor, words, &pill.said, placed);
             let rect = place();
-            let r = button_in(ui, rect, Id::unique("game-monitor"), face, true)
-                .on_hover_text(&pill.said);
+            let r = button_in(ui, rect, Id::unique("game-monitor"), face, true);
+            let r = name(r, &pill.said, true);
             self.focus_item(&r, "monitor", std::mem::take(&mut first));
             if r.clicked() {
                 let menu = Dialog::MonitorMenu {
@@ -528,8 +627,8 @@ impl Launcher {
             }
         }
         let face = quiet(star_icon, star_word, star_said, placed);
-        let r = button_in(ui, place(), Id::unique("game-star"), face, star.is_some())
-            .on_hover_text(star_said);
+        let r = button_in(ui, place(), Id::unique("game-star"), face, star.is_some());
+        let r = name(r, star_said, true);
         self.focus_item(
             &r,
             "favourite",
@@ -546,10 +645,25 @@ impl Launcher {
         let face = quiet(Icon::Sliders, options_word, tr("Options"), placed);
         let rect = place();
         let r = button_in(ui, rect, Id::unique("game-options"), face, true);
+        let r = name(r, tr("Options"), false);
         self.focus_item(&r, "options", std::mem::take(&mut first));
         if r.clicked() {
             self.open_menu(options(), Anchor::Below(rect), "options".into());
         }
+        if let Some(asks) = quit {
+            let face = Face::new(Some(Icon::Power), "", Tone::Danger, Size::STAGE)
+                .said(tr("Quit game"))
+                .on_art(placed.over_art);
+            let r = button_in(ui, place(), Id::unique(QUIT), face, true);
+            let r = name(r, tr("Quit game"), true);
+            self.focus_item(&r, QUIT, false);
+            if r.clicked() {
+                self.focused_key = Some(QUIT.into());
+                self.dialog = asks;
+                self.focus_dialog = true;
+            }
+        }
+        placed.say(ui, said.0, &said.1);
         if fit.under.is_some() {
             ui.advance_cursor_after_rect(play_rect.union(last));
         }
@@ -587,6 +701,7 @@ impl Launcher {
         state: &PlayState,
         problem: bool,
         monitor: Option<&monitor::Pill>,
+        quits: bool,
         offer: Offer,
     ) -> (MainAction, Fit, Way, &'static str) {
         let (gap, height) = (action_gap(), Size::STAGE.height);
@@ -663,6 +778,9 @@ impl Launcher {
         };
         if let Some(retry) = retry {
             rest.insert(0, if below > 0 { share } else { retry });
+        }
+        if quits && offer.round {
+            rest.push(height);
         }
         let fit = Fit {
             main: main_w,

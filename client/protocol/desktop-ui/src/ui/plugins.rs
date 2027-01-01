@@ -24,7 +24,7 @@ pub(super) struct Plugins {
     pending: Option<p::Notice>,
     key: Option<Key>,
     pub(super) look: Option<Box<p::Look>>,
-    prepared: Option<paint::Prepared>,
+    pub(super) prepared: Option<paint::Prepared>,
     pub(super) background: Option<TextureHandle>,
     author: Option<Author>,
     view: Option<crate::config::PluginView>,
@@ -457,6 +457,10 @@ impl Launcher {
         if let Some(look) = &self.plugins.look {
             return self.plugins.view.unwrap_or_else(|| PluginView {
                 layout: match look.parts.home.library {
+                    // All games are a grid here. Android's are what the file says of the library.
+                    p::Library::Rows if look.parts.home.rows.contains(&p::Row::All) => {
+                        HomeLayout::Grid
+                    }
                     p::Library::Rows => HomeLayout::Rows,
                     p::Library::List => HomeLayout::List,
                     p::Library::Grid => HomeLayout::Grid,

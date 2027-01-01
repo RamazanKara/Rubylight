@@ -4,12 +4,12 @@ use super::placing::{first_game, in_row, page, part};
 use super::*;
 
 /// What has the focus: the key the page keeps for it.
-fn at(f: &Frames) -> String {
+pub(super) fn at(f: &Frames) -> String {
     f.l.focused_key.clone().unwrap_or_default()
 }
 
 /// A page the player walks with keys.
-fn keys(form: &str, size: [f32; 2], look: &str, language: &str, game: bool) -> Frames {
+pub(super) fn keys(form: &str, size: [f32; 2], look: &str, language: &str, game: bool) -> Frames {
     let mut f = page(form, size, look, language, game);
     if f.l.input_source == crate::input_source::InputSource::None {
         f.l.input_source = crate::input_source::InputSource::Keyboard;
@@ -19,7 +19,7 @@ fn keys(form: &str, size: [f32; 2], look: &str, language: &str, game: bool) -> F
     f
 }
 
-fn focus(f: &mut Frames, key: &str) {
+pub(super) fn focus(f: &mut Frames, key: &str) {
     f.l.restore_key = Some(key.to_owned());
     f.settle();
     assert_eq!(at(f), key, "the focus comes where it is sent");
@@ -40,7 +40,12 @@ fn row(f: &mut Frames, key: &str) -> Vec<String> {
 }
 
 /// Presses `key` until `there`, at most `most` times. Everything the focus came by.
-fn go(f: &mut Frames, key: Key, most: usize, there: impl Fn(&str) -> bool) -> Vec<String> {
+pub(super) fn go(
+    f: &mut Frames,
+    key: Key,
+    most: usize,
+    there: impl Fn(&str) -> bool,
+) -> Vec<String> {
     let mut by = Vec::new();
     while by.len() < most {
         pad_press(f, key);
@@ -59,7 +64,7 @@ const WALKED: [(&str, [f32; 2]); 5] = [
     ("tablet", [750., 832.]),
     ("tv", [960., 540.]),
 ];
-const LOOKS: [&str; 6] = ["", "almanac", "high-score", "ledger", "pebble", "showcase"];
+pub(super) const LOOKS: [&str; 6] = ["", "almanac", "high-score", "ledger", "pebble", "showcase"];
 
 /// From any game Up leads to Play and on to the bar, and Down comes back the same way to the same game. Sideways the focus
 /// stays in its row.
@@ -154,7 +159,7 @@ fn plugin_arrow_keys_reach_the_bar_from_a_games_page() {
 }
 
 /// The game the stage of Home shows.
-fn shown(f: &Frames) -> String {
+pub(super) fn shown(f: &Frames) -> String {
     f.l.hero
         .as_ref()
         .expect("a game on the stage")
@@ -162,7 +167,7 @@ fn shown(f: &Frames) -> String {
         .clone()
 }
 
-fn rest(f: &mut Frames) {
+pub(super) fn rest(f: &mut Frames) {
     (0..3).for_each(|_| drop(f.settle()));
 }
 
@@ -407,4 +412,258 @@ fn plugin_left_from_a_round_play_never_loses_the_focus() {
         );
         assert_ne!(focused, Some(Id::unique("game-star")), "{size:?}");
     }
+}
+
+/// Left of the first button is nothing on a TV with Showcase: its game's name is no stop on the way.
+#[test]
+fn plugin_left_of_favourite_stays_there_on_a_tv() {
+    let mut f = keys("tv", [960., 540.], "showcase", "en", false);
+    focus(&mut f, "hero-star");
+    for _ in 0..2 {
+        pad_press(&mut f, Key::ArrowLeft);
+        rest(&mut f);
+        assert_eq!(at(&f), "hero-star");
+    }
+    pad_press(&mut f, Key::ArrowRight);
+    assert_eq!(at(&f), "hero-play");
+}
+
+/// Without facts a game's name stands right over Play, and Play where it is with them.
+#[test]
+fn plugin_a_name_without_facts_is_close_to_play() {
+    for (form, size) in [("tv", [960., 540.]), ("phone", [412., 915.])] {
+        let mut f = keys(form, size, "showcase", "en", false);
+        rest(&mut f);
+        let play = part(&f, "hero-play").unwrap();
+        let name = part(&f, "hero-cover").unwrap();
+        f.hosts.facts = Default::default();
+        let pc = &mut f.hosts.list[0];
+        pc.info.as_mut().unwrap().current_game = 0;
+        for game in &mut Arc::make_mut(pc.native.library.as_mut().unwrap()).games {
+            game.running = false;
+        }
+        rest(&mut f);
+        assert_eq!(part(&f, "hero-play").unwrap(), play, "{form}");
+        let lower = part(&f, "hero-cover").unwrap();
+        assert!(
+            lower.center().y > name.center().y + 20.,
+            "{form}: {lower:?}"
+        );
+        assert!(lower.bottom() < play.top(), "{form}: {lower:?}");
+    }
+}
+
+/// Whether Quit game stands on the page.
+fn quit_there(f: &Frames) -> bool {
+    part(f, "game-quit").is_some()
+}
+
+/// The page's game runs on its PC, or no longer does.
+pub(super) fn runs(f: &mut Frames, running: bool) {
+    let Screen::Game { app, .. } = f.l.screen else {
+        panic!("a game's page");
+    };
+    let pc = &mut f.hosts.list[0];
+    let library = Arc::make_mut(pc.native.library.as_mut().unwrap());
+    let mut now = 0;
+    for game in &mut library.games {
+        game.running = running && game.app_id == app;
+        if game.running {
+            now = app as i32;
+        }
+    }
+    pc.info.as_mut().unwrap().current_game = now;
+    f.settle();
+    f.settle();
+}
+
+fn quits(command: &Command) -> bool {
+    matches!(command, Command::QuitApp { .. } | Command::CloseGame(_))
+}
+
+/// Quit game stands beside a round Play only while the game runs, and the other looks keep it in Options.
+#[test]
+fn plugin_quit_game_stands_beside_a_round_play_while_the_game_runs() {
+    for look in LOOKS {
+        let mut f = keys("tv", [960., 540.], look, "en", true);
+        runs(&mut f, false);
+        assert!(!quit_there(&f), "{look}: nothing to quit");
+        runs(&mut f, true);
+        assert_eq!(quit_there(&f), look == "showcase", "{look}");
+    }
+}
+
+/// Right from Play leads over Options to Quit game, which asks first. Cancel goes back to it.
+#[test]
+fn plugin_quit_game_asks_first_and_cancel_goes_back_to_it() {
+    for (form, size) in [("tv", [960., 540.]), ("phone", [412., 915.])] {
+        for screens in [false, true] {
+            let what = format!("{form} screens={screens}");
+            let mut f = keys(form, size, "showcase", "en", true);
+            if screens {
+                offer_monitors(&mut f, &["Odyssey G9", "Living room TV"]);
+            }
+            runs(&mut f, true);
+            focus(&mut f, "play");
+            let by = go(&mut f, Key::ArrowRight, 2, |key| key == "game-quit");
+            assert_eq!(by, ["options", "game-quit"], "{what}");
+            let mut commands = f.press(Key::Enter);
+            commands.extend(f.settle());
+            assert!(
+                !commands.iter().any(quits),
+                "{what}: nothing before the answer"
+            );
+            let asks = matches!(
+                f.l.dialog,
+                Dialog::ConfirmQuit { start: None, .. } | Dialog::ConfirmClose { .. }
+            );
+            assert!(asks, "{what}: {:?}", f.drawn);
+            f.press(Key::Escape);
+            f.settle();
+            assert!(matches!(f.l.dialog, Dialog::None), "{what}");
+            assert_eq!(at(&f), "game-quit", "{what}: after Cancel");
+            assert!(
+                f.ctx.memory(|m| m.has_focus(Id::unique("game-quit"))),
+                "{what}"
+            );
+        }
+    }
+}
+
+/// When the game ends its button goes, and the focus on it goes to Play: after a yes, by itself, and under the question.
+#[test]
+fn plugin_quit_game_leaves_the_focus_to_play_when_the_game_ends() {
+    for way in ["yes", "itself", "question"] {
+        let mut f = keys("tv", [960., 540.], "showcase", "en", true);
+        runs(&mut f, true);
+        focus(&mut f, "game-quit");
+        if way != "itself" {
+            f.press(Key::Enter);
+            f.settle();
+        }
+        if way == "yes" {
+            let commands = click_text(&mut f, "Quit game");
+            assert!(commands.iter().any(quits));
+            f.hosts.list[0].native.acting = true;
+            f.settle();
+            assert!(!quit_there(&f), "not twice");
+            f.hosts.list[0].native.acting = false;
+        }
+        runs(&mut f, false);
+        if way == "question" {
+            f.press(Key::Escape);
+            f.settle();
+        }
+        assert!(!quit_there(&f), "{way}");
+        assert_eq!(at(&f), "play", "{way}");
+        assert!(
+            f.ctx.memory(|m| m.has_focus(Id::unique("game-play"))),
+            "{way}"
+        );
+    }
+}
+
+/// On a TV the first row stands whole under Showcase's stage, over the hints: Down and Up move nothing.
+#[test]
+fn plugin_showcase_keeps_its_stage_when_the_focus_goes_to_the_first_row() {
+    for (form, size) in [("tv", [960., 540.]), ("desktop", [1280., 800.])] {
+        let mut f = keys(form, size, "showcase", "en", false);
+        focus(&mut f, "hero-play");
+        rest(&mut f);
+        let play = part(&f, "hero-play").unwrap();
+        for key in [Key::ArrowDown, Key::ArrowRight, Key::ArrowRight] {
+            pad_press(&mut f, key);
+            rest(&mut f);
+            assert!(at(&f).contains(':'), "{form}: {}", at(&f));
+            assert_eq!(f.l.page_scrolled, 0., "{form}: at {}", at(&f));
+            assert_eq!(part(&f, "hero-play"), Some(play), "{form}");
+        }
+        let id = f.ctx.memory(|m| m.focused()).unwrap();
+        let card = f.ctx.read_response(id).unwrap().rect;
+        let foot = f.size.y - crate::ui::frame::planned_foot(&f.ctx);
+        assert!(card.bottom() <= foot, "{form}: {card:?} over {foot}");
+    }
+}
+
+/// A TV and a finger start on Play, a keyboard on the first game.
+#[test]
+fn plugin_showcase_starts_on_play_or_on_the_first_game() {
+    for (form, size, game) in [
+        ("tv", [960., 540.], false),
+        ("desktop", [1280., 800.], true),
+        ("desktop", [1920., 1080.], true),
+        ("desktop", [852., 393.], true),
+    ] {
+        let f = keys(form, size, "showcase", "en", false);
+        assert_eq!(at(&f).contains(':'), game, "{form} {size:?}: {}", at(&f));
+        assert_eq!(f.l.page_scrolled, 0., "{form} {size:?}");
+    }
+}
+
+/// Favourite and Options stand on both sides of Play, and the one with the focus says its name under it.
+#[test]
+fn plugin_showcase_has_favourite_and_options_beside_play_with_their_names() {
+    for (form, size) in [
+        ("tv", [960., 540.]),
+        ("desktop", [1280., 800.]),
+        ("phone", [402., 874.]),
+    ] {
+        let mut f = keys(form, size, "showcase", "en", false);
+        let ids = ["hero-star", "hero-play", "hero-options"];
+        let [star, play, options] = ids.map(|id| part(&f, id).unwrap());
+        assert!(star.right() < play.left() && play.right() < options.left());
+        for (id, says) in ids
+            .into_iter()
+            .zip(["Add to favourites", "Resume", "Options"])
+        {
+            focus(&mut f, id);
+            f.settle();
+            let button = part(&f, id).unwrap();
+            let under = f.placed.iter().any(|(text, at, _)| {
+                text == says
+                    && at.top() >= play.bottom()
+                    && at.top() < play.bottom() + 30.
+                    && (at.center().x - button.center().x).abs() < 1.
+            });
+            assert!(under, "{form}: no {says} under {id}, {:?}", f.drawn);
+        }
+        focus(&mut f, "hero-star");
+        let sent = f.press(Key::Enter);
+        assert!(
+            sent.iter()
+                .any(|c| matches!(c, Command::ToggleFavourite(_))),
+            "{form}: Favourite does nothing"
+        );
+    }
+}
+
+/// About four wide cards stand beside each other in a window, however wide it is.
+#[test]
+fn plugin_showcase_has_four_cards_in_a_window() {
+    for size in [[1280., 800.], [1920., 1080.], [2560., 1440.]] {
+        let f = page("desktop", size, "showcase", "en", false);
+        assert_eq!(f.l.look_cells(&f.ctx).unwrap().columns, 4, "{size:?}");
+    }
+}
+
+/// Quit game says its name under it, too, in place of Play's.
+#[test]
+fn plugin_quit_game_says_its_name_under_it() {
+    let mut f = keys("tv", [960., 540.], "showcase", "en", true);
+    runs(&mut f, true);
+    let says = |f: &Frames, words: &str| f.drawn.iter().any(|text| text == words);
+    focus(&mut f, "play");
+    f.settle();
+    assert!(
+        says(&f, "Resume") && !says(&f, "Quit game"),
+        "{:?}",
+        f.drawn
+    );
+    focus(&mut f, "game-quit");
+    f.settle();
+    assert!(
+        says(&f, "Quit game") && !says(&f, "Resume"),
+        "{:?}",
+        f.drawn
+    );
 }

@@ -109,7 +109,7 @@ test('pairing leads an unpaired Home, the access choice waits for a second devic
   // Pairing off: the button that allows it, and no code or PIN to try. A code is only locked while the
   // settings file turns QR pairing off.
   assert.match(panel, /\{:else if pairingOff\}\s*<div class="allow">[\s\S]*?\{@render unlock\(\)\}\s*<\/div>\s*\{:else\}/);
-  assert.match(panel, /\{#if !welcome && !pairingOff && selected === 'qr'\}\s*<section class="way qr-way"[\s\S]*?<QrPairing access=\{granted\} first=\{firstDevice\} lock=\{qrOff \? unlock : undefined\}/);
+  assert.match(panel, /\{#if !welcome && !pairingOff && selected === 'qr'\}\s*<section class="way qr-way"[\s\S]*?<QrPairing \{period\} access=\{granted\} first=\{firstDevice\} lock=\{qrOff \? unlock : undefined\}/);
   // A code keeps what it was made with, so the first device's rule needs a code of its own, also once
   // every device was unpaired while an older code showed.
   assert.match(panel, /const gone = \[\.\.\.\(known \?\? \[\]\)\]\.some\([\s\S]*?if \(gone\) refreshMetadata\(\)/);
@@ -117,7 +117,7 @@ test('pairing leads an unpaired Home, the access choice waits for a second devic
   assert.match(panel, /granted = \$derived<Access>\(choosing \? access : 'play'\)/);
   assert.match(panel, /<PendingRequest \{request\} access=\{granted\}/);
   assert.match(panel, /<OtpPairing access=\{granted\} first=\{firstDevice\} \/>/);
-  assert.match(source('components/devices/QrPairing.svelte'), /void access; void first; untrack/);
+  assert.match(source('components/devices/QrPairing.svelte'), /void access; void period; void first; untrack/);
   const qr = source('components/devices/QrPairing.svelte');
   // Locked, no code is asked for: a code made while pairing is off would expire unused.
   assert.match(qr, /if \(!inView \|\| !pageShown \|\| lock\) return;/);

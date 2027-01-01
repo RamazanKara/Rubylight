@@ -468,3 +468,115 @@ async fn an_expired_co_op_launch_gives_its_slot_back() -> Result<()> {
     assert!(listed[0].session.players()[0].away);
     h.finish().await
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn console_co_op_starts_no_stream_and_the_first_permitted_entry_launch_plays_slot_one()
+-> Result<()> {
+    let (h, pc, id) = coop_harness().await?;
+    h.h.apps
+        .write()
+        .unwrap()
+        .last_mut()
+        .unwrap()
+        .extra
+        .insert("uuid".into(), "game".into());
+    let generation =
+        h.h.current_app
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .generation
+            .clone();
+    let session = butterpollo_stream::nucleus::start_on_pc(&h.h, "game")?;
+    h.counts(0, 0).await?;
+    assert_eq!(h.fixture.displays.load(Ordering::Acquire), 0);
+    assert_eq!(
+        h.h.current_app.lock().unwrap().as_ref().unwrap().generation,
+        generation
+    );
+    let refused = launch_app(&h, 0, id).await?;
+    assert!(refused.contains("Can join co-op games"), "{refused}");
+    assert!(pending_of(&h, 0).is_none());
+    let first = launch_app(&h, 1, id).await?;
+    assert!(first.contains("status_code=\"200\""), "{first}");
+    let launch = pending_of(&h, 1).unwrap();
+    assert_eq!(
+        launch.nucleus,
+        Some(butterpollo_session::session::Seat { session, slot: 0 })
+    );
+    assert_eq!(h.h.nucleus.sessions()[0].held, [true, false]);
+    assert_eq!(pc.started.lock().unwrap().len(), 1);
+    let canceled = h.h.sessions.lock().unwrap().pending.remove(&launch.id);
+    drop((canceled, launch));
+    assert_eq!(h.h.nucleus.sessions()[0].held, [false, false]);
+    h.finish().await
+}
+
+/// Only Nightjar's Join can give a device a seat in a hidden game.
+/// The launch after Join may use the id but it never becomes a library entry.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hidden_co_op_launch_needs_a_live_seat_in_this_session() -> Result<()> {
+    use butterpollo_session::nucleus::coop::GRACE;
+    use butterpollo_stream::nucleus::start_on_pc;
+    let (h, pc, id) = coop_harness().await?;
+    {
+        let mut apps = h.h.apps.write().unwrap();
+        let app = apps.last_mut().unwrap();
+        app.extra.insert("uuid".into(), "game".into());
+        app.extra.insert("coop-entry".into(), false.into());
+    }
+    let unknown = launch_app(&h, 1, 987654).await?;
+    assert!(unknown.contains("status_code=\"404\""), "{unknown}");
+    assert_eq!(launch_app(&h, 1, id).await?, unknown);
+    let player = h.h.paired.read().unwrap().clients[1].clone();
+    let session = start_on_pc(&h.h, "game")?;
+    assert_eq!(launch_app(&h, 1, id).await?, unknown);
+    assert_eq!(h.h.nucleus.join(session, &player).unwrap(), (0, id));
+    for other in 0..2 {
+        let list = h.clients[other]
+            .get(format!("https://127.0.0.1:{}/applist", h.ports.https))
+            .send()
+            .await?
+            .error_for_status()?
+            .text()
+            .await?;
+        assert!(
+            list.contains("Portal 2") && !list.contains("(Co-op)"),
+            "{list}"
+        );
+    }
+    assert_eq!(launch_app(&h, 0, id).await?, unknown);
+    for _ in 0..2 {
+        let reply = launch_app(&h, 1, id).await?;
+        assert!(reply.contains("status_code=\"200\""), "{reply}");
+        let launch = pending_of(&h, 1).unwrap();
+        assert_eq!(launch.nucleus.unwrap().slot, 0);
+        let pending = h.h.sessions.lock().unwrap().pending.remove(&launch.id);
+        drop((pending, launch));
+        assert!(h.h.nucleus.sessions()[0].session.players()[0].away);
+    }
+    assert_eq!(h.h.nucleus.kick(session, 0), Some(player.uuid.clone()));
+    assert_eq!(launch_app(&h, 1, id).await?, unknown);
+    assert!(h.h.nucleus.end(session));
+    let next = start_on_pc(&h.h, "game")?;
+    assert_eq!(launch_app(&h, 1, id).await?, unknown);
+    h.h.nucleus.join(next, &player).unwrap();
+    assert!(h.h.nucleus.end(next));
+    assert_eq!(launch_app(&h, 1, id).await?, unknown);
+    let last = start_on_pc(&h.h, "game")?;
+    h.h.nucleus.join(last, &player).unwrap();
+    {
+        let instance = pc.last();
+        let mut game = instance.session.lock().unwrap();
+        // Another player keeps this same session alive past the seat deadline.
+        game.join("other", "Other player", true).unwrap();
+        game.tick(Instant::now() + GRACE);
+        assert!(game.slot_of(&player.uuid).is_none());
+        assert!(!game.ended());
+    }
+    assert_eq!(launch_app(&h, 1, id).await?, unknown);
+    assert_eq!(pc.started.lock().unwrap().len(), 3);
+    assert_eq!(h.h.paired.read().unwrap().clients[1].extra, player.extra);
+    h.finish().await
+}

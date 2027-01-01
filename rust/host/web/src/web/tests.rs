@@ -636,6 +636,52 @@ async fn a_cookie_refresh_needs_the_pages_csrf_token() {
 }
 
 #[tokio::test]
+async fn the_assistant_listener_cannot_be_enabled_with_a_config_token() {
+    let f = butterpollo_stream::state::test_support::Fixture::new();
+    signed_up(&f);
+    let catalog = token_catalog();
+    let (secret, token) = crypto_auth::issue("user".into(), catalog.clone(), &catalog).unwrap();
+    f.host.aliases.lock().unwrap()["root"]["api_tokens"] = json!([token]);
+    let bearer = format!("Bearer {secret}");
+    for method in ["POST", "PATCH"] {
+        let response = console_request(
+            &f,
+            method,
+            "/api/config",
+            &[("Authorization", bearer.as_str())],
+            Some(json!({"mcp_allow_requests":true})),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+    assert!(
+        !f.host
+            .config
+            .read()
+            .unwrap()
+            .boolean("mcp_allow_requests", false)
+    );
+}
+
+#[test]
+fn config_round_trip_keeps_local_assistant_safeguards_private() {
+    let f = butterpollo_stream::state::test_support::Fixture::new();
+    f.host
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("mcp_local_rate".into(), "2".into());
+    let saved = config::handle(&f.host, "GET", "/api/config", &Value::Null).unwrap();
+    assert!(saved.get("mcp_local_rate").is_none());
+    config::handle(&f.host, "POST", "/api/config", &saved).unwrap();
+    assert_eq!(
+        f.host.config.read().unwrap().integer("mcp_local_rate", 0),
+        2
+    );
+}
+
+#[tokio::test]
 async fn api_tokens_reach_neither_the_password_nor_the_file_picker() {
     let f = butterpollo_stream::state::test_support::Fixture::new();
     signed_up(&f);
@@ -914,7 +960,17 @@ async fn api_tokens_cannot_enroll_devices() {
     .unwrap();
     f.host.aliases.lock().unwrap()["root"]["api_tokens"] = json!([token]);
     let bearer = format!("Bearer {secret}");
-    for path in ["/api/pin", "/api/otp", "/api/pairing/qr"] {
+    // No token can be made for the timed ones, so there it counts as no sign-in at all.
+    let (refused, unknown) = (StatusCode::FORBIDDEN, StatusCode::UNAUTHORIZED);
+    for (path, status) in [
+        ("/api/pin", refused),
+        ("/api/otp", refused),
+        ("/api/pairing/qr", refused),
+        ("/api/pin/timed", unknown),
+        ("/api/otp/timed", unknown),
+        ("/api/pairing/qr/timed", unknown),
+        ("/api/clients/update/timed", unknown),
+    ] {
         let response = console_request(
             &f,
             "POST",
@@ -923,12 +979,12 @@ async fn api_tokens_cannot_enroll_devices() {
             Some(json!({})),
         )
         .await;
-        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(response.status(), status, "{path}");
     }
     // The catalogue still lists the scopes, flagged session-only for the console.
     assert!(tokens::SESSION_ONLY.contains(&"/api/pin"));
     assert!(tokens::SESSION_ONLY.contains(&"/api/clients/pending/deny"));
-    assert_eq!(tokens::SESSION_ONLY.len(), 7);
+    assert_eq!(tokens::SESSION_ONLY.len(), 11);
 }
 
 #[tokio::test]

@@ -400,7 +400,7 @@ fn a_game_started_without_the_hooks_it_refused_is_told() {
         steam_app: None,
         title: "Black Flag",
         players,
-        owner: ("phone", "Phone"),
+        owner: Some(("phone", "Phone")),
         size: (1280, 720),
         instances: None,
     };

@@ -72,6 +72,7 @@ pub(crate) fn request(args: &Args) -> LaunchRequest {
             launch_curtain_progress: launch_curtain::requested(value(
                 launch_curtain::PROGRESS_PARAMETER,
             )),
+            access_notice: on(rubylight_protocol::access::LAUNCH_PARAMETER),
             guests_changed: on(guests_changed::LAUNCH_PARAMETER),
             session_switch: on(butterpollo_session::session::SESSION_SWITCH_LAUNCH_PARAMETER),
             ltr_ack: session_cipher::ltr_ack_requested(value(

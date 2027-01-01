@@ -317,3 +317,49 @@ async fn coop_needs_list_applications_and_joining_launch_applications() {
         .await
         .assert_error(403, "permission_required");
 }
+
+#[tokio::test]
+async fn coop_console_start_is_not_a_device_action_and_native_join_gets_the_first_free_slot() {
+    let s = Setup::new();
+    s.host().set_reconnect_fixture(Default::default());
+    let (pc, app_id) = with_nucleus(&s);
+    s.host()
+        .apps
+        .write()
+        .unwrap()
+        .last_mut()
+        .unwrap()
+        .extra
+        .insert("uuid".into(), json!("game"));
+    for path in ["/api/coop/start".to_owned(), format!("{PREFIX}/coop/start")] {
+        let reply = send(
+            &s.f,
+            true,
+            &s.connection,
+            "POST",
+            &path,
+            Some("application/json"),
+            br#"{"app":"game"}"#.to_vec(),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    }
+    assert!(pc.started.lock().unwrap().is_empty());
+    let id = butterpollo_stream::nucleus::start_on_pc(s.host(), "game").unwrap();
+    let listed = coop(&s.get("/coop").await);
+    assert_eq!(listed.sessions[0].free_slots, 2);
+    let body = json!({"session":id}).to_string();
+    set_coop_join(&s, 0, false);
+    assert_eq!(
+        join(&s, &s.connection, &body).await.status,
+        StatusCode::FORBIDDEN
+    );
+    allow_coop_join(&s, 0);
+    let joined = join(&s, &s.connection, &body).await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&joined.body).unwrap(),
+        json!({"session":id, "app_id":app_id, "slot":0})
+    );
+    assert_eq!(launch(&s, 0, "joined").slot, 0);
+    assert_eq!(pc.started.lock().unwrap().len(), 1);
+}

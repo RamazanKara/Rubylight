@@ -12,6 +12,20 @@ fn send(file: &[u8], length: u64) -> (io::Result<()>, Vec<u8>) {
 }
 
 #[test]
+fn access_ends_during_a_transfer_even_inside_the_pacing_interval() {
+    let mut first = true;
+    let mut permit = Recheck::with(move || {
+        if std::mem::take(&mut first) {
+            Ok(Some(1))
+        } else {
+            Err(Failure::new(ErrorCode::Forbidden, "expired"))
+        }
+    });
+    permit.force_check().unwrap();
+    assert!(permit.check().is_err());
+}
+
+#[test]
 fn an_elevated_host_without_a_shell_says_how_to_reach_the_files() {
     let refused = failure("start the upload", UserFolderError::NoUserShell);
     assert_eq!(refused.code(), ErrorCode::Internal);

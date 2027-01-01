@@ -11,6 +11,7 @@ import release_nightjar  # noqa: E402
 CACHE_KEYS = '.github/actions/setup-windows-rust/cache_keys.py'
 
 
+
 def cache_key(kind, cwd, env):
     """The step output a workflow gets from cache_keys.py, run in cwd."""
     with tempfile.TemporaryDirectory() as td:
@@ -95,7 +96,7 @@ class Filters(unittest.TestCase):
             branches, _ = ci.path_filter(ci.WORKFLOWS[key])
             self.assertEqual(branches[0], 'main', key)
             # Macs are scarce: a working branch gets its Mac runs by hand, once per batch.
-            self.assertEqual(ci.branch_matches(branches, 'wip/x'), key not in ('macos', 'ios', 'mirror'), key)
+            self.assertEqual(ci.branch_matches(branches, 'wip/x'), key not in ('macos', 'ios', 'mirror', 'macos-host'), key)
             self.assertFalse(ci.branch_matches(branches, 'RamazanKara/nj-redesign'), key)
         self.assertEqual(ci.expected('wip/x', ['docs/building.md', 'rust/RELEASE_NOTES.md', 'client/docs/settings.md']), ['www'])
         self.assertEqual(ci.expected('main', ['client/docs/settings.md']), ['www', 'mirror'])
@@ -129,7 +130,7 @@ class Filters(unittest.TestCase):
 
     def test_rust_windows_and_macos_cache_keys_stay_aligned(self):
         rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
-        for job_name in ('test', 'lint', 'windows'):
+        for job_name in ('test-build', 'lint', 'windows'):
             job = rw['jobs'][job_name]
             self.assertIn('-fuse-ld=lld', job['env']['CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS'], job_name)
             steps = job['steps']
@@ -246,13 +247,61 @@ chmod +x "$2"/configure"""
         self.assertEqual({key.split('-media-')[0] for key in released}, {'ios', 'macos', 'tvos'})
         self.assertEqual(released - built, set())
 
-    def test_desktop_lint_reads_the_desktop_jobs_cache(self):
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('gzip'), 'runs the Android workflow with bash')
+    def test_android_shards_share_one_complete_timing_snapshot_or_the_checked_in_plan(self):
+        jobs = yaml.safe_load((ci.ROOT / '.github/workflows/nightjar-android.yml').read_text(encoding='utf-8'))['jobs']
+        shards = jobs['unit-tests']['steps']
+        collect = next(s for s in shards if s.get('name') == 'Collect class times')
+        snapshot = next(s for s in jobs['gate']['steps'] if s.get('id') == 'weights')
+        load = next(s for s in shards if 'TIMINGS' in s.get('env', {}))
+        self.assertEqual(load['env']['TIMINGS'], "${{ needs.gate.outputs.timings }}")
+        self.assertEqual(load['if'], "needs.gate.outputs.timings != ''")
+        self.assertIn('${SHARD_TIMINGS:+-PtestShardTimings=', next(s['run'] for s in shards if '-PtestShard=' in s.get('run', '')))
+        self.assertIn("needs.unit-tests.result == 'success'", jobs['timings']['if'])
+        merge = next(s for s in jobs['timings']['steps'] if 'run' in s)
+        save = next(s for s in jobs['timings']['steps'] if 'cache/save@' in s.get('uses', ''))
+        self.assertEqual(save['if'], "github.ref == 'refs/heads/main'")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            client = root / 'client'
+            (client / 'scripts').mkdir(parents=True)
+            shutil.copy(ci.ROOT / 'client/scripts/update_test_shard_timings.py', client / 'scripts')
+            def run(step, cwd=client, **env):
+                return subprocess.run(['bash', '-eo', 'pipefail', '-c', step['run']], cwd=cwd,
+                                      env={**os.environ, **env}, check=True, capture_output=True)
+            out = root / 'output'
+            run(snapshot, root, GITHUB_OUTPUT=str(out))
+            self.assertFalse(out.exists())
+            source = client / 'app/src/test/java'
+            report = client / 'app/build/test-results/testDebugUnitTest/TEST-case.xml'
+            source.mkdir(parents=True)
+            report.parent.mkdir(parents=True)
+            for i in range(1, 5):
+                (source / f'Case{i}Test.java').touch()
+                report.write_text(f'<testsuite name="Case{i}Test" time="{i}" failures="0" errors="0"><system-out>log</system-out></testsuite>')
+                run(collect)
+                shard = root / f'testDebugShard{i}UnitTest'
+                (client / 'suite-times').rename(shard)
+                self.assertNotIn('system-out', (shard / 'TEST-0.xml').read_text())
+            (client / 'suite-times').mkdir()
+            for shard in root.glob('testDebug*UnitTest'):
+                shard.rename(client / 'suite-times' / shard.name)
+            run(merge)
+            run(snapshot, root, GITHUB_OUTPUT=str(out))
+            run(load, TIMINGS=out.read_text().strip().split('=', 1)[1], GITHUB_ENV=str(root / 'env'))
+            weights = (client / 'android-times.properties').read_text()
+            self.assertEqual(weights, (root / 'android-times.properties').read_text())
+            self.assertIn('Case4Test=4000', weights)
+
+    def test_desktop_lint_caches_both_clippy_targets_on_main(self):
         # rust-cache names a cache v0-rust-<key>-<job id>, or v0-rust-<shared-key>.
         jobs = yaml.safe_load((ci.ROOT / '.github/workflows/nightjar-android.yml').read_text(encoding='utf-8'))['jobs']
         cache = {name: next(s['with'] for s in jobs[name]['steps'] if s.get('uses', '').startswith('Swatinem/rust-cache@'))
                  for name in ('desktop', 'desktop-lint')}
-        self.assertEqual(cache['desktop-lint']['shared-key'], cache['desktop']['key'] + '-desktop')
-        self.assertIs(cache['desktop-lint']['save-if'], False)
+        self.assertNotIn('shared-key', cache['desktop-lint'])
+        self.assertEqual(cache['desktop-lint']['workspaces'].splitlines(),
+                         ['client/protocol -> target', 'client/protocol -> ../maccheck'])
+        self.assertEqual(cache['desktop-lint']['save-if'], "${{ github.ref == 'refs/heads/main' }}")
         self.assertEqual(jobs['desktop-lint']['runs-on'], jobs['desktop']['runs-on'])
 
     def test_nightjar_dependency_caches_survive_manifest_edits(self):
@@ -266,6 +315,110 @@ chmod +x "$2"/configure"""
                         self.assertIn('${{ env.DEPENDENCY_CACHE }}', cache, f'{name}/{job_name}')
                         self.assertNotIn('hashFiles', cache, f'{name}/{job_name}')
 
+    def test_weekly_ucrt_toolchain_only_feeds_checks(self):
+        action = yaml.safe_load((ci.ROOT / '.github/actions/setup-windows-rust/action.yml').read_text(encoding='utf-8'))
+        steps = action['runs']['steps']
+        restore = next(s for s in steps if s.get('id') == 'tools-cache')
+        save = next(s for s in steps if 'cache/save@' in s.get('uses', ''))
+        self.assertEqual(save['with']['path'], restore['with']['path'])
+        self.assertIn('steps.week.outputs.key', restore['with']['key'])
+        self.assertLess(next(i for i, s in enumerate(steps) if s.get('id') == 'tools'), steps.index(save))
+        main = PullRequestRunners.PUSH | {'github.job': 'windows', 'env.SIGNPATH_ENABLED': 'false'}
+        self.assertFalse(_expression(restore['if'], main))
+        self.assertTrue(_expression(restore['if'], main | {'github.job': 'test-build'}))
+        self.assertTrue(_expression(save['if'], main | {'github.job': 'test-build'}))
+        self.assertFalse(_expression(save['if'], main | {'github.job': 'test-build', 'github.ref': 'refs/heads/wip/a'}))
+        build = (ci.ROOT / 'rust/build.ps1').read_text(encoding='utf-8')
+        self.assertEqual([line.split('--profile fixture ')[1] for line in build.splitlines() if '--profile fixture ' in line],
+                         ['-p butterpollo-probes --bin installed_driver_probe'])
+
+    def test_promotable_host_packages_do_not_restore_compiled_output(self):
+        jobs = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))['jobs']
+        for name in ('linux-package', 'windows', 'nvidia'):
+            for step in jobs[name]['steps']:
+                action = step.get('uses', '').split('@')[0]
+                if action not in ('actions/cache', 'actions/cache/restore', 'Swatinem/rust-cache'):
+                    continue
+                cache = step.get('id', action)
+                for event in ({}, {'inputs.beta': 'version-commit'}, {'inputs.publish': True},
+                              {'github.ref_type': 'tag', 'github.ref': 'refs/tags/v1'}):
+                    values = PullRequestRunners.PUSH | {'github.ref_type': 'branch', 'env.SIGNPATH_ENABLED': 'false'} | event
+                    with self.subTest(job=name, cache=cache, event=event):
+                        if _expression(str(step.get('if', 'true')), values):
+                            self.assertTrue(_expression(str(step['with'].get('lookup-only', 'false')), values))
+
+    def test_source_cache_save_and_lookup_are_limited_to_the_main_seed(self):
+        path = ci.ROOT / '.github/actions/network-inputs/action.yml'
+        lookup, seed, prepare, save = yaml.safe_load(path.read_text(encoding='utf-8'))['runs']['steps']
+        self.assertRegex(seed['run'], r'/releases/download/v\d+\.\d+\.\d+/rubylight-network-sdk-sources.tar.gz')
+        self.assertNotIn('|| exit 0', seed['run'])
+        for ref, job in [('refs/heads/main', 'linux-package'), ('refs/heads/wip/x', 'linux-package'),
+                         ('refs/pull/42/merge', 'linux-package'), ('refs/heads/main', 'ios-device')]:
+            values = {'github.ref': ref, 'github.job': job}
+            writer = ref == 'refs/heads/main' and job == 'linux-package'
+            self.assertEqual(_expression(lookup['with']['lookup-only'], values), writer)
+            self.assertEqual(_expression(seed['if'], values), writer)
+            hit = values | {'steps.sources.outputs.cache-hit': 'true'}
+            self.assertFalse(_expression(seed['if'], hit))
+            self.assertEqual(_expression(prepare['if'], hit), not writer)
+            self.assertFalse(_expression(save['if'], values))
+            complete = values | {'steps.seed.outputs.complete': 'true'}
+            self.assertTrue(_expression(prepare['if'], complete))
+            self.assertEqual(_expression(save['if'], complete), ref == 'refs/heads/main')
+
+    def test_network_archive_is_verified_and_never_used_by_a_promotable_linux_package(self):
+        import importlib.util
+        import tarfile
+        spec = importlib.util.spec_from_file_location('prepare', ci.ROOT / '.github/actions/network-inputs/prepare.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as work, contextlib.chdir(work):
+            downloads = pathlib.Path('.network-inputs')
+            downloads.mkdir()
+            source = downloads / 'sources.tar.gz'
+            with tarfile.open(source, 'w:gz') as archive:
+                for name, body in [('upstream/REVISIONS', b'revision'), ('build.py', b'REVISION = "abc"')]:
+                    info = tarfile.TarInfo('network-sdk-sources/libzt/' + name)
+                    info.size = len(body)
+                    archive.addfile(info, io.BytesIO(body))
+            with self.assertRaisesRegex(ValueError, 'Wrong network source'):
+                module.prepare(downloads, pathlib.Path(work), io.StringIO())
+            env = pathlib.Path(work) / 'environment'
+            env.touch()
+            with (mock.patch.object(module, 'SOURCE_SHA256', hashlib.sha256(source.read_bytes()).hexdigest()),
+                  mock.patch.dict(os.environ, GITHUB_JOB='linux-package', GITHUB_REF='refs/heads/main',
+                                  GITHUB_ENV=str(env), RUNNER_TEMP=work)):
+                module.main()
+                self.assertEqual(env.read_text(), '')
+                os.environ['GITHUB_REF'] = 'refs/heads/wip/test'
+                module.main()
+                self.assertIn('RUBYLIGHT_CI_LIBZT_REVISION=abc', env.read_text())
+                self.assertIn('GOPROXY=file:', env.read_text())
+
+    def test_network_input_cache_is_limited_to_validation_jobs(self):
+        action = './.github/actions/network-inputs'
+        users = set()
+        for folder in ('.github/workflows', 'client/.github/workflows'):
+            for path in (ci.ROOT / folder).glob('*.yml'):
+                workflow = yaml.safe_load(path.read_text(encoding='utf-8'))
+                for name, job in workflow['jobs'].items():
+                    for step in job.get('steps', []):
+                        if step.get('uses') == action:
+                            users.add((folder, path.stem, name))
+                            if name == 'linux-package':
+                                for guard in ('!inputs.beta', '!inputs.publish', "github.ref_type != 'tag'"):
+                                    self.assertIn(guard, step['if'])
+                self.assertNotIn('RUBYLIGHT_CI_LIBZT', str(workflow))
+        self.assertEqual(users, {('.github/workflows', 'nightjar-ios', job)
+                                 for job in ('ios-device', 'ios-simulator', 'tvos')} |
+                         {('.github/workflows', 'rust-windows', 'linux-package'),
+                          ('.github/workflows', 'nightjar-webos', 'package')})
+        setup = yaml.safe_load((ci.ROOT / '.github/actions/setup-windows-rust/action.yml').read_text(encoding='utf-8'))
+        [use] = [step for step in setup['runs']['steps'] if step.get('uses') == action]
+        self.assertIn("env.SIGNPATH_ENABLED == 'false'", use['if'])
+        self.assertIn("startsWith(github.ref, 'refs/heads/wip/')", use['if'])
+        self.assertNotIn('main', use['if'])
+
     def test_only_host_package_jobs_enable_private_networks(self):
         rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
         self.assertNotIn('private_networks', rw[True]['workflow_dispatch']['inputs'])
@@ -275,6 +428,41 @@ chmod +x "$2"/configure"""
             # The same literal settings apply to WIP branches, main and release tags.
             expected = '1' if name in ('windows', 'linux-package') else '0'
             self.assertEqual(job.get('env', {}).get(key, rw['env'][key]), expected, name)
+
+    def test_archived_tests_ask_nextest_for_the_program(self):
+        # CARGO_BIN_EXE_ is a path on the PC that built the tests; the split jobs run them on others.
+        for path in sorted((ci.ROOT / 'rust').glob('**/tests/**/*.rs')):
+            text = path.read_text(encoding='utf-8')
+            for name in set(re.findall(r'CARGO_BIN_EXE_([\w-]+)', text)):
+                with self.subTest(path=path.relative_to(ci.ROOT).as_posix()):
+                    self.assertIn(f'var_os("NEXTEST_BIN_EXE_{name}")', text)
+                    self.assertEqual(text.count(f'CARGO_BIN_EXE_{name}'), 1)
+
+    def test_archive_reports_must_cover_each_runnable_test_once(self):
+        import runpy
+        verify = runpy.run_path(str(ci.ROOT / CACHE_KEYS).replace('cache_keys.py', 'check_shards.py'))['verify']
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = pathlib.Path(tmp)
+            tests = {name: {'testcases': {'test': {'ignored': False}, 'manual': {'ignored': True}}}
+                     for name in ('one', 'two')}
+            (directory / 'list.json').write_text(json.dumps({'rust-suites': tests}), encoding='utf-8')
+
+            def report(shard, binary, result=''):
+                xml = f'<testcase classname="{binary}" name="test">{result}</testcase>'
+                (directory / f'shard-{shard}.xml').write_text(
+                    f'<testsuites><testsuite>{xml}</testsuite></testsuites>', encoding='utf-8')
+
+            report(1, 'one')
+            with self.assertRaises(FileNotFoundError):
+                verify(directory)
+            report(2, 'one')
+            with self.assertRaises(ValueError):
+                verify(directory)
+            report(2, 'two', '<skipped/>')
+            with self.assertRaises(ValueError):
+                verify(directory)
+            report(2, 'two')
+            self.assertEqual(verify(directory), 2)
 
     def test_rust_windows_web_lint_job_is_parallel_and_blocks_publish(self):
         rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
@@ -325,7 +513,7 @@ chmod +x "$2"/configure"""
         self.assertEqual(look['with']['jobs'].split(), ['test', 'lint', 'web-lint', 'linux'])
         self.assertEqual(look['with']['jobs'].split(), list(ci.CHECKS['host']))
         self.assertEqual({name for name, job in jobs.items() if 'needs.gate.outputs' in job.get('if', '')},
-                         {'wincheck', 'test', 'lint', 'web-lint', 'linux'})
+                         {'wincheck', 'test-build', 'lint', 'web-lint', 'linux'})
         # main's own package is always built here: a branch's is for validation only.
         self.assertNotIn('gate', jobs['windows']['needs'])
         checks = jobs['checks']
@@ -391,8 +579,12 @@ chmod +x "$2"/configure"""
                          "startsWith(github.event.head_commit.message, 'release(')))) }}")
         self.assertEqual(changes['outputs']['package'], '${{ steps.detect.outputs.package }}')
 
-        # test, lint, and web-lint keep exact names and start immediately without waiting on changes.
-        for fast_job in ('test', 'lint', 'web-lint'):
+        # Compile immediately. The required test job waits for both the build and every shard.
+        self.assertEqual(jobs['test']['needs'], ['test-build', 'test-run'])
+        self.assertEqual(jobs['test-run']['needs'], 'test-build')
+        self.assertEqual(jobs['test-run']['strategy']['matrix']['shard'], [1, 2])
+        self.assertIn('check_shards.py', str(jobs['test']['steps']))
+        for fast_job in ('test-build', 'lint', 'web-lint'):
             self.assertEqual(jobs[fast_job]['needs'], ['tag', 'gate'], fast_job)
 
         # A skipped or failed classifier must start both packages, just as on main.
@@ -488,6 +680,7 @@ chmod +x "$2"/configure"""
                 '.cargo/config.toml',
                 '.signpath/binaries.xml',
                 '.github/actions/setup-windows-rust/action.yml',
+                '.github/actions/network-inputs/action.yml',
                 '.github/workflows/rust-windows.yml',
                 'Cargo.toml',
                 'Cargo.lock',
@@ -522,6 +715,11 @@ chmod +x "$2"/configure"""
                         self.assertEqual(run_detect('push', push_before=code_sha)[0], 'true')
                         self.assertEqual(run_detect('push', push_before='0' * 40)[0], 'true')
                         _git(repo, 'update-ref', 'refs/remotes/origin/main', main_sha)
+
+    def test_package_only_cuts_get_both_required_main_checks(self):
+        for path in ('packaging/linux/a', 'packaging/debian/a', 'packaging/dkms/a', 'kernel/rubylight-vdisplay/a',
+                     'third-party/a', '.signpath/a', 'rust/drivers/a'):
+            self.assertLessEqual({'host', 'tools'}, set(ci.expected('main', [path])), path)
 
     def test_developer_tools_watches_workflows_and_caches_pip(self):
         dt = yaml.safe_load((ci.ROOT / '.github/workflows/developer-tools.yml').read_text(encoding='utf-8'))
@@ -574,7 +772,7 @@ chmod +x "$2"/configure"""
 
     def test_rust_windows_shader_cache_key_tracks_d3dcompiler_metadata(self):
         rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
-        for job_name in ('test', 'windows'):
+        for job_name in ('test-build', 'windows'):
             steps = rw['jobs'][job_name]['steps']
             key_idx, key_step = next((i, s) for i, s in enumerate(steps) if s.get('id') == 'shader-cache-key')
             restore_idx, restore_step = next((i, s) for i, s in enumerate(steps) if s.get('id') == 'shader-cache')
@@ -637,12 +835,12 @@ chmod +x "$2"/configure"""
 
     def test_only_complete_shaders_are_kept_and_never_by_a_signpath_build(self):
         jobs = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))['jobs']
-        for name in ('test', 'windows'):
+        for name in ('test-build', 'windows'):
             steps = jobs[name]['steps']
             check = next(s for s in steps if s.get('id') == 'new-shaders')
             save = steps[steps.index(check) + 1]
             self.assertEqual(check['run'], f'python {CACHE_KEYS} shaders-complete', name)
-            self.assertIn("startsWith(github.ref, 'refs/heads/')", check['if'], name)
+            self.assertIn("github.ref == 'refs/heads/main'", check['if'], name)
             self.assertEqual("env.SIGNPATH_ENABLED != 'true'" in check['if'], name == 'windows', name)
             self.assertEqual(save['if'], "${{ always() && steps.new-shaders.outputs.complete == 'true' }}", name)
             self.assertEqual(save['with']['key'], '${{ steps.shader-cache.outputs.cache-primary-key }}', name)
@@ -706,7 +904,8 @@ chmod +x "$2"/configure"""
             first_line = next(l for l in first['run'].splitlines() if 'cargo nextest run' in l)
             pq_line = next(l for l in pq['run'].splitlines() if 'cargo nextest run' in l)
             for line in (first_line, pq_line):
-                self.assertIn('--config profile.dev.package.nightjar-desktop-ui.opt-level=1', line, wf_path)
+                # Level 1 saved 20 s of building and doubled the time of the screen tests.
+                self.assertNotIn('nightjar-desktop-ui.opt-level', line, wf_path)
             first_pkgs = pkg_list(first_line)
             pq_pkgs = pkg_list(pq_line)
             self.assertIn('nightjar-webos', first_pkgs, wf_path)
@@ -1298,8 +1497,7 @@ class PullRequestRunners(unittest.TestCase):
             self.assertEqual(groups[0], groups[1], name)
             self.assertNotEqual(groups[0], groups[2], name)
             self.assertIs(workflow['concurrency']['cancel-in-progress'], True, name)
-            if name != 'macos-host':  # Runs on main only when a release or a beta starts it.
-                self.assertLessEqual(self._started(workflow, self.PUSH), asked[name] | {'gate', 'trim-cache'}, name)
+            self.assertLessEqual(self._started(workflow, self.PUSH), asked[name] | {'gate', 'trim-cache'}, name)
         self.assertIn('build', asked['nightjar-android'])
         self.assertEqual(set(asked), {'rust-windows', 'developer-tools', 'nightjar-android', 'nightjar-macos', 'nightjar-ios',
                                       'nightjar-windows', 'nightjar-windows-arm64', 'macos-host'})
@@ -1314,6 +1512,29 @@ class PullRequestRunners(unittest.TestCase):
         self.assertEqual(started['developer-tools'], {'gate', 'checks', 'login', 'linux', 'decky'})
         self.assertEqual(started['nightjar-ios'], {'gate', 'ios-device', 'ios-simulator', 'tvos'})
         self.assertLessEqual({'desktop', 'universal', 'kosmickrisp'}, started['nightjar-macos'])
+
+    def test_host_mac_pushes_replace_only_each_other_and_never_sign(self):
+        workflow = yaml.safe_load((ci.ROOT / '.github/workflows/macos-host.yml').read_text(encoding='utf-8'))
+        self.assertEqual(workflow[True]['push']['branches'], ['main'])
+        for path in ('rust/mac/io/src/lib.rs', 'rust/web/package-lock.json', 'Cargo.toml', 'Cargo.lock',
+                     'client/protocol/traverse/src/lib.rs', 'client/protocol/desktop/package-macos.py',
+                     'packaging/macos/opus.sh', 'tools/dev.py', '.github/workflows/macos-host.yml',
+                     '.github/actions/setup-windows-rust/action.yml'):
+            self.assertIn('macos-host', ci.expected('main', [path]), path)
+        for path in ('docs/building.md', 'www/src/app.js', 'client/docs/settings.md', 'rust/README.md'):
+            self.assertNotIn('macos-host', ci.expected('main', [path]), path)
+        self.assertEqual(self._started(workflow, self.PUSH), {'package'})
+        group = workflow['concurrency']['group']
+        self.assertTrue(workflow['concurrency']['cancel-in-progress'])
+        manual = self.PUSH | {'github.event_name': 'workflow_dispatch'}
+        self.assertEqual(_filled(group, self.PUSH), _filled(group, self.PUSH | {'github.run_id': '78'}))
+        self.assertEqual(len({_filled(group, event) for event in
+                              (self.PUSH, manual, manual | {'github.run_id': '78'}, self.ASKED)}), 4)
+        package = workflow['jobs']['package']
+        self.assertEqual(_filled(package['environment'], self.PUSH), 'macos-host-test')
+        for step in package['steps']:
+            if 'secrets.' in str(step):
+                self.assertEqual(step['if'], 'inputs.release')
 
     def test_long_jobs_of_pull_requests_share_a_few_runners(self):
         lanes = set()
@@ -1330,7 +1551,8 @@ class PullRequestRunners(unittest.TestCase):
                 # The next one waits for its turn, and nothing but a pull request ever waits here.
                 self.assertEqual(job['concurrency']['queue'], 'max', f'{name} {job_name}')
                 self.assertRegex(_filled(job['concurrency']['group'], dict(self.PUSH, **values)), '^77-', f'{name} {job_name}')
-        self.assertEqual(lanes, {'pull-request-host', 'pull-request-desktop', 'pull-request-app', 'pull-request-tests-2',
+        self.assertEqual(lanes, {'pull-request-host', 'pull-request-desktop-test', 'pull-request-desktop-lint',
+                                 'pull-request-app-build', 'pull-request-app-lint', 'pull-request-tests-2',
                                  'pull-request-ios', 'pull-request-macos'})
 
     def test_a_pull_request_of_nightjars_mirror_takes_no_mac_and_builds_no_app(self):
@@ -1344,6 +1566,28 @@ class PullRequestRunners(unittest.TestCase):
 def _needs(job):
     needs = job.get('needs', [])
     return [needs] if isinstance(needs, str) else needs
+
+
+class WorkflowDependencies(unittest.TestCase):
+    def test_skipped_ancestors_do_not_silently_skip_downstream_jobs(self):
+        # A normal dependency (e.g. a PR gate) must pass. A job that uses a
+        # status function can instead pass *despite* a skipped dependency.
+        # GitHub's implicit success() still sees that skipped ancestor.
+        explicit = re.compile(r'\b(?:cancelled|always|failure)\s*\(\s*\)')
+        for directory in ('.github/workflows', 'client/.github/workflows'):
+            for path in (ci.ROOT / directory).glob('*.yml'):
+                jobs = yaml.safe_load(path.read_text(encoding='utf-8'))['jobs']
+
+                def optional_ancestor(name):
+                    return any('if' in jobs[parent] or optional_ancestor(parent)
+                               for parent in _needs(jobs[name]))
+
+                for name, job in jobs.items():
+                    if explicit.search(str(job.get('if', ''))):
+                        continue
+                    for parent in _needs(job):
+                        if explicit.search(str(jobs[parent].get('if', ''))) and optional_ancestor(parent):
+                            self.fail(f'{path.name}: {name} needs an explicit status check after {parent}')
 
 
 class ForkWorkflows(unittest.TestCase):
@@ -1392,7 +1636,13 @@ class ForkWorkflows(unittest.TestCase):
     def test_nightjar_release_and_signing_take_only_version_tags_or_dispatch(self):
         events, jobs = self._workflow('release', client=True)
         self.assertEqual(set(events), {'push', 'workflow_dispatch'})
-        self.assertEqual(events['push'], {'tags': ['v*']})
+        self.assertEqual(events['push'], {'branches': ['main'], 'tags': ['v*']})
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'", jobs['preflight']['outputs']['prepare'])
+        for job in ['turn', 'sign-windows', 'release']:
+            self.assertIn("needs.preflight.outputs.prepare == 'false'", jobs[job]['if'])
+        for step in jobs['android']['steps']:
+            if 'secrets.' in str(step):
+                self.assertRegex(step['if'], "prepare == 'false'|prepared != ''")
         self.assertIs(events['workflow_dispatch']['inputs']['dry_run']['default'], True)
         self.assertEqual(jobs['sign-windows']['env']['SIGN'],
                          "${{ vars.CERTUM_SIGNING == 'true' && (github.ref == 'refs/heads/main' || "
@@ -2233,9 +2483,52 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
             self.assertEqual((resolved / '../scripts/ios-simulator-boot.sh').resolve(), boot_script.resolve(), wf_path)
             self.assertEqual((resolved / '../scripts/ios-simulator-verify.sh').resolve(), verify_script.resolve(), wf_path)
 
+    def test_nightjar_promotions_use_only_checked_downloads(self):
+        client = ci.ROOT / 'client/.github'
+        release = yaml.safe_load((client / 'workflows/release.yml').read_text(encoding='utf-8'))['jobs']
+        for name in ('desktop-linux', 'desktop-windows', 'webos', 'android'):
+            steps = release[name]['steps']
+            [restore] = [s for s in steps if s.get('uses', '').startswith('actions/cache/restore@')]
+            self.assertEqual(restore['with']['path'], '.network-downloads')
+            self.assertIn('go.sum', restore['with']['key'])
+            self.assertIn('GOPROXY=', str(steps))
+            self.assertNotIn('actions/cache@', str(steps))
+            self.assertNotIn('Swatinem/rust-cache', str(steps))
+        steps = release['android']['steps']
+        [save] = [s for s in steps if s.get('uses', '').startswith('actions/cache/save@')]
+        self.assertIn("github.ref == 'refs/heads/main'", save['if'])
+        self.assertIn('go mod verify', steps[steps.index(save) - 1]['run'])
+        [win] = [s for s in release['desktop-windows']['steps'] if s.get('uses') == './.github/actions/windows-libraries']
+        self.assertEqual(win['with']['cache-binaries'], 'false')
+        action = yaml.safe_load((client / 'actions/windows-libraries/action.yml').read_text(encoding='utf-8'))
+        for step in action['runs']['steps']:
+            if step.get('uses', '').startswith('actions/cache/'):
+                self.assertIn("inputs.cache-binaries == 'true'", step['if'])
+                if '/save@' in step['uses']:
+                    self.assertIn("github.ref == 'refs/heads/main'", step['if'])
+
+    def test_mirror_retires_old_target_caches_only_from_its_own_main(self):
+        import runpy
+        client = ci.ROOT / 'client/.github'
+        flow = yaml.safe_load((client / 'workflows/trim-caches.yml').read_text(encoding='utf-8'))
+        job = flow['jobs']['trim']
+        self.assertIn('github.event.workflow_run.head_repository.id == github.event.repository.id', job['if'])
+        self.assertEqual(job['steps'][0]['with']['ref'], 'main')
+        trim = runpy.run_path(str(client / 'scripts/trim_caches.py'))
+        old = dict(key='desktop-linux-x86_64-os-rustabcdef', created_at='1', size_in_bytes=1000, ref='refs/heads/main')
+        new = dict(old, key='nightjar-go-1.27.5-abcdef')
+        self.assertEqual([x for x, _ in trim['superfluous']([old, new], {old['ref']})], [old])
+
+    def test_promotable_windows_builds_never_restore_compiled_inputs(self):
+        steps = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))['jobs']['windows']['steps']
+        restores = [s for s in steps if s.get('uses', '').startswith(('actions/cache/restore@', 'Swatinem/rust-cache@'))]
+        self.assertEqual(len(restores), 4)
+        for step in restores:
+            self.assertEqual(step['with']['lookup-only'], "${{ github.ref == 'refs/heads/main' || inputs.beta != '' || github.ref_type == 'tag' || inputs.publish }}")
+
     def test_windows_dependency_caches_and_validation_only_codegen(self):
         jobs = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))['jobs']
-        for name in ('test', 'lint', 'windows'):
+        for name in ('test-build', 'lint', 'windows'):
             steps = jobs[name]['steps']
             for cache in (('sdk-cache', 'iddcx-cache') if name == 'windows' else ('sdk-cache',)):
                 restore = next(s for s in steps if s.get('id') == cache)
@@ -2293,8 +2586,15 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
             self.assertEqual([s['if'] for s in plain], ["matrix.runner != 'macos-26'"], path)
             self.assertLess(runs.index('package-macos-universal.py'), runs.index('package-macos.py --debug\n'), path)
             self.assertIn('verify_macos_bundle.py target/debug/Nightjar.app', runs[runs.index('package-macos.py --debug\n'):], path)
+            prefix = 'macos-media-' if path.startswith('client/') else 'macos-media-v2-'
+            if not path.startswith('client/'):
+                steps = jobs['desktop']['steps']
+                save = next(i for i, step in enumerate(steps) if 'cache/save@' in step.get('uses', ''))
+                self.assertIn('.complete', steps[save - 1]['run'])
+                self.assertIn('macos-deps.sh', steps[save - 2]['run'])
+                self.assertIn('steps.arm64-regular-cache.outputs.cache-primary-key', str(universal['steps']))
             shared = next(s['with']['key'] for s in universal['steps']
-                          if s.get('with', {}).get('key', '').startswith('macos-media-arm64-regular-'))
+                          if s.get('with', {}).get('key', '').startswith(prefix + 'arm64-regular-'))
             own = next(s['with']['key'] for s in jobs['desktop']['steps'] if s.get('id') == 'media-cache')
             self.assertEqual(shared, own.replace('${{ env.MEDIA_ARCH }}', 'arm64'), path)
             for check in ('--debug --pyrowave-metal', 'pyrowave_mode::tests', '--arch x86_64 --zip',
@@ -2308,7 +2608,78 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
                 self.assertIn('metal-command-queue.patch', cache['key'])
                 for metal_input in ('metal-gpu-textures.patch', 'pyrowave-sdk.pin'):
                     self.assertEqual(metal_input in cache['key'], cache_id == 'metal-cache')
+                cache['key'] = cache['key'].replace(prefix, 'macos-media-')
+                if not path.startswith('client/'):
+                    # The root workflow uses exact local paths. The mirror keeps
+                    # the glob version expected by release-apple for the same key.
+                    output = 'arm-prefixes.outputs.metal' if cache_id == 'metal-cache' else 'media-paths.outputs.regular'
+                    self.assertEqual(cache['path'], '${{ steps.' + output + ' }}')
+                    cache['path'] = 'protocol/target/macos-native/' + variant.split('-')[0] + '-*/prefix'
                 self.assertIn(cache, release_caches)
+
+    def test_native_builds_stay_out_of_rust_target_caches(self):
+        for workflow in ('nightjar-macos', 'nightjar-ios', 'nightjar-webos', 'macos', 'ios'):
+            root = ci.ROOT if workflow.startswith('nightjar-') else ci.ROOT / 'client'
+            jobs = yaml.safe_load((root / f'.github/workflows/{workflow}.yml').read_text(encoding='utf-8'))['jobs']
+            for name, job in jobs.items():
+                steps = job.get('steps', [])
+                for index, step in enumerate(steps):
+                    if not step.get('uses', '').startswith('Swatinem/rust-cache@') or not step['with'].get('cache-targets', True):
+                        continue
+                    with self.subTest(workflow=workflow, job=name):
+                        clean = steps[index + 1]
+                        folder = {'macos': 'macos-native', 'ios': 'ios-native', 'webos': 'webos-deps'}[workflow.split('-')[-1]]
+                        self.assertIn('target/' + folder, clean['run'])
+                        self.assertIn('rm -rf ', clean['run'])
+                        self.assertNotIn('if', clean)
+                        self.assertEqual(steps[-1], clean)
+                        self.assertFalse(any('cache/restore@' in s.get('uses', '') for s in steps[:index]))
+                        if name == 'kosmickrisp':
+                            self.assertIn('target/macos-vulkan', clean['run'])
+                        if workflow == 'nightjar-macos':
+                            self.assertNotIn('macos-native/arm64-*', str(steps))
+                            for restore in (s for s in steps if s.get('id') in ('media-cache', 'metal-cache', 'arm64-regular-cache')):
+                                key = '${{ steps.' + restore['id'] + '.outputs.cache-primary-key }}'
+                                [save] = [s for s in steps if s.get('with', {}).get('key') == key]
+                                self.assertEqual(save['with']['path'], restore['with']['path'])
+                                self.assertNotIn('*', save['with']['path'])
+
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('shasum'), 'runs the macOS prefix selector')
+    def test_macos_media_selection_ignores_stale_rust_cache_folders(self):
+        workflow = yaml.safe_load((ci.ROOT / '.github/workflows/nightjar-macos.yml').read_text(encoding='utf-8'))
+        steps = workflow['jobs']['universal']['steps']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for folder in ('desktop-media', 'vendor'):
+                (root / folder).symlink_to(ci.ROOT / 'client/protocol' / folder, target_is_directory=True)
+            out = root / 'outputs'
+            env = dict(os.environ, GITHUB_OUTPUT=str(out), MEDIA_ARCH='x86_64')
+            def run(step, **extra):
+                return subprocess.run(['bash', '-e', '-c', step['run']], cwd=root,
+                                      env={**env, **extra}, check=True, capture_output=True, text=True)
+            native = root / 'target/macos-native'
+            for stale in ('arm64-old', 'arm64-obsolete'):
+                (native / stale / 'prefix').mkdir(parents=True)
+            (root / 'target/debug').mkdir()
+            self.assertIn('arm64-old', run(steps[-1]).stdout)
+            self.assertFalse(native.exists())
+            self.assertTrue((root / 'target/debug').is_dir())
+            run(next(s for s in steps if s.get('id') == 'media-paths'))
+            run(next(s for s in steps if s.get('id') == 'arm-prefixes'))
+            intel, metal, plain = [pathlib.Path(line.split('=', 1)[1]) for line in out.read_text().splitlines()]
+            self.assertEqual(len({intel, metal, plain}), 3)
+            self.assertFalse(native.exists())
+            for prefix in (intel, metal, plain):
+                (prefix / 'lib').mkdir(parents=True)
+                (prefix / '.complete').touch()
+                (prefix / 'lib/libavcodec.dylib').write_bytes(b'codec')
+            (metal / 'lib/libpyrowave-metal.a').write_bytes(b'metal')
+            check = next(s for s in steps if s.get('name') == 'Check the regular prefix before caching it')
+            run(check)
+            run(check, MEDIA_ARCH='arm64')
+            (plain / '.complete').unlink()
+            with self.assertRaises(subprocess.CalledProcessError):
+                run(check, MEDIA_ARCH='arm64')
 
     def test_nightjar_validation_profiles_leave_shipping_codegen_alone(self):
         mac = yaml.safe_load((ci.ROOT / '.github/workflows/nightjar-macos.yml').read_text(encoding='utf-8'))
@@ -2630,10 +3001,28 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         # One fixed name: Decky users type releases/latest/download/nightjar-decky.zip.
         self.assertIn('cp decky-plugin/nightjar-decky.zip out/', next(s['run'] for s in steps if s.get('id') == 'publish'))
 
+    def test_release_builds_both_android_variants_with_a_runner_local_cache(self):
+        android = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))['jobs']['android']
+        steps = {step.get('name'): step for step in android['steps']}
+        build = steps['Build the signed release']['run']
+        self.assertEqual(build, steps['Build the Android candidate with the disposable key']['run'])
+        self.assertEqual(build.count('--daemon --build-cache'), 2)
+        self.assertLess(build.index(':app:assembleRelease'), build.index('apk-mapping/mapping.txt'))
+        self.assertLess(build.index('apk-mapping/mapping.txt'), build.index('-PgithubUpdates=false :app:bundleRelease'))
+        stop = steps['Stop the release Gradle daemon']
+        self.assertIn('always()', stop['if'])
+        self.assertEqual(stop['run'], 'bash gradlew --stop')
+
     def test_a_release_has_both_packages_for_lg_tvs(self):
         jobs = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))['jobs']
         self.assertEqual([name for name in jobs if 'webos' in name], ['webos'])
         self.assertNotIn('continue-on-error', jobs['webos'])
+        self.assertEqual(jobs['webos']['strategy'], {'fail-fast': False, 'matrix': {'variant': ['standard', 'root']}})
+        self.assertEqual(jobs['tv-packages']['needs'], ['preflight', 'webos'])
+        self.assertIn('tv-packages', jobs['release']['needs'])
+        self.assertIn("needs.tv-packages.result == 'success'", jobs['release']['if'])
+        self.assertIn('webos-release', str(jobs['tv-packages']))
+        self.assertIn("test -s", str(jobs['tv-packages']))
         # The first package alone took up to 14 minutes, and the second one's link another 6.
         self.assertGreaterEqual(jobs['webos']['timeout-minutes'], 45)
         self.assertIn("needs.webos.result == 'success'", jobs['release']['if'])
@@ -2687,12 +3076,16 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         runs = '\n'.join(s.get('run', '') for s in release['steps'])
         for moved in ('package-windows.ps1', 'pacman', 'ffmpeg-decode-only.sh', 'build-pyrowave-sdk.ps1'):
             self.assertNotIn(moved, runs)
-        # A branch saves compiled dependencies only while there are none; main keeps them up to date.
+        checks = workflow['jobs']['checks']
+        self.assertIn(checks['name'], ci.CHECKS['windows'])
+        self.assertEqual(set(checks['needs']), {'gate', 'windows-checks', 'windows-lint'})
+        self.assertIn('cargo clippy', str(workflow['jobs']['windows-lint']))
+        self.assertIn('cargo nextest run', str(workflow['jobs']['windows-checks']))
         for name, job in workflow['jobs'].items():
-            if name == 'gate':
+            if name in ('gate', 'checks'):
                 continue
             [cache] = [s for s in job['steps'] if s.get('uses', '').startswith('Swatinem/rust-cache@')]
-            self.assertEqual(cache['with']['save-if'], '${{ steps.dependencies.outputs.save }}')
+            self.assertEqual(cache['with']['save-if'], "${{ github.ref == 'refs/heads/main' }}")
 
     def test_the_lg_tv_package_is_built_on_every_push_as_the_release_builds_it(self):
         action = 'client/.github/actions/webos-package'
@@ -2762,10 +3155,15 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         build = next(s for s in action['runs']['steps'] if s.get('id') == 'build')
         for folder in ('client', '.'):
             packed = 'cd "$(dirname "$0")"; mkdir -p target/webos; touch target/webos/com.butterpollo.nightjar_8.0.2_arm.ipk'
-            for script, code, said in ((f'{packed} target/webos/com.butterpollo.nightjar.root_8.0.2_arm-rooted.ipk', 0, ''),
-                                       (packed, 2, 'nightjar.root_*_arm-rooted.ipk'),
-                                       ('echo "error: no such crate"; exit 101', 101, 'no such crate')):
-                with self.subTest(folder=folder, code=code), tempfile.TemporaryDirectory() as td:
+            root_ipk = 'target/webos/com.butterpollo.nightjar.root_8.0.2_arm-rooted.ipk'
+            for variant, script, code, said in (
+                    ('both', f'{packed} {root_ipk}', 0, ''),
+                    ('standard', packed, 0, ''),
+                    ('root', f'{packed} {root_ipk}', 0, ''),
+                    ('root', packed, 2, 'nightjar.root_*_arm-rooted.ipk'),
+                    ('both', packed, 2, 'nightjar.root_*_arm-rooted.ipk'),
+                    ('both', 'echo "error: no such crate"; exit 101', 101, 'no such crate')):
+                with self.subTest(folder=folder, code=code, variant=variant), tempfile.TemporaryDirectory() as td:
                     root = pathlib.Path(td) / folder
                     for part in ('.github/actions/webos-package', 'protocol', 'scripts', 'zig'):
                         (root / part).mkdir(parents=True)
@@ -2777,15 +3175,16 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
                         ['bash', '--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', build['run']], cwd=td,
                         capture_output=True, text=True,
                         env=dict(os.environ, GITHUB_ACTION_PATH=str(root / '.github/actions/webos-package'), RUNNER_TEMP=td,
-                                 VERSION='8.0.2', ZIG=str(root / 'zig')))
+                                 VERSION='8.0.2', VARIANT=variant, ZIG=str(root / 'zig')))
                     log = (pathlib.Path(td) / 'webos-package.log').read_text()
                     self.assertEqual(ran.returncode, code, ran.stderr)
                     self.assertIn(said, log)
                     checked = [line for line in log.splitlines() if line.startswith('checked')]
                     self.assertEqual(checked, [] if code else [
                         f'checked protocol/target/webos/{name} --max-glibc 2.24 --version 8.0.2'
-                        for name in ('com.butterpollo.nightjar_8.0.2_arm.ipk',
-                                     'com.butterpollo.nightjar.root_8.0.2_arm-rooted.ipk')])
+                        for kind, name in [('standard', 'com.butterpollo.nightjar_8.0.2_arm.ipk'),
+                                           ('root', 'com.butterpollo.nightjar.root_8.0.2_arm-rooted.ipk')]
+                        if variant in ('both', kind)])
 
     @unittest.skipUnless(sys.platform == 'linux' and shutil.which('jq'), 'runs the step with bash and jq')
     def test_a_releases_build_starts_once_and_only_for_mains_newest_commit(self):

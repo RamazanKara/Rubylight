@@ -74,7 +74,7 @@ async fn nightjar_pairs_with_the_pin_entered_on_the_host() -> Result<()> {
         assert_eq!(pin.name, "Nightjar interop");
         assert_eq!(pin.certificate.trim(), identity.certificate_pem().trim());
         pin.sender
-            .send((entered.into(), pin.name.clone(), None, None))
+            .send((entered.into(), pin.name.clone(), None, None, None))
             .unwrap();
         let result = pairing.await??;
         if typed != entered {
@@ -129,8 +129,14 @@ async fn nightjar_pairs_from_the_qr_link_and_checks_the_host_certificate() -> Re
         );
     }
     let link = |h: &Harness| {
-        let answer =
-            butterpollo_web::web::pairing_qr(&h.h, "", None, vec!["127.0.0.1".into()]).unwrap();
+        let answer = butterpollo_web::web::pairing_qr(
+            &h.h,
+            "",
+            None,
+            vec!["127.0.0.1".into()],
+            Some(butterpollo_session::state::access::WEEK),
+        )
+        .unwrap();
         let mut link = PairingUri::parse(answer["codes"][0]["uri"].as_str().unwrap()).unwrap();
         assert_eq!(link.host, "127.0.0.1");
         // The harness listens on its own port.
@@ -175,6 +181,16 @@ async fn nightjar_pairs_from_the_qr_link_and_checks_the_host_certificate() -> Re
     };
     assert_eq!(server_certificate_pem, h.h.identity.certificate);
     assert!(paired.server_info(true)?.paired);
+    let end =
+        h.h.paired
+            .read()
+            .unwrap()
+            .client_by_certificate(identity.certificate_der())
+            .unwrap()
+            .access_end()
+            .expect("this QR pairing lasts a week");
+    let remaining = end - butterpollo_session::state::access::now();
+    assert!((604_740..=604_800).contains(&remaining));
     let event: serde_json::Value = serde_json::from_slice(&received.recv().await.unwrap().body)?;
     assert_eq!(event["event"], "pairing.paired");
     assert_eq!(event["data"]["device"]["name"], "Nightjar QR");
@@ -187,6 +203,83 @@ async fn nightjar_pairs_from_the_qr_link_and_checks_the_host_certificate() -> Re
         !matches!(result, Ok(PairResult::Paired { .. })),
         "{result:?}"
     );
+    {
+        let mut state = h.h.paired.write().unwrap();
+        let device = state
+            .clients
+            .iter_mut()
+            .find(|c| c.name == "Nightjar QR")
+            .unwrap();
+        assert!(device.checkpoint_access(end));
+    }
+    let expired = paired.server_info_https()?;
+    assert!(!expired.paired && expired.access_ended());
+    assert_eq!(expired.current_game, 0);
+    assert!(expired.session_idle && expired.external_ip.is_none());
+    assert!(
+        expired
+            .mac_address
+            .as_deref()
+            .is_none_or(|mac| mac == "00:00:00:00:00:00")
+    );
+    let public = nightjar_core::http::xml::parse_reply(&expired.game_stream().raw)?;
+    for field in [
+        "RustHostSessionCount",
+        "RustHostPendingSessionCount",
+        "RustHostApplicationActive",
+        "RustHostProfile",
+    ] {
+        assert!(
+            public.find_text(field).is_none_or(|text| text.is_empty()),
+            "{field}"
+        );
+    }
+    assert!(paired.app_list(&expired.capabilities).is_err());
+    if let Ok(bytes) = paired.box_art(1) {
+        // GameStream also sends errors in a successful HTTP response.
+        assert!(std::str::from_utf8(&bytes)?.contains("status_code=\"401\""));
+    }
+    // A public request and a different certificate see no private reason.
+    assert!(!paired.server_info_http(true)?.access_ended());
+    let other = HostClient::new(
+        "127.0.0.1",
+        h.ports.http,
+        Arc::new(ClientIdentity::generate()?),
+    )?
+    .with_https_port(h.ports.https)
+    .with_server_certificate_pem(&server_certificate_pem)?;
+    let stranger = other.server_info_https()?;
+    assert!(!stranger.paired && stranger.last_failure.is_none());
+    {
+        let mut state = h.h.paired.write().unwrap();
+        let device = state
+            .clients
+            .iter_mut()
+            .find(|c| c.name == "Nightjar QR")
+            .unwrap();
+        device.set_access_duration(Some(butterpollo_session::state::access::WEEK));
+    }
+    // A client that kept its pin is admitted immediately. An older client
+    // that discarded the PC pin pairs again with the same device certificate.
+    assert!(paired.server_info_https()?.paired);
+    let renewed = link(&h);
+    let legacy = client(&renewed)?;
+    assert!(matches!(
+        pair(legacy.clone(), renewed).await?,
+        PairResult::Paired { .. }
+    ));
+    assert!(legacy.server_info_https()?.paired);
+    {
+        let state = h.h.paired.read().unwrap();
+        assert_eq!(state.clients.len(), 2); // harness device and exactly one QR device
+        assert!(
+            state
+                .client_by_certificate(identity.certificate_der())
+                .unwrap()
+                .access_end()
+                .is_some()
+        );
+    }
     h.finish().await
 }
 
@@ -273,6 +366,7 @@ const SERVERINFO_FIELDS: &[(&str, Reading)] = &[
     ("HdrCalibrationVersion", Reading::Read),
     ("GamepadOverrideVersion", Reading::Read),
     ("WifiKeepAwakeVersion", Reading::Read),
+    ("AccessNoticeVersion", Reading::Read),
     ("GuestsChangedVersion", Reading::Read),
     ("GuestLaunchVersion", Reading::Read),
     ("HostPlatform", Reading::Read),

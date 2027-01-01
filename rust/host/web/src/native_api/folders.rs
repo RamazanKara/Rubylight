@@ -86,11 +86,11 @@ fn recheck(h: &Shared, c: &Connection, folder: &SharedFolderConfig, write: bool)
     let (h, c) = (h.clone(), c.clone());
     let (id, path) = (folder.id.clone(), folder.path.clone());
     Recheck::with(move || {
-        let (_, folder) = granted(&h, &c, &id, write)?;
+        let (client, folder) = granted(&h, &c, &id, write)?;
         if folder.path != path {
             return Err(gone());
         }
-        Ok(())
+        Ok(client.access_end())
     })
 }
 

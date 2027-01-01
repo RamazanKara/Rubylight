@@ -76,22 +76,23 @@ impl Client {
         self
     }
     pub fn allows(&self, permission: u32) -> bool {
-        self.enabled && self.perm & permission == permission
+        self.active() && self.perm & permission == permission
     }
     /// Whether this device may run its connect and disconnect commands
     /// (on unless the administrator turned it off, as in Vibepollo).
     pub fn allows_commands(&self) -> bool {
-        !self
-            .extra
-            .get("allow_client_commands")
-            .is_some_and(|v| v == false || v == "false")
+        self.active()
+            && !self
+                .extra
+                .get("allow_client_commands")
+                .is_some_and(|v| v == false || v == "false")
     }
     /// Whether the administrator granted this device Host control (change
     /// Radeon settings, close the game). It is a separate key in `extra`, not
     /// a `perm` bit, so an all-ones permission value can't switch it on, and
     /// only `true` and `"true"` count. Pairing and migration never set it.
     pub fn allows_host_control(&self) -> bool {
-        self.enabled
+        self.active()
             && self
                 .extra
                 .get("host_control")
@@ -103,7 +104,7 @@ impl Client {
     /// ([`PairedState::paired_device_extra`]), any other only from the console;
     /// Host control never reads it.
     pub fn allows_pairing_approve(&self) -> bool {
-        self.enabled && self.extra.get(PAIRING_APPROVE_KEY) == Some(&Value::Bool(true))
+        self.active() && self.extra.get(PAIRING_APPROVE_KEY) == Some(&Value::Bool(true))
     }
     /// Whether this device may list, approve and deny devices waiting to pair.
     pub fn may_approve_pairing(&self) -> bool {
@@ -114,20 +115,20 @@ impl Client {
     /// imported Vibepollo opt-in carries over and a permission value never
     /// grants it.
     pub fn allows_sleep(&self) -> bool {
-        self.enabled && self.extra.get("allow_sleep") == Some(&Value::Bool(true))
+        self.active() && self.extra.get("allow_sleep") == Some(&Value::Bool(true))
     }
     /// Whether the administrator let this device restart and shut down the
     /// PC (`allow_restart_shutdown`). Only a JSON `true` counts: Sleep PC, Host
     /// control, a permission value and the pairing roles never grant it.
     pub fn allows_restart_shutdown(&self) -> bool {
-        self.enabled && self.extra.get("allow_restart_shutdown") == Some(&Value::Bool(true))
+        self.active() && self.extra.get("allow_restart_shutdown") == Some(&Value::Bool(true))
     }
     /// Whether this device may join other devices' co-op sessions (`coop_join`,
     /// `nucleus::coop::may_join`): it needs Launch apps, as joining launches the
     /// co-op entry; never set, it follows them, set, only true counts. A
     /// disabled device may not.
     pub fn allows_coop_join(&self) -> bool {
-        self.enabled && crate::nucleus::coop::may_join(&self.extra, self.perm & LAUNCH_APPS != 0)
+        self.active() && crate::nucleus::coop::may_join(&self.extra, self.perm & LAUNCH_APPS != 0)
     }
     /// This device's grant for shared folder `id`, from
     /// `shared_folders: {"<id>": "read" | "write"}`. Any other value, or an id
@@ -135,7 +136,7 @@ impl Client {
     /// disabled device has no grants.
     pub fn folder_access(&self, id: &str) -> Option<rubylight_native_api::folders::FolderAccess> {
         use rubylight_native_api::folders::FolderAccess;
-        if !self.enabled || !butterpollo_config::config::valid_folder_id(id) {
+        if !self.active() || !butterpollo_config::config::valid_folder_id(id) {
             return None;
         }
         match self.extra.get("shared_folders")?.get(id)?.as_str()? {
@@ -146,7 +147,7 @@ impl Client {
     }
     /// Whether this device has at least one shared folder grant.
     pub fn has_folders(&self) -> bool {
-        self.enabled
+        self.active()
             && self
                 .extra
                 .get("shared_folders")

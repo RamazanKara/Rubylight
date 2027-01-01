@@ -107,6 +107,9 @@ export interface WorkstationAgentAction {
 }
 
 export interface WorkstationAgentState {
+  reason?: string;
+  signed_in?: boolean;
+  remaining_seconds?: number;
   active: boolean;
   paused: boolean;
   awaiting_approval?: boolean;
@@ -2482,6 +2485,9 @@ export function normalizeAgentState(entry: unknown): WorkstationAgentState | und
         }))
     : [];
   const state: WorkstationAgentState = { active, paused, hotkey, recent_actions };
+  if (typeof entry.reason === 'string') state.reason = entry.reason;
+  if (typeof entry.signed_in === 'boolean') state.signed_in = entry.signed_in;
+  if (typeof entry.remaining_seconds === 'number') state.remaining_seconds = entry.remaining_seconds;
   if (typeof entry.takeover_hotkey_registered === 'boolean') {
     state.takeover_hotkey_registered = entry.takeover_hotkey_registered;
   }

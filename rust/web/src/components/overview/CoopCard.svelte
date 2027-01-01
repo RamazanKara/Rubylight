@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import Icon from '../Icon.svelte';
   import Panel from '../Panel.svelte';
   import type { Client, CoopSession } from '../../lib/api';
-  import { headcount, invitees, joinSteps, seats } from '../../lib/coop-view';
+  import { closingGame, headcount, invitees, joinSteps, seats, startingGame } from '../../lib/coop-view';
   import { failed } from '../../lib/feedback.svelte';
   import { cardActions } from './card-actions';
   import { link } from '../../lib/router.svelte';
@@ -45,6 +45,15 @@
   const invite = $derived(clients ? invitees(session, clients) : []);
   const hasFree = $derived(!background && session.players.some((player) => !player.device));
 
+  const starting = $derived(!background && session.phase === 'starting');
+  const empty = $derived(hasFree && list.every((seat) => !seat.device));
+
+  // Home loads its cards after navigation has already followed the hash.
+  onMount(() => {
+    const id = `coop-${session.id}`;
+    if (location.hash === `#${id}`) document.getElementById(id)?.scrollIntoView();
+  });
+
   async function run(action: string, task: () => Promise<unknown>, failure: string) {
     running = action;
     try {
@@ -61,12 +70,13 @@
 </script>
 
 {#snippet endAction()}
-  <Button variant="danger" size="sm" icon="stop" busy={running === 'end'} disabled={running !== null && running !== 'end'} onclick={end}>
+  <Button variant="danger" size="sm" icon="power" busy={running === 'end'} disabled={running !== null && running !== 'end'} onclick={end}>
     Quit game
   </Button>
 {/snippet}
 
 <Panel
+  id="coop-{session.id}"
   title={session.title}
   description={background ? `Background stream · ${list.find((seat) => seat.name)?.name ?? 'no device'}` : `Co-op · ${headcount(session)}`}
   actions={endAction}
@@ -101,7 +111,14 @@
       {/each}
     </ul>
 
-    {#if hasFree}
+    {#if starting}
+      <p class="steps starting" role="status"><span class="spinner" aria-hidden="true"></span>{startingGame(list.length)}</p>
+    {:else if hasFree && session.phase === 'running' && (empty || session.closes_in != null)}
+      <p class="steps" role="status">{closingGame(session.closes_in)}</p>
+    {/if}
+    {#if empty || (starting && hasFree)}
+      <p class="steps">{joinSteps(session)}</p>
+    {:else if hasFree}
       <section class="invite" aria-labelledby="invite-{session.id}">
         <h3 id="invite-{session.id}">Invite a player</h3>
         {#if clientsError}
@@ -113,7 +130,9 @@
             {#each invite as device (device.uuid)}
               <li>
                 <span class="name">{device.name}</span>
-                {#if device.canJoin}
+                {#if device.accessEnded}
+                  <span class="muted">Access ended</span>
+                {:else if device.canJoin}
                   <span class="muted can"><Icon name="check" size={15} />Can join</span>
                 {:else}
                   <Button
@@ -210,6 +229,26 @@
     align-items: center;
     gap: var(--space-1);
     font-size: var(--text-sm);
+  }
+  .starting {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .spinner {
+    width: 16px;
+    height: 16px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: var(--radius-pill);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .spinner {
+      animation: spin var(--spin-duration) linear infinite;
+    }
+  }
+  @keyframes spin {
+    to { transform: rotate(360deg); }
   }
   .steps {
     margin: 0;

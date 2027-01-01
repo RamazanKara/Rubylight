@@ -335,7 +335,7 @@ pub fn resolve_launch_app(
     let coop = if role == Role::Stream && app.is_none() && !resume {
         let apps = h.apps.read().unwrap().clone();
         let configured = crate::nucleus::configured(&h.config.read().unwrap());
-        h.nucleus.resolve(&apps, &configured, app_id)
+        h.nucleus.resolve_launch(&apps, &configured, app_id, client)
     } else {
         None
     };

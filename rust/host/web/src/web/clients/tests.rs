@@ -583,7 +583,7 @@ fn the_pairing_qr_code_holds_a_one_time_pin_and_the_host_certificate() {
     use sha2::Digest;
     let f = Fixture::new();
     let addresses = vec!["192.168.1.5".to_owned(), "10.0.0.2".to_owned()];
-    let answer = super::pairing_qr(&f.host, "10.0.0.2", None, addresses.clone()).unwrap();
+    let answer = super::pairing_qr(&f.host, "10.0.0.2", None, addresses.clone(), None).unwrap();
     let codes = answer["codes"].as_array().unwrap();
     // The chosen address comes first.
     assert_eq!(codes[0]["address"], "10.0.0.2");
@@ -618,12 +618,12 @@ fn the_pairing_qr_code_holds_a_one_time_pin_and_the_host_certificate() {
     assert!(f.host.otp.lock().unwrap().typed.is_none());
 
     let error =
-        super::pairing_qr(&f.host, "172.16.0.1", None, vec!["10.0.0.2".into()]).unwrap_err();
+        super::pairing_qr(&f.host, "172.16.0.1", None, vec!["10.0.0.2".into()], None).unwrap_err();
     assert!(
         error.to_string().contains("not an address of this PC"),
         "{error}"
     );
-    assert!(super::pairing_qr(&f.host, "", None, Vec::new()).is_err());
+    assert!(super::pairing_qr(&f.host, "", None, Vec::new(), None).is_err());
 }
 
 fn qr_passphrase(f: &Fixture) -> String {
@@ -642,17 +642,17 @@ fn qr_passphrase(f: &Fixture) -> String {
 fn a_second_tab_shows_the_live_qr_code_until_its_last_minute() {
     let f = Fixture::new();
     let addresses = vec!["192.168.1.5".to_owned()];
-    let first = super::pairing_qr(&f.host, "", None, addresses.clone()).unwrap();
+    let first = super::pairing_qr(&f.host, "", None, addresses.clone(), None).unwrap();
     let passphrase = qr_passphrase(&f);
     // Another tab, with 61 s left: the same code and its time left.
     f.host.otp.lock().unwrap().qr.as_mut().unwrap().created -= Duration::from_secs(119);
-    let again = super::pairing_qr(&f.host, "", None, addresses.clone()).unwrap();
+    let again = super::pairing_qr(&f.host, "", None, addresses.clone(), None).unwrap();
     assert_eq!(again["codes"][0]["uri"], first["codes"][0]["uri"]);
     assert_eq!(again["expires_in_seconds"], 61);
     assert_eq!(qr_passphrase(&f), passphrase);
     // Under a minute left: a new code, for three minutes.
     f.host.otp.lock().unwrap().qr.as_mut().unwrap().created -= Duration::from_secs(2);
-    let next = super::pairing_qr(&f.host, "", None, addresses).unwrap();
+    let next = super::pairing_qr(&f.host, "", None, addresses, None).unwrap();
     assert_ne!(next["codes"][0]["uri"], first["codes"][0]["uri"]);
     assert_eq!(next["expires_in_seconds"], 180);
     assert_ne!(qr_passphrase(&f), passphrase);
@@ -672,8 +672,14 @@ fn another_access_shows_another_qr_code_and_leaves_a_sent_one_its_rights() {
     let f = Fixture::new();
     f.client(FIRST_DEVICE_PERMISSION);
     let show = |permission: u32| {
-        super::pairing_qr(&f.host, "", Some(permission), vec!["192.168.1.5".into()]).unwrap()
-            ["codes"][0]["uri"]
+        super::pairing_qr(
+            &f.host,
+            "",
+            Some(permission),
+            vec!["192.168.1.5".into()],
+            None,
+        )
+        .unwrap()["codes"][0]["uri"]
             .clone()
     };
     let rights = || {
@@ -712,9 +718,31 @@ fn another_access_shows_another_qr_code_and_leaves_a_sent_one_its_rights() {
 }
 
 #[test]
+fn access_ends_with_the_qr_offer_and_a_shorter_period_retires_longer_codes() {
+    use butterpollo_session::state::access;
+    let f = Fixture::new();
+    let show = |period| {
+        super::pairing_qr(&f.host, "", None, vec!["127.0.0.1".into()], period).unwrap();
+        qr_passphrase(&f)
+    };
+    let unlimited = show(None);
+    let week = show(Some(access::WEEK));
+    assert_ne!(unlimited, week);
+    let evening = show(Some(access::FOUR_HOURS));
+    assert_ne!(week, evening);
+    assert_eq!(evening, show(Some(access::FOUR_HOURS)));
+    let codes = f.host.otp.lock().unwrap();
+    assert!(codes.earlier.is_empty());
+    assert_eq!(
+        codes.qr.as_ref().unwrap().offer.seconds,
+        Some(access::FOUR_HOURS)
+    );
+}
+
+#[test]
 fn the_typed_one_time_pin_leaves_the_qr_code_alone() {
     let f = Fixture::new();
-    super::pairing_qr(&f.host, "", None, vec!["192.168.1.5".into()]).unwrap();
+    super::pairing_qr(&f.host, "", None, vec!["192.168.1.5".into()], None).unwrap();
     let passphrase = qr_passphrase(&f);
     let answer = handle(
         &f.host,
@@ -781,6 +809,7 @@ fn the_console_pin_carries_the_chosen_access_to_moonlight_requests_only() {
             "1234".to_owned(),
             "moonlight".to_owned(),
             Some(butterpollo_session::state::PLAY_DEVICE_PERMISSION),
+            None,
             None
         )
     );
@@ -872,4 +901,105 @@ fn grip_chords_follow_saved_app_and_device_overrides_through_launch_and_reset() 
     assert_eq!(launch(), (0x1000, 255, 34));
     device(json!({})).unwrap();
     assert_eq!(launch(), (PADDLES[1], 12, 34));
+}
+
+#[test]
+fn access_ends_disabling_a_device_rotates_the_wake_relay_epoch() {
+    use butterpollo_stream::wake_relay;
+    let f = Fixture::new();
+    let client = f.client(PERM);
+    wake_relay::console_change(&f.host, None).unwrap();
+    let before = wake_relay::load(&f.host).unwrap().epoch();
+    handle(
+        &f.host,
+        "POST",
+        "/api/clients/update",
+        &json!({"uuid":client.uuid, "enabled":false}),
+    )
+    .unwrap();
+    assert_eq!(wake_relay::load(&f.host).unwrap().epoch(), before + 1);
+}
+
+#[test]
+fn access_ends_renewal_before_cleanup_still_cancels_the_old_invite() {
+    use butterpollo_session::state::access;
+    use butterpollo_stream::invites;
+    let f = Fixture::new();
+    let mut device = f.client(PERM);
+    device.extra.insert("host_control".into(), true.into());
+    device.set_access_duration(Some(access::DAY));
+    f.host.paired.write().unwrap().clients[0] = device.clone();
+    let link = invites::create(&f.host, None, None, Some(&device)).unwrap();
+    f.host.paired.write().unwrap().clients[0].checkpoint_access(link.expires);
+    handle(
+        &f.host,
+        "POST",
+        "/api/clients/update/timed",
+        &json!({"uuid":device.uuid, "access_duration":"7d"}),
+    )
+    .unwrap();
+    assert!(!invites::revoke(&f.host, link.id));
+}
+
+#[test]
+fn access_ends_only_on_an_explicit_edit_and_renews_for_the_chosen_period() {
+    use butterpollo_session::state::{PairedState, access};
+    let f = Fixture::new();
+    let client = f.client(PERM);
+    let list =
+        || handle(&f.host, "GET", "/api/clients/list", &json!({})).unwrap()["clients"][0].clone();
+    let set = |value| {
+        handle(
+            &f.host,
+            "POST",
+            "/api/clients/update/timed",
+            &json!({"uuid":client.uuid, "access_duration":value}),
+        )
+    };
+    assert!(list().get("access_end").is_none());
+    assert!(set("forever").is_err());
+    assert!(set("0").is_err());
+    assert!(
+        handle(
+            &f.host,
+            "POST",
+            "/api/clients/update",
+            &json!({"uuid":client.uuid, "access_duration":"7d"})
+        )
+        .is_err()
+    );
+
+    set("7d").unwrap();
+    // Open the editor hours later. A name edit and even a raw window field
+    // must keep the original deadline, down to its last second.
+    let start = access::now() - 3_600;
+    let end = start + u64::from(access::WEEK);
+    f.host.paired.write().unwrap().clients[0].extra.insert(
+        access::WINDOW.into(),
+        json!({"start":start,"end":end,"seconds":access::WEEK,"seen":start}),
+    );
+    assert_eq!(list()["access_end"], end);
+    handle(
+        &f.host,
+        "POST",
+        "/api/clients/update",
+        &json!({"uuid":client.uuid,"name":"TV","access_window":null}),
+    )
+    .unwrap();
+    let saved = PairedState::load(&f.host.paired_path).unwrap();
+    assert_eq!(saved.clients[0].name, "TV");
+    assert_eq!(saved.clients[0].access_end(), Some(end));
+    f.host.paired.write().unwrap().clients[0].checkpoint_access(end);
+    let ended = list();
+    assert_eq!(ended["access_ended"], true);
+    assert_eq!(ended["access_duration"], "7d");
+    assert!(ended.get(access::WINDOW).is_none());
+    let now = access::now();
+    set("7d").unwrap();
+    let renewed = list();
+    assert_eq!(renewed["access_ended"], false);
+    assert!(renewed["access_end"].as_u64().unwrap() >= now + u64::from(access::WEEK));
+    assert_eq!(renewed["uuid"], client.uuid);
+    set("never").unwrap();
+    assert!(list().get("access_end").is_none());
 }

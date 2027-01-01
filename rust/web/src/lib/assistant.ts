@@ -1,6 +1,12 @@
 // AI troubleshooting as the console shows it: the types of `/api/assistant`,
 // the owner's clicks, and the assistant's calls in plain words.
-import { posixHost } from './platform';
+import type { WorkstationAgentState } from './workstations';
+
+// Translate keycaps for display only, keeping the registered chord intact.
+export function hotkey(shortcut: string): string {
+  const caps: Record<string, string> = { Ctrl: 'Ctrl', Shift: 'Shift', Enter: 'Enter', Del: 'Del' };
+  return shortcut.split('+').map((cap) => Object.hasOwn(caps, cap) ? caps[cap] : cap).join('+');
+}
 
 export interface AssistantRequest {
   id: string;
@@ -35,6 +41,14 @@ export interface AssistantProposal {
   reason: string;
 }
 export interface AssistantStatus {
+  requests: boolean;
+  notice: number;
+  connected: boolean;
+  local: boolean;
+  setup?: { cursor: string; vscode: string; claude_code: string; codex: string; other: string } | null;
+  target?: 'ask' | 'desktop' | 'isolated';
+  separate_available?: boolean;
+  agent?: (WorkstationAgentState & { enabled: boolean; reason: string; remaining_seconds: number; signed_in: boolean }) | null;
   enabled: boolean;
   pending: AssistantRequest | null;
   grant: AssistantGrant | null;
@@ -49,11 +63,13 @@ export interface AssistantStatus {
 export type AssistantClick =
   | { action: 'allow' | 'deny' | 'apply' | 'decline' | 'undo'; id: string }
   | { action: 'right'; id: string; right: AssistantRight; on: boolean }
-  | { action: 'end' };
+  | { action: 'end' | 'acknowledge' | 'restore_shortcut' }
+  | { action: 'requests'; on: boolean }
+  | { action: 'signed_in'; id: string };
 
 export const ASSISTANT_PATH = '/api/assistant';
 /** Where the console shows the requests. */
-export const ASSISTANT_PAGE = '/settings/advanced?setting=mcp_troubleshooting_enabled';
+export const ASSISTANT_PAGE = '/settings/assistant';
 
 type Json = <T>(method: 'GET' | 'POST', path: string, body?: unknown) => Promise<T>;
 
@@ -116,20 +132,4 @@ export const stateText = (state: ProposalState) => STATES[state] ?? state;
 /** "42 min", or "less than a minute". */
 export function timeLeft(seconds: number): string {
   return seconds < 60 ? 'less than a minute' : `${Math.ceil(seconds / 60)} min`;
-}
-
-/** The entry for an MCP client. It holds no secret: consent comes from a click. */
-export function assistantConfigSnippet(): string {
-  return JSON.stringify(
-    {
-      mcpServers: {
-        'rubylight-troubleshoot': {
-          command: posixHost ? 'rubylight-mcp' : 'C:\\Program Files\\Rubylight\\rubylight-mcp.exe',
-          args: ['--troubleshoot'],
-        },
-      },
-    },
-    null,
-    2,
-  );
 }

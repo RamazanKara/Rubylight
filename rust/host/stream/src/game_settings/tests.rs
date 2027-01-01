@@ -708,3 +708,28 @@ fn launching_treats_adopted_swaps_as_active() {
     f.host.stop_app(crate::state::AppStop::Test);
     assert_eq!(read(&file), "pc");
 }
+
+#[test]
+fn console_coop_adopts_a_running_game_before_starting_any_copies() {
+    use crate::nucleus::{fake, start_on_pc};
+    let f = Fixture::new();
+    f.host.set_reconnect_fixture(Default::default());
+    let pc = std::sync::Arc::new(fake::Pc::installed());
+    f.host.nucleus.use_pc(pc.clone());
+    let (mut app, file, environment) = game(&f);
+    app.cmd = format!("\"{}\"", fake::EXE);
+    *f.host.apps.write().unwrap().last_mut().unwrap() = app.clone();
+    let swap = launching(&f.host, &app, &args("tv"), &environment)
+        .unwrap()
+        .unwrap();
+    locked(&RUNNING).insert((7289, 132));
+    crashed(swap, &[watched(7289, 132)]);
+    std::fs::write(&file, "tv").unwrap();
+    let result = start_on_pc(&f.host, "game-1");
+    locked(&RUNNING).remove(&(7289, 132));
+    assert_eq!(result.unwrap_err().status, 409);
+    assert!(pc.started.lock().unwrap().is_empty());
+    assert_eq!(read(&file), "tv");
+    f.host.stop_app(crate::state::AppStop::Test);
+    assert_eq!(read(&file), "pc");
+}

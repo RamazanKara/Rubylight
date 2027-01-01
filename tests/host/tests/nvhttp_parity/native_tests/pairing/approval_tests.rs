@@ -144,7 +144,7 @@ async fn a_save_that_fails_logs_why_and_moonlight_hears_only_that_it_failed() {
     assert!(
         waiting
             .sender
-            .send(("1234".into(), "TV".into(), None, None))
+            .send(("1234".into(), "TV".into(), None, None, None))
             .is_ok()
     );
     until("the handshake to start", || {
@@ -208,7 +208,7 @@ async fn a_pairing_from_the_console_clears_the_address_count() {
     assert!(
         waiting
             .sender
-            .send(("1234".into(), "TV".into(), None, None))
+            .send(("1234".into(), "TV".into(), None, None, None))
             .is_ok()
     );
     until("the handshake to start", || {
@@ -230,9 +230,10 @@ async fn a_pairing_from_the_console_clears_the_address_count() {
     let (request, _) = webrtc
         .clients
         .begin_pairing(&f.host, "1234", "Browser", peer);
-    let finished = webrtc
-        .clients
-        .finish_pairing(&f.host, &request, "1234", "Browser", None, peer);
+    let finished =
+        webrtc
+            .clients
+            .finish_pairing(&f.host, &request, "1234", "Browser", (None, None), peer);
     assert!(finished.is_ok());
     assert_eq!(f.host.approvals.lock().unwrap().wrong_pins_at(PEER), 0);
 }
@@ -301,7 +302,7 @@ async fn a_browser_devices_approver_losing_the_grant_is_no_strike_either() {
     let finishing = {
         let id = id.clone();
         tokio::spawn(async move {
-            let (pin, name, _, approver) = entered.await.unwrap();
+            let (pin, name, _, approver, offer) = entered.await.unwrap();
             host.paired
                 .write()
                 .unwrap()
@@ -317,7 +318,7 @@ async fn a_browser_devices_approver_losing_the_grant_is_no_strike_either() {
                     &id,
                     &pin,
                     &name,
-                    approver.as_deref(),
+                    (approver.as_deref(), offer.and_then(|o| o.seconds)),
                     PEER.parse().unwrap(),
                 )
                 .map(drop)

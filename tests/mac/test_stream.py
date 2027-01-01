@@ -1,12 +1,31 @@
 """No display or permissions needed for the signed host launcher checks."""
 import signal
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from stream import PATCHES, SlotHost, furthest, patch_colours
+import lifecycle
 
 
 class SlotTests(unittest.TestCase):
+    @patch('lifecycle.time.sleep')
+    def test_crash_during_playback_waits_for_sound_after_the_first_picture(self, sleep):
+        host, receiver, log = Mock(), Mock(), Mock()
+        receiver.poll.return_value = None
+        log.read_bytes.side_effect = [b'AUDIO channels=2\nFRAME 1\n', b'Received first audio packet\n']
+        sleep.side_effect = lambda _: host.kill.assert_not_called()
+        lifecycle.crash_during_playback(host, receiver, log)
+        sleep.assert_called_once()
+        host.kill.assert_called_once()
+
+    def test_an_ended_receiver_does_not_count_as_a_crash_during_playback(self):
+        host, receiver, log = Mock(), Mock(), Mock()
+        receiver.poll.return_value = 0
+        log.read_bytes.return_value = b'Received first audio packet\n'
+        with self.assertRaises(RuntimeError):
+            lifecycle.crash_during_playback(host, receiver, log)
+        host.kill.assert_not_called()
+
     @patch('stream.os.kill')
     @patch('stream.subprocess.run')
     @patch('stream.subprocess.Popen')

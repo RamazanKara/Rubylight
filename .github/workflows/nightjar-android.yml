@@ -55,6 +55,7 @@ jobs:
       actions: read
     outputs:
       green: ${{ steps.green.outputs.green }}
+      timings: ${{ steps.weights.outputs.timings }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -62,6 +63,21 @@ jobs:
           sparse-checkout: .github/actions
       - id: green
         uses: ./.github/actions/already-green
+      # Read once. Even shards starting after another run finishes must use
+      # the same partition, including when there are no cached measurements.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: steps.green.outputs.green != 'true'
+        with:
+          path: android-times.properties
+          key: android-times-v1-${{ github.run_id }}
+          restore-keys: android-times-v1-
+      - id: weights
+        if: steps.green.outputs.green != 'true'
+        working-directory: .
+        run: |
+          if [ -s android-times.properties ]; then
+            echo "timings=$(gzip -c android-times.properties | base64 -w0)" >> "$GITHUB_OUTPUT"
+          fi
 
   docs:
     needs: gate
@@ -91,9 +107,9 @@ jobs:
     # The Windows/Linux client: Linux build and unit tests (SDL3 is built from source).
     # 24.04 for its glslang-tools 15.1.0, which rebuilds the PQ pass's SPIR-V byte for byte.
     runs-on: ubuntu-24.04
-    # All pull requests together get one runner for this and for desktop-lint, so that a release finds the others free.
+    # One runner per job across pull requests. Tests and lint can start together.
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'pull-request-desktop' || format('{0}-desktop', github.run_id) }}
+      group: ${{ github.event_name == 'pull_request' && 'pull-request-desktop-test' || format('{0}-desktop', github.run_id) }}
       queue: max
     timeout-minutes: 45
     env:
@@ -146,8 +162,8 @@ jobs:
           NIGHTJAR_REQUIRE_GLSLANG: '1'
         run: |
           cd protocol
-          # Linux skips the CPU screenshot suite. Level 1 speeds up the large UI test build.
-          cargo nextest run --config profile.dev.package.nightjar-desktop-ui.opt-level=1 --config-file ../../.config/nextest.toml --profile ci -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb -p nightjar-webos --locked
+          # The screens are built optimized, as Cargo.toml says: at level 1 their tests took twice as long.
+          cargo nextest run --config-file ../../.config/nextest.toml --profile ci -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb -p nightjar-webos --locked
       # The non-ignored glslang 15 check runs in the step above with NIGHTJAR_REQUIRE_GLSLANG=1.
       # Keep the exact same -p package set so Cargo reuses the feature-unified test binary without
       # recompiling nightjar-desktop-media for the ignored GPU tests on Mesa's lavapipe.
@@ -156,7 +172,7 @@ jobs:
           NIGHTJAR_REQUIRE_GLSLANG: '1'
         run: |
           cd protocol
-          cargo nextest run --config profile.dev.package.nightjar-desktop-ui.opt-level=1 --config-file ../../.config/nextest.toml --profile ci -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb -p nightjar-webos --locked --run-ignored ignored-only -E 'package(nightjar-desktop-media) & test(pq_present)'
+          cargo nextest run --config-file ../../.config/nextest.toml --profile ci -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb -p nightjar-webos --locked --run-ignored ignored-only -E 'package(nightjar-desktop-media) & test(pq_present)'
       # Saved by main only, as rust-cache: a branch run must not use up the repository cache.
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         if: github.ref == 'refs/heads/main' && steps.apt-cache.outputs.cache-hit != 'true'
@@ -170,7 +186,7 @@ jobs:
     runs-on: ubuntu-24.04
     # As desktop.
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'pull-request-desktop' || format('{0}-desktop-lint', github.run_id) }}
+      group: ${{ github.event_name == 'pull_request' && 'pull-request-desktop-lint' || format('{0}-desktop-lint', github.run_id) }}
       queue: max
     timeout-minutes: 45
     env:
@@ -180,15 +196,14 @@ jobs:
     steps:
       - *desktop-checkout
       - *desktop-sdl
-      # The desktop job's cache, read only: the same name rust-cache gives it from its key and job id.
-      # That job runs no Clippy, so nothing saves what Clippy checks of the dependencies: once the lock
-      # file has changed, every lint run checks them again (4:14 instead of 1:51 minutes). A cache of
-      # its own would avoid that, but the repository's caches are at GitHub's size limit.
+      # Keep Clippy metadata for both targets, separate from the desktop test binaries.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          workspaces: 'client/protocol -> target'
-          shared-key: ${{ env.DEPENDENCY_CACHE }}-desktop
-          save-if: false
+          workspaces: |
+            client/protocol -> target
+            client/protocol -> ../maccheck
+          key: ${{ env.DEPENDENCY_CACHE }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - *desktop-apt-cache
       - *desktop-apt
       - name: Clippy for the pinned toolchain
@@ -204,6 +219,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           RUBYLIGHT_CARGO_JOBS: 4
+          RUBYLIGHT_TARGET_POOL: ${{ github.workspace }}/client
         run: python3 ../tools/dev.py maccheck
   # The APKs, lint, the JVM unit tests and the native sanitizer runs are four jobs that run side
   # by side; together they took 26-32 minutes as one job.
@@ -211,9 +227,9 @@ jobs:
     needs: gate
     if: needs.gate.outputs.green != 'true' && (github.event_name != 'pull_request' || github.event.label.name == 'full checks')
     runs-on: ubuntu-latest
-    # All pull requests together get one runner for this and for lint, as desktop.
+    # One build across pull requests, independent of lint.
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'pull-request-app' || format('{0}-build', github.run_id) }}
+      group: ${{ github.event_name == 'pull_request' && 'pull-request-app-build' || format('{0}-build', github.run_id) }}
       queue: max
     timeout-minutes: 60
     steps:
@@ -349,7 +365,7 @@ jobs:
     runs-on: ubuntu-latest
     # As build.
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'pull-request-app' || format('{0}-lint', github.run_id) }}
+      group: ${{ github.event_name == 'pull_request' && 'pull-request-app-lint' || format('{0}-lint', github.run_id) }}
       queue: max
     timeout-minutes: 45
     steps:
@@ -400,7 +416,7 @@ jobs:
     if: needs.gate.outputs.green != 'true'
     name: unit-tests (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
-    # All pull requests together get two runners for this, as desktop.
+    # All pull requests together get two runners for these four shards.
     concurrency:
       group: ${{ github.event_name == 'pull_request' && (matrix.shard < 3 && 'pull-request-tests-1' || 'pull-request-tests-2') || format('{0}-unit-tests-{1}', github.run_id, matrix.shard) }}
       queue: max
@@ -427,13 +443,20 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
       # Robolectric downloads the Android images its tests name, ten jars of 1.3 GB. Not cached: that was
       # an eighth of GitHub's cache limit to save a download. Google's mirror has no rate limit for runners.
+      - name: Use the timings selected for this run
+        if: needs.gate.outputs.timings != ''
+        env:
+          TIMINGS: ${{ needs.gate.outputs.timings }}
+        run: |
+          echo "$TIMINGS" | base64 -d | gzip -d > android-times.properties
+          echo "SHARD_TIMINGS=android-times.properties" >> "$GITHUB_ENV"
       # Groups apart: each of a shard's three groups runs even when another one has a failure, so one round shows all.
       - name: Run the unit tests
         env:
           NIGHTJAR_ROBOLECTRIC_MIRROR: '1'
         run: >-
           bash scripts/ci-gradle.sh --no-daemon --build-cache --max-workers=4
-          -PtestShard=${{ matrix.shard }}/4 -PunitTestGroupsApart --continue :app:testDebugUnitTest
+          -PtestShard=${{ matrix.shard }}/4 ${SHARD_TIMINGS:+-PtestShardTimings="$SHARD_TIMINGS"} -PunitTestGroupsApart --continue :app:testDebugUnitTest
       # The log only names what failed. The reports have the messages.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
@@ -442,6 +465,63 @@ jobs:
           path: client/app/build/test-results/**/*.xml
           retention-days: 5
           if-no-files-found: ignore
+      # Keep only suite measurements, never test output, for a successful run.
+      - name: Collect class times
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          out = Path('suite-times')
+          out.mkdir()
+          for index, report in enumerate(Path('app/build/test-results').glob('testDebug*UnitTest/TEST-*.xml')):
+              suite = ET.parse(report).getroot()
+              values = {k: suite.attrib[k] for k in ('name', 'time', 'failures', 'errors')}
+              ET.ElementTree(ET.Element('testsuite', values)).write(out / f'TEST-{index}.xml')
+          PYTHON
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        with:
+          name: testDebugShard${{ matrix.shard }}UnitTest
+          path: client/suite-times
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 5
+
+  timings:
+    needs: [gate, unit-tests]
+    if: ${{ !cancelled() && needs.gate.outputs.green != 'true' && needs.unit-tests.result == 'success' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            client/scripts
+            client/app/src/test
+            client/app/src/testDebug
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: testDebugShard*UnitTest
+          path: client/suite-times
+      # The updater rejects duplicate, failed, missing and unexpected classes.
+      - run: |
+          python3 scripts/update_test_shard_timings.py suite-times
+          mv app/test-shard-timings.properties ../android-times.properties
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: android-times.properties
+          key: android-times-v1-${{ github.run_id }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: android-test-timings
+          path: android-times.properties
+          overwrite: true
+          if-no-files-found: error
+
   # The demo's screens as pictures, for work on the app's look: only on a wip branch with "android" in its name.
   native:
     needs: gate

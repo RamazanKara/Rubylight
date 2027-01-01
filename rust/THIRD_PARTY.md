@@ -1,5 +1,7 @@
 # Third-party code
 
+On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) adapted [Material Design product sounds by Google](https://m2.material.io/design/sound/sound-resources.html), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), for Nightjar. [NOTICE](../NOTICE) lists the recordings and changes.
+
 On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) shared the game stream's fold handling, window sizing and keyboard with Work on Android, based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) (Cameron Gutman and contributors, GPL-3.0) and [Moonlight V+](https://github.com/qiin2333/moonlight-vplus/pull/863) (qiin2333 and contributors, GPL-3.0). See [NOTICE](../NOTICE) for the files.
 
 On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) added the request for Steam update status to Nightjar. The existing HTTP launch code is based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors, GPL-3.0. [NOTICE](../NOTICE) lists the files.
@@ -232,7 +234,7 @@ Nightjar's table of USB devices (`client/protocol/policy/src/usb_devices/models.
 
 Nightjar's [Apple controller patch](../client/protocol/vendor/sdl3-src/patches/mfi-back-buttons.patch) changes `src/joystick/apple/SDL_mfijoystick.m` in [SDL 3.4.20](https://github.com/libsdl-org/SDL) (zlib, Copyright (C) 1997-2026 Sam Lantinga). NickMagic25 added mappings for back buttons and extra bumpers on 2026-12-26. The original notice remains in the source and in `third-party/licenses/SDL-LICENSE.txt`.
 
-Nightjar's [Apple TV HDR patch](../client/protocol/vendor/sdl3-src/patches/tvos-pq-present.patch) changes `src/render/metal/SDL_render_metal.m` in [SDL 3.4.20](https://github.com/libsdl-org/SDL) (zlib, Copyright (C) 1997-2026 Sam Lantinga). NickMagic25 added HDR10 presentation on 2026-12-26. [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) updated SDR restoration and error handling on 2026-12-27. The original notice remains in the source and in `third-party/licenses/SDL-LICENSE.txt`.
+Nightjar's [Apple TV HDR patch](../client/protocol/vendor/sdl3-src/patches/tvos-pq-present.patch) changes `src/render/metal/SDL_render_metal.m` in [SDL 3.4.20](https://github.com/libsdl-org/SDL) (zlib, Copyright (C) 1997-2026 Sam Lantinga). NickMagic25 added HDR10 presentation on 2026-12-26. [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) updated SDR restoration and error handling on 2026-12-27 and added half-float HDR output for older Apple TV GPUs on 2027-01-01. The original notice remains in the source and in `third-party/licenses/SDL-LICENSE.txt`.
 
 Nightjar's [Apple TV Back patch](../client/protocol/vendor/sdl3-src/patches/tvos-back-leaves.patch) changes `src/video/uikit/SDL_uikitview.m` in [SDL 3.4.20](https://github.com/libsdl-org/SDL) (zlib, Copyright (C) 1997-2026 Sam Lantinga). freender let Back go on to tvOS on 2026-12-27. On 2026-12-28, [RamazanKara’s Rubylight](https://github.com/RamazanKara/Rubylight) limited forwarding to remote Back and paired releases with presses. The original notice remains in the source and in `third-party/licenses/SDL-LICENSE.txt`.
 
@@ -249,6 +251,8 @@ Nightjar's [iOS/tvOS CoreAudio session patch](../client/protocol/vendor/sdl3-src
 Nightjar Android's `SHARE_FROM_END` (`client/app/src/main/java/com/limelight/binding/input/driver/XboxOneController.java`) states which wired Xbox controllers have a Share button in their input report, and where. These are facts read in the Linux kernel's `drivers/input/joystick/xpad.c` (android16-6.12, GPL-2.0-or-later, Copyright (c) 2002 Marko Friedemann and the authors named in that file). No code was copied.
 
 ## Nightjar's streaming engine, connectivity test and stage names from moonlight-common-c
+
+On 2027-01-01 [RamazanKara’s Rubylight](https://github.com/RamazanKara/Rubylight) added startup packet counts to Nightjar’s video receiver in `client/protocol/gamestream/src/session/video_recv.rs`.
 
 Nightjar’s audio and video receive paths are ports of [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c) by Cameron Gutman and contributors (GPL-3.0). On 2026-12-24, [RamazanKara’s Rubylight](https://github.com/RamazanKara/Rubylight) updated audio startup and video packet counters. See the [modification notice](../NOTICE).
 

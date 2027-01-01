@@ -126,11 +126,6 @@ function adapt(setting: Setting): Setting {
       return { ...setting, description: 'Choose when to remove a remote monitor from the desktop.', details: undefined };
     case 'sunshine_name':
       return { ...setting, description: 'The name devices see. Leave blank to use the computer name.', defaultText: 'Computer name' };
-    case 'mcp_spectator_virtual_display':
-      return {
-        ...setting, label: 'Require a separate display for MCP',
-        description: 'Linux cannot isolate an MCP display. Keep this on to block control, or turn it off to allow requests on your signed-in desktop.',
-      };
     case 'system_tray':
       return { ...setting, description: 'Show Rubylight in the system tray.' };
     case 'lock_on_last_disconnect':

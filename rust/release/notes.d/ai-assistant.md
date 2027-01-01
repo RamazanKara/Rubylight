@@ -1,0 +1,1 @@
+- **AI assistant** in All settings brings stream measurements and screen control together. Turning on **Allow requests** lets an assistant ask. You approve each session separately for up to an hour, even if you previously turned off the approval prompt. If you had only one of the two older switches on, requests start off until you turn them on again.

@@ -72,7 +72,7 @@ export const SEARCH_WORDS: Readonly<Record<string, readonly string[]>> = {
   dscp_tagging: ['qos', 'router priority', 'lag spikes'],
   origin_web_ui_allowed: ['password', 'remote access', 'open console from phone'],
   remember_me_refresh_token_ttl_seconds: ['password', 'stay logged in', 'login'],
-  mcp_computer_use_enabled: ['ai agent', 'claude'],
+  mcp_allow_requests: ['ai agent', 'claude', 'mcp', 'troubleshooting', 'computer use', 'codex'],
   stream_audio: ['no sound', 'mute', 'silent'],
   play_audio_on_pc: ['no sound on pc', 'mute pc', 'pc speakers', 'sound on both'],
   audio_night_mode: ['too loud at night', 'loud explosions', 'quiet voices', 'compressor'],

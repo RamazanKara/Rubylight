@@ -85,6 +85,20 @@ async fn an_unpaired_request_gets_403_not_paired_on_every_endpoint() {
     }
     // A device turned off, or one without any permission, is not paired either.
     let client = f.client(ALL);
+    // Access ends even on an already authenticated connection, before any
+    // sweeper runs. Every endpoint must check the pairing again.
+    let connected = f.connection(true);
+    {
+        let device = &mut f.host.paired.write().unwrap().clients[0];
+        device.set_access_duration(Some(butterpollo_session::state::access::DAY));
+        device.checkpoint_access(device.access_end().unwrap());
+    }
+    for (method, path) in endpoints {
+        api(&f, &connected, method, path)
+            .await
+            .assert_error(403, "not_paired");
+    }
+    f.host.paired.write().unwrap().clients[0].set_access_duration(None);
     f.host.paired.write().unwrap().clients[0].enabled = false;
     api(&f, &f.connection(true), "GET", "/session")
         .await

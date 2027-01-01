@@ -124,6 +124,10 @@ opt-level = 2
 [profile.dev.package.rubylight-linux-convert]
 opt-level = 3
 
+# Exercise the virtual display frame buffers with debug assertions still enabled.
+[profile.test.package.rubylight-vdisplay-proto]
+opt-level = 2
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

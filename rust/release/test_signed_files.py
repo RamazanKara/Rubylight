@@ -1,15 +1,18 @@
-import contextlib, hashlib, io, pathlib, re, tempfile, types, unittest, zipfile
+import sys
+import contextlib, json, hashlib, io, pathlib, re, tempfile, types, unittest, zipfile
 from unittest.mock import patch
 import signed_files as sf
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.append(str(ROOT / 'client/scripts'))
+import signing_logins
 BUILD, SIGNED, TEST = 100, 200, 300
 COMMIT, VERSION = 'c' * 40, '9.9.9'
 BETA, BETA_VERSION = 400, '9.9.10-beta.1'
 
 
 def made(run, event='workflow_dispatch', **other):
-    return {'id': run, 'event': event, 'branch': 'main', 'conclusion': 'success', 'own': True, 'sha': COMMIT, **other}
+    return {'id': run, 'attempt': 1, 'event': event, 'branch': 'main', 'conclusion': 'success', 'own': True, 'sha': COMMIT, **other}
 
 
 def digest(content):
@@ -83,7 +86,10 @@ class GitHub:
         stdout.write(self.packed[int(number)])
 
     def call(self, *arguments):
-        with (patch.object(sf, 'api', self.api), patch.object(sf, 'subprocess', types.SimpleNamespace(run=self.run)),
+        def active(repo, workflow):
+            other = None if repo == signing_logins.SIGNING_CHECK[0] else repo
+            return [r for r in self.api(f'actions/workflows/{workflow}/runs', '', other) if r['status'] != 'completed']
+        with (patch.object(signing_logins, 'active', active), patch.object(sf, 'api', self.api), patch.object(sf, 'subprocess', types.SimpleNamespace(run=self.run)),
               contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err):
             code = sf.main(list(arguments))
         return code, out.getvalue(), err.getvalue()
@@ -101,6 +107,63 @@ class Case(unittest.TestCase):
         self.assertEqual(code, 1, out + err)
         self.assertRegex(err, r'(?m)^::error::.*' + why)
         return out
+
+
+class Prepared(Case):
+    def setUp(self):
+        super().setUp()
+        hub = self.github
+        hub.beta()
+        hub.jobs[BETA] = {'plan': 'success', 'reuse': 'success'}
+        hub.add(sf.LINUX, BUILD)
+        hub.add(sf.NVIDIA, BUILD)
+        hub.jobs[BUILD]['nvidia'] = 'success'
+        with patch.object(sf, 'api', hub.api):
+            pinned = sf.source(COMMIT, True)
+        packed = io.BytesIO()
+        with zipfile.ZipFile(packed, 'w') as archive:
+            archive.writestr('source.json', json.dumps(pinned))
+        hub.add(sf.SOURCE, BETA, packed.getvalue())
+        self.args = ['before-signing', '--beta', str(BETA), '--keep', '--commit', COMMIT]
+
+    def test_receipt_must_still_match_at_signing(self):
+        self.assertEqual(self.github.call(*self.args)[:2], (0, f'{BETA}\n'))
+        self.refused('same commit', *self.args[:-1], 'a' * 40)
+        self.github.runs['rust-windows.yml'][0]['attempt'] = 2
+        self.refused('changed', *self.args)
+
+    def test_foreign_partial_or_duplicate_does_not_count(self):
+        for override in (*FOREIGN, {'sha': 'e' * 40}, {'event': 'workflow_dispatch'}):
+            with patch.dict(self.github.runs['rust-windows.yml'][0], override):
+                self.refused('No green', *self.args)
+        for job in sf.BUILT | {'nvidia'}:
+            with patch.dict(self.github.jobs[BUILD], {job: 'skipped'}):
+                self.refused('Incomplete', *self.args)
+        with patch.dict(self.github.package, expired=True):
+            self.refused('expired', *self.args)
+        self.github.add(sf.PACKAGE, BUILD)
+        self.refused('duplicate', *self.args)
+
+    def test_reject_unsafe_and_colliding_artifact_names_before_extraction(self):
+        for name in ('../outside', '/signed', 'subdir/package', 'D:\\path', 'SETUP.EXE'):
+            packed = io.BytesIO()
+            with zipfile.ZipFile(packed, 'w') as archive:
+                archive.writestr('setup.exe', b'one')
+                archive.writestr(name, b'two')
+            data = packed.getvalue()
+            with (tempfile.TemporaryDirectory() as work,
+                  patch.object(sf.subprocess, 'run', lambda *args, stdout, **kwargs: stdout.write(data))):
+                folder = pathlib.Path(work) / 'out'
+                with self.assertRaisesRegex(sf.Refused, 'Unexpected artifact path'):
+                    sf.download({'id': 42, 'digest': 'sha256:' + digest(data)}, folder)
+                self.assertEqual(list(folder.iterdir()), [])
+
+    def test_changed_bytes_fail_before_extraction(self):
+        self.github.packed[self.github.package['id']] = b'changed'
+        with tempfile.TemporaryDirectory() as work:
+            folder = pathlib.Path(work) / 'out'
+            self.refused('not what GitHub keeps', 'fetch', str(BETA), sf.PACKAGE, str(folder))
+            self.assertFalse(folder.exists())
 
 
 class Build(Case):
@@ -239,6 +302,13 @@ class BeforeSigning(Case):
         files['expired'] = True
         self.assertEqual(self.github.call(*again)[0], 0)
 
+    def test_other_runs_are_read_through_the_paginated_guard(self):
+        with (patch.object(sf, 'api', side_effect=AssertionError('single page')),
+              patch.object(signing_logins, 'active', return_value=[]) as active):
+            sf.others()
+        self.assertEqual([call.args for call in active.call_args_list],
+                         [(repo or signing_logins.SIGNING_CHECK[0], workflow) for repo, workflow in sf.LOGINS])
+
     def test_no_login_beside_a_run_that_may_log_in_too(self):
         ended = {'id': 1, 'status': 'completed'}
         self.assertEqual(len(sf.LOGINS), 3)
@@ -250,6 +320,15 @@ class BeforeSigning(Case):
                     self.refused(f'never two logins at once: {place[1]} run 77 is {status}', 'others')
         self.github.others = dict.fromkeys(sf.LOGINS, [ended])
         self.assertEqual(self.github.call('others'), (0, '', ''))
+
+    def test_modern_nightjar_builds_do_not_hold_the_host_before_the_queue(self):
+        repo, workflow = sf.LOGINS[0]
+        self.github.others[repo, workflow] = [dict(id=77, status='in_progress', head_sha='a' * 40)]
+        with patch('signing_logins.coordinated', return_value=True) as ready:
+            self.assertEqual(self.github.call('others'), (0, '', ''))
+            ready.assert_called_once_with(repo, workflow, 'a' * 40)
+            ready.return_value = False
+            self.refused('never two logins at once', 'others')
 
     def test_only_a_nightjar_without_the_new_workflow_has_no_runs_of_it(self):
         gone, later = RuntimeError('[...] ended with 1: gh: Not Found (HTTP 404)'), RuntimeError('[...] ended with 1: gh: HTTP 502')

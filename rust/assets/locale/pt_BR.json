@@ -1463,7 +1463,10 @@
     "curtain_warning": "Cobertura incompleta. A tela do PC pode estar visível.",
     "curtain_unknown": "Cobertura não confirmada",
     "curtain_dismiss": "Remover cortina",
-    "curtain_end": "Encerre a transmissão para remover a cortina."
+    "curtain_end": "Encerre a transmissão para remover a cortina.",
+    "assistant_control": "Controla a tela",
+    "assistant_measurements": "Lê as medições",
+    "assistant_end": "Encerrar"
   },
   "support": {
     "bundle_desc": "O pacote de suporte inclui os logs e diagnósticos do host para solução de problemas, com endereços, nomes de usuários e dispositivos e títulos de jogos substituídos por marcas.",

@@ -7,8 +7,12 @@ use std::path::{Path, PathBuf};
 
 mod battlenet;
 mod discovery;
+pub mod emulators;
+pub mod esde;
+pub mod itch_parse;
 mod local;
 mod microsoft;
+pub mod retroarch;
 mod rom;
 mod stores;
 mod sync;
@@ -356,7 +360,14 @@ impl Settings {
     /// nothing about one it does not read.
     pub fn reads_local(&self, id: &str) -> bool {
         #[cfg(target_os = "linux")]
-        if ["menu:", "lutris:", "bottles:", "itch:"]
+        if ["menu:", "lutris:", "bottles:", "itch:", "retroarch:", "esde:", "emu:"]
+            .iter()
+            .any(|prefix| id.starts_with(prefix))
+        {
+            return self.enabled(Source::Local);
+        }
+        #[cfg(windows)]
+        if ["itch:", "retroarch:", "esde:", "emu:"]
             .iter()
             .any(|prefix| id.starts_with(prefix))
         {

@@ -1,0 +1,43 @@
+{
+  "version": "1.5",
+  "default_core_path": "__CORE_DIR__/snes9x_libretro.so",
+  "default_core_name": "Nintendo - SNES / SFC (Snes9x)",
+  "label_display_mode": 0,
+  "right_thumbnail_mode": 0,
+  "left_thumbnail_mode": 0,
+  "sort_mode": 0,
+  "items": [
+    {
+      "path": "__ROM_DIR__/Chrono Sample (USA).sfc",
+      "label": "Chrono Sample",
+      "core_path": "DETECT",
+      "core_name": "DETECT",
+      "crc32": "00000000|crc",
+      "db_name": "Nintendo - Super Nintendo Entertainment System.lpl"
+    },
+    {
+      "path": "__ROM_DIR__/Mega Sample (World).zip#Mega Sample.sfc",
+      "label": "Mega Sample",
+      "core_path": "__CORE_DIR__/bsnes_libretro.so",
+      "core_name": "bsnes",
+      "crc32": "11111111|crc",
+      "db_name": "Nintendo - Super Nintendo Entertainment System.lpl"
+    },
+    {
+      "path": "__ROM_DIR__/Missing Game.sfc",
+      "label": "Missing Game",
+      "core_path": "DETECT",
+      "core_name": "DETECT",
+      "crc32": "22222222|crc",
+      "db_name": "Nintendo - Super Nintendo Entertainment System.lpl"
+    },
+    {
+      "path": "__ROM_DIR__/../escape.sfc",
+      "label": "Traversal Game",
+      "core_path": "DETECT",
+      "core_name": "DETECT",
+      "crc32": "33333333|crc",
+      "db_name": "Nintendo - Super Nintendo Entertainment System.lpl"
+    }
+  ]
+}

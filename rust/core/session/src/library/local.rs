@@ -1,6 +1,6 @@
 //! Local game folder executable heuristics and final library scan deduplication.
 use super::{Game, Launch, Source, containing_folders, file_name_of, folder_key, name_key};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 /// A program below a game folder: its path relative to the folder, and its size.
@@ -173,10 +173,67 @@ pub fn local(folder: &Path, programs: &[Program]) -> Option<Game> {
     Some(game)
 }
 
+/// Normalized ROM/game target path carried by emulator and playlist IDs (`retroarch:<path>`,
+/// `esde:<path>`, `emu:<id>:<path>`), so the same game discovered by multiple frontends collapses
+/// to one entry while distinct ROM variants remain separate.
+fn local_dedup_key(game: &Game) -> Option<String> {
+    if game.source != Source::Local {
+        return None;
+    }
+    if let Some(rest) = game
+        .id
+        .strip_prefix("retroarch:")
+        .or_else(|| game.id.strip_prefix("esde:"))
+    {
+        return (!rest.is_empty()).then(|| format!("target:{rest}"));
+    }
+    if let Some(rest) = game.id.strip_prefix("emu:")
+        && let Some((_, path)) = rest.split_once(':')
+    {
+        return (!path.is_empty()).then(|| format!("target:{path}"));
+    }
+    None
+}
+
+fn entry_rank(game: &Game) -> (bool, bool, bool, u64, u64) {
+    (
+        game.launch.is_some(),
+        game.cover.is_some(),
+        game.cover_url.is_some(),
+        game.playtime_minutes.unwrap_or(0),
+        game.last_played.unwrap_or(0),
+    )
+}
+
+fn merge_duplicate(kept: &mut Game, other: Game) {
+    let keep_other_launch = entry_rank(&other) > entry_rank(kept);
+    if kept.cover.is_none() {
+        kept.cover = other.cover;
+    }
+    if kept.cover_url.is_none() {
+        kept.cover_url = other.cover_url;
+    }
+    kept.playtime_minutes = match (kept.playtime_minutes, other.playtime_minutes) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    };
+    kept.last_played = match (kept.last_played, other.last_played) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    };
+    if keep_other_launch {
+        kept.id = other.id;
+        kept.launch = other.launch;
+        kept.unavailable_reason = other.unavailable_reason;
+        kept.working_dir = other.working_dir;
+    }
+}
+
 /// The scan's games once every source is read, sorted by name: one per launcher and id,
-/// and no game-folder entry for a folder a launcher already lists or one that holds a
-/// launcher's games (a library, not a game). A launcher's folder that holds game folders
-/// (a record pointing at `D:\Games`) hides none of them.
+/// one entry when multiple emulator/playlist launchers point at the same game file (keeping
+/// one cover and merging playtime/last-played), and no game-folder entry for a folder a launcher
+/// already lists or one that holds a launcher's games (a library, not a game). A launcher's
+/// folder that holds game folders (a record pointing at `D:\Games`) hides none of them.
 pub fn finish(mut games: Vec<Game>) -> Vec<Game> {
     let mut seen = HashSet::with_capacity(games.len());
     games.retain(|game| seen.insert((game.source, game.id.clone())));
@@ -194,7 +251,76 @@ pub fn finish(mut games: Vec<Game>) -> Vec<Game> {
             game.source != Source::Local
                 || !launcher_folders.contains(&folder_key(&game.install_dir))
         });
+
+        let mut merged: Vec<Game> = Vec::with_capacity(games.len());
+        let mut by_target: HashMap<String, usize> = HashMap::new();
+        for game in games {
+            if let Some(key) = local_dedup_key(&game) {
+                if let Some(&idx) = by_target.get(&key) {
+                    merge_duplicate(&mut merged[idx], game);
+                    continue;
+                }
+                by_target.insert(key, merged.len());
+            }
+            merged.push(game);
+        }
+        games = merged;
     }
     games.sort_by_cached_key(|game| (game.name.to_lowercase(), game.source, game.id.clone()));
     games
+}
+
+#[cfg(test)]
+mod dedup_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn same_rom_from_multiple_launchers_merges_once_with_one_cover() {
+        let rom = Path::new("/roms/gc/Orbit.rvz");
+        let key = folder_key(&rom.to_string_lossy());
+        let mut retro = Game::new(
+            Source::Local,
+            format!("retroarch:{key}"),
+            "Orbit".into(),
+            Path::new("/roms/gc"),
+            Some(Launch::Program {
+                program: "/usr/bin/retroarch".into(),
+                arguments: String::new(),
+            }),
+        );
+        retro.cover = Some(PathBuf::from("/thumbs/Orbit.png"));
+        let mut esde = Game::new(
+            Source::Local,
+            format!("esde:{key}"),
+            "Orbit".into(),
+            Path::new("/roms/gc"),
+            None,
+        );
+        esde.playtime_minutes = Some(95);
+        esde.last_played = Some(1_700_000_000);
+        let dolphin = Game::new(
+            Source::Local,
+            format!("emu:dolphin:{key}"),
+            "Orbit".into(),
+            Path::new("/roms/gc"),
+            Some(Launch::Program {
+                program: "/usr/bin/dolphin-emu".into(),
+                arguments: String::new(),
+            }),
+        );
+        let variant = Game::new(
+            Source::Local,
+            format!("retroarch:{}", folder_key("/roms/gc/Orbit (Europe).rvz")),
+            "Orbit".into(),
+            Path::new("/roms/gc"),
+            None,
+        );
+        let finished = finish(vec![dolphin, esde, retro, variant]);
+        assert_eq!(finished.len(), 2);
+        let merged = finished.iter().find(|g| g.launch.is_some()).unwrap();
+        assert_eq!(merged.cover.as_deref(), Some(Path::new("/thumbs/Orbit.png")));
+        assert_eq!(merged.playtime_minutes, Some(95));
+        assert_eq!(merged.last_played, Some(1_700_000_000));
+    }
 }

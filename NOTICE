@@ -1659,7 +1659,8 @@ Added and changed for Nightjar on 2026-12-28:
   controller's trigger motors (commit 6d254ff0). AdaptiveTriggerPlayback.java and
   AdaptiveTriggerQueue.java, which play them, were written for Nightjar.
 - input/InputRumbleThrottle.java: at most ten vibration calls a second on TCL televisions with
-  Android 14 (ControllerHandler.java, commits 5027a64c, e76cfde4 and 185125cd).
+  Android 14 (ControllerHandler.java, commits 5027a64c, e76cfde4 and 185125cd). On 2027-01-01
+  Nightjar extended it to every television with Android 14.
 - input/driver/XboxOneController.java: alternate setting 0 on the audio interface for PowerA
   controllers (commit a0ba2068, upstream Moonlight Android pull request 1621), and the LED and
   authentication packets sent to every controller (commit 6d254ff0).

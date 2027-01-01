@@ -54,12 +54,12 @@ fn cpu() -> u64 {
 }
 
 #[derive(Default)]
-struct Cost {
-    time: u64,
-    allocations: u64,
+pub(super) struct Cost {
+    pub(super) time: u64,
+    pub(super) allocations: u64,
 }
 impl Cost {
-    fn measure<T>(&mut self, work: impl FnOnce() -> T) -> T {
+    pub(super) fn measure<T>(&mut self, work: impl FnOnce() -> T) -> T {
         COUNT.set(Some(0));
         let before = cpu();
         let result = work();

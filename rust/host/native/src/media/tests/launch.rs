@@ -39,6 +39,8 @@ struct Peer {
     conn: Connection,
     urgent: Stream,
     _endpoint: Endpoint,
+    #[cfg(target_os = "linux")]
+    greeting: HostHello,
 }
 fn hello() -> ClientHello {
     let (ciphers, fastest) = rubylight_wire::native_media::ciphers();
@@ -102,6 +104,8 @@ impl Peer {
             conn,
             urgent,
             _endpoint: endpoint,
+            #[cfg(target_os = "linux")]
+            greeting: host,
         }
     }
     async fn call(
@@ -203,6 +207,8 @@ fn launch(app_id: u32) -> Launch {
     }
 }
 
+#[cfg(target_os = "linux")]
+mod driver;
 mod render;
 fn desktop(f: &Fixture) -> (App, crate::Listener) {
     desktop_with(f, axum::Router::new())

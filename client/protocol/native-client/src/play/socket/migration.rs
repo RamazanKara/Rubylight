@@ -148,12 +148,14 @@ impl Sockets {
             (video, Check::new(&pair.0, remote, Class::Rest, token)?)
         };
         let (next, mut answers) = async_queue::channel(8);
-        let hook = Rest {
+        let hook = Arc::new(Rest {
             host: remote,
             ring: self.sound_wake.clone(),
             checking: Some(next),
-        };
-        rubylight_native::rebind(endpoint, rest.try_clone()?, Arc::new(hook))?;
+        });
+        let began = now_us();
+        let rebind = || rubylight_native::rebind(endpoint, rest.try_clone()?, hook.clone());
+        rebind()?;
         // A confirm can beat Quinn's first packet on a fast LAN. Retry
         // promptly, then keep the two sockets below the 32 replies per
         // second limit while noticing a returning line within 100 ms.
@@ -173,6 +175,17 @@ impl Sockets {
                 }
                 Some(mut d)=answers.recv()=>{
                     if control.reply(&mut d.bytes[..d.size],self) {
+                        // Only the first authenticated Rest challenge can
+                        // reach here. If Quinn's original PING went down
+                        // with the line, prompt it once on this same socket
+                        // instead of waiting for the backed-off PTO.
+                        if self.route.silent.load(Ordering::Acquire)
+                            && d.at.saturating_sub(began) >= 500_000
+                            && self.route.last_ack.load(Ordering::Acquire) < began
+                        {
+                            rebind()?;
+                            retry = retry.min(tokio::time::Instant::now() + Duration::from_millis(25));
+                        }
                         control.send(&rest,&self.seal.lock().unwrap().0)?;
                     }
                 }

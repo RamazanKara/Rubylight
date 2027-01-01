@@ -398,7 +398,7 @@ async fn native_stream_roam_while_uploading() {
 /// private namespace (20 Mbit/s each way, 30 ms each way, MTU 1280).
 /// Count bytes at the PC, independent of flow-control credit and buffering.
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
-#[ignore = "isolated shaped loopback, run alone"]
+#[ignore = "isolated shaped loopback, run alone after joining the upload credit window"]
 async fn native_stream_roam_with_upload() {
     assert_eq!(std::env::var("RUBYLIGHT_LINE_MBPS").as_deref(), Ok("20"));
     const SIZE: u64 = 500_000_000;

@@ -2313,6 +2313,42 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
             self.assertEqual((resolved / '../scripts/ios-simulator-boot.sh').resolve(), boot_script.resolve(), wf_path)
             self.assertEqual((resolved / '../scripts/ios-simulator-verify.sh').resolve(), verify_script.resolve(), wf_path)
 
+    def test_nightjar_promotions_use_only_checked_downloads(self):
+        client = ci.ROOT / 'client/.github'
+        release = yaml.safe_load((client / 'workflows/release.yml').read_text(encoding='utf-8'))['jobs']
+        for name in ('desktop-linux', 'desktop-windows', 'webos', 'android'):
+            steps = release[name]['steps']
+            [restore] = [s for s in steps if s.get('uses', '').startswith('actions/cache/restore@')]
+            self.assertEqual(restore['with']['path'], '.network-downloads')
+            self.assertIn('go.sum', restore['with']['key'])
+            self.assertIn('GOPROXY=', str(steps))
+            self.assertNotIn('actions/cache@', str(steps))
+            self.assertNotIn('Swatinem/rust-cache', str(steps))
+        steps = release['android']['steps']
+        [save] = [s for s in steps if s.get('uses', '').startswith('actions/cache/save@')]
+        self.assertIn("github.ref == 'refs/heads/main'", save['if'])
+        self.assertIn('go mod verify', steps[steps.index(save) - 1]['run'])
+        [win] = [s for s in release['desktop-windows']['steps'] if s.get('uses') == './.github/actions/windows-libraries']
+        self.assertEqual(win['with']['cache-binaries'], 'false')
+        action = yaml.safe_load((client / 'actions/windows-libraries/action.yml').read_text(encoding='utf-8'))
+        for step in action['runs']['steps']:
+            if step.get('uses', '').startswith('actions/cache/'):
+                self.assertIn("inputs.cache-binaries == 'true'", step['if'])
+                if '/save@' in step['uses']:
+                    self.assertIn("github.ref == 'refs/heads/main'", step['if'])
+
+    def test_mirror_retires_old_target_caches_only_from_its_own_main(self):
+        import runpy
+        client = ci.ROOT / 'client/.github'
+        flow = yaml.safe_load((client / 'workflows/trim-caches.yml').read_text(encoding='utf-8'))
+        job = flow['jobs']['trim']
+        self.assertIn('github.event.workflow_run.head_repository.id == github.event.repository.id', job['if'])
+        self.assertEqual(job['steps'][0]['with']['ref'], 'main')
+        trim = runpy.run_path(str(client / 'scripts/trim_caches.py'))
+        old = dict(key='desktop-linux-x86_64-os-rustabcdef', created_at='1', size_in_bytes=1000, ref='refs/heads/main')
+        new = dict(old, key='nightjar-go-1.27.5-abcdef')
+        self.assertEqual([x for x, _ in trim['superfluous']([old, new], {old['ref']})], [old])
+
     def test_promotable_windows_builds_never_restore_compiled_inputs(self):
         steps = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))['jobs']['windows']['steps']
         restores = [s for s in steps if s.get('uses', '').startswith(('actions/cache/restore@', 'Swatinem/rust-cache@'))]

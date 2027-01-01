@@ -1020,6 +1020,7 @@ impl Host {
             stream_tips,
             graphics_check: Default::default(),
             hub,
+            mcp_installations: Default::default(),
             work_access,
             workspaces: Default::default(),
             work_runtime: Default::default(),

@@ -7,7 +7,7 @@ use axum::{
     response::Response,
 };
 use butterpollo_session::nucleus::mode::{self, Mode};
-use butterpollo_session::workstation::access::{AccessChange, AccessError, Update};
+use butterpollo_session::workstation::access::{AccessChange, AccessError, Grant, Update};
 use butterpollo_session::workstation::game::refusal::End;
 use butterpollo_session::workstation::setup::{
     MAX_POLICY_BYTES, PresentationMode, SetupRepairAction, SetupRepairKind, WorkstationProvisioning,
@@ -18,6 +18,7 @@ use butterpollo_session::workstation::store_app::Unsupported;
 #[cfg(any(windows, test))]
 use butterpollo_session::workstation::supervisor::RefusalStep;
 use butterpollo_session::workstation::windows_changes::Switch;
+use butterpollo_stream::workstation::approval::{DesktopConsent, confirm_desktop};
 use butterpollo_stream::workstation::services::{self, StartupBlocker};
 use butterpollo_stream::{state::Shared, workstation::runtime::Management};
 #[cfg(windows)]
@@ -1222,6 +1223,32 @@ pub(super) async fn store_apps(method: Method) -> Response {
     }
 }
 
+/// A console login alone is insufficient, including one on loopback in a stream.
+async fn check_grant(h: &Shared, revision: u64, id: &str, grant: Grant) -> Result<(), Response> {
+    if !grant.has_dependencies_met() {
+        return Err(refused(AccessError::Invalid));
+    }
+    if !grant.whole_desktop {
+        return Ok(());
+    }
+    // A disconnected console drops its end even while the modal task is blocked.
+    let caller = std::sync::Arc::new(());
+    let pending = std::sync::Arc::downgrade(&caller);
+    let (h, id) = (h.clone(), id.to_owned());
+    match tokio::task::spawn_blocking(move || confirm_desktop(&h, revision, &id, grant, pending))
+        .await
+    {
+        Ok(Ok(DesktopConsent::Allowed)) => Ok(()),
+        Ok(Ok(DesktopConsent::CoolingDown)) => Err(error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "The PC declined. Wait 60 seconds before asking again.",
+        )),
+        Ok(Err(AccessError::Invalid)) => Err(error(StatusCode::FORBIDDEN, "Work access denied.")),
+        Ok(Err(reason)) => Err(refused(reason)),
+        Err(_) => Err(refused(AccessError::Unavailable)),
+    }
+}
+
 pub(super) async fn handle(
     h: Shared,
     local: bool,
@@ -1413,14 +1440,20 @@ pub(super) async fn handle(
                 );
             }
             Method::POST => match serde_json::from_slice(&body) {
-                Ok(Management::Grant { grant, .. }) if grant.security_key && !grant.control => {
-                    return refused(AccessError::Invalid);
-                }
                 Ok(op) => op,
                 Err(_) => return refused(AccessError::Invalid),
             },
             _ => return error(StatusCode::METHOD_NOT_ALLOWED, "Use GET or POST."),
         };
+        if let Management::Grant {
+            expected_revision,
+            id,
+            grant,
+        } = &op
+            && let Err(response) = check_grant(&h, *expected_revision, id, *grant).await
+        {
+            return response;
+        }
         let ending = runtime.clone();
         let status = matches!(op, Management::Status);
         let result = tokio::task::spawn_blocking(move || {
@@ -1478,14 +1511,20 @@ pub(super) async fn handle(
             );
         }
         Method::POST => match serde_json::from_slice::<Update>(&body) {
-            Ok(Update::Grant { grant, .. }) if grant.security_key && !grant.control => {
-                return refused(AccessError::Invalid);
-            }
             Ok(request) => Some(request),
             Err(_) => return error(StatusCode::BAD_REQUEST, "Invalid Work permissions request."),
         },
         _ => return error(StatusCode::METHOD_NOT_ALLOWED, "Use GET or POST."),
     };
+    if let Some(Update::Grant {
+        expected_revision,
+        id,
+        grant,
+    }) = &update
+        && let Err(response) = check_grant(&h, *expected_revision, id, *grant).await
+    {
+        return response;
+    }
     let result = tokio::task::spawn_blocking(move || -> Result<Value, AccessError> {
         let Some(request) = update else {
             let (discovery, mut checks) = discover(&h);

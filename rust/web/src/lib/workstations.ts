@@ -237,6 +237,7 @@ export interface WorkstationOverviewSummary {
 export interface WorkstationGrant {
   view: boolean;
   control: boolean;
+  whole_desktop: boolean;
   wan: boolean;
   terminal: boolean;
   clipboard_read: boolean;
@@ -497,6 +498,7 @@ export type WorkstationsCall = <T>(
 export const GRANT_KEYS: readonly GrantKey[] = [
   'view',
   'control',
+  'whole_desktop',
   'wan',
   'terminal',
   'clipboard_read',
@@ -516,6 +518,7 @@ export const GRANT_KEYS: readonly GrantKey[] = [
 
 /** Optional data, peripheral and terminal rights that require `control` (and therefore `view`). */
 export const CONTROL_DEPENDENT_KEYS: readonly GrantKey[] = [
+  'whole_desktop',
   'terminal',
   'clipboard_read',
   'clipboard_write',
@@ -536,6 +539,7 @@ export const VIEW_ONLY_OPTION_KEYS: readonly GrantKey[] = ['wan', 'require_appro
 
 /** Newly granting any of these requires explicit confirmation before saving. */
 export const SENSITIVE_GRANT_KEYS: readonly GrantKey[] = [
+  'whole_desktop',
   'wan',
   'terminal',
   'clipboard_read',
@@ -554,6 +558,7 @@ const SENSITIVE_SET = new Set<GrantKey>(SENSITIVE_GRANT_KEYS);
 export const EMPTY_GRANT: Readonly<WorkstationGrant> = Object.freeze({
   view: false,
   control: false,
+  whole_desktop: false,
   wan: false,
   terminal: false,
   clipboard_read: false,
@@ -592,9 +597,18 @@ export const GRANT_META: Readonly<Record<GrantKey, GrantMeta>> = {
   control: {
     key: 'control',
     label: 'Control desktop',
-    hint: linuxHost ? 'Use the keyboard and mouse in Desktop view.' : 'Use keyboard, mouse and applications in the private desktop. Requires View.',
+    hint: linuxHost ? 'Use the keyboard and mouse in Desktop view.' : 'Use the keyboard and mouse in approved apps. Requires View.',
     group: 'access',
     requires: 'view',
+  },
+  whole_desktop: {
+    key: 'whole_desktop',
+    label: 'Control the whole desktop',
+    hint: 'This device can use Start and the taskbar and start any program under your Windows account. Confirm at this PC.',
+    group: 'access',
+    requires: 'control',
+    sensitive: 'sensitive',
+    confirmReason: 'Lets this device start any program under your Windows account.',
   },
   wan: {
     key: 'wan',
@@ -989,7 +1003,7 @@ const ACTIVITY_EVENT_META: Readonly<Record<WorkstationEventKind, ActivityEventMe
 
 const VALID_EVENT_KINDS = new Set(Object.keys(ACTIVITY_EVENT_META));
 
-/** Return a complete WorkstationGrant with all 17 booleans and dependency invariants enforced. */
+/** Return a complete WorkstationGrant with all booleans and dependency invariants enforced. */
 export function normalizeGrant(raw?: Partial<Record<GrantKey, unknown>> | null): WorkstationGrant {
   const view = raw?.view === true;
   if (!view) return { ...EMPTY_GRANT };
@@ -1010,6 +1024,7 @@ export function normalizeGrant(raw?: Partial<Record<GrantKey, unknown>> | null):
   return {
     view: true,
     control: true,
+    whole_desktop: raw?.whole_desktop === true,
     wan,
     require_approval,
     terminal: raw?.terminal === true,
@@ -1142,14 +1157,14 @@ export type AccessPreset = (typeof ACCESS_PRESETS)[number]['id'];
 export function presetGrant(preset: AccessPreset, available: (key: GrantKey) => boolean, keepApproval = false): WorkstationGrant {
   const grant = { ...EMPTY_GRANT, view: true, control: preset !== 'view', require_approval: keepApproval || available('require_approval') };
   if (preset === 'full') {
-    for (const key of CONTROL_DEPENDENT_KEYS) grant[key] = available(key);
+    for (const key of CONTROL_DEPENDENT_KEYS) grant[key] = key !== 'whole_desktop' && available(key);
   }
   return grant;
 }
 
 /** Whether saving this grant diff requires an explicit confirmation dialog. */
 export function requiresGrantConfirmation(diff: GrantDiff): boolean {
-  return diff.approval === 'unattended' || diff.sensitiveAdded.length > 0;
+  return diff.approval === 'unattended' || diff.sensitiveAdded.some(key => key !== 'whole_desktop');
 }
 
 /** Human-friendly display name for a device, never exposing its raw id. */
@@ -2867,7 +2882,7 @@ export function normalizeAccess(raw: unknown): WorkstationAccess {
     const grantValid = Boolean(device?.grant) && GRANT_KEYS.every((key) => {
       const value = device.grant[key];
       // `security_key` is additive; older hosts omit it (defaulting to false).
-      if (key === 'security_key' && value === undefined) return normalized[key] === false;
+      if ((key === 'security_key' || key === 'whole_desktop') && value === undefined) return normalized[key] === false;
       return typeof value === 'boolean' && value === normalized[key];
     });
     if (!device || typeof device.id !== 'string' || !/^[a-f0-9]{64}$/.test(device.id) || seen.has(device.id) ||

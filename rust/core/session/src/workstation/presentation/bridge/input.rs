@@ -53,14 +53,22 @@ struct Sender<P: Port> {
     live: bool,
     /// When the log last said why a press did nothing.
     said: Option<Instant>,
+    missed: Option<InputStop>,
 }
 
 pub(super) fn open<P: Port + Send + 'static>(
     worker: &Arc<Mutex<Option<Exchange<P>>>>,
+    whole_desktop: bool,
 ) -> Result<Option<Box<dyn Endpoint>>> {
     let opened = exchange(worker, |channel| {
         let image = channel.last_picture.ok_or(ProviderError::Unavailable)?;
-        match channel.call(Request::OpenInput { image }, Instant::now() + WAIT)? {
+        match channel.call(
+            Request::OpenInput {
+                image,
+                whole_desktop,
+            },
+            Instant::now() + WAIT,
+        )? {
             Reply::InputOpened {
                 stream,
                 supported,
@@ -81,6 +89,7 @@ pub(super) fn open<P: Port + Send + 'static>(
             stream,
             live: true,
             said: None,
+            missed: None,
         }) as Box<dyn Endpoint>
     }))
 }
@@ -113,6 +122,10 @@ impl<P: Port + Send> Endpoint for Sender<P> {
         Ok(self.live)
     }
 
+    fn stopped_by(&self) -> Option<InputStop> {
+        self.missed
+    }
+
     fn release_confirmed(&self) -> bool {
         self.confirmed()
     }
@@ -140,6 +153,7 @@ impl<P: Port + Send> Endpoint for Sender<P> {
                 _ => Err(ProviderError::Unavailable),
             }
         })?;
+        self.missed = stop;
         if !delivered {
             log_stop(stop);
         } else if let Some(stop) = stop
@@ -264,10 +278,14 @@ impl Muted {
 }
 
 impl Route {
-    pub(super) fn open(stream: u64, source: &mut impl WindowSource) -> Result<Option<Self>> {
+    pub(super) fn open(
+        stream: u64,
+        source: &mut impl WindowSource,
+        whole_desktop: bool,
+    ) -> Result<Option<Self>> {
         require(stream != 0)?;
         Ok(source
-            .open_input()?
+            .open_input_for(whole_desktop)?
             .map(|endpoint| Self::new(stream, endpoint)))
     }
 

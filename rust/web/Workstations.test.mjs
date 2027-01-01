@@ -56,7 +56,20 @@ test('Work presets are exact local grants, with Custom for internet or unattende
   assert.equal(full.require_approval, true);
   assert.equal(requiresGrantConfirmation(diffGrants(control, full)), true);
   assert.equal(grantAllowedForDevice(false, control, full), false);
-  for (const key of CONTROL_DEPENDENT_KEYS) assert.equal(full[key], true);
+  for (const key of CONTROL_DEPENDENT_KEYS) assert.equal(full[key], key !== 'whole_desktop');
+  assert.equal(full.whole_desktop, false);
+  assert.equal(control.whole_desktop, false);
+  const extended = setGrantField(control, 'whole_desktop', true);
+  assert.equal(extended.whole_desktop, true);
+  assert.equal(requiresGrantConfirmation(diffGrants(control, extended)), false);
+  assert.equal(requiresGrantConfirmation(diffGrants(control, { ...extended, wan: true })), true);
+  assert.equal(requiresGrantConfirmation(diffGrants(control, { ...extended, require_approval: false })), true);
+  const waiting = render(DeviceGrantCard, { props: {
+    device: { id: '01234567abcdef', name: 'Desk', enabled: true, grant: control },
+    draft: extended, open: true, saving: true, duplicate: true,
+  } }).body;
+  assert.match(waiting, /01234567.*Another device has the same name/s);
+  assert.equal(setGrantField(extended, 'control', false).whole_desktop, false);
   const limited = presetGrant('full', key => !['usb', 'microphone', 'require_approval'].includes(key));
   assert.equal(presetGrant('view', () => false, true).require_approval, true);
   assert.equal(limited.usb, false);
@@ -66,13 +79,21 @@ test('Work presets are exact local grants, with Custom for internet or unattende
     device: { id: 'one', name: 'Desk', enabled: true, grant: control }, draft: control, open: true,
   } }).body;
   assert.equal((html.match(/type="radio"/g) ?? []).length, 4);
-  assert.doesNotMatch(html, /role="switch"|Integrated terminal|Allow over the internet/);
+  const desktop = { ...full, whole_desktop: true };
+  const badge = render(DeviceGrantCard, { props: {
+    device: { id: 'one', name: 'Desk', enabled: true, grant: desktop }, draft: desktop, open: false,
+  } }).body;
+  assert.match(badge, /Full access.*Whole desktop/s);
+  assert.match(html, /Control the whole desktop/);
+  assert.match(html, /start any program/);
+  assert.doesNotMatch(html, /Integrated terminal|Allow over the internet/);
 });
 
-test('grant schema includes all 17 required boolean fields', () => {
+test('grant schema includes all 18 required boolean fields', () => {
   assert.deepEqual([...GRANT_KEYS], [
     'view',
     'control',
+    'whole_desktop',
     'wan',
     'terminal',
     'clipboard_read',
@@ -89,7 +110,7 @@ test('grant schema includes all 17 required boolean fields', () => {
     'notifications',
     'require_approval',
   ]);
-  assert.equal(Object.keys(EMPTY_GRANT).length, 17);
+  assert.equal(Object.keys(EMPTY_GRANT).length, 18);
   for (const key of GRANT_KEYS) {
     assert.equal(EMPTY_GRANT[key], false);
   }
@@ -204,11 +225,11 @@ test('diffGrants and confirmation detection flag newly added sensitive and inter
   assert.deepEqual(basicDiff.removed, []);
   assert.equal(requiresGrantConfirmation(basicDiff), false);
 
-  // Every sensitive/cross-internet right triggers confirmation when newly granted.
+  // The PC itself confirms whole-desktop control. Other sensitive rights still open the web dialog.
   for (const key of SENSITIVE_GRANT_KEYS) {
     const next = normalizeGrant({ ...baseControl, [key]: true });
     const diff = diffGrants(baseControl, next);
-    assert.equal(requiresGrantConfirmation(diff), true, `${key} should require confirmation`);
+    assert.equal(requiresGrantConfirmation(diff), key !== 'whole_desktop', key);
     assert.ok(diff.sensitiveAdded.includes(key));
   }
 
@@ -338,7 +359,7 @@ test('workstations API sends authenticated JSON payloads, accepts access-only PO
   assert.equal(grantReq.headers['X-CSRF-Token'], 'csrf-1');
   assert.equal(grantReq.headers['Content-Type'], 'application/json');
   assert.equal(grantReq.body.expected_revision, 4);
-  assert.equal(Object.keys(grantReq.body.grant).length, 17);
+  assert.equal(Object.keys(grantReq.body.grant).length, 18);
 
   const profiled = await client.saveProfile(5, 'protect_local_gaming');
   assert.equal(profiled.revision, 6);

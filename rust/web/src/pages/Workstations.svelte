@@ -1175,6 +1175,7 @@
           {#each devices as device (device.id)}
             <DeviceGrantCard
               {device}
+              duplicate={devices.some(d => d.id !== device.id && d.name.toLowerCase() === device.name.toLowerCase())}
               {provisionable}
               primary={suggestAccess && devices.length === 1 && grantedDevices.length === 0}
               temporaryApproval={Boolean(status.access.emergency)}

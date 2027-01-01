@@ -674,7 +674,7 @@
       </section>
 
       <section class="step" aria-labelledby="{uid}-step-2">
-        {@render stepHead(2, 'Approved applications', linuxHost ? 'Choose native Linux executables by absolute path. Leave out commands and arguments.' : `Only these Windows programs (.exe) can start in the private desktop, up to ${MAX_WORKSTATION_APPLICATIONS}.`, draft.applications.length > 0 && !applicationsBanner, draft.applications.length ? `${draft.applications.length} of ${MAX_WORKSTATION_APPLICATIONS}` : '')}
+        {@render stepHead(2, 'Approved applications', linuxHost ? 'Choose native Linux executables by absolute path. Leave out commands and arguments.' : `Choose up to ${MAX_WORKSTATION_APPLICATIONS} Windows programs (.exe) for Apps. Devices allowed to control the whole desktop can start other programs there.`, draft.applications.length > 0 && !applicationsBanner, draft.applications.length ? `${draft.applications.length} of ${MAX_WORKSTATION_APPLICATIONS}` : '')}
         <div class="step-body">
           {#if applicationsBanner}
             <Banner tone="warn" live title="Approved applications required">{applicationsBanner}</Banner>
@@ -894,7 +894,7 @@
             <div class="option">
               <div class="option-copy">
                 <label for="{uid}-rate">Frame rate</label>
-                <p id="{uid}-rate-hint">The most pictures Work sends each second. A window that stands still sends hardly any. If this PC can’t keep up, Work sends fewer.</p>
+                <p id="{uid}-rate-hint">{linuxHost ? 'The most pictures Work sends each second. A window that stands still sends hardly any. If this PC can’t keep up, Work sends fewer.' : 'This is a limit. Windows may supply fewer pictures even when the desktop is moving. A still desktop sends very few.'}</p>
               </div>
               <div class="picture">
                 <Select
@@ -902,7 +902,7 @@
                   describedby="{uid}-rate-hint"
                   value={String(picture.fps)}
                   disabled={locked}
-                  options={WORK_RATES.map((fps) => ({ value: String(fps), label: `${fps} fps` }))}
+                  options={WORK_RATES.map((fps) => ({ value: String(fps), label: linuxHost ? `${fps} fps` : `≤ ${fps} fps` }))}
                   onchange={(next) => (draft = { ...draft, picture: { ...picture, fps: Number(next) } })}
                 />
               </div>

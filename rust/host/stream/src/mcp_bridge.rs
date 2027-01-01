@@ -121,6 +121,7 @@ pub fn install_bridge(host: &Arc<Host>, bridge: Arc<StreamMcpBridge>) {
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     reg.retain(|(weak, _)| weak.strong_count() > 0 && !weak.ptr_eq(&Arc::downgrade(host)));
+    host.mcp_installations.fetch_add(1, Ordering::Release);
     reg.push((Arc::downgrade(host), bridge));
 }
 
@@ -4455,6 +4456,9 @@ mod windows_input {
     }
 
     fn send_raw(inputs: &[Input]) -> u32 {
+        let Some(_turn) = butterpollo_win_io::workstation::approval::try_console_input() else {
+            return 0;
+        };
         if inputs.is_empty() {
             return 0;
         }
@@ -5731,6 +5735,17 @@ mod tests {
     use rubylight_native_api::mcp_ipc::{
         AgentControlAction, IPC_PROTOCOL_VERSION, McpIpcRequest, McpOp, McpProfile,
     };
+
+    #[test]
+    fn desktop_permission_latches_a_bridge_opened_and_closed_between_checks() {
+        let f = Fixture::new();
+        let local = crate::workstation::approval::local_turn(&f.host);
+        assert!(local(&f.host));
+        let bridge = StreamMcpBridge::new(Arc::clone(&f.host), AgentGuardConfig::default(), false);
+        install_bridge(&f.host, Arc::new(bridge));
+        remove_bridge(&f.host);
+        assert!(!local(&f.host));
+    }
 
     #[test]
     fn a_person_on_a_stream_takes_over_from_the_agent() {

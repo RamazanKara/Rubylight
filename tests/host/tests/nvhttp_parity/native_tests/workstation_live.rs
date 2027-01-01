@@ -1060,6 +1060,142 @@ async fn console_reverification_retires_only_an_idle_registration_and_can_reinst
 }
 
 #[tokio::test]
+async fn whole_desktop_consent_with_a_live_provider() {
+    check_desktop_consent(true).await;
+}
+
+#[tokio::test]
+async fn whole_desktop_consent_without_a_provider() {
+    check_desktop_consent(false).await;
+}
+
+#[tokio::test]
+async fn whole_desktop_cooldown_does_not_prevent_restricting_access() {
+    use host::{access::Grant, provider::approval::confirm_desktop};
+    for live in [true, false] {
+        let s = Setup::with(VIEW_BIT);
+        let auth = login(&s);
+        if live {
+            register(&s);
+        }
+        let grant = Grant {
+            view: true,
+            control: true,
+            whole_desktop: true,
+            wan: true,
+            files_write: true,
+            ..Default::default()
+        };
+        let id = grant_device(&s, &s.client.name, grant);
+        let deny = |request: host::provider::approval::ApprovalRequest| {
+            request.decline();
+            true
+        };
+        assert!(!confirm_desktop("Tablet", &id, false, || true, deny));
+        let get = || web(&s, "/api/workstations", None, Some(&auth));
+        let save = |revision: u64, next: Grant| {
+            web(
+                &s,
+                "/api/workstations",
+                Some(json!({
+                    "op":"grant", "expected_revision":revision, "id":id, "grant":next
+                })),
+                Some(&auth),
+            )
+        };
+        let rev = get().await.json()["access"]["revision"].as_u64().unwrap();
+        let local = Grant {
+            wan: false,
+            ..grant
+        };
+        assert_eq!(save(rev, local).await.status, StatusCode::OK);
+        let ask = Grant {
+            require_approval: true,
+            ..local
+        };
+        assert_eq!(save(rev, ask).await.status, StatusCode::CONFLICT);
+        assert_eq!(save(rev + 1, ask).await.status, StatusCode::OK);
+        let reduced = Grant {
+            files_write: false,
+            ..ask
+        };
+        for edit in [
+            Grant {
+                wan: true,
+                ..reduced
+            },
+            Grant {
+                require_approval: false,
+                ..reduced
+            },
+            Grant {
+                terminal: true,
+                ..reduced
+            },
+            ask,
+        ] {
+            let denied = save(rev + 2, edit).await;
+            assert_eq!(denied.status, StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(
+                denied.json()["error"],
+                rubylight_native_api::workstation_refusals::APPROVAL_COOLDOWN
+            );
+        }
+        assert_eq!(save(rev + 2, reduced).await.status, StatusCode::OK);
+        assert_eq!(
+            get().await.json()["access"]["devices"][0]["grant"],
+            json!(reduced)
+        );
+    }
+}
+
+async fn check_desktop_consent(live: bool) {
+    let s = Setup::with(VIEW_BIT);
+    let auth = login(&s);
+    if live {
+        register(&s);
+    }
+    let get = || web(&s, "/api/workstations", None, Some(&auth));
+    let change = |access: &Value, whole| {
+        let device = &access["devices"][0];
+        let mut grant = device["grant"].clone();
+        grant["view"] = json!(true);
+        grant["control"] = json!(true);
+        grant["whole_desktop"] = json!(whole);
+        web(
+            &s,
+            "/api/workstations",
+            Some(json!({
+                "op": "grant", "expected_revision": access["revision"],
+                "id": device["id"], "grant": grant
+            })),
+            Some(&auth),
+        )
+    };
+    let before = get().await.json()["access"].clone();
+    assert_ne!(change(&before, true).await.status, StatusCode::OK);
+    assert_eq!(get().await.json()["access"], before);
+    grant_device(
+        &s,
+        &s.client.name,
+        host::access::Grant {
+            view: true,
+            control: true,
+            whole_desktop: true,
+            ..Default::default()
+        },
+    );
+    let saved = get().await.json()["access"].clone();
+    assert_eq!(saved["devices"][0]["grant"]["whole_desktop"], true);
+    assert_eq!(change(&before, true).await.status, StatusCode::CONFLICT);
+    assert_eq!(change(&saved, false).await.status, StatusCode::OK);
+    assert_ne!(
+        get().await.json()["access"]["devices"][0]["grant"]["whole_desktop"],
+        true
+    );
+}
+
+#[tokio::test]
 async fn console_security_key_requires_control_and_cannot_enable_an_unverified_bridge() {
     let s = Setup::with(VIEW_BIT);
     let auth = login(&s);

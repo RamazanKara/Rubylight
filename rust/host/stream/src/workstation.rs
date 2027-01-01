@@ -93,6 +93,8 @@ pub struct WindowOffers {
     approved: BTreeMap<u64, Rc<LocalApp>>,
     game: Option<Rc<game_audio::Route>>,
     local: services::child::Local,
+    #[cfg(windows)]
+    programs: DesktopPrograms,
 }
 
 fn validate_format(negotiated: &Negotiated) -> Result<()> {
@@ -184,6 +186,8 @@ impl WindowOffers {
         }
         worker.recheck_process(&process)?;
         validate_format(&negotiated)?;
+        #[cfg(windows)]
+        let instance = (process.pid(), process.creation_stamp());
         self.running
             .register(
                 generation,
@@ -195,7 +199,15 @@ impl WindowOffers {
                     config,
                 },
             )
-            .map_err(|_| anyhow::anyhow!("window approval unavailable"))
+            .map_err(|_| anyhow::anyhow!("window approval unavailable"))?;
+        #[cfg(windows)]
+        if self.approved.contains_key(&application.id) {
+            self.programs
+                .lock()
+                .map_err(|_| anyhow::anyhow!("approval unavailable"))?
+                .insert(application.id, instance);
+        }
+        Ok(())
     }
 
     pub fn remove(&mut self, application_id: u64) {
@@ -203,6 +215,10 @@ impl WindowOffers {
             approval.withdrawn.set(true);
         }
         self.running.withdraw(application_id);
+        #[cfg(windows)]
+        if let Ok(mut programs) = self.programs.lock() {
+            programs.remove(&application_id);
+        }
         self.extra.retain(|_, s| s.app != application_id);
         self.prune_exited();
     }
@@ -282,6 +298,10 @@ impl LaunchBackend<WorkerIdentity> for WindowOffers {
         };
         if !started {
             self.running.withdraw(application.id);
+            #[cfg(windows)]
+            if let Ok(mut programs) = self.programs.lock() {
+                programs.remove(&application.id);
+            }
             return Err(ProviderError::Unavailable);
         }
         Ok(())
@@ -390,6 +410,10 @@ impl WindowFactory for WindowOffers {
     fn clear(&mut self) {
         self.local = Default::default();
         self.running.clear();
+        #[cfg(windows)]
+        if let Ok(mut programs) = self.programs.lock() {
+            programs.clear();
+        }
         self.desktop.clear();
         self.extra.clear();
         self.approved.clear();
@@ -407,8 +431,13 @@ impl WindowFactory for WindowOffers {
         if self.desktop.target(id).is_some() {
             return self.desktop.select(generation, scope, application, |_| {
                 let (n, c) = self.local.video.clone().ok_or(ProviderError::Unavailable)?;
-                let target =
-                    CapturePin::monitor(id, worker).map_err(|_| ProviderError::Unavailable)?;
+                let target = CapturePin::monitor(
+                    id,
+                    worker,
+                    #[cfg(windows)]
+                    self.programs.clone(),
+                )
+                .map_err(|_| ProviderError::Unavailable)?;
                 Ok((target, n, c))
             });
         }
@@ -525,6 +554,8 @@ impl WindowFactory for WindowOffers {
             target,
             target_lost: TargetLost::default(),
             input_refused: None,
+            #[cfg(windows)]
+            whole_desktop: false,
             encoder: None,
             negotiated,
             config,
@@ -544,15 +575,39 @@ impl WindowFactory for WindowOffers {
     }
 }
 
+// Shared by the captured monitor and the restricted input route. A process
+// ID alone can be reused after a program exits. The window also rechecks its
+// pinned live process handle on every delivery.
+#[cfg(windows)]
+type DesktopPrograms = std::sync::Arc<std::sync::Mutex<BTreeMap<u64, (u32, u64)>>>;
+
+struct Monitor(
+    WorkerIdentity,
+    ChildDisplayPin,
+    #[cfg(windows)] DesktopPrograms,
+);
+
 enum CapturePin {
     Window(u64, Box<BoundWindow>),
-    Monitor(u64, Box<(WorkerIdentity, ChildDisplayPin)>),
+    Monitor(u64, Box<Monitor>),
 }
 impl CapturePin {
-    fn monitor(id: u64, worker: &WorkerIdentity) -> Result<Self> {
+    fn monitor(
+        id: u64,
+        worker: &WorkerIdentity,
+        #[cfg(windows)] programs: DesktopPrograms,
+    ) -> Result<Self> {
         let pin = ChildDisplayPin::desktop(worker)?;
         pin.monitor(worker)?;
-        Ok(Self::Monitor(id, Box::new((worker.clone(), pin))))
+        Ok(Self::Monitor(
+            id,
+            Box::new(Monitor(
+                worker.clone(),
+                pin,
+                #[cfg(windows)]
+                programs,
+            )),
+        ))
     }
     fn id(&self) -> u64 {
         match self {
@@ -641,6 +696,20 @@ impl CapturePin {
                 w.activate_for_control()?;
             }
             let input = w.private_input()?;
+            #[cfg(windows)]
+            let input = if let Self::Monitor(_, d) = self {
+                let programs = d.2.clone();
+                input.restrict_to(move |window| {
+                    let [_, pid, stamp] = window.instance();
+                    programs.lock().is_ok_and(|programs| {
+                        programs
+                            .values()
+                            .any(|&(p, t)| u64::from(p) == pid && t == stamp)
+                    })
+                })
+            } else {
+                input
+            };
             Ok(if let Some(p) = origin {
                 input.for_monitor(p)
             } else {
@@ -717,6 +786,8 @@ pub struct WindowVideo {
     target_lost: TargetLost,
     /// Why the last request for the keyboard got none.
     input_refused: Option<InputStop>,
+    #[cfg(windows)]
+    whole_desktop: bool,
     pictures: Rc<RefCell<services::child::Pictures>>,
     displays: Option<ChildDisplayPin>,
     negotiated: Negotiated,
@@ -868,12 +939,43 @@ impl WindowSource for WindowVideo {
         self.sound.as_ref()?.news()
     }
 
+    #[cfg(windows)]
+    fn open_input_for(
+        &mut self,
+        whole_desktop: bool,
+    ) -> Result<
+        Option<Box<dyn butterpollo_session::workstation::presentation::feed::input::Endpoint>>,
+        ProviderError,
+    > {
+        self.whole_desktop = false;
+        if !whole_desktop {
+            return self.open_input();
+        }
+        self.recheck()?;
+        let CapturePin::Monitor(_, d) = &*self.target else {
+            return Ok(None);
+        };
+        if self.sound.is_some() {
+            return Ok(None);
+        }
+        let input = d.1.desktop_input(&d.0).ok();
+        self.recheck()?;
+        self.whole_desktop = input.is_some();
+        Ok(input)
+    }
+
+    #[cfg(windows)]
+    fn input_closed(&mut self) {
+        self.whole_desktop = false;
+    }
+
     fn open_input(
         &mut self,
     ) -> Result<
         Option<Box<dyn butterpollo_session::workstation::presentation::feed::input::Endpoint>>,
         ProviderError,
     > {
+        self.input_closed();
         if self.sound.is_some() {
             return Ok(None);
         }
@@ -891,17 +993,15 @@ impl WindowSource for WindowVideo {
     fn observe_target(&mut self, target: InputTarget) -> Result<TargetObservation, ProviderError> {
         // The WGC item and the foreground check share the very same binding.
         // Losing focus alone must not end a background video feed.
-        Ok(
-            if self.target.focus_pin(target, &self.target_lost).is_ok() {
-                TargetObservation::Matched
-            } else {
-                TargetObservation::Unconfirmed
-            },
-        )
+        Ok(if self.input_pin(target).is_ok() {
+            TargetObservation::Matched
+        } else {
+            TargetObservation::Unconfirmed
+        })
     }
 
     fn pin_target(&mut self, target: InputTarget) -> Result<Option<TargetPin>, ProviderError> {
-        let pin = self.target.focus_pin(target, &self.target_lost);
+        let pin = self.input_pin(target);
         self.recheck()?;
         Ok(pin.ok())
     }
@@ -935,6 +1035,11 @@ impl WindowSource for WindowVideo {
         self.capture
             .refresh()
             .map_err(failed(RefusalStep::FeedRefresh))
+    }
+
+    #[cfg(windows)]
+    fn windows_updates(&self) -> Option<u64> {
+        self.capture.windows_updates()
     }
 
     fn arrived(&mut self) -> Result<Option<bool>, ProviderError> {
@@ -1008,6 +1113,24 @@ impl From<Lost> for ProviderError {
 }
 
 impl WindowVideo {
+    fn input_pin(&self, target: InputTarget) -> Result<TargetPin> {
+        #[cfg(windows)]
+        if self.whole_desktop {
+            let CapturePin::Monitor(_, d) = &*self.target else {
+                anyhow::bail!("no desktop")
+            };
+            let panel = d.1.topology().displays()[0];
+            let monitor = self.target.clone();
+            let check = move |next: Option<InputTarget>| {
+                !matches!(next, Some(InputTarget::Pointer { x, y }) if x >= panel.width || y >= panel.height)
+                    && monitor.check().is_ok()
+            };
+            ensure!(check(Some(target)));
+            return Ok(Box::new(check));
+        }
+        self.target.focus_pin(target, &self.target_lost)
+    }
+
     fn encoded(
         &mut self,
         image: &GpuImage,

@@ -6,12 +6,17 @@
 
 use crate::workstation::{AccessPath, access::Grant};
 
+pub(super) fn safe_label(name: &str) -> bool {
+    butterpollo_crypto::pairing::validate_device_name(name).is_ok()
+        && name.trim() == name
+        && !name.chars().any(is_invisible)
+}
+
 /// Keep the question and network path outside the untrusted plain-text
 /// device label. A viewer can see only the presenter's current selection.
 pub(super) fn describe(prompt: &super::super::LocalPrompt<'_>) -> Option<(String, String)> {
     let name = prompt.device_name;
-    butterpollo_crypto::pairing::validate_device_name(name).ok()?;
-    if name.trim() != name || name.chars().any(is_invisible) {
+    if !safe_label(name) {
         return None;
     }
     let question = match (prompt.resuming, prompt.handoff, prompt.viewer) {
@@ -59,6 +64,7 @@ fn additional_rights(grant: Grant) -> Option<Vec<&'static str>> {
         control: true,
         require_approval: true,
         wan,
+        whole_desktop,
         terminal,
         clipboard_read,
         clipboard_write,
@@ -79,6 +85,7 @@ fn additional_rights(grant: Grant) -> Option<Vec<&'static str>> {
     Some(
         [
             (wan, "Internet access"),
+            (whole_desktop, "whole desktop"),
             (terminal, "terminal"),
             (clipboard_read, "reading the clipboard"),
             (clipboard_write, "writing to the clipboard"),
@@ -213,6 +220,7 @@ mod tests {
     #[test]
     fn all_additional_rights_are_listed_as_permissions() {
         let all = Grant {
+            whole_desktop: true,
             wan: true,
             terminal: true,
             clipboard_read: true,
@@ -232,6 +240,7 @@ mod tests {
         let long = "é".repeat(MAX_LABEL_CHARS);
         let (_, body) = shown(&long, false, true, false, AccessPath::Wan, &all).unwrap();
         for term in [
+            "whole desktop",
             "Internet access",
             "terminal",
             "reading the clipboard",

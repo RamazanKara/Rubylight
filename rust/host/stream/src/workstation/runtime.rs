@@ -24,7 +24,7 @@ use butterpollo_session::{
         native::{self, CallerGrant, Facts, MemberFacts, OpVerdict, SessionVerdict},
         provider::{
             Coordinator, CoordinatorError, CoordinatorPhase, DeviceSession, EndConfirmation,
-            ProviderError, ProviderSession,
+            ProviderError, ProviderSession, approval::recently_declined,
         },
     },
 };
@@ -1472,6 +1472,21 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
             // A listener alone cannot establish that a connected physical
             // key is isolated. Keep discovery off pending that hardware gate.
             status.capabilities = self.resources.services.capabilities();
+            if facts.caller_is_controller
+                && let Some(visit) = book.visits.iter().find(|v| {
+                    !v.fenced
+                        && v.member.device == c.uuid
+                        && v.member.path == path
+                        && v.client.cert == c.cert
+                })
+            {
+                status.capabilities.video_limits = live.video_limits(&visit.member);
+                #[cfg(windows)]
+                {
+                    status.capabilities.desktop_press_refused =
+                        live.desktop_press_refused(&visit.member);
+                }
+            }
             status.disconnected = book.disconnected(c, &facts);
             return Ok(json!(status));
         }
@@ -1656,7 +1671,17 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                         let attempt = attempt.map_err(error)?;
                         drop(transition);
                         drop(admission);
-                        let prompt = approval::prompt(h, &mut live, attempt).map_err(error)?;
+                        let wait = || {
+                            refused(
+                                id,
+                                wire::RefusalReason::ApprovalRequired,
+                                rubylight_native_api::workstation_refusals::APPROVAL_COOLDOWN,
+                            )
+                        };
+                        let prompt = match approval::prompt(h, &mut live, attempt) {
+                            Err(_) if recently_declined(&key) => return Ok(wait()),
+                            result => result.map_err(error)?,
+                        };
                         drop(book);
                         drop(live);
                         let answer = if let Some(mut pending) = prompt {
@@ -1668,6 +1693,9 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                                     return Err(Denied);
                                 }
                                 if let Poll::Ready(result) = pending.poll(&mut locked) {
+                                    if result.is_err() && recently_declined(&key) {
+                                        return Ok(wait());
+                                    }
                                     break Some(result.map_err(error)?);
                                 }
                                 drop(locked);

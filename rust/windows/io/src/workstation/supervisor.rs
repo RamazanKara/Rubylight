@@ -4,7 +4,9 @@
 //! that host can mint a launch target. Helpers receive neither a user token
 //! nor a caller-supplied path, account, session or command on the command line.
 
-use super::{ConnectionStatus, Inventory, identity, inventory, logon_snapshot};
+use super::{
+    ConnectionStatus, Inventory, approval::PasswordPrompt, identity, inventory, logon_snapshot,
+};
 use crate::{
     ipc::{Pipe, WorkstationMedia},
     process,
@@ -505,6 +507,32 @@ impl Helper {
             _ => Duration::from_secs(10),
         };
         let asks = matches!(command, Command::Open { prompt: true, .. });
+        let closed = || {
+            anyhow::anyhow!("local sign-in unavailable")
+                .context(RefusalReason::OwnerSignIn.at(RefusalStep::PasswordClosed))
+        };
+        let password = if asks {
+            ensure!(
+                !self.target.is_worker(),
+                "the owner alone can ask for sign-in"
+            );
+            let owner = &self.process;
+            Some(
+                PasswordPrompt::try_open(move || {
+                    // Only this owner job, never the worker with the user's apps.
+                    // Windows' modal credential dialog can ignore the helper's timers.
+                    if owner.stop().is_err()
+                        && let Err(error) = owner.stop_alone()
+                    {
+                        tracing::error!(%error, "waiting for the sign-in helper to close");
+                        let _ = owner.wait(Duration::MAX);
+                    }
+                })
+                .ok_or_else(closed)?,
+            )
+        } else {
+            None
+        };
         let start = Awake::now();
         let mut deadline = start + if asks { QUESTION_LIMIT } else { timeout };
         let mut signing_in = false;
@@ -513,6 +541,11 @@ impl Helper {
         self.pipe.send(&request)?;
         // Read a queued dismissal before deciding whether a visible question expired.
         loop {
+            // Even while a dialog is being moved, this host loop checks
+            // cancellation between nonblocking pipe reads (at most POLL apart).
+            if password.as_ref().is_some_and(PasswordPrompt::cancelled) {
+                return Err(closed());
+            }
             // The very last response can be buffered after a clean exit.
             if let Some(bytes) = self.pipe.receive_bytes()? {
                 // The control can say a last word about its window after the answer.
@@ -524,9 +557,7 @@ impl Helper {
                     }
                     continue;
                 }
-                let reply: Reply = serde_json::from_slice(&bytes).inspect_err(|_| {
-                    self.last_words = serde_json::from_slice(&bytes).ok();
-                })?;
+                let reply = read_reply(&bytes, &mut self.last_words, password)?;
                 if reply.is_refused() {
                     self.display = None;
                     self.microphone = None;
@@ -555,7 +586,6 @@ impl Helper {
             if asks && !signing_in && now >= next_lock_check {
                 next_lock_check = now + Duration::from_millis(200);
                 if process::session_locked().unwrap_or(true) {
-                    self.process.stop()?;
                     return Err(anyhow::anyhow!("the PC is locked")
                         .context(RefusalReason::OwnerSignIn.at(RefusalStep::PasswordLocked)));
                 }
@@ -570,14 +600,29 @@ impl Helper {
             });
         }
         if asks && !signing_in {
-            // The window of Windows stays open, and its control does not listen, until this
-            // helper is gone.
-            self.process.stop()?;
             return Err(anyhow::anyhow!("nobody typed the password in time")
                 .context(RefusalReason::OwnerSignIn.at(RefusalStep::PasswordLate)));
         }
         anyhow::bail!("workstation helper response timed out")
     }
+}
+
+fn read_reply(
+    bytes: &[u8],
+    last_words: &mut Option<LastWords>,
+    password: Option<PasswordPrompt<impl FnOnce()>>,
+) -> Result<Reply> {
+    let reply: Reply = serde_json::from_slice(bytes).inspect_err(|_| {
+        *last_words = serde_json::from_slice(bytes).ok();
+    })?;
+    // The control can time out or lose the foreground with Windows' own
+    // dialog still open. Keep the guard armed until the owner has exited.
+    if !reply.is_refused()
+        && let Some(password) = password
+    {
+        password.answered();
+    }
+    Ok(reply)
 }
 
 // Never propagate Windows identity details, pipe identifiers or arbitrary
@@ -967,6 +1012,62 @@ fn wait_for_closed(mut verify: impl FnMut() -> Result<()>, mut pause: impl FnMut
 mod tests {
     use super::*;
     use crate::workstation::{SessionInfo, SessionProtocol, desktop::SignIn};
+
+    fn refused_password(step: RefusalStep) {
+        use crate::workstation::approval::{showing, try_console_input};
+        let reason = RefusalReason::OwnerSignIn.at(step);
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "generation": 1, "sequence": 1,
+            "status": {"status": "refused", "reason": reason}
+        }))
+        .unwrap();
+        // Windows can still own the foreground after the RDP control
+        // has given up. Simulate waiting for the owner helper to exit.
+        let mut open = true;
+        let password = PasswordPrompt::try_open(|| {
+            assert!(showing());
+            assert!(try_console_input().is_none());
+            open = false;
+        })
+        .unwrap();
+        let reply = read_reply(&bytes, &mut None, Some(password)).unwrap();
+        assert_eq!(reply.refusal(), Some(reason));
+        assert!(!open, "released input with the password window still open");
+        assert!(!showing());
+        assert!(try_console_input().is_some());
+    }
+
+    #[test]
+    fn password_connect_timeout_waits_for_the_owner_to_exit() {
+        refused_password(RefusalStep::ConnectTimeout);
+    }
+
+    #[test]
+    fn password_front_lost_waits_for_the_owner_to_exit() {
+        refused_password(RefusalStep::PasswordFront);
+    }
+
+    #[test]
+    fn only_a_successful_password_reply_keeps_the_owner_running() {
+        let reply = br#"{"generation":1,"sequence":1,"status":{"status":"connected","child":2}}"#;
+        for (bytes, accepted, status) in [
+            (reply.as_slice(), true, None),
+            (b"{".as_slice(), false, None),
+            (
+                br#"{"step":"control","status":5}"#.as_slice(),
+                false,
+                Some(5),
+            ),
+        ] {
+            let mut closed = false;
+            let password = PasswordPrompt::try_open(|| closed = true).unwrap();
+            let mut last = None;
+            let result = read_reply(bytes, &mut last, Some(password));
+            assert_eq!(result.is_ok(), accepted);
+            assert_eq!(closed, !accepted);
+            assert_eq!(last.and_then(|why| why.status), status);
+        }
+    }
 
     #[test]
     fn a_desktop_that_opens_too_slowly_says_so_before_the_host_stops_listening() {

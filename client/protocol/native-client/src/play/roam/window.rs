@@ -104,12 +104,11 @@ impl Route {
 
     pub(crate) fn transport(self: &Arc<Self>, file: bool) -> Arc<TransportConfig> {
         let mut transport = rubylight_native::client_transport();
+        // Keep client QUIC datagrams at the 1,200-byte minimum so an in-place
+        // rebind onto a 1,280 MTU link never blackholes oversized packets.
+        transport.mtu_discovery_config(None);
         if !file {
-            // Small requests never need a larger MTU. Leave discovery on
-            // for the separate upload connection.
-            transport
-                .mtu_discovery_config(None)
-                .keep_alive_interval(Some(Duration::from_millis(400)));
+            transport.keep_alive_interval(Some(Duration::from_millis(400)));
         }
         transport.congestion_controller_factory(Arc::new(Factory(self.clone(), file)));
         Arc::new(transport)
@@ -291,4 +290,58 @@ async fn roaming_files_only_register_on_an_unpunched_path() {
         &route.files.lock().unwrap().endpoint.upgrade().unwrap(),
         &next
     ));
+}
+
+#[tokio::test]
+async fn review_m7_file_upload_stays_within_1200_mtu_after_rebind() {
+    use nightjar_engine::http::identity::tests::{fixture, fixture_host};
+    let route = Arc::new(Route::default());
+    let separate = Arc::new(
+        rubylight_native::endpoint(
+            std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+            None,
+            Arc::new(()),
+        )
+        .unwrap(),
+    );
+    assert!(route.files(&separate));
+    let (server, _pc) = crate::tests::pair();
+    let mut config = rubylight_native::client_config(
+        crate::identity(&fixture()),
+        Some(fixture_host().certificate_der()),
+        false,
+    )
+    .unwrap();
+    config.transport_config(route.transport(true));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let connecting = separate
+            .connect_with(config, server.local_addr().unwrap(), "127.0.0.1")
+            .unwrap();
+        let (client, host) = tokio::join!(connecting, async {
+            server.accept().await.unwrap().await.unwrap()
+        });
+        let client = client.unwrap();
+        let reader = tokio::spawn(async move {
+            let (_reply, mut recv) = host.accept_bi().await.unwrap();
+            let mut drain = [0u8; 4096];
+            while let Ok(Some(_)) = recv.read(&mut drain).await {}
+        });
+        let (mut send, _response) = client.open_bi().await.unwrap();
+        let chunk = vec![0x5a; 64 << 10];
+        send.write_all(&chunk).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        route.start(false);
+        route.move_files(SocketAddr::from(([127, 0, 0, 1], 0)), StreamLocation::Local);
+        route.finish();
+        send.write_all(&chunk).await.unwrap();
+        let mtu = client.stats().path.current_mtu;
+        reader.abort();
+        assert!(
+            mtu <= 1200,
+            "file upload QUIC MTU stayed at {mtu} (> 1200) after rebind"
+        );
+    })
+    .await
+    .unwrap();
 }

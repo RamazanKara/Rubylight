@@ -105,6 +105,13 @@ fn select_recovery_targets(
     }
 }
 
+fn roam_target(local: SocketAddr, ip: Option<IpAddr>) -> SocketAddr {
+    match ip {
+        Some(ip) => SocketAddr::new(ip, 0),
+        None => net::with_port(local, 0),
+    }
+}
+
 impl Play {
     pub fn roaming(&self, config: RoamingConfig) {
         let mut state = self.live.roam.state.lock().unwrap();
@@ -170,7 +177,7 @@ impl Play {
         if !state.config.enabled || state.held {
             return Err(io::ErrorKind::Unsupported.into());
         }
-        let target = SocketAddr::new(ip.unwrap_or_else(|| local.ip()), 0);
+        let target = roam_target(local, ip);
         if ip.is_some()
             && stays_on(local, target)
             && state.probing.is_some_and(|p| !stays_on(local, p))
@@ -752,4 +759,22 @@ fn review_m3_recover_switches_ipv4_and_ipv6() {
         ),
         RecoveryTargets::Wait
     );
+}
+
+#[test]
+fn review_m7_roam_to_none_preserves_ipv6_scope_id() {
+    use std::net::{Ipv6Addr, SocketAddrV6};
+    let link_local = SocketAddr::V6(SocketAddrV6::new(
+        Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1),
+        1234,
+        0,
+        7,
+    ));
+    let target = roam_target(link_local, None);
+    let SocketAddr::V6(v6) = target else {
+        panic!("expected IPv6 target, got {target:?}");
+    };
+    assert_eq!(v6.ip(), &Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1));
+    assert_eq!(v6.port(), 0);
+    assert_eq!(v6.scope_id(), 7);
 }

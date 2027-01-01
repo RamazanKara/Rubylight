@@ -29,6 +29,12 @@ use std::{
 /// Never more than one 64 KiB UDP segmentation request.
 pub(super) const BATCH: usize = 65507 / MTU;
 
+/// True only for native IPv6 destinations (IPv4-mapped `[::ffff:a.b.c.d]`
+/// leaves a dual-stack socket as IPv4 on the wire).
+pub(super) fn is_ipv6_wire(addr: SocketAddr) -> bool {
+    addr.ip().to_canonical().is_ipv6()
+}
+
 pub(super) struct Socket {
     udp: UdpSocket,
     state: UdpSocketState,
@@ -316,7 +322,7 @@ impl Output {
         socket.try_send(tx)?;
         let len = tx.contents.len();
         let n = len.div_ceil(tx.segment_size.unwrap_or(len).max(1));
-        let bytes = len + n * network_pacing::overhead(tx.destination.is_ipv6());
+        let bytes = len + n * network_pacing::overhead(is_ipv6_wire(tx.destination));
         self.note_quic(bytes);
         Ok(())
     }
@@ -371,7 +377,7 @@ impl Output {
         }
         .map_err(|_| io::Error::from(io::ErrorKind::NotConnected))?;
         let destination = batch.destination();
-        let wire = (stride + network_pacing::overhead(destination.is_ipv6())) as u32;
+        let wire = (stride + network_pacing::overhead(is_ipv6_wire(destination))) as u32;
         let result = if matches!(class, Class::Picture | Class::Parity) {
             let packets = bytes.chunks_exact_mut(stride).map(|packet| {
                 let kind = if packet[dg::HEADER_BYTES] == kind::PARITY {
@@ -671,5 +677,59 @@ mod tests {
         for thread in threads {
             thread.join().unwrap();
         }
+    }
+
+    #[test]
+    fn review_m7_ipv4_mapped_ipv6_uses_ipv4_overhead() {
+        use rubylight_native::quinn::{UdpPoller, udp::RecvMeta};
+        use std::{
+            io::IoSliceMut,
+            pin::Pin,
+            task::{Context, Poll},
+        };
+        #[derive(Debug)]
+        struct NoopSocket;
+        impl AsyncUdpSocket for NoopSocket {
+            fn create_io_poller(self: Arc<Self>) -> Pin<Box<dyn UdpPoller>> {
+                unimplemented!()
+            }
+            fn try_send(&self, _transmit: &Transmit<'_>) -> io::Result<()> {
+                Ok(())
+            }
+            fn poll_recv(
+                &self,
+                _cx: &mut Context<'_>,
+                _bufs: &mut [IoSliceMut<'_>],
+                _meta: &mut [RecvMeta],
+            ) -> Poll<io::Result<usize>> {
+                unimplemented!()
+            }
+            fn local_addr(&self) -> io::Result<SocketAddr> {
+                unimplemented!()
+            }
+        }
+        let v4: SocketAddr = "127.0.0.1:9999".parse().unwrap();
+        let v4_mapped: SocketAddr = "[::ffff:127.0.0.1]:9999".parse().unwrap();
+        let v6: SocketAddr = "[2001:db8::1]:9999".parse().unwrap();
+        assert!(!is_ipv6_wire(v4));
+        assert!(!is_ipv6_wire(v4_mapped));
+        assert!(is_ipv6_wire(v6));
+
+        let out = output();
+        let payload = [0u8; 100];
+        let tx = Transmit {
+            destination: v4_mapped,
+            ecn: None,
+            contents: &payload,
+            segment_size: None,
+            src_ip: None,
+        };
+        let _guard = out.order.lock().unwrap();
+        out.quic(&NoopSocket, &tx).unwrap();
+        assert_eq!(
+            out.quic_bytes.swap(0, Ordering::Relaxed),
+            payload.len() + network_pacing::overhead(false),
+            "IPv4-mapped IPv6 address must use IPv4 overhead (28 B), not IPv6 (48 B)"
+        );
     }
 }

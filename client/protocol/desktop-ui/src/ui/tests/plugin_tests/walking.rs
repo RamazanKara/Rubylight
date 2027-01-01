@@ -592,8 +592,7 @@ fn plugin_showcase_starts_on_play_or_on_the_first_game() {
         ("tv", [960., 540.], false),
         ("desktop", [1280., 800.], true),
         ("desktop", [1920., 1080.], true),
-        // The first row does not stand whole there.
-        ("desktop", [852., 393.], false),
+        ("desktop", [852., 393.], true),
     ] {
         let f = keys(form, size, "showcase", "en", false);
         assert_eq!(at(&f).contains(':'), game, "{form} {size:?}: {}", at(&f));

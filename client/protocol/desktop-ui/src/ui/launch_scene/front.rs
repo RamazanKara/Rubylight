@@ -37,6 +37,8 @@ pub(in crate::ui) struct Before {
     pub over: f32,
     pub cover: f32,
     pub dock: bool,
+    /// Name and Play stood in one slim line, which has no room for why a start failed.
+    pub strip: bool,
     /// The facts under the name.
     pub facts: Vec<Line>,
     /// How many buttons stood beside Play or under it.
@@ -107,6 +109,7 @@ impl Before {
             over: 0.0,
             cover: 1.0,
             dock: false,
+            strip: false,
             facts: Vec::new(),
             rest: 1,
         }
@@ -226,6 +229,8 @@ impl Start<'_> {
         };
         let placed = before.place(ui, self.look, stage, before.room);
         let (play, _) = placed.buttons(&Fit::default());
+        // A strip has Play at its end, and the words in the middle under it.
+        let middle = placed.actions.center().x;
         let size = Size {
             height: play.height(),
             ..Size::PLAY
@@ -257,7 +262,7 @@ impl Start<'_> {
             if y + h > most {
                 break;
             }
-            let at = pos2(play.center().x, y);
+            let at = pos2(middle, y);
             ui.painter().galley(at, galley, line.ink);
             y += h;
         }
@@ -267,7 +272,7 @@ impl Start<'_> {
         let mut pressed = None;
         for (n, row) in rows.into_iter().enumerate() {
             let y = keys - above + n as f32 * (KEYS_H + KEYS_BETWEEN);
-            pressed = key_line(ui, pos2(play.center().x, y), row).or(pressed);
+            pressed = key_line(ui, pos2(middle, y), row).or(pressed);
         }
         pressed
     }

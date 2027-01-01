@@ -6,7 +6,7 @@ This is the dated measurement record. For a guided comparison, start with the [p
 
 | Find a result | Recorded evidence |
 | --- | --- |
-| Text that flickers on a quiet PyroWave desktop: two picture sizes in turn, a contributor's measurement and the replay behind the fix | [December 31, PyroWave repeats on a quiet desktop](#december-31-pyrowave-repeats-on-a-quiet-desktop) |
+| Text that flickers on a quiet PyroWave desktop: how often its picture size changed before and after, on the client's screen and in ten minutes of real use, and how long a change waits | [December 31, PyroWave text on a quiet desktop](#december-31-pyrowave-text-on-a-quiet-desktop) |
 | Windows GPU encoding after a keyframe | [December 30, NVENC keyframes and overlap](#december-30-nvenc-keyframes-and-overlap) |
 | Windows timers and claim CPU cost | [December 30, Windows frame claim timers](#december-30-windows-frame-claim-timers) |
 | Host readback, native XInput, AMF H.264 header repair, packet recording and x264 wrapper | [December 29, host CPU work](#december-29-host-cpu-work) |
@@ -49,81 +49,94 @@ This is the dated measurement record. For a guided comparison, start with the [p
 | Temporal upscaler for Nightjar (SGSR 2 adaptation), not landed | [November 16, temporal upscaler](#november-16-a-temporal-upscaler-for-nightjar-measured-offline-not-landed) |
 | A capped path and a busy PC | [November 17, a capped path holds its learned rate](#november-17-a-capped-path-holds-its-learned-rate-and-a-busy-pc-is-not-the-network) |
 
-## December 31, PyroWave repeats on a quiet desktop
+## December 31, PyroWave text on a quiet desktop
 
-Host: 8.1.5 on Linux 7.4, KWin 6.8.4, RX 9070 XT (Mesa 26.3.3), Ryzen 7 7800X3D.
-Client: Nightjar 8.1.3 on Windows 11, GTX 1070 Ti, 144 Hz. Measured by a
-contributor (#505). "Larger repeats" is their build, which raised the repeats to the
-size of the new pictures. It did not land; see the replay below. The stream was 1440p at
-110 fps with VRR, HDR 10-bit 4:4:4 PyroWave at 850 Mbps, between two sites. This is
-above the 607 Mbps floor and below the 1296 Mbps recommendation for that size.
+PyroWave codes every picture on its own, so the same text looks different at every
+picture size, and `pyrowave::Interval` set that size from the time since the previous
+picture. At 110 fps a new picture could use 16.7 ms of the bitrate, the repeats between
+new pictures 9.1 ms, and a new picture right after another as little as 4 ms. On a
+desktop where little moves, each small change therefore made all text on the screen
+sharper or softer. Now every picture gets one period of the stream, 9.1 ms, while the
+stream repeats pictures between the changes.
 
-A full-screen page of white text on blue scrolled for 5 s, stood still for 12 s and
-then changed one 40×40 square ten times a second. The client's screen was read back
-in the still part and in the square's part, 100 times in about 2 s each, over
-1280×960 pixels of text that did not include the square. A pixel counts as changed
-when a channel moved by more than 4 of 255 between two reads. Fringe is the mean
-difference between red and green on the letters, which are white in the source. Four
-runs of the old build, the last one after a restart, then four of the new one.
+### On the client's screen
 
-| | Before | Larger repeats |
+Host: 8.1.3 on Windows 11, RX 9070 XT, rebuilt from its tag with this change. Client:
+Nightjar 8.3.0 on Windows 11, GTX 1070 Ti, 144 Hz. The stream was 1440p at 110 fps with
+VRR, SDR 8-bit 4:4:4 PyroWave, set to 850 Mbps, between two sites.
+
+A full-screen page of white text on blue scrolled for 3 s, stood still for 6 s and then
+changed one 40×40 square in the rhythms below, the last one recorded on a real desktop.
+In each part the client's screen was read back 100 times in 2 s, over 1280×960 pixels of
+text without the square. A pixel counts as changed when a channel moved by more than 4
+of 255 between two reads. The table counts the reads, of 99, in which more than 0.5 % of
+the pixels had changed, and gives the largest share of the letters' pixels that changed
+at once.
+
+| The square changes | Before, two runs | After, one run |
 | --- | ---: | ---: |
-| Text pixels changed at once, largest per run, square blinking | 71.6, 85.8, 82.3, 78.5 % | 2.6, 2.6, 2.6, 41.5 % |
-| Fringe on the still page after scrolling | 14.3–15.9 | 8.6 |
-| Sent, still page | 406 Mbps | 685 Mbps |
-| Sent, square blinking (log windows wholly inside that part) | 376–391 Mbps | 656–713 Mbps |
-| Mean send stage, square blinking | 12.6–13.3 ms | 13.2–14.7 ms |
+| Never | 0, 0 | 0 |
+| Every 100 ms | 34, 18 (82 %) | 0 |
+| 9 to 250 ms apart | 29, 33 (97 %) | 1 (27 %) |
+| In pairs 9 ms apart | 35, 31 (79 %) | 1 (27 %) |
+| 21 to 58 ms apart | 0, 0 | 0 |
+| As on the real desktop, two parts | not run | 0, 1 (24 %) |
 
-Before, new pictures got 16.7 ms of the bitrate and the repeats between them 9.1 ms,
-so the same text alternated between two qualities. The last run with larger repeats
-still had three large changes in 2 s. Their cause was not traced; a new picture less
-than 16.7 ms after the previous encode still gets only the time since that encode.
-Unrecoverable frames came at 1.0 and 3.9 a minute in the two longer sessions before
-(39 and 3 minutes) and at 3.3 a minute in the one after (6 minutes). Those sessions
-differ in length and content, so they do not show whether the larger repeats lose
-more on this link.
+The three changes left come from the bitrate: each came within 50 ms of a new one the
+client had asked for, as it does after losses. It asked for seven in this run, between
+684 and 792 Mbps, and for none in the two runs before.
 
-The installed 8.1.5 was measured, not `main`, with this change rebuilt from its tag.
-That build left out PipeWire explicit sync, as the published package does. A first
-build with it stopped capturing on KWin after a few seconds, the fault 2c1e3be4c6
-describes, and its three runs are left out. The Windows host was not measured.
+The build on the screen also let a running source put the link up to three periods
+behind, which made uneven games wait in a model, so the change no longer does that. In
+the model both give the page's pictures the same sizes in every part that was read back.
 
-**What landed instead.** A new picture waits until the one before it has left: the
-sender replaces only a picture it has not begun. Larger repeats therefore delay the
-next change, and a still VRR desktop is sent again 48 times a second for as long as
-it stays still. So the repeats keep one stream period, and new pictures on a desktop
-whose picture is sent again between them get the same. Video at 24-60 fps has no
-repeats between its pictures and keeps up to 1/60 s.
+### In ten minutes of real use
 
-A replay without hardware ran the budget rule and the resend clock for 20 s a case,
-the first 2 s left out. The sender's pace equals the bitrate, the slowest that still
-fits. "Wait" is what a change at a random moment waits for the picture in flight,
-"sent" is from the encode of a new picture to its last packet (mean / largest),
-"changes" how often per second the size of the pictures changes by over an eighth.
+The times at which the same desktop changed were recorded for ten minutes of ordinary
+work with Desktop Duplication, without its pictures. After a model of the host's pacing,
+18 new pictures a second were left. Fed through `StillRefresh` and `Interval`, this is
+how often a minute the size changed by more than 3 % from one picture to the next:
 
-| Case | Rule | Bitrate used | Changes a second | Wait | Sent |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 110 fps VRR, still | before | 44 % | 0 | 2.0 ms | - |
-| | larger repeats | 80 % | 0 | 6.7 ms | - |
-| | landed | 44 % | 0 | 2.0 ms | - |
-| 110 fps VRR, caret at 2 Hz | before | 46 % | 3.8 | 2.2 ms | 17.1 / 18.6 ms |
-| | larger repeats | 82 % | 0 | 6.8 ms | 24.1 / 26.2 ms |
-| | landed | 45 % | 0 | 2.0 ms | 9.5 / 11.0 ms |
-| 110 fps VRR, typing | before | 50 % | 11.1 | 2.6 ms | 18.3 / 25.4 ms |
-| | larger repeats | 84 % | 0 | 7.0 ms | 22.6 / 33.0 ms |
-| | landed | 46 % | 0 | 2.1 ms | 10.7 / 17.8 ms |
-| 120 fps without VRR, spinner at 10 Hz | before | 50 % | 19.9 | 2.4 ms | 16.7 / 16.7 ms |
-| | larger repeats | 67 % | 20.0 | 4.5 ms | 16.7 / 16.7 ms |
-| | landed | 42 % | 0 | 1.7 ms | 8.3 / 8.3 ms |
+| Stream | 60 fps | 90 fps | 110 fps | 120 fps | 144 fps | 240 fps |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Before | 531 | 1239 | 1315 | 1272 | 1353 | 1372 |
+| After | 2 | 0 | 0 | 0 | 0 | 0 |
 
-At 60 fps all three are the same. In no case (60, 110, 120 and 240 fps, with and
-without VRR; still, caret, spinner, typing, video at 24, 30 and 60 fps, full rate)
-did the landed rule use more of the bitrate or wait longer than before. The price:
-new pictures on a quiet desktop are as sharp as its repeats already were, not
-sharper, and after a hitch long enough for a repeat the next four pictures of a
-video get one stream period too. Two new pictures less than a stream period apart
-still give the second a smaller one, about 0.7 changes a second with a spinner and a
-caret together on VRR, before 19.7. The landed rule was not run on hardware.
+At 110 fps the pictures took 46 % of the bitrate before and 36 % after.
+
+### How long a change waits
+
+`present_to_sent_ms` in the host's log, in the 5 s windows of ordinary use with 8 to 40
+new pictures and at least 8 repeats a second, as the mean of the windows. The work was
+not the same in both.
+
+| | Windows | Mean | p95 | p99 |
+| --- | ---: | ---: | ---: | ---: |
+| Before | 214 | 14.0 ms | 17.8 ms | 19.4 ms |
+| After | 138 | 8.9 ms | 12.0 ms | 13.4 ms |
+
+### What it costs, and what is left
+
+- A new picture on a quiet desktop is smaller than before. Its text is as sharp as in
+  the repeats, no longer sharper for a moment.
+- After a repeat, the next 31 new pictures get one period each. In a model of a 60 fps
+  game with a 70 ms hitch every 10 s, on a 110 fps stream, its pictures took 88 % of the
+  bitrate instead of 90 %.
+- Small changes beside a running video still change the picture size, because nothing is
+  repeated there. In the model, typing beside a 30 fps video does so 841 times a minute,
+  848 before.
+
+A Linux host had the same fault before: 72 to 86 % of the letters' pixels changed at once
+with the square every 100 ms, in four runs (8.1.5, KWin 6.8.4, HDR 10-bit). With the same
+rule, in SDR 8-bit, 1 of 99 reads changed in one of its two runs and none in the other.
+HDR has not been measured with it.
+
+8.3.1 had a smaller rule: a new picture got no more than the repeats around it, but one
+right after another still got only the time since, and four in a row without a repeat
+counted as video. The same page on the same Windows PCs, one run: none changed with the
+square every 21 to 58 ms, 16 of 99 reads every 100 ms (0.6 % of the letters' pixels at
+once), 29 at 9 to 250 ms apart (79 %), 30 in pairs 9 ms apart (63 %), and 31 and 33 as on
+the real desktop (80 and 97 %).
 
 ## December 30, NVENC keyframes and overlap
 

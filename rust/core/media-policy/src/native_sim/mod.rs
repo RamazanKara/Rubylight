@@ -6,7 +6,7 @@ mod baseline;
 mod direct;
 mod path;
 
-use super::{LATE_US, LinkCfg, Rng, Scenario, StreamCfg, simulate_with_drain};
+use super::{LATE_US, LinkCfg, Rng, StreamCfg};
 use crate::{
     native_budget::Pictures,
     stream_settings::{FEC_STATUS_FEATURE, Negotiated},
@@ -112,31 +112,8 @@ impl Case {
         1_000_000 / u64::from(self.fps)
     }
 
-    fn legacy(self, gf16: bool) -> Trace {
-        if self.stress == "busy" {
-            return direct::reference(self, gf16);
-        }
-        let sc = Scenario {
-            name: "reference",
-            seed: self.seed(),
-            duration_ms: self.end() / 1_000,
-            link: self.link(false),
-            stream: StreamCfg {
-                gf16,
-                ..self.stream()
-            },
-            achievable_kbps: 0,
-            recover_from_ms: 0,
-        };
-        let run = simulate_with_drain(&sc, self.seed(), DRAIN);
-        let mut trace = Trace::default();
-        for f in &run.streams[0].frames {
-            if (START..self.end()).contains(&f.at_us) {
-                trace.quality.add(f.kbps, f.delay_us);
-            }
-        }
-        trace.download = run.download_bytes;
-        trace
+    fn changing(self) -> bool {
+        matches!(self.stress, "swing" | "fall" | "cubic")
     }
 }
 
@@ -180,6 +157,7 @@ struct Trace {
     answers: u64,
     acks: u64,
     download: u64,
+    file_kbps: [u64; 2],
     tracks: Vec<Quality>,
     end_kbps: u64,
     recovered_us: u64,
@@ -188,6 +166,7 @@ struct Trace {
     quality: Quality,
     unsent: usize,
     drops: [u64; 2],
+    initial_drops: u64,
     files: [(u64, u64); 2],
     retries: u64,
     usb: u64,
@@ -746,7 +725,9 @@ impl Run {
         }
         for (i, p) in run.pipe.iter().enumerate() {
             trace.files[i] = p.files(if i == 0 { trace.download } else { 0 });
+            trace.file_kbps[i] = p.file_bytes * 8_000 / case.end();
             trace.usb += p.usb;
+            trace.initial_drops += p.initial_drops;
             for (d, n) in trace.drops.iter_mut().zip(p.drops) {
                 *d += n;
             }

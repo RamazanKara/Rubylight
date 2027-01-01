@@ -1,10 +1,10 @@
 //! Twenty-second gates. Durations are microseconds. Compare the same handoffs
 //! in each pair and keep losses separate. See README.md for the table.
 
-use super::{Case, Run, Trace};
+use super::{Case, Run, Trace, direct::reference};
 use std::fmt::Write;
 
-const HEADER: &str = "case\tseed\tfiles\tinput99\tinput+99\tsound99\tsound+99\tmic99\tmic+99\tinputLost\tsoundLost\tmicLost\tpic+50\tpic+99\tstopMax\tanswerMax\tanswers\tacks\tunsent\trouter\tsocket\tdownPm\tupPm\tgapMax\tusb\tretry\tkbps\tendKbps\trecoverUs\thitches\tbaseHitches\tseedMax\thidden\tbaseHidden\tbaseKbps\trefKbps\trefHitches\trefHidden\tgf16Kbps\tgf16Hitches\tgf16Hidden\ttcpKbps\tbaseTcpKbps\trefTcpKbps\tbusyInputSend\tbusyInputArrival\tbusySoundSend\tbusySoundArrival";
+const HEADER: &str = "case\tseed\tfiles\tinput99\tinput+99\tsound99\tsound+99\tmic99\tmic+99\tinputLost\tsoundLost\tmicLost\tpic+50\tpic+99\tstopMax\tanswerMax\tanswers\tacks\tunsent\trouter\tsocket\tbaseSocket\tinitialSocket\tbaseInitialSocket\tdownPm\tupPm\tgapMax\tusb\tretry\tkbps\tendKbps\trecoverUs\thitches\tbaseHitches\thidden\tbaseHidden\tbaseKbps\trefKbps\trefHitches\trefHidden\tgf16Kbps\tgf16Hitches\tgf16Hidden\ttcpKbps\tbaseTcpKbps\trefTcpKbps\tdownKbps\tupKbps\ttcpDownKbps\ttcpUpKbps\ttcpForeignKbps\ttcpVideoKbps\ttcpHitches\ttcpHidden\ttcpInput+99\ttcpSound+99\ttcpMic+99\ttcpInputLost\ttcpSoundLost\ttcpMicLost\tdeltaInputSend\tdeltaInputArrival\tdeltaSoundSend\tdeltaSoundArrival\tdeltaMicSend\tdeltaMicArrival";
 
 pub(super) fn percentile(mut values: Vec<u64>, p: usize) -> u64 {
     if values.is_empty() {
@@ -45,15 +45,9 @@ impl Trace {
     }
 }
 
-fn row(
-    c: Case,
-    dirs: usize,
-    base: &Trace,
-    seed_max: u64,
-    t: &Trace,
-    legacy: &Trace,
-    gf: &Trace,
-) -> String {
+fn row(c: Case, dirs: usize, base: &Trace, t: &Trace, legacy: &Trace, gf: &Trace) -> String {
+    let loaded = c.changing().then(|| reference(c, false, dirs));
+    let comparison = loaded.as_ref().unwrap_or(legacy);
     let (i, ia, il) = direct(&base.input, &t.input);
     let (s, sa, sl) = direct(&base.sound, &t.sound);
     let (m, ma, ml) = direct(&base.mic, &t.mic);
@@ -66,14 +60,21 @@ fn row(
         "{c:?}"
     );
     assert!(t.answer <= 50_000 + c.rtt * 1_000, "{c:?}");
-    assert_eq!((t.unsent, t.drops[1]), (0, 0), "{c:?}");
+    assert_eq!((t.unsent, base.unsent), (0, 0), "{c:?}");
+    // No pressure can be acted on before it has reached the sender.
+    // Count and pin those drops separately, even in the warmup interval.
+    for run in [t, base] {
+        assert_eq!(run.drops[1], run.initial_drops, "{c:?}");
+    }
     if c.stress == "recover" {
         assert!(t.recovered_us <= super::END, "{c:?}");
     }
     if c.stress == "fall" {
         assert!(ia <= 2_000 && sa <= 2_000 && ma <= 2_000, "{c:?}");
     }
-    if t.download == 0 && t.drops[0] == 0 {
+    // Keep the per-run bound on healthy paths. Include the first
+    // unprotected socket stall in the eight-seed check below as well.
+    if t.download == 0 && t.drops == [0, 0] {
         assert!(gap <= 1_000_000, "{c:?}");
     }
     let mut line = format!(
@@ -99,6 +100,9 @@ fn row(
         t.unsent as u64,
         t.drops[0],
         t.drops[1],
+        base.drops[1],
+        t.initial_drops,
+        base.initial_drops,
         t.files[0].0,
         up,
         gap,
@@ -113,7 +117,6 @@ fn row(
         },
         t.hitches(),
         base.hitches(),
-        seed_max,
         t.hidden(),
         base.hidden(),
         base.rate(),
@@ -126,10 +129,28 @@ fn row(
         t.download * 8_000 / c.end(),
         base.download * 8_000 / c.end(),
         legacy.download * 8_000 / c.end(),
+        t.file_kbps[0],
+        t.file_kbps[1],
+        comparison.file_kbps[0],
+        comparison.file_kbps[1],
+        comparison.download * 8_000 / c.end(),
+        comparison.quality.mean(),
+        comparison.quality.hitches(),
+        comparison.quality.hidden,
+        direct(&legacy.input, &comparison.input).1,
+        direct(&legacy.sound, &comparison.sound).1,
+        direct(&legacy.mic, &comparison.mic).1,
+        comparison.input.iter().filter(|x| x.1.is_none()).count() as u64,
+        comparison.sound.iter().filter(|x| x.1.is_none()).count() as u64,
+        comparison.mic.iter().filter(|x| x.1.is_none()).count() as u64,
     ] {
         write!(line, "\t{value}").unwrap();
     }
-    for (old, new) in [(&legacy.input, &t.input), (&legacy.sound, &t.sound)] {
+    for (old, new) in [
+        (&comparison.input, &t.input),
+        (&comparison.sound, &t.sound),
+        (&comparison.mic, &t.mic),
+    ] {
         let delay = |s: &[Timed]| percentile(s.iter().map(|x| x.0).collect(), 99) as i64;
         let arrival = |s: &[Timed]| percentile(s.iter().filter_map(|x| x.1).collect(), 99) as i64;
         let (send, receive) = if old.is_empty() {
@@ -201,58 +222,70 @@ fn cases() -> Vec<Case> {
     cases
 }
 
-fn table() -> String {
+fn table(first: u64) -> String {
     let mut out = String::from(HEADER);
     for c in cases() {
-        let pair = [c, Case { seed: 1, ..c }];
-        let bases = pair.map(|case| Run::run(case, 0));
-        let maximum = bases.iter().map(Trace::hitches).max().unwrap();
-        for (case, base) in pair.into_iter().zip(&bases) {
-            let reference = |gf| {
-                if case.tracks == 1 {
-                    case.legacy(gf)
-                } else {
-                    Trace::default()
-                }
-            };
-            let (legacy, gf) = (reference(false), reference(true));
+        for seed in first..first + 2 {
+            let case = Case { seed, ..c };
+            let base = &Run::run(case, 0);
+            let legacy = reference(case, false, 0);
+            let gf = reference(case, true, 0);
             assert_eq!(base.answers, case.end() / 50_000, "{case:?}");
             if case.tracks == 0 {
-                write!(out, "\n{}", row(case, 0, base, maximum, base, &legacy, &gf)).unwrap();
+                write!(out, "\n{}", row(case, 0, base, base, &legacy, &gf)).unwrap();
                 continue;
             }
             for dirs in [1, 2] {
                 let t = Run::run(case, dirs);
                 assert_eq!(t.answers, case.end() / 50_000, "{case:?}");
-                write!(
-                    out,
-                    "\n{}",
-                    row(case, dirs, base, maximum, &t, &legacy, &gf)
-                )
-                .unwrap();
+                write!(out, "\n{}", row(case, dirs, base, &t, &legacy, &gf)).unwrap();
             }
         }
     }
     out
 }
 
-#[test]
-#[ignore = "the full matrix runs with --profile fixture"]
-fn matrix() {
-    let got = table();
+fn matrix(first: u64) {
+    let got = table(first);
     let saved = include_str!("baseline.tsv");
-    if !saved.lines().eq(got.lines()) {
+    let pair = saved.lines().filter(|line| {
+        line.split('\t')
+            .nth(1)
+            .is_some_and(|s| s == "seed" || s.parse::<u64>().unwrap() / 2 == first / 2)
+    });
+    if !pair.eq(got.lines()) {
         eprintln!("BEGIN TABLE\n{got}\nEND TABLE");
         panic!("native simulation changed");
     }
 }
 
 #[test]
+#[ignore = "the full matrix runs with --profile fixture"]
+fn matrix_01() {
+    matrix(0);
+}
+#[test]
+#[ignore = "the full matrix runs with --profile fixture"]
+fn matrix_23() {
+    matrix(2);
+}
+#[test]
+#[ignore = "the full matrix runs with --profile fixture"]
+fn matrix_45() {
+    matrix(4);
+}
+#[test]
+#[ignore = "the full matrix runs with --profile fixture"]
+fn matrix_67() {
+    matrix(6);
+}
+
+#[test]
 fn paired_runs_repeat() {
     let case = cases()[0];
     let base = Run::run(case, 0);
-    let legacy = case.legacy(false);
-    let gf = case.legacy(true);
+    let legacy = reference(case, false, 0);
+    let gf = reference(case, true, 0);
     let loaded = || {
         let t = Run::run(case, 2);
         for (off, on) in [
@@ -276,7 +309,7 @@ fn paired_runs_repeat() {
         assert!(t.answer <= 50_000 + case.rtt * 1000 && t.answers == 400 && t.acks > 0);
         assert!(t.rate() >= legacy.quality.mean());
         assert!(t.hitches() <= base.hitches() && t.hidden() <= legacy.quality.hidden);
-        row(case, 2, &base, base.hitches(), &t, &legacy, &gf)
+        row(case, 2, &base, &t, &legacy, &gf)
     };
     let got = loaded();
     assert_eq!(got, loaded());
@@ -284,4 +317,35 @@ fn paired_runs_repeat() {
         include_str!("baseline.tsv").lines().any(|r| r == got),
         "{got}"
     );
+}
+
+/// Every case has eight seeds. Even a socket that loses an initial
+/// burst must leave file room over the complete steady-link runs.
+#[test]
+fn steady_file_gaps_include_initial_reader_stalls() {
+    let mut groups = std::collections::BTreeMap::new();
+    let mut rows = include_str!("baseline.tsv").lines();
+    let gap = rows
+        .next()
+        .unwrap()
+        .split('\t')
+        .position(|h| h == "gapMax")
+        .unwrap();
+    for row in rows {
+        let mut fields = row.split('\t');
+        let name = fields.next().unwrap();
+        let seed: u32 = fields.next().unwrap().parse().unwrap();
+        let files = fields.next().unwrap();
+        assert!(seed < 8);
+        let (seen, sum) = groups.entry((name, files)).or_insert((0_u8, 0_u64));
+        assert_eq!(*seen & (1 << seed), 0);
+        *seen |= 1 << seed;
+        *sum += fields.nth(gap - 3).unwrap().parse::<u64>().unwrap();
+    }
+    for ((name, _), (seen, total)) in groups {
+        assert_eq!(seen, u8::MAX, "{name}");
+        if !matches!(name.split('-').next(), Some("swing" | "fall" | "cubic")) {
+            assert!(total <= 8_000_000, "{name}");
+        }
+    }
 }

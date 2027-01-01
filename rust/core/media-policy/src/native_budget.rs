@@ -388,10 +388,14 @@ impl Pictures {
         } else {
             path.measured_bps
         };
-        // The socket has to carry parity too. Keep room for answers,
-        // reports and smaller-than-MTU datagrams on a shared socket.
-        let socket = send.receiver_bps(self.datagram);
-        let mut ceiling = limit.min((socket / 1150).min(u64::from(u32::MAX)) as u32);
+        // A small socket alone says nothing about reader scheduling.
+        // On evidence of a pause, keep sustained demand within the drain allowance.
+        let mut ceiling = limit;
+        let capacity = if path.reader_stalled {
+            bound.min(send.receiver_bps(self.datagram))
+        } else {
+            bound
+        };
         if path.measured_bps == 0 {
             ceiling = ceiling.min(self.kbps);
         }
@@ -409,23 +413,21 @@ impl Pictures {
                 / self.datagram
         };
         ceiling = ceiling.min((four_parity / 1_000).clamp(1, u64::from(u32::MAX)) as u32);
-        self.kbps = self.wire.encoder_kbps(bound, ceiling, fec, self.period);
+        self.kbps = self.wire.encoder_kbps(capacity, ceiling, fec, self.period);
         let needed = self.wire.video_bps(self.kbps, fec, self.period);
-        // A train on a slower path can lower the burst pace. Never
-        // lower the encoder or pace below its own demand on that account.
+        // As before, only burst spacing follows serialization speed.
+        // The file allowance does not constrain the picture controller.
         let burst = if path.delivery_bps == 0 {
             bound
         } else {
             path.delivery_bps.max(needed)
         };
-        let pace = pace_bps.unwrap_or(bound).min(bound).min(burst).min(socket);
-        send.set_pace(network_pacing::apply_recv_buf_pace_cap(
-            pace,
-            0,
-            send.data_kib(),
-            self.kbps,
-            needed,
-        ));
+        let pace = pace_bps.unwrap_or(bound).min(bound).min(burst);
+        send.set_pace(if path.reader_stalled {
+            network_pacing::apply_recv_buf_pace_cap(pace, 0, send.data_kib(), self.kbps, needed)
+        } else {
+            pace
+        });
         if self.cc.link_wanted.is_some_and(|k| k > self.kbps)
             && let Some(previous) = self.link.rate.cap_probe(at, fec, self.period)
         {
@@ -583,6 +585,33 @@ mod tests {
         assert!(b.lookup(5).is_some());
         assert!(b.timely(6_002, 50_000, MARGIN_US));
         assert!(p.resend(&b, 6_002, 5).is_none());
+    }
+
+    #[test]
+    fn only_a_reported_reader_pause_limits_the_picture_rate() {
+        let mode = Negotiated {
+            bitrate_kbps: 450_000,
+            packet_size: 1392,
+            fps: 60,
+            ..Default::default()
+        };
+        let mut p = Pictures::new(&mode, Instant::now());
+        p.weight(0, 1);
+        for control in [None, Some(256)] {
+            let mut send = Budget::new(0);
+            send.receiver(256, control);
+            let mut path = Path {
+                measured_bps: 900_000_000,
+                ..Path::default()
+            };
+            send.feedback(0, path);
+            p.tick(&mut send, 0, path);
+            assert_eq!(p.kbps(0), mode.bitrate_kbps);
+            path.reader_stalled = true;
+            send.feedback(50_000, path);
+            p.tick(&mut send, 50_000, path);
+            assert!(u64::from(p.kbps(0)) * 1000 < send.receiver_bps(p.datagram));
+        }
     }
 
     #[test]

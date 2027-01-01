@@ -224,7 +224,7 @@ pub(super) struct Stream {
     rng: Rng,
     content: Rng,
     host: Host,
-    socket: Socket,
+    pub(super) socket: Socket,
     captured: u64,
     frame: u32,
     keyframe_due: bool,

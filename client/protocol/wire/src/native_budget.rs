@@ -45,6 +45,8 @@ pub struct Path {
     pub variation_us: u64,
     pub growing: bool,
     pub standing: bool,
+    /// Peer has seen a stalled reader or a drop at its data socket on this path.
+    pub reader_stalled: bool,
 }
 
 /// Advertised on shared air. The two sides use the lower speed estimate
@@ -149,6 +151,7 @@ pub struct Budget {
     foreground: u64,
     used_bps: u64,
     room_bps: u64,
+    lows: [(u64, u64); 3],
     bulk_due: u64,
     usb_debt: u64,
     answer_since: Option<u64>,
@@ -172,6 +175,7 @@ impl Budget {
             foreground: 0,
             used_bps: 0,
             room_bps: 0,
+            lows: [(0, 0); 3],
             bulk_due: 0,
             usb_debt: 0,
             answer_since: None,
@@ -202,6 +206,7 @@ impl Budget {
         self.due_us = now_us;
         self.since_us = now_us;
         self.foreground = 0;
+        self.lows.fill((0, 0));
         self.used_bps = 0;
         self.room_bps = 0;
         self.bulk_due = now_us;
@@ -274,6 +279,12 @@ impl Budget {
         let interval = self
             .report_us
             .map_or(REPORT_US, |last| now_us.saturating_sub(last));
+        if path.reader_stalled && !self.path.reader_stalled {
+            // Foreground demand before the receiver cap no longer applies.
+            self.used_bps = 0;
+            self.foreground = 0;
+            self.since_us = now_us;
+        }
         self.path = path;
         self.report_us = Some(now_us);
         let elapsed = now_us.saturating_sub(self.since_us);
@@ -287,12 +298,25 @@ impl Budget {
             self.since_us = now_us;
             self.foreground = 0;
         }
+        // Keep the low observation in each of the last two seconds
+        // and this one. A quiet interval cannot prove a faster path.
+        let second = now_us / 1_000_000;
+        let speed = self.bulk_speed();
+        if path.delivery_bps != 0 && speed != 0 {
+            let bin = &mut self.lows[(second % 3) as usize];
+            if bin.0 != second || bin.1 == 0 || speed < bin.1 {
+                *bin = (second, speed);
+            }
+        }
         if !self.clear(now_us) || path.peer.is_some_and(|p| p.queued) {
             self.bulk_delayed(now_us);
             return;
         }
         let speed = self
-            .bulk_speed()
+            .lows
+            .iter()
+            .filter(|&&(s, bps)| second.saturating_sub(s) <= 2 && bps != 0)
+            .fold(speed, |v, &(_, low)| v.min(low))
             .min(path.peer.map_or(u64::MAX, |p| p.speed_bps));
         // A report may cover an old train and a new bottleneck together.
         // Leave headroom for packet rounding and for the next reports.
@@ -398,16 +422,6 @@ impl Budget {
         if class == Class::Usb && file && self.usb_debt != 0 {
             class = Class::File;
         }
-        let reserve = if class <= Class::Sound || class == Class::Answer || self.split {
-            0
-        } else {
-            8
-        };
-        let slot = self.socket(class);
-        let packets = self.sockets[slot].room(now_us, reserve);
-        if packets == 0 {
-            return None;
-        }
         if class <= Class::Sound || overdue {
             return Some(Grant {
                 class,
@@ -419,6 +433,14 @@ impl Budget {
         let mut span = 1_000u64.saturating_sub(ahead);
         let mut rate = self.pace();
         let mut until = u64::MAX;
+        let packets = if class.bulk() || (self.path.reader_stalled && self.socket(class) == 0) {
+            self.sockets[0].room(now_us, if self.split { 0 } else { 8 })
+        } else {
+            usize::MAX
+        };
+        if packets == 0 {
+            return None;
+        }
         if class.bulk() {
             if !self.clear(now_us) || self.room_bps == 0 || self.bulk_due > now_us {
                 return None;
@@ -446,6 +468,11 @@ impl Budget {
     fn charge(&mut self, now: u64, class: Class, bytes: u32) {
         let socket = &mut self.sockets[self.socket(class)];
         if socket.packets != 0 {
+            // Foreground may run without a file grant for the entire session.
+            // Only the newest bufferful can affect the next room calculation.
+            if socket.sent.len() == socket.packets {
+                socket.sent.pop_front();
+            }
             socket.sent.push_back(now);
         }
         let bits = u64::from(bytes) * 8_000_000;
@@ -669,10 +696,36 @@ mod tests {
             for i in 0..grant.packets {
                 b.quic_sent(i as u64, File, 500);
             }
+            assert!(b.grant(14_000, 0, [File]).is_none());
+            assert!(b.grant(14_000, 0, [Picture]).is_some());
+            b.feedback(
+                14_000,
+                Path {
+                    reader_stalled: true,
+                    ..path()
+                },
+            );
             assert!(b.grant(14_000, 0, [Picture]).is_none());
             assert!(b.grant(14_000, 0, [Sound]).is_some());
             assert!(b.grant(17_000, 0, [Picture]).is_some());
         }
+    }
+
+    #[test]
+    fn a_slow_train_limits_file_room_but_not_picture_speed() {
+        let mut b = Budget::new(0);
+        let speed = |delivery_bps| Path {
+            delivery_bps,
+            ..path()
+        };
+        b.feedback(0, speed(1_000_000));
+        for n in 1..60 {
+            b.feedback(n * 50_000, speed(80_000_000));
+            assert!(b.room_bps <= 1_000_000);
+            assert_eq!(b.pace(), 80_000_000);
+        }
+        b.feedback(3_000_000, speed(80_000_000));
+        assert!(b.room_bps > 1_000_000);
     }
 
     #[test]

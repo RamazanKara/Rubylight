@@ -40,6 +40,8 @@ pub(super) struct Pipe {
     last_arrival: u64,
     delivery_bps: u64,
     pub drops: [u64; 2],
+    pub initial_drops: u64,
+    reader_stalled: bool,
     foreground: u64,
     pub file_bytes: u64,
     longest: u64,
@@ -104,6 +106,8 @@ impl Pipe {
             last_arrival: 0,
             delivery_bps: 0,
             drops: [0; 2],
+            initial_drops: 0,
+            reader_stalled: false,
             foreground: 0,
             file_bytes: 0,
             longest: 0,
@@ -126,6 +130,7 @@ impl Pipe {
         self.previous = 0;
         self.last_arrival = 0;
         self.delivery_bps = 0;
+        self.reader_stalled = false;
         self.path = Path::default();
     }
 
@@ -173,13 +178,17 @@ impl Pipe {
         let mut link = self.link.borrow_mut();
         let arrival = match link.offer_with(now, bytes, Some(loss)) {
             Fate::Arrived(at) => {
-                let socket = if class < Class::Resend || class == Class::Answer {
-                    self.control_socket.as_mut().unwrap_or(&mut self.data)
+                let read = if (class < Class::Resend || class == Class::Answer)
+                    && let Some(control) = &mut self.control_socket
+                {
+                    control.read_us(at)
                 } else {
-                    &mut self.data
+                    let read = self.data.read_us(at);
+                    self.reader_stalled |= read != Some(at);
+                    read
                 };
-                let read = socket.read_us(at);
                 self.drops[1] += u64::from(read.is_none());
+                self.initial_drops += u64::from(read.is_none() && !self.path.reader_stalled);
                 read
             }
             Fate::Refused => {
@@ -227,6 +236,7 @@ impl Pipe {
             variation_us: self.low.abs_diff(self.previous),
             growing: self.low > self.previous + 1_000 || self.high > 3_000,
             standing: self.low >= 2_000,
+            reader_stalled: self.reader_stalled,
         };
         self.previous = self.low;
         self.low = u64::MAX;

@@ -1466,3 +1466,153 @@ async fn review_l2_plan_bitrate_survives_roam() {
     );
     run.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn bulk_play_child_requires_proven_ip_on_attach_and_during_transfer() {
+    use rubylight_native::{
+        Connection, Request,
+        file::Response,
+        quinn::{ConnectionError, ReadError},
+        wire::{
+            route::RouteRequest,
+            stream::{close, method},
+        },
+    };
+    let fixture = Fixture::new();
+    let _client = fixture.client(u32::MAX);
+    fixture.host.set_reconnect_fixture(Default::default());
+    let routes = butterpollo_stream::paired_https::router(
+        fixture.host.clone(),
+        axum::Router::new().route(
+            "/api/native/v1/files",
+            axum::routing::post(|body: axum::body::Body| async move {
+                let _ = axum::body::to_bytes(body, 1 << 20).await;
+            }),
+        ),
+    );
+    let (app, host) = super::super::super::desktop_with(&fixture, routes);
+    let host_addr = host.endpoint.local_addr().unwrap();
+    let (parent_relay, parent_addr) = DualRelay::listen(host_addr, "127.0.0.1:0", "127.0.0.2:0");
+    let peer = super::super::super::Peer::new(&fixture, parent_addr).await;
+    let _answer = peer
+        .change(method::LAUNCH, 1, super::super::super::launch(app.id()))
+        .await;
+    let link = host
+        .service
+        .hub
+        .as_ref()
+        .unwrap()
+        .player(&fixture.host.identity.der)
+        .unwrap();
+    assert_eq!(link.peer().ip(), std::net::IpAddr::from([127, 0, 0, 1]));
+
+    let dial = |bind: &str| {
+        let mut ep = rubylight_native::endpoint(
+            std::net::UdpSocket::bind(bind).unwrap(),
+            None,
+            Arc::new(()),
+        )
+        .unwrap();
+        ep.set_default_client_config(
+            rubylight_native::client_config(
+                crate::identity(&fixture.host).unwrap(),
+                Some(&fixture.host.identity.der),
+                false,
+            )
+            .unwrap(),
+        );
+        ep
+    };
+
+    // 1. Shift parent QUIC remote address to unproven 127.0.0.2 via one-way
+    // spoof (media proof stays on 127.0.0.1). A child from 127.0.0.2 must be
+    // rejected because Parents::attach binds to the proven link.peer().
+    parent_relay.mode.store(1, Ordering::Release);
+    let req = Request {
+        method: method::IDENTIFY,
+        operation: 2,
+        json: b"{}".to_vec(),
+        body: vec![],
+    };
+    let pconn = peer.conn.clone();
+    let _spoof = tokio::spawn(async move {
+        let _ = pconn.request(&req, 4096).await;
+    });
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert_eq!(link.peer().ip(), std::net::IpAddr::from([127, 0, 0, 1]));
+    let unproven = dial("127.0.0.2:0");
+    let bad_child = Connection::new(
+        unproven
+            .connect(host_addr, "localhost")
+            .unwrap()
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        bad_child
+            .bind_bulk(&peer.conn, peer.greeting.run)
+            .await
+            .is_err(),
+        "Play bulk child from unproven IP must be rejected even when parent QUIC peer drifted"
+    );
+
+    // 2. Restore parent on proven 127.0.0.1, attach a valid child through a
+    // second DualRelay, then move ONLY the child to unproven 127.0.0.2.
+    parent_relay.mode.store(0, Ordering::Release);
+    let (child_relay, child_addr) = DualRelay::listen(host_addr, "127.0.0.1:0", "127.0.0.2:0");
+    let ep = dial("127.0.0.1:0");
+    let child_conn = Connection::new(
+        ep.connect(child_addr, "localhost")
+            .unwrap()
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let _urgent = child_conn
+        .bind_bulk(&peer.conn, peer.greeting.run)
+        .await
+        .unwrap();
+    let mut file = child_conn
+        .file(&RouteRequest {
+            verb: "POST".into(),
+            target: "/api/native/v1/files".into(),
+            bytes: 4096,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        file.response().await.unwrap(),
+        Response::Credit(_)
+    ));
+
+    // Move the child to unproven 127.0.0.2 while Play stays proven on 127.0.0.1.
+    child_relay.mode.store(2, Ordering::Release);
+    let _ = file.write(&[7; 32]).await;
+    let err = tokio::time::timeout(Duration::from_secs(3), file.response())
+        .await
+        .expect("unproven child IP must terminate transfer")
+        .err()
+        .expect("transfer must fail when bulk child leaves proven Play IP");
+    let code = err
+        .get_ref()
+        .and_then(|e| e.downcast_ref::<ReadError>())
+        .and_then(|e| match e {
+            ReadError::Reset(code) => Some(code.into_inner()),
+            ReadError::ConnectionLost(ConnectionError::ApplicationClosed(c)) => {
+                Some(c.error_code.into_inner())
+            }
+            _ => None,
+        });
+    assert_eq!(
+        code,
+        Some(u64::from(close::AGAIN)),
+        "bulk child drifting off proven Play IP must close with AGAIN, got {err:?}"
+    );
+    tokio::time::timeout(Duration::from_secs(2), child_conn.closed())
+        .await
+        .unwrap();
+    drop(peer);
+    host.shutdown().await;
+}

@@ -71,22 +71,26 @@ impl Parents {
         let key = device_key(device)?;
         let mut table = self.0.lock().unwrap();
         let parent = table.get_mut(&hello.first).context("parent closed")?;
+        // Resolve the Play link first so a Play bulk child is bound to the
+        // proven media address rather than an unproven QUIC peer address.
+        let link = match &parent.media {
+            Some(m) => Some(m.upgrade().filter(|l| l.live()).context("media closed")?),
+            None => None,
+        };
+        let expected = link.as_ref().map_or_else(
+            || butterpollo_stream::network::udp_peer(parent.connection.remote_address()),
+            |l| l.peer(),
+        );
+        let observed = butterpollo_stream::network::udp_peer(device.connection.remote_address());
         ensure!(
             parent.key == key
                 && parent.connection.close_reason().is_none()
-                && parent.connection.remote_address().ip().to_canonical()
-                    == device.connection.remote_address().ip().to_canonical()
+                && expected.ip().to_canonical() == observed.ip().to_canonical()
                 && parent
                     .child
                     .as_ref()
                     .is_none_or(|child| child.close_reason().is_some())
         );
-        // Device::authorized and invalidated use a live Play link to
-        // recheck access on a validated move to another network.
-        let link = match &parent.media {
-            Some(m) => Some(m.upgrade().filter(|l| l.live()).context("media closed")?),
-            None => None,
-        };
         parent.child = Some(device.connection.clone());
         Ok(Binding::Child(link, hello.receive_kib))
     }
@@ -133,7 +137,7 @@ async fn transfer(mut caller: Device, file: &mut File, receive_kib: u32) -> Resu
     caller.peer.second_screen = butterpollo_stream::paired_https::second_screen_query(
         request.target.split_once('?').map(|(_, q)| q),
     );
-    let before = file_grant(&caller).map_err(|_| close::REVOKED)?;
+    let before = file_grant(&caller).map_err(|_| caller.denial_code())?;
     let end = butterpollo_stream::tls::ConnectionEnd::default();
     let cancelled = file.cancelled();
     let delivered = file.delivery();
@@ -141,10 +145,10 @@ async fn transfer(mut caller: Device, file: &mut File, receive_kib: u32) -> Resu
         biased;
         _=cancelled=>Err(close::CANCELLED),
         _=caller.connection.closed()=>Err(close::CANCELLED),
-        _=caller.grant_changed(before, file_grant)=>Err(close::REVOKED),
+        _=caller.grant_changed(before, file_grant)=>Err(caller.denial_code()),
         result=async {
             body::dispatch(&caller,file,request,end.clone(),receive_kib).await?;
-            if file_grant(&caller).ok()!=Some(before) {return Err(close::REVOKED);}
+            if file_grant(&caller).ok()!=Some(before) {return Err(caller.denial_code());}
             file.finish().map_err(|_|close::CANCELLED)?;
             timeout(STALL,delivered).await.map_err(|_|close::TIME)?
                 .then_some(()).ok_or(close::CANCELLED)

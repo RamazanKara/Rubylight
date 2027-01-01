@@ -47,6 +47,7 @@ pub(super) struct Device {
     pub peer: tls::Connection,
     id: Option<String>,
     pub link: Option<Arc<crate::media::Link>>,
+    bulk: bool,
 }
 
 /// Order access scope from least strict (`Pc`, at home) to strictest (`Wan`,
@@ -107,13 +108,30 @@ impl Device {
     fn enabled(&self) -> bool {
         self.id.is_some() && self.current(|c| Some(&c.uuid) == self.id.as_ref()) == Some(true)
     }
+    fn address_valid(&self) -> bool {
+        let observed = butterpollo_stream::network::udp_peer(self.connection.remote_address());
+        if self.bulk
+            && let Some(link) = &self.link
+        {
+            let ip = crate::canonical(observed).ip();
+            return if self.playing() {
+                link.bulk_ip_allowed(ip)
+            } else {
+                crate::canonical(self.peer.peer) == crate::canonical(observed)
+                    && link.bulk_ip_allowed(ip)
+            };
+        }
+        self.playing() || crate::canonical(self.proven_peer()) == crate::canonical(observed)
+    }
+    pub(super) fn denial_code(&self) -> u32 {
+        if self.enabled() && !self.address_valid() {
+            close::AGAIN
+        } else {
+            close::REVOKED
+        }
+    }
     pub fn authorized(&self) -> bool {
-        self.enabled()
-            && (self.playing()
-                || crate::canonical(self.proven_peer())
-                    == crate::canonical(butterpollo_stream::network::udp_peer(
-                        self.connection.remote_address(),
-                    )))
+        self.enabled() && self.address_valid()
     }
 
     async fn invalidated(&self) -> u32 {
@@ -135,16 +153,15 @@ impl Device {
             }
             if self.playing() {
                 if !self.viewer() {
-                    return close::REVOKED;
+                    return self.denial_code();
                 }
                 continue;
             }
-            if let Some(code) = invalidation(
-                self.proven_peer(),
-                butterpollo_stream::network::udp_peer(self.connection.remote_address()),
-                self.id.is_none() || self.enabled(),
-            ) {
-                return code;
+            if self.id.is_some() && !self.enabled() {
+                return close::REVOKED;
+            }
+            if !self.address_valid() {
+                return close::AGAIN;
             }
         }
     }
@@ -284,6 +301,7 @@ impl Device {
         };
         let mut caller = self.clone();
         if let bulk::Binding::Child(link, receive_kib) = binding {
+            caller.bulk = true;
             caller.link = link;
             return tokio::select! {
                 code=caller.invalidated()=>{self.connection.close(code);Ok(())},
@@ -607,6 +625,7 @@ pub(super) async fn serve(service: Arc<Service>, local: SocketAddr, connection: 
         peer,
         id: None,
         link: None,
+        bulk: false,
     };
     device.id = device.current(|c| c.uuid.clone());
     let code = tokio::select! {
@@ -757,6 +776,7 @@ mod tests {
                 },
                 id: Some(f.host.paired.read().unwrap().clients[0].uuid.clone()),
                 link: None,
+                bulk: false,
             }
         };
         let d_pc = make(Connection::new(accepted_pc).unwrap(), target_pc);

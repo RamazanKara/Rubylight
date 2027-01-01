@@ -535,3 +535,135 @@ async fn timing_report_uses_route_for_control_and_bulk_for_typed_transfer() {
     ));
     assert!(!s.stopping());
 }
+
+#[tokio::test]
+async fn bulk_non_play_address_change_closes_with_again_and_revocation_with_revoked() {
+    use rubylight_native::quinn::{ConnectionError, ReadError};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let f = Fixture::new();
+    f.client(u32::MAX);
+    let (h, client) = setup_with(
+        &f,
+        Router::new().route(
+            "/api/native/v1/files",
+            axum::routing::post(|body: Body| async move {
+                let _ = axum::body::to_bytes(body, 1 << 20).await;
+            }),
+        ),
+    );
+    let host_addr = h.endpoint.local_addr().unwrap();
+    let (parent, _guard, hello) = connect(host_addr, &client).await;
+
+    // Two distinct loopback ports on 127.0.0.1 simulate a non-Play NAT port rebind.
+    let front = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
+    let relay_addr = front.local_addr().unwrap();
+    let a = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
+    let b = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
+    a.connect(host_addr).await.unwrap();
+    b.connect(host_addr).await.unwrap();
+    let switched = Arc::new(AtomicBool::new(false));
+    let client_addr: Arc<std::sync::Mutex<Option<std::net::SocketAddr>>> = Default::default();
+    let mut relay_tasks = Vec::new();
+    for sock in [a.clone(), b.clone()] {
+        let rx = sock;
+        let tx = front.clone();
+        let peer = client_addr.clone();
+        relay_tasks.push(tokio::spawn(async move {
+            let mut buf = vec![0u8; 65536];
+            while let Ok(n) = rx.recv(&mut buf).await {
+                if let Some(target) = *peer.lock().unwrap() {
+                    let _ = tx.send_to(&buf[..n], target).await;
+                }
+            }
+        }));
+    }
+    let forward = {
+        let front = front.clone();
+        let switched = switched.clone();
+        let peer = client_addr.clone();
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 65536];
+            while let Ok((n, from)) = front.recv_from(&mut buf).await {
+                *peer.lock().unwrap() = Some(from);
+                let out = if switched.load(Ordering::Acquire) {
+                    &b
+                } else {
+                    &a
+                };
+                let _ = out.send(&buf[..n]).await;
+            }
+        })
+    };
+
+    let bulk = Connection::new(
+        client
+            .connect(relay_addr, "localhost")
+            .unwrap()
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let _urgent = bulk.bind_bulk(&parent, hello.run).await.unwrap();
+    let mut file = bulk.file(&upload(4096)).await.unwrap();
+    assert!(matches!(
+        file.response().await.unwrap(),
+        Response::Credit(_)
+    ));
+    // Rebind the child's source port outside Play while keeping rights intact.
+    switched.store(true, Ordering::Release);
+    let _ = file.write(&[1; 32]).await;
+    let err = timeout(Duration::from_secs(3), file.response())
+        .await
+        .expect("address change must end the non-Play transfer")
+        .err()
+        .expect("transfer must fail on address change");
+    let reset = err
+        .get_ref()
+        .and_then(|e| e.downcast_ref::<ReadError>())
+        .and_then(|e| match e {
+            ReadError::Reset(code) => Some(code.into_inner()),
+            ReadError::ConnectionLost(ConnectionError::ApplicationClosed(c)) => {
+                Some(c.error_code.into_inner())
+            }
+            _ => None,
+        });
+    assert_eq!(
+        reset,
+        Some(u64::from(close::AGAIN)),
+        "non-Play address change must close with AGAIN, got {err:?}"
+    );
+    timeout(Duration::from_secs(2), bulk.closed())
+        .await
+        .unwrap();
+    forward.abort();
+    for task in relay_tasks {
+        task.abort();
+    }
+
+    // Revoking file rights without changing address must still close with REVOKED.
+    let (bulk2, _urgent2) = child(&parent, &client, hello.run).await;
+    let mut file2 = bulk2.file(&upload(4096)).await.unwrap();
+    assert!(matches!(
+        file2.response().await.unwrap(),
+        Response::Credit(_)
+    ));
+    f.host.paired.write().unwrap().clients[0].perm &=
+        !butterpollo_stream::device_access::FILE_TRANSFER;
+    let err = timeout(Duration::from_secs(3), file2.response())
+        .await
+        .expect("revocation must end the transfer")
+        .err()
+        .expect("transfer must fail when rights are revoked");
+    let reset = err
+        .get_ref()
+        .and_then(|e| e.downcast_ref::<ReadError>())
+        .and_then(|e| match e {
+            ReadError::Reset(code) => Some(code.into_inner()),
+            _ => None,
+        });
+    assert_eq!(
+        reset,
+        Some(u64::from(close::REVOKED)),
+        "lost rights must close with REVOKED, got {err:?}"
+    );
+}

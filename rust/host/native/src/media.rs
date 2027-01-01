@@ -64,7 +64,7 @@ impl Hub {
     /// tightest signal without acquiring any player lock under the table.
     pub(crate) fn pressure(&self) -> rubylight_native::file::pace::Pressure {
         self.routes
-            .lock()
+            .read()
             .unwrap()
             .peers
             .values()
@@ -135,6 +135,7 @@ impl Hub {
             desktop: Default::default(),
             opener: Mutex::new(opener),
             ids_changed: Default::default(),
+            previous_peer: RwLock::new(None),
             roam_tx: tokio::sync::watch::channel(0).0,
         });
         link.output.bind(&link);
@@ -355,6 +356,7 @@ pub(crate) struct Link {
     desktop: session::desktop::Desktop,
     opener: Mutex<Opener>,
     ids_changed: std::sync::atomic::AtomicBool,
+    previous_peer: RwLock<Option<(std::net::IpAddr, std::time::Instant)>>,
     roam_tx: tokio::sync::watch::Sender<u64>,
 }
 
@@ -365,6 +367,19 @@ fn distinct(ids: &[ConnectionId]) -> bool {
 impl Link {
     pub(crate) fn peer(&self) -> SocketAddr {
         butterpollo_stream::network::udp_peer(self.output.peer())
+    }
+
+    /// Play bulk children stay bound to the proven Play IP. Right after Play
+    /// proves a new path, the immediately previous proven IP stays accepted
+    /// briefly while the client rebinds its file socket.
+    pub(crate) fn bulk_ip_allowed(&self, observed: std::net::IpAddr) -> bool {
+        let observed = observed.to_canonical();
+        if observed == self.peer().ip().to_canonical() {
+            return true;
+        }
+        self.previous_peer.read().unwrap().is_some_and(|(old, at)| {
+            old == observed && at.elapsed() < std::time::Duration::from_secs(3)
+        })
     }
 
     pub(crate) fn roam_watch(&self) -> tokio::sync::watch::Receiver<u64> {
@@ -519,6 +534,12 @@ impl Link {
                     .close(rubylight_native::wire::stream::close::AGAIN);
                 return;
             }
+            *self.previous_peer.write().unwrap() = Some((
+                butterpollo_stream::network::udp_peer(old)
+                    .ip()
+                    .to_canonical(),
+                std::time::Instant::now(),
+            ));
             self.window.received(std::time::Instant::now());
             self.roamed();
             self.heard(received_us);

@@ -1,0 +1,16 @@
+202 Accepted
+content-type: application/xml
+cache-control: no-store
+connection: close
+content-length: 450
+
+<?xml version="1.0" encoding="utf-8"?>\n<root status_code="202" status_message="Sleep request accepted; native completion is not confirmed">
+<PowerActionVersion>1</PowerActionVersion>
+<SleepSupported>0</SleepSupported>
+<SleepAllowed>0</SleepAllowed>
+<SleepAvailable>0</SleepAvailable>
+<SleepActiveSessionPolicy>idle-only</SleepActiveSessionPolicy>
+<SleepToken/>
+<SleepTokenLifetimeSeconds>30</SleepTokenLifetimeSeconds>
+<SleepAccepted>1</SleepAccepted>
+</root>

@@ -135,6 +135,26 @@ fn allowed(h: &Host, who: Who<'_>) -> Option<String> {
     permitted(h, Who::Device(&live)).ok()
 }
 
+/// A reconnect fixture has no native game process to inspect or freeze. Seed a
+/// complete, empty suspension so the real launch can park the simulated app.
+#[cfg(feature = "test-support")]
+pub fn seed_reconnect_pause(h: &Host) {
+    assert!(h.reconnect_fixture().is_some());
+    let mut slot = h.quick_suspend.lock();
+    assert!(slot.is_none());
+    let current = h.current_app.lock().unwrap();
+    let app = current.as_ref().unwrap();
+    assert!(!app.has_game_process());
+    *slot = Some(Suspended {
+        complete: true,
+        journal: Journal::new((1, 1), &app.name, 1),
+        count: 0,
+        by: "fixture".into(),
+        generation: app.generation.clone(),
+    });
+    h.quick_suspend.changed(&slot);
+}
+
 /// Called under the launch transition, also when rechecking an earlier offer.
 fn inspect(h: &Host, who: Who<'_>) -> Option<(String, String, String)> {
     if !enabled(h)
@@ -211,6 +231,16 @@ impl<'a> Switch<'a> {
             })
         {
             return None;
+        }
+        #[cfg(feature = "test-support")]
+        if h.reconnect_fixture().is_some()
+            && enabled(h)
+            && h.quick_suspend
+                .lock()
+                .as_ref()
+                .is_some_and(|s| s.count == 0)
+        {
+            return Self::park(h, expected, allowed(h, who)?);
         }
         let (generation, _, by) = inspect(h, who)?;
         if generation != expected {

@@ -229,6 +229,7 @@ impl PeerAddr {
 pub(super) struct Output {
     peer: PeerAddr,
     pub start: Instant,
+    pub picture_path: AtomicUsize,
     socket: Arc<Socket>,
     sealer: Sealer,
     order: Mutex<Order>,
@@ -243,6 +244,7 @@ impl Output {
             socket,
             peer: PeerAddr::new(peer),
             start: Instant::now(),
+            picture_path: Default::default(),
             sealer,
             order: Mutex::new(Order {
                 #[cfg(test)]

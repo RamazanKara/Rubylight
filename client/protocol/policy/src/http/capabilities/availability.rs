@@ -478,6 +478,7 @@ impl Evidence {
                     version
                 }
             }
+            Feature::TimingReport => self.native_feature(self.timing_report_offered, None),
             Feature::StreamDoctorV2 => self.native_feature(self.stream_doctor_offered, None),
             // Read before a launch, from serverinfo; the native feature says the same.
             Feature::LaunchCurtain if self.launch_curtain_offered => Availability::Supported,

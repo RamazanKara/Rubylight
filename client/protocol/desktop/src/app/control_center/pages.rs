@@ -39,9 +39,7 @@ fn show_frame_generation(
     let methods: Vec<FrameGeneration> = FrameGeneration::offered(choice)
         .filter(|each| each.on())
         .collect();
-    let says = device_offered
-        .then(|| s.frame_generation_says())
-        .flatten();
+    let says = device_offered.then(|| s.frame_generation_says()).flatten();
     let step = says.as_ref().and_then(|says| says.step);
     let action_label = step.map(|step| match step {
         Step::SwitchPacing => tr("Switch to Balanced and reconnect"),
@@ -414,7 +412,7 @@ impl Host<'_> {
         if *input.page == Page::PartyAudio {
             self.party_audio(ui, input.focus_first);
         } else if *input.page == Page::Overlay {
-            self.overlay_diagnostics(ui);
+            self.overlay_diagnostics(ui, input.focus_first);
         } else if *input.page == Page::UsbDevices
             && let Some(panel) = self.s.usb.as_mut()
         {
@@ -1009,9 +1007,7 @@ impl Host<'_> {
                 let mut on = self.s.settings.audio_haptics;
                 Some(menu_style::switch(ui, Icon::Pulse, tr("Audio-to-haptics"), &mut on).changed())
             }
-            "zoom" => {
-                Some(menu_style::action(ui, Icon::Screen, tr("Reset zoom"), None).clicked())
-            }
+            "zoom" => Some(menu_style::action(ui, Icon::Screen, tr("Reset zoom"), None).clicked()),
             "controls_below" => {
                 let mut on = self.s.settings.osc_below;
                 Some(
@@ -1295,13 +1291,28 @@ impl Host<'_> {
     /// Overlay settings, stutter diagnosis ("Why did my stream stutter?"), and diagnostics export
     /// folded under a single "Overlay & diagnostics" sub-page (keeping the 1-tap Overlay toggle on
     /// Quick).
-    fn overlay_diagnostics(&mut self, ui: &mut egui::Ui) {
+    fn overlay_diagnostics(&mut self, ui: &mut egui::Ui, focus_first: bool) {
         use nightjar_core::http::AppRole;
         use nightjar_desktop_ui::device::{HAS_CLIPBOARD, HAS_FILES};
         let window = self.window;
         let renderer_name = self.renderer_name;
         let stats_on = self.stats_on;
         let s = &mut *self.s;
+        use nightjar_desktop_ui::ui::timing::{Export, show};
+        let export = if !HAS_FILES {
+            Export::Pc
+        } else if cfg!(target_os = "ios") {
+            Export::Share
+        } else {
+            Export::Save
+        };
+        if let Some(press) = show(ui, s.shared.timing.view(), export, focus_first) {
+            if press == nightjar_policy::timing::Press::Download {
+                s.save_timing_report();
+            } else {
+                s.shared.timing.press(press);
+            }
+        }
         menu_style::group(ui, |ui| {
             cards::choice(ui, tr("Performance overlay"), |ui, width| {
                 let shown = if s.overlay_visible {

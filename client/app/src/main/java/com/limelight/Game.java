@@ -386,6 +386,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     com.limelight.binding.usb.UsbForwarding usbForwarding;
     /** Join requests and guests of this device's game, on hosts that offer them. */
     StreamGuests streamGuests;
+    com.limelight.ui.TimingReport timingReport;
     // Instant Replay over 0x554A, on a host that offers Stream DVR for this stream (GameConnection.startStreamDvr).
     com.limelight.ui.StreamMenuDvrSection streamDvr;
     // Clipboard sync (0x5508) while this stream's PC runs it.

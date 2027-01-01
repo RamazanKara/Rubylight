@@ -23,6 +23,7 @@ mod pacing;
 mod registry;
 pub mod session_return;
 mod stats;
+pub mod timing_report;
 mod warnings;
 pub use frame_warp::{FrameWarpState, Outgoing as FrameWarpOutgoing, Params as FrameWarpParams};
 pub use launch::{
@@ -406,6 +407,7 @@ pub struct Session<P = (), A = ()> {
     pub hdr_revision: AtomicU64,
     /// Source HDR metadata and diagnostic client display luminance (0x5531).
     pub hdr_source: std::sync::Mutex<butterpollo_media_policy::display_caps::HdrSource>,
+    pub timing_report: timing_report::Tap,
     /// Per-picture present-to-sent reports for a client that asked (0x5536).
     pub host_timings: butterpollo_media_policy::host_timing::HostTimings,
     /// Tells a client that asked (0x5538) when the host holds the bitrate down for the
@@ -602,6 +604,7 @@ impl<P, A> Session<P, A> {
             hdr_metadata: Default::default(),
             hdr_revision: AtomicU64::new(1),
             hdr_source: Default::default(),
+            timing_report: Default::default(),
             host_timings: Default::default(),
             link_notices: Default::default(),
             pipeline_rates: Default::default(),

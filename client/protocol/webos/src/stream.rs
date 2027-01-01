@@ -23,9 +23,7 @@ use nightjar_core::route::{
     RouteChecks, RouteWaitOutcome, WaitWords, WaitingFor, stream_started, wait_for_route,
 };
 use nightjar_core::sdp::*;
-use nightjar_core::session::{
-    Interrupt, Listener, Location, Session, SessionConfig, Stage,
-};
+use nightjar_core::session::{Interrupt, Listener, Location, Session, SessionConfig, Stage};
 use nightjar_desktop_config::failure_text;
 use nightjar_desktop_config::strings::{en, tr, trf};
 use nightjar_policy::connect_text::{LaunchFailureKind, StageKey};
@@ -182,7 +180,10 @@ pub struct LaunchIntent {
 
 impl LaunchIntent {
     fn fresh_game(self) -> bool {
-        !self.join_running && !self.resume_only && !self.confirm_replace && !self.continue_here
+        !self.join_running
+            && !self.resume_only
+            && !self.confirm_replace
+            && !self.continue_here
             && !self.control_tile
     }
 }
@@ -229,6 +230,7 @@ pub enum StartFailure {
 
 /// A running stream, owned by the UI thread.
 pub struct Running {
+    pub timing: nightjar_core::timing::Report,
     pub session_id: u64,
     /// The PC's answer for this exact launch. A guest has no target on a supporting host.
     game_target: Option<GameTarget>,
@@ -655,7 +657,12 @@ impl Listener for EventListener {
                 self.media.set_hdr(enabled, metadata);
             }
             ControlEvent::GuestsChanged => {
-                send_event(&self.events, Event::GuestsChanged { session_id: self.session_id });
+                send_event(
+                    &self.events,
+                    Event::GuestsChanged {
+                        session_id: self.session_id,
+                    },
+                );
             }
             ControlEvent::LaunchCurtain(state) => {
                 send_event(
@@ -734,7 +741,9 @@ impl Listener for EventListener {
             ControlEvent::CaptureClock { reply, received } if self.media.telemetry.enabled() => {
                 let receive_us = nightjar_core::session::now_us()
                     .saturating_sub(received.elapsed().as_micros() as u64);
-                self.media.telemetry.accept_capture_clock(&reply, receive_us);
+                self.media
+                    .telemetry
+                    .accept_capture_clock(&reply, receive_us);
             }
             ControlEvent::ConnectionStatus(status) => {
                 send_event(
@@ -1561,7 +1570,12 @@ fn connect(
     let (game_id, game_uuid) = request
         .app
         .played(info.current_game, info.current_game_uuid.as_deref());
+    let timing = nightjar_core::timing::Report::default();
+    if role == AppRole::Stream {
+        timing.connect(&client, info.capabilities.clone());
+    }
     Ok(Running {
+        timing,
         session_id,
         game_target: launched.game_target,
         targeted_quit: launched.targeted_quit,
@@ -1731,15 +1745,33 @@ mod tests {
 
     #[test]
     fn only_a_fresh_game_can_ask_for_an_auto_rate_check() {
-        let game = LaunchIntent { ask_first: true, ..Default::default() };
+        let game = LaunchIntent {
+            ask_first: true,
+            ..Default::default()
+        };
         assert!(game.fresh_game());
         assert!(LaunchIntent::default().fresh_game());
         for excluded in [
-            LaunchIntent { join_running: true, ..game },
-            LaunchIntent { resume_only: true, ..game },
-            LaunchIntent { continue_here: true, ..game },
-            LaunchIntent { confirm_replace: true, ..game },
-            LaunchIntent { control_tile: true, ..game },
+            LaunchIntent {
+                join_running: true,
+                ..game
+            },
+            LaunchIntent {
+                resume_only: true,
+                ..game
+            },
+            LaunchIntent {
+                continue_here: true,
+                ..game
+            },
+            LaunchIntent {
+                confirm_replace: true,
+                ..game
+            },
+            LaunchIntent {
+                control_tile: true,
+                ..game
+            },
         ] {
             assert!(!excluded.fresh_game());
         }

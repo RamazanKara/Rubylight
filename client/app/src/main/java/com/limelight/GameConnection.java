@@ -517,6 +517,7 @@ final class GameConnection {
         final java.util.concurrent.CountDownLatch pendingSleepSuspend = game.takePendingSleepSuspend();
         game.menuActions.forgetPcStates();
         if (game.clipboardSync != null) { game.clipboardSync.stop(); game.clipboardSync = null; }
+        if (game.timingReport != null) { game.timingReport.close(); game.timingReport = null; }
         if (game.streamGuests != null) { game.streamGuests.stop(); game.streamGuests = null; }
         if (game.audioHapticsEngine != null) { game.audioHapticsEngine.stop(); game.audioHapticsEngine = null; }
         if (game.usbWaveformCompanion != null) { game.usbWaveformCompanion.stop(); game.usbWaveformCompanion = null; }
@@ -739,6 +740,11 @@ final class GameConnection {
             game.conn.refreshNativeHostControl(() -> game.runOnUiThread(() -> {
                 game.usb.start();
                 startStreamGuests();
+                if (game.connected && game.timingReport == null && game.app.getRole() == NvApp.Role.STREAM
+                        && !game.getIntent().getBooleanExtra(Game.EXTRA_JOIN_RUNNING, false)
+                        && !DualScreen.isSecond(game.getIntent())) {
+                    game.timingReport = new com.limelight.ui.TimingReport(game, game.conn.nativeApiClient());
+                }
                 startStreamDvr();
             }));
             game.menuActions.hostActions.watchSpatialSound();

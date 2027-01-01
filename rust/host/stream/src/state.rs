@@ -263,6 +263,7 @@ pub struct Host {
     pub privacy_curtain: crate::privacy_curtain::PrivacyCurtain,
     /// Ended streams for the console's Sessions page, saved in the profile directory.
     pub session_history: crate::session_history::History,
+    pub timing_reports: crate::timing_report::Reports,
     /// What the console suggests from ended streams (`stream_tips`).
     pub stream_tips: crate::stream_tips::StreamTips,
     /// The graphics card check somebody started under Help, and its report.

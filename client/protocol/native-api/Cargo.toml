@@ -11,8 +11,6 @@ description = "Wire types of the Rubylight native API v1 (host and Nightjar)"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-
-[dev-dependencies]
 serde_json = "1"
 
 [lints]

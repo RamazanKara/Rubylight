@@ -484,6 +484,7 @@ final class GameMenuActions {
     // What the stream menu offers right now. Host features and permissions decide the rest.
     private com.limelight.ui.StreamMenu.Options streamMenuOptions() {
         com.limelight.ui.StreamMenu.Options options = new com.limelight.ui.StreamMenu.Options(game.app.getRole(), game.conn.getHostDetails());
+        options.timing = game.timingReport;
         options.gameQuitTarget = game.conn.gameQuitTarget();
         options.disconnectQuits = asksToQuitOnLeave();
         options.appName = game.app.getAppName();

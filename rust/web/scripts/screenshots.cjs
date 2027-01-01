@@ -187,6 +187,10 @@ const replies = {
     packaged_version: '1.4.0', update_available: false, auto_sync: true, game_count: 42, synced_seconds_ago: 30 },
   '/api/session/status': { activeSessions: 0, appRunning: false },
   '/api/rtsp/sessions': { status: true, sessions: [] },
+  '/api/stream-timing': process.env.SHOT_TIMING ? [{
+    stream: 'demo', attachment: '0', handle: '1', phase: process.env.SHOT_TIMING, consent: true,
+    available: true, elapsed_ms: 42000, remaining_ms: 1758000, bytes: 1468006, partial: 0, host_only: true,
+  }] : [],
   '/api/logs/tail': { offset: 0, text: '', reset: false },
   '/api/updates': { releases: [], checked_at: 0, auto_update: true, update_check_interval: 0,
     install_supported: true, update_available: false, phase: 'idle' },

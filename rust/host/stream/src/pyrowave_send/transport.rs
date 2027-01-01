@@ -307,6 +307,22 @@ pub(super) fn run(
         // The packetizer dropped the rest of it (and counted it dropped): no
         // frame was sent.
         if abandoned {
+            current
+                .timing_report
+                .record(|| butterpollo_session::session::timing_report::Sample {
+                    wire: frame.wire_frame,
+                    epoch: 0,
+                    path: current.roams(),
+                    clock: start,
+                    at: sent_at,
+                    stamps: None,
+                    first: first_sent,
+                    rtp: Some(frame.timestamp),
+                    bytes: frame.payload_bytes,
+                    kind: frame.kind,
+                    abandoned: true,
+                    shards: None,
+                });
             continue;
         }
         current
@@ -351,6 +367,23 @@ pub(super) fn run(
                 );
             }
         }
+
+        current
+            .timing_report
+            .record(|| butterpollo_session::session::timing_report::Sample {
+                wire: frame.wire_frame,
+                epoch: 0,
+                path: current.roams(),
+                clock: start,
+                at: sent_at,
+                stamps,
+                first: first_sent,
+                rtp: Some(frame.timestamp),
+                bytes: frame.payload_bytes,
+                kind: frame.kind,
+                abandoned: frame_drops.dropped != 0,
+                shards: None,
+            });
         if let Some(stamps) = &stamps {
             current.record_sent(frame.wire_frame, frame.timestamp, stamps, start);
         }

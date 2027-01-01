@@ -198,6 +198,7 @@ impl Output {
                 }
                 paths.proven[1] = Some(pic.proof);
                 paths.pictures = Some(pic.candidate);
+                self.picture_path.fetch_add(1, Ordering::Release);
             }
             paths.floor = paths.proven.iter().flatten().map(|p| p.counter).max();
             // The first confirmation earned exactly one reply too. A lost

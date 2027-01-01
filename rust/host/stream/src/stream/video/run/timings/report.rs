@@ -415,6 +415,29 @@ impl Reporter {
         let cc_u64 = |key: &str| cc[key].as_u64();
         let ms = |key: &str| timing[key].as_f64().unwrap_or(0.);
         let input = self.input_window.take_from(&s.stats.input_latency);
+        if s.timing_report.enabled()
+            && let Some(q) = s.timing_report.recent.get()
+        {
+            let from_ms = |ms: f64| (ms * 1000.).round() as i64;
+            let row = rubylight_native_api::timing_report::Second {
+                input_p50_us: (input.passes != 0).then(|| from_ms(input.p50_ms)),
+                input_p99_us: (input.passes != 0).then(|| from_ms(input.p99_ms)),
+                applied: Some(input.passes as i64),
+                queue_us: cc_queue_p95.map(from_ms),
+                rtt_us: link["rtt_ms"].as_i64().filter(|v| *v > 0).map(|v| v * 1000),
+                lost: timing["fec_missing_packets"].as_i64(),
+                unrepaired: timing["fec_unrecoverable_frames"].as_i64(),
+                limiter: if cc_u64("wanted_kbps").is_some() {
+                    Some(1)
+                } else if cc_u64("link_wanted_kbps").is_some() {
+                    Some(2)
+                } else {
+                    None
+                },
+                ..Default::default()
+            };
+            let _ = q.force_push((window.at, row));
+        }
         let stalls = s.stats.control_stalls.take();
         let fps_of =
             |pick: fn(&butterpollo_media_policy::pipeline_rates::PipelineRates) -> Option<u32>| {

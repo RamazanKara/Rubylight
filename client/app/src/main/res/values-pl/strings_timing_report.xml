@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="timing_title">Raport czasów transmisji</string>
+    <string name="timing_start">Rozpocznij pomiar czasu</string>
+    <string name="timing_stop">Zakończ pomiar czasu</string>
+    <string name="timing_recording">Pomiar czasu trwa</string>
+    <string name="timing_ready">Raport czasów jest gotowy</string>
+    <string name="timing_waiting">Oczekiwanie na Nightjar</string>
+    <string name="timing_preparing">Przygotowywanie raportu</string>
+    <string name="timing_failed">Nie udało się przygotować raportu.</string>
+    <string name="timing_both">PC i Nightjar</string>
+    <string name="timing_pc">Tylko PC</string>
+    <string name="timing_solo">Zapisz tylko dane z PC</string>
+    <string name="timing_privacy">Bez obrazu, dźwięku, naciśnięć klawiszy i nazw. Pomiar trwa do zatrzymania, maksymalnie 30 minut, i zachowuje ostatnie 2 minuty.</string>
+    <string name="timing_missing">Brakuje części pomiarów urządzenia.</string>
+    <string name="timing_consent">Dołączyć pomiary Nightjar?</string>
+    <string name="timing_location">Zapisuje dane o wydajności na PC.</string>
+    <string name="timing_play">Graj do następnego zacięcia, a potem zatrzymaj pomiar tutaj. Gra będzie działać dalej.</string>
+    <string name="timing_share">Udostępnij raport</string>
+    <string name="timing_save">Zapisz raport</string>
+    <string name="timing_tv">Gotowe na PC · Pomoc → Pobierz raport</string>
+    <string name="timing_discard">Odrzuć</string>
+    <string name="timing_retry">Ponów</string>
+    <string name="timing_include">Dołącz</string>
+    <string name="timing_device">Tylko urządzenie</string>
+    <string name="timing_upgrade">Zaktualizuj Rubylight na PC, aby rejestrować czasy.</string>
+    <string name="timing_notice">Pomiar czasu trwa · Zatrzymaj w diagnostyce lub pomocy</string>
+    <string name="timing_phone">Wybierz, gdzie wysłać plik. Nic nie opublikowano.</string>
+    <string name="timing_saved">Zapisano na komputerze w sekcji Pomoc. Ten sam plik możesz też udostępnić z tego telefonu.</string>
+    <string name="timing_kept">Pozostanie dostępny przez kolejne %1$d min</string>
+    <string name="timing_removed">Zostanie usunięty za mniej niż dwie minuty</string>
+    <string name="timing_gone">Raportu nie ma już na komputerze.</string>
+    <string name="timing_none">Brak pomiarów urządzenia.</string>
+</resources>

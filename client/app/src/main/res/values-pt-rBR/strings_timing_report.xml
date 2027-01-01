@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="timing_title">Relatório de tempos da transmissão</string>
+    <string name="timing_start">Iniciar relatório de tempos</string>
+    <string name="timing_stop">Parar relatório de tempos</string>
+    <string name="timing_recording">Registrando tempos</string>
+    <string name="timing_ready">Relatório de tempos pronto</string>
+    <string name="timing_waiting">Aguardando o Nightjar</string>
+    <string name="timing_preparing">Preparando relatório</string>
+    <string name="timing_failed">Não foi possível preparar o relatório.</string>
+    <string name="timing_both">PC e Nightjar</string>
+    <string name="timing_pc">Apenas PC</string>
+    <string name="timing_solo">Salvar só os dados do PC</string>
+    <string name="timing_privacy">Sem vídeo, som, teclas pressionadas ou nomes. A medição dura até você parar, no máximo 30 minutos, e mantém os últimos 2 minutos.</string>
+    <string name="timing_missing">Faltam alguns tempos do dispositivo.</string>
+    <string name="timing_consent">Incluir os tempos do Nightjar?</string>
+    <string name="timing_location">Salva dados de desempenho no PC.</string>
+    <string name="timing_play">Continue jogando até a próxima travada e pare a medição aqui. O jogo vai continuar.</string>
+    <string name="timing_share">Compartilhar relatório</string>
+    <string name="timing_save">Salvar relatório</string>
+    <string name="timing_tv">Pronto no PC · Ajuda → Baixar relatório</string>
+    <string name="timing_discard">Descartar</string>
+    <string name="timing_retry">Tentar novamente</string>
+    <string name="timing_include">Incluir</string>
+    <string name="timing_device">Apenas dispositivo</string>
+    <string name="timing_upgrade">Atualize o Rubylight no PC para registrar tempos.</string>
+    <string name="timing_notice">Registrando tempos · Pare em Diagnóstico ou Ajuda</string>
+    <string name="timing_phone">Escolha para onde enviar o arquivo. Nada foi publicado.</string>
+    <string name="timing_saved">Salvo no PC em Ajuda. Você também pode compartilhar o mesmo arquivo deste celular.</string>
+    <string name="timing_kept">Será mantido por mais %1$d minutos</string>
+    <string name="timing_removed">Será excluído em menos de dois minutos</string>
+    <string name="timing_gone">O relatório não está mais no PC.</string>
+    <string name="timing_none">Sem tempos do dispositivo.</string>
+</resources>

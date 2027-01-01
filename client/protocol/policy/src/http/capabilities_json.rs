@@ -226,6 +226,9 @@ impl Evidence {
             "streamDvrOffered".into(),
             Value::from(self.stream_dvr_offered),
         );
+        if self.timing_report_offered {
+            map.insert("timingReportOffered".into(), Value::from(true));
+        }
         map.insert(
             "streamDoctorOffered".into(),
             Value::from(self.stream_doctor_offered),
@@ -496,6 +499,7 @@ impl Evidence {
             targeted_quit_offered: opt_bool("targetedQuitOffered")?,
             targeted_end_offered: opt_bool("targetedEndOffered")?,
             stream_dvr_offered: opt_bool("streamDvrOffered")?,
+            timing_report_offered: opt_bool("timingReportOffered")?,
             stream_doctor_offered: opt_bool("streamDoctorOffered")?,
             launch_curtain_version: opt_i32("launchCurtainVersion", -1)?,
             launch_curtain_offered: opt_bool("launchCurtainOffered")?,

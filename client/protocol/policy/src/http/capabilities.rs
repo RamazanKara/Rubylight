@@ -180,6 +180,8 @@ impl HostCapabilities {
         // Reading it takes View or Launch; a remedy takes Launch, which the host checks.
         evidence.stream_doctor_offered = listed(rubylight_native_api::feature::STREAM_DOCTOR_V2)
             && (permissions.view || permissions.launch);
+        evidence.timing_report_offered = listed(rubylight_native_api::feature::TIMING_REPORT)
+            && (permissions.view || permissions.launch);
         evidence.launch_curtain_offered = listed(rubylight_native_api::feature::LAUNCH_CURTAIN);
         evidence.auto_rate_check_offered = listed(rubylight_native_api::feature::AUTO_RATE_CHECK);
         evidence.hub_sync_offered = listed(rubylight_native_api::feature::HUB_SYNC);

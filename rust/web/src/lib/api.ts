@@ -378,7 +378,21 @@ const post = <T>(path: string, body: unknown = {}, timeout = REQUEST_TIMEOUT_MS)
 
 // ---------- endpoints ----------
 
+export type TimingReport = {
+  stream: string; attachment: string; handle: string; width?: number; height?: number; rate?: number;
+  phase: 'idle' | 'recording' | 'draining' | 'waiting' | 'preparing' | 'ready' | 'failed';
+  consent: boolean | null; available: boolean; elapsed_ms: number; remaining_ms: number;
+  host_only: boolean; partial: number; bytes: number;
+};
+const timingPath = '/api/stream-timing';
+const timingCommand = ({stream, attachment, handle}: TimingReport, action: string) => ({stream, attachment, handle, action});
+
 export const api = {
+  timing: {
+    list: () => get<TimingReport[]>(timingPath),
+    act: (job: TimingReport, action: string) => post<TimingReport[]>(timingPath, timingCommand(job, action)),
+    download: (job: TimingReport) => binary(timingPath, JSON.stringify(timingCommand(job, 'download')), 'application/json', 30000),
+  },
   auth: {
     status: () => get<AuthStatus>('/api/auth/status'),
     async login(username: string, password: string, rememberMe: boolean) {

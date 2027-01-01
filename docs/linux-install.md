@@ -201,9 +201,7 @@ also run `loginctl disable-linger`.
 - For the optional pairing PIN prompt, install SDL 3.2 or newer
   (`libSDL3.so.0`, package `libsdl3-0` on Debian 13 or `sdl3` on Arch).
   The web console also handles pairing without SDL.
-- Use `rubylight-mcp --version` to check the packaged command. Configure a
-  local assistant to run `rubylight-mcp --troubleshoot --target host` for
-  troubleshooting, or see [computer use](linux-mcp.md) for desktop access.
+- Use `rubylight-mcp --version` to check the packaged command. See [AI assistant](ai-troubleshooting.md) for setup and [Linux desktop requirements](linux-mcp.md) for screen control.
   The package does not start an MCP server automatically.
 - Native X11 capture requires a local TrueColor desktop with RandR, Damage
   and MIT-SHM 1.2. Cursor capture uses XFixes and XInput 2. Window capture

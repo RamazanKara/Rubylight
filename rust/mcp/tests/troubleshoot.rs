@@ -14,6 +14,12 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
+/// The program under test. nextest says where it is when the tests run on another PC than the one that built them.
+fn program() -> std::ffi::OsString {
+    std::env::var_os("NEXTEST_BIN_EXE_rubylight-mcp")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_rubylight-mcp").into())
+}
+
 /// The owner's side: allows a request the second time the assistant looks.
 #[derive(Default)]
 struct Bridge {
@@ -121,7 +127,7 @@ struct Assistant {
 
 impl Assistant {
     async fn start(socket: &str) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rubylight-mcp"))
+        let mut child = Command::new(program())
             .args(["--troubleshoot", "--socket", socket])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

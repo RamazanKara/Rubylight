@@ -13,7 +13,8 @@ export type CategoryId =
   | 'input'
   | 'commands'
   | 'library'
-  | 'advanced';
+  | 'advanced'
+  | 'assistant';
 
 export interface Category {
   id: CategoryId;

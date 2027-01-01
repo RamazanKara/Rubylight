@@ -1785,10 +1785,7 @@ impl ServerHandler for RubylightMcpServer {
             "Rubylight computer-use MCP server. Call agent_control(action=\"request_control\") before screen_capture or input actions; control actions require explicit opt-in and human approval; human input always preempts."
         };
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new(
-                "rubylight-mcp",
-                env!("CARGO_PKG_VERSION"),
-            ))
+            .with_server_info(Implementation::new("rubylight-mcp", crate::cli::version()))
             .with_instructions(instructions)
     }
 }
@@ -2272,7 +2269,7 @@ mod tests {
         let server = RubylightMcpServer::new(ipc, false);
         let info = server.get_info();
         assert_eq!(info.server_info.name, "rubylight-mcp");
-        assert_eq!(info.server_info.version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(info.server_info.version, crate::cli::version());
 
         let from_kind: MouseActionParams =
             serde_json::from_str(r#"{"kind":"move","x":10,"y":20}"#).expect("kind field");

@@ -17,6 +17,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             // The Webhooks page manages them, and their secrets never come back.
             if let Some(values) = v.as_object_mut() {
                 values.remove("webhooks");
+                values.retain(|key, _| !key.starts_with("mcp_local_"));
                 // The SteamGridDB key never comes back either: a saved one shows as the mask.
                 values.remove(sgdb::KEY_SETTING);
                 if butterpollo_stream::steamgriddb::has_key(h) {

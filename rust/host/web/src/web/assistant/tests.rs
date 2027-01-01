@@ -17,7 +17,7 @@ use std::sync::Arc;
 fn bridge(f: &Fixture, computer_use: bool) -> Arc<StreamMcpBridge> {
     let config = AgentGuardConfig {
         enabled: computer_use,
-        require_session_approval: false,
+        require_session_approval: true,
         prefer_spectator_virtual_display: false,
         ..Default::default()
     };
@@ -63,6 +63,7 @@ async fn click(f: &Fixture, body: Value) -> Response {
         &f.host,
         Method::POST,
         Bytes::from(serde_json::to_vec(&body).unwrap()),
+        false,
     )
     .await
 }
@@ -71,7 +72,7 @@ async fn click(f: &Fixture, body: Value) -> Response {
 async fn without_a_bridge_the_console_reads_off_and_a_click_is_refused() {
     let f = Fixture::new();
     let shown = value(
-        handle(&f.host, Method::GET, Bytes::new()).await,
+        handle(&f.host, Method::GET, Bytes::new(), false).await,
         StatusCode::OK,
     )
     .await;
@@ -86,7 +87,7 @@ async fn an_allowed_proposal_changes_the_settings_file_and_undo_takes_it_back() 
     let bridge = bridge(&f, false);
     request(&bridge);
     let shown = value(
-        handle(&f.host, Method::GET, Bytes::new()).await,
+        handle(&f.host, Method::GET, Bytes::new(), false).await,
         StatusCode::OK,
     )
     .await;
@@ -147,7 +148,7 @@ async fn an_allowed_proposal_changes_the_settings_file_and_undo_takes_it_back() 
 async fn an_agent_in_control_of_the_mouse_cannot_click_allow_or_apply() {
     let f = Fixture::new();
     let bridge = bridge(&f, true);
-    request(&bridge);
+
     ask(
         &bridge,
         McpOp::AgentControl {
@@ -157,6 +158,24 @@ async fn an_agent_in_control_of_the_mouse_cannot_click_allow_or_apply() {
         },
     )
     .unwrap();
+    let id = bridge
+        .dispatcher()
+        .pending_request_id(unix_time_ms())
+        .unwrap();
+    assert!(
+        assist(
+            &bridge,
+            AssistCall::Request {
+                client: "test".into(),
+                reason: "check".into()
+            }
+        )
+        .is_err()
+    );
+    bridge
+        .dispatcher()
+        .approve_local_for_request(&id, unix_time_ms())
+        .unwrap();
     assert!(bridge.hud_snapshot(unix_time_ms()).active);
     let refused = click(&f, json!({"action": "allow", "id": "ask-1"})).await;
     assert_eq!(refused.status(), StatusCode::CONFLICT);
@@ -171,6 +190,7 @@ async fn an_agent_in_control_of_the_mouse_cannot_click_allow_or_apply() {
     )
     .unwrap();
     assert!(!bridge.hud_snapshot(unix_time_ms()).active);
+    request(&bridge);
     let refused = click(&f, json!({"action": "allow", "id": "ask-1"})).await;
     assert_eq!(refused.status(), StatusCode::CONFLICT);
     let right = json!({"action": "right", "id": "ask-1", "right": "log", "on": true});

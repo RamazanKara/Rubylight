@@ -222,7 +222,7 @@ async fn nightjar_pairs_from_the_qr_link_and_checks_the_host_certificate() -> Re
             .as_deref()
             .is_none_or(|mac| mac == "00:00:00:00:00:00")
     );
-    let public = nightjar_core::http::xml::parse_reply(&expired.raw)?;
+    let public = nightjar_core::http::xml::parse_reply(&expired.game_stream().raw)?;
     for field in [
         "RustHostSessionCount",
         "RustHostPendingSessionCount",

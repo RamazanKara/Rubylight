@@ -24,10 +24,9 @@ SHA256SUMS and prints that file's SHA-256. The other two are for the Signing che
 `before-signing` prints the build to sign, main's newest without --commit, and refuses while main's push run
 of the commit is under way and to keep signed files of a commit twice; `others` refuses while a run that may log in to the same account is under way.
 
-`--beta` names the run of the daily beta (beta.yml) that built the files, in place of the commit: that run builds main's
-newest green commit again under the beta's own version. The files, their bytes and their test must fit just the same.
+`--beta` names the run of beta.yml in place of the commit. It either pins the green main packages or builds them itself. The files, their bytes and their test must fit just the same.
 """
-import argparse, itertools, os, pathlib, re, shutil, subprocess, sys, tempfile, zipfile
+import argparse, itertools, json, os, pathlib, re, shutil, subprocess, sys, tempfile, zipfile
 from driver_update import PARTS, api, sha256
 
 KEPT = 'signed-files-before-release-'  # and the number of the build's run; signing-check.yml
@@ -68,7 +67,7 @@ def sums(folder, version=None):
 def runs(workflow, *events, commit=None, green=True):
     """A workflow's runs on this repository's main, the newest first. Never a pull request's, whose branch may be called main too."""
     for made in api(f'actions/workflows/{workflow}/runs?branch=main' + (f'&head_sha={commit}' if commit else ''),
-                    '.workflow_runs[] | {id, event, conclusion, sha: .head_sha, branch: .head_branch, '
+                    '.workflow_runs[] | {id, event, conclusion, attempt: .run_attempt, sha: .head_sha, branch: .head_branch, '
                     'own: (.repository.id == .head_repository.id)} | tojson'):
         if (made['own'] and made['branch'] == 'main' and made['event'] in events and commit in (None, made['sha'])
                 and (made['conclusion'] == 'success' or not green)):
@@ -113,6 +112,50 @@ def built(commit, ended=False):
     return next((made for made in every if made['id'] in signed), every[0])
 
 
+SOURCE = 'beta-source'
+LINUX, NVIDIA = 'rubylight-linux-x86_64', PACKAGE + '-nvidia'
+
+
+def source(commit, nvidia):
+    """Pin one full green push, including the immutable IDs of the files it tested."""
+    made = next(runs('rust-windows.yml', 'push', commit=commit, green=False), None)
+    if not made or made['conclusion'] != 'success':
+        raise Refused(f'No green main push of {commit}. Wait for all checks or retry that push')
+    run = made['id']
+    if not (BUILT | ({'nvidia'} if nvidia else set())) <= passed(run):
+        raise Refused(f'Incomplete package checks in main run {run}')
+    names = [PACKAGE, LINUX] + ([NVIDIA] if nvidia else [])
+    files = artifacts(run, *names)
+    if (sorted(f['name'] for f in files) != sorted(names)
+            or any(f['expired'] or not re.fullmatch('sha256:[0-9a-f]{64}', f['digest'] or '') for f in files)):
+        raise Refused(f'Missing, duplicate, expired or unverified packages in main run {run}')
+    return dict(commit=commit, run=run, attempt=made['attempt'], files={f['name']: f for f in files})
+
+
+def receipt(run, commit):
+    with tempfile.TemporaryDirectory() as work:
+        folder = pathlib.Path(work) / 'source'
+        manifests = artifacts(run, SOURCE)
+        if len(manifests) != 1 or manifests[0]['expired']:
+            raise Refused(f'No unique live source receipt for beta run {run}')
+        [manifest] = manifests
+        download(manifest, folder)
+        pinned = json.loads((folder / 'source.json').read_text(encoding='utf-8'))
+    if pinned != source(commit, NVIDIA in pinned['files']):
+        raise Refused(f'Main build changed since beta run {run} selected its packages')
+    return pinned
+
+
+def fetch(run, name, out):
+    made = beta_build(run)
+    if 'source' in made:
+        file = made['source']['files'][name]
+    else:
+        [file] = artifacts(run, name)
+    download(file, out)
+    print(f"Verified {name} from run {file['run']}, artifact {file['id']}, {file['digest']}")
+
+
 def beta_build(run):
     """A run of the daily beta on main, once its build is there. The run itself is still going: it waits for the signing."""
     [made] = api(f'actions/runs/{run}', '{id, path, event, sha: .head_sha, branch: .head_branch, '
@@ -120,7 +163,10 @@ def beta_build(run):
     if not (made['own'] and made['branch'] == 'main' and made['path'] == f'.github/workflows/{BETA}'
             and made['event'] in ('schedule', 'workflow_dispatch')):
         raise Refused(f'run {run} is no daily beta of main')
-    if not BETA_BUILT <= passed(run) or all(package['expired'] for package in artifacts(run, PACKAGE)):
+    jobs = passed(run)
+    if {'plan', 'reuse'} <= jobs:
+        return made | {'source': receipt(run, made['sha'])}
+    if not BETA_BUILT <= jobs or all(package['expired'] for package in artifacts(run, PACKAGE)):
         raise Refused(f'the daily beta {run} has no finished green build with its package')
     return made
 
@@ -142,6 +188,11 @@ def download(artifact, folder):
         raise Refused(f'the download is not what GitHub keeps: {sha256(packed)} instead of {artifact["digest"]}')
     folder.mkdir()
     with zipfile.ZipFile(packed) as files:
+        names = set()
+        for member in files.namelist():
+            if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]*', member) or member.casefold() in names:
+                raise Refused(f'Unexpected artifact path: {member!r}')
+            names.add(member.casefold())
         files.extractall(folder)
     packed.unlink()
 
@@ -195,6 +246,8 @@ def before_signing(commit, keep, beta=None):
         raise Refused('the commit must be its whole SHA')
     if beta:
         made = beta_build(beta)
+        if 'source' in made and made['sha'] != commit:
+            raise Refused('The beta tag and source run must have the same commit')
     elif commit:
         made = built(commit, ended=True)
     elif not (made := next(builds(), None)):
@@ -212,16 +265,23 @@ def before_signing(commit, keep, beta=None):
 
 def others():
     """Refuses while a run is under way that may log in to the same account."""
+    sys.path.append(str(pathlib.Path(__file__).resolve().parents[2] / 'client/scripts'))
+    import signing_logins
     busy = []
     for repository, workflow in LOGINS:
         try:
-            made = api(f'actions/workflows/{workflow}/runs', '.workflow_runs[] | {id, status} | tojson', repository)
+            made = list(signing_logins.active(repository or signing_logins.SIGNING_CHECK[0], workflow))
         except RuntimeError as reason:
             # Nightjar has no such workflow, and so no run of it, until the mirror brought it over. No other missing answer is a no.
             if workflow != 'release-build.yml' or 'HTTP 404' not in str(reason):
                 raise
             made = []
-        busy += [f'{workflow} run {run["id"]} is {run["status"]}' for run in made if run['status'] != 'completed']
+        for run in made:
+            # The mirror and dispatcher can only start a release on Nightjar main.
+            sha = run.get('head_sha') if workflow == 'release.yml' else 'main' if run.get('head_sha') else None
+            if sha and signing_logins.coordinated(*signing_logins.WORKFLOWS[1], sha):
+                continue
+            busy.append(f'{workflow} run {run["id"]} is {run["status"]}')
     if busy:
         raise Refused(f'never two logins at once: {"; ".join(busy)}. Nothing was sent, no login was used. Wait for the end, then run this again')
 
@@ -244,6 +304,12 @@ def main(arguments=None):
     command.add_argument('--commit')
     command.add_argument('--keep', action='store_true')
     command.add_argument('--beta', type=int)
+    command = commands.add_parser('source')
+    command.add_argument('commit')
+    command = commands.add_parser('fetch')
+    command.add_argument('run', type=int)
+    command.add_argument('name', choices=(PACKAGE, LINUX, NVIDIA))
+    command.add_argument('out', type=pathlib.Path)
     commands.add_parser('others')
     args = parser.parse_args(arguments)
     try:
@@ -253,6 +319,12 @@ def main(arguments=None):
             print(built(args.commit)['id'])
         elif args.what == 'before-signing':
             print(before_signing(args.commit, args.keep, args.beta))
+        elif args.what == 'source':
+            pinned = source(args.commit, os.environ.get('NVIDIA') == 'true')
+            pathlib.Path('source.json').write_text(json.dumps(pinned), encoding='utf-8')
+            print(json.dumps(pinned))
+        elif args.what == 'fetch':
+            fetch(args.run, args.name, args.out)
         elif args.what == 'others':
             others()
         else:

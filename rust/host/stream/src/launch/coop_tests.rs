@@ -30,6 +30,15 @@ fn coop(f: &Fixture) -> (Arc<fake::Pc>, CoopApp) {
     (pc, coop)
 }
 
+/// A second paired device. Every launch needs a live pairing, also without a permission of its own.
+fn another_device(f: &Fixture, first: &Client) -> Client {
+    let mut device = first.clone();
+    device.uuid = "phone".into();
+    let mut paired = f.host.paired.write().unwrap();
+    paired.clients.push(device.clone());
+    device
+}
+
 fn until(what: &str, done: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while !done() {
@@ -79,8 +88,7 @@ fn a_co_op_launch_gives_its_turn_back_while_it_waits_for_its_game() {
     let h = &f.host;
     let (pc, coop) = coop(&f);
     let tv = f.client(u32::MAX);
-    let mut phone = tv.clone();
-    phone.uuid = "phone".into();
+    let phone = another_device(&f, &tv);
     {
         let app = h.apps.read().unwrap()[0].clone();
         let mut running =
@@ -197,8 +205,7 @@ fn a_co_op_launch_stopped_before_its_wait_does_not_wait() {
 /// Another player's stream waits already, so nothing but the new launch's own window is missing.
 fn second_player(f: &Fixture, coop: &CoopApp) -> (Client, Client, JoinHandle<Result<Launch>>) {
     let tv = f.client(u32::MAX);
-    let mut phone = tv.clone();
-    phone.uuid = "phone".into();
+    let phone = another_device(f, &tv);
     let (id, waits) = start(f, &tv, coop);
     until("the first launch does not wait", || waiting(f, &id));
     (tv, phone, waits)

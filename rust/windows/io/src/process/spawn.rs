@@ -314,20 +314,54 @@ impl Process {
         extras: &BTreeMap<String, String>,
         hidden: bool,
     ) -> Result<Self> {
+        Self::spawn_before_resume(program, args, directory, target, extras, hidden, |_| {})
+    }
+    /// Like [`Self::spawn`], running `before_resume` with the child's PID while its initial thread
+    /// is still suspended (after job assignment, before `ResumeThread`).
+    pub(crate) fn spawn_before_resume(
+        program: &Path,
+        args: &[OsString],
+        directory: Option<&Path>,
+        target: Target,
+        extras: &BTreeMap<String, String>,
+        hidden: bool,
+        before_resume: impl FnOnce(u32),
+    ) -> Result<Self> {
         let command = command_line(program, args)?;
-        Self::spawn_command(program, &command, directory, target, extras, hidden, false)
+        let mode = WindowMode::from_hidden(hidden);
+        Self::spawn_command_with(
+            program,
+            &command,
+            directory,
+            target,
+            extras,
+            mode,
+            false,
+            false,
+            None,
+            before_resume,
+        )
     }
     pub fn spawn_detached(program: &Path, args: &[OsString], target: Target) -> Result<()> {
-        Self::spawn_detached_as(program, args, target, WindowMode::NoConsole)
+        Self::spawn_detached_as(program, args, None, target, WindowMode::NoConsole)
+    }
+    pub(crate) fn spawn_detached_in(
+        program: &Path,
+        args: &[OsString],
+        directory: Option<&Path>,
+        target: Target,
+    ) -> Result<()> {
+        Self::spawn_detached_as(program, args, directory, target, WindowMode::NoConsole)
     }
     /// [`Self::spawn_detached`] for a program that opens a window of its own while a game is
     /// played: it is asked to open minimised, without taking the front.
     pub fn spawn_detached_behind(program: &Path, args: &[OsString], target: Target) -> Result<()> {
-        Self::spawn_detached_as(program, args, target, WindowMode::Minimized)
+        Self::spawn_detached_as(program, args, None, target, WindowMode::Minimized)
     }
     fn spawn_detached_as(
         program: &Path,
         args: &[OsString],
+        directory: Option<&Path>,
         target: Target,
         window: WindowMode,
     ) -> Result<()> {
@@ -335,13 +369,14 @@ impl Process {
         Self::spawn_command_with(
             program,
             &command,
-            None,
+            directory,
             target,
             &BTreeMap::new(),
             window,
             true,
             true,
             None,
+            |_| {},
         )?;
         Ok(())
     }
@@ -402,6 +437,7 @@ impl Process {
             detached,
             breakaway,
             None,
+            |_| {},
         )
     }
     /// Start `program` as `target` (inside the usual job, so it dies with the owner) with its
@@ -425,6 +461,7 @@ impl Process {
             false,
             false,
             Some([raw(&stdin_read), raw(&stdout_write), raw(&stderr_write)]),
+            |_| {},
         )?;
         // The child holds its ends now; the parent's copies would keep the pipes open forever.
         drop((stdin_read, stdout_write, stderr_write));
@@ -455,6 +492,7 @@ impl Process {
             detached,
             detached,
             None,
+            |_| {},
         )
     }
     /// `stdio` is the child's (stdin, stdout, stderr), inheritable handles that only the child
@@ -471,6 +509,7 @@ impl Process {
         detached: bool,
         breakaway: bool,
         stdio: Option<[HANDLE; 3]>,
+        before_resume: impl FnOnce(u32),
     ) -> Result<Self> {
         let token = target_token(&target)?;
         // Only SYSTEM assigns primary tokens; an elevated administrator gets
@@ -654,6 +693,7 @@ impl Process {
                 let _ = TerminateProcess(raw(&process.handle), 1);
                 return Err(e.into());
             }
+            before_resume(process.pid);
             if ResumeThread(raw(&thread)) == u32::MAX {
                 let _ = TerminateProcess(raw(&process.handle), 1);
                 bail!("cannot resume the application process");

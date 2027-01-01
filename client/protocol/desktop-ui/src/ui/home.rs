@@ -137,7 +137,11 @@ struct Stands<'a> {
     /// It has the page's View button.
     view: bool,
     gap: f32,
+    stars: &'a Stars<'a>,
 }
+
+/// The favourites that have their star in all games, by the key of the game.
+type Stars<'a> = std::collections::HashMap<&'a str, &'a crate::config::Favourite>;
 
 /// Memoized Home shelf projection keyed on library generation, view settings, and recents.
 struct CachedHomeRow {
@@ -516,7 +520,14 @@ impl Launcher {
                 }
             })
             .collect();
+        let mut stars = Stars::new();
         if combine {
+            // They have no row of their own: their stars say which they are.
+            stars.extend(
+                starred
+                    .iter()
+                    .filter_map(|item| Some((item.entry?.key.as_str(), item.star?))),
+            );
             let played = |item: &CoverItem<'_>| {
                 let entry = item.entry?;
                 console::last_played(entry, sources, &self.recents)
@@ -580,6 +591,7 @@ impl Launcher {
                             over: over.take().filter(|_| grid && *kind == Row::All),
                             view: !view_placed,
                             gap,
+                            stars: &stars,
                         };
                         let draw = || {
                             self.library_row(
@@ -812,11 +824,14 @@ impl Launcher {
             said,
             view: stands.view,
         };
-        let gap = stands.gap;
+        let (gap, stars) = (stands.gap, stands.stars);
         let games = || row.game_indices.iter().map(move |&idx| &entries[idx]);
         if self.home_layout() == HomeLayout::Rows {
             let items: Vec<CoverItem<'_>> = games()
-                .map(|entry| CoverItem::of(entry, format!("{}:game:{}", row.key, entry.key)))
+                .map(|entry| CoverItem {
+                    star: stars.get(entry.key.as_str()).copied(),
+                    ..CoverItem::of(entry, format!("{}:game:{}", row.key, entry.key))
+                })
                 .collect();
             self.shelf(ui, view, sources, heading, &items, gap, first, commands);
             return;
@@ -906,7 +921,10 @@ impl Launcher {
                     for (n, &idx) in shown.iter().enumerate() {
                         let entry = &entries[idx];
                         let key = format!("{}:game:{}", row.key, entry.key);
-                        let item = CoverItem::of(entry, key);
+                        let item = CoverItem {
+                            star: stars.get(entry.key.as_str()).copied(),
+                            ..CoverItem::of(entry, key)
+                        };
                         let takes = wants_first && line == 0 && n == 0;
                         let width = grid.width;
                         self.game_cover(ui, view, &item, caption, width, takes, commands);

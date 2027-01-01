@@ -551,12 +551,12 @@ impl Host {
                     if Arc::strong_count(route) == 1
                         && std::ptr::eq(idle.as_ptr(), Arc::as_ptr(route)) =>
                 {
-                    Some((route.sink.clone(), *since))
+                    Some((route.sink.clone(), *since, idle.clone()))
                 }
                 _ => None,
             }
         };
-        let Some((sink, since)) = left else {
+        let Some((sink, since, _idle)) = left else {
             return;
         };
         if !self.desktop_sound.lock().unwrap().due(now) {
@@ -567,6 +567,14 @@ impl Host {
             tracing::debug!(error = %format!("{error:#}"), "could not read what plays on the virtual speakers");
             vec![]
         });
+        #[cfg(windows)]
+        let players = {
+            let mut players = players;
+            if let Some(route) = _idle.upgrade() {
+                route.exclude_voice(&mut players);
+            }
+            players
+        };
         self.desktop_sound.lock().unwrap().note(
             now,
             now.saturating_duration_since(since),

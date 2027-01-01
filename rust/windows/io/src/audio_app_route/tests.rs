@@ -2,6 +2,7 @@
 use super::*;
 use std::cell::RefCell;
 
+mod regressions;
 mod watch;
 
 const SINK: &str = r"\\?\SWD#MMDEVAPI#{steam}#{e6327cad-dcec-4949-ae8a-991e976a79d2}";
@@ -22,6 +23,9 @@ struct Fake {
     /// `watch_listed` is set, so other tests running in parallel never touch the lock).
     listed: RefCell<Vec<bool>>,
     watch_listed: std::cell::Cell<bool>,
+    other_user: std::cell::Cell<Option<u32>>,
+    missing: std::cell::Cell<bool>,
+    registered: std::cell::Cell<Option<bool>>,
     /// Processes that haven't opened their sound: Windows refuses both calls.
     silent: RefCell<std::collections::BTreeSet<u32>>,
 }
@@ -30,6 +34,7 @@ static LISTED: Mutex<State> = Mutex::new(State {
     active: BTreeMap::new(),
     closing: BTreeMap::new(),
     watching: false,
+    voice_restore: None,
 });
 impl Fake {
     fn exe(&self, pid: u32) -> Result<String> {
@@ -49,6 +54,35 @@ impl Fake {
     }
 }
 impl Apps for Fake {
+    fn owner(&self) -> Option<String> {
+        Some("owner".into())
+    }
+    fn executable_missing(&self, _: &str) -> bool {
+        self.missing.get()
+    }
+    fn package_registered(&self, owner: &str, family: &str) -> Result<bool> {
+        assert_eq!((owner, family), ("owner", "example.chat_abc123"));
+        self.registered
+            .get()
+            .context("package registry unavailable")
+    }
+    fn voice_process(
+        &self,
+        pid: u32,
+        _: &str,
+        owner: &str,
+    ) -> Option<crate::process::AudioProcess> {
+        if Some(pid) == self.other_user.get() || owner != "owner" {
+            return None;
+        }
+        let pid = std::process::id();
+        crate::process::AudioProcess::open(butterpollo_session::audio_scope::Identity {
+            pid,
+            started: crate::process::creation_time(pid),
+        })
+        .ok()
+    }
+
     fn get(&self, pid: u32, role: ERole) -> Result<String> {
         let exe = self.exe(pid)?;
         if self.silent.borrow().contains(&pid) {
@@ -206,7 +240,13 @@ fn a_restore_lists_the_processes_without_the_lock() -> Result<()> {
         SINK,
     )?;
     let state = LISTED.lock().unwrap();
-    assert!(!restore_running(&fake, &state, directory.path(), &running)?);
+    assert!(!restore_running(
+        &fake,
+        &state,
+        directory.path(),
+        &running,
+        &[]
+    )?);
     assert_eq!(fake.device(GAME, eConsole), SINK);
     Ok(())
 }
@@ -572,5 +612,178 @@ fn route_unlocked_releases_state_lock_before_listing_processes_on_error() -> Res
     assert_eq!(*apps.lock_free_in_running.borrow(), [true]);
     assert!(state.lock().unwrap().active.is_empty());
     assert_eq!(load(directory.path())?, Journal::default());
+    Ok(())
+}
+
+fn chat(fake: &Fake, state: &mut State, dir: &tempfile::TempDir, pid: u32) -> Result<u64> {
+    voice::pin(
+        fake,
+        state,
+        dir.path(),
+        voice::Target {
+            pid,
+            exe: &fake.exe(pid)?,
+            owner: "owner",
+            capture: SINK,
+            output: HEADSET,
+        },
+    )
+}
+
+#[test]
+fn voice_chat_routes_the_apps_communications_and_keeps_a_users_later_choice() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let fake = Fake::default();
+    let mut state = State::default();
+    started(&fake, 10);
+    const OTHER: &str = r"\\?\SWD#MMDEVAPI#{other}#{e6327cad-dcec-4949-ae8a-991e976a79d2}";
+    fake.set(10, eConsole, OTHER)?;
+    let id = chat(&fake, &mut state, &dir, 10)?;
+    assert_eq!(fake.device(GAME, eConsole), OTHER);
+    assert_eq!(fake.device(GAME, eMultimedia), HEADSET);
+    assert_eq!(fake.device(GAME, eCommunications), HEADSET);
+    fake.set(10, eMultimedia, "chosen")?;
+    fake.set(10, eCommunications, "")?;
+    assert!(!stop(&fake, &mut state, &dir, id)?);
+    assert_eq!(fake.device(GAME, eConsole), OTHER);
+    assert_eq!(fake.device(GAME, eMultimedia), "chosen");
+    assert_eq!(fake.device(GAME, eCommunications), "");
+    Ok(())
+}
+
+#[test]
+fn voice_chat_closed_at_disconnect_recovers_on_a_child_audio_session() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (fake, mut state) = (Fake::default(), State::default());
+    started(&fake, 10);
+    let id = chat(&fake, &mut state, &dir, 10)?;
+    // Older versions also moved explicit pins. Recovery must still put
+    // them back, although a new stream leaves them untouched.
+    let mut journal = load(dir.path())?;
+    journal.apps[0].voice.as_mut().unwrap().communications = SINK.into();
+    save(dir.path(), &journal)?;
+    exited(&fake);
+    assert!(stop(&fake, &mut state, &dir, id)?);
+    state.voice_restore = Some(std::thread::current());
+    let state = Mutex::new(state);
+    started(&fake, 11);
+    fake.silent.borrow_mut().insert(11);
+    assert!(voice::restore_pending(&fake, &state, dir.path()));
+    assert!(state.lock().unwrap().voice_restore.is_some());
+    started(&fake, 12);
+    assert!(!voice::restore_pending(&fake, &state, dir.path()));
+    assert!(state.lock().unwrap().voice_restore.is_none());
+    assert_eq!(fake.device(GAME, eCommunications), SINK);
+    assert_eq!(fake.device(GAME, eMultimedia), "");
+    assert_eq!(load(dir.path())?, Journal::default());
+    Ok(())
+}
+
+#[test]
+fn voice_chat_pending_restore_survives_host_restart_in_either_start_order() -> Result<()> {
+    for app_first in [true, false] {
+        let dir = tempfile::tempdir()?;
+        let (fake, mut state) = (Fake::default(), State::default());
+        started(&fake, 10);
+        let id = chat(&fake, &mut state, &dir, 10)?;
+        let mut journal = load(dir.path())?;
+        journal.apps[0].before[1] = SINK.into();
+        save(dir.path(), &journal)?;
+        exited(&fake);
+        assert!(stop(&fake, &mut state, &dir, id)?);
+        let restarted = Mutex::new(State::default());
+        if !app_first {
+            assert!(voice::restore_pending(&fake, &restarted, dir.path()));
+        }
+        started(&fake, 15);
+        fake.set(15, eCommunications, "new selection")?;
+        assert!(!voice::restore_pending(&fake, &restarted, dir.path()));
+        assert_eq!(fake.device(GAME, eMultimedia), SINK);
+        assert_eq!(fake.device(GAME, eCommunications), "new selection");
+        assert!(load(dir.path())?.apps.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn voice_chat_recovery_waits_for_the_same_account_after_a_crash_and_app_restart() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let fake = Fake::default();
+    started(&fake, 10);
+    chat(&fake, &mut State::default(), &dir, 10)?;
+    let mut journal = load(dir.path())?;
+    journal.apps[0].voice.as_mut().unwrap().communications = SINK.into();
+    save(dir.path(), &journal)?;
+    exited(&fake);
+    let after_crash = State::default();
+    assert!(restore_with(&fake, &after_crash, dir.path())?);
+    fake.other_user.set(Some(11));
+    started(&fake, 11); // another account runs the same executable
+    assert!(restore_with(&fake, &after_crash, dir.path())?);
+    assert_eq!(fake.device(GAME, eCommunications), HEADSET);
+    started(&fake, 12);
+    assert!(!restore_with(&fake, &after_crash, dir.path())?);
+    assert_eq!(fake.device(GAME, eCommunications), SINK);
+    assert_eq!(fake.device(GAME, eConsole), "");
+    Ok(())
+}
+
+#[test]
+fn voice_chat_app_can_start_late_and_restart_without_overwriting_a_manual_change() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (fake, mut state) = (Fake::default(), State::default());
+    started(&fake, 10);
+    fake.silent.borrow_mut().insert(10);
+    assert!(chat(&fake, &mut state, &dir, 10).is_err());
+    assert_eq!(load(dir.path())?, Journal::default());
+    fake.silent.borrow_mut().clear();
+    let first = chat(&fake, &mut state, &dir, 10)?;
+    exited(&fake);
+    started(&fake, 12);
+    assert_eq!(fake.device(GAME, eCommunications), HEADSET);
+    fake.set(12, eCommunications, "chosen")?;
+    let second = chat(&fake, &mut state, &dir, 12)?;
+    stop(&fake, &mut state, &dir, first)?;
+    assert_eq!(fake.device(GAME, eMultimedia), HEADSET);
+    assert_eq!(fake.device(GAME, eCommunications), "chosen");
+    assert!(!stop(&fake, &mut state, &dir, second)?);
+    assert_eq!(fake.device(GAME, eMultimedia), "");
+    assert_eq!(fake.device(GAME, eCommunications), "chosen");
+    Ok(())
+}
+
+#[test]
+fn voice_chat_cannot_take_a_game_route_or_force_an_unavailable_device() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (fake, mut state) = (Fake::default(), State::default());
+    started(&fake, 10);
+    let game = play(&fake, &mut state, &dir, 10)?;
+    assert!(chat(&fake, &mut state, &dir, 10).is_err());
+    assert_eq!(fake.device(GAME, eMultimedia), SINK);
+    assert_eq!(fake.device(GAME, eCommunications), "");
+    assert!(!stop(&fake, &mut state, &dir, game)?);
+    fake.ignores.set(true);
+    assert!(chat(&fake, &mut state, &dir, 10).is_err());
+    assert!(!restore_with(&fake, &state, dir.path())?);
+    assert_eq!(fake.device(GAME, eMultimedia), "");
+    assert_eq!(load(dir.path())?, Journal::default());
+    Ok(())
+}
+
+#[test]
+fn voice_chat_restores_two_programs_independently() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (fake, mut state) = (Fake::default(), State::default());
+    let other = r"c:\voice\chat.exe";
+    started(&fake, 10);
+    fake.running.borrow_mut().push((12, other.into()));
+    let first = chat(&fake, &mut state, &dir, 10)?;
+    let second = chat(&fake, &mut state, &dir, 12)?;
+    stop(&fake, &mut state, &dir, first)?;
+    assert_eq!(fake.device(GAME, eCommunications), "");
+    assert_eq!(fake.device(other, eCommunications), HEADSET);
+    assert!(!release_with(&fake, &mut state, dir.path(), other, second)?);
+    assert_eq!(fake.device(other, eCommunications), "");
+    assert_eq!(load(dir.path())?, Journal::default());
     Ok(())
 }

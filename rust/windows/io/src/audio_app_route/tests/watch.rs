@@ -492,6 +492,7 @@ fn journal_generation_refreshes_cached_exes_when_new_game_waits() -> Result<()> 
                     let mut journal = load(self.dir)?;
                     journal.apps.push(App {
                         exe: GAME_2.into(),
+                        voice: None,
                         before: [HEADSET.into(), String::new()],
                         applied: SINK.into(),
                         previous_applied: None,

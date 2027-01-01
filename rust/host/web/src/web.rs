@@ -740,7 +740,7 @@ pub(crate) async fn api(
             ("DELETE", p) if p.starts_with("/api/token/") => tokens::revoke(&h, &p[11..])?,
             ("GET", "/api/config")
             | ("POST" | "PATCH", "/api/config")
-            | ("GET", "/api/configLocale")
+            | ("GET", "/api/configLocale" | "/api/config/audio-apps")
             | ("GET", "/api/meta" | "/api/metadata")
             | ("POST", "/api/warnings/dismiss") => {
                 config::handle(&h, method.as_str(), path, &data)?

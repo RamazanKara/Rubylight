@@ -141,6 +141,10 @@ pub struct Args {
     #[cfg(windows)]
     #[arg(long, hide = true, requires = "config_dir")]
     pub put_windows_back: bool,
+    /// Replay one recovery journal without starting the streaming host.
+    #[cfg(windows)]
+    #[arg(long, hide = true, requires = "config_dir", value_enum)]
+    pub restore_audio_on_removal: Option<service_tasks::AudioRecovery>,
     /// Directory for host-side timing records (overrides `BUTTERPOLLO_TIMING_RECORD`
     /// when started through an elevation wrapper that drops caller env vars).
     #[arg(long, hide = true)]
@@ -182,6 +186,10 @@ pub fn run() -> Result<()> {
         return result;
     }
     let args = Args::parse();
+    #[cfg(windows)]
+    if let (Some(kind), Some(profile)) = (args.restore_audio_on_removal, &args.config_dir) {
+        std::process::exit(kind.restore(profile));
+    }
     #[cfg(windows)]
     if args.tray_menu {
         std::process::exit(butterpollo_win_io::tray::run_menu()? as i32);

@@ -138,7 +138,7 @@ const WINDOWS_CHANGES: &str = "work-windows-changes.json";
 const WORK_RECOVERY: &str = "workstation-recovery-v2.json";
 
 /// Inspect from the root down. Never probe through a junction, even for absence.
-fn work_note(profile: &Path, name: &str) -> Result<Option<PathBuf>> {
+fn recovery_note(profile: &Path, name: &str) -> Result<Option<PathBuf>> {
     for folder in profile.ancestors().collect::<Vec<_>>().into_iter().rev() {
         system::real_folder(folder)?;
     }
@@ -148,7 +148,7 @@ fn work_note(profile: &Path, name: &str) -> Result<Option<PathBuf>> {
         other => other?,
     };
     system::real_folder(&note)?;
-    anyhow::ensure!(metadata.is_file(), "invalid Work note");
+    anyhow::ensure!(metadata.is_file(), "invalid recovery file");
     Ok(Some(note))
 }
 
@@ -158,7 +158,7 @@ fn check_work_closed(profile: &Path) -> Result<()> {
     use std::{io::Read, os::windows::fs::OpenOptionsExt};
     use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
 
-    let Some(path) = work_note(profile, WORK_RECOVERY)? else {
+    let Some(path) = recovery_note(profile, WORK_RECOVERY)? else {
         return Ok(());
     };
     let file = std::fs::File::options()
@@ -181,7 +181,7 @@ fn put_windows_back(
     run: impl FnOnce(&[&str]) -> Result<(i32, String)>,
 ) -> Option<String> {
     let restore = || -> Result<(i32, String)> {
-        if work_note(profile, WINDOWS_CHANGES)?.is_none() {
+        if recovery_note(profile, WINDOWS_CHANGES)?.is_none() {
             return Ok((0, String::new()));
         }
         run(&[
@@ -214,15 +214,36 @@ fn put_windows_back(
 /// No watcher will remain after removal. Even a failed last attempt
 /// must not leave a stale choice for a future installation.
 fn put_back_audio(profile: &Path, restore: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
-    let file = profile.join("audio-recovery.json");
-    if !file.try_exists()? {
+    let Some(file) = recovery_note(profile, "audio-recovery.json")? else {
         return Ok(());
-    }
-    system::no_reparse_ancestors(&file)?;
-    system::no_reparse_points(&file)?;
+    };
     let result = restore(profile);
     std::fs::remove_file(file).context("removing the speaker recovery file")?;
     result
+}
+
+// Restore Windows defaults before returning an app to Default, while
+// both journals and the audio drivers are still available.
+fn restore_audio(
+    profile: &Path,
+    speakers: impl FnOnce(&Path) -> Result<()>,
+    apps: impl FnOnce(&Path) -> Result<bool>,
+) -> Vec<String> {
+    let mut notes = Vec::new();
+    let speaker_result = put_back_audio(profile, speakers);
+    let app_result = apps(profile);
+    if let Some(error) = speaker_result
+        .as_ref()
+        .err()
+        .or_else(|| app_result.as_ref().err())
+    {
+        line(format!("warning: audio recovery during removal: {error:#}"));
+    }
+    if speaker_result.is_err() {
+        notes.push("Rubylight could not finish restoring sound. Check your output in Windows Sound settings.".into());
+    }
+    notes.extend(audio_reset_note(|| app_result));
+    notes
 }
 
 /// Remove Rubylight; the notes are problems the user must see, though the
@@ -236,20 +257,6 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     let side_by_side = detect::side_by_side();
     let service = detect::service();
     let (stop, delete) = service_steps(system::service_program(service).as_deref(), &install);
-    // Restore audio while the host is still available. Stop it before
-    // checking the child and undoing Work settings, while its files remain.
-    let mut notes = Vec::new();
-    if let Err(error) = put_back_audio(&profile(), |dir| {
-        system::trusted_tree(dir, &[dir.to_path_buf()])?;
-        system::trusted_tree(&dir.join("audio-recovery.json"), &[])?;
-        butterpollo_win_io::audio_route::restore_for_uninstall(dir)
-    }) {
-        line(format!(
-            "warning: speaker recovery during removal: {error:#}"
-        ));
-        notes.push("Rubylight could not finish restoring sound. Check your output in Windows Sound settings.".into());
-    }
-
     if stop {
         // A service that would not stop must not be deleted under or task-killed around:
         // SCM failure actions would restart it over the removal. Bail out with everything
@@ -258,6 +265,24 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
             .with_context(|| format!("stopping the {service} service before uninstall"))?;
     }
     system::kill(&OWN_PROCESSES);
+    // Only the installed host may load the audio backend. Run in setup's
+    // session after shutdown and before removing any files or drivers.
+    let mut notes = restore_audio(
+        &profile(),
+        |dir| {
+            system::trusted_dir_only(dir)?;
+            system::trusted_tree(&dir.join("audio-recovery.json"), &[])?;
+            system::run_audio_recovery(&install, dir, "speakers")
+        },
+        |dir| {
+            if let Some(file) = recovery_note(dir, "audio-app-recovery.json")? {
+                system::trusted_dir_only(dir)?;
+                system::trusted_tree(&file, &[])?;
+                system::run_audio_recovery(&install, dir, "apps")?;
+            }
+            Ok(false)
+        },
+    );
     if delete {
         system::delete_service(service)?;
     }
@@ -600,6 +625,13 @@ fn removal_outcome(
 
 #[cfg(test)]
 use files::*;
+
+fn audio_reset_note(restore: impl FnOnce() -> Result<bool>) -> Option<String> {
+    if matches!(restore(), Ok(false)) {
+        return None;
+    }
+    Some("Windows could not restore the sound output for some games or chat apps. Reopen any closed apps. In Windows Settings > System > Sound > Volume mixer, set each affected app’s output to Default. The Reset button affects all apps.".into())
+}
 
 #[cfg(test)]
 mod tests;

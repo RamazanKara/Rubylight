@@ -15,7 +15,7 @@ mod save;
 mod settings30;
 mod swap_chain;
 mod types;
-pub use catalog_gen::{HARDWARE_METRICS, RESTART_KEYS};
+pub use catalog_gen::{DEFAULT_VOICE_CHAT_APPS, HARDWARE_METRICS, RESTART_KEYS};
 pub use display_sizes::{DisplaySize, parse_display_sizes};
 pub use settings30::{DisplayAdjust, SETTINGS_30, TouchMode};
 pub use swap_chain::{DIRECT_CONVERSION, SwapChainChoice, VIRTUAL_DISPLAY_D3D12};

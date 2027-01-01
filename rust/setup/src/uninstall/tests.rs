@@ -137,9 +137,9 @@ fn what_work_changed_in_windows_goes_back_while_the_host_is_still_there() {
     // The host is asked once it has stopped and before its files go.
     let code = include_str!("../uninstall.rs").replace("\r\n", "\n");
     let place = |text: &str| code.rfind(text).unwrap();
-    assert!(place("put_back_audio(&profile()") < place("system::stop_service(service)"));
     assert!(place("system::stop_service(service)") < place("system::kill(&OWN_PROCESSES);"));
-    assert!(place("system::kill(&OWN_PROCESSES);") < place("check_work_closed(&profile()"));
+    assert!(place("system::kill(&OWN_PROCESSES);") < place("let mut notes = restore_audio("));
+    assert!(place("let mut notes = restore_audio(") < place("check_work_closed(&profile()"));
     assert!(place("check_work_closed(&profile()") < place("notes.extend(put_windows_back("));
     assert!(place("notes.extend(put_windows_back(") < place("remove_package_with("));
 }
@@ -354,6 +354,23 @@ fn the_uninstaller_goes_once_it_ended_and_a_new_installation_keeps_its_own() {
 }
 
 #[test]
+fn voice_chat_uninstall_attempts_recovery_and_explains_any_remaining_pin() {
+    for pending in [false, true] {
+        let mut attempted = false;
+        let note = audio_reset_note(|| {
+            attempted = true;
+            Ok(pending)
+        });
+        assert!(attempted);
+        assert_eq!(note.is_some(), pending);
+        if let Some(text) = note {
+            assert!(text.contains("Volume mixer") && text.contains("Reset"));
+        }
+    }
+    assert!(audio_reset_note(|| anyhow::bail!("no audio service")).is_some());
+}
+
+#[test]
 fn uninstall_attempts_audio_once_before_removing_the_file_even_on_failure() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("audio-recovery.json");
@@ -372,5 +389,63 @@ fn uninstall_attempts_audio_once_before_removing_the_file_even_on_failure() -> R
         assert!(!file.exists());
         put_back_audio(dir.path(), |_| unreachable!())?;
     }
+    Ok(())
+}
+
+#[test]
+fn voice_chat_uninstall_restores_speakers_before_apps_even_if_recovery_fails() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("audio-recovery.json");
+    for fails in [false, true] {
+        std::fs::write(&file, b"saved")?;
+        let speakers = std::cell::Cell::new(false);
+        let mut apps = false;
+        let notes = restore_audio(
+            dir.path(),
+            |_| {
+                speakers.set(true);
+                anyhow::ensure!(!fails, "device unavailable");
+                Ok(())
+            },
+            |profile| {
+                assert_eq!(profile, dir.path());
+                assert!(speakers.get() && !file.exists());
+                apps = true;
+                Ok(false)
+            },
+        );
+        assert!(apps);
+        assert_eq!(notes.len(), usize::from(fails));
+    }
+    Ok(())
+}
+
+#[test]
+fn uninstall_consumes_audio_journals_once_after_host_shutdown() -> Result<()> {
+    // Setup owns neither the live host's route locks nor its watcher.
+    // Even the first recovery attempt consumes the speaker journal.
+    let code = include_str!("../uninstall.rs");
+    let (_, removal) = code.split_once("pub fn uninstall(").unwrap();
+    let (before, stopped) = removal.split_once("system::kill(&OWN_PROCESSES);").unwrap();
+    assert!(!before.contains("restore_audio("));
+    assert!(!before.contains("put_back_audio("));
+    let index = |text: &str| stopped.find(text).unwrap();
+    let speakers = index(r#"run_audio_recovery(&install, dir, "speakers")"#);
+    let apps = index(r#"run_audio_recovery(&install, dir, "apps")"#);
+    assert!(speakers < apps);
+    assert!(apps < index("remove_earlier_folder("));
+    assert!(apps < index("let drivers_trusted"));
+    assert_eq!(stopped.matches("restore_audio(").count(), 1);
+
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("audio-recovery.json"), b"saved")?;
+    let notes = restore_audio(
+        dir.path(),
+        |_| anyhow::bail!("device unavailable"),
+        |_| Ok(true),
+    );
+    let message = notes.join("\n\n");
+    assert_eq!(message.matches("Windows Sound settings").count(), 1);
+    assert_eq!(message.matches("Volume mixer").count(), 1);
     Ok(())
 }

@@ -407,7 +407,27 @@ pub(super) fn reload_video_config(
 
 /// The stream's settings: host, then device, then app, then the app's block for the device.
 pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
-    let mut config = h.config.read().unwrap().clone();
+    let base = h.config.read().unwrap().clone();
+    effective_from(h, launch, base, &launch.warnings)
+}
+
+/// Evaluate both sides of a settings change with the same launch overrides
+/// as the stream, without publishing warnings for a proposed configuration.
+#[cfg(windows)]
+pub fn voice_chat_changed(h: &Shared, launch: &Launch, current: &Config, next: &Config) -> bool {
+    let choices = |base: &Config| {
+        let config = effective_from(h, launch, base.clone(), &Default::default()).ok()?;
+        voice_chat_apps(&config, launch)
+    };
+    choices(current) != choices(next)
+}
+
+fn effective_from(
+    h: &Shared,
+    launch: &Launch,
+    mut config: Config,
+    warnings: &butterpollo_session::session::Warnings,
+) -> Result<Config> {
     let mut peak_chosen = device_layer(&mut config, &launch.client)?;
     let app = launch_app(h, launch);
     if let Some(app) = &app {
@@ -595,7 +615,7 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
             config.values.remove(key);
         }
     } else {
-        app_window_capture(&mut config, &launch.warnings);
+        app_window_capture(&mut config, warnings);
     }
     if launch.isolated {
         // The game's own worker captures it: the PC's display, sound and
@@ -844,6 +864,27 @@ pub(crate) fn routes_pc_sound(config: &Config, launch: &Launch) -> bool {
         "game" => cfg!(target_os = "macos") && launch.background != Some(true),
         _ => false,
     }
+}
+
+/// Only a full system mix can send chat to another output. Private and
+/// background games keep their own per-program routing.
+#[cfg(windows)]
+pub fn voice_chat_apps(config: &Config, launch: &Launch) -> Option<Vec<String>> {
+    (config.boolean("voice_chat_exclusion", false)
+        && audio_stream_enabled(config)
+        && audio_capture_mode_setting(config) == "system"
+        && launch.plain_stream()
+        && launch.guest().is_none())
+    .then(|| {
+        if config.values.contains_key("voice_chat_apps") {
+            config.list("voice_chat_apps")
+        } else {
+            butterpollo_config::config::DEFAULT_VOICE_CHAT_APPS
+                .iter()
+                .map(|&name| name.to_owned())
+                .collect()
+        }
+    })
 }
 
 /// Whether the stream carries sound at all (`stream_audio`).
@@ -1163,6 +1204,40 @@ mod tests {
             policy.guide_button_chord,
             butterpollo_input_policy::input_policy::GuideButtonChord::parse("l3+r3").unwrap()
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn voice_chat_requires_opt_in_and_an_ordinary_system_stream() {
+        let f = crate::state::test_support::Fixture::new();
+        let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
+        assert_eq!(voice_chat_apps(&Config::default(), &launch), None);
+        let mut enabled = Config::parse("voice_chat_exclusion = true").unwrap();
+        let defaults = voice_chat_apps(&enabled, &launch).unwrap();
+        assert!(defaults.iter().any(|name| name == "Discord.exe"));
+        assert!(!defaults.iter().any(|name| name == "msedge.exe"));
+        enabled.values.insert("voice_chat_apps".into(), "[]".into());
+        assert_eq!(voice_chat_apps(&enabled, &launch), Some(vec![]));
+        let mut config = Config::parse(
+            "voice_chat_exclusion = true\nvoice_chat_apps = [\"chat.exe|a\", \"call.exe|b\"]",
+        )
+        .unwrap();
+        assert_eq!(
+            voice_chat_apps(&config, &launch).unwrap(),
+            ["chat.exe|a", "call.exe|b"]
+        );
+        launch.background = Some(true);
+        assert_eq!(voice_chat_apps(&config, &launch), None);
+        launch.background = None;
+        launch.isolated = true;
+        assert_eq!(voice_chat_apps(&config, &launch), None);
+        launch.isolated = false;
+        for mode in ["game", "display"] {
+            config
+                .values
+                .insert("audio_capture_mode".into(), mode.into());
+            assert_eq!(voice_chat_apps(&config, &launch), None);
+        }
     }
 
     #[test]

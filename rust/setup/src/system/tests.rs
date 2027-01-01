@@ -94,6 +94,13 @@ fn an_entry_removed_during_the_tree_check_is_told_from_other_errors() -> Result<
     Ok(())
 }
 #[test]
+fn an_old_or_missing_host_is_never_started_for_audio_recovery() {
+    assert!(require_matching_host(None).is_err());
+    assert!(require_matching_host(Some("8.3.1")).is_err());
+    assert!(require_matching_host(Some(env!("CARGO_PKG_VERSION"))).is_ok());
+}
+
+#[test]
 fn setup_loads_no_dll_planted_beside_it() -> Result<()> {
     // setup.exe runs elevated from Downloads: a DLL it imports that is not
     // a KnownDLL would be loaded from beside it first. These are the

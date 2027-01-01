@@ -82,13 +82,77 @@ pub(super) fn matches(issued: Option<&Issued>, answer: Option<&LocalApproval>) -
 pub struct ApprovalRequest {
     question: String,
     body: String,
+    persistent: bool,
     ticket: Weak<Answer>,
     reservation: Weak<()>,
+}
+
+#[test]
+fn desktop_permission_requires_a_live_local_choice_and_safe_label() {
+    use std::sync::atomic::AtomicBool;
+    let never = |_| panic!("a stream or an unsafe label cannot prompt");
+    assert!(!confirm_desktop("Tablet", || false, never));
+    assert!(!confirm_desktop("Bad\nName", || true, never));
+    assert!(!confirm_desktop("Tablet", || true, |_| false));
+    let idle = Arc::new(AtomicBool::new(true));
+    let watch = idle.clone();
+    assert!(!confirm_desktop(
+        "Tablet",
+        move || watch.load(Ordering::Acquire),
+        |prompt| {
+            prompt.allow_once();
+            idle.store(false, Ordering::Release);
+            true
+        }
+    ));
+    assert!(confirm_desktop(
+        "Tablet",
+        || true,
+        |prompt| {
+            assert!(prompt.persistent());
+            assert!(prompt.body().contains("Tablet"));
+            assert!(prompt.body().contains("any program"));
+            prompt.allow_once();
+            true
+        }
+    ));
 }
 
 /// A distinct, single-use physical-console decision. It cannot satisfy a
 /// paired-device admission or be converted to a coordinator approval.
 pub fn confirm_browser(
+    available: impl Fn() -> bool + Send + Sync + 'static,
+    show: impl FnOnce(ApprovalRequest) -> bool,
+) -> bool {
+    confirm("Allow this browser to control Work once?",
+        "A browser with the current Work invitation is asking to take control of your private applications. Allow only if you just requested this.".into(),
+        false, available, show)
+}
+
+/// A browser with the console open cannot approve a persistent device permission.
+pub fn confirm_desktop(
+    name: &str,
+    available: impl Fn() -> bool + Send + Sync + 'static,
+    show: impl FnOnce(ApprovalRequest) -> bool,
+) -> bool {
+    if !text::safe_label(name) {
+        return false;
+    }
+    confirm(
+        "Save control of the whole Work desktop?",
+        format!(
+            "Paired device\n{name}\n\nThis device can start any program under your Windows account. This permission stays until you remove it in Work. Save only if you just asked for this change."
+        ),
+        true,
+        available,
+        show,
+    )
+}
+
+fn confirm(
+    question: &str,
+    body: String,
+    persistent: bool,
     available: impl Fn() -> bool + Send + Sync + 'static,
     show: impl FnOnce(ApprovalRequest) -> bool,
 ) -> bool {
@@ -98,10 +162,12 @@ pub fn confirm_browser(
         until: Instant::now() + std::time::Duration::from_secs(20),
         available: Box::new(available),
     });
-    let request=ApprovalRequest{
-        question:"Allow this browser to control Work once?".into(),
-        body:"A browser with the current Work invitation is asking to take control of your private applications. Allow only if you just requested this.".into(),
-        ticket:Arc::downgrade(&ticket),reservation:Arc::downgrade(&open),
+    let request = ApprovalRequest {
+        question: question.into(),
+        body,
+        persistent,
+        ticket: Arc::downgrade(&ticket),
+        reservation: Arc::downgrade(&open),
     };
     if !ticket.current() || !show(request) {
         return false;
@@ -113,6 +179,10 @@ pub fn confirm_browser(
 }
 
 impl ApprovalRequest {
+    pub fn persistent(&self) -> bool {
+        self.persistent
+    }
+
     pub fn question(&self) -> &str {
         &self.question
     }
@@ -274,6 +344,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
         let request = ApprovalRequest {
             question,
             body,
+            persistent: false,
             ticket: issued.ticket.clone(),
             reservation: Arc::downgrade(&issued.open),
         };

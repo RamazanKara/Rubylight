@@ -107,6 +107,7 @@ struct Binding {
     endpoint: Box<dyn Endpoint>,
     application: Option<u64>,
     pen_active: bool,
+    whole_desktop: bool,
 }
 
 // Exactly three handles per binding. None may outlive the authority of the
@@ -464,7 +465,8 @@ impl<S: WindowSource> Feed<S> {
         let (channel, invite) = issue(id)?;
         let source = self.source.as_mut().ok_or(Error::Stale)?;
         let application = source.application_id();
-        let result = source.open_input().and_then(|endpoint| {
+        let whole_desktop = host.whole_desktop_input(&receiver.attachment);
+        let result = source.open_input_for(whole_desktop).and_then(|endpoint| {
             source.recheck()?;
             Ok(endpoint)
         });
@@ -476,6 +478,7 @@ impl<S: WindowSource> Feed<S> {
         self.after_input(host, receiver, isolated)?;
         let Some(endpoint) = endpoint else {
             // The program is busy, or its window can't take input. The picture goes on.
+            host.note_desktop_refusal(&receiver.attachment);
             tracing::info!("a window of Work takes no keyboard right now");
             return Err(Error::Unavailable);
         };
@@ -487,6 +490,7 @@ impl<S: WindowSource> Feed<S> {
                 endpoint,
                 application,
                 pen_active: false,
+                whole_desktop,
             })),
             release_failed: AtomicBool::new(false),
         });
@@ -567,7 +571,20 @@ impl<S: WindowSource> Feed<S> {
                 .map_err(|_| ProviderError::Unavailable)
                 .and_then(|mut guard| {
                     let bound = guard.as_mut().ok_or(ProviderError::Unavailable)?;
+                    if bound.whole_desktop && !host.whole_desktop_input(&receiver.attachment) {
+                        return Ok(false);
+                    }
                     let sent = bound.endpoint.deliver(event)?;
+                    if !bound.whole_desktop
+                        && matches!(event, Event::Button { down: true, .. })
+                        && (!sent
+                            || bound
+                                .endpoint
+                                .stopped_by()
+                                .is_some_and(InputStop::is_beside))
+                    {
+                        host.note_desktop_refusal(&receiver.attachment);
+                    }
                     if sent && let Event::Pen { buttons, flags, .. } = event {
                         bound.pen_active = pen_is_active(buttons, flags);
                     }

@@ -1327,6 +1327,17 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
             // A listener alone cannot establish that a connected physical
             // key is isolated. Keep discovery off pending that hardware gate.
             status.capabilities = self.resources.services.capabilities();
+            #[cfg(windows)]
+            {
+                status.capabilities.desktop_press_refused = facts.caller_is_controller
+                    && book.visits.iter().any(|v| {
+                        !v.fenced
+                            && v.member.device == c.uuid
+                            && v.member.path == path
+                            && v.client.cert == c.cert
+                            && live.desktop_press_refused(&v.member)
+                    });
+            }
             status.disconnected = book.disconnected(c, &facts);
             return Ok(json!(status));
         }

@@ -51,3 +51,44 @@ pub fn prompt<P: WorkstationProvider>(
     }
     Ok(Some(pending))
 }
+
+/// Called before either console writer takes its management or pairing lock.
+/// An ordinary stream starting even briefly invalidates this exact question.
+/// The writer still checks the same journal revision and certificate-derived ID.
+#[cfg(windows)]
+pub fn confirm_desktop(host: &Shared, revision: u64, id: &str) -> bool {
+    let Some(snapshot) = host
+        .paired
+        .read()
+        .ok()
+        .and_then(|paired| host.work_access.snapshot(&paired.clients).ok())
+    else {
+        return false;
+    };
+    let Some(device) = snapshot.devices.iter().find(|d| d.enabled && d.id == id) else {
+        return false;
+    };
+    if revision != snapshot.revision {
+        return false;
+    }
+    let Some(idle) = host
+        .sessions
+        .try_lock()
+        .ok()
+        .and_then(|mut s| s.watch_idle())
+    else {
+        return false;
+    };
+    let host = host.clone();
+    butterpollo_session::workstation::provider::approval::confirm_desktop(
+        &device.name,
+        move || {
+            idle.current()
+                && local_only(&host)
+                && !host.sessions.is_poisoned()
+                && !host.stop.load(Ordering::Acquire)
+                && !host.restart.load(Ordering::Acquire)
+        },
+        |request| butterpollo_win_io::workstation::approval::show(request).is_ok(),
+    )
+}

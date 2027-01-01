@@ -657,7 +657,7 @@
       </section>
 
       <section class="step" aria-labelledby="{uid}-step-2">
-        {@render stepHead(2, 'Approved applications', linuxHost ? 'Choose native Linux executables by absolute path. Leave out commands and arguments.' : `Only these Windows programs (.exe) can start in the private desktop, up to ${MAX_WORKSTATION_APPLICATIONS}.`, draft.applications.length > 0 && !applicationsBanner, draft.applications.length ? `${draft.applications.length} of ${MAX_WORKSTATION_APPLICATIONS}` : '')}
+        {@render stepHead(2, 'Approved applications', linuxHost ? 'Choose native Linux executables by absolute path. Leave out commands and arguments.' : `Choose up to ${MAX_WORKSTATION_APPLICATIONS} Windows programs (.exe) for Apps. Devices allowed to control the whole desktop can start other programs there.`, draft.applications.length > 0 && !applicationsBanner, draft.applications.length ? `${draft.applications.length} of ${MAX_WORKSTATION_APPLICATIONS}` : '')}
         <div class="step-body">
           {#if applicationsBanner}
             <Banner tone="warn" live title="Approved applications required">{applicationsBanner}</Banner>

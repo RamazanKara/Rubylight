@@ -162,6 +162,17 @@ pub trait WindowSource {
     fn open_input(&mut self) -> Result<Option<Box<dyn input::Endpoint>>, ProviderError> {
         Ok(None)
     }
+    /// Chosen by the host at input binding, never by the client. A window
+    /// source cannot be widened into a desktop by a stale selection.
+    fn open_input_for(
+        &mut self,
+        whole_desktop: bool,
+    ) -> Result<Option<Box<dyn input::Endpoint>>, ProviderError> {
+        if whole_desktop {
+            return Ok(None);
+        }
+        self.open_input()
+    }
     /// Maximum amount a presentation timestamp can lead the captured pixels.
     /// Apply this uncertainty only at subscription, never to the media clock.
     fn capture_lead(&self) -> Duration {

@@ -56,7 +56,13 @@ test('Work presets are exact local grants, with Custom for internet or unattende
   assert.equal(full.require_approval, true);
   assert.equal(requiresGrantConfirmation(diffGrants(control, full)), true);
   assert.equal(grantAllowedForDevice(false, control, full), false);
-  for (const key of CONTROL_DEPENDENT_KEYS) assert.equal(full[key], true);
+  for (const key of CONTROL_DEPENDENT_KEYS) assert.equal(full[key], key !== 'whole_desktop');
+  assert.equal(full.whole_desktop, false);
+  assert.equal(control.whole_desktop, false);
+  const extended = setGrantField(control, 'whole_desktop', true);
+  assert.equal(extended.whole_desktop, true);
+  assert.equal(requiresGrantConfirmation(diffGrants(control, extended)), true);
+  assert.equal(setGrantField(extended, 'control', false).whole_desktop, false);
   const limited = presetGrant('full', key => !['usb', 'microphone', 'require_approval'].includes(key));
   assert.equal(presetGrant('view', () => false, true).require_approval, true);
   assert.equal(limited.usb, false);
@@ -66,13 +72,16 @@ test('Work presets are exact local grants, with Custom for internet or unattende
     device: { id: 'one', name: 'Desk', enabled: true, grant: control }, draft: control, open: true,
   } }).body;
   assert.equal((html.match(/type="radio"/g) ?? []).length, 4);
-  assert.doesNotMatch(html, /role="switch"|Integrated terminal|Allow over the internet/);
+  assert.match(html, /Control the whole desktop/);
+  assert.match(html, /start any program/);
+  assert.doesNotMatch(html, /Integrated terminal|Allow over the internet/);
 });
 
-test('grant schema includes all 17 required boolean fields', () => {
+test('grant schema includes all 18 required boolean fields', () => {
   assert.deepEqual([...GRANT_KEYS], [
     'view',
     'control',
+    'whole_desktop',
     'wan',
     'terminal',
     'clipboard_read',
@@ -89,7 +98,7 @@ test('grant schema includes all 17 required boolean fields', () => {
     'notifications',
     'require_approval',
   ]);
-  assert.equal(Object.keys(EMPTY_GRANT).length, 17);
+  assert.equal(Object.keys(EMPTY_GRANT).length, 18);
   for (const key of GRANT_KEYS) {
     assert.equal(EMPTY_GRANT[key], false);
   }
@@ -338,7 +347,7 @@ test('workstations API sends authenticated JSON payloads, accepts access-only PO
   assert.equal(grantReq.headers['X-CSRF-Token'], 'csrf-1');
   assert.equal(grantReq.headers['Content-Type'], 'application/json');
   assert.equal(grantReq.body.expected_revision, 4);
-  assert.equal(Object.keys(grantReq.body.grant).length, 17);
+  assert.equal(Object.keys(grantReq.body.grant).length, 18);
 
   const profiled = await client.saveProfile(5, 'protect_local_gaming');
   assert.equal(profiled.revision, 6);

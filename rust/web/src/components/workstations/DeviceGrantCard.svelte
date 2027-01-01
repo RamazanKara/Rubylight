@@ -69,6 +69,7 @@
   const allowed = $derived(grantAllowedForDevice(device.enabled, saved, currentDraft) && diff.added.every(available));
   // Keep old grants visible for revocation even when the current host can't offer them.
   function available(key: GrantKey): boolean {
+    if (key === 'whole_desktop') return !linuxHost;
     if (!linuxHost) return true;
     if (key === 'playback' || key === 'microphone' || key === 'terminal') return provisionable?.[key] === true;
     if (key === 'require_approval') return provisionable?.local_approval === true;
@@ -76,7 +77,7 @@
   }
   let custom = $state(false);
   const choices = $derived(ACCESS_PRESETS.map(option => ({ ...option, grant: presetGrant(option.id, available, saved.require_approval) })));
-  const selected = $derived(custom ? 'custom' : choices.find(option => grantsEqual(option.grant, currentDraft))?.id ??
+  const selected = $derived(custom ? 'custom' : choices.find(option => grantsEqual(option.grant, { ...currentDraft, whole_desktop: false }))?.id ??
     (currentDraft.view ? 'custom' : null));
 
   /** The saved access in words; the ones that let a device in from outside or unasked stand out. */
@@ -85,6 +86,7 @@
       !device.enabled && { text: 'Disabled', risk: true },
       { text: choices.find(option => grantsEqual(option.grant, saved))?.label ??
         (savedLevel === 'control' ? 'Control' : savedLevel === 'view' ? 'View' : 'No access') },
+      saved.whole_desktop && { text: 'Whole desktop', risk: true },
       saved.wan && { text: 'Internet', risk: true },
       saved.require_approval
         ? { text: 'Approval required' }
@@ -226,13 +228,16 @@
             </label>
           </div>
           {#if selected === 'full'}
-            <p class="trust-note">Allow all supported local permissions, including access to files and connected devices.</p>
+            <p class="trust-note">{linuxHost ? 'Allow all supported local permissions, including access to files and connected devices.' : 'Allow access to files and connected devices. Control of the whole Windows desktop needs a separate choice.'}</p>
           {:else if selected === 'control'}
-            <p class="trust-note">Use the keyboard and mouse on the private desktop.</p>
+            <p class="trust-note">{linuxHost ? 'Use the keyboard and mouse on the private desktop.' : 'Use the keyboard and mouse in approved apps.'}</p>
           {:else if selected === 'view'}
             <p class="trust-note">See the private desktop without controlling it.</p>
           {/if}
         </fieldset>
+        {#if currentDraft.control && (!linuxHost || currentDraft.whole_desktop)}
+          {@render fields(['whole_desktop'])}
+        {/if}
         {#if selected === 'custom'}
           {#each GRANT_GROUPS as group (group.id)}
             {@const keys = group.keys.filter(key => available(key) || saved[key] || currentDraft[key])}

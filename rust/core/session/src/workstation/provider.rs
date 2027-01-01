@@ -319,6 +319,9 @@ pub struct Coordinator<P: WorkstationProvider> {
     last_sequence: u64,
     pending_cleanup: Option<PendingCleanup>,
     start_access: Option<(super::AttachmentId, ControllerAccess)>,
+    // Browser takeover uses the issuer's grant, never its right to control the shell.
+    browser_owner: Option<super::AttachmentId>,
+    desktop_press_refused: Option<super::AttachmentId>,
     controller: Option<(super::AttachmentId, std::sync::Weak<()>)>,
     // Bounded full-verification fence for the Work playback fast path. Every
     // mutation that can revoke, detach, stop media or lose isolation
@@ -468,6 +471,39 @@ impl<P: WorkstationProvider> Coordinator<P> {
         (*id == publisher.id && access.current()).then(|| access.device_key())
     }
 
+    /// Only the controller admitted with this exact live device grant. A desktop
+    /// image or a browser invitation alone conveys no right to control the shell.
+    pub(super) fn whole_desktop_input(&self, owner: &Attachment) -> bool {
+        self.desktop_presentation_verified
+            && self.presentation_target() == Some(super::PresentationTarget::Desktop)
+            && owner.role == Role::Control
+            && self.browser_owner != Some(owner.id)
+            && self.start_access.as_ref().is_some_and(|(id, access)| {
+                *id == owner.id && access.grant.whole_desktop && access.current()
+            })
+            && self
+                .workstation()
+                .is_some_and(|ws| ws.validate_attachment(owner).is_ok())
+    }
+
+    pub(super) fn note_desktop_refusal(&mut self, owner: &Attachment) {
+        if self.presentation_target() == Some(super::PresentationTarget::Desktop)
+            && !self.whole_desktop_input(owner)
+        {
+            self.desktop_press_refused = Some(owner.id);
+        }
+    }
+
+    /// The notice belongs only to the same active visit, even after a handoff.
+    pub fn desktop_press_refused(&self, owner: &Attachment) -> bool {
+        self.desktop_press_refused == Some(owner.id)
+            && self.presentation_target() == Some(super::PresentationTarget::Desktop)
+            && self.controller_key(owner).is_some()
+            && self
+                .workstation()
+                .is_some_and(|ws| ws.validate_attachment(owner).is_ok())
+    }
+
     /// The window ends with the grant this controller came in with, and has its profile.
     fn follow_grant<S: WindowSource>(&self, publisher: &Attachment, feed: &mut Feed<S>) {
         if let Some((id, access)) = &self.start_access
@@ -502,6 +538,8 @@ impl<P: WorkstationProvider> Coordinator<P> {
             last_sequence: 0,
             pending_cleanup: None,
             start_access: None,
+            browser_owner: None,
+            desktop_press_refused: None,
             controller: None,
             playback_gate: butterpollo_media_policy::workstation::playback::PlaybackGate::new(
                 std::time::Instant::now(),
@@ -598,6 +636,9 @@ impl<P: WorkstationProvider> Coordinator<P> {
             .switch_presentation(controller, target, viewer_decision)
             .map_err(CoordinatorError::Policy)?;
         self.sync_phase_from_policy();
+        if prior_target != Some(target) {
+            self.desktop_press_refused = None;
+        }
         // Cancel any in-progress viewer approval started under the previous presentation
         // only on an actual transition into Desktop (never on a Desktop -> Desktop no-op).
         if prior_target != Some(super::PresentationTarget::Desktop)
@@ -689,6 +730,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
             self.revoke(&device_id)?;
             return Err(CoordinatorError::NotAuthenticated);
         }
+        self.browser_owner = Some(live.attachment.id);
         self.start_access = Some((live.attachment.id, access));
         Ok(live)
     }
@@ -1415,6 +1457,9 @@ impl<P: WorkstationProvider> Coordinator<P> {
                     }
                 }
             };
+            if matches!(pending.admission, Admission::Resume { browser: true, .. }) {
+                self.browser_owner = Some(live.attachment.id);
+            }
             self.start_access = Some((live.attachment.id, expected));
             return Ok(live);
         }
@@ -3045,6 +3090,79 @@ mod tests {
         assert!(!current());
         assert!(device.access().current());
         assert!(!current());
+    }
+
+    #[test]
+    fn desktop_permission_notice_is_scoped_to_the_current_controller_and_view() {
+        use crate::workstation::PresentationTarget;
+        let device = Paired::new(false);
+        let mut host = Coordinator::new(FakeProvider::new());
+        let pending = device.reserve(&mut host);
+        let owner = host
+            .complete_paired_start(pending, None, || {
+                Some((signed_in("laptop"), device.access()))
+            })
+            .unwrap()
+            .attachment;
+        host.set_desktop_presentation_verified(true);
+        host.switch_presentation(&owner, PresentationTarget::Desktop, None)
+            .unwrap();
+        assert!(!host.whole_desktop_input(&owner));
+        assert!(!host.desktop_press_refused(&owner));
+        host.note_desktop_refusal(&owner);
+        assert!(host.desktop_press_refused(&owner));
+        host.switch_presentation(&owner, PresentationTarget::Apps, None)
+            .unwrap();
+        host.switch_presentation(&owner, PresentationTarget::Desktop, None)
+            .unwrap();
+        assert!(!host.desktop_press_refused(&owner));
+    }
+
+    #[test]
+    fn whole_desktop_needs_the_live_paired_controller_and_desktop_presentation() {
+        use crate::workstation::{PresentationTarget, access::Update};
+        let device = Paired::new(false);
+        let clients = std::slice::from_ref(&device.client);
+        let snapshot = device.access.snapshot(clients).unwrap();
+        let mut grant = snapshot.devices[0].grant;
+        grant.whole_desktop = true;
+        device
+            .access
+            .update(
+                clients,
+                Update::Grant {
+                    expected_revision: snapshot.revision,
+                    id: snapshot.devices[0].id.clone(),
+                    grant,
+                },
+            )
+            .unwrap();
+        let mut host = Coordinator::new(FakeProvider::new());
+        let pending = device.reserve(&mut host);
+        let owner = host
+            .complete_paired_start(pending, None, || {
+                Some((signed_in("laptop"), device.access()))
+            })
+            .unwrap()
+            .attachment;
+        assert!(!host.whole_desktop_input(&owner));
+        host.set_desktop_presentation_verified(true);
+        host.switch_presentation(&owner, PresentationTarget::Desktop, None)
+            .unwrap();
+        assert!(host.whole_desktop_input(&owner));
+        host.note_desktop_refusal(&owner);
+        assert!(!host.desktop_press_refused(&owner));
+        host.browser_owner = Some(owner.id);
+        assert!(!host.whole_desktop_input(&owner));
+        host.browser_owner = None;
+        let mut viewer = owner.clone();
+        viewer.role = Role::Viewer;
+        assert!(!host.whole_desktop_input(&viewer));
+        let queued = host.queue(&owner, ActionKind::Input).unwrap();
+        device.save(false);
+        assert!(!host.whole_desktop_input(&owner));
+        assert!(host.dispatch(queued).is_err());
+        assert!(host.provider().applied.last().unwrap().1.release_input);
     }
 
     #[test]

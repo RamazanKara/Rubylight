@@ -265,7 +265,10 @@ fn game_audio_cannot_choose_an_endpoint_or_precede_a_picture() {
 #[test]
 fn input_cannot_target_another_window_or_precede_a_picture() {
     for request in [
-        Request::OpenInput { image: 2 },
+        Request::OpenInput {
+            image: 2,
+            whole_desktop: false,
+        },
         Request::SendInput {
             stream: 1,
             image: 2,

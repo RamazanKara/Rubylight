@@ -133,7 +133,8 @@ impl Dialog {
         // SAFETY: The template has a static control with id TEXT. The
         // NUL-terminated buffer stays alive throughout the synchronous call.
         unsafe {
-            SetDlgItemTextW(hwnd, TEXT, PCWSTR(wide.as_ptr())).is_ok()
+            (!self.request.persistent() || SetDlgItemTextW(hwnd, ALLOW, w!("Save")).is_ok())
+                && SetDlgItemTextW(hwnd, TEXT, PCWSTR(wide.as_ptr())).is_ok()
                 && GetDlgItem(Some(hwnd), TEXT)
                     .is_ok_and(|control| text_fits(control, &mut wide[..len]))
         }

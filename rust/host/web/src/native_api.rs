@@ -487,6 +487,9 @@ async fn capabilities(State(h): State<Shared>, Extension(c): Extension<Connectio
         }
         if control {
             caps.features.push(feature::WORKSTATION_CONTROL.to_owned());
+            #[cfg(windows)]
+            caps.features
+                .push(feature::WORKSTATION_DESKTOP_INPUT.to_owned());
         }
     }
     Ok(json(StatusCode::OK, &caps))

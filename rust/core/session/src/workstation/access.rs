@@ -96,6 +96,9 @@ impl From<Profile> for butterpollo_media_policy::workstation::Profile {
 pub struct Grant {
     pub view: bool,
     pub control: bool,
+    /// Separate PC consent to send input to the child desktop, including its shell.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole_desktop: bool,
     pub wan: bool,
     pub terminal: bool,
     pub clipboard_read: bool,
@@ -120,6 +123,7 @@ impl Grant {
         Self {
             view: true,
             control: false,
+            whole_desktop: false,
             wan: false,
             terminal: false,
             clipboard_read: false,
@@ -139,7 +143,8 @@ impl Grant {
     }
 
     fn has_dependencies_met(&self) -> bool {
-        let requires_control = self.terminal
+        let requires_control = self.whole_desktop
+            || self.terminal
             || self.clipboard_read
             || self.clipboard_write
             || self.files_read
@@ -1191,6 +1196,29 @@ mod tests {
     }
 
     #[test]
+    fn whole_desktop_is_an_explicit_controller_only_grant() {
+        let control = Grant {
+            control: true,
+            terminal: true,
+            ..Grant::view_only()
+        };
+        let mut saved = serde_json::to_value(control).unwrap();
+        saved.as_object_mut().unwrap().remove("whole_desktop");
+        assert!(
+            !serde_json::from_value::<Grant>(saved)
+                .unwrap()
+                .whole_desktop
+        );
+        let mut grant = Grant {
+            whole_desktop: true,
+            ..Grant::view_only()
+        };
+        assert!(!grant.has_dependencies_met());
+        grant.control = true;
+        assert!(grant.has_dependencies_met());
+    }
+
+    #[test]
     fn grant_profile_cas_persist_and_revoke_all() {
         let dir = tempfile::tempdir().unwrap();
         let store = AccessStore::new(dir.path());
@@ -1356,6 +1384,7 @@ mod tests {
         }
 
         let full = Grant {
+            whole_desktop: true,
             view: true,
             control: true,
             wan: true,
@@ -2050,6 +2079,7 @@ mod tests {
         assert!(viewer.0.same_grant(&labeled.0));
 
         let full = Grant {
+            whole_desktop: true,
             view: true,
             control: true,
             wan: true,

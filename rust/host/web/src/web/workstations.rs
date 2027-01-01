@@ -980,6 +980,17 @@ pub(super) async fn store_apps(method: Method) -> Response {
     }
 }
 
+/// A console login alone is insufficient, including one on loopback in a stream.
+fn desktop_consent(host: &Shared, revision: u64, id: &str) -> bool {
+    #[cfg(windows)]
+    return butterpollo_stream::workstation::approval::confirm_desktop(host, revision, id);
+    #[cfg(not(windows))]
+    {
+        let _ = (host, revision, id);
+        false
+    }
+}
+
 pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Response {
     if cfg!(target_os = "macos") {
         if method != Method::GET || !body.is_empty() {
@@ -1148,6 +1159,16 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
         let ending = runtime.clone();
         let status = matches!(op, Management::Status);
         let result = tokio::task::spawn_blocking(move || {
+            if let Management::Grant {
+                expected_revision,
+                id,
+                grant,
+            } = &op
+                && grant.whole_desktop
+                && (!grant.control || !desktop_consent(&h, *expected_revision, id))
+            {
+                return Err(rubylight_native_api::error::ErrorCode::PermissionRequired);
+            }
             let mut value = runtime.management(&h, op)?;
             if status {
                 let (discovery, checks) = discover(&h);
@@ -1234,6 +1255,16 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
             attach_agent_hud(&h, &mut value);
             return Ok(value);
         };
+        if let Update::Grant {
+            expected_revision,
+            id,
+            grant,
+        } = &request
+            && grant.whole_desktop
+            && (!grant.control || !desktop_consent(&h, *expected_revision, id))
+        {
+            return Err(AccessError::Invalid);
+        }
         // Keep the pairing list stable through the compare-and-swap. Never
         // hold the pairing lock during provider teardown.
         let paired = h.paired.read().map_err(|_| AccessError::Unavailable)?;

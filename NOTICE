@@ -34,6 +34,20 @@ Nightjar's client/protocol/{gamestream/src/launch.rs,policy/src/http/capabilitie
 The HTTP launch code is based on Moonlight Android (Cameron Gutman and
 contributors, https://github.com/moonlight-stream/moonlight-android, GPL-3.0).
 
+2027-01-01 — Nightjar added a GitHub-build-only Bluetooth HID rumble fallback for Android 12+
+kernels without Bluetooth force-feedback drivers in
+client/app/src/main/java/com/limelight/binding/input/haptics/{BluetoothHidRumbleCompanion,BluetoothHidRumbleReports}.java
+and client/app/src/{github,store}/java/com/limelight/binding/input/haptics/BluetoothHidMethodLookup.java.
+The BluetoothHidHost proxy discovery and four-form sendData/setReport dispatch follow Moonlight V+
+(https://github.com/qiin2333/moonlight-vplus, AndroidBluetoothHidHostTransport.kt, qiin2333 and
+contributors, GPL-3.0) and Starwire (https://github.com/SicarioGaming/Starwire,
+BluetoothHidHostLink.java and SendForm.java, SicarioGaming and contributors, GPL-3.0). Hidden
+BluetoothHidHost method lookup in GitHub builds uses LSPosed AndroidHiddenApiBypass 6.2
+(https://github.com/LSPosed/AndroidHiddenApiBypass, Apache-2.0, omitted from Google Play store
+builds). DualShock 4 (0x11) and DualSense (0x31) Bluetooth output report layouts and 0xA2 CRC-32
+follow Linux drivers/hid/hid-playstation.c (GPL-2.0) and SDL src/joystick/hidapi/SDL_hidapi_ps{4,5}.c
+(zlib).
+
 2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
 Butterpollo) split Nightjar's client into three crates under client/protocol. The historical
 paths below refer to the same ports. Their licenses and acknowledgements apply in full.

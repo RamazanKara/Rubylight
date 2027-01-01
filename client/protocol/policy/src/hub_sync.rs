@@ -188,6 +188,8 @@ pub struct ProfileConflict {
     reason = "keeps Merged(ProfileWrite) unboxed beside boxed ProfileConflict"
 )]
 pub enum MergeOutcome {
+    /// The PC already has every local edit, including after a lost reply.
+    Applied,
     Merged(ProfileWrite),
     Conflict(Box<ProfileConflict>),
 }
@@ -352,11 +354,34 @@ impl SyncEngine {
         self.outbox = compact_outbox(std::mem::take(&mut self.outbox));
     }
 
-    /// A pending receipt consumes the write. Fetch the actual revision on the next pass.
-    pub fn on_change_accepted(&mut self, id: &str) {
-        self.outbox.retain(|op| op.id() != id);
-        self.snapshot_etag = None;
-        self.apply_snapshot_304();
+    /// Reconcile the front of the queue against the snapshot fetched before replay.
+    /// A lost acknowledgment need not cause another write or a merge prompt.
+    pub fn confirm_saved_head(&mut self) -> bool {
+        let (Some(op), Some(snapshot)) = (self.outbox.first(), self.snapshot.as_ref()) else {
+            return false;
+        };
+        let remote = snapshot.profiles.iter().find(|p| p.id == op.id());
+        let done = match (op, remote) {
+            (
+                OutboxOp::Put {
+                    write,
+                    base_revision,
+                    base,
+                    ..
+                },
+                Some(saved),
+            ) => {
+                saved.revision > *base_revision
+                    && merge_three_way(base.as_ref(), write, saved) == MergeOutcome::Applied
+            }
+            (OutboxOp::Delete { .. }, None) => true,
+            _ => false,
+        };
+        if done {
+            self.outbox.remove(0);
+            self.apply_snapshot_304();
+        }
+        done
     }
 
     /// Pops the next queued op once the server acknowledges it.
@@ -403,7 +428,8 @@ impl SyncEngine {
     }
 
     /// Reconciles a `409 RevisionConflict` against the freshly fetched `remote` profile.
-    /// Returns `Some(retry_op)` if changes auto-merged cleanly, or `None` if user decision needed.
+    /// Returns a retry only for unapplied, compatible edits. Otherwise check `conflict`
+    /// to distinguish an acknowledged edit from one needing a decision.
     pub fn reconcile_conflict(
         &mut self,
         id: &str,
@@ -421,6 +447,10 @@ impl SyncEngine {
                 },
                 Some(remote_prof),
             ) => match merge_three_way(base.as_ref(), &write, remote_prof) {
+                MergeOutcome::Applied => {
+                    self.on_put_succeeded(remote_prof.clone());
+                    None
+                }
                 MergeOutcome::Merged(merged) => {
                     let next = OutboxOp::Put {
                         id: id.to_string(),

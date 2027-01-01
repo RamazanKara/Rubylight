@@ -283,3 +283,84 @@ fn host_native_views_round_trip_through_nightjars_host_client() {
     let seen = host.seen.lock().unwrap();
     assert!(serde_json::from_slice::<host_api::radeon::SettingsWrite>(&seen[3].body).is_ok());
 }
+
+#[test]
+fn hub_replay_recognizes_the_hosts_stored_name_and_owner() {
+    use butterpollo_session::hub_sync::HubState;
+    use host_api::hub::{
+        HubSnapshot,
+        ProfileScope::{Device, Shared},
+        ProfileWrite,
+    };
+    use nightjar_policy::hub_sync::{MergeOutcome, SyncEngine, merge_three_way};
+
+    for (from, scope, owner) in [
+        (None, Device, None),
+        (None, Device, Some("")),
+        (None, Device, Some("phone#screen2")),
+        (None, Shared, Some("")),
+        (Some(Device), Shared, None),
+        (Some(Device), Shared, Some("shared")),
+        (Some(Device), Shared, Some("pad#screen2")),
+        (Some(Device), Device, Some("")),
+        (Some(Shared), Device, None),
+    ] {
+        let mut pc = HubState::default();
+        let base = from.map(|scope| {
+            pc.put_profile(
+                "couch",
+                "phone",
+                true,
+                0,
+                ProfileWrite {
+                    scope,
+                    name: "Old".into(),
+                    ..Default::default()
+                },
+                1,
+            )
+            .unwrap()
+            .profile
+        });
+        let write = ProfileWrite {
+            name: "  Couch  ".into(),
+            scope,
+            owner_device_uuid: owner.map(str::to_owned),
+            ..Default::default()
+        };
+        let mut engine = SyncEngine::default();
+        engine.apply_snapshot_200(
+            HubSnapshot {
+                profiles: base.clone().into_iter().collect(),
+                ..Default::default()
+            },
+            None,
+        );
+        engine.queue_put("couch".into(), write.clone(), 2);
+        let saved = pc
+            .put_profile(
+                "couch",
+                "phone",
+                true,
+                base.as_ref().map_or(0, |p| p.revision),
+                write.clone(),
+                2,
+            )
+            .unwrap()
+            .profile;
+        assert_eq!(
+            merge_three_way(base.as_ref(), &write, &saved),
+            MergeOutcome::Applied,
+            "{from:?} to {scope:?} with owner {owner:?}"
+        );
+        engine.apply_snapshot_200(
+            HubSnapshot {
+                profiles: vec![saved],
+                ..Default::default()
+            },
+            None,
+        );
+        assert!(engine.confirm_saved_head());
+        assert!(engine.conflict.is_none() && engine.outbox.is_empty());
+    }
+}

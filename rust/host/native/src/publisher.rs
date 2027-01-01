@@ -9,7 +9,8 @@ use axum::{
     body::{Body, HttpBody},
     http::Request,
 };
-use butterpollo_stream::tls::ConnectionEnd;
+use butterpollo_session::state::Client;
+use butterpollo_stream::{invites, tls::ConnectionEnd};
 use butterpollo_web::native_api::DisplayInventory;
 use rubylight_native::{
     push::path,
@@ -50,6 +51,8 @@ pub(super) struct Generation {
 pub(super) struct Publisher {
     cache: Mutex<HashMap<Key, Entry>>,
     updates: watch::Sender<Generation>,
+    #[cfg(test)]
+    pub pairing_rebuilds: std::sync::atomic::AtomicUsize,
 }
 
 impl Default for Publisher {
@@ -57,6 +60,8 @@ impl Default for Publisher {
         Self {
             cache: Mutex::default(),
             updates: watch::channel(Generation::default()).0,
+            #[cfg(test)]
+            pairing_rebuilds: Default::default(),
         }
     }
 }
@@ -163,10 +168,38 @@ impl Publisher {
     }
 }
 
+/// Compare the live records once for the whole host. A permission change or an
+/// invite expiring matters even when the certificate itself stayed the same.
+#[derive(Default)]
+struct Pairings {
+    clients: Vec<Client>,
+    keys: HashSet<Hash>,
+}
+
+impl Pairings {
+    fn update(&mut self, clients: &[Client]) -> bool {
+        let live = clients
+            .iter()
+            .filter(|c| c.enabled && c.perm != 0 && !invites::invited_expired(c));
+        if live.clone().eq(&self.clients) {
+            return false;
+        }
+        self.clients = live.cloned().collect();
+        self.keys = self
+            .clients
+            .iter()
+            .filter_map(|c| c.der().ok().map(|der| Sha256::digest(der).into()))
+            .collect();
+        true
+    }
+}
+
 /// One cheap host-wide read of the notification counters. The safety refresh
 /// covers missed Windows messages, including hosts with no tray window.
 pub(super) async fn maintain(service: Arc<Service>) {
     let mut previous = service.h.page_revisions();
+    let mut config = service.h.config_snapshot();
+    let mut pairings = Pairings::default();
     let mut safety = Instant::now();
     let mut prune = Instant::now();
     // Coalesce bursts into at most four publications per resource per second.
@@ -176,33 +209,40 @@ pub(super) async fn maintain(service: Arc<Service>) {
         tick.tick().await;
         let now = service.h.page_revisions();
         let due = safety.elapsed() >= Duration::from_secs(30);
-        if due || previous != now {
+        let cached = !service.publisher.cache.lock().unwrap().is_empty();
+        let history = !service.operations.is_empty();
+        let pairing_changed =
+            (cached || history) && pairings.update(&service.h.paired.read().unwrap().clients);
+        #[cfg(test)]
+        if pairing_changed {
+            service
+                .publisher
+                .pairing_rebuilds
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        let settings_changed = cached && config.values != service.h.config.read().unwrap().values;
+        if settings_changed {
+            config = service.h.config_snapshot();
+        }
+        if due || previous != now || pairing_changed || settings_changed {
             service.publisher.refresh(previous, now, due);
             previous = now;
             if due {
                 safety = Instant::now();
             }
         }
-        if prune.elapsed() >= Duration::from_secs(1) {
-            let live: HashSet<Hash> = service
-                .h
-                .paired
-                .read()
-                .unwrap()
-                .clients
-                .iter()
-                .filter(|c| {
-                    c.enabled && c.perm != 0 && !butterpollo_stream::invites::invited_expired(c)
-                })
-                .filter_map(|c| c.der().ok().map(|der| Sha256::digest(der).into()))
-                .collect();
-            service.operations.retain(&live);
-            service
-                .publisher
-                .cache
-                .lock()
-                .unwrap()
-                .retain(|(key, _, _), _| live.contains(key));
+        if pairing_changed || prune.elapsed() >= Duration::from_secs(1) {
+            if history {
+                service.operations.retain(&pairings.keys);
+            }
+            if cached {
+                service
+                    .publisher
+                    .cache
+                    .lock()
+                    .unwrap()
+                    .retain(|(key, _, _), _| pairings.keys.contains(key));
+            }
             prune = Instant::now();
         }
     }

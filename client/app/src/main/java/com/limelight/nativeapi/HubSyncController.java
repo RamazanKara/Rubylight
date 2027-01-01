@@ -85,7 +85,7 @@ public final class HubSyncController {
         }
     }
 
-    private enum StepKind { OK, DROP_PERMANENT, CONFLICT, PERMISSION_DENIED, OFFLINE }
+    private enum StepKind { OK, DROP_PERMANENT, CONFLICT, PERMISSION_DENIED, OFFLINE, UNKNOWN }
 
     private static final class ReplayStep {
         final StepKind kind;
@@ -502,14 +502,16 @@ public final class HubSyncController {
 
         while (true) {
             Json.Obj sentOp;
+            Json.Obj snapshot;
             synchronized (lock) {
                 if (epochCounter(hostUuid).get() != startEpoch) return new HostState();
                 HostState st = HubSyncStore.loadFromDisk(filesDir, hostUuid);
                 if (st.pendingConflict != null || st.outbox.isEmpty()) break;
                 sentOp = Json.parseObject(st.outbox.get(0).toString());
+                snapshot = st.snapshot;
             }
 
-            ReplayStep step = executeOutboxStep(sentOp, backend);
+            ReplayStep step = executeOutboxStep(sentOp, snapshot, backend);
             synchronized (lock) {
                 if (epochCounter(hostUuid).get() != startEpoch) return new HostState();
                 HostState st = HubSyncStore.loadFromDisk(filesDir, hostUuid);
@@ -555,6 +557,7 @@ public final class HubSyncController {
                     if (sameHead && step.rebasedRevision >= 0L && !st.outbox.isEmpty()) {
                         st.outbox.get(0).put("base_revision", step.rebasedRevision);
                     }
+                    if (step.kind == StepKind.UNKNOWN) st.snapshotEtag = null;
                     st.status = step.kind == StepKind.PERMISSION_DENIED
                             ? SyncStatus.PERMISSION_DENIED : SyncStatus.OFFLINE_DEGRADED;
                     st.lastError = step.error;
@@ -600,12 +603,16 @@ public final class HubSyncController {
         st.coverEtags.keySet().retainAll(active);
     }
 
-    private static ReplayStep executeOutboxStep(Json.Obj op, HubBackend backend) {
+    private static ReplayStep executeOutboxStep(Json.Obj op, Json.Obj snapshot, HubBackend backend) {
         String kind = op.optString("op", "put");
         String id = op.getString("id");
         String ifMatch = Long.toString(op.optLong("base_revision", 0L));
         try {
+            Json.Obj remote = HubSyncStore.findProfileInSnapshot(snapshot, id);
             if ("delete".equals(kind)) {
+                if (snapshot != null && remote == null) {
+                    return new ReplayStep(StepKind.OK, null, null, null, id, null, null);
+                }
                 try {
                     Json.Obj reply = backend.deleteProfile(id, ifMatch);
                     String status = reply.optString("status");
@@ -625,6 +632,12 @@ public final class HubSyncController {
                 }
             }
             Json.Obj write = op.getObject("write");
+            if (remote != null && remote.optLong("revision", 0L) > op.optLong("base_revision", 0L)) {
+                Json.Obj check = backend.mergeThreeWay(op.optObject("base"), write, remote);
+                if ("applied".equals(check.optString("status"))) {
+                    return new ReplayStep(StepKind.OK, null, null, remote, null, null, null);
+                }
+            }
             Json.Obj reply = backend.putProfile(id, ifMatch, write);
             String status = reply.optString("status");
             if ("ok".equals(status)) {
@@ -684,6 +697,9 @@ public final class HubSyncController {
         }
         Json.Obj merge = backend.mergeThreeWay(base, write, remote);
         String mergeStatus = merge.optString("status");
+        if ("applied".equals(mergeStatus)) {
+            return new ReplayStep(StepKind.OK, freshSnap, freshEtag, remote, null, null, null);
+        }
         if ("conflict".equals(mergeStatus)) {
             return new ReplayStep(StepKind.CONFLICT, freshSnap, freshEtag, null, null,
                     merge.getObject("conflict"), null);
@@ -705,6 +721,9 @@ public final class HubSyncController {
             Json.Obj remote2 = HubSyncStore.findProfileInSnapshot(snap2, id);
             if (remote2 != null) {
                 Json.Obj merge2 = backend.mergeThreeWay(remote, mergedWrite, remote2);
+                if ("applied".equals(merge2.optString("status"))) {
+                    return new ReplayStep(StepKind.OK, snap2, etag2, remote2, null, null, null);
+                }
                 if ("conflict".equals(merge2.optString("status"))) {
                     return new ReplayStep(StepKind.CONFLICT, snap2, etag2, null, null,
                             merge2.getObject("conflict"), null);
@@ -720,6 +739,9 @@ public final class HubSyncController {
     private static ReplayStep classifyReplayException(NativeApiException e) {
         if (isPermissionError(e)) {
             return new ReplayStep(StepKind.PERMISSION_DENIED, null, null, null, null, null, e.getMessage());
+        }
+        if ("outcome_unknown".equals(e.getCode())) {
+            return new ReplayStep(StepKind.UNKNOWN, null, null, null, null, null, e.getMessage());
         }
         if (isPermanentWriteError(e)) {
             return new ReplayStep(StepKind.DROP_PERMANENT, null, null, null, null, null, e.getMessage());
@@ -803,7 +825,6 @@ public final class HubSyncController {
         int status = e.getHttpStatus();
         String code = e.getCode();
         return status == 400 || status == 413 || status == 422
-                || "outcome_unknown".equals(code)
                 || "malformed_request".equals(code)
                 || "too_large".equals(code)
                 || "invalid_value".equals(code);

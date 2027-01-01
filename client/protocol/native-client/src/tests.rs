@@ -593,7 +593,7 @@ async fn page_asks_once_for_the_saved_reply_and_forgets_ids_after_restart() {
 
 #[tokio::test]
 async fn a_reset_stream_recovers_put_with_etag_without_interrupting_a_sibling() {
-    use nightjar_engine::http::{HubDeleteResult, HubPutResult, native_api::power::PcPower};
+    use nightjar_engine::http::{HubPutResult, native_api::power::PcPower, page::may_have_changed};
     let _guard = installed().await;
     timeout(Duration::from_secs(8), async {
         let (server, pc) = pair();
@@ -607,9 +607,15 @@ async fn a_reset_stream_recovers_put_with_etag_without_interrupting_a_sibling() 
         let worker = tokio::task::spawn_blocking(move || {
             let saved = pc.put_hub_profile("couch", "5", &Default::default()).unwrap();
             assert!(matches!(saved, HubPutResult::Saved{profile,etag} if profile.revision == 6 && etag.as_deref() == Some("\"6\"")));
-            pc.power_pc(PcPower::Restart, "test").unwrap();
-            assert_eq!(pc.put_hub_profile("couch", "6", &Default::default()).unwrap(), HubPutResult::Accepted);
-            assert_eq!(pc.delete_hub_profile("couch", "6").unwrap(), HubDeleteResult::Accepted);
+            for error in [
+                pc.power_pc(PcPower::Restart, "test").unwrap_err(),
+                pc.send_clipboard("pending").unwrap_err(),
+                pc.couch_menu(true).unwrap_err(),
+                pc.put_hub_profile("couch", "6", &Default::default()).unwrap_err(),
+                pc.delete_hub_profile("couch", "6").unwrap_err(),
+            ] {
+                assert!(may_have_changed(&error), "{error}");
+            }
         });
         let (mut stream, put) = request(&conn).await;
         assert_eq!(RouteRequest::decode(&put.json).unwrap().verb, "PUT");
@@ -625,7 +631,7 @@ async fn a_reset_stream_recovers_put_with_etag_without_interrupting_a_sibling() 
         }).await.unwrap();
         answer_route(sibling, 200, br#"{"microphone_busy":true}"#).await;
         assert!(other.await.unwrap().unwrap());
-        for verb in ["POST", "PUT", "DELETE"] {
+        for verb in ["POST", "POST", "POST", "PUT", "DELETE"] {
             let (mut stream, pending) = request(&conn).await;
             assert_eq!(RouteRequest::decode(&pending.json).unwrap().verb, verb);
             stream.reset(close::TIME);

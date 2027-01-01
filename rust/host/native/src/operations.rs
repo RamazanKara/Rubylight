@@ -35,6 +35,8 @@ struct Saved {
 pub(super) struct Operations {
     devices: Mutex<HashMap<Hash, VecDeque<Saved>>>,
     targets: Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
+    #[cfg(test)]
+    pub grant_checks: std::sync::atomic::AtomicUsize,
 }
 
 struct Running(watch::Sender<Option<Finished>>);
@@ -69,6 +71,12 @@ pub(super) fn grant(device: &Device) -> Result<Hash> {
     ensure!(device.authorized());
     let client = butterpollo_web::native_api::caller(&device.service.h, &device.peer)
         .map_err(|_| anyhow::anyhow!("device revoked"))?;
+    #[cfg(test)]
+    device
+        .service
+        .operations
+        .grant_checks
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let config = device.service.h.config.read().unwrap();
     Ok(Sha256::digest(serde_json::to_vec(&(
         client,
@@ -125,6 +133,10 @@ impl Operations {
             result,
         });
         Action::Run(Running(sender))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.devices.lock().unwrap().is_empty()
     }
 
     pub fn retain(&self, live: &std::collections::HashSet<Hash>) {

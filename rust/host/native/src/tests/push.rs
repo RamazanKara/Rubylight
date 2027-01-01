@@ -228,6 +228,83 @@ async fn no_queued_projection_survives_loss_of_a_right() {
 }
 
 #[tokio::test]
+async fn idle_pages_only_recheck_changed_grants_and_keep_a_heartbeat_after_rights_end() {
+    let f = role_fixture("owner");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let route = Router::new().route(
+        path(resource::SESSION).unwrap(),
+        get(move || {
+            let n = count.fetch_add(1, Ordering::Relaxed);
+            async move {
+                match n {
+                    0 => (StatusCode::OK, "1"),
+                    1 => (StatusCode::OK, "2"),
+                    _ => (StatusCode::FORBIDDEN, "{}"),
+                }
+            }
+        }),
+    );
+    let (h, client) = setup_with(&f, route);
+    let grants = &h.service.operations.grant_checks;
+    let rebuilds = &h.service.publisher.pairing_rebuilds;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(rebuilds.load(Ordering::Relaxed), 0);
+    let (c, _urgent, _) = connect(h.endpoint.local_addr().unwrap(), &client).await;
+    let ids = [resource::SESSION];
+    assert_eq!(subscribe(&c, method::SUBSCRIBE, &ids).await.accepted, ids);
+    let mut state = state(&c).await;
+    let mut data = vec![];
+    assert!(matches!(
+        receive(&mut state, &mut data).await,
+        State::Changed { revision: 1, .. }
+    ));
+    assert!(matches!(
+        receive(&mut state, &mut data).await,
+        State::Heartbeat
+    ));
+    let baseline = grants.load(Ordering::Relaxed);
+    assert!(matches!(
+        receive(&mut state, &mut data).await,
+        State::Heartbeat
+    ));
+    assert_eq!(grants.load(Ordering::Relaxed), baseline);
+    assert_eq!(rebuilds.load(Ordering::Relaxed), 1);
+    f.host
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("sunshine_name".into(), "Changed".into());
+    assert!(matches!(
+        receive(&mut state, &mut data).await,
+        State::Changed { revision: 2, .. }
+    ));
+    assert_eq!(rebuilds.load(Ordering::Relaxed), 1);
+    f.host.paired.write().unwrap().clients[0].perm = 1;
+    assert!(matches!(
+        receive(&mut state, &mut data).await,
+        State::SubscriptionEnded {
+            resource: resource::SESSION,
+            reason: reason::NO_RIGHT
+        }
+    ));
+    assert!(matches!(
+        receive(&mut state, &mut data).await,
+        State::Heartbeat
+    ));
+    let other_screen = call(
+        &c,
+        method::SUBSCRIBE,
+        json!({"resources":ids, "second_screen":true}),
+    )
+    .await;
+    assert_eq!(other_screen.status, 403);
+    assert_eq!(calls.load(Ordering::Relaxed), 3);
+    assert_eq!(rebuilds.load(Ordering::Relaxed), 2);
+}
+
+#[tokio::test]
 async fn ten_devices_share_one_enumeration_until_a_display_notification() {
     use butterpollo_stream::stream::reconnect_harness;
     let f = role_fixture("owner");

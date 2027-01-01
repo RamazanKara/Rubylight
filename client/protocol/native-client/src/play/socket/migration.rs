@@ -13,6 +13,41 @@ struct Check {
     moved: bool,
 }
 
+fn transient_error(error: &io::Error) -> bool {
+    use io::ErrorKind::*;
+    if matches!(
+        error.kind(),
+        WouldBlock
+            | Interrupted
+            | TimedOut
+            | ConnectionRefused
+            | ConnectionReset
+            | ConnectionAborted
+            | NetworkUnreachable
+            | HostUnreachable
+            | NetworkDown
+            | AddrNotAvailable
+    ) {
+        return true;
+    }
+    #[cfg(windows)]
+    if matches!(
+        error.raw_os_error(),
+        Some(10049 | 10050 | 10051 | 10052 | 10054 | 10064 | 10065)
+    ) {
+        return true;
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    if matches!(error.raw_os_error(), Some(102 | 112)) {
+        return true;
+    }
+    #[cfg(target_vendor = "apple")]
+    if matches!(error.raw_os_error(), Some(52 | 64)) {
+        return true;
+    }
+    false
+}
+
 impl Check {
     fn issue(
         seal: &Sealer,
@@ -63,12 +98,11 @@ impl Check {
         batch
             .seal(&mut bytes)
             .map_err(|_| io::ErrorKind::NotConnected)?;
-        if self.request.class == Class::Pictures {
-            udp.send(&bytes)?;
-        } else {
-            udp.send_to(&bytes, batch.destination())?;
+        match udp.send_to(&bytes, batch.destination()) {
+            Ok(_) => Ok(()),
+            Err(error) if transient_error(&error) => Ok(()),
+            Err(error) => Err(error),
         }
-        Ok(())
     }
 
     fn reply(&mut self, data: &mut [u8], sockets: &Sockets) -> bool {
@@ -152,14 +186,26 @@ impl Sockets {
             )
             .map(|p| p.0)
         };
-        let rest = bind(256 << 10, Qos::Audio)?;
-        let pictures = if self.split {
-            let video = bind(4 << 20, Qos::Video)?;
-            video.connect(remote)?;
-            video.set_nonblocking(true)?;
-            Some((AsyncUdp::from_std(video.try_clone()?)?, video))
-        } else {
-            None
+        let (rest, pictures) = loop {
+            let attempt = (|| -> io::Result<_> {
+                let rest = bind(256 << 10, Qos::Audio)?;
+                rest.set_nonblocking(true)?;
+                let pictures = if self.split {
+                    let video = bind(4 << 20, Qos::Video)?;
+                    video.set_nonblocking(true)?;
+                    Some((AsyncUdp::from_std(video.try_clone()?)?, video))
+                } else {
+                    None
+                };
+                Ok((rest, pictures))
+            })();
+            match attempt {
+                Ok(bound) => break bound,
+                Err(error) if transient_error(&error) => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                Err(error) => return Err(error),
+            }
         };
         let (next, mut answers) = async_queue::channel(8);
         let hook = Arc::new(Rest {
@@ -212,23 +258,40 @@ impl Sockets {
                         control.send(&rest,&self.seal.lock().unwrap().0)?;
                     }
                 }
-                n=async {pictures.as_ref().unwrap().0.recv(&mut buf).await}, if video.as_ref().is_some_and(|p|!p.moved)=>{
-                    let n=n?;
-                    let check=video.as_mut().unwrap();
-                    if n==SIZE && check.reply(&mut buf[..n],self) {
-                        check.send(&pictures.as_ref().unwrap().1,&self.seal.lock().unwrap().0)?;
+                got = async { pictures.as_ref().unwrap().0.recv_from(&mut buf).await }, if video.as_ref().is_some_and(|p| !p.moved) => {
+                    let (n, from) = match got {
+                        Ok(pair) => pair,
+                        Err(error) if transient_error(&error) => {
+                            tokio::time::sleep(Duration::from_millis(5)).await;
+                            continue;
+                        }
+                        Err(error) => return Err(error),
+                    };
+                    if from != remote {
+                        continue;
+                    }
+                    let check = video.as_mut().unwrap();
+                    if n == SIZE && check.reply(&mut buf[..n], self) {
+                        check.send(&pictures.as_ref().unwrap().1, &self.seal.lock().unwrap().0)?;
                     }
                 }
             }
         }
+        let pictures = match pictures {
+            Some((reader, socket)) => {
+                drop(reader);
+                socket.connect(remote)?;
+                Some(socket)
+            }
+            None => None,
+        };
         let mut pair = self.seal.lock().unwrap();
         pair.0
             .commit_pair(control.id, video.as_ref().map(|v| &v.id))
             .map_err(|_| io::ErrorKind::NotConnected)?;
         pair.1 = rest;
         self.receive.lock().unwrap().reset_path();
-        if let Some((reader, socket)) = pictures {
-            drop(reader);
+        if let Some(socket) = pictures {
             self.picture_wake.set(socket);
         }
         drop(pair);
@@ -278,4 +341,139 @@ fn forged_moved_never_publishes_a_socket() {
     let (id, moved) = receiver.path(&mut valid).unwrap();
     check.accept(id, moved);
     assert!(check.moved);
+}
+
+#[tokio::test]
+async fn review_m1_transient_udp_error_retries_within_window() {
+    let closed = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let remote = closed.local_addr().unwrap();
+    drop(closed);
+
+    let (client_seal, client_open) = native_media::connection(
+        Zeroizing::new([33; 32]),
+        MediaSuite::Aes128Gcm,
+        StreamRole::Client,
+        remote,
+    );
+    let (host_seal, mut host_open) = native_media::connection(
+        Zeroizing::new([33; 32]),
+        MediaSuite::Aes128Gcm,
+        StreamRole::Host,
+        SocketAddr::from(([127, 0, 0, 1], 1)),
+    );
+    let init_pic = client_seal.candidate(remote).unwrap();
+    let mut dummy = [0u8; SIZE];
+    client_seal
+        .claim_for(&init_pic, 1)
+        .unwrap()
+        .seal(&mut dummy)
+        .unwrap();
+    host_open.open(&mut dummy).unwrap();
+    client_seal.commit_pictures(&init_pic).unwrap();
+
+    let old_rest = UdpSocket::bind("127.0.0.1:0").unwrap();
+    old_rest.set_nonblocking(true).unwrap();
+    let old_pic = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let (ring, rest_rx) = mpsc::sync_channel(128);
+    let endpoint = rubylight_native::endpoint(
+        old_rest.try_clone().unwrap(),
+        None,
+        Arc::new(Rest {
+            host: remote,
+            checking: None,
+            ring: ring.clone(),
+        }),
+    )
+    .unwrap();
+    let picture_wake = net::NextSocket::default();
+    picture_wake.prepare(&old_pic).unwrap();
+    let sockets = Sockets {
+        inputs: None,
+        voice: Default::default(),
+        motors: Default::default(),
+        pictures: Mutex::new(Some(old_pic)),
+        route: Arc::new(super::roam::Route::default()),
+        location: StreamLocation::Local,
+        split: true,
+        buffer: None,
+        rest: Mutex::new(rest_rx),
+        picture_wake,
+        sound_wake: ring,
+        receive: Mutex::new(Receiver::new(client_open)),
+        seal: Mutex::new((client_seal, old_rest)),
+    };
+
+    let responder = tokio::spawn(async move {
+        // Leave the port closed long enough for initial Probe(s) to trigger ICMP
+        // Port Unreachable (ConnectionRefused / WSAECONNRESET).
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let udp = AsyncUdp::bind(remote).await.unwrap();
+        let mut buf = [0u8; FIRST_DATAGRAM];
+        let mut cands: std::collections::HashMap<SocketAddr, (Candidate, [u8; 16])> =
+            Default::default();
+        let mut moved = 0u8;
+        while moved < 2 {
+            let (n, from) = udp.recv_from(&mut buf).await.unwrap();
+            let Ok(opened) = host_open.open(&mut buf[..n]) else {
+                continue;
+            };
+            let Some((_, Part::Path(path))) = Part::decode(opened.part, datagram::Side::Client)
+            else {
+                continue;
+            };
+            let (cand, challenge) = cands.entry(from).or_insert_with(|| {
+                let c = host_seal.candidate(from).unwrap();
+                (c, [if path.class == Class::Pictures { 7 } else { 8 }; 16])
+            });
+            let step = match path.step {
+                Step::Probe => Step::Challenge,
+                Step::Confirm if path.token == *challenge => {
+                    moved += 1;
+                    Step::Moved
+                }
+                _ => continue,
+            };
+            let mut reply = packet(Path {
+                step,
+                class: path.class,
+                token: *challenge,
+            });
+            host_seal
+                .claim_for(cand, 1)
+                .unwrap()
+                .seal(&mut reply)
+                .unwrap();
+            udp.send_to(&reply, from).await.unwrap();
+        }
+    });
+
+    let result = tokio::time::timeout(
+        Duration::from_secs(3),
+        sockets.migrate(&endpoint, remote, SocketAddr::from(([127, 0, 0, 1], 0))),
+    )
+    .await
+    .unwrap();
+    responder.abort();
+    assert!(result.is_ok(), "transient ICMP aborted migrate: {result:?}");
+    for kind in [
+        io::ErrorKind::WouldBlock,
+        io::ErrorKind::Interrupted,
+        io::ErrorKind::ConnectionRefused,
+        io::ErrorKind::ConnectionReset,
+        io::ErrorKind::NetworkUnreachable,
+        io::ErrorKind::HostUnreachable,
+    ] {
+        assert!(transient_error(&kind.into()), "{kind:?}");
+    }
+    #[cfg(windows)]
+    {
+        assert!(transient_error(&io::Error::from_raw_os_error(10052)));
+        assert!(transient_error(&io::Error::from_raw_os_error(10054)));
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        assert!(transient_error(&io::Error::from_raw_os_error(102)));
+        assert!(transient_error(&io::Error::from_raw_os_error(112)));
+    }
+    assert!(!transient_error(&io::ErrorKind::PermissionDenied.into()));
 }

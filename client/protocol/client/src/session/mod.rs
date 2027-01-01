@@ -15,17 +15,15 @@
 //! session never decodes, renders or plays anything itself. It is platform-neutral: the
 //! Android JNI bridge and the desktop clients use the same API.
 
-mod audio;
+pub(crate) mod audio;
 mod gauges;
-mod net;
-mod packet_trial;
+pub(crate) mod net;
+pub(crate) mod packet_trial;
 pub use packet_trial::{PacketAction, PacketPath, PacketWrite};
-mod roam;
-mod shared;
-mod start;
-mod trace;
+pub(crate) mod roam_types;
+pub(crate) mod shared;
 mod usb;
-mod video;
+pub(crate) mod video;
 
 use std::io;
 use std::net::{IpAddr, SocketAddr};
@@ -38,24 +36,26 @@ pub use gauges::{AudioGauges, VideoGauges};
 pub(crate) use net::route_toward;
 pub use net::{is_nat64_with, is_on_link, is_private, ReceiveBuffer};
 pub(crate) use net::local_address_toward;
-pub use roam::{NetworkChange, NetworkHint, RoamingConfig};
+pub use roam_types::{NetworkChange, NetworkHint, RoamingConfig};
 pub(crate) use shared::Shared;
 pub use video::{ChunkBatch, DECODE_UNIT_QUEUE_BOUND, VideoChunk};
 
-use shared::{lost_code, HostWatch, Microphone, Parts};
+use shared::{HostWatch, Parts};
+#[cfg(test)]
+use crate::gamestream::session::audio_recv;
+use crate::gamestream::session::{microphone::Microphone, ping, roam, start, video_recv};
 use start::start;
 
 use crate::audio::AudioStats;
 use crate::connect::jumbo_memory::JumboPath;
 pub use rubylight_wire::launch_timeline::Timeline;
-use crate::control::driver::ControlHandle;
+use crate::control::ControlHandle;
 use crate::control::{
     ClientMessage, ConnectionStatus, ControlEvent, HdrMetadata, SendError,
 };
-use crate::input::microphone;
 use crate::input::InputQueue;
-use crate::rtsp::{OpusConfig, RtspOutcome};
-use crate::sdp::{AudioConfiguration, StreamConfig};
+use crate::rtsp::RtspOutcome;
+use crate::stream_settings::{AudioConfiguration, OpusConfig, StreamConfig};
 use crate::video::{Frame, VideoStats};
 
 /// Microseconds on the session's monotonic clock (`LiGetMicroseconds`). Frame receive and
@@ -68,7 +68,7 @@ pub fn now_us() -> u64 {
 /// Termination codes the session itself reports, besides the host's
 /// ([`crate::control::events::termination`]) and socket errors.
 pub mod error {
-    pub use crate::control::events::termination::*;
+    pub use crate::control::model::termination::*;
     /// No video packet arrived within [`super::SessionConfig::first_video_wait`]
     /// (`ML_ERROR_NO_VIDEO_TRAFFIC`).
     pub const NO_VIDEO_TRAFFIC: i32 = -100;
@@ -513,7 +513,7 @@ impl std::error::Error for StartError {}
 /// Counters and measurements of a running session.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SessionStats {
-    /// ENet's round-trip time and its variance.
+    /// The control connection's round-trip time and its variance.
     pub rtt: Option<(Duration, Duration)>,
     pub video: VideoStats,
     pub audio: AudioStats,
@@ -688,7 +688,7 @@ impl Session {
             .parts
             .video
             .as_ref()
-            .and_then(video::VideoStream::ping_handle)
+            .and_then(video_recv::VideoStream::ping_handle)
         {
             handle.set_keepawake(interval);
         }
@@ -708,7 +708,7 @@ impl Session {
     /// `LiRequestIdrFrame`: drops pending invalidations and asks for a key frame.
     pub fn request_idr_frame(&self) {
         if let Some(control) = self.control_opt() {
-            control.with_session(|s| s.request_idr_frame());
+            control.request_idr_frame();
         }
     }
 
@@ -725,7 +725,7 @@ impl Session {
     /// Sends a clock sync probe (0x5537) stamped `client_us` and returns its sequence.
     pub fn send_clock_sync_probe(&self, client_us: u64) -> Result<u32, SendError> {
         match self.control_opt() {
-            Some(control) => control.with_session(|s| s.send_clock_sync_probe(client_us)),
+            Some(control) => control.send_clock_sync_probe(client_us),
             None => Err(SendError::Stopped),
         }
     }
@@ -733,7 +733,7 @@ impl Session {
     /// Sends a Vibepollo / Rubylight capture-clock probe (0x5510) stamped `client_us`.
     pub fn send_capture_clock_probe(&self, client_us: u64) -> Result<(), SendError> {
         match self.control_opt() {
-            Some(control) => control.with_session(|s| s.send_capture_clock_probe(client_us)),
+            Some(control) => control.send_capture_clock_probe(client_us),
             None => Err(SendError::Stopped),
         }
     }
@@ -741,7 +741,7 @@ impl Session {
     /// The host display's HDR state and metadata (`LiGetHdrMetadata`).
     pub fn hdr(&self) -> (bool, Option<HdrMetadata>) {
         match self.control_opt() {
-            Some(control) => control.with_session_quiet(|s| (s.hdr_enabled(), s.hdr_metadata())),
+            Some(control) => control.hdr(),
             None => (false, None),
         }
     }
@@ -765,32 +765,7 @@ impl Session {
         let mic = guard
             .as_mut()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "no microphone stream"))?;
-        let timestamp = mic.started.elapsed().as_millis() as u32;
-        if let Some(sealer) = mic.aead.as_deref_mut() {
-            if opus.is_empty() || opus.len() > 1360 {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "bad Opus packet size",
-                ));
-            }
-            sealer
-                .seal_opus(timestamp, opus, &mut mic.aead_buf)
-                .map_err(|e| io::Error::other(e.to_string()))?;
-            mic.sequence = mic.sequence.wrapping_add(1);
-            return mic.socket.send_to(&mic.aead_buf, mic.target).map(|_| ());
-        }
-        let len = microphone::build_packet_framed_into(
-            &mic.cipher,
-            mic.key_id,
-            mic.sequence,
-            timestamp,
-            opus,
-            mic.single_pkcs7,
-            &mut mic.packet,
-        )
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "bad Opus packet size"))?;
-        mic.sequence = mic.sequence.wrapping_add(1);
-        mic.socket.send_to(&mic.packet[..len], mic.target).map(|_| ())
+        mic.send(opus)
     }
 
     /// The front end's word that the network changed (Android's default network callback),
@@ -859,14 +834,14 @@ impl Session {
         self.parts.video_shared.as_ref().map_or(0, |video| video.queue.len())
     }
 
-    /// The newest video frame number and its raw 90 kHz RTP timestamp, available from
+    /// The newest video frame number and its 90 kHz stream timestamp, available from
     /// the first accepted packet. Both wrap. The frame may still be incomplete or lost.
     #[cfg(any(windows, target_os = "linux"))]
     pub fn incoming_video_timestamp(&self) -> Option<(u32, u32)> {
         self.parts.video_shared.as_ref()?.incoming_video_timestamp()
     }
 
-    /// ENet's round-trip time and its variance, while connected.
+    /// The control connection's round-trip time and its variance, while connected.
     pub fn rtt(&self) -> Option<(Duration, Duration)> {
         self.control_opt().and_then(|control| control.round_trip_time())
     }
@@ -888,7 +863,7 @@ impl Session {
             rtt: control.and_then(|control| control.round_trip_time()),
             input_contact_lost: control.is_some_and(|control| control.contact_lost()),
             connection_status: control
-                .map(|control| control.with_session_quiet(|s| s.connection_status())),
+                .map(ControlHandle::connection_status),
             audio: *self
                 .parts
                 .audio_shared

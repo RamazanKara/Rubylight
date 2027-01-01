@@ -609,6 +609,71 @@ impl VideoDecoder for Recorder {
     }
 }
 
+#[test]
+fn another_source_delivers_chunks_and_gets_its_decoded_frame_back() {
+    #[derive(Default)]
+    struct Source {
+        decoded: Option<FrameType>,
+        buffer: Option<Frame>,
+    }
+    impl DecoderFeedback for Source {
+        fn stats(&self) -> VideoStats {
+            VideoStats::default()
+        }
+        fn frame_decoded(&mut self, kind: FrameType) {
+            self.decoded = Some(kind);
+        }
+        fn request_decoder_refresh(&mut self, _: &mut impl VideoSink) {
+            panic!("clean frame needed a refresh");
+        }
+        fn recover_with_idr_only(&mut self) {}
+        fn recycle(&mut self, frame: Frame) {
+            self.buffer = Some(frame);
+        }
+    }
+
+    let pipeline = Arc::new(VideoPipeline::new(Source::default()));
+    let mut staged = StagedChunks::default();
+    let mut sink = Sink {
+        shared: &pipeline,
+        direct: None,
+        staged: Some(&mut staged),
+        signals: &mut Vec::new(),
+        recovery_anchor: None,
+        frame_completed: false,
+    };
+    sink.chunk(true, 7, b"A");
+    let mut frame = numbered(42, FrameType::Idr);
+    frame.data = vec![0, 0, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, b'A'].into();
+    sink.frame(frame).unwrap();
+
+    let (tx, rx) = mpsc::channel();
+    let decode = pipeline.clone();
+    let thread = std::thread::spawn(move || {
+        decode_loop(
+            Box::new(Recorder::new(tx)),
+            &decode,
+            KeyFrameRequests::new(60),
+            |s| s.clear(),
+        )
+    });
+    let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(next(), Seen::Chunk { first: true });
+    assert_eq!(
+        next(),
+        Seen::Frame {
+            number: 42,
+            whole: true
+        }
+    );
+    pipeline.queue.shutdown();
+    thread.join().unwrap();
+    let mut source = lock(&pipeline.receiver);
+    pipeline.returns.take_into(&mut *source);
+    assert_eq!(source.decoded, Some(FrameType::Idr));
+    assert_eq!(source.buffer.as_ref().unwrap().number, 42);
+}
+
 /// The decoder thread's loop on a thread of its own.
 struct Running {
     shared: Arc<VideoShared>,
@@ -748,42 +813,6 @@ fn backlog(shared: &VideoShared, frames: u32, first_type: FrameType) {
         };
         assert!(shared.queue.offer(numbered(number, frame_type)).is_ok());
     }
-}
-
-#[test]
-fn partial_video_stream_abandonment_latches_on_shared_for_parts_teardown() {
-    struct NoopListener;
-    impl crate::session::Listener for NoopListener {}
-
-    let mut parts = crate::session::shared::Parts::new(Arc::new(NoopListener), false, false);
-    let (release, released) = mpsc::channel::<()>();
-    let (started_tx, started_rx) = mpsc::channel::<()>();
-    let mut partial = VideoStream {
-        shared: Arc::new(VideoShared::new(records(false))),
-        session: parts.shared.clone(),
-        stop: Arc::new(AtomicBool::new(false)),
-        pinger: None,
-        receive: None,
-        decode: Some(std::thread::spawn(move || {
-            let _ = started_tx.send(());
-            let _ = released.recv();
-            None
-        })),
-    };
-    started_rx.recv().expect("wedged video decode thread started");
-
-    // Simulate a partial-startup rollback hitting the deadline (same helper `Drop` calls).
-    let shutdown = partial.shutdown_inner(Instant::now() + Duration::from_millis(20));
-    assert!(shutdown.abandoned);
-    assert!(
-        parts.shared.video_abandoned.load(Ordering::Acquire),
-        "VideoStream abandonment must publish onto Shared even before parts.video is assigned"
-    );
-    assert!(
-        !parts.teardown(),
-        "Parts::teardown must still report abandoned rollback when parts.video was never set"
-    );
-    let _ = release.send(());
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]

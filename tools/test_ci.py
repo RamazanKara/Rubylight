@@ -904,7 +904,8 @@ chmod +x "$2"/configure"""
             first_line = next(l for l in first['run'].splitlines() if 'cargo nextest run' in l)
             pq_line = next(l for l in pq['run'].splitlines() if 'cargo nextest run' in l)
             for line in (first_line, pq_line):
-                self.assertIn('--config profile.dev.package.nightjar-desktop-ui.opt-level=1', line, wf_path)
+                # Level 1 saved 20 s of building and doubled the time of the screen tests.
+                self.assertNotIn('nightjar-desktop-ui.opt-level', line, wf_path)
             first_pkgs = pkg_list(first_line)
             pq_pkgs = pkg_list(pq_line)
             self.assertIn('nightjar-webos', first_pkgs, wf_path)

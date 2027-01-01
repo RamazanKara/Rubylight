@@ -1,10 +1,11 @@
-/** The home page's words after the black part: the apps, the wall of features, what players say, switching, one's own PC and
+/** The home page's words after the black part: the rooms with the apps, the wall of features, what players say, switching, one's own PC and
  *  screen, who makes this, questions, and the morning. An answer says what works; what to do for it stands behind its link.
  *  docs/, client/docs/ and README.md are the sources. */
 
+import type { Area } from '../../data/features.ts'
 import { ready, said } from '../../data/one.ts'
+import type { Room } from '../../data/scenes.ts'
 import type { Text } from '../../data/text.ts'
-import { checked } from '../../data/version.ts'
 import type { Route } from '../../i18n/routes.ts'
 
 /** A link inside this site: a guide with an anchor, or a page. */
@@ -15,60 +16,58 @@ export interface Way {
   anchor?: string
 }
 
-export const apps = {
+/** Seven rooms with the real apps in them (data/scenes.ts), each about one part of /features/. Two of them are upright: the
+ *  ones with a phone in front. */
+export const inside = {
   title: { en: 'What you’ll see', de: 'So sieht es aus' },
   lead: {
     en: 'One app on every device, made for controller, remote, mouse and finger.',
     de: 'Eine App auf jedem Gerät, gemacht für Controller, Fernbedienung, Maus und Finger.',
   },
-  sample: {
-    en: `Version ${checked.version} with a sample library. The games in it are made up.`,
-    de: `Version ${checked.version} mit einer Beispielbibliothek. Die Spiele darin sind erfunden.`,
-  },
-  list: { en: 'Pictures of the apps', de: 'Bilder der Apps' },
-  /** By the picture's name in data/shots.ts. */
-  pictures: [
+  rooms: [
     {
-      id: 'tv-home',
-      name: { en: 'On the TV', de: 'Am Fernseher' },
-      text: {
-        en: 'The game you played last is on top. Below it are the games of all your PCs, whichever launcher they come from.',
-        de: 'Ganz oben steht das Spiel, das du zuletzt gespielt hast. Darunter kommen die Spiele all deiner PCs, egal aus welchem Launcher.',
-      },
+      scene: 'picture',
+      shape: 'wide',
+      name: { en: 'Made for your screen', de: 'Gemacht für deinen Bildschirm' },
+      text: { en: 'Up to 8K, up to 500 fps, in HDR. You set it right over the game.', de: 'Bis zu 8K, bis zu 500 fps, in HDR. Du stellst es direkt über dem Spiel ein.' },
     },
     {
-      id: 'handheld-center',
-      /** What an upright phone shows instead, large enough to read. */
-      tall: 'phone-center',
-      name: { en: 'Over the game', de: 'Über dem Spiel' },
-      text: {
-        en: 'The Control Center lies along the bottom: sound, microphone, picture, and the way out. The game goes on behind it.',
-        de: 'Das Kontrollzentrum liegt am unteren Rand: Ton, Mikrofon, Bild und der Weg hinaus. Dahinter geht das Spiel weiter.',
-      },
+      scene: 'playing',
+      shape: 'upright',
+      pair: true,
+      name: { en: 'Stop here, go on there', de: 'Hier Pause, dort weiter' },
+      text: { en: 'The game waits on the PC.', de: 'Das Spiel wartet auf dem PC.' },
     },
     {
-      id: 'phone-home',
-      name: { en: 'On the phone', de: 'Auf dem Handy' },
-      text: { en: 'The same games on the phone, in the order you know from the TV.', de: 'Dieselben Spiele auf dem Handy, in derselben Reihenfolge wie am Fernseher.' },
+      scene: 'yours',
+      shape: 'upright',
+      pair: true,
+      name: { en: 'Looks the way you like', de: 'Sieht aus, wie du willst' },
+      text: { en: 'Five more looks to pick from.', de: 'Fünf weitere Designs zur Wahl.' },
     },
     {
-      id: 'desktop-home',
-      name: { en: 'On a computer', de: 'Am Computer' },
-      text: {
-        en: 'On Windows, Mac and Linux, Nightjar is a window like any other, or fills the screen.',
-        de: 'Unter Windows, macOS und Linux ist Nightjar ein Fenster wie jedes andere oder füllt den Bildschirm.',
-      },
+      scene: 'games',
+      shape: 'wide',
+      name: { en: 'Your launchers, one library', de: 'Deine Launcher, eine Bibliothek' },
+      text: { en: 'Steam, Epic Games, GOG, Xbox and your emulators, each game with its cover.', de: 'Steam, Epic Games, GOG, Xbox und deine Emulatoren, jedes Spiel mit seinem Cover.' },
     },
     {
-      id: 'console-home',
-      tall: 'console-narrow',
-      name: { en: 'On the PC', de: 'Auf dem PC' },
-      text: {
-        en: 'Rubylight’s settings page shows who is playing, and pairs new devices.',
-        de: 'Die Einstellungsseite von Rubylight zeigt, wer gerade spielt, und koppelt neue Geräte.',
-      },
+      scene: 'sound',
+      name: { en: 'Surround, and quiet at night', de: 'Surround, und nachts leise' },
+      text: { en: 'Your microphone comes along.', de: 'Dein Mikrofon kommt mit.' },
     },
-  ] satisfies { id: string; tall?: string; name: Text; text: Text }[],
+    {
+      scene: 'together',
+      name: { en: 'Two games on one TV', de: 'Zwei Spiele auf einem Fernseher' },
+      text: { en: 'Or friends join in the browser.', de: 'Oder Freunde spielen im Browser mit.' },
+    },
+    {
+      scene: 'controls',
+      across: true,
+      name: { en: 'Everything your controller has', de: 'Alles, was dein Controller hat' },
+      text: { en: 'Gyro, touchpad, adaptive triggers.', de: 'Gyro, Touchpad, adaptive Trigger.' },
+    },
+  ] satisfies (Room & { scene: Area })[],
   more: { en: 'More about Nightjar', de: 'Mehr über Nightjar' },
 }
 
@@ -295,16 +294,16 @@ export const questions = {
       room: 'microphone',
       ask: { en: 'What is the difference between Rubylight and Nightjar?', de: 'Was ist der Unterschied zwischen Rubylight und Nightjar?' },
       say: {
-        en: 'Rubylight is the program on your PC or Mac, with Windows, Linux or macOS. It runs in the background and streams your games. Nightjar is the app on the TV, phone, handheld or computer you play on. They are made for each other, and each one also works with others: Rubylight with Moonlight, Nightjar with Sunshine, Apollo or Vibepollo.',
-        de: 'Rubylight ist das Programm auf deinem PC oder Mac, mit Windows, Linux oder macOS. Es läuft im Hintergrund und streamt deine Spiele. Nightjar ist die App auf dem Fernseher, Handy, Handheld oder Computer, auf dem du spielst. Die beiden sind füreinander gemacht und verstehen sich auch mit anderen: Rubylight mit Moonlight, Nightjar mit Sunshine, Apollo oder Vibepollo.',
+        en: 'Rubylight is the program on your PC or Mac. It runs in the background and streams your games. Nightjar is the app on the TV, phone, handheld or computer you play on. Each one also works with others: Rubylight with Moonlight, Nightjar with Sunshine, Apollo or Vibepollo.',
+        de: 'Rubylight ist das Programm auf deinem PC oder Mac. Es läuft im Hintergrund und streamt deine Spiele. Nightjar ist die App auf dem Fernseher, Handy, Handheld oder Computer, auf dem du spielst. Beide verstehen sich auch mit anderen: Rubylight mit Moonlight, Nightjar mit Sunshine, Apollo oder Vibepollo.',
       },
     },
     {
       room: 'own-screen',
       ask: { en: 'Can I stream from my Mac?', de: 'Kann ich von meinem Mac streamen?' },
       say: {
-        en: 'Yes. On a Mac with Apple silicon and macOS 13 or later, Rubylight gives your game a display that fits your device. Play in Nightjar, Moonlight or a browser.',
-        de: 'Ja. Auf einem Mac mit Apple-Chip und macOS ab 13 gibt Rubylight deinem Spiel ein Display, das zu deinem Gerät passt. Spiel mit Nightjar, Moonlight oder im Browser.',
+        en: 'Yes, with Apple silicon and macOS 13 or later. Your game gets a display that fits your device. Play in Nightjar, Moonlight or a browser.',
+        de: 'Ja, mit Apple-Chip und macOS ab 13. Dein Spiel bekommt ein Display, das zu deinem Gerät passt. Spiel mit Nightjar, Moonlight oder im Browser.',
       },
       more: { text: { en: 'Set up your Mac', de: 'Mac einrichten (Englisch)' }, guide: 'macos' },
     },
@@ -312,8 +311,8 @@ export const questions = {
       room: 'own-screen',
       ask: { en: 'Does it run on Linux?', de: 'Läuft es auch unter Linux?' },
       say: {
-        en: `Yes, both do. Rubylight streams from your Linux PC, too: one line in a terminal installs it on Ubuntu, Debian, Fedora, openSUSE, Arch or SteamOS, and your games or the whole desktop are on every screen. New versions install right from Nightjar. And Nightjar plays on Linux, on the Steam Deck as well. On SteamOS, an optional Decky plugin puts Rubylight into Quick Access, where you start it, pair devices and see who is playing.`,
-        de: `Ja, beide. Rubylight streamt auch von deinem Linux-PC: Eine Zeile im Terminal installiert es auf Ubuntu, Debian, Fedora, openSUSE, Arch oder SteamOS, und deine Spiele oder der ganze Desktop sind auf jedem Bildschirm. Neue Versionen installierst du direkt aus Nightjar. Und Nightjar spielt unter Linux, auch auf dem Steam Deck. Auf SteamOS holt ein optionales Decky-Plugin Rubylight in den Schnellzugriff. Dort startest du es, koppelst Geräte und siehst, wer gerade spielt.`,
+        en: 'Yes, both do. One line in a terminal installs Rubylight on Ubuntu, Debian, Fedora, openSUSE, Arch or SteamOS. Nightjar plays on Linux too, also on the Steam Deck, and a Decky plugin puts Rubylight into its Quick Access.',
+        de: 'Ja, beide. Eine Zeile im Terminal installiert Rubylight auf Ubuntu, Debian, Fedora, openSUSE, Arch oder SteamOS. Nightjar spielt ebenfalls unter Linux, auch auf dem Steam Deck, und ein Decky-Plugin holt Rubylight dort in den Schnellzugriff.',
       },
       more: { text: { en: 'Rubylight on Linux, step by step', de: 'Rubylight unter Linux, Schritt für Schritt (Englisch)' }, guide: 'linux-install' },
     },
@@ -321,8 +320,8 @@ export const questions = {
       room: 'library',
       ask: { en: 'Which games work?', de: 'Welche Spiele laufen damit?' },
       say: {
-        en: 'Whatever runs on your PC: games from Steam, Epic Games, GOG, Xbox, EA app, Ubisoft Connect, Battle.net and the Microsoft Store, emulators with your ROMs, and every other program. You can also stream the whole desktop.',
-        de: 'Alles, was auf deinem PC läuft: Spiele von Steam, Epic Games, GOG, Xbox, EA app, Ubisoft Connect, Battle.net und aus dem Microsoft Store, Emulatoren mit deinen ROMs und jedes andere Programm. Du kannst auch den ganzen Desktop streamen.',
+        en: 'Whatever runs on your PC: games from Steam, Epic Games, GOG, Xbox, EA app, Ubisoft Connect, Battle.net and the Microsoft Store, emulators with your ROMs, every other program, and the whole desktop.',
+        de: 'Alles, was auf deinem PC läuft: Spiele von Steam, Epic Games, GOG, Xbox, EA app, Ubisoft Connect, Battle.net und aus dem Microsoft Store, Emulatoren mit deinen ROMs, jedes andere Programm und der ganze Desktop.',
       },
       more: { text: { en: 'Your library', de: 'Deine Bibliothek' }, route: 'features', anchor: 'games' },
     },
@@ -330,8 +329,8 @@ export const questions = {
       room: 'invite',
       ask: { en: 'What does it cost?', de: 'Was kostet es?' },
       say: {
-        en: 'Nothing. Both programs are free and open source, without ads and without a sign-up. If you like, get Nightjar on Google Play for a small price: it updates automatically there, and you support the project.',
-        de: 'Nichts. Beide Programme sind kostenlos und quelloffen, ohne Werbung und ohne Registrierung. Wenn du magst, hol dir Nightjar für einen kleinen Preis bei Google Play: Dort aktualisiert es sich von selbst, und du unterstützt das Projekt.',
+        en: 'Nothing. Both are free and open source, without ads and without a sign-up. If you like, get Nightjar on Google Play for a small price: it updates itself there, and you support the project.',
+        de: 'Nichts. Beide sind kostenlos und quelloffen, ohne Werbung und ohne Registrierung. Wenn du magst, hol dir Nightjar für einen kleinen Preis bei Google Play: Dort aktualisiert es sich von selbst, und du unterstützt das Projekt.',
       },
       more: { text: { en: 'All downloads', de: 'Alle Downloads' }, route: 'download' },
     },
@@ -339,8 +338,8 @@ export const questions = {
       room: 'power',
       ask: { en: 'Does it work with my graphics card?', de: 'Geht es mit meiner Grafikkarte?' },
       say: {
-        en: 'With AMD, NVIDIA and Intel graphics, and on a Mac with Apple’s own chip. On a PC, Rubylight uses the video chip that is built into the card: AMF on Radeon, NVENC on NVIDIA and Quick Sync on Intel. In the sentence above, choose yours and see what it can do.',
-        de: 'Mit Grafik von AMD, NVIDIA und Intel, und am Mac mit dem Chip von Apple. Am PC nutzt Rubylight den Videochip, der in der Karte steckt: AMF bei Radeon, NVENC bei NVIDIA und Quick Sync bei Intel. Wähl deine oben im Satz aus und sieh, was sie kann.',
+        en: 'With AMD, NVIDIA and Intel graphics, and on a Mac with Apple’s own chip. Choose yours in the sentence above and see what it can do.',
+        de: 'Mit Grafik von AMD, NVIDIA und Intel, und am Mac mit dem Chip von Apple. Wähl deine oben im Satz aus und sieh, was sie kann.',
       },
       more: { text: { en: 'Every card', de: 'Alle Karten' }, route: 'works' },
     },
@@ -348,8 +347,8 @@ export const questions = {
       room: 'stream-doctor',
       ask: { en: 'Does it work with my TV?', de: 'Geht es mit meinem Fernseher?' },
       say: {
-        en: 'Google TV, Android TV and Fire TV with Fire OS get Nightjar for free through the Downloader app. LG TVs from 2018 or later get it through LG’s developer mode. On an Apple TV you play with Moonlight from the App Store, or you install Nightjar yourself. On a Samsung TV you play right in the browser. Then pair a controller with the TV, and off you go.',
-        de: 'Google TV, Android TV und Fire TV mit Fire OS bekommen Nightjar kostenlos über die App Downloader. LG-Fernseher ab 2018 bekommen es über den Entwicklermodus von LG. Auf dem Apple TV spielst du mit Moonlight aus dem App Store, oder du installierst Nightjar selbst. Auf einem Samsung-Fernseher spielst du direkt im Browser. Dann noch einen Controller mit dem Fernseher koppeln, und los geht es.',
+        en: 'Google TV, Android TV, Fire TV with Fire OS and LG TVs from 2018 or later get Nightjar for free. On an Apple TV you play with Moonlight from the App Store, or you install Nightjar yourself. On a Samsung TV you play right in the browser.',
+        de: 'Google TV, Android TV, Fire TV mit Fire OS und LG-Fernseher ab 2018 bekommen Nightjar kostenlos. Auf dem Apple TV spielst du mit Moonlight aus dem App Store, oder du installierst Nightjar selbst. Auf einem Samsung-Fernseher spielst du direkt im Browser.',
       },
       more: { text: { en: 'Every TV, step by step', de: 'Alle Fernseher, Schritt für Schritt' }, route: 'works' },
     },
@@ -357,8 +356,8 @@ export const questions = {
       room: 'monitors-back',
       ask: { en: 'My PC has two monitors. Which one will I see?', de: 'Mein PC hat zwei Monitore. Welchen sehe ich dann?' },
       say: {
-        en: `On Windows 11, neither: Rubylight adds a screen in your device’s own size, and both monitors go dark until you’re done. When the PC streams its own monitors, the choice is yours. A button beside “Play” lists them in Nightjar on computers, iPhone, iPad and Apple TV, and the first picture already comes from the one you pick. While you play, Ctrl + Alt + Shift + F1 to F12 jumps from one to the next.`,
-        de: `Unter Windows 11 keinen von beiden: Rubylight legt einen Bildschirm in genau der Größe deines Geräts an, und beide Monitore bleiben dunkel, bis du fertig bist. Streamt der PC seine eigenen Monitore, hast du die Wahl. Eine Taste neben „Spielen“ zeigt sie dir in Nightjar am Computer, auf iPhone, iPad und Apple TV, und schon das erste Bild kommt von dem, den du aussuchst. Beim Spielen springst du mit Strg + Alt + Umschalt + F1 bis F12 von einem zum anderen.`,
+        en: 'On Windows 11, neither: Rubylight adds a screen in your device’s own size, and both monitors go dark until you’re done. When the PC streams its own monitors, you pick one in Nightjar and jump to the next while you play.',
+        de: 'Unter Windows 11 keinen von beiden: Rubylight legt einen Bildschirm in genau der Größe deines Geräts an, und beide Monitore bleiben dunkel, bis du fertig bist. Streamt der PC seine eigenen Monitore, wählst du in Nightjar einen aus und springst beim Spielen zum nächsten.',
       },
       more: { text: { en: 'Displays in detail', de: 'Bildschirme im Einzelnen (Englisch)' }, guide: 'picture-and-smoothness', anchor: 'displays' },
     },
@@ -366,8 +365,8 @@ export const questions = {
       room: 'suspend',
       ask: { en: 'How much delay is there?', de: 'Wie groß ist die Verzögerung?' },
       say: {
-        en: `Very little: even over Wi-Fi, a picture from the PC can be ready on your device after just ${said(ready).en}. That’s less than half as long as it then stays on the screen at 60 frames per second. Rubylight times each one so that it arrives just before the screen refreshes. With a network cable on the PC and game mode on the TV, it gets faster still, and so it does with “Ultra low latency” in Nightjar for Android, Windows and Linux.`,
-        de: `Sehr klein: Selbst über WLAN kann ein Bild vom PC schon nach ${said(ready).de} auf deinem Gerät bereitstehen. Das ist weniger als die Hälfte der Zeit, die es bei 60 Bildern pro Sekunde dann zu sehen ist. Rubylight schickt jedes so los, dass es kurz vor dem nächsten Bildwechsel ankommt. Mit einem Netzwerkkabel am PC und dem Spielemodus am Fernseher geht es noch schneller, und auch mit „Ultraniedrige Latenz“ in Nightjar für Android, Windows und Linux.`,
+        en: `Very little: even over Wi-Fi, a picture from the PC can be ready on your device after just ${said(ready).en}. With a network cable on the PC and game mode on the TV, it gets faster still.`,
+        de: `Sehr klein: Selbst über WLAN kann ein Bild vom PC schon nach ${said(ready).de} auf deinem Gerät bereitstehen. Mit einem Netzwerkkabel am PC und dem Spielemodus am Fernseher geht es noch schneller.`,
       },
       more: { text: { en: 'Feel what a delay is like', de: 'Spür, wie sich Verzögerung anfühlt' }, route: 'play' },
     },
@@ -375,8 +374,8 @@ export const questions = {
       room: 'pin-lock',
       ask: { en: 'Is it safe to install?', de: 'Kann ich es bedenkenlos installieren?' },
       say: {
-        en: 'Yes. The source code is public, GitHub builds every release from it, and the installer for Windows is signed by Open Source Developer Ramazan Kara. On a Mac, you allow the app once under “Privacy & Security”, because Apple hasn’t notarized it. On Windows, the installer tells you beforehand what it adds: a service, a firewall rule, a virtual display and a virtual controller. And if you ever want to, the uninstaller takes all of it away again.',
-        de: 'Ja. Der Quellcode ist öffentlich, GitHub baut daraus jede Version, und das Setup für Windows ist mit dem Namen „Open Source Developer Ramazan Kara“ signiert. Am Mac erlaubst du die App einmal unter „Datenschutz & Sicherheit“, weil Apple sie nicht beglaubigt hat. Unter Windows sagt dir das Setup vorher, was dazukommt: ein Dienst, eine Firewallregel, ein virtuelles Display und ein virtueller Controller. Und wenn du willst, nimmt die Deinstallation alles wieder mit.',
+        en: 'Yes. The source code is public, GitHub builds every release from it, and the installer for Windows is signed by Open Source Developer Ramazan Kara. It tells you beforehand what it adds, and the uninstaller takes all of it away again. On a Mac, you allow the app once under “Privacy & Security”.',
+        de: 'Ja. Der Quellcode ist öffentlich, GitHub baut daraus jede Version, und das Setup für Windows ist mit dem Namen „Open Source Developer Ramazan Kara“ signiert. Es sagt dir vorher, was dazukommt, und die Deinstallation nimmt alles wieder mit. Am Mac erlaubst du die App einmal unter „Datenschutz & Sicherheit“.',
       },
       more: { text: { en: 'What happens on your PC', de: 'Was auf deinem PC passiert' }, route: 'pc' },
     },
@@ -384,8 +383,8 @@ export const questions = {
       room: 'internet',
       ask: { en: 'Do I need the internet?', de: 'Brauche ich Internet?' },
       say: {
-        en: 'At home the game goes straight from your PC to your device, over your own network. Away from home, “Play over the internet” finds a direct, encrypted way to your PC. Tailscale and ZeroTier are built into both apps as a second way, with no VPN app beside them, and over Tailscale you can even pair while you’re away. And if you already use a VPN of your own, that works, too.',
-        de: 'Zu Hause geht das Spiel direkt vom PC zu deinem Gerät, über dein eigenes Netzwerk. Unterwegs findet „Über das Internet spielen“ einen direkten, verschlüsselten Weg zu deinem PC. Als zweiter Weg stecken Tailscale und ZeroTier schon in beiden Apps, ganz ohne VPN-App daneben, und über Tailscale koppelst du sogar von unterwegs. Und wenn du schon ein eigenes VPN hast, geht es damit genauso.',
+        en: 'At home the game goes straight from your PC to your device, over your own network. Away from home, “Play over the internet” finds a direct, encrypted way to your PC, and Tailscale and ZeroTier are built into both apps.',
+        de: 'Zu Hause geht das Spiel direkt vom PC zu deinem Gerät, über dein eigenes Netzwerk. Unterwegs findet „Über das Internet spielen“ einen direkten, verschlüsselten Weg zu deinem PC, und Tailscale und ZeroTier stecken schon in beiden Apps.',
       },
       more: { text: { en: 'Playing away from home', de: 'Unterwegs spielen (Englisch)' }, guide: 'play-anywhere' },
     },
@@ -393,8 +392,8 @@ export const questions = {
       room: 'workstation',
       ask: { en: 'Can someone work on the PC while someone else plays?', de: 'Kann jemand am PC arbeiten, während ein anderer spielt?' },
       say: {
-        en: 'Yes, it works both ways. Someone plays at the PC, and you work on it from a laptop, on your own Windows desktop. Or you use the PC while your child plays one of its games on a tablet: the game runs in the background, with its own picture, sound and controller, and your screen and your sound stay yours.',
-        de: 'Ja, in beide Richtungen. Jemand spielt am PC, und du arbeitest vom Laptop aus darauf, in einem eigenen Windows-Desktop. Oder du benutzt den PC, und dein Kind spielt eins seiner Spiele auf dem Tablet: Das Spiel läuft im Hintergrund, mit eigenem Bild, Ton und Controller, und dein Bildschirm und dein Ton bleiben deine.',
+        en: 'Yes, both ways. Someone plays at the PC, and you work on it from a laptop, on your own Windows desktop. Or you use the PC while your child plays one of its games on a tablet: with its own picture, sound and controller.',
+        de: 'Ja, in beide Richtungen. Jemand spielt am PC, und du arbeitest vom Laptop aus darauf, in einem eigenen Windows-Desktop. Oder du benutzt den PC, und dein Kind spielt eins seiner Spiele auf dem Tablet: mit eigenem Bild, Ton und Controller.',
       },
       more: { text: { en: 'Pick the way that fits', de: 'Den passenden Weg finden (Englisch)' }, guide: 'play-together' },
     },
@@ -402,8 +401,8 @@ export const questions = {
       room: 'steam-accounts',
       ask: { en: 'Can each of us use our own Steam account?', de: 'Kann jeder sein eigenes Steam-Konto benutzen?' },
       say: {
-        en: 'Yes. Choose a Steam account for each device, and its Steam games start signed in with it. When the stream is over, Steam goes back to the account from before.',
-        de: 'Ja. Wähl für jedes Gerät ein Steam-Konto, und seine Steam-Spiele starten damit. Nach dem Stream meldet sich Steam wieder mit dem Konto von vorher an.',
+        en: 'Yes. Choose a Steam account for each device, and its Steam games start with it. Afterwards Steam goes back to the account from before.',
+        de: 'Ja. Wähl für jedes Gerät ein Steam-Konto, und seine Steam-Spiele starten damit. Danach meldet sich Steam wieder mit dem Konto von vorher an.',
       },
       more: { text: { en: 'Steam accounts in detail', de: 'Steam-Konten im Einzelnen (Englisch)' }, guide: 'configuration', anchor: 'steam-account-per-device' },
     },
@@ -421,8 +420,8 @@ export const questions = {
 export const morning = {
   title: { en: 'Start with the PC.', de: 'Fang mit dem PC an.' },
   lead: {
-    en: 'Install Rubylight on the PC with your games, then Nightjar on the device you want to play on.',
-    de: 'Installiere Rubylight auf dem PC mit deinen Spielen und danach Nightjar auf dem Gerät, auf dem du spielen willst.',
+    en: 'Rubylight goes on the PC with your games, Nightjar on the device you play on.',
+    de: 'Rubylight kommt auf den PC mit deinen Spielen, Nightjar auf das Gerät, auf dem du spielst.',
   },
   label: {
     en: 'The same house in the morning. Every screen is off, all rooms are white paper, and the cat sleeps on the back of the sofa.',

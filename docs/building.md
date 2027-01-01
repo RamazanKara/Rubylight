@@ -2,7 +2,7 @@
 
 [Rubylight docs](README.md) › [For developers](README.md#for-developers) · [Getting started](getting-started.md) · [Configuration](configuration.md)
 
-The Windows host, service, launcher and installer are written in Rust. [rust/build.ps1](../rust/build.ps1) performs the complete build and packaging; [.github/workflows/rust-windows.yml](../.github/workflows/rust-windows.yml) defines the CI environment. The [Rust developer guide](../rust/README.md) describes the workspace and its crates.
+The Windows host, service, launcher and installer are written in Rust. [rust/build.ps1](../rust/build.ps1) performs the complete build and packaging; [.github/workflows/rust-windows.yml](../.github/workflows/rust-windows.yml) defines the CI environment. The [Rust developer guide](../rust/README.md) describes the workspace and its crates. Nightjar is developed in this repository under `client/` and released from [RamazanKara/nightjar](https://github.com/RamazanKara/nightjar) with its own version numbers; [Building Nightjar](../client/docs/building.md) covers its toolchains.
 
 To install a release instead, see [Getting started](getting-started.md). The [archived C++ build guide](https://github.com/RamazanKara/Rubylight/blob/2.0.0-rc.23/docs/legacy/building-cpp.md) covers the earlier CMake host, whose sources live at the 2.0.0-rc.23 tag.
 
@@ -415,7 +415,11 @@ Run `python3 tools/test_repo_references.py` for the inventory and `python3 tools
 
 #### The triage bot
 
-[triage.yml](../.github/workflows/triage.yml) takes a first look at every new Rubylight and Nightjar issue. It replies when that saves the author a wait: a newer version has the fix, an earlier issue has the answer, the apps already do it, the log shows a cause on their side, or one file is missing. Otherwise it stays silent and leaves what it found, without quotes from logs, in the run's summary. It never looks at pull requests, never closes anything and stays out once a maintainer has answered.
+[triage.yml](../.github/workflows/triage.yml) takes a first look at every new Rubylight and Nightjar issue. It replies when that saves the author a wait: a newer version has the fix, an earlier issue has the answer, the apps already do it, the log shows a cause on their side, or one file is missing. Otherwise it stays silent and leaves what it found, without quotes from logs, in the run's summary. A wish only gets the label `wish`. It never looks at pull requests and stays out once a maintainer has answered.
+
+[wishes.yml](../.github/workflows/wishes.yml) closes a wish filed as an issue, in both repositories: one titled `[Feature request]` when it is opened, and any other once it has the label `wish`. Its one comment links to a new post in [Ideas](https://github.com/RamazanKara/Rubylight/discussions/categories/ideas), already filled in. It leaves maintainers' issues and those labelled `bug` alone, and an issue reopened after its comment stays open. Test with `python3 tools/test_wishes.py`.
+
+[wish-list.yml](../.github/workflows/wish-list.yml) writes all open ideas with their votes into the pinned issues [#555](https://github.com/RamazanKara/Rubylight/issues/555) and [nightjar#547](https://github.com/RamazanKara/nightjar/issues/547), every hour and when an idea changes. An idea appears there once it has the label of its group, such as `While you play`, and leaves when it is closed.
 
 [tools/triage.py](../tools/triage.py) prepares a folder with the report, the whole logs, both apps' source, every earlier issue and the release notes. A model searches it with the read-only tools in [tools/triage_tools.py](../tools/triage_tools.py). Each claim needs a line quoted word for word from that folder, and a second run tries to refute the draft before it may be posted. The model never holds the right to write, and the job that posts runs no model.
 

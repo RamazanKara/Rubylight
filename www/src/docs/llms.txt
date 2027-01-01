@@ -99,6 +99,7 @@ Every guide is there as plain Markdown, too: take its address and put `.md` in p
 - [Source code of Rubylight](https://github.com/RamazanKara/Rubylight): also holds Nightjar's code, in `client/`
 - [Nightjar on GitHub](https://github.com/RamazanKara/nightjar): its releases and issues
 - [Report a problem](https://github.com/RamazanKara/Rubylight/issues): for Nightjar, use its own repository
+- [Wish for a feature or vote for one](https://github.com/RamazanKara/Rubylight/discussions/categories/ideas): for both apps
 
 ## Optional
 

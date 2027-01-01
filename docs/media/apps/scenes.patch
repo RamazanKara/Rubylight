@@ -1,0 +1,273 @@
+diff --git a/client/app/src/debug/java/com/limelight/demo/DemoConsole.java b/client/app/src/debug/java/com/limelight/demo/DemoConsole.java
+index 1f49de6de5..4784093459 100644
+--- a/client/app/src/debug/java/com/limelight/demo/DemoConsole.java
++++ b/client/app/src/debug/java/com/limelight/demo/DemoConsole.java
+@@ -57,7 +57,7 @@ final class DemoConsole {
+         }
+         DemoAsleep.recordRecent(context);
+         for (int app : starred) {
+-            repo.setFavourite(DemoFixtures.PC_UUID, "Living-room PC", app, titleOf(app), true);
++            repo.setFavourite(DemoFixtures.PC_UUID, DemoFixtures.pcNames[0], app, titleOf(app), true);
+         }
+         return repo;
+     }
+@@ -244,7 +244,7 @@ final class DemoConsole {
+     }
+ 
+     private static String capabilities() {
+-        return "{\"ok\":{\"api_version\":1,\"host\":{\"name\":\"Living-room PC\",\"version\":\"" + DemoFixtures.HOST_VERSION + "\",\"unique_id\":\"U\"},"
++        return "{\"ok\":{\"api_version\":1,\"host\":{\"name\":\"" + DemoFixtures.pcNames[0] + "\",\"version\":\"" + DemoFixtures.HOST_VERSION + "\",\"unique_id\":\"U\"},"
+                 + "\"features\":[\"library\",\"session.close_game\",\"library.unadded\""
+                 + (hostAdds ? ",\"library.add\"" : "") + "],\"permissions\":{\"list\":true,\"view\":true,"
+                 + "\"launch\":true,\"host_control\":" + hostControl + "}}}";
+diff --git a/client/app/src/debug/java/com/limelight/demo/DemoFixtures.java b/client/app/src/debug/java/com/limelight/demo/DemoFixtures.java
+index b9047ffdcc..984fbe6a62 100644
+--- a/client/app/src/debug/java/com/limelight/demo/DemoFixtures.java
++++ b/client/app/src/debug/java/com/limelight/demo/DemoFixtures.java
+@@ -57,6 +57,9 @@ public final class DemoFixtures {
+         return HostCapabilities.fromJson(json);
+     }
+ 
++    /** The PCs by name, the library's first: a picture in another language gives them its own. */
++    static String[] pcNames = {"Living-room PC", "Studio PC", "Laptop", "Office PC"};
++
+     /** What Living-room PC's host reports, on any ComputerDetails. */
+     public static void describeHost(ComputerDetails host) {
+         host.caps = hostCapabilities();
+@@ -81,7 +84,7 @@ public final class DemoFixtures {
+     public static List<ComputerDetails> computers() {
+         List<ComputerDetails> computers = new ArrayList<>();
+         if (noPcs) return computers;
+-        String[] names = fourthPc ? new String[] {"Living-room PC", "Studio PC", "Laptop", "Office PC"} : new String[] {"Living-room PC", "Studio PC", "Laptop"};
++        String[] names = fourthPc ? pcNames : java.util.Arrays.copyOf(pcNames, 3);
+         for (int i = 0; i < names.length; i++) {
+             ComputerDetails pc = new ComputerDetails();
+             pc.uuid = "d3e00000-0000-4000-8000-00000000000" + (i + 1);
+diff --git a/client/app/src/debug/java/com/limelight/demo/DemoLauncherActivity.java b/client/app/src/debug/java/com/limelight/demo/DemoLauncherActivity.java
+index f68876e2e2..46dae37789 100644
+--- a/client/app/src/debug/java/com/limelight/demo/DemoLauncherActivity.java
++++ b/client/app/src/debug/java/com/limelight/demo/DemoLauncherActivity.java
+@@ -186,11 +186,11 @@ public final class DemoLauncherActivity extends Activity {
+                 .putExtra(com.limelight.ui.ShellBar.EXTRA_FROM_SHELL, "settings".equals(screen))
+                 .putExtra(com.limelight.console.AllGamesActivity.EXTRA_FILTER, getIntent().getStringExtra("filter"))
+                 .putExtra("position", getIntent().getStringExtra("position"))
+-                .putExtra(AppView.UUID_EXTRA, DemoFixtures.PC_UUID).putExtra(AppView.NAME_EXTRA, "Living-room PC")
+-                .putExtra("host_uuid", DemoFixtures.PC_UUID).putExtra("host_name", "Living-room PC")
++                .putExtra(AppView.UUID_EXTRA, DemoFixtures.PC_UUID).putExtra(AppView.NAME_EXTRA, DemoFixtures.pcNames[0])
++                .putExtra("host_uuid", DemoFixtures.PC_UUID).putExtra("host_name", DemoFixtures.pcNames[0])
+                 // The game detail: "--ei app 2" opens Racing Game (the running one), any other id its own card.
+                 .putExtra(GameDetailActivity.EXTRA_HOST_UUID, DemoFixtures.PC_UUID)
+-                .putExtra(GameDetailActivity.EXTRA_HOST_NAME, "Living-room PC")
++                .putExtra(GameDetailActivity.EXTRA_HOST_NAME, DemoFixtures.pcNames[0])
+                 .putExtra(GameDetailActivity.EXTRA_APP_ID, getIntent().getIntExtra("app", 2))
+                 .putExtra(GameDetailActivity.EXTRA_TITLE, DemoConsole.titleOf(getIntent().getIntExtra("app", 2)));
+         if (target == DemoPlugins.class) {
+diff --git a/client/app/src/main/java/com/limelight/console/HomeHero.java b/client/app/src/main/java/com/limelight/console/HomeHero.java
+index 5248c2bb71..d1c7c2667b 100644
+--- a/client/app/src/main/java/com/limelight/console/HomeHero.java
++++ b/client/app/src/main/java/com/limelight/console/HomeHero.java
+@@ -159,8 +159,12 @@ final class HomeHero {
+         });
+     }
+ 
++    /** For a picture of Home while another device plays. */
++    static String shownOn;
++
+     /** The same game and grant that Continue here checks again when pressed. No extra poll on Home. */
+     static String playingOn(HomeModel.GameCard card, ComputerDetails pc, ConsoleSnapshot snapshot) {
++        if (shownOn != null && card.badge == HomeModel.Badge.RUNNING) return shownOn;
+         if (card.badge != HomeModel.Badge.RUNNING || opensPage(card, pc) || GameAction.accessProblem(pc, true) != 0
+                 || pc.serverCert == null || !card.hostUuid.equals(pc.uuid)) return null;
+         ConsoleSnapshot.Host host = snapshot.host(pc.uuid);
+diff --git a/client/app/src/test/java/com/limelight/demo/DesignShotsTest.java b/client/app/src/test/java/com/limelight/demo/DesignShotsTest.java
+index 96d115a1fb..99ef1898d3 100644
+--- a/client/app/src/test/java/com/limelight/demo/DesignShotsTest.java
++++ b/client/app/src/test/java/com/limelight/demo/DesignShotsTest.java
+@@ -60,6 +60,8 @@ import java.util.concurrent.TimeUnit;
+  * and look, font, lang, keys (D-pad presses), click (a view's id), press (words on the screen, _ for a space), scroll (id:px),
+  * wait (ms) and settle (ms after the last press, for a sheet that loads). open=preferences.RadialWheelActivity draws a page the
+  * launcher doesn't know. camera=true gives the device one, and net=none, mobile or vpn is what it is on instead of Wi-Fi.
++ * dpi=xxxhdpi draws it larger, bars=28,20 leaves a phone's system bars that much room (dp, both empty), pcs=A,B,C,D names the PCs
++ * (_ for a space), on=Phone lets another device play, and behind=black is what the scanner's camera sees (lit=true once it has read).
+  */
+ @RunWith(RobolectricTestRunner.class)
+ @GraphicsMode(GraphicsMode.Mode.NATIVE)
+@@ -70,6 +72,8 @@ public class DesignShotsTest {
+     static {
+         DEVICES.put("phone", "w412dp-h915dp-port-%s-xhdpi");
+         DEVICES.put("phone393", "w393dp-h852dp-port-%s-xhdpi");
++        DEVICES.put("phone384", "w384dp-h832dp-port-%s-xhdpi");
++        DEVICES.put("phone780", "w780dp-h360dp-land-%s-xhdpi");
+         DEVICES.put("phoneland", "w915dp-h412dp-land-%s-xhdpi");
+         DEVICES.put("handheld", "w853dp-h480dp-land-%s-xhdpi");
+         DEVICES.put("handheldsmall", "w640dp-h360dp-land-%s-xhdpi");
+@@ -110,6 +114,15 @@ public class DesignShotsTest {
+     }
+ 
+     private void shoot(String line, File directory, java.io.PrintStream log) throws Exception {
++        String[] names = DemoFixtures.pcNames;
++        try {
++            shootNamed(line, directory, log);
++        } finally {
++            DemoFixtures.pcNames = names;
++        }
++    }
++
++    private void shootNamed(String line, File directory, java.io.PrintStream log) throws Exception {
+         String[] parts = line.split("\\s+");
+         String name = parts[0];
+         String device = parts[1];
+@@ -119,6 +132,9 @@ public class DesignShotsTest {
+             keys.put(parts[i].substring(0, at), parts[i].substring(at + 1));
+         }
+         boolean tv = "tv".equals(device);
++        ReflectionHelpers.setStaticField(Class.forName("com.limelight.console.HomeHero"), "shownOn",
++                keys.containsKey("on") ? keys.get("on").replace('_', ' ') : null);
++        if (keys.containsKey("pcs")) DemoFixtures.pcNames = keys.get("pcs").replace('_', ' ').split(",");
+         ActivityController<? extends Activity> page = page(device, keys);
+         float density = RuntimeEnvironment.getApplication().getResources().getDisplayMetrics().density;
+         Configuration window = RuntimeEnvironment.getApplication().getResources().getConfiguration();
+@@ -128,6 +144,10 @@ public class DesignShotsTest {
+             controller.setup().visible();
+             Activity screen = controller.get();
+             if (tv || keys.containsKey("keys")) TvScreensPreviewTest.leaveTouchMode(screen);
++            if (keys.containsKey("bars")) {
++                settle(screen, w, h, 200);
++                bars(screen, keys.get("bars"), density);
++            }
+             settle(screen, w, h, Integer.parseInt(keys.getOrDefault("wait", "900")));
+             if (keys.containsKey("scroll")) {
+                 for (String step : keys.get("scroll").split(",")) {
+@@ -162,7 +182,19 @@ public class DesignShotsTest {
+                     settle(screen, w, h, 400);
+                 }
+             }
++            if (keys.containsKey("behind")) {
++                // The scanner with one colour for what its camera sees: black and white together show what lies over it.
++                ((TextView) screen.findViewById(id(screen, "qr_scan_status"))).setText(R.string.qr_scan_help);
++                screen.findViewById(id(screen, "qr_scan_picture")).setBackgroundColor(android.graphics.Color.parseColor(keys.get("behind")));
++                screen.findViewById(id(screen, "qr_scan_preview")).setVisibility(View.INVISIBLE);
++                ((com.limelight.ui.ViewfinderFrame) screen.findViewById(id(screen, "qr_scan_frame"))).setRecognised("true".equals(keys.get("lit")));
++                settle(screen, w, h, 600);
++            }
+             if (keys.containsKey("settle")) settle(screen, w, h, Integer.parseInt(keys.get("settle")));
++            if (keys.containsKey("bars")) {
++                bars(screen, keys.get("bars"), density);
++                settle(screen, w, h, 300);
++            }
+             View focus = screen.getWindow().getDecorView().findFocus();
+             log.println("SHOT " + name + " focus=" + (focus == null ? "none" : focus.toString()));
+             Dialog over = shown();
+@@ -177,7 +209,8 @@ public class DesignShotsTest {
+     static ActivityController<? extends Activity> page(String device, Map<String, String> keys) throws ClassNotFoundException {
+         String look = keys.getOrDefault("look", "dark");
+         String lang = keys.get("lang");
+-        String qualifiers = String.format(DEVICES.get(device), "day".equals(look) ? "notnight" : "night");
++        String qualifiers = String.format(DEVICES.get(device), "day".equals(look) ? "notnight" : "night")
++                .replace("xhdpi", keys.getOrDefault("dpi", "xhdpi"));
+         RuntimeEnvironment.setQualifiers((lang == null ? "en-rUS" : lang) + "-" + qualifiers);
+         RuntimeEnvironment.setFontScale(Float.parseFloat(keys.getOrDefault("font", "1")));
+         boolean tv = "tv".equals(device);
+@@ -228,6 +261,15 @@ public class DesignShotsTest {
+         return Robolectric.buildActivity(type, target);
+     }
+ 
++    /** The room a phone keeps for its clock and its gesture bar: {@code top,bottom} in dp. */
++    private static void bars(Activity screen, String room, float density) {
++        String[] at = room.split(",");
++        androidx.core.view.ViewCompat.dispatchApplyWindowInsets(screen.getWindow().getDecorView(),
++                new androidx.core.view.WindowInsetsCompat.Builder().setInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars(),
++                        androidx.core.graphics.Insets.of(0, Math.round(Integer.parseInt(at[0]) * density),
++                                0, Math.round(Integer.parseInt(at[1]) * density))).build());
++    }
++
+     private static InputSource inputOf(String name) {
+         return InputSource.valueOf(name.toUpperCase(java.util.Locale.ROOT));
+     }
+diff --git a/client/protocol/desktop-ui/src/ui/tests/scene_shots.rs b/client/protocol/desktop-ui/src/ui/tests/scene_shots.rs
+index 7a5f3c2288..c2b4cf8b40 100644
+--- a/client/protocol/desktop-ui/src/ui/tests/scene_shots.rs
++++ b/client/protocol/desktop-ui/src/ui/tests/scene_shots.rs
+@@ -29,6 +29,9 @@
+ //! `pad=xbox`, `pad=playstation` or `pad=nintendo` connects a controller, and the step `play` holds some of its buttons.
+ //! `film` keeps every frame from the first step on, motion included, as `<name>-0000.png` and on, 20 to the second;
+ //! `wait <frames>` lets time pass in it.
++//!
++//! For the README: `pcs=A,B,C,D` names the PCs (`_` for a space), `plain` leaves out what IGDB says and `calm` takes the focus
++//! away before the picture.
+ 
+ use std::time::{Duration, Instant};
+ 
+@@ -71,6 +74,7 @@ struct Scene {
+     /// How many monitors the PC offers; None from a PC that offers no choice.
+     monitors: Option<usize>,
+     steps: Vec<Do>,
++    pcs: Vec<String>,
+ }
+ 
+ /// One thing that happens in a scene.
+@@ -127,6 +131,7 @@ fn scene(line: &str) -> Result<Scene, String> {
+         plugin: None,
+         monitors: None,
+         steps: Vec::new(),
++        pcs: Vec::new(),
+     };
+     for word in words {
+         match word.split_once('=') {
+@@ -165,11 +170,20 @@ fn scene(line: &str) -> Result<Scene, String> {
+                 "settled",
+                 "offline",
+                 "cellular",
++                "plain",
++                "calm",
+             ]
+             .contains(&word) =>
+             {
+                 scene.has.push(word.to_owned());
+             }
++            Some(("pcs", names)) => {
++                scene.pcs = names
++                    .replace('_', " ")
++                    .split(',')
++                    .map(str::to_owned)
++                    .collect();
++            }
+             Some(("monitors", count)) => {
+                 scene.monitors = Some((number(count)? as usize).min(MONITORS.len()));
+             }
+@@ -426,6 +440,20 @@ fn dressed(scene: &Scene) -> Frames {
+     if let Some(source) = scene.input {
+         f.l.input_source = source;
+     }
++    if has("plain") {
++        f.hosts.facts = Default::default();
++    }
++    if !scene.pcs.is_empty() {
++        f.l.display = crate::stream_types::Display {
++            width: 2560,
++            height: 1440,
++            refresh_hz: 144.0,
++            refresh_reported: true,
++        };
++        for (pc, name) in f.hosts.list.iter_mut().zip(&scene.pcs) {
++            pc.record.name = name.clone();
++        }
++    }
+     let mobile = MobileContext {
+         safe: SafeAreaInsets {
+             top: scene.safe.0,
+@@ -731,6 +759,14 @@ fn scene_screenshots() {
+                     for _ in 0..6 {
+                         f.settle();
+                     }
++                    if scene.has.iter().any(|flag| flag == "calm") {
++                        f.ctx.memory_mut(|m| {
++                            if let Some(id) = m.focused() {
++                                m.surrender_focus(id);
++                            }
++                        });
++                        f.settle();
++                    }
+                     f.shoot(&dir, &scene.name);
+                     let edges = dir.join(format!("{}.edges.txt", scene.name));
+                     crate::ui::tests::usb_devices_tests::write_edges(&f.ctx, &edges);

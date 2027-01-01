@@ -2,6 +2,8 @@
 
 What a player notices, and why. Link the issue it fixes.
 
+A new feature or option? Those are decided before each release, and an idea with votes comes first: link yours from [Ideas](https://github.com/RamazanKara/Rubylight/discussions/categories/ideas), best before you build it. Fixing a fault never needs that.
+
 ## Testing
 
 The PC, device and system you used, and what you ran or measured. Name the checks you skipped.

@@ -105,6 +105,12 @@ class Replies(Prepared):
         link = "https://github.com/RamazanKara/Rubylight/releases/tag/v8.2.0"
         self.assertEqual(triage.problems(self.work, self.reply(comment=f"{good} [Rubylight 8.2.0]({link})")), [])
 
+    def test_a_wish_quotes_the_report_and_says_nothing(self):
+        wish = {"action": "wish", "reason": "new", "evidence": [{"file": "report.md", "quote": "Issue: judder with 144 fps"}]}
+        self.assertEqual(triage.problems(self.work, wish), [])
+        self.assertIn("give evidence", " ".join(triage.problems(self.work, {**wish, "evidence": []})))
+        self.assertEqual(triage.problems(self.work, {**wish, "comment": "Vote for it."}), ["wish takes no comment"])
+
     def test_an_issue_of_the_other_app_becomes_a_link(self):
         for text in ("Same as nightjar#12.", "Same as RamazanKara/nightjar#12."):
             self.assertIn("Same as RamazanKara/nightjar#12.", triage.render(self.reply(comment=text)))
@@ -239,7 +245,7 @@ class Posting(unittest.TestCase):
     TEXT = "Your log says RTSS is not installed, so nothing caps the game. Install RTSS and try again."
 
     def result(self, action="setup", **more):
-        return {"action": action, "reason": "because", "comment": "" if action == "none" else self.TEXT, "for": "Rubylight#7",
+        return {"action": action, "reason": "because", "comment": "" if action in triage.SILENT else self.TEXT, "for": "Rubylight#7",
                 "files": ["logs/1-host.log"], "verdict": {"post": True, "reason": "holds"}, **more}
 
     def comment(self, login, body="text", at=1, role="NONE"):
@@ -296,6 +302,12 @@ class Posting(unittest.TestCase):
                          [("needs%20info", "-X", "DELETE")])
         self.silent(self.result("none"), [self.bot("ask"), self.comment("author", "tomorrow", 2)], labels=waiting)
         self.silent(self.result("none"), [file], labels=waiting)
+
+    def test_a_wish_loses_the_forms_label_before_it_gets_its_own(self):
+        self.assertEqual(self.post(self.result("wish"), labels=["bug"])[1], [("bug", "-X", "DELETE"), ("labels", "-f", "labels[]=wish")])
+        self.assertEqual(self.post(self.result("wish"))[1], [("labels", "-f", "labels[]=wish")])
+        self.silent(self.result("wish", verdict={"post": False}))
+        self.silent(self.result("wish"), [self.comment("someone", role="OWNER")])
 
     def test_a_dry_run_and_bad_wording_send_nothing(self):
         self.silent(self.result(), dry_run=True)

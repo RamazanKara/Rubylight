@@ -15,9 +15,10 @@ import * as play from '../src/components/play/text.ts'
 import * as words from '../src/components/works/words.ts'
 import * as features from '../src/data/features.ts'
 import * as rooms from '../src/data/rooms.ts'
+import * as scenes from '../src/data/scenes.ts'
 import * as works from '../src/data/works.ts'
 
-const pages = { home, later, pc, download, nightjar, platforms, list, features, rooms, room, play, works, words }
+const pages = { home, later, pc, download, nightjar, platforms, list, features, rooms, room, scenes, play, works, words }
 
 const doubt = {
   en: /\b(?:can’t|cannot|won’t|isn’t (?:possible|available|supported|in)|not (?:possible|available|supported|every|all)|unsupported|doesn’t (?:work|run|support|have)|unless|by default|(?<!when you )needs?|requires?|required|missing|lacks?|unfortunately|sadly|limitations?|limited to|at most|may not|might not|has to|have to|sorry|warning|careful|depends on|only (?:works?|runs?|on|with|in|if|when))\b/i,

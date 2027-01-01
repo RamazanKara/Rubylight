@@ -11,18 +11,16 @@ const assets = new URL('../../src/assets/', import.meta.url).pathname
 const drawn = new Map(folders.flatMap((folder) => fs.readdirSync(folder)
   .filter((file) => file.endsWith('.png')).map((file) => [file.slice(0, -4), path.join(folder, file)])))
 
-/** The overlay test names its pictures by itself: what they are called there, and here. */
-const renamed = { 'cc-row-handheld': 'handheld-center', 'cc-row-phone': 'phone-center' }
-const ours = /^(phone|handheld|tv|desktop|console)-[a-z]+-(en|de)-(night|day)$/
+/** The pictures that have words in src/data/shots.ts. Everything else is for the screens in the paper house: scene/apps.mjs takes it. */
+const known = [...fs.readFileSync(new URL('../../src/data/shots.ts', import.meta.url), 'utf8').matchAll(/^  '([a-z-]+)': \{$/gm)].map(([, id]) => id)
+const ours = new RegExp(`^(${known.join('|')})-(en|de)-(night|day)$`)
 /** An upright phone is shown narrow, everything else can be as wide as the page. */
 const widthOf = (name, { width, height }) => Math.min(width, height > width ? 900 : 1600)
 
 fs.mkdirSync(path.join(assets, 'shots'), { recursive: true })
 let sum = 0
 for (const [name, file] of [...drawn].sort()) {
-  const overlay = /^(.+)-dark-(en|de)-1-still$/.exec(name)
-  const id = overlay ? `${renamed[overlay[1]]}-${overlay[2]}-night` : name
-  if (!ours.test(id)) continue
+  if (!ours.test(name)) continue
   const picture = sharp(file).removeAlpha().resize({ width: widthOf(name, await sharp(file).metadata()) })
   // Flat pages with much text stay exact for a few kilobytes more, art would become five times as large.
   const [exact, close] = await Promise.all([
@@ -30,9 +28,9 @@ for (const [name, file] of [...drawn].sort()) {
     picture.clone().webp({ quality: 90, effort: 6, smartSubsample: true }).toBuffer(),
   ])
   const best = exact.length < close.length * 1.8 ? exact : close
-  fs.writeFileSync(path.join(assets, 'shots', `${id}.webp`), best)
+  fs.writeFileSync(path.join(assets, 'shots', `${name}.webp`), best)
   sum += best.length
-  console.log(`${id}  ${(best.length / 1024).toFixed(0)} kB${best === exact ? ', exact' : ''}`)
+  console.log(`${name}  ${(best.length / 1024).toFixed(0)} kB${best === exact ? ', exact' : ''}`)
 }
 console.log(`${(sum / 1024 / 1024).toFixed(2)} MB`)
 

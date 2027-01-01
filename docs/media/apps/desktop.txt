@@ -1,0 +1,4 @@
+# Nightjar for computers for the README's pictures, drawn by its test scene_screenshots: name, window and scale, look,
+# then what happens in it.
+home-idle-night 1280x800@2 night idle plain calm pcs=Gaming_PC,Office_PC,Laptop,Living_room_PC | go home
+deck-home-night 1280x800@2 night input=pad plain calm pcs=Gaming_PC,Office_PC,Laptop,Living_room_PC | go home

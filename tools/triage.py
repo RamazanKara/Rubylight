@@ -28,10 +28,12 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 OWNER = "RamazanKara"
 REPOS = ("Rubylight", "nightjar")
 MODEL = "opencode-go/deepseek-v4.1-flash"
-ACTIONS = ("fixed", "known", "answer", "setup", "ask", "none")
+ACTIONS = ("fixed", "known", "answer", "setup", "ask", "wish", "none")
+SILENT = ("wish", "none")  # results without a reply; a wish gets its label, and wishes.yml answers it
 MARKER = "<!-- triage:"
 FOOTER = "<sub>Automatic first look, checked against your report, the source and earlier issues. If it doesn't fit, say so here.</sub>"
 NEEDS_INFO = "needs info"
+WISH = "wish"
 WORDS_MAX = 120
 POSTS_MAX = 2  # the first reply, and one more after the author sent what was asked for
 
@@ -348,8 +350,8 @@ def wording(result):
     comment, found = (result.get("comment") or "").strip(), []
     if result.get("action") not in ACTIONS:
         return [f"action is one of {', '.join(ACTIONS)}"]
-    if result["action"] == "none":
-        return ["none takes no comment"] if comment else []
+    if result["action"] in SILENT:
+        return [f"{result['action']} takes no comment"] if comment else []
     words = len(comment.split())
     if not 8 <= words <= WORDS_MAX:
         found.append(f"the comment has {words} words; write 8 to {WORDS_MAX}")
@@ -574,6 +576,12 @@ def post(result, repo, issue_number, bot, dry_run):
         return f"nothing posted: {stop or 'dry run'}"
     answers = since_question(issue, comments, bot)
     labelled = NEEDS_INFO in {label["name"] for label in issue["labels"]}
+    if result["action"] == WISH:
+        # Every form labels its issue a bug, and wishes.yml leaves bugs alone: that label goes first.
+        if "bug" in {label["name"] for label in issue["labels"]}:
+            gh(f"{path}/labels/bug", "-X", "DELETE")
+        gh(f"{path}/labels", "-f", f"labels[]={WISH}")
+        return "labelled as a wish"
     if result["action"] != "none":
         gh(f"{path}/comments", "-f", f"body={render(result)}")
     if result["action"] == "ask" and not labelled:

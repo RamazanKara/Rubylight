@@ -16,6 +16,7 @@ from pathlib import Path
 
 import bpy  # first: it brings bmesh and mathutils
 import numpy as np
+from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Vector
 from PIL import Image
 
@@ -25,7 +26,8 @@ from boxes import film, only, read, tint
 from paper import box, group, limb, move, poly, sheet, slab, srgb, tube, white
 from things import gamepad, lean, rounded
 
-OUT = Path(__file__).resolve().parent.parent / "src/assets/devices"
+ASSETS = Path(__file__).resolve().parent.parent / "src/assets"
+OUT = ASSETS / "devices"
 # pixels for each unit of the drawing (a television is about 1.4 wide), and how far away one stands
 FINE, FAR = 400, 9.0
 THREADS = int(os.environ.get("THREADS", "6"))
@@ -46,14 +48,23 @@ def standing(objects):
     return move(objects, by=(0, 0, 0.0006 - low))
 
 
-def panel(x, z, wide, high, y, thick, part=(0.0, 0.0, 1.0, 1.0), rim=0.022, r=0.02, wide_rim=None, power=5.0, seen=2.0):
-    """A screen: dark card with the glass on it, on a sheet of white card whose cut edge shows all around. `wide_rim` is the
-    frame's width at the sides, if it is another one there."""
+def home(column, row, left=0.0, right=1.0):
+    """Nightjar's Home without its words, as it shines in the house (src/data/idle.ts has the same cells), or a part of its width."""
+    x, edge = lambda share: (column * 512 + 1.5 + share * 509) / 1024, 1.5
+    return ASSETS / "idle.webp", (x(left), 1 - (row * 256 + 256 - edge) / 768, x(right), 1 - (row * 256 + edge) / 768)
+
+
+TV, LAPTOP, HANDHELD, PHONE = home(0, 0), home(0, 1), home(1, 1), home(0, 2)
+
+
+def panel(x, z, wide, high, y, thick, shows=TV, rim=0.022, r=0.02, wide_rim=None, power=9.0, seen=2.0):
+    """A screen: dark card with the glass on it, on a sheet of white card whose cut edge shows all around. `shows` is a picture
+    and the part of it, `wide_rim` the frame's width at the sides, if it is another one there."""
     w, h, cut = wide / 2, high / 2, 0.007
     outline = lambda more: [(x + a, z + b) for a, b in rounded(w + more, h + more, r + more)]
     sheet("back", outline(cut), y + thick * 0.35, y + thick, white())
     sheet("front", outline(0), y, y + thick * 0.4, dark())
-    pane = glass((x, y - 0.0016, z), wide - 2 * (wide_rim or rim), high - 2 * rim, "game", power, seen, part)
+    pane = glass((x, y - 0.0016, z), wide - 2 * (wide_rim or rim), high - 2 * rim, shows[0], power, seen, shows[1])
     for node in pane.data.materials[0].node_tree.nodes:
         if node.type == "BSDF_PRINCIPLED":
             node.inputs["Specular IOR Level"].default_value = 0.05  # the day must not lie on the picture like milk
@@ -148,7 +159,7 @@ def appletv():
 def phone():
     """Held sideways it is as wide as a hand is long; here it leans on a strip of card, and the controller lies before it."""
     with group() as made:
-        panel(0, 0.215, 0.92, 0.43, 0, 0.034, (0.0, 0.1, 1.0, 0.9), 0.016, 0.06)
+        panel(0, 0.215, 0.92, 0.43, 0, 0.034, PHONE, 0.016, 0.06)
         sheet("eye", [(-0.415 + a, 0.215 + b) for a, b in rounded(0.013, 0.013, 0.012)], -0.0034, -0.0018, dark())
     lean(made.objects, (0, 0, 0), 0.2)
     move(standing(made.objects), by=(0, 0.1, 0))
@@ -162,7 +173,7 @@ def phone():
 
 
 def desktop():
-    panel(0, 0.5, 1.14, 0.665, 0, 0.034, rim=0.016, r=0.014)
+    panel(0, 0.5, 1.14, 0.665, 0, 0.034, LAPTOP, 0.016, 0.014)
     box("neck", (-0.07, 0.03, 0.02), (0.07, 0.062, 0.42), white(), 0.008)
     slab("foot", [(-0.22, 0.15), (-0.19, -0.11), (0.19, -0.11), (0.22, 0.15)], 0, 0.018, white())
     keys(-0.08, -0.36, 0, 0.62, 0.2)
@@ -174,7 +185,7 @@ def handheld():
     k = 3.45
     body, key = dark(), paper.paper("#6d6876")
     with group() as made:
-        panel(0, 0, 0.292 * k, 0.116 * k, 0, 0.06, rim=0.0065 * k, r=0.026 * k, wide_rim=0.054 * k)
+        panel(0, 0, 0.292 * k, 0.116 * k, 0, 0.06, HANDHELD, 0.0065 * k, 0.026 * k, 0.054 * k)
         for side in (-1, 1):
             tube("grip", [(side * 0.124 * k, 0.09, 0.05 * k), (side * 0.128 * k, 0.1, 0), (side * 0.126 * k, 0.09, -0.05 * k)], [0.012 * k, 0.018 * k, 0.013 * k], 6, body)
             limb("stick", (side * 0.121 * k, 0.004, 0.024 * k), (side * 0.121 * k, -0.04, 0.024 * k), 0.009 * k, 0.0115 * k, key, 9)
@@ -198,26 +209,88 @@ def mac():
         box("row", (-0.47, at - 0.029, 0.044), (0.47, at + 0.029, 0.05), dark(), 0.002)
     box("pad", (-0.17, -0.37, 0.044), (0.17, -0.18, 0.047), white(), 0.001)
     with group() as lid:
-        panel(0, 0.36, 1.1, 0.71, 0.33, 0.028, rim=0.018, r=0.026)
+        panel(0, 0.36, 1.1, 0.71, 0.33, 0.028, LAPTOP, 0.018, 0.026)
     lean(lid.objects, (0, 0.345, 0.03), 0.17)
 
 
 def ipad():
     """A tablet that leans, and a phone in front of it."""
     with group() as made:
-        panel(0, 0.3, 0.82, 0.6, 0, 0.026, (0.1, 0.0, 0.9, 1.0), 0.024, 0.04)
+        panel(0, 0.3, 0.82, 0.6, 0, 0.026, home(0, 1, 0.0, 0.875), 0.024, 0.04)
     lean(made.objects, (0, 0, 0), 0.24)
     move(standing(made.objects), by=(-0.1, 0.08, 0))
     prop(-0.1, 0.2, 0, 0.34, 0.42, 0.26)
     with group() as made:
-        panel(0, 0.225, 0.224, 0.45, 0, 0.026, (0.42, 0.0, 0.69, 1.0), 0.011, 0.034)
+        panel(0, 0.225, 0.224, 0.45, 0, 0.026, (ASSETS / "shots/phone-home-en-night.webp", (0.0, 0.0, 1.0, 1.0)), 0.011, 0.034)
         sheet("island", [(a, 0.415 + b) for a, b in rounded(0.026, 0.0075, 0.007)], -0.0034, -0.0018, dark())
     lean(made.objects, (0, 0, 0), 0.2)
     move(standing(made.objects), by=(0.36, -0.2, 0))
     prop(0.36, -0.13, 0, 0.13, 0.27, 0.16)
 
 
-ALL = {"pc": the_pc, "phone": phone, "tv": tv, "lgtv": lgtv, "desktop": desktop, "handheld": handheld, "mac": mac, "ipad": ipad, "appletv": appletv}
+def pane(x, z, wide, high, r, rim=0.0145):
+    """What is held in the air: a screen with corners as round as the real ones, or they would look out behind them."""
+    panel(x, z, wide, high, 0, 0.036, rim=rim, r=r, power=0.6, seen=0.0)
+    flat = bpy.data.objects["glass"].data
+    outline = rounded(wide / 2 - rim, high / 2 - rim, r - rim)
+    flat.clear_geometry()
+    flat.from_pydata([(x + a, -0.0016, z + b) for a, b in outline], [], [tuple(range(len(outline)))])
+
+
+def held():
+    """A phone held upright in one hand, its screen towards whoever holds it. It hangs in the air: a scene is put behind it,
+    and one of the app's real pictures into the hole where its glass is (apps.mjs)."""
+    pane(0, 1.12, 0.47, 1.0, 0.072)
+    with group() as made:
+        palm = [(0.3, 0.19, 0.36), (0.235, 0.17, 0.56), (0.15, 0.145, 0.78), (0.07, 0.13, 1.0)]
+        tube("palm", palm, [(0.13, 0.08), (0.185, 0.085), (0.2, 0.072), (0.17, 0.05)], 8, white(), (1, 0, 0.32))
+        for k, z in enumerate((1.17, 1.055, 0.945, 0.845)):
+            short = 0.014 * (k == 0) + 0.03 * (k == 3)
+            way = [(0.02, 0.15, z - 0.06), (-0.17, 0.145, z - 0.02), (-0.318 + short, 0.088, z + 0.012), (-0.322 + short, 0.012, z + 0.026), (-0.268 + short / 2, -0.036, z + 0.032), (-0.236, -0.04, z + 0.034)]
+            tube("finger", way, [0.05, 0.051, 0.05, 0.046, 0.038, 0.018], 6, white(), (0, 0, 1))
+        tube("thumb", [(0.235, 0.15, 0.64), (0.335, 0.085, 0.8), (0.318, 0.012, 0.97), (0.262, -0.033, 1.085)], [0.078, 0.07, 0.055, 0.03], 6, white(), (0, 0, 1))
+        sleeve = [(0.285, 0.185, 0.47), (0.335, 0.2, 0.26), (0.43, 0.23, -0.08), (0.56, 0.27, -0.5)]
+        tube("sleeve", sleeve, [(0.168, 0.118), (0.198, 0.145), (0.222, 0.165), (0.25, 0.185)], 9, white(), (1, 0, 0.2))
+        tube("cuff", [(0.276, 0.182, 0.51), (0.29, 0.187, 0.45), (0.303, 0.19, 0.395)], [(0.178, 0.126), (0.19, 0.137), (0.18, 0.128)], 9, white(), (1, 0, 0.2))
+    return True
+
+
+def hands(edge, grip, thumbs, top=None):
+    """Two hands that hold something wide by its ends, `edge` from the middle: the palms behind it and the thumbs in front.
+    `grip` is how high the thumbs come round the edge, `thumbs` where each of them ends. A finger lies over the upper edge, if
+    `top` says where that is."""
+    for side, tip in zip((-1, 1), thumbs):
+        at = lambda *way: [(side * (edge + x), y, grip + z) for x, y, z in way]
+        across = (side, 0, 0.32)
+        tube("palm", at((0.1, 0.19, -0.42), (0.065, 0.17, -0.22), (-0.03, 0.145, 0.0), (-0.13, 0.13, 0.17)), [(0.13, 0.08), (0.18, 0.085), (0.19, 0.072), (0.15, 0.05)], 8, white(), across)
+        if top:
+            way = [(edge - 0.1, 0.14, grip + 0.14), (edge - 0.085, 0.12, top - 0.02), (edge - 0.115, 0.066, top + 0.046), (edge - 0.165, 0.004, top + 0.05), (edge - 0.2, -0.026, top + 0.03)]
+            tube("finger", [(side * x, y, z) for x, y, z in way], [0.055, 0.054, 0.05, 0.044, 0.022], 6, white(), (0, 1, 0))
+        tube("thumb", [*at((0.05, 0.15, -0.17), (0.1, 0.07, -0.06), (0.062, -0.022, 0.02)), (side * (tip[0] + 0.035), -0.05, tip[1] - 0.02), (side * tip[0], -0.05, tip[1])], [0.08, 0.072, 0.06, 0.046, 0.026], 6, white(), (0, 0, 1))
+        tube("sleeve", at((0.095, 0.185, -0.31), (0.13, 0.2, -0.52), (0.2, 0.23, -0.86), (0.3, 0.27, -1.28)), [(0.168, 0.118), (0.198, 0.145), (0.222, 0.165), (0.25, 0.185)], 9, white(), (side, 0, 0.2))
+        tube("cuff", at((0.088, 0.182, -0.27), (0.1, 0.187, -0.33), (0.112, 0.19, -0.385)), [(0.178, 0.126), (0.19, 0.137), (0.18, 0.128)], 9, white(), (side, 0, 0.2))
+
+
+def held_wide():
+    """A phone held sideways in both hands, the thumbs where the buttons on its screen are."""
+    pane(0, 1.12, 1.0, 0.466, 0.072)
+    hands(0.5, 1.03, ((0.404, 1.11), (0.44, 1.07)), 1.353)
+    return True
+
+
+def held_fold():
+    """A phone that folds, opened, in both hands: two halves and the hinge between them."""
+    wide, high, z = 0.94, 1.04, 1.12
+    pane(0, z, wide, high, 0.062)
+    for end in (-1, 1):
+        box("hinge", (-0.017, -0.003, z + end * high / 2 - 0.012), (0.017, 0.036, z + end * high / 2 + 0.012), dark(), 0.003)
+    hands(wide / 2, 0.9, ((0.418, 1.0), (0.418, 1.0)))
+    return True
+
+
+ALL = {"pc": the_pc, "phone": phone, "tv": tv, "lgtv": lgtv, "desktop": desktop, "handheld": handheld, "mac": mac, "ipad": ipad, "appletv": appletv, "held": held, "held-wide": held_wide, "held-fold": held_fold}
+# These hang in the air, and the pages don't show them by themselves: apps.mjs puts them before a scene, larger than the others.
+IN_THE_AIR = {"held": 900, "held-wide": 900, "held-fold": 900}
 
 
 # ---------------------------------------------------------------- light and camera
@@ -264,9 +337,12 @@ def shoot(name, samples, fine, scratch):
         turned = ALL[name]()
     if not turned:
         move(made.objects, turn=AWAY)
-    slab("ground", [(-6, -6), (6, -6), (6, 8), (-6, 8)], -0.02, 0, paper.paper("#d8d4cc"))
+    low = -9 if name in IN_THE_AIR else 0
+    slab("ground", [(-6, -6), (6, -6), (6, 8), (-6, 8)], low - 0.02, low, paper.paper("#d8d4cc"))
     ground = bpy.data.objects["ground"]
     size = camera(fine)
+    if name in IN_THE_AIR:
+        bpy.data.objects["glass"].is_holdout = True  # a hole where it is seen: what it shows lies behind the picture
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
@@ -296,7 +372,13 @@ def shoot(name, samples, fine, scratch):
         both = take(run, True)
         parts[run], parts[f"{run} shade"] = both[..., :3], both[..., 3]
     parts["own"] = take("own", False)[..., :3]
-    return {key: value.astype(np.float16) for key, value in parts.items()}
+    parts = {key: value.astype(np.float16) for key, value in parts.items()}
+    if name in IN_THE_AIR:
+        # where the glass lies in the picture: left, top, right and bottom, as parts of it
+        screen = bpy.data.objects["glass"]
+        seen = [world_to_camera_view(scene, scene.camera, screen.matrix_world @ v.co) for v in screen.data.vertices]
+        parts["glass"] = np.array([min(p.x for p in seen), 1 - max(p.y for p in seen), max(p.x for p in seen), 1 - min(p.y for p in seen)])
+    return parts
 
 
 # ---------------------------------------------------------------- print
@@ -367,15 +449,18 @@ def main():
         where.mkdir(parents=True, exist_ok=True)
         for name in names:
             began = time.time()
-            np.savez(where / f"{name}.npz", **shoot(name, int(rest[0]) if rest else 256, FINE, where / name))
+            np.savez(where / f"{name}.npz", **shoot(name, int(rest[0]) if rest else 256, IN_THE_AIR.get(name, FINE), where / name))
             print(f"{name}: {time.time() - began:.0f} s", flush=True)
     elif job == "print":
         OUT.mkdir(parents=True, exist_ok=True)
         for name in names:
             parts = dict(np.load(where / f"{name}.npz"))
+            pane = parts.pop("glass", None)
+            if pane is not None:
+                print(f"{name}: its glass is at {[round(float(v), 5) for v in pane]}")
             for mood in MOODS:
-                path = OUT / f"{name}-{mood}.avif"
-                Image.fromarray(picture(parts, mood)).save(path, quality=int(os.environ.get("QUALITY", "58")), speed=2, subsampling="4:2:0")
+                path = (OUT if pane is None else Path(__file__).resolve().parent) / f"{name}-{mood}.avif"
+                Image.fromarray(picture(parts, mood, FINE if pane is None else IN_THE_AIR[name])).save(path, quality=int(os.environ.get("QUALITY", "58")), speed=2, subsampling="4:2:0")
                 print(f"{path.name}: {path.stat().st_size // 1024} KB")
         if rest:
             look(rest[0], [dict(np.load(where / f"{name}.npz")) for name in names])

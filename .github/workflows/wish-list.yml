@@ -1,0 +1,35 @@
+name: Wish list
+
+# Keeps the pinned list of all wishes and their votes up to date (.github/scripts/wish_list.py), in both repositories:
+# nightjar calls this file from client/.github/workflows/wish-list.yml. A vote starts nothing at GitHub, hence the clock.
+
+on:
+  discussion:
+    types: [edited, deleted, transferred, category_changed, labeled, unlabeled, closed, reopened]
+  schedule:
+    - cron: '37 * * * *'
+  workflow_dispatch:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  list:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      discussions: read
+    concurrency:
+      group: wish-list
+    steps:
+      # Always Rubylight's own main, also for nightjar's list. Reading a public repository needs no right.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: RamazanKara/Rubylight
+          ref: main
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - run: python3 -B .github/scripts/wish_list.py
+        env:
+          GH_TOKEN: ${{ github.token }}

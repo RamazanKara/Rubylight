@@ -274,6 +274,9 @@ Work opens all the same, and Rubylight's start page says why:
 
 ## Picture and latency
 
+- Wherever the desktop hands its pictures over on the graphics card (DMA-BUF), they stay there
+  until they are encoded.
+
 - To lock the stream to the device’s requested fps, choose **Settings → Picture → Frame pacing
   → Constant frame rate → Constant**. The host repeats pictures on a still desktop and in
   slower games, using more bandwidth and power. **Automatic** saves both when nothing moves.

@@ -729,8 +729,8 @@ export const devices: Device[] = [
       pair,
       later(
         t('gyro and trackpads', 'Gyro und Trackpads'),
-        'For gyro, trackpads and back buttons, check *Install USB audio and haptics support* in Rubylight’s setup and leave Steam open on the PC.',
-        'Für Gyro, Trackpads und Rücktasten setz im Setup von Rubylight das Häkchen bei *Install USB audio and haptics support* und lass Steam am PC offen.',
+        'For gyro, trackpads and back buttons, choose *Options…* in Rubylight’s setup, check *Install USB audio and haptics support* and leave Steam open on the PC.',
+        'Für Gyro, Trackpads und Rücktasten klick im Setup von Rubylight auf *Options…*, setz das Häkchen bei *Install USB audio and haptics support* und lass Steam am PC offen.',
       ),
     ],
     notes: [

@@ -6,6 +6,33 @@ All communication with the running streaming host or desktop client uses the sha
 
 This page is about an assistant that sees the screen and controls it. To let one only find out what is wrong with a stream, see [AI troubleshooting](ai-troubleshooting.md): `rubylight-mcp --troubleshoot`, a permission of its own.
 
+## Set it up
+
+1. On the PC, turn on **Settings → Advanced → MCP computer use → Allow MCP Computer Use**. The page shows the configuration to copy and whether the takeover hotkey works.
+2. Add the server to the MCP configuration of your assistant, such as Claude, Codex or Cursor:
+
+   ```json
+   {
+     "mcpServers": {
+       "rubylight": {
+         "command": "rubylight-mcp",
+         "args": ["--target", "auto"]
+       }
+     }
+   }
+   ```
+
+3. Run `rubylight-mcp --doctor` to check the connection.
+
+The assistant gets a virtual display of its own where the display driver is installed. The same server also works with Nightjar on a computer ([setup](../client/README.md)).
+
+What limits it:
+
+- **You approve each session** before it can see the screen or press a key, at the PC or from a paired device with the permissions **Launch apps** and **Host control**.
+- **You always come first.** Your own mouse or keyboard ends its session and lets go of every key and button it held. It has to ask again, 5 seconds later at the earliest by default. After **Take over** or `Ctrl+Alt+Esc`, it can't even ask until someone at the PC, or on such a device, chooses **Reset**.
+- **It is limited to 10 actions a second** by default. The list of its actions says how much it typed or copied, never what.
+- **Diagnostic tools stay out** unless you start the server with `--dev`, which is meant for isolated tests.
+
 ## Build & Stage
 
 Build via the shared incremental Cargo pool (never leave a private `target/` inside the worktree):

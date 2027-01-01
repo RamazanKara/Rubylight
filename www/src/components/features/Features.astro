@@ -1,5 +1,6 @@
 ---
 /** /features/: everything the two programs can do, as a house of nine areas. One walks through them, or searches the whole list. */
+import Look from '@/components/look/Look.astro'
 import PageHead from '@/components/PageHead.astro'
 import { areas, features } from '@/data/features.ts'
 import type { Lang } from '@/i18n/routes.ts'
@@ -28,6 +29,7 @@ const card = { src: `/og/features-${lang}.jpg`, alt: words.card[lang] }
     {areas.map((area) => <Area area={area} lang={lang} />)}
   </div>
   <End lang={lang} />
+  <Look lang={lang} />
 </Page>
 
 <script>

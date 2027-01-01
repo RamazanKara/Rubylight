@@ -1,0 +1,15 @@
+# Nightjar on Android for the README's pictures, drawn by DesignShotsTest: name, device, what it shows.
+# The test is slow to wake up: its first picture lacks the art and is thrown away.
+x-warm-up phone384 dpi=600dpi bars=28,20 state=home host=native wait=2500 look=dark
+# The first picture: Home on each screen while the game plays on the other one.
+tv-move-night tv dpi=xxhdpi state=home host=native wait=2500 look=dark pcs=Gaming_PC,Living_room_PC,Laptop,Office_PC on=Phone
+phone-move-night phone780 dpi=xxhdpi state=home host=native wait=2500 look=dark pcs=Gaming_PC,Living_room_PC,Laptop,Office_PC on=Living_room_TV
+# Every screen.
+tv-home-night tv dpi=xxhdpi state=home host=native wait=2500 look=dark pcs=Gaming_PC,Living_room_PC,Laptop,Office_PC
+fold-home-night foldopen bars=28,20 state=home host=native wait=2500 look=dark pcs=Gaming_PC,Living_room_PC,Laptop,Office_PC
+phone-idle-night phone384 dpi=600dpi bars=28,20 state=home session=idle host=native wait=2500 look=dark pcs=Gaming_PC,Living_room_PC,Laptop,Office_PC
+# The scanner, once over black and once over white, before and after it has read the code.
+scan-black phone384 dpi=600dpi bars=28,20 camera=true open=preferences.QrScanActivity wait=1200 look=dark behind=black
+scan-white phone384 dpi=600dpi bars=28,20 camera=true open=preferences.QrScanActivity wait=1200 look=dark behind=white
+scan-lit-black phone384 dpi=600dpi bars=28,20 camera=true open=preferences.QrScanActivity wait=1200 look=dark behind=black lit=true
+scan-lit-white phone384 dpi=600dpi bars=28,20 camera=true open=preferences.QrScanActivity wait=1200 look=dark behind=white lit=true

@@ -1,0 +1,45 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Wishes for Rubylight and Nightjar, all in one place. Please
+        [search the ideas](https://github.com/RamazanKara/Rubylight/discussions/categories/ideas) first:
+        if yours is already there, vote for it with the arrow next to it. Votes help choose what comes
+        next, but they are no promise.
+
+        Something doesn't work? [Report a problem](https://github.com/RamazanKara/Rubylight/issues/new/choose) instead.
+
+  # .github/scripts/wishes.py fills in this field by its id.
+  - type: textarea
+    id: want
+    attributes:
+      label: What you want to do
+      description: The situation, and what would help you in it. One idea at a time, so that others can vote for it.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: app
+    attributes:
+      label: For which app
+      options:
+        - Rubylight (on the PC)
+        - Nightjar (on the device you play on)
+        - Both, or not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: today
+    attributes:
+      label: How you do it today
+    validations:
+      required: false
+
+  - type: input
+    id: elsewhere
+    attributes:
+      label: Where it exists already
+      description: Another app that does this, if you know one. A link is enough.
+    validations:
+      required: false

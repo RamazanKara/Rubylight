@@ -21,7 +21,7 @@ const l = t.links
 const up = { en: 'Back to top', de: 'Nach oben' }[lang]
 const columns = [
   { title: t.start, items: [[l.features, to('features', lang)], [l.pc, to('pc', lang)], [l.nightjar, to('nightjar', lang)], [l.works, to('works', lang)], [l.files, to('download', lang)], [l.play, to('play', lang)]] },
-  { title: t.help, items: [[l.docs, to('docs', lang)], [l.nightjarDocs, '/docs/nightjar/'], [l.releases, to('releases', lang)], [l.issues, `${links.hostIssues}/new/choose`], [l.security, links.security]] },
+  { title: t.help, items: [[l.docs, to('docs', lang)], [l.nightjarDocs, '/docs/nightjar/'], [l.releases, to('releases', lang)], [l.issues, `${links.hostIssues}/new/choose`], [l.ideas, links.ideas], [l.security, links.security]] },
   // the credits name everyone and lead on to GitHub's own list
   { title: t.project, items: [[l.source, links.host], [l.contributors, to('credits', lang)], [l.donate, links.sponsors]] },
   { title: t.small, items: [[l.privacy, to('privacy', lang)], [l.legal, to('legal', lang)], [l.signing, '/docs/code-signing-policy/']] },

@@ -5,6 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
+        This form is for things that don't work. Want something new? [Wish for it, or vote for it](https://github.com/RamazanKara/Rubylight/discussions/categories/ideas).
+
         What happened, on which device, and the support bundle: that is enough.
         Please update to the [latest release](https://github.com/RamazanKara/Rubylight/releases/latest)
         first, because fixes come out almost daily, and have a look at

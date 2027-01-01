@@ -1,0 +1,131 @@
+---
+/** A short film of the real thing in the paper house (scene/apps.mjs), without sound and over and over. It begins when it is
+ *  seen and stands still when it isn't; whoever wants no motion, or has stopped the page's (html.held), gets its first
+ *  picture, and the button starts it. Only then is the film itself loaded, the one for the night or the one for the day. */
+import type { ImageMetadata } from 'astro'
+import { type SceneName, scenes } from '@/data/scenes.ts'
+import type { Lang } from '@/i18n/routes.ts'
+import type { Text } from '@/data/text.ts'
+import Icon from './Icon.astro'
+
+interface Props {
+  lang: Lang
+  name: SceneName
+}
+const { lang, name } = Astro.props
+const firsts = import.meta.glob<ImageMetadata>('../assets/films/*.avif', { eager: true, import: 'default' })
+const films = import.meta.glob<string>('../assets/films/*.mp4', { eager: true, import: 'default', query: '?url' })
+const [night, day] = (['night', 'day'] as const).map((light) => {
+  const [first, film] = [firsts[`../assets/films/${name}-${lang}-${light}.avif`], films[`../assets/films/${name}-${lang}-${light}.mp4`]]
+  if (!first || !film) throw new Error(`src/assets/films/${name}-${lang}-${light} is missing: scene/apps.mjs makes it`)
+  return { light: `by-${light}`, first, film }
+}) as [Record<'light', string> & { first: ImageMetadata; film: string }, Record<'light', string> & { first: ImageMetadata; film: string }]
+const words = { go: { en: 'Play the film', de: 'Film abspielen' }, stop: { en: 'Pause the film', de: 'Film anhalten' } } satisfies Record<string, Text>
+---
+
+<div class="reel" data-reel>
+  {[night, day].map(({ light, first }) => <img class={light} src={first.src} width={first.width} height={first.height} alt={scenes[name][lang]} loading="lazy" decoding="async" />)}
+  <video width={night.first.width} height={night.first.height} data-night={night.film} data-day={day.film} muted loop playsinline preload="none" aria-hidden="true" tabindex="-1"></video>
+  <button type="button" hidden aria-label={words.go[lang]} data-go={words.go[lang]} data-hold={words.stop[lang]}><Icon name="pause" size={20} class="when-moving" /><Icon name="play" size={20} class="when-still" /></button>
+</div>
+
+<script>
+  import { onTheme, theme } from '@/lib/theme.ts'
+
+  const page = document.documentElement
+  const calm = matchMedia('(prefers-reduced-motion: reduce)')
+  /** Somebody who counts their megabytes starts it themselves. */
+  const saving = !!(navigator as { connection?: { saveData?: boolean } }).connection?.saveData
+
+  for (const reel of document.querySelectorAll<HTMLElement>('[data-reel]')) {
+    const video = reel.querySelector('video')
+    const button = reel.querySelector('button')
+    if (!video || !button) continue
+    let seen = false
+    /** What somebody has chosen with the button; until then the page decides. */
+    let chosen: boolean | null = null
+    const light = () => (theme() === 'light' ? video.dataset['day'] : video.dataset['night']) ?? ''
+
+    const follow = () => {
+      const wanted = chosen ?? !(calm.matches || saving || page.classList.contains('held'))
+      reel.classList.toggle('moving', wanted)
+      button.setAttribute('aria-label', (wanted ? button.dataset['hold'] : button.dataset['go']) ?? '')
+      const film = light()
+      // it has turned night or day: until the other film has begun, its first picture is right
+      if (video.dataset['now'] !== film) reel.classList.remove('shown')
+      if (!wanted || !seen) return video.pause()
+      if (video.dataset['now'] !== film) video.src = video.dataset['now'] = film
+      // a browser may refuse, for one that saves its battery: then the picture stays
+      video.play().catch(() => undefined)
+    }
+
+    button.hidden = false
+    button.addEventListener('click', () => {
+      chosen = !reel.classList.contains('moving')
+      follow()
+    })
+    // its first picture lies below it until it can take over
+    video.addEventListener('playing', () => reel.classList.add('shown'))
+    new IntersectionObserver(([one]) => {
+      seen = !!one?.isIntersecting
+      follow()
+    }, { threshold: 0.35 }).observe(reel)
+    calm.addEventListener('change', follow)
+    onTheme(follow)
+    new MutationObserver(follow).observe(page, { attributeFilter: ['class'] })
+  }
+</script>
+
+<style>
+  .reel {
+    position: relative;
+    display: grid;
+    overflow: clip;
+  }
+
+  img,
+  video {
+    grid-area: 1 / 1;
+    inline-size: 100%;
+    block-size: 100%;
+    object-fit: cover;
+    object-position: 50% 40%;
+  }
+
+  video {
+    opacity: 0;
+  }
+
+  .reel:global(.shown) video {
+    opacity: 1;
+  }
+
+  button {
+    position: absolute;
+    inset: auto var(--space-3) var(--space-3) auto;
+    display: grid;
+    place-items: center;
+    inline-size: 44px;
+    block-size: 44px;
+    border-radius: 50%;
+    background: rgb(20 17 28 / 62%);
+    color: #f6f5f8;
+    transition: background-color var(--duration-fast) var(--ease-standard);
+  }
+
+  button:focus-visible {
+    border-radius: 50%;
+    outline-color: #f6f5f8;
+  }
+
+  @media (hover: hover) {
+    button:hover {
+      background: rgb(20 17 28 / 88%);
+    }
+  }
+
+  .reel:global(.moving) :global(.when-still),
+  .reel:not(:global(.moving)) :global(.when-moving) {
+    display: none;
+  }
+</style>

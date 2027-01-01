@@ -1,0 +1,204 @@
+---
+/** The apps in the rooms of the house: each room shows a real screen (scene/apps.mjs) and leads to where one reads more. They
+ *  share their walls, and each name stands on the board below its room. */
+import type { Room } from '@/data/scenes.ts'
+import type { Lang } from '@/i18n/routes.ts'
+import Icon from './Icon.astro'
+import InHouse from './InHouse.astro'
+
+interface Props {
+  lang: Lang
+  rooms: readonly (Omit<Room, 'name' | 'text'> & { href: string; name: string; text: string })[]
+  /** One after the other, in one row as long as there is room. */
+  row?: boolean
+}
+const { lang, rooms, row } = Astro.props
+---
+
+<ul class:list={{ row }} role="list">
+  {
+    rooms.map(({ scene, shape, pair, across, href, name, text }) => (
+      <li class:list={[scene, shape, { pair, across }]}>
+        <div class="room"><InHouse lang={lang} name={scene} /></div>
+        <div class="board">
+          <h3><a href={href}>{name}</a></h3>
+          <Icon name="right" size={18} />
+          <p>{text}</p>
+        </div>
+      </li>
+    ))
+  }
+</ul>
+
+<style>
+  ul {
+    --card: color-mix(in srgb, #dcdbd9 calc(var(--day) * 100%), #4a4d7d); /* the cut edge of the rooms (features/Door.astro) */
+    --wall: clamp(8px, 0.9vw, 14px);
+
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--wall);
+    padding: var(--wall);
+    background: var(--card);
+    box-shadow: var(--sheet-high);
+  }
+
+  li {
+    position: relative;
+    display: grid;
+    grid-template-rows: auto 1fr;
+    min-inline-size: 0;
+  }
+
+  .wide {
+    grid-column: span 2;
+  }
+
+  /* one looks into the room through the paper, which throws its shadow on it */
+  .room {
+    position: relative;
+    aspect-ratio: 16 / 10;
+    min-block-size: 0;
+    overflow: clip;
+  }
+
+  .room::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    box-shadow: inset 0 3px 16px rgb(0 0 0 / calc(46% - 26% * var(--day)));
+  }
+
+  .room :global(img) {
+    block-size: 100%;
+    object-fit: cover;
+    transition: scale var(--duration-slow) var(--ease-standard);
+  }
+
+  /* as high as the wide one beside it */
+  .upright {
+    grid-template-rows: 1fr auto;
+  }
+
+  .upright .room {
+    aspect-ratio: auto;
+  }
+
+  .upright .room :global(img) {
+    position: absolute;
+    inset: 0;
+  }
+
+  /* what has to be seen when only a part of the picture is */
+  .playing .room :global(img) {
+    object-position: 86% 50%;
+  }
+
+  .yours .room :global(img) {
+    object-position: 74% 50%;
+  }
+
+  .board {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: start;
+    gap: 2px var(--space-3);
+    padding: var(--space-3) var(--space-2) var(--space-3);
+  }
+
+  h3 {
+    font-size: var(--text-lg);
+    line-height: var(--leading-snug);
+  }
+
+  h3 a {
+    text-decoration: none;
+  }
+
+  h3 a::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+
+  h3 a:focus-visible {
+    outline: none;
+  }
+
+  h3 a:focus-visible::after {
+    outline: var(--focus-width) solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  .board p {
+    grid-column: 1 / -1;
+    font-size: var(--text-sm);
+    line-height: 1.4;
+  }
+
+  .board :global(.icon) {
+    margin-block-start: 0.22em;
+    transition: translate var(--duration-fast) var(--ease-standard);
+  }
+
+  @media (hover: hover) {
+    li:hover .room :global(img) {
+      scale: 1.025;
+    }
+
+    li:hover .board :global(.icon) {
+      translate: 2px;
+    }
+  }
+
+  /* two and two, the last one across */
+  @media (max-width: 999px) {
+    ul:not(.row) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .wide {
+      grid-column: auto;
+    }
+
+    .across {
+      grid-column: span 2;
+    }
+
+    .across .room {
+      aspect-ratio: 16 / 9;
+    }
+
+    .upright {
+      grid-template-rows: auto 1fr;
+    }
+
+    .upright .room {
+      aspect-ratio: 16 / 10;
+    }
+  }
+
+  /* on a phone one below the other, and the pair side by side */
+  @media (max-width: 619px) {
+    .row {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    ul:not(.row) > li:not(.pair) {
+      grid-column: span 2;
+    }
+
+    .pair .room {
+      aspect-ratio: 4 / 5;
+    }
+
+    .pair h3 {
+      font-size: var(--text-md);
+    }
+
+    .pair p,
+    .pair .board :global(.icon) {
+      display: none;
+    }
+  }
+</style>

@@ -2,8 +2,7 @@
 /** Home: the television on the front hill, a phone leaning on it, the last game filling both. Then the way to play on the
  *  device one is holding, so nobody has to look for it. */
 import HereCard from '@/components/downloads/HereCard.astro'
-import More from '@/components/More.astro'
-import { type Lang, to } from '@/i18n/routes.ts'
+import type { Lang } from '@/i18n/routes.ts'
 import Frame from './Frame.astro'
 import { words } from './text.ts'
 
@@ -26,7 +25,6 @@ const t = words[lang].home
       <div>
         <p class="lead">{t.lead}</p>
         <p>{t.more}</p>
-        <p><More href={to('plugins', lang)} text={t.looks} lang={lang} /></p>
       </div>
     </div>
     <div class="now"><HereCard lang={lang} /></div>

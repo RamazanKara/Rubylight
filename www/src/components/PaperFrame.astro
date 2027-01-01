@@ -1,0 +1,26 @@
+---
+/** A wall of paper with a hole in it, which one looks through into a room of the house. */
+---
+
+<div class="house"><slot /></div>
+
+<style>
+  .house {
+    --card: color-mix(in srgb, #dcdbd9 calc(var(--day) * 100%), #4a4d7d); /* the cut edge of the rooms (features/Door.astro) */
+    --wall: clamp(8px, 0.9vw, 14px);
+
+    position: relative;
+    padding: var(--wall);
+    background: var(--card);
+    box-shadow: var(--sheet-high);
+  }
+
+  /* it throws its shadow into the room */
+  .house::after {
+    content: '';
+    position: absolute;
+    inset: var(--wall);
+    box-shadow: inset 0 3px 16px rgb(0 0 0 / calc(46% - 26% * var(--day)));
+    pointer-events: none;
+  }
+</style>

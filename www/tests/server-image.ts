@@ -197,6 +197,7 @@ test('every kind of file has its type', async () => {
     js: 'text/javascript; charset=utf-8',
     json: 'application/json; charset=utf-8',
     md: 'text/markdown; charset=utf-8',
+    mp4: 'video/mp4',
     png: 'image/png',
     svg: 'image/svg+xml; charset=utf-8',
     txt: 'text/plain; charset=utf-8',
@@ -222,6 +223,10 @@ test('HEAD and parts of files work', async () => {
   assert.equal(part.headers['content-range'], `bytes 4-19/${whole.body.length}`)
   assert.deepEqual(part.body, whole.body.subarray(4, 20))
   assert.deepEqual((await ask(path, { range: 'bytes=-8' })).body, whole.body.subarray(-8))
+  // Safari only plays a film that it can load in parts.
+  const film = await ask(first('.mp4'), { range: 'bytes=0-1' })
+  assert.equal(film.status, 206)
+  assert.equal(film.body.length, 2)
   assert.equal((await ask(path, { range: `bytes=${whole.body.length}-` })).status, 416)
   assert.equal((await ask('/', {}, 'POST')).status, 405)
 })

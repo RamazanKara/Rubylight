@@ -3,7 +3,9 @@
 
 import * as measured from '../../data/one.ts'
 import { said } from '../../data/one.ts'
+import type { SceneName } from '../../data/scenes.ts'
 import type { Text } from '../../data/text.ts'
+import { checked } from '../../data/version.ts'
 import type { Route } from '../../i18n/routes.ts'
 
 interface StopText {
@@ -29,8 +31,8 @@ export const hero = {
   /** Its two halves: the line breaks between them wherever there is room for that. */
   title: { en: ['Play your games', 'in any room.'], de: ['Deine Spiele', 'in jedem Zimmer.'] },
   lead: {
-    en: 'Rubylight streams them from your Windows PC, Linux PC or Mac. Nightjar shows them on your TV, phone, handheld or laptop, and the game comes along.',
-    de: 'Rubylight streamt sie von deinem Windows-PC, Linux-PC oder Mac. Nightjar zeigt sie auf Fernseher, Handy, Handheld oder Laptop, und das Spiel kommt mit.',
+    en: 'Rubylight streams them from your Windows PC, Linux PC or Mac. Nightjar shows them on your TV, phone, handheld or laptop.',
+    de: 'Rubylight streamt sie von deinem Windows-PC, Linux-PC oder Mac. Nightjar zeigt sie auf Fernseher, Handy, Handheld oder Laptop.',
   },
   pc: { en: 'Get Rubylight', de: 'Rubylight holen' },
   nightjar: { en: 'Get Nightjar', de: 'Nightjar holen' },
@@ -50,8 +52,6 @@ export const hero = {
       'Up to 8K, in HDR',
       'Your launchers, one library',
       'Friends join in the browser',
-      'Tailscale and ZeroTier built in',
-      'Works with Moonlight',
       'Free and open source, no sign-up',
     ],
     de: [
@@ -59,8 +59,6 @@ export const hero = {
       'Bis zu 8K, in HDR',
       'Deine Launcher, eine Bibliothek',
       'Freunde spielen im Browser mit',
-      'Tailscale und ZeroTier eingebaut',
-      'Läuft mit Moonlight',
       'Kostenlos, quelloffen, ohne Registrierung',
     ],
   },
@@ -98,11 +96,39 @@ export const rooms = {
     { text: { en: '.', de: ' weiter.' } },
   ] as { text: Text; leads?: string; lights?: 'tv' | 'handheld' | 'laptop' | 'friend' | 'train' }[],
   systems: {
-    en: 'Nightjar runs on Android, Windows, macOS, Linux, iPhone, iPad, Apple TV and LG TVs. Xbox, Samsung TVs and many more screens play along too, with Moonlight or right in the browser.',
-    de: 'Nightjar läuft auf Android, Windows, macOS, Linux, iPhone, iPad, Apple TV und LG-Fernsehern. Xbox, Samsung-Fernseher und viele andere Bildschirme sind auch dabei, mit Moonlight oder direkt im Browser.',
+    en: 'Nightjar runs on Android, Windows, macOS, Linux, iPhone, iPad, Apple TV and LG TVs. Xbox and Samsung TVs play along with Moonlight or right in the browser.',
+    de: 'Nightjar läuft auf Android, Windows, macOS, Linux, iPhone, iPad, Apple TV und LG-Fernsehern. Xbox und Samsung-Fernseher spielen mit Moonlight oder direkt im Browser mit.',
   },
   more: { en: 'All devices', de: 'Alle Geräte' },
 }
+
+/** How one starts: three pictures of the real thing (data/scenes.ts), and a line below each of them. */
+export const start = {
+  title: { en: 'Install, scan, play.', de: 'Installieren, scannen, spielen.' },
+  lead: { en: 'No sign-up, and nothing to change on your router.', de: 'Ohne Registrierung, und am Router stellst du nichts um.' },
+  steps: [
+    {
+      scene: 'start-install',
+      title: { en: 'Install Rubylight', de: 'Rubylight installieren' },
+      text: { en: 'On the PC or Mac with your games.', de: 'Auf dem PC oder Mac mit deinen Spielen.' },
+    },
+    {
+      scene: 'start-scan',
+      title: { en: 'Scan the code', de: 'Code scannen' },
+      text: { en: 'With Nightjar on your phone. On the TV, a PIN does it.', de: 'Mit Nightjar auf dem Handy. Am Fernseher geht es mit einer PIN.' },
+    },
+    {
+      scene: 'start-play',
+      film: true,
+      title: { en: 'Play', de: 'Spielen' },
+      text: { en: 'The games from all your launchers are already there.', de: 'Die Spiele aus all deinen Launchern sind schon da.' },
+    },
+  ],
+  sample: {
+    en: `Version ${checked.version} with a sample library. The games and readings in the pictures are made up.`,
+    de: `Version ${checked.version} mit einer Beispielbibliothek. Spiele und Messwerte in den Bildern sind erfunden.`,
+  },
+} satisfies { title: Text; lead: Text; steps: { scene: SceneName; film?: true; title: Text; text: Text }[]; sample: Text }
 
 export const places = { title: { en: 'The PC stays put. The game comes along.', de: 'Der PC bleibt stehen. Das Spiel kommt mit.' } } satisfies Record<string, Text>
 
@@ -112,8 +138,8 @@ export const stops: StopText[] = [
     stop: 2,
     title: { en: 'On the sofa, on the TV', de: 'Auf dem Sofa, am Fernseher' },
     text: {
-      en: 'Sit down and pick up the controller. Your PC does the work in another room, and the biggest screen you have is all yours.',
-      de: 'Setz dich hin und nimm den Controller. Dein PC macht die Arbeit in einem anderen Zimmer, und dein größter Bildschirm gehört ganz dir.',
+      en: 'Your PC does the work in another room, and your biggest screen is all yours.',
+      de: 'Dein PC macht die Arbeit in einem anderen Zimmer, und dein größter Bildschirm gehört ganz dir.',
     },
     points: [
       { en: '4K, 120 fps and Dolby Vision', de: '4K, 120 fps und Dolby Vision' },
@@ -127,8 +153,8 @@ export const stops: StopText[] = [
     stop: 3,
     title: { en: 'In bed, on a handheld', de: 'Im Bett, auf dem Handheld' },
     text: {
-      en: 'Press “Continue here” on the handheld, and about two seconds later you’re right back where you left off. The game keeps running on the PC the whole time.',
-      de: 'Drück auf dem Handheld „Hier fortsetzen“, und etwa zwei Sekunden später bist du wieder mittendrin. Auf dem PC läuft das Spiel die ganze Zeit weiter.',
+      en: 'Press “Continue here”, and about two seconds later you’re right back where you left off.',
+      de: 'Drück „Hier fortsetzen“, und etwa zwei Sekunden später bist du wieder mittendrin.',
     },
     points: [
       { en: 'A picture in exactly your handheld’s shape', de: 'Ein Bild genau in der Form deines Handhelds' },
@@ -142,16 +168,13 @@ export const stops: StopText[] = [
     stop: 5,
     title: { en: 'One PC, two people', de: 'Ein PC, zwei Leute' },
     text: {
-      en: 'Someone plays at the PC upstairs. You sit at the kitchen table with your laptop and work on the same PC, on your own Windows desktop.',
-      de: 'Oben spielt jemand am PC. Du sitzt mit dem Laptop am Küchentisch und arbeitest auf demselben PC, in einem eigenen Windows-Desktop.',
+      en: 'Someone plays upstairs. At the kitchen table, you work on the same PC, on your own Windows desktop.',
+      de: 'Oben spielt jemand. Du arbeitest am Küchentisch auf demselben PC, in einem eigenen Windows-Desktop.',
     },
     points: [
-      { en: 'Programs in separate windows, or the whole desktop', de: 'Programme als einzelne Fenster oder der ganze Desktop' },
+      { en: 'Separate windows, or the whole desktop', de: 'Einzelne Fenster oder der ganze Desktop' },
       { en: 'Your own keyboard, mouse, clipboard and sound', de: 'Eigene Tastatur, Maus, Zwischenablage und eigener Ton' },
-      {
-        en: 'Or the other way round: you use the PC, and a game runs in the background for the tablet',
-        de: 'Oder andersherum: Du benutzt den PC, und im Hintergrund läuft ein Spiel für das Tablet',
-      },
+      { en: 'Or the other way round: a game in the background for the tablet', de: 'Oder andersherum: im Hintergrund ein Spiel für das Tablet' },
     ],
     more: { text: { en: 'Working on your gaming PC', de: 'Am Spiele-PC arbeiten' }, route: 'features', at: 'work' },
   },
@@ -160,12 +183,12 @@ export const stops: StopText[] = [
     stop: 7,
     title: { en: 'A friend joins in from home', de: 'Ein Freund spielt von zu Hause mit' },
     text: {
-      en: 'Send a link. Your friend opens it, you let them in, and you’re in the same game, each with your own controller.',
-      de: 'Schick einen Link. Dein Freund öffnet ihn, du lässt ihn rein, und ihr seid im selben Spiel, jeder mit eigenem Controller.',
+      en: 'Send a link, let your friend in, and you’re in the same game, each with your own controller.',
+      de: 'Schick einen Link, lass deinen Freund rein, und ihr seid im selben Spiel, jeder mit eigenem Controller.',
     },
     points: [
       { en: 'No PIN, and nothing to set up on the router', de: 'Ohne PIN und ohne etwas am Router einzustellen' },
-      { en: 'Up to four friends can join in their browser', de: 'Bis zu vier Freunde können im Browser mitspielen' },
+      { en: 'Up to four friends, right in the browser', de: 'Bis zu vier Freunde, direkt im Browser' },
       { en: 'Split-screen games with a whole screen for each of you', de: 'Splitscreen-Spiele mit einem ganzen Bildschirm für jeden' },
     ],
     more: { text: { en: 'Everything for playing together', de: 'Alles fürs Zusammenspielen' }, route: 'features', at: 'together' },
@@ -175,12 +198,12 @@ export const stops: StopText[] = [
     stop: 8,
     title: { en: 'On the train, with your PC at home', de: 'Im Zug, und der PC bleibt zu Hause' },
     text: {
-      en: 'The game runs on your PC at home and shows on your phone. Ride through a tunnel, and right after it you’re back in the same game, automatically.',
-      de: 'Das Spiel läuft zu Hause auf deinem PC und erscheint auf deinem Handy. Nach einem Tunnel bist du ganz von allein wieder drin, im selben Spiel.',
+      en: 'The game runs on your PC at home. Right after a tunnel you’re back in it, automatically.',
+      de: 'Das Spiel läuft zu Hause auf deinem PC. Nach einem Tunnel bist du ganz von allein wieder drin.',
     },
     points: [
       { en: 'Straight to your PC, without a VPN', de: 'Direkt zu deinem PC, ohne VPN' },
-      { en: 'Or over Tailscale or ZeroTier, built into both apps', de: 'Oder über Tailscale oder ZeroTier, in beide Apps eingebaut' },
+      { en: 'Tailscale and ZeroTier built into both apps', de: 'Tailscale und ZeroTier in beide Apps eingebaut' },
       { en: 'The picture adapts to your connection', de: 'Das Bild passt sich deiner Verbindung an' },
     ],
     more: { text: { en: 'Everything for playing away from home', de: 'Alles fürs Spielen unterwegs' }, route: 'features', at: 'away' },
@@ -214,24 +237,24 @@ export const one = {
       at: 0,
       title: { en: 'The PC takes the picture', de: 'Der PC nimmt das Bild auf' },
       text: {
-        en: 'Unfolded, it is 6.2 MB. Your graphics card folds it down to about 83 KB, 60 times a second.',
-        de: 'Ungefaltet ist es 6,2 MB groß. Deine Grafikkarte faltet es auf etwa 83 KB zusammen, 60 Mal pro Sekunde.',
+        en: 'Your graphics card folds 6.2 MB down to about 83 KB.',
+        de: 'Deine Grafikkarte faltet 6,2 MB auf etwa 83 KB zusammen.',
       },
     },
     {
       at: measured.fold,
       title: { en: 'It’s on its way', de: 'Es ist unterwegs' },
       text: {
-        en: `It travels in many small packets, with 20% spares behind them. By now the last one is out, and ${said(measured.fly).en} later the whole picture has arrived over Wi-Fi.`,
-        de: `Es reist in vielen kleinen Paketen, dahinter 20 % Ersatz. Jetzt ist auch das letzte draußen, und ${said(measured.fly).de} später ist das ganze Bild über WLAN angekommen.`,
+        en: `In many small packets, with 20% spares behind them. ${said(measured.fly).en} later all of it has arrived over Wi-Fi.`,
+        de: `In vielen kleinen Paketen, dahinter 20 % Ersatz. ${said(measured.fly).de} später ist alles über WLAN angekommen.`,
       },
     },
     {
       at: measured.fold + measured.fly,
       title: { en: 'Nightjar opens it', de: 'Nightjar faltet es auf' },
       text: {
-        en: `It puts the packets back together, and the handheld’s video chip opens the picture. Another ${said(measured.open).en}.`,
-        de: `Es setzt die Pakete zusammen, und der Videochip des Handhelds öffnet das Bild. Noch einmal ${said(measured.open).de}.`,
+        en: `The handheld’s video chip unfolds it. Another ${said(measured.open).en}.`,
+        de: `Der Videochip des Handhelds faltet es auf. Noch einmal ${said(measured.open).de}.`,
       },
     },
     {
@@ -239,8 +262,8 @@ export const one = {
       method: true,
       title: { en: 'Ready for the screen', de: 'Bereit für den Bildschirm' },
       text: {
-        en: `${said(measured.ready).en} from the PC to the handheld. Now the screen shows it at its next refresh, and Rubylight times its pictures so that they arrive just before one.`,
-        de: `${said(measured.ready).de} vom PC bis zum Handheld. Der Bildschirm zeigt es beim nächsten Bildwechsel, und Rubylight schickt seine Bilder so los, dass sie kurz vor einem ankommen.`,
+        en: `${said(measured.ready).en} from the PC to the handheld. Rubylight sends each picture so that it arrives just before the screen refreshes.`,
+        de: `${said(measured.ready).de} vom PC bis zum Handheld. Rubylight schickt jedes Bild so los, dass es kurz vor dem nächsten Bildwechsel ankommt.`,
       },
     },
     {
@@ -249,8 +272,8 @@ export const one = {
       lose: true,
       title: { en: 'When a packet gets lost', de: 'Wenn ein Paket verloren geht' },
       text: {
-        en: `One of the spares takes its place. We dropped 1 packet in 100 on purpose: ${measured.rebuilt.toLocaleString('en')} were rebuilt in 75 seconds, and every picture was shown.`,
-        de: `Dann springt ein Ersatzpaket ein. Wir haben absichtlich eins von 100 Paketen verworfen: ${measured.rebuilt.toLocaleString('de')} wurden in 75 Sekunden wiederhergestellt, und jedes Bild wurde gezeigt.`,
+        en: `A spare takes its place. We dropped 1 in 100 on purpose, and every picture was shown.`,
+        de: `Ein Ersatzpaket springt ein. Wir haben absichtlich eins von 100 verworfen, und jedes Bild wurde gezeigt.`,
       },
     },
     {
@@ -258,8 +281,8 @@ export const one = {
       aside: true,
       title: { en: 'Your PC does the hard part', de: 'Das Schwere macht dein PC' },
       text: {
-        en: 'The handheld only had to open the picture. That’s how your biggest games run on a small device, even on your phone.',
-        de: 'Der Handheld musste das Bild nur öffnen. So laufen deine größten Spiele auch auf einem kleinen Gerät, sogar auf dem Handy.',
+        en: 'The handheld only had to unfold the picture. So your biggest games run even on your phone.',
+        de: 'Der Handheld musste das Bild nur auffalten. So laufen deine größten Spiele sogar auf dem Handy.',
       },
     },
     {
@@ -267,8 +290,8 @@ export const one = {
       feel: true,
       title: { en: 'The PC takes the next picture', de: 'Der PC nimmt das nächste Bild auf' },
       text: {
-        en: `At 60 frames per second, a new one follows every ${said(measured.next).en}. The first one has been open for a while by now.`,
-        de: `Bei 60 Bildern pro Sekunde kommt alle ${said(measured.next).de} ein neues. Das erste ist da schon eine Weile offen.`,
+        en: `At 60 frames per second, a new one follows every ${said(measured.next).en}. The first one has long been open.`,
+        de: `Bei 60 Bildern pro Sekunde kommt alle ${said(measured.next).de} ein neues. Das erste ist da längst offen.`,
       },
     },
   ] satisfies Moment[],
@@ -278,8 +301,8 @@ export const one = {
   },
   how: { en: 'How we measured', de: 'So haben wir gemessen' },
   method: {
-    en: 'October 23, 2026, with a test build of version 3.0: 1080p at 60 frames per second, HEVC at 40 Mbps, very good Wi-Fi, medians of four runs of 75 seconds each. Today Rubylight spreads the packets of a picture over a few more milliseconds on Wi-Fi, so that even fewer get lost.',
-    de: '23. Oktober 2026, mit einer Testversion von 3.0: 1080p mit 60 Bildern pro Sekunde, HEVC mit 40 Mbps, sehr gutes WLAN, Mediane aus vier Läufen von je 75 Sekunden. Heute verteilt Rubylight die Pakete eines Bildes im WLAN auf ein paar Millisekunden mehr, damit noch weniger verloren gehen.',
+    en: `October 23, 2026, with a test build of version 3.0: 1080p at 60 frames per second, HEVC at 40 Mbps, very good Wi-Fi, medians of four runs of 75 seconds each. In one more run we dropped 1 packet in 100: ${measured.rebuilt.toLocaleString('en')} were rebuilt. Today Rubylight spreads the packets of a picture over a few more milliseconds on Wi-Fi, so that even fewer get lost.`,
+    de: `23. Oktober 2026, mit einer Testversion von 3.0: 1080p mit 60 Bildern pro Sekunde, HEVC mit 40 Mbps, sehr gutes WLAN, Mediane aus vier Läufen von je 75 Sekunden. In einem weiteren Lauf haben wir eins von 100 Paketen verworfen: ${measured.rebuilt.toLocaleString('de')} wurden wiederhergestellt. Heute verteilt Rubylight die Pakete eines Bildes im WLAN auf ein paar Millisekunden mehr, damit noch weniger verloren gehen.`,
   },
   more: { en: 'What the numbers mean', de: 'Was die Zahlen bedeuten (Englisch)' },
   lose: { en: 'Lose a packet', de: 'Ein Paket verlieren' },

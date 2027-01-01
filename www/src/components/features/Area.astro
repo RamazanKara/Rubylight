@@ -1,10 +1,12 @@
 ---
-/** One area of /features/. It opens like a room: the name, one sentence, and its strongest features (`best` in data/features.ts)
- *  told large, with their little rooms. All the others follow in a dense list. On wide windows every area has a look of its own
- *  (data-look), so that nothing repeats nine times; on phones the strongest lie side by side and the others are folded away. */
+/** One area of /features/. It opens with a room of the paper house that shows the real app, and beside it the name and one
+ *  sentence. Its strongest features (`best` in data/features.ts) follow, told large, with their little rooms, and a button
+ *  brings all the others as a dense list. On wide windows every area has a look of its own (data-look), so that nothing
+ *  repeats nine times; on phones the strongest lie side by side. */
 import Box from '@/components/Box.astro'
 import Icon from '@/components/Icon.astro'
-import { type areas, feature, features } from '@/data/features.ts'
+import InHouse from '@/components/InHouse.astro'
+import { areas, feature, features } from '@/data/features.ts'
 import type { Lang } from '@/i18n/routes.ts'
 import type { ComponentProps } from 'astro/types'
 import Entry from './Entry.astro'
@@ -27,16 +29,21 @@ const alone = [hasRoom(best[0]?.id ?? '') ? undefined : best[0], notes.length % 
 const stages: Partial<Record<typeof id, 'passing' | 'around'>> = { picture: 'passing', controls: 'passing', playing: 'around' }
 const stage = stages[id]
 /** The areas that lie in the paper world: the number of its tears and hills, and which of its sheets the words stand on. */
-const lands: Partial<Record<typeof id, ComponentProps<typeof Land>>> = { sound: { seed: 2, sheet: 'high' }, playing: { seed: 6, sheet: 'mid' }, away: { seed: 4, sheet: 'top', moon: true } }
+const lands: Partial<Record<typeof id, ComponentProps<typeof Land>>> = { sound: { seed: 2, sheet: 'high' }, playing: { seed: 6, sheet: 'mid' }, away: { seed: 4, sheet: 'top' } }
 const land = lands[id]
+/** The pictures change sides from one area to the next. */
+const side = areas.indexOf(area) % 2 ? 'right' : 'left'
 ---
 
 <section class="area" id={id} data-area data-look={id} aria-labelledby={`${id}-title`}>
   <div class:list={['scene', { banded: land }]} data-sheet={land?.sheet}>
     {land && <Land {...land} />}
-    <div class="about">
-      <h2 class="headline" id={`${id}-title`}>{name[lang]}</h2>
-      <p class="lead">{lead[lang]}</p>
+    <div class:list={['about', side]}>
+      <div class="name">
+        <h2 class="headline" id={`${id}-title`}>{name[lang]}</h2>
+        <p class="lead">{lead[lang]}</p>
+      </div>
+      <InHouse lang={lang} name={id} large framed />
     </div>
     <div class="strong">
       {
@@ -64,7 +71,7 @@ const land = lands[id]
   import { wireStages } from './stage.ts'
 
   wireStages()
-  // on phones the others wait behind a button
+  // the others wait behind a button
   for (const button of document.querySelectorAll<HTMLButtonElement>('[data-all-of]')) {
     button.hidden = false
     button.addEventListener('click', () => {
@@ -136,13 +143,23 @@ const land = lands[id]
 
   .area .about {
     display: grid;
-    gap: var(--space-3);
-    justify-items: start;
-    margin-block-end: var(--stack);
+    grid-template-columns: var(--two);
+    align-items: center;
+    margin-block-end: calc(var(--stack) * 1.2);
   }
 
-  .area .about .lead {
-    max-inline-size: 40rem;
+  .area .about.right {
+    grid-template-columns: [b] minmax(0, 1fr) [b-end] var(--mid) [a] minmax(0, 1.4915fr) [a-end];
+  }
+
+  .about .house {
+    grid-area: 1 / a;
+  }
+
+  .about .name {
+    grid-area: 1 / b;
+    display: grid;
+    gap: var(--space-3);
   }
 
   .area .stage {
@@ -226,6 +243,35 @@ const land = lands[id]
 
   .area .all {
     display: none;
+    margin-block: var(--stack) var(--air);
+  }
+
+  .js .area .all {
+    display: flex;
+    inline-size: fit-content;
+  }
+
+  .area .all .icon {
+    transition: rotate var(--duration-base) var(--ease-standard);
+  }
+
+  .js :not(.asked) > .area:not(.open, :has(.others :target)) .others,
+  .area:not(.open) .all .less,
+  .area.open .all .more {
+    display: none;
+  }
+
+  .area.open .all .icon {
+    rotate: 180deg;
+  }
+
+  .area.open .all {
+    margin-block-end: 0;
+  }
+
+  /* right below the hills */
+  .js .area .banded + .all {
+    margin-block-start: var(--space-4);
   }
 
   /* what lies in the paper world: its lines are drawn in ink, and quiet words are as dark as the others */
@@ -238,6 +284,15 @@ const land = lands[id]
 
   /* ---- Smaller windows ---- */
   @media (max-width: 68.6875em) {
+    /* the picture is as wide as the large room below it */
+    .area .about.left {
+      grid-template-columns: [a] minmax(0, 1.2fr) [a-end] var(--space-6) [b] minmax(0, 1fr) [b-end];
+    }
+
+    .area .about.right {
+      grid-template-columns: [b] minmax(0, 1fr) [b-end] var(--space-6) [a] minmax(0, 1.2fr) [a-end];
+    }
+
     .area .best {
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: var(--space-6) var(--space-5);
@@ -257,7 +312,7 @@ const land = lands[id]
     }
 
     .best .first.room {
-      grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+      grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
       gap: var(--space-6);
       align-items: center;
     }
@@ -279,8 +334,14 @@ const land = lands[id]
       padding-block: calc(var(--strip) * var(--over) + var(--air) * 0.7 + 16px) calc(var(--strip) * (var(--under) + 0.7) + var(--hills) * 1.05 + var(--space-5));
     }
 
-    .area .about {
+    .area .about:is(.left, .right) {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-4);
       margin-block-end: var(--space-5);
+    }
+
+    .about :is(.name, .house) {
+      grid-area: auto;
     }
 
     .area .best {
@@ -367,26 +428,11 @@ const land = lands[id]
     }
   }
 
-  /* on a phone, held upright or sideways, a button brings the others */
-  @media (max-width: 43.6875em), (max-width: 68.6875em) and (max-height: 540px) {
+  /* on a phone the button is as wide as the page */
+  @media (max-width: 43.6875em) {
     .js .area .all {
-      display: flex;
       inline-size: calc(100% - 2 * var(--gutter));
       margin-block-start: var(--space-5);
-    }
-
-    .area .all .icon {
-      transition: rotate var(--duration-base) var(--ease-standard);
-    }
-
-    .js :not(.asked) > .area:not(.open, :has(.others :target)) .others,
-    .area:not(.open) .all .less,
-    .area.open .all .more {
-      display: none;
-    }
-
-    .area.open .all .icon {
-      rotate: 180deg;
     }
   }
 
@@ -489,13 +535,17 @@ const land = lands[id]
       display: contents;
     }
 
-    [data-look='controls'] :is(.about, .others) {
+    [data-look='controls'] .about {
+      grid-column: a / b-end;
+    }
+
+    [data-look='controls'] :is(.others, .all) {
       grid-column: a / a-end;
       margin-inline: 0;
     }
 
     [data-look='controls'] .stage {
-      grid-area: 1 / b / span 3 / b-end;
+      grid-area: 2 / b / span 3 / b-end;
       position: sticky;
       inset-block-start: calc(var(--head) + var(--bar) + 40px);
       margin-block-end: var(--air);
@@ -659,11 +709,6 @@ const land = lands[id]
     }
 
     /* While you play: the room is in the middle, and everything is within reach around it */
-    [data-look='playing'] .about {
-      justify-items: center;
-      text-align: center;
-    }
-
     [data-look='playing'] .strong {
       grid-template-columns: minmax(0, 1fr) min(var(--room), 45%) minmax(0, 1fr);
       grid-template-rows: 1fr 1fr auto;
@@ -720,28 +765,7 @@ const land = lands[id]
       grid-area: 2 / 3;
     }
 
-    /* Away from home: the house in its case stands beside the name and the first words */
-    [data-look='away'] .scene {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr);
-    }
-
-    [data-look='away'] :is(.about, .strong) {
-      grid-area: 1 / 1;
-    }
-
-    /* the moon hangs between them */
-    [data-look='away'] .land .moon {
-      inset-inline: 53% auto;
-      inset-block-start: 100px;
-    }
-
-    [data-look='away'] .about {
-      z-index: 1;
-      align-self: start;
-      justify-self: start;
-    }
-
+    /* Away from home: the house in its case stands beside the first words */
     [data-look='away'] .best {
       grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: var(--stack) var(--space-6);
@@ -751,7 +775,7 @@ const land = lands[id]
       grid-column: 1 / -1;
       display: grid;
       grid-template-columns: var(--two);
-      align-items: end;
+      align-items: center;
     }
 
     [data-look='away'] .best .box {
@@ -761,7 +785,6 @@ const land = lands[id]
     [data-look='away'] .best .room .words {
       grid-area: 1 / a;
       max-inline-size: 32rem;
-      margin-block-start: 11rem; /* the name of the area is above */
     }
 
     [data-look='away'] .best .entry:not(.room) {
@@ -851,7 +874,7 @@ const land = lands[id]
   }
 
   .asked .area[hidden],
-  .asked .area :is(.land, .thread, .all, .lead) {
+  .asked .area :is(.land, .thread, .all, .lead, .house) {
     display: none;
   }
 
@@ -860,6 +883,7 @@ const land = lands[id]
   }
 
   .asked .area .about {
+    display: block;
     grid-row: 1 / span 30;
     align-self: start;
     margin: 0;
@@ -942,7 +966,7 @@ const land = lands[id]
 
   /* ---- On paper it is a list, without the films ---- */
   @media print {
-    .area :is(.land, .thread, .stage, .box, .all) {
+    .area :is(.land, .thread, .stage, .box, .house, .all) {
       display: none !important;
     }
 
@@ -952,10 +976,10 @@ const land = lands[id]
     }
 
     .area .about {
+      display: block;
       margin-block-end: var(--space-4);
       break-inside: avoid;
       break-after: avoid;
-      text-align: start;
     }
 
     .area .strong {

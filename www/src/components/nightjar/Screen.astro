@@ -1,10 +1,11 @@
 ---
-/** It knows the device: a paper window in the shape of the visitor's own screen, with what the browser says about it.
- *  Without JavaScript three common screens stand there instead. measure.ts fills it in. */
+/** The screens one plays on, with the real app in them. Then the one in front of the visitor: a paper window in its shape, with
+ *  what the browser says about it. Without JavaScript three common screens stand there instead. measure.ts fills it in. */
+import AppRooms from '@/components/AppRooms.astro'
 import Ridge from '@/components/Ridge.astro'
-import type { Lang } from '@/i18n/routes.ts'
+import { type Lang, to } from '@/i18n/routes.ts'
 import { startKbps } from './screen.ts'
-import { words } from './text.ts'
+import { rooms, words } from './text.ts'
 
 interface Props {
   lang: Lang
@@ -21,9 +22,16 @@ const examples = [
 
 <section class="screen" id="screen" aria-labelledby="screen-title">
   <div class="wrap">
-    <div class="text">
+    <div class="top">
       <h2 class="headline" id="screen-title">{t.title}</h2>
       <p class="lead">{t.lead}</p>
+    </div>
+    <AppRooms lang={lang} rooms={rooms.map(({ name, text, ...room }) => ({ ...room, name: name[lang], text: text[lang], href: room.to ? to('features', lang, room.to) : to('plugins', lang) }))} />
+  </div>
+  <div class="wrap yours">
+    <div class="text">
+      <h3 class="subhead">{t.even}</h3>
+      <p>{t.fits}</p>
       <p>{t.more}</p>
     </div>
     <div class="window" data-screen data-start={t.start}>
@@ -49,18 +57,21 @@ const examples = [
 </script>
 
 <style>
-  .screen .wrap {
+  .top {
+    display: grid;
+    gap: var(--space-4) var(--space-7);
+    margin-block-end: var(--stack);
+  }
+
+  .yours {
     display: grid;
     gap: var(--stack);
     align-items: center;
+    padding-block: clamp(56px, 7vw, 104px) var(--section);
   }
 
   .text > * + * {
-    margin-block-start: var(--space-5);
-  }
-
-  .lead {
-    color: var(--ink);
+    margin-block-start: var(--space-4);
   }
 
   /* As wide and as high as the screen it speaks of */
@@ -200,8 +211,14 @@ const examples = [
 
   /* the words in the page's second column, the screen beside them */
   @media (min-width: 1000px) {
-    .screen .wrap {
+    .top,
+    .yours {
       grid-template-columns: 1fr minmax(0, 46ch);
+      align-items: end;
+    }
+
+    .yours {
+      align-items: center;
     }
 
     .window {

@@ -26,7 +26,7 @@ const en = {
   title: 'Rubylight for Windows, Mac and Linux: games on every screen',
   description: 'Get Rubylight free for Windows, Mac and Linux and play your games on every screen you own: up to 8K and 500 fps, HDR, surround sound and any controller.',
   heading: 'The computer your whole house plays on.',
-  lead: 'Install Rubylight once, and your games are on every screen: smooth and with little delay, in up to 8K and HDR, with the controller you already have.',
+  lead: 'Install Rubylight once, and your games are on every screen, in up to 8K and HDR, with the controller you already have.',
   picture: 'A paper house, cut open. The PC glows in the attic, and somebody plays in every room.',
 
   windows: { get: 'Download Rubylight for Windows', free: 'Free, without ads and without sign-up.', signed: 'Signed by' },
@@ -34,11 +34,11 @@ const en = {
   fits: [
     { title: 'Windows 10 and 11', text: 'With Radeon, GeForce or Intel graphics.', link: 'Find your card' },
     { title: 'Linux', text: 'Ubuntu, Debian, Fedora, openSUSE, Arch or SteamOS: one line installs it.', link: 'The line for it', card: 'mac-linux' },
-    { title: 'Mac', text: 'Apple silicon and macOS 13 or later. Give each device a display of its own.', link: 'Set up your Mac', card: 'mac-pc' },
-    { title: 'Windows 11, from 23H2 on', text: 'Every device gets a display made for it, and the PC’s own monitors go dark while you play.' },
+    { title: 'Mac', text: 'Apple silicon and macOS 13 or later.', link: 'Set up your Mac', card: 'mac-pc' },
+    { title: 'Windows 11, from 23H2 on', text: 'Every device gets a display made for it, and the PC’s monitors go dark while you play.' },
     {
       title: 'Windows Pro, Education or Enterprise',
-      text: 'You work from your laptop on a Windows desktop of your own, or a game runs in the background while you use the PC.',
+      text: 'A Windows desktop of your own for work, or a game in the background while you use the PC.',
     },
   ],
   phone: {
@@ -74,7 +74,7 @@ const en = {
     file: 'Download the Windows file here',
   },
 
-  steps: { heading: 'From the download to your first game', lead: 'Three steps at the PC, then three with the device you play on. On Linux, one line does the first two. On a Mac, start with the Mac guide, then skip to step 3.' },
+  steps: { heading: 'From the download to your first game', lead: 'Three steps at the PC, three on the device you play on. On Linux, one line does the first two. On a Mac, start with the Mac guide, then go on with step 3.' },
 
   open: {
     title: 'Open the file',
@@ -102,11 +102,12 @@ const en = {
 
   setup: {
     title: 'Let setup do the rest',
-    text: ['Choose <b>Next</b>: the defaults fit. After that, your games are ready for every screen in the house.'],
+    text: ['Choose <b>Install Rubylight</b>. The defaults fit.'],
+    adds: 'What does it add to your PC?',
     small:
-      'Setup adds a virtual display, a virtual controller, a firewall rule, and a service that starts Rubylight with Windows. Before it begins, it names the certificates that come with them.',
-    picture: 'Setup’s first window: “Install Rubylight”, with the install folder, a box for the virtual controller’s driver and the button “Next”.',
-    asks: 'What it asks',
+      'A virtual display, a virtual controller, a firewall rule, and a service that starts Rubylight with Windows. Before it begins, setup names the certificates that come with them.',
+    more: 'Want to decide more?',
+    options: 'Choose <b>Options…</b> in setup:',
     questions: [
       { says: 'Install the virtual gamepad driver for controllers', means: 'With it, you play with a controller. The box is checked already.' },
       { says: 'Install USB audio and haptics support', means: 'For your microphone without Steam, and for fine vibration and sound on a DualSense or Steam Deck.' },
@@ -121,13 +122,13 @@ const en = {
     replace: {
       button: 'Replace Sunshine (uninstalls it)',
       title: 'Replace it',
-      text: 'Your settings, games and paired devices come along, and the old program is uninstalled. Your devices stay paired.',
+      text: 'Your settings, games and paired devices come along, and the old program is uninstalled.',
       small: 'You sign in with the name and password you had there.',
     },
     keep: {
       button: 'Keep Sunshine and install alongside',
       title: 'Try it alongside',
-      text: 'The old program stays as it is. You pair the devices you want to try Rubylight on, and they find it as “<i>name of your PC</i> (Rubylight)”.',
+      text: 'The old program stays as it is. The devices you pair find Rubylight as “<i>name of your PC</i> (Rubylight)”.',
       small: 'Its settings page is then at https://localhost:48590, or at the address setup shows.',
     },
   },
@@ -136,19 +137,9 @@ const en = {
     title: 'Choose a password for this PC',
     text: [
       'Setup ends with <b>Open Rubylight Console</b>. That opens Rubylight’s settings page, on this PC at <b>https://localhost:47990</b>.',
-      'Keep the suggested username or change it. Choose a password of at least 8 characters and press <b>Create account</b>. The account stays on this PC.',
+      'Choose a password of at least 8 characters and press <b>Create account</b>. The account stays on this PC.',
     ],
     small: 'Set this up on the PC itself. If you forget the password later, choose “Forgot password?” on the sign-in page.',
-    picture: '“Set up Rubylight” suggests the username admin and asks for a password. The option to stay signed in on this browser is checked.',
-    form: {
-      title: 'Set up Rubylight',
-      text: 'Choose a password for this PC. You can change the username too.',
-      name: 'Username',
-      password: 'Password',
-      hint: 'At least 8 characters.',
-      remember: 'Keep me signed in on this browser',
-      button: 'Create account',
-    },
   },
 
   device: {
@@ -171,33 +162,21 @@ const en = {
       title: 'With the camera',
       for: 'Android, iPhone and iPad',
       text: 'In Rubylight, choose <b>Devices → Pair a device</b>. In Nightjar, choose <b>Add PC → Scan QR code</b>. The code works once, for three minutes.',
-      picture: 'The settings page shows a QR code, and a phone with Nightjar scans it.',
     },
     pin: {
       title: 'With four digits',
       for: 'TVs, computers and Moonlight',
-      text: 'Choose the PC on your device. When Rubylight shows the name of the device asking to connect, enter the four digits it shows and press <b>Approve</b>.',
-      picture: 'The bedroom TV shows its PIN. Rubylight displays the TV’s request to connect with a field for the four digits and an Approve button.',
-    },
-    screen: {
-      drawn: 'This is a picture. The real code is on your PC’s settings page.',
-      scan: 'Scan with Nightjar',
-      once: 'Works once, for 2:43.',
-      pin: 'PIN',
-      device: 'Bedroom TV wants to connect',
-      asked: 'Requested 6 s ago',
-      approve: 'Approve',
+      text: 'Choose the PC on your device, and it shows four digits. Enter them in Rubylight, beside the name of the device, and press <b>Approve</b>.',
     },
   },
 
   play: {
     title: 'Play',
     text: [
-      'Your installed games from Steam, Epic, GOG, Xbox and others are already there, with their covers. Choose one: it starts on your PC, and you play it where you are.',
-      '<b>Leave</b> keeps the game running on the PC. <b>Pause</b> holds a supported game where you are. <b>Quit game</b> closes it.',
+      'Your installed games are already there, with their covers. Choose one: it starts on your PC, and you play it where you are.',
+      '<b>Leave</b> keeps it running on the PC, <b>Pause</b> holds a supported game, and <b>Quit game</b> closes it.',
     ],
     small: 'On Wi-Fi, Auto adjusts the bitrate to your connection as you play.',
-    picture: 'The same game from the PC, on a television and on a handheld in front of it.',
   },
 
   dark: {
@@ -240,18 +219,18 @@ const de: PcText = {
   description:
     'Rubylight kostenlos für Windows, Mac und Linux. Spiel deine Spiele auf jedem Bildschirm, mit bis zu 8K und 500 fps, HDR, Surround-Ton und jedem Controller.',
   heading: 'Der Rechner, auf dem das ganze Haus spielt.',
-  lead: 'Installiere Rubylight einmal, und deine Spiele sind auf jedem Bildschirm: flüssig und mit wenig Verzögerung, in bis zu 8K und HDR, mit dem Controller, den du hast.',
+  lead: 'Installiere Rubylight einmal, und deine Spiele sind auf jedem Bildschirm, in bis zu 8K und HDR, mit dem Controller, den du hast.',
   picture: 'Ein aufgeschnittenes Papierhaus. Unter dem Dach leuchtet der PC, und in jedem Zimmer spielt jemand.',
 
   windows: { get: 'Rubylight für Windows herunterladen', free: 'Kostenlos, ohne Werbung und ohne Registrierung.', signed: 'Signiert von' },
   fits: [
     { title: 'Windows 10 und 11', text: 'Mit Radeon-, GeForce- oder Intel-Grafik.', link: 'Deine Karte finden' },
     { title: 'Linux', text: 'Ubuntu, Debian, Fedora, openSUSE, Arch oder SteamOS: Eine Zeile installiert es.', link: 'Zur Zeile', card: 'mac-linux' },
-    { title: 'Mac', text: 'Apple-Chip und macOS ab 13. Gib jedem Gerät ein eigenes Display.', link: 'Mac einrichten', card: 'mac-pc' },
+    { title: 'Mac', text: 'Apple-Chip und macOS ab 13.', link: 'Mac einrichten', card: 'mac-pc' },
     { title: 'Windows 11 ab 23H2', text: 'Jedes Gerät bekommt ein Display nach Maß, und die Monitore am PC bleiben dunkel, solange du spielst.' },
     {
       title: 'Windows Pro, Education oder Enterprise',
-      text: 'Du arbeitest vom Laptop aus in einem eigenen Windows-Desktop, oder ein Spiel läuft im Hintergrund, während du den PC benutzt.',
+      text: 'Ein eigener Windows-Desktop zum Arbeiten, oder ein Spiel im Hintergrund, während du den PC benutzt.',
     },
   ],
   phone: {
@@ -287,7 +266,7 @@ const de: PcText = {
     file: 'Die Windows-Datei hier herunterladen',
   },
 
-  steps: { heading: 'Vom Download bis zum ersten Spiel', lead: 'Drei Schritte am PC, dann drei mit dem Gerät, auf dem du spielst. Unter Linux erledigt eine Zeile die ersten zwei. Am Mac folgst du zuerst der Mac-Anleitung und machst bei Schritt 3 weiter.' },
+  steps: { heading: 'Vom Download bis zum ersten Spiel', lead: 'Drei Schritte am PC, drei auf dem Gerät, auf dem du spielst. Unter Linux erledigt eine Zeile die ersten zwei. Am Mac folgst du zuerst der Mac-Anleitung und machst bei Schritt 3 weiter.' },
 
   open: {
     title: 'Öffne die Datei',
@@ -315,12 +294,12 @@ const de: PcText = {
 
   setup: {
     title: 'Lass das Setup machen',
-    text: ['Klick auf <b lang="en">Next</b>: Die Vorgaben passen. Danach sind deine Spiele für jeden Bildschirm im Haus bereit.'],
+    text: ['Klick auf <b lang="en">Install Rubylight</b>. Die Vorgaben passen.'],
+    adds: 'Was kommt damit auf deinen PC?',
     small:
-      'Das Setup spricht Englisch. Es richtet ein virtuelles Display, einen virtuellen Controller, eine Firewallregel und einen Dienst ein, der Rubylight mit Windows startet. Bevor es losgeht, nennt es die Zertifikate, die dazukommen.',
-    picture:
-      'Das erste Fenster des Setups auf Englisch: „Install Rubylight“, mit dem Ordner, einem Häkchen für den Treiber des virtuellen Controllers und der Schaltfläche „Next“.',
-    asks: 'Was es fragt',
+      'Ein virtuelles Display, ein virtueller Controller, eine Firewallregel und ein Dienst, der Rubylight mit Windows startet. Bevor es losgeht, nennt das Setup die Zertifikate, die dazukommen.',
+    more: 'Du willst mehr festlegen?',
+    options: 'Klick im Setup auf <b lang="en">Options…</b>. Es spricht Englisch:',
     questions: [
       { says: 'Install the virtual gamepad driver for controllers', means: 'Damit spielst du mit einem Controller. Das Häkchen ist schon gesetzt.' },
       { says: 'Install USB audio and haptics support', means: 'Für dein Mikrofon ohne Steam und für die feine Vibration und den Ton von DualSense und Steam Deck.' },
@@ -335,13 +314,13 @@ const de: PcText = {
     replace: {
       button: 'Replace Sunshine (uninstalls it)',
       title: 'Ersetzen',
-      text: 'Deine Einstellungen, Spiele und gekoppelten Geräte ziehen mit um, und das alte Programm wird deinstalliert. Deine Geräte bleiben gekoppelt.',
+      text: 'Deine Einstellungen, Spiele und gekoppelten Geräte ziehen mit um, und das alte Programm wird deinstalliert.',
       small: 'Du meldest dich mit dem Namen und Passwort aus dem alten Programm an.',
     },
     keep: {
       button: 'Keep Sunshine and install alongside',
       title: 'Daneben ausprobieren',
-      text: 'Das alte Programm bleibt, wie es ist. Du koppelst die Geräte, auf denen du Rubylight ausprobieren willst, und sie finden es als „<i>Name deines PCs</i> (Rubylight)“.',
+      text: 'Das alte Programm bleibt, wie es ist. Die Geräte, die du koppelst, finden Rubylight als „<i>Name deines PCs</i> (Rubylight)“.',
       small: 'Die Einstellungsseite steht dann unter https://localhost:48590 oder unter der Adresse, die das Setup nennt.',
     },
   },
@@ -350,19 +329,9 @@ const de: PcText = {
     title: 'Leg ein Passwort für diesen PC fest',
     text: [
       'Am Ende klickst du auf <b lang="en">Open Rubylight Console</b>. Das öffnet die Einstellungsseite von Rubylight, auf diesem PC unter <b>https://localhost:47990</b>.',
-      'Behalte den vorgeschlagenen Benutzernamen oder ändere ihn. Wähl ein Passwort mit mindestens 8 Zeichen und drück <b>Konto anlegen</b>. Das Konto bleibt auf diesem PC.',
+      'Wähl ein Passwort mit mindestens 8 Zeichen und drück <b>Konto anlegen</b>. Das Konto bleibt auf diesem PC.',
     ],
     small: 'Richte das Konto am PC selbst ein. Wenn du das Passwort später vergisst, wähl bei der Anmeldung „Passwort vergessen?“.',
-    picture: '„Rubylight einrichten“ schlägt den Benutzernamen admin vor und fragt nach einem Passwort. Das Häkchen zum Angemeldetbleiben im Browser ist gesetzt.',
-    form: {
-      title: 'Rubylight einrichten',
-      text: 'Lege ein Passwort für diesen PC fest. Du kannst auch den Benutzernamen ändern.',
-      name: 'Benutzername',
-      password: 'Passwort',
-      hint: 'Mindestens 8 Zeichen.',
-      remember: 'In diesem Browser angemeldet bleiben',
-      button: 'Konto anlegen',
-    },
   },
 
   device: {
@@ -385,33 +354,21 @@ const de: PcText = {
       title: 'Mit der Kamera',
       for: 'Android, iPhone und iPad',
       text: 'Wähl in Rubylight <b>Geräte → Gerät koppeln</b>. Tippe in Nightjar auf <b>PC hinzufügen → QR-Code scannen</b>. Der Code gilt einmal und drei Minuten lang.',
-      picture: 'Die Einstellungsseite zeigt einen QR-Code, und ein Handy mit Nightjar scannt ihn.',
     },
     pin: {
       title: 'Mit vier Ziffern',
       for: 'Fernseher, Computer und Moonlight',
-      text: 'Wähl auf dem Gerät deinen PC aus. Wenn Rubylight die Anfrage mit dem Gerätenamen anzeigt, gib die vier Ziffern vom Gerät ein und drück <b>Zulassen</b>.',
-      picture: 'Der Fernseher im Schlafzimmer zeigt seine PIN. Rubylight zeigt die Anfrage des Fernsehers mit einem Feld für die vier Ziffern und der Taste „Zulassen“.',
-    },
-    screen: {
-      drawn: 'Das ist ein Bild. Der echte Code steht auf der Einstellungsseite deines PCs.',
-      scan: 'Mit Nightjar scannen',
-      once: 'Gilt einmal, noch 2:43.',
-      pin: 'PIN',
-      device: 'Fernseher im Schlafzimmer möchte sich verbinden',
-      asked: 'Vor 6 s angefragt',
-      approve: 'Zulassen',
+      text: 'Wähl auf dem Gerät deinen PC aus, und es zeigt vier Ziffern. Gib sie in Rubylight neben dem Namen des Geräts ein und drück <b>Zulassen</b>.',
     },
   },
 
   play: {
     title: 'Spiel los',
     text: [
-      'Deine installierten Spiele von Steam, Epic, GOG, Xbox und anderen sind schon da, mit ihren Covern. Wähl eins aus: Es startet auf deinem PC, und du spielst es dort, wo du bist.',
-      '<b>Verlassen</b> lässt das Spiel auf dem PC weiterlaufen. <b>Pausieren</b> hält ein unterstütztes Spiel an dieser Stelle an. <b>Spiel beenden</b> schließt es.',
+      'Deine installierten Spiele sind schon da, mit ihren Covern. Wähl eins aus: Es startet auf deinem PC, und du spielst es dort, wo du bist.',
+      '<b>Verlassen</b> lässt es auf dem PC weiterlaufen, <b>Pausieren</b> hält ein unterstütztes Spiel an, und <b>Spiel beenden</b> schließt es.',
     ],
     small: 'Im WLAN passt „Auto“ die Bitrate beim Spielen an deine Verbindung an.',
-    picture: 'Dasselbe Spiel vom PC, auf einem Fernseher und auf einem Handheld davor.',
   },
 
   dark: {

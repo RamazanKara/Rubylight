@@ -1,8 +1,10 @@
 ---
-/** What Nightjar works with, as two lists on one sheet: what every PC gets, and what Rubylight adds. Where a thing runs is a
- *  small tag below it. After them, on a computer, what comes along from Moonlight. */
+/** What Nightjar works with, as two lists on one sheet: what every PC gets, and what Rubylight adds, of which the strongest stand
+ *  there and the others unfold. Where a thing runs is a small tag below it. After them, on a computer, what comes along from
+ *  Moonlight. */
 import { linux, others, pcs } from '@/components/downloads/here.ts'
 import Own from '@/components/downloads/Own.astro'
+import Fold from '@/components/Fold.astro'
 import More from '@/components/More.astro'
 import { type Lang, to } from '@/i18n/routes.ts'
 import { words } from './text.ts'
@@ -12,6 +14,8 @@ interface Props {
 }
 const { lang } = Astro.props
 const t = words[lang].works
+const first = 6
+const lists = [t.moreList.slice(0, first), t.moreList.slice(first)]
 ---
 
 <section class="works" id="works" aria-labelledby="works-title">
@@ -31,7 +35,18 @@ const t = words[lang].works
           <p>{t.moreNames}</p>
           <p class="on"><More href={to('pc', lang)} text={t.rubylight} lang={lang} /></p>
         </div>
-        <ul role="list">{t.moreList.map(([line, where]) => <li>{line}{where && <span class="hush">: </span>}{where && <span class="tag">{where}</span>}</li>)}</ul>
+        <div class="more">
+          {
+            lists.map((list, i) => {
+              const Part = i ? Fold : Fragment
+              return (
+                <Part title={t.rest.replace('{n}', String(list.length))}>
+                  <ul role="list">{list.map(([line, where]) => <li>{line}{where && <span class="hush">: </span>}{where && <span class="tag">{where}</span>}</li>)}</ul>
+                </Part>
+              )
+            })
+          }
+        </div>
       </div>
     </div>
     <Own who={[...pcs, ...linux, ...others]}>
@@ -81,6 +96,17 @@ const t = words[lang].works
     display: grid;
     align-content: start;
     gap: var(--space-4) var(--space-7);
+  }
+
+  .more :global(.fold) {
+    margin-block-start: var(--space-5);
+    border-block: 1px solid var(--line);
+    border-block-end: 0;
+  }
+
+  .more :global(.fold > .inside) {
+    max-inline-size: none;
+    padding-block: var(--space-3) 0;
   }
 
   li {

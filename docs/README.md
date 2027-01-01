@@ -175,6 +175,7 @@ Controllers, haptics, keyboard, mouse, touch and the microphone. Start with the 
 | [Code map](code-map.md) | Where each part lives, the files one kind of change touches, and the narrowest test for it. |
 | [Build guide](building.md) | Toolchain, pinned dependencies, packaging, the web console and the website. |
 | [Developer guide](../rust/README.md) | Workspace layout, isolated profiles, running the host from source and validation tools. |
+| [Pictures and films](media/README.md) | How the README's pictures are captured and built. |
 | [Release signing](code-signing.md) | How the maintainer signs each release and what it signs. |
 | [Third-party components](../rust/THIRD_PARTY.md) | Codec SDKs, drivers and their licences. |
 

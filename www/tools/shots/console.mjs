@@ -57,16 +57,18 @@ const stream = (name) => ({
   jitter_ms: 0.4,
 })
 
-function answer(url, say) {
-  const sessions = [stream(say.tv)]
+/** The answers of a PC that runs Racing Game, or of one that was set up a minute ago and knows no device yet. */
+function answer(url, say, scene) {
+  const sessions = scene.fresh ? [] : [stream(say.tv)]
   switch (url.pathname) {
+    case '/api/auth/status':
+      return { status: true, credentials_configured: !scene.account, authenticated: !scene.account }
     case '/api/metadata':
       return {
         ...film.metadata,
         host_name: say.pc,
-        pc_address: '',
-        pc_addresses: [],
-        paired_devices: 4,
+        ...(scene.fresh ? {} : { pc_address: '', pc_addresses: [] }),
+        paired_devices: scene.fresh ? 0 : 4,
         audio_sinks: [{ id: 'speakers', name: say.speakers, description: '', adapter: '', default: true, virtual_sink: false }],
       }
     case '/api/config':
@@ -74,13 +76,14 @@ function answer(url, say) {
     case '/api/clients/list':
       return {
         status: true,
-        clients: ['tv', 'handheld', 'phone', 'laptop'].map((uuid) => ({ uuid, name: say[uuid], enabled: true, connected: uuid === 'tv', perm })),
+        clients: (scene.fresh ? [] : ['tv', 'handheld', 'phone', 'laptop']).map((uuid) => ({ uuid, name: say[uuid], enabled: true, connected: uuid === 'tv', perm })),
       }
     case '/api/clients/pending':
-      return { status: true, requests: [] }
+      return { status: true, requests: scene.asks ? [{ uniqueid: 'tv', request_id: '1', name: say.tv, age_seconds: 6 }] : [] }
     case '/api/rtsp/sessions':
       return { status: true, sessions }
     case '/api/session/status':
+      if (scene.fresh) return { status: true, activeSessions: 0, appRunning: false, appName: '', paused: false, running: false, app: null }
       return { status: true, activeSessions: 1, appRunning: true, appName: racing.name, paused: false, running: true, app: { name: racing.name, uuid: racing.uuid } }
     case '/api/apps':
       return { status: true, apps }
@@ -91,20 +94,24 @@ function answer(url, say) {
     case '/api/display/golden_status':
       return { status: true, exists: true, comparison_available: true, current_mismatch_reason: '' }
     default: {
-      const reply = film.answer({ apps, streams: sessions, app: racing.name })(url)
+      const reply = film.answer({ apps, streams: sessions, app: scene.fresh ? '' : racing.name })(url)
       if (process.env.ROUTES && reply.available === false && Object.keys(reply).length === 3) console.log(`  no answer of its own: ${url.pathname}`)
       return reply
     }
   }
 }
 
-/** All show the start page while a game runs. */
+/** What the monitor in the paper house shows: 16:9, and large enough to read from there. */
+const monitor = { width: 1120, height: 630 }
+
+/** The start page while a game runs, and the steps that lead there. */
 const scenes = {
   home: {},
-  // For the site on an upright phone: a small window that ends right below the running game.
-  narrow: { window: { width: 544, height: 680 } },
   // For the monitor in the paper house: without its words.
   idle: { wordless: true, langs: ['en'], times: ['night'] },
+  account: { path: '/setup', account: true, fresh: true, window: monitor },
+  pair: { path: '/devices?pair=qr', fresh: true, window: monitor },
+  request: { path: '/devices', fresh: true, asks: true, pin: '5082', window: monitor },
 }
 
 const { createServer } = await import(pathToFileURL(fromWeb.resolve('vite')).href)
@@ -135,16 +142,19 @@ async function shoot(id, lang, time) {
     const url = new URL(route.request().url())
     if (url.origin !== base) return route.abort()
     if (!url.pathname.startsWith('/api/')) return route.continue()
+    // The code is a pattern that looks like one: it leads nowhere.
+    if (url.pathname === '/api/pairing/qr') return route.fulfill({ json: { ...film.pairingCodes, name: say.pc } })
     if (route.request().method() !== 'GET') return route.fulfill({ json: { status: true } })
     const cover = /^\/api\/apps\/game-(\d+)\/cover$/.exec(url.pathname)
     if (cover) return route.fulfill({ contentType: 'image/jpeg', body: fs.readFileSync(path.join(demo, `assets/demo/art/${cover[1]}.jpg`)) })
-    return route.fulfill({ json: answer(url, say) })
+    return route.fulfill({ json: answer(url, say, scene) })
   })
-  await page.goto(base)
+  await page.goto(base + (scene.path ?? ''))
   await page.waitForLoadState('networkidle')
   // The version and the PC's address stay out.
   await page.addStyleTag({ content: film.HIDE_VERSION })
   if (scene.wordless) await page.addStyleTag({ content: '* { -webkit-text-fill-color: transparent !important; }' })
+  if (scene.pin) await page.getByPlaceholder('PIN').fill(scene.pin)
   await page.evaluate(() => document.activeElement?.blur())
   await page.mouse.move(2, 2)
   await page.waitForTimeout(900)

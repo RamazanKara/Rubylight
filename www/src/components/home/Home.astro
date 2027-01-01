@@ -6,7 +6,7 @@ import Wall from '@/components/features/Wall.astro'
 import type { Lang } from '@/i18n/routes.ts'
 import Torn from '@/components/Torn.astro'
 import Page from '@/layouts/Page.astro'
-import Apps from './Apps.astro'
+import Inside from './Inside.astro'
 import Journey from './Journey.astro'
 import Maker from './Maker.astro'
 import Morning from './Morning.astro'
@@ -29,7 +29,7 @@ const { lang } = Astro.props
   <Journey lang={lang} />
   <div class="leaves" data-leaves>
     <Sheet step={1}><Setup lang={lang} /></Sheet>
-    <Sheet step={2}><Apps lang={lang} /></Sheet>
+    <Sheet step={2}><Inside lang={lang} /></Sheet>
     <Sheet step={3}><Wall lang={lang} cabinet id="features" title={wall.title[lang]} lead={wall.lead[lang]} list={wall.features} /></Sheet>
     <Sheet step={4}><Voices lang={lang} /></Sheet>
     <Sheet step={5}><Switching lang={lang} /></Sheet>

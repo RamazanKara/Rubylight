@@ -11,6 +11,7 @@ import { type Lang, to } from '@/i18n/routes.ts'
 import Actions from './Actions.astro'
 import Alone from './Alone.astro'
 import One from './One.astro'
+import Start from './Start.astro'
 import { still } from './pictures.ts'
 import Stills from './Stills.astro'
 import { hero, one, places, rooms, stage, stops } from './text.ts'
@@ -81,6 +82,8 @@ const alone = (stop: number) => {
         </div>
       </div>
     </section>
+
+    <Start lang={lang} />
 
     {
       stops.map((stop, i) => (
@@ -713,9 +716,15 @@ const alone = (stop: number) => {
       display: block;
     }
 
+    /* its sheets of paper go over the picture, so they must be able to lie above it */
     .way {
+      z-index: auto;
       padding-block-start: var(--show);
       background: var(--land);
+    }
+
+    .way > :global([data-leaf]) {
+      z-index: 3;
     }
 
     .stop {
@@ -734,6 +743,12 @@ const alone = (stop: number) => {
 
     .stop:has(+ .tunnel) {
       padding-block-end: 6svh;
+    }
+
+    /* the picture comes out from under the sheet before the next words go under the picture */
+    .way > :global([data-leaf]) + .stop {
+      padding-block-start: calc(var(--show) * 0.86);
+      scroll-margin-block-start: calc(var(--head) * -1);
     }
 
     .tunnel {
@@ -805,6 +820,13 @@ const alone = (stop: number) => {
       min-block-size: 84svh;
       padding-block: 0;
       scroll-margin-block-start: calc(var(--show) - var(--head) - 20svh);
+    }
+
+    /* under the sheet that goes before it, its words wait for the picture */
+    .way > :global([data-leaf]) + .stop {
+      min-block-size: calc(84svh + var(--show));
+      padding-block-start: 0;
+      scroll-margin-block-start: calc(-1 * var(--head) - 10svh);
     }
 
     .stop .wrap {

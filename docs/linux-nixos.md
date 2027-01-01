@@ -31,7 +31,7 @@ Add the flake to your system's and turn the service on:
 After `sudo nixos-rebuild switch`, sign in again. The host starts with the desktop. Open
 `https://localhost:47990` on the PC to set the console password and pair a device.
 
-To stay on one release, name its tag: `github:RamazanKara/Rubylight/v8.3.0?dir=packaging/nix`. Tags from
+To stay on one release, name its tag: `github:RamazanKara/Rubylight/v8.3.1?dir=packaging/nix`. Tags from
 the first release with this page have the flake. The package is built on your PC, which takes a while.
 
 ## Options

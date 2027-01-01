@@ -3,6 +3,7 @@
  *  ios.md, tvos.md and steam-deck.md, client/protocol/desktop/README.md (Installing). */
 
 import { links } from '../../data/links.ts'
+import type { SceneName } from '../../data/scenes.ts'
 import type { Lang } from '../../i18n/routes.ts'
 
 /** The number that leads to the newest nightjar.apk in the app Downloader by AFTVnews. */
@@ -207,6 +208,16 @@ const en = {
     },
   },
 
+  /** What follows the download, as three rooms with the real thing in them (data/scenes.ts). `to` is its step on /pc/. */
+  next: {
+    title: 'From here, it’s three steps.',
+    rooms: [
+      { scene: 'start-install', to: 'setup', name: 'Install Rubylight', text: 'Open the file. The defaults fit.' },
+      { scene: 'start-scan', to: 'pair', name: 'Scan the code', text: 'On a TV or computer, a PIN does it.' },
+      { scene: 'games', to: 'play', name: 'Choose a game', text: 'They’re all there, with their covers.' },
+    ] as { scene: SceneName; to: string; name: string; text: string }[],
+  },
+
   labels: {
     version: 'Version',
     last: 'the last one with this file',
@@ -214,7 +225,6 @@ const en = {
     first: 'First start',
     updates: 'Updates',
     easy: 'Easiest',
-    self: 'Nightjar',
     x64: 'Intel, AMD',
     arm: 'ARM',
     steps: 'Step by step',
@@ -227,7 +237,7 @@ const en = {
     get: 'Rubylight for Windows',
     install: 'Open the file and let setup do the rest.',
     updates: 'A new version comes out every week, and Rubylight tells you about it. When it’s installed is up to you: <b>Settings → This PC → Updates</b>. For experienced players, <b>Beta releases</b> there offers a new build every day.',
-    others: 'Portable version and NVIDIA components',
+    others: 'Updates, portable version and NVIDIA components',
     portable: {
       title: 'Portable version',
       text: 'Unpack the whole ZIP and open <b>Start Rubylight.exe</b>: it runs without an installation and streams your monitor. If Sunshine, Apollo or Vibepollo is running, close it first. Virtual displays and controllers come with the setup.',
@@ -241,6 +251,7 @@ const en = {
       guide: 'Stream from a Mac',
       credit: 'built Rubylight for Mac.',
       get: 'Rubylight for Mac',
+      rest: 'First start and updates',
       install: 'Open the disk image, drag Rubylight to <b>Applications</b> and open it there. Or use Homebrew.',
       first: 'If macOS stops Rubylight on first launch, click <b>Done</b>. For a download you trust, go to <b>System Settings → Privacy & Security</b> and click <b>Open Anyway</b>. Rubylight then opens in your browser, which warns once, because the page comes from your own Mac: in Safari, choose <b>Show Details</b>, then <b>visit this website</b>.',
       updates: 'Choose <b>Check for updates</b> in the menu bar or run <code>brew upgrade --cask --greedy rubylight</code>.',
@@ -250,7 +261,7 @@ const en = {
       guide: 'Step by step',
       install: 'Copy this line into a terminal, on SteamOS in Desktop Mode. It finds the package for your Linux and opens Rubylight in your browser.',
       updates: 'As on Windows: in <b>Settings → This PC → Updates</b> or from Nightjar. The same line works again, too.',
-      decky: 'Rubylight in the Quick Access menu, with Decky Loader',
+      decky: 'Updates, and Rubylight in the Quick Access menu',
       deckyText:
         'In Decky, turn on <b>Developer mode</b>, choose <b>Install Plugin from URL</b> and enter this address. In Game Mode, open <b>Decky → Rubylight</b> and sign in as on Rubylight’s settings page. There you start and stop Rubylight, pair devices and see who is playing.',
     },
@@ -262,6 +273,7 @@ const en = {
     name: 'Android',
     needs: 'Phones, tablets and handhelds with Android 7.1 or newer',
     get: 'Download nightjar.apk',
+    rest: 'Updates and Google Play',
     install: 'Open the file on your device and allow the installation. It’s one file for all devices.',
     updates: 'Nightjar tells you about a new version and asks before it installs it. For Obtainium, use this address:',
     play: 'Prefer Google Play? You pay once there, and the store installs and updates Nightjar for you.',
@@ -270,6 +282,7 @@ const en = {
   tv: {
     name: 'Fire TV and Google TV',
     needs: 'TVs, sticks and boxes with Android TV or Google TV on Android 7.1 or newer, or a Fire TV with Fire OS 6 or newer',
+    rest: 'Fire TV, Google Play and updates',
     install: 'On the TV, get the free <b>Downloader</b> app by AFTVnews, allow it to install apps, and enter this code:',
     same: 'It leads to the same nightjar.apk that phones use.',
     vega: 'Nightjar runs on Fire OS 6 and newer. <b>Settings → My Fire TV → About</b> shows you yours.',
@@ -279,6 +292,7 @@ const en = {
   lg: {
     name: 'LG TV',
     needs: 'TVs from 2018 or later, with webOS 4 or newer',
+    rest: 'Homebrew Channel and updates',
     channel: 'Is it on your TV already? Open <b>Settings → Repositories</b> there, add this address and install Nightjar from the list.',
     file: { title: 'For every LG TV from 2018 on', text: 'webOS 4 or newer' },
     install:
@@ -291,7 +305,7 @@ const en = {
     get: 'Nightjar for Windows',
     install: 'Run the file. It installs without administrator rights.',
     updates: '<b>Update now</b> in Nightjar fetches a new version, checks it and installs it.',
-    others: 'For ARM processors, or without installation',
+    others: 'Updates, ARM processors, or without installation',
     setup: { title: 'Installer', text: 'With an entry in the Start menu, and <b>Update now</b>.' },
     zip: { title: 'ZIP', text: 'Unpack it and start <b>nightjar.exe</b>. For a new version, Nightjar links to the download.' },
   },
@@ -301,7 +315,7 @@ const en = {
     install: 'The Flatpak is one line in a terminal. The first time, a part of it comes from Flathub:',
     deck: 'On the Steam Deck, do this in Desktop Mode. Then add Nightjar to Steam as a Non-Steam game.',
     updates: 'The Flatpak updates together with your other apps, for example in Discover.',
-    others: 'As a .deb, .rpm, AppImage or .tar.gz',
+    others: 'Updates, and the files as .deb, .rpm, AppImage or .tar.gz',
     deb: { title: '.deb', text: 'Debian 12, Ubuntu 22.04 and newer. Nightjar links to new versions.' },
     rpm: { title: '.rpm', text: 'Fedora 36 and newer. Nightjar links to new versions.' },
     appimage: { title: 'AppImage', text: 'Make it executable and start it. It updates itself with <b>Update now</b>.' },
@@ -315,6 +329,7 @@ const en = {
     name: 'Mac',
     needs: 'macOS 13 or newer, with an Apple or Intel processor',
     get: 'Nightjar for Mac',
+    rest: 'First start and updates',
     install: 'Open the file and drag Nightjar to <b>Applications</b>. Or let Homebrew do it:',
     first:
       'The first time, macOS asks for your OK. Close its window with <b>Done</b>, open <b>System Settings → Privacy & Security</b> and choose <b>Open Anyway</b>. On macOS 13 and 14, Control-click Nightjar and choose <b>Open</b>.',
@@ -326,6 +341,7 @@ const en = {
     easy: 'Free, and it works with Rubylight right away.',
     self: 'Install Nightjar with AltStore, SideStore, Sideloadly or Xcode. When it starts, allow <b>Local Network</b>, and it finds your PC.',
     get: 'Nightjar as an .ipa',
+    rest: 'Nightjar as a file',
     updates: 'Nightjar tells you about a new version. You install it like the first one.',
   },
   appletv: {
@@ -334,6 +350,7 @@ const en = {
     easy: 'Free, and it works with Rubylight right away.',
     self: 'Pair the Apple TV with your computer over the network. Then install Nightjar with Sideloadly, for example.',
     get: 'Nightjar as an .ipa',
+    rest: 'Nightjar as a file',
     updates: 'Nightjar tells you about a new version. You install it like the first one.',
   },
   samsung: { name: 'Samsung TV', text: 'With Rubylight, you play in the TV’s own browser. You turn that on once, at the PC.', link: 'How that works' },
@@ -540,6 +557,15 @@ const de: DownloadText = {
     },
   },
 
+  next: {
+    title: 'Ab hier sind es drei Schritte.',
+    rooms: [
+      { scene: 'start-install', to: 'setup', name: 'Rubylight installieren', text: 'Öffne die Datei. Die Vorgaben passen.' },
+      { scene: 'start-scan', to: 'pair', name: 'Code scannen', text: 'Am Fernseher oder Computer geht es mit einer PIN.' },
+      { scene: 'games', to: 'play', name: 'Spiel aussuchen', text: 'Alle sind schon da, mit ihren Covern.' },
+    ],
+  },
+
   labels: {
     version: 'Version',
     last: 'die letzte mit dieser Datei',
@@ -547,7 +573,6 @@ const de: DownloadText = {
     first: 'Erster Start',
     updates: 'Updates',
     easy: 'Am einfachsten',
-    self: 'Nightjar',
     x64: 'Intel, AMD',
     arm: 'ARM',
     steps: 'Schritt für Schritt',
@@ -560,7 +585,7 @@ const de: DownloadText = {
     get: 'Rubylight für Windows',
     install: 'Öffne die Datei und lass das Setup machen.',
     updates: 'Jede Woche erscheint eine neue Version, und Rubylight sagt dir Bescheid. Wann sie installiert wird, entscheidest du: <b>Einstellungen → Dieser PC → Updates</b>. Für erfahrene Spieler bietet <b>Beta-Versionen</b> dort jeden Tag einen neuen Stand an.',
-    others: 'Portable Version und NVIDIA-Komponenten',
+    others: 'Updates, portable Version und NVIDIA-Komponenten',
     portable: {
       title: 'Portable Version',
       text: 'Entpack die ganze ZIP-Datei und öffne <b>Start Rubylight.exe</b>: Es läuft ohne Installation und streamt deinen Monitor. Läuft Sunshine, Apollo oder Vibepollo, schließ es vorher. Virtuelle Displays und Controller kommen mit dem Setup.',
@@ -574,6 +599,7 @@ const de: DownloadText = {
       guide: 'Vom Mac streamen (Englisch)',
       credit: 'hat Rubylight für den Mac entwickelt.',
       get: 'Rubylight für den Mac',
+      rest: 'Erster Start und Updates',
       install: 'Öffne das Image, zieh Rubylight in den Ordner <b>Programme</b> und öffne es dort. Oder nutze Homebrew.',
       first: 'Hält macOS Rubylight beim ersten Start an, klick auf <b>Fertig</b>. Wenn du dem Download vertraust, geh zu <b>Systemeinstellungen → Datenschutz & Sicherheit</b> und klick auf <b>Dennoch öffnen</b>. Danach öffnet sich Rubylight im Browser. Der warnt einmal, weil die Seite von deinem eigenen Mac kommt: Klick in Safari auf <b>Details einblenden</b> und dann auf den Link zur Website.',
       updates: 'Wähl in der Menüleiste <b>Nach Updates suchen</b> oder nutze <code>brew upgrade --cask --greedy rubylight</code>.',
@@ -583,7 +609,7 @@ const de: DownloadText = {
       guide: 'Schritt für Schritt',
       install: 'Kopier diese Zeile in ein Terminal, unter SteamOS im Desktopmodus. Sie findet das Paket für dein Linux und öffnet Rubylight im Browser.',
       updates: 'Wie unter Windows: in <b>Einstellungen → Dieser PC → Updates</b> oder aus Nightjar. Dieselbe Zeile geht auch noch mal.',
-      decky: 'Rubylight im Schnellzugriff, mit Decky Loader',
+      decky: 'Updates, und Rubylight im Schnellzugriff',
       deckyText:
         'Schalte in Decky <b>Developer mode</b> ein, wähl <b>Install Plugin from URL</b> und gib diese Adresse ein. Öffne dann im Spielmodus <b>Decky → Rubylight</b> und melde dich an wie auf der Einstellungsseite von Rubylight. Dort startest und beendest du Rubylight, koppelst Geräte und siehst, wer gerade spielt.',
     },
@@ -595,6 +621,7 @@ const de: DownloadText = {
     name: 'Android',
     needs: 'Handys, Tablets und Handhelds ab Android 7.1',
     get: 'nightjar.apk herunterladen',
+    rest: 'Updates und Google Play',
     install: 'Öffne die Datei auf deinem Gerät und erlaube die Installation. Es ist eine Datei für alle Geräte.',
     updates: 'Nightjar meldet eine neue Version und fragt, bevor es sie installiert. Für Obtainium nimmst du diese Adresse:',
     play: 'Lieber über Google Play? Dort zahlst du einmal, und der Store kümmert sich um Installation und Updates.',
@@ -603,6 +630,7 @@ const de: DownloadText = {
   tv: {
     name: 'Fire TV und Google TV',
     needs: 'Fernseher, Sticks und Boxen mit Android TV oder Google TV ab Android 7.1 oder ein Fire TV mit Fire OS 6 oder neuer',
+    rest: 'Fire TV, Google Play und Updates',
     install: 'Hol dir auf dem Fernseher die kostenlose App <b>Downloader</b> von AFTVnews, erlaube ihr, Apps zu installieren, und gib diesen Code ein:',
     same: 'Er führt zu derselben nightjar.apk, die auch Handys bekommen.',
     vega: 'Nightjar läuft ab Fire OS 6. Dein System steht unter <b>Einstellungen → Mein Fire TV → Info</b>.',
@@ -612,6 +640,7 @@ const de: DownloadText = {
   lg: {
     name: 'LG-Fernseher',
     needs: 'Fernseher ab 2018, mit webOS 4 oder neuer',
+    rest: 'Homebrew Channel und Updates',
     channel: 'Ist er schon auf deinem Fernseher? Öffne dort <b>Settings → Repositories</b>, füge diese Adresse hinzu und installiere Nightjar aus der Liste.',
     file: { title: 'Für jeden LG-Fernseher ab 2018', text: 'webOS 4 oder neuer' },
     install:
@@ -624,7 +653,7 @@ const de: DownloadText = {
     get: 'Nightjar für Windows',
     install: 'Starte die Datei. Es geht ohne Administratorrechte.',
     updates: '<b>Jetzt aktualisieren</b> in Nightjar holt eine neue Version, prüft und installiert sie.',
-    others: 'Für ARM-Prozessoren oder ohne Installation',
+    others: 'Updates, ARM-Prozessoren oder ohne Installation',
     setup: { title: 'Setup', text: 'Mit Eintrag im Startmenü und <b>Jetzt aktualisieren</b>.' },
     zip: { title: 'ZIP', text: 'Entpacken und <b>nightjar.exe</b> starten. Gibt es eine neue Version, führt Nightjar dich zum Download.' },
   },
@@ -634,7 +663,7 @@ const de: DownloadText = {
     install: 'Das Flatpak ist eine Zeile im Terminal. Beim ersten Mal kommt ein Teil davon von Flathub:',
     deck: 'Auf dem Steam Deck machst du das im Desktopmodus. Danach fügst du Nightjar in Steam als Steam-fremdes Spiel hinzu.',
     updates: 'Das Flatpak aktualisiert sich zusammen mit deinen anderen Apps, zum Beispiel in Discover.',
-    others: 'Als .deb, .rpm, AppImage oder .tar.gz',
+    others: 'Updates, und die Dateien als .deb, .rpm, AppImage oder .tar.gz',
     deb: { title: '.deb', text: 'Debian 12, Ubuntu 22.04 und neuer. Nightjar verlinkt neue Versionen.' },
     rpm: { title: '.rpm', text: 'Fedora 36 und neuer. Nightjar verlinkt neue Versionen.' },
     appimage: { title: 'AppImage', text: 'Ausführbar machen und starten. Es aktualisiert sich über <b>Jetzt aktualisieren</b>.' },
@@ -649,6 +678,7 @@ const de: DownloadText = {
     name: 'Mac',
     needs: 'macOS 13 oder neuer, mit Apple- oder Intel-Prozessor',
     get: 'Nightjar für den Mac',
+    rest: 'Erster Start und Updates',
     install: 'Öffne die Datei und zieh Nightjar in den Ordner <b>Programme</b>. Oder lass es Homebrew machen:',
     first:
       'Beim ersten Start fragt macOS einmal nach. Schließ das Fenster mit <b>Fertig</b>, öffne <b>Systemeinstellungen → Datenschutz & Sicherheit</b> und wähl <b>Dennoch öffnen</b>. Unter macOS 13 und 14 klickst du Nightjar mit gedrückter Control-Taste an und wählst <b>Öffnen</b>.',
@@ -660,6 +690,7 @@ const de: DownloadText = {
     easy: 'Kostenlos und sofort startklar mit Rubylight.',
     self: 'Installiere Nightjar mit AltStore, SideStore, Sideloadly oder Xcode. Erlaube beim Start <b>Lokales Netzwerk</b>, und es findet deinen PC.',
     get: 'Nightjar als .ipa',
+    rest: 'Nightjar als Datei',
     updates: 'Nightjar meldet eine neue Version. Du installierst sie wie die erste.',
   },
   appletv: {
@@ -668,6 +699,7 @@ const de: DownloadText = {
     easy: 'Kostenlos und sofort startklar mit Rubylight.',
     self: 'Kopple das Apple TV über das Netzwerk mit deinem Computer. Dann installiere Nightjar, zum Beispiel mit Sideloadly.',
     get: 'Nightjar als .ipa',
+    rest: 'Nightjar als Datei',
     updates: 'Nightjar meldet eine neue Version. Du installierst sie wie die erste.',
   },
   samsung: { name: 'Samsung-Fernseher', text: 'Mit Rubylight spielst du im Browser des Fernsehers. Das schaltest du einmal am PC ein.', link: 'So geht das' },

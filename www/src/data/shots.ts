@@ -26,21 +26,9 @@ const alts: Record<string, Text> = {
     en: 'Nightjar on a phone: the last game, Racing Game, fills the upper half of Home with a Resume button. The recently played games are below.',
     de: 'Nightjar auf dem Handy: Das letzte Spiel, Racing Game, füllt die obere Hälfte der Startseite, mit dem Knopf „Fortsetzen“. Darunter stehen die zuletzt gespielten Spiele.',
   },
-  'handheld-center': {
-    en: 'The Control Center over a racing game on a handheld, one row along the bottom: screenshot, overlay, microphone and sound at the left, Return to stream in the middle, and picture, more, leave and quit game at the right.',
-    de: 'Das Kontrollzentrum über einem Rennspiel auf einem Handheld, eine Reihe am unteren Rand: links Bildschirmfoto, Overlay, Mikrofon und Ton, in der Mitte „Zurück zum Stream“, rechts Bild, Mehr, Verlassen und „Spiel beenden“.',
-  },
-  'phone-center': {
-    en: 'The Control Center over a racing game on a phone: a sheet at the bottom with four buttons beside each other, from sound to more, and below them Leave, Return to stream and Quit game.',
-    de: 'Das Kontrollzentrum über einem Rennspiel auf dem Handy: eine Fläche am unteren Rand mit je vier Knöpfen nebeneinander, von Ton bis Mehr, und darunter „Verlassen“, „Zurück zum Stream“ und „Spiel beenden“.',
-  },
   'tv-home': {
     en: 'Nightjar on a TV: the last game, Racing Game, fills the whole screen. The Resume button is selected, and the recently played games are in a row below.',
     de: 'Nightjar auf dem Fernseher: Das letzte Spiel, Racing Game, füllt den ganzen Bildschirm. Der Knopf „Fortsetzen“ ist ausgewählt, darunter stehen die zuletzt gespielten Spiele in einer Reihe.',
-  },
-  'desktop-home': {
-    en: 'Nightjar on a computer: Racing Game fills Home with a Resume button, and the recently played games are below.',
-    de: 'Nightjar am Computer: Racing Game füllt die Startseite, mit dem Knopf „Fortsetzen“, darunter stehen die zuletzt gespielten Spiele.',
   },
   'desktop-controllers': {
     en: 'The controller settings on a computer: on a drawing of the connected PlayStation controller, everything lights up that is pressed, and around it are its triggers, sticks, touchpad, buttons, motion, vibration and shortcuts. A circle below shows where the left stick stands, and two bars how much of it reaches the game.',
@@ -49,10 +37,6 @@ const alts: Record<string, Text> = {
   'console-home': {
     en: 'Rubylight Home shows Racing Game on the living room TV in 4K at 60 fps. The controls to leave, pause or quit the game sit above the library.',
     de: 'Rubylights Startseite zeigt Racing Game auf dem Wohnzimmer-TV in 4K mit 60 fps. Über der Bibliothek kannst du das Spiel verlassen, pausieren oder beenden.',
-  },
-  'console-narrow': {
-    en: 'Rubylight Home in a small window shows Racing Game on the living room TV in 4K at 60 fps, with buttons to leave, pause or quit it. Pair a device is at the top.',
-    de: 'Rubylights Startseite in einem kleinen Fenster zeigt Racing Game auf dem Wohnzimmer-TV in 4K mit 60 fps, dazu Knöpfe zum Verlassen, Pausieren und Beenden. Oben steht „Gerät koppeln“.',
   },
 }
 

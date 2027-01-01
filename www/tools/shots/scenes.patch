@@ -1,3 +1,25 @@
+diff --git a/client/app/src/debug/java/com/limelight/demo/DemoConnecting.java b/client/app/src/debug/java/com/limelight/demo/DemoConnecting.java
+index 50bf3ad27f..620cc295ec 100644
+--- a/client/app/src/debug/java/com/limelight/demo/DemoConnecting.java
++++ b/client/app/src/debug/java/com/limelight/demo/DemoConnecting.java
+@@ -23,7 +23,7 @@ public class DemoConnecting extends AppCompatActivity {
+         getWindow().getDecorView().setBackgroundColor(0xFF000000);
+         String state = getIntent().getStringExtra("state");
+         if ("conn-error".equals(state)) {
+-            screen = ConnectingScreen.failure(this, "Racing Game", "Living-room PC", cover(), getString(R.string.conn_error_title),
++            screen = ConnectingScreen.failure(this, "Racing Game", DemoFixtures.pcNames[0], cover(), getString(R.string.conn_error_title),
+                     getString(R.string.startup_stream_blocked) + "\n\n" + getString(R.string.check_ports_msg) + "\nUDP 47999", new ConnectingScreen.Failure() {
+                         @Override public void onTryAgain() {
+                             finish();
+@@ -54,7 +54,7 @@ public class DemoConnecting extends AppCompatActivity {
+             return;
+         }
+         boolean starting = "starting".equals(state);
+-        screen = ConnectingScreen.show(this, starting ? "Big Picture" : "Racing Game", "Living-room PC",
++        screen = ConnectingScreen.show(this, starting ? "Big Picture" : "Racing Game", DemoFixtures.pcNames[0],
+                 getString(R.string.conn_establishing_title), getString(R.string.conn_establishing_msg), this::finish);
+         if (starting) {
+             screen.showCover(null);
 diff --git a/client/app/src/debug/java/com/limelight/demo/DemoConsole.java b/client/app/src/debug/java/com/limelight/demo/DemoConsole.java
 index 1f49de6de5..4784093459 100644
 --- a/client/app/src/debug/java/com/limelight/demo/DemoConsole.java
@@ -21,7 +43,7 @@ index 1f49de6de5..4784093459 100644
                  + (hostAdds ? ",\"library.add\"" : "") + "],\"permissions\":{\"list\":true,\"view\":true,"
                  + "\"launch\":true,\"host_control\":" + hostControl + "}}}";
 diff --git a/client/app/src/debug/java/com/limelight/demo/DemoFixtures.java b/client/app/src/debug/java/com/limelight/demo/DemoFixtures.java
-index 292ba5ea6c..2d866c8c24 100644
+index b9047ffdcc..984fbe6a62 100644
 --- a/client/app/src/debug/java/com/limelight/demo/DemoFixtures.java
 +++ b/client/app/src/debug/java/com/limelight/demo/DemoFixtures.java
 @@ -57,6 +57,9 @@ public final class DemoFixtures {
@@ -34,7 +56,7 @@ index 292ba5ea6c..2d866c8c24 100644
      /** What Living-room PC's host reports, on any ComputerDetails. */
      public static void describeHost(ComputerDetails host) {
          host.caps = hostCapabilities();
-@@ -79,7 +82,7 @@ public final class DemoFixtures {
+@@ -81,7 +84,7 @@ public final class DemoFixtures {
      public static List<ComputerDetails> computers() {
          List<ComputerDetails> computers = new ArrayList<>();
          if (noPcs) return computers;
@@ -44,10 +66,10 @@ index 292ba5ea6c..2d866c8c24 100644
              ComputerDetails pc = new ComputerDetails();
              pc.uuid = "d3e00000-0000-4000-8000-00000000000" + (i + 1);
 diff --git a/client/app/src/debug/java/com/limelight/demo/DemoLauncherActivity.java b/client/app/src/debug/java/com/limelight/demo/DemoLauncherActivity.java
-index 5ee3a9e340..c4e6755642 100644
+index f68876e2e2..46dae37789 100644
 --- a/client/app/src/debug/java/com/limelight/demo/DemoLauncherActivity.java
 +++ b/client/app/src/debug/java/com/limelight/demo/DemoLauncherActivity.java
-@@ -177,11 +177,11 @@ public final class DemoLauncherActivity extends Activity {
+@@ -186,11 +186,11 @@ public final class DemoLauncherActivity extends Activity {
                  .putExtra(com.limelight.ui.ShellBar.EXTRA_FROM_SHELL, "settings".equals(screen))
                  .putExtra(com.limelight.console.AllGamesActivity.EXTRA_FILTER, getIntent().getStringExtra("filter"))
                  .putExtra("position", getIntent().getStringExtra("position"))
@@ -61,22 +83,22 @@ index 5ee3a9e340..c4e6755642 100644
 +                .putExtra(GameDetailActivity.EXTRA_HOST_NAME, DemoFixtures.pcNames[0])
                  .putExtra(GameDetailActivity.EXTRA_APP_ID, getIntent().getIntExtra("app", 2))
                  .putExtra(GameDetailActivity.EXTRA_TITLE, DemoConsole.titleOf(getIntent().getIntExtra("app", 2)));
-         if (asleep && "detail".equals(screen)) {
+         if (target == DemoPlugins.class) {
 diff --git a/client/app/src/test/java/com/limelight/demo/DesignShotsTest.java b/client/app/src/test/java/com/limelight/demo/DesignShotsTest.java
-index c1e9daab59..293db82c32 100644
+index 96d115a1fb..652dc1bcf1 100644
 --- a/client/app/src/test/java/com/limelight/demo/DesignShotsTest.java
 +++ b/client/app/src/test/java/com/limelight/demo/DesignShotsTest.java
-@@ -56,7 +56,8 @@ import java.util.concurrent.TimeUnit;
-  * directory with a scenes.txt, one picture per line: {@code name device key=value ...}. The keys are the demo launcher's extras
+@@ -60,6 +60,9 @@ import java.util.concurrent.TimeUnit;
   * and look, font, lang, keys (D-pad presses), click (a view's id), press (words on the screen, _ for a space), scroll (id:px),
   * wait (ms) and settle (ms after the last press, for a sheet that loads). open=preferences.RadialWheelActivity draws a page the
-- * launcher doesn't know.
-+ * launcher doesn't know. dpi=xxxhdpi draws it larger, bars=28,20 leaves a phone's system bars that much room (dp, both empty),
-+ * pcs=A,B,C,D names the PCs (_ for a space) and words=none hides every word.
+  * launcher doesn't know. camera=true gives the device one, and net=none, mobile or vpn is what it is on instead of Wi-Fi.
++ * dpi=xxxhdpi draws it larger, bars=28,20 leaves a phone's system bars that much room (dp, both empty), pcs=A,B,C,D names the
++ * PCs (_ for a space) and words=none hides every word. seen=room.png is what
++ * the camera of the page that scans a code looks at, a picture beside the list, and read=true has it read the code.
   */
  @RunWith(RobolectricTestRunner.class)
  @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@@ -67,6 +68,7 @@ public class DesignShotsTest {
+@@ -70,6 +73,7 @@ public class DesignShotsTest {
      static {
          DEVICES.put("phone", "w412dp-h915dp-port-%s-xhdpi");
          DEVICES.put("phone393", "w393dp-h852dp-port-%s-xhdpi");
@@ -84,7 +106,7 @@ index c1e9daab59..293db82c32 100644
          DEVICES.put("phoneland", "w915dp-h412dp-land-%s-xhdpi");
          DEVICES.put("handheld", "w853dp-h480dp-land-%s-xhdpi");
          DEVICES.put("handheldsmall", "w640dp-h360dp-land-%s-xhdpi");
-@@ -107,6 +109,15 @@ public class DesignShotsTest {
+@@ -110,6 +114,15 @@ public class DesignShotsTest {
      }
  
      private void shoot(String line, File directory, java.io.PrintStream log) throws Exception {
@@ -100,7 +122,7 @@ index c1e9daab59..293db82c32 100644
          String[] parts = line.split("\\s+");
          String name = parts[0];
          String device = parts[1];
-@@ -116,6 +127,7 @@ public class DesignShotsTest {
+@@ -119,6 +132,7 @@ public class DesignShotsTest {
              keys.put(parts[i].substring(0, at), parts[i].substring(at + 1));
          }
          boolean tv = "tv".equals(device);
@@ -108,7 +130,7 @@ index c1e9daab59..293db82c32 100644
          ActivityController<? extends Activity> page = page(device, keys);
          float density = RuntimeEnvironment.getApplication().getResources().getDisplayMetrics().density;
          Configuration window = RuntimeEnvironment.getApplication().getResources().getConfiguration();
-@@ -125,6 +137,10 @@ public class DesignShotsTest {
+@@ -128,6 +142,10 @@ public class DesignShotsTest {
              controller.setup().visible();
              Activity screen = controller.get();
              if (tv || keys.containsKey("keys")) TvScreensPreviewTest.leaveTouchMode(screen);
@@ -119,7 +141,7 @@ index c1e9daab59..293db82c32 100644
              settle(screen, w, h, Integer.parseInt(keys.getOrDefault("wait", "900")));
              if (keys.containsKey("scroll")) {
                  for (String step : keys.get("scroll").split(",")) {
-@@ -160,6 +176,11 @@ public class DesignShotsTest {
+@@ -163,6 +181,15 @@ public class DesignShotsTest {
                  }
              }
              if (keys.containsKey("settle")) settle(screen, w, h, Integer.parseInt(keys.get("settle")));
@@ -127,11 +149,15 @@ index c1e9daab59..293db82c32 100644
 +                bars(screen, keys.get("bars"), density);
 +                settle(screen, w, h, 300);
 +            }
++            if (keys.containsKey("seen")) {
++                look(screen, new File(directory, keys.get("seen")), "true".equals(keys.get("read")));
++                settle(screen, w, h, 300);
++            }
 +            if ("none".equals(keys.get("words"))) withoutWords(screen.getWindow().getDecorView());
              View focus = screen.getWindow().getDecorView().findFocus();
              log.println("SHOT " + name + " focus=" + (focus == null ? "none" : focus.toString()));
              Dialog over = shown();
-@@ -174,7 +195,8 @@ public class DesignShotsTest {
+@@ -177,7 +204,8 @@ public class DesignShotsTest {
      static ActivityController<? extends Activity> page(String device, Map<String, String> keys) throws ClassNotFoundException {
          String look = keys.getOrDefault("look", "dark");
          String lang = keys.get("lang");
@@ -141,7 +167,7 @@ index c1e9daab59..293db82c32 100644
          RuntimeEnvironment.setQualifiers((lang == null ? "en-rUS" : lang) + "-" + qualifiers);
          RuntimeEnvironment.setFontScale(Float.parseFloat(keys.getOrDefault("font", "1")));
          boolean tv = "tv".equals(device);
-@@ -213,6 +235,30 @@ public class DesignShotsTest {
+@@ -228,6 +256,41 @@ public class DesignShotsTest {
          return Robolectric.buildActivity(type, target);
      }
  
@@ -152,6 +178,17 @@ index c1e9daab59..293db82c32 100644
 +                new androidx.core.view.WindowInsetsCompat.Builder().setInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars(),
 +                        androidx.core.graphics.Insets.of(0, Math.round(Integer.parseInt(at[0]) * density),
 +                                0, Math.round(Integer.parseInt(at[1]) * density))).build());
++    }
++
++    /** The camera's picture of the page that scans a code: a JVM has no camera. */
++    private static void look(Activity screen, File picture, boolean read) {
++        ViewGroup frame = screen.findViewById(R.id.qr_scan_picture);
++        android.widget.ImageView camera = new android.widget.ImageView(screen);
++        camera.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
++        camera.setImageBitmap(android.graphics.BitmapFactory.decodeFile(picture.getPath()));
++        frame.addView(camera, 1, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
++        ((com.limelight.ui.ViewfinderFrame) screen.findViewById(R.id.qr_scan_frame)).setRecognised(read);
++        ((TextView) screen.findViewById(R.id.qr_scan_status)).setText(R.string.qr_scan_help);
 +    }
 +
 +    /** Every word invisible, its place kept: for a picture that stands for every language. */
@@ -173,7 +210,7 @@ index c1e9daab59..293db82c32 100644
          return InputSource.valueOf(name.toUpperCase(java.util.Locale.ROOT));
      }
 diff --git a/client/app/src/test/java/com/limelight/ui/OverlayShotsTest.java b/client/app/src/test/java/com/limelight/ui/OverlayShotsTest.java
-index 596ff6d157..51abf989b3 100644
+index c148fbb633..ad38542eee 100644
 --- a/client/app/src/test/java/com/limelight/ui/OverlayShotsTest.java
 +++ b/client/app/src/test/java/com/limelight/ui/OverlayShotsTest.java
 @@ -54,7 +54,9 @@ import java.util.concurrent.TimeUnit;
@@ -187,8 +224,8 @@ index 596ff6d157..51abf989b3 100644
   */
  @RunWith(RobolectricTestRunner.class)
  @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@@ -67,7 +69,7 @@ public class OverlayShotsTest {
-             "tabletwide", "w960dp-h540dp-land-%s-xhdpi", "tv", "w960dp-h540dp-land-television-%s-xhdpi");
+@@ -70,7 +72,7 @@ public class OverlayShotsTest {
+             Map.entry("tabletwide", "w960dp-h540dp-land-%s-xhdpi"), Map.entry("tv", "w960dp-h540dp-land-television-%s-xhdpi"));
  
      private File directory;
 -    private String art;
@@ -196,7 +233,7 @@ index 596ff6d157..51abf989b3 100644
  
      @Test public void scenes() throws Exception {
          String output = System.getenv("NIGHTJAR_PREVIEW_OUTPUT");
-@@ -85,10 +87,12 @@ public class OverlayShotsTest {
+@@ -88,10 +90,12 @@ public class OverlayShotsTest {
                  String[] at = line.substring(9).trim().split("\\s+");
                  for (String state : at[0].split(",")) for (String form : at[1].split(",")) for (String look : at[2].split(","))
                      for (String lang : at[3].split(",")) for (String font : at[4].split(",")) for (String behind : at[5].split(",")) {
@@ -211,7 +248,7 @@ index 596ff6d157..51abf989b3 100644
                              log.println("SHOT " + name);
                          } catch (Throwable t) {
                              failed++;
-@@ -107,7 +111,7 @@ public class OverlayShotsTest {
+@@ -110,7 +114,7 @@ public class OverlayShotsTest {
  
      private void shoot(String name, String state, String form, String look, String lang, float font) throws Exception {
          RuntimeEnvironment.setQualifiers((lang.equals("en") ? "en-rUS" : lang) + "-"
@@ -220,7 +257,7 @@ index 596ff6d157..51abf989b3 100644
          RuntimeEnvironment.setFontScale(font);
          SharedPreferences.Editor prefs = PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication()).edit().clear()
                  .putString(Motion.REDUCE_MOTION, Motion.REDUCE).putBoolean(AppTheme.HIGH_CONTRAST, look.equals("hc"));
-@@ -140,9 +144,10 @@ public class OverlayShotsTest {
+@@ -143,9 +147,10 @@ public class OverlayShotsTest {
              canvas.drawColor(art.equals("white") ? 0xFFFFFFFF : 0xFF000000);
              return out;
          }
@@ -233,7 +270,7 @@ index 596ff6d157..51abf989b3 100644
                  still = BitmapFactory.decodeStream(in);
              }
              float scale = Math.max((float) w / still.getWidth(), (float) h / still.getHeight());
-@@ -253,13 +258,20 @@ public class OverlayShotsTest {
+@@ -263,13 +268,20 @@ public class OverlayShotsTest {
              state.startBitrateText = () -> activity.getString(R.string.stream_bitrate_keep);
              state.startBitrateKeep = () -> { };
              state.appName = "Racing Game";
@@ -255,7 +292,7 @@ index 596ff6d157..51abf989b3 100644
              ControlCenterTest.layOut(activity, menu);
              if (module.equals("shortcuts")) menu.reveal(StreamMenu.Item.SHORTCUTS).performClick();
              else if (module.equals("overlay")) menu.reveal(StreamMenu.Item.OVERLAY_PAGE).performClick();
-@@ -281,6 +293,22 @@ public class OverlayShotsTest {
+@@ -291,6 +303,22 @@ public class OverlayShotsTest {
          }
      }
  
@@ -279,20 +316,21 @@ index 596ff6d157..51abf989b3 100644
      private void stats(Activity activity, String name, String state, String form) throws Exception {
          activity.setTheme(R.style.StreamTheme);
 diff --git a/client/protocol/desktop-ui/src/ui/tests/scene_shots.rs b/client/protocol/desktop-ui/src/ui/tests/scene_shots.rs
-index 518668f572..dab29595ac 100644
+index 7a5f3c2288..d47bf53c44 100644
 --- a/client/protocol/desktop-ui/src/ui/tests/scene_shots.rs
 +++ b/client/protocol/desktop-ui/src/ui/tests/scene_shots.rs
-@@ -25,6 +25,9 @@
+@@ -29,6 +29,10 @@
  //! `pad=xbox`, `pad=playstation` or `pad=nintendo` connects a controller, and the step `play` holds some of its buttons.
  //! `film` keeps every frame from the first step on, motion included, as `<name>-0000.png` and on, 20 to the second;
  //! `wait <frames>` lets time pass in it.
 +//!
 +//! For the website: `pcs=A,B,C,D` names the PCs (`_` for a space), `plain` leaves out what IGDB says, `calm` takes the focus
-+//! away before the picture and `wordless` every word.
++//! away before the picture and `wordless` every word. The step `start <stage>` shows Racing Game starting, at that stage
++//! of it: `start Starting video`. `raced` makes Racing Game the one played last, for `idle`.
  
  use std::time::{Duration, Instant};
  
-@@ -65,6 +68,7 @@ struct Scene {
+@@ -71,6 +75,7 @@ struct Scene {
      /// How many monitors the PC offers; None from a PC that offers no choice.
      monitors: Option<usize>,
      steps: Vec<Do>,
@@ -300,21 +338,31 @@ index 518668f572..dab29595ac 100644
  }
  
  /// One thing that happens in a scene.
-@@ -120,6 +124,7 @@ fn scene(line: &str) -> Result<Scene, String> {
-         pad: None,
+@@ -87,6 +92,8 @@ enum Do {
+     Ask(String),
+     /// This many frames in which nothing is done.
+     Wait(usize),
++    /// Racing Game starts on the first PC and has come this far.
++    Start(String),
+     /// Buttons and a stick of the connected controller go down.
+     Play,
+ }
+@@ -127,6 +134,7 @@ fn scene(line: &str) -> Result<Scene, String> {
+         plugin: None,
          monitors: None,
          steps: Vec::new(),
 +        pcs: Vec::new(),
      };
      for word in words {
          match word.split_once('=') {
-@@ -152,11 +157,21 @@ fn scene(line: &str) -> Result<Scene, String> {
-                 "touch",
-                 "moonlight",
-                 "film",
+@@ -165,11 +173,22 @@ fn scene(line: &str) -> Result<Scene, String> {
+                 "settled",
+                 "offline",
+                 "cellular",
 +                "plain",
 +                "calm",
 +                "wordless",
++                "raced",
              ]
              .contains(&word) =>
              {
@@ -330,12 +378,32 @@ index 518668f572..dab29595ac 100644
              Some(("monitors", count)) => {
                  scene.monitors = Some((number(count)? as usize).min(MONITORS.len()));
              }
-@@ -382,6 +397,20 @@ fn dressed(scene: &Scene) -> Frames {
+@@ -205,6 +224,7 @@ fn scene(line: &str) -> Result<Scene, String> {
+             }
+             Some(("write", text)) => Do::Write(text.trim().to_owned()),
+             Some(("wait", frames)) => Do::Wait(number(frames)? as usize),
++            Some(("start", stage)) => Do::Start(stage.trim().to_owned()),
+             None if step == "play" => Do::Play,
+             _ => Do::Demo(parse(step)?),
+         });
+@@ -426,6 +446,32 @@ fn dressed(scene: &Scene) -> Frames {
      if let Some(source) = scene.input {
          f.l.input_source = source;
      }
 +    if has("plain") {
 +        f.hosts.facts = Default::default();
++    }
++    if has("raced")
++        && let Some(last) = f.l.recents.first().cloned()
++    {
++        let race = crate::config::Recent {
++            install_id: "install-1".into(),
++            app_id: app_called("Racing Game"),
++            title: "Racing Game".into(),
++            at: last.at + 80_000,
++            ..last
++        };
++        f.l.recents.insert(0, race);
 +    }
 +    if !scene.pcs.is_empty() {
 +        f.l.display = crate::stream_types::Display {
@@ -351,7 +419,28 @@ index 518668f572..dab29595ac 100644
      let mobile = MobileContext {
          safe: SafeAreaInsets {
              top: scene.safe.0,
-@@ -629,6 +658,15 @@ fn act(f: &mut Frames, step: &Do) {
+@@ -649,6 +695,20 @@ fn act(f: &mut Frames, step: &Do) {
+             f.settle();
+             return;
+         }
++        Do::Start(stage) => {
++            let pc = &f.hosts.list[0];
++            f.connecting = Some(ConnectingView {
++                app: "Racing Game".into(),
++                host: pc.record.name.clone(),
++                stage: stage.clone(),
++                host_id: pc.id,
++                app_id: app_called("Racing Game") as i32,
++                notice: None,
++                hint: None,
++            });
++            f.frame(Vec::new());
++            return;
++        }
+         Do::Wait(frames) => {
+             for _ in 0..*frames {
+                 f.frame(Vec::new());
+@@ -688,6 +748,15 @@ fn act(f: &mut Frames, step: &Do) {
      }
  }
  
@@ -367,7 +456,7 @@ index 518668f572..dab29595ac 100644
  #[test]
  #[ignore = "writes PNGs; set NIGHTJAR_SHOTS"]
  fn scene_screenshots() {
-@@ -672,6 +710,20 @@ fn scene_screenshots() {
+@@ -731,6 +800,20 @@ fn scene_screenshots() {
                      for _ in 0..6 {
                          f.settle();
                      }
@@ -386,5 +475,66 @@ index 518668f572..dab29595ac 100644
 +                        }
 +                    }
                      f.shoot(&dir, &scene.name);
-                 }
-             });
+                     let edges = dir.join(format!("{}.edges.txt", scene.name));
+                     crate::ui::tests::usb_devices_tests::write_edges(&f.ctx, &edges);
+diff --git a/rust/setup/src/ui_dump_tests.rs b/rust/setup/src/ui_dump_tests.rs
+index 28c4fc9187..472c6d034a 100644
+--- a/rust/setup/src/ui_dump_tests.rs
++++ b/rust/setup/src/ui_dump_tests.rs
+@@ -1,6 +1,7 @@
+ //! The setup dialog dump: shows setup's real task dialogs one by one, captures each
+ //! with PrintWindow and closes it. `RUBYLIGHT_SETUP_DUMP_DIR=<folder>` turns it on;
+-//! it needs an interactive desktop.
++//! it needs an interactive desktop. `RUBYLIGHT_SETUP_DUMP_CANCEL=Abbrechen=Cancel` gives Windows' own button the
++//! word it has on a PC in another language.
+ use super::*;
+ use crate::questions::{self, Pages};
+ use windows::Win32::{
+@@ -112,9 +113,23 @@ unsafe fn grab(window: HWND) -> Option<(u32, u32, Vec<u8>)> {
+ 
+ fn capture(window: isize) {
+     std::thread::spawn(move || {
++        let hwnd = HWND(window as *mut _);
++        if let Ok(words) = std::env::var("RUBYLIGHT_SETUP_DUMP_CANCEL")
++            && let Some((from, to)) = words.split_once('=')
++        {
++            std::thread::sleep(std::time::Duration::from_millis(300));
++            let pair = (from.to_owned(), to.to_owned());
++            // SAFETY: the dialog stays open until the WM_CLOSE posted below, and the callback only reads `pair`.
++            unsafe {
++                let _ = windows::Win32::UI::WindowsAndMessaging::EnumChildWindows(
++                    Some(hwnd),
++                    Some(rename),
++                    LPARAM(&raw const pair as isize),
++                );
++            }
++        }
+         // Let the dialog paint, its icon and title bar included.
+         std::thread::sleep(std::time::Duration::from_millis(800));
+-        let hwnd = HWND(window as *mut _);
+         // SAFETY: the dialog stays open until the WM_CLOSE posted below.
+         let grabbed = unsafe { grab(hwnd) };
+         if let (Some((width, height, rgba)), Some(path)) = (grabbed, TARGET.lock().unwrap().take())
+@@ -136,6 +151,22 @@ fn capture(window: isize) {
+     });
+ }
+ 
++/// Gives Windows' own button the word it has on a PC that speaks another language than this one: user32 keeps the
++/// session's word, so no setting of the process changes it.
++unsafe extern "system" fn rename(window: HWND, words: LPARAM) -> windows::core::BOOL {
++    use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, SetWindowTextW};
++    // SAFETY: `words` is the address of the pair below, which outlives the enumeration.
++    unsafe {
++        let (from, to) = &*(words.0 as *const (String, String));
++        let mut text = [0u16; 64];
++        let length = GetWindowTextW(window, &mut text) as usize;
++        if String::from_utf16_lossy(&text[..length]) == *from {
++            let _ = SetWindowTextW(window, &windows::core::HSTRING::from(to.as_str()));
++        }
++    }
++    true.into()
++}
++
+ #[test]
+ fn setup_dialog_dump() {
+     let Some(folder) = std::env::var_os("RUBYLIGHT_SETUP_DUMP_DIR") else {

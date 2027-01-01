@@ -205,6 +205,10 @@ const menu = [
     text-decoration: none;
   }
 
+  .links a :global(svg) {
+    flex: none;
+  }
+
   .links a[aria-current] {
     color: var(--ink);
     background: var(--control);
@@ -318,7 +322,22 @@ const menu = [
     background: var(--control);
   }
 
-  /* a narrower bar leaves out what the start and the menu lead to as well */
+  /* a narrower bar moves together, and then leaves out what the start and the menu lead to as well */
+  @media (max-width: 68.75em) {
+    .bar {
+      gap: var(--space-3);
+    }
+
+    .links {
+      gap: 0;
+      margin-inline-start: var(--space-1);
+    }
+
+    .links a {
+      padding-inline: var(--space-2);
+    }
+  }
+
   @media (max-width: 64em) {
     .links .pc {
       display: none;
@@ -384,6 +403,14 @@ const menu = [
       gap: 0;
       min-inline-size: var(--control-height);
       font-size: 0;
+    }
+
+    .tools {
+      gap: 0;
+    }
+
+    .tools :global(.get) {
+      padding-inline: var(--space-3);
     }
   }
 </style>

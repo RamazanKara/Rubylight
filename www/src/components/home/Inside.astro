@@ -1,0 +1,42 @@
+---
+/** The real apps, in the rooms of the house on three floors. Each room leads to its part of /features/. */
+import AppRooms from '@/components/AppRooms.astro'
+import More from '@/components/More.astro'
+import { type Lang, to } from '@/i18n/routes.ts'
+import { inside } from './later.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+---
+
+<section class="section" id="apps" aria-labelledby="apps-title">
+  <div class="wrap">
+    <div class="top">
+      <h2 class="headline" id="apps-title">{inside.title[lang]}</h2>
+      <p class="lead">{inside.lead[lang]}</p>
+    </div>
+    <AppRooms lang={lang} rooms={inside.rooms.map(({ name, text, ...room }) => ({ ...room, name: name[lang], text: text[lang], href: to('features', lang, room.scene) }))} />
+    <p class="more"><More href={to('nightjar', lang)} text={inside.more[lang]} lang={lang} /></p>
+  </div>
+</section>
+
+<style>
+  .top {
+    display: grid;
+    align-items: end;
+    gap: var(--space-4) var(--space-5);
+    margin-block-end: var(--stack);
+  }
+
+  @media (min-width: 1000px) {
+    .top {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 38.1%);
+    }
+  }
+
+  .more {
+    margin-block-start: var(--space-6);
+  }
+</style>

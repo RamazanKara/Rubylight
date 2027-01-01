@@ -26,6 +26,7 @@ interface Shared {
       nightjarDocs: string
       releases: string
       issues: string
+      ideas: string
       security: string
       source: string
       contributors: string
@@ -65,6 +66,7 @@ export const shared: Record<Lang, Shared> = {
         nightjarDocs: 'Nightjar guides',
         releases: 'What’s new',
         issues: 'Report a problem',
+        ideas: 'Vote for the next features',
         security: 'Report a security problem',
         source: 'Source code',
         contributors: 'Everyone who helped',
@@ -104,6 +106,7 @@ export const shared: Record<Lang, Shared> = {
         nightjarDocs: 'Anleitungen zu Nightjar (Englisch)',
         releases: 'Was ist neu (Englisch)',
         issues: 'Problem melden',
+        ideas: 'Über neue Funktionen abstimmen',
         security: 'Sicherheitslücke melden',
         source: 'Quellcode',
         contributors: 'Alle, die geholfen haben',

@@ -388,13 +388,15 @@ async function serveBuild(dir) {
 }
 
 /** The console compiled from rust/web as its pages are opened. */
-async function serveSource() {
+async function serveSource(host) {
   const { createServer } = await import(pathToFileURL(fromWeb.resolve('vite')).href);
   const { svelte } = await import(pathToFileURL(fromWeb.resolve('@sveltejs/vite-plugin-svelte')).href);
   const { texts } = await import(pathToFileURL(path.join(web, 'i18n/plugin.mjs')).href);
   // configFile: false leaves out the dev proxy, so nothing can reach a host.
   const server = await createServer({
     root: web, configFile: false, plugins: [texts(), svelte()], logLevel: 'error',
+    // Like vite.target.ts: a console says what its own host can do.
+    define: { __RUBYLIGHT_LINUX__: host === 'linux', __RUBYLIGHT_MACOS__: host === 'macos' },
     server: { host: '127.0.0.1', port: 0, hmr: false },
   });
   await server.listen();
@@ -403,9 +405,10 @@ async function serveSource() {
 
 const LAUNCH = { headless: true, ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}) };
 
-/** The console on a local port, and a browser to open it in. CONSOLE_DIST=<dir> takes a finished build, which is quicker on a busy PC. */
-async function serve() {
-  const { port, close } = process.env.CONSOLE_DIST ? await serveBuild(path.resolve(process.env.CONSOLE_DIST)) : await serveSource();
+/** The console on a local port, and a browser to open it in. CONSOLE_DIST=<dir> takes a finished build, which is quicker on a busy PC. `host` is
+ * the system it runs on: windows, linux or macos. */
+async function serve(host = 'windows') {
+  const { port, close } = process.env.CONSOLE_DIST ? await serveBuild(path.resolve(process.env.CONSOLE_DIST)) : await serveSource(host);
   const browser = await chromium.launch(LAUNCH);
   return { base: `http://127.0.0.1:${port}`, browser, close: async () => { await browser.close(); await close(); } };
 }

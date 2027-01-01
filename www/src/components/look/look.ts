@@ -9,7 +9,7 @@ const place = dialog?.querySelector<HTMLElement>('[data-place-for]')
 const whole = dialog?.querySelector<HTMLImageElement>('[data-whole]')
 if (dialog && place && whole) prepare(dialog, place, whole)
 
-/** Where the whole picture lies whose frame may show only a part of it (home/Apps.astro on a phone). */
+/** Where the whole picture lies whose frame may show only a part of it. */
 function spread(frame: Element, picture: HTMLImageElement): Place {
   const [seen, own] = [frame.getBoundingClientRect(), picture.getBoundingClientRect()]
   const ratio = Number(picture.getAttribute('width')) / Number(picture.getAttribute('height'))
@@ -32,7 +32,7 @@ function prepare(dialog: HTMLDialogElement, place: HTMLElement, whole: HTMLImage
   document.addEventListener('click', (event) => {
     const print = (event.target as Element).closest<HTMLAnchorElement>('a[data-print]')
     const small = print?.querySelector('img')
-    // a press that means something else was prevented on its way here (the pile in home/Apps.astro)
+    // a press that means something else was prevented on its way here
     if (!print || !small || event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
     event.preventDefault()
     from = () => spread(print, small)

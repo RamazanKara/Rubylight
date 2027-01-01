@@ -9,6 +9,7 @@ description: Prepare or audit releases, notes, signing, hardware validation, tag
 
 ## Prepare and audit
 
+- Before planning a release give the maintainer the five [ideas](https://github.com/RamazanKara/Rubylight/discussions/categories/ideas) with the most votes, each with what it does, its effort and your advice: `gh api graphql --paginate -f query='query($endCursor:String){repository(owner:"RamazanKara",name:"Rubylight"){discussions(first:100,after:$endCursor,categoryId:"DIC_kwDOUx4x0c4DNlci",states:OPEN){nodes{upvoteCount title url} pageInfo{hasNextPage endCursor}}}}' --jq '.data.repository.discussions.nodes[]|[.upvoteCount,.title,.url]|@tsv' | sort -rn | head -5`. Nothing is built before their word.
 - Resume with `python3 tools/release_prep.py --status --flow` on the release commit. For a pending job use `python3 tools/dev.py watch release --expect-head <sha> --stage <id>`. Use the same `--manifest` if customized. Replace `--flow` with `--evidence-template` to start a new handoff with observed identifiers. [Evidence and timing](../../../rust/release/README.md#resume-a-release) covers offline use and recording manual results. Status cannot authorize a tag or upload.
 - Check `rust/release/service_inputs.py` for current inputs. On change, bump `rust/service/Cargo.toml` and run `python3 rust/release/service_inputs.py --update`. Otherwise preserve verified binary reuse via `previous_service.py`.
 - In `rust/web/` run `npm run texts prune` and `npm run texts check`, then `npm run texts missing` for what the console still shows in English.
@@ -17,6 +18,7 @@ description: Prepare or audit releases, notes, signing, hardware validation, tag
 - Never say what we tested or measured with, no graphics card, device or driver, and not on the website either: people with other hardware feel left out. The figure alone is enough ("in our measurements"). What a feature needs or which device a fix is for stays.
 - Always open both notes with a **Thank you!** section, right after the summary: each outside code contributor and what they made, a welcome for a first contribution, and the reporters and testers whose issue led to a change, with links. Check each claim against the issue and add missing names to both contributor lists. `section_problems` in `client/scripts/extract_release_notes.py` stops a stable release that misses either rule.
 - Verify [Git authorship and above-fold thanks](../merge-pr/SKILL.md) for all outside contributions since the previous tag. Check Nightjar PRs separately. Use full cross-repo URLs. Get independent read-only review of `<prev-tag>..<sha>` via `review-packet.json`, attribution and both release notes. Resolve findings.
+- End both notes, before the folded details, with one line: `What should come next? [Vote for it or add your idea](https://github.com/RamazanKara/Rubylight/discussions/categories/ideas).`
 
 ## Gates
 

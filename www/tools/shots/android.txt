@@ -12,5 +12,17 @@ tv-home-de-night tv dpi=xxhdpi state=home host=native wait=2500 look=dark lang=d
 idle-tv tv dpi=xxhdpi state=home host=native wait=2500 look=dark words=none pcs=Gaming_PC,Living_room_PC,Laptop,Office_PC
 idle-handheld handheld dpi=xxhdpi input=pad state=home host=native wait=2500 look=dark words=none pcs=Gaming_PC,Living_room_PC,Laptop,Office_PC
 idle-phone phoneland dpi=xxhdpi state=home host=native wait=2500 look=dark words=none pcs=Gaming_PC,Living_room_PC,Laptop,Office_PC
+# The PC's code, read by a phone. What its camera sees comes from scene/apps.mjs, which runs before this list (all.sh).
+phone-read-en-night phone384 dpi=600dpi bars=28,20 open=preferences.QrScanActivity camera=true seen=seen-by-phone-en-night.png read=true wait=900 look=dark
+phone-read-en-day phone384 dpi=600dpi bars=28,20 open=preferences.QrScanActivity camera=true seen=seen-by-phone-en-day.png read=true wait=900 look=day
+phone-read-de-night phone384 dpi=600dpi bars=28,20 open=preferences.QrScanActivity camera=true seen=seen-by-phone-de-night.png read=true wait=900 look=dark lang=de
+phone-read-de-day phone384 dpi=600dpi bars=28,20 open=preferences.QrScanActivity camera=true seen=seen-by-phone-de-day.png read=true wait=900 look=day lang=de
+# An opened foldable, for the paper hands that hold one.
+fold-home-en-night foldopen dpi=560dpi state=home host=native wait=2500 look=dark pcs=Gaming_PC,Living_room_PC,Laptop,Office_PC
+fold-home-en-day foldopen dpi=560dpi state=home host=native wait=2500 look=day pcs=Gaming_PC,Living_room_PC,Laptop,Office_PC
+fold-home-de-night foldopen dpi=560dpi state=home host=native wait=2500 look=dark lang=de pcs=Gaming-PC,Wohnzimmer-PC,Laptop,Büro-PC
+fold-home-de-day foldopen dpi=560dpi state=home host=native wait=2500 look=day lang=de pcs=Gaming-PC,Wohnzimmer-PC,Laptop,Büro-PC
 # Over the running game, whose still art.mjs puts beside this list. Dark in every look, as in the app.
-#overlay cc-row handheld@xxhdpi,phone@xxhdpi dark en,de 1 still
+#overlay cc-picture tv@xxhdpi dark en,de 1 still
+#overlay cc-audio,wheel handheld@xxhdpi dark en,de 1 still
+#overlay touch phoneland@xxhdpi dark en,de 1 still

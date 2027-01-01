@@ -1,6 +1,7 @@
 ---
-/** /download/: every file of both apps, by device. First the likely one, then a shelf with all devices, then for each
- *  one what to get, how it's installed and how it stays up to date. */
+/** /download/: every file of both apps, by device. First the likely one and a shelf with all devices, then what follows the
+ *  download in three rooms, then for each device what to get and how it's installed. The rest about it unfolds. */
+import AppRooms from '@/components/AppRooms.astro'
 import Bird from '@/components/Bird.astro'
 import Button from '@/components/Button.astro'
 import Command from '@/components/Command.astro'
@@ -53,6 +54,11 @@ const lists = [list('setup'), list('android'), list('mac')]
       <Shelf lang={lang} />
     </PageHead>
 
+    <section class="wrap next" id="next" aria-labelledby="next-title">
+      <h2 class="headline" id="next-title">{t.next.title}</h2>
+      <AppRooms lang={lang} rooms={t.next.rooms.map((room) => ({ ...room, href: to('pc', lang, room.to) }))} row />
+    </section>
+
     <div class="wrap apps">
       <section class="app" id="rubylight" aria-labelledby="rubylight-name">
         <header>
@@ -67,9 +73,9 @@ const lists = [list('setup'), list('android'), list('mac')]
           </div>
           <dl>
             <div><dt>{t.labels.install}</dt><dd><p>{t.rubylight.install} <a href={to('pc', lang)}>{t.pc.steps}</a></p></dd></div>
-            <div><dt>{t.labels.updates}</dt><dd><p set:html={t.rubylight.updates} /></dd></div>
           </dl>
           <Fold title={t.rubylight.others}>
+            <dl><div><dt>{t.labels.updates}</dt><dd><p set:html={t.rubylight.updates} /></dd></div></dl>
             <Files lang={lang} rows={[
               { ...t.rubylight.portable, files: [x64('portable')] },
               { ...t.rubylight.nvidia, files: [{ key: 'nvidia', label: 'ZIP' }] },
@@ -80,11 +86,12 @@ const lists = [list('setup'), list('android'), list('mac')]
           <p slot="who"><a href="/docs/linux-install/">{t.rubylight.linux.guide}</a></p>
           <dl>
             <div><dt>{t.labels.install}</dt><dd><p>{t.rubylight.linux.install}</p><Command text={linuxHost} lang={lang} /></dd></div>
-            <div><dt>{t.labels.updates}</dt><dd><p set:html={t.rubylight.linux.updates} /></dd></div>
           </dl>
           <Fold title={t.rubylight.linux.decky}>
-            <p set:html={t.rubylight.linux.deckyText} />
-            <Command text={hostDeckyUrl} lang={lang} />
+            <dl>
+              <div><dt>{t.labels.updates}</dt><dd><p set:html={t.rubylight.linux.updates} /></dd></div>
+              <div><dt>Decky Loader</dt><dd><p set:html={t.rubylight.linux.deckyText} /><Command text={hostDeckyUrl} lang={lang} /></dd></div>
+            </dl>
           </Fold>
         </Entry>
         <Entry id="pc-mac" name="Mac" needs={mac.needs} kind="mac">
@@ -99,9 +106,13 @@ const lists = [list('setup'), list('android'), list('mac')]
           </div>
           <dl>
             <div><dt>{t.labels.install}</dt><dd><p set:html={mac.install} /><Command text={hostBrew} lang={lang} /></dd></div>
-            <div><dt>{t.labels.first}</dt><dd><p set:html={mac.first} /></dd></div>
-            <div><dt>{t.labels.updates}</dt><dd><p set:html={mac.updates} /></dd></div>
           </dl>
+          <Fold title={mac.rest}>
+            <dl>
+              <div><dt>{t.labels.first}</dt><dd><p set:html={mac.first} /></dd></div>
+              <div><dt>{t.labels.updates}</dt><dd><p set:html={mac.updates} /></dd></div>
+            </dl>
+          </Fold>
         </Entry>
       </section>
 
@@ -118,18 +129,26 @@ const lists = [list('setup'), list('android'), list('mac')]
           </div>
           <dl>
             <div><dt>{t.labels.install}</dt><dd><p>{t.android.install}</p></dd></div>
-            <div><dt>{t.labels.updates}</dt><dd><p>{t.android.updates} <a href={links.client} rel="noopener">{links.client.replace('https://', '')}</a></p></dd></div>
-            <div><dt>Google Play</dt><dd><p>{t.android.play}</p><p><a href={links.play} rel="noopener">{t.android.playLink}<Icon name="out" size={16} /></a></p></dd></div>
           </dl>
+          <Fold title={t.android.rest}>
+            <dl>
+              <div><dt>{t.labels.updates}</dt><dd><p>{t.android.updates} <a href={links.client} rel="noopener">{links.client.replace('https://', '')}</a></p></dd></div>
+              <div><dt>Google Play</dt><dd><p>{t.android.play}</p><p><a href={links.play} rel="noopener">{t.android.playLink}<Icon name="out" size={16} /></a></p></dd></div>
+            </dl>
+          </Fold>
         </Entry>
 
         <Entry id="tv" name={t.tv.name} needs={t.tv.needs} kind="tv">
           <dl>
             <div><dt>{t.labels.install}</dt><dd><p set:html={t.tv.install} /><Code code={downloader} /><p>{t.tv.same}</p></dd></div>
-            <div><dt>Fire TV</dt><dd><p set:html={t.tv.vega} /></dd></div>
-            <div><dt>Google Play</dt><dd><p>{t.tv.play} <a href={links.play} rel="noopener">{t.android.playLink}<Icon name="out" size={16} /></a></p></dd></div>
-            <div><dt>{t.labels.updates}</dt><dd><p>{t.tv.updates}</p></dd></div>
           </dl>
+          <Fold title={t.tv.rest}>
+            <dl>
+              <div><dt>Fire TV</dt><dd><p set:html={t.tv.vega} /></dd></div>
+              <div><dt>Google Play</dt><dd><p>{t.tv.play} <a href={links.play} rel="noopener">{t.android.playLink}<Icon name="out" size={16} /></a></p></dd></div>
+              <div><dt>{t.labels.updates}</dt><dd><p>{t.tv.updates}</p></dd></div>
+            </dl>
+          </Fold>
         </Entry>
 
         <Entry id="lg" name={t.lg.name} needs={t.lg.needs} kind="lgtv">
@@ -142,15 +161,13 @@ const lists = [list('setup'), list('android'), list('mac')]
                 <Files lang={lang} rows={[{ ...t.lg.file, files: [{ key: 'webos', label: '.ipk' }] }]} />
               </dd>
             </div>
-            <div>
-              <dt>Homebrew Channel</dt>
-              <dd>
-                <p set:html={t.lg.channel} />
-                <Command text={lgList} lang={lang} />
-              </dd>
-            </div>
-            <div><dt>{t.labels.updates}</dt><dd><p>{t.lg.updates}</p></dd></div>
           </dl>
+          <Fold title={t.lg.rest}>
+            <dl>
+              <div><dt>Homebrew Channel</dt><dd><p set:html={t.lg.channel} /><Command text={lgList} lang={lang} /></dd></div>
+              <div><dt>{t.labels.updates}</dt><dd><p>{t.lg.updates}</p></dd></div>
+            </dl>
+          </Fold>
         </Entry>
 
         <Entry id="windows" name={t.windows.name} needs={t.windows.needs} kind="desktop">
@@ -160,9 +177,9 @@ const lists = [list('setup'), list('android'), list('mac')]
           </div>
           <dl>
             <div><dt>{t.labels.install}</dt><dd><p>{t.windows.install}</p></dd></div>
-            <div><dt>{t.labels.updates}</dt><dd><p set:html={t.windows.updates} /></dd></div>
           </dl>
           <Fold title={t.windows.others}>
+            <dl><div><dt>{t.labels.updates}</dt><dd><p set:html={t.windows.updates} /></dd></div></dl>
             <Files lang={lang} rows={[
               { ...t.windows.setup, files: [x64('windows'), arm('windowsArm')] },
               { ...t.windows.zip, files: [x64('windowsZip'), arm('windowsArmZip')] },
@@ -174,9 +191,9 @@ const lists = [list('setup'), list('android'), list('mac')]
           <p slot="who"><a href={steps('steam-deck')}>{t.labels.steps}</a></p>
           <dl>
             <div><dt>{t.labels.install}</dt><dd><p>{t.linux.install}</p><Command text={flatpak} lang={lang} /><p>{t.linux.deck}</p></dd></div>
-            <div><dt>{t.labels.updates}</dt><dd><p>{t.linux.updates}</p></dd></div>
           </dl>
           <Fold title={t.linux.others}>
+            <dl><div><dt>{t.labels.updates}</dt><dd><p>{t.linux.updates}</p></dd></div></dl>
             <Files lang={lang} rows={[
               { ...t.linux.deb, files: [x64('deb'), arm('debArm')], line: 'sudo apt install ./{name}' },
               { ...t.linux.rpm, files: [x64('rpm'), arm('rpmArm')], line: 'sudo dnf install ./{name}' },
@@ -199,44 +216,56 @@ const lists = [list('setup'), list('android'), list('mac')]
           </div>
           <dl>
             <div><dt>{t.labels.install}</dt><dd><p set:html={t.mac.install} /><Command text={homebrew} lang={lang} /></dd></div>
-            <div><dt>{t.labels.first}</dt><dd><p set:html={t.mac.first} /></dd></div>
-            <div><dt>{t.labels.updates}</dt><dd><p set:html={t.mac.updates} /></dd></div>
           </dl>
+          <Fold title={t.mac.rest}>
+            <dl>
+              <div><dt>{t.labels.first}</dt><dd><p set:html={t.mac.first} /></dd></div>
+              <div><dt>{t.labels.updates}</dt><dd><p set:html={t.mac.updates} /></dd></div>
+            </dl>
+          </Fold>
         </Entry>
 
         <Entry id="iphone" name={t.iphone.name} needs={t.iphone.needs} kind="ipad">
           <dl>
             <div><dt>{t.labels.easy}</dt><dd><p>{t.iphone.easy}</p><div class="get"><Button href={appStore[lang]} lang={lang}>{t.here.on.iphone.get}</Button></div></dd></div>
-            <div>
-              <dt>{t.labels.self}</dt>
-              <dd>
-                <p set:html={t.iphone.self} />
-                <div class="get" data-file="ios" data-tag={get('ios').release.tag}>
-                  <Button href={get('ios').url} icon="down" lang={lang} data-part="link">{t.iphone.get}</Button>
-                  <Facts file="ios" found={get('ios')} lang={lang} />
-                </div>
-              </dd>
-            </div>
-            <div><dt>{t.labels.updates}</dt><dd><p>{t.iphone.updates}</p></dd></div>
           </dl>
+          <Fold title={t.iphone.rest}>
+            <dl>
+              <div>
+                <dt>{t.labels.install}</dt>
+                <dd>
+                  <p set:html={t.iphone.self} />
+                  <div class="get" data-file="ios" data-tag={get('ios').release.tag}>
+                    <Button href={get('ios').url} icon="down" lang={lang} data-part="link">{t.iphone.get}</Button>
+                    <Facts file="ios" found={get('ios')} lang={lang} />
+                  </div>
+                </dd>
+              </div>
+              <div><dt>{t.labels.updates}</dt><dd><p>{t.iphone.updates}</p></dd></div>
+            </dl>
+          </Fold>
         </Entry>
 
         <div data-file="tvos" data-tag={appletv?.release.tag} hidden={!appletv}>
           <Entry id="appletv" name={t.appletv.name} needs={t.appletv.needs} kind="appletv">
             <dl>
               <div><dt>{t.labels.easy}</dt><dd><p>{t.appletv.easy}</p><div class="get"><Button href={appStore[lang]} lang={lang}>{t.here.on.iphone.get}</Button></div></dd></div>
-              <div>
-                <dt>{t.labels.self}</dt>
-                <dd>
-                  <p>{t.appletv.self}</p>
-                  <div class="get">
-                    <Button href={appletv?.url ?? links.clientReleases} icon="down" lang={lang} data-part="link">{t.appletv.get}</Button>
-                    <Facts file="tvos" found={appletv ?? get('ios')} lang={lang} />
-                  </div>
-                </dd>
-              </div>
-              <div><dt>{t.labels.updates}</dt><dd><p>{t.appletv.updates}</p></dd></div>
             </dl>
+            <Fold title={t.appletv.rest}>
+              <dl>
+                <div>
+                  <dt>{t.labels.install}</dt>
+                  <dd>
+                    <p>{t.appletv.self}</p>
+                    <div class="get">
+                      <Button href={appletv?.url ?? links.clientReleases} icon="down" lang={lang} data-part="link">{t.appletv.get}</Button>
+                      <Facts file="tvos" found={appletv ?? get('ios')} lang={lang} />
+                    </div>
+                  </dd>
+                </div>
+                <div><dt>{t.labels.updates}</dt><dd><p>{t.appletv.updates}</p></dd></div>
+              </dl>
+            </Fold>
           </Entry>
         </div>
 
@@ -312,8 +341,8 @@ const lists = [list('setup'), list('android'), list('mac')]
 <style>
   /* Every second column of the page begins where the words about a file do (Entry.astro, and dl below). */
   .download {
-    --between: clamp(32px, 6vw, 96px);
-    --second: calc((100% - var(--between)) * 0.375 + var(--between) + 8.5rem + var(--space-5));
+    --between: clamp(32px, 4vw, 48px);
+    --second: calc((100% - var(--between)) * 0.4 + var(--between) + 8rem + var(--space-5));
   }
 
   .download :global(.page-head) {
@@ -323,6 +352,15 @@ const lists = [list('setup'), list('android'), list('mac')]
 
   .download :global(.page-head h1) {
     max-inline-size: none;
+  }
+
+  /* ---- what follows ---- */
+
+  .next {
+    display: grid;
+    gap: var(--stack);
+    padding-block-start: clamp(56px, 7vw, 104px);
+    scroll-margin-block-start: 0;
   }
 
   /* ---- the apps ---- */
@@ -365,7 +403,7 @@ const lists = [list('setup'), list('android'), list('mac')]
 
   dl > div {
     display: grid;
-    grid-template-columns: 8.5rem minmax(0, 1fr);
+    grid-template-columns: 8rem minmax(0, 1fr);
     gap: var(--space-2) var(--space-5);
   }
 
@@ -489,7 +527,7 @@ const lists = [list('setup'), list('android'), list('mac')]
     flex-wrap: wrap;
     align-items: baseline;
     justify-content: space-between;
-    gap: var(--space-2) var(--space-5);
+    gap: var(--space-2) var(--space-3);
     padding-block: var(--space-5);
     border-block-end: 1px solid var(--line);
   }

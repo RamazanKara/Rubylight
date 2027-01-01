@@ -1,6 +1,6 @@
 # The paper house
 
-The house, the valley, the cabin and the train on the home page. Python scripts fold them in Blender and compute their light once; the page only mixes that light with the colours of the moment (`src/engine/`). Nothing here runs in the normal build: the finished files lie in `public/world/`, `public/og/`, `src/assets/stills/`, `src/assets/boxes/`, `src/assets/rooms/`, `src/assets/devices/`, `src/components/works/rooms/` and `src/components/foot/`, and three lie beside what uses them: `src/components/home/stills.css`, `src/assets/play-wide.webp` and `src/assets/play-tall.webp`.
+The house, the valley, the cabin and the train on the home page. Python scripts fold them in Blender and compute their light once; the page only mixes that light with the colours of the moment (`src/engine/`). Nothing here runs in the normal build: the finished files lie in `public/world/`, `public/og/`, `src/assets/stills/`, `src/assets/boxes/`, `src/assets/rooms/`, `src/assets/devices/`, `src/assets/scenes/`, `src/assets/films/`, `src/components/works/rooms/` and `src/components/foot/`, and three lie beside what uses them: `src/components/home/stills.css`, `src/assets/play-wide.webp` and `src/assets/play-tall.webp`.
 
 ## Rules of this world
 
@@ -22,9 +22,10 @@ The house, the valley, the cabin and the train on the home page. Python scripts 
 | `car.py` | The car of the racing game |
 | `boxes.py` | The little rooms beside the features: a film of twelve pictures for each |
 | `things_in_boxes.py`, `box_tools.py` | What stands in the little rooms, one function for each, and the tools for it |
-| `devices.py` | The PC, televisions, phone, handheld and computers that stand on the pages by themselves |
+| `devices.py` | The PC, televisions, phone, handheld and computers that stand on the pages by themselves, and the paper hands that hold a phone |
 | `stills.mjs`, `frames.mjs` | The home page's still pictures and the picture for links |
 | `rooms.mjs` | The single rooms on `/works/` and `/nightjar/` |
+| `apps.mjs`, `app-scenes.mjs` | The apps' real screens in the house: pictures and short films. `setup.mjs` puts setup's window on a monitor for them |
 | `valley.mjs` | The view across the valley at the end of every page |
 | `game.mjs`, `race.mjs` | Stills of the racing game: the first picture of `/play/` and `game.webp`, which glows on the screens of the folded devices |
 | `camera.mjs` | What the scripts for pictures share, and what they need |
@@ -89,3 +90,11 @@ python devices.py print /tmp/devices all                  # the pictures the pag
 ```
 
 If one gets another width, `npm test` asks for the new `--wide` in `src/components/Device.astro`.
+
+Their screens show Nightjar's Home, from `src/assets/idle.webp` and `src/assets/shots/`. After `tools/shots` has made those again, trace and print the devices again, too.
+
+`held`, `held-wide` and `held-fold` are hands with a phone in them, upright, sideways and folded open. `print` writes them into this folder, with a hole where the glass is, and says where that hole lies. `app-scenes.mjs` keeps those numbers, and `apps.mjs` lays the app's screen behind the hole, so that the thumbs stay in front of it.
+
+## The apps in the house
+
+`apps.mjs` lights the house with the picture that is on its screens, so a room is as bright as the app in it. The screens come from `tools/shots`, whose README has the one command for all of them.

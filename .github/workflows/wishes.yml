@@ -1,0 +1,38 @@
+name: Wishes
+
+# Issues are for faults. A wish filed as one gets a friendly comment with a link to a new idea, already
+# filled in, and is closed (.github/scripts/wishes.py decides). It never listens to `reopened`, so an issue
+# a maintainer opens again stays open.
+# nightjar calls this file from client/.github/workflows/wishes.yml.
+
+on:
+  issues:
+    types: [opened, labeled]
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  wish:
+    # `contains` ignores case. The script looks at the title properly.
+    if: >-
+      github.event.issue.state == 'open' && (github.event.action == 'opened' &&
+        contains(github.event.issue.title, 'feature') || github.event.label.name == 'wish')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    concurrency:
+      group: wishes-${{ github.event.issue.number }}
+    steps:
+      # Always Rubylight's own main, also for an issue of nightjar. Reading a public repository needs no right.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: RamazanKara/Rubylight
+          ref: main
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - run: python3 -B .github/scripts/wishes.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number }}

@@ -1,0 +1,47 @@
+---
+/** One of the apps' real screens in the paper house, by night and by day (scene/apps.mjs). What is seen in it stands in
+ *  data/scenes.ts. With `large` a press shows it as large as the window (look/Look.astro); with `framed` it is a room of its
+ *  own, which one looks into through a wall of paper. */
+import type { ImageMetadata } from 'astro'
+import { type SceneName, scenes } from '@/data/scenes.ts'
+import type { Lang } from '@/i18n/routes.ts'
+import PaperFrame from './PaperFrame.astro'
+
+interface Props {
+  lang: Lang
+  name: SceneName
+  large?: boolean
+  framed?: boolean
+}
+const { lang, name, large = false, framed = false } = Astro.props
+const files = import.meta.glob<ImageMetadata>('../assets/scenes/*.avif', { eager: true, import: 'default' })
+const pictures = (['night', 'day'] as const).map((light) => {
+  // what looks the same in every language is there once
+  const file = files[`../assets/scenes/${name}-${lang}-${light}.avif`] ?? files[`../assets/scenes/${name}-${light}.avif`]
+  if (!file) throw new Error(`src/assets/scenes/${name}-${light}.avif is missing: scene/apps.mjs makes it`)
+  return { light: `by-${light}`, file }
+})
+const alt = scenes[name][lang]
+const Wall = framed ? PaperFrame : Fragment
+---
+
+<Wall>
+  {
+    pictures.map(({ light, file }) => {
+      const picture = { src: file.src, width: file.width, height: file.height, alt, loading: 'lazy', decoding: 'async' } as const
+      return large ? <a class:list={['in-house', light]} href={file.src} data-print><img {...picture} /></a> : <img class:list={['in-house', light]} {...picture} />
+    })
+  }
+</Wall>
+
+<style>
+  .in-house,
+  .in-house img {
+    inline-size: 100%;
+  }
+
+  a {
+    display: block;
+    cursor: zoom-in;
+  }
+</style>

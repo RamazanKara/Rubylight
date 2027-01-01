@@ -30,6 +30,12 @@ const { step } = Astro.props
     --control-hover: color-mix(in srgb, #fff calc(19% + 65% * var(--day)), var(--bg));
   }
 
+  /* the sheet with the three steps, over the house (Start.astro) */
+  [data-leaf='0'] {
+    --night: #1d1830;
+    --noon: #e4e9f5;
+  }
+
   [data-leaf='1'] {
     --step: 1;
     --night: #120f1d;

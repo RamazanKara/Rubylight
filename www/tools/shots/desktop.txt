@@ -1,12 +1,22 @@
 # Nightjar for computers, drawn by its test scene_screenshots: name, window and scale, look, then what happens in it.
 # The windows end between two rows, so no picture cuts through words.
-desktop-home-en-night 1280x800@2 night plain calm pcs=Gaming_PC,Office_PC,Laptop,Living_room_PC | go home
-desktop-home-en-day 1280x800@2 day plain calm pcs=Gaming_PC,Office_PC,Laptop,Living_room_PC | go home
-desktop-home-de-night 1280x800@2 night plain calm lang=German pcs=Gaming-PC,Büro-PC,Laptop,Wohnzimmer-PC | go home
-desktop-home-de-day 1280x800@2 day plain calm lang=German pcs=Gaming-PC,Büro-PC,Laptop,Wohnzimmer-PC | go home
 desktop-controllers-en-night 1216x760@2 night plain calm pad=playstation pcs=Gaming_PC,Office_PC,Laptop,Living_room_PC | go settings; press Controller; play
 desktop-controllers-en-day 1216x760@2 day plain calm pad=playstation pcs=Gaming_PC,Office_PC,Laptop,Living_room_PC | go settings; press Controller; play
 desktop-controllers-de-night 1216x760@2 night plain calm pad=playstation lang=German pcs=Gaming-PC,Büro-PC,Laptop,Wohnzimmer-PC | go settings; press Controller; play
 desktop-controllers-de-day 1216x760@2 day plain calm pad=playstation lang=German pcs=Gaming-PC,Büro-PC,Laptop,Wohnzimmer-PC | go settings; press Controller; play
 # The idle screens of the paper house: no words, so one picture does for every language.
 idle-laptop 1280x800@2 night plain calm wordless pcs=Gaming_PC,Office_PC,Laptop,Living_room_PC | go home
+# Only for the screens in the paper house (scene/apps.mjs), each in the shape of its screen. A TV is dark by day too.
+in-tv-games-en 960x540@2 night tv input=remote plain calm pcs=Gaming_PC,Office_PC,Laptop,Living_room_PC | go all-games
+in-tv-games-de 960x540@2 night tv input=remote plain calm lang=German pcs=Gaming-PC,Büro-PC,Laptop,Wohnzimmer-PC | go all-games
+in-monitor-controllers-en-night 1152x648@2 night plain calm pad=playstation pcs=Gaming_PC,Office_PC,Laptop,Living_room_PC | go settings; press Controller; play
+in-monitor-controllers-en-day 1152x648@2 day plain calm pad=playstation pcs=Gaming_PC,Office_PC,Laptop,Living_room_PC | go settings; press Controller; play
+in-monitor-controllers-de-night 1152x648@2 night plain calm pad=playstation lang=German pcs=Gaming-PC,Büro-PC,Laptop,Wohnzimmer-PC | go settings; press Controller; play
+in-monitor-controllers-de-day 1152x648@2 day plain calm pad=playstation lang=German pcs=Gaming-PC,Büro-PC,Laptop,Wohnzimmer-PC | go settings; press Controller; play
+in-laptop-files-en-night 1120x700@2 night plain calm pcs=Gaming_PC,Office_PC,Laptop,Living_room_PC | go files; wait 30
+in-laptop-files-en-day 1120x700@2 day plain calm pcs=Gaming_PC,Office_PC,Laptop,Living_room_PC | go files; wait 30
+in-laptop-files-de-night 1120x700@2 night plain calm lang=German pcs=Gaming-PC,Büro-PC,Laptop,Wohnzimmer-PC | go files; wait 30
+in-laptop-files-de-day 1120x700@2 day plain calm lang=German pcs=Gaming-PC,Büro-PC,Laptop,Wohnzimmer-PC | go files; wait 30
+# A film, 20 pictures a second: a game is found on the TV with the remote, and started. Each key takes six pictures.
+in-tv-play-en 960x540@2 night tv input=remote plain idle raced film pcs=Gaming_PC,Office_PC,Laptop,Living_room_PC | go home; key ArrowDown; key ArrowRight; key ArrowRight; wait 12; key ArrowLeft; wait 3; key ArrowLeft; wait 5; key ArrowUp; key ArrowUp; wait 8; start Starting the app on the PC; wait 9; start Starting video; wait 10
+in-tv-play-de 960x540@2 night tv input=remote plain idle raced film lang=German pcs=Gaming-PC,Büro-PC,Laptop,Wohnzimmer-PC | go home; key ArrowDown; key ArrowRight; key ArrowRight; wait 12; key ArrowLeft; wait 3; key ArrowLeft; wait 5; key ArrowUp; key ArrowUp; wait 8; start Starting the app on the PC; wait 9; start Starting video; wait 10

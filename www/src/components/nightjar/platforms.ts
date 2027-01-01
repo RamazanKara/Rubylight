@@ -115,7 +115,7 @@ export const platforms: Platform[] = [
         steps: [
           {
             title: { en: 'Buy it once in the store', de: 'Kauf es einmal im Store' },
-            text: { en: 'You pay once, and Google Play keeps Nightjar up to date.', de: 'Du zahlst einmal, und Google Play hält Nightjar von allein aktuell.' },
+            text: { en: 'You pay once, and Google Play keeps Nightjar up to date. New versions reach it a little later than GitHub.', de: 'Du zahlst einmal, und Google Play hält Nightjar von allein aktuell. Neue Versionen kommen dort etwas später an als auf GitHub.' },
           },
         ],
       },

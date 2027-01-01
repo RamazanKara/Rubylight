@@ -45,8 +45,8 @@ REPLY = {
     "inputSchema": {"type": "object", "required": ["action", "reason"], "properties": {
         "action": {"type": "string", "enum": list(triage.ACTIONS)},
         "reason": {"type": "string", "description": "For the run's log: why this action, in one or two sentences"},
-        "comment": {"type": "string", "description": "What the reporter reads. Empty for none"},
-        "evidence": {"type": "array", "description": "What proves the comment; for ask, the guide or code that says where to get it or what it shows. Empty for none", "items": {
+        "comment": {"type": "string", "description": "What the reporter reads. Empty for wish and none"},
+        "evidence": {"type": "array", "description": "What proves the comment; for ask, the guide or code that says where to get it or what it shows; for wish, the sentence of report.md that asks for it. Empty for none", "items": {
             "type": "object", "required": ["file", "quote"], "properties": {
                 "file": TEXT, "quote": {"type": "string", "description": "Copied exactly from one line of the file"}}}},
         "app": {"type": "string", "enum": list(triage.REPOS), "description": "fixed: the app that has the fix"},

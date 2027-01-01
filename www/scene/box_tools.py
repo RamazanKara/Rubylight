@@ -60,8 +60,8 @@ def lit(name, colour, power, seen=2.4, towards=(-0.75, -0.35, 0.56)):
 
 
 def glass(centre, width, height, shows=EVENING, power=9.0, seen=2.4, part=(0.0, 0.0, 1.0, 1.0)):
-    """A lit screen that faces the visitor. It shows the game (`part` of the picture: left, bottom, right, top), or one plain
-    colour, and lights the room with `power`; `seen` is how bright it looks itself."""
+    """A lit screen that faces the visitor. It shows the game or another picture (a file, and `part` of it: left, bottom, right,
+    top), or one plain colour, and lights the room with `power`; `seen` is how bright it looks itself."""
     x, y, z = centre
     w, h = width / 2, height / 2
     mesh = bpy.data.meshes.new("glass")
@@ -78,9 +78,9 @@ def glass(centre, width, height, shows=EVENING, power=9.0, seen=2.4, part=(0.0, 
     shine.inputs["Base Color"].default_value = (0.004, 0.004, 0.006, 1)
     shine.inputs["Roughness"].default_value = 0.35
     links.new(shine.outputs[0], out.inputs[0])
-    if shows == "game":
+    if shows == "game" or isinstance(shows, Path):
         picture = nodes.new("ShaderNodeTexImage")
-        picture.image = bpy.data.images.load(str(GAME), check_existing=True)
+        picture.image = bpy.data.images.load(str(GAME if shows == "game" else shows), check_existing=True)
         links.new(picture.outputs[0], shine.inputs["Emission Color"])
     else:
         shine.inputs["Emission Color"].default_value = (*srgb(shows), 1)

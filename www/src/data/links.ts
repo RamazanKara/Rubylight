@@ -11,6 +11,7 @@ export const links = {
   clientReleases: `${client}/releases`,
   hostIssues: `${host}/issues`,
   clientIssues: `${client}/issues`,
+  ideas: `${host}/discussions/categories/ideas`,
   security: `${host}/security/advisories/new`,
   contributors: `${host}/blob/main/CONTRIBUTORS.md`,
   clientContributors: `${client}/blob/main/CONTRIBUTORS.md`,

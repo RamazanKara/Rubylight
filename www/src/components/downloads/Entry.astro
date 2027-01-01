@@ -1,5 +1,5 @@
 ---
-/** One device on /download/: its name, what it needs and its picture on the left, how the app gets there on the right. */
+/** One device on /download/: its name, what it needs and its picture, and how the app gets there on the right. */
 import Device, { type Kind } from '../Device.astro'
 
 interface Props {
@@ -26,17 +26,19 @@ const { id, name, needs, kind } = Astro.props
 <style>
   .entry {
     display: grid;
-    grid-template-columns: minmax(0, 4.5fr) minmax(0, 7.5fr);
-    gap: var(--space-5) clamp(32px, 6vw, 96px);
-    padding-block: clamp(44px, 5.4vw, 80px);
+    grid-template-columns: minmax(0, 4.8fr) minmax(0, 7.2fr);
+    gap: var(--space-5) clamp(32px, 4vw, 48px);
+    padding-block: clamp(40px, 4.4vw, 64px);
     border-block-start: 1px solid var(--line);
     scroll-margin-block-start: var(--head);
   }
 
+  /* the picture beside the name, so that the files of all devices stay close together */
   .who {
     display: grid;
-    align-content: start;
-    gap: clamp(28px, 3.4vw, 48px);
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: var(--space-5);
   }
 
   .words > * + * {
@@ -44,11 +46,11 @@ const { id, name, needs, kind } = Astro.props
   }
 
   .words p {
-    max-inline-size: 36ch;
+    max-inline-size: 32ch;
   }
 
   .who :global(.device) {
-    --unit: 184px;
+    --unit: 138px;
   }
 
   .way {
@@ -67,8 +69,9 @@ const { id, name, needs, kind } = Astro.props
     border-block-start: 0;
   }
 
-  /* the line above the next device is enough */
+  /* the line above the next device is enough, and closed it has room of its own below its words */
   .way > :global(.fold:last-child) {
+    margin-block-end: calc(-1 * var(--space-5));
     border-block-end: 0;
   }
 
@@ -85,11 +88,12 @@ const { id, name, needs, kind } = Astro.props
       grid-template-columns: minmax(0, 1fr);
     }
 
-    /* the picture beside the name, small, so that the files stay close */
     .who {
-      grid-template-columns: minmax(0, 1fr) auto;
       align-items: end;
-      gap: var(--space-5);
+    }
+
+    .words p {
+      max-inline-size: 36ch;
     }
 
     .who :global(.device) {

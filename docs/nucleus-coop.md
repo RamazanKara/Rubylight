@@ -561,6 +561,13 @@ why it can't run from it are under **Advanced → Troubleshoot → Co-op helper*
   window style, opaque as before. Windows then draws it there too. It stays
   where it is and as large as the stream. A game that was only loading looks
   the same with it.
+- **The PC's screens.** Most games keep streaming while the PC's screens are
+  off. Windows stops drawing the older games above, though. When a window gives
+  its stream no new pictures while the screens are off, the host turns them on
+  with the mouse movement of zero that every other stream uses, and again if
+  something switches them off later in that stream. Windows goes on with the
+  picture only when the window is told its opacity once more, so the host does
+  that as they come on. If they stay off for 8 seconds, the stream says so. On a locked PC the host leaves them alone.
 - **Sound.** Each stream carries its own instance's sound. Separate sound per
   player needs Windows build 20348 or later. On older builds the host says so.
   The instances play on a virtual playback device from their start, off the

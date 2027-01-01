@@ -115,8 +115,20 @@ pub static ROUTES: &[Route] = &[
 pub fn lookup(method: &str, target: &str) -> Option<&'static Route> {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let path = path.strip_prefix('/').unwrap_or(path);
-    if path == "actions/clipboard" && !query.split('&').any(|kv| kv == "type=text") {
-        return None;
+    if path == "actions/clipboard" {
+        // Only the text form, with no second or encoded type that an HTTP
+        // query decoder could interpret differently.
+        let mut fields = query.split('&');
+        if fields.next() != Some("type=text")
+            || !fields.all(|field| {
+                matches!(
+                    field.split_once('='),
+                    Some(("uniqueid" | "uuid" | "rlSecondScreen", _))
+                )
+            })
+        {
+            return None;
+        }
     }
     ROUTES.iter().find(|r| {
         if r.method != method {
@@ -155,6 +167,8 @@ mod tests {
             "/api/native/v1/dvr",
             "/api/native/v1/folders",
             "/actions/clipboard?type=png",
+            "/actions/clipboard?type=text&type=png",
+            "/actions/clipboard?type=text&%74ype=png",
             "/api/native/v1/hub/profiles/a/b",
             "/api/native/v1/hub/profiles/a%2Fb",
             "//serverinfo",

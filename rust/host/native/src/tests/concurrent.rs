@@ -280,3 +280,75 @@ async fn a_get_cannot_publish_after_global_access_changes() {
     assert!(pending.await.unwrap().is_err());
     assert_eq!(call(&c, method::IDENTIFY, json!({})).await.status, 200);
 }
+
+#[tokio::test]
+async fn unpairing_forgets_the_operation_and_projection_even_after_disconnect() {
+    use rubylight_native::wire::record::{State, resource};
+    let f = role_fixture("owner");
+    let value = Arc::new(AtomicUsize::new(0));
+    let current = value.clone();
+    let routes = Router::new()
+        .route(
+            "/api/native/v1/session",
+            axum::routing::get(move || {
+                let n = current.load(Ordering::Acquire);
+                async move { n.to_string() }
+            }),
+        )
+        .route(
+            "/api/native/v1/session/end",
+            axum::routing::post(|| async { "done" }),
+        );
+    let (h, client) = setup_with(&f, routes);
+    let addr = h.endpoint.local_addr().unwrap();
+    let first = f.host.paired.read().unwrap().clients[0].clone();
+    for index in 0..=1 {
+        let (c, _urgent, _) = connect(addr, &client).await;
+        assert_eq!(status(&c, 42).await.status, 404);
+        let write = request("POST", "/api/native/v1/session/end", vec![], 42);
+        assert_eq!(c.request(&write, 32).await.unwrap().status, 200);
+        assert_eq!(status(&c, 42).await.body, b"done");
+        call(
+            &c,
+            method::SUBSCRIBE,
+            json!({"resources":[resource::SESSION]}),
+        )
+        .await;
+        let mut state = c.accept().await.unwrap();
+        let mut data = vec![];
+        let State::Changed { revision, json, .. } =
+            State::decode(state.read_record(&mut data).await.unwrap()).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(revision, 1);
+        assert_eq!(json, index.to_string().as_bytes());
+        c.close(close::DONE);
+        if index == 0 {
+            f.host.paired.write().unwrap().clients.clear();
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            value.store(1, Ordering::Release);
+            f.host.paired.write().unwrap().clients.push(first.clone());
+        }
+    }
+}
+
+#[tokio::test]
+async fn operation_waits_for_a_typed_reply_without_rerunning_the_write() {
+    let f = role_fixture("owner");
+    let action = Arc::new(Change::default());
+    let (h, client) = setup_with(&f, routes(action.clone()));
+    let (c, _urgent, _) = connect(h.endpoint.local_addr().unwrap(), &client).await;
+    let original = change(&c);
+    timeout(Duration::from_secs(3), action.began.notified())
+        .await
+        .unwrap();
+    let finish = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        action.resume.notify_one();
+    };
+    let (answer, ()) = tokio::join!(status(&c, 1), finish);
+    assert_eq!(answer.status, 200);
+    assert_eq!(answer.body, original.await.unwrap().unwrap().body);
+    assert_eq!(action.count.load(Ordering::Acquire), 1);
+}

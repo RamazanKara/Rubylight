@@ -373,6 +373,10 @@ fn send_samples(
     let dest = seal.candidate(pictures).unwrap();
     seal.claim_for(&dest, 1).unwrap().seal(&mut data).unwrap();
     socket.send_to(&data, pictures).unwrap();
+    send_sound(socket, seal, sound, 0);
+}
+
+fn send_sound(socket: &UdpSocket, seal: &native_media::Sealer, sound: SocketAddr, position: u32) {
     let mut data = vec![0; dg::HEADER_BYTES];
     data.extend_from_slice(
         &PartHead {
@@ -385,7 +389,7 @@ fn send_samples(
     );
     assert!(
         dg::Sound {
-            position: 0,
+            position,
             captured_us: Some(17),
             format: 1,
             piece: 0,
@@ -601,7 +605,7 @@ async fn rate_change_revises_the_holding_plan_without_restarting_play() {
             request.options.rate_change = Some(true);
             Play::start(&pc, request)
         });
-        let (conn, _urgent) = admit(&server, &socket, &mut incoming).await;
+        let (conn, _urgent, seal, _, _) = paths(&server, &socket, &mut incoming).await;
         let (s, q) = request(&conn).await;
         let mut current = answer(1);
         s.answer(
@@ -617,6 +621,25 @@ async fn rate_change_revises_the_holding_plan_without_restarting_play() {
         let play = player.await.unwrap().unwrap();
         let (tx, mut rx) = mpsc::channel(2);
         let session = Arc::new(Shared::new(Arc::new(Rates(tx)), false, false));
+        let (output, mut played) = mpsc::channel(2);
+        let started = play
+            .start_media(
+                SessionConfig::default(),
+                Box::new(Output(output.clone())),
+                Box::new(Output(output)),
+                session.clone(),
+                Arc::new(AudioShared::default()),
+            )
+            .unwrap();
+        session.started();
+        let play = &started.playback.play;
+        // Two legal forward jumps cross the half-range of the 48 kHz sample
+        // counter. Starting again at zero now treats every packet as old.
+        let hour = 48_000 * 3600;
+        for position in [10 * hour, 13 * hour] {
+            send_sound(&socket, &seal, conn.remote_address(), position);
+            assert_eq!(played.recv().await.unwrap(), vec![23; 80]);
+        }
         play.rate_change(RateChangeRequest::query(4), session.clone())
             .unwrap();
         assert_eq!(rx.recv().await.unwrap().own_kbps, 10_000);
@@ -651,6 +674,11 @@ async fn rate_change_revises_the_holding_plan_without_restarting_play() {
         assert_eq!(reply.fps, Outcome::refused(Reason::Disabled));
         assert_eq!(reply.bitrate, Outcome::APPLIED);
         assert_eq!(play.answer(), current);
+        // The first datagram could already be waiting in a receive call.
+        for position in [13 * hour + 240, 13 * hour + 480] {
+            send_sound(&socket, &seal, conn.remote_address(), position);
+            assert_eq!(played.recv().await.unwrap(), vec![23; 80]);
+        }
     })
     .await
     .unwrap()

@@ -269,7 +269,11 @@ fn validate(
 }
 
 struct Active {
+    /// Negotiated track identities and decoder setup live for the attachment.
     pub answer: Answer,
+    // PLAN can change only the picture bitrate and plan revision. Publish
+    // them together without replacing the receiver, clock or input state.
+    rate: Mutex<Option<(u64, u32)>>,
     pub sockets: Arc<Sockets>,
     pub connection: Connection,
     pub video_epoch: AtomicU16,
@@ -279,6 +283,15 @@ struct Active {
 }
 
 impl Active {
+    fn snapshot(&self) -> Answer {
+        let mut answer = self.answer.clone();
+        if let Some((revision, kbps)) = *self.rate.lock().unwrap() {
+            answer.plan.revision = revision;
+            answer.plan.pictures[0].bitrate_kbps = kbps;
+        }
+        answer
+    }
+
     fn concerns(&self, what: u8, id: u32) -> bool {
         match what {
             record::target::DEVICE => id == 0,
@@ -301,6 +314,7 @@ impl Active {
         let audio = answer.tracks.sounds.first();
         Arc::new(Self {
             video_epoch: AtomicU16::new(video.map_or(0, |p| p.track.epoch)),
+            rate: Mutex::new(None),
             audio_report: Mutex::new(None),
             hdr: Mutex::new((false, None)),
             audio_epoch_format: AtomicU32::new(
@@ -421,7 +435,7 @@ impl Play {
         self.live.termination.get().is_some()
     }
     pub fn answer(&self) -> Answer {
-        self.live.current().answer.clone()
+        self.live.current().snapshot()
     }
     pub fn remote_address(&self) -> SocketAddr {
         self.live.current().connection.remote_address()
@@ -578,10 +592,10 @@ async fn drive(
                 let active = live.current();
                 match change {
                     Change::Plan(plan, reply) => {
-                        let _ = reply.send(apply(live, &active, plan).await);
+                        let _ = reply.send(apply(&active, plan).await);
                     }
                     Change::Rate(request, session) => {
-                        rate::change(live, &active, request, &session).await
+                        rate::change(&active, request, &session).await
                     }
                 }
             }
@@ -614,7 +628,8 @@ async fn drive(
             return reason;
         }
         let reconnect = async {
-            let next = dial.connect(&old.answer.plan).await?;
+            let plan = old.snapshot().plan;
+            let next = dial.connect(&plan).await?;
             if next.hello.run != attachment.run {
                 return Err(Failure::Stale);
             }
@@ -624,7 +639,7 @@ async fn drive(
                 serde_json::to_vec(&attachment),
             )
             .await?;
-            let answer = validate(&bytes, next.hello.run, &old.answer.plan, Some(attachment))?;
+            let answer = validate(&bytes, next.hello.run, &plan, Some(attachment))?;
             if answer.attachment.id == attachment.id {
                 return Err(Failure::Stale);
             }
@@ -644,9 +659,9 @@ async fn drive(
     }
 }
 
-async fn apply(live: &Live, active: &Active, plan: Plan) -> Result<Answer, Failure> {
+async fn apply(active: &Active, mut plan: Plan) -> Result<Answer, Failure> {
     let attachment = active.answer.attachment;
-    if plan.revision != active.answer.plan.revision {
+    if plan.revision != active.snapshot().plan.revision || plan.pictures.is_empty() {
         return Err(Failure::Stale);
     }
     let json = serde_json::to_vec(&PlanRequest {
@@ -658,12 +673,12 @@ async fn apply(live: &Live, active: &Active, plan: Plan) -> Result<Answer, Failu
     if answer.attachment != attachment || answer.plan.revision <= plan.revision {
         return Err(Failure::Stale);
     }
-    let replacement = Active::new(
-        active.connection.clone(),
-        active.sockets.clone(),
-        answer.clone(),
-    );
-    *replacement.hdr.lock().unwrap() = *active.hdr.lock().unwrap();
-    *live.active.write().unwrap() = replacement;
+    let kbps = answer.plan.pictures[0].bitrate_kbps;
+    plan.revision = answer.plan.revision;
+    plan.pictures[0].bitrate_kbps = kbps;
+    if answer.tracks != active.answer.tracks || plan != answer.plan {
+        return Err(Failure::Invalid);
+    }
+    *active.rate.lock().unwrap() = Some((plan.revision, kbps));
     Ok(answer)
 }

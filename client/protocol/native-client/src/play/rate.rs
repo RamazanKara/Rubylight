@@ -1,6 +1,6 @@
 //! Present a PLAN result to the same rate controller that made the request.
 //! Run even a query on the control worker: the caller may hold the session lock.
-use super::{Active, Change, Live, Play, apply};
+use super::{Active, Change, Play, apply};
 use nightjar_engine::{
     control::{ControlEvent, SendError},
     session::Shared,
@@ -26,13 +26,11 @@ impl Play {
     }
 }
 
-pub(super) async fn change(
-    live: &Live,
-    active: &Active,
-    request: RateChangeRequest,
-    session: &Shared,
-) {
-    let p = &active.answer.plan.pictures[0];
+pub(super) async fn change(active: &Active, request: RateChangeRequest, session: &Shared) {
+    let mut plan = active.snapshot().plan;
+    let Some(p) = plan.pictures.first() else {
+        return;
+    };
     let mut result = RateChangeResult {
         serial: request.serial,
         bitrate_kbps: p.bitrate_kbps,
@@ -49,9 +47,8 @@ pub(super) async fn change(
         result.fps = Outcome::refused(Reason::Disabled);
     }
     if request.bitrate_kbps != 0 && request.bitrate_kbps != p.bitrate_kbps {
-        let mut plan = active.answer.plan.clone();
         plan.pictures[0].bitrate_kbps = request.bitrate_kbps;
-        match apply(live, active, plan).await {
+        match apply(active, plan).await {
             Ok(answer) => {
                 result.bitrate_kbps = answer.plan.pictures[0].bitrate_kbps;
                 result.bitrate = if result.bitrate_kbps == request.bitrate_kbps {

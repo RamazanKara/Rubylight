@@ -15,15 +15,35 @@ use rubylight_native::{
         stream::{self, close},
     },
 };
+use rubylight_native_api::stream::{Answer, Attachment, PictureTrack};
+use rubylight_protocol::input_repeat::Confirm;
 use rubylight_wire::{input::Input, native_budget::Class};
 use std::{
     collections::VecDeque,
     sync::{
-        Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
+
+// PLAN can change the bitrate but never the surface. Publish the binding
+// once per attachment so input never takes the picture/PLAN state lock.
+#[derive(Clone)]
+pub(super) struct Route {
+    link: Weak<Link>,
+    attachment: Attachment,
+    picture: Option<PictureTrack>,
+}
+impl Route {
+    pub fn new(link: &Arc<Link>, answer: &Answer) -> Self {
+        Self {
+            link: Arc::downgrade(link),
+            attachment: answer.attachment,
+            picture: answer.tracks.pictures.first().copied(),
+        }
+    }
+}
 
 const LIMIT: usize = 32;
 const MAX_AGE: Duration = Duration::from_millis(32);
@@ -57,6 +77,17 @@ impl Default for Inbox {
             last: Default::default(),
             text: Default::default(),
             state: Default::default(),
+        }
+    }
+}
+
+impl Inbox {
+    fn discard(&self) {
+        self.packets.lock().unwrap().clear();
+        for slot in [&self.text, &self.state] {
+            if slot.next.lock().unwrap().take().is_some() {
+                slot.taken.notify_one();
+            }
         }
     }
 }
@@ -187,6 +218,7 @@ impl Target for Inject<'_, '_> {
         self.desk.release();
     }
     fn lost(&mut self, lease: u16) {
+        self.desk.release_focus();
         self.link.notify(Urgent::FocusLost { lease });
     }
 }
@@ -199,6 +231,8 @@ pub(super) struct Receiver {
     rights: u32,
     released: bool,
     ack: Vec<u8>,
+    last_confirm: Option<Instant>,
+    owed: bool,
     motors: super::motors::Motors,
 }
 
@@ -228,6 +262,8 @@ impl Receiver {
         if input_round == 0 {
             return;
         }
+        self.owed = false;
+        self.last_confirm = Some(Instant::now());
         let out = &mut self.ack;
         out.clear();
         out.resize(dg::HEADER_BYTES, 0);
@@ -255,22 +291,25 @@ impl Active {
     pub(super) fn poll_input(&self, desk: &mut InputDesk<'_>) {
         let mut receiver = self.devices.lock().unwrap();
         let receiver = &mut *receiver;
-        let state = self.state.lock().unwrap();
-        let Some(link) = state.link.upgrade().filter(|l| l.live() && !state.ending) else {
+        let route = self.input_route.lock().unwrap().clone();
+        let Some(link) = route.link.upgrade().filter(|l| l.live()) else {
             receiver.release(desk, false, None);
             return;
         };
-        let Some(picture) = state.answer.tracks.pictures.first() else {
+        let Some(picture) = route.picture else {
             return;
         };
         let inbox = &link.inbox;
-        let changed = receiver.attachment != state.answer.attachment.id;
+        let changed = receiver.attachment != route.attachment.id;
         let rights = link.rights();
-        let away = self
-            .host
-            .upgrade()
-            .is_none_or(|h| h.h.moves.owner_revision() != state.answer.attachment.owner_revision);
-        let blocked = rights == 0 || away || self.screen.get().is_some_and(|s| s.locked());
+        let blocked_now = || {
+            self.host
+                .upgrade()
+                .is_none_or(|h| h.h.moves.owner_revision() != route.attachment.owner_revision)
+                || self.screen.get().is_none_or(|s| s.locked())
+                || !link.live()
+        };
+        let blocked = rights == 0 || blocked_now();
         let silent = link
             .output
             .now()
@@ -278,7 +317,7 @@ impl Active {
             >= 1_000_000;
         let revoked = blocked || receiver.rights & !rights != 0;
         receiver.rights = rights;
-        receiver.attachment = state.answer.attachment.id;
+        receiver.attachment = route.attachment.id;
         if changed || revoked || silent {
             let had_input = !receiver.released;
             receiver.release(desk, revoked, Some(&link));
@@ -287,7 +326,7 @@ impl Active {
             }
         }
         if blocked || silent {
-            inbox.packets.lock().unwrap().clear();
+            inbox.discard();
             link.desktop.clear();
             desk.clipboard(0, None, |_| {});
             return;
@@ -299,6 +338,7 @@ impl Active {
             devices: &mut receiver.devices,
         };
         let mut received = None;
+        let mut confirm = Confirm::No;
         for _ in 0..LIMIT {
             let Some(p) = inbox.packets.lock().unwrap().pop_front() else {
                 break;
@@ -311,10 +351,14 @@ impl Active {
                 number: p.number,
             };
             match receiver.log.part(p.epoch, &part, &mut apply) {
-                Ok(Some(_)) => {
+                Ok(Some(when)) => {
                     receiver.released = false;
+                    confirm = confirm.max(when);
                 }
-                Ok(None) => apply.devices.dropped += 1,
+                Ok(None) => {
+                    apply.devices.dropped += 1;
+                    confirm = Confirm::Now;
+                }
                 Err(_) => continue,
             }
             received.get_or_insert(p.at);
@@ -353,22 +397,39 @@ impl Active {
             next.take();
             slot.taken.notify_one();
         }
-        let rights = link.rights();
-        if receiver.rights & !rights != 0 || !link.live() {
+        let applied = desk.finish(received, || {
+            let current = link.rights();
+            (rights & !current == 0 && !blocked_now()).then_some(current)
+        });
+        if !applied {
             receiver.release(desk, true, Some(&link));
+            receiver.confirm(&link);
         } else {
-            desk.finish(received, rights);
-            self.desktop(&link, desk, rights, picture.track);
+            // As on the shared control worker, transitions are confirmed
+            // immediately. Bundle motion on its existing 8 ms feedback turn.
+            receiver.owed |= confirm == Confirm::Soon;
+            if confirm == Confirm::Now
+                || receiver.owed
+                    && receiver
+                        .last_confirm
+                        .is_none_or(|t| t.elapsed() >= Duration::from_millis(8))
+            {
+                receiver.confirm(&link);
+            }
+            if let Ok(state) = self.state.try_lock()
+                && state.on(&link)
+                && let Some(p) = state.answer.tracks.pictures.first()
+            {
+                let track = p.track;
+                drop(state);
+                self.desktop(&link, desk, rights, track);
+            }
             if link.hello.kinds.contains(&kind::HAPTICS) {
                 receiver
                     .motors
                     .follow(&link, &receiver.devices.pads, Instant::now());
                 desk.feedback(|kind, data| receiver.motors.report(&link, kind, data));
             }
-        }
-        drop(state);
-        if received.is_some() {
-            receiver.confirm(&link);
         }
     }
 }

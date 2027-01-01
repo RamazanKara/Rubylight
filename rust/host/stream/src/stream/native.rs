@@ -155,7 +155,9 @@ impl Screen {
         }
         let screen = Arc::new(Self {
             watch: Default::default(),
-            locked: Arc::new(AtomicBool::new(false)),
+            // The Linux watcher always reports the initial state. Windows
+            // reports an initial lock only, before start returns.
+            locked: Arc::new(AtomicBool::new(cfg!(target_os = "linux"))),
             ready: AtomicBool::new(false),
         });
         let owner = screen.clone();
@@ -165,29 +167,37 @@ impl Screen {
         let _ = std::thread::Builder::new()
             .name("input-lock".into())
             .spawn(move || {
-                let state = Arc::downgrade(&owner);
+                let locked = owner.locked.clone();
                 let changed = wake.clone();
                 let watch = SessionLockWatch::start(move |lock| {
-                    if let Some(state) = state.upgrade() {
-                        state
-                            .locked
-                            .store(!matches!(lock, Lock::Unlocked), Ordering::Release);
-                    }
+                    locked.store(!matches!(lock, Lock::Unlocked), Ordering::Release);
                     if let Some(media) = changed.upgrade() {
                         media.input_ready();
                     }
                 });
                 if let Ok(watch) = watch {
                     let _ = owner.watch.set(watch);
-                } else {
-                    owner.locked.store(
-                        butterpollo_win_io::process::session_locked().unwrap_or(cfg!(windows)),
-                        Ordering::Release,
-                    );
+                    owner.ready.store(true, Ordering::Release);
+                    if let Some(media) = wake.upgrade() {
+                        media.input_ready();
+                    }
+                    return;
                 }
-                owner.ready.store(true, Ordering::Release);
-                if let Some(media) = wake.upgrade() {
-                    media.input_ready();
+                // macOS has a login query but no event subscription. Keep
+                // the check off the injector and fail closed on query errors.
+                let screen = Arc::downgrade(&owner);
+                drop(owner);
+                while let Some(owner) = screen.upgrade() {
+                    let locked = butterpollo_win_io::process::session_locked().unwrap_or(true);
+                    let previous = owner.locked.swap(locked, Ordering::AcqRel);
+                    let ready = owner.ready.swap(true, Ordering::AcqRel);
+                    if (!ready || previous != locked)
+                        && let Some(media) = wake.upgrade()
+                    {
+                        media.input_ready();
+                    }
+                    drop(owner);
+                    std::thread::sleep(std::time::Duration::from_millis(100));
                 }
             });
         screen

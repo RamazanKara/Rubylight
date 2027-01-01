@@ -12,8 +12,18 @@ pub(super) trait Target {
     fn lost(&mut self, lease: u16);
 }
 
+// One slot per virtual key and extended variant. A compact held-key
+// report can repair a missed release without replaying repeated key downs.
+struct Keys([Option<(u8, u8)>; 512]);
+impl Default for Keys {
+    fn default() -> Self {
+        Self([None; 512])
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Devices {
+    keys: Keys,
     pub pads: [Option<u16>; 16],
     buttons: u8,
     place: Option<Place>,
@@ -39,6 +49,38 @@ impl<T: Target> Apply<'_, T> {
             self.rejected();
         }
         accepted
+    }
+    fn key(&mut self, key: u8, modifiers: u8, flags: u8, down: bool) {
+        if self.emit(Input::Keyboard {
+            key: key.into(),
+            modifiers,
+            flags,
+            down,
+        }) {
+            // EXTENDED is encoded in the modifier byte for keypad Enter.
+            let slot = usize::from(key) + 256 * usize::from(modifiers & 0x10 != 0);
+            self.devices.keys.0[slot] = down.then_some((modifiers, flags));
+        }
+    }
+    fn held(&mut self, keys: [(u8, u8); HELD_KEYS], more: bool) {
+        if !more {
+            for i in 0..self.devices.keys.0.len() {
+                if let Some((modifiers, flags)) = self.devices.keys.0[i]
+                    && !keys.iter().any(|&(key, _)| key == i as u8)
+                {
+                    self.key(i as u8, modifiers, flags, false);
+                }
+            }
+        }
+        for (key, flags) in keys {
+            let i = usize::from(key);
+            if key != 0
+                && self.devices.keys.0[i].is_none()
+                && self.devices.keys.0[i + 256].is_none()
+            {
+                self.key(key, 0, flags, true);
+            }
+        }
     }
     fn position(&mut self, place: Option<Place>) -> bool {
         let Some(p) = place else { return true };
@@ -97,6 +139,10 @@ impl<T: Target> Apply<'_, T> {
 impl<T: Target> Pc for Apply<'_, T> {
     fn lost(&mut self, lease: u16) {
         self.target.lost(lease);
+        self.devices.keys = Keys::default();
+        self.devices.buttons = 0;
+        self.devices.fingers = 0;
+        self.devices.place = None;
         self.rejected();
     }
     fn rejected(&mut self) {
@@ -186,12 +232,8 @@ impl<T: Target> Pc for Apply<'_, T> {
                 modifiers,
                 flags,
                 down,
-            } => Input::Keyboard {
-                key: key.into(),
-                modifiers,
-                flags,
-                down,
-            },
+            } => return self.key(key, modifiers, flags, down),
+            What::HeldKeys { keys, more } => return self.held(keys, more),
             What::Text(text) => Input::Text(text.to_owned()),
             What::Arrival {
                 family,
@@ -359,7 +401,7 @@ impl<T: Target> Pc for Apply<'_, T> {
                     contacts_len: count as u8,
                 }
             }
-            What::HeldKeys { .. } | What::Focus { .. } | What::Resume(_) => return,
+            What::Focus { .. } | What::Resume(_) => return,
         };
         self.emit(input);
     }

@@ -256,3 +256,76 @@ impl Recorder {
         self.0.events.pop().unwrap()
     }
 }
+
+#[test]
+fn native_input_held_keys_wrong_transform_controller_and_lease() {
+    use rubylight_native::wire::input::{Applies, CONTROLLER, Event, HELD_KEYS, Pc, Place};
+    let mut devices = Devices::default();
+    let mut capture = Capture::default();
+    let mut a = Apply {
+        target: &mut capture,
+        surface: 1,
+        transform: 2,
+        devices: &mut devices,
+    };
+    let report = |key, more| {
+        let mut keys = [(0, 0); HELD_KEYS];
+        keys[0] = (key, 0);
+        Event {
+            lease: 1,
+            surface: 1,
+            what: What::HeldKeys { keys, more },
+        }
+    };
+    a.apply(KEYBOARD, &report(1, false), Applies::Whole);
+    a.apply(KEYBOARD, &report(1, false), Applies::Whole);
+    a.apply(KEYBOARD, &report(0, true), Applies::Whole);
+    // A delayed report cannot let go of a key now held in a new lease.
+    a.apply(KEYBOARD, &report(0, false), Applies::Releases);
+    assert!(a.target.held[0]);
+    assert_eq!(a.target.events.len(), 1);
+    a.apply(KEYBOARD, &report(0, false), Applies::Whole);
+    assert!(!a.target.held[0]);
+    assert!(!a.focus(
+        2,
+        1,
+        1,
+        Some(Place {
+            revision: 1,
+            x: 0,
+            y: 0
+        })
+    ));
+    assert!(!a.focus(3, 2, 1, None));
+    a.devices.pads[0] = Some(2);
+    a.apply(
+        CONTROLLER,
+        &Event {
+            lease: 1,
+            surface: 0,
+            what: What::Pad {
+                buttons: 1,
+                triggers: [1; 2],
+                sticks: [1; 4],
+            },
+        },
+        Applies::Whole,
+    );
+    assert_eq!(a.target.events.len(), 2);
+    assert!(a.devices.dropped >= 4);
+}
+
+#[test]
+fn native_input_refused_focus_drops_the_key_behind_the_click() {
+    let mut sender = Sender::new(1, 1);
+    let mut rx = InputReceiver::default();
+    let mut devices = Devices::default();
+    let mut capture = Capture::default();
+    let mut bytes = Vec::new();
+    sender.log.focus(2, 1, None);
+    sender.event(&script(true)[0], Delivery::Reliable);
+    assert!(sender.log.write(0, &mut bytes));
+    take(&mut rx, &mut devices, &mut capture, &bytes);
+    assert!(capture.events.is_empty());
+    assert!(devices.dropped >= 2);
+}

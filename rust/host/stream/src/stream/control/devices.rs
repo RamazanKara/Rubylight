@@ -112,6 +112,9 @@ impl InputDesk<'_> {
         crate::dsu::forget(&self.p.id);
         dispatch::release_input(self.h, self.p, true);
     }
+    pub fn release_focus(&mut self) {
+        dispatch::apply_guest_release(self.p, crate::multiclient::ReleaseKind::KeyboardMouse);
+    }
     pub fn allowed(&self, event: &Input, rights: u32) -> bool {
         let required = required_permission(event);
         let launch = &self.s.launch;
@@ -209,26 +212,31 @@ impl InputDesk<'_> {
             }
         }
     }
-    pub fn finish(&mut self, received: Option<Instant>, rights: u32) {
+    pub fn finish(
+        &mut self,
+        received: Option<Instant>,
+        allowed: impl FnOnce() -> Option<u32>,
+    ) -> bool {
         let p = &mut *self.p;
         if !dispatch::ensure_input_ready(self.h, self.wake, p, self.s) {
-            return;
+            return allowed().is_some();
         }
         super::event_loop::follow_couch_menu(self.h, self.wake, p, self.s);
         dispatch::follow_session(self.h, p, self.s);
         if let Some(kind) = self.h.device_guests.take_release(self.s) {
             dispatch::apply_guest_release(p, kind);
         }
+        // The driver may have taken time to attach. Check current rights
+        // here too, including on reports retained during controller setup.
+        let Some(rights) = allowed().filter(|_| !self.s.stopping()) else {
+            return false;
+        };
         p.inputs.retain(|event| {
             let permission = required_permission(event);
             rights & permission == permission
                 && self.s.launch.client.allows(permission)
                 && self.h.device_guests.admits(self.s, permission)
         });
-        if self.s.stopping() {
-            self.release();
-            return;
-        }
         dispatch::apply_input(self.h, p, self.s, self.menus, self.switches, received);
         if let Some(i) = &mut p.injector {
             let _ = if super::haptics::game_suspended(self.h, self.s) {
@@ -237,6 +245,7 @@ impl InputDesk<'_> {
                 i.flush_virtual_left_release().and_then(|()| i.due())
             };
         }
+        true
     }
 }
 

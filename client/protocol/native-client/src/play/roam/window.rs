@@ -213,7 +213,8 @@ impl Controller for Path {
 
 #[tokio::test]
 async fn roaming_files_only_register_on_an_unpunched_path() {
-    let route = Route::default();
+    use nightjar_engine::http::identity::tests::{fixture, fixture_host};
+    let route = Arc::new(Route::default());
     let new = || {
         Arc::new(
             rubylight_native::endpoint(
@@ -233,12 +234,51 @@ async fn roaming_files_only_register_on_an_unpunched_path() {
     let separate = new();
     assert!(route.files(&separate));
     let before = separate.local_addr().unwrap();
-    route.move_files(before, StreamLocation::Local);
-    assert_ne!(before.port(), separate.local_addr().unwrap().port());
     let other = SocketAddr::from(([127, 0, 0, 2], 0));
-    route.move_files(other, StreamLocation::Local);
-    assert_eq!(separate.local_addr().unwrap().ip(), other.ip());
-    route.set_punched(true);
+    let (server, _pc) = crate::tests::pair();
+    let mut config = rubylight_native::client_config(
+        crate::identity(&fixture()),
+        Some(fixture_host().certificate_der()),
+        false,
+    )
+    .unwrap();
+    config.transport_config(route.transport(true));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let connecting = separate
+            .connect_with(config, server.local_addr().unwrap(), "127.0.0.1")
+            .unwrap();
+        let (client, host) = tokio::join!(connecting, async {
+            server.accept().await.unwrap().await.unwrap()
+        });
+        let client = client.unwrap();
+        let (mut send, _response) = client.open_bi().await.unwrap();
+        send.write_all(&[1]).await.unwrap();
+        let (_reply, mut recv) = host.accept_bi().await.unwrap();
+        let mut byte = [0];
+        recv.read_exact(&mut byte).await.unwrap();
+        assert_eq!(byte, [1]);
+        // Both migrations continue on one QUIC stream, at the same offset.
+        for (marker, target) in [(2, before), (3, other)] {
+            let previous = separate.local_addr().unwrap();
+            route.start(false);
+            route.move_files(target, StreamLocation::Local);
+            route.finish();
+            let local = separate.local_addr().unwrap();
+            assert_ne!(previous, local);
+            assert_eq!(local.ip(), target.ip());
+            send.write_all(&[marker]).await.unwrap();
+            recv.read_exact(&mut byte).await.unwrap();
+            assert_eq!(byte, [marker]);
+            assert_eq!(host.remote_address(), local);
+        }
+        route.set_punched(true);
+        assert!(matches!(
+            client.closed().await,
+            rubylight_native::quinn::ConnectionError::LocallyClosed
+        ));
+    })
+    .await
+    .unwrap();
     assert!(route.files.lock().unwrap().endpoint.upgrade().is_none());
     let next = new();
     assert!(!route.files(&next));

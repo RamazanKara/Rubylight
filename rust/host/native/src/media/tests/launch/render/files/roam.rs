@@ -306,25 +306,26 @@ async fn outage(seconds: u64, locked: bool) {
     let old = play.answer().attachment;
     let media = run.host.service.pipeline.clone().unwrap();
     let mut poll = media.recorded_input(&fixture.host);
-    let (driver, send) = run.controls(locked);
+    let (driver, send) = run.controls(true);
+    let held_reports = || {
+        run.recorder
+            .forwarded_inputs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    rubylight_wire::input::Input::Controller { buttons: 1, .. }
+                )
+            })
+            .count()
+    };
     send.send(true).unwrap();
     driver.waker().unpark();
     until("down before cut", WAIT, || {
         poll();
-        run.edges() == [true]
-            && (!locked
-                || run
-                    .recorder
-                    .forwarded_inputs
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .any(|e| {
-                        matches!(
-                            e,
-                            rubylight_wire::input::Input::Controller { buttons: 1, .. }
-                        )
-                    }))
+        run.edges() == [true] && held_reports() > 0
     })
     .await;
     let releases = || run.recorder.input_releases.load(Ordering::Acquire);
@@ -341,6 +342,7 @@ async fn outage(seconds: u64, locked: bool) {
         releases() > before,
         "the host must release held keys on silence"
     );
+    let reports = if locked { 0 } else { held_reports() };
     if locked {
         // The old workers have gone. The new input worker starts on
         // the sign-in desktop, with the original key still down.
@@ -369,17 +371,19 @@ async fn outage(seconds: u64, locked: bool) {
         tokio::time::sleep(Duration::from_millis(4)).await;
     }
     let edges = run.edges();
+    let restored = held_reports().saturating_sub(reports);
     eprintln!(
-        "outage {seconds}s input={edges:?}, host release calls={}",
+        "outage {seconds}s input={edges:?}, restored pad reports={restored}, host release calls={}",
         releases() - before
     );
     if locked {
         assert_ne!(returned.id, old.id);
         assert!(
             run.recorder.forwarded_inputs.lock().unwrap().is_empty(),
-            "pre-lock input reached the sign-in desktop: {edges:?}"
+            "pre-lock input reached the sign-in desktop"
         );
     } else {
+        assert!(restored > 0, "reassert the held pad on an unlocked desktop");
         assert_eq!(
             edges,
             [true, true, false],

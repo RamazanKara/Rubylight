@@ -265,7 +265,6 @@ impl DeviceProtocol for Native<'_> {
                     Reason::Unavailable,
                     "Rubylight is installing an update. Reconnect shortly.",
                 ),
-                Action::NothingRunning => fail(Reason::Conflict, "No application is running"),
                 Action::RemoteSessionActive => fail(
                     Reason::Conflict,
                     "This device already has a Remote Input or Remote Monitor session. End it first, then try again.",

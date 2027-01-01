@@ -65,6 +65,7 @@ impl Hub {
         device: &Device,
         hello: ClientHello,
         reply: &mut HostHello,
+        events: tokio::sync::mpsc::Sender<crate::device::Event>,
     ) -> Result<Option<Guard>> {
         use butterpollo_stream::device_access::VIEW;
         if reply.permissions & VIEW == 0
@@ -100,7 +101,7 @@ impl Hub {
             certificate: leaf.as_ref().to_vec(),
             device: device.current(|c| c.uuid.clone()).context("lost pairing")?,
             hello,
-            events: Default::default(),
+            events,
             active: Default::default(),
             closed: Default::default(),
             output: send::Output::new(self.socket.clone(), peer, sealer),
@@ -236,7 +237,7 @@ pub(crate) struct Link {
     certificate: Vec<u8>,
     device: String,
     pub hello: ClientHello,
-    pub events: std::sync::OnceLock<tokio::sync::mpsc::Sender<crate::device::Event>>,
+    events: tokio::sync::mpsc::Sender<crate::device::Event>,
     // None before the first launch. A dropped attachment cannot answer paths.
     active: Mutex<Option<Weak<Active>>>,
     closed: std::sync::atomic::AtomicBool,

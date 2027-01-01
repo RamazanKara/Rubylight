@@ -265,9 +265,8 @@ impl Link {
         self.current().ok_or_else(stale)
     }
     fn notify(&self, event: Urgent<'_>) {
-        let queued = self.events.get().is_some_and(|tx| {
-            crate::device::Event::new(event).is_ok_and(|record| tx.try_send(record).is_ok())
-        });
+        let queued = crate::device::Event::new(event)
+            .is_ok_and(|record| self.events.try_send(record).is_ok());
         if !queued {
             self.connection.close(close::LIMIT);
         }

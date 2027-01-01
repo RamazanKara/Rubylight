@@ -320,7 +320,7 @@ impl Small {
 #[derive(Default)]
 pub(super) struct Sounds {
     small: Small,
-    previous: Small,
+    previous: Vec<u8>,
     last: Option<(Track, u8)>,
     origin: u32,
     position: u32,
@@ -339,7 +339,7 @@ impl Sounds {
         const BYTES: usize = MTU - dg::MIN_DATAGRAM - 12;
         if self.last != Some((track, format)) {
             self.last = Some((track, format));
-            self.previous.0.clear();
+            self.previous.clear();
             self.origin = position;
         }
         let position = position.wrapping_sub(self.origin);
@@ -357,14 +357,14 @@ impl Sounds {
                 copies: [None; 2],
             };
             if pieces == 1
-                && !self.previous.0.is_empty()
+                && !self.previous.is_empty()
                 && let Ok(back) = u16::try_from(position.wrapping_sub(self.position))
                 && back != 0
                 && out.repeat_sound()
             {
                 part.copies[0] = Some(dg::SoundCopy {
                     back,
-                    packet: &self.previous.0,
+                    packet: &self.previous,
                 });
                 if part.encoded_len(kind::SOUND) + dg::MIN_DATAGRAM > MTU {
                     part.copies[0] = None;
@@ -373,9 +373,9 @@ impl Sounds {
             ensure!(part.encode_into(kind::SOUND, &mut self.small.0));
             self.small.send(out, Class::Sound, track, 0)?;
         }
-        self.previous.0.clear();
+        self.previous.clear();
         if pieces == 1 {
-            self.previous.0.extend_from_slice(data);
+            self.previous.extend_from_slice(data);
             self.position = position;
         }
         Ok(())

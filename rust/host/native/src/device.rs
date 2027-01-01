@@ -19,6 +19,7 @@ use rubylight_native::{
 };
 use serde_json::json;
 use std::{net::SocketAddr, sync::Arc, time::Duration};
+use tokio::sync::mpsc;
 use tokio::time::{Instant, interval, timeout, timeout_at};
 
 const UNKNOWN_TIME: Duration = Duration::from_secs(15);
@@ -75,7 +76,10 @@ impl Device {
         }
     }
 
-    async fn hello(&self) -> Result<(Stream, Option<crate::media::Guard>)> {
+    async fn hello(
+        &self,
+        events: mpsc::Sender<Event>,
+    ) -> Result<(Stream, Option<crate::media::Guard>)> {
         let mut urgent = self.connection.accept().await?;
         ensure!(urgent.kind() == stream::URGENT);
         let mut bytes = vec![];
@@ -97,7 +101,7 @@ impl Device {
             reply.permissions = self.current(|c| c.perm).unwrap_or_default();
             self.connection.paired();
             if let Some(hub) = &self.service.hub {
-                media = hub.admit(self, hello, &mut reply)?;
+                media = hub.admit(self, hello, &mut reply, events)?;
             }
         }
         bytes.clear();
@@ -112,14 +116,13 @@ impl Device {
                 .is_ok_and(|client| client.perm & butterpollo_stream::device_access::VIEW != 0)
     }
 
-    async fn control(&self, urgent: Stream) -> Result<()> {
+    async fn control(
+        &self,
+        urgent: Stream,
+        tx: mpsc::Sender<Event>,
+        mut rx: mpsc::Receiver<Event>,
+    ) -> Result<()> {
         let (mut reader, mut writer) = urgent.split_urgent()?;
-        // At most 16 urgent records (1 KiB each), for 3 s. A stalled reader loses
-        // this connection rather than parking a media worker.
-        let (tx, mut rx) = tokio::sync::mpsc::channel::<Event>(16);
-        if let Some(link) = &self.link {
-            let _ = link.events.set(tx.clone());
-        }
         let read = async {
             let mut bytes = vec![];
             loop {
@@ -176,14 +179,17 @@ impl Device {
         };
         let mut exit = self.id.is_none().then(|| limits.unknown(ip));
         let expires = Instant::now() + UNKNOWN_TIME;
+        // Ready before admission publishes the link. At most 16 urgent
+        // records (1 KiB each) for 3 s, without parking a media worker.
+        let (tx, rx) = mpsc::channel(16);
         let (urgent, media) = tokio::select! {
-            hello=timeout(Duration::from_secs(10),self.hello())=>hello??,
+            hello=timeout(Duration::from_secs(10),self.hello(tx.clone()))=>hello??,
             _=evicted(&mut exit)=>return Ok(()),
         };
         let mut caller = self.clone();
         caller.link = media.as_ref().map(|guard| guard.link.clone());
         tokio::select! {
-            result=caller.control(urgent)=>result,
+            result=caller.control(urgent, tx, rx)=>result,
             result=caller.requests(exit,expires)=>result,
         }
     }

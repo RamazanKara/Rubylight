@@ -44,6 +44,28 @@ fn native_stream_launch_plan_return_and_refusal() {
 }
 
 #[test]
+fn native_stream_warning_count_and_utf8_bytes_are_bounded() {
+    let warning = Warning {
+        code: "x".repeat(64),
+        message: "é".repeat(256),
+    };
+    let mut answer = Answer {
+        warnings: vec![warning.clone(); 16],
+        ..Default::default()
+    };
+    let read = |a: &Answer| serde_json::from_slice::<Answer>(&serde_json::to_vec(a).unwrap());
+    assert_eq!(read(&answer).unwrap(), answer);
+    answer.warnings.push(warning);
+    assert!(read(&answer).is_err());
+    answer.warnings.truncate(1);
+    answer.warnings[0].code.push('x');
+    assert!(read(&answer).is_err());
+    answer.warnings[0].code.pop();
+    answer.warnings[0].message.push('x');
+    assert!(read(&answer).is_err());
+}
+
+#[test]
 fn native_stream_list_limits_and_unknown_source() {
     let mut plan = Plan {
         pictures: vec![Picture::default(); 8],

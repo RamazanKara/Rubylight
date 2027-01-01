@@ -127,6 +127,7 @@ pub const MAX_JSON: u32 = 256 << 10;
 pub const fn json_limit(method: u16) -> u32 {
     match method {
         method::ROUTE => super::route::MAX_JSON,
+        method::LAUNCH | method::RESUME | method::PLAN | method::END => 16 << 10,
         _ => MAX_JSON,
     }
 }
@@ -265,7 +266,10 @@ mod tests {
     #[test]
     fn json_is_bounded_by_method() {
         for (method, limit) in [
-            (method::LAUNCH, 256 << 10),
+            (method::LAUNCH, 16 << 10),
+            (method::RESUME, 16 << 10),
+            (method::PLAN, 16 << 10),
+            (method::END, 16 << 10),
             (method::ROUTE, 8 << 10),
             (u16::MAX, 256 << 10),
         ] {

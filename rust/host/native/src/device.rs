@@ -304,11 +304,6 @@ impl Device {
                     )
                 },
                 |kind, json| {
-                    if crate::launch::handles(kind)
-                        && json.len() > rubylight_native_api::stream::MAX_REQUEST
-                    {
-                        return Err(close::LIMIT);
-                    }
                     if kind != method::ROUTE {
                         return Ok(0);
                     }

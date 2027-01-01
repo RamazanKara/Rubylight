@@ -108,7 +108,7 @@ impl Hub {
                 clock_at: None,
             }),
         });
-        link.output.bind_window(&device.connection)?;
+        link.output.bind(&link)?;
         let mut routes = self.routes.lock().unwrap();
         ensure!(
             !routes.peers.contains_key(&peer) && ids.iter().all(|id| !routes.ids.contains_key(id))
@@ -235,7 +235,8 @@ pub(crate) struct Link {
     device: String,
     pub hello: ClientHello,
     pub events: std::sync::OnceLock<tokio::sync::mpsc::Sender<crate::device::Event>>,
-    active: Mutex<Weak<Active>>,
+    // None before the first launch. A dropped attachment cannot answer paths.
+    active: Mutex<Option<Weak<Active>>>,
     closed: std::sync::atomic::AtomicBool,
     output: send::Output,
     input: Mutex<Input>,
@@ -264,6 +265,9 @@ impl Link {
         let Ok(opened) = input.opener.open(packet) else {
             return;
         };
+        if !self.may_send() {
+            return;
+        }
         let Some((head, part)) = Part::decode(opened.part, Side::Client) else {
             return;
         };
@@ -304,8 +308,7 @@ impl Link {
             }
             Part::Feedback(report) => {
                 drop(input);
-                if self.viewer()
-                    && self.output.feedback(&report, self.connection.rtt())
+                if self.output.feedback(&report, self.connection.rtt())
                     && let Some(active) = self.current()
                 {
                     active.feedback(self, &report);

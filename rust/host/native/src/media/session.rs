@@ -186,6 +186,7 @@ impl Book {
             .map_err(|_| stale())?;
         if let Some(old) = state.link.upgrade() {
             // The old connection may not have noticed the loss yet.
+            old.closed.store(true, Ordering::Release);
             old.connection.close(close::DONE);
         }
         state.answer = answer.clone();
@@ -205,7 +206,6 @@ impl Link {
         !self.closed.load(Ordering::Acquire) && self.connection.close_reason().is_none()
     }
     fn attach(&self, active: &Arc<Active>, answer: &Answer, buffer: u32) -> Result<()> {
-        let mut current = self.active.lock().unwrap();
         ensure!(self.live());
         if let Some(p) = answer.plan.pictures.first() {
             self.output.configure(
@@ -220,11 +220,25 @@ impl Link {
             self.output
                 .configure(1_000, buffer, Duration::from_millis(10));
         }
-        *current = Arc::downgrade(active);
+        // Never hold this lock while configuring the output: each send turn
+        // checks the current session before sealing a batch.
+        *self.active.lock().unwrap() = Some(Arc::downgrade(active));
         Ok(())
     }
     pub(crate) fn current(&self) -> Option<Arc<Active>> {
-        self.active.lock().unwrap().upgrade()
+        self.active.lock().unwrap().as_ref()?.upgrade()
+    }
+    // Called with the send turn held. Do not lock QUIC or the stream state:
+    // both can themselves be waiting for a turn.
+    pub(super) fn may_send(&self) -> bool {
+        !self.closed.load(Ordering::Acquire)
+            && self.viewer()
+            && self.active.lock().unwrap().as_ref().is_none_or(|active| {
+                active
+                    .upgrade()
+                    .and_then(|a| a.session())
+                    .is_some_and(|s| !s.stopping())
+            })
     }
     pub fn require(&self) -> Result<Arc<Active>, Failure> {
         self.current().ok_or_else(stale)
@@ -436,6 +450,9 @@ impl Active {
         Ok(answer.clone())
     }
     pub(super) fn feedback(&self, link: &Link, report: &Feedback) {
+        let Some(session) = self.session().filter(|s| !s.stopping()) else {
+            return;
+        };
         let state = self.state.lock().unwrap();
         if !state.on(link) || state.parked() {
             return;
@@ -452,9 +469,7 @@ impl Active {
             return;
         };
         if status.need != Need::Nothing {
-            if let Some(session) = self.session() {
-                session.request_client_keyframe();
-            }
+            session.request_client_keyframe();
         } else if !report.missing.is_empty()
             && let Ok(mut video) = self.video.try_lock()
         {
@@ -463,7 +478,9 @@ impl Active {
             video
                 .packets
                 .resend(&link.output, track, &report.missing, || {
-                    self.state.lock().unwrap().sending(link, track)
+                    !session.stopping()
+                        && link.live()
+                        && self.state.lock().unwrap().sending(link, track)
                 });
         }
     }

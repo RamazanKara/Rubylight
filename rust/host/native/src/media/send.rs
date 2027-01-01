@@ -80,7 +80,10 @@ struct Pictures {
 }
 
 struct Order {
+    #[cfg(test)]
+    batches: [usize; 2],
     winner: Option<Class>,
+    link: Option<std::sync::Weak<super::Link>>,
     budget: Budget,
     pictures: Option<Pictures>,
     reports: Reports,
@@ -126,7 +129,10 @@ impl Output {
             start: Instant::now(),
             sealer,
             order: Mutex::new(Order {
+                #[cfg(test)]
+                batches: [0; 2],
                 winner: None,
+                link: None,
                 budget: Budget::default(),
                 pictures: None,
                 reports: Reports::default(),
@@ -140,10 +146,12 @@ impl Output {
         }
     }
 
-    pub fn bind_window(&self, connection: &rubylight_native::Connection) -> Result<()> {
-        let window = super::window::Window::of(connection)
+    pub fn bind(&self, link: &Arc<super::Link>) -> Result<()> {
+        let window = super::window::Window::of(&link.connection)
             .ok_or_else(|| anyhow::anyhow!("missing Play controller"))?;
-        self.order.lock().unwrap().window = Some(window);
+        let mut order = self.order.lock().unwrap();
+        order.link = Some(Arc::downgrade(link));
+        order.window = Some(window);
         Ok(())
     }
 
@@ -368,6 +376,11 @@ impl Output {
         video: bool,
     ) -> Result<()> {
         ensure!(!order.stopped);
+        // Check after winning the turn. Even producers already waiting here
+        // must not send a second batch on either socket after a stop.
+        if let Some(link) = &order.link {
+            ensure!(link.upgrade().is_some_and(|link| link.may_send()));
+        }
         let stride = bytes.len().min(MTU);
         let count = (bytes.len() / stride) as u16;
         let mut batch = match &order.pictures {
@@ -392,12 +405,20 @@ impl Output {
                 .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
         }
         self.socket.send(destination, bytes, stride)?;
+        #[cfg(test)]
+        {
+            order.batches[usize::from(destination != self.peer)] += 1;
+        }
         Ok(())
     }
 }
 
 #[cfg(test)]
 impl Output {
+    pub(super) fn batches(&self) -> [usize; 2] {
+        self.order.lock().unwrap().batches
+    }
+
     pub(super) fn model_path(&self, standing: bool) {
         let path = rubylight_wire::native_budget::Path {
             measured_bps: 80_000_000,

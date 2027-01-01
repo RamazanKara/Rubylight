@@ -81,6 +81,9 @@ impl Peer {
             )
             .unwrap(),
         );
+        Self::on(endpoint, address, offers).await
+    }
+    async fn on(endpoint: Endpoint, address: SocketAddr, offers: ClientHello) -> Self {
         let conn = Connection::new(
             endpoint
                 .connect(address, "localhost")
@@ -321,6 +324,15 @@ async fn native_stream_launch_plan_pause_return_and_takeover() {
     })
     .await;
     assert!(!session.stopping());
+    let other = Peer::on(crate::tests::second_device(&f), address, hello()).await;
+    let refused = other.call(method::RESUME, 12, answer.attachment).await;
+    assert_eq!(
+        serde_json::from_slice::<Refusal>(&refused.json)
+            .unwrap()
+            .reason,
+        Reason::Stale
+    );
+    other.conn.close(stream::close::DONE);
     let mut next = Peer::new(&f, address).await;
     let invalid = Attachment {
         id: 0,

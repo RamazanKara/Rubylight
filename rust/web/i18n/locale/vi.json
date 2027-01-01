@@ -5773,6 +5773,7 @@
 "This installation cannot start before sign-in": "Bản cài đặt này không thể khởi động trước khi đăng nhập",
 "This invite link does not work: it expired, the host withdrew it, or it was copied incompletely. Ask the host for a new one.": "Liên kết mời này không dùng được: liên kết đã hết hạn, bị chủ phiên thu hồi hoặc được sao chép không đầy đủ. Hãy xin chủ phiên liên kết mới.",
 "This invite link is incomplete": "Liên kết mời này không đầy đủ",
+"This is a limit. Windows may supply fewer pictures even when the desktop is moving. A still desktop sends very few.": "Đây là giới hạn tối đa. Windows có thể cung cấp ít khung hình hơn ngay cả khi màn hình nền có chuyển động. Khi hình ảnh đứng yên, rất ít khung hình được gửi.",
 "This is already active on this stream.": "Mục này đã bật trong stream này.",
 "This is the whole report. Names, addresses and serial numbers are left out as far as Rubylight recognizes them, so read it before you share it.": "Đây là toàn bộ báo cáo. Tên, địa chỉ và số sê-ri đã được bỏ trong phạm vi Rubylight nhận ra, vì vậy hãy đọc trước khi chia sẻ.",
 "This key has its own setting. Search for it above.": "Khóa này có cài đặt riêng. Hãy tìm ở trên.",
@@ -7209,5 +7210,6 @@
 "“{ltrFrames}” is not a choice. Choose one.": "“{ltrFrames}” không phải là một lựa chọn. Hãy chọn một mục.",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "“{streamPreset}” không phải là một cấu hình stream sẵn nên PC bỏ qua. Hãy chọn một mục.",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "“{text}” không phải là giờ trong ngày. Hãy nhập theo dạng HH:MM, đồng hồ 24 giờ, ví dụ 03:00.",
-"−100 to 100 (0 is neutral).": "−100 đến 100 (0 là trung tính)."
+"−100 to 100 (0 is neutral).": "−100 đến 100 (0 là trung tính).",
+"≤ {fps} fps": "≤ {fps} FPS"
 }

@@ -5773,6 +5773,7 @@
 "This installation cannot start before sign-in": "Bu kurulum oturum açmadan önce başlayamaz",
 "This invite link does not work: it expired, the host withdrew it, or it was copied incompletely. Ask the host for a new one.": "Bu davet bağlantısı çalışmıyor: süresi doldu, ev sahibi geri çekti veya eksik kopyalandı. Ev sahibinden yeni bir bağlantı isteyin.",
 "This invite link is incomplete": "Bu davet bağlantısı eksik",
+"This is a limit. Windows may supply fewer pictures even when the desktop is moving. A still desktop sends very few.": "Bu bir üst sınırdır. Masaüstünde hareket olsa bile Windows daha az kare sağlayabilir. Görüntü sabitse çok az kare gönderilir.",
 "This is already active on this stream.": "Bu, bu yayında zaten etkin.",
 "This is the whole report. Names, addresses and serial numbers are left out as far as Rubylight recognizes them, so read it before you share it.": "Raporun tamamı bu. Adlar, adresler ve seri numaraları Rubylight tanıyabildiği ölçüde çıkarılmıştır; bu yüzden paylaşmadan önce okuyun.",
 "This key has its own setting. Search for it above.": "Bu anahtarın kendi ayarı var. Yukarıdan arayın.",
@@ -7209,5 +7210,6 @@
 "“{ltrFrames}” is not a choice. Choose one.": "“{ltrFrames}” geçerli bir seçenek değil. Birini seçin.",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "“{streamPreset}” geçerli bir yayın hazır ayarı değil, bu yüzden ana bilgisayar onu yok sayıyor. Birini seçin.",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "“{text}” bir saat değil. 24 saat biçiminde SS:DD olarak girin; örneğin 03:00.",
-"−100 to 100 (0 is neutral).": "−100 ile 100 arası (0 nötr)."
+"−100 to 100 (0 is neutral).": "−100 ile 100 arası (0 nötr).",
+"≤ {fps} fps": "≤ {fps} fps"
 }

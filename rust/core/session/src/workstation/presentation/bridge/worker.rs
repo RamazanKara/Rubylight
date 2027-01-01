@@ -472,6 +472,7 @@ where
                             (
                                 Reply::Captured {
                                     age_ns: age.as_nanos() as u64,
+                                    windows_updates: self.source.windows_updates(),
                                 },
                                 None,
                             )

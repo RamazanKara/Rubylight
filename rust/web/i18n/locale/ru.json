@@ -5773,6 +5773,7 @@
 "This installation cannot start before sign-in": "Эта установка не может запускаться до входа в систему",
 "This invite link does not work: it expired, the host withdrew it, or it was copied incompletely. Ask the host for a new one.": "Эта ссылка-приглашение не работает: она истекла, отозвана или скопирована не полностью. Попросите новую.",
 "This invite link is incomplete": "Ссылка-приглашение неполная",
+"This is a limit. Windows may supply fewer pictures even when the desktop is moving. A still desktop sends very few.": "Это верхний предел. Windows может передавать меньше кадров даже при движении на рабочем столе. Если изображение не меняется, кадры почти не отправляются.",
 "This is already active on this stream.": "Это уже действует в этой трансляции.",
 "This is the whole report. Names, addresses and serial numbers are left out as far as Rubylight recognizes them, so read it before you share it.": "Это весь отчёт. Имена, адреса и серийные номера убраны, насколько Rubylight их распознаёт, поэтому прочитайте отчёт, прежде чем им делиться.",
 "This key has its own setting. Search for it above.": "У этого ключа есть своя настройка. Найдите её поиском выше.",
@@ -7209,5 +7210,6 @@
 "“{ltrFrames}” is not a choice. Choose one.": "Варианта «{ltrFrames}» нет. Выберите другой.",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "Пресета трансляции «{streamPreset}» нет, поэтому хост его не учитывает. Выберите другой.",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "«{text}» — не время суток. Введите его как ЧЧ:ММ в 24-часовом формате, например 03:00.",
-"−100 to 100 (0 is neutral).": "От −100 до 100 (0 — без изменений)."
+"−100 to 100 (0 is neutral).": "От −100 до 100 (0 — без изменений).",
+"≤ {fps} fps": "≤ {fps} FPS"
 }

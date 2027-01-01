@@ -5773,6 +5773,7 @@
 "This installation cannot start before sign-in": "此安装无法在登录前启动",
 "This invite link does not work: it expired, the host withdrew it, or it was copied incompletely. Ask the host for a new one.": "此邀请链接无效：它已过期、已被主机撤回，或复制不完整。请向主机索取新的链接。",
 "This invite link is incomplete": "此邀请链接不完整",
+"This is a limit. Windows may supply fewer pictures even when the desktop is moving. A still desktop sends very few.": "这是上限。即使桌面画面在动，Windows 提供的帧数也可能更少。画面静止时几乎不发送帧。",
 "This is already active on this stream.": "此项已在此串流中启用。",
 "This is the whole report. Names, addresses and serial numbers are left out as far as Rubylight recognizes them, so read it before you share it.": "这是完整的报告。Rubylight 能识别的名称、地址和序列号均已去除，因此请先阅读再分享。",
 "This key has its own setting. Search for it above.": "此键有自己的设置。请在上方搜索。",
@@ -7209,5 +7210,6 @@
 "“{ltrFrames}” is not a choice. Choose one.": "“{ltrFrames}”不是可用选项。请选择一个。",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "“{streamPreset}”不是串流预设，因此主机会忽略它。请选择一个。",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "“{text}”不是有效的时间。请按 24 小时制输入 HH:MM，例如 03:00。",
-"−100 to 100 (0 is neutral).": "−100 至 100（0 为中性）。"
+"−100 to 100 (0 is neutral).": "−100 至 100（0 为中性）。",
+"≤ {fps} fps": "≤ {fps} 帧/秒"
 }

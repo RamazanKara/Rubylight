@@ -5773,6 +5773,7 @@
 "This installation cannot start before sign-in": "このインストールはサインイン前に起動できません",
 "This invite link does not work: it expired, the host withdrew it, or it was copied incompletely. Ask the host for a new one.": "この招待リンクは使えません。期限が切れたか、ホストが取り消したか、コピーが不完全です。ホストに新しいリンクを頼んでください。",
 "This invite link is incomplete": "この招待リンクは不完全です",
+"This is a limit. Windows may supply fewer pictures even when the desktop is moving. A still desktop sends very few.": "これは上限です。デスクトップに動きがあっても、Windows から届く画像はこれより少なくなることがあります。静止中はほとんど送信しません。",
 "This is already active on this stream.": "このストリームではすでに有効です。",
 "This is the whole report. Names, addresses and serial numbers are left out as far as Rubylight recognizes them, so read it before you share it.": "これがレポートの全文です。名前、アドレス、シリアル番号は Rubylight が認識できる範囲で省かれています。共有する前に必ず読んでください。",
 "This key has its own setting. Search for it above.": "このキーには専用の設定があります。上で検索してください。",
@@ -7209,5 +7210,6 @@
 "“{ltrFrames}” is not a choice. Choose one.": "「{ltrFrames}」は選択肢にありません。選び直してください。",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "「{streamPreset}」はストリームのプリセットではないため、ホストは無視します。選び直してください。",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "「{text}」は時刻ではありません。03:00 のように、24 時間表記の HH:MM で入力してください。",
-"−100 to 100 (0 is neutral).": "−100～100（0 で調整なし）。"
+"−100 to 100 (0 is neutral).": "−100～100（0 で調整なし）。",
+"≤ {fps} fps": "≤ {fps} FPS"
 }

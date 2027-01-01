@@ -2639,6 +2639,11 @@ fn serve_loop_inner<
                         }
                         return Err(error);
                     }
+                    if m.role == Role::Control
+                        && let Some(feed) = workers[i].feed_mut()
+                    {
+                        feed.controller_picture_sent();
+                    }
                     video_work = true;
                     next_feed = (i + 1) % len;
                 }

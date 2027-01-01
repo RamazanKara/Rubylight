@@ -965,6 +965,7 @@ fn host_end(next: NextPicture) -> (Remote<Sent>, impl Fn(u64, Reply)) {
         sequence: 0,
         pending: None,
         captured: None,
+        windows_updates: None,
         last_picture: None,
         next,
         input_checked: false,
@@ -996,8 +997,15 @@ fn the_host_hears_of_the_next_picture_also_across_its_own_request() {
     say(1, Reply::Arrived {});
     assert_eq!(remote.arrived().unwrap(), Some(true));
     assert_eq!(remote.arrived().unwrap(), Some(true), "until it looks");
-    say(2, Reply::Captured { age_ns: 0 });
+    say(
+        2,
+        Reply::Captured {
+            age_ns: 0,
+            windows_updates: Some(7),
+        },
+    );
     assert!(remote.acquire().unwrap().is_some());
+    assert_eq!(remote.windows_updates(), Some(7));
     // The worker sent its word before it saw the next request.
     say(2, Reply::Arrived {});
     say(3, Reply::Checked {});
@@ -1077,7 +1085,15 @@ fn host_remote_checked_operations_emit_no_extra_check_rpc_and_keep_explicit_rech
 
     let state = Arc::new(Mutex::new(ScriptState {
         replies: VecDeque::from([
-            encode(KEY, 1, Reply::Captured { age_ns: 0 }).unwrap(),
+            encode(
+                KEY,
+                1,
+                Reply::Captured {
+                    age_ns: 0,
+                    windows_updates: None,
+                },
+            )
+            .unwrap(),
             encode(KEY, 2, Reply::Pending { image: 1 }).unwrap(),
             encode(KEY, 3, Reply::Pending { image: 1 }).unwrap(),
             encode(KEY, 4, Reply::Checked {}).unwrap(),
@@ -1094,6 +1110,7 @@ fn host_remote_checked_operations_emit_no_extra_check_rpc_and_keep_explicit_rech
         sequence: 0,
         pending: None,
         captured: None,
+        windows_updates: None,
         last_picture: None,
         next: NextPicture::None,
         input_checked: false,
@@ -1568,6 +1585,7 @@ fn sounding() -> (Exchange<Answering>, Rc<RefCell<Sound>>) {
         sequence: 0,
         pending: None,
         captured: None,
+        windows_updates: None,
         last_picture: None,
         next: NextPicture::None,
         input_checked: false,
@@ -1671,6 +1689,7 @@ fn a_worker_that_sends_more_sound_than_fits_or_another_kind_is_refused() {
             sequence: 0,
             pending: None,
             captured: None,
+            windows_updates: None,
             last_picture: Some(7),
             next: NextPicture::None,
             input_checked: false,

@@ -1025,6 +1025,11 @@ impl WindowSource for WindowVideo {
             .map_err(failed(RefusalStep::FeedRefresh))
     }
 
+    #[cfg(windows)]
+    fn windows_updates(&self) -> Option<u64> {
+        self.capture.windows_updates()
+    }
+
     fn arrived(&mut self) -> Result<Option<bool>, ProviderError> {
         Ok(self.capture.arrived())
     }

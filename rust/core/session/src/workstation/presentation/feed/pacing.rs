@@ -386,6 +386,13 @@ impl<S: WindowSource> Feed<S> {
         sample: Sample,
         limit: u32,
     ) -> Result<Tick, CoordinatorError> {
+        // Read a cached worker count only once a minute, outside the coordinator lock.
+        if let (Some(rates), Some(pacing)) = (&mut self.rates, &self.pacing)
+            && rates.due(pacing.last_tick)
+        {
+            let updates = self.source.as_ref().and_then(WindowSource::windows_updates);
+            rates.report(pacing.last_tick, updates, pacing.target_fps());
+        }
         // Before the lock: the window's input may be using the same pipe.
         let arrived = match &mut self.source {
             Some(source) if self.pending.is_none() => {
@@ -405,6 +412,12 @@ impl<S: WindowSource> Feed<S> {
             // A synchronous control block can outlast the next deadline.
             // Observe the live clock after waiting for the coordinator.
             let now = clock();
+            if self.rates.is_none()
+                && host.presentation_target()
+                    == Some(crate::workstation::PresentationTarget::Desktop)
+            {
+                self.rates = Some(super::rates::Rates::new(now));
+            }
             pacing.record(now, sample)?;
             if !polling {
                 pacing.hear(arrived, wanted);

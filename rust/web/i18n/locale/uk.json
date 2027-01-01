@@ -5773,6 +5773,7 @@
 "This installation cannot start before sign-in": "Ця інсталяція не може запускатися до входу в систему",
 "This invite link does not work: it expired, the host withdrew it, or it was copied incompletely. Ask the host for a new one.": "Це посилання-запрошення не працює: його термін минув, хост його відкликав або його скопійовано не повністю. Попросіть у хоста нове.",
 "This invite link is incomplete": "Посилання-запрошення неповне",
+"This is a limit. Windows may supply fewer pictures even when the desktop is moving. A still desktop sends very few.": "Це верхня межа. Windows може передавати менше кадрів навіть під час руху на робочому столі. Якщо зображення нерухоме, кадри майже не надсилаються.",
 "This is already active on this stream.": "Це вже діє в цій трансляції.",
 "This is the whole report. Names, addresses and serial numbers are left out as far as Rubylight recognizes them, so read it before you share it.": "Це весь звіт. Імена, адреси й серійні номери прибрано, наскільки Rubylight їх розпізнає, тож прочитайте звіт, перш ніж ним ділитися.",
 "This key has its own setting. Search for it above.": "Цей ключ має власне налаштування. Знайдіть його пошуком вище.",
@@ -7209,5 +7210,6 @@
 "“{ltrFrames}” is not a choice. Choose one.": "Варіанта «{ltrFrames}» немає. Виберіть інший.",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "Пресета трансляції «{streamPreset}» немає, тому хост його ігнорує. Виберіть інший.",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "«{text}» — не час доби. Введіть його як ГГ:ХХ у 24-годинному форматі, наприклад 03:00.",
-"−100 to 100 (0 is neutral).": "Від −100 до 100 (0 — нейтрально)."
+"−100 to 100 (0 is neutral).": "Від −100 до 100 (0 — нейтрально).",
+"≤ {fps} fps": "≤ {fps} FPS"
 }

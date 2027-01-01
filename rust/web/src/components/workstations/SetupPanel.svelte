@@ -877,7 +877,7 @@
             <div class="option">
               <div class="option-copy">
                 <label for="{uid}-rate">Frame rate</label>
-                <p id="{uid}-rate-hint">The most pictures Work sends each second. A window that stands still sends hardly any. If this PC can’t keep up, Work sends fewer.</p>
+                <p id="{uid}-rate-hint">{linuxHost ? 'The most pictures Work sends each second. A window that stands still sends hardly any. If this PC can’t keep up, Work sends fewer.' : 'This is a limit. Windows may supply fewer pictures even when the desktop is moving. A still desktop sends very few.'}</p>
               </div>
               <div class="picture">
                 <Select
@@ -885,7 +885,7 @@
                   describedby="{uid}-rate-hint"
                   value={String(picture.fps)}
                   disabled={locked}
-                  options={WORK_RATES.map((fps) => ({ value: String(fps), label: `${fps} fps` }))}
+                  options={WORK_RATES.map((fps) => ({ value: String(fps), label: linuxHost ? `${fps} fps` : `≤ ${fps} fps` }))}
                   onchange={(next) => (draft = { ...draft, picture: { ...picture, fps: Number(next) } })}
                 />
               </div>

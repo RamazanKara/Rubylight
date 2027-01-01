@@ -5773,6 +5773,7 @@
 "This installation cannot start before sign-in": "Ta instalacja nie może uruchomić się przed zalogowaniem",
 "This invite link does not work: it expired, the host withdrew it, or it was copied incompletely. Ask the host for a new one.": "Ten link zaproszenia nie działa: wygasł, gospodarz go wycofał lub skopiowano go niecałego. Poproś gospodarza o nowy.",
 "This invite link is incomplete": "Ten link zaproszenia jest niepełny",
+"This is a limit. Windows may supply fewer pictures even when the desktop is moving. A still desktop sends very few.": "To górny limit. Windows może dostarczać mniej klatek nawet wtedy, gdy obraz się zmienia. Gdy pulpit jest nieruchomy, wysyła bardzo mało klatek.",
 "This is already active on this stream.": "To już działa w tym strumieniu.",
 "This is the whole report. Names, addresses and serial numbers are left out as far as Rubylight recognizes them, so read it before you share it.": "To jest cały raport. Nazwy, adresy i numery seryjne są pominięte, o ile Rubylight je rozpoznaje, więc przeczytaj go, zanim go udostępnisz.",
 "This key has its own setting. Search for it above.": "Ten klucz ma własne ustawienie. Wyszukaj je powyżej.",
@@ -7209,5 +7210,6 @@
 "“{ltrFrames}” is not a choice. Choose one.": "Nie ma opcji „{ltrFrames}”. Wybierz jedną z listy.",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "Nie ma szablonu strumienia „{streamPreset}”, więc komputer go pomija. Wybierz jeden z listy.",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "„{text}” nie jest godziną. Wpisz ją jako GG:MM w formacie 24-godzinnym, na przykład 03:00.",
-"−100 to 100 (0 is neutral).": "Od −100 do 100 (0 oznacza wartość neutralną)."
+"−100 to 100 (0 is neutral).": "Od −100 do 100 (0 oznacza wartość neutralną).",
+"≤ {fps} fps": "≤ {fps} FPS"
 }

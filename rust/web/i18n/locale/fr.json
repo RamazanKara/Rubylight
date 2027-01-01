@@ -5773,6 +5773,7 @@
 "This installation cannot start before sign-in": "Cette installation ne peut pas démarrer avant l’ouverture de session",
 "This invite link does not work: it expired, the host withdrew it, or it was copied incompletely. Ask the host for a new one.": "Ce lien d’invitation ne fonctionne pas : il a expiré, l’hôte l’a retiré ou il a été copié de façon incomplète. Demandez-en un nouveau à l’hôte.",
 "This invite link is incomplete": "Ce lien d’invitation est incomplet",
+"This is a limit. Windows may supply fewer pictures even when the desktop is moving. A still desktop sends very few.": "Il s’agit d’un plafond. Windows peut fournir moins d’images même si le bureau est animé. Un bureau immobile en envoie très peu.",
 "This is already active on this stream.": "C’est déjà actif sur ce stream.",
 "This is the whole report. Names, addresses and serial numbers are left out as far as Rubylight recognizes them, so read it before you share it.": "Voici le rapport complet. Les noms, adresses et numéros de série sont omis dans la mesure où Rubylight les reconnaît : lisez-le donc avant de le partager.",
 "This key has its own setting. Search for it above.": "Cette clé a son propre réglage. Recherchez-la ci-dessus.",
@@ -7209,5 +7210,6 @@
 "“{ltrFrames}” is not a choice. Choose one.": "« {ltrFrames} » n’est pas un choix valable. Choisissez-en un.",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "« {streamPreset} » n’est pas un préréglage de stream, l’hôte l’ignore donc. Choisissez-en un.",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "« {text} » n’est pas une heure. Saisissez-la sous la forme HH:MM sur 24 heures, par exemple 03:00.",
-"−100 to 100 (0 is neutral).": "De −100 à 100 (0 est neutre)."
+"−100 to 100 (0 is neutral).": "De −100 à 100 (0 est neutre).",
+"≤ {fps} fps": "≤ {fps} FPS"
 }

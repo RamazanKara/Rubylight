@@ -5773,6 +5773,7 @@
 "This installation cannot start before sign-in": "이 설치는 로그인 전에 시작할 수 없습니다",
 "This invite link does not work: it expired, the host withdrew it, or it was copied incompletely. Ask the host for a new one.": "이 초대 링크는 사용할 수 없습니다. 만료되었거나, 호스트가 취소했거나, 링크가 일부만 복사되었습니다. 호스트에게 새 링크를 요청하세요.",
 "This invite link is incomplete": "초대 링크가 완전하지 않습니다",
+"This is a limit. Windows may supply fewer pictures even when the desktop is moving. A still desktop sends very few.": "이 값은 상한입니다. 바탕 화면에 움직임이 있어도 Windows가 더 적은 프레임을 제공할 수 있습니다. 화면이 정지하면 프레임을 거의 보내지 않습니다.",
 "This is already active on this stream.": "이 스트림에서 이미 켜져 있습니다.",
 "This is the whole report. Names, addresses and serial numbers are left out as far as Rubylight recognizes them, so read it before you share it.": "보고서 전체입니다. 이름, 주소, 일련번호는 Rubylight가 알아볼 수 있는 만큼 빠져 있으니 공유하기 전에 읽어 보세요.",
 "This key has its own setting. Search for it above.": "이 키는 별도의 설정이 있습니다. 위에서 검색하세요.",
@@ -7209,5 +7210,6 @@
 "“{ltrFrames}” is not a choice. Choose one.": "“{ltrFrames}”은(는) 선택할 수 없는 값입니다. 하나를 선택하세요.",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "“{streamPreset}”은(는) 스트림 프리셋이 아니라서 호스트가 무시합니다. 하나를 선택하세요.",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "“{text}”은(는) 시각이 아닙니다. 24시간 형식의 HH:MM으로 입력하세요(예: 03:00).",
-"−100 to 100 (0 is neutral).": "−100~100(0은 변경 없음)."
+"−100 to 100 (0 is neutral).": "−100~100(0은 변경 없음).",
+"≤ {fps} fps": "≤ {fps} FPS"
 }

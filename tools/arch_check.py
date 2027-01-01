@@ -43,6 +43,8 @@ GENERATED = re.compile(r'(^|/)shaders_spv\.h$')
 SKIP_WALK_DIRS = frozenset({'.git', 'target', 'node_modules', '.gradle', 'build', 'dist', '__pycache__', '.venv', 'venv'})
 CFG_UNIX_SCOPE = (
     'client/protocol/client/',
+    'client/protocol/engine/',
+    'client/protocol/gamestream/',
     'client/protocol/desktop/',
     'client/protocol/desktop-config/',
     'client/protocol/desktop-ui/',
@@ -1086,6 +1088,30 @@ def load_json(path, default):
     return json.loads(path.read_text(encoding='utf-8'))
 
 
+def nightjar_protocol_dependencies(root):
+    """Only Nightjar's public facade may bind the frozen GameStream implementation."""
+    protocol = root / 'client/protocol'
+    workspace = protocol / 'Cargo.toml'
+    inherited = {}
+    if workspace.is_file():
+        inherited = tomllib.loads(workspace.read_text(encoding='utf-8')).get('workspace', {}).get('dependencies', {})
+    for path in protocol.glob('*/Cargo.toml'):
+        if path.parent.name in ('client', 'vendor'):
+            continue
+        text = path.read_text(encoding='utf-8')
+        manifest = tomllib.loads(text)
+        for table in (manifest, *manifest.get('target', {}).values()):
+            for kind in ('dependencies', 'build-dependencies', 'dev-dependencies'):
+                for name, spec in table.get(kind, {}).items():
+                    if isinstance(spec, dict) and spec.get('workspace'):
+                        spec = inherited.get(name, {})
+                    package = spec.get('package', name) if isinstance(spec, dict) else name
+                    if package == 'nightjar-gamestream':
+                        line = next((i for i, row in enumerate(text.splitlines(), 1) if name in row), 1)
+                        yield (path.relative_to(root).as_posix(), line, 'nightjar-protocol-dependency',
+                               'Only nightjar-core may depend on nightjar-gamestream')
+
+
 def check_repo(root):
     """Run all architecture checks under root; return sorted list of (rel_path, line, rule_id, message)."""
     root = pathlib.Path(root)
@@ -1104,6 +1130,7 @@ def check_repo(root):
 
     sources = discover_files(root)
     violations = find_moonlight_crate_uses(root, sources)
+    violations += nightjar_protocol_dependencies(root)
     for rel in sources:
         text = (root / rel).read_text(encoding='utf-8', errors='replace')
 

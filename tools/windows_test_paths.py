@@ -2,7 +2,7 @@
 
 Windows Firewall remembers decisions by executable path. Cargo changes the names
 in deps when build inputs change. Ask nextest which binaries it built, copy only
-these three tests beside their originals and run the complete list. No rule
+these network tests beside their originals and run the complete list. No rule
 changes, shared installation or per-test wrapper process are needed. A new
 slot or profile may need a first decision. This applies to dev.py check and
 ordinary dev.py cargo nextest runs. Plain cargo test (including the fallback
@@ -15,6 +15,8 @@ from build_lock import wait_child
 
 NETWORK_TESTS = {
     'nightjar-core': 'nightjar_core',
+    'nightjar-engine': 'nightjar_engine',
+    'nightjar-gamestream': 'nightjar_gamestream',
     'nightjar-core::session_loopback': 'session_loopback',
     'rubylight-traverse': 'rubylight_traverse',
 }

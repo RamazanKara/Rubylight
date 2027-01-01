@@ -17,7 +17,7 @@ Frame Warp moves the camera with the newest input and needs the host to know the
 
 ## What everybody agrees on
 
-`client/protocol/client/src/frame_gen.rs` is the contract. It has the vector's direction and unit, the sizes, when a refresh is filled and how far (`phase`), the test pictures with their score, and the choice of the search.
+`client/protocol/engine/src/frame_gen.rs` is the contract. It has the vector's direction and unit, the sizes, when a refresh is filled and how far (`phase`), the test pictures with their score, and the choice of the search.
 
 - **Vectors:** two floats a block, pixels of the searched picture, right and down positive. What the newest picture shows at `p` was at `p - v` in the one before. A search with its own sign, unit (quarter pixels) or block size converts before it hands them over. It hands over nothing else: no search's own confidence is trusted, the check looks at the pictures.
 - **Self-test:** at the start of a stream each available search gets `test_pictures()` through the same path as real ones and is timed, luma and check included, at the size it would search at. The fastest right one of the kind the person chose is used (`choose`). A driver that lists an extension and answers nonsense falls out here, not on the screen. The log names every search with score, time and, if refused, the reason.

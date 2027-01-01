@@ -1,5 +1,7 @@
 //! Unit tests for session configuration, startup helpers, termination gating and stages.
 
+use std::{sync::{Mutex, atomic::AtomicBool}, time::Instant};
+use crate::video::Frame;
 use std::sync::atomic::AtomicUsize;
 
 use super::shared::first_outcome;
@@ -209,7 +211,7 @@ fn a_microphone_socket_that_does_not_open_is_warned_about() {
     let _sockets = [open(StreamLocation::Local), open(StreamLocation::Remote)];
     #[cfg(any(target_os = "linux", target_os = "android"))]
     assert_eq!(
-        _sockets.map(|s| priority::tests::read_option(&s, libc::IPPROTO_IP, libc::IP_TOS)),
+        _sockets.map(|s| priority::socket_tests::read_option(&s, libc::IPPROTO_IP, libc::IP_TOS)),
         [priority::AUDIO_TOS, 0],
         "marked at home only"
     );
@@ -530,7 +532,7 @@ fn a_sound_output_that_hangs_does_not_hold_up_the_end_of_the_stream() {
     let cleaned = Arc::new(AtomicBool::new(false));
     let cleanups = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let (heard, _) = heard();
-    let mut parts = super::shared::Parts::new(heard.clone(), false, false);
+    let mut parts = super::Parts::new(heard.clone(), false, false);
     parts.audio_renderer = Some(Box::new(Hanging {
         released,
         cleaned: cleaned.clone(),
@@ -581,7 +583,7 @@ fn a_sound_output_stuck_in_play_is_waited_for_unless_it_can_be_left_behind() {
         let (release, released) = std::sync::mpsc::channel();
         let cleaned = Arc::new(AtomicBool::new(false));
         let (heard, _) = heard();
-        let mut parts = super::shared::Parts::new(heard.clone(), false, false);
+        let mut parts = super::Parts::new(heard.clone(), false, false);
         let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let audio_shared = Arc::new(super::audio::AudioShared::default());
         parts.audio = Some(

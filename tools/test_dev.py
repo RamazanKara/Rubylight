@@ -126,12 +126,12 @@ class Plan(unittest.TestCase):
         self.assertIn('rubylight-interop', planned['host'].items)
 
     def test_leaf_client_crate_checks_only_itself_and_its_users(self):
-        # nightjar-android, nightjar-cli, nightjar-core, nightjar-desktop* and nightjar-webos take nightjar-policy by path, so they are checked too.
+        # All three client layers and the applications depend on policy.
         planned, _ = checks('client/protocol/policy/src/lib.rs')
         self.assertEqual(planned['client-protocol'].items, [
             'nightjar-android', 'nightjar-cli', 'nightjar-core', 'nightjar-desktop',
             'nightjar-desktop-config', 'nightjar-desktop-media', 'nightjar-desktop-ui', 'nightjar-desktop-usb',
-            'nightjar-policy', 'nightjar-webos',
+            'nightjar-engine', 'nightjar-gamestream', 'nightjar-policy', 'nightjar-webos',
         ])
         # Both the loopback probes and the Windows live viewer tests run
         # a Nightjar client with the same policy as the interop suite.
@@ -165,6 +165,15 @@ class Plan(unittest.TestCase):
         client = planned['client-protocol'].items
         self.assertIn('rubylight-protocol', client)
         self.assertIn('nightjar-desktop', client)
+
+    def test_nightjar_protocol_changes_reach_the_facade_and_apps(self):
+        for member in ('engine', 'gamestream'):
+            planned, _ = checks(f'client/protocol/{member}/src/lib.rs')
+            packages = planned['client-protocol'].items
+            for package in ('nightjar-gamestream', 'nightjar-core', 'nightjar-android', 'nightjar-desktop'):
+                self.assertIn(package, packages)
+            if (ROOT / 'tests/interop').exists():
+                self.assertIn('rubylight-interop', planned['host'].items)
 
     def test_interop_checks_run_on_client_protocol_changes(self):
         planned, _ = checks('client/protocol/client/src/lib.rs')
@@ -2061,12 +2070,12 @@ class LinuxTier0(unittest.TestCase):
                      'rust/windows/io/src/workstation.rs',
                      'rust/windows/io/src/workstation/desktop.rs',
                      'rust/windows/io/src/workstation/clipboard.rs',
-                     'client/protocol/client/src/work_audio.rs',
-                     'client/protocol/client/src/work_input.rs',
+                     'client/protocol/engine/src/work_audio.rs',
+                     'client/protocol/engine/src/work_input.rs',
                      'client/protocol/client/src/work_video.rs',
-                     'client/protocol/client/src/work_files.rs',
-                     'client/protocol/client/src/work_clipboard.rs',
-                     'client/protocol/client/src/work_connection.rs',
+                     'client/protocol/engine/src/work_files.rs',
+                     'client/protocol/engine/src/work_clipboard.rs',
+                     'client/protocol/engine/src/work_connection.rs',
                      'rust/core/session/src/workstation/connection.rs',
                      'rust/probes/src/workstation/round_trip/media_process/video/channels.rs',
                      'rust/probes/src/workstation/round_trip/media_process/video/channels/interleaved.rs',

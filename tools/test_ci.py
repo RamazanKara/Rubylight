@@ -722,6 +722,9 @@ chmod +x "$2"/configure"""
             darwin_line = next(l for l in step['run'].splitlines()
                                if 'cargo nextest run' in l and '-p nightjar-core' in l and '-p rubylight-traverse' in l)
             self.assertIn('--lib', shlex.split(darwin_line), wf_path)
+            for package in ('nightjar-engine', 'nightjar-gamestream'):
+                self.assertIn(f'-p {package}', darwin_line, wf_path)
+                self.assertIn(f'package({package})', darwin_line, wf_path)
 
     def test_ci_checkouts_skip_unused_submodules_and_use_blobless_change_detection(self):
         for wf_path in ('.github/workflows/nightjar-android.yml', 'client/.github/workflows/android.yml'):

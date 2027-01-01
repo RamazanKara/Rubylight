@@ -733,6 +733,36 @@ class TimingZip(Temporary):
         self.text = text.getvalue()
         return json.loads(out.read_text())
 
+    def test_only_lf_separates_rows_and_negative_rates_are_rejected(self):
+        import timing_zip
+        for separator in [b'\r', b'\x0b', b'\x0c', b'\x1c', b'\x1d', b'\x1e']:
+            with self.subTest(separator=separator), self.assertRaises(ValueError):
+                list(timing_zip.parse_csv('seconds.csv', b'segment,side,at_us\n' +
+                     separator.join(f'0,1,{n}'.encode() for n in range(243)) + b'\n'))
+        for rate in ('requested_rate_mhz', 'rate_mhz', 'refresh_mhz'):
+            self.files['seconds.csv'] = f'segment,side,at_us,{rate}\n0,0,0,60000\n0,0,100,-60000\n'
+            self.write()
+            with self.subTest(rate=rate), self.assertRaises(ValueError):
+                timing_zip.read(self.path, summarize)
+
+    def test_pre_start_values_preserve_render_and_require_encode_evidence(self):
+        self.files['host.csv'] = 'segment,picture,outcome,first_sent_us\n0,0,1,-1\n'
+        self.files['device.csv'] = ('segment,picture,outcome,render_us\n'
+                                    '0,0,1,\n0,1,1,-16000\n0,2,1,-6000\n')
+        report = self.read()
+        self.assertEqual(report['overlap'], 0)
+        self.assertEqual(report['segments'][0]['intervals']['render_us']['median_ms'], 10)
+
+    def test_missing_boundary_picture_preserves_evidence_in_the_overlap(self):
+        self.files['device.csv'] = ('segment,picture,outcome,missing\n'
+                                    '0,0,1,0\n0,1,2,2\n')
+        for partial in (4, 5):
+            self.manifest.update(quota=1, partial=partial)
+            self.assertEqual(self.read()['unassembled'], 1)
+            self.assertIn('Picture 1 was sent but never assembled', self.text)
+        self.manifest.update(device_lost=1)
+        self.assertEqual(self.read()['unassembled'], 0)
+
     def test_perfect_and_delayed_repaired(self):
         report = self.read()
         self.assertEqual(report['paired'], 3)

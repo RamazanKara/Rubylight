@@ -27,7 +27,7 @@ def unique(pairs):
 def parse_csv(name, data):
     if not data.endswith(b'\n') or data.count(b'\n') > MEMBERS[name][0] + 1:
         raise ValueError('truncated table or too many rows')
-    header, *lines = data.decode('ascii').splitlines()
+    header, *lines = data[:-1].decode('ascii').split('\n')
     fields = header.split(',')
     if len(set(fields)) != len(fields) or len(fields) > 128 or not re.fullmatch('[a-z0-9_,]+', header):
         raise ValueError('invalid column names')
@@ -43,7 +43,8 @@ def parse_csv(name, data):
                 or not 0 <= row.get('picture', 0) <= 0xffffffff or row.get('side', 0) not in (0, 1)
                 or not 1 <= row.get('outcome', 1) <= (3 if name == 'host.csv' else 5)
                 or any(not -1800000000 <= value <= 0xffffffff for value in row.values())
-                or any(row.get(k, 0) < 0 for k in ('rtt_us', 'age_us', 'uncertainty_us', 'missing', 'repaired'))):
+                or any(row.get(k, 0) < 0 for k in ('rtt_us', 'age_us', 'uncertainty_us', 'missing', 'repaired',
+                                                         'rate_mhz', 'refresh_mhz', 'requested_rate_mhz'))):
             raise ValueError('invalid timing value')
         yield row
 
@@ -101,7 +102,7 @@ def analyze(segment, hosts, devices, seconds, clocks, complete, summarize):
         skipped += int(h.get('outcome') == 2 or d.get('outcome') == 5)
         dropped += int(d.get('outcome') == 2)
         repaired += int(d.get('repaired', 0) > 0)
-        overlap += int('first_sent_us' in h and h.get('encoded_us', 0) > h['first_sent_us'])
+        overlap += int('first_sent_us' in h and 'encoded_us' in h and h['encoded_us'] > h['first_sent_us'])
         if sent and complete and d.get('outcome') == 2 and 'assembled_us' not in d and d.get('missing', 0):
             unassembled += 1
             losses.append(dict(picture=n, reason='was sent but never assembled', at_us=h['last_sent_us']))
@@ -131,7 +132,7 @@ def analyze(segment, hosts, devices, seconds, clocks, complete, summarize):
         if d.get('outcome') != 1:
             current.pop('render_us', None)
         if previous == n - 1:
-            if current.get('render_us', 0) < stamps.get('render_us', -1):
+            if 'render_us' in current and 'render_us' in stamps and current['render_us'] < stamps['render_us']:
                 current.pop('render_us', None)
             gaps = {k: v - stamps[k] for k, v in current.items() if k in stamps and v >= stamps[k]}
             for k, v in gaps.items():
@@ -142,7 +143,7 @@ def analyze(segment, hosts, devices, seconds, clocks, complete, summarize):
     shown = intervals.get('render_us', [])
     shown_median = statistics.median(shown) if shown else None
     observed = shown or intervals.get('last_sent_us') or intervals.get('assembled_us')
-    rates = [s['rate_mhz'] for s in seconds if s.get('rate_mhz')]
+    rates = [s['rate_mhz'] for s in seconds if s.get('rate_mhz', 0) > 0]
     period = statistics.median(observed) if observed else None
     if rates and not any(s.get('vrr') for s in seconds):
         period = 1e9 / statistics.median(rates)
@@ -180,7 +181,10 @@ def read(path, summarize):
                 raise ValueError('duplicate picture')
             else:
                 target[row['picture']] = row
-    complete = all(manifest.get(k) == 0 for k in ('host_lost', 'device_lost')) and not manifest.get('partial')
+    # A late join or an in-flight final picture limits the overlap. It does
+    # not invalidate an explicit loss record with a matching send inside it.
+    complete = (all(manifest.get(k) == 0 for k in ('host_lost', 'device_lost'))
+                and manifest.get('partial', 0) in (0, 4, 5))
     segments = [analyze(k, *v, complete, summarize) for k, v in sorted(grouped.items()) if v[0] or v[1]]
     totals = {k: sum(s[k] for s in segments) for k in ('paired', 'pictures', 'no_device_record', 'unassembled',
                                                         'dropped', 'skipped', 'repaired', 'overlap', 'abandoned')}

@@ -712,6 +712,11 @@ fn audio_codecs_and_layouts_not_offered_or_not_possible_are_refused() {
 
 #[test]
 fn fec_choice_reads_the_launch_parameter() {
+    assert_eq!(LaunchFec::parse(None), LaunchFec::Absent);
+    assert_eq!(
+        LaunchFec::parse(Some("host")),
+        LaunchFec::Chosen(FecChoice::Host)
+    );
     let fec_choice = |value| LaunchFec::parse(value).choice();
     assert_eq!(fec_choice(None).unwrap(), FecChoice::Host);
     assert_eq!(fec_choice(Some("host")).unwrap(), FecChoice::Host);

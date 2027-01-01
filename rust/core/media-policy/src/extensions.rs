@@ -761,23 +761,27 @@ impl Offered {
 
 /// A launch may request the host default, automatic FEC or a fixed percentage.
 /// Keep parse failures until the launch step that checks the choice.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LaunchFec(Option<FecChoice>);
-
-impl Default for LaunchFec {
-    fn default() -> Self {
-        Self(Some(FecChoice::Host))
-    }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LaunchFec {
+    #[default]
+    Absent,
+    Chosen(FecChoice),
+    Invalid,
 }
+
 impl LaunchFec {
     pub fn parse(value: Option<&str>) -> Self {
-        value.map_or_else(Self::default, |value| Self(FecChoice::parse(value)))
+        match value {
+            None => Self::Absent,
+            Some(value) => FecChoice::parse(value).map_or(Self::Invalid, Self::Chosen),
+        }
     }
 
     pub fn choice(self) -> Result<FecChoice> {
-        match self.0 {
-            Some(choice) => Ok(choice),
-            None => bail!("invalid {}", fec_report::LAUNCH_PARAMETER),
+        match self {
+            Self::Absent => Ok(FecChoice::Host),
+            Self::Chosen(choice) => Ok(choice),
+            Self::Invalid => bail!("invalid {}", fec_report::LAUNCH_PARAMETER),
         }
     }
 }

@@ -10,7 +10,7 @@ Nightjar, the client, has its own list in [client/CONTRIBUTORS.md](client/CONTRI
 
 The Mac host is the work of [Karan Misra](https://github.com/kidoman), from [pull request #397](https://github.com/RamazanKara/Rubylight/pull/397).
 
-Nightjar contributions in the joint release include work by [Schllek](https://github.com/Schllek), [eve-ai-dev](https://github.com/Heeervas), [Arshad](https://github.com/nisegami), [mightymietz](https://github.com/mightymietz), [Kamil Postrożny](https://github.com/KamilPostrozny) and [JustAnotherPU](https://github.com/JustAnotherPU).
+Nightjar contributions in the joint release include work by [Schllek](https://github.com/Schllek), [eve-ai-dev](https://github.com/Heeervas), [Arshad](https://github.com/nisegami), [mightymietz](https://github.com/mightymietz), [Kamil Postrożny](https://github.com/KamilPostrozny), [JustAnotherPU](https://github.com/JustAnotherPU) and [Skakrolik](https://github.com/Skakrolik).
 
 ## Testers and bug reporters
 

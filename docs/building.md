@@ -286,7 +286,8 @@ The Cargo slot count caps the Cargo stages at once: CPU threads per `-j 4`
 stage and memory above a 16 GB reserve per stage peak (7 GB of commit charge
 measured for a host stage on 2026-11-18), whichever is fewer (for example, 4 on
 a 16-thread / 64 GB desktop and 2 on a 16-thread / 32 GB laptop);
-`RUBYLIGHT_CARGO_SLOTS` overrides it. Cargo scales `-j` up to 16 as stages finish.
+`RUBYLIGHT_CARGO_SLOTS` overrides it. `RUBYLIGHT_FIRST_IN_LINE=1` puts a
+release's own check at the front of the line. Cargo scales `-j` up to 16 as stages finish.
 Set `RUBYLIGHT_CARGO_JOBS` to override it. Rust tests share the available CPU
 threads across active Cargo stages. Explicit `NEXTEST_TEST_THREADS` and
 `RUST_TEST_THREADS` settings take precedence.

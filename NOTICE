@@ -41,6 +41,34 @@ Nightjar's client/protocol/{gamestream/src/launch.rs,policy/src/http/capabilitie
 The HTTP launch code is based on Moonlight Android (Cameron Gutman and
 contributors, https://github.com/moonlight-stream/moonlight-android, GPL-3.0).
 
+2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
+formerly Butterpollo) and contributor Skakrolik (#596) added a GitHub-build-only
+Bluetooth HID rumble fallback for Android 12+ devices where Android offers no
+vibrator for a Bluetooth controller, in
+client/app/src/main/java/com/limelight/binding/input/haptics/{BluetoothHidRumbleCompanion,BluetoothHidRumbleReports,BluetoothRumbleTest}.java,
+client/app/src/main/java/com/limelight/binding/input/{PadRumbleRoute,BluetoothRumblePermission}.java,
+client/app/src/main/java/com/limelight/GameBluetoothRumbleQuestion.java and
+client/app/src/{github,store}/java/com/limelight/binding/input/haptics/BluetoothHidMethodLookup.java.
+The BluetoothHidHost proxy discovery and four-form sendData/setReport dispatch follow
+Moonlight V+ (https://github.com/qiin2333/moonlight-vplus,
+AndroidBluetoothHidHostTransport.kt, qiin2333 and contributors, GPL-3.0) and Starwire
+(https://github.com/SicarioGaming/Starwire, BluetoothHidHostLink.java and
+SendForm.java, SicarioGaming and contributors, GPL-3.0). Xbox Wireless Controller
+(045E:0B13), 8BitDo Ultimate 3 (2DC8:202F) and 8BitDo Ultimate 2.4G (2DC8:3012) output
+reports and their 20 ms pace are ported from pabragin/moonlight-tcl
+(https://github.com/pabragin/moonlight-tcl, commit 441c630, Copyright (C) 2026 Pavel
+Bragin, GPL-3.0; 8BitDo Ultimate 2.4G command by antoniskoutsouras). Additional Xbox
+Bluetooth product IDs (02E0, 02FD, 0B20, 0B05, 0B22) follow Linux
+drivers/hid/hid-microsoft.c and atar-axis/xpadneo (protocol facts only, no copied
+code). DualShock 4 (0x11) and DualSense (0x31) Bluetooth output report layouts and
+0xA2 CRC-32 follow Linux drivers/hid/hid-playstation.c and SDL
+src/joystick/hidapi/SDL_hidapi_ps{4,5}.c (zlib). Hidden BluetoothHidHost and
+InputDevice.getBluetoothAddress lookup in GitHub builds uses LSPosed
+AndroidHiddenApiBypass 6.2 (https://github.com/LSPosed/AndroidHiddenApiBypass,
+Copyright (C) 2021-2025 LSPosed, Apache-2.0, unchanged, omitted from Google Play
+store builds). Controllers for which Android already offers a vibrator keep Android's
+path unchanged (paced by InputRumbleThrottle on Android 14 TVs).
+
 2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
 Butterpollo) split Nightjar's client into three crates under client/protocol. The historical
 paths below refer to the same ports. Their licenses and acknowledgements apply in full.

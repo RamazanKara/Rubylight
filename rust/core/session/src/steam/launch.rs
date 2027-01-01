@@ -1,5 +1,8 @@
 //! Steam executable launch resolution, library app identification, and VAC checks.
-use super::{Vdf, appinfo_entries, installed, libraries, manifests, on_this_pc, same_path};
+use super::{
+    AppInfoError, ReadAppInfoError, Vdf, appinfo_shard, appinfo_shard_file_name, installed,
+    libraries, manifests, on_this_pc, parse_appinfo_entries, same_path,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -126,10 +129,7 @@ pub fn library_app(
         (Some(_), true) => {}
     }
     let wanted: BTreeSet<u32> = named.iter().map(|(appid, _)| *appid).collect();
-    let infos = cached_apps(&wanted, roots);
-    if let Some(appid) = wanted.iter().find(|appid| !infos.contains_key(appid)) {
-        return Err(not_cached(*appid));
-    }
+    let infos = cached_apps_checked(&wanted, roots)?;
     let candidates: Vec<(u32, &Vdf)> = named
         .iter()
         .map(|(appid, _)| (*appid, &infos[appid]))
@@ -313,56 +313,103 @@ fn library_folder_lexical(source: &Path) -> Option<(PathBuf, String, String)> {
 
 /// `appid`'s entry in the app cache of the first of `roots` that has one.
 fn cached_app(appid: u32, roots: &[PathBuf]) -> Result<Vdf, String> {
-    cached_apps(&BTreeSet::from([appid]), roots)
+    cached_apps_checked(&BTreeSet::from([appid]), roots)?
         .remove(&appid)
         .ok_or_else(|| not_cached(appid))
 }
 
-type AppEntriesStamp = (PathBuf, u64, std::time::SystemTime);
+type FileStamp = (u64, std::time::SystemTime);
 
-struct AppEntriesCache {
-    stamp: AppEntriesStamp,
+struct FileEntriesCache {
+    stamp: FileStamp,
     entries: BTreeMap<u32, Option<Vdf>>,
 }
 
-type AppCache = std::sync::Mutex<Option<AppEntriesCache>>;
-static APP_ENTRIES: AppCache = AppCache::new(None);
-const MAX_CACHED_APPINFO_ENTRIES: usize = 256;
+#[derive(Default)]
+struct MultiFileEntriesCache {
+    files: BTreeMap<PathBuf, FileEntriesCache>,
+}
 
-/// Reads `wanted` from the app cache at `path`, enforcing [`super::MAX_APPINFO_BYTES`],
-/// rejecting reparse points, and caching entries by `(path, len, mtime)` across
-/// repeated launch checks.
-pub(super) fn cached_apps_in_path(
-    path: &Path,
-    wanted: &BTreeSet<u32>,
-) -> Option<BTreeMap<u32, Vdf>> {
-    cached_apps_in_path_with(&APP_ENTRIES, path, wanted, || {})
+impl MultiFileEntriesCache {
+    fn total_entries(&self) -> usize {
+        self.files.values().map(|f| f.entries.len()).sum()
+    }
+
+    fn make_room_for_file(&mut self, path: &Path) {
+        if self.files.len() >= MAX_CACHED_APPINFO_FILES && !self.files.contains_key(path) {
+            self.files.clear();
+        }
+    }
+
+    fn make_room_for_entries(&mut self, path: &Path, additions: usize) {
+        if self.total_entries().saturating_add(additions) <= MAX_CACHED_APPINFO_ENTRIES {
+            return;
+        }
+        self.files.retain(|existing, _| existing == path);
+        if let Some(entry) = self.files.get_mut(path)
+            && entry.entries.len().saturating_add(additions) > MAX_CACHED_APPINFO_ENTRIES
+        {
+            entry.entries.clear();
+        }
+    }
+}
+
+type AppCache = std::sync::Mutex<MultiFileEntriesCache>;
+static APP_ENTRIES: AppCache = std::sync::Mutex::new(MultiFileEntriesCache {
+    files: BTreeMap::new(),
+});
+const MAX_CACHED_APPINFO_ENTRIES: usize = 256;
+const MAX_CACHED_APPINFO_FILES: usize = 256;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CacheFileError {
+    Missing,
+    Unreadable(&'static str),
+    Parse(AppInfoError),
+}
+
+impl CacheFileError {
+    fn from_read(error: ReadAppInfoError) -> Self {
+        match error {
+            ReadAppInfoError::Missing => Self::Missing,
+            ReadAppInfoError::ReparsePoint => Self::Unreadable("reparse point"),
+            ReadAppInfoError::NotAFile => Self::Unreadable("not a regular file"),
+            ReadAppInfoError::TooLarge => Self::Unreadable("exceeds size limit"),
+            ReadAppInfoError::Io => Self::Unreadable("read failed"),
+        }
+    }
 }
 
 #[inline(always)]
-fn cached_apps_in_path_with(
+fn read_cached_apps_in_path_with(
     entries: &AppCache,
     path: &Path,
     wanted: &BTreeSet<u32>,
     mut after_unlock: impl FnMut(),
-) -> Option<BTreeMap<u32, Vdf>> {
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    if super::shortcuts::is_reparse_point(&meta)
-        || !meta.is_file()
-        || meta.len() > super::MAX_APPINFO_BYTES
-    {
-        return None;
+) -> Result<BTreeMap<u32, Vdf>, CacheFileError> {
+    let meta = std::fs::symlink_metadata(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            CacheFileError::Missing
+        } else {
+            CacheFileError::Unreadable("metadata read failed")
+        }
+    })?;
+    if super::shortcuts::is_reparse_point(&meta) {
+        return Err(CacheFileError::Unreadable("reparse point"));
+    }
+    if !meta.is_file() {
+        return Err(CacheFileError::Unreadable("not a regular file"));
+    }
+    if meta.len() > super::MAX_APPINFO_BYTES {
+        return Err(CacheFileError::Unreadable("exceeds size limit"));
     }
     if wanted.is_empty() {
-        return Some(BTreeMap::new());
+        return Ok(BTreeMap::new());
     }
-    let stamp = meta
-        .modified()
-        .ok()
-        .map(|modified| (path.to_owned(), meta.len(), modified));
+    let stamp = meta.modified().ok().map(|modified| (meta.len(), modified));
     if let Some(stamp) = &stamp {
         let cache = entries.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(cached) = cache.as_ref().filter(|c| &c.stamp == stamp) {
+        if let Some(cached) = cache.files.get(path).filter(|c| &c.stamp == stamp) {
             let mut result = BTreeMap::new();
             let mut missing = BTreeSet::new();
             for &id in wanted {
@@ -377,34 +424,39 @@ fn cached_apps_in_path_with(
                 }
             }
             if missing.is_empty() {
-                return Some(result);
+                return Ok(result);
             }
             drop(cache);
             after_unlock();
-            let data = super::read_appinfo_capped(path)?;
-            let parsed = appinfo_entries(&data, &missing);
+            let data = super::read_appinfo_checked(path).map_err(CacheFileError::from_read)?;
+            let parsed = parse_appinfo_entries(&data, &missing).map_err(CacheFileError::Parse)?;
             for (&id, vdf) in &parsed {
                 result.insert(id, vdf.clone());
             }
             let mut cache = entries.lock().unwrap_or_else(|e| e.into_inner());
-            let entry = match cache.as_mut().filter(|c| &c.stamp == stamp) {
-                Some(existing) => {
-                    let additions = missing
-                        .iter()
-                        .filter(|id| !existing.entries.contains_key(id))
-                        .count();
-                    if existing.entries.len().saturating_add(additions) > MAX_CACHED_APPINFO_ENTRIES
-                    {
-                        existing.entries.clear();
-                    }
-                    existing
-                }
-                None => {
-                    *cache = Some(AppEntriesCache {
-                        stamp: stamp.clone(),
-                        entries: BTreeMap::new(),
-                    });
-                    cache.as_mut().unwrap()
+            let same_stamp = cache.files.get(path).is_some_and(|c| &c.stamp == stamp);
+            let additions = if same_stamp {
+                let existing = &cache.files[path].entries;
+                missing
+                    .iter()
+                    .filter(|id| !existing.contains_key(id))
+                    .count()
+            } else {
+                cache.make_room_for_file(path);
+                missing.len().saturating_add(result.len())
+            };
+            cache.make_room_for_entries(path, additions);
+            let entry = match cache.files.get_mut(path) {
+                Some(existing) if &existing.stamp == stamp => existing,
+                _ => {
+                    cache.files.insert(
+                        path.to_owned(),
+                        FileEntriesCache {
+                            stamp: *stamp,
+                            entries: BTreeMap::new(),
+                        },
+                    );
+                    cache.files.get_mut(path).unwrap()
                 }
             };
             for id in missing {
@@ -421,32 +473,516 @@ fn cached_apps_in_path_with(
                 }
                 entry.entries.entry(id).or_insert_with(|| Some(vdf.clone()));
             }
-            return Some(result);
+            return Ok(result);
         }
     }
-    let data = super::read_appinfo_capped(path)?;
-    let parsed = appinfo_entries(&data, wanted);
+    let data = super::read_appinfo_checked(path).map_err(CacheFileError::from_read)?;
+    let parsed = parse_appinfo_entries(&data, wanted).map_err(CacheFileError::Parse)?;
     if let Some(stamp) = stamp {
         let mut found = BTreeMap::new();
         for &id in wanted.iter().take(MAX_CACHED_APPINFO_ENTRIES) {
             found.insert(id, parsed.get(&id).cloned());
         }
-        *entries.lock().unwrap_or_else(|e| e.into_inner()) = Some(AppEntriesCache {
-            stamp,
-            entries: found,
-        });
+        let mut cache = entries.lock().unwrap_or_else(|e| e.into_inner());
+        cache.files.remove(path);
+        cache.make_room_for_file(path);
+        cache.make_room_for_entries(path, found.len());
+        cache.files.insert(
+            path.to_owned(),
+            FileEntriesCache {
+                stamp,
+                entries: found,
+            },
+        );
     }
-    Some(parsed)
+    Ok(parsed)
 }
 
-/// The entries of `wanted` in the app cache of the first of `roots` that
-/// has one.
-fn cached_apps(wanted: &BTreeSet<u32>, roots: &[PathBuf]) -> BTreeMap<u32, Vdf> {
-    roots
+#[derive(Clone, Debug)]
+enum AppLookupFailure {
+    MissingCache {
+        steam_root: PathBuf,
+        appcache: PathBuf,
+    },
+    NotListed {
+        steam_root: PathBuf,
+        cache_dir: PathBuf,
+        shard_file: Option<String>,
+    },
+    MissingShard {
+        steam_root: PathBuf,
+        cache_dir: PathBuf,
+        shard_file: String,
+    },
+    Unreadable {
+        steam_root: PathBuf,
+        cache_dir: PathBuf,
+        path: PathBuf,
+        shard_file: Option<String>,
+        reason: &'static str,
+    },
+    Corrupt {
+        steam_root: PathBuf,
+        cache_dir: PathBuf,
+        path: PathBuf,
+        shard_file: Option<String>,
+        reason: &'static str,
+    },
+    UnsupportedFormat {
+        steam_root: PathBuf,
+        cache_dir: PathBuf,
+        path: PathBuf,
+        shard_file: Option<String>,
+        magic: u32,
+    },
+}
+
+impl AppLookupFailure {
+    fn priority(&self) -> u8 {
+        match self {
+            Self::MissingCache { .. } => 0,
+            Self::NotListed { .. } => 1,
+            Self::MissingShard { .. } => 2,
+            Self::Unreadable { .. } => 3,
+            Self::Corrupt { .. } => 4,
+            Self::UnsupportedFormat { .. } => 5,
+        }
+    }
+
+    fn log_and_format(&self, appid: u32) -> String {
+        let expected_shard = appinfo_shard_file_name(appid);
+        match self {
+            Self::NotListed {
+                steam_root,
+                cache_dir,
+                shard_file,
+            } => {
+                tracing::warn!(
+                    appid,
+                    steam_root = %steam_root.display(),
+                    cache_dir = %cache_dir.display(),
+                    expected_shard = shard_file.as_deref().unwrap_or(&expected_shard),
+                    shard_found = shard_file.is_some(),
+                    index_parsed = true,
+                    app_found = false,
+                    "Steam app cache lookup failed: app is not listed"
+                );
+                not_cached(appid)
+            }
+            Self::MissingShard {
+                steam_root,
+                cache_dir,
+                shard_file,
+            } => {
+                tracing::warn!(
+                    appid,
+                    steam_root = %steam_root.display(),
+                    cache_dir = %cache_dir.display(),
+                    expected_shard = %shard_file,
+                    shard_found = false,
+                    index_parsed = false,
+                    app_found = false,
+                    "Steam app cache lookup failed: shard file is missing"
+                );
+                format!(
+                    "Steam's app cache is missing shard {shard_file} for app {appid}: start Steam once to update its app cache"
+                )
+            }
+            Self::MissingCache {
+                steam_root,
+                appcache,
+            } => {
+                tracing::warn!(
+                    appid,
+                    steam_root = %steam_root.display(),
+                    cache_dir = %appcache.display(),
+                    expected_shard = %expected_shard,
+                    shard_found = false,
+                    index_parsed = false,
+                    app_found = false,
+                    "Steam app cache lookup failed: app cache is missing"
+                );
+                format!(
+                    "Steam's app cache is missing in {} for app {appid}: start Steam once",
+                    appcache.display()
+                )
+            }
+            Self::Unreadable {
+                steam_root,
+                cache_dir,
+                path,
+                shard_file,
+                reason,
+            } => {
+                tracing::warn!(
+                    appid,
+                    steam_root = %steam_root.display(),
+                    cache_dir = %cache_dir.display(),
+                    expected_shard = shard_file.as_deref().unwrap_or(&expected_shard),
+                    path = %path.display(),
+                    shard_found = shard_file.is_some(),
+                    index_parsed = false,
+                    app_found = false,
+                    reason,
+                    "Steam app cache lookup failed: cache file could not be read"
+                );
+                format!(
+                    "Steam's app cache at {} could not be read for app {appid} ({reason})",
+                    path.display()
+                )
+            }
+            Self::UnsupportedFormat {
+                steam_root,
+                cache_dir,
+                path,
+                shard_file,
+                magic,
+            } => {
+                tracing::warn!(
+                    appid,
+                    steam_root = %steam_root.display(),
+                    cache_dir = %cache_dir.display(),
+                    expected_shard = shard_file.as_deref().unwrap_or(&expected_shard),
+                    path = %path.display(),
+                    shard_found = shard_file.is_some(),
+                    index_parsed = false,
+                    app_found = false,
+                    magic = %format!("{magic:#010x}"),
+                    "Steam app cache lookup failed: unsupported cache format"
+                );
+                format!(
+                    "Steam's app cache at {} uses an unsupported format ({magic:#010x}) for app {appid}",
+                    path.display()
+                )
+            }
+            Self::Corrupt {
+                steam_root,
+                cache_dir,
+                path,
+                shard_file,
+                reason,
+            } => {
+                tracing::warn!(
+                    appid,
+                    steam_root = %steam_root.display(),
+                    cache_dir = %cache_dir.display(),
+                    expected_shard = shard_file.as_deref().unwrap_or(&expected_shard),
+                    path = %path.display(),
+                    shard_found = shard_file.is_some(),
+                    index_parsed = false,
+                    app_found = false,
+                    reason,
+                    "Steam app cache lookup failed: cache file is corrupt or incomplete"
+                );
+                format!(
+                    "Steam's app cache at {} is corrupt or incomplete for app {appid} ({reason}): restart Steam to repair its app cache",
+                    path.display()
+                )
+            }
+        }
+    }
+}
+
+fn record_failure(
+    failures: &mut BTreeMap<u32, AppLookupFailure>,
+    appid: u32,
+    candidate: AppLookupFailure,
+) {
+    let replace = failures
+        .get(&appid)
+        .is_none_or(|existing| candidate.priority() > existing.priority());
+    if replace {
+        failures.insert(appid, candidate);
+    }
+}
+
+fn record_cache_file_error(
+    failures: &mut BTreeMap<u32, AppLookupFailure>,
+    ids: &BTreeSet<u32>,
+    steam_root: &Path,
+    cache_dir: &Path,
+    path: &Path,
+    shard_file: Option<&str>,
+    error: CacheFileError,
+) {
+    for &id in ids {
+        let failure = match error {
+            CacheFileError::Missing => match shard_file {
+                Some(shard) => AppLookupFailure::MissingShard {
+                    steam_root: steam_root.to_owned(),
+                    cache_dir: cache_dir.to_owned(),
+                    shard_file: shard.to_owned(),
+                },
+                None => AppLookupFailure::MissingCache {
+                    steam_root: steam_root.to_owned(),
+                    appcache: cache_dir.to_owned(),
+                },
+            },
+            CacheFileError::Unreadable(reason) => AppLookupFailure::Unreadable {
+                steam_root: steam_root.to_owned(),
+                cache_dir: cache_dir.to_owned(),
+                path: path.to_owned(),
+                shard_file: shard_file.map(str::to_owned),
+                reason,
+            },
+            CacheFileError::Parse(AppInfoError::UnsupportedFormat { magic }) => {
+                AppLookupFailure::UnsupportedFormat {
+                    steam_root: steam_root.to_owned(),
+                    cache_dir: cache_dir.to_owned(),
+                    path: path.to_owned(),
+                    shard_file: shard_file.map(str::to_owned),
+                    magic,
+                }
+            }
+            CacheFileError::Parse(AppInfoError::Corrupt { reason }) => AppLookupFailure::Corrupt {
+                steam_root: steam_root.to_owned(),
+                cache_dir: cache_dir.to_owned(),
+                path: path.to_owned(),
+                shard_file: shard_file.map(str::to_owned),
+                reason,
+            },
+        };
+        record_failure(failures, id, failure);
+    }
+}
+
+/// Resolves every app in `wanted` from sharded AppInfo v42 caches or legacy `appinfo.vdf`
+/// across `roots`, returning a descriptive error distinguishing missing Steam roots,
+/// missing cache/shards, unreadable files, unsupported formats, corrupt shards, and
+/// genuinely unlisted apps.
+fn cached_apps_checked(
+    wanted: &BTreeSet<u32>,
+    roots: &[PathBuf],
+) -> Result<BTreeMap<u32, Vdf>, String> {
+    if wanted.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let valid_roots: Vec<&PathBuf> = roots
         .iter()
-        .filter(|root| on_this_pc(root))
-        .find_map(|root| cached_apps_in_path(&root.join("appcache").join("appinfo.vdf"), wanted))
-        .unwrap_or_default()
+        .filter(|root| on_this_pc(root) && super::is_plain_dir(root))
+        .collect();
+    if valid_roots.is_empty() {
+        let appid = *wanted.iter().next().unwrap();
+        tracing::warn!(
+            appid,
+            roots_configured = roots.len(),
+            "Steam app cache lookup failed: no valid local Steam installation path"
+        );
+        return Err(format!(
+            "Steam installation was not found for app {appid}: check your Steam installation and start Steam once"
+        ));
+    }
+
+    let mut found = BTreeMap::new();
+    let mut remaining = wanted.clone();
+    let mut failures: BTreeMap<u32, AppLookupFailure> = BTreeMap::new();
+
+    for root in valid_roots {
+        if remaining.is_empty() {
+            break;
+        }
+        let appcache = root.join("appcache");
+        match std::fs::symlink_metadata(&appcache) {
+            Ok(meta) if super::shortcuts::is_reparse_point(&meta) => {
+                for &id in &remaining {
+                    record_failure(
+                        &mut failures,
+                        id,
+                        AppLookupFailure::Unreadable {
+                            steam_root: root.to_owned(),
+                            cache_dir: appcache.clone(),
+                            path: appcache.clone(),
+                            shard_file: None,
+                            reason: "reparse point",
+                        },
+                    );
+                }
+                continue;
+            }
+            Ok(meta) if meta.is_dir() => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                for &id in &remaining {
+                    record_failure(
+                        &mut failures,
+                        id,
+                        AppLookupFailure::MissingCache {
+                            steam_root: root.to_owned(),
+                            appcache: appcache.clone(),
+                        },
+                    );
+                }
+                continue;
+            }
+            Ok(_) | Err(_) => {
+                for &id in &remaining {
+                    record_failure(
+                        &mut failures,
+                        id,
+                        AppLookupFailure::Unreadable {
+                            steam_root: root.to_owned(),
+                            cache_dir: appcache.clone(),
+                            path: appcache.clone(),
+                            shard_file: None,
+                            reason: "cache directory unreadable",
+                        },
+                    );
+                }
+                continue;
+            }
+        }
+
+        let sharded_dir = appcache.join("appinfo");
+        match std::fs::symlink_metadata(&sharded_dir) {
+            Ok(meta) if super::shortcuts::is_reparse_point(&meta) => {
+                for &id in &remaining {
+                    record_failure(
+                        &mut failures,
+                        id,
+                        AppLookupFailure::Unreadable {
+                            steam_root: root.to_owned(),
+                            cache_dir: sharded_dir.clone(),
+                            path: sharded_dir.clone(),
+                            shard_file: None,
+                            reason: "reparse point",
+                        },
+                    );
+                }
+            }
+            Ok(meta) if meta.is_dir() => {
+                let mut by_shard: BTreeMap<u8, BTreeSet<u32>> = BTreeMap::new();
+                for &id in &remaining {
+                    by_shard.entry(appinfo_shard(id)).or_default().insert(id);
+                }
+                for (shard, shard_wanted) in by_shard {
+                    let shard_file = format!("appinfo_{shard:02x}.vdf");
+                    let shard_path = sharded_dir.join(&shard_file);
+                    match read_cached_apps_in_path_with(
+                        &APP_ENTRIES,
+                        &shard_path,
+                        &shard_wanted,
+                        || {},
+                    ) {
+                        Ok(parsed) => {
+                            for &id in &shard_wanted {
+                                if let Some(vdf) = parsed.get(&id) {
+                                    tracing::debug!(
+                                        steam_root = %root.display(),
+                                        cache_dir = %sharded_dir.display(),
+                                        shard = %shard_file,
+                                        appid = id,
+                                        shard_found = true,
+                                        index_parsed = true,
+                                        app_found = true,
+                                        "Steam app cache entry resolved"
+                                    );
+                                    found.insert(id, vdf.clone());
+                                    remaining.remove(&id);
+                                } else {
+                                    record_failure(
+                                        &mut failures,
+                                        id,
+                                        AppLookupFailure::NotListed {
+                                            steam_root: root.to_owned(),
+                                            cache_dir: sharded_dir.clone(),
+                                            shard_file: Some(shard_file.clone()),
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                        Err(error) => record_cache_file_error(
+                            &mut failures,
+                            &shard_wanted,
+                            root,
+                            &sharded_dir,
+                            &shard_path,
+                            Some(&shard_file),
+                            error,
+                        ),
+                    }
+                }
+            }
+            Ok(_) => {
+                for &id in &remaining {
+                    record_failure(
+                        &mut failures,
+                        id,
+                        AppLookupFailure::Unreadable {
+                            steam_root: root.to_owned(),
+                            cache_dir: sharded_dir.clone(),
+                            path: sharded_dir.clone(),
+                            shard_file: None,
+                            reason: "not a directory",
+                        },
+                    );
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => {
+                for &id in &remaining {
+                    record_failure(
+                        &mut failures,
+                        id,
+                        AppLookupFailure::Unreadable {
+                            steam_root: root.to_owned(),
+                            cache_dir: sharded_dir.clone(),
+                            path: sharded_dir.clone(),
+                            shard_file: None,
+                            reason: "cache directory unreadable",
+                        },
+                    );
+                }
+            }
+        }
+
+        if !remaining.is_empty() {
+            let legacy_path = appcache.join("appinfo.vdf");
+            match read_cached_apps_in_path_with(&APP_ENTRIES, &legacy_path, &remaining, || {}) {
+                Ok(parsed) => {
+                    let pending: Vec<u32> = remaining.iter().copied().collect();
+                    for id in pending {
+                        if let Some(vdf) = parsed.get(&id) {
+                            tracing::debug!(
+                                steam_root = %root.display(),
+                                cache_file = %legacy_path.display(),
+                                appid = id,
+                                "Steam legacy appinfo.vdf entry resolved"
+                            );
+                            found.insert(id, vdf.clone());
+                            remaining.remove(&id);
+                        } else {
+                            record_failure(
+                                &mut failures,
+                                id,
+                                AppLookupFailure::NotListed {
+                                    steam_root: root.to_owned(),
+                                    cache_dir: appcache.clone(),
+                                    shard_file: None,
+                                },
+                            );
+                        }
+                    }
+                }
+                Err(error) => record_cache_file_error(
+                    &mut failures,
+                    &remaining,
+                    root,
+                    &appcache,
+                    &legacy_path,
+                    None,
+                    error,
+                ),
+            }
+        }
+    }
+
+    if let Some(&appid) = remaining.iter().next() {
+        return Err(match failures.get(&appid) {
+            Some(failure) => failure.log_and_format(appid),
+            None => not_cached(appid),
+        });
+    }
+    Ok(found)
 }
 
 fn not_cached(appid: u32) -> String {
@@ -658,7 +1194,7 @@ mod tests {
     fn cached_apps_in_path_enforces_size_cap_reparse_and_stamp_cache() {
         let cache = AppCache::default();
         let read = |path: &Path, wanted: &BTreeSet<u32>| {
-            cached_apps_in_path_with(&cache, path, wanted, || {})
+            read_cached_apps_in_path_with(&cache, path, wanted, || {}).ok()
         };
         let root = tempfile::tempdir().unwrap();
         let appcache = root.path().join("appcache");
@@ -704,14 +1240,17 @@ mod tests {
         let oversized = root.path().join("huge.vdf");
         let file = std::fs::File::create(&oversized).unwrap();
         file.set_len(crate::steam::MAX_APPINFO_BYTES + 1).unwrap();
-        assert!(read(&oversized, &wanted).is_none());
+        assert_eq!(
+            read_cached_apps_in_path_with(&cache, &oversized, &wanted, || {}).unwrap_err(),
+            CacheFileError::Unreadable("exceeds size limit")
+        );
     }
 
     #[test]
     fn cached_apps_in_path_preserves_cached_hits_across_eviction_and_stamp_rotation() {
         let cache = AppCache::default();
         let read = |path: &Path, wanted: &BTreeSet<u32>| {
-            cached_apps_in_path_with(&cache, path, wanted, || {})
+            read_cached_apps_in_path_with(&cache, path, wanted, || {}).ok()
         };
         let root = tempfile::tempdir().unwrap();
         let appcache = root.path().join("appcache");
@@ -733,10 +1272,7 @@ mod tests {
             cache
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .as_ref()
-                .unwrap()
-                .entries
-                .len(),
+                .total_entries(),
             MAX_CACHED_APPINFO_ENTRIES
         );
 
@@ -771,10 +1307,7 @@ mod tests {
             cache
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .as_ref()
-                .unwrap()
-                .entries
-                .len()
+                .total_entries()
                 <= MAX_CACHED_APPINFO_ENTRIES
         );
 
@@ -784,32 +1317,45 @@ mod tests {
         huge_wanted.extend([70, 71, 72]);
         let huge = read(&path, &huge_wanted).unwrap();
         assert_eq!(huge.len(), 3);
-        assert_eq!(
+        assert!(
             cache
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .as_ref()
-                .unwrap()
-                .entries
-                .len(),
-            MAX_CACHED_APPINFO_ENTRIES
+                .total_entries()
+                <= MAX_CACHED_APPINFO_ENTRIES
         );
 
-        // Seed only 70, mutate 70 on disk with preserved stamp, then simulate concurrent stamp
-        // rotation by overwriting cache with `other` between unlock and re-lock during
-        // a partial-hit query for {70, 71}.
-        *cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        // Distinct files remain cached concurrently without evicting one another.
+        cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .files
+            .clear();
         assert_eq!(read(&path, &BTreeSet::from([70])).unwrap().len(), 1);
+        assert_eq!(read(&other, &BTreeSet::from([99])).unwrap().len(), 1);
+        {
+            let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+            assert!(guard.files.contains_key(&path));
+            assert!(guard.files.contains_key(&other));
+        }
+
+        // Simulate concurrent stamp rotation of `path` itself between unlock and re-lock
+        // during a partial-hit query for {70, 71}: both 70 (from the first read) and 71
+        // (from the unlocked read) are returned without panicking or losing hits.
         stale_disk[at..at + 5].copy_from_slice(b"Echo1");
         std::fs::write(&path, &stale_disk).unwrap();
         let file = std::fs::File::options().write(true).open(&path).unwrap();
         file.set_modified(modified).unwrap();
         drop(file);
-        let rotated = cached_apps_in_path_with(&cache, &path, &BTreeSet::from([70, 71]), || {
-            let other_res = read(&other, &BTreeSet::from([99])).unwrap();
-            assert_eq!(other_res.len(), 1);
-        })
-        .unwrap();
+        let rotated =
+            read_cached_apps_in_path_with(&cache, &path, &BTreeSet::from([70, 71]), || {
+                let file = std::fs::File::options().write(true).open(&path).unwrap();
+                file.set_modified(modified + std::time::Duration::from_secs(4))
+                    .unwrap();
+                drop(file);
+                let _ = read(&path, &BTreeSet::from([72])).unwrap();
+            })
+            .unwrap();
         assert_eq!(
             rotated
                 .get(&70)

@@ -67,7 +67,7 @@ pub(super) fn mappings(config: &Config, ports: Ports, native_play: Option<u16>) 
 
 /// The WebRTC TV protocol's discovery port, UDP 8000 whatever the settings say; the owner's own
 /// stream's media port defaults to the next one.
-pub(super) const WEBRTC_DISCOVERY_PORT: u16 = 8000;
+pub const WEBRTC_DISCOVERY_PORT: u16 = 8000;
 
 /// Browser guests' ports (docs/browser-guests.md): the guest page on its own port, and one media
 /// port per guest seat. Never the console's port, the WebRTC signalling port or the owner's own

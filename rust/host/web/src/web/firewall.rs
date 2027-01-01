@@ -14,8 +14,13 @@ use serde_json::json;
 pub(super) async fn allow(h: &Shared) -> Response {
     let h = h.clone();
     match tokio::task::spawn_blocking(move || {
-        let base_port = h.config.read().unwrap().ports()?.http;
-        host_warnings::allow_through_firewall(&h.directory, &h.warnings, base_port)
+        let ports = h.config.read().unwrap().ports()?;
+        host_warnings::allow_through_firewall(
+            &h.directory,
+            &h.warnings,
+            ports.http,
+            h.native_play_port() == Some(ports.https),
+        )
     })
     .await
     {

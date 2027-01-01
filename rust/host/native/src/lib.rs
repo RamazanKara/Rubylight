@@ -1,9 +1,11 @@
-//! Native Play listener. No socket is created until the caller supplies one.
+//! Native Play listener and admission for sockets supplied by other transports.
 
 mod admission;
 mod device;
 mod operations;
 mod pairing;
+mod play;
+pub use play::start_play;
 mod push;
 mod route;
 
@@ -53,16 +55,10 @@ struct Service {
 /// No socket, feature or new behavior while the rollout gate is closed.
 pub fn configured_port(h: &Shared, base: u16) -> Option<u16> {
     use rubylight_protocol::native_ports;
-    (native_ports::ENABLED && h.config.read().unwrap().native_connection())
-        .then(|| native_ports::play_udp(base))
-}
-
-struct Listening(Shared);
-impl Drop for Listening {
-    fn drop(&mut self) {
-        self.0
-            .native_listening
-            .store(false, std::sync::atomic::Ordering::Release);
+    if native_ports::ENABLED && h.config.read().unwrap().native_connection() {
+        native_ports::play_port(base)
+    } else {
+        None
     }
 }
 
@@ -82,6 +78,16 @@ pub fn listen(
     packets: Arc<dyn Packets>,
     router: Router,
 ) -> Result<Listener> {
+    listen_on(h, socket, packets, router, false)
+}
+
+fn listen_on(
+    h: Shared,
+    socket: UdpSocket,
+    packets: Arc<dyn Packets>,
+    router: Router,
+    play: bool,
+) -> Result<Listener> {
     let config = server_config(identity(&h)?, tls::native_proof())?;
     let endpoint = endpoint(socket, Some(config), packets)?;
     let address = endpoint.local_addr()?;
@@ -99,20 +105,22 @@ pub fn listen(
     let listener = endpoint.clone();
     // Initial acceptance (including the first TLS flight) is synchronous in Quinn.
     // Keep that work off the executor that drives established streams and receives packets.
+    let (ready, started) = std::sync::mpsc::channel();
     let accept = thread::Builder::new()
         .name("native-accept".into())
         .spawn(move || {
-            let _listening = Listening(service.h.clone());
-            service
-                .h
-                .native_listening
-                .store(true, std::sync::atomic::Ordering::Release);
+            let _listening =
+                play.then(|| play::Listening::ready(service.h.clone(), address.port()));
+            let _ = ready.send(());
             runtime.block_on(async move {
                 while let Some(incoming) = listener.accept().await {
                     accept_one(&service, address, incoming);
                 }
             });
         })?;
+    started
+        .recv()
+        .context("the native accept thread stopped during startup")?;
     Ok(Listener {
         endpoint,
         #[cfg(test)]

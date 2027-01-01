@@ -498,9 +498,10 @@ pub fn allow_through_firewall(
     directory: &Path,
     warnings: &Warnings,
     base_port: u16,
+    native: bool,
 ) -> Result<Vec<String>> {
     let mut off = Vec::new();
-    butterpollo_win_io::firewall::allow(&std::env::current_exe()?, base_port, &mut off)
+    butterpollo_win_io::firewall::allow(&std::env::current_exe()?, base_port, native, &mut off)
         .map_err(|error| still_blocked(error, &off))?;
     tracing::info!("Windows Firewall lets Rubylight through again, as asked on the console");
     withdraw(directory, warnings, FIREWALL_RULES);
@@ -546,47 +547,11 @@ pub fn firewall(
     .collect()
 }
 
-/// What the console says when Rubylight's native protocol UDP port (`base - 5`) cannot be opened.
-/// Returns `None` while native ports are off.
-pub fn native_port_taken(port: u16, error: &str, enabled: bool) -> Option<String> {
-    enabled.then(|| {
-        format!(
-            "Nightjar's own connection could not listen on UDP port {port}: {error}. Another program may be using the port; choose another Base port in Settings, Network."
-        )
-    })
-}
-
-/// Records the result of binding the native protocol v1 Play UDP endpoint on `port`.
-///
-/// On success (when `enabled`), publishes `port` in `bound` and clears any prior warning.
-/// On bind failure (when `enabled`), clears `bound` to `0` so forwarding and advertisement omit
-/// the endpoint everywhere and sets the `native_port` console warning. While `!enabled`, always
-/// clears `bound` and the warning without emitting anything.
-pub fn record_native_play_bind(
-    warnings: &Warnings,
-    bound: &std::sync::atomic::AtomicU16,
-    port: u16,
-    result: Result<(), &str>,
-    enabled: bool,
-) {
-    use std::sync::atomic::Ordering;
-    if !enabled {
-        bound.store(0, Ordering::Release);
-        warnings.clear(NATIVE_PORT);
-        return;
-    }
-    match result {
-        Ok(()) => {
-            bound.store(port, Ordering::Release);
-            warnings.clear(NATIVE_PORT);
-        }
-        Err(error) => {
-            bound.store(0, Ordering::Release);
-            if let Some(message) = native_port_taken(port, error, true) {
-                warnings.set(NATIVE_PORT, message);
-            }
-        }
-    }
+/// Only an address conflict warrants recommending a different base port.
+pub fn native_port_taken(port: u16, error: &str) -> String {
+    format!(
+        "Nightjar's own connection could not listen on UDP port {port}: {error}. Another program may be using the port; choose another Base port in Settings, Network."
+    )
 }
 
 /// `by_hand`: nobody but a person can change it, so it says where.
@@ -1088,30 +1053,11 @@ mod tests {
     }
 
     #[test]
-    fn native_port_taken_warning_is_gated_and_clears_bound_port_on_failure() -> Result<()> {
-        use std::sync::atomic::{AtomicU16, Ordering};
+    fn native_port_taken_warning_identifies_the_actual_port() -> Result<()> {
         let directory = tempdir()?;
         let warnings = Warnings::default();
-        let bound = AtomicU16::new(0);
-        assert_eq!(native_port_taken(47984, "in use", false), None);
-
-        // Off: neither Ok nor Err exposes a port or sets a warning.
-        record_native_play_bind(&warnings, &bound, 47984, Ok(()), false);
-        assert_eq!(bound.load(Ordering::Acquire), 0);
-        record_native_play_bind(&warnings, &bound, 47984, Err("in use"), false);
-        assert_eq!(bound.load(Ordering::Acquire), 0);
-        assert_eq!(problem(directory.path(), &warnings), None);
-
-        for (base, expected_udp) in [(47989u16, 47984u16), (48989, 48984)] {
-            let port = butterpollo_config::config::Ports::from_base(base).https;
-            assert_eq!(port, expected_udp);
-            record_native_play_bind(&warnings, &bound, port, Ok(()), true);
-            assert_eq!(bound.load(Ordering::Acquire), expected_udp);
-            assert_eq!(problem(directory.path(), &warnings), None);
-
-            // Bind failure clears the bound port so callers omit it everywhere and sets the warning.
-            record_native_play_bind(&warnings, &bound, port, Err("address in use"), true);
-            assert_eq!(bound.load(Ordering::Acquire), 0);
+        for port in [47984, 48984] {
+            warnings.set(NATIVE_PORT, native_port_taken(port, "address in use"));
             let found = problem(directory.path(), &warnings).unwrap();
             assert_eq!(
                 found.text,
@@ -1120,12 +1066,14 @@ mod tests {
             let shown = visible(directory.path(), &warnings);
             assert_eq!(shown.len(), 1);
             assert_eq!(shown[0].code, NATIVE_PORT);
-            assert!(shown[0].message.contains(&format!("UDP port {expected_udp}")));
-            assert!(shown[0].message.contains("Another program may be using the port"));
+            assert!(shown[0].message.contains(&format!("UDP port {port}")));
+            assert!(
+                shown[0]
+                    .message
+                    .contains("Another program may be using the port")
+            );
 
-            // Recovery clears the warning again.
-            record_native_play_bind(&warnings, &bound, port, Ok(()), true);
-            assert_eq!(bound.load(Ordering::Acquire), expected_udp);
+            warnings.clear(NATIVE_PORT);
             assert_eq!(problem(directory.path(), &warnings), None);
         }
         Ok(())

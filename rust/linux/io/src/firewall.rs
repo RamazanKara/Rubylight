@@ -164,19 +164,6 @@ fn zone_lets_in_with(
     })
 }
 
-fn check_zones(
-    ports: &Ports,
-    interfaces: &[String],
-    query: impl Fn(&[&str]) -> Result<String>,
-) -> Result<Option<String>> {
-    check_zones_with(
-        ports,
-        interfaces,
-        rubylight_protocol::native_ports::ENABLED,
-        query,
-    )
-}
-
 fn check_zones_with(
     ports: &Ports,
     interfaces: &[String],
@@ -216,7 +203,7 @@ fn check_zones_with(
     Ok((!missing.is_empty()).then(|| firewalld_message_with(&missing, ports, native)))
 }
 
-fn firewalld_problem(ports: &Ports) -> Result<Option<String>> {
+fn firewalld_problem(ports: &Ports, native: bool) -> Result<Option<String>> {
     let Some(state) = run("firewall-cmd", &["--state"]) else {
         return Ok(None);
     };
@@ -240,7 +227,7 @@ fn firewalld_problem(ports: &Ports) -> Result<Option<String>> {
     if !allowed.is_some_and(|output| output.status.success()) {
         bail!("this user may not read firewalld's rules");
     }
-    check_zones(ports, &advertised_interfaces()?, firewalld)
+    check_zones_with(ports, &advertised_interfaces()?, native, firewalld)
 }
 
 fn firewalld_message_with(zones: &[String], ports: &Ports, native: bool) -> String {
@@ -319,10 +306,6 @@ fn ufw_access_with(rules: &str, ports: &Ports, native: bool) -> Access {
     }
 }
 
-fn ufw_problem(ports: &Ports, read: impl Fn(&str) -> std::io::Result<String>) -> Option<String> {
-    ufw_problem_with(ports, rubylight_protocol::native_ports::ENABLED, read)
-}
-
 fn ufw_problem_with(
     ports: &Ports,
     native: bool,
@@ -355,13 +338,17 @@ fn ufw_problem_with(
 }
 
 /// An unreadable or conditional rule may already allow this client.
-pub fn problems(_program: &Path, base_port: u16) -> Result<Vec<String>> {
+pub fn problems(program: &Path, base_port: u16) -> Result<Vec<String>> {
+    problems_with_play(program, base_port, false)
+}
+
+pub fn problems_with_play(_program: &Path, base_port: u16, native: bool) -> Result<Vec<String>> {
     let ports = &Ports::from_base(base_port);
-    let firewalld = firewalld_problem(ports).unwrap_or_else(|error| {
+    let firewalld = firewalld_problem(ports, native).unwrap_or_else(|error| {
         tracing::debug!(%error, "firewalld information unavailable");
         None
     });
-    let ufw = ufw_problem(ports, |file| std::fs::read_to_string(file));
+    let ufw = ufw_problem_with(ports, native, |file| std::fs::read_to_string(file));
     Ok(firewalld.into_iter().chain(ufw).collect())
 }
 

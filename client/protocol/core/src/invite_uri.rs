@@ -530,7 +530,17 @@ mod tests {
     fn native_udp_port_is_gated_and_validates_against_host_base_port() {
         let off = invite();
         let off_uri = off.to_uri();
-        assert!(!off_uri.contains("&np="));
+        assert_eq!(
+            off_uri,
+            concat!(
+                "rubylight://invite#v=1&k=000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+                "&id=0123ABCD-ef&fp=fffefdfcfbfaf9f8f7f6f5f4f3f2f1f0efeeedecebeae9e8e7e6e5e4e3e2e1e0",
+                "&name=Wohnzimmer-PC%20%C3%A4&exp=1800000000&perm=controller",
+                "&ports=47989,47984,48010,47998,48000,47999,0&s=07070707070707070707070707070707",
+                "&e=203.0.113.5%3A40000,%5B2001%3Adb8%3A%3A5%5D%3A40001&nat=cone",
+                "&v6=2001%3Adb8%3A%3A2&lan=192.168.1.50&ip4=203.0.113.5&mapped=1",
+            )
+        );
         assert_eq!(InviteUri::parse(&off_uri), Some(off.clone()));
 
         // While off: encoding never emits &np= even if native is true, and incoming np values

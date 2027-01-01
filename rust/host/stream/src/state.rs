@@ -109,7 +109,7 @@ pub struct Host {
     pub port_override: Option<u16>,
     /// Native protocol v1 Play UDP port (`base - 5`) once bound by its listener; `0` while unbound
     /// or while `rubylight_protocol::native_ports::ENABLED` is `false`.
-    pub native_play_port: std::sync::atomic::AtomicU16,
+    pub(crate) native_play_port: Arc<std::sync::atomic::AtomicU16>,
     pub identity: Identity,
     /// The web console's TLS certificate, separate from the pairing identity.
     pub console: butterpollo_crypto::crypto::ConsoleCertificate,
@@ -140,8 +140,6 @@ pub struct Host {
     pub webrtc_clients_epoch: Arc<tokio::sync::watch::Sender<u64>>,
     /// The media transport of each WebRTC session between its signalling task and its stream.
     pub webrtc_links: crate::webrtc_bridge::WebRtcLinks,
-    /// Set only while the native listener is accepting connections.
-    pub native_listening: std::sync::atomic::AtomicBool,
     /// Shared network/port-mapping state for browser guests.
     pub guest_net: Arc<crate::webrtc_bridge::GuestNetworkState>,
     /// Installed WebRTC web-service implementation (`butterpollo_webrtc::WebRtcRuntime`).
@@ -373,21 +371,24 @@ impl Host {
     /// Bound native protocol v1 Play UDP port (`base - 5`), or `None` while the gate is off or no
     /// listener has successfully bound it.
     pub fn native_play_port(&self) -> Option<u16> {
-        rubylight_protocol::native_ports::ENABLED
-            .then(|| self.native_play_port.load(std::sync::atomic::Ordering::Acquire))
-            .filter(|&port| port != 0)
+        std::num::NonZeroU16::new(
+            self.native_play_port
+                .load(std::sync::atomic::Ordering::Acquire),
+        )
+        .map(std::num::NonZeroU16::get)
     }
 
-    /// Records whether the native protocol v1 Play UDP socket bound on `port`: keeps `port` on
-    /// success, or clears it and records a console warning on bind failure (no-op while off).
-    pub fn record_native_play_bind(&self, port: u16, result: Result<(), &str>) {
-        crate::host_warnings::record_native_play_bind(
-            &self.warnings,
-            &self.native_play_port,
-            port,
-            result,
-            rubylight_protocol::native_ports::ENABLED,
-        );
+    /// The configured Play accept thread owns this value from readiness through exit.
+    /// The router loop's notification retains a permit even during a renewal.
+    pub fn record_native_play_bind(&self, port: Option<u16>) {
+        let port = port.unwrap_or_default();
+        if self
+            .native_play_port
+            .swap(port, std::sync::atomic::Ordering::AcqRel)
+            != port
+        {
+            self.guest_net.notify_mapping_changed();
+        }
     }
 
     pub(crate) fn work_interrupted(&self) -> bool {

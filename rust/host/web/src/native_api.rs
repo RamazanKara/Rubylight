@@ -660,8 +660,8 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         .chain(guests.then_some(feature::SESSION_GUESTS))
         .chain(pairing.then_some(feature::GUEST_INVITES))
         .chain(
-            (rubylight_protocol::native_ports::ENABLED
-                && h.native_listening.load(std::sync::atomic::Ordering::Acquire))
+            h.native_play_port()
+                .is_some()
                 .then_some(feature::NATIVE_CONNECTION),
         )
         .chain(extension_features)

@@ -91,11 +91,6 @@ fn names(app_name: Option<&str>, program_lower: &str) -> bool {
 
 /// The ports every stream needs, with their protocol. The console's and the microphone's may be
 /// closed on purpose.
-fn needed(base_port: u16) -> Vec<(i32, u16)> {
-    needed_with(base_port, rubylight_protocol::native_ports::ENABLED)
-}
-
-/// [`needed`] with the native-protocol UDP port (`base - 5`) toggled explicitly.
 fn needed_with(base_port: u16, native: bool) -> Vec<(i32, u16)> {
     let ports = Ports::from_base(base_port);
     let (tcp, udp) = (NET_FW_IP_PROTOCOL_TCP.0, NET_FW_IP_PROTOCOL_UDP.0);
@@ -212,21 +207,6 @@ struct FirewallTracker {
 }
 
 impl FirewallTracker {
-    fn new(
-        base_port: u16,
-        enabled_profiles: i32,
-        blocking_profiles: i32,
-        block_all_profiles: i32,
-    ) -> Self {
-        Self::new_with(
-            base_port,
-            enabled_profiles,
-            blocking_profiles,
-            block_all_profiles,
-            rubylight_protocol::native_ports::ENABLED,
-        )
-    }
-
     fn new_with(
         base_port: u16,
         enabled_profiles: i32,
@@ -479,13 +459,14 @@ impl Policy {
         state == Ok(NET_FW_MODIFY_STATE_GP_OVERRIDE)
     }
 
-    fn problems(&self, program: &Path, base_port: u16) -> Result<Problems> {
+    fn problems(&self, program: &Path, base_port: u16, native: bool) -> Result<Problems> {
         let [enabled, blocking, block_all] = self.networks()?;
         if enabled == 0 {
             return Ok(Problems::default());
         }
         let program = lower(program);
-        let mut tracker = FirewallTracker::new(base_port, enabled, blocking, block_all);
+        let mut tracker =
+            FirewallTracker::new_with(base_port, enabled, blocking, block_all, native);
         self.each_rule(|rule| {
             read(rule, |rule| tracker.record(rule, &program));
             Ok(())
@@ -494,9 +475,15 @@ impl Policy {
     }
 
     /// Turns off the rules that shut out `program` and nothing else, and adds their names to `off`.
-    fn unblock(&self, program: &Path, base_port: u16, off: &mut Vec<String>) -> Result<()> {
+    fn unblock(
+        &self,
+        program: &Path,
+        base_port: u16,
+        native: bool,
+        off: &mut Vec<String>,
+    ) -> Result<()> {
         let [enabled, ..] = self.networks()?;
-        let (program, needed) = (lower(program), needed(base_port));
+        let (program, needed) = (lower(program), needed_with(base_port, native));
         self.each_rule(|rule| {
             let found = read(rule, |rule| {
                 (rule.effect(&program, enabled, &needed) == Some(Effect::ShutsOut))
@@ -550,33 +537,44 @@ fn lower(program: &Path) -> String {
 /// What Windows Firewall does to inbound streams for `program` on the networks the PC is on now,
 /// with the ports that follow from `base_port`. Nothing when the firewall is off or lets them in.
 pub fn problems(program: &Path, base_port: u16) -> Result<Problems> {
-    Policy::open()?.problems(program, base_port)
+    problems_with_play(program, base_port, false)
+}
+
+pub fn problems_with_play(program: &Path, base_port: u16, native: bool) -> Result<Problems> {
+    Policy::open()?.problems(program, base_port, native)
 }
 
 /// Lets `program` through, because somebody asked: the rules that shut out this program and nothing
 /// else are turned off, and where nothing allows it then, setup's rule does. Every other rule stays
 /// as it is, and where that would not be enough, so do these. Needs administrator rights. `off`
 /// gets the names of the rules it turned off, also when it fails after them.
-pub fn allow(program: &Path, base_port: u16, off: &mut Vec<String>) -> Result<()> {
+pub fn allow(program: &Path, base_port: u16, native: bool, off: &mut Vec<String>) -> Result<()> {
     let firewall = Policy::open()?;
     ensure!(!firewall.managed(), MANAGED);
     if let Problems {
         allowable: false,
         blocked: Some(reason),
         ..
-    } = firewall.problems(program, base_port)?
+    } = firewall.problems(program, base_port, native)?
     {
         bail!(reason);
     }
-    firewall.unblock(program, base_port, off).map_err(|error| {
-        anyhow!("Windows did not let Rubylight switch off the rule that blocks it: {error:#}")
-    })?;
-    if firewall.problems(program, base_port)?.blocked.as_deref() == Some(NO_RULE) {
+    firewall
+        .unblock(program, base_port, native, off)
+        .map_err(|error| {
+            anyhow!("Windows did not let Rubylight switch off the rule that blocks it: {error:#}")
+        })?;
+    if firewall
+        .problems(program, base_port, native)?
+        .blocked
+        .as_deref()
+        == Some(NO_RULE)
+    {
         firewall
             .permit(program)
             .map_err(|error| anyhow!("Windows did not let Rubylight add its rule: {error:#}"))?;
     }
-    match firewall.problems(program, base_port)?.blocked {
+    match firewall.problems(program, base_port, native)?.blocked {
         Some(reason) => bail!(reason),
         None => Ok(()),
     }
@@ -611,7 +609,7 @@ mod tests {
     }
 
     fn effect(rule: &RuleSummary<'_>) -> Option<Effect> {
-        rule.effect(PROGRAM, PRIVATE, &needed(BASE_PORT))
+        rule.effect(PROGRAM, PRIVATE, &needed_with(BASE_PORT, false))
     }
 
     fn blocked_by(rule: &str) -> String {
@@ -620,7 +618,7 @@ mod tests {
 
     /// What is in the way on a private network that blocks what no rule allows.
     fn at_home(rules: &[RuleSummary<'_>]) -> Problems {
-        let mut tracker = FirewallTracker::new(BASE_PORT, PRIVATE, PRIVATE, 0);
+        let mut tracker = FirewallTracker::new_with(BASE_PORT, PRIVATE, PRIVATE, 0, false);
         for rule in rules {
             tracker.record(rule, PROGRAM);
         }
@@ -838,7 +836,7 @@ mod tests {
     /// every program, a host without a rule looked allowed on any PC.
     #[test]
     fn no_store_app_of_this_pc_lets_the_host_in() {
-        let needed = needed(BASE_PORT);
+        let needed = needed_with(BASE_PORT, false);
         let firewall = Policy::open().unwrap();
         firewall
             .each_rule(|rule| {
@@ -869,7 +867,7 @@ mod tests {
 
     #[test]
     fn where_windows_blocks_everything_no_rule_is_blamed() {
-        let mut tracker = FirewallTracker::new(BASE_PORT, PUBLIC, PUBLIC, PUBLIC);
+        let mut tracker = FirewallTracker::new_with(BASE_PORT, PUBLIC, PUBLIC, PUBLIC, false);
         tracker.record(&whole("Rubylight", NET_FW_ACTION_ALLOW), PROGRAM);
         tracker.record(&whole("butterpollo.exe", NET_FW_ACTION_BLOCK), PROGRAM);
         let found = tracker.finish();
@@ -883,7 +881,7 @@ mod tests {
         let _com = Policy::open().unwrap();
         let rule = whole_rule(RULE, Path::new(PROGRAM), NET_FW_ACTION_ALLOW).unwrap();
         let lets_in = || {
-            let needed = needed(BASE_PORT);
+            let needed = needed_with(BASE_PORT, false);
             read(&rule, |rule| {
                 let lets_in = rule.effect(PROGRAM, PUBLIC, &needed) == Some(Effect::LetsIn);
                 (
@@ -969,7 +967,7 @@ mod tests {
         };
         let before = on();
         let mut off = Vec::new();
-        let unblocked = firewall.unblock(program, BASE_PORT, &mut off);
+        let unblocked = firewall.unblock(program, BASE_PORT, false, &mut off);
         let after = on();
         // Whatever the result, the rules go again before it is judged.
         for name in NAMES {
@@ -993,7 +991,7 @@ mod tests {
             ..whole("Rubylight", NET_FW_ACTION_ALLOW)
         };
         let blocked = |profiles, rules: &[RuleSummary<'_>]| {
-            let mut tracker = FirewallTracker::new(BASE_PORT, profiles, profiles, 0);
+            let mut tracker = FirewallTracker::new_with(BASE_PORT, profiles, profiles, 0, false);
             for rule in rules {
                 tracker.record(rule, PROGRAM);
             }
@@ -1048,7 +1046,7 @@ mod tests {
             let off = needed_with(base, false);
             assert_eq!(off.len(), 6);
             assert!(!off.contains(&(UDP, expected_udp)));
-            assert_eq!(needed(base), off);
+            assert_eq!(off[0], (TCP, expected_udp));
 
             let on = needed_with(base, true);
             assert_eq!(on.len(), 7);

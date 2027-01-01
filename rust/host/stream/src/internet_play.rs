@@ -409,24 +409,26 @@ pub(crate) struct Hints {
     pub mapped_ports: bool,
 }
 
-fn is_native_play(entry: &PortState, native_play: Option<u16>) -> bool {
-    native_play.is_some_and(|port| entry.protocol == "UDP" && entry.port == port)
+// The previous round can still contain Play after a listener exits. Use the
+// layout for classification and the live port only for native availability.
+fn is_native_play(entry: &PortState, https: u16) -> bool {
+    entry.protocol == "UDP" && entry.port == https
 }
 
 /// Every legacy Moonlight streaming port forwarded under its own number.
 ///
 /// The native protocol v1 Play UDP lease is judged separately ([`native_mapped_port`]) so a
 /// router refusing or renumbering Play UDP never hides a working Moonlight IPv4 route.
-fn mapped_ports(mapping: &MappingStatus, native_play: Option<u16>) -> bool {
+fn mapped_ports(mapping: &MappingStatus, https: u16) -> bool {
     let mut legacy_mapped = mapping
         .mapped
         .iter()
-        .filter(|entry| !is_native_play(entry, native_play))
+        .filter(|entry| !is_native_play(entry, https))
         .peekable();
     let legacy_failed = mapping
         .failed
         .iter()
-        .any(|entry| !is_native_play(entry, native_play));
+        .any(|entry| !is_native_play(entry, https));
     !legacy_failed
         && legacy_mapped.peek().is_some()
         && legacy_mapped.all(|port| port.external == Some(port.port))
@@ -443,9 +445,7 @@ fn native_mapped_port(mapping: &MappingStatus, native_play: Option<u16>) -> bool
         .iter()
         .any(|entry| entry.protocol == "UDP" && entry.port == play_port)
         && mapping.mapped.iter().any(|entry| {
-            entry.protocol == "UDP"
-                && entry.port == play_port
-                && entry.external == Some(play_port)
+            entry.protocol == "UDP" && entry.port == play_port && entry.external == Some(play_port)
         })
 }
 
@@ -554,8 +554,9 @@ pub(crate) fn wait_for_stun(max_wait: Duration) {
 
 pub(crate) fn hints(config: &Config, native_play: Option<u16>) -> Result<Hints> {
     let status = service().map(|service| (service.session(), service.status()));
+    let ports = ports(config, native_play)?;
     Ok(Hints {
-        ports: ports(config, native_play)?,
+        ports,
         session: status.as_ref().map(|(session, _)| *session),
         endpoints: status
             .as_ref()
@@ -573,7 +574,7 @@ pub(crate) fn hints(config: &Config, native_play: Option<u16>) -> Result<Hints> 
             Some(IpAddr::V4(ip)) => Some(ip),
             _ => None,
         },
-        mapped_ports: mapped_ports(&mapping(), native_play),
+        mapped_ports: mapped_ports(&mapping(), ports.https),
     })
 }
 
@@ -705,11 +706,11 @@ pub fn describe(h: &Shared, certificate: &str) -> Result<Value> {
         "externalIpv4": external_ipv4(),
         // A client derives every port from the base port: a mapping is usable only when the
         // router kept the port numbers.
-        "mappedPorts": mapped_ports(&mapping, native_play),
+        "mappedPorts": mapped_ports(&mapping, ports.https),
         "ipv6": ipv6_addresses(&config),
         "ports": ports_json(ports),
     });
-    if native_play.is_some() {
+    if ports.native {
         answer["nativeMappedPort"] = json!(native_mapped_port(&mapping, native_play));
     }
     if on {
@@ -881,7 +882,7 @@ pub fn start(h: Shared, bind: IpAddr) -> Option<InternetPlay> {
         traverse::overlay::set_enabled(false);
         return None;
     }
-    if let Ok(ports) = ports(&h.config_snapshot(), h.native_play_port()) {
+    if let Ok(ports) = ports(&h.config_snapshot(), None) {
         let host = std::sync::Arc::downgrade(&h);
         let (address, _) = own_address(bind, crate::network::listens_ipv4(bind));
         if address.is_ipv6() {
@@ -923,7 +924,7 @@ pub(crate) fn ensure(h: &Shared) {
         return;
     }
     let config = h.config_snapshot();
-    let ports = match ports(&config, h.native_play_port()) {
+    let ports = match ports(&config, None) {
         Ok(ports) => ports,
         Err(error) => {
             tracing::warn!(error = %format!("{error:#}"), "Play over the internet could not read the ports");
@@ -951,21 +952,24 @@ pub(crate) fn ensure(h: &Shared) {
     if running.is_some() || h.stop.load(Ordering::Acquire) || BIND.lock().unwrap().is_none() {
         return;
     }
-    let host = match HostService::start(HostConfig {
-        ports,
-        service: service_address,
-        per_device_source,
-        bind: node_bind,
-        local_ipv6,
-        stun_servers: traverse::server_list(
-            config.get("internet_play_stun_servers", ""),
-            traverse::STUN_SERVERS,
-        ),
-        bootstrap: traverse::DHT_BOOTSTRAP
-            .iter()
-            .map(|entry| (*entry).to_owned())
-            .collect(),
-    }) {
+    let host = match HostService::start_with_play(
+        HostConfig {
+            ports,
+            service: service_address,
+            per_device_source,
+            bind: node_bind,
+            local_ipv6,
+            stun_servers: traverse::server_list(
+                config.get("internet_play_stun_servers", ""),
+                traverse::STUN_SERVERS,
+            ),
+            bootstrap: traverse::DHT_BOOTSTRAP
+                .iter()
+                .map(|entry| (*entry).to_owned())
+                .collect(),
+        },
+        h.native_play_port.clone(),
+    ) {
         Ok(host) => host,
         Err(error) => {
             tracing::warn!(%error, "Play over the internet could not open its UDP socket");

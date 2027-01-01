@@ -542,6 +542,13 @@ fn native_port_in_internet_play_records_requires_bound_matching_port() {
         let unbound = ports(&config, None).unwrap();
         assert!(!unbound.native);
         assert!(ports_json(unbound).get("native").is_none());
+        if cfg.is_empty() {
+            let legacy = json!({
+                "http": 47989, "https": 47984, "rtsp": 48010, "video": 47998,
+                "audio": 48000, "control": 47999, "mic": 48002
+            });
+            assert_eq!(ports_json(unbound).to_string(), legacy.to_string());
+        }
 
         // Mismatched port is ignored.
         let mismatch = ports(&config, Some(12345)).unwrap();
@@ -586,7 +593,7 @@ fn failed_or_renumbered_native_udp_does_not_hide_moonlight_route() {
         mapped: all_ok,
         ..Default::default()
     };
-    assert!(mapped_ports(&both_ok, Some(47984)));
+    assert!(mapped_ports(&both_ok, 47984));
     assert!(native_mapped_port(&both_ok, Some(47984)));
     assert!(!native_mapped_port(&both_ok, None));
 
@@ -602,7 +609,7 @@ fn failed_or_renumbered_native_udp_does_not_hide_moonlight_route() {
         }],
         ..Default::default()
     };
-    assert!(mapped_ports(&refused, Some(47984)));
+    assert!(mapped_ports(&refused, 47984));
     assert!(!native_mapped_port(&refused, Some(47984)));
     assert_eq!(refused.failed.len(), 1);
 
@@ -619,7 +626,7 @@ fn failed_or_renumbered_native_udp_does_not_hide_moonlight_route() {
         mapped: renumbered_list,
         ..Default::default()
     };
-    assert!(mapped_ports(&renumbered, Some(47984)));
+    assert!(mapped_ports(&renumbered, 47984));
     assert!(!native_mapped_port(&renumbered, Some(47984)));
 
     // A Moonlight port failure still clears mapped_ports even if Play UDP succeeded.
@@ -638,6 +645,6 @@ fn failed_or_renumbered_native_udp_does_not_hide_moonlight_route() {
         }],
         ..Default::default()
     };
-    assert!(!mapped_ports(&moonlight_failed, Some(47984)));
+    assert!(!mapped_ports(&moonlight_failed, 47984));
     assert!(native_mapped_port(&moonlight_failed, Some(47984)));
 }

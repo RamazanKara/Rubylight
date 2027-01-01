@@ -159,6 +159,8 @@ impl Sink for Active {
                 .current()
                 .is_some_and(|active| std::ptr::eq(active.as_ref(), self))
         {
+            link.voice_track
+                .store(0, std::sync::atomic::Ordering::Release);
             link.output.end_stream();
             if self.session.get().is_none() {
                 // Refused at the last PLAY gate. No track ever started.

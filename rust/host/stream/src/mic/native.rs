@@ -11,7 +11,6 @@ pub trait Microphone: Send + Sync {
     fn speaking(&self, track: u16, epoch: u16) -> Option<Arc<Session>>;
 }
 struct Packet {
-    source: Weak<dyn Microphone>,
     track: u16,
     epoch: u16,
     at: Instant,
@@ -21,10 +20,19 @@ struct Packet {
     data: [u8; rubylight_wire::mic::MAX_PACKET_BYTES],
 }
 const LIMIT: usize = 8;
-pub(super) struct Queue(Mutex<VecDeque<Packet>>);
-impl Default for Queue {
+// A second talker still feeds its own party tap during single-speaker
+// refusal. Neither its burst nor its sample clock can affect another voice.
+struct Voice {
+    source: Weak<dyn Microphone>,
+    packets: VecDeque<Packet>,
+    clock: Clock,
+}
+#[derive(Default)]
+pub(super) struct Queue(Mutex<Vec<Voice>>);
+pub(super) struct Batch(VecDeque<Packet>);
+impl Default for Batch {
     fn default() -> Self {
-        Self(Mutex::new(VecDeque::with_capacity(LIMIT)))
+        Self(VecDeque::with_capacity(LIMIT))
     }
 }
 impl Counters {
@@ -40,13 +48,24 @@ impl Counters {
         if opus.len() > rubylight_wire::mic::MAX_PACKET_BYTES || !matches!(samples, 480 | 960) {
             return false;
         }
-        let mut q = self.queue.0.lock().unwrap();
+        let mut voices = self.queue.0.lock().unwrap();
+        let index = voices
+            .iter()
+            .position(|v| v.source.ptr_eq(&source))
+            .unwrap_or_else(|| {
+                voices.push(Voice {
+                    source,
+                    packets: VecDeque::with_capacity(LIMIT),
+                    clock: Default::default(),
+                });
+                voices.len() - 1
+            });
+        let q = &mut voices[index].packets;
         if q.len() == LIMIT {
             q.pop_front();
             self.refused.fetch_add(1, Ordering::Relaxed);
         }
         let mut packet = Packet {
-            source,
             track,
             epoch,
             position,
@@ -61,7 +80,7 @@ impl Counters {
     }
 }
 #[derive(Default)]
-pub(super) struct Clock {
+struct Clock {
     session: Weak<Session>,
     epoch: u16,
     position: u32,
@@ -92,21 +111,38 @@ impl Clock {
 }
 impl Receiver {
     pub(super) fn receive_native(&mut self) {
-        for _ in 0..LIMIT {
-            let Some(p) = self.counters.queue.0.lock().unwrap().pop_front() else {
-                break;
+        // Only this consumer removes entries. Producers append and wake us
+        // on each empty-to-nonempty transition. Never hold the queue while
+        // checking rights or talking to the decoder.
+        let count = {
+            let mut voices = self.counters.queue.0.lock().unwrap();
+            voices.retain(|v| v.source.strong_count() != 0);
+            voices.len()
+        };
+        for index in 0..count {
+            let (source, mut clock) = {
+                let mut voices = self.counters.queue.0.lock().unwrap();
+                let voice = &mut voices[index];
+                // Leave an empty queue so a packet arriving during decode
+                // always wakes the worker for another pass.
+                std::mem::swap(&mut voice.packets, &mut self.batch.0);
+                (voice.source.upgrade(), std::mem::take(&mut voice.clock))
             };
-            if p.at.elapsed() <= Duration::from_millis(60)
-                && let Some(source) = p.source.upgrade()
-                && let Some(s) = source.speaking(p.track, p.epoch)
-                && let Some(seq) = self.origin.advance(&s, &p)
-            {
-                self.opus.clear();
-                self.opus.extend_from_slice(&p.data[..p.size]);
-                self.voice(s, seq);
-            } else {
-                self.counters.refused.fetch_add(1, Ordering::Relaxed);
+            while let Some(p) = self.batch.0.pop_front() {
+                if p.at.elapsed() <= Duration::from_millis(60)
+                    && let Some(s) = source
+                        .as_ref()
+                        .and_then(|src| src.speaking(p.track, p.epoch))
+                    && let Some(seq) = clock.advance(&s, &p)
+                {
+                    self.opus.clear();
+                    self.opus.extend_from_slice(&p.data[..p.size]);
+                    self.voice(s, seq);
+                } else {
+                    self.counters.refused.fetch_add(1, Ordering::Relaxed);
+                }
             }
+            self.counters.queue.0.lock().unwrap()[index].clock = clock;
         }
     }
 }

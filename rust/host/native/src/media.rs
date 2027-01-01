@@ -165,14 +165,9 @@ impl Hub {
             .as_ref()
             .is_some_and(|p| p.mic.is_some())
             && link.hello.role != role::SPEAKERS
-            && device
-                .service
-                .h
-                .config
-                .read()
-                .unwrap()
-                .boolean("stream_mic", true)
         {
+            // HELLO describes the transport. LAUNCH/RESUME and playout
+            // check the effective device and application overrides.
             reply.kinds.push(kind::MICROPHONE);
         }
         Ok(Some(Guard {

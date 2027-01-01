@@ -31,8 +31,8 @@ use std::{
 // once per attachment so input never takes the picture/PLAN state lock.
 #[derive(Clone)]
 pub(super) struct Route {
-    link: Weak<Link>,
-    attachment: Attachment,
+    pub(super) link: Weak<Link>,
+    pub(super) attachment: Attachment,
     picture: Option<PictureTrack>,
 }
 impl Route {
@@ -299,6 +299,11 @@ impl Receiver {
 }
 
 impl Active {
+    #[cfg(test)]
+    pub(in crate::media) fn change_input_owner(&self) {
+        self.input_route.lock().unwrap().attachment.owner_revision ^= 1;
+    }
+
     pub(super) fn silence_pads(&self) {
         let mut receiver = self.devices.lock().unwrap();
         let route = self.input_route.lock().unwrap();

@@ -128,6 +128,7 @@ impl Book {
             input_route: Mutex::new(input::Route::new(link, &answer)),
             devices: Default::default(),
             screen: Default::default(),
+            mic_policy: Default::default(),
             video: Mutex::default(),
             audio: Mutex::default(),
         });
@@ -420,6 +421,7 @@ pub(crate) struct Active {
     // These are scratch buffers, each used by exactly one producer.
     devices: Mutex<input::Receiver>,
     screen: OnceLock<Arc<butterpollo_stream::stream::native::Screen>>,
+    mic_policy: Mutex<Option<(u64, bool)>>,
     video: Mutex<sink::Video>,
     audio: Mutex<packet::Sounds>,
 }

@@ -142,7 +142,7 @@ fn open_packet<'a>(
     }
 }
 struct Receiver {
-    origin: native::Clock,
+    batch: native::Batch,
     h: Shared,
     counters: Arc<Counters>,
     /// Off in the GPU-free reconnect tests, which only count packets.
@@ -175,10 +175,10 @@ impl Receiver {
         #[cfg(not(any(test, feature = "test-support")))]
         let native = true;
         Self {
+            batch: Default::default(),
             h,
             counters,
             native,
-            origin: Default::default(),
             directory,
             speaker: None,
             cbc_openers: std::collections::HashMap::new(),

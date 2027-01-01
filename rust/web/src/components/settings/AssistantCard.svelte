@@ -1,6 +1,6 @@
 <script lang="ts">
   import FailureText from '../FailureText.svelte';
-  import { onDestroy, onMount, untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import Switch from './Switch.svelte';
@@ -75,14 +75,15 @@
   };
 
   async function refresh() {
+    if (!alive || document.hidden) return;
     const run = ++latest;
     try {
       const reply = await api.assistant.status();
-      if (!alive || run !== latest) return;
+      if (!alive || document.hidden || run !== latest) return;
       loaded = reply;
       loadError = '';
     } catch (error) {
-      if (alive && run === latest) loadError = errorMessage(error);
+      if (alive && !document.hidden && run === latest) loadError = errorMessage(error);
     }
   }
 
@@ -106,20 +107,25 @@
     }
   }
 
-  function recover() {
-    if (alive && !document.hidden && !busy) return refresh();
-  }
-  let stop: (() => void) | undefined;
   onMount(() => {
-    stop = poll(recover, 2000);
-  });
-  onDestroy(() => {
-    alive = false;
-    stop?.();
+    let stop: (() => void) | undefined;
+    function visibility() {
+      stop?.();
+      stop = document.hidden ? undefined : poll(() => {
+        if (alive && !document.hidden && !busy) return refresh();
+      }, 2000);
+    }
+    document.addEventListener('visibilitychange', visibility);
+    visibility();
+    return () => {
+      alive = false;
+      stop?.();
+      document.removeEventListener('visibilitychange', visibility);
+    };
   });
 </script>
 
-<svelte:window onfocus={recover} onkeydown={escape} />
+<svelte:window onfocus={() => !busy && refresh()} onkeydown={escape} />
 <section class="assistant" aria-label="AI assistant" data-assistant id="ai-assistant">
   <h2>AI assistant</h2>
   {#if loadError}

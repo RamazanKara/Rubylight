@@ -12,17 +12,26 @@
   const control = $derived(status?.agent?.active ? status.agent : null);
   const grant = $derived(status?.grant);
   let latest = 0;
+  let alive = true;
   async function refresh() {
+    if (!alive || document.hidden) return;
     const run = ++latest;
     try {
       const current = await api.assistant.status();
-      if (latest === run) status = current;
+      if (alive && !document.hidden && latest === run) status = current;
     } catch {
       // Keep the emergency controls available while the connection recovers.
     }
   }
-  onMount(() => poll(refresh, 3000));
+  onMount(() => {
+    const stop = poll(refresh, 3000);
+    return () => {
+      alive = false;
+      stop();
+    };
+  });
   async function stop(action: 'end' | 'pause_agent' | 'takeover_agent') {
+    ++latest;
     try {
       if (action === 'end') await api.assistant.click({ action });
       else await api.workstations.agentAction(action);
@@ -34,6 +43,7 @@
 </script>
 
 <svelte:window onfocus={refresh} />
+<svelte:document onvisibilitychange={refresh} />
 <Banner
   tone={waiting ? 'accent' : 'info'}
   title={control ? (control.signed_in ? 'Using your signed-in desktop' : 'Using the separate display')

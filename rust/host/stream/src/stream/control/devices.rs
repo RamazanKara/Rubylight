@@ -13,6 +13,11 @@ pub(super) struct Peers {
 }
 
 impl Peers {
+    pub fn clear(&mut self, h: &Shared) {
+        for mut peer in self.peers.drain(..) {
+            dispatch::release_input(h, &mut peer, true);
+        }
+    }
     pub fn contains(&self, id: &str) -> bool {
         self.peers.iter().any(|p| p.id == id)
     }
@@ -81,7 +86,9 @@ impl Peers {
             sink.input(&mut desk);
         }
         for mut p in self.peers.drain(n..) {
-            dispatch::release_input(h, &mut p, true);
+            if !p.input_released {
+                dispatch::release_input(h, &mut p, true);
+            }
         }
     }
 }
@@ -147,5 +154,23 @@ impl InputDesk<'_> {
             return;
         }
         dispatch::apply_input(self.h, p, self.s, self.menus, self.switches, received);
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Media {
+    /// A loopback Media has no socket workers. Run exactly the control
+    /// worker's native-input pass, with recording injection required.
+    pub fn recorded_input<'a>(&'a self, h: &'a Shared) -> impl FnMut() + 'a {
+        let mut peers = Peers::default();
+        let mut menus = Default::default();
+        let (switches, _) = std::sync::mpsc::sync_channel(1);
+        move || {
+            assert!(
+                h.reconnect_fixture()
+                    .is_some_and(|f| f.record_inputs.load(Ordering::Acquire))
+            );
+            peers.poll(h, self, &mut menus, &switches)
+        }
     }
 }

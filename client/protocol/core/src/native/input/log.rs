@@ -211,7 +211,9 @@ impl InputSender {
 
     /// The incarnation to use on the state and feedback paths.
     pub fn generation(&self, controller: u8) -> Option<u16> {
-        self.stamp(CONTROLLER.checked_add(controller)?)
+        let device = CONTROLLER.checked_add(controller)?;
+        slot(device)?;
+        self.stamp(device)
     }
 
     /// Numbers an edge and logs it. `surface` is where it happened, for a controller's contact its

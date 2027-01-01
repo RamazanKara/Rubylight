@@ -411,6 +411,7 @@ impl Media {
                 }
             };
         }
+        native_inputs.clear(&h);
         // The host stops: every client hears its forwarded USB devices detach and the
         // 0x0109 termination through the path a normal stop uses, before the control
         // socket closes. `Media::clients_told_of_shutdown` waits a second for this.

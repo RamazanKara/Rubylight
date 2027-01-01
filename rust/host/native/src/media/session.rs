@@ -472,4 +472,4 @@ impl Active {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod input_tests;
+pub(super) mod input_tests;

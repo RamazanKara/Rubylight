@@ -144,6 +144,13 @@ impl Link {
             }
         }
     }
+    #[cfg(test)]
+    pub(in crate::media) fn silence(&self) {
+        self.inbox.last.store(
+            self.output.now().saturating_sub(1_200_000),
+            Ordering::Release,
+        );
+    }
     fn rights(&self) -> u32 {
         let Some(host) = self.host.upgrade() else {
             return 0;

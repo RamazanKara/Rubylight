@@ -127,7 +127,9 @@ impl Sink for Active {
         {
             let _ = self
                 .screen
-                .set(butterpollo_stream::stream::native::Screen::watch(media));
+                .set(butterpollo_stream::stream::native::Screen::watch(
+                    media, &host.h,
+                ));
         }
         let _ = self.session.set(Arc::downgrade(session));
         if self.state.lock().unwrap().ending {

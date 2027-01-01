@@ -47,7 +47,7 @@ fn socket() -> UdpSocket {
     s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     s
 }
-fn script(down: bool) -> [E; 6] {
+pub(in crate::media) fn script(down: bool) -> [E; 6] {
     [
         E::Keyboard {
             key_code: 0x8041,

@@ -118,17 +118,25 @@ impl WebRtcVideoSink for Video {
 /// must never be made from an input packet.
 pub struct Screen {
     watch: std::sync::OnceLock<butterpollo_win_io::session_lock::SessionLockWatch>,
-    locked: std::sync::atomic::AtomicBool,
+    locked: Arc<std::sync::atomic::AtomicBool>,
     ready: std::sync::atomic::AtomicBool,
 }
 
 impl Screen {
-    pub fn watch(media: &Arc<Media>) -> Arc<Self> {
+    pub fn watch(media: &Arc<Media>, _h: &crate::state::Shared) -> Arc<Self> {
         use butterpollo_win_io::session_lock::{Lock, SessionLockWatch};
         use std::sync::atomic::{AtomicBool, Ordering};
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(fixture) = _h.reconnect_fixture() {
+            return Arc::new(Self {
+                watch: Default::default(),
+                locked: fixture.screen_locked.clone(),
+                ready: AtomicBool::new(true),
+            });
+        }
         let screen = Arc::new(Self {
             watch: Default::default(),
-            locked: AtomicBool::new(false),
+            locked: Arc::new(AtomicBool::new(false)),
             ready: AtomicBool::new(false),
         });
         let owner = screen.clone();

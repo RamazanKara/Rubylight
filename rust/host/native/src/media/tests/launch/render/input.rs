@@ -1,0 +1,153 @@
+//! Nightjar -> paired Play -> the shared control worker, including a
+//! permission change between receive and dispatch. No desktop injector.
+use super::*;
+use crate::media::session::input_tests::script;
+use rubylight_wire::input::Input;
+use std::{sync::atomic::AtomicBool, time::Duration};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Stop {
+    Lock,
+    Revoke,
+    Takeover,
+    Disconnect,
+    Quiet,
+}
+
+async fn while_held(stop: Stop) {
+    let fixture = Fixture::new();
+    let client = fixture.client(u32::MAX);
+    let recorder = Arc::new(reconnect_harness::Fixture {
+        record_inputs: AtomicBool::new(true),
+        ..Default::default()
+    });
+    fixture.host.set_reconnect_fixture(recorder.clone());
+    let (app, listener) = desktop(&fixture);
+    let id = &fixture.host.identity;
+    let device =
+        ClientIdentity::from_pem(client.uuid.clone(), &id.certificate, &id.private_pem).unwrap();
+    let port = listener.endpoint.local_addr().unwrap().port();
+    let pc = Client::<()>::new("127.0.0.1", port + 5, Arc::new(device))
+        .unwrap()
+        .with_https_port(port);
+    pc.pin_server_certificate_der(Some(id.der.clone()));
+    let play = tokio::task::spawn_blocking(move || Play::start(&pc, launch(app.id())))
+        .await
+        .unwrap()
+        .unwrap();
+    let send = Arc::new(AtomicBool::new(true));
+    let pending = send.clone();
+    let driver = play
+        .start_input(move |_, sender| {
+            if pending.swap(false, Ordering::Acquire) {
+                for event in script(true) {
+                    sender.event(&event, event.default_delivery());
+                }
+            }
+            None
+        })
+        .unwrap()
+        .unwrap();
+    let out = Output::default();
+    let shared = Arc::new(Shared::new(Arc::new(out.clone()), false, false));
+    let started = play
+        .start_media(
+            SessionConfig::default(),
+            Box::new(out.clone()),
+            Box::new(out),
+            shared.clone(),
+            Arc::new(AudioShared::default()),
+        )
+        .unwrap();
+    shared.started();
+    let media = listener.service.pipeline.clone().unwrap();
+    let mut poll = media.recorded_input(&fixture.host);
+    let held = || {
+        let seen = recorder.forwarded_inputs.lock().unwrap();
+        seen.iter()
+            .any(|e| matches!(e, Input::Keyboard { down: true, .. }))
+            && seen
+                .iter()
+                .any(|e| matches!(e, Input::MouseButton { down: true, .. }))
+            && seen
+                .iter()
+                .any(|e| matches!(e,Input::Controller{sticks,..} if sticks[0]!=0))
+    };
+    until("input passed to the shared injector", WAIT, || {
+        poll();
+        held()
+    })
+    .await;
+    let count = || recorder.input_releases.load(Ordering::Acquire);
+    let before = count();
+    let mut started = Some(started);
+    recorder.forwarded_inputs.lock().unwrap().clear();
+    match stop {
+        Stop::Lock => recorder.screen_locked.store(true, Ordering::Release),
+        Stop::Revoke => {
+            fixture.host.paired.write().unwrap().clients[0].perm =
+                butterpollo_stream::device_access::VIEW
+        }
+        Stop::Takeover => {
+            let mut other = client;
+            other.uuid = "next-device".into();
+            fixture.host.continue_here(&other).unwrap();
+        }
+        Stop::Disconnect => {
+            let end = started.take();
+            tokio::task::spawn_blocking(move || drop(end))
+                .await
+                .unwrap();
+        }
+        Stop::Quiet => {
+            // The feedback pump normally keeps the lease alive even at rest.
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+            let hub = listener.service.hub.as_ref().unwrap();
+            let link = hub
+                .routes
+                .lock()
+                .unwrap()
+                .peers
+                .values()
+                .find_map(|l| l.upgrade())
+                .unwrap();
+            link.silence();
+            poll();
+        }
+    }
+    until("release without waiting for another press", WAIT, || {
+        poll();
+        count() > before
+    })
+    .await;
+    if matches!(stop, Stop::Revoke | Stop::Lock) {
+        send.store(true, Ordering::Release);
+        driver.waker().unpark();
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        poll();
+        assert!(recorder.forwarded_inputs.lock().unwrap().is_empty());
+    }
+    drop(poll);
+    tokio::task::spawn_blocking(move || drop((driver, started)))
+        .await
+        .unwrap();
+    until("client ends the shared session", WAIT, || {
+        fixture.host.sessions.lock().unwrap().idle()
+    })
+    .await;
+    listener.shutdown().await;
+}
+
+macro_rules! check {
+    ($name:ident,$case:ident) => {
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn $name() {
+            while_held(Stop::$case).await
+        }
+    };
+}
+check!(native_input_lock_while_held, Lock);
+check!(native_input_revoke_while_held, Revoke);
+check!(native_input_takeover_while_held, Takeover);
+check!(native_input_end_while_held, Disconnect);
+check!(native_input_silence_while_held, Quiet);

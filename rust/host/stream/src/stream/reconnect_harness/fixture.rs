@@ -42,6 +42,7 @@ pub struct Fixture {
     pub fail_app_preparation: AtomicBool,
     pub apps_prepared: AtomicUsize,
     pub resources_retained: AtomicUsize,
+    pub screen_locked: Arc<AtomicBool>,
     pub input_releases: AtomicUsize,
     /// What the control worker did with the clients' text input requests (0x553B), in place
     /// of starting the desktop's focus watcher.

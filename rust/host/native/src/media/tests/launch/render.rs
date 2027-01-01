@@ -124,3 +124,5 @@ async fn native_stream_both_sockets_reach_nightjar_and_audio_survives_pause() {
     .await;
     listener.shutdown().await;
 }
+
+mod input;

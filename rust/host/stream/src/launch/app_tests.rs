@@ -370,31 +370,182 @@ fn coop_fixture() -> (
     (f, client, coop)
 }
 
-#[test]
-fn coop_resume_does_not_block_cancelling_a_new_launch_on_either_screen() {
-    use crate::{
-        nucleus::{Admission, Game},
-        quit::{self, QuitOutcome, QuitTarget},
+fn admit_coop(
+    h: &crate::state::Shared,
+    client: &butterpollo_session::state::Client,
+    launch: &str,
+    coop: &crate::nucleus::CoopApp,
+) -> Result<butterpollo_session::session::Seat, crate::nucleus::Refusal> {
+    use crate::nucleus::{Admission, Game};
+    h.nucleus.admit(Admission {
+        client,
+        launch,
+        game: Game::Coop(coop),
+        size: (1920, 1080),
+        config: &h.config_snapshot(),
+        warnings: Default::default(),
+        release_parked: &|| Ok(()),
+        instances: None,
+    })
+}
+
+enum Expiry {
+    BeforeTick,
+    AnotherPlayer,
+    Ended(u64),
+}
+
+fn expired_player(expiry: Expiry, guarded: bool) {
+    use crate::quit::{self, QuitOutcome, QuitTarget};
+    use butterpollo_session::{
+        nucleus::coop::GRACE,
+        remote::{Control, Owner},
+        session::Role,
     };
     use std::time::{Duration, Instant};
-    for second in [false, true] {
+
+    for streaming in [false, true] {
         let (f, client, coop) = coop_fixture();
         let h = &f.host;
-        let seat = h
-            .nucleus
-            .admit(Admission {
-                client: &client,
-                launch: "first",
-                game: Game::Coop(&coop),
-                size: (1920, 1080),
-                config: &h.config_snapshot(),
-                warnings: Default::default(),
-                release_parked: &|| Ok(()),
-                instances: None,
-            })
-            .unwrap();
+        let seat = admit_coop(h, &client, "first", &coop).unwrap();
+        h.nucleus.leave(seat, "first");
+        let mut other = client.clone();
+        other.uuid = "other".into();
+        running_app(&f, &other.uuid);
+        let stream = streaming.then(|| f.session(other, Role::Stream));
+        let age = match expiry {
+            Expiry::BeforeTick => 0,
+            Expiry::AnotherPlayer => {
+                let mut player = client.clone();
+                player.uuid = "seated".into();
+                admit_coop(h, &player, "second", &coop).unwrap();
+                0
+            }
+            Expiry::Ended(age) => age,
+        };
+        let in_flight = QuitTarget::capture(h);
+        let when = Instant::now() - Duration::from_secs(age);
+        let session = h.nucleus.instance(seat.session).unwrap();
+        session.session(|s| {
+            s.slots[seat.slot].seat.as_mut().unwrap().away_since = Some(when - GRACE);
+            if !matches!(expiry, Expiry::BeforeTick) {
+                s.tick(when);
+                assert!(s.slot_of(&client.uuid).is_none());
+                assert_eq!(s.ended(), matches!(expiry, Expiry::Ended(_)));
+            }
+        });
+        let result = |id, control| {
+            resolve_launch_app(
+                h,
+                &Default::default(),
+                &client,
+                id,
+                control,
+                Owner::None,
+                true,
+            )
+        };
+        let resumed = result(2147483501, Some(Control::Resume));
+        if guarded {
+            // A late Cancel cannot adopt the other desktop, even without
+            // an active stream to protect it.
+            let outcome = quit::quit_running(h, &client.uuid, QuitTarget::capture(h));
+            assert!(
+                resumed.is_err() && super::remote_game(h).is_some(),
+                "reached the other desktop: resumed={}, closed={}",
+                resumed.is_ok(),
+                super::remote_game(h).is_none()
+            );
+            assert!(matches!(outcome, QuitOutcome::Done));
+            assert!(matches!(
+                quit::quit_running(h, &client.uuid, in_flight),
+                QuitOutcome::Done
+            ));
+            assert!(super::remote_game(h).is_some());
+            assert!(stream.as_ref().is_none_or(|s| !s.stopping()));
+            for (id, tile) in [
+                (0, None),
+                (coop.id(), None),
+                (2147483501, Some(Control::Resume)),
+                (2147483507, Some(Control::RunningGame)),
+            ] {
+                let game = super::remote_game(h);
+                assert_eq!(
+                    super::resume_seat(h, &client, game.as_ref(), id, tile)
+                        .unwrap_err()
+                        .to_string(),
+                    super::NOTHING_TO_RESUME
+                );
+                assert!(result(id, tile).is_err());
+            }
+            if matches!(expiry, Expiry::AnotherPlayer) {
+                assert!(session.session(|s| s.slot_of("seated")).is_some());
+                let delayed = QuitTarget::capture(h);
+                h.nucleus.end(seat.session);
+                for receipt in [delayed, QuitTarget::capture(h)] {
+                    assert!(matches!(
+                        quit::quit_running(h, &client.uuid, receipt),
+                        QuitOutcome::Done
+                    ));
+                    assert_eq!(super::remote_game(h).unwrap().owner, "other");
+                    assert!(stream.as_ref().is_none_or(|s| !s.stopping()));
+                    assert!(result(0, None).is_err());
+                }
+            }
+        } else {
+            assert!(resumed.unwrap().3.is_none());
+            assert!(result(0, None).unwrap().3.is_none());
+            if !streaming {
+                assert!(matches!(
+                    quit::quit_running(h, &client.uuid, QuitTarget::capture(h)),
+                    QuitOutcome::Done
+                ));
+                assert!(super::remote_game(h).is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn coop_resume_last_away_before_the_cleanup_tick() {
+    expired_player(Expiry::BeforeTick, true);
+}
+
+#[test]
+fn coop_resume_last_away_after_the_cleanup_tick() {
+    expired_player(Expiry::Ended(0), true);
+}
+
+#[test]
+fn coop_resume_last_away_29_seconds_after_end() {
+    expired_player(Expiry::Ended(29), true);
+}
+
+#[test]
+fn coop_resume_last_away_31_seconds_after_end() {
+    expired_player(Expiry::Ended(31), false);
+}
+
+#[test]
+fn coop_resume_while_another_player_still_has_a_seat() {
+    expired_player(Expiry::AnotherPlayer, true);
+}
+
+fn cancel_opening_launch(second: bool) {
+    use crate::quit::{self, QuitOutcome, QuitTarget};
+    use std::time::{Duration, Instant};
+    for streaming in [None, Some(false), Some(true)] {
+        let (f, client, coop) = coop_fixture();
+        let h = &f.host;
+        let seat = admit_coop(h, &client, "first", &coop).unwrap();
         h.nucleus.leave(seat, "first");
         assert!(h.nucleus.last_coop(&client.uuid).is_some());
+        let other_stream = streaming.and_then(|active| {
+            let mut other = client.clone();
+            other.uuid = "other".into();
+            running_app(&f, &other.uuid);
+            active.then(|| f.session(other, butterpollo_session::session::Role::Stream))
+        });
         // Moonlight sends Cancel before the new game has a current_app.
         let screen = if second {
             butterpollo_session::state::second_screen_uuid(&client.uuid)
@@ -416,6 +567,11 @@ fn coop_resume_does_not_block_cancelling_a_new_launch_on_either_screen() {
         drop(turn);
         let outcome = quit.join().unwrap();
         assert!(stopped, "second screen: {second}");
+        assert_eq!(
+            super::remote_game(h).map(|g| g.owner),
+            streaming.map(|_| "other".to_owned())
+        );
+        assert!(other_stream.as_ref().is_none_or(|s| !s.stopping()));
         assert!(matches!(outcome, QuitOutcome::Done));
         assert!(h.nucleus.last_coop(&client.uuid).is_none());
         assert!(super::held_coop_for(h, &client, None).is_none());
@@ -424,33 +580,29 @@ fn coop_resume_does_not_block_cancelling_a_new_launch_on_either_screen() {
     }
 }
 
+#[test]
+fn coop_resume_cancel_during_an_ordinary_launch() {
+    cancel_opening_launch(false);
+}
+
+#[test]
+fn coop_resume_cancel_during_a_second_screen_launch() {
+    cancel_opening_launch(true);
+}
+
 /// A retained co-op seat has the ordinary Resume and Quit controls. A
 /// console-started game can even be absent from the device's library.
 #[test]
 fn coop_resume_and_both_quits_can_only_reach_the_devices_held_seat() {
-    use crate::{
-        nucleus::{Admission, Game},
-        quit::{self, QuitOutcome, QuitTarget},
-    };
-    use butterpollo_session::remote::{Control, Owner};
-    for (named, expired) in [(false, false), (true, false), (false, true)] {
+    use crate::quit::{self, QuitOutcome, QuitTarget};
+    use butterpollo_session::remote::Owner;
+    for named in [false, true] {
         let (f, client, coop) = coop_fixture();
         let h = &f.host;
         let mut other = client.clone();
         other.uuid = "another".into();
         let launch = "fedcba98-7654-4321-8123-678901abcdef";
-        let admit = |client, launch, coop| {
-            h.nucleus.admit(Admission {
-                client,
-                launch,
-                game: Game::Coop(coop),
-                size: (1920, 1080),
-                config: &h.config_snapshot(),
-                warnings: Default::default(),
-                release_parked: &|| Ok(()),
-                instances: None,
-            })
-        };
+        let admit = |client, launch, coop| admit_coop(h, client, launch, coop);
         let seat = admit(&client, launch, &coop).unwrap();
         let other_seat = admit(&other, "other", &coop).unwrap();
         let resume =
@@ -499,82 +651,13 @@ fn coop_resume_and_both_quits_can_only_reach_the_devices_held_seat() {
         assert!(resume(&client).unwrap().3.is_none());
         h.current_app.lock().unwrap().take();
         let (_, target) = super::held_coop_for(h, &client, None).unwrap();
-        if expired {
-            // The desktop belongs to somebody else. The slot expires
-            // while Moonlight's untargeted Cancel is already on its way.
-            running_app(&f, &other.uuid);
-            let receipt = QuitTarget::capture(h);
-            h.nucleus.instance(seat.session).unwrap().session(|s| {
-                s.slots[seat.slot].seat.as_mut().unwrap().away_since =
-                    Some(std::time::Instant::now() - butterpollo_session::nucleus::coop::GRACE);
-            });
-            let stale = || {
-                let game = super::remote_game(h);
-                // The very first check runs before admission as a guest.
-                for (id, tile) in [
-                    (coop.id(), None),
-                    (2147483501, Some(Control::Resume)),
-                    (2147483507, Some(Control::RunningGame)),
-                ] {
-                    assert_eq!(
-                        super::resume_seat(h, &client, game.as_ref(), id, tile)
-                            .unwrap_err()
-                            .to_string(),
-                        super::NOTHING_TO_RESUME
-                    );
-                    assert!(
-                        resolve_launch_app(
-                            h,
-                            &Default::default(),
-                            &client,
-                            id,
-                            tile,
-                            Owner::None,
-                            true
-                        )
-                        .is_err()
-                    );
-                }
-                assert!(named_resume(&client, coop.id()).is_err());
-                assert!(resume(&client).is_err());
-            };
-            stale();
-            let _ = quit::quit_running(h, &client.uuid, receipt);
-            assert_eq!(super::remote_game(h).unwrap().owner, other.uuid);
-            h.nucleus.instance(seat.session).unwrap().session(|s| {
-                s.tick(std::time::Instant::now());
-                assert!(s.slot_of(&client.uuid).is_none());
-            });
-            stale();
-            let _ = quit::quit_running(h, &client.uuid, QuitTarget::capture(h));
-            assert_eq!(super::remote_game(h).unwrap().owner, other.uuid);
-            let delayed = QuitTarget::capture(h);
-            h.nucleus.end(seat.session);
-            // A Cancel received before the end cannot follow it to the desktop.
-            assert!(matches!(
-                quit::quit_running(h, &client.uuid, delayed),
-                QuitOutcome::Changed
-            ));
-            assert_eq!(super::remote_game(h).unwrap().owner, other.uuid);
-            // A named request stays tied to that game. The ordinary
-            // Moonlight actions once again reach an abandoned desktop.
-            assert!(named_resume(&client, coop.id()).is_err());
-            assert!(h.nucleus.last_coop(&client.uuid).is_none());
-            assert!(resume(&client).unwrap().3.is_none());
-            assert!(matches!(
-                quit::quit_running(h, &client.uuid, QuitTarget::capture(h)),
-                QuitOutcome::Done
-            ));
-            assert!(super::remote_game(h).is_none());
-            continue;
-        }
         let outcome = if named {
             quit::quit_named(h, &client.uuid, &target)
         } else {
             quit::quit_running(h, &client.uuid, QuitTarget::capture(h))
         };
         assert!(matches!(outcome, QuitOutcome::Done));
-        assert!(h.nucleus.last_coop(&client.uuid).is_none());
+        assert_eq!(h.nucleus.last_coop(&client.uuid), Some(coop.id()));
         assert!(resume(&client).is_err());
         assert!(admit(&client, "stale", &returned).is_err());
         assert_eq!(

@@ -164,6 +164,7 @@ pub struct Session {
     kicked: BTreeSet<String>,
     ready_since: Option<Instant>,
     empty_since: Option<Instant>,
+    ended_at: Option<Instant>,
 }
 
 impl Session {
@@ -217,6 +218,7 @@ impl Session {
             kicked: BTreeSet::new(),
             ready_since: None,
             empty_since: None,
+            ended_at: None,
         })
     }
 
@@ -339,10 +341,20 @@ impl Session {
 
     /// End the session; the first reason stays.
     pub fn end(&mut self, why: End) -> bool {
+        self.end_at(why, Instant::now())
+    }
+
+    /// The first end, even when the registry observes it much later.
+    pub fn ended_at(&self) -> Option<Instant> {
+        self.ended_at
+    }
+
+    fn end_at(&mut self, why: End, now: Instant) -> bool {
         if self.ended() {
             return false;
         }
         self.phase = Phase::Ended(why);
+        self.ended_at = Some(now);
         true
     }
 
@@ -411,7 +423,7 @@ impl Session {
             self.empty_since = None;
         } else {
             let empty_since = *self.empty_since.get_or_insert(since);
-            if now.duration_since(empty_since) >= GRACE && self.end(End::Empty) {
+            if now.duration_since(empty_since) >= GRACE && self.end_at(End::Empty, now) {
                 events.push(Event::Ended(End::Empty));
             }
         }

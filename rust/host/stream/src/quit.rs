@@ -75,12 +75,8 @@ fn stop_player(h: &Shared, player: &crate::nucleus::PlayerLaunch, keep_game: boo
         .unwrap()
         .stop_separate(&player.client, &player.id);
     drop(canceled);
-    if !keep_game {
-        if player.background {
-            h.nucleus.end(player.session);
-        } else {
-            h.nucleus.playing_elsewhere(&player.client);
-        }
+    if player.background && !keep_game {
+        h.nucleus.end(player.session);
     }
 }
 
@@ -707,34 +703,26 @@ pub fn quit_running(h: &Shared, client: &str, target: Option<QuitTarget>) -> Qui
     let Some(target) = target else {
         return QuitOutcome::Busy;
     };
-    // A legacy /cancel carries no generation. Only the held player in
-    // the receipt snapshot can give up a seat. Never fall through to an
-    // unrelated desktop if it expired while this request waited.
-    let previous = target
-        .players
-        .iter()
-        .find(|p| p.client == client && !p.background);
-    if target.last_coop.contains(client) && previous.is_none_or(|p| !p.held) {
-        if !target.matches(h) {
-            return QuitOutcome::Changed;
+    // A legacy Cancel has no game id. Once bound to co-op at receipt
+    // it can only stop that player's launch or release that seat. A
+    // missing or replaced seat is already gone as far as the caller knows.
+    if target.last_coop.contains(client) {
+        if let Some(previous) = target
+            .players
+            .iter()
+            .find(|p| p.client == client && !p.background)
+            && let Ok(_turn) = h.transition()
+            && target.matches(h)
+        {
+            if previous.held {
+                if !target.player_changed(&h.nucleus.player_launches(), client) {
+                    stop_player(h, previous, false);
+                }
+            } else if held_player(h, client).is_some_and(|p| p.id == previous.id) {
+                h.nucleus.release_held_coop(previous);
+            }
         }
-        if let Some(player) = held_player(h, client) {
-            let Ok(_turn) = h.transition() else {
-                return QuitOutcome::Busy;
-            };
-            return if previous.is_some_and(|p| p.id == player.id)
-                && h.nucleus.release_held_coop(&player)
-            {
-                QuitOutcome::Done
-            } else {
-                QuitOutcome::Changed
-            };
-        }
-        // Before or after the cleanup tick, an old co-op Cancel cannot
-        // become a Quit of the other desktop or a different device's game.
-        if remote_game(h).is_none_or(|game| !same_device(&game.owner, client)) {
-            return QuitOutcome::Changed;
-        }
+        return QuitOutcome::Done;
     }
     if target.quit_isolated(h, client, false) {
         return QuitOutcome::Done;
@@ -760,12 +748,12 @@ pub fn quit_running(h: &Shared, client: &str, target: Option<QuitTarget>) -> Qui
         return changed();
     }
     // A Quit during the device's own launch stops only that launch.
-    h.stop_launch_at(Some(&target), |device| same_device(device, client));
+    let stopped = h.stop_launch_at(Some(&target), |device| same_device(device, client));
     let _transition = h.launch_transition.lock().unwrap();
     if !target.matches(h) {
         return changed();
     }
-    if quit_nucleus_player(h, client, false, true, Some(&target)).is_some() {
+    if stopped || quit_nucleus_player(h, client, false, true, Some(&target)).is_some() {
         return QuitOutcome::Done;
     }
     if remote_game(h).is_none() {

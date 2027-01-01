@@ -3,14 +3,12 @@
 use super::super::*;
 use super::{Registry, stop};
 
-fn occupied(session: &coop::Session, now: Instant) -> bool {
-    !session.ended()
-        && session.slots.iter().enumerate().any(|(i, slot)| {
-            slot.seat.is_some()
-                && session
-                    .rejoin_left(i, now)
-                    .is_none_or(|left| !left.is_zero())
-        })
+/// A request already in flight can arrive after the last seat, or even
+/// the game, disappears. This is separate from the player's rejoin grace.
+fn remembers_game(session: &coop::Session, now: Instant) -> bool {
+    session
+        .ended_at()
+        .is_none_or(|end| now.saturating_duration_since(end) < Duration::from_secs(30))
 }
 
 impl super::Entry {
@@ -20,7 +18,6 @@ impl super::Entry {
             .instance
             .input(device, super::stream::neutral_controller());
         self.instance.session(|s| s.slots[slot].seat = None);
-        self.last_coop.remove(device);
         if let Some(holder) = self.holders.get_mut(slot) {
             *holder = None;
         }
@@ -219,7 +216,9 @@ impl Registry {
     pub(crate) fn last_coop(&self, device: &str) -> Option<u32> {
         self.lock().sessions.values().find_map(|entry| {
             (entry.last_coop.contains(device)
-                && entry.instance.session(|s| occupied(s, Instant::now())))
+                && entry
+                    .instance
+                    .session(|s| remembers_game(s, Instant::now())))
             .then_some(entry.app_id)
         })
     }
@@ -298,11 +297,11 @@ impl Registry {
         let mut last_coop = BTreeSet::new();
         for entry in self.lock().sessions.values() {
             entry.instance.session(|session| {
+                if !entry.last_coop.is_empty() && remembers_game(session, Instant::now()) {
+                    last_coop.extend(entry.last_coop.iter().cloned());
+                }
                 if session.ended() {
                     return;
-                }
-                if !entry.last_coop.is_empty() && occupied(session, Instant::now()) {
-                    last_coop.extend(entry.last_coop.iter().cloned());
                 }
                 for (i, launch) in entry.holders.iter().enumerate() {
                     if let Some(launch) = launch
@@ -393,7 +392,7 @@ impl Registry {
         let mut stopping = Vec::new();
         self.lock().sessions.retain(|_, entry| {
             let ended = entry.instance.session(|s| {
-                if !entry.last_coop.is_empty() && !occupied(s, now) {
+                if !entry.last_coop.is_empty() && !remembers_game(s, now) {
                     entry.last_coop.clear();
                 }
                 s.ended()

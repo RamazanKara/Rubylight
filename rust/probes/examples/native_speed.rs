@@ -81,7 +81,14 @@ fn packets(size: usize, suite: MediaSuite) -> Packet {
         head[16..].copy_from_slice(&tag.unwrap());
     };
     // A pair per variant, each with keys it shares with the other side alone.
-    let connection = |role| connection(Zeroizing::new([7; 32]), suite, role);
+    let connection = |role| {
+        connection(
+            Zeroizing::new([7; 32]),
+            suite,
+            role,
+            ([127, 0, 0, 1], 0).into(),
+        )
+    };
     let (sealer, _) = connection(StreamRole::Host);
     let (one_sealer, _) = connection(StreamRole::Host);
     let (open_sealer, _) = connection(StreamRole::Host);

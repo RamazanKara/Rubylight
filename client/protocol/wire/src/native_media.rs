@@ -39,7 +39,10 @@
 //! - With `c` current and `c + 1`, `c + 2` failed, the current address goes on with `c + 3` and
 //!   tries `c + 4` and `c + 5`. Packets with `c` may still be under way then, so a receiver keeps
 //!   [`IDS_BEHIND`] ids before the newest. That holds if a candidate fails by its time and not at
-//!   once: one with which nothing was sent can serve for the next address.
+//!   once. Retry an unsent check on its original path.
+//! - Before answering a check or allocating an id, use [`Opened::may_answer_path`] with the
+//!   address history. Reuse an open candidate for retries. A socket moving ahead of the other
+//!   can get [`SealError::Ended`] too. Revalidate it with a fresh candidate or move both together.
 //!
 //! # Ends
 //!
@@ -62,6 +65,7 @@ use rubylight_protocol::native::datagram::{
 };
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
 use zeroize::Zeroize;
 pub use zeroize::Zeroizing;
@@ -214,6 +218,7 @@ pub fn connection(
     exported: Zeroizing<[u8; 32]>,
     suite: MediaSuite,
     role: StreamRole,
+    destination: SocketAddr,
 ) -> (Sealer, Opener) {
     let direction = |label: &[u8]| {
         let mut secret = Zeroizing::new([0; 32]);
@@ -226,8 +231,8 @@ pub fn connection(
     };
     let (host, client) = (direction(b"rl media h2c"), direction(b"rl media c2h"));
     match role {
-        StreamRole::Host => (Sealer::new(host), Opener::new(client)),
-        StreamRole::Client => (Sealer::new(client), Opener::new(host)),
+        StreamRole::Host => (Sealer::new(host, destination), Opener::new(client)),
+        StreamRole::Client => (Sealer::new(client, destination), Opener::new(host)),
     }
 }
 
@@ -240,7 +245,7 @@ pub enum SealError {
     Used,
     /// The packet is shorter than [`MIN_DATAGRAM`] or longer than [`MAX_DATAGRAM`].
     Size,
-    /// The candidate ended: [`CANDIDATES`] newer ones were given out.
+    /// This connection has no such open candidate.
     Ended,
 }
 
@@ -260,16 +265,23 @@ struct Sealing {
     name: Name,
     /// The newest id that was given out.
     issued: u64,
+    destination: SocketAddr,
+    open: [Option<Pending>; CANDIDATES],
 }
 
-/// An address that is tried: what goes there has an id that no other address ever has.
-pub struct Candidate {
+/// A local handle only. Two connections can issue the same counter, even at the same time.
+/// The allocation's identity stays unique while either the handle or the slot exists.
+pub struct Candidate(Arc<()>);
+
+struct Pending {
+    handle: Arc<()>,
     counter: u64,
     name: Name,
+    destination: SocketAddr,
 }
 
 impl Sealer {
-    fn new(direction: Direction) -> Self {
+    fn new(direction: Direction, destination: SocketAddr) -> Self {
         Self {
             state: Mutex::new(Sealing {
                 next: 0,
@@ -278,6 +290,8 @@ impl Sealer {
                 counter: 0,
                 name: direction.name(0),
                 issued: 0,
+                destination,
+                open: Default::default(),
                 direction,
             }),
         }
@@ -288,52 +302,83 @@ impl Sealer {
     }
 
     /// The next `count` numbers, for that many packets right before they leave: one that isn't
-    /// sent looks lost to the other side.
+    /// sent looks lost to the other side. Always send to [`Batch::destination`], sampled
+    /// with the id under the same lock as [`Self::commit`].
     pub fn claim(&self, count: u16) -> Result<Batch, SealError> {
         let mut state = self.state();
         let name = state.name.clone();
-        state.claim(count, name)
+        let destination = state.destination;
+        state.claim(count, name, destination)
     }
 
     /// For one more address to try, or for a socket that moves before the connection's other one.
     /// If [`CANDIDATES`] ids were given out since the current one, that moves on to a fresh one too.
-    pub fn candidate(&self) -> Result<Candidate, SealError> {
+    pub fn candidate(&self, destination: SocketAddr) -> Result<Candidate, SealError> {
         let mut state = self.state();
         if state.key.is_none() {
             return Err(SealError::Stopped);
         }
-        if state.issued - state.counter == CANDIDATES as u64 {
-            state.counter = state.issued + 1;
+        let hop = state.issued.saturating_sub(state.counter) == CANDIDATES as u64;
+        let counter = state
+            .issued
+            .checked_add(if hop { 2 } else { 1 })
+            .ok_or(SealError::Stopped)?;
+        if hop {
+            state.counter = counter - 1;
             state.name = state.direction.name(state.counter);
-            state.issued = state.counter;
         }
-        state.issued += 1;
-        Ok(Candidate {
-            counter: state.issued,
-            name: state.direction.name(state.issued),
-        })
+        state.issued = counter;
+        for slot in &mut state.open {
+            if slot
+                .as_ref()
+                .is_some_and(|p| counter.saturating_sub(p.counter) > CANDIDATES as u64)
+            {
+                *slot = None;
+            }
+        }
+        let handle = Arc::new(());
+        let name = state.direction.name(counter);
+        // Among the last CANDIDATES + 1 ids at least one belongs to the current
+        // address, so there is always room for the fresh candidate.
+        let slot = state
+            .open
+            .iter_mut()
+            .find(|p| p.is_none())
+            .expect("open candidate slot");
+        *slot = Some(Pending {
+            handle: Arc::clone(&handle),
+            counter,
+            name,
+            destination,
+        });
+        Ok(Candidate(handle))
     }
 
     /// [`Self::claim`] for what goes to that address.
     pub fn claim_for(&self, candidate: &Candidate, count: u16) -> Result<Batch, SealError> {
         let mut state = self.state();
-        state.open(candidate)?;
-        state.claim(count, candidate.name.clone())
+        let pending = state.open(candidate)?;
+        let (name, destination) = (pending.name.clone(), pending.destination);
+        state.claim(count, name, destination)
     }
 
-    /// Claims a number and seals one packet with it; see [`Batch::seal`].
-    pub fn seal(&self, packet: &mut [u8]) -> Result<u64, SealError> {
+    /// Seals one packet and returns its number and destination together.
+    pub fn seal(&self, packet: &mut [u8]) -> Result<(u64, SocketAddr), SealError> {
         check_size(packet)?;
-        self.claim(1)?.seal(packet)
+        let mut batch = self.claim(1)?;
+        Ok((batch.seal(packet)?, batch.destination()))
     }
 
-    /// All media moves to that address: its id is the current one from now on. Another candidate
-    /// may stay open.
+    /// Switches the current id and address together. Batches already claimed keep both.
     pub fn commit(&self, candidate: Candidate) -> Result<(), SealError> {
         let mut state = self.state();
-        state.open(&candidate)?;
-        state.counter = candidate.counter;
-        state.name = candidate.name.clone();
+        let pending = state.open(&candidate)?;
+        let (counter, name, destination) =
+            (pending.counter, pending.name.clone(), pending.destination);
+        state.close(&candidate);
+        state.counter = counter;
+        state.name = name;
+        state.destination = destination;
         Ok(())
     }
 
@@ -345,21 +390,39 @@ impl Sealer {
         state.direction.secret.zeroize();
         state.key = None;
         state.name = Name::default();
+        state.open = Default::default();
     }
 }
 
 impl Sealing {
-    fn open(&self, candidate: &Candidate) -> Result<(), SealError> {
+    fn open(&self, candidate: &Candidate) -> Result<&Pending, SealError> {
         if self.key.is_none() {
             return Err(SealError::Stopped);
         }
-        if self.issued - candidate.counter > CANDIDATES as u64 {
-            return Err(SealError::Ended);
-        }
-        Ok(())
+        self.open
+            .iter()
+            .flatten()
+            .find(|p| Arc::ptr_eq(&p.handle, &candidate.0))
+            .ok_or(SealError::Ended)
     }
 
-    fn claim(&mut self, count: u16, name: Name) -> Result<Batch, SealError> {
+    fn close(&mut self, candidate: &Candidate) {
+        for slot in &mut self.open {
+            if slot
+                .as_ref()
+                .is_some_and(|p| Arc::ptr_eq(&p.handle, &candidate.0))
+            {
+                *slot = None;
+            }
+        }
+    }
+
+    fn claim(
+        &mut self,
+        count: u16,
+        name: Name,
+        destination: SocketAddr,
+    ) -> Result<Batch, SealError> {
         let first = self.next;
         let end = first
             .checked_add(u64::from(count))
@@ -380,6 +443,7 @@ impl Sealing {
         self.next = end;
         Ok(Batch {
             name,
+            destination,
             next: first,
             end,
             period,
@@ -398,6 +462,7 @@ impl Sealing {
 
 /// A run of numbers, each for one packet.
 pub struct Batch {
+    destination: SocketAddr,
     name: Name,
     next: u64,
     end: u64,
@@ -406,6 +471,11 @@ pub struct Batch {
 }
 
 impl Batch {
+    /// Send only to this address, even after a concurrent move.
+    pub fn destination(&self) -> SocketAddr {
+        self.destination
+    }
+
     /// Numbers left.
     pub fn left(&self) -> usize {
         (self.end - self.next) as usize
@@ -418,6 +488,7 @@ impl Batch {
         self.next += count.min(self.left()) as u64;
         Self {
             name: self.name.clone(),
+            destination: self.destination,
             next: first,
             end: self.next,
             period: self.period,
@@ -493,7 +564,17 @@ pub struct Opened<'a> {
     /// This is the first with an id newer than all before: its sender uses or tries another
     /// address, or others failed. [`Opener::ids`] moved on. Look at all of them again.
     pub moved: bool,
+    /// Number of ids behind the newest proven one when this packet opened.
+    pub behind: usize,
     pub part: &'a mut [u8],
+}
+
+impl Opened<'_> {
+    /// Check at opening, before answering a path check or issuing an id. The socket owner
+    /// remembers ended addresses. Late media has a wider window and still counts.
+    pub fn may_answer_path(&self, address_ended: bool) -> bool {
+        !address_ended && self.behind <= CANDIDATES
+    }
 }
 
 /// Opens a direction's datagrams, each once.
@@ -579,6 +660,7 @@ impl Opener {
         }
         Ok(Opened {
             sequence,
+            behind: (self.names.len() - 1 - IDS_AHEAD).saturating_sub(at),
             moved: self.advance(at),
             part,
         })

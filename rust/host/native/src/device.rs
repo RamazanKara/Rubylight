@@ -273,7 +273,7 @@ impl Device {
         caller.peer.second_screen = match method {
             method::ROUTE => {
                 let meta = rubylight_native::wire::route::RouteRequest::decode(&request.json)
-                    .ok_or_else(|| anyhow::anyhow!("invalid route"))?;
+                    .map_err(|code| anyhow::anyhow!("invalid route ({code})"))?;
                 butterpollo_stream::paired_https::second_screen_query(
                     meta.target.split_once('?').map(|(_, q)| q),
                 )

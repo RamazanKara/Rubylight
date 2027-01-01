@@ -110,6 +110,14 @@ async fn registered_routes_match_https_for_owner_guest_and_restricted_device() {
                     continue;
                 }
                 if rubylight_native::routes::lookup(verb, &target).is_none() {
+                    if path == "/api/native/v1/dvr/clips/{id}/content" {
+                        let head = json!({"verb":verb,"target":target,"bytes":0});
+                        assert_eq!(
+                            route::request_limit(&serde_json::to_vec(&head).unwrap()),
+                            Err(close::USE_FILE)
+                        );
+                        continue;
+                    }
                     let refused = request(verb, &target, vec![], 1);
                     assert!(
                         c.request(&refused, 32).await.is_err(),

@@ -18,7 +18,7 @@ use rubylight_native::{
 use tower::ServiceExt;
 
 pub fn request_limit(json: &[u8]) -> Result<(usize, bool), u32> {
-    let route = RouteRequest::decode(json).ok_or(close::FORMAT)?;
+    let route = RouteRequest::decode(json)?;
     // The extensible wire reader skips unknown keys. Never silently discard a
     // request condition the sender could be relying on before running a change.
     #[derive(serde::Deserialize)]
@@ -47,7 +47,8 @@ pub fn refuse(status: StatusCode) -> Answer {
 }
 
 pub async fn dispatch(device: &Device, request: Call, end: ConnectionEnd) -> Result<Answer> {
-    let route = RouteRequest::decode(&request.json).context("invalid route")?;
+    let route = RouteRequest::decode(&request.json)
+        .map_err(|code| anyhow::anyhow!("invalid route ({code})"))?;
     let limit = lookup(&route.verb, &route.target)
         .context("unregistered route")?
         .reply_limit;

@@ -143,7 +143,7 @@ impl Request {
         if self.method != method::ROUTE {
             return Ok(0);
         }
-        let route = RouteRequest::decode(&self.json).ok_or_else(invalid)?;
+        let route = RouteRequest::decode(&self.json).map_err(|_| invalid())?;
         checked_length(route.bytes, max_body)
     }
 }

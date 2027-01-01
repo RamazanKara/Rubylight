@@ -20,8 +20,10 @@
 //! no epoch.
 //!
 //! Every shard of a block says the same but for its index, so any of them places the block. A
-//! picture is whole when all its blocks are. How long an unfinished one is kept is the receiver's
-//! business.
+//! receiver fixes the block count per (track, epoch, picture), and each block's offset, shard
+//! size, data and parity counts and padding on first receipt. Reject contradictory shards before
+//! declaring completion. Unpadded blocks must cover the picture from byte zero without gaps or
+//! overlaps. The receiver decides how long to keep an incomplete picture.
 //!
 //! # Order
 //!

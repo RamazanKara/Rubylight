@@ -18,17 +18,20 @@
 //!
 //! # Rounds
 //!
-//! The part's `epoch` is the **round**: all numbers start afresh with it. It begins with
-//! [`What::Controllers`], the arrival of every controller that is there, each with the attributes
-//! it has, and the focus, asked for anew; then Nightjar sends a state of everything held. What the
-//! first doesn't name is unplugged. A round ends
+//! Each round (`epoch`) starts its counts anew. Nightjar sends [the roster](What::Controllers),
+//! arrivals and attributes, then [resumes](What::Resume) the last focus if still known and sends
+//! what is held. Remove absent controllers. Only the PC can restore a grant, for the matching
+//! previous lease and the same surface incarnation. A lost, refused or unseen click cannot be
+//! restored, even if the notification is still in flight. A fresh PC needs a deliberate focus.
 //!
-//! - when the PC heard nothing for 1.0 s and let go of everything held: its feedback names the
-//!   next one, and Nightjar follows;
-//! - when a counter nears its end: Nightjar takes no more edges until those it has are confirmed,
-//!   one answer later, then begins the next, and the PC follows. Nothing is let go of or lost. A
-//!   long edge that was its device's last is followed by an edge of kind 0, which does nothing:
-//!   once that is confirmed, so is the long one.
+//! - After 1 s of silence the PC releases all input and names the new round in feedback.
+//! - Near counter exhaustion Nightjar holds new edges and motion until the log drains. This may
+//!   take several confirmations. A device whose last edge was long gets a one-byte marker
+//!   (`00`, no lease or surface). Confirming it confirms that edge. Held input survives a
+//!   successful renewal. If draining takes a second, start recovery even with partial progress.
+//! - After 1 s without progress on pending datagrams Nightjar starts a new round prefixed with
+//!   [a release](What::Reset). A second consecutive stall ends the connection with
+//!   [INPUT_STALLED](super::stream::close::INPUT_STALLED).
 //!
 //! Older rounds' datagrams and records are dropped. 0 is none. A change of address is no reason.
 //!
@@ -40,12 +43,13 @@
 //!
 //! # Event
 //!
-//! `kind: u8`, `lease: u16`, `surface: u16`, then by kind. A *place* is `revision: u16` of the
+//! Except for the one-byte marker, `kind: u8`, `lease: u16`, `surface: u16`, then by kind.
+//! A *place* is `revision: u16` of the
 //! surface's transform, `x: u16`, `y: u16` from 0 at its left and upper edge to 65535 at the other.
 //!
 //! | Kind | Event | Is | Fields |
 //! |---|---|---|---|
-//! | 0 | | edge | none, and does nothing |
+//! | 0 | marker | edge | exactly one byte `00` in all |
 //! | 1 | [`What::Key`] | edge | key u8 (Windows virtual key), flags u8, modifiers u8, down u8 |
 //! | 2 | [`What::Text`] | edge | UTF-8 to the end |
 //! | 3 | [`What::Button`] | edge | button u8, flags u8 (1 down, 2 has a place), place |
@@ -63,6 +67,8 @@
 //! | 15 | [`What::Move`] | neither | never sent: what the total gained |
 //! | 16 | [`What::Controllers`] | edge | u16, a bit for each controller that is there |
 //! | 17 | [`What::Attributes`] | long edge | [`crate::steam_controller::SteamAttributes`], its packet |
+//! | 18 | [Resume](What::Resume) | edge | previous lease u16 |
+//! | 19 | [Reset](What::Reset) | edge | none |
 //!
 //! Numbers that Moonlight's input packets have as well (keys, buttons, actions, tools, families,
 //! capabilities) mean the same here. A contact is a slot, 0 to 15: Nightjar gives each finger that
@@ -85,8 +91,10 @@
 //!   still ends that ([`Applies::Releases`]).
 //!
 //! After a refusal nothing has the focus, not the surface before either. The PC tells it
-//! ([`super::record::Urgent::FocusLost`]) for Nightjar to show and to ask anew, for that surface or
-//! another, with a new focus. Nothing else depends on the news, so late or lost it does no harm.
+//! ([`super::record::Urgent::FocusLost`]) for Nightjar to show. Only a deliberate focus or click
+//! may ask again. An automatic resume names the last lease, even if its decision is still in
+//! flight. The PC may restore only its previous grant on that same surface. It never replays
+//! the click. Motion and held keys follow that decision, including across a renewal.
 //!
 //! For a controller `lease` is the generation its arrival began, and `surface` is the touchpad a
 //! contact is on, otherwise 0. What carries another generation is dropped: the controller it came
@@ -143,6 +151,9 @@ pub mod action {
     pub const CANCEL_ALL: u8 = 7;
 }
 
+/// The entire payload of a log entry that only confirms a preceding long edge.
+pub const MARKER: [u8; 1] = [event::NOTHING];
+
 mod event {
     pub const NOTHING: u8 = 0;
     pub const KEY: u8 = 1;
@@ -162,6 +173,8 @@ mod event {
     pub const MOVE: u8 = 15;
     pub const CONTROLLERS: u8 = 16;
     pub const ATTRIBUTES: u8 = 17;
+    pub const RESUME: u8 = 18;
+    pub const RESET: u8 = 19;
 }
 
 /// A point on a surface.
@@ -261,6 +274,10 @@ pub enum What<'a> {
     },
     /// The controllers that are there, as bits. The others are unplugged.
     Controllers(u16),
+    /// Restore a grant at a round boundary. The event header carries the new lease.
+    Resume(u16),
+    /// Release all held input before rebuilding the roster after a stall.
+    Reset,
     Attributes(&'a [u8]),
 }
 
@@ -311,6 +328,8 @@ impl<'a> Event<'a> {
             What::Pointer { .. } => event::POINTER,
             What::Move { .. } => event::MOVE,
             What::Controllers(_) => event::CONTROLLERS,
+            What::Resume(_) => event::RESUME,
+            What::Reset => event::RESET,
             What::Attributes(_) => event::ATTRIBUTES,
         };
         out.push(kind);
@@ -347,7 +366,8 @@ impl<'a> Event<'a> {
                 out.extend_from_slice(&[button, placed(place)]);
                 put_place(out, place);
             }
-            What::Left => {}
+            What::Resume(previous) => out.extend_from_slice(&previous.to_le_bytes()),
+            What::Left | What::Reset => {}
             What::Contact {
                 contact,
                 action,
@@ -476,6 +496,8 @@ impl<'a> Event<'a> {
                     place: place(&mut f).filter(|_| flags & PLACED != 0),
                 }
             }
+            event::RESET => What::Reset,
+            event::RESUME => What::Resume(f.u16()?),
             event::FOCUS => {
                 let (keyboard, button, flags) = (f.u32()?, f.u8()?, f.u8()?);
                 What::Focus {
@@ -570,6 +592,8 @@ impl<'a> Event<'a> {
     fn in_range(&self) -> bool {
         match self.what {
             What::Key { key, .. } => key != 0,
+            What::Resume(previous) => previous != 0 && self.lease != 0,
+            What::Reset => self.lease == 0 && self.surface == 0,
             What::Text(text) => (1..=MAX_LONG).contains(&text.len()),
             What::Button { button, .. } => matches!(button, 1..=5),
             What::Focus { button, .. } => button <= 5,
@@ -600,10 +624,11 @@ impl<'a> Event<'a> {
     pub fn belongs_to(&self, device: u8) -> bool {
         let controller = (CONTROLLER..CONTROLLER + MAX_CONTROLLERS).contains(&device);
         match self.what {
-            What::Controllers(_) => device == CONTROLLERS,
+            What::Controllers(_) | What::Reset => device == CONTROLLERS,
             What::Key { .. } | What::Text(_) | What::HeldKeys { .. } => device == KEYBOARD,
             What::Button { .. }
             | What::Wheel { .. }
+            | What::Resume(_)
             | What::Focus { .. }
             | What::Pointer { .. }
             | What::Move { .. } => device == MOUSE,

@@ -90,6 +90,12 @@ struct Host {
 }
 
 impl Pc for Host {
+    fn lost(&mut self, lease: u16) {
+        self.lease = Some(None);
+        self.lost.push_back(lease);
+        self.said.push(format!("lost {lease}"));
+    }
+
     fn focus(&mut self, lease: u16, surface: u16, button: u8, place: Option<Place>) -> bool {
         let taken = surface != LOCKED
             && surface != self.gone
@@ -108,6 +114,7 @@ impl Pc for Host {
             assert_eq!(whole, lease == Some(event.lease), "{event:?}");
         }
         match event.what {
+            What::Reset => self.keys.clear(),
             What::Key { key, down, .. } => {
                 assert!(whole || !down);
                 if down {
@@ -154,7 +161,7 @@ fn whole(device: u8, lease: u16, what: What<'_>) -> String {
 
 fn write(sender: &mut InputSender) -> Vec<u8> {
     let mut part = Vec::new();
-    assert!(sender.write(&mut part));
+    assert!(sender.write(0, &mut part));
     assert!(HEADER_BYTES + part.len() + TAG_BYTES <= FIRST_DATAGRAM);
     part
 }
@@ -184,7 +191,7 @@ fn confirm_to(
     stream: &mut Vec<u8>,
 ) -> Confirmed {
     let (round, number) = receiver.applied();
-    sender.confirmed(round, number, stream)
+    sender.confirmed(0, round, number, stream)
 }
 
 /// Both ends with the focus on [`HOME`] by lease 1 and nothing to confirm.
@@ -221,7 +228,7 @@ fn an_edge_leaves_alone_then_twice_soon_then_every_4_ms() {
     }
     assert_eq!(waits, [2, 2, 4, 4, 4, 4, 4, 4]);
     let (round, _) = receiver.applied();
-    let confirmed = sender.confirmed(round, 2, &mut Vec::new());
+    let confirmed = sender.confirmed(0, round, 2, &mut Vec::new());
     assert_eq!(confirmed, Confirmed::Here);
     assert_eq!(sender.repeat_after_ms(), None);
 }
@@ -248,7 +255,7 @@ fn a_lost_datagram_costs_nothing_once_the_next_arrives() {
     assert_eq!(receiver.applied(), (1, 3));
     confirm(&mut sender, &receiver);
     assert_eq!(sender.repeat_after_ms(), None);
-    assert!(!sender.write(&mut Vec::new()));
+    assert!(!sender.write(0, &mut Vec::new()));
 }
 
 #[test]
@@ -382,7 +389,7 @@ fn a_paste_alone_leaves_nothing_for_a_datagram() {
     };
     assert_eq!(paste(&mut sender), Taken::OnStream);
     assert!(!sender.fresh());
-    assert!(!sender.write(&mut Vec::new()));
+    assert!(!sender.write(0, &mut Vec::new()));
     assert_eq!(sender.repeat_after_ms(), None);
     // A state that waits comes after the paste now, and has to say so.
     sender.state(KEYBOARD, HOME, holding(&[65]), true);
@@ -614,7 +621,11 @@ fn a_window_that_closes_in_a_silence_has_no_focus_after_it() {
             host.said,
             [
                 whole(CONTROLLERS, 0, What::Controllers(0)),
-                focus(lease, 9, 0, false),
+                if asked_before {
+                    focus(lease, 9, 0, false)
+                } else {
+                    format!("lost {lease}")
+                },
                 held,
             ]
         );
@@ -768,16 +779,16 @@ fn after_a_silence_both_ends_start_the_next_round() {
         [
             whole(CONTROLLERS, 0, What::Controllers(1 << 2)),
             whole(PAD, 2, ARRIVAL),
-            focus(3, 9, 0, true),
+            String::from("lost 3"),
             whole(PAD, 2, pad(1, 5)),
-            whole(KEYBOARD, 3, holding(&[87])),
+            said(KEYBOARD, 3, holding(&[87]), Applies::Releases),
         ]
     );
     // What was still on its way: a record and feedback of the round before.
     let old = receiver.long(&record(&long), &mut Host::default());
     assert_eq!(old, LongRead::Done);
     for (round, number) in [(1, 9), (0, 0)] {
-        let old = sender.confirmed(round, number, &mut Vec::new());
+        let old = sender.confirmed(0, round, number, &mut Vec::new());
         assert_eq!(old, Confirmed::Here);
     }
     assert!(sender.repeat_after_ms().is_some());
@@ -793,7 +804,7 @@ fn a_fresh_receiver_hears_who_is_there() {
     // Another connection, with a PC that knows nothing.
     sender.restart(&mut Vec::new());
     sender.state(PAD, 0, pad(1, 0), true);
-    for mut receiver in [receiver, InputReceiver::default()] {
+    for (fresh, mut receiver) in [(false, receiver), (true, InputReceiver::default())] {
         let part = write(&mut sender);
         assert_eq!(
             read(&mut receiver, &part),
@@ -801,7 +812,11 @@ fn a_fresh_receiver_hears_who_is_there() {
                 whole(CONTROLLERS, 0, What::Controllers(0b101)),
                 whole(CONTROLLER, 1, ARRIVAL),
                 whole(PAD, 1, ARRIVAL),
-                focus(2, HOME, 0, true),
+                if fresh {
+                    String::from("lost 2")
+                } else {
+                    focus(2, HOME, 0, true)
+                },
                 whole(PAD, 1, pad(1, 0)),
             ]
         );
@@ -864,7 +879,11 @@ fn attributes_come_again_with_the_controller_and_before_its_state() {
             whole(CONTROLLERS, 0, What::Controllers(0b1100)),
             whole(PAD, 1, ARRIVAL),
             whole(PAD + 1, 2, ARRIVAL),
-            focus(round, HOME, 0, true),
+            if fresh {
+                format!("lost {round}")
+            } else {
+                focus(round, HOME, 0, true)
+            },
         ];
         assert_eq!(host.said, begin, "the stick waits");
         assert_eq!(receiver.applied(), (round, 0));
@@ -959,12 +978,12 @@ fn a_round_ends_without_another_edge_and_without_a_pause() {
                 sender.motion(1, -1);
             }
             let mut part = Vec::new();
-            if sender.write(&mut part) {
+            if sender.write(0, &mut part) {
                 take(&mut receiver, &part, &mut host);
             }
             answers.push_back(receiver.applied());
             let (round, number) = answers.pop_front().unwrap();
-            if sender.confirmed(round, number, &mut stream) == Confirmed::NewRound {
+            if sender.confirmed(0, round, number, &mut stream) == Confirmed::NewRound {
                 rounds += 1;
                 sender.state(PAD, 0, pad(0, 3 + step), true);
             }
@@ -1195,7 +1214,7 @@ fn every_edge_arrives_once_and_in_order_over_a_bad_line() {
                 assert!(sender.state(KEYBOARD, surface, what, true));
             }
             let mut part = Vec::new();
-            if sender.write(&mut part) {
+            if sender.write(0, &mut part) {
                 line.push(part);
             }
             while !line.is_empty() && (random.below(3) != 0 || step > 480) {
@@ -1229,7 +1248,11 @@ fn every_edge_arrives_once_and_in_order_over_a_bad_line() {
             if (random.below(100) >= loss || step >= 450)
                 && confirm_to(&mut sender, &receiver, &mut stream) == Confirmed::NewRound
             {
-                locked[usize::from(sender.lease)] = sender.surface == LOCKED;
+                if sender.surface.is_none() {
+                    // A request made while ending was full. Retry the deliberate focus now.
+                    assert_eq!(sender.focus(HOME, 1, None), Taken::Logged);
+                }
+                locked[usize::from(sender.lease)] = sender.surface == Some(LOCKED);
                 keys.drain(..keys.len() - 1);
                 let what = holding(&Vec::from_iter(keys[0].clone()));
                 assert!(sender.state(KEYBOARD, 0, what, true));
@@ -1273,4 +1296,167 @@ fn every_edge_arrives_once_and_in_order_over_a_bad_line() {
             assert_eq!(host.moved, total, "seed {seed}");
         }
     }
+}
+
+#[test]
+fn refused_focus_stays_refused_across_rounds() {
+    for silence in [true, false] {
+        for informed in [true, false] {
+            let (mut sender, mut receiver) = start();
+            let mut host = Host {
+                revision: 4,
+                ..Host::default()
+            };
+            let mut stream = Vec::new();
+            if !silence {
+                sender.number = RENEWED - 1;
+            }
+            sender.focus(
+                9,
+                1,
+                Some(Place {
+                    revision: 3,
+                    x: 1,
+                    y: 2,
+                }),
+            );
+            sender.edge(KEYBOARD, 9, key(65, true));
+            sender.long_edge(KEYBOARD, 9, What::Text(&"x".repeat(44)), &mut stream);
+            take(&mut receiver, &write(&mut sender), &mut host);
+            assert_eq!(host.lease, Some(None));
+            if informed {
+                assert_eq!(sender.lost(2), Some(9));
+            }
+            if silence {
+                receiver.release();
+            } else {
+                assert_eq!(confirm(&mut sender, &receiver), Confirmed::Here);
+                sender.motion(13, 17);
+                assert_eq!(receiver.long(&record(&stream), &mut host), LongRead::Done);
+                take(&mut receiver, &write(&mut sender), &mut host);
+            }
+            assert_eq!(confirm(&mut sender, &receiver), Confirmed::NewRound);
+            sender.state(KEYBOARD, 9, holding(&[65]), true);
+            take(&mut receiver, &write(&mut sender), &mut host);
+            assert_eq!(host.moved, (0, 0));
+            assert!(host.keys.is_empty());
+            assert_eq!(host.lease, Some(None));
+            sender.focus(HOME, 1, None);
+            sender.edge(KEYBOARD, HOME, key(66, true));
+            take(&mut receiver, &write(&mut sender), &mut host);
+            assert_eq!(host.keys, BTreeSet::from([66]));
+        }
+    }
+}
+
+#[test]
+fn a_stalled_pad_does_not_hold_a_key_forever() {
+    let (mut sender, mut receiver) = start();
+    let mut stream = Vec::new();
+    let mut host = Host::default();
+    sender.number = RENEWED - 1;
+    sender.edge(KEYBOARD, HOME, key(87, true));
+    sender.edge(PAD, 0, ARRIVAL);
+    sender.long_edge(PAD, 0, What::Attributes(&attributes(2)), &mut stream);
+    take(&mut receiver, &write(&mut sender), &mut host);
+    assert_eq!(confirm(&mut sender, &receiver), Confirmed::Here);
+    assert_eq!(sender.edge(KEYBOARD, HOME, key(87, false)), Taken::Full);
+    for tick in 1..=20 {
+        take(&mut receiver, &write(&mut sender), &mut host);
+        let (round, number) = receiver.applied();
+        let result = sender.confirmed(tick * 50, round, number, &mut stream);
+        assert_eq!(
+            result,
+            if tick == 20 {
+                Confirmed::NewRound
+            } else {
+                Confirmed::Here
+            }
+        );
+    }
+    assert_eq!(sender.round, 2);
+    assert_eq!(host.keys, BTreeSet::from([87]));
+    // No new attributes reach the PC. Release still happens before the dependent state.
+    sender.state(PAD, 0, pad(1, 0), true);
+    let mut part = Vec::new();
+    assert!(sender.write(1000, &mut part));
+    take(&mut receiver, &part, &mut host);
+    assert!(host.keys.is_empty());
+    assert_eq!(receiver.applied(), (2, 0));
+    assert_eq!(sender.deadline_ms(), Some(2000));
+    assert_eq!(sender.timeout(1999, &mut stream), Confirmed::Here);
+    assert_eq!(
+        sender.timeout(2000, &mut stream),
+        Confirmed::Close(crate::native::stream::close::INPUT_STALLED)
+    );
+    let (_, used) = next(&stream, MAX_TEXT).unwrap().unwrap();
+    assert_eq!(record(&stream[used..]).round, 2);
+}
+
+#[test]
+fn a_new_confirmation_rearms_recovery_and_quiet_time_does_not_count() {
+    let (mut sender, mut receiver) = start();
+    let mut stream = Vec::new();
+    let mut part = Vec::new();
+    assert_eq!(sender.timeout(90_000, &mut stream), Confirmed::Here);
+    sender.edge(KEYBOARD, HOME, key(65, true));
+    sender.write(90_000, &mut part);
+    assert_eq!(sender.timeout(91_000, &mut stream), Confirmed::NewRound);
+    part.clear();
+    sender.write(91_000, &mut part);
+    read(&mut receiver, &part);
+    assert_eq!(sender.confirmed(91_050, 2, 1, &mut stream), Confirmed::Here);
+    assert_eq!(sender.deadline_ms(), None);
+    sender.motion(2, 3);
+    sender.write(92_000, &mut part);
+    assert_eq!(sender.confirmed(92_950, 2, 0, &mut stream), Confirmed::Here);
+    assert_eq!(sender.timeout(93_000, &mut stream), Confirmed::NewRound);
+}
+
+#[test]
+fn losing_a_grant_before_or_during_silence_prevents_resume() {
+    for during in [false, true] {
+        let (mut sender, mut receiver) = start();
+        if during {
+            receiver.release();
+        }
+        assert_eq!(receiver.unfocus(), Some(1));
+        if !during {
+            receiver.release();
+        }
+        assert_eq!(confirm(&mut sender, &receiver), Confirmed::NewRound);
+        sender.motion(1, 1);
+        sender.edge(KEYBOARD, HOME, key(65, true));
+        assert_eq!(
+            read(&mut receiver, &write(&mut sender)),
+            [
+                whole(CONTROLLERS, 0, What::Controllers(0)),
+                String::from("lost 2")
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_release_waiting_for_renewal_has_one_second_even_when_the_log_drains_slowly() {
+    let (mut sender, mut receiver) = start();
+    sender.number = RENEWED;
+    let text = "a".repeat(MAX_SHORT_TEXT);
+    while sender.edge(KEYBOARD, HOME, What::Text(&text)) == Taken::Logged {}
+    let mut stream = Vec::new();
+    for now in [0, 400, 800] {
+        let mut part = Vec::new();
+        assert!(sender.write(now, &mut part));
+        read(&mut receiver, &part);
+        let (round, number) = receiver.applied();
+        assert_eq!(
+            sender.confirmed(now, round, number, &mut stream),
+            Confirmed::Here
+        );
+        assert_eq!(sender.edge(KEYBOARD, HOME, key(87, false)), Taken::Full);
+    }
+    assert_eq!(sender.deadline_ms(), Some(1000));
+    assert_eq!(sender.timeout(1000, &mut stream), Confirmed::NewRound);
+    let events = read(&mut receiver, &write(&mut sender));
+    assert_eq!(events[0], whole(CONTROLLERS, 0, What::Reset));
 }

@@ -194,7 +194,8 @@ impl Operations {
         request: Request,
         end: ConnectionEnd,
     ) -> Result<Answer> {
-        let meta = RouteRequest::decode(&request.json).context("invalid ROUTE")?;
+        let meta = RouteRequest::decode(&request.json)
+            .map_err(|code| anyhow::anyhow!("invalid route ({code})"))?;
         let path = meta.target.split('?').next().unwrap_or_default();
         if matches!(meta.verb.as_str(), "GET" | "HEAD") {
             return route::dispatch(device, request, end).await;

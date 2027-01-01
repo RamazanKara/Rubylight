@@ -11,7 +11,7 @@ use rubylight_native::{
     wire::stream::{MAX_JSON, method},
 };
 use rubylight_protocol::session_cipher::{PAKE_FINISH_PATH, PAKE_START_PATH};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tower::ServiceExt;
 
 pub(crate) fn json_answer(status: u16, value: Value) -> Answer {

@@ -21,10 +21,18 @@
 //! **[`kind::PICTURE`], [`kind::PARITY`]**: [`super::picture`]. **[`kind::INPUT`]**:
 //! [`super::input`]. **[`kind::FEEDBACK`]**: [`super::feedback`].
 //!
-//! **[`kind::SOUND`], [`kind::MICROPHONE`]** ([`Sound`]): position u32, format u8, piece u8,
-//! pieces u8, copies u8, then for each copy `back: u16`, `bytes: u16`; then the packet or its
-//! piece, then the copies. `back` is how many samples before this packet the copy starts. The
-//! position counts samples and is no time; 0 is the epoch's first sample.
+//! **[`kind::SOUND`]** (PC): position u32, capture time u32, format u8, piece u8, pieces u8,
+//! copies u8. Every piece repeats the first sample's capture time, the low 32 bits of the same
+//! monotonic µs as pictures. Zero means unknown. Send a real zero as 1. Compare by wrapping
+//! difference against a recent host clock estimate. A device or sample clock change starts a
+//! new epoch with a fresh mapping of sample position to host time.
+//!
+//! **[`kind::MICROPHONE`]** (Nightjar): position u32, format u8, piece u8, pieces u8, copies u8.
+//!
+//! Both layouts ([`Sound`]) continue with `back: u16`, `bytes: u16` per copy, then the packet
+//! or its piece, then copies. Position counts samples from zero in this epoch. A copy starts
+//! `back` samples earlier. Derive its time from that position in the same epoch. Never copy
+//! across an epoch boundary.
 //!
 //! **[`kind::CLOCK`]** ([`Clock`]): asked u64, received u64, answered u64, µs of each side's own
 //! monotonic clock; the host's is the one of its pictures ([`super::picture`]). The question has 0
@@ -192,7 +200,7 @@ impl<'a> Part<'a> {
                 let (shard, bytes) = Shard::decode(head.kind, body)?;
                 Self::Shard(shard, bytes)
             }
-            kind::SOUND | kind::MICROPHONE => Self::Sound(Sound::decode(body)?),
+            kind::SOUND | kind::MICROPHONE => Self::Sound(Sound::decode(head.kind, body)?),
             kind::INPUT => Self::Input(InputPart::decode(body)?),
             kind::FEEDBACK => Self::Feedback(Feedback::decode(body)?),
             kind::CLOCK => Self::Clock(Clock::decode(body)?),
@@ -213,7 +221,8 @@ pub const MAX_SOUND_PACKET: usize = 4096;
 pub const MAX_SOUND_PIECES: u8 = 4;
 /// Copies of earlier packets beside one: only while loss is reported, and only when it all fits.
 pub const MAX_SOUND_COPIES: usize = 2;
-const SOUND_BYTES: usize = 8;
+const MIC_BYTES: usize = 8;
+const SOUND_BYTES: usize = MIC_BYTES + 4;
 const COPY_BYTES: usize = 4;
 
 /// An earlier sound packet, once more.
@@ -229,6 +238,8 @@ pub struct SoundCopy<'a> {
 pub struct Sound<'a> {
     /// The packet's first sample since the epoch began. It wraps, and is compared that way.
     pub position: u32,
+    /// Host capture time modulo 2^32 µs. None for unknown time and for microphone packets.
+    pub captured_us: Option<u32>,
     /// The format's revision: what [`TrackReady`](super::record::Urgent::TrackReady) or
     /// [`TrackChanged`](super::record::Urgent::TrackChanged) named.
     pub format: u8,
@@ -242,12 +253,18 @@ pub struct Sound<'a> {
 
 impl<'a> Sound<'a> {
     /// Appends the bytes after the part's head; false, with `out` as it was, past a limit.
-    pub fn encode_into(&self, out: &mut Vec<u8>) -> bool {
-        if !self.valid() {
+    pub fn encode_into(&self, kind: u8, out: &mut Vec<u8>) -> bool {
+        if !self.valid()
+            || !(kind == kind::SOUND || (kind == kind::MICROPHONE && self.captured_us.is_none()))
+        {
             return false;
         }
         let copies = self.copies.iter().flatten();
         out.extend_from_slice(&self.position.to_le_bytes());
+        if kind == kind::SOUND {
+            let time = self.captured_us.map_or(0, |time| time.max(1));
+            out.extend_from_slice(&time.to_le_bytes());
+        }
         out.extend_from_slice(&[
             self.format,
             self.piece,
@@ -266,15 +283,29 @@ impl<'a> Sound<'a> {
     }
 
     /// Bytes [`Self::encode_into`] appends.
-    pub fn encoded_len(&self) -> usize {
+    pub fn encoded_len(&self, kind: u8) -> usize {
         let copies = self.copies.iter().flatten();
         let copies = copies.map(|copy| COPY_BYTES + copy.packet.len());
-        SOUND_BYTES + self.packet.len() + copies.sum::<usize>()
+        let header = if kind == kind::SOUND {
+            SOUND_BYTES
+        } else {
+            MIC_BYTES
+        };
+        header + self.packet.len() + copies.sum::<usize>()
     }
 
-    pub fn decode(body: &'a [u8]) -> Option<Self> {
+    pub fn decode(kind: u8, body: &'a [u8]) -> Option<Self> {
         let mut f = Fields(body);
-        let (position, format) = (f.u32()?, f.u8()?);
+        let position = f.u32()?;
+        let captured_us = match kind {
+            kind::SOUND => {
+                let stamp = f.u32()?;
+                (stamp != 0).then_some(stamp)
+            }
+            kind::MICROPHONE => None,
+            _ => return None,
+        };
+        let format = f.u8()?;
         let (piece, pieces) = (f.u8()?, f.u8()?);
         let count = usize::from(f.u8()?);
         if count > MAX_SOUND_COPIES {
@@ -295,6 +326,7 @@ impl<'a> Sound<'a> {
         }
         let sound = Self {
             position,
+            captured_us,
             format,
             piece,
             pieces,
@@ -641,6 +673,7 @@ mod tests {
     fn sound(packet: &[u8]) -> Sound<'_> {
         Sound {
             position: 960,
+            captured_us: None,
             format: 1,
             piece: 0,
             pieces: 1,
@@ -660,6 +693,28 @@ mod tests {
     }
 
     #[test]
+    fn sound_distinguishes_wrap_from_unknown_time() {
+        for (captured_us, wire) in [(None, 0u32), (Some(0), 1), (Some(u32::MAX), u32::MAX)] {
+            let sound = Sound {
+                captured_us,
+                ..sound(&[1])
+            };
+            let mut out = Vec::new();
+            assert!(sound.encode_into(kind::SOUND, &mut out));
+            assert_eq!(out[4..8], wire.to_le_bytes());
+            assert_eq!(
+                Sound::decode(kind::SOUND, &out).unwrap().captured_us,
+                (wire != 0).then_some(wire)
+            );
+            out.clear();
+            assert_eq!(
+                sound.encode_into(kind::MICROPHONE, &mut out),
+                captured_us.is_none()
+            );
+        }
+    }
+
+    #[test]
     fn sound_past_its_limits_is_refused() {
         let (packet, earlier) = ([7; 40], [6; 30]);
         let copy = Some(SoundCopy {
@@ -671,8 +726,8 @@ mod tests {
             ..sound(&packet)
         };
         let mut out = Vec::new();
-        assert!(good.encode_into(&mut out));
-        assert_eq!(out.len(), good.encoded_len());
+        assert!(good.encode_into(kind::SOUND, &mut out));
+        assert_eq!(out.len(), good.encoded_len(kind::SOUND));
         for bad in [
             Sound {
                 pieces: 0,
@@ -703,13 +758,13 @@ mod tests {
                 ..sound(&[0; MAX_SOUND_PACKET])
             },
         ] {
-            assert!(!bad.encode_into(&mut Vec::new()), "{bad:?}");
+            assert!(!bad.encode_into(kind::SOUND, &mut Vec::new()), "{bad:?}");
         }
         // The copy's size past the datagram's end, and a third copy.
-        out[10..12].copy_from_slice(&71u16.to_le_bytes());
-        assert_eq!(Sound::decode(&out), None);
-        out[7] = 3;
-        assert_eq!(Sound::decode(&out), None);
+        out[14..16].copy_from_slice(&71u16.to_le_bytes());
+        assert_eq!(Sound::decode(kind::SOUND, &out), None);
+        out[11] = 3;
+        assert_eq!(Sound::decode(kind::SOUND, &out), None);
     }
 
     #[test]

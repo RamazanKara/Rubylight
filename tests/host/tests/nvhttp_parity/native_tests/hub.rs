@@ -16,9 +16,26 @@ pub(super) async fn send_with_headers(
     headers: &[(&str, &str)],
     body: Vec<u8>,
 ) -> Reply {
-    let mut request = Request::builder()
-        .method(method)
-        .uri(format!("{PREFIX}{path}"));
+    send_target(
+        f,
+        connection,
+        method,
+        &format!("{PREFIX}{path}"),
+        headers,
+        body,
+    )
+    .await
+}
+
+pub(super) async fn send_target(
+    f: &Fixture,
+    connection: &Connection,
+    method: &str,
+    target: &str,
+    headers: &[(&str, &str)],
+    body: Vec<u8>,
+) -> Reply {
+    let mut request = Request::builder().method(method).uri(target);
     for (k, v) in headers {
         request = request.header(*k, *v);
     }

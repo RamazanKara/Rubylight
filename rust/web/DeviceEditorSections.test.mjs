@@ -29,10 +29,10 @@ test('an invalid display mode or an unknown preset still opens its section', () 
 
 test('before the host answers, background games explain both ways and link to the choice', () => {
   const page = editor({});
-  assert.match(page, /Stream in the background[\s\S]*Work gives a game a Windows session of its own/);
+  assert.match(page, /Stream in the background[\s\S]*Second desktop gives a game a Windows session of its own/);
   assert.match(page, /Co-op helper runs the games it supports, also on Windows Home/);
   assert.match(page, /<a href="\/settings\/games\?setting=background_mode"[^>]*>Background game mode<\/a>(?:<!--.*?-->)* decides how/);
-  assert.match(page, /never grants access to the Work desktop/);
+  assert.match(page, /never grants access to the second desktop/);
 });
 
 test('the display scale says a scale the device asks for comes first', () => {

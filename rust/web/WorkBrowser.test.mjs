@@ -224,7 +224,7 @@ test('WorkAuthCard renders explicit workstation auth without console cookies or 
       onopendiagnostics: () => {},
     },
   });
-  assert.match(body, /Open Work/);
+  assert.match(body, /Open Second desktop/);
   assert.match(body, /Paste the one-time code/);
   assert.match(body, />Code<\/label>/);
   assert.match(body, /value="controller"[^>]*checked/);
@@ -301,8 +301,8 @@ test('WorkToolbar gates optional controls by effective capabilities and exposes 
 
   // What ends the work is behind More, each only with its own permission.
   const restrictedMenu = render(WorkMenu, { props: { ...baseProps, compact: true, onpick: () => {}, capabilities: restrictedCaps } }).body;
-  assert.match(restrictedMenu, /Restart Work/);
-  assert.match(restrictedMenu, /End Work/);
+  assert.match(restrictedMenu, /Restart second desktop/);
+  assert.match(restrictedMenu, /End second desktop/);
   assert.match(restrictedMenu, /Primary Work/);
   assert.doesNotMatch(restrictedMenu, /Hand off control|Microphone|Mute|Volume/);
 
@@ -325,7 +325,7 @@ test('WorkToolbar gates optional controls by effective capabilities and exposes 
   assert.match(viewerHtml, /Continue here/);
   assert.doesNotMatch(viewerHtml, /Release keyboard|Primary Work|Full desktop|Clipboard|Files/);
   const viewerMenu = render(WorkMenu, { props: { ...baseProps, role: 'viewer', compact: true, onpick: () => {}, capabilities: viewerCaps } }).body;
-  assert.doesNotMatch(viewerMenu, /Restart Work|End Work|Hand off control|Primary Work|Full desktop/);
+  assert.doesNotMatch(viewerMenu, /Restart second desktop|End second desktop|Hand off control|Primary Work|Full desktop/);
 });
 
 test('WorkAudiencePanel, WorkDiagnosticsCard and Work root render cleanly without taskbar emulation', () => {
@@ -374,7 +374,7 @@ test('WorkAudiencePanel, WorkDiagnosticsCard and Work root render cleanly withou
   assert.match(diagHtml, /without emulating a native taskbar/);
 
   const rootHtml = render(WorkPage).body;
-  assert.match(rootHtml, /Open Work/);
+  assert.match(rootHtml, /Open Second desktop/);
 });
 
 const { privateKey } = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);

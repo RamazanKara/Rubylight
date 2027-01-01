@@ -253,7 +253,9 @@ pub(crate) fn checked(
         .get()
         .ok_or_else(|| closed(host).unwrap_or(Closed::NotReady).refusal())?;
     if host.work_access.disconnect_pending() || host.launch_stopped() {
-        return Err("Work is disconnecting. Try the background game again after it finishes.");
+        return Err(
+            "The second desktop is disconnecting. Try the background game again after it finishes.",
+        );
     }
     if launch.guest().is_some()
         || launch.is_guest_room()

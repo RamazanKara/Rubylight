@@ -121,7 +121,7 @@
     const meta = GRANT_META[key];
     if (!available(key)) return 'Unavailable on this host.';
     if (!device.enabled && !saved[key]) {
-      return 'Disabled devices cannot acquire Work rights.';
+      return 'Disabled devices cannot acquire second desktop rights.';
     }
     if (meta.requires === 'view' && !currentDraft.view) {
       return 'Requires View.';
@@ -168,7 +168,7 @@
       </p>
 
       {#if !device.enabled}
-        <p class="summary">{saved.view ? 'Disabled in Devices. You can still remove saved access.' : 'Enable this device in Devices to grant Work access.'}</p>
+        <p class="summary">{saved.view ? 'Disabled in Devices. You can still remove saved access.' : 'Enable this device in Devices to grant second desktop access.'}</p>
       {:else if extraSummary}
         <p class="summary">Additional permissions include {extraSummary}.</p>
       {:else if saved.view}
@@ -195,21 +195,21 @@
   </div>
 
   {#if open}
-    <form id={panelId} class="grant-form" onsubmit={handleSubmit} aria-label="Work access for {displayName}">
+    <form id={panelId} class="grant-form" onsubmit={handleSubmit} aria-label="Second desktop access for {displayName}">
       {#if !device.enabled}
         <Banner tone="warn" title="Device is disabled">
           {#snippet actions()}<Button size="sm" href="/devices?view=paired">Open Devices</Button>{/snippet}
           {#if hasAnyGrant(saved)}
             This device is disabled in Devices and cannot acquire new rights. You can still revoke existing rights below.
           {:else}
-            This device is disabled in Devices and cannot acquire Work rights until it is enabled again.
+            This device is disabled in Devices and cannot acquire second desktop rights until it is enabled again.
           {/if}
         </Banner>
       {/if}
 
       {#if !readOnlyDisabled}
         <p class="trust-note">
-          {linuxHost ? 'Work runs under your Linux account. Only allow devices you trust. Saving access won’t start a session.' : 'Work uses your signed-in Windows account. Only allow devices you trust. Saving access won’t start a session.'}
+          {linuxHost ? 'The second desktop runs under your Linux account. Only allow devices you trust. Saving access won’t start a session.' : 'The second desktop uses your signed-in Windows account. Only allow devices you trust. Saving access won’t start a session.'}
         </p>
 
         <fieldset class="levels">
@@ -318,7 +318,7 @@
           </details>
 
           {#if diff.approval === 'unattended'}
-            <p class="review-note">{temporaryApproval ? 'After Rubylight restarts, this device can connect without approval when Work is available.' : 'When Work is available, this device can connect without approval at this PC.'}</p>
+            <p class="review-note">{temporaryApproval ? 'After Rubylight restarts, this device can connect without approval when the second desktop is available.' : 'When the second desktop is available, this device can connect without approval at this PC.'}</p>
           {:else if diff.approval === 'required'}
             <p class="review-note">Someone at this PC must approve each connection.</p>
           {/if}

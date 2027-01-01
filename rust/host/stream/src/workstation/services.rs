@@ -804,7 +804,7 @@ impl Recovery for DesktopServices {
             self.private_desktop_closed()
         }
         #[cfg(target_os = "macos")]
-        anyhow::bail!("Work desktop recovery isn't available on macOS yet.")
+        anyhow::bail!("Second desktop recovery isn't available on macOS yet.")
     }
 }
 
@@ -814,7 +814,7 @@ impl DesktopServices {
         let host = self
             .host
             .upgrade()
-            .ok_or_else(|| anyhow::anyhow!("Work host unavailable"))?;
+            .ok_or_else(|| anyhow::anyhow!("Second desktop host unavailable"))?;
         workstation::supervisor::setup::confirm_closed(&host.directory)?;
         Ok(Outcome::AlreadyReleased)
     }
@@ -831,7 +831,7 @@ impl DesktopServices {
 fn child_gone(now: &workstation::Inventory, controllers: impl FnOnce()) -> anyhow::Result<Outcome> {
     ensure!(
         now.child_session_id_known && now.child_session_id.is_none(),
-        "Work child cleanup needs local confirmation"
+        "Second desktop child cleanup needs local confirmation"
     );
     controllers();
     Ok(Outcome::AlreadyReleased)

@@ -239,7 +239,7 @@ test('ActiveSessionPanel renders paused agent state cleanly without pause button
   const overviewSrc = readFileSync(new URL('./src/pages/Overview.svelte', import.meta.url), 'utf8');
   assert.match(overviewSrc, /href=\{workUrl\}/);
   assert.match(overviewSrc, /workBrowserUrl\(workOverview\.port\)/);
-  assert.match(overviewSrc, /Open Work/);
+  assert.match(overviewSrc, /Open Second desktop/);
   assert.match(overviewSrc, /workOverview\.readiness === 'ready'/);
   assert.match(overviewSrc, /workOverview\.phase === 'active'/);
   assert.match(overviewSrc, /workOverview\.phase === 'detached'/);

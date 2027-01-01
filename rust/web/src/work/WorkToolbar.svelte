@@ -231,7 +231,7 @@
   class:narrow
   role="toolbar"
   tabindex="-1"
-  aria-label="Work controls"
+  aria-label="Second desktop controls"
   data-generation={generation}
   bind:this={bar}
   bind:offsetHeight={height}

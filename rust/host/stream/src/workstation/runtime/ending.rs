@@ -6,7 +6,7 @@ use super::*;
 use butterpollo_session::workstation::provider::WorkstationProvider;
 
 /// What a device is told that asks for something while Work ends.
-pub(super) const WHY: &str = "Work is ending on the PC. Try again in a moment.";
+pub(super) const WHY: &str = "The second desktop is ending on the PC. Try again in a moment.";
 
 /// The End that is under way, and what can be said without the locks it holds.
 #[derive(Clone)]

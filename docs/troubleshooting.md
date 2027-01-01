@@ -72,7 +72,7 @@ If a Rubylight installed in another folder than `C:\Program Files\Rubylight` can
 
 A first installation can find an earlier Rubylight settings folder that other accounts may change. Setup then moves that folder aside, says where it is, and starts with new settings.
 
-If there is a link on the way to the settings folder (`%PROGRAMDATA%\Butterpollo`), even an administrator's, Rubylight runs, but Work and the [NVIDIA components](configuration.md#rtx-hdr-and-rtx-video-enhancement) stay off.
+If there is a link on the way to the settings folder (`%PROGRAMDATA%\Butterpollo`), even an administrator's, Rubylight runs, but the second desktop and the [NVIDIA components](configuration.md#rtx-hdr-and-rtx-video-enhancement) stay off.
 
 ## An update stays queued
 

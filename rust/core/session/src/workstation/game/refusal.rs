@@ -74,9 +74,11 @@ impl Refusal {
     pub const fn text(self) -> &'static str {
         match self {
             Self::NotReady => {
-                "To play games in the background, finish setting up Work in Rubylight’s console."
+                "To play games in the background, finish setting up the second desktop in Rubylight’s console."
             }
-            Self::WorkOpen => "End the active Work session on this PC before starting the game.",
+            Self::WorkOpen => {
+                "End the active second desktop session on this PC before starting the game."
+            }
             Self::OtherPlayer => {
                 "Another device is playing a background game on this PC. Only one can run at a time."
             }
@@ -107,17 +109,17 @@ impl Refusal {
                 "Background games have stereo sound. Set the sound of this device to stereo, then start the game again."
             }
             Self::Session => {
-                "Windows could not open a separate session for the game. Sign in at the PC, then check Work in Rubylight’s console."
+                "Windows could not open a separate session for the game. Sign in at the PC, then check Second desktop in Rubylight’s console."
             }
             Self::Worker(reason) => reason.text(),
             Self::Picture => {
-                "Rubylight could not confirm a separate picture for the game, so it stayed closed. Check Work in Rubylight’s console."
+                "Rubylight could not confirm a separate picture for the game, so it stayed closed. Check Second desktop in Rubylight’s console."
             }
             Self::Encoder => {
                 "The PC’s graphics card could not start another stream. End a stream or recording there, then try again."
             }
             Self::Sound => {
-                "Rubylight could not confirm that only you hear the game, so it stayed closed. Check the virtual speakers under Work in Rubylight’s console."
+                "Rubylight could not confirm that only you hear the game, so it stayed closed. Check the virtual speakers under Second desktop in Rubylight’s console."
             }
             Self::NoPrivatePad => {
                 "This version of Rubylight can’t keep your controller apart from the PC’s own, so the game stayed closed."

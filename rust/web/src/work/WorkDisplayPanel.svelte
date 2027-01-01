@@ -124,7 +124,7 @@
 <WorkPanel title="Display" closeLabel="Close display" {onclose} foot={changed || applying ? foot : undefined}>
   {#if errorMessage}
     <div class="notice danger" role="alert" {@attach revealFailure}>
-      <FailureText title="Work couldn’t change the display." detail={errorMessage} />
+      <FailureText title="The second desktop couldn’t change the display." detail={errorMessage} />
       <WorkButton variant="ghost" icon="x" label="Dismiss" onclick={ondismiss} />
     </div>
   {/if}

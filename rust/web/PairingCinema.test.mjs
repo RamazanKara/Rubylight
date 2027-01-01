@@ -84,7 +84,7 @@ test('access is a choice of tier cards: one radio group, the recommended one mar
   assert.equal((out.match(/class="choice[^"]*\bon\b/g) ?? []).length, 1);
   assert.match(out, /Play games[\s\S]*?Recommended/);
   for (const label of ['Play games', 'Watch only', 'Everything']) assert.match(out, new RegExp(label));
-  assert.match(out, /Everything[\s\S]*Work needs separate permission/);
+  assert.match(out, /Everything[\s\S]*The second desktop needs separate permission/);
   const custom = render(AccessChoice, { props: { value: 'custom', legend: 'Access', custom: true, onchange: () => {} } }).body;
   assert.equal((custom.match(/type="radio"/g) ?? []).length, 4);
   assert.doesNotMatch(custom, /Recommended/);

@@ -131,9 +131,9 @@ the PC and save. Then turn on **Stream in the background** for a device
 `background-stream`). Either one requests a private one-player session. Only
 the device that started it can return to it.
 
-With **Work**, the [default mode](configuration.md#background-streaming),
+With **Second desktop**, the [default mode](configuration.md#background-streaming),
 these games stay closed until you turn on **Games in the background** in the
-[Work setup](workstation-mode.md#faq). The device is told why, and
+[Second desktop setup](workstation-mode.md#faq). The device is told why, and
 Rubylight never switches modes by itself.
 
 The stream carries only the game's sound ([Game-only
@@ -339,7 +339,7 @@ helper, select **Co-op helper** once after upgrading. Saving this choice
 writes `background_mode = coop_helper`. Unknown values block the launch
 and show a message.
 
-The old child session setup stored a Windows password. Work never
+The old child session setup stored a Windows password. The second desktop never
 uses that password. On a PC where a development build set it up, Rubylight
 restores the original Windows settings at startup and deletes the saved
 password.

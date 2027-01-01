@@ -194,30 +194,32 @@ The plugin belongs on the PC that runs the games and starts no streams itself. T
 use [Nightjar's own plugin](../client/docs/steam-deck.md#decky-loader-plugin) there.
 [Install the plugin](linux-install.md#decky-loader-plugin) from the release's `rubylight-decky.zip`.
 
-## Work
+<a id="work"></a>
 
-Open **Work** in the console to give a paired Nightjar device its own offline
+## Second desktop
+
+Open **Second desktop** in the console to give a paired Nightjar device its own offline
 desktop. The person at the PC can keep using the normal desktop. Pairing for games
-gives the device no access to Work.
+gives the device no access to the second desktop.
 
-1. [Install the Work packages](linux-install.md#optional-features). Sign in at
-   the PC. Work checks that it can start a private X server and close it cleanly
+1. [Install the second desktop packages](linux-install.md#optional-features). Sign in at
+   the PC. second desktop checks that it can start a private X server and close it cleanly
    before accepting connections.
 2. Select **Desktop** for keyboard and mouse control. Approve native executables
    using absolute paths, for example `/usr/bin/xterm`, without arguments.
    Individual application windows can be viewed separately. Linux input goes
    only to the whole private desktop.
 3. In **Device access**, select **Edit access**. Choose **View**, **Control**,
-   **Full access** or **Custom**, then **Save access**. In Nightjar choose **Work**, connect and open an app.
-   Work uses a separate TCP port, normally `55421`. A browser guest needs an
+   **Full access** or **Custom**, then **Save access**. In Nightjar choose **Second desktop**, connect and open an app.
+   the second desktop uses a separate TCP port, normally `55421`. A browser guest needs an
    invitation. To allow control, approve the visit on the PC with **F8** on a
    physical keyboard. This requires SDL 3 and access to that keyboard.
-4. Save files in `~/Documents` inside Work. Choose **Leave** to keep apps running.
-   **End Work** closes them. Only Documents survives the desktop closing or Rubylight
+4. Save files in `~/Documents` inside Second desktop. Choose **Leave** to keep apps running.
+   **End second desktop** closes them. Only Documents survives the desktop closing or Rubylight
    stopping. It lives in `Work Documents` in the host's settings directory.
 
-Locking the PC disconnects devices from Work, and the apps keep running. A
-permitted device can open Work again at once, also while the PC is still locked.
+Locking the PC disconnects devices from the second desktop, and the apps keep running. A
+permitted device can open Second desktop again at once, also while the PC is still locked.
 Only a device that needs approval at the PC waits for the unlock. A lock that the
 desktop starts by itself after a while without input disconnects nobody, and neither
 does a lock from afar when the PC had no input in the 10 seconds before. To stay
@@ -247,30 +249,30 @@ access to the rest of your home directory and no physical device but the graphic
 trusted apps.
 An approved terminal can run other tools installed under `/usr`.
 
-Work starts at 1920 × 1080 and 60 fps, with a single SDR screen at 100% scale. Choose
-up to 3840 × 2160 and 120 fps under **Resolution** and **Frame rate** in the Work setup, or **Match device** for the size
+Second desktop starts at 1920 × 1080 and 60 fps, with a single SDR screen at 100% scale. Choose
+up to 3840 × 2160 and 120 fps under **Resolution** and **Frame rate** in the Second desktop setup, or **Match device** for the size
 of the screen you connect from.
 The desktop opens at that size. While connected, each dimension can be an even number
-from 240 to 3840 pixels, and Work fits the screen into the chosen resolution. Reduce a
+from 240 to 3840 pixels, and the second desktop fits the screen into the chosen resolution. Reduce a
 large window before shrinking the desktop. Pen and security key forwarding are
-unavailable in Linux Work.
+unavailable in Linux second desktop.
 
 The graphics card draws the desktop and encodes its stream as H.264, the card and the
-**Encoder** being those in **Settings**. Work's programs reach that card's render node and,
+**Encoder** being those in **Settings**. the second desktop's programs reach that card's render node and,
 with NVIDIA's driver, `nvidia-uvm`, `nvidiactl` and the card's own node: they can draw and compute
 with it, but have no node that shows or changes a screen. They share the card with your desktop
 and games, so a program that overloads or hangs it can disturb those too.
 Before each start a sandbox of its own tries the card. What doesn't work there, the processor does.
-Work opens all the same, and Rubylight's start page says why:
+Second desktop opens all the same, and Rubylight's start page says why:
 
 - Without Xwayland 23.1 or later, or with a driver it can't draw with, the processor draws the
   desktop and the card encodes. On NVIDIA this needs the driver's `nvidia-drm.modeset=1`.
 - Without a card that encodes H.264, the processor does everything. 4K at 120 fps then needs a
-  fast one with at least eight cores; Work sends fewer pictures where it can't keep up.
-- With **Software** chosen as the encoder, Work leaves the card alone.
-- When the encoder fails or gives no answer for five seconds while Work is open, that window goes on
+  fast one with at least eight cores; the second desktop sends fewer pictures where it can't keep up.
+- With **Software** chosen as the encoder, the second desktop leaves the card alone.
+- When the encoder fails or gives no answer for five seconds while the second desktop is open, that window goes on
   with the processor. When the X server crashes or gives no answer for eight seconds, for example after
-  the card was reset, Work ends with its programs. Until Rubylight restarts, the processor then draws.
+  the card was reset, the second desktop ends with its programs. Until Rubylight restarts, the processor then draws.
 
 ## Picture and latency
 
@@ -396,10 +398,10 @@ test host, process and ports in a run manifest. Run them in a disposable session
 with its own compositor, PipeWire server, input devices and network namespace.
 The software path works without a render node. Keep the installed host idle.
 
-To check Linux Work, build the [Linux console and host](linux-install.md) and run
+To check Linux second desktop, build the [Linux console and host](linux-install.md) and run
 the following from the checkout. The first command prints the path to the test
 executable. The smoke check uses Bubblewrap, a private desktop and a test login
-service. Install the Work dependencies including xterm, plus Sway, pactl, dbus-run-session,
+service. Install the second desktop dependencies including xterm, plus Sway, pactl, dbus-run-session,
 and the system Python packages requests, dbus-python and PyGObject.
 
 ```sh

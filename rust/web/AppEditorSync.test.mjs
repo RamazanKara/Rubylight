@@ -50,7 +50,7 @@ test('saving a synced app has no banner but explains the hand-over; a failed sav
 
 test('before the host answers, background games explain both ways and link to the choice', () => {
   const page = editor({});
-  assert.match(page, /Stream in the background[\s\S]*Work gives a game a Windows session of its own/);
+  assert.match(page, /Stream in the background[\s\S]*Second desktop gives a game a Windows session of its own/);
   assert.match(page, /Co-op helper runs the games it supports, also on Windows Home/);
   assert.match(page, /<a href="\/settings\/games\?setting=background_mode"[^>]*>Background game mode<\/a>(?:<!--.*?-->)* decides how/);
 });

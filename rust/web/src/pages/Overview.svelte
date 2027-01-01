@@ -286,7 +286,7 @@
       return {
         href: '/workstations',
         mode: workOverview.emergency === 'disconnecting' ? 'Disconnecting' : 'Disconnected at PC',
-        detail: 'New Work connections need local approval until Rubylight restarts.',
+        detail: 'New the second desktop connections need local approval until Rubylight restarts.',
         tone: 'warn' as const,
       };
     }
@@ -311,7 +311,7 @@
       return {
         href,
         mode,
-        detail: parts.join(' · ') || 'Manage the active Work session and viewers.',
+        detail: parts.join(' · ') || 'Manage the active second desktop session and viewers.',
         tone: (workOverview.phase === 'blocked' ? 'danger' : workOverview.phase === 'active' ? 'ok' : 'warn') as 'ok' | 'warn' | 'danger',
       };
     }
@@ -329,7 +329,7 @@
       return {
         href,
         mode: 'Repair needed',
-        detail: workOverview.next_action?.label || 'Review the changes Work can restore.',
+        detail: workOverview.next_action?.label || 'Review the changes the second desktop can restore.',
         tone: 'warn' as const,
       };
     }
@@ -718,7 +718,7 @@
     <a class="work-link" href={card.href} use:link>
       <span class="work-icon"><Icon name="monitor" size={22} /></span>
       <span class="work-copy">
-        <strong>Work</strong>
+        <strong>Second desktop</strong>
         <span>{card.detail}</span>
       </span>
       <span class="mode {card.tone}">{card.mode}</span>
@@ -734,7 +734,7 @@
         {/if}
         {#if workUrl}
           <!-- Work is a page of its own, outside the console's router. -->
-          <a class="open-work" href={workUrl}><Icon name="external" size={16} /> Open Work</a>
+          <a class="open-work" href={workUrl}><Icon name="external" size={16} /> Open Second desktop</a>
         {/if}
       </div>
     {/if}

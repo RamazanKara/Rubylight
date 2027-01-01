@@ -56,7 +56,7 @@ pub(super) fn choose(
         Ok(None) => None,
         Err(error) => Some(Err(format!("{error:#}"))),
     };
-    let config = processor().map_err(|_| "Work could not verify the private display. Check Xvfb, Openbox and the H.264 software encoder.")?;
+    let config = processor().map_err(|_| "The second desktop could not verify the private display. Check Xvfb, Openbox and the H.264 software encoder.")?;
     Ok((config, node))
 }
 
@@ -71,13 +71,13 @@ pub(super) fn told(warnings: &Warnings, trouble: Option<Trouble>) {
     });
     let message = match trouble.map(|trouble| match trouble {
         Trouble::Drawing(reason) => format!(
-            "Work runs and the graphics card encodes its picture, but the processor draws the desktop. That takes more of the processor, and programs with a lot of graphics are slow. The reason: {reason}."
+            "The second desktop runs and the graphics card encodes its picture, but the processor draws it. That takes more of the processor, and programs with a lot of graphics are slow. The reason: {reason}."
         ),
         Trouble::Encoding(reason) => format!(
-            "Work runs and the graphics card draws its desktop, but the processor encodes the picture. That takes more of the processor, and high resolutions and frame rates may not be reached. The reason: {reason}."
+            "The second desktop runs and the graphics card draws it, but the processor encodes the picture. That takes more of the processor, and high resolutions and frame rates may not be reached. The reason: {reason}."
         ),
         Trouble::Everything(reason) => format!(
-            "Work runs, but the processor draws and encodes its picture instead of the graphics card. That takes more of the processor, and high resolutions and frame rates may not be reached. The reason: {reason}."
+            "The second desktop runs, but the processor draws and encodes its picture instead of the graphics card. That takes more of the processor, and high resolutions and frame rates may not be reached. The reason: {reason}."
         ),
     }) {
         Some(message) => message,

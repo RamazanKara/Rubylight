@@ -14,7 +14,7 @@ Apple silicon Mac running macOS 13 Ventura or later. Sign in to your Mac before 
 | Keyboard, mouse and scrolling, also on the lock screen | Pen and touch as such: they move the mouse |
 | Your device's keyboard opens when a text field on the Mac gets the focus | |
 | Controllers, with [one more app](#controllers) | Forwarding USB devices, controller speakers |
-| Steam, Epic, GOG, Heroic and local games in the library | Work |
+| Steam, Epic, GOG, Heroic and local games in the library | Second desktop |
 | Browser play, clips, instant replay and manual pause and play | Browser surround sound |
 
 In the console, open Stream to play in a browser. The codec choices depend on what the browser

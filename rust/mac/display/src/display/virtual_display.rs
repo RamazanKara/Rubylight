@@ -114,6 +114,8 @@ pub struct VirtualOptions {
     pub dense: bool,
     pub mode_list_mhz: u32,
     pub relaunch_client: Option<String>,
+    /// The device the stream is for, also where its next start may not take the display over.
+    pub device: Option<String>,
     pub skip_hotplug_settle: bool,
     pub screens: Option<[(u32, u32); 2]>,
 }
@@ -129,6 +131,7 @@ impl Default for VirtualOptions {
             dense: false,
             mode_list_mhz: 0,
             relaunch_client: None,
+            device: None,
             skip_hotplug_settle: false,
             screens: None,
         }
@@ -285,13 +288,14 @@ pub fn shutdown_virtual_displays() -> bool {
 struct Lease {
     tx: Sender<Command>,
     key: Identity,
+    device: Option<Identity>,
 }
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        let key = self.key;
+        let (key, device) = (self.key, self.device);
         let _ = self.tx.send(Box::new(move |owner| {
-            owner.release(key);
+            owner.release(key, device);
             publish(owner);
         }));
     }
@@ -344,6 +348,7 @@ impl VirtualDisplay {
         let tx = owner()?;
         let key = identity(stable_id);
         let release_tx = tx.clone();
+        let device = options.device.as_deref().map(identity);
         // Construct the public lease only if acquire succeeded. If the caller timed out, the
         // unsent lease is dropped here and its release is queued back to the owner.
         call(&tx, move |owner| {
@@ -351,6 +356,7 @@ impl VirtualDisplay {
             let lease = Arc::new(Lease {
                 tx: release_tx,
                 key,
+                device,
             });
             let display = Self {
                 name: format!("display-{}", view.id),

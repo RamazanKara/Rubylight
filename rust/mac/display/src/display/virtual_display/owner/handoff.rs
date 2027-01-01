@@ -54,7 +54,7 @@ impl<P: Platform> Owner<P> {
     pub(super) fn reclaim(
         &mut self,
         key: Identity,
-        client: Option<Identity>,
+        (client, device): (Option<Identity>, Option<Identity>),
         mode: Timing,
         look: Look,
     ) -> Option<View> {
@@ -105,10 +105,11 @@ impl<P: Platform> Owner<P> {
             mode,
             look,
             client,
+            last: device,
             users: 1,
             ..idle.view
         };
-        self.live.insert(key, Live { native, view });
+        self.live.insert(key, Live::new(native, view, device));
         tracing::info!("reused the previous stream's virtual display");
         Some(view)
     }

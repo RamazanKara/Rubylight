@@ -550,6 +550,8 @@ impl Prepared {
                 && !background
                 && !super::mac_release::game_keeps(h, &shared_id))
             .then(|| launch.client.uuid.clone()),
+            #[cfg(target_os = "macos")]
+            device: Some(launch.client.uuid.clone()),
             skip_hotplug_settle: should_skip_hotplug_settle(
                 virtual_mode,
                 retained.is_some(),
@@ -718,7 +720,8 @@ impl Prepared {
             (turn.after, request.refresh, request.hdr)
         };
         let mut mode_report =
-            ModeReport::new(launch.warnings.clone(), requested, stream.fps_millihz());
+            ModeReport::new(launch.warnings.clone(), requested, stream.fps_millihz())
+                .asked_hdr(request.hdr);
         mode_report.unrepaired_at_start(
             layout
                 .arrangement

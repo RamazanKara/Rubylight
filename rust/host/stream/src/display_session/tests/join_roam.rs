@@ -308,6 +308,30 @@ fn a_joined_sdr_viewer_accepts_the_owners_hdr_only_on_automatic() {
     );
 }
 
+/// A device that attaches to a shared display without joining a game: its rate is refined later.
+#[test]
+fn a_changed_rate_keeps_what_a_stream_accepted_of_the_displays_hdr() {
+    let asks = (Some((1600, 900)), Some(59_940), Some(false));
+    for (accepted, warned) in [(None, false), (Some(false), true)] {
+        let warnings = Arc::new(Warnings::default());
+        let report = ModeReport::new(
+            warnings.clone(),
+            joined_report(Rate(60_000), accepted),
+            60_000,
+        )
+        .shared()
+        .asked_hdr(Some(false));
+        let told = || codes(&warnings).iter().any(|code| *code == "display_hdr");
+        report.retime(asks, 59_940);
+        report.publish(Ok((1600, 900, 60_000, true)));
+        assert_eq!(told(), warned, "{accepted:?}");
+        // It may still ask for HDR, and miss it.
+        report.retime((asks.0, asks.1, Some(true)), 59_940);
+        report.publish(Ok((1600, 900, 60_000, false)));
+        assert!(told());
+    }
+}
+
 #[test]
 fn only_a_joined_stream_with_other_hdr_than_its_display_is_logged() {
     assert_eq!(

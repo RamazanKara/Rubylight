@@ -88,6 +88,8 @@ pub(in crate::display) struct View {
     pub screens: Option<[Size; 2]>,
     /// The device whose next start may take the display over. None once another has joined.
     pub client: Option<Identity>,
+    /// The device whose stream is the only one left on it.
+    pub last: Option<Identity>,
     pub users: usize,
     pub resizing: bool,
 }
@@ -96,7 +98,7 @@ impl View {
     /// Whether the display is still the last stream's of `client`, whose next one gets other HDR.
     /// Programs that run already would not notice a change of the same display.
     pub fn left_with_other_hdr(&self, client: Identity, hdr: bool) -> bool {
-        self.users == 1 && self.client == Some(client) && self.look.hdr != hdr
+        self.last == Some(client) && self.look.hdr != hdr
     }
 }
 
@@ -110,6 +112,41 @@ struct Native<P: Platform> {
 struct Live<P: Platform> {
     native: Native<P>,
     view: View,
+    /// The device of each stream on it.
+    devices: Vec<Option<Identity>>,
+}
+
+impl<P: Platform> Live<P> {
+    fn new(native: Native<P>, view: View, device: Option<Identity>) -> Self {
+        let mut live = Self {
+            native,
+            view,
+            devices: vec![device],
+        };
+        live.count();
+        live
+    }
+
+    fn join(&mut self, device: Option<Identity>) -> View {
+        self.devices.push(device);
+        self.count()
+    }
+
+    fn leave(&mut self, device: Option<Identity>) -> View {
+        if let Some(at) = self.devices.iter().position(|&each| each == device) {
+            self.devices.remove(at);
+        }
+        self.count()
+    }
+
+    fn count(&mut self) -> View {
+        self.view.users = self.devices.len();
+        self.view.last = match self.devices[..] {
+            [device] => device,
+            _ => None,
+        };
+        self.view
+    }
 }
 
 struct Retiring<P: Platform> {
@@ -337,6 +374,7 @@ impl<P: Platform> Owner<P> {
             .as_deref()
             .filter(|id| !id.is_empty() && !options.joins && options.screens.is_none())
             .map(identity);
+        let device = options.device.as_deref().map(identity);
         if let Some(view) = self.live.get(&key).map(|live| live.view) {
             ensure!(!view.resizing, "the virtual display is changing size");
             if !options.joins {
@@ -358,17 +396,15 @@ impl<P: Platform> Owner<P> {
                 }
                 if takes_over {
                     let live = self.lease_mut(key)?;
-                    live.view.users += 1;
                     tracing::info!("took over the previous stream's virtual display");
-                    return Ok((live.view, false));
+                    return Ok((live.join(device), false));
                 }
             }
             let live = self.lease_mut(key)?;
             live.view.client = None;
-            live.view.users += 1;
-            return Ok((live.view, true));
+            return Ok((live.join(device), true));
         }
-        if let Some(view) = self.reclaim(key, client, mode, look) {
+        if let Some(view) = self.reclaim(key, (client, device), mode, look) {
             return Ok((view, false));
         }
         let until = self.platform.now() + DISAPPEAR;
@@ -395,10 +431,11 @@ impl<P: Platform> Owner<P> {
             generation: 0,
             screens: options.screens,
             client,
+            last: device,
             users: 1,
             resizing: false,
         };
-        self.live.insert(key, Live { native, view });
+        self.live.insert(key, Live::new(native, view, device));
         Ok((view, false))
     }
 
@@ -563,21 +600,20 @@ impl<P: Platform> Owner<P> {
         self.maintain();
     }
 
-    pub fn release(&mut self, key: Identity) {
-        if let Some(live) = self.live.get_mut(&key) {
-            live.view.users -= 1;
-            if live.view.users == 0
-                && let Some(live) = self.live.remove(&key)
+    /// One stream of `device` lets go of the display.
+    pub fn release(&mut self, key: Identity, device: Option<Identity>) {
+        if let Some(live) = self.live.get_mut(&key)
+            && live.leave(device).users == 0
+            && let Some(live) = self.live.remove(&key)
+        {
+            if let Some(client) = live.view.client
+                && !live.view.resizing
+                && self.live.is_empty()
+                && self.platform.can_relaunch()
             {
-                if let Some(client) = live.view.client
-                    && !live.view.resizing
-                    && self.live.is_empty()
-                    && self.platform.can_relaunch()
-                {
-                    self.idle = Some(handoff::Idle::new(key, client, live, self.platform.now()));
-                } else {
-                    self.retire(key, live.native);
-                }
+                self.idle = Some(handoff::Idle::new(key, client, live, self.platform.now()));
+            } else {
+                self.retire(key, live.native);
             }
         }
     }

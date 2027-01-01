@@ -135,14 +135,15 @@ async fn bulk_upload_credit_waits_for_the_body_consumer() {
                     .await
                     .unwrap()
                     .unwrap();
-                assert_eq!(first.into_data().unwrap().len(), CHUNK);
+                let first = first.into_data().unwrap().len();
+                assert!((1..=CHUNK).contains(&first));
                 disk.notified().await;
                 assert_eq!(
                     axum::body::to_bytes(body, CREDIT as usize)
                         .await
                         .unwrap()
                         .len(),
-                    CREDIT as usize + 1 - CHUNK
+                    CREDIT as usize + 1 - first
                 );
             }),
         ),
@@ -202,4 +203,126 @@ async fn bulk_idle_expires_only_the_child_and_allows_reopening() {
         again.file(&get()).await.unwrap().response().await.unwrap(),
         Response::Answer(400..=499, _)
     ));
+}
+
+fn upload(bytes: u64) -> RouteRequest {
+    RouteRequest {
+        verb: "POST".into(),
+        target: "/api/native/v1/files".into(),
+        bytes,
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn bulk_route_observes_partial_reads_and_its_own_deadline() {
+    use axum::{body::HttpBody, http::StatusCode};
+    use std::{future::poll_fn, pin::Pin};
+    let f = Fixture::new();
+    f.client(u32::MAX);
+    let (h, client) = setup_with(
+        &f,
+        Router::new().route(
+            "/api/native/v1/files",
+            axum::routing::post(|mut body: Body| async move {
+                let frame = poll_fn(|cx| Pin::new(&mut body).poll_frame(cx))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(frame.into_data().unwrap().len(), 1);
+                // The route must still be polled while the next read is outstanding.
+                let more = poll_fn(|cx| Pin::new(&mut body).poll_frame(cx));
+                assert!(timeout(Duration::from_millis(50), more).await.is_err());
+                StatusCode::FORBIDDEN
+            }),
+        ),
+    );
+    let (parent, _guard, hello) = connect(h.endpoint.local_addr().unwrap(), &client).await;
+    let (bulk, _urgent) = child(&parent, &client, hello.run).await;
+    let mut file = bulk.file(&upload(128)).await.unwrap();
+    assert!(matches!(
+        file.response().await.unwrap(),
+        Response::Credit(_)
+    ));
+    file.write(&[0]).await.unwrap();
+    assert!(matches!(
+        timeout(Duration::from_secs(2), file.response()).await,
+        Ok(Ok(Response::Answer(403, _)))
+    ));
+}
+
+#[tokio::test]
+async fn bulk_short_success_becomes_refusal() {
+    let f = Fixture::new();
+    f.client(u32::MAX);
+    let (h, client) = setup_with(
+        &f,
+        Router::new().route("/api/native/v1/files", axum::routing::post(|| async {})),
+    );
+    let (parent, _guard, hello) = connect(h.endpoint.local_addr().unwrap(), &client).await;
+    let (bulk, _urgent) = child(&parent, &client, hello.run).await;
+    let mut file = bulk.file(&upload(64)).await.unwrap();
+    assert!(matches!(
+        file.response().await,
+        Ok(Response::Answer(400, _))
+    ));
+}
+
+#[tokio::test]
+async fn bulk_ignores_fps_change_but_revokes_on_access_change() {
+    let f = Fixture::new();
+    f.client(u32::MAX);
+    let (h, client) = setup_with(
+        &f,
+        Router::new().route(
+            "/api/native/v1/files",
+            axum::routing::post(|body: Body| async move {
+                axum::body::to_bytes(body, 1024).await.unwrap()
+            }),
+        ),
+    );
+    let (parent, _guard, hello) = connect(h.endpoint.local_addr().unwrap(), &client).await;
+    let (bulk, _urgent) = child(&parent, &client, hello.run).await;
+    let mut file = bulk.file(&upload(64)).await.unwrap();
+    assert!(matches!(
+        file.response().await.unwrap(),
+        Response::Credit(_)
+    ));
+    f.host
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("fps".into(), "120".into());
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    file.write(&[0; 64]).await.unwrap();
+    file.finish().unwrap();
+    assert!(matches!(
+        file.response().await,
+        Ok(Response::Answer(200, _))
+    ));
+    for config in [true, false] {
+        let mut file = bulk.file(&upload(64)).await.unwrap();
+        assert!(matches!(
+            file.response().await.unwrap(),
+            Response::Credit(_)
+        ));
+        if config {
+            f.host
+                .config
+                .write()
+                .unwrap()
+                .values
+                .insert("file_transfer".into(), "disabled".into());
+        } else {
+            f.host.paired.write().unwrap().clients[0].perm = 1;
+        }
+        let Ok(Err(err)) = timeout(Duration::from_secs(2), file.response()).await else {
+            panic!("expected a revocation")
+        };
+        assert!(
+            matches!(err.get_ref().and_then(|e|e.downcast_ref::<rubylight_native::quinn::ReadError>()),Some(rubylight_native::quinn::ReadError::Reset(code)) if code.into_inner()==u64::from(close::REVOKED))
+        );
+        assert_eq!(call(&parent, method::IDENTIFY, json!({})).await.status, 200);
+    }
 }

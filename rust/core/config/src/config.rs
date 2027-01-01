@@ -833,8 +833,12 @@ impl Config {
         let value = self.get("shared_folders", "[]");
         match parse_shared_folders(value) {
             Ok(folders) => folders,
-            Err(error) => {
-                refused("shared_folders", value, &error);
+            Err(_) => {
+                refused(
+                    "shared_folders",
+                    "[redacted]",
+                    "invalid folder configuration",
+                );
                 Vec::new()
             }
         }

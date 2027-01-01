@@ -292,10 +292,14 @@ impl Device {
         }
     }
 
-    pub(super) async fn grant_changed(&self, before: [u8; 32]) {
+    pub(super) async fn grant_changed(
+        &self,
+        before: [u8; 32],
+        check: fn(&Self) -> Result<[u8; 32]>,
+    ) {
         loop {
             tokio::time::sleep(Duration::from_millis(200)).await;
-            if grant(self).ok() != Some(before) {
+            if check(self).ok() != Some(before) {
                 return;
             }
         }
@@ -409,7 +413,7 @@ impl Device {
                 tokio::select! {
                     biased;
                     _=cancelled=>Ok(None),
-                    _=device.grant_changed(before)=>Ok(None),
+                    _=device.grant_changed(before, grant)=>Ok(None),
                     answer=device.service.operations.dispatch(&device,request,notify)=>answer.map(Some),
                 }
             });
@@ -428,7 +432,7 @@ impl Device {
         let delivery = stream.delivery();
         let sent = tokio::select! {
             biased;
-            _ = caller.grant_changed(before) => false,
+            _ = caller.grant_changed(before, grant) => false,
             _ = tokio::time::sleep(Duration::from_secs(30)) => false,
             sent = async {stream.send_answer(method, &answer).await.is_ok() && delivery.await} => sent,
         };

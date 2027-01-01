@@ -94,34 +94,42 @@ pub(super) async fn dispatch(
     let route = device.service.router.clone().oneshot(http);
     tokio::pin!(route);
     let (mut sent, mut granted) = (0u64, 0u64);
+    // Keep polling the handler (including its rate, access and deadline
+    // checks) during credit waits, reads and the final FIN. A short read
+    // is a complete body frame, even when more credit is outstanding.
     let response = loop {
-        let pull = tokio::select! {
+        let next = async {
+            let Some(pull) = rx.recv().await else {
+                return std::future::pending().await;
+            };
+            if sent == granted {
+                let n = pace
+                    .take(device, (length - sent).min(CREDIT) as usize, false)
+                    .await?;
+                progress(file.credit(sent, n as u64)).await?;
+                granted += n as u64;
+            }
+            let mut data = vec![0; (granted - sent).min(CHUNK as u64) as usize];
+            let n = progress(file.read(&mut data)).await?.ok_or(close::FORMAT)?;
+            data.truncate(n);
+            if sent + n as u64 == length {
+                progress(file.eof()).await?;
+            }
+            pull.send(data.into()).map_err(|_| close::CANCELLED)?;
+            Ok::<_, u32>(n)
+        };
+        tokio::select! {
             biased;
             result=&mut route=>break result.unwrap(),
-            Some(pull)=rx.recv(), if sent<length=>pull,
+            result=next=> {
+                let n=result?;
+                sent+=n as u64;
+                pace.received(n);
+            },
             _=tokio::time::sleep(STALL)=>return Err(close::TIME),
-        };
-        if sent == granted {
-            let n = pace
-                .take(device, (length - sent).min(CREDIT) as usize, false)
-                .await?;
-            progress(file.credit(sent, n as u64)).await?;
-            granted += n as u64;
         }
-        let mut data = vec![0; (granted - sent).min(CHUNK as u64) as usize];
-        let mut at = 0;
-        while at < data.len() {
-            at += progress(file.read(&mut data[at..]))
-                .await?
-                .ok_or(close::FORMAT)?;
-        }
-        sent += data.len() as u64;
-        pace.received(data.len());
-        if sent == length {
-            progress(file.eof()).await?;
-        }
-        pull.send(data.into()).map_err(|_| close::CANCELLED)?;
     };
+    drop(rx);
     // Never claim that a successful upload consumed an unread tail.
     let response = if response.status().is_success() && sent != length {
         StatusCode::BAD_REQUEST.into_response()

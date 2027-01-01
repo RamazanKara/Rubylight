@@ -326,6 +326,7 @@ pub(super) fn failure(what: &str, error: UserFolderError) -> Failure {
                 "Another program on the PC has this file open. Close it and try again.",
             )
         }
+        UserFolderError::Io(error) => Failure::internal(what, error.kind()),
         error => Failure::internal(what, error),
     }
 }

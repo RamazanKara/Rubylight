@@ -7,7 +7,7 @@ use crate::{
     Service,
     device::Device,
     media,
-    operations::{device_key, grant},
+    operations::{device_key, file_grant},
 };
 use anyhow::{Context, Result, ensure};
 use rubylight_native::{
@@ -130,7 +130,7 @@ async fn transfer(mut caller: Device, file: &mut File) -> Result<(), u32> {
     caller.peer.second_screen = butterpollo_stream::paired_https::second_screen_query(
         request.target.split_once('?').map(|(_, q)| q),
     );
-    let before = grant(&caller).map_err(|_| close::REVOKED)?;
+    let before = file_grant(&caller).map_err(|_| close::REVOKED)?;
     let end = butterpollo_stream::tls::ConnectionEnd::default();
     let cancelled = file.cancelled();
     let delivered = file.delivery();
@@ -138,10 +138,10 @@ async fn transfer(mut caller: Device, file: &mut File) -> Result<(), u32> {
         biased;
         _=cancelled=>Err(close::CANCELLED),
         _=caller.connection.closed()=>Err(close::CANCELLED),
-        _=caller.grant_changed(before)=>Err(close::REVOKED),
+        _=caller.grant_changed(before, file_grant)=>Err(close::REVOKED),
         result=async {
             body::dispatch(&caller,file,request,end.clone()).await?;
-            if grant(&caller).ok()!=Some(before) {return Err(close::REVOKED);}
+            if file_grant(&caller).ok()!=Some(before) {return Err(close::REVOKED);}
             file.finish().map_err(|_|close::CANCELLED)?;
             timeout(STALL,delivered).await.map_err(|_|close::TIME)?
                 .then_some(()).ok_or(close::CANCELLED)

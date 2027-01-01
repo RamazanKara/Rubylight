@@ -165,13 +165,10 @@ impl UserFolder {
         custom: Option<&Path>,
         user: &UserContext,
     ) -> Result<Self, UserFolderError> {
-        if let Some(path) = custom.filter(|path| !path.is_absolute()) {
+        if custom.is_some_and(|path| !path.is_absolute()) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!(
-                    "the file transfer folder {} is not absolute",
-                    path.display()
-                ),
+                "the file transfer folder must be absolute",
             )
             .into());
         }
@@ -187,18 +184,15 @@ impl UserFolder {
     }
 
     /// [`UserFolder::open`] with the user's token from `token`. The folder
-    /// setting is checked first, so a bad one is named whoever runs the host.
+    /// setting is checked first, before requesting a token.
     fn open_as(
         custom: Option<&Path>,
         token: impl FnOnce() -> Result<Option<OwnedHandle>, UserFolderError>,
     ) -> Result<Self, UserFolderError> {
-        if let Some(path) = custom.filter(|path| !path.is_absolute()) {
+        if custom.is_some_and(|path| !path.is_absolute()) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!(
-                    "the file transfer folder {} is not absolute",
-                    path.display()
-                ),
+                "the file transfer folder must be absolute",
             )
             .into());
         }
@@ -254,7 +248,9 @@ impl UserFolder {
     fn sweep_stale_shared_parts(&self) {
         let swept = self.as_user(|| {
             for entry in fs::read_dir(&self.path)?.flatten() {
-                let Ok(metadata) = entry.metadata() else { continue };
+                let Ok(metadata) = entry.metadata() else {
+                    continue;
+                };
                 let name = entry.file_name();
                 let stale = metadata
                     .modified()
@@ -269,23 +265,18 @@ impl UserFolder {
                     continue;
                 }
                 match fs::remove_file(entry.path()) {
-                    Ok(()) => tracing::info!(
-                        "File transfer deleted the incomplete upload {} a stopped host left in a shared folder",
-                        name.display()
-                    ),
-                    Err(error) if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION.0 as i32) => {}
-                    Err(error) => tracing::warn!(
-                        "File transfer could not delete the incomplete upload {} in a shared folder: {error}",
-                        name.display()
-                    ),
+                    Ok(()) => tracing::info!("Removed an incomplete upload"),
+                    Err(error)
+                        if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION.0 as i32) => {}
+                    Err(error) => {
+                        tracing::warn!(kind=?error.kind(), "Could not remove an incomplete upload")
+                    }
                 }
             }
             Ok(())
         });
-        if let Err(error) = swept {
-            tracing::warn!(
-                "File transfer could not sweep stale incomplete uploads in a shared folder: {error}"
-            );
+        if swept.is_err() {
+            tracing::warn!("Could not sweep incomplete uploads in a shared folder");
         }
     }
 
@@ -304,15 +295,11 @@ impl UserFolder {
                 continue;
             }
             match fs::remove_file(entry.path()) {
-                Ok(()) => tracing::info!(
-                    "File transfer deleted the incomplete upload {}",
-                    name.display()
-                ),
+                Ok(()) => tracing::info!("Removed an incomplete upload"),
                 Err(error) if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION.0 as i32) => {}
-                Err(error) => tracing::warn!(
-                    "File transfer could not delete the incomplete upload {}: {error}",
-                    name.display()
-                ),
+                Err(error) => {
+                    tracing::warn!(kind=?error.kind(), "Could not remove an incomplete upload")
+                }
             }
         }
         Ok(())
@@ -358,7 +345,7 @@ impl UserFolder {
             }
             Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
-                format!("every numbered name of {name} is taken"),
+                "all numbered alternatives are taken",
             ))
         })?;
         Ok(PartFile {
@@ -391,7 +378,7 @@ impl UserFolder {
         if !same_name(&actual, OsStr::new(name)) {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
-                format!("{name} is another name of {}", actual.display()),
+                "alternate names are not accepted",
             )
             .into());
         }
@@ -514,12 +501,9 @@ impl PartFile {
         // Not synced to disk before the rename: that would hold up the
         // reply for seconds on a large upload, and a power cut right after
         // could leave the named file short, as with a browser download.
-        if let Err(error) = self.folder.as_user(|| mark_of_the_web(part)) {
+        if self.folder.as_user(|| mark_of_the_web(part)).is_err() {
             // As on FAT or exFAT, which can't hold the mark.
-            tracing::warn!(
-                "File transfer could not mark {} as downloaded from the internet: {error}",
-                self.name
-            );
+            tracing::warn!("Could not mark the upload as an internet download");
         }
         unmark(file)?;
         let file = &*file;
@@ -534,7 +518,7 @@ impl PartFile {
             }
             Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
-                format!("every numbered name of {} is taken", self.name),
+                "all numbered alternatives are taken",
             ))
         })?;
         self.part = None;
@@ -580,11 +564,8 @@ impl Write for PartFile {
 }
 impl Drop for PartFile {
     fn drop(&mut self) {
-        if let Err(error) = self.remove() {
-            tracing::warn!(
-                "File transfer could not delete the incomplete upload of {}: {error}",
-                self.name
-            );
+        if self.remove().is_err() {
+            tracing::warn!("Could not remove an incomplete upload");
         }
     }
 }

@@ -228,10 +228,7 @@ impl UserFolder {
             Some(path) if !path.is_absolute() => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    format!(
-                        "the file transfer folder {} is not absolute",
-                        path.display()
-                    ),
+                    "the file transfer folder must be absolute",
                 )
                 .into());
             }
@@ -271,7 +268,7 @@ impl UserFolder {
             pin: Arc::new(pin),
         };
         if let Err(error) = folder.sweep() {
-            tracing::warn!(%error, "could not clean up stale Rubylight uploads");
+            tracing::warn!(kind=?error.kind(), "could not clean up stale Rubylight uploads");
         }
         folder
     }
@@ -467,7 +464,7 @@ impl PartFile {
         }
         Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
-            format!("every numbered name of {} is taken", self.name),
+            "all numbered alternatives are taken",
         )
         .into())
     }
@@ -512,11 +509,8 @@ impl Write for PartFile {
 }
 impl Drop for PartFile {
     fn drop(&mut self) {
-        if let Err(error) = self.remove() {
-            tracing::warn!(
-                "File transfer could not delete the incomplete upload of {}: {error}",
-                self.name
-            );
+        if self.remove().is_err() {
+            tracing::warn!("Could not remove an incomplete upload");
         }
     }
 }

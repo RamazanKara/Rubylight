@@ -35,7 +35,7 @@ pub(super) struct Frame<'a> {
     pub track: Track,
     pub number: u32,
     pub head: PictureHead,
-    pub data: &'a [u8],
+    pub data: butterpollo_media_policy::pyrowave::Payload<'a>,
     pub fec: u8,
     pub rate_bps: u64,
     pub period: Duration,
@@ -90,7 +90,7 @@ impl Pictures {
             };
             let end = n * SHARD - usize::from(s.padding);
             let start = s.offset as usize + skip - len;
-            out[skip..end].copy_from_slice(&frame.data[start..start + end - skip]);
+            frame.data.copy_to(start, &mut out[skip..end]);
             out[end..n * SHARD].fill(0);
             cauchy_encode_slab::<0>(out, SHARD, n, m)?;
             self.order.ready(s.block, s.data, s.parity, false);

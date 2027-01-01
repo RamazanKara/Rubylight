@@ -1,0 +1,326 @@
+//! A paired launch through the shared admission, with only the capture,
+//! encoder and audio devices replaced by the reconnect harness.
+use super::socket;
+use crate::{identity, listen_on};
+use butterpollo_session::state::App;
+use butterpollo_stream::{
+    process::RunningApp,
+    state::test_support::Fixture,
+    stream::{
+        Media,
+        reconnect_harness::{self, WAIT, until},
+    },
+};
+use rubylight_native::{
+    Connection, Request, Stream, client_config, endpoint,
+    quinn::Endpoint,
+    wire::{
+        VERSION,
+        datagram::kind,
+        hello::{ClientHello, CodecOffer, HostHello, role},
+        picture::{chroma, codec},
+        record::{Urgent, reason},
+        stream::{self, method},
+    },
+};
+use rubylight_native_api::stream::{
+    Answer, Attachment, Launch, Picture, Plan, PlanRequest, Reason, Refusal, Sound,
+};
+use std::{
+    net::SocketAddr,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+struct Peer {
+    conn: Connection,
+    urgent: Stream,
+    _endpoint: Endpoint,
+}
+fn hello() -> ClientHello {
+    let (ciphers, fastest) = rubylight_wire::native_media::ciphers();
+    ClientHello {
+        version: VERSION,
+        role: role::PLAY,
+        ciphers,
+        fastest,
+        picture_tracks: 1,
+        sound_tracks: 1,
+        kinds: vec![
+            kind::PICTURE,
+            kind::PARITY,
+            kind::SOUND,
+            kind::CLOCK,
+            kind::FEEDBACK,
+        ],
+        codecs: vec![CodecOffer {
+            codec: codec::H264,
+            width: 1920,
+            height: 1080,
+            rate: 124416,
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+impl Peer {
+    async fn new(f: &Fixture, address: SocketAddr) -> Self {
+        let mut endpoint = endpoint(socket(), None, Arc::new(())).unwrap();
+        endpoint.set_default_client_config(
+            client_config(
+                identity(&f.host).unwrap(),
+                Some(&f.host.identity.der),
+                false,
+            )
+            .unwrap(),
+        );
+        let conn = Connection::new(
+            endpoint
+                .connect(address, "localhost")
+                .unwrap()
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let mut urgent = conn.open(stream::URGENT).await.unwrap();
+        let mut bytes = vec![];
+        assert!(hello().encode_into(&mut bytes));
+        urgent.write_record(&bytes).await.unwrap();
+        let host = HostHello::decode(urgent.read_record(&mut bytes).await.unwrap()).unwrap();
+        assert_ne!(host.cipher, 0);
+        Self {
+            conn,
+            urgent,
+            _endpoint: endpoint,
+        }
+    }
+    async fn call(
+        &self,
+        method: u16,
+        operation: u64,
+        body: impl serde::Serialize,
+    ) -> rubylight_native::Answer {
+        let request = Request {
+            method,
+            operation,
+            json: serde_json::to_vec(&body).unwrap(),
+            body: vec![],
+        };
+        tokio::time::timeout(WAIT, self.conn.request(&request, 0))
+            .await
+            .unwrap()
+            .unwrap()
+    }
+    async fn change(&self, method: u16, operation: u64, body: impl serde::Serialize) -> Answer {
+        let reply = self.call(method, operation, body).await;
+        assert_eq!(
+            reply.status,
+            200,
+            "{}",
+            String::from_utf8_lossy(&reply.json)
+        );
+        serde_json::from_slice(&reply.json).unwrap()
+    }
+    async fn pause(&mut self, paused: bool) {
+        let mut bytes = vec![];
+        assert!(Urgent::TrackPause { track: 1, paused }.encode_into(&mut bytes));
+        self.urgent.write_record(&bytes).await.unwrap();
+    }
+    async fn ready(&mut self, epoch: u16, sound: bool, changed: bool) {
+        let mut bytes = vec![];
+        let (mut picture, mut audio, mut resumed) = (false, !sound, !changed);
+        while !(picture && audio && resumed) {
+            let item = tokio::time::timeout(WAIT, self.urgent.read_record(&mut bytes))
+                .await
+                .unwrap()
+                .unwrap();
+            match Urgent::decode(item).unwrap() {
+                Urgent::TrackReady {
+                    track: 1,
+                    epoch: e,
+                    picture: 1,
+                    format: 0,
+                } => {
+                    assert_eq!(e, epoch);
+                    picture = true;
+                }
+                Urgent::TrackReady {
+                    track: 2,
+                    picture: 0,
+                    format: 1,
+                    ..
+                } => audio = true,
+                Urgent::TrackChanged {
+                    track: 1,
+                    epoch: e,
+                    reason: reason::RESUMED,
+                    ..
+                } => {
+                    assert_eq!(e, epoch);
+                    resumed = true;
+                }
+                event => panic!("unexpected event: {event:?}"),
+            }
+        }
+    }
+}
+
+fn launch(app_id: u32) -> Launch {
+    Launch {
+        app_id,
+        plan: Plan {
+            pictures: vec![Picture {
+                id: 5,
+                width: 1280,
+                height: 720,
+                rate_millihz: 60000,
+                bitrate_kbps: 8000,
+                codec: codec::H264,
+                bits: 8,
+                chroma: chroma::YUV420,
+                ..Default::default()
+            }],
+            sounds: vec![Sound {
+                id: 9,
+                codec: 1,
+                channels: 2,
+                packet_ms: 5,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_stream_launch_plan_pause_return_and_takeover() {
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    let harness = Arc::new(reconnect_harness::Fixture {
+        record_inputs: AtomicBool::new(true),
+        ..Default::default()
+    });
+    f.host.set_reconnect_fixture(harness.clone());
+    let app = App::desktop();
+    *f.host.apps.write().unwrap() = vec![app.clone()];
+    *f.host.current_app.lock().unwrap() =
+        Some(RunningApp::with_environment(&app, Default::default()).unwrap());
+    let listener = listen_on(
+        f.host.clone(),
+        socket(),
+        Arc::new(()),
+        axum::Router::new(),
+        false,
+        Some(Media::loopback().unwrap()),
+    )
+    .unwrap();
+    let address = listener.endpoint.local_addr().unwrap();
+    let mut first = Peer::new(&f, address).await;
+    let mut request = launch(app.id());
+    request.plan.pictures[0].rate_millihz = 240000;
+    let reply = first.call(method::LAUNCH, 1, &request).await;
+    assert_eq!(
+        serde_json::from_slice::<Refusal>(&reply.json)
+            .unwrap()
+            .reason,
+        Reason::DecoderLimit
+    );
+    assert!(f.host.sessions.lock().unwrap().idle());
+    let request = launch(app.id());
+    let answer = first.change(method::LAUNCH, 2, &request).await;
+    first.ready(1, true, false).await;
+    assert_eq!(first.change(method::LAUNCH, 2, &request).await, answer);
+    let session = f
+        .host
+        .sessions
+        .lock()
+        .unwrap()
+        .active
+        .values()
+        .next()
+        .unwrap()
+        .clone();
+    assert_eq!(
+        session.launch.transport,
+        butterpollo_session::session::Transport::Native
+    );
+    let mut update = PlanRequest {
+        attachment: answer.attachment,
+        plan: answer.plan.clone(),
+    };
+    update.plan.pictures[0].bitrate_kbps = 4000;
+    let new = first.change(method::PLAN, 3, &update).await;
+    assert_eq!(new.plan.revision, 2);
+    let rejected = first.call(method::PLAN, 4, &update).await;
+    assert_eq!(
+        serde_json::from_slice::<Refusal>(&rejected.json)
+            .unwrap()
+            .holding
+            .as_deref(),
+        Some(&new)
+    );
+    first.pause(true).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    first.pause(false).await;
+    first.ready(2, false, true).await;
+    let prepared = harness.apps_prepared.load(Ordering::Acquire);
+    first.conn.close(stream::close::DONE);
+    until("old connection closed", WAIT, || {
+        listener
+            .service
+            .hub
+            .as_ref()
+            .unwrap()
+            .routes
+            .lock()
+            .unwrap()
+            .ids
+            .is_empty()
+    })
+    .await;
+    assert!(!session.stopping());
+    let mut next = Peer::new(&f, address).await;
+    let invalid = Attachment {
+        id: 0,
+        ..answer.attachment
+    };
+    let refused = next.call(method::RESUME, 5, invalid).await;
+    assert_eq!(
+        serde_json::from_slice::<Refusal>(&refused.json)
+            .unwrap()
+            .reason,
+        Reason::Stale
+    );
+    let returned = next.change(method::RESUME, 6, answer.attachment).await;
+    assert_eq!(returned.plan, new.plan);
+    assert_ne!(returned.attachment.id, answer.attachment.id);
+    next.ready(3, true, false).await;
+    assert_eq!(harness.apps_prepared.load(Ordering::Acquire), prepared);
+    assert_eq!(
+        next.call(method::END, 7, answer.attachment).await.status,
+        409
+    );
+    assert!(!session.stopping());
+    let mut other = client;
+    other.uuid = "next-device".into();
+    f.host.continue_here(&other).unwrap();
+    assert!(session.stopping());
+    let refused = next.call(method::RESUME, 8, returned.attachment).await;
+    assert_eq!(
+        serde_json::from_slice::<Refusal>(&refused.json)
+            .unwrap()
+            .reason,
+        Reason::Moved
+    );
+    until("shared host teardown", WAIT, || {
+        f.host.sessions.lock().unwrap().idle()
+    })
+    .await;
+    next.conn.close(stream::close::DONE);
+    listener.shutdown().await;
+}

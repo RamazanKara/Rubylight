@@ -86,7 +86,7 @@ fn exercise(percent: u32) {
             track,
             number,
             head,
-            data: &data,
+            data: butterpollo_media_policy::pyrowave::Payload::Bytes(&data),
             fec: 20,
             rate_bps: 800_000_000,
             period,
@@ -303,3 +303,5 @@ async fn native_stream_picture_socket_requires_sealed_challenge_on_paired_connec
     listener.shutdown().await;
     assert!(hub.routes.lock().unwrap().ids.is_empty());
 }
+
+mod launch;

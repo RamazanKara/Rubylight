@@ -6,6 +6,7 @@ use butterpollo_stream::{
     host_warnings::{NATIVE_PORT, native_port_taken},
     network,
     state::Shared,
+    stream::Media,
     webrtc_bridge::MAX_GUESTS,
     workstation::services,
 };
@@ -36,6 +37,7 @@ pub fn start_play(
     h: &Shared,
     bind: IpAddr,
     base: u16,
+    media: Option<Arc<Media>>,
     router: impl FnOnce() -> Router,
 ) -> Option<Listener> {
     let port = super::configured_port(h, base)?;
@@ -43,7 +45,7 @@ pub fn start_play(
         .ok()
         .filter(|p| p.enabled)
         .map(|p| p.port);
-    start_on(h, bind, port, work, router)
+    start_on(h, bind, port, work, media, router)
 }
 
 fn port_taken(error: &io::Error) -> bool {
@@ -55,6 +57,7 @@ fn start_on(
     bind: IpAddr,
     port: u16,
     work: Option<u16>,
+    media: Option<Arc<Media>>,
     router: impl FnOnce() -> Router,
 ) -> Option<Listener> {
     if let Some(service) = reserved(h, port, work) {
@@ -78,7 +81,7 @@ fn start_on(
             return None;
         }
     };
-    listen_on(h.clone(), socket, Arc::new(()), router(), true)
+    listen_on(h.clone(), socket, Arc::new(()), router(), true, media)
         .inspect_err(|error| {
             h.warnings.set(
                 NATIVE_PORT,
@@ -157,17 +160,17 @@ mod tests {
     async fn native_play_follows_the_socket_across_two_hosts_and_a_taken_port() {
         let a = Fixture::new();
         let b = Fixture::new();
-        let first = start_on(&a.host, LOCAL, 0, None, Router::new).unwrap();
+        let first = start_on(&a.host, LOCAL, 0, None, None, Router::new).unwrap();
         let port = first.endpoint.local_addr().unwrap().port();
         assert_ne!(port, 0);
         assert_eq!(a.host.native_play_port(), Some(port));
         mapping_changed(&a.host).await;
-        assert!(start_on(&b.host, LOCAL, port, None, Router::new).is_none());
+        assert!(start_on(&b.host, LOCAL, port, None, None, Router::new).is_none());
         assert_eq!(b.host.native_play_port(), None);
         let message = warning(&b.host).unwrap();
         assert!(message.contains(&format!("UDP port {port}")));
         assert!(message.contains("Another program may be using the port"));
-        let second = start_on(&b.host, LOCAL, 0, None, Router::new).unwrap();
+        let second = start_on(&b.host, LOCAL, 0, None, None, Router::new).unwrap();
         let other = second.endpoint.local_addr().unwrap().port();
         assert_ne!(port, other);
         assert_eq!(warning(&b.host), None);
@@ -211,7 +214,7 @@ mod tests {
         let f = Fixture::new();
         f.client(u32::MAX);
         assert!(!offers_play(&f).await);
-        let listener = start_on(&f.host, LOCAL, 0, None, Router::new).unwrap();
+        let listener = start_on(&f.host, LOCAL, 0, None, None, Router::new).unwrap();
         mapping_changed(&f.host).await;
         assert!(offers_play(&f).await);
         listener
@@ -232,7 +235,7 @@ mod tests {
             config.values.insert(key.into(), "true".into());
         }
         drop(config);
-        assert!(start_play(&f.host, LOCAL, 8005, || panic!("gate is off")).is_none());
+        assert!(start_play(&f.host, LOCAL, 8005, None, || panic!("gate is off")).is_none());
         assert_eq!(warning(&f.host), None);
         for (port, name) in [
             (8000, "WebRTC discovery"),
@@ -242,7 +245,12 @@ mod tests {
         .into_iter()
         .chain((8002..=8005).map(|p| (p, "guest seat")))
         {
-            assert!(start_on(&f.host, LOCAL, port, Some(55421), || panic!("reserved")).is_none());
+            assert!(
+                start_on(&f.host, LOCAL, port, Some(55421), None, || panic!(
+                    "reserved"
+                ))
+                .is_none()
+            );
             let text = warning(&f.host).unwrap();
             assert!(
                 text.contains(name) && text.contains(&port.to_string()),

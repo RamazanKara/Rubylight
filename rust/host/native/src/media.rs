@@ -1,5 +1,7 @@
 //! Play datagrams on the endpoint socket, scoped to a paired connection.
 mod feedback;
+mod session;
+pub(crate) use session::{Active, Book};
 mod packet;
 mod send;
 
@@ -89,6 +91,9 @@ impl Hub {
         let link = Arc::new(Link {
             connection: device.connection.clone(),
             hello,
+            events: Default::default(),
+            active: Default::default(),
+            closed: Default::default(),
             output: send::Output::new(self.socket.clone(), peer, sealer),
             input: Mutex::new(Input {
                 opener,
@@ -165,6 +170,7 @@ impl Drop for Guard {
             routes.ids.retain(|_, owner| !Weak::ptr_eq(&link, owner));
             routes.peers.remove(&self.link.output.peer);
         }
+        self.link.disconnect();
         self.link.input.lock().unwrap().opener.stop();
         self.link.output.stop();
     }
@@ -178,6 +184,11 @@ struct Input {
 pub(crate) struct Link {
     connection: Connection,
     pub hello: ClientHello,
+    pub events: std::sync::OnceLock<
+        tokio::sync::mpsc::Sender<rubylight_native::wire::record::Urgent<'static>>,
+    >,
+    active: Mutex<Weak<Active>>,
+    closed: std::sync::atomic::AtomicBool,
     output: send::Output,
     input: Mutex<Input>,
 }
@@ -235,7 +246,11 @@ impl Link {
             }
             Part::Feedback(report) => {
                 drop(input);
-                self.output.feedback(&report, self.connection.rtt());
+                if self.output.feedback(&report, self.connection.rtt())
+                    && let Some(active) = self.current()
+                {
+                    active.feedback(self, &report);
+                }
             }
             _ => {}
         }

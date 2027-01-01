@@ -2,6 +2,7 @@
 
 mod admission;
 mod device;
+mod launch;
 mod media;
 mod operations;
 mod pairing;
@@ -92,6 +93,8 @@ struct Service {
     publisher: publisher::Publisher,
     run: [u8; 16],
     hub: Option<Arc<media::Hub>>,
+    pipeline: Option<Arc<butterpollo_stream::stream::Media>>,
+    sessions: media::Book,
 }
 
 /// No socket, feature or new behavior while the rollout gate is closed.
@@ -120,7 +123,7 @@ pub fn listen(
     packets: Arc<dyn Packets>,
     router: Router,
 ) -> Result<Listener> {
-    listen_on(h, socket, packets, router, false)
+    listen_on(h, socket, packets, router, false, None)
 }
 
 fn listen_on(
@@ -129,6 +132,7 @@ fn listen_on(
     packets: Arc<dyn Packets>,
     router: Router,
     play: bool,
+    pipeline: Option<Arc<butterpollo_stream::stream::Media>>,
 ) -> Result<Listener> {
     let config = server_config(identity(&h)?, tls::native_proof())?;
     let hub = (rubylight_protocol::native_ports::ENABLED
@@ -150,6 +154,8 @@ fn listen_on(
         publisher: Default::default(),
         run: rand::random(),
         hub,
+        pipeline,
+        sessions: Default::default(),
     });
     #[cfg(test)]
     let handshakes = service.limits.handshakes.clone();

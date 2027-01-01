@@ -68,7 +68,7 @@ impl Device {
         let mut bytes = vec![];
         let hello = ClientHello::decode(urgent.read_record(&mut bytes).await?)
             .ok_or_else(|| anyhow::anyhow!("bad hello"))?;
-        ensure!(hello.version == VERSION && hello.role == role::PLAY);
+        ensure!(hello.version == VERSION && matches!(hello.role, role::PLAY | role::SPEAKERS));
         let mut reply = HostHello {
             version: VERSION,
             ..Default::default()
@@ -90,22 +90,58 @@ impl Device {
         Ok((urgent, media))
     }
 
-    async fn control(&self, mut urgent: Stream) -> Result<()> {
-        let mut bytes = vec![];
-        loop {
-            let kind = urgent.read_record(&mut bytes).await?.kind;
-            if kind & record::ACTION != 0 {
-                bytes.clear();
-                ensure!(
-                    Urgent::Refused {
-                        kind,
-                        reason: record::reason::UNKNOWN
-                    }
-                    .encode_into(&mut bytes)
-                );
-                urgent.write_record(&bytes).await?;
-            }
+    pub fn viewer(&self) -> bool {
+        self.authorized()
+            && butterpollo_stream::device_access::status_client(&self.service.h, &self.peer)
+                .is_ok_and(|client| client.perm & butterpollo_stream::device_access::VIEW != 0)
+    }
+
+    async fn control(&self, urgent: Stream) -> Result<()> {
+        let (mut reader, mut writer) = urgent.split_urgent()?;
+        // At most 16 fixed-size lifecycle records. A stalled reader loses
+        // this connection rather than parking a media worker.
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Urgent<'static>>(16);
+        if let Some(link) = &self.link {
+            let _ = link.events.set(tx.clone());
         }
+        let read = async {
+            let mut bytes = vec![];
+            loop {
+                let record = match reader.read_record(&mut bytes).await {
+                    Ok(record) => record,
+                    Err(error) => return Err::<(), anyhow::Error>(error.into()),
+                };
+                let kind = record.kind;
+                if kind & record::ACTION == 0 {
+                    continue;
+                }
+                let refused = match (&self.link, Urgent::decode(record)) {
+                    (Some(link), Some(action)) if self.viewer() => link.action(action).err(),
+                    (Some(_), Some(_)) => Some(record::reason::NO_RIGHT),
+                    _ => Some(record::reason::UNKNOWN),
+                };
+                if let Some(reason) = refused {
+                    tx.try_send(Urgent::Refused { kind, reason })?;
+                }
+            }
+        };
+        let write = async {
+            let mut bytes = vec![];
+            let mut tick = interval(Duration::from_millis(200));
+            loop {
+                tokio::select! {
+                    _=tick.tick(),if self.link.is_some()=>ensure!(self.viewer()),
+                    event=rx.recv()=>{
+                        let Some(event)=event else {return Ok::<_,anyhow::Error>(())};
+                        ensure!(self.link.is_none() || self.viewer());
+                        bytes.clear();
+                        ensure!(event.encode_into(&mut bytes));
+                        timeout(Duration::from_secs(3),writer.write_record(&bytes)).await??;
+                    }
+                }
+            }
+        };
+        tokio::select! {result=read=>result,result=write=>result}
     }
 
     async fn run(&self) -> Result<()> {
@@ -254,6 +290,11 @@ impl Device {
                     )
                 },
                 |kind, json| {
+                    if crate::launch::handles(kind)
+                        && json.len() > rubylight_native_api::stream::MAX_REQUEST
+                    {
+                        return Err(close::LIMIT);
+                    }
                     if kind != method::ROUTE {
                         return Ok(0);
                     }
@@ -306,7 +347,9 @@ impl Device {
         };
         let before = grant(&caller)?;
         let end = tls::ConnectionEnd::default();
-        let answer = if method == method::ROUTE {
+        let answer = if method == method::ROUTE
+            || (caller.link.is_some() && crate::launch::handles(method))
+        {
             let device = caller.clone();
             let notify = end.clone();
             let cancelled = stream.cancelled();

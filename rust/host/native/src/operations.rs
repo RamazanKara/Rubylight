@@ -67,8 +67,10 @@ pub(super) fn device_key(device: &Device) -> Result<Hash> {
 
 pub(super) fn grant(device: &Device) -> Result<Hash> {
     ensure!(device.authorized());
-    let client = butterpollo_web::native_api::caller(&device.service.h, &device.peer)
+    let mut client = butterpollo_web::native_api::caller(&device.service.h, &device.peer)
         .map_err(|_| anyhow::anyhow!("device revoked"))?;
+    // Starting the media worker updates presence. It changes no right.
+    client.extra.remove("last_seen");
     let config = device.service.h.config.read().unwrap();
     Ok(Sha256::digest(serde_json::to_vec(&(
         client,
@@ -170,6 +172,7 @@ impl Operations {
             }) => {
                 let mut meta: serde_json::Value = serde_json::from_slice(&answer.json)?;
                 meta["status"] = json!(answer.status);
+                meta["bytes"] = json!(answer.body.len());
                 let mut recovered = json_answer(200, meta);
                 recovered.body.clone_from(&answer.body);
                 recovered
@@ -194,12 +197,18 @@ impl Operations {
         request: Request,
         end: ConnectionEnd,
     ) -> Result<Answer> {
-        let meta = RouteRequest::decode(&request.json)
-            .map_err(|code| anyhow::anyhow!("invalid route ({code})"))?;
-        let path = meta.target.split('?').next().unwrap_or_default();
-        if matches!(meta.verb.as_str(), "GET" | "HEAD") {
-            return route::dispatch(device, request, end).await;
-        }
+        let target = if crate::launch::handles(request.method) {
+            // Chase a slow launch only for the same device. The host still owns
+            // the global launch turn, and another device can stop immediately.
+            format!("stream/{:?}", device_key(device)?)
+        } else {
+            let meta = RouteRequest::decode(&request.json)
+                .map_err(|code| anyhow::anyhow!("invalid route ({code})"))?;
+            if matches!(meta.verb.as_str(), "GET" | "HEAD") {
+                return route::dispatch(device, request, end).await;
+            }
+            meta.target.split('?').next().unwrap_or_default().into()
+        };
         if request.operation == 0 {
             return Ok(route::refuse(StatusCode::BAD_REQUEST));
         }
@@ -228,11 +237,15 @@ impl Operations {
             }
             Action::Run(running) => running,
         };
-        let _target = self.target(path).lock_owned().await;
+        let _target = self.target(&target).lock_owned().await;
         if grant(device)? != before {
             return Ok(route::refuse(StatusCode::FORBIDDEN));
         }
-        let answer = route::dispatch(device, request, end).await?;
+        let answer = if crate::launch::handles(request.method) {
+            crate::launch::dispatch(device, request).await?
+        } else {
+            route::dispatch(device, request, end).await?
+        };
         if grant(device)? != before {
             return Ok(route::refuse(StatusCode::FORBIDDEN));
         }

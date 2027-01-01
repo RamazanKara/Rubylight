@@ -206,7 +206,8 @@ impl InputSender {
 
     /// A scheduler must keep its next edge while this is false.
     pub fn ready(&self) -> bool {
-        self.ending.is_none() && self.log.log_has_room()
+        // The first deliberate press after a lost lease also emits a focus edge.
+        self.ending.is_none() && self.log.spare_edges() > usize::from(self.lost)
     }
 
     /// The incarnation to use on the state and feedback paths.

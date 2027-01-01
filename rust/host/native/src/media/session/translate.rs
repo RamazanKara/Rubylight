@@ -151,11 +151,15 @@ impl<T: Target> Pc for Apply<'_, T> {
     fn focus(&mut self, lease: u16, surface: u16, button: u8, place: Option<Place>) -> bool {
         if lease == 0
             || surface != self.surface
-            || !self.position(place)
-            || (button != 0 && !self.button(button, true))
+            || place.is_some_and(|p| p.revision != self.transform)
         {
             self.lost(lease);
             return false;
+        }
+        // The surface can take keyboard or pen focus even when mouse
+        // injection is forbidden. The click itself still needs that right.
+        if self.position(place) && button != 0 {
+            self.button(button, true);
         }
         true
     }
@@ -374,8 +378,36 @@ impl<T: Target> Pc for Apply<'_, T> {
                     x: 0.,
                     y: 0.,
                 }; 5];
-                let mut next = 0u16;
+                let next = contacts
+                    .iter()
+                    .flatten()
+                    .fold(0u16, |mask, (id, _, _)| mask | (1 << id));
+                let mut lifted = self.devices.fingers & !next;
                 let mut count = 0;
+                // The physical touchpad takes deltas. Release missing slots
+                // first, also when a complete five-finger frame replaces them.
+                while lifted != 0 {
+                    let id = lifted.trailing_zeros();
+                    lifted &= lifted - 1;
+                    out[count].id = id;
+                    out[count].event = action::UP;
+                    count += 1;
+                }
+                let frame = |contacts, contacts_len| Input::Touchpad {
+                    frame: true,
+                    buttons,
+                    width_mm,
+                    height_mm,
+                    contacts,
+                    contacts_len,
+                };
+                if count + contacts.iter().flatten().count() > out.len() {
+                    if !self.emit(frame(out, count as u8)) {
+                        return;
+                    }
+                    self.devices.fingers &= next;
+                    count = 0;
+                }
                 for (id, x, y) in contacts.into_iter().flatten() {
                     let event = if self.devices.fingers & (1 << id) == 0 {
                         action::DOWN
@@ -389,17 +421,11 @@ impl<T: Target> Pc for Apply<'_, T> {
                         y: normal(y),
                     };
                     count += 1;
-                    next |= 1 << id;
                 }
-                self.devices.fingers = next;
-                Input::Touchpad {
-                    frame: true,
-                    buttons,
-                    width_mm,
-                    height_mm,
-                    contacts: out,
-                    contacts_len: count as u8,
+                if self.emit(frame(out, count as u8)) {
+                    self.devices.fingers = next
                 }
+                return;
             }
             What::Focus { .. } | What::Resume(_) => return,
         };

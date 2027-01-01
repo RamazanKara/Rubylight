@@ -192,6 +192,35 @@ impl Sender {
 
     pub fn event(&mut self, event: &E, delivery: Delivery) {
         let surface = self.surface;
+        // A deliberate new press takes focus on a device with no mouse.
+        // Neither motion nor a release may restore the old lease.
+        if self.lost {
+            let press = match event {
+                E::Keyboard {
+                    down: true,
+                    key_code,
+                    ..
+                } => *key_code as u8 != 0,
+                E::Touch { event, .. } | E::Pen { event, .. } => *event == touch_event::DOWN,
+                E::Touchpad { event, buttons, .. } => *event == touch_event::DOWN || *buttons != 0,
+                E::TouchpadFrame {
+                    count,
+                    buttons,
+                    contacts,
+                    ..
+                } => {
+                    *buttons != 0
+                        || contacts
+                            .iter()
+                            .take(usize::from(*count))
+                            .any(|c| c.event == touch_event::DOWN)
+                }
+                _ => false,
+            };
+            if press {
+                self.lost = self.log.focus(surface, 0, None) != Taken::Logged;
+            }
+        }
         let revision = self.revision;
         let place = |x, y| Place {
             revision,

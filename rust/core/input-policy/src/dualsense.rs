@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod descriptors;
+mod rumble;
 use descriptors::*;
 
 pub const REPORT_PERIOD: Duration = Duration::from_millis(4);
@@ -49,6 +50,8 @@ pub struct DualSense {
     triggers: [Option<[u8; 11]>; 2],
     pending: u8,
     waveform: bool,
+    fallback: rumble::Rumble,
+    noted_haptics: bool,
     packetizer: haptics::Packetizer,
     pcm: haptics::Queue,
     speaker_packetizer: haptics::Packetizer,
@@ -95,6 +98,8 @@ impl DualSense {
             triggers: [None; 2],
             pending: 0,
             waveform: false,
+            fallback: Default::default(),
+            noted_haptics: false,
             packetizer: Default::default(),
             pcm: Default::default(),
             speaker_packetizer: Default::default(),
@@ -179,7 +184,11 @@ impl DualSense {
         }
     }
     pub fn capabilities(&mut self, caps: u16) {
-        self.waveform = caps & haptics::CAPABILITY != 0;
+        let waveform = caps & haptics::CAPABILITY != 0;
+        if waveform != self.waveform {
+            self.noted_haptics = false;
+        }
+        self.waveform = waveform;
         self.dual_touch = caps & 0x100 != 0;
         self.clear_pcm();
         self.pending = u8::from(self.rumble.is_some())
@@ -237,10 +246,12 @@ impl DualSense {
         frames
     }
     pub fn suspend_audio(&mut self) {
+        self.noted_haptics = false;
         self.audio_flags = 0;
         self.clear_pcm();
     }
     pub fn clear_pcm(&mut self) {
+        self.fallback.clear();
         self.speaker_packetizer.clear();
         self.speaker.retain_controllers(0);
         self.capture.clear();
@@ -470,6 +481,14 @@ impl DualSense {
     /// Wire feedback, without the controller index. Partial output reports
     /// never reset an omitted trigger, light or motor.
     pub fn take_feedback(&mut self) -> Vec<(u16, Vec<u8>)> {
+        self.feedback_at(Instant::now(), true, true)
+    }
+    pub(super) fn feedback_at(
+        &mut self,
+        now: Instant,
+        vibration: bool,
+        convert: bool,
+    ) -> Vec<(u16, Vec<u8>)> {
         let pending = std::mem::take(&mut self.pending);
         let mut messages = vec![];
         if self.audio_pending && self.audio_flags & controller_audio::PLAYBACK != 0 {
@@ -479,7 +498,26 @@ impl DualSense {
             control.extend_from_slice(&self.audio_output);
             messages.push((controller_audio::CONTROL, control));
         }
-        if pending & 1 != 0 {
+        let hid = self.rumble.is_some_and(|motors| motors != [0; 4]);
+        let (heard, fallback) =
+            self.fallback
+                .poll(now, vibration && convert && !self.waveform, hid);
+        if heard && !self.noted_haptics {
+            self.noted_haptics = true;
+            let action = if !vibration {
+                "dropped (controller vibration off)"
+            } else if !convert {
+                "dropped (DualSense conversion off)"
+            } else if hid {
+                "dropped (game rumble active)"
+            } else {
+                "turned into rumble"
+            };
+            tracing::info!(controller = self.client, action, "DualSense actuator audio");
+        }
+        if let Some(motors) = fallback {
+            messages.push((0x010b, motors.to_vec()));
+        } else if pending & 1 != 0 && !self.fallback.active() {
             messages.push((0x010b, self.rumble.unwrap().to_vec()));
         }
         if pending & 2 != 0 {
@@ -808,6 +846,8 @@ impl Device for DualSense {
                 }
             }
             self.packetizer = packetizer;
+        } else if !data.is_empty() {
+            self.fallback.push(data, Instant::now());
         }
         Some(vec![])
     }

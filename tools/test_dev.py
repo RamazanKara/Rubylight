@@ -93,6 +93,7 @@ class Plan(unittest.TestCase):
                 'butterpollo',
                 'butterpollo-gamestream',
                 'butterpollo-host-tests',
+                'butterpollo-native',
                 'butterpollo-probes',
                 'butterpollo-stream',
                 'butterpollo-web',
@@ -126,12 +127,12 @@ class Plan(unittest.TestCase):
         self.assertIn('rubylight-interop', planned['host'].items)
 
     def test_leaf_client_crate_checks_only_itself_and_its_users(self):
-        # All three client layers and the applications depend on policy.
+        # Both transports depend on the engine, which uses policy.
         planned, _ = checks('client/protocol/policy/src/lib.rs')
         self.assertEqual(planned['client-protocol'].items, [
             'nightjar-android', 'nightjar-cli', 'nightjar-core', 'nightjar-desktop',
             'nightjar-desktop-config', 'nightjar-desktop-media', 'nightjar-desktop-ui', 'nightjar-desktop-usb',
-            'nightjar-engine', 'nightjar-gamestream', 'nightjar-policy', 'nightjar-webos',
+            'nightjar-engine', 'nightjar-gamestream', 'nightjar-native', 'nightjar-policy', 'nightjar-webos',
         ])
         # Both the loopback probes and the Windows live viewer tests run
         # a Nightjar client with the same policy as the interop suite.
@@ -2180,7 +2181,7 @@ class LinuxTier0(unittest.TestCase):
         self.assertEqual(
             planned['host'].items,
             ['butterpollo', 'butterpollo-config', 'butterpollo-gamestream', 'butterpollo-input-policy', 'butterpollo-media-policy',
-             'butterpollo-session', 'butterpollo-stream', 'butterpollo-web', 'butterpollo-webrtc',
+             'butterpollo-native', 'butterpollo-session', 'butterpollo-stream', 'butterpollo-web', 'butterpollo-webrtc',
              'rubylight-linux-display', 'rubylight-linux-graphics', 'rubylight-linux-io',
              'rubylight-mac-display', 'rubylight-mac-graphics', 'rubylight-mac-io', 'rubylight-mcp',
              'rubylight-transport'],
@@ -2199,8 +2200,8 @@ class LinuxTier0(unittest.TestCase):
         self.assertEqual(planned['host'].items, ['butterpollo-config'])
         self.assertEqual(
             planned['host'].check_only,
-            ['butterpollo', 'butterpollo-gamestream', 'butterpollo-input-policy', 'butterpollo-media-policy', 'butterpollo-session',
-             'butterpollo-stream', 'butterpollo-web', 'butterpollo-webrtc',
+            ['butterpollo', 'butterpollo-gamestream', 'butterpollo-input-policy', 'butterpollo-media-policy',
+             'butterpollo-native', 'butterpollo-session', 'butterpollo-stream', 'butterpollo-web', 'butterpollo-webrtc',
              'rubylight-linux-display', 'rubylight-linux-graphics', 'rubylight-linux-io',
              'rubylight-mac-display', 'rubylight-mac-graphics', 'rubylight-mac-io', 'rubylight-mcp',
              'rubylight-transport'],

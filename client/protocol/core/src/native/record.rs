@@ -24,6 +24,7 @@
 //! | 0x8002 | [`Urgent::Stop`] | what u8, id u32 |
 //! | 0x8003 | [`Urgent::Revoke`] | what u8, id u32, reason u16 |
 //! | 0x8004 | [`Urgent::MotorZero`] | controller u8, generation u16, counter u16 |
+//! | 0x8005 | [`Urgent::TrackPause`] | track u16, paused u8 |
 //! | 0x8040 | [`Message`] that is an action | as 64 |
 //!
 //! [`Message`] carries a control message that keeps its format of today (`0x55XX` in
@@ -76,6 +77,7 @@ pub mod kind {
     pub const STOP: u16 = ACTION | 2;
     pub const REVOKE: u16 = ACTION | 3;
     pub const MOTOR_ZERO: u16 = ACTION | 4;
+    pub const TRACK_PAUSE: u16 = ACTION | 5;
     pub const MESSAGE_ACTION: u16 = ACTION | MESSAGE;
 }
 
@@ -228,6 +230,8 @@ pub mod reason {
     /// Another device has it now.
     pub const MOVED: u16 = 10;
     pub const LOCKED: u16 = 11;
+    /// A track goes on after [`super::Urgent::TrackPause`].
+    pub const RESUMED: u16 = 12;
 }
 
 /// What [`Urgent::Stop`] and [`Urgent::Revoke`] name.
@@ -297,6 +301,16 @@ pub enum Urgent<'a> {
         generation: u16,
         counter: u16,
     },
+    /// Nightjar's, for a picture track of its own. Paused (1 on the wire, else 0): the PC stops
+    /// capturing, encoding and sending the track; sound, input and the connection go on. That is no
+    /// error, ends nothing and has no time limit. Going on: the PC answers with
+    /// [`Self::TrackChanged`], a new epoch for [`reason::RESUMED`] that starts with a keyframe. The
+    /// state the track has already changes nothing. After a reconnect every track runs until this
+    /// says otherwise.
+    TrackPause {
+        track: u16,
+        paused: bool,
+    },
     Message(Message<'a>),
 }
 
@@ -314,6 +328,7 @@ impl<'a> Urgent<'a> {
             Self::Revoke { .. } => kind::REVOKE,
             Self::MotorZero { controller, .. } if *controller >= MAX_CONTROLLERS => return false,
             Self::MotorZero { .. } => kind::MOTOR_ZERO,
+            Self::TrackPause { .. } => kind::TRACK_PAUSE,
             Self::Message(message) => return message.encode_into(out, MAX_URGENT),
         };
         append(out, kind, MAX_URGENT, |out| match *self {
@@ -367,6 +382,10 @@ impl<'a> Urgent<'a> {
                 out.extend_from_slice(&generation.to_le_bytes());
                 out.extend_from_slice(&counter.to_le_bytes());
             }
+            Self::TrackPause { track, paused } => {
+                out.extend_from_slice(&track.to_le_bytes());
+                out.push(u8::from(paused));
+            }
             Self::Message(_) => {}
         })
     }
@@ -413,6 +432,10 @@ impl<'a> Urgent<'a> {
                 controller: f.u8().filter(|id| *id < MAX_CONTROLLERS)?,
                 generation: f.u16()?,
                 counter: f.u16()?,
+            },
+            kind::TRACK_PAUSE => Self::TrackPause {
+                track: f.u16()?,
+                paused: f.u8().filter(|paused| *paused <= 1)? == 1,
             },
             _ => Self::Message(Message::decode(record)?),
         })
@@ -704,6 +727,18 @@ mod tests {
             (None, ACTION)
         );
         assert_eq!(used + more + last, stream.len());
+    }
+
+    #[test]
+    fn a_track_is_paused_or_not() {
+        for (paused, expected) in [(0, Some(false)), (1, Some(true)), (2, None), (255, None)] {
+            let record = Record {
+                kind: kind::TRACK_PAUSE,
+                body: &[3, 0, paused],
+            };
+            let expected = expected.map(|paused| Urgent::TrackPause { track: 3, paused });
+            assert_eq!(Urgent::decode(record), expected, "{paused}");
+        }
     }
 
     #[test]

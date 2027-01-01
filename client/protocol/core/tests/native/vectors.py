@@ -246,6 +246,8 @@ record("cancel", 0x8001, u64("operation", 0x9ABCDEF0_00000007))
 record("stop", 0x8002, u8("what", 4), u32("id", 77))
 record("revoke", 0x8003, u8("what", 3), u32("id", 5), u16("reason", 2))
 record("motor-zero", 0x8004, u8("controller", 15), u16("generation", 3), u16("counter", 65535))
+record("track-pause", 0x8005, u16("track", 258), u8("paused", 1))
+record("track-pause-over", 0x8005, u16("track", 258), u8("paused", 0))
 
 
 def usb(name, kind, *parts):

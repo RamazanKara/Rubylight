@@ -104,6 +104,7 @@ record::kind types of a record
 0x8002 STOP
 0x8003 REVOKE
 0x8004 MOTOR_ZERO
+0x8005 TRACK_PAUSE
 0x8040 MESSAGE_ACTION
 
 record::reason reasons
@@ -119,6 +120,7 @@ record::reason reasons
 9 SOURCE
 10 MOVED
 11 LOCKED
+12 RESUMED
 
 record::target what stop and revoke name
 1 DEVICE

@@ -336,6 +336,10 @@ fn record<'a>(v: &Vector, bytes: &'a mut Vec<u8>) -> Any<'a> {
             generation: v.n("generation"),
             counter: v.n("counter"),
         }),
+        _ if is("track-pause") => Any::Urgent(Urgent::TrackPause {
+            track: v.n("track"),
+            paused: v.n::<u8>("paused") == 1,
+        }),
         "message-action" => Any::State(State::Message(message(true, bytes))),
         _ if is("message") => Any::Urgent(Urgent::Message(message(false, bytes))),
         _ if is("cursor-shape") => Any::State(State::CursorShape {
@@ -515,6 +519,7 @@ fn every_kind_of_record_can_grow_at_its_end_and_not_shrink() {
         kind::STOP,
         kind::REVOKE,
         kind::MOTOR_ZERO,
+        kind::TRACK_PAUSE,
         kind::MESSAGE_ACTION,
     ];
     // No type that a decoder takes is missing above, and none is without a vector.

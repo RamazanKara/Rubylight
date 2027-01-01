@@ -114,11 +114,12 @@ pub(super) fn receive(
         }
         // A bitrate change replaces Active but keeps this socket and its
         // haptics counters. Only silence motors on an actual detach or end.
-        if stop.load(Ordering::Acquire)
-            || live.termination.get().is_some()
-            || !Arc::ptr_eq(sockets, &live.current().sockets)
-        {
+        if !Arc::ptr_eq(sockets, &live.current().sockets) {
             active.motor_deadline(&live, shared, Duration::ZERO, true);
         }
     }
+    // Playback drops before the audio handle. Its shared stop (as well
+    // as a stop between loop iterations) must leave no active motors.
+    live.current()
+        .motor_deadline(&live, shared, Duration::ZERO, true);
 }

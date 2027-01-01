@@ -53,3 +53,5 @@ client/design/sounds/*.wav binary
 
 # GameStream wire snapshots escape CR explicitly and compare LF byte for byte.
 **/tests/gamestream/**/*.txt text eol=lf
+# The native protocol's vectors, likewise.
+client/protocol/core/tests/native/** text eol=lf

@@ -1,0 +1,87 @@
+# Stream heads, and the heads of requests, answers and files (`native::stream`).
+# How to read it: `vectors.rs`. Written by `vectors.py`.
+
+stream-urgent
+type 1
+version 1
+hex 01000100
+
+stream-text
+type 2
+version 1
+hex 02000100
+
+stream-state
+type 3
+version 1
+hex 03000100
+
+stream-request
+type 4
+version 1
+hex 04000100
+
+stream-usb
+type 5
+version 1
+hex 05000100
+
+stream-file
+type 6
+version 1
+hex 06000100
+
+request-launch
+method 16
+flags 0
+json 812
+operation 11150031899836022791
+hex 100000002c03000007000000f0debc9a
+
+request-route
+method 256
+flags 0
+json 61
+operation 0
+hex 000100003d0000000000000000000000
+
+request-route-largest
+method 256
+flags 0
+json 8192
+operation 0
+hex 00010000002000000000000000000000
+
+request-largest
+method 65535
+flags 0
+json 262144
+operation 18446744073709551615
+hex ffff000000000400ffffffffffffffff
+
+answer-launch-largest
+method 16
+status 200
+flags 0
+json 262144
+hex c800000000000400
+
+answer-route-largest
+method 256
+status 599
+flags 0
+json 8192
+hex 5702000000200000
+
+answer-refused
+method 16
+status 409
+flags 0
+json 61
+hex 990100003d000000
+
+file
+transfer 1234605616436508552
+offset 5000000000
+bytes 262144
+hex 887766554433221100f2052a010000000000040000000000

@@ -41,8 +41,7 @@ impl Registry {
         &self,
         client: &Client,
     ) -> Option<(u32, rubylight_native_api::session::GameTarget)> {
-        use butterpollo_session::state::{LAUNCH_APPS, VIEW_STREAMS};
-        if !client.allows(LAUNCH_APPS | VIEW_STREAMS) {
+        if !client.allows(butterpollo_session::state::LAUNCH_APPS) {
             return None;
         }
         self.lock().sessions.values().find_map(|entry| {

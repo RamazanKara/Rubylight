@@ -280,7 +280,9 @@ fn only_an_away_players_previous_stream_can_resume_until_its_deadline() {
     registry.join(seat.session, &second).unwrap();
     assert!(registry.held_coop(&second).is_none());
     registry.leave(seat, "a");
-    let held = registry.held_coop(&client).unwrap();
+    let mut launch_only = client.clone();
+    launch_only.perm = butterpollo_session::state::LAUNCH_APPS;
+    let held = registry.held_coop(&launch_only).unwrap();
     assert_eq!(held.0, seat.session);
     assert_eq!(held.1.generation, "a");
     let mut revoked = client.clone();
@@ -291,6 +293,7 @@ fn only_an_away_players_previous_stream_can_resume_until_its_deadline() {
         s.slots[seat.slot].seat.as_mut().unwrap().away_since = Some(Instant::now() - coop::GRACE);
     });
     assert!(registry.held_coop(&client).is_none());
+    assert!(registry.join(seat.session, &client).is_err());
     let old = registry.player_launches().remove(0);
     assert!(!registry.release_held_coop(&old));
     assert_eq!(session.session(|s| s.slot_of(&second.uuid)), Some(1));

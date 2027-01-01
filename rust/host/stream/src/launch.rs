@@ -405,9 +405,12 @@ pub fn start_stream<P: DeviceProtocol>(
         let (role, app, app_id, coop) = timed("app lookup", || {
             resolve_launch_app(&h, &request, &client, requested, control, owner, resume)
         })?;
-        if returning.is_some() && returning != held_coop_for(&h, &client, remote_game(&h).as_ref())
-        {
-            bail!(NOTHING_TO_RESUME);
+        if returning.is_some() {
+            // Access or Join may have changed while waiting for the launch lock.
+            let live = validate_launch_client(&h, &connection, control, resume)?;
+            if returning != held_coop_for(&h, &live, remote_game(&h).as_ref()) {
+                bail!(NOTHING_TO_RESUME);
+            }
         }
         // A library reload inside resolve_launch_app can change the target
         // after admission. Never turn that change into an unapproved join.
@@ -461,6 +464,7 @@ pub fn start_stream<P: DeviceProtocol>(
         // Beside another device's game a Moonlight stream never ends what that device streams,
         // whether it joins by `/resume` or by a `/launch` of the Resume or Running Game tile.
         if resume
+            && coop.is_none()
             && launch.plain_stream()
             && !plays_game(&h, &launch.client.uuid)
             && h.sessions

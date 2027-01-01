@@ -611,7 +611,9 @@ pub(crate) fn quit_held(
     if target.app_id != player.app_id || target.generation != player.id {
         return None;
     }
-    let _turn = h.launch_transition.lock().unwrap();
+    let Ok(_turn) = h.transition() else {
+        return Some(QuitOutcome::Busy);
+    };
     Some(if h.nucleus.release_held_coop(&player) {
         QuitOutcome::Done
     } else {
@@ -709,7 +711,9 @@ pub fn quit_running(h: &Shared, client: &str, target: Option<QuitTarget>) -> Qui
             return QuitOutcome::Changed;
         }
         if let Some(player) = held_player(h, client) {
-            let _turn = h.launch_transition.lock().unwrap();
+            let Ok(_turn) = h.transition() else {
+                return QuitOutcome::Busy;
+            };
             return if previous.is_some_and(|p| p.id == player.id)
                 && h.nucleus.release_held_coop(&player)
             {

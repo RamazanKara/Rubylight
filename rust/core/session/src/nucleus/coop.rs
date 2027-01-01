@@ -251,6 +251,15 @@ impl Session {
             return Err(Refused::Ended { title });
         }
         if let Some(slot) = seated {
+            // A Join can beat the next tick to a vacated seat. It must
+            // not reset an already expired reservation or Resume.
+            if self.kind == Kind::Coop
+                && self
+                    .rejoin_left(slot, Instant::now())
+                    .is_some_and(|left| left.is_zero())
+            {
+                return Err(Refused::Ended { title });
+            }
             if let Some(seat) = self.slots[slot].seat.as_mut() {
                 seat.away_since = None;
                 seat.name = name.into();

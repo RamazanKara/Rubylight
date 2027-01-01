@@ -19,6 +19,21 @@ fn a_session_needs_one_pad_per_player() {
 }
 
 #[test]
+fn an_expired_coop_seat_cannot_be_revived_before_the_next_tick() {
+    let mut session = coop(&[0, 1]);
+    session.join("guest", "Guest", true).unwrap();
+    session.leave("guest", Instant::now() - GRACE);
+    assert!(matches!(
+        session.join("guest", "Guest", true),
+        Err(Refused::Ended { .. })
+    ));
+    assert_eq!(session.route("guest"), None);
+    session.tick(Instant::now());
+    assert_eq!(session.slot_of("guest"), None);
+    assert_eq!(session.route("owner"), Some(0));
+}
+
+#[test]
 fn devices_join_free_slots_and_each_reaches_only_its_own_pad() {
     let mut s = coop(&[1, 2, 3]);
     assert_eq!(s.join("laptop", "Laptop", true), Ok(Joined::Seated(1)));

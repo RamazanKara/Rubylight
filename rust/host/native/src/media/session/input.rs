@@ -359,7 +359,9 @@ impl Active {
         // GameStream follows the Windows sign-in desktop. Let go of old
         // presses on lock, then admit fresh input under the ordinary rights.
         let locked = self.screen.get().is_none_or(|s| s.locked());
-        let locking = !changed && locked && !receiver.locked;
+        // The PC may have locked while the old workers were gone. Revoke
+        // the saved lease before accepting the returning round's Resume.
+        let locking = locked && (changed || !receiver.locked);
         receiver.locked = locked;
         let revoked = blocked || receiver.rights & !rights != 0 || locking;
         receiver.rights = rights;
@@ -380,7 +382,9 @@ impl Active {
             link.desktop.clear();
             desk.pause_clipboard();
         }
-        if blocked || silent || locking {
+        // A new attachment has no old packets to discard. A deliberate
+        // new press may still reach the sign-in desktop.
+        if blocked || silent || locking && !changed {
             inbox.discard();
             return;
         }

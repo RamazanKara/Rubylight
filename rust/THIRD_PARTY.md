@@ -1,5 +1,7 @@
 # Third-party code
 
+On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) shared the Nightjar input drain derived from [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c), Cameron Gutman and contributors, GPL-3.0. [NOTICE](../NOTICE) lists the files.
+
 On 2027-01-01 [RamazanKara’s Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) added optional native Play to Nightjar’s Android launch and shared session paths from [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) and [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c), Cameron Gutman and contributors, GPL-3.0. [NOTICE](../NOTICE) lists the files.
 
 On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) moved Nightjar's GF(2^8) repair code to the shared client engine. Its nanors (Joseph Calderon, MIT) and moonlight-common-c (Cameron Gutman and contributors, GPL-3.0) credits are in [NOTICE](../NOTICE).

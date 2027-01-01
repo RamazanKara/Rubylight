@@ -908,7 +908,7 @@ pub(super) fn cauchy_encode_with<const OFFSET: usize>(
 
 /// Cauchy Reed-Solomon parity over a contiguous [`super::PacketSlab`] backing slice of
 /// `(data + parity) * stride` bytes, coding `OFFSET..stride` of every shard.
-pub(crate) fn cauchy_encode_slab<const OFFSET: usize>(
+pub fn cauchy_encode_slab<const OFFSET: usize>(
     slab: &mut [u8],
     stride: usize,
     data: usize,

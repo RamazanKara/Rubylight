@@ -11,6 +11,9 @@ serde.workspace = true
 serde_json.workspace = true
 butterpollo-stream = { path = "../stream" }
 butterpollo-web = { path = "../web" }
+butterpollo-media-policy = { path = "../../core/media-policy" }
+rubylight-native-api = { path = "../../../client/protocol/native-api" }
+rubylight-wire = { path = "../../../client/protocol/wire" }
 butterpollo-session = { path = "../../core/session" }
 rubylight-native = { path = "../../../client/protocol/native", default-features = false, features = ["pq"] }
 rubylight-protocol = { path = "../../../client/protocol/core" }
@@ -22,6 +25,7 @@ rand = "0.8"
 sha2 = "0.10"
 
 [dev-dependencies]
+nightjar-native = { path = "../../../client/protocol/native-client" }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 butterpollo-stream = { path = "../stream", features = ["test-support"] }
 butterpollo-web = { path = "../web", features = ["test-support"] }

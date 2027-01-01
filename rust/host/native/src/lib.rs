@@ -2,6 +2,7 @@
 
 mod admission;
 mod device;
+mod media;
 mod operations;
 mod pairing;
 mod play;
@@ -90,6 +91,7 @@ struct Service {
     operations: operations::Operations,
     publisher: publisher::Publisher,
     run: [u8; 16],
+    hub: Option<Arc<media::Hub>>,
 }
 
 /// No socket, feature or new behavior while the rollout gate is closed.
@@ -129,6 +131,14 @@ fn listen_on(
     play: bool,
 ) -> Result<Listener> {
     let config = server_config(identity(&h)?, tls::native_proof())?;
+    let hub = (rubylight_protocol::native_ports::ENABLED
+        || cfg!(test) && socket.local_addr()?.ip().is_loopback())
+    .then(|| media::Hub::new(&socket, packets.clone()))
+    .transpose()?;
+    let packets: Arc<dyn Packets> = match &hub {
+        Some(hub) => hub.clone(),
+        None => packets,
+    };
     let endpoint = endpoint(socket, Some(config), packets)?;
     let address = endpoint.local_addr()?;
     let service = Arc::new(Service {
@@ -139,6 +149,7 @@ fn listen_on(
         operations: Default::default(),
         publisher: Default::default(),
         run: rand::random(),
+        hub,
     });
     #[cfg(test)]
     let handshakes = service.limits.handshakes.clone();

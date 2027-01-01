@@ -30,6 +30,7 @@ pub(super) struct Device {
     pub connection: Connection,
     pub peer: tls::Connection,
     id: Option<String>,
+    pub link: Option<Arc<crate::media::Link>>,
 }
 
 impl Device {
@@ -61,7 +62,7 @@ impl Device {
         }
     }
 
-    async fn hello(&self) -> Result<Stream> {
+    async fn hello(&self) -> Result<(Stream, Option<crate::media::Guard>)> {
         let mut urgent = self.connection.accept().await?;
         ensure!(urgent.kind() == stream::URGENT);
         let mut bytes = vec![];
@@ -72,17 +73,21 @@ impl Device {
             version: VERSION,
             ..Default::default()
         };
+        let mut media = None;
         if self.id.is_some() {
             ensure!(self.authorized());
             reply.run = self.service.run;
             reply.nonce = rand::random();
             reply.permissions = self.current().map_or(0, |c| c.perm);
             self.connection.paired();
+            if let Some(hub) = &self.service.hub {
+                media = hub.admit(self, hello, &mut reply)?;
+            }
         }
         bytes.clear();
         ensure!(reply.encode_into(&mut bytes));
         urgent.write_record(&bytes).await?;
-        Ok(urgent)
+        Ok((urgent, media))
     }
 
     async fn control(&self, mut urgent: Stream) -> Result<()> {
@@ -118,13 +123,15 @@ impl Device {
         };
         let mut exit = self.id.is_none().then(|| limits.unknown(ip));
         let expires = Instant::now() + UNKNOWN_TIME;
-        let urgent = tokio::select! {
+        let (urgent, media) = tokio::select! {
             hello=timeout(Duration::from_secs(10),self.hello())=>hello??,
             _=evicted(&mut exit)=>return Ok(()),
         };
+        let mut caller = self.clone();
+        caller.link = media.as_ref().map(|guard| guard.link.clone());
         tokio::select! {
-            result=self.control(urgent)=>result,
-            result=self.requests(exit,expires)=>result,
+            result=caller.control(urgent)=>result,
+            result=caller.requests(exit,expires)=>result,
         }
     }
 
@@ -390,6 +397,7 @@ pub(super) async fn serve(service: Arc<Service>, local: SocketAddr, connection: 
         connection,
         peer,
         id: None,
+        link: None,
     };
     device.id = device.current().map(|c| c.uuid);
     let code = tokio::select! {

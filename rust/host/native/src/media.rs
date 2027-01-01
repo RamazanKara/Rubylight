@@ -1,0 +1,243 @@
+//! Play datagrams on the endpoint socket, scoped to a paired connection.
+mod feedback;
+mod packet;
+mod send;
+
+#[cfg(test)]
+mod tests;
+
+use crate::device::Device;
+use anyhow::{Context, Result, ensure};
+use rubylight_native::{
+    Connection, Packets,
+    quinn::{AsyncUdpSocket, udp::Transmit},
+    wire::{
+        ALPN,
+        datagram::{self as dg, Header, Part, PartHead, Side, kind},
+        hello::{ClientHello, HostHello},
+        sort::Packet,
+    },
+};
+use rubylight_wire::{
+    aead_media::StreamRole,
+    native_budget::Class,
+    native_media::{self, ConnectionId, Handshake, Opener, Zeroizing},
+};
+use std::{
+    collections::HashMap,
+    fmt, io,
+    net::{SocketAddr, UdpSocket},
+    sync::{Arc, Mutex, Weak},
+};
+
+#[derive(Default)]
+struct Routes {
+    ids: HashMap<ConnectionId, Weak<Link>>,
+    peers: HashMap<SocketAddr, Weak<Link>>,
+}
+
+pub(crate) struct Hub {
+    socket: Arc<send::Socket>,
+    routes: Mutex<Routes>,
+    other: Arc<dyn Packets>,
+}
+
+impl fmt::Debug for Hub {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Play socket")
+    }
+}
+
+impl Hub {
+    pub fn new(socket: &UdpSocket, other: Arc<dyn Packets>) -> io::Result<Arc<Self>> {
+        Ok(Arc::new(Self {
+            socket: send::Socket::new(socket.try_clone()?)?,
+            routes: Mutex::default(),
+            other,
+        }))
+    }
+
+    pub fn admit(
+        self: &Arc<Self>,
+        device: &Device,
+        hello: ClientHello,
+        reply: &mut HostHello,
+    ) -> Result<Option<Guard>> {
+        use butterpollo_stream::device_access::VIEW;
+        if reply.permissions & VIEW == 0 || hello.kinds.is_empty() {
+            return Ok(None);
+        }
+        let suite =
+            native_media::choose(hello.ciphers, hello.fastest).context("no media cipher")?;
+        let leaf = device.connection.peer_certificate()?;
+        let context = Handshake {
+            alpn: ALPN,
+            client_leaf: leaf.as_ref(),
+            host_leaf: &device.service.h.identity.der,
+            admitted: device.authorized(),
+            resumed: false,
+            suite,
+            nonce: &reply.nonce,
+        }
+        .exporter_context()
+        .context("media not authorized")?;
+        let mut secret = Zeroizing::new([0; 32]);
+        device.connection.export_media(&context, &mut secret)?;
+        let peer = device.connection.remote_address();
+        let (sealer, opener) = native_media::connection(secret, suite, StreamRole::Host, peer);
+        let ids = opener.ids().collect::<Vec<_>>();
+        let link = Arc::new(Link {
+            connection: device.connection.clone(),
+            hello,
+            output: send::Output::new(self.socket.clone(), peer, sealer),
+            input: Mutex::new(Input {
+                opener,
+                clock_at: None,
+            }),
+        });
+        let mut routes = self.routes.lock().unwrap();
+        ensure!(
+            !routes.peers.contains_key(&peer) && ids.iter().all(|id| !routes.ids.contains_key(id))
+        );
+        for id in ids {
+            routes.ids.insert(id, Arc::downgrade(&link));
+        }
+        routes.peers.insert(peer, Arc::downgrade(&link));
+        reply.cipher = suite.cipher_mask_bit();
+        reply.kinds = vec![kind::FEEDBACK, kind::CLOCK, kind::PATH];
+        Ok(Some(Guard {
+            link,
+            hub: self.clone(),
+        }))
+    }
+}
+
+impl Packets for Hub {
+    fn punched(&self, from: SocketAddr) -> Option<(bool, bool)> {
+        self.other.punched(from)
+    }
+    fn receive(&self, from: SocketAddr, kind: Packet, bytes: &[u8]) {
+        if kind != Packet::Ours {
+            return self.other.receive(from, kind, bytes);
+        }
+        let Some(header) = Header::decode(bytes) else {
+            return;
+        };
+        let link = self
+            .routes
+            .lock()
+            .unwrap()
+            .ids
+            .get(&header.connection)
+            .and_then(Weak::upgrade);
+        if let Some(link) = link {
+            link.receive(from, bytes);
+        }
+    }
+
+    fn try_send(&self, socket: &dyn AsyncUdpSocket, tx: &Transmit<'_>) -> io::Result<()> {
+        let link = self
+            .routes
+            .lock()
+            .unwrap()
+            .peers
+            .get(&tx.destination)
+            .and_then(Weak::upgrade);
+        match link {
+            Some(link) => link.output.quic(socket, tx),
+            None => self.other.try_send(socket, tx),
+        }
+    }
+}
+
+/// Scoped to the serving task. A detached operation holding a Link cannot
+/// prolong its right to seal, open, or route a datagram.
+pub(crate) struct Guard {
+    pub link: Arc<Link>,
+    hub: Arc<Hub>,
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        let link = Arc::downgrade(&self.link);
+        {
+            let mut routes = self.hub.routes.lock().unwrap();
+            routes.ids.retain(|_, owner| !Weak::ptr_eq(&link, owner));
+            routes.peers.remove(&self.link.output.peer);
+        }
+        self.link.input.lock().unwrap().opener.stop();
+        self.link.output.stop();
+    }
+}
+
+struct Input {
+    opener: Opener,
+    clock_at: Option<u64>,
+}
+
+pub(crate) struct Link {
+    connection: Connection,
+    pub hello: ClientHello,
+    output: send::Output,
+    input: Mutex<Input>,
+}
+
+impl Link {
+    fn receive(&self, from: SocketAddr, bytes: &[u8]) {
+        let received_us = self.output.now();
+        if bytes.len() > dg::FIRST_DATAGRAM || from.ip() != self.output.peer.ip() {
+            return;
+        }
+        let mut scratch = [0; dg::FIRST_DATAGRAM];
+        let packet = &mut scratch[..bytes.len()];
+        packet.copy_from_slice(bytes);
+        let mut input = self.input.lock().unwrap();
+        let Ok(opened) = input.opener.open(packet) else {
+            return;
+        };
+        let Some((head, part)) = Part::decode(opened.part, Side::Client) else {
+            return;
+        };
+        if let Part::Path(path) = part {
+            if opened.may_answer_path(false) {
+                drop(input);
+                let _ = self.output.path(from, path);
+            }
+            return;
+        }
+        if from != self.output.peer {
+            return;
+        }
+        match part {
+            Part::Clock(mut clock) if head.flags & dg::CLOCK_ANSWER == 0 => {
+                if input.clock_at.is_some_and(|last| {
+                    received_us.saturating_sub(last)
+                        < 1_000_000 / u64::from(dg::MAX_CLOCKS_PER_SECOND)
+                }) {
+                    return;
+                }
+                input.clock_at = Some(received_us);
+                drop(input);
+                let mut reply = [0; dg::MIN_DATAGRAM + 24];
+                let at = dg::HEADER_BYTES + dg::PART_HEAD_BYTES;
+                reply[dg::HEADER_BYTES..at].copy_from_slice(
+                    &PartHead {
+                        kind: kind::CLOCK,
+                        flags: dg::CLOCK_ANSWER,
+                        ..Default::default()
+                    }
+                    .encode(),
+                );
+                clock.received_us = received_us;
+                clock.answered_us = self.output.now();
+                reply[at..at + 24].copy_from_slice(&clock.encode());
+                let _ = self.output.send(Class::Feedback, 0, 0, &mut reply);
+            }
+            Part::Feedback(report) => {
+                drop(input);
+                self.output.feedback(&report, self.connection.rtt());
+            }
+            _ => {}
+        }
+    }
+}

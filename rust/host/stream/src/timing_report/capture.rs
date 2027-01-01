@@ -93,23 +93,20 @@ impl Window {
         let base_us = micros(self.start, r.clock);
         // The worker can drain both sides of a clock reset in one batch.
         let reset = self.reset.is_some_and(|boundary| r.at >= boundary);
-        if reset {
-            self.reset = None;
-        }
-        if let Some(o) = self.origins.back()
-            && (reset || o.epoch != r.epoch || o.path != r.path || o.base_us != base_us)
-        {
-            self.segment += 1;
-        }
-        if self
-            .origins
-            .back()
-            .is_none_or(|o| o.segment != self.segment)
-        {
-            if self.origins.len() == MAX_ORIGINS || self.segment > 65535 {
+        let changed = self.origins.back().is_some_and(|o| {
+            reset || o.epoch != r.epoch || o.path != r.path || o.base_us != base_us
+        });
+        if changed || self.origins.is_empty() {
+            let next = self.segment + i64::from(changed);
+            if self.origins.len() >= MAX_ORIGINS || next > 65535 {
                 self.lost += 1;
+                // Keep a pending reset until its origin can be represented.
                 return;
             }
+            if reset {
+                self.reset = None;
+            }
+            self.segment = next;
             self.origins.push_back(Origin {
                 segment: self.segment,
                 wire: r.wire,
@@ -171,6 +168,10 @@ impl Window {
         if self.rows.len() == MAX_PICTURES {
             self.rows.pop_front();
             self.lost += 1;
+        }
+        if self.rows.try_reserve(1).is_err() {
+            self.lost += 1;
+            return;
         }
         self.sent_in_window += i64::from(!r.abandoned);
         self.rows.push_back((at, h));
@@ -263,7 +264,11 @@ impl Window {
             self.seconds.pop_front();
         }
         if row.valid() {
-            self.seconds.push_back(row);
+            if self.seconds.try_reserve(1).is_ok() {
+                self.seconds.push_back(row);
+            } else {
+                self.lost += 1;
+            }
         }
         self.last_second = at;
     }

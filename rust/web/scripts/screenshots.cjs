@@ -188,7 +188,7 @@ const replies = {
   '/api/session/status': { activeSessions: 0, appRunning: false },
   '/api/rtsp/sessions': { status: true, sessions: [] },
   '/api/stream-timing': process.env.SHOT_TIMING ? [{
-    stream: 'demo', attachment: 0, handle: '1', phase: process.env.SHOT_TIMING, consent: true,
+    stream: 'demo', attachment: '0', handle: '1', phase: process.env.SHOT_TIMING, consent: true,
     available: true, elapsed_ms: 42000, remaining_ms: 1758000, bytes: 1468006, partial: 0, host_only: true,
   }] : [],
   '/api/logs/tail': { offset: 0, text: '', reset: false },

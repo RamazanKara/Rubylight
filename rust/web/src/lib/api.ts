@@ -379,7 +379,7 @@ const post = <T>(path: string, body: unknown = {}, timeout = REQUEST_TIMEOUT_MS)
 // ---------- endpoints ----------
 
 export type TimingReport = {
-  stream: string; attachment: number; handle: string; width?: number; height?: number; rate?: number;
+  stream: string; attachment: string; handle: string; width?: number; height?: number; rate?: number;
   phase: 'idle' | 'recording' | 'draining' | 'waiting' | 'preparing' | 'ready' | 'failed';
   consent: boolean | null; available: boolean; elapsed_ms: number; remaining_ms: number;
   host_only: boolean; partial: number; bytes: number;

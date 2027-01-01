@@ -505,3 +505,134 @@ fn timing_report_midstream_origin_ignores_the_previous_in_flight_picture() {
     assert_eq!(window.rows[0].1.picture, 0);
     assert_eq!(window.lost, 0);
 }
+
+#[test]
+fn timing_report_origin_exhaustion_preserves_the_last_stored_segment_and_recovers() {
+    let start = Instant::now();
+    let mut w = Window::new(start);
+    for n in 0..MAX_ORIGINS + 3 {
+        let mut r = sample(start, n as i64, n as u32);
+        r.path = (n.min(MAX_ORIGINS)) as u32;
+        w.add(r, false);
+        assert_eq!(w.origins.back().unwrap().segment, w.segment);
+    }
+    assert_eq!(w.lost, 3);
+    let mut r = sample(start, WINDOW_US + 100, 500);
+    r.path = MAX_ORIGINS as u32;
+    w.add(r, false);
+    assert_eq!(w.rows.back().unwrap().1.segment, MAX_ORIGINS as i64);
+    assert_eq!(w.rows.back().unwrap().1.picture, 0);
+}
+
+#[test]
+fn timing_report_quota_is_not_recorder_loss() {
+    use std::io::{Cursor, Read};
+    let mut w = Window::new(Instant::now());
+    for picture in 0..30_000 {
+        let stamp = Some(DEADLINE_US);
+        w.rows.push_back((
+            DEADLINE_US,
+            Host {
+                picture,
+                outcome: 1,
+                game_us: stamp,
+                present_us: stamp,
+                acquired_us: stamp,
+                published_us: stamp,
+                claimed_us: stamp,
+                submitted_us: stamp,
+                first_unit_us: stamp,
+                encoded_us: stamp,
+                packetized_us: stamp,
+                prepared_us: stamp,
+                first_sent_us: stamp,
+                last_sent_us: stamp,
+                ..Default::default()
+            },
+        ));
+    }
+    let bytes = build(&w, None, Meta::default()).unwrap();
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut raw = String::new();
+    zip.by_name("manifest.json")
+        .unwrap()
+        .read_to_string(&mut raw)
+        .unwrap();
+    let m: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(m["quota"], 1);
+    assert_eq!(m["host_lost"], 0);
+    assert_eq!(m["device_lost"], 0);
+}
+
+#[test]
+fn timing_report_console_retains_the_original_attachment_after_reconnect_and_end() {
+    use std::sync::atomic::Ordering::Release;
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    let mut launch = f.launch(client.clone(), Role::Stream);
+    launch.transport = super::Transport::Native;
+    let s = f.stream(launch);
+    let old = u64::MAX - 1;
+    s.timing_report.attachment.store(old, Release);
+    let mut request = Request {
+        attachment: old,
+        ..ask(&s.launch.id, 0, Action::Start)
+    };
+    let start = state(call(&f.host, Some(&client), request.clone()).unwrap());
+    request.handle = start.handle;
+    s.timing_report.attachment.store(43, Release);
+    request.action = Action::Status;
+    wait_for(Phase::Waiting, || {
+        state(call(&f.host, None, request.clone()).unwrap())
+    });
+    request.action = Action::Append(Chunk {
+        finished: Some(0),
+        ..Default::default()
+    });
+    call(&f.host, Some(&client), request.clone()).unwrap();
+    request.action = Action::Status;
+    wait_for(Phase::Ready, || {
+        state(call(&f.host, None, request.clone()).unwrap())
+    });
+    for ended in [false, true] {
+        if ended {
+            s.stop();
+            f.host.sessions.lock().unwrap().active.clear();
+        }
+        let entries = super::console::list(&f.host);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["attachment"], old.to_string());
+        assert_eq!(entries[0]["handle"], start.handle.to_string());
+        assert!(
+            super::console::download(&f.host, request.clone())
+                .unwrap()
+                .starts_with(b"PK")
+        );
+    }
+    f.host.paired.write().unwrap().clients.clear();
+    assert!(super::console::list(&f.host).is_empty());
+    assert!(super::console::download(&f.host, request).is_err());
+}
+
+#[test]
+fn timing_report_retry_after_failed_reservation_keeps_measurements_private() {
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    let s = f.session(client.clone(), Role::Stream);
+    let id = &s.launch.id;
+    let start = state(call(&f.host, None, ask(id, 0, Action::Start)).unwrap());
+    f.host.timing_reports.jobs.lock().unwrap()[0].fail_allocation = true;
+    let run = |action| call(&f.host, None, ask(id, start.handle, action));
+    s.timing_report.record(|| sample(Instant::now(), 0, 1));
+    run(Action::Stop).unwrap();
+    let read = || state(run(Action::Status).unwrap());
+    assert_eq!(wait_for(Phase::Failed, read).bytes, 0);
+    assert!(run(Action::Fetch { offset: 0 }).is_err());
+    run(Action::Retry).unwrap();
+    assert!(wait_for(Phase::Ready, read).bytes > 0);
+    let bytes = super::console::download(&f.host, ask(id, start.handle, Action::Status)).unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut host = String::new();
+    std::io::Read::read_to_string(&mut archive.by_name("host.csv").unwrap(), &mut host).unwrap();
+    assert_eq!(host.lines().count(), 2);
+}

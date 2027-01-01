@@ -22,7 +22,7 @@ pub(super) fn handle(h: &Shared, method: &Method, data: &Value) -> Response {
     }
     let (Some(stream), Some(attachment), Some(handle), Some(op)) = (
         data["stream"].as_str(),
-        data["attachment"].as_u64(),
+        data["attachment"].as_str().and_then(|v| v.parse().ok()),
         data["handle"].as_str().and_then(|v| v.parse().ok()),
         data["action"].as_str(),
     ) else {

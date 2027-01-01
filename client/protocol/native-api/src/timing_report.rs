@@ -39,14 +39,20 @@ macro_rules! row {
                 [$(stringify!($required),)+ $(stringify!($field),)*].join(",")+"\n"
             }
             pub fn line(&self) -> String {
+                self.try_line().expect("space for one timing row")
+            }
+            pub fn try_line(&self) -> Result<String,std::collections::TryReserveError> {
+                let cells=[$(Some(self.$required),)+ $(self.$field,)*];
                 let mut text=String::new();
-                for cell in [$(Some(self.$required),)+ $(self.$field,)*] {
+                // Sign and digits of i64::MIN plus a separator per field.
+                text.try_reserve_exact(21*cells.len())?;
+                for cell in cells {
                     if let Some(value)=cell { write!(text,"{value}").unwrap(); }
                     text.push(',');
                 }
                 text.pop();
                 text.push('\n');
-                text
+                Ok(text)
             }
         }
     };
@@ -282,50 +288,50 @@ mod tests {
     fn serde_json_for_test() -> Result<Device, serde_json::Error> {
         serde_json::from_str(r#"{"segment":0,"picture":0,"outcome":1,"name":"MARKER"}"#)
     }
-}
 
-#[test]
-fn timing_report_maximum_row_chunks_fit_complete_json_requests() {
-    let mut request = Request {
-        version: MAJOR,
-        stream: "x".repeat(128),
-        attachment: u64::MAX,
-        handle: u64::MAX,
-        action: Action::Status,
-    };
-    let stamp = Some(DEADLINE_US + 10_000_000);
-    let picture = Device {
-        segment: 65535,
-        picture: COUNT.1,
-        outcome: 1,
-        first_packet_us: stamp,
-        assembled_us: stamp,
-        decoder_in_us: stamp,
-        decoder_out_us: stamp,
-        target_us: stamp,
-        release_us: stamp,
-        handoff_us: stamp,
-        render_us: stamp,
-        queue: Some(65535),
-        repaired: Some(65535),
-        missing: Some(65535),
-        evidence: Some(255),
-        reason: Some(255),
-    };
-    let second = Second::maximum();
-    let clock = Clock::maximum();
-    assert!(picture.valid() && second.valid() && clock.valid());
-    let chunks = request
-        .chunks(&[picture; 128], &[second; 121], &[clock; 480], u32::MAX)
-        .unwrap();
-    assert_eq!(chunks.iter().map(|c| c.pictures.len()).sum::<usize>(), 128);
-    assert_eq!(chunks.iter().map(|c| c.seconds.len()).sum::<usize>(), 121);
-    assert_eq!(chunks.iter().map(|c| c.clocks.len()).sum::<usize>(), 480);
-    assert_eq!(chunks.last().unwrap().finished, Some(u32::MAX));
-    for (i, c) in chunks.into_iter().enumerate() {
-        assert_eq!(c.index, i as u32);
-        assert!(c.pictures.len() + c.seconds.len() + c.clocks.len() <= CHUNK_ROWS);
-        request.action = Action::Append(c);
-        assert!(serde_json::to_vec(&request).unwrap().len() <= 16384);
+    #[test]
+    fn timing_report_maximum_row_chunks_fit_complete_json_requests() {
+        let mut request = Request {
+            version: MAJOR,
+            stream: "x".repeat(128),
+            attachment: u64::MAX,
+            handle: u64::MAX,
+            action: Action::Status,
+        };
+        let stamp = Some(DEADLINE_US + 10_000_000);
+        let picture = Device {
+            segment: 65535,
+            picture: COUNT.1,
+            outcome: 1,
+            first_packet_us: stamp,
+            assembled_us: stamp,
+            decoder_in_us: stamp,
+            decoder_out_us: stamp,
+            target_us: stamp,
+            release_us: stamp,
+            handoff_us: stamp,
+            render_us: stamp,
+            queue: Some(65535),
+            repaired: Some(65535),
+            missing: Some(65535),
+            evidence: Some(255),
+            reason: Some(255),
+        };
+        let second = Second::maximum();
+        let clock = Clock::maximum();
+        assert!(picture.valid() && second.valid() && clock.valid());
+        let chunks = request
+            .chunks(&[picture; 128], &[second; 121], &[clock; 480], u32::MAX)
+            .unwrap();
+        assert_eq!(chunks.iter().map(|c| c.pictures.len()).sum::<usize>(), 128);
+        assert_eq!(chunks.iter().map(|c| c.seconds.len()).sum::<usize>(), 121);
+        assert_eq!(chunks.iter().map(|c| c.clocks.len()).sum::<usize>(), 480);
+        assert_eq!(chunks.last().unwrap().finished, Some(u32::MAX));
+        for (i, c) in chunks.into_iter().enumerate() {
+            assert_eq!(c.index, i as u32);
+            assert!(c.pictures.len() + c.seconds.len() + c.clocks.len() <= CHUNK_ROWS);
+            request.action = Action::Append(c);
+            assert!(serde_json::to_vec(&request).unwrap().len() <= 16384);
+        }
     }
 }

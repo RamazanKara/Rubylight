@@ -7,7 +7,7 @@ const server = await createTestServer();
 const { render } = await server.ssrLoadModule('svelte/server');
 const { default: Panel } = await server.ssrLoadModule('/src/components/help/TimingReportPanel.svelte');
 const page = (phase, consent=true, partial=0) => render(Panel, {props:{initial:phase ? [{
-  stream:'private-id', handle:'18446744073709551614', phase, attachment:0, consent, partial,
+  stream:'private-id', handle:'18446744073709551614', phase, attachment:'18446744073709551614', consent, partial,
   available:true, elapsed_ms:42000, remaining_ms:1800000, bytes:1400000, host_only:true,
 }] : []}}).body;
 test('Help never arms a future stream or opens a prefilled issue', () => {

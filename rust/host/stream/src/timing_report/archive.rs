@@ -16,30 +16,43 @@ pub struct Meta {
     pub partial: u8,
     pub elapsed: i64,
     pub overflow: u64,
+    #[cfg(test)]
+    pub fail_allocation: bool,
 }
 
 type Key = (i64, i64);
 
 /// Keep only whole lines. Count backwards to favor the most recent hitch.
 /// A quota cut on either end advances the other end to the same picture.
-fn tail(header: String, rows: impl Iterator<Item = (Key, String)>) -> (String, Option<Key>, usize) {
-    let mut left = PICTURE_BYTES - header.len();
-    let mut lines = Vec::new();
-    let mut dropped = 0;
+fn tail(
+    header: String,
+    rows: impl Iterator<Item = (Key, Result<String, std::collections::TryReserveError>)>,
+) -> Result<(String, Option<Key>)> {
+    // Write newest first, backwards. A single reversal restores both row
+    // order and text without retaining a second copy of the table.
+    let mut csv = Vec::new();
+    let mut last = None;
+    let mut cut = None;
     for (key, line) in rows {
-        if line.len() > left || dropped != 0 {
-            dropped += 1;
-            continue;
+        let line = line?;
+        if csv.len() + header.len() + line.len() > PICTURE_BYTES {
+            cut = last;
+            break;
         }
-        left -= line.len();
-        lines.push((key, line));
+        csv.try_reserve(line.len())?;
+        csv.extend(line.bytes().rev());
+        last = Some(key);
     }
-    let cut = lines.last().map(|(key, _)| *key).filter(|_| dropped != 0);
-    let mut csv = header;
-    for (_, line) in lines.into_iter().rev() {
-        csv.push_str(&line);
-    }
-    (csv, cut, dropped)
+    csv.try_reserve(header.len())?;
+    csv.extend(header.bytes().rev());
+    csv.reverse();
+    Ok((String::from_utf8(csv)?, cut))
+}
+
+fn push(csv: &mut String, line: String) -> Result<()> {
+    csv.try_reserve(line.len())?;
+    csv.push_str(&line);
+    Ok(())
 }
 
 pub fn build(w: &Window, upload: Option<&Upload>, meta: Meta) -> Result<Vec<u8>> {
@@ -56,33 +69,31 @@ pub fn build(w: &Window, upload: Option<&Upload>, meta: Meta) -> Result<Vec<u8>>
                 first.is_some_and(|k| k <= (r.segment, r.picture))
                     && last.is_some_and(|k| k >= (r.segment, r.picture))
             })
-            .map(|r| ((r.segment, r.picture), r.line()))
+            .map(|r| ((r.segment, r.picture), r.try_line()))
     };
-    let host = || w.rows.iter().rev().map(|(_, r)| (key(r), r.line()));
-    let (mut h_csv, h_cut, _) = tail(Host::header(), host());
-    let (mut d_csv, d_cut, _) = tail(Device::header(), device());
+    let host = || w.rows.iter().rev().map(|(_, r)| (key(r), r.try_line()));
+    let (mut h_csv, h_cut) = tail(Host::header(), host())?;
+    let (mut d_csv, d_cut) = tail(Device::header(), device())?;
     let cut = h_cut.max(d_cut);
     if cut > h_cut {
-        h_csv = tail(Host::header(), host().take_while(|(k, _)| Some(*k) >= cut)).0;
+        h_csv = tail(Host::header(), host().take_while(|(k, _)| Some(*k) >= cut))?.0;
     }
     if cut > d_cut {
         d_csv = tail(
             Device::header(),
             device().take_while(|(k, _)| Some(*k) >= cut),
-        )
+        )?
         .0;
     }
     let host_rows = h_csv.matches('\n').count() - 1;
     let device_rows = d_csv.matches('\n').count() - 1;
-    let h_lost = w.rows.len() - host_rows;
-    let d_lost = d.pictures.len() - device_rows;
     let mut seconds = Second::header();
     for s in w.seconds.iter().chain(&d.seconds) {
-        seconds.push_str(&s.line());
+        push(&mut seconds, s.try_line()?)?;
     }
     let mut clocks = Clock::header();
     for c in &d.clocks {
-        clocks.push_str(&c.line());
+        push(&mut clocks, c.try_line()?)?;
     }
     let release = env!("CARGO_PKG_VERSION")
         .split('.')
@@ -98,13 +109,19 @@ pub fn build(w: &Window, upload: Option<&Upload>, meta: Meta) -> Result<Vec<u8>>
         "major":MAJOR,"dictionary":1,"release":release,"os":os,"connection":meta.connection,
         "resumed":u8::from(meta.resumed),"elapsed_us":meta.elapsed,"duration_us":meta.elapsed.min(WINDOW_US),
         "stop":meta.stop,"partial":meta.partial,"quota":u8::from(cut.is_some()),
-        "host_lost":w.lost+meta.overflow+h_lost as u64,"device_lost":u64::from(d.lost)+d_lost as u64,
+        "host_lost":w.lost+meta.overflow,"device_lost":u64::from(d.lost),
         "device":u8::from(upload.is_some()),"clock":u8::from(!d.clocks.is_empty()),
         "host_rows":host_rows,"device_rows":device_rows
     }))?;
     let mut buffer = Vec::new();
     let capacity = h_csv.len() + d_csv.len() + manifest.len() + seconds.len() + clocks.len() + 1024;
     ensure!(capacity <= ZIP_BYTES);
+    #[cfg(test)]
+    let capacity = if meta.fail_allocation {
+        usize::MAX
+    } else {
+        capacity
+    };
     buffer.try_reserve_exact(capacity)?;
     let mut zip = ZipWriter::new(Cursor::new(buffer));
     let options = SimpleFileOptions::default()
@@ -123,9 +140,8 @@ pub fn build(w: &Window, upload: Option<&Upload>, meta: Meta) -> Result<Vec<u8>>
         zip.start_file(name, options)?;
         zip.write_all(text.as_bytes())?;
     }
-    let mut bytes = zip.finish()?.into_inner();
+    let bytes = zip.finish()?.into_inner();
     ensure!(bytes.len() <= ZIP_BYTES);
-    bytes.shrink_to_fit();
     Ok(bytes)
 }
 
@@ -137,9 +153,8 @@ fn timing_report_quota_accepts_an_exact_last_line_and_never_part_of_another() {
         ((0, 1), "2".repeat(PICTURE_BYTES - 5) + "\n"),
         ((0, 0), "3\n".into()),
     ];
-    let (csv, cut, lost) = tail(header, rows.into_iter());
+    let (csv, cut) = tail(header, rows.into_iter().map(|(k, r)| (k, Ok(r)))).unwrap();
     assert_eq!(csv.len(), PICTURE_BYTES);
     assert_eq!(cut, Some((0, 1)));
-    assert_eq!(lost, 1);
     assert!(csv.ends_with("\n1\n"));
 }

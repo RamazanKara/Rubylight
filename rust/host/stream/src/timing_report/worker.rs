@@ -92,6 +92,10 @@ pub(super) fn run(host: Weak<Host>, session: Arc<Session>, id: u64, window: capt
         if j.status.phase == Phase::Preparing {
             let upload = j.upload.take();
             meta.partial = j.status.partial;
+            #[cfg(test)]
+            {
+                meta.fail_allocation = std::mem::take(&mut j.fail_allocation);
+            }
             drop(jobs);
             drop(h);
             let result = archive::build(window.as_ref().unwrap(), upload.as_ref(), meta);

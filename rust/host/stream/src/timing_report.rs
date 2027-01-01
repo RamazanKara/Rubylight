@@ -80,6 +80,8 @@ struct Job {
     status: Status,
     upload: Option<archive::Upload>,
     bytes: Vec<u8>,
+    #[cfg(test)]
+    fail_allocation: bool,
     worker: thread::Thread,
     reset: Option<Instant>,
 }
@@ -397,6 +399,8 @@ pub fn call(h: &Shared, client: Option<&Client>, request: Request) -> Result<Rep
         stopped: None,
         upload: None,
         bytes: vec![],
+        #[cfg(test)]
+        fail_allocation: false,
         worker: thread.thread().clone(),
         reset: None,
     };

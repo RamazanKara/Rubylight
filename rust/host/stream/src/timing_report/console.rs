@@ -36,7 +36,7 @@ pub fn list(h: &Shared) -> Vec<Value> {
         let available = session.is_some_and(|s| reports.waiting.lock().unwrap().contains(&s.launch.client.uuid));
         let Reply::State(s) = call(h,None,Request {version:MAJOR,stream,attachment,handle:0,action:Action::Status}).ok()? else {return None};
         Some(json!({
-            "stream":s.stream,"attachment":attachment,"handle":s.handle.to_string(),
+            "stream":s.stream,"attachment":attachment.to_string(),"handle":s.handle.to_string(),
             "width":mode.map(|m| m.width),"height":mode.map(|m| m.height),"rate":mode.map(|m|m.fps_millihz),
             "phase":s.phase,"available":available,"consent":s.consent,"host_only":s.host_only,
             "elapsed_ms":s.elapsed_ms,"remaining_ms":s.remaining_ms,"bytes":s.bytes,"partial":s.partial,
@@ -52,7 +52,9 @@ pub fn download(h: &Shared, mut request: Request) -> Result<Vec<u8>, ErrorCode> 
     if s.phase != Phase::Ready || request.handle != s.handle {
         return Err(BAD);
     }
-    let mut zip = Vec::with_capacity(s.bytes as usize);
+    let mut zip = Vec::new();
+    zip.try_reserve_exact(s.bytes as usize)
+        .map_err(|_| ErrorCode::Internal)?;
     while zip.len() < s.bytes as usize {
         request.action = Action::Fetch {
             offset: zip.len() as u32,

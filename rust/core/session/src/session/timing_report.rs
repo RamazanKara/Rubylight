@@ -177,6 +177,14 @@ impl Upload {
             }
             last = Some(k);
         }
+        // Preserve the acknowledgement cursor and every table if storage is
+        // exhausted. The sender can retry the identical chunk later.
+        if self.pictures.try_reserve(chunk.pictures.len()).is_err()
+            || self.clocks.try_reserve(chunk.clocks.len()).is_err()
+            || self.seconds.try_reserve(chunk.seconds.len()).is_err()
+        {
+            return false;
+        }
         self.pictures.extend(chunk.pictures);
         self.clocks.extend(chunk.clocks);
         self.seconds.extend(chunk.seconds);

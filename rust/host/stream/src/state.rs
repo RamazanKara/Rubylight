@@ -128,7 +128,7 @@ pub struct Host {
     pub hardware_metrics: Mutex<Option<std::sync::mpsc::SyncSender<crate::telemetry::Request>>>,
     pub pairings: Mutex<Pairings>,
     /// Active cert-bound SPAKE2 pairing ceremonies (`/access/v1/pake/*`).
-    pub pake_sessions: Mutex<crate::nvhttp::pake::PakeStore>,
+    pub pake_sessions: Mutex<crate::pairing::pake::PakeStore>,
     /// Pairing requests waiting for a PIN in the console. A request with an
     /// empty `certificate` is a WebRTC device (see `webrtc::clients`).
     pub pins: Mutex<BTreeMap<String, PendingPin>>,

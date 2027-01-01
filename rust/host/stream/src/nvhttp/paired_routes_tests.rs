@@ -225,7 +225,10 @@ async fn a_pake_start_is_checked_in_the_same_order_as_ever() {
         status
     };
     let (status, answer) = post(&f, &connection, PAKE_START_PATH, &body).await;
-    assert_eq!(said(status.as_u16(), answer, pairing::PAIRING_OFF), 403);
+    assert_eq!(
+        said(status.as_u16(), answer, crate::pairing::PAIRING_OFF),
+        403
+    );
     set("true");
     let waits = "Too many pairings with this PC failed. Wait five minutes, then try again.";
     let (status, answer) = post(&f, &connection, PAKE_START_PATH, &body).await;

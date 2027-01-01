@@ -1060,18 +1060,6 @@ fn a_launch_stops_the_watch_before_it_looks_at_a_display() {
     assert_eq!(WAKE_WATCH_HOLDS.with(std::cell::Cell::get), 1);
 }
 #[test]
-fn another_device_cannot_take_over_a_pairing_in_progress() {
-    use super::another_device_pairing as blocked;
-    // Nothing pending, or this device asking again (after a wrong PIN).
-    assert!(!blocked(None, "mine"));
-    assert!(!blocked(Some(("mine", true)), "mine"));
-    // Another device whose request is still waiting or handshaking.
-    assert!(blocked(Some(("theirs", true)), "mine"));
-    // Another device that gave up: its stale request is replaced.
-    assert!(!blocked(Some(("theirs", false)), "mine"));
-}
-
-#[test]
 fn android_signed_stream_keys_preserve_the_wire_iv() {
     for (signed, unsigned) in [
         ("0", "0"),

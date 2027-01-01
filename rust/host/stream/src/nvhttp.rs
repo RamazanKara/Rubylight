@@ -51,7 +51,7 @@ pub(crate) mod launch_steps;
 pub mod pairing;
 #[cfg(not(any(test, feature = "test-support")))]
 mod pairing;
-pub(crate) mod pake;
+mod pake;
 mod probe;
 mod quit;
 mod serverinfo;

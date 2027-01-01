@@ -20,8 +20,7 @@ pub enum Mode {
     Nucleus,
 }
 
-pub const INVALID: &str =
-    "Choose Second desktop or Co-op helper in Settings › Games › Play together › Background game mode.";
+pub const INVALID: &str = "Choose Second desktop or Co-op helper in Settings › Games › Play together › Background game mode.";
 
 pub fn parse(text: &str) -> Result<Mode, String> {
     match text.trim().to_ascii_lowercase().as_str() {

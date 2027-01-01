@@ -14,7 +14,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub use super::control::InputDesk;
+
 pub trait Sink: Send + Sync {
+    fn input_session(&self) -> Option<Arc<Session>> {
+        None
+    }
+    fn input(&self, _desk: &mut InputDesk<'_>) {}
+
     fn attached(&self, session: &Arc<Session>);
     fn ended(&self, failed: bool);
     fn peer(&self) -> SocketAddr;
@@ -32,6 +39,11 @@ pub trait Sink: Send + Sync {
 }
 
 impl Media {
+    /// Wake the existing input thread, including from an idle socket wait.
+    pub fn input_ready(&self) {
+        let _ = self.control_wake.send(&[1]);
+    }
+
     /// Installed before consuming the pending launch. No media can be looked
     /// up by address and an old teardown cannot remove a new launch.
     pub fn register_native(&self, id: &str, sink: Arc<dyn Sink>) {
@@ -42,6 +54,7 @@ impl Media {
         let sink = self.native.lock().unwrap().remove(id);
         if let Some(sink) = sink {
             sink.ended(failed);
+            self.input_ready();
         }
     }
 
@@ -98,5 +111,42 @@ impl WebRtcVideoSink for Video {
             self.0.video(session, &frame, latency, claims)?;
         }
         Ok(())
+    }
+}
+
+/// Subscribe outside the input pass. OS queries and login manager calls
+/// must never be made from an input packet.
+pub struct Screen {
+    _watch: Option<butterpollo_win_io::session_lock::SessionLockWatch>,
+    locked: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Screen {
+    pub fn watch(media: &Arc<Media>) -> Self {
+        use butterpollo_win_io::session_lock::{Lock, SessionLockWatch};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let locked = Arc::new(AtomicBool::new(false));
+        let state = locked.clone();
+        let wake = Arc::downgrade(media);
+        let watch = SessionLockWatch::start(move |lock| {
+            state.store(!matches!(lock, Lock::Unlocked), Ordering::Release);
+            if let Some(media) = wake.upgrade() {
+                media.input_ready();
+            }
+        })
+        .ok();
+        if watch.is_none() {
+            locked.store(
+                butterpollo_win_io::process::session_locked().unwrap_or(cfg!(windows)),
+                Ordering::Release,
+            );
+        }
+        Self {
+            _watch: watch,
+            locked,
+        }
+    }
+    pub fn locked(&self) -> bool {
+        self.locked.load(std::sync::atomic::Ordering::Acquire)
     }
 }

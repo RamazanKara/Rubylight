@@ -99,130 +99,7 @@ pub(super) fn handle_input_packet(
         apply_guest_release(p, kind);
     }
     match event {
-        Ok(mut event) => {
-            // The client's own mask: its direct datagrams name the same one.
-            let notice = reliable_direct_input_notice(&event);
-            p.joined_pads.observe(&mut event, p.seen);
-            let permission = required_permission(&event);
-            // Remember setup even when denied. Read the unplug generation before
-            // admission so a later permission change is still seen on the next state.
-            let mut announcements = p
-                .announcements
-                .as_deref_mut()
-                .filter(|_| permission == input::CONTROLLER_PERMISSION);
-            if let Some(cache) = &mut announcements {
-                cache.observe(&event);
-                if matches!(event, input::Input::Controller { .. }) {
-                    let epoch = h.device_guests.controller_epoch(&s.launch);
-                    cache.observe_epoch(epoch);
-                }
-            }
-            // Say once per kind that the device may not
-            // send it: dropped silently, a phone's
-            // controller looked undetected. A sound-only session takes no input whatever the
-            // device may do, so there is nothing to turn on for it.
-            if !s.launch.client.allows(permission) {
-                if p.denied & permission == 0 && !s.launch.sound_only() {
-                    p.denied |= permission;
-                    let (code, message) = input::denied_warning(&event, &s.launch.client.name);
-                    s.launch.warnings.set(&code, message);
-                }
-                return None;
-            }
-            // A guest's input needs its guest permission, and keys and
-            // the mouse go only to their one holder (`multiclient`).
-            if !h.device_guests.admits(s, permission) {
-                if let Some(cache) = announcements {
-                    cache.require_replay();
-                }
-                return None;
-            }
-            if let Some(cache) = announcements
-                && let input::Input::Controller { active, .. } = &event
-            {
-                for mut remembered in cache.take_replay(*active) {
-                    super::ps_speaker::input(p, &mut remembered, speaker);
-                    p.audio_haptics.input(
-                        &mut remembered,
-                        haptics_negotiated(&s.config, peer_channels),
-                    );
-                    if !p.queue(remembered) {
-                        s.launch.warnings.set("input_overflow", INPUT_OVERFLOW);
-                        s.stop();
-                        return None;
-                    }
-                }
-            }
-            s.note_input(&event, p.seen);
-            super::ps_speaker::input(p, &mut event, speaker);
-            p.audio_haptics
-                .input(&mut event, haptics_negotiated(&s.config, peer_channels));
-            if let input::Input::Arrival { capabilities, .. } = &event
-                && let Some(hint) = butterpollo_input_policy::input_policy::steam_input_hint(
-                    &s.launch.client.name,
-                    *capabilities,
-                )
-            {
-                s.launch.warnings.set("input_steam_input", hint);
-            } else if matches!(event, input::Input::Motion { .. }) {
-                s.launch.warnings.clear("input_steam_input");
-            }
-            if matches!(
-                event,
-                input::Input::Relative { .. }
-                    | input::Input::Absolute { .. }
-                    | input::Input::Touch { .. }
-                    | input::Input::Pen { .. }
-            ) && let Some(window) = p.pointer_gaps.note(Instant::now())
-            {
-                #[cfg(windows)]
-                let (queue, injected) = p
-                    .injector
-                    .as_ref()
-                    .map(Injector::take_desktop_peaks)
-                    .unwrap_or_default();
-                #[cfg(not(windows))]
-                let (queue, injected) = (Duration::ZERO, Duration::ZERO);
-                tracing::info!(
-                    client = %s.launch.client.name,
-                    moves = window.arrivals,
-                    gaps_25_50 = window.gaps_25_50,
-                    gaps_50_plus = window.gaps_50_plus,
-                    pauses = window.pauses,
-                    max_gap_ms = window.max_gap_ms,
-                    queue_max_ms = queue.as_secs_f32() * 1000.,
-                    inject_max_ms = std::mem::take(&mut p.inject_max).max(injected).as_secs_f32() * 1000.,
-                    "pointer arrivals"
-                );
-            }
-            // Frame Warp's input history, for a client that asked:
-            // a short queue push before the event is injected.
-            if s.frame_warp.enabled() {
-                match &event {
-                    input::Input::Relative { x, y } => s.frame_warp.on_mouse(*x, *y, p.seen),
-                    input::Input::Controller { id, sticks, .. } => {
-                        s.frame_warp
-                            .on_controller(*id, (sticks[2], sticks[3]), p.seen)
-                    }
-                    // Frame Warp 2's gyro: only the requested pad's readings are queued.
-                    input::Input::Motion { id, kind, xyz } => {
-                        s.frame_warp.on_motion(*id, *kind, *xyz, p.seen)
-                    }
-                    _ => {}
-                }
-            }
-            // Motion and buttons for emulators (`enable_dsu_server`): like a virtual controller,
-            // nothing while **Controller input** is off for this device or app.
-            crate::dsu::observe(&s.launch.id, &event, || {
-                p.config(h, s).is_ok_and(|c| config::controller_input(&c))
-            });
-            if !p.queue(event) {
-                // Warnings::set logs it as well.
-                s.launch.warnings.set("input_overflow", INPUT_OVERFLOW);
-                s.stop();
-            }
-            notice
-        }
+        Ok(event) => submit(h, peer_channels, p, s, speaker, event),
         Err(e) => {
             if let Some(error) = first_steam_attributes_refusal(&mut p.steam_attributes_refused, &e)
             {
@@ -233,6 +110,139 @@ pub(super) fn handle_input_packet(
             None
         }
     }
+}
+
+/// Shared semantic admission, controller order and injection queue.
+pub(super) fn submit(
+    h: &Shared,
+    peer_channels: usize,
+    p: &mut ControlPeer,
+    s: &Arc<Session>,
+    speaker: bool,
+    mut event: input::Input,
+) -> Option<ReliableInput> {
+    // The client's own mask: its direct datagrams name the same one.
+    let notice = reliable_direct_input_notice(&event);
+    p.joined_pads.observe(&mut event, p.seen);
+    let permission = required_permission(&event);
+    // Remember setup even when denied. Read the unplug generation before
+    // admission so a later permission change is still seen on the next state.
+    let mut announcements = p
+        .announcements
+        .as_deref_mut()
+        .filter(|_| permission == input::CONTROLLER_PERMISSION);
+    if let Some(cache) = &mut announcements {
+        cache.observe(&event);
+        if matches!(event, input::Input::Controller { .. }) {
+            let epoch = h.device_guests.controller_epoch(&s.launch);
+            cache.observe_epoch(epoch);
+        }
+    }
+    // Say once per kind that the device may not
+    // send it: dropped silently, a phone's
+    // controller looked undetected. A sound-only session takes no input whatever the
+    // device may do, so there is nothing to turn on for it.
+    if !s.launch.client.allows(permission) {
+        if p.denied & permission == 0 && !s.launch.sound_only() {
+            p.denied |= permission;
+            let (code, message) = input::denied_warning(&event, &s.launch.client.name);
+            s.launch.warnings.set(&code, message);
+        }
+        return None;
+    }
+    // A guest's input needs its guest permission, and keys and
+    // the mouse go only to their one holder (`multiclient`).
+    if !h.device_guests.admits(s, permission) {
+        if let Some(cache) = announcements {
+            cache.require_replay();
+        }
+        return None;
+    }
+    if let Some(cache) = announcements
+        && let input::Input::Controller { active, .. } = &event
+    {
+        for mut remembered in cache.take_replay(*active) {
+            super::ps_speaker::input(p, &mut remembered, speaker);
+            p.audio_haptics.input(
+                &mut remembered,
+                haptics_negotiated(&s.config, peer_channels),
+            );
+            if !p.queue(remembered) {
+                s.launch.warnings.set("input_overflow", INPUT_OVERFLOW);
+                s.stop();
+                return None;
+            }
+        }
+    }
+    s.note_input(&event, p.seen);
+    super::ps_speaker::input(p, &mut event, speaker);
+    p.audio_haptics
+        .input(&mut event, haptics_negotiated(&s.config, peer_channels));
+    if let input::Input::Arrival { capabilities, .. } = &event
+        && let Some(hint) = butterpollo_input_policy::input_policy::steam_input_hint(
+            &s.launch.client.name,
+            *capabilities,
+        )
+    {
+        s.launch.warnings.set("input_steam_input", hint);
+    } else if matches!(event, input::Input::Motion { .. }) {
+        s.launch.warnings.clear("input_steam_input");
+    }
+    if matches!(
+        event,
+        input::Input::Relative { .. }
+            | input::Input::Absolute { .. }
+            | input::Input::Touch { .. }
+            | input::Input::Pen { .. }
+    ) && let Some(window) = p.pointer_gaps.note(Instant::now())
+    {
+        #[cfg(windows)]
+        let (queue, injected) = p
+            .injector
+            .as_ref()
+            .map(Injector::take_desktop_peaks)
+            .unwrap_or_default();
+        #[cfg(not(windows))]
+        let (queue, injected) = (Duration::ZERO, Duration::ZERO);
+        tracing::info!(
+            client = %s.launch.client.name,
+            moves = window.arrivals,
+            gaps_25_50 = window.gaps_25_50,
+            gaps_50_plus = window.gaps_50_plus,
+            pauses = window.pauses,
+            max_gap_ms = window.max_gap_ms,
+            queue_max_ms = queue.as_secs_f32() * 1000.,
+            inject_max_ms = std::mem::take(&mut p.inject_max).max(injected).as_secs_f32() * 1000.,
+            "pointer arrivals"
+        );
+    }
+    // Frame Warp's input history, for a client that asked:
+    // a short queue push before the event is injected.
+    if s.frame_warp.enabled() {
+        match &event {
+            input::Input::Relative { x, y } => s.frame_warp.on_mouse(*x, *y, p.seen),
+            input::Input::Controller { id, sticks, .. } => {
+                s.frame_warp
+                    .on_controller(*id, (sticks[2], sticks[3]), p.seen)
+            }
+            // Frame Warp 2's gyro: only the requested pad's readings are queued.
+            input::Input::Motion { id, kind, xyz } => {
+                s.frame_warp.on_motion(*id, *kind, *xyz, p.seen)
+            }
+            _ => {}
+        }
+    }
+    // Motion and buttons for emulators (`enable_dsu_server`): like a virtual controller,
+    // nothing while **Controller input** is off for this device or app.
+    crate::dsu::observe(&s.launch.id, &event, || {
+        p.config(h, s).is_ok_and(|c| config::controller_input(&c))
+    });
+    if !p.queue(event) {
+        // Warnings::set logs it as well.
+        s.launch.warnings.set("input_overflow", INPUT_OVERFLOW);
+        s.stop();
+    }
+    notice
 }
 
 /// Ensures `p`'s co-op slot or desktop injector and controllers are initialized; returns
@@ -775,7 +785,7 @@ type PendingPads = Arc<Mutex<Option<Result<Arc<butterpollo_win_io::input::Gamepa
 #[derive(Default)]
 pub struct PadsWait {
     retry: Option<Instant>,
-    held: Vec<input::Input>,
+    pub(super) held: Vec<input::Input>,
     pending: Option<PendingPads>,
     waiting: bool,
     warned: bool,

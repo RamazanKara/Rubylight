@@ -1,0 +1,151 @@
+//! Native Play uses the same input worker, admission and injector. Keep the
+//! peer on this thread, including its non-Send platform handles.
+use super::super::*;
+use super::{input as dispatch, peer::ControlPeer};
+use butterpollo_input_policy::input::Input;
+
+type Switches = std::sync::mpsc::SyncSender<(Arc<Session>, u8)>;
+
+#[derive(Default)]
+pub(super) struct Peers {
+    peers: Vec<ControlPeer>,
+    snapshot: Vec<Arc<dyn native::Sink>>,
+}
+
+impl Peers {
+    pub fn contains(&self, id: &str) -> bool {
+        self.peers.iter().any(|p| p.id == id)
+    }
+    pub fn is_empty(&self) -> bool {
+        self.peers.is_empty()
+    }
+    pub fn due(&self, at: Instant) -> Instant {
+        self.peers
+            .iter()
+            .flat_map(|p| {
+                [
+                    p.injector.as_ref().and_then(Injector::next_due),
+                    p.pads_wait.retry_at(),
+                    p.couch.next_due(),
+                    p.session.as_ref().and_then(|s| s.client_cursor.next_due()),
+                ]
+            })
+            .flatten()
+            .fold(at, Instant::min)
+    }
+    pub fn poll(
+        &mut self,
+        h: &Shared,
+        m: &Media,
+        menus: &mut crate::couch_menu::Workers,
+        switches: &Switches,
+    ) {
+        // Never hold the media table across permission checks, sending or injection.
+        self.snapshot
+            .extend(m.native.lock().unwrap().values().cloned());
+        let mut n = 0;
+        for sink in self.snapshot.drain(..) {
+            let Some(s) = sink.input_session().filter(|s| !s.stopping()) else {
+                continue;
+            };
+            if let Some(i) = self.peers[n..].iter().position(|p| {
+                p.session
+                    .as_ref()
+                    .is_some_and(|session| Arc::ptr_eq(session, &s))
+            }) {
+                self.peers.swap(n, n + i);
+            } else {
+                let mut peer = ControlPeer::new(
+                    h,
+                    &s.launch,
+                    PeerID(usize::MAX),
+                    Some(s.clone()),
+                    &m.control_seqs,
+                );
+                peer.inputs.reserve(128);
+                self.peers.insert(n, peer);
+            }
+            let p = &mut self.peers[n];
+            n += 1;
+            if let Some(kind) = h.device_guests.take_release(&s) {
+                dispatch::apply_guest_release(p, kind);
+            }
+            let mut desk = InputDesk {
+                h,
+                p,
+                s: &s,
+                menus,
+                switches,
+                wake: &m.control_wake,
+            };
+            sink.input(&mut desk);
+        }
+        for mut p in self.peers.drain(n..) {
+            dispatch::release_input(h, &mut p, true);
+        }
+    }
+}
+
+/// A single pass on the input thread. A queued event cannot outlive this
+/// session, and revoke discards controller setup still awaiting a driver.
+pub struct InputDesk<'a> {
+    h: &'a Shared,
+    p: &'a mut ControlPeer,
+    s: &'a Arc<Session>,
+    menus: &'a mut crate::couch_menu::Workers,
+    switches: &'a Switches,
+    wake: &'a Arc<UdpSocket>,
+}
+
+impl InputDesk<'_> {
+    pub fn release(&mut self) {
+        self.p.inputs.clear();
+        self.p.pads_wait.held.clear();
+        self.p.couch = Default::default();
+        crate::dsu::forget(&self.p.id);
+        dispatch::release_input(self.h, self.p, true);
+    }
+    pub fn allowed(&self, event: &Input, rights: u32) -> bool {
+        let required = required_permission(event);
+        let launch = &self.s.launch;
+        !self.s.stopping()
+            && !launch.sound_only()
+            && !launch.isolated
+            && launch.role != Role::RemoteMonitor
+            && (launch.nucleus.is_none() || required == input::CONTROLLER_PERMISSION)
+            && rights & required == required
+            && launch.client.allows(required)
+            && self.h.device_guests.admits(self.s, required)
+    }
+    pub fn submit(&mut self, event: Input, rights: u32) -> bool {
+        if !self.allowed(&event, rights) {
+            return false;
+        }
+        self.p.seen = Instant::now();
+        self.p.input_released = false;
+        dispatch::submit(self.h, 48, self.p, self.s, false, event);
+        true
+    }
+    pub fn finish(&mut self, received: Option<Instant>, rights: u32) {
+        let p = &mut *self.p;
+        if !dispatch::ensure_input_ready(self.h, self.wake, p, self.s) {
+            return;
+        }
+        super::event_loop::follow_couch_menu(self.h, self.wake, p, self.s);
+        dispatch::follow_session(self.h, p, self.s);
+        if let Some(kind) = self.h.device_guests.take_release(self.s) {
+            dispatch::apply_guest_release(p, kind);
+        }
+        p.inputs.retain(|event| {
+            let permission = required_permission(event);
+            rights & permission == permission
+                && self.s.launch.client.allows(permission)
+                && self.h.device_guests.admits(self.s, permission)
+        });
+        if self.s.stopping() {
+            self.release();
+            return;
+        }
+        dispatch::apply_input(self.h, p, self.s, self.menus, self.switches, received);
+    }
+}

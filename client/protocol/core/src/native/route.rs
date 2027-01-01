@@ -15,12 +15,10 @@
 //! and headers it doesn't know, and refuses one it knows twice. The target is the complete
 //! HTTPS path and query, including `/api/native/v1` for the native API.
 //!
-//! Range is explicitly refused ([`close::RANGE`]). A request for
-//! `/api/native/v1/dvr/clips/{id}/content` always gets [`close::USE_FILE`] instead. Arrange a
-//! [file](super::stream::FILE) on the bulk connection with the same device rights. The transfer
-//! request gives the offset and length in bytes, the answer gives the total size (all u64).
-//! For a range starting at or past EOF answer 416 with that size and no file. Otherwise the file
-//! head names the offset and actual length, clipped at EOF.
+//! On REQUEST, Range is refused ([`close::RANGE`]) and the clip content path gets
+//! [`close::USE_FILE`]. On [FILE](super::stream::FILE), the paired router receives
+//! the original Range header and returns its status and Content-Range. The final
+//! answer may omit the length or set it to null. Only FIN ends the body.
 
 use super::stream::close;
 use crate::clipboard_sync::offers::{Parser, json_escape};
@@ -39,6 +37,13 @@ pub const MAX_VALUE: usize = 1 << 10;
 
 /// The request's headers that go along, named as here: the conditions an answer may depend on.
 pub const REQUEST_HEADERS: [&str; 2] = ["if-match", "if-none-match"];
+/// Only on FILE. Refuse unrecognized conditions before a handler sees the request.
+pub const FILE_HEADERS: [&str; 4] = [
+    "if-match",
+    "if-none-match",
+    "range",
+    "x-file-transfer-error",
+];
 /// The answer's.
 pub const HEADERS: [&str; 6] = [
     "etag",
@@ -148,12 +153,16 @@ fn read_headers(
     json: &mut Parser<'_>,
     known: &[&'static str],
     mut range: Option<&mut bool>,
+    strict: bool,
 ) -> Option<Headers> {
     let mut all = Vec::new();
     object(json, |key, json| {
         match known.iter().find(|name| **name == key) {
             Some(name) => all.push((*name, json.parse_string()?)),
             None => {
+                if strict {
+                    return None;
+                }
                 if key.eq_ignore_ascii_case("range")
                     && let Some(found) = &mut range
                 {
@@ -197,20 +206,22 @@ impl Fetch {
 }
 
 impl RouteRequest {
-    fn check(&self, range: bool) -> Result<(), u32> {
+    fn check(&self, range: bool, file: bool) -> Result<(), u32> {
         let path = self.target.split('?').next().unwrap_or_default();
-        if path
-            .strip_prefix("/api/native/v1/dvr/clips/")
-            .and_then(|path| path.strip_suffix("/content"))
-            .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+        if !file
+            && path
+                .strip_prefix("/api/native/v1/dvr/clips/")
+                .and_then(|path| path.strip_suffix("/content"))
+                .is_some_and(|id| !id.is_empty() && !id.contains('/'))
         {
             return Err(close::USE_FILE);
         }
-        if range
-            || self
-                .headers
-                .iter()
-                .any(|(key, _)| key.eq_ignore_ascii_case("range"))
+        if !file
+            && (range
+                || self
+                    .headers
+                    .iter()
+                    .any(|(key, _)| key.eq_ignore_ascii_case("range")))
         {
             return Err(close::RANGE);
         }
@@ -218,15 +229,31 @@ impl RouteRequest {
             && self.verb.bytes().all(|b| b.is_ascii_uppercase())
             && target_ok(&self.target)
             && self.kind.as_deref().is_none_or(value_ok)
-            && self.bytes <= MAX_BYTES
-            && headers_ok(&self.headers, &REQUEST_HEADERS))
+            && (file || self.bytes <= MAX_BYTES)
+            && headers_ok(
+                &self.headers,
+                if file {
+                    &FILE_HEADERS
+                } else {
+                    &REQUEST_HEADERS
+                },
+            ))
         .then_some(())
         .ok_or(close::FORMAT)
     }
 
     /// Returns the same stream close code as [`Self::decode`] on refusal.
     pub fn encode(&self) -> Result<String, u32> {
-        self.check(false)?;
+        self.encode_for(false)
+    }
+
+    /// The FILE stream carries a streaming ROUTE, including range conditions.
+    pub fn encode_file(&self) -> Result<String, u32> {
+        self.encode_for(true)
+    }
+
+    fn encode_for(&self, file: bool) -> Result<String, u32> {
+        self.check(false, file)?;
         let headers = match self.headers.is_empty() {
             true => String::new(),
             false => format!(",{}", headers_json(&self.headers)),
@@ -243,6 +270,14 @@ impl RouteRequest {
 
     /// Reads the request or gives the stream close code for the caller to send.
     pub fn decode(json: &[u8]) -> Result<Self, u32> {
+        Self::decode_for(json, false)
+    }
+
+    pub fn decode_file(json: &[u8]) -> Result<Self, u32> {
+        Self::decode_for(json, true)
+    }
+
+    fn decode_for(json: &[u8], file: bool) -> Result<Self, u32> {
         let mut range = false;
         let (mut verb, mut target, mut kind, mut bytes) = (None, None, None, None);
         let mut headers = None;
@@ -253,7 +288,16 @@ impl RouteRequest {
             "bytes" => once(&mut bytes, json.parse_u64()),
             "headers" => once(
                 &mut headers,
-                read_headers(json, &REQUEST_HEADERS, Some(&mut range)),
+                read_headers(
+                    json,
+                    if file {
+                        &FILE_HEADERS
+                    } else {
+                        &REQUEST_HEADERS
+                    },
+                    Some(&mut range),
+                    file,
+                ),
             ),
             _ => json.skip_value(),
         })
@@ -265,27 +309,31 @@ impl RouteRequest {
             bytes: bytes.ok_or(close::FORMAT)?,
             headers: headers.unwrap_or_default(),
         };
-        request.check(range)?;
+        request.check(range, file)?;
         Ok(request)
     }
 }
 
-impl RouteAnswer {
-    fn valid(&self) -> bool {
-        self.kind.as_deref().is_none_or(value_ok)
-            && self.bytes <= MAX_BYTES
-            && headers_ok(&self.headers, &HEADERS)
-    }
+/// FILE may omit the length for a producer that cannot know it in advance.
+/// Even for a declared length, only a clean FIN completes the body.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileAnswer {
+    pub kind: Option<String>,
+    pub bytes: Option<u64>,
+    pub headers: Headers,
+}
 
-    /// `None` for what [`Self::decode`] refuses.
+impl FileAnswer {
     pub fn encode(&self) -> Option<String> {
-        if !self.valid() {
+        if !self.kind.as_deref().is_none_or(value_ok) || !headers_ok(&self.headers, &HEADERS) {
             return None;
         }
+        let length = self
+            .bytes
+            .map_or_else(String::new, |n| format!("\"bytes\":{n},"));
         bounded(format!(
-            "{{{}\"bytes\":{},{}}}",
+            "{{{}{length}{}}}",
             kind_json(self.kind.as_ref()),
-            self.bytes,
             headers_json(&self.headers)
         ))
     }
@@ -294,16 +342,48 @@ impl RouteAnswer {
         let (mut kind, mut bytes, mut headers) = (None, None, None);
         whole(json, |key, json| match key {
             "type" => once(&mut kind, json.parse_string()),
-            "bytes" => once(&mut bytes, json.parse_u64()),
-            "headers" => once(&mut headers, read_headers(json, &HEADERS, None)),
+            "bytes" => {
+                json.skip_ws();
+                let length = if json.peek() == Some('n') {
+                    json.skip_value()?;
+                    None
+                } else {
+                    Some(json.parse_u64()?)
+                };
+                once(&mut bytes, Some(length))
+            }
+            "headers" => once(&mut headers, read_headers(json, &HEADERS, None, false)),
             _ => json.skip_value(),
         })?;
-        let answer = Self {
+        let headers = headers.unwrap_or_default();
+        (kind.as_deref().is_none_or(value_ok) && headers_ok(&headers, &HEADERS)).then_some(Self {
             kind,
-            bytes: bytes?,
-            headers: headers.unwrap_or_default(),
-        };
-        answer.valid().then_some(answer)
+            bytes: bytes.flatten(),
+            headers,
+        })
+    }
+}
+
+impl RouteAnswer {
+    pub fn encode(&self) -> Option<String> {
+        if self.bytes > MAX_BYTES {
+            return None;
+        }
+        FileAnswer {
+            kind: self.kind.clone(),
+            bytes: Some(self.bytes),
+            headers: self.headers.clone(),
+        }
+        .encode()
+    }
+
+    pub fn decode(json: &[u8]) -> Option<Self> {
+        let file = FileAnswer::decode(json)?;
+        Some(Self {
+            kind: file.kind,
+            bytes: file.bytes.filter(|n| *n <= MAX_BYTES)?,
+            headers: file.headers,
+        })
     }
 }
 
@@ -311,6 +391,46 @@ impl RouteAnswer {
 mod tests {
     use super::*;
     use alloc::borrow::ToOwned;
+
+    #[test]
+    fn file_heads_do_not_extend_the_small_route_or_drop_conditions() {
+        for (length, vector) in [
+            (None, &br#"{"headers":{}}"#[..]),
+            (Some(0), &br#"{"bytes":0,"headers":{}}"#[..]),
+            (
+                Some(2147483648),
+                &br#"{"bytes":2147483648,"headers":{}}"#[..],
+            ),
+        ] {
+            let reply = FileAnswer {
+                bytes: length,
+                ..Default::default()
+            };
+            assert_eq!(reply.encode().unwrap().as_bytes(), vector);
+            assert_eq!(FileAnswer::decode(vector), Some(reply));
+            assert_eq!(RouteAnswer::decode(vector).is_some(), length == Some(0));
+        }
+        let unknown = br#"{"bytes":null,"headers":{}}"#;
+        assert_eq!(FileAnswer::decode(unknown), Some(FileAnswer::default()));
+        assert!(RouteAnswer::decode(unknown).is_none());
+        assert!(FileAnswer::decode(br#"{"bytes":null,"bytes":0}"#).is_none());
+        let range = br#"{"verb":"GET","target":"/api/v1/file-transfer/a/1","bytes":0,"headers":{"range":"bytes=1-9"}}"#;
+        assert_eq!(
+            RouteRequest::decode_file(range)
+                .unwrap()
+                .encode_file()
+                .unwrap()
+                .as_bytes(),
+            range
+        );
+        assert_eq!(RouteRequest::decode(range), Err(close::RANGE));
+        for json in [
+            &br#"{"verb":"POST","target":"/a","bytes":1,"headers":{"cookie":"x"}}"#[..],
+            &br#"{"verb":"GET","target":"/a","bytes":0,"headers":{"range":"a","range":"b"}}"#[..],
+        ] {
+            assert!(RouteRequest::decode_file(json).is_err());
+        }
+    }
 
     fn target(target: &str) -> Option<RouteRequest> {
         RouteRequest::decode(

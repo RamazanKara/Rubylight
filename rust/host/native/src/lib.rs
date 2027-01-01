@@ -1,6 +1,7 @@
 //! Native Play listener and admission for sockets supplied by other transports.
 
 mod admission;
+mod bulk;
 mod device;
 mod launch;
 mod media;
@@ -95,6 +96,7 @@ struct Service {
     h: Shared,
     router: Router,
     limits: Limits,
+    parents: bulk::Parents,
     operations: operations::Operations,
     publisher: publisher::Publisher,
     run: [u8; 16],
@@ -148,6 +150,10 @@ fn listen_on(
     let packets: Arc<dyn Packets> = match &hub {
         Some(hub) => {
             let mut transport = rubylight_native::server_transport();
+            // A muted microphone or a paused display may have no datagrams.
+            // Allow at least three chances to receive a QUIC acknowledgement.
+            let timeout = butterpollo_stream::network::ping_timeout(&h.config.read().unwrap());
+            transport.keep_alive_interval(Some((timeout / 3).min(Duration::from_secs(5))));
             transport.congestion_controller_factory(Arc::new(media::window::Factory));
             config.transport_config(Arc::new(transport));
             hub.clone()
@@ -161,6 +167,7 @@ fn listen_on(
         router,
         h,
         limits: Limits::default(),
+        parents: Default::default(),
         operations: Default::default(),
         publisher: Default::default(),
         run: rand::random(),

@@ -52,8 +52,6 @@ pub mod wire;
 #[doc(hidden)]
 pub mod pairing;
 mod protocol;
-#[doc(hidden)]
-pub use protocol::{LaunchVerb, Protocol};
 pub use clipboard_image::{
     ImageClipboardError, MAX_CLIPBOARD_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE,
     PNG_SIGNATURE, png_size,
@@ -95,6 +93,8 @@ pub use probe::{
     Bandwidth, JUMBO_PROBE_FPS, JUMBO_PROBE_KBPS, LINK_PROBE_BYTES, PROBE_FLOOR_KBPS,
     PROBE_START_SHARE, Untested, jumbo_probe_passes, jumbo_probe_size, probe_start_kbps,
 };
+#[doc(hidden)]
+pub use protocol::{LaunchVerb, Protocol};
 pub use remote_check::{ConnectionTestStats, REMOTE_CHECK_PROBES, RemoteCheck, RemoteOutcome};
 pub use session_guests::{
     FEATURE_GUEST_INVITES, FEATURE_SESSION_GUESTS, GUEST_CONTROLLER, GUEST_KEYBOARD_MOUSE,
@@ -537,6 +537,15 @@ impl<P> Client<P> {
         };
         let (response, peer) = match tls {
             None => (transport::get(&request, &self.cancel)?, None),
+            Some(_) if path == "appasset" => {
+                if let Some(result) = self.bulk_buffered(&request, "GET", &[], None, &self.cancel) {
+                    (result?, None)
+                } else {
+                    let (response, peer) =
+                        self.get_kept(&request, request.tls.as_ref().unwrap(), path)?;
+                    (response, Some(peer))
+                }
+            }
             Some(tls) => {
                 let (response, peer) = self.get_kept(&request, &tls, path)?;
                 (response, Some(peer))
@@ -610,7 +619,6 @@ fn is_client_refusal(body: &[u8]) -> bool {
     std::str::from_utf8(body)
         .is_ok_and(|text| matches!(xml::parse_reply(text), Err(Error::Status { code: 401, .. })))
 }
-
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {

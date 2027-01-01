@@ -89,9 +89,9 @@ fn refused_upload(c: &Connection, failure: &Failure) {
     };
     tracing::warn!(
         more,
-        "File transfer refused an upload from {}: {}",
+        "File transfer refused an upload from {}: {:?}",
         c.peer.ip(),
-        failure.message
+        failure.code
     );
 }
 
@@ -204,12 +204,7 @@ async fn receive(
         },
     )
     .await?;
-    tracing::info!(
-        "File transfer received {} ({} bytes) from {}",
-        uploaded.name,
-        uploaded.size,
-        client.name
-    );
+    tracing::info!("File transfer received {} bytes", uploaded.size);
     Ok(json(StatusCode::CREATED, &uploaded))
 }
 

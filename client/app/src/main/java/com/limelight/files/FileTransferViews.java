@@ -230,6 +230,7 @@ final class FileTransferViews {
                 return context.getString(R.string.files_queued);
             case RUNNING:
                 if (row.cancelling) return context.getString(R.string.files_cancelling);
+                if (row.waiting) return context.getString(R.string.files_queued);
                 if (row.percent() < 0) {
                     return context.getString(R.string.files_receiving_unknown, Formatter.formatShortFileSize(context, row.done));
                 }

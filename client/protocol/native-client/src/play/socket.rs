@@ -158,13 +158,12 @@ pub(super) async fn open(
         host: addr,
         ring: ring.clone(),
     };
-    let endpoint = endpoint(socket.try_clone()?, None, Arc::new(hook))?;
+    let mut endpoint = endpoint(socket.try_clone()?, None, Arc::new(hook))?;
     let name = transport::tls_server_name(&peer.host, addr)
         .to_str()
         .into_owned();
-    let pending = endpoint
-        .connect_with(config, addr, &name)
-        .map_err(io::Error::other)?;
+    endpoint.set_default_client_config(config);
+    let pending = endpoint.connect(addr, &name).map_err(io::Error::other)?;
     let connection = Connection::new(pending.await?)?;
     let microphone_only = offer.role == role::MICROPHONE;
     let (urgent, hello) = greet(&connection, offer).await?;

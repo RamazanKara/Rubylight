@@ -1,5 +1,6 @@
 //! One paired TLS connection and two client sockets, from the shared host
 //! workers to Nightjar's renderer callbacks. No audio or display device.
+mod files;
 use super::{desktop, launch};
 use butterpollo_stream::{
     state::test_support::Fixture,
@@ -24,8 +25,25 @@ use std::sync::{
 
 #[derive(Default, Clone)]
 struct Output {
+    clock: Option<std::time::Instant>,
+    times: Arc<std::sync::Mutex<[Vec<u64>; 2]>>,
     video: Arc<AtomicUsize>,
     audio: Arc<AtomicUsize>,
+}
+impl Output {
+    fn record(&self, data: &[u8], track: usize) {
+        if let Some(clock) = self.clock {
+            let at = clock.elapsed().as_micros() as u64;
+            let stamp = if let Some(at) = data.windows(4).rposition(|b| b == b"~ts!") {
+                &data[at + 4..at + 20]
+            } else {
+                &data[data.len() - 16..]
+            };
+            let stamp = std::str::from_utf8(stamp).unwrap();
+            let start = u64::from_str_radix(stamp, 16).unwrap();
+            self.times.lock().unwrap()[track].push(at - start);
+        }
+    }
 }
 impl Listener for Output {}
 impl VideoDecoder for Output {
@@ -35,6 +53,7 @@ impl VideoDecoder for Output {
     }
     fn submit(&mut self, frame: &Frame) -> DecodeStatus {
         if !frame.data.as_slice().is_empty() {
+            self.record(frame.data.as_slice(), 0);
             self.video.fetch_add(1, Ordering::Relaxed);
         }
         DecodeStatus::Ok
@@ -47,6 +66,7 @@ impl AudioRenderer for Output {
     }
     fn play(&mut self, sound: Option<&[u8]>) {
         if sound.is_some_and(|s| !s.is_empty()) {
+            self.record(sound.unwrap(), 1);
             self.audio.fetch_add(1, Ordering::Relaxed);
         }
     }

@@ -405,8 +405,8 @@ impl Play {
                     .await;
                     match started {
                         Ok((open, live)) => {
-                            let _ = ready.send(Ok(live.clone()));
-                            let reason = drive(dial, open, &live, pause, requests, stopping).await;
+                            let reason =
+                                drive(dial, open, &live, pause, requests, stopping, ready).await;
                             let latest = live.current();
                             latest.sockets.stop();
                             let _ = live.termination.set(reason);
@@ -521,12 +521,24 @@ async fn end(connection: &Connection, attachment: Attachment) {
 async fn drive(
     dial: Dial,
     mut open: Open,
-    live: &Live,
+    live: &Arc<Live>,
     mut pause: watch::Receiver<bool>,
     mut plans: tokio::sync::mpsc::Receiver<Change>,
     mut stop: tokio::sync::oneshot::Receiver<mpsc::SyncSender<()>>,
+    ready: mpsc::SyncSender<Result<Arc<Live>, Failure>>,
 ) -> i32 {
+    let mut ready = Some(ready);
     loop {
+        let files = super::file::register(
+            dial.peer.clone(),
+            true,
+            &open.endpoint,
+            &open.connection,
+            open.hello.run,
+        );
+        if let Some(ready) = ready.take() {
+            let _ = ready.send(Ok(live.clone()));
+        }
         let Ok((mut reader, mut writer)) = open.urgent.split_urgent() else {
             return error::HOST_FAILED;
         };
@@ -651,6 +663,7 @@ async fn drive(
             error = open.connection.closed() => Cause::connection(&error).termination(),
             result = listen => result.map_or_else(ended, Some),
         };
+        drop(files);
         open.sockets.stop();
         let old = live.current();
         let attachment = old.answer.attachment;

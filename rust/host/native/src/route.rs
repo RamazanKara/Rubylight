@@ -52,20 +52,7 @@ pub async fn dispatch(device: &Device, request: Call, end: ConnectionEnd) -> Res
     let limit = lookup(&route.verb, &route.target)
         .context("unregistered route")?
         .reply_limit;
-    let mut builder = Request::builder()
-        .method(route.verb.as_str())
-        .uri(&route.target)
-        .extension(device.peer.clone())
-        .extension(end)
-        .header(header::CONTENT_LENGTH, route.bytes);
-    if let Some(kind) = route.kind {
-        builder = builder.header(header::CONTENT_TYPE, kind)
-    }
-    // RouteRequest::decode retains only the wire's conditional-header allowlist.
-    for (name, value) in route.headers {
-        builder = builder.header(name, value);
-    }
-    let Ok(http) = builder.body(Body::from(request.body)) else {
+    let Ok(http) = http_request(device, route, end, Body::from(request.body)) else {
         return Ok(refuse(StatusCode::BAD_REQUEST));
     };
     ensure!(device.authorized());
@@ -89,4 +76,26 @@ pub async fn dispatch(device: &Device, request: Call, end: ConnectionEnd) -> Res
         json: meta.encode().context("invalid reply headers")?.into_bytes(),
         body: body.to_vec(),
     })
+}
+
+pub(super) fn http_request(
+    device: &Device,
+    route: RouteRequest,
+    end: ConnectionEnd,
+    body: Body,
+) -> axum::http::Result<Request<Body>> {
+    let mut builder = Request::builder()
+        .method(route.verb.as_str())
+        .uri(&route.target)
+        .extension(device.peer.clone())
+        .extension(end)
+        .header(header::CONTENT_LENGTH, route.bytes);
+    if let Some(kind) = route.kind {
+        builder = builder.header(header::CONTENT_TYPE, kind)
+    }
+    // RouteRequest::decode retains only the wire's conditional-header allowlist.
+    for (name, value) in route.headers {
+        builder = builder.header(name, value);
+    }
+    builder.body(body)
 }

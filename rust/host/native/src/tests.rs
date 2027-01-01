@@ -457,3 +457,5 @@ pub(crate) fn second_device(f: &Fixture) -> Endpoint {
     );
     endpoint
 }
+
+pub(crate) mod bulk;

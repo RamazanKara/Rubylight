@@ -16,6 +16,7 @@ use std::{
 
 pub use super::control::InputDesk;
 pub use crate::mic::native::Microphone;
+pub use butterpollo_win_graphics::timing::wait;
 
 pub trait Sink: Send + Sync {
     fn input_session(&self) -> Option<Arc<Session>> {
@@ -33,7 +34,7 @@ pub trait Sink: Send + Sync {
     fn video(
         &self,
         session: &Session,
-        frame: &Encoded,
+        frame: Encoded,
         latency: Duration,
         claims: &mut Claims,
     ) -> Result<()>;
@@ -127,7 +128,7 @@ impl WebRtcVideoSink for Video {
         claims: &mut Claims,
     ) -> Result<()> {
         for frame in frames {
-            self.0.video(session, &frame, latency, claims)?;
+            self.0.video(session, frame, latency, claims)?;
         }
         Ok(())
     }

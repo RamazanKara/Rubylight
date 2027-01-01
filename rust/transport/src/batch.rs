@@ -43,7 +43,7 @@ impl BatchDropDelta {
 
 /// How long a peer whose link refused a segmented send gets single datagrams. The next try
 /// notices a new route; one that is refused again loses nothing but its system call.
-pub(super) const UNSEGMENTED_FOR: std::time::Duration = std::time::Duration::from_secs(5);
+pub const UNSEGMENTED_FOR: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Per-message segmentation leaves the shared socket's options untouched.
 pub struct Batch {

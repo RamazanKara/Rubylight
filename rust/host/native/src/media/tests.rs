@@ -399,6 +399,7 @@ fn native_stream_retry_only_current_missing_data_on_clear_path() {
         rate_bps: 1_000_000_000,
         period,
     };
+    let payload = frame.data;
     assert!(frames.send(&output, frame, || true).unwrap());
     let mut packet = [0; dg::FIRST_DATAGRAM];
     for _ in 0..24 {
@@ -413,11 +414,12 @@ fn native_stream_retry_only_current_missing_data_on_clear_path() {
         shards: 4,
     };
     output.model_path(true);
-    frames.resend(&output, track, &[range], || true);
+    frames.resend(&output, track, payload, &[range], || true);
     output.model_path(false);
     frames.resend(
         &output,
         track,
+        payload,
         &[
             Missing {
                 first: u8::MAX,
@@ -434,8 +436,14 @@ fn native_stream_retry_only_current_missing_data_on_clear_path() {
         ],
         || true,
     );
-    frames.resend(&output, Track { epoch: 4, ..track }, &[range], || true);
-    frames.resend(&output, track, &[range], || false);
+    frames.resend(
+        &output,
+        Track { epoch: 4, ..track },
+        payload,
+        &[range],
+        || true,
+    );
+    frames.resend(&output, track, payload, &[range], || false);
     client.set_nonblocking(true).unwrap();
     assert_eq!(
         client.recv(&mut packet).unwrap_err().kind(),
@@ -443,20 +451,22 @@ fn native_stream_retry_only_current_missing_data_on_clear_path() {
     );
     client.set_nonblocking(false).unwrap();
     output.model_path(false);
-    frames.resend(&output, track, &[range], || true);
+    frames.resend(&output, track, payload, &[range], || true);
     for expected in [12, 13] {
         assert_eq!(client.recv(&mut packet).unwrap(), packet.len());
         let opened = receiver.open(&mut packet).unwrap();
-        let (head, Part::Shard(shard, _)) = Part::decode(opened.part, Side::Host).unwrap() else {
+        let (head, Part::Shard(shard, bytes)) = Part::decode(opened.part, Side::Host).unwrap()
+        else {
             panic!()
         };
+        assert!(bytes.iter().all(|&b| b == 5));
         assert_eq!(
             (head.track, head.epoch, shard.picture, shard.index),
             (5, 3, 8, expected)
         );
     }
     // Twenty data shards permit at most two retries across all reports.
-    frames.resend(&output, track, &[range], || true);
+    frames.resend(&output, track, payload, &[range], || true);
     client.set_nonblocking(true).unwrap();
     assert_eq!(
         client.recv(&mut packet).unwrap_err().kind(),
@@ -515,4 +525,46 @@ fn native_stream_repeat_sound_only_after_loss_and_within_the_epoch_and_mtu() {
             Duration::from_millis(1)
         ));
     }
+}
+
+#[test]
+fn native_stream_overloaded_receiver_keeps_the_latest_reports_in_order() {
+    let (queue, mut packets) = super::PacketQueue::channel();
+    let from = socket().local_addr().unwrap();
+    let count = super::QUEUE_SIZE as u64;
+    for at in 0..count + 4 {
+        assert!(queue.push(super::Direction::Receive(from), at, &[at as u8]));
+    }
+    for at in 4..count + 4 {
+        let packet = super::PacketQueue::take(&mut packets).unwrap();
+        assert_eq!((packet.at, packet.bytes[0]), (at, at as u8));
+    }
+    queue.close();
+    assert!(super::PacketQueue::take(&mut packets).is_none());
+}
+
+#[test]
+fn native_stream_simultaneous_motor_reports_survive_worker_wakeup() {
+    let (queue, mut packets) = super::PacketQueue::channel();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        while let Some(packet) = super::PacketQueue::take(&mut packets) {
+            tx.send(packet.at).unwrap();
+        }
+    });
+    for pair in 0..256 {
+        for at in [2 * pair, 2 * pair + 1] {
+            assert!(queue.push(
+                super::Direction::Send(rubylight_wire::native_budget::Class::Haptics),
+                at,
+                &[1]
+            ));
+        }
+        // Never fill the ring. Wakeup and dequeue can race either send.
+        for at in [2 * pair, 2 * pair + 1] {
+            assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), at);
+        }
+    }
+    queue.close();
+    worker.join().unwrap();
 }

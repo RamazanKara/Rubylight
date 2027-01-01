@@ -10,12 +10,40 @@ use std::io::{ErrorKind, Read, Write};
 use std::time::Duration;
 
 /// A body streamed from a reader: exactly `length` bytes, announced as the Content-Length.
-pub(crate) struct Upload<'a> {
+pub struct Upload<'a> {
     pub reader: &'a mut dyn Read,
     pub length: u64,
     pub content_type: &'static str,
     /// `POST` for file transfer, `PUT` for a shared folder.
     pub method: &'static str,
+}
+
+impl Upload<'_> {
+    /// Read one nonempty slice for either transport. A reader that runs out
+    /// early or is cancelled between short reads has the same outcome on both.
+    pub fn read_slice(
+        &mut self,
+        data: &mut [u8],
+        sent: u64,
+        cancel: &Cancel,
+    ) -> Result<usize, Error> {
+        loop {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            match self.reader.read(data) {
+                Ok(0) => {
+                    return Err(Error::InvalidArgument(format!(
+                        "the upload ended after {sent} of {} bytes",
+                        self.length
+                    )));
+                }
+                Ok(read) => return Ok(read),
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) => return Err(Error::Io(e)),
+            }
+        }
+    }
 }
 
 /// Bytes moved so far and the total: once at 0, then at most every `PROGRESS_BYTES` and
@@ -26,7 +54,7 @@ pub(super) const PROGRESS_BYTES: u64 = 256 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Spaces the progress calls, so a fast link does not call into the app for every chunk.
-pub(super) struct Throttle {
+pub struct Throttle {
     total: u64,
     reported: u64,
     pub(super) at: std::time::Instant,
@@ -34,7 +62,7 @@ pub(super) struct Throttle {
 
 impl Throttle {
     /// Reports 0 of `total`.
-    pub(super) fn start(progress: &mut Progress<'_>, total: u64) -> Self {
+    pub fn start(progress: &mut Progress<'_>, total: u64) -> Self {
         progress(0, total);
         Self {
             total,
@@ -49,7 +77,7 @@ impl Throttle {
         }
     }
 
-    pub(super) fn due(&mut self, done: u64, now: std::time::Instant) -> bool {
+    pub fn due(&mut self, done: u64, now: std::time::Instant) -> bool {
         let due = done > self.reported
             && (done == self.total
                 || (done - self.reported >= PROGRESS_BYTES
@@ -233,30 +261,20 @@ pub(super) fn send_upload(
 
 fn write_upload<W: Write + ?Sized>(
     stream: &mut W,
-    upload: Upload<'_>,
+    mut upload: Upload<'_>,
     progress: &mut Progress<'_>,
     transfer: &Cancel,
 ) -> Result<(), Unsent> {
-    let Upload { reader, length, .. } = upload;
+    let length = upload.length;
     let mut chunk = vec![0; UPLOAD_CHUNK];
     let mut sent = 0;
     let mut throttle = Throttle::start(progress, length);
     while sent < length {
-        if transfer.is_cancelled() {
-            return Err(Unsent::Local(Error::Cancelled));
-        }
         let want =
             usize::try_from(length - sent).map_or(UPLOAD_CHUNK, |left| left.min(UPLOAD_CHUNK));
-        let read = match reader.read(&mut chunk[..want]) {
-            Ok(0) => {
-                return Err(Unsent::Local(Error::InvalidArgument(format!(
-                    "the upload ended after {sent} of {length} bytes"
-                ))));
-            }
-            Ok(read) => read,
-            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-            Err(e) => return Err(Unsent::Local(Error::Io(e))),
-        };
+        let read = upload
+            .read_slice(&mut chunk[..want], sent, transfer)
+            .map_err(Unsent::Local)?;
         stream.write_all(&chunk[..read]).map_err(Unsent::Write)?;
         sent += read as u64;
         throttle.update(progress, sent);

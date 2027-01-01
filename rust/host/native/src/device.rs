@@ -1,6 +1,6 @@
 //! A completed TLS proof identifies one certificate. A new pairing takes effect only on reconnect.
 use crate::{
-    Service,
+    Service, bulk,
     operations::grant,
     pairing::{json_answer, pair},
     route,
@@ -12,7 +12,7 @@ use rubylight_native::{
     Answer, Connection, Request, Stream,
     wire::{
         VERSION,
-        hello::{ClientHello, HostHello, role},
+        hello::{BulkHello, ClientHello, HostHello, role},
         record::{self, Urgent},
         stream::{self, close, method},
     },
@@ -79,35 +79,48 @@ impl Device {
     async fn hello(
         &self,
         events: mpsc::Sender<Event>,
-    ) -> Result<(Stream, Option<crate::media::Guard>)> {
+    ) -> Result<(Stream, Option<crate::media::Guard>, bulk::Binding)> {
         let mut urgent = self.connection.accept().await?;
         ensure!(urgent.kind() == stream::URGENT);
         let mut bytes = vec![];
-        let hello = ClientHello::decode(urgent.read_record(&mut bytes).await?)
-            .ok_or_else(|| anyhow::anyhow!("bad hello"))?;
-        ensure!(
-            hello.version == VERSION
-                && matches!(hello.role, role::PLAY | role::SPEAKERS | role::MICROPHONE)
-        );
+        let record = urgent.read_record(&mut bytes).await?;
         let mut reply = HostHello {
             version: VERSION,
             ..Default::default()
         };
         let mut media = None;
-        if self.id.is_some() {
+        let paired = self.id.is_some();
+        if paired {
             ensure!(self.authorized());
             reply.run = self.service.run;
             reply.nonce = rand::random();
             reply.permissions = self.current(|c| c.perm).unwrap_or_default();
-            self.connection.paired();
-            if let Some(hub) = &self.service.hub {
-                media = hub.admit(self, hello, &mut reply, events)?;
+        }
+        let binding = if let Some(bulk) = BulkHello::decode(record) {
+            ensure!(paired);
+            self.service.parents.attach(self, bulk)?
+        } else {
+            let hello = ClientHello::decode(record).ok_or_else(|| anyhow::anyhow!("bad hello"))?;
+            ensure!(
+                hello.version == VERSION
+                    && matches!(hello.role, role::PLAY | role::SPEAKERS | role::MICROPHONE)
+            );
+            if paired {
+                if let Some(hub) = &self.service.hub {
+                    media = hub.admit(self, hello, &mut reply, events)?;
+                }
+                self.service.parents.register(self, media.as_ref())?
+            } else {
+                bulk::Binding::Unpaired
             }
+        };
+        if paired {
+            self.connection.paired();
         }
         bytes.clear();
         ensure!(reply.encode_into(&mut bytes));
         urgent.write_record(&bytes).await?;
-        Ok((urgent, media))
+        Ok((urgent, media, binding))
     }
 
     pub fn viewer(&self) -> bool {
@@ -182,10 +195,13 @@ impl Device {
         // Ready before admission publishes the link. At most 16 urgent
         // records (1 KiB each) for 3 s, without parking a media worker.
         let (tx, rx) = mpsc::channel(16);
-        let (urgent, media) = tokio::select! {
+        let (urgent, media, binding) = tokio::select! {
             hello=timeout(Duration::from_secs(10),self.hello(tx.clone()))=>hello??,
             _=evicted(&mut exit)=>return Ok(()),
         };
+        if let bulk::Binding::Child(link) = binding {
+            return bulk::serve(self, urgent, link).await;
+        }
         let mut caller = self.clone();
         caller.link = media.as_ref().map(|guard| guard.link.clone());
         tokio::select! {
@@ -276,7 +292,7 @@ impl Device {
         }
     }
 
-    async fn grant_changed(&self, before: [u8; 32]) {
+    pub(super) async fn grant_changed(&self, before: [u8; 32]) {
         loop {
             tokio::time::sleep(Duration::from_millis(200)).await;
             if grant(self).ok() != Some(before) {

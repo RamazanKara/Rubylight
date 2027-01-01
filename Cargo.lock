@@ -696,6 +696,7 @@ dependencies = [
  "butterpollo-stream",
  "butterpollo-web",
  "hex",
+ "http-body",
  "libc",
  "nightjar-engine",
  "nightjar-gamestream",

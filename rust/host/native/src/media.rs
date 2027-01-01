@@ -1,7 +1,7 @@
 //! Play datagrams on the endpoint socket, scoped to a paired connection.
 mod feedback;
 mod session;
-pub(crate) use session::{Active, Book};
+pub(crate) use session::{Active, Book, Recovery};
 mod packet;
 mod send;
 pub(crate) mod window;
@@ -60,6 +60,18 @@ impl Hub {
         }))
     }
 
+    /// A page upload may already be running when Play starts. Match the
+    /// paired identity on this listener even across two different sockets.
+    pub fn player(&self, certificate: &[u8]) -> Option<Arc<Link>> {
+        self.routes
+            .lock()
+            .unwrap()
+            .peers
+            .values()
+            .filter_map(Weak::upgrade)
+            .find(|l| l.certificate == certificate && l.current().is_some())
+    }
+
     pub fn admit(
         self: &Arc<Self>,
         device: &Device,
@@ -92,9 +104,9 @@ impl Hub {
         let peer = device.connection.remote_address();
         let (sealer, opener) = native_media::connection(secret, suite, StreamRole::Host, peer);
         let ids = opener.ids().collect::<Vec<_>>();
-        let (incoming, mut packets) = tokio::sync::mpsc::channel::<Incoming>(32);
+        let (work, mut packets) = PacketQueue::channel();
         let link = Arc::new(Link {
-            incoming,
+            work,
             window: window::Window::of(&device.connection).context("missing Play controller")?,
             connection: device.connection.clone(),
             host: Arc::downgrade(&device.service),
@@ -126,10 +138,23 @@ impl Hub {
         // Path, clock and resend work can contend with a worker sealing a
         // batch. Keep it off Quinn's endpoint driver, in arrival order.
         let owner = Arc::downgrade(&link);
-        device.service.spawn(async move {
-            while let Some(mut packet) = packets.recv().await {
+        let stop = device.service.stopping.subscribe();
+        tokio::task::spawn_blocking(move || {
+            // The guard wakes us on disconnect. Keep the listener's drain
+            // open until this worker releases its last packet.
+            let _stop = stop;
+            while let Some(mut packet) = PacketQueue::take(&mut packets) {
                 let Some(link) = owner.upgrade() else { break };
-                link.receive(packet.from, packet.at, &mut packet.bytes[..packet.len]);
+                if link.closed.load(std::sync::atomic::Ordering::Acquire) {
+                    break;
+                }
+                let data = &mut packet.bytes[..packet.len];
+                match packet.direction {
+                    Direction::Receive(from) => link.receive(from, packet.at, data),
+                    Direction::Send(class) => {
+                        let _ = link.output.send(class, 0, 0, data);
+                    }
+                }
             }
         });
         reply.cipher = suite.cipher_mask_bit();
@@ -182,16 +207,8 @@ impl Packets for Hub {
         if bytes.len() > dg::FIRST_DATAGRAM || from.ip() != link.output.peer.ip() {
             return;
         }
-        if let Ok(slot) = link.incoming.try_reserve() {
-            let mut packet = Incoming {
-                from,
-                at: link.output.now(),
-                len: bytes.len(),
-                bytes: [0; dg::FIRST_DATAGRAM],
-            };
-            packet.bytes[..bytes.len()].copy_from_slice(bytes);
-            slot.send(packet);
-        }
+        link.work
+            .push(Direction::Receive(from), link.output.now(), bytes);
     }
 
     fn try_send(&self, socket: &dyn AsyncUdpSocket, tx: &Transmit<'_>) -> io::Result<()> {
@@ -223,6 +240,7 @@ impl Drop for Guard {
             routes.peers.remove(&self.link.output.peer);
         }
         self.link.disconnect();
+        self.link.work.close();
         self.link.input.lock().unwrap().opener.stop();
         self.link.output.stop();
     }
@@ -233,15 +251,62 @@ struct Input {
     clock_at: Option<u64>,
 }
 
-struct Incoming {
-    from: SocketAddr,
+#[derive(Clone, Copy)]
+enum Direction {
+    Receive(SocketAddr),
+    Send(Class),
+}
+
+#[derive(Clone)]
+struct Work {
+    direction: Direction,
     at: u64,
     len: usize,
     bytes: [u8; dg::FIRST_DATAGRAM],
 }
 
+/// One reader, many producers. The ring overwrites the oldest slot only
+/// at capacity. A reader taking a packet must not drop a simultaneous
+/// one-shot controller report from a producer.
+struct PacketQueue(tokio::sync::broadcast::Sender<Option<Work>>);
+type Reader = tokio::sync::broadcast::Receiver<Option<Work>>;
+const QUEUE_SIZE: usize = 32;
+
+impl PacketQueue {
+    fn channel() -> (Self, Reader) {
+        let (tx, rx) = tokio::sync::broadcast::channel(QUEUE_SIZE);
+        (Self(tx), rx)
+    }
+
+    fn push(&self, direction: Direction, at: u64, bytes: &[u8]) -> bool {
+        let mut packet = Work {
+            direction,
+            at,
+            len: bytes.len(),
+            bytes: [0; dg::FIRST_DATAGRAM],
+        };
+        packet.bytes[..bytes.len()].copy_from_slice(bytes);
+        self.0.send(Some(packet)).is_ok()
+    }
+
+    fn take(packets: &mut Reader) -> Option<Work> {
+        use tokio::sync::broadcast::error::RecvError;
+        loop {
+            match packets.blocking_recv() {
+                Ok(packet) => return packet,
+                Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => return None,
+            }
+        }
+    }
+
+    fn close(&self) {
+        let _ = self.0.send(None);
+    }
+}
+
 pub(crate) struct Link {
-    incoming: tokio::sync::mpsc::Sender<Incoming>,
+    work: PacketQueue,
     window: Arc<window::Window>,
     connection: Connection,
     host: Weak<crate::Service>,
@@ -260,6 +325,24 @@ pub(crate) struct Link {
 }
 
 impl Link {
+    /// Called by the shared input pass. Never take the send order or a socket here.
+    fn enqueue_control(&self, class: Class, bytes: &[u8]) -> bool {
+        matches!(class, Class::Feedback | Class::Haptics)
+            && (dg::MIN_DATAGRAM..=dg::FIRST_DATAGRAM).contains(&bytes.len())
+            && self
+                .work
+                .push(Direction::Send(class), self.output.now(), bytes)
+    }
+
+    pub fn file_turn(
+        &self,
+        window: &window::Window,
+        limit: usize,
+        destination: Option<SocketAddr>,
+    ) -> Result<usize, std::time::Duration> {
+        self.output
+            .file_turn(window, limit, destination == Some(self.output.peer))
+    }
     pub(crate) fn received_control(&self) {
         self.window.received(std::time::Instant::now());
     }

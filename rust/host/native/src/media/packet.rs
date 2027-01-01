@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 const SHARD: usize = MTU - dg::MIN_DATAGRAM - picture::SHARD_BYTES;
 const START: usize = dg::HEADER_BYTES + dg::PART_HEAD_BYTES;
+const PAYLOAD: usize = START + picture::SHARD_BYTES;
 
 struct Block {
     first: usize,
@@ -32,12 +33,13 @@ pub(super) struct Pictures {
     retry: Option<Retry>,
 }
 
-/// A one-picture history in the existing FEC slab, valid for one period.
-/// A new picture invalidates it before overwriting any bytes.
+/// Only the original encoded frame is retained by the worker. A retry
+/// rebuilds the requested data shard and always takes a new send number.
 struct Retry {
     track: Track,
     number: u32,
     flags: u8,
+    head: PictureHead,
     left: usize,
     deadline: Instant,
 }
@@ -66,8 +68,38 @@ fn native_stream_padded_picture_fits_the_receive_slot() {
     assert!(data_shards(limit + 1).is_err());
 }
 
+fn write_part(packet: &mut [u8], track: Track, flags: u8, shard: Shard) {
+    let head = PartHead {
+        kind: shard.kind(),
+        flags,
+        track: track.id,
+        epoch: track.epoch,
+    };
+    packet[dg::HEADER_BYTES..START].copy_from_slice(&head.encode());
+    packet[START..PAYLOAD].copy_from_slice(&shard.encode());
+}
+
+fn fill_data(
+    packet: &mut [u8],
+    start: usize,
+    head: &[u8],
+    data: &mut butterpollo_media_policy::pyrowave::PayloadCursor<'_>,
+) {
+    let bytes = &mut packet[PAYLOAD..MTU - dg::TAG_BYTES];
+    let skip = if start == 0 {
+        bytes[..head.len()].copy_from_slice(head);
+        head.len()
+    } else {
+        0
+    };
+    let at = start + skip - head.len();
+    let len = (bytes.len() - skip).min(data.len() - at);
+    data.copy_to(at, &mut bytes[skip..skip + len]);
+    bytes[skip + len..].fill(0);
+}
+
 impl Pictures {
-    fn prepare(&mut self, frame: &Frame<'_>) -> Result<usize> {
+    fn prepare(&mut self, frame: &Frame<'_>, flags: u8) -> Result<(usize, usize)> {
         let (head, len) = frame
             .head
             .encode()
@@ -100,27 +132,44 @@ impl Pictures {
                     blocks: blocks as u8,
                 },
             });
-            first += (n + m) * SHARD;
+            first += (n + m) * MTU;
         }
-        self.bytes.resize(first, 0);
+        // Keep capacity and initialized length across varying picture sizes.
+        if self.bytes.len() < first {
+            self.bytes.resize(first, 0);
+        }
+        let mut cursor = frame.data.cursor();
         for block in &self.blocks {
             let s = block.shard;
             let (n, m) = (usize::from(s.data), usize::from(s.parity));
-            let out = &mut self.bytes[block.first..][..(n + m) * SHARD];
-            let skip = if s.block == 0 {
-                out[..len].copy_from_slice(&head[..len]);
-                len
-            } else {
-                0
-            };
-            let end = n * SHARD - usize::from(s.padding);
-            let start = s.offset as usize + skip - len;
-            frame.data.copy_to(start, &mut out[skip..end]);
-            out[end..n * SHARD].fill(0);
-            cauchy_encode_slab::<0>(out, SHARD, n, m)?;
-            self.order.ready(s.block, s.data, s.parity, false);
+            let out = &mut self.bytes[block.first..][..(n + m) * MTU];
+            for (i, packet) in out.as_chunks_mut::<MTU>().0.iter_mut().enumerate() {
+                write_part(
+                    packet,
+                    frame.track,
+                    flags,
+                    Shard {
+                        index: i as u8,
+                        ..s
+                    },
+                );
+                if i < n {
+                    fill_data(
+                        packet,
+                        s.offset as usize + i * SHARD,
+                        &head[..len],
+                        &mut cursor,
+                    );
+                }
+            }
+            // The tag occupies the unused tail of each SIMD row. FEC is
+            // column-wise and sealing replaces this tail on every packet.
+            cauchy_encode_slab::<PAYLOAD>(out, MTU, n, m)?;
+            if blocks > 1 {
+                self.order.ready(s.block, s.data, s.parity, false);
+            }
         }
-        Ok(data)
+        Ok((data, first / MTU))
     }
 
     pub fn send(
@@ -131,12 +180,13 @@ impl Pictures {
     ) -> Result<bool> {
         self.retry = None;
         let deadline = Instant::now() + frame.period;
-        let data = self.prepare(&frame)?;
+        out.picture(frame.period);
         let flags = if frame.head.kind == PictureKind::Keyframe {
             picture::KEYFRAME
         } else {
             0
         };
+        let (data, all) = self.prepare(&frame, flags)?;
         let ipv6 = out.peer.is_ipv6();
         let rate = out.pace(frame.rate_bps).max(1_000_000);
         let limit = network_pacing::startup_batch_payload_limit_for_period(
@@ -152,7 +202,6 @@ impl Pictures {
             .min((rate / (8000 * (MTU + network_pacing::overhead(ipv6)) as u64)).max(1) as usize);
         let pacer = self.pace.get_or_insert_with(|| Pacer::new(Instant::now()));
         let mut sent = 0;
-        let all = self.bytes.len() / SHARD;
         while sent < all {
             // Fill the last data batch with the parity already due behind it.
             // Each shard keeps its own class in the send history.
@@ -162,37 +211,36 @@ impl Pictures {
                 Class::Parity
             };
             let n = (all - sent).min(limit);
-            self.batch.resize(n * MTU, 0);
-            for packet in self.batch.as_chunks_mut::<MTU>().0 {
-                let (block, index) = self.order.next_shard().unwrap();
-                let b = &self.blocks[usize::from(block)];
-                let s = Shard { index, ..b.shard };
-                let head = PartHead {
-                    kind: s.kind(),
-                    flags,
-                    track: frame.track.id,
-                    epoch: frame.track.epoch,
-                };
-                packet[dg::HEADER_BYTES..START].copy_from_slice(&head.encode());
-                packet[START..START + picture::SHARD_BYTES].copy_from_slice(&s.encode());
-                let at = b.first + usize::from(index) * SHARD;
-                packet[START + picture::SHARD_BYTES..MTU - dg::TAG_BYTES]
-                    .copy_from_slice(&self.bytes[at..at + SHARD]);
-            }
+            let batch = if self.blocks.len() == 1 {
+                &mut self.bytes[sent * MTU..(sent + n) * MTU]
+            } else {
+                // Very large frames interleave blocks in wire order.
+                if self.batch.len() < n * MTU {
+                    self.batch.resize(n * MTU, 0);
+                }
+                let batch = &mut self.batch[..n * MTU];
+                for packet in batch.as_chunks_mut::<MTU>().0 {
+                    let (block, index) = self.order.next_shard().unwrap();
+                    let at = self.blocks[usize::from(block)].first + usize::from(index) * MTU;
+                    packet.copy_from_slice(&self.bytes[at..at + MTU]);
+                }
+                batch
+            };
             if let Some(wait) = pacer.due().checked_duration_since(Instant::now()) {
                 std::thread::sleep(wait);
             }
             if !running() {
                 return Ok(false);
             }
-            out.send(class, frame.track.id, frame.number, &mut self.batch)?;
-            pacer.sent(Instant::now(), self.batch.len(), n, ipv6, rate);
+            out.send(class, frame.track.id, frame.number, batch)?;
+            pacer.sent(Instant::now(), batch.len(), n, ipv6, rate);
             sent += n;
         }
         self.retry = Some(Retry {
             track: frame.track,
             number: frame.number,
             flags,
+            head: frame.head,
             left: data / 10,
             deadline,
         });
@@ -203,6 +251,7 @@ impl Pictures {
         &mut self,
         out: &Output,
         track: Track,
+        payload: butterpollo_media_policy::pyrowave::Payload<'_>,
         missing: &[rubylight_native::wire::feedback::Missing],
         running: impl Fn() -> bool,
     ) {
@@ -210,6 +259,10 @@ impl Pictures {
         if retry.track != track {
             return;
         }
+        let Some((head, len)) = retry.head.encode() else {
+            return;
+        };
+        let mut cursor = payload.cursor();
         let mut batch = 4;
         for range in missing {
             if range.picture != retry.number || range.track != track.id {
@@ -234,19 +287,13 @@ impl Pictures {
                     ..block.shard
                 };
                 let mut packet = [0; MTU];
-                packet[dg::HEADER_BYTES..START].copy_from_slice(
-                    &PartHead {
-                        kind: shard.kind(),
-                        flags: retry.flags,
-                        track: track.id,
-                        epoch: track.epoch,
-                    }
-                    .encode(),
+                write_part(&mut packet, track, retry.flags, shard);
+                fill_data(
+                    &mut packet,
+                    shard.offset as usize + usize::from(index) * SHARD,
+                    &head[..len],
+                    &mut cursor,
                 );
-                packet[START..START + picture::SHARD_BYTES].copy_from_slice(&shard.encode());
-                let at = block.first + usize::from(index) * SHARD;
-                packet[START + picture::SHARD_BYTES..MTU - dg::TAG_BYTES]
-                    .copy_from_slice(&self.bytes[at..at + SHARD]);
                 retry.left -= 1;
                 batch -= 1;
                 if out

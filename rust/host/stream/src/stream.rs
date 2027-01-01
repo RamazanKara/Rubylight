@@ -42,6 +42,7 @@ mod shared_display;
 pub(crate) mod slices;
 mod video;
 use audio_sink::{AudioPace, AudioSink, GameStreamAudio, WebRtcAudio};
+pub use butterpollo_config::config::LOST_CONNECTION_HOLD;
 use butterpollo_media_policy::audio_passthrough::Codec;
 pub(crate) use config::{
     after_stream_overrides, check_speakers, console_sdl_gamepad, library_app, pair_display,
@@ -63,6 +64,15 @@ use control::{
     first_steam_attributes_refusal, haptics_negotiated, hold_pad_input, monitor_switch_allowed,
     motion_requests, pad_reports, queue_input, server_command,
 };
+
+/// The client went quiet for longer than the ping timeout. It did not leave, so its game's
+/// display waits for it (`Host::note_lost_connection`).
+pub fn connection_lost(h: &Shared, session: &Session) {
+    tracing::warn!(client=%session.launch.client.name,"client control stream timed out");
+    session.fail(rubylight_protocol::control::DEVICE_LOST);
+    h.note_lost_connection(&session.launch);
+}
+
 pub use control::{
     PadsWait, RUMBLE_DATA, RUMBLE_TRIGGER_DATA, attach_pads, controllers_back, controllers_wait,
     feedback_packets,

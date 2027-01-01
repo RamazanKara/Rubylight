@@ -12,7 +12,7 @@ use tokio::time::timeout;
 const READ: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug)]
-pub struct Connection(quinn::Connection);
+pub struct Connection(pub(crate) quinn::Connection);
 
 // Keep the peer's close/reset code available through io::Error::get_ref().
 fn read_error(e: quinn::ReadExactError) -> io::Error {
@@ -200,8 +200,8 @@ fn answer_length(method: u16, status: u16, json: &[u8], max_body: usize) -> io::
 
 #[derive(Debug)]
 pub struct Stream {
-    send: SendStream,
-    recv: RecvStream,
+    pub(crate) send: SendStream,
+    pub(crate) recv: RecvStream,
     kind: u16,
     first_read: bool,
     first_write: bool,
@@ -236,10 +236,10 @@ impl Stream {
         let _ = self.recv.stop(code.into());
     }
 
-    async fn read(&mut self, buf: &mut [u8]) -> io::Result<()> {
+    pub(crate) async fn read(&mut self, buf: &mut [u8]) -> io::Result<()> {
         self.recv.read_exact(buf).await.map_err(read_error)
     }
-    async fn bytes(&mut self, n: usize) -> io::Result<Vec<u8>> {
+    pub(crate) async fn bytes(&mut self, n: usize) -> io::Result<Vec<u8>> {
         let mut buf = Vec::new();
         self.fill(&mut buf, n).await?;
         Ok(buf)

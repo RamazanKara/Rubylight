@@ -658,6 +658,11 @@ client/protocol/engine/src/http/{clipboard_image.rs,transport.rs,transport/trans
 and let a newer copy cancel an older transfer there and in
 client/protocol/desktop-media/src/stream/{clipboard_sync.rs,mod.rs}.
 
+On 2027-01-01 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
+formerly Butterpollo) added a paired QUIC path for these same GPLv3 clipboard
+bodies in client/protocol/engine/src/http/{clipboard_image.rs,page/file.rs,
+transport.rs,transport/transfer.rs} and client/protocol/native-client/src/file.rs.
+
 The per-application design of the NVIDIA image enhancements, the single pre-encode
 slot that RTX HDR takes first, and the scaled bilinear downsample proxy and
 matched-sample residual resolve pass through which RTX Video enhancement treats

@@ -202,12 +202,12 @@ impl<P> crate::http::Client<P> {
             content_type: "application/octet-stream",
             method: "POST",
         };
-        let cancel = Arc::new(transport::Cancel::default());
+        let cancel = Arc::new(transport::Cancel::for_transfer(stop));
         let hook = stop.register_hook(Arc::new({
             let cancel = cancel.clone();
             move || cancel.cancel()
         }))?;
-        let res = transport::upload(&request, &self.cancel, upload, progress, &cancel);
+        let res = self.bulk_upload(&request, upload, progress, &cancel);
         stop.unregister_hook(hook);
         match res {
             Ok(response) => uploaded(response, &path, length),
@@ -229,7 +229,7 @@ impl<P> crate::http::Client<P> {
     ) -> Result<u64, FileError> {
         let (path, target) = self.files_target(CONTENT_PATH, Some(name));
         let request = self.files_request(&target, MAX_JSON_BYTES, TRANSFER_TIMEOUT)?;
-        download_listed(&request, &self.cancel, &path, listed, sink, progress, stop)
+        download_listed(&request, self, &path, listed, sink, progress, stop)
     }
 }
 
@@ -262,9 +262,9 @@ impl Write for Listed<'_> {
 
 /// Runs the download `request` of `path`, listed at `listed` bytes, into `sink`: what
 /// [`crate::http::Client::download_file`] and `download_folder_file` share.
-pub(super) fn download_listed(
+pub(super) fn download_listed<P>(
     request: &Request<'_>,
-    cancel: &transport::Cancel,
+    client: &super::Client<P>,
     path: &str,
     listed: u64,
     sink: &mut dyn Write,
@@ -281,12 +281,12 @@ pub(super) fn download_listed(
         length = done;
         progress(done, total);
     };
-    let stop_cancel = Arc::new(transport::Cancel::default());
+    let stop_cancel = Arc::new(transport::Cancel::for_transfer(stop));
     let hook = stop.register_hook(Arc::new({
         let stop_cancel = stop_cancel.clone();
         move || stop_cancel.cancel()
     }))?;
-    let res = transport::download(request, cancel, &mut sink, &mut counted, &stop_cancel);
+    let res = client.bulk_download(request, &mut sink, &mut counted, &stop_cancel);
     stop.unregister_hook(hook);
     match res {
         Ok(response) => downloaded(response, path, length),
@@ -298,9 +298,9 @@ pub(super) fn download_listed(
     }
 }
 
-pub(super) fn download_stream_optional(
+pub(super) fn download_stream_optional<P>(
     request: &Request<'_>,
-    cancel: &transport::Cancel,
+    client: &super::Client<P>,
     path: &str,
     listed: Option<u64>,
     sink: &mut dyn Write,
@@ -310,7 +310,7 @@ pub(super) fn download_stream_optional(
     if let Some(limit) = listed {
         return download_listed(
             request,
-            cancel,
+            client,
             path,
             limit,
             sink,
@@ -324,12 +324,12 @@ pub(super) fn download_stream_optional(
         length = done;
         progress(done, total);
     };
-    let stop_cancel = Arc::new(transport::Cancel::default());
+    let stop_cancel = Arc::new(transport::Cancel::for_transfer(stop));
     let hook = stop.register_hook(Arc::new({
         let stop_cancel = stop_cancel.clone();
         move || stop_cancel.cancel()
     }))?;
-    let res = transport::download_optional(request, cancel, &mut sink, &mut counted, &stop_cancel);
+    let res = client.bulk_optional(request, &mut sink, &mut counted, &stop_cancel);
     stop.unregister_hook(hook);
     match res {
         Ok(response) => downloaded(response, path, length),

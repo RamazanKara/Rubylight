@@ -174,6 +174,9 @@ pub fn row(t: &Transfer) -> Value {
         State::Queued => row["state"] = json!("queued"),
         State::Running { done, total } => {
             row["state"] = json!("running");
+            if t.waiting_since().is_some() {
+                row["waiting"] = json!(true);
+            }
             row["done"] = json!(done);
             row["total"] = json!(total);
         }

@@ -25,6 +25,9 @@ use windows::{
 };
 
 mod icon;
+mod menu;
+pub use menu::run_menu;
+use menu::show_context_menu;
 mod notices;
 pub use butterpollo_session::tray::{Action, status};
 
@@ -65,6 +68,7 @@ struct State {
     taskbar: u32,
     hide_controls: bool,
     added: AddLog,
+    popup: Option<menu::Pending>,
 }
 
 /// Best-effort Win32 dark popup menu opt-in on Windows 10 1809+ (`uxtheme.dll`
@@ -353,6 +357,10 @@ fn confirm_destructive_owned(owner: Option<HWND>, action: Action) -> bool {
         Action::Quit => quit_question(crate::process::is_system()),
         _ => return true,
     };
+    confirm_owned(owner, &text)
+}
+
+fn confirm_owned(owner: Option<HWND>, text: &str) -> bool {
     let text: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
     // SAFETY: both strings are NUL-terminated and live through the modal call.
     let choice = unsafe {
@@ -364,108 +372,6 @@ fn confirm_destructive_owned(owner: Option<HWND>, action: Action) -> bool {
         )
     };
     choice == IDYES
-}
-
-/// Populate a Win32 popup menu (including checked entries and nested submenus),
-/// recording each enabled entry's [`Action`] at `command_id - 1`.
-unsafe fn populate_menu(menu: HMENU, items: &[Item], actions: &mut Vec<Action>) {
-    // SAFETY: Caller passes a live `HMENU` created by `CreatePopupMenu`; any child
-    // submenus attached via `MF_POPUP` are owned and freed by the parent `DestroyMenu`.
-    unsafe {
-        for item in items {
-            match item {
-                Item::Separator => {
-                    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-                }
-                Item::Header(label) => {
-                    let label: Vec<u16> = status::menu_label(label)
-                        .encode_utf16()
-                        .chain(Some(0))
-                        .collect();
-                    let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, PCWSTR(label.as_ptr()));
-                }
-                Item::Entry {
-                    action,
-                    label,
-                    enabled,
-                    checked,
-                } => {
-                    let mut flags = if *enabled {
-                        MF_STRING
-                    } else {
-                        MF_STRING | MF_GRAYED
-                    };
-                    if *checked {
-                        flags |= MF_CHECKED;
-                    }
-                    let id = if *enabled {
-                        actions.push(*action);
-                        actions.len()
-                    } else {
-                        0
-                    };
-                    let label: Vec<u16> = with_mnemonic(label, *action)
-                        .encode_utf16()
-                        .chain(Some(0))
-                        .collect();
-                    let _ = AppendMenuW(menu, flags, id, PCWSTR(label.as_ptr()));
-                }
-                Item::Submenu { label, items: sub } => {
-                    if let Ok(submenu) = CreatePopupMenu() {
-                        populate_menu(submenu, sub, actions);
-                        let label: Vec<u16> = status::menu_label(label)
-                            .encode_utf16()
-                            .chain(Some(0))
-                            .collect();
-                        if AppendMenuW(menu, MF_POPUP, submenu.0 as usize, PCWSTR(label.as_ptr()))
-                            .is_err()
-                        {
-                            let _ = DestroyMenu(submenu);
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Show the tray menu at `point` and send the chosen action, after its
-/// confirmation when destructive. `state` is the window's live State.
-unsafe fn show_context_menu(hwnd: HWND, state: *mut State, point: POINT) {
-    // SAFETY: the caller passes the tray window and its State.
-    unsafe {
-        enable_dark_menus(true);
-        let hide_controls = (*state).hide_controls;
-        if let Ok(menu) = CreatePopupMenu() {
-            let items = app().menu(hide_controls);
-            let mut actions = Vec::new();
-            populate_menu(menu, &items, &mut actions);
-            // These calls can re-enter `window`; keep only copied values
-            // and the raw state pointer across them.
-            let _ = SetForegroundWindow(hwnd);
-            let id = TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-                point.x,
-                point.y,
-                None,
-                hwnd,
-                None,
-            )
-            .0;
-            let action = usize::try_from(id)
-                .ok()
-                .and_then(|id| actions.get(id.checked_sub(1)?).copied());
-            if let Some(action) = action
-                && confirm_destructive_owned(Some(hwnd), action)
-            {
-                let s = &*state;
-                let _ = s.sender.send(action);
-            }
-            let _ = DestroyMenu(menu);
-            let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
-        }
-    }
 }
 
 /// The tray icon's screen centre via `Shell_NotifyIconGetRect`, used when the
@@ -545,6 +451,10 @@ unsafe extern "system" fn window(
                 let s = &mut *state;
                 s.reload_icons(dpi);
                 let _ = Shell_NotifyIconW(NIM_MODIFY, &s.icon);
+                return LRESULT(0);
+            }
+            if message == WM_TIMER && wparam.0 == menu::MENU_TIMER {
+                menu::poll(hwnd, state);
                 return LRESULT(0);
             }
             let taskbar = (*state).taskbar;
@@ -665,6 +575,7 @@ impl Tray {
                         taskbar: RegisterWindowMessageW(w!("TaskbarCreated")),
                         hide_controls,
                         added: AddLog::default(),
+                        popup: None,
                     });
                     state.show();
                     let hwnd = CreateWindowExW(

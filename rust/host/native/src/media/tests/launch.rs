@@ -200,6 +200,31 @@ fn launch(app_id: u32) -> Launch {
     }
 }
 
+mod render;
+fn desktop(f: &Fixture) -> (App, crate::Listener) {
+    let app = App::desktop();
+    *f.host.apps.write().unwrap() = vec![app.clone()];
+    *f.host.current_app.lock().unwrap() =
+        Some(RunningApp::with_environment(&app, Default::default()).unwrap());
+    // Nightjar addresses Play as the host's HTTP base port minus five.
+    let service = loop {
+        let socket = socket();
+        if socket.local_addr().unwrap().port() <= u16::MAX - 5 {
+            break socket;
+        }
+    };
+    let listener = listen_on(
+        f.host.clone(),
+        service,
+        Arc::new(()),
+        axum::Router::new(),
+        false,
+        Some(Media::loopback().unwrap()),
+    )
+    .unwrap();
+    (app, listener)
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_stream_launch_plan_pause_return_and_takeover() {
     let f = Fixture::new();
@@ -209,19 +234,7 @@ async fn native_stream_launch_plan_pause_return_and_takeover() {
         ..Default::default()
     });
     f.host.set_reconnect_fixture(harness.clone());
-    let app = App::desktop();
-    *f.host.apps.write().unwrap() = vec![app.clone()];
-    *f.host.current_app.lock().unwrap() =
-        Some(RunningApp::with_environment(&app, Default::default()).unwrap());
-    let listener = listen_on(
-        f.host.clone(),
-        socket(),
-        Arc::new(()),
-        axum::Router::new(),
-        false,
-        Some(Media::loopback().unwrap()),
-    )
-    .unwrap();
+    let (app, listener) = desktop(&f);
     let address = listener.endpoint.local_addr().unwrap();
     let mut first = Peer::new(&f, address).await;
     let mut request = launch(app.id());

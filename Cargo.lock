@@ -697,6 +697,7 @@ dependencies = [
  "butterpollo-web",
  "hex",
  "libc",
+ "nightjar-engine",
  "nightjar-gamestream",
  "nightjar-native",
  "quinn-proto",

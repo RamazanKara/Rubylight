@@ -220,7 +220,8 @@ impl Media {
                 received,
                 &mut injected_peers,
             );
-            native_inputs.poll(&h, &m, &mut menus, &monitor_switches);
+            let poll_feedback = Instant::now() >= feedback_at;
+            native_inputs.poll(&h, &m, &mut menus, &monitor_switches, poll_feedback);
             for commit in host.socket_mut().roaming.take_commits() {
                 follow_roam(&h, &m, &mut host, &peers, &socket, commit);
             }
@@ -229,7 +230,6 @@ impl Media {
             // work inside `poll_peer`.
             host.socket_mut().release()?;
             let now = Instant::now();
-            let poll_feedback = now >= feedback_at;
             if poll_feedback {
                 feedback_at = now + Duration::from_millis(8);
             }

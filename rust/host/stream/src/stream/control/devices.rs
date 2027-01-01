@@ -51,6 +51,7 @@ impl Peers {
         m: &Media,
         menus: &mut crate::couch_menu::Workers,
         switches: &Switches,
+        refresh: bool,
     ) {
         // Never hold the media table across permission checks, sending or injection.
         self.snapshot
@@ -79,6 +80,7 @@ impl Peers {
             }
             let p = &mut self.peers[n].0;
             n += 1;
+            dispatch::follow_guest_access(h, p);
             if let Some(kind) = h.device_guests.take_release(&s) {
                 dispatch::apply_guest_release(p, kind);
             }
@@ -89,6 +91,7 @@ impl Peers {
                 menus,
                 switches,
                 wake: &m.control_wake,
+                refresh,
             };
             sink.input(&mut desk);
         }
@@ -105,6 +108,7 @@ pub struct InputDesk<'a> {
     menus: &'a mut crate::couch_menu::Workers,
     switches: &'a Switches,
     wake: &'a Arc<UdpSocket>,
+    refresh: bool,
 }
 
 impl InputDesk<'_> {
@@ -244,6 +248,8 @@ impl InputDesk<'_> {
         if let Some(i) = &mut p.injector {
             let _ = if super::haptics::game_suspended(self.h, self.s) {
                 i.flush_suspended()
+            } else if self.refresh {
+                i.refresh()
             } else {
                 i.flush_virtual_left_release().and_then(|()| i.due())
             };
@@ -265,7 +271,79 @@ impl Media {
                 h.reconnect_fixture()
                     .is_some_and(|f| f.record_inputs.load(Ordering::Acquire))
             );
-            peers.poll(h, self, &mut menus, &switches)
+            peers.poll(h, self, &mut menus, &switches, true)
         }
     }
+}
+
+#[test]
+fn native_input_permission_changes_after_controller_setup() {
+    use crate::stream::reconnect_harness::Fixture as Seen;
+    let f = crate::state::test_support::Fixture::new();
+    let seen = Arc::new(Seen {
+        record_inputs: AtomicBool::new(true),
+        ..Default::default()
+    });
+    f.host.set_reconnect_fixture(seen.clone());
+    let session = f.session(f.client(u32::MAX), Role::Stream);
+    let media = Media::loopback().unwrap();
+    let mut peer = ControlPeer::new(
+        &f.host,
+        &session.launch,
+        PeerID(0),
+        Some(session.clone()),
+        &media.control_seqs,
+    );
+    let (switches, _) = std::sync::mpsc::sync_channel(1);
+    let mut desk = InputDesk {
+        h: &f.host,
+        s: &session,
+        p: &mut peer,
+        menus: &mut Default::default(),
+        switches: &switches,
+        wake: &media.control_wake,
+        refresh: true,
+    };
+    let now = Instant::now();
+    desk.p.pads_wait.failed(now);
+    let pad = Input::Controller {
+        id: 0,
+        active: 1,
+        buttons: 1,
+        left_trigger: 0,
+        right_trigger: 0,
+        sticks: [1; 4],
+    };
+    assert!(desk.submit(pad, u32::MAX, false));
+    assert!(desk.finish(None, || Some(u32::MAX)));
+    assert_eq!(desk.p.pads_wait.held.len(), 1);
+    let held = desk
+        .p
+        .pads_wait
+        .retry(now + Duration::from_secs(60), || Ok(()))
+        .unwrap();
+    desk.p.inputs.extend(held);
+    assert!(desk.submit(
+        Input::MouseButton {
+            button: 1,
+            down: true
+        },
+        u32::MAX,
+        false
+    ));
+    assert!(desk.finish(None, || Some(0)));
+    assert!(seen.forwarded_inputs.lock().unwrap().is_empty());
+    assert!(desk.submit(
+        Input::MouseButton {
+            button: 1,
+            down: true
+        },
+        u32::MAX,
+        false
+    ));
+    assert!(!desk.finish(None, || None));
+    desk.release();
+    assert!(seen.forwarded_inputs.lock().unwrap().is_empty());
+    assert!(desk.p.inputs.is_empty() && desk.p.pads_wait.held.is_empty());
+    assert_eq!(seen.input_releases.load(Ordering::Acquire), 1);
 }

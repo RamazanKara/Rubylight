@@ -564,7 +564,7 @@ pub(super) fn release_input(_h: &Shared, p: &mut ControlPeer, revoke: bool) {
 
 /// Run even without a new packet. The old session's next release may never
 /// arrive, and input queued before the role changed must not land afterwards.
-fn follow_guest_access(h: &Shared, p: &mut ControlPeer) {
+pub(super) fn follow_guest_access(h: &Shared, p: &mut ControlPeer) {
     let Some(s) = &p.session else { return };
     let blocked = h.device_guests.other_role_of_guest(s);
     if p.guest_blocked == blocked {

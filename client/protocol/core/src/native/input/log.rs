@@ -514,6 +514,8 @@ struct Holds {
     previous: Option<(u16, u16)>,
     /// Each controller's generation.
     controllers: [Option<u16>; MAX_CONTROLLERS as usize],
+    // Remember departures until the end of the round as well.
+    announced: [u16; MAX_CONTROLLERS as usize],
 }
 
 struct Gate<'a, P> {
@@ -571,7 +573,14 @@ impl Holds {
         if let Some(slot) = slot(device) {
             let generation = &mut self.controllers[slot];
             match event.what {
-                What::Arrival { .. } => *generation = Some(event.lease),
+                What::Arrival { .. } => {
+                    let last = self.announced[slot];
+                    if event.lease == 0 || last != 0 && !newer(event.lease, last) {
+                        return None;
+                    }
+                    self.announced[slot] = event.lease;
+                    *generation = Some(event.lease);
+                }
                 _ if *generation != Some(event.lease) => return None,
                 What::Left => *generation = None,
                 _ => {}
@@ -671,3 +680,33 @@ impl InputReceiver {
 
 #[cfg(test)]
 mod tests;
+
+#[test]
+fn native_input_bad_arrival_does_not_replace_a_live_pad() {
+    let mut holds = Holds::default();
+    let mut event = Event {
+        lease: 2,
+        surface: 0,
+        what: What::Arrival {
+            family: 0,
+            capabilities: 0,
+            buttons: 0,
+            vendor: 0,
+            product: 0,
+        },
+    };
+    assert!(holds.judge(CONTROLLER, &mut event).is_some());
+    for stale in [0, 1, 2] {
+        event.lease = stale;
+        assert!(holds.judge(CONTROLLER, &mut event).is_none());
+    }
+    let mut left = Event {
+        lease: 2,
+        surface: 0,
+        what: What::Left,
+    };
+    assert!(holds.judge(CONTROLLER, &mut left).is_some());
+    assert!(holds.judge(CONTROLLER, &mut event).is_none());
+    event.lease = 3;
+    assert!(holds.judge(CONTROLLER, &mut event).is_some());
+}

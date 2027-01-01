@@ -43,10 +43,10 @@ mod pairing;
 mod probe;
 mod quit;
 mod serverinfo;
-mod slow_list;
 mod state;
 
 use crate::{
+    app_list::{self, CoverFormat, CoverRefusal, ListSteps, Listed},
     device_access::{
         CLIENT_DISABLED, VIEW, authenticated, authenticated_viewer, comes_back, end_device,
         note_client_agent, paired_connection, release_device, remote_owner, same_device,
@@ -190,118 +190,22 @@ pub fn https_routes(state: GamestreamState) -> Router<Shared> {
         .with_state(state)
 }
 
-fn supports_hdr(codecs: u32) -> bool {
-    codecs & (0x200 | 0x20000 | 0x2000000 | 0x4000000) != 0
-}
-
 async fn applist(
     State(h): State<Shared>,
     Extension(connection): Extension<Connection>,
 ) -> Response {
-    let list = slow_list::ListSteps::default();
+    let list = ListSteps::default();
     let client = match authenticated(&h, &connection, 0) {
         Ok(c) => c,
         Err(e) => return xml(401, &[], Some(e.to_string())),
     };
-    if !client.allows(1 << 24) {
-        // As in Vibepollo: one entry that tells the user what to change.
-        return ([(header::CONTENT_TYPE, "application/xml")], "<?xml version=\"1.0\"?><root status_code=\"200\"><App><IsHdrSupported>0</IsHdrSupported><AppTitle>Turn on &quot;List apps&quot; for this device in the Rubylight console</AppTitle><UUID></UUID><IDX>0</IDX><ID>114514</ID></App></root>").into_response();
-    }
-    h.request_codec_probe();
-    h.ask_pyrowave();
-    list.steps().mark("codec wait");
-    h.wait_for_startup_codecs(STARTUP_CODEC_WAIT).await;
-    // ApolloSync or MoonDeckBuddy may have changed apps.json since the last list.
-    let (reloading, steps) = (h.clone(), list.steps());
-    steps.mark("app thread");
-    let reload = move || {
-        steps.mark("apps");
-        reloading.reload_apps();
-    };
-    if let Err(error) = tokio::task::spawn_blocking(reload).await {
-        tracing::warn!(%error, "reloading the app library failed");
-    }
-    let apps = h.apps.read().unwrap().clone();
-    let config = h.config_snapshot();
-    // The co-op entries follow the user's apps; reading Nucleus Co-op's
-    // handlers and games touches files.
-    let coop = {
-        let (h, apps) = (h.clone(), apps.clone());
-        let configured = crate::nucleus::configured(&config);
-        let steps = list.steps();
-        steps.mark("co-op thread");
-        let entries = move || {
-            steps.mark("co-op");
-            h.nucleus.entries(&apps, &configured)
-        };
-        match tokio::task::spawn_blocking(entries).await {
-            Ok(coop) => coop,
-            // The user's apps still list; only the co-op entries are missing.
-            Err(error) => {
-                tracing::error!(%error, "Co-op helper: the co-op entries did not load");
-                Vec::new()
-            }
+    let (entries, hdr) = match app_list::listed(&h, &client, &list).await {
+        Listed::Apps { entries, hdr } => (entries, u8::from(hdr)),
+        Listed::NotAllowed => {
+            // As in Vibepollo: one entry that tells the user what to change.
+            return ([(header::CONTENT_TYPE, "application/xml")], "<?xml version=\"1.0\"?><root status_code=\"200\"><App><IsHdrSupported>0</IsHdrSupported><AppTitle>Turn on &quot;List apps&quot; for this device in the Rubylight console</AppTitle><UUID></UUID><IDX>0</IDX><ID>114514</ID></App></root>").into_response();
         }
     };
-    list.steps().mark("entries");
-    let configured = apps
-        .iter()
-        .map(|app| remote::Entry {
-            id: app.id(),
-            title: app.name.clone(),
-            index: 0,
-            uuid: app
-                .extra
-                .get("uuid")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("")
-                .into(),
-            art_version: app.id().to_string(),
-            desktop: crate::process::opens_desktop(app),
-        })
-        .chain(coop.iter().map(|coop| remote::Entry {
-            id: coop.id(),
-            title: coop.entry.name.clone(),
-            index: 0,
-            uuid: String::new(),
-            art_version: coop.id().to_string(),
-            desktop: false,
-        }))
-        .enumerate()
-        .map(|(index, entry)| remote::Entry { index, ..entry })
-        .collect();
-    let game = remote_game(&h);
-    let listed = if crate::invites::invited(&client).is_some() {
-        let visible = crate::invites::visible_apps(&h, &client);
-        remote::joinable(
-            game.as_ref().filter(|game| visible(game.app.id)),
-            configured,
-        )
-    } else {
-        remote::project(
-            &client.uuid,
-            remote_owner(&h, &client.uuid),
-            game.as_ref(),
-            config.boolean("enable_input_only_mode", false),
-            config.enable_remote_monitor(),
-            configured,
-        )
-        .entries
-    };
-    let device = crate::stream::device_config(&h, &client).ok();
-    let entries: Vec<_> = listed
-        .into_iter()
-        .filter(|entry| {
-            let permission = match remote::identify(entry.id, &entry.uuid) {
-                Some(Control::Resume | Control::RunningGame) => VIEW,
-                Some(_) => 1 << 26,
-                None => 1 << 24,
-            };
-            client.perm & permission != 0
-        })
-        .collect();
-    let codecs = crate::extensions::offered_codecs(&h, device.as_ref().unwrap_or(&config));
-    let hdr = u8::from(supports_hdr(codecs));
     let mut s = "<?xml version=\"1.0\"?><root status_code=\"200\">".to_owned();
     for entry in &entries {
         // Additive: a client that does not know the tag offers to quit the desktop as a game.
@@ -325,110 +229,23 @@ async fn appasset(
         return xml(401, &[], None);
     };
     let requested_id = args.get("appid").and_then(|id| id.parse::<u32>().ok());
-    let app = requested_id.and_then(|id| {
-        let id = remote_game(&h)
-            .filter(|game| id == butterpollo_session::remote::running_game_id(game.app.id))
-            .map_or(id, |game| game.app.id);
-        h.apps
-            .read()
-            .unwrap()
-            .iter()
-            .find(|a| a.id() == id || a.aliases.contains(&id))
-            .cloned()
-    });
-    let assets = h.assets.parent().unwrap_or(&h.assets).to_path_buf();
-    let control_art = requested_id
-        .and_then(|id| butterpollo_session::remote::identify(id, ""))
-        .and_then(|control| match control {
-            butterpollo_session::remote::Control::Resume => Some("resume.png"),
-            butterpollo_session::remote::Control::DisconnectMonitor => {
-                Some("disconnect-remote-monitor.png")
-            }
-            butterpollo_session::remote::Control::DisconnectInput => {
-                Some("disconnect-remote-input.png")
-            }
-            butterpollo_session::remote::Control::Terminate => Some("terminate.png"),
-            butterpollo_session::remote::Control::Monitor => Some("remote-monitor.png"),
-            butterpollo_session::remote::Control::Input => Some("remote-input.png"),
-            _ => None,
-        });
-    // No stand-in cover for a game an invited device doesn't see: Nightjar would keep that as the
-    // game's cover.
-    if control_art.is_none()
-        && let Some(id) = app.as_ref().map(App::id).or(requested_id)
-        && !crate::invites::visible_apps(&h, &client)(id)
-    {
-        return StatusCode::NOT_FOUND.into_response();
-    }
     let asset_type = args
         .get("AssetType")
         .and_then(|v| v.parse::<u32>().ok())
         .unwrap_or(2);
-    // Resolve co-op entries and inspect artwork headers off the async runtime.
-    let path = {
-        let h = h.clone();
-        match tokio::task::spawn_blocking(move || {
-            let app = match app {
-                Some(app) => Some(app),
-                None if control_art.is_none() => match requested_id {
-                    Some(id) => {
-                        let apps = h.apps.read().unwrap().clone();
-                        let configured = crate::nucleus::configured(&h.config.read().unwrap());
-                        h.nucleus
-                            .resolve(&apps, &configured, id)
-                            .map(|coop| coop.app)
-                    }
-                    None => None,
-                },
-                None => None,
-            };
-            if matches!(asset_type, 1 | 3) {
-                app.as_ref()
-                    .and_then(|a| butterpollo_session::catalog::hero_artwork(a, &assets))
-            } else {
-                Some(
-                    control_art
-                        .map(|name| assets.join("remote-session").join(name))
-                        .or_else(|| app.map(|a| butterpollo_session::catalog::artwork(&a, &assets)))
-                        .unwrap_or_else(|| assets.join("box.png")),
-                )
-            }
-        })
-        .await
-        {
-            Ok(Some(path)) => path,
-            _ => return StatusCode::NOT_FOUND.into_response(),
+    let wide = matches!(asset_type, 1 | 3);
+    let cover = match app_list::cover(&h, &client, requested_id, wide).await {
+        Ok(cover) => cover,
+        Err(CoverRefusal::Missing) => return StatusCode::NOT_FOUND.into_response(),
+        Err(CoverRefusal::UnknownFormat) => {
+            return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
         }
     };
-    const MAX_APPASSET_BYTES: u64 = 16 * 1024 * 1024;
-    use tokio::io::AsyncReadExt;
-    let Ok(file) = tokio::fs::File::open(&path).await else {
-        return StatusCode::NOT_FOUND.into_response();
+    let mime = match cover.format {
+        CoverFormat::Png => "image/png",
+        CoverFormat::Jpeg => "image/jpeg",
     };
-    let Ok(meta) = file.metadata().await else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    if !meta.is_file() || meta.len() > MAX_APPASSET_BYTES {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    let mut bytes = Vec::with_capacity((meta.len() as usize).min(1024 * 1024));
-    if file
-        .take(MAX_APPASSET_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .await
-        .is_err()
-        || bytes.len() as u64 > MAX_APPASSET_BYTES
-    {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    let mime = if bytes.starts_with(b"\x89PNG") {
-        "image/png"
-    } else if bytes.starts_with(b"\xff\xd8") {
-        "image/jpeg"
-    } else {
-        return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
-    };
-    ([(header::CONTENT_TYPE, mime)], bytes).into_response()
+    ([(header::CONTENT_TYPE, mime)], cover.bytes).into_response()
 }
 async fn bitrate(
     State(h): State<Shared>,

@@ -381,7 +381,7 @@ pub fn serverinfo_response(
             // macOS has no HDR on virtual displays.
             (!cfg!(target_os = "macos")
                 && config.virtual_display_mode(windows_11) != "disabled"
-                && supports_hdr(codecs))
+                && crate::extensions::supports_hdr(codecs))
             .to_string(),
         ),
         // The web console ships the Devices page and global pending banner, so Nightjar may use

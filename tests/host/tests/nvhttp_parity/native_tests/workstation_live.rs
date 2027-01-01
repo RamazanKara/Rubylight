@@ -867,9 +867,9 @@ async fn console_setup_has_a_stable_contract_before_and_after_registration() {
 async fn setup_reports_effective_host_port_and_rejects_all_advertised_reservations() {
     use butterpollo_stream::state::Host;
     let directory = canonical_profile();
-    let f = Fixture {
+    let f = Fixture::from(butterpollo_stream::state::test_support::Fixture {
         host: Host::load(directory.clone(), directory.join("assets"), Some(51234)).unwrap(),
-    };
+    });
     let s = Setup {
         client: f.client(VIEW_BIT),
         connection: f.connection(true),

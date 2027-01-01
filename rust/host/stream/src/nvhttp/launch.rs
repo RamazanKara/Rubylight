@@ -176,7 +176,7 @@ pub(super) async fn blocking(work: impl FnOnce() -> Response + Send + 'static) -
     let asked = Instant::now();
     tokio::task::spawn_blocking(move || {
         let waited = asked.elapsed();
-        if waited >= slow_list::SLOW {
+        if waited >= crate::app_list::SLOW {
             tracing::info!(
                 waited_ms = waited.as_millis() as u64,
                 "a launch or close request waited for a thread"

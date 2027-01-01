@@ -344,6 +344,11 @@ pub(crate) fn offered_codecs(h: &Shared, config: &Config) -> u32 {
     )
 }
 
+/// Any of `codecs` is a 10-bit one.
+pub(crate) fn supports_hdr(codecs: u32) -> bool {
+    codecs & (0x200 | 0x20000 | 0x2000000 | 0x4000000) != 0
+}
+
 /// HDR (A): the `rubylight_protocol::hdr` formats this host can encode now:
 /// HLG on HEVC or AV1 Main10 while `hdr_hlg` is on, and Dolby Vision 8.1 (8.4
 /// with HLG) on HEVC Main10 and 10.1 on AV1 Main10, beside PQ, while

@@ -6,20 +6,20 @@ use std::{sync::Arc, time::Duration};
 
 /// A list usually takes a few milliseconds, and about half a second when the co-op helper's games
 /// are read again.
-pub(super) const SLOW: Duration = Duration::from_secs(1);
+pub const SLOW: Duration = Duration::from_secs(1);
 
 /// Hold it for the whole request: a device that gives up ends the request where it stands.
 #[derive(Default)]
-pub(super) struct ListSteps {
+pub struct ListSteps {
     steps: Arc<Timeline>,
     answered: bool,
 }
 impl ListSteps {
     /// For the threads that work on the list.
-    pub(super) fn steps(&self) -> Arc<Timeline> {
+    pub fn steps(&self) -> Arc<Timeline> {
         self.steps.clone()
     }
-    pub(super) fn answered(mut self) {
+    pub fn answered(mut self) {
         self.answered = true;
     }
     fn slow(&self) -> Option<(u64, String)> {

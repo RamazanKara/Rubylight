@@ -38,6 +38,11 @@ impl Fixture {
         Self { host, gamestream }
     }
 }
+impl From<crate::state::test_support::Fixture> for Fixture {
+    fn from(host: crate::state::test_support::Fixture) -> Self {
+        Self::with(host)
+    }
+}
 impl Default for Fixture {
     fn default() -> Self {
         Self::new()

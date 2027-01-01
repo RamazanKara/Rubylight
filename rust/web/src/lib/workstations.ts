@@ -102,6 +102,7 @@ export type WorkstationSessionPhase =
 export type WorkstationPresentationMode = 'desktop' | 'apps' | 'single_app';
 
 export interface WorkstationSessionMember {
+  away?: boolean;
   id: string;
   device_id?: string;
   name: string;
@@ -2496,6 +2497,7 @@ function normalizeSessionMember(entry: unknown, fallbackRole: 'controller' | 'vi
   const path: WorkstationEventPath = entry.path === 'lan' || entry.path === 'wan' ? entry.path : null;
   const name = hostText(entry.name) ?? 'Unnamed device';
   const member: WorkstationSessionMember = { id, name, role, path };
+  if (entry.away === true) member.away = true;
   if (typeof entry.device_id === 'string' && entry.device_id.trim()) member.device_id = entry.device_id.trim();
   if (typeof entry.connected_at_ms === 'number' && Number.isFinite(entry.connected_at_ms) && entry.connected_at_ms > 0) {
     member.connected_at_ms = Math.trunc(entry.connected_at_ms);

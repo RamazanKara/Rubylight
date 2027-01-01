@@ -251,8 +251,8 @@ impl Source {
     }
 
     pub(super) fn published_refresh_hz(&self) -> Option<u32> {
-        let output = self.active_output.read().unwrap();
-        butterpollo_win_graphics::capture::published_refresh_hz(output.as_str())
+        // A slow display read must not hold up the capture worker publishing a new output.
+        butterpollo_win_graphics::capture::published_refresh_hz(&self.output())
     }
 }
 
@@ -792,6 +792,10 @@ impl Media {
                             capture_warnings.clear("capture_backend");
                         }
                         // Back from the primary display once the stream's returns.
+                        #[cfg(target_os = "macos")]
+                        let returned = on_primary
+                            && active_capture.as_mut().expect("active capture").display_returned(&next.0);
+                        #[cfg(not(target_os = "macos"))]
                         let returned = on_primary
                             && butterpollo_win_graphics::capture::display_present(&next.0);
                         // A foldable's display is about to change its size: the capture goes

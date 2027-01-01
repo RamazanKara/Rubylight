@@ -87,6 +87,9 @@ pub trait BrowserPeers: Send + Sync {
         false
     }
     fn pending(&self, member: &Attachment) -> bool;
+    fn ready(&self, _visit: u64) -> bool {
+        false
+    }
     fn alive(&self, _visit: u64) -> bool {
         false
     }
@@ -2237,6 +2240,9 @@ impl Services for DesktopServices {
     fn browser_waiting(&self, m: &Attachment, app: u64) -> bool {
         self.browser.waiting(m) && self.browser_target() == Some(app) && self.can_stream(m, app)
     }
+    fn browser_ready(&self, visit: u64) -> bool {
+        self.browser.ready(visit)
+    }
     fn browser_alive(&self, visit: u64) -> bool {
         self.browser.alive(visit)
     }
@@ -2246,7 +2252,16 @@ impl Services for DesktopServices {
     fn browser_pending_visits(&self, m: &Attachment) -> Vec<u64> {
         self.browser.pending_visits(m)
     }
+    fn pause_browser(&self, visit: u64, next: u64) {
+        self.release_browser(visit, Some(next));
+    }
     fn close_browser(&self, visit: u64) {
+        self.release_browser(visit, None);
+    }
+}
+
+impl DesktopServices {
+    fn release_browser(&self, visit: u64, next: Option<u64>) {
         if let Ok(mut visits) = self.browser_live.lock() {
             visits.remove(&visit);
         }
@@ -2258,16 +2273,22 @@ impl Services for DesktopServices {
                 .as_ref()
                 .is_some_and(|decision| decision.visit == visit)
             {
-                slot.take()
+                let owner = slot.as_ref().map(|d| d.owner.clone());
+                if let (Some(next), Some(d)) = (next, slot.as_mut()) {
+                    d.visit = next;
+                } else {
+                    *slot = None;
+                }
+                owner
             } else {
                 None
             }
         } else {
             None
         };
-        if let Some(decision) = decision
+        if let Some(owner) = decision
             && let Some(s) = self
-                .controller_session(&decision.owner)
+                .controller_session(&owner)
                 .ok()
                 .or_else(|| self.observed_session())
         {

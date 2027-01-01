@@ -3,6 +3,7 @@
 mod primary;
 
 use primary::Primary;
+pub(crate) use primary::virtual_changed;
 pub use primary::{hold_main_display, part_from_display};
 
 use crate::display::{Monitor, Snapshot, Topology};
@@ -60,6 +61,13 @@ impl Lease {
             Some(false) => Arrangement::Primary,
             None => Arrangement::Extended,
         }
+    }
+
+    /// Read by the display heartbeat without waiting for the layout helper.
+    pub fn kept_on(&self) -> bool {
+        crate::lock(&self.primary)
+            .as_ref()
+            .is_some_and(|p| p.kept_on.load(std::sync::atomic::Ordering::Acquire))
     }
 
     pub fn makes_primary(&self) -> bool {

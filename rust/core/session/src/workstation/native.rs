@@ -604,6 +604,7 @@ pub fn decide_files(
 /// One attached member, for the status projection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MemberFacts {
+    pub away: bool,
     pub role: wire::WorkRole,
     pub device: String,
     pub since_unix_ms: u64,
@@ -635,6 +636,7 @@ pub fn status_with_capabilities(
         .iter()
         .find(|member| member.role == wire::WorkRole::Control)
         .map(|member| wire::MemberSummary {
+            away: member.away,
             role: member.role,
             device: member.device.clone(),
             since_unix_ms: member.since_unix_ms,
@@ -643,6 +645,7 @@ pub fn status_with_capabilities(
         .iter()
         .filter(|member| member.role != wire::WorkRole::Control)
         .map(|member| wire::MemberSummary {
+            away: member.away,
             role: member.role,
             device: member.device.clone(),
             since_unix_ms: member.since_unix_ms,
@@ -958,11 +961,13 @@ mod tests {
     fn status_projection_splits_controller_from_viewers() {
         let members = [
             MemberFacts {
+                away: false,
                 role: wire::WorkRole::Control,
                 device: "Laptop".into(),
                 since_unix_ms: 1,
             },
             MemberFacts {
+                away: false,
                 role: wire::WorkRole::Viewer,
                 device: "Tablet".into(),
                 since_unix_ms: 2,

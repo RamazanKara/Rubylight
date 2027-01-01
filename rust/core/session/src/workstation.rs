@@ -20,6 +20,7 @@
 pub mod access;
 pub mod accounts;
 pub mod awake;
+pub mod browser_visit;
 pub mod catalog;
 pub mod child;
 pub mod connection;

@@ -601,6 +601,46 @@ fn a_framed_window_loses_its_frame_then_takes_its_place() {
     assert_eq!(desktop.unframed.len(), TRIES as usize);
 }
 
+#[test]
+fn a_layered_movie_reframing_every_two_seconds_does_not_keep_resetting() {
+    let mut keeper = keeper(2);
+    let mut desktop = one_game();
+    desktop.obey = true;
+    desktop.processes.push(process(21, 10, 111, "Game.exe"));
+    desktop.windows.push(window(3, 21, ON_SCREEN));
+    let job = BTreeSet::from([20, 21]);
+    let parked = window::parking(SCREEN, 0, SIZES[0]).unwrap();
+    let movie = Rect {
+        width: 1926,
+        height: 1109,
+        ..parked
+    };
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    keeper.still(0);
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    desktop.placed.clear();
+    for _ in 0..5 {
+        desktop.windows[0].framed = true;
+        desktop.windows[0].rect = movie;
+        for _ in 0..8 {
+            keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+        }
+    }
+    assert_eq!(desktop.unframed, [2]);
+    assert_eq!(desktop.placed, [(2, parked)]);
+    // A window that reaches the next player, a monitor, or a new request
+    // still gets its proper size.
+    desktop.windows[0].rect.width += 200;
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    desktop.windows[0].rect = ON_SCREEN;
+    keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    desktop.windows[0].rect = movie;
+    desktop.windows[0].framed = true;
+    keeper.pass(&mut desktop, &job, &[(1280, 720)]).unwrap();
+    assert_eq!(desktop.placed[1..3], [(2, parked), (2, parked)]);
+    assert_eq!(desktop.windows[0].rect.width, 1280);
+}
+
 /// #516: Windows doesn't draw an older game's window beside the desktop
 /// unless it is layered, so its stream stayed black.
 #[test]

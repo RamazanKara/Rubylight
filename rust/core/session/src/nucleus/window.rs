@@ -64,9 +64,20 @@ pub fn pick(windows: &[Window], instance: &BTreeSet<u32>) -> Option<u64> {
 
 /// Gap between parked windows and the desktop.
 const GAP: i32 = 64;
+
 /// Window messages carry positions as signed 16-bit numbers; a window past
 /// this would read its own position as negative.
 const LIMIT: i64 = i16::MAX as i64;
+
+/// A game put its frame back around the parked picture. Only tolerate the
+/// extra border within the gap reserved between neighbouring windows.
+pub fn framed_in_place(rect: Rect, parked: Rect) -> bool {
+    rect.x == parked.x
+        && rect.y == parked.y
+        && (0..GAP).contains(&(rect.width.saturating_sub(parked.width)))
+        && (0..GAP).contains(&(rect.height.saturating_sub(parked.height)))
+        && rect != parked
+}
 
 /// Where slot `slot`'s window waits while it streams at `size`: in a row
 /// right of `desktop` (the virtual screen, every monitor), never on it.

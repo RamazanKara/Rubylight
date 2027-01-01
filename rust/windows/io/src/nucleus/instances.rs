@@ -187,6 +187,8 @@ struct Slot {
     /// The last one there was: on a locked PC none is seen.
     last: Option<u64>,
     requested_size: Option<(u32, u32)>,
+    /// Outer rectangle a layered game restored around its parked picture.
+    reframe: Option<Rect>,
     tries: u32,
     stuck: bool,
     gone: bool,
@@ -243,6 +245,7 @@ impl Keeper {
                     window: None,
                     last: None,
                     requested_size: None,
+                    reframe: None,
                     tries: 0,
                     stuck: false,
                     gone: false,
@@ -453,6 +456,7 @@ impl Keeper {
                 }
                 if picked.is_some() && picked != slot.last {
                     slot.last = picked;
+                    slot.reframe = None;
                     slot.still = false;
                     slot.again = false;
                     slot.bare = 0;
@@ -498,6 +502,7 @@ impl Keeper {
             // player's. Give each new request its own placement attempts.
             if slot.requested_size != Some((width, height)) {
                 slot.requested_size = Some((width, height));
+                slot.reframe = None;
                 slot.stuck = false;
                 slot.tries = 0;
             }
@@ -518,6 +523,22 @@ impl Keeper {
             // Minimised or on a monitor, the stream shows nothing and the
             // PC's keyboard and mouse reach the game: it always goes back.
             let in_sight = window.minimized || window::on_monitor(window.rect, &monitors);
+            // Some older games put exactly the same border back at each
+            // movie transition (#516). Forcing another resize can blank
+            // their device. A settled pass between transitions resets the
+            // ordinary retry count, so remember the frame across those passes.
+            if !in_sight
+                && window.layered
+                && window.framed
+                && window::framed_in_place(window.rect, parked)
+            {
+                if slot.tries == 0 && slot.reframe == Some(window.rect) {
+                    continue;
+                }
+                slot.reframe = Some(window.rect);
+            } else {
+                slot.reframe = None;
+            }
             if slot.stuck {
                 if !in_sight {
                     continue;

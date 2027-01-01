@@ -8,7 +8,7 @@ use butterpollo_media_policy::{
 use butterpollo_session::session::{DisplayRequest, LaunchExtensions};
 use butterpollo_stream::launch::LaunchRequest;
 use rubylight_native::wire::{
-    datagram::{MAX_SOUND_PACKET, kind},
+    datagram::kind,
     hello::{ClientHello, role, samples},
     picture::{chroma, codec},
 };
@@ -116,16 +116,20 @@ pub(crate) fn check(hello: &ClientHello, plan: &Plan) -> Result<Negotiated, Fail
             return Err(fail(Reason::DecoderLimit, "Unsupported sound format."));
         }
         if sound.codec == audio_ext::CODEC_PCM {
-            let bytes = u64::from(sound.pcm_rate_hz.max(48000))
-                * u64::from(sound.packet_ms)
-                * u64::from(sound.channels)
-                * u64::from(sound.pcm_bits.max(16)).div_ceil(8)
-                / 1000;
-            if bytes > MAX_SOUND_PACKET as u64 {
+            let pcm = audio_ext::PcmFormat {
+                rate_hz: sound.pcm_rate_hz,
+                bits: sound.pcm_bits,
+            };
+            if (sound.pcm_rate_hz != 0 || sound.pcm_bits != 0) && !pcm.fits(sound.channels) {
                 return Err(fail(
-                    Reason::EncoderLimit,
-                    "Choose a smaller PCM packet or Opus.",
+                    Reason::Invalid,
+                    "Invalid PCM format for this channel count.",
                 ));
+            }
+            if sound.packet_ms != 5
+                && Some(sound.packet_ms) != audio_ext::pcm_packet_ms(sound.channels)
+            {
+                return Err(fail(Reason::Invalid, "Invalid PCM packet duration."));
             }
         } else if sound.pcm_rate_hz != 0 || sound.pcm_bits != 0 {
             return Err(fail(
@@ -135,7 +139,13 @@ pub(crate) fn check(hello: &ClientHello, plan: &Plan) -> Result<Negotiated, Fail
         }
         n.audio_codec = sound.codec;
         n.audio_channels = sound.channels;
-        n.audio_packet_ms = sound.packet_ms;
+        // For PCM the worker derives the packet size from the layout (and
+        // Hi-Res format when present). Negotiated carries only the Opus choice.
+        n.audio_packet_ms = if sound.codec == audio_ext::CODEC_PCM {
+            5
+        } else {
+            sound.packet_ms
+        };
         n.audio_quality = sound.high_quality;
         n.audio_pcm_rate_hz = sound.pcm_rate_hz;
         n.audio_pcm_bits = sound.pcm_bits;
@@ -221,6 +231,13 @@ pub(super) fn prepare(
 }
 
 pub(crate) fn apply(plan: &mut Plan, n: &Negotiated) {
+    if let Some(sound) = plan.sounds.first_mut()
+        && sound.codec == audio_ext::CODEC_PCM
+        && sound.pcm_rate_hz == 0
+        && let Some(ms) = audio_ext::pcm_packet_ms(sound.channels)
+    {
+        sound.packet_ms = ms;
+    }
     if let Some(p) = plan.pictures.first_mut() {
         p.width = n.width as u16;
         p.height = n.height as u16;

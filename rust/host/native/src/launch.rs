@@ -232,7 +232,11 @@ impl DeviceProtocol for Native<'_> {
             DeviceOutcome::Stream { result, .. } => {
                 result.and_then(|outcome| outcome).map_err(failed)
             }
-            DeviceOutcome::Unauthorized(message) => Err(fail(Reason::Forbidden, message)),
+            DeviceOutcome::Unauthorized(message) => {
+                let mut error = fail(Reason::Forbidden, message);
+                error.0 = 401;
+                Err(error)
+            }
             DeviceOutcome::Refused(failure) => Err(refused(failure)),
             DeviceOutcome::Action(action) => Err(match action {
                 Action::GameChanged => fail(
@@ -318,5 +322,54 @@ impl Native<'_> {
         media.register_native(&launch.id, active);
         negotiate::start(h, launch, media, n, "native_play", || {}).await?;
         Ok(answer)
+    }
+}
+
+#[test]
+fn native_stream_launch_failures_keep_the_shared_reasons_and_status() {
+    use butterpollo_session::multiclient::Refusal as Guest;
+    for (failure, status, reason) in [
+        (LaunchRefusal::Invalid("invalid"), 400, Reason::Invalid),
+        (LaunchRefusal::Unpaired, 401, Reason::Unpaired),
+        (
+            LaunchRefusal::Forbidden("forbidden"),
+            403,
+            Reason::Forbidden,
+        ),
+        (
+            LaunchRefusal::ApplicationNotFound,
+            404,
+            Reason::ApplicationNotFound,
+        ),
+        (LaunchRefusal::Conflict("conflict"), 409, Reason::Conflict),
+        (
+            LaunchRefusal::ConfirmReplacement,
+            410,
+            Reason::ConfirmReplacement,
+        ),
+        (
+            LaunchRefusal::Unavailable("unavailable"),
+            503,
+            Reason::Unavailable,
+        ),
+        (LaunchRefusal::NoEncoder, 503, Reason::NoEncoder),
+    ] {
+        let Failure(code, body) = failed(anyhow::Error::new(failure));
+        assert_eq!((code, body.reason), (status, reason));
+        assert_eq!(body.message, failure.message());
+    }
+    for guest in [
+        Guest::Full,
+        Guest::Denied,
+        Guest::Unanswered,
+        Guest::GameEnded,
+        Guest::Revoked,
+        Guest::Kicked,
+        Guest::InvitedJoinsOnly,
+        Guest::LeaveFirst,
+    ] {
+        let Failure(code, body) = refused(LaunchRefusal::Guest(guest));
+        assert_eq!((code, body.reason), (guest.status(), Reason::Guest));
+        assert_eq!(body.message, guest.message());
     }
 }

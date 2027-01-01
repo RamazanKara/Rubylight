@@ -420,6 +420,12 @@ impl Device {
             method::PAIR_START | method::PAIR_APPROVAL | method::PAIR_FINISH if !paired => {
                 pair(&self.service, &self.peer, request).await?
             }
+            method if paired && crate::launch::handles(method) && !self.viewer() => json_answer(
+                403,
+                json!({
+                    "reason":"forbidden", "message":"This device cannot view streams."
+                }),
+            ),
             method::LAUNCH | method::RESUME | method::END | method::PLAN | method::TEST => {
                 json_answer(501, json!({"error":"not_yet"}))
             }

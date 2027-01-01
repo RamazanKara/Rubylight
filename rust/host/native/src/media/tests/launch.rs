@@ -324,3 +324,37 @@ async fn native_stream_launch_plan_pause_return_and_takeover() {
     next.conn.close(stream::close::DONE);
     listener.shutdown().await;
 }
+
+#[test]
+fn native_stream_check_pcm_layout_and_opus_duration_before_launch() {
+    use crate::launch::plan;
+    use rubylight_protocol::audio_ext;
+    let mut request = launch(1);
+    let caps = hello();
+    for channels in [2, 6, 8, 12] {
+        let expected = audio_ext::pcm_packet_ms(channels).unwrap();
+        request.plan.sounds[0] = Sound {
+            channels,
+            codec: audio_ext::CODEC_PCM,
+            packet_ms: 5,
+            ..Default::default()
+        };
+        let settings = plan::check(&caps, &request.plan).ok().unwrap();
+        plan::apply(&mut request.plan, &settings);
+        assert_eq!(request.plan.sounds[0].packet_ms, expected);
+        assert!(plan::check(&caps, &request.plan).is_ok());
+    }
+    let sound = &mut request.plan.sounds[0];
+    sound.pcm_bits = 24;
+    sound.pcm_rate_hz = 96000;
+    assert!(plan::check(&caps, &request.plan).is_ok());
+    request.plan.sounds[0].pcm_rate_hz = 176400;
+    assert!(plan::check(&caps, &request.plan).is_err());
+    request.plan.sounds[0] = Sound {
+        codec: audio_ext::CODEC_OPUS,
+        channels: 2,
+        packet_ms: 1,
+        ..Default::default()
+    };
+    assert!(plan::check(&caps, &request.plan).is_err());
+}

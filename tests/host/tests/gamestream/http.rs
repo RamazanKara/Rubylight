@@ -8,7 +8,9 @@ use axum::{
 };
 use butterpollo_session::{session::Role, state::App};
 use butterpollo_stream::{
-    nvhttp::router, process::RunningApp, state::test_support::Fixture, stream::reconnect_harness,
+    nvhttp::{router, test_support::Fixture},
+    process::RunningApp,
+    stream::reconnect_harness,
     tls::ConnectionEnd,
 };
 use std::{fmt::Write, sync::Arc, time::Instant};
@@ -66,7 +68,7 @@ fn running(f: &Fixture, owner: &str, desktop: bool) {
 
 async fn send(f: &Fixture, tls: bool, path: &str, post: Option<&[u8]>) -> Response {
     let end = ConnectionEnd::default();
-    let reply = router(f.host.clone(), tls)
+    let reply = router(f.gamestream.clone(), tls)
         .layer(Extension(f.connection(tls)))
         .layer(Extension(end.clone()))
         .oneshot(
@@ -227,10 +229,15 @@ async fn gamestream_discovery() {
         for (scheme, tls) in [("http", false), ("https", true)] {
             let c = f.connection(tls);
             // The paired view uses a fixed synthetic route, never the build PC's adapter.
-            f.host.serverinfo_cache.lock().unwrap().entries.insert(
-                Some((c.local.ip(), "127.0.0.1:0".parse().unwrap())),
-                (Instant::now(), ("02:00:00:00:00:01".into(), 1000, false)),
-            );
+            f.gamestream
+                .serverinfo_cache
+                .lock()
+                .unwrap()
+                .entries
+                .insert(
+                    Some((c.local.ip(), "127.0.0.1:0".parse().unwrap())),
+                    (Instant::now(), ("02:00:00:00:00:01".into(), 1000, false)),
+                );
             let body = record(
                 &format!("serverinfo/{scheme}-{state}"),
                 send(&f, tls, "/serverinfo", None).await,

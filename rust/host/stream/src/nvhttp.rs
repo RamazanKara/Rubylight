@@ -31,7 +31,7 @@ use std::{
     time::{Duration, Instant},
 };
 #[cfg(any(test, feature = "test-support"))]
-pub use test_support::clipboard;
+pub use test_support::{clipboard, router, router_with};
 
 mod clipboard_route;
 pub(crate) mod launch;
@@ -44,6 +44,7 @@ mod probe;
 mod quit;
 mod serverinfo;
 mod slow_list;
+mod state;
 
 use crate::{
     device_access::{
@@ -82,6 +83,7 @@ pub use serverinfo::serverinfo_response;
 #[cfg(test)]
 pub(crate) use serverinfo::tests::serverinfo_xml;
 use serverinfo::*;
+pub use state::GamestreamState;
 
 pub type Args = HashMap<String, String>;
 /// `1` in `/serverinfo` when `currentgame`, and in a launch reply when the stream, is the PC's
@@ -139,21 +141,14 @@ pub fn xml(code: u16, fields: &[(&str, String)], error: Option<String>) -> Respo
     )
         .into_response()
 }
-pub fn router(h: Shared, https: bool) -> Router {
-    router_with(h, https, None)
+/// The plain HTTP port, where a device that isn't paired yet finds and pairs with the PC.
+pub fn http_router(state: GamestreamState) -> Router {
+    let host = state.host.clone();
+    crate::paired_https::served(host, routes().with_state(state))
 }
 
-pub fn router_with(h: Shared, https: bool, extra: Option<Router<Shared>>) -> Router {
-    if https {
-        let more = extra.unwrap_or_default().merge(https_routes());
-        crate::paired_https::router(h, more)
-    } else {
-        crate::paired_https::served(h, routes())
-    }
-}
-
-/// What the plain HTTP port answers: a device that isn't paired yet finds and pairs with the PC.
-fn routes() -> Router<Shared> {
+/// What both ports answer.
+fn routes() -> Router<GamestreamState> {
     Router::new()
         .route("/serverinfo", get(serverinfo))
         .route("/pair", get(pair).post(pair))
@@ -163,7 +158,7 @@ fn routes() -> Router<Shared> {
 }
 
 /// Moonlight's part of the HTTPS port, to merge into [`crate::paired_https::router`].
-pub fn https_routes() -> Router<Shared> {
+pub fn https_routes(state: GamestreamState) -> Router<Shared> {
     routes()
         .route("/applist", get(applist))
         .route("/launch", get(launch))
@@ -192,6 +187,7 @@ pub fn https_routes() -> Router<Shared> {
             "/power-actions/v1/sleep",
             axum::routing::any(crate::power_action::sleep),
         )
+        .with_state(state)
 }
 
 fn supports_hdr(codecs: u32) -> bool {

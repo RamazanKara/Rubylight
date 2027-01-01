@@ -2,10 +2,14 @@
 use crate::service_tasks;
 use anyhow::{Context, Result};
 use butterpollo_stream::{
-    display_session::displays_settling, dsu, game_files, game_settings, host_warnings,
-    internet_play, invites, library, logging, mcp_bridge, multiclient, network, nvhttp,
+    display_session::displays_settling,
+    dsu, game_files, game_settings, host_warnings, internet_play, invites, library, logging,
+    mcp_bridge, multiclient, network,
+    nvhttp::{self, GamestreamState},
     nvidia_component, paired_https, radeon_session, remote_display, rtsp_server, runtime,
-    session_end, state, steamgriddb, stream, tls, webrtc_bridge::WebRtcWebService, win_bridge,
+    session_end, state, steamgriddb, stream, tls,
+    webrtc_bridge::WebRtcWebService,
+    win_bridge,
 };
 use butterpollo_web::{native_api, web};
 use butterpollo_webrtc::WebRtcRuntime;
@@ -755,6 +759,7 @@ async fn run_logged(
     let webrtc_service: Arc<dyn WebRtcWebService> =
         Arc::new(WebRtcRuntime::install(&h, Some(media.clone())));
     let mut tasks = tokio::task::JoinSet::new();
+    let gamestream = GamestreamState::new(h.clone());
     for (port, https, web) in [
         (ports.http, false, false),
         (ports.https, true, false),
@@ -765,10 +770,10 @@ async fn run_logged(
         } else if https {
             paired_https::router(
                 h.clone(),
-                native_api::router().merge(nvhttp::https_routes()),
+                native_api::router().merge(nvhttp::https_routes(gamestream.clone())),
             )
         } else {
-            nvhttp::router(h.clone(), false)
+            nvhttp::http_router(gamestream.clone())
         };
         let acceptor = if web {
             Some(tls::console_acceptor(&h.console)?)

@@ -22,9 +22,9 @@ use butterpollo_stream::launch::{
     validate_launch_client,
 };
 use butterpollo_stream::nvhttp::pairing::do_pair;
-use butterpollo_stream::nvhttp::test_support::SESSION_ERROR;
+use butterpollo_stream::nvhttp::test_support::{Fixture, SESSION_ERROR};
 use butterpollo_stream::nvhttp::*;
-use butterpollo_stream::state::{OneTimePin, PendingPin, test_support::Fixture};
+use butterpollo_stream::state::{OneTimePin, PendingPin};
 use butterpollo_stream::tls::Connection;
 use serde_json::json;
 use std::sync::atomic::Ordering;
@@ -50,7 +50,7 @@ fn field(root: &xmltree::Element, name: &str) -> String {
         .into_owned()
 }
 async fn request(f: &Fixture, https: bool, method: &str, path: &str) -> Response {
-    router(f.host.clone(), https)
+    router(f.gamestream.clone(), https)
         .layer(Extension(f.connection(https)))
         .oneshot(
             Request::builder()
@@ -106,14 +106,29 @@ pub(super) async fn finish_pairing(
         ])
     };
     let challenge = crypto::ecb(&aes, &[0x34; 16], true)?;
-    let response = do_pair(f.host.clone(), &step("clientchallenge", challenge), peer).await?;
+    let response = do_pair(
+        f.gamestream.clone(),
+        &step("clientchallenge", challenge),
+        peer,
+    )
+    .await?;
     let response = crypto::ecb(&aes, &hex::decode(&response[1].1)?, false)?;
     let secret = [0x56; 16];
     let proof = crypto::hash(&[&response[32..], &client.signature, &secret].concat());
     let proof = crypto::ecb(&aes, &proof, true)?;
-    do_pair(f.host.clone(), &step("serverchallengeresp", proof), peer).await?;
+    do_pair(
+        f.gamestream.clone(),
+        &step("serverchallengeresp", proof),
+        peer,
+    )
+    .await?;
     let secret = [&secret[..], &client.sign(&secret)].concat();
-    do_pair(f.host.clone(), &step("clientpairingsecret", secret), peer).await?;
+    do_pair(
+        f.gamestream.clone(),
+        &step("clientpairingsecret", secret),
+        peer,
+    )
+    .await?;
     Ok(())
 }
 

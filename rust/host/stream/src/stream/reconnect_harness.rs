@@ -259,15 +259,16 @@ impl Harness {
         }
         let media = Media::new(h.clone(), address(ports.video).ip())?;
         let acceptor = crate::tls::acceptor(&h.identity, true)?;
+        let gamestream = crate::nvhttp::GamestreamState::new(h.clone());
         let listeners = vec![
             tokio::spawn(crate::tls::serve(
                 address(ports.http),
-                crate::nvhttp::router(h.clone(), false),
+                crate::nvhttp::http_router(gamestream.clone()),
                 None,
             )),
             tokio::spawn(crate::tls::serve(
                 address(ports.https),
-                crate::nvhttp::router_with(h.clone(), true, extra_https),
+                crate::nvhttp::router_with(gamestream, true, extra_https),
                 Some(acceptor),
             )),
             tokio::spawn(crate::rtsp_server::serve(

@@ -29,12 +29,12 @@ pub(super) fn pairing_initiation_allowed(
 }
 
 pub(super) async fn pair(
-    State(h): State<Shared>,
+    State(state): State<GamestreamState>,
     Extension(connection): Extension<Connection>,
     Query(args): Query<Args>,
 ) -> Response {
     if args.get("phrase").is_some_and(|s| s == "pairchallenge") {
-        let paired = authenticated(&h, &connection, 0).is_ok();
+        let paired = authenticated(&state.host, &connection, 0).is_ok();
         return xml(
             200,
             &[("paired", if paired { "1" } else { "0" }.into())],
@@ -42,7 +42,7 @@ pub(super) async fn pair(
         );
     }
     let proven = connection.certificate.as_deref().filter(|_| connection.tls);
-    match do_pair_peer(h, &args, connection.peer, connection.local, proven).await {
+    match do_pair_peer(state, &args, connection.peer, connection.local, proven).await {
         Ok(fields) => xml(
             200,
             &fields
@@ -61,7 +61,7 @@ pub(super) async fn pair(
 }
 #[cfg(any(test, feature = "test-support"))]
 pub async fn do_pair(
-    h: Shared,
+    state: GamestreamState,
     args: &Args,
     peer: std::net::IpAddr,
 ) -> Result<Vec<(String, String)>> {
@@ -70,12 +70,14 @@ pub async fn do_pair(
     // the CGNAT-neighbour check is judged at the HTTP route, which passes the
     // real `connection.local`.
     let peer_addr = std::net::SocketAddr::new(peer, 0);
-    do_pair_peer(h, args, peer_addr, peer_addr, None).await
+    do_pair_peer(state, args, peer_addr, peer_addr, None).await
 }
 
 /// `proven` is the certificate whose key the peer holds, known over TLS only.
 async fn do_pair_peer(
-    h: Shared,
+    GamestreamState {
+        host: h, pairings, ..
+    }: GamestreamState,
     args: &Args,
     peer_addr: std::net::SocketAddr,
     local_addr: std::net::SocketAddr,
@@ -141,7 +143,7 @@ async fn do_pair_peer(
             .unwrap()
             .get(&id)
             .map(|p| (p.certificate.clone(), p.waiting()));
-        let handshaking = h.pairings.lock().unwrap().sessions.get(&id).map(|p| {
+        let handshaking = pairings.lock().unwrap().sessions.get(&id).map(|p| {
             (
                 p.certificate.clone(),
                 p.created.elapsed() < Duration::from_secs(30),
@@ -160,9 +162,9 @@ async fn do_pair_peer(
         // pairing, as in the previous host. Moonlight abandons a pairing after
         // a wrong PIN without telling the host, and its apps share one unique
         // ID, so the stale session refused every later attempt until restart.
-        h.pairings.lock().unwrap().sessions.remove(&id);
+        pairings.lock().unwrap().sessions.remove(&id);
         crate::pairing_approvals::failed(&h, &id);
-        if h.pairings
+        if pairings
             .lock()
             .unwrap()
             .sessions
@@ -183,7 +185,7 @@ async fn do_pair_peer(
                 tracing::info!(client=%name, invite, %peer, "Pairing from an invite");
                 let mut pair = Pairing::for_invite(id, name, certificate, &salt, &pin, invite)?;
                 pair.peer = Some(peer);
-                h.pairings.lock().unwrap().insert(pair)?;
+                pairings.lock().unwrap().insert(pair)?;
                 return Ok(vec![
                     ("paired".into(), "1".into()),
                     (
@@ -220,7 +222,7 @@ async fn do_pair_peer(
             pair.peer = Some(peer);
             pair.permission = permission;
             pair.offer = offer;
-            h.pairings.lock().unwrap().insert(pair)?;
+            pairings.lock().unwrap().insert(pair)?;
             return Ok(vec![
                 ("paired".into(), "1".into()),
                 (
@@ -246,7 +248,7 @@ async fn do_pair_peer(
         pair.peer = Some(peer);
         pair.permission = permission;
         pair.approver = approver;
-        h.pairings.lock().unwrap().insert(pair)?;
+        pairings.lock().unwrap().insert(pair)?;
         return Ok(vec![
             ("paired".into(), "1".into()),
             (
@@ -285,7 +287,7 @@ async fn do_pair_peer(
         bail!("unknown pairing phase")
     };
     let result = tokio::task::spawn_blocking(move || -> Result<Vec<(String, String)>> {
-        let mut pairings = h.pairings.lock().unwrap();
+        let mut pairings = pairings.lock().unwrap();
         pairings.expire();
         let p = pairings
             .sessions
@@ -461,7 +463,7 @@ mod notice_tests {
         .into();
         let peer: std::net::SocketAddr = "192.168.1.20:5000".parse().unwrap();
         let ask = |args: Args, proven: Option<Vec<u8>>| {
-            let h = f.host.clone();
+            let h = GamestreamState::new(f.host.clone());
             async move {
                 // An answer, not a wait for the PIN.
                 tokio::time::timeout(
@@ -506,7 +508,7 @@ mod notice_tests {
         let peers = ["127.78.4.5:5000", "127.78.4.6:5000"]
             .map(|peer| peer.parse::<std::net::SocketAddr>().unwrap());
         let ask = |peer: std::net::SocketAddr| {
-            let h = f.host.clone();
+            let h = GamestreamState::new(f.host.clone());
             let device = crypto::Identity::generate().unwrap();
             let args: Args = [
                 ("uniqueid", "0123456789ABCDEF".to_owned()),

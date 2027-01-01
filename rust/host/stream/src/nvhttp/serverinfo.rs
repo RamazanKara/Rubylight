@@ -18,10 +18,11 @@ impl ServerInfoCache {
 }
 
 pub(super) async fn serverinfo(
-    State(h): State<Shared>,
+    State(state): State<GamestreamState>,
     Extension(connection): Extension<Connection>,
     headers: axum::http::HeaderMap,
 ) -> Response {
+    let h = state.host.clone();
     h.request_codec_probe();
     let deadline = Instant::now() + STARTUP_CODEC_WAIT;
     h.wait_for_startup_codecs(STARTUP_CODEC_WAIT).await;
@@ -50,7 +51,7 @@ pub(super) async fn serverinfo(
     let mut peer = connection.peer;
     peer.set_port(0);
     let route = paired.then_some((connection.local.ip(), peer));
-    let cached = h
+    let cached = state
         .serverinfo_cache
         .lock()
         .unwrap()
@@ -58,9 +59,8 @@ pub(super) async fn serverinfo(
     let (mac, pyrowave_link, driver_ready) = match cached {
         Some(facts) => facts,
         None => {
-            let h = h.clone();
             tokio::task::spawn_blocking(move || {
-                if let Some(facts) = h
+                if let Some(facts) = state
                     .serverinfo_cache
                     .lock()
                     .unwrap()
@@ -80,7 +80,8 @@ pub(super) async fn serverinfo(
                     },
                 );
                 let facts = (mac, link, virtual_display_available());
-                h.serverinfo_cache
+                state
+                    .serverinfo_cache
                     .lock()
                     .unwrap()
                     .entries
@@ -584,7 +585,7 @@ pub(crate) mod tests {
         f.client(u32::MAX);
         for (tls, asked) in [(false, false), (true, true)] {
             super::serverinfo(
-                State(f.host.clone()),
+                State(f.host.clone().into()),
                 Extension(f.connection(tls)),
                 axum::http::HeaderMap::new(),
             )

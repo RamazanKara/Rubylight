@@ -34,7 +34,7 @@ async fn redeem(f: &Fixture, link: &str, name: &str) -> (crypto::Identity, Resul
     };
     let peer = "127.0.0.1".parse().unwrap();
     let request = device_request(&identity, name, Some((&pin, "invite")));
-    if let Err(error) = do_pair(f.host.clone(), &request, peer).await {
+    if let Err(error) = do_pair(f.gamestream.clone(), &request, peer).await {
         return (identity, Err(error));
     }
     let result = finish_pairing(f, &identity, name, &pin).await;
@@ -288,7 +288,7 @@ async fn an_older_nightjar_opens_an_invite_from_outside_and_no_other_pin_does() 
     let outside = "203.0.113.7".parse().unwrap();
     let ask = |pin: &str| {
         let request = device_request(&test_client_identity(), "Friend", Some((pin, "invite")));
-        let host = f.host.clone();
+        let host = f.gamestream.clone();
         async move { do_pair(host, &request, outside).await }
     };
     let refused = ask("1234").await.unwrap_err().to_string();
@@ -297,7 +297,9 @@ async fn an_older_nightjar_opens_an_invite_from_outside_and_no_other_pin_does() 
     assert!(answer.iter().any(|(k, _)| k == "plaincert"), "{answer:?}");
     // Without an invite the PC still pairs new devices on its own network only.
     let plain = device_request(&test_other_identity(), "Stranger", None);
-    let refused = do_pair(f.host.clone(), &plain, outside).await.unwrap_err();
+    let refused = do_pair(f.gamestream.clone(), &plain, outside)
+        .await
+        .unwrap_err();
     assert!(refused.to_string().contains("only on its own network"));
     assert!(butterpollo_stream::invites::revoke(&f.host, created.id));
     assert!(ask(&pin).await.is_err(), "a link that was taken back");
@@ -591,7 +593,7 @@ async fn a_device_paired_on_its_own_keeps_its_rights_when_it_opens_an_invite() {
         .unwrap();
     let peer = "127.0.0.1".parse().unwrap();
     do_pair(
-        f.host.clone(),
+        f.gamestream.clone(),
         &device_request(&identity, "Own", Some((&pin, "invite"))),
         peer,
     )

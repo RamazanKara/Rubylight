@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result};
 use butterpollo_config::config::Config;
-use butterpollo_crypto::{crypto::Identity, pairing::Pairings};
+use butterpollo_crypto::crypto::Identity;
 use butterpollo_session::{
     session::Warnings,
     state::{App, Credentials, PairedState, ProfileFiles},
@@ -126,7 +126,6 @@ pub struct Host {
     pub sessions: Mutex<Sessions>,
     pub controller_sessions: crate::controller_sessions::Pool,
     pub hardware_metrics: Mutex<Option<std::sync::mpsc::SyncSender<crate::telemetry::Request>>>,
-    pub pairings: Mutex<Pairings>,
     /// Active cert-bound SPAKE2 pairing ceremonies (`/access/v1/pake/*`).
     pub pake_sessions: Mutex<crate::pairing::pake::PakeStore>,
     /// Pairing requests waiting for a PIN in the console. A request with an
@@ -289,7 +288,6 @@ pub struct Host {
     pub(crate) monitors_ending: crate::remote_display::Ending,
     pub updates: Mutex<Value>,
     pub metadata: Mutex<Option<(Instant, Value)>>,
-    pub serverinfo_cache: Mutex<crate::nvhttp::ServerInfoCache>,
     /// The `User-Agent` of each paired device's latest `/serverinfo`, by
     /// device UUID, for the console's client warnings. Not saved.
     pub client_agents: Mutex<BTreeMap<String, String>>,

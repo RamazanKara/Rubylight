@@ -15,9 +15,9 @@ use butterpollo_stream::{
     device_access::{VIEW, authenticated},
     display_session::test_support::retained_display,
     library,
-    nvhttp::{self, serverinfo_response},
+    nvhttp::{self, serverinfo_response, test_support::Fixture},
     session_actions::Failure,
-    state::{Session, Shared, test_support::Fixture},
+    state::{Session, Shared},
     tls::Connection,
 };
 use butterpollo_web::native_api::{self, ApiFailure};
@@ -119,7 +119,7 @@ async fn send(
     if let Some(content_type) = content_type {
         request = request.header(header::CONTENT_TYPE, content_type);
     }
-    let response = nvhttp::router_with(f.host.clone(), https, https.then(native_api::router))
+    let response = nvhttp::router_with(f.gamestream.clone(), https, https.then(native_api::router))
         .layer(Extension(connection.clone()))
         .layer(Extension(butterpollo_stream::tls::ConnectionEnd::default()))
         .oneshot(request.body(Body::from(body.into())).unwrap())

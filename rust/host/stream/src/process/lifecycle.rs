@@ -557,7 +557,7 @@ impl RunningApp {
 
 /// Whether Steam runs. No test may command the one of the PC it runs on.
 pub(crate) fn steam_runs() -> bool {
-    !cfg!(test) && butterpollo_win_io::steam::is_running()
+    !cfg!(any(test, feature = "test-support")) && butterpollo_win_io::steam::is_running()
 }
 
 impl Drop for RunningApp {

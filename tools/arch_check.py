@@ -56,10 +56,13 @@ CFG_UNIX_SCOPE = (
 MOONLIGHT_CRATE = 'butterpollo-gamestream'
 MOONLIGHT_CRATE_DIR = 'rust/host/gamestream'
 MOONLIGHT_CRATE_USERS = frozenset({'rust/host/Cargo.toml', 'tests/host/Cargo.toml', 'tests/interop/Cargo.toml'})
+# The host binary's package uses it, so nobody may reach it through that one's library either.
+HOST_PACKAGE = 'butterpollo'
+HOST_PACKAGE_DIR = 'rust/host'
 MOONLIGHT_FREE_SCOPE = ('rust/host/stream/', 'rust/host/web/', 'rust/host/webrtc/', 'rust/core/')
 MOONLIGHT_WORD = re.compile(r'\b(?:nvhttp|rtsp_server|butterpollo_gamestream)\b')
 MOONLIGHT_FILE = re.compile(
-    r'(?:\bpath\s*=|\binclude(?:_str|_bytes)?!\s*\()\s*r?"[^"\n]*(?:\bgamestream/src/|\bnvhttp\b|\brtsp_server\b)')
+    r'(?:\bpath\s*=|\binclude(?:_str|_bytes)?!\s*\()[^;\]]*?"[^"\n]*(?:\bgamestream/src/|\bnvhttp\b|\brtsp_server\b)')
 
 TYPE_RE = re.compile(
     r'^[ \t]*(?:@\w+(?:\([^)]*\))?[ \t]+)*'
@@ -985,24 +988,27 @@ def _cargo_dependencies(manifest):
 def find_moonlight_crate_uses(root, sources):
     """Violations of the rule that nothing shared depends on Moonlight's front end."""
     violations = []
-    crate_dir = (root / MOONLIGHT_CRATE_DIR).resolve()
+    closed = [(MOONLIGHT_CRATE, MOONLIGHT_CRATE_DIR), (HOST_PACKAGE, HOST_PACKAGE_DIR)]
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_WALK_DIRS)
+        # A tool's crate may live in a folder called `build`.
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_WALK_DIRS - {'build'})
         if 'Cargo.toml' not in filenames:
             continue
         path = pathlib.Path(dirpath, 'Cargo.toml')
         rel = path.relative_to(root).as_posix()
-        if rel in MOONLIGHT_CRATE_USERS:
-            continue
         text = path.read_text(encoding='utf-8')
         for name, spec in _cargo_dependencies(tomllib.loads(text)):
             spec = spec if isinstance(spec, dict) else {}
-            by_path = 'path' in spec and (path.parent / spec['path']).resolve() == crate_dir
-            if by_path or MOONLIGHT_CRATE in (name, spec.get('package')):
+            for crate, folder in closed:
+                by_path = 'path' in spec and (path.parent / spec['path']).resolve() == (root / folder).resolve()
+                if not by_path and crate not in (name, spec.get('package')):
+                    continue
+                if crate == MOONLIGHT_CRATE and rel in MOONLIGHT_CRATE_USERS:
+                    continue
                 line = next((n for n, row in enumerate(text.splitlines(), 1) if name in row), 1)
                 violations.append((
                     rel, line, 'moonlight-crate',
-                    f'only the host binary and the test crates may depend on {MOONLIGHT_CRATE}',
+                    f'only the host binary and the test crates may depend on {MOONLIGHT_CRATE}, and nothing on {HOST_PACKAGE}',
                 ))
     for rel in sources:
         if not (rel.startswith(MOONLIGHT_FREE_SCOPE) and rel.endswith('.rs')):

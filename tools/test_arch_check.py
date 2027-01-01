@@ -644,6 +644,10 @@ class MoonlightCrateTests(unittest.TestCase):
             ('rust/core/session/Cargo.toml', '[dependencies]\nmoon = { package = "butterpollo-gamestream", version = "1" }\n', 2),
             ('rust/host/webrtc/Cargo.toml', '[dependencies]\na = "1"\nmoon = { path = "../gamestream" }\n', 3),
             ('Cargo.toml', '[workspace.dependencies]\nbutterpollo-gamestream = { path = "x" }\n', 2),
+            ('tools/build/Cargo.toml', plain, 2),
+            # Through the host binary's library.
+            ('tests/host/Cargo.toml', '[dependencies]\nall = { package = "butterpollo", path = "../../rust/host" }\n', 2),
+            ('rust/host/web/Cargo.toml', '[build-dependencies]\nall = { path = ".." }\n', 2),
         ):
             with self.subTest(manifest=manifest):
                 self.assertEqual(self.found({manifest: text}), [(manifest, line)])
@@ -664,7 +668,10 @@ class MoonlightCrateTests(unittest.TestCase):
                     '#[path = "../../gamestream/src/state.rs"]\n'
                     'mod state;\n'
                     'const SOURCE: &str = include_str!("nvhttp/launch.rs");\n'
-                )}), [(rel, 2), (rel, 5), (rel, 7), (rel, 9), (rel, 11)])
+                    '#[path = r#"../../gamestream/src/quit.rs"#]\n'
+                    'mod quit;\n'
+                    'const A: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../gamestream/src/a.rs"));\n'
+                )}), [(rel, 2), (rel, 5), (rel, 7), (rel, 9), (rel, 11), (rel, 12), (rel, 14)])
         header = '//! Moonlight.\nuse crate::nvhttp;\n'
         self.assertEqual(self.found({
             'rust/host/gamestream/src/a.rs': header,

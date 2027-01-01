@@ -29,6 +29,25 @@ fn directives(level: &str) -> &str {
     }
 }
 
+/// `filter` with Moonlight's HTTP and RTSP modules also under the crate they live in now, so that
+/// one written for `butterpollo_stream`, where they were up to 8.3, keeps its meaning.
+fn with_moved_modules(filter: &str) -> String {
+    let mut all = filter.to_owned();
+    if !filter.contains("butterpollo_gamestream") {
+        for directive in filter.split(',').map(str::trim) {
+            if let Some(rest) = directive.strip_prefix("butterpollo_stream")
+                && (rest.is_empty()
+                    || ["=", "::nvhttp", "::rtsp_server"]
+                        .iter()
+                        .any(|at| rest.starts_with(at)))
+            {
+                all = format!("{all},butterpollo_gamestream{rest}");
+            }
+        }
+    }
+    all
+}
+
 /// The filter layer for the subscriber, from RUST_LOG, an optional CLI override, or the saved level.
 pub fn layer(level: &str) -> reload::Layer<EnvFilter, Registry> {
     layer_with_override(level, None)
@@ -39,11 +58,13 @@ pub fn layer_with_override(
     level: &str,
     rust_log: Option<&str>,
 ) -> reload::Layer<EnvFilter, Registry> {
-    let environment = EnvFilter::try_from_default_env().ok().or_else(|| {
+    let variable = std::env::var(EnvFilter::DEFAULT_ENV).ok();
+    let variable = variable.and_then(|s| EnvFilter::try_new(with_moved_modules(&s)).ok());
+    let environment = variable.or_else(|| {
         rust_log
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .and_then(|s| match EnvFilter::try_new(s) {
+            .and_then(|s| match EnvFilter::try_new(with_moved_modules(s)) {
                 Ok(filter) => Some(filter),
                 Err(error) => {
                     eprintln!("ignoring invalid --rust-log filter {s:?}: {error}");
@@ -232,6 +253,27 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for DevLogRingLayer {
 #[cfg(test)]
 mod tests {
     use tracing_subscriber::layer::SubscriberExt;
+
+    #[test]
+    fn a_filter_from_before_the_moonlight_crate_keeps_its_meaning() {
+        let moved = super::with_moved_modules;
+        assert_eq!(
+            moved("info,butterpollo_stream::nvhttp::pairing=off"),
+            "info,butterpollo_stream::nvhttp::pairing=off,butterpollo_gamestream::nvhttp::pairing=off"
+        );
+        assert_eq!(
+            moved("warn, butterpollo_stream=debug"),
+            "warn, butterpollo_stream=debug,butterpollo_gamestream=debug"
+        );
+        for same in [
+            "info",
+            "info,pacing=trace",
+            "butterpollo_stream::stream=debug",
+            "butterpollo_stream=debug,butterpollo_gamestream=off",
+        ] {
+            assert_eq!(moved(same), same);
+        }
+    }
 
     #[test]
     fn debug_stays_on_the_hosts_own_crates() {

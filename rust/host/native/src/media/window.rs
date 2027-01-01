@@ -93,7 +93,9 @@ impl Controller for Play {
         limited: bool,
         rtt: &RttEstimator,
     ) {
-        self.window.files.ack(bytes, rtt.get());
+        self.window
+            .files
+            .ack(bytes, now.saturating_duration_since(sent));
         self.window.received(now);
         self.quic.on_ack(now, sent, bytes, limited, rtt);
     }

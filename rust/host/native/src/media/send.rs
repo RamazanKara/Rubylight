@@ -172,7 +172,6 @@ impl Output {
                 paths: Default::default(),
                 settings: None,
                 reports: Reports::default(),
-
                 stopped: false,
                 window: None,
                 playing: false,

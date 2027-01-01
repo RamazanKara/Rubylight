@@ -30,13 +30,16 @@ pub struct Delivery {
     bytes: AtomicU64,
     rtt: AtomicU64,
     cap: AtomicU64,
+    generation: AtomicU64,
     rate: Mutex<Option<Rate>>,
 }
 impl Delivery {
     pub fn ack(&self, bytes: u64, rtt: Duration) {
         self.bytes.fetch_add(bytes, Relaxed);
-        self.rtt
-            .store((rtt.as_micros() as u64).clamp(1, 2_000_000), Relaxed);
+        // The smoothed RTT in QUIC can still describe the previous
+        // network. Keep the quickest new delivery in this sample.
+        let us = (rtt.as_micros() as u64).clamp(1, 2_000_000);
+        self.rtt.fetch_max(2_000_001 - us, Relaxed);
     }
     pub fn window(&self, cubic: u64) -> u64 {
         match self.cap.load(Relaxed) {
@@ -45,6 +48,7 @@ impl Delivery {
         }
     }
     pub fn reset(&self) {
+        self.generation.fetch_add(1, Relaxed);
         self.bytes.store(0, Relaxed);
         self.rtt.store(0, Relaxed);
         self.cap.store(0, Relaxed);
@@ -63,23 +67,40 @@ impl Delivery {
         }
         let now = Instant::now();
         let all = self.bytes.load(Relaxed);
-        let rtt = self.rtt.load(Relaxed);
+        let generation = self.generation.load(Relaxed);
         let rate = state.get_or_insert_with(|| Rate::start(now, all));
-        if all < rate.last || now.saturating_duration_since(rate.active) > Duration::from_secs(1) {
+        if generation != rate.generation
+            || all < rate.last
+            || now.saturating_duration_since(rate.active) > Duration::from_secs(1)
+        {
             *rate = Rate::start(now, all);
+            rate.generation = generation;
         }
         rate.active = now;
         if rate.due > now {
             return Err(rate.due - now);
         }
+        let rtt = match self.rtt.swap(0, Relaxed) {
+            0 => 0,
+            encoded => 2_000_001 - encoded,
+        };
         let base = rate.update(now, all, rtt, pressure);
         // Keep at most 16 ms of the admitted rate in the actual receive
         // buffer. Unknown buffer sizes use the conservative 256 KiB value.
         let buffer = u64::from(if kib == 0 { 256 } else { kib }) * 1024;
         let bps = rate.bps.min(buffer * 500);
         let window = bps * (base + 2 * TARGET_US) / 8_000_000;
-        self.cap
-            .store(window.clamp(3 * MTU, buffer.max(3 * MTU)), Relaxed);
+        // Until an ACK has crossed this path, use Cubic's starting
+        // window. A guessed LAN window could throttle a long path for
+        // a whole credit when all of the bytes are already in flight.
+        self.cap.store(
+            if base == 0 {
+                0
+            } else {
+                window.clamp(3 * MTU, buffer.max(3 * MTU))
+            },
+            Relaxed,
+        );
         // Limit a turn to about half a millisecond. Carry a small amount
         // of late wake-up time forward without building a catch-up burst.
         let bytes = (limit as u64).min((bps / 16_000).max(MTU));
@@ -98,6 +119,8 @@ struct Rate {
     active: Instant,
     bins: [(u64, u64); 10],
     busy: bool,
+    generation: u64,
+    fastest: u64,
 }
 impl Rate {
     fn start(now: Instant, all: u64) -> Self {
@@ -110,11 +133,14 @@ impl Rate {
             active: now,
             bins: [(0, 0); 10],
             busy: false,
+            generation: 0,
+            fastest: u64::MAX,
         }
     }
     fn update(&mut self, now: Instant, all: u64, rtt: u64, pressure: Pressure) -> u64 {
         let second = now.duration_since(self.start).as_secs();
         if rtt != 0 {
+            self.fastest = self.fastest.min(rtt);
             let bin = &mut self.bins[(second % 10) as usize];
             if bin.0 != second || bin.1 == 0 || bin.1 > rtt {
                 *bin = (second, rtt);
@@ -126,8 +152,8 @@ impl Rate {
             .filter(|&&(t, d)| d != 0 && second - t < 10)
             .map(|p| p.1)
             .min()
-            .unwrap_or(1_000);
-        let delay = rtt.saturating_sub(base);
+            .unwrap_or(0);
+        let delay = self.fastest.saturating_sub(base);
         let elapsed = (now - self.sampled).as_micros() as u64;
         // A report of trouble cuts the rate on the next turn. No report
         // is required to send, including on paused and microphone streams.
@@ -136,7 +162,8 @@ impl Rate {
             self.bps = (self.bps / 2).min(FIRST).max(64_000);
         }
         self.busy = busy;
-        if elapsed >= 40_000.max(base * 2) {
+        if elapsed >= 40_000.max(base * 2) && self.fastest != u64::MAX {
+            self.fastest = u64::MAX;
             let delivered = all.saturating_sub(self.last).saturating_mul(8_000_000) / elapsed;
             self.last = all;
             self.sampled = now;

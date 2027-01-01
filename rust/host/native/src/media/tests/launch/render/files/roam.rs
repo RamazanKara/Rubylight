@@ -394,40 +394,58 @@ async fn native_stream_roam_while_uploading() {
     run.stop().await;
 }
 
-/// Start with MTU 1500 on loopback. Shape traffic to and from .2 in a
-/// private namespace (20 Mbit/s each way, 30 ms each way, MTU 1280).
-/// Count bytes at the PC, independent of flow-control credit and buffering.
+/// A bidirectional 20 Mbit/s path with a 60 ms round trip and MTU 1280.
+/// Exercise both a cold start and an in-progress transfer with queued data.
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
-#[ignore = "isolated shaped loopback, run alone after joining the upload credit window"]
+#[ignore = "isolated shaped loopback with two addresses, run alone"]
 async fn native_stream_roam_with_upload() {
     assert_eq!(std::env::var("RUBYLIGHT_LINE_MBPS").as_deref(), Ok("20"));
-    const SIZE: u64 = 500_000_000;
-    for upload in [false, true] {
+    let mut passed = true;
+    for (mode, moving) in [
+        ("idle", true),
+        ("upload", true),
+        ("download", true),
+        ("upload", false),
+        ("download", false),
+    ] {
         let fixture = Fixture::new();
-        let run = start(&fixture, SIZE, Output::default()).await;
+        let size = if moving { 500_000_000 } else { 12_000_000 };
+        let run = start(&fixture, size, Output::default()).await;
         let old = run.started.playback.play.answer().attachment;
-        let read = || run.uploaded.load(Ordering::Acquire);
         let media = run.host.service.pipeline.clone().unwrap();
         let mut poll = media.recorded_input(&fixture.host);
         let (driver, send) = run.keyboard();
-        let worker = upload.then(|| run.upload(SIZE));
-        // Leave at least 8 seconds of data for the slow leg. Finish the
-        // actual upload, including its response, before tearing down Play.
-        if upload {
-            let mut at = Instant::now();
-            until("fast upload", Duration::from_secs(120), || {
-                if at.elapsed() >= Duration::from_secs(5) {
-                    eprintln!("fast leg bytes={}", read());
-                    at = Instant::now();
-                }
-                // In the fixture this is the control worker, including
-                // acknowledgement of the input driver's initial focus.
+        if !moving {
+            run.signal(2);
+            run.moving(false).await;
+        }
+        let bytes = Arc::new(AtomicUsize::new(0));
+        let worker = match mode {
+            "upload" => Some(run.upload(size)),
+            "download" => {
+                let mut sink = Count(bytes.clone());
+                let pc = run.client.clone();
+                Some(tokio::task::spawn_blocking(move || {
+                    assert_eq!(
+                        pc.download_file(
+                            "x",
+                            size,
+                            &mut sink,
+                            &mut |_, _| {},
+                            &TransferCancel::new()
+                        )
+                        .unwrap(),
+                        size
+                    );
+                }))
+            }
+            _ => None,
+        };
+        let read = || run.uploaded.load(Ordering::Acquire) + bytes.load(Ordering::Relaxed);
+        if moving && let Some(worker) = &worker {
+            until("fast transfer", Duration::from_secs(120), || {
                 poll();
-                assert!(
-                    !worker.as_ref().unwrap().is_finished(),
-                    "upload stopped before the change at {} bytes",
-                    read()
-                );
+                assert!(!worker.is_finished(), "early finish at {} bytes", read());
                 read() >= 470_000_000
             })
             .await;
@@ -435,12 +453,13 @@ async fn native_stream_roam_with_upload() {
         run.retain_last_callback();
         let start = Instant::now();
         let mut n = read();
-        eprintln!("upload={upload} switch after {n} bytes");
-        run.signal(2);
+        eprintln!("mode={mode} moving={moving} start after {n} bytes");
+        if moving {
+            run.signal(2);
+        }
         let mut recovered = false;
         for i in 0..8 {
-            let down = i % 2 == 0;
-            send.send(down).unwrap();
+            send.send(i % 2 == 0).unwrap();
             driver.waker().unpark();
             let sent = Instant::now();
             let mut applied = None;
@@ -451,22 +470,19 @@ async fn native_stream_roam_with_upload() {
                 }
                 tokio::time::sleep(Duration::from_millis(2)).await;
             }
-            eprintln!("input edge {i} applied in ms={applied:?}");
             let now = read();
             let rate = (now - n) as f64 * 16e-6;
             n = now;
             eprintln!(
-                "upload={upload} t={} ms file={rate:.3} Mbit/s edges={:?}",
-                (i + 1) * 500,
-                run.edges()
+                "{mode} moving={moving} t={} ms file={rate:.3} Mbit/s input_ms={applied:?}",
+                (i + 1) * 500
             );
-            // The first sample can include bytes already in flight
-            // on the fast link. Use complete slow-link intervals.
+            // The first sample after migration includes the old flight.
             if (1..6).contains(&i) && rate >= 14.0 {
                 recovered = true;
             }
         }
-        run.gaps(if upload { "upload" } else { "idle" });
+        run.gaps(mode);
         poll();
         assert_eq!(run.started.playback.play.answer().attachment, old);
         assert!(run.link.live());
@@ -475,9 +491,10 @@ async fn native_stream_roam_with_upload() {
             [true, false, true, false, true, false, true, false]
         );
         if let Some(worker) = worker {
-            // Complete the file even on a failed speed check without
-            // waiting for the remainder on a stalled or very slow line.
             if !recovered {
+                passed = false;
+            }
+            if !worker.is_finished() {
                 run.signal(1);
             }
             until("complete response", Duration::from_secs(90), || {
@@ -486,10 +503,10 @@ async fn native_stream_roam_with_upload() {
             })
             .await;
             worker.await.unwrap();
-            assert_eq!(read(), SIZE as usize);
-            assert!(recovered, "did not reach 70% in three seconds");
+            assert_eq!(read(), size as usize);
         }
         drop(driver);
         run.stop().await;
     }
+    assert!(passed, "did not reach 70% in three seconds");
 }

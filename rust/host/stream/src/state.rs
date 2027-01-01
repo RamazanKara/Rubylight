@@ -107,6 +107,9 @@ pub struct Host {
     pub config_version: config_version::ConfigVersion,
     pub config_save: Mutex<()>,
     pub port_override: Option<u16>,
+    /// Native protocol v1 Play UDP port (`base - 5`) once bound by its listener; `0` while unbound
+    /// or while `rubylight_protocol::native_ports::ENABLED` is `false`.
+    pub native_play_port: std::sync::atomic::AtomicU16,
     pub identity: Identity,
     /// The web console's TLS certificate, separate from the pairing identity.
     pub console: butterpollo_crypto::crypto::ConsoleCertificate,
@@ -367,6 +370,26 @@ pub(crate) struct RotatedWebSession {
 }
 
 impl Host {
+    /// Bound native protocol v1 Play UDP port (`base - 5`), or `None` while the gate is off or no
+    /// listener has successfully bound it.
+    pub fn native_play_port(&self) -> Option<u16> {
+        rubylight_protocol::native_ports::ENABLED
+            .then(|| self.native_play_port.load(std::sync::atomic::Ordering::Acquire))
+            .filter(|&port| port != 0)
+    }
+
+    /// Records whether the native protocol v1 Play UDP socket bound on `port`: keeps `port` on
+    /// success, or clears it and records a console warning on bind failure (no-op while off).
+    pub fn record_native_play_bind(&self, port: u16, result: Result<(), &str>) {
+        crate::host_warnings::record_native_play_bind(
+            &self.warnings,
+            &self.native_play_port,
+            port,
+            result,
+            rubylight_protocol::native_ports::ENABLED,
+        );
+    }
+
     pub(crate) fn work_interrupted(&self) -> bool {
         self.work_access.disconnect_pending()
     }

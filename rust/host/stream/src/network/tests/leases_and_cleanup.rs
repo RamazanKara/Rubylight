@@ -28,11 +28,11 @@ fn lan_defaults_and_explicit_binding_keep_legacy_semantics() {
     );
     // TCP 48118, 48123, 48144; UDP 48132, 48133, 48134 and the microphone's 48135.
     assert_eq!(
-        mappings(&Config::default(), Ports::from_base(48123)).len(),
+        mappings(&Config::default(), Ports::from_base(48123), None).len(),
         7
     );
     let no_mic = Config::parse("stream_mic=false\n").unwrap();
-    assert_eq!(mappings(&no_mic, Ports::from_base(48123)).len(), 6);
+    assert_eq!(mappings(&no_mic, Ports::from_base(48123), None).len(), 6);
 }
 #[test]
 fn browser_guest_ports_are_mapped_only_with_the_webrtc_server_on() {
@@ -51,7 +51,7 @@ fn browser_guest_ports_are_mapped_only_with_the_webrtc_server_on() {
     assert_eq!(guest_mappings(&on, ports), expected);
     // The streaming ports never include them: they follow the guests' links.
     assert!(
-        !mappings(&on, ports)
+        !mappings(&on, ports, None)
             .iter()
             .any(|m| m.port == 48125 || (9000..9010).contains(&m.port))
     );
@@ -82,25 +82,25 @@ fn guest_ports_are_wanted_only_while_a_link_needs_them() {
     let guest = guest_mappings(&config, ports);
     // Nothing at all with `upnp` off and no internet link, even with a link open.
     assert_eq!(
-        wanted_now(&config, ports, false, true, false),
+        wanted_now(&config, ports, false, true, false, None),
         (vec![], vec![])
     );
     // A link made for the internet maps only the guest ports, whatever `upnp` says.
-    let (stream, wanted) = wanted_now(&config, ports, false, true, true);
+    let (stream, wanted) = wanted_now(&config, ports, false, true, true, None);
     assert!(stream.is_empty());
     assert_eq!(wanted, guest);
     // With `upnp` on, the guest ports only while a link works or a guest watches.
-    let (stream, wanted) = wanted_now(&config, ports, true, false, false);
-    assert_eq!(stream, mappings(&config, ports));
+    let (stream, wanted) = wanted_now(&config, ports, true, false, false, None);
+    assert_eq!(stream, mappings(&config, ports, None));
     assert!(wanted.is_empty());
-    assert_eq!(wanted_now(&config, ports, true, true, false).1, guest);
+    assert_eq!(wanted_now(&config, ports, true, true, false, None).1, guest);
     // Never the console's port, the WebRTC signalling port or the owner's own media ports
     // (UDP 8000 and 8001 by default, 9001 here) for a guest link.
     for config in [
         config.clone(),
         Config::parse("webrtc_server=true\n").unwrap(),
     ] {
-        let (_, wanted) = wanted_now(&config, ports, false, true, true);
+        let (_, wanted) = wanted_now(&config, ports, false, true, true, None);
         assert!(!wanted.is_empty());
         assert!(
             !wanted.iter().any(|m| m.port == ports.web
@@ -461,4 +461,85 @@ async fn a_release_the_router_answers_drops_the_recorded_lease() {
     held.release("fixture", &record).await;
     assert!(record.lock().unwrap().leases().is_empty());
     let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn native_play_lease_requires_bound_matching_port_and_protects_other_hosts() {
+    let config = Config::parse("webrtc_server=true\nwebrtc_media_port=9001\n").unwrap();
+    let m = |protocol, port| Mapping { protocol, port };
+
+    // Default base 47989: literal expected ordered leases when unbound (None) vs bound (Some(47984)).
+    let default_ports = Ports::from_base(47989);
+    let legacy_default = vec![
+        m(Protocol::TCP, 47989),
+        m(Protocol::TCP, 47984),
+        m(Protocol::TCP, 48010),
+        m(Protocol::UDP, 47998),
+        m(Protocol::UDP, 47999),
+        m(Protocol::UDP, 48000),
+        m(Protocol::UDP, 48002),
+    ];
+    let guest_default = vec![
+        m(Protocol::TCP, 47991),
+        m(Protocol::UDP, 9002),
+        m(Protocol::UDP, 9003),
+        m(Protocol::UDP, 9004),
+        m(Protocol::UDP, 9005),
+    ];
+    assert_eq!(
+        wanted_now(&config, default_ports, true, true, true, None),
+        (legacy_default.clone(), guest_default.clone())
+    );
+    // Mismatched port is never forwarded.
+    assert_eq!(mappings(&config, default_ports, Some(12345)), legacy_default);
+
+    // Bound matching Play UDP 47984 appends UDP 47984; browser guest leases stay untouched.
+    let bound_default = vec![
+        m(Protocol::TCP, 47989),
+        m(Protocol::TCP, 47984),
+        m(Protocol::TCP, 48010),
+        m(Protocol::UDP, 47998),
+        m(Protocol::UDP, 47999),
+        m(Protocol::UDP, 48000),
+        m(Protocol::UDP, 47984),
+        m(Protocol::UDP, 48002),
+    ];
+    assert_eq!(
+        wanted_now(&config, default_ports, true, true, true, Some(47984)),
+        (bound_default, guest_default)
+    );
+
+    // Changed base 48123: literal expected ordered leases.
+    let moved_ports = Ports::from_base(48123);
+    assert_eq!(
+        mappings(&config, moved_ports, Some(48118)),
+        vec![
+            m(Protocol::TCP, 48123),
+            m(Protocol::TCP, 48118),
+            m(Protocol::TCP, 48144),
+            m(Protocol::UDP, 48132),
+            m(Protocol::UDP, 48133),
+            m(Protocol::UDP, 48134),
+            m(Protocol::UDP, 48118),
+            m(Protocol::UDP, 48136),
+        ]
+    );
+
+    // Simultaneous hosts & occupied ports:
+    // - Base 8005: UDP 8000 is held by WebRTC discovery, so bind fails -> caller passes None ->
+    //   UDP 8000 is never requested.
+    let base_8005 = Ports::from_base(8005);
+    assert!(
+        !mappings(&config, base_8005, None).contains(&m(Protocol::UDP, 8000)),
+        "unbound colliding UDP 8000 must not be forwarded"
+    );
+    // - Second host at base 48003 alongside default host 47989: UDP 47998 is held by Host A's
+    //   video socket, so Host B's native bind fails -> Host B passes None and never requests or
+    //   touches Host A's UDP 47998 lease.
+    let host_b = Ports::from_base(48003);
+    let host_b_leases = mappings(&config, host_b, None);
+    assert!(
+        !host_b_leases.contains(&m(Protocol::UDP, 47998)),
+        "Host B must not request Host A's occupied UDP 47998"
+    );
 }

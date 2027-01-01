@@ -91,17 +91,26 @@ fn names(app_name: Option<&str>, program_lower: &str) -> bool {
 
 /// The ports every stream needs, with their protocol. The console's and the microphone's may be
 /// closed on purpose.
-fn needed(base_port: u16) -> [(i32, u16); 6] {
+fn needed(base_port: u16) -> Vec<(i32, u16)> {
+    needed_with(base_port, rubylight_protocol::native_ports::ENABLED)
+}
+
+/// [`needed`] with the native-protocol UDP port (`base - 5`) toggled explicitly.
+fn needed_with(base_port: u16, native: bool) -> Vec<(i32, u16)> {
     let ports = Ports::from_base(base_port);
     let (tcp, udp) = (NET_FW_IP_PROTOCOL_TCP.0, NET_FW_IP_PROTOCOL_UDP.0);
-    [
+    let mut list = vec![
         (tcp, ports.https),
         (tcp, ports.http),
         (tcp, ports.rtsp),
         (udp, ports.video),
         (udp, ports.control),
         (udp, ports.audio),
-    ]
+    ];
+    if native {
+        list.push((udp, ports.https));
+    }
+    list
 }
 
 /// Whether a rule's list, such as `47989,48000-48010`, has the port in it.
@@ -193,9 +202,9 @@ struct FirewallTracker {
     enabled_profiles: i32,
     blocking_profiles: i32,
     block_all_profiles: i32,
-    needed: [(i32, u16); 6],
+    needed: Vec<(i32, u16)>,
     /// The networks where a rule lets each needed port through.
-    allowed: [i32; 6],
+    allowed: Vec<i32>,
     /// The rules that shut the host out, by name, and whether all of them are for it alone.
     shut_out: Vec<String>,
     only_own: bool,
@@ -209,12 +218,30 @@ impl FirewallTracker {
         blocking_profiles: i32,
         block_all_profiles: i32,
     ) -> Self {
+        Self::new_with(
+            base_port,
+            enabled_profiles,
+            blocking_profiles,
+            block_all_profiles,
+            rubylight_protocol::native_ports::ENABLED,
+        )
+    }
+
+    fn new_with(
+        base_port: u16,
+        enabled_profiles: i32,
+        blocking_profiles: i32,
+        block_all_profiles: i32,
+        native: bool,
+    ) -> Self {
+        let needed = needed_with(base_port, native);
+        let allowed = vec![0; needed.len()];
         Self {
             enabled_profiles,
             blocking_profiles,
             block_all_profiles,
-            needed: needed(base_port),
-            allowed: [0; 6],
+            needed,
+            allowed,
             shut_out: Vec::new(),
             only_own: true,
             narrower: Vec::new(),
@@ -1011,6 +1038,75 @@ mod tests {
             (*variant.Anonymous.Anonymous).vt = VT_I4;
             (*variant.Anonymous.Anonymous).Anonymous.lVal = 42;
             assert!(variant_rule(&variant).is_none());
+        }
+    }
+
+    #[test]
+    fn native_udp_port_is_checked_only_when_enabled_including_changed_base_port() {
+        for (base, expected_udp) in [(BASE_PORT, 47984u16), (48989, 48984u16)] {
+            let ports = Ports::from_base(base);
+            let off = needed_with(base, false);
+            assert_eq!(off.len(), 6);
+            assert!(!off.contains(&(UDP, expected_udp)));
+            assert_eq!(needed(base), off);
+
+            let on = needed_with(base, true);
+            assert_eq!(on.len(), 7);
+            assert!(on.contains(&(UDP, expected_udp)));
+
+            let tcp_allow = format!("{},{},{}", ports.https, ports.http, ports.rtsp);
+            let udp_legacy = format!("{}-{}", ports.video, ports.audio);
+            let udp_with_native = format!("{expected_udp},{}-{}", ports.video, ports.audio);
+            let native_only_block = format!("{expected_udp}");
+
+            let rule_tcp = RuleSummary {
+                protocol: TCP,
+                local_ports: Some(&tcp_allow),
+                ..whole("TCP allow", NET_FW_ACTION_ALLOW)
+            };
+            let rule_udp_legacy = RuleSummary {
+                protocol: UDP,
+                local_ports: Some(&udp_legacy),
+                ..whole("UDP legacy", NET_FW_ACTION_ALLOW)
+            };
+            let rule_udp_native = RuleSummary {
+                protocol: UDP,
+                local_ports: Some(&udp_with_native),
+                ..whole("UDP native", NET_FW_ACTION_ALLOW)
+            };
+            let block_native = RuleSummary {
+                protocol: UDP,
+                local_ports: Some(&native_only_block),
+                ..whole("Block native UDP", NET_FW_ACTION_BLOCK)
+            };
+
+            let run = |native: bool, rules: &[RuleSummary<'_>]| {
+                let mut tracker = FirewallTracker::new_with(base, PRIVATE, PRIVATE, 0, native);
+                for rule in rules {
+                    tracker.record(rule, PROGRAM);
+                }
+                tracker.finish()
+            };
+
+            // Off: legacy TCP + UDP rules suffice, and a narrower block on UDP base-5 is ignored.
+            assert_eq!(
+                run(false, &[rule_tcp, rule_udp_legacy, block_native]),
+                Problems::default()
+            );
+
+            // On: legacy UDP rule alone misses UDP base-5.
+            assert_eq!(
+                run(true, &[rule_tcp, rule_udp_legacy]).blocked.as_deref(),
+                Some(NO_RULE)
+            );
+            // On: allowing UDP base-5 clears the missing-rule error.
+            assert_eq!(run(true, &[rule_tcp, rule_udp_native]), Problems::default());
+            // On: a narrower block on UDP base-5 is reported.
+            assert!(
+                run(true, &[rule_tcp, rule_udp_native, block_native])
+                    .narrower
+                    .is_some()
+            );
         }
     }
 }

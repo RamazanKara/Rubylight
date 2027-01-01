@@ -14,6 +14,7 @@ fn held(place: u16) -> (Held, Ports) {
         audio: udp[1],
         control: udp[2],
         mic: udp[3],
+        native: false,
     };
     (held, ports)
 }
@@ -401,4 +402,54 @@ fn close_before_poll(
     client.set(Status::Failed(reason));
     node.stop();
     client
+}
+
+#[test]
+fn mixed_old_and_new_same_session_records_share_moonlight_tunnel_ports() {
+    let session = [0x44; 16];
+    let old_ports = Ports {
+        http: 47989,
+        https: 47984,
+        rtsp: 48010,
+        video: 47998,
+        audio: 48000,
+        control: 47999,
+        mic: 48002,
+        native: false,
+    };
+    let new_ports = Ports {
+        native: true,
+        ..old_ports
+    };
+    // Cached target (old, no native hint) vs fresh directory/link record (new, with native hint)
+    // share the same Moonlight session and 7 tunnel ports: path reuse keeps the punching tunnel.
+    let cached = Target {
+        session,
+        endpoints: vec!["203.0.113.10:40000".parse().unwrap()],
+        nat: Nat::Cone,
+        ports: old_ports,
+    };
+    let fresh_record = Record {
+        role: Role::Host,
+        time: 200_000,
+        session,
+        peer_session: [0; 16],
+        nat: Nat::Cone,
+        endpoints: vec!["203.0.113.10:40001".parse().unwrap()],
+        ports: Some(new_ports),
+    };
+    let decoded_on = Record::decode_with(&fresh_record.encode_with(true), true).unwrap();
+    let decoded_off = Record::decode_with(&fresh_record.encode_with(true), false).unwrap();
+    assert!(decoded_on.ports.unwrap().native);
+    assert!(!decoded_off.ports.unwrap().native);
+
+    // Same-session Moonlight path reuse compares only the 7 tunnel ports.
+    assert_ne!(cached.ports, decoded_on.ports.unwrap());
+    assert!(cached.ports.same_tunnel(&decoded_on.ports.unwrap()));
+    assert!(cached.ports.same_tunnel(&decoded_off.ports.unwrap()));
+    assert!(
+        !cached
+            .ports
+            .same_tunnel(&Ports { rtsp: 48011, ..new_ports })
+    );
 }

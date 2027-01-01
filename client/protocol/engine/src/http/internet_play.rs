@@ -31,6 +31,8 @@ pub struct InternetPlay {
     pub external_ipv4: Option<Ipv4Addr>,
     /// Every streaming port is forwarded under its own number.
     pub mapped_ports: bool,
+    /// Native protocol v1 Play UDP port (`http - 5`) is forwarded under its own number.
+    pub native_mapped_port: bool,
     /// The host's global IPv6 addresses, when it listens on IPv6.
     pub ipv6: Vec<Ipv6Addr>,
     pub ports: Ports,
@@ -137,6 +139,78 @@ pub fn merge_pending_networks(previous: Option<&str>, fresh: String) -> String {
     Value::Object(next).to_string()
 }
 
+/// Inspects raw JSON directly (before `serde_json::Map` collapses duplicate keys) to extract
+/// the `"native"` port hint inside `"ports"`. Returns `Some(port)` only if `"ports"` appears once
+/// and contains exactly one `"native"` key whose value is a non-negative integer fitting `u16`.
+fn raw_native_hint(json: &str) -> Option<u16> {
+    use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, Visitor};
+    use std::fmt;
+
+    struct PortsVisitor;
+    impl<'de> Visitor<'de> for PortsVisitor {
+        type Value = Option<u16>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a ports object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut count = 0u8;
+            let mut port = None;
+            while let Some(key) = map.next_key::<String>()? {
+                if key == "native" {
+                    count = count.saturating_add(1);
+                    let value: Value = map.next_value()?;
+                    if count == 1 {
+                        port = value.as_u64().and_then(|n| u16::try_from(n).ok());
+                    } else {
+                        port = None;
+                    }
+                } else {
+                    let _: IgnoredAny = map.next_value()?;
+                }
+            }
+            Ok((count == 1).then_some(port).flatten())
+        }
+    }
+
+    struct PortsSeed;
+    impl<'de> DeserializeSeed<'de> for PortsSeed {
+        type Value = Option<u16>;
+
+        fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+            deserializer.deserialize_any(PortsVisitor)
+        }
+    }
+
+    struct RootVisitor;
+    impl<'de> Visitor<'de> for RootVisitor {
+        type Value = Option<u16>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("an internet play reply object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut ports_seen = 0u8;
+            let mut hint = None;
+            while let Some(key) = map.next_key::<String>()? {
+                if key == "ports" {
+                    ports_seen = ports_seen.saturating_add(1);
+                    let parsed = map.next_value_seed(PortsSeed)?;
+                    hint = (ports_seen == 1).then_some(parsed).flatten();
+                } else {
+                    let _: IgnoredAny = map.next_value()?;
+                }
+            }
+            Ok((ports_seen == 1).then_some(hint).flatten())
+        }
+    }
+
+    let mut de = serde_json::Deserializer::from_str(json);
+    de.deserialize_map(RootVisitor).ok().flatten()
+}
+
 impl InternetPlay {
     /// Pending can coexist with addresses retained from a previous poll. A saved
     /// address alone never proves that the PC is currently reachable.
@@ -153,6 +227,11 @@ impl InternetPlay {
 
     /// A reply body. A version other than 1 is [`HostApiError::UnsupportedVersion`].
     pub fn parse(json: &str) -> Result<Self, HostApiError> {
+        Self::parse_with(json, rubylight_protocol::native_ports::ENABLED)
+    }
+
+    /// [`Self::parse`] with the native-ports gate toggled explicitly.
+    pub fn parse_with(json: &str, native_enabled: bool) -> Result<Self, HostApiError> {
         if json.len() > MAX_INTERNET_PLAY_BYTES {
             return Err(invalid());
         }
@@ -168,14 +247,19 @@ impl InternetPlay {
         }
         let flag = |name: &str| root.get(name).and_then(Value::as_bool).unwrap_or(false);
         let ports = root.get("ports").ok_or_else(invalid)?;
+        let http = port(ports, "http")?;
+        let native = native_enabled
+            && raw_native_hint(json)
+                .is_some_and(|hint| rubylight_protocol::native_ports::matches_play_port(http, hint));
         let ports = Ports {
-            http: port(ports, "http")?,
+            http,
             https: port(ports, "https")?,
             rtsp: port(ports, "rtsp")?,
             video: port(ports, "video")?,
             audio: port(ports, "audio")?,
             control: port(ports, "control")?,
             mic: optional_port(ports, "mic")?,
+            native,
         };
         let strings = |name: &str| -> Vec<String> {
             root.get(name)
@@ -200,6 +284,7 @@ impl InternetPlay {
             port_mapping: flag("portMapping"),
             external_ipv4: text("externalIpv4").and_then(|ip| ip.parse().ok()),
             mapped_ports: flag("mappedPorts"),
+            native_mapped_port: native_enabled && flag("nativeMappedPort"),
             ipv6: strings("ipv6")
                 .iter()
                 .filter_map(|ip| ip.parse().ok())
@@ -447,5 +532,69 @@ mod tests {
             None
         );
         assert!(InternetPlay::parse(&old_host).unwrap().networks.is_empty());
+    }
+
+    #[test]
+    fn native_udp_port_in_internet_play_reply_is_gated_and_strictly_validated() {
+        let off = InternetPlay::parse(REPLY).unwrap();
+        assert!(!off.ports.native);
+        assert!(!off.native_mapped_port);
+
+        // While off: unknown-field behavior preserves replies with valid, bad, or out-of-range
+        // "native" values and ignores "nativeMappedPort".
+        for extra in [
+            r#","native":47984"#,
+            r#","native":12345"#,
+            r#","native":70000"#,
+            r#","native":"bad""#,
+            r#","native":47984,"native":47984"#,
+        ] {
+            let body = REPLY
+                .replace(r#""mappedPorts":true"#, r#""mappedPorts":true,"nativeMappedPort":true"#)
+                .replace(r#""mic":48002}"#, &format!(r#""mic":48002{extra}}}"#));
+            let parsed = InternetPlay::parse(&body).expect(extra);
+            assert!(!parsed.ports.native, "{extra}");
+            assert!(!parsed.native_mapped_port, "{extra}");
+            assert!(parsed.mapped_ports, "{extra}");
+        }
+
+        // While on: a single matching "native" hint (default and changed base port) is accepted,
+        // and "nativeMappedPort" is parsed independently of legacy "mappedPorts".
+        let on_body = REPLY
+            .replace(r#""mappedPorts":true"#, r#""mappedPorts":true,"nativeMappedPort":false"#)
+            .replace(r#""mic":48002}"#, r#""mic":48002,"native":47984}"#);
+        let on = InternetPlay::parse_with(&on_body, true).unwrap();
+        assert!(on.ports.native);
+        assert!(on.mapped_ports);
+        assert!(!on.native_mapped_port);
+        assert!(on.ports.same_tunnel(&off.ports));
+
+        let moved_body = REPLY
+            .replace(r#""mappedPorts":true"#, r#""mappedPorts":true,"nativeMappedPort":true"#)
+            .replace(
+                r#""http":47989,"https":47984,"rtsp":48010,"video":47998,"audio":48000,"control":47999,"mic":48002}"#,
+                r#""http":48989,"https":48984,"rtsp":49010,"video":48998,"audio":49000,"control":48999,"mic":49002,"native":48984}"#,
+            );
+        let moved = InternetPlay::parse_with(&moved_body, true).unwrap();
+        assert!(moved.ports.native);
+        assert!(moved.native_mapped_port);
+
+        // While on: duplicates, mismatch, zero, out-of-range, or wrong-type "native" values clear
+        // native availability while preserving the legacy route.
+        for extra in [
+            r#","native":12345"#,
+            r#","native":0"#,
+            r#","native":70000"#,
+            r#","native":"bad""#,
+            r#","native":null"#,
+            r#","native":12345,"native":47984"#,
+            r#","native":47984,"native":47984"#,
+        ] {
+            let body = REPLY.replace(r#""mic":48002}"#, &format!(r#""mic":48002{extra}}}"#));
+            let parsed = InternetPlay::parse_with(&body, true).expect(extra);
+            assert!(!parsed.ports.native, "{extra}");
+            assert_eq!(parsed.ports.http, 47989, "{extra}");
+            assert!(parsed.mapped_ports, "{extra}");
+        }
     }
 }

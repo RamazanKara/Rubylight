@@ -38,9 +38,10 @@ fn covers<'a>(entries: impl IntoIterator<Item = &'a str>, protocol: &str, port: 
     })
 }
 
-/// Whether what is open lets in every port a stream needs. The console's port and the
-/// microphone's may be closed on purpose.
-fn lets_in(open: &[String], ports: &Ports) -> bool {
+/// Whether what is open lets in every port a stream needs (plus the native-protocol UDP port
+/// `base - 5` when `native` is enabled). The console's port and the microphone's may be closed on
+/// purpose.
+fn lets_in_with(open: &[String], ports: &Ports, native: bool) -> bool {
     let open = |protocol, port| covers(open.iter().map(String::as_str), protocol, port);
     [ports.https, ports.http, ports.rtsp]
         .into_iter()
@@ -48,6 +49,7 @@ fn lets_in(open: &[String], ports: &Ports) -> bool {
         && [ports.video, ports.control, ports.audio]
             .into_iter()
             .all(|port| open("udp", port))
+        && (!native || open("udp", ports.https))
 }
 
 /// The words after `key:` in what firewall-cmd says of a zone or a service.
@@ -120,9 +122,10 @@ enum Access {
 }
 
 /// Only unconditional openings count. A rich rule may apply to another address.
-fn zone_lets_in(
+fn zone_lets_in_with(
     zone: &str,
     ports: &Ports,
+    native: bool,
     service: impl Fn(&str) -> Result<String>,
 ) -> Result<Access> {
     if zone
@@ -154,7 +157,7 @@ fn zone_lets_in(
     for protocol in protocols {
         open.push(format!("1-65535/{protocol}"));
     }
-    Ok(if lets_in(&open, ports) {
+    Ok(if lets_in_with(&open, ports, native) {
         Access::Open
     } else {
         Access::Closed
@@ -164,6 +167,20 @@ fn zone_lets_in(
 fn check_zones(
     ports: &Ports,
     interfaces: &[String],
+    query: impl Fn(&[&str]) -> Result<String>,
+) -> Result<Option<String>> {
+    check_zones_with(
+        ports,
+        interfaces,
+        rubylight_protocol::native_ports::ENABLED,
+        query,
+    )
+}
+
+fn check_zones_with(
+    ports: &Ports,
+    interfaces: &[String],
+    native: bool,
     query: impl Fn(&[&str]) -> Result<String>,
 ) -> Result<Option<String>> {
     let default = query(&["--get-default-zone"])?;
@@ -190,13 +207,13 @@ fn check_zones(
                 rules.push('\n');
                 rules.push_str(&query(&[&format!("--info-policy={policy}")])?);
             }
-            zone_lets_in(&rules, ports, services)
+            zone_lets_in_with(&rules, ports, native, services)
         };
         if matches!(check(), Ok(Access::Closed)) && !missing.contains(&zone) {
             missing.push(zone);
         }
     }
-    Ok((!missing.is_empty()).then(|| firewalld_message(&missing, ports)))
+    Ok((!missing.is_empty()).then(|| firewalld_message_with(&missing, ports, native)))
 }
 
 fn firewalld_problem(ports: &Ports) -> Result<Option<String>> {
@@ -226,10 +243,10 @@ fn firewalld_problem(ports: &Ports) -> Result<Option<String>> {
     check_zones(ports, &advertised_interfaces()?, firewalld)
 }
 
-fn firewalld_message(zones: &[String], ports: &Ports) -> String {
+fn firewalld_message_with(zones: &[String], ports: &Ports, native: bool) -> String {
     let commands: String = zones
         .iter()
-        .map(|zone| firewalld_command(zone, ports))
+        .map(|zone| firewalld_command_with(zone, ports, native))
         .collect();
     format!(
         "Some streaming ports are closed in firewalld ({}). If you trust these networks, run\n{commands}sudo firewall-cmd --reload\nThen try connecting again",
@@ -237,16 +254,23 @@ fn firewalld_message(zones: &[String], ports: &Ports) -> String {
     )
 }
 
-fn firewalld_command(zone: &str, ports: &Ports) -> String {
-    format!(
-        "sudo firewall-cmd --permanent --zone={zone} --add-port={}/tcp --add-port={}/tcp --add-port={}/tcp --add-port={}-{}/udp && ",
-        ports.https, ports.http, ports.rtsp, ports.video, ports.audio
-    )
+fn firewalld_command_with(zone: &str, ports: &Ports, native: bool) -> String {
+    if native {
+        format!(
+            "sudo firewall-cmd --permanent --zone={zone} --add-port={}/tcp --add-port={}/tcp --add-port={}/tcp --add-port={}/udp --add-port={}-{}/udp && ",
+            ports.https, ports.http, ports.rtsp, ports.https, ports.video, ports.audio
+        )
+    } else {
+        format!(
+            "sudo firewall-cmd --permanent --zone={zone} --add-port={}/tcp --add-port={}/tcp --add-port={}/tcp --add-port={}-{}/udp && ",
+            ports.https, ports.http, ports.rtsp, ports.video, ports.audio
+        )
+    }
 }
 
 /// ufw's user.rules stores one tuple per rule. Lists and ranges can span
 /// multiple lines, and the same base port can change every required port.
-fn ufw_access(rules: &str, ports: &Ports) -> Access {
+fn ufw_access_with(rules: &str, ports: &Ports, native: bool) -> Access {
     let mut entries = Vec::new();
     for line in rules
         .lines()
@@ -288,7 +312,7 @@ fn ufw_access(rules: &str, ports: &Ports) -> Access {
             }
         }
     }
-    if lets_in(&entries, ports) {
+    if lets_in_with(&entries, ports, native) {
         Access::Open
     } else {
         Access::Closed
@@ -296,6 +320,14 @@ fn ufw_access(rules: &str, ports: &Ports) -> Access {
 }
 
 fn ufw_problem(ports: &Ports, read: impl Fn(&str) -> std::io::Result<String>) -> Option<String> {
+    ufw_problem_with(ports, rubylight_protocol::native_ports::ENABLED, read)
+}
+
+fn ufw_problem_with(
+    ports: &Ports,
+    native: bool,
+    read: impl Fn(&str) -> std::io::Result<String>,
+) -> Option<String> {
     let set = |text: &str, line: &str| {
         text.lines()
             .any(|l| l.trim().replace('"', "").eq_ignore_ascii_case(line))
@@ -311,9 +343,14 @@ fn ufw_problem(ports: &Ports, read: impl Fn(&str) -> std::io::Result<String>) ->
         return None;
     }
     let rules = read("/etc/ufw/user.rules").ok()?;
-    (ufw_access(&rules, ports) == Access::Closed).then(|| format!(
+    let udp_start = if native {
+        format!("{},{}", ports.https, ports.video)
+    } else {
+        ports.video.to_string()
+    };
+    (ufw_access_with(&rules, ports, native) == Access::Closed).then(|| format!(
         "Some streaming ports are closed in ufw. If you trust this network, run\nsudo ufw allow {},{},{}/tcp && sudo ufw allow {}:{}/udp\nThen try connecting again",
-        ports.https, ports.http, ports.rtsp, ports.video, ports.audio
+        ports.https, ports.http, ports.rtsp, udp_start, ports.audio
     ))
 }
 

@@ -221,6 +221,41 @@ class LinuxPackaging(unittest.TestCase):
         for hook in ('post_install', 'post_upgrade'):
             self.assertEqual(run(f'{install}\n{hook}'), expected, hook)
 
+    def test_nixos_module_gates_native_udp_port_on_single_constant(self):
+        repo = ROOT.parent.parent
+        module = (ROOT.parent / 'nix/module.nix').read_text(encoding='utf-8')
+        gate = (repo / 'client/protocol/core/src/native_ports.rs').read_text(encoding='utf-8')
+        # Nix must not parse Rust source text directly; it keeps a local boolean checked here.
+        self.assertNotIn('builtins.readFile', module)
+        self.assertNotIn('builtins.match', module)
+        self.assertNotIn('native_ports.rs', module.split('nativePortsEnabled =', 1)[1])
+        rust_pattern = r'(?m)^pub const ENABLED: bool = (true|false);$'
+        nix_pattern = r'(?m)^\s*nativePortsEnabled = (true|false);$'
+        rust_matches = re.findall(rust_pattern, gate)
+        nix_matches = re.findall(nix_pattern, module)
+        self.assertEqual(len(rust_matches), 1, rust_matches)
+        self.assertEqual(len(nix_matches), 1, nix_matches)
+        self.assertEqual(nix_matches[0], rust_matches[0])
+        # Anchored regex ignores comments and catches any mismatch between Rust and Nix.
+        self.assertEqual(
+            re.findall(rust_pattern, f'// pub const ENABLED: bool = true;\n{gate}'),
+            rust_matches,
+        )
+        flipped = gate.replace(
+            f'pub const ENABLED: bool = {rust_matches[0]};',
+            f'pub const ENABLED: bool = {"true" if rust_matches[0] == "false" else "false"};',
+            1,
+        )
+        self.assertNotEqual(re.findall(rust_pattern, flipped)[0], nix_matches[0])
+        # While off, allowedUDPPorts is omitted via mkIf rather than assigned [],
+        # and the whole firewall block stays gated on cfg.openFirewall.
+        self.assertNotIn('lib.optionals nativePortsEnabled', module)
+        self.assertRegex(
+            module,
+            r'networking\.firewall = mkIf cfg\.openFirewall \([\s\S]*?'
+            r'mkIf nativePortsEnabled\s*\{\s*allowedUDPPorts\s*=\s*\[\s*47984\s*\];\s*\}',
+        )
+
 
 if __name__ == '__main__':
     unittest.main()

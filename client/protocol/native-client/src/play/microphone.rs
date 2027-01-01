@@ -80,7 +80,7 @@ impl Play {
             negotiated_video_format: 0,
             encryption_enabled: 9,
             host_control_messages: Vec::new(),
-            host_roaming: false,
+            host_roaming: true,
             host_direct_input: false,
             host_pen_barrel_roll: false,
             host_pen_touch: false,

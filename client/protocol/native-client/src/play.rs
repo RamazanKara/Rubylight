@@ -10,6 +10,7 @@ mod motors;
 pub use input::Driver;
 mod pipeline;
 mod rate;
+mod roam;
 mod setup;
 mod socket;
 use super::{CONNECT, addresses, greet, identity, route};
@@ -67,7 +68,7 @@ fn offer(plan: &Plan) -> Result<ClientHello, Failure> {
             role: role::MICROPHONE,
             ciphers,
             fastest,
-            kinds: vec![kind::CLOCK, kind::FEEDBACK],
+            kinds: vec![kind::CLOCK, kind::FEEDBACK, kind::PATH],
             ..Default::default()
         });
     }
@@ -334,6 +335,7 @@ struct Live {
     pub active: RwLock<Arc<Active>>,
     termination: OnceLock<i32>,
     input: input::Signal,
+    roam: roam::Watch,
     shared: OnceLock<std::sync::Weak<nightjar_engine::session::Shared>>,
     rate_change: bool,
     clipboard: bool,
@@ -396,6 +398,7 @@ impl Play {
                             )),
                             termination: OnceLock::new(),
                             input: Default::default(),
+                            roam: Default::default(),
                             shared: Default::default(),
                             clipboard: launch.options.clipboard_sync,
                             rate_change: launch.options.rate_change == Some(true),
@@ -531,7 +534,7 @@ async fn drive(
     loop {
         let files = super::file::register(
             dial.peer.clone(),
-            true,
+            Some(open.sockets.route.checking.subscribe()),
             &open.endpoint,
             &open.connection,
             open.hello.run,
@@ -662,6 +665,7 @@ async fn drive(
             result = desktop::serve(live) => result.map_or_else(ended, |_| Some(error::GRACEFUL)),
             error = open.connection.closed() => Cause::connection(&error).termination(),
             result = listen => result.map_or_else(ended, Some),
+            result = live.roam.monitor(live, &open.endpoint, &open.connection, &open.sockets) => result,
         };
         drop(files);
         open.sockets.stop();
@@ -674,7 +678,7 @@ async fn drive(
         }
         let reconnect = async {
             let plan = old.snapshot().plan;
-            let next = dial.connect(&plan).await?;
+            let next = live.roam.recover(&dial, &old, &plan).await?;
             if next.hello.run != attachment.run {
                 return Err(Failure::Stale);
             }
@@ -697,7 +701,10 @@ async fn drive(
         tokio::pin!(reconnect);
         tokio::select! {
             next = &mut reconnect => match next {
-                Ok(next) => open=next,
+                Ok(next) => {
+                    open=next;
+                    if *pause.borrow() { pause.mark_changed(); }
+                },
                 Err(failure) => return failure.termination(),
             },
             done = &mut stop => {

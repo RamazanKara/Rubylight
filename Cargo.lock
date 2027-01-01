@@ -2739,6 +2739,8 @@ name = "nightjar-native"
 version = "0.1.0"
 dependencies = [
  "nightjar-engine",
+ "nightjar-policy",
+ "quinn-proto",
  "rubylight-native",
  "rubylight-native-api",
  "rubylight-protocol",

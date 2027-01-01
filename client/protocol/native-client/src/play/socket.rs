@@ -1,6 +1,7 @@
 //! Two receive buffers and one shared sealer. Quinn owns the
 //! control socket. Its hook only checks the source and posts into a bounded ring.
 
+mod migration;
 use super::*;
 use crate::media::Receiver;
 use nightjar_engine::{
@@ -32,6 +33,7 @@ pub(super) struct Datagram {
 
 struct Rest {
     host: SocketAddr,
+    checking: Option<tokio::sync::mpsc::Sender<Datagram>>,
     ring: mpsc::SyncSender<Datagram>,
 }
 
@@ -55,6 +57,14 @@ impl Packets for Rest {
             bytes: [0; FIRST_DATAGRAM],
         };
         d.bytes[..bytes.len()].copy_from_slice(bytes);
+        if let Some(checking) = &self.checking
+            && !checking.is_closed()
+        {
+            if d.size == migration::SIZE {
+                let _ = checking.try_send(d);
+            }
+            return;
+        }
         let _ = self.ring.try_send(d);
     }
 }
@@ -63,14 +73,16 @@ pub(super) struct Sockets {
     pub inputs: super::input::Records,
     pub voice: Mutex<super::microphone::Voice>,
     pub motors: Mutex<super::motors::Motors>,
-    pub pictures: UdpSocket,
+    pub pictures: Mutex<Option<UdpSocket>>,
+    pub route: Arc<super::roam::Route>,
+    location: StreamLocation,
+    split: bool,
     pub buffer: Option<ReceiveBuffer>,
     pub rest: Mutex<mpsc::Receiver<Datagram>>,
     pub picture_wake: net::NextSocket,
     sound_wake: mpsc::SyncSender<Datagram>,
     pub receive: Mutex<Receiver>,
-    socket: UdpSocket,
-    seal: Mutex<Sealer>,
+    seal: Mutex<(Sealer, UdpSocket)>,
 }
 
 impl Sockets {
@@ -78,8 +90,17 @@ impl Sockets {
         // Sealer assigns unique numbers. Hold this guard through send_to so
         // the input, mic, feedback and clock workers also send in that order.
         let seal = self.seal.lock().unwrap();
-        let (_, destination) = seal.seal(packet).map_err(|_| io::ErrorKind::NotConnected)?;
-        self.socket.send_to(packet, destination)?;
+        // A silent NAT might now put even the old socket on a new path.
+        // Leave unacknowledged input in the log and advance the mic clock
+        // as for packet loss, without exposing another old id there.
+        if self.route.silent.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let (_, destination) = seal
+            .0
+            .seal(packet)
+            .map_err(|_| io::ErrorKind::NotConnected)?;
+        seal.1.send_to(packet, destination)?;
         Ok(())
     }
 
@@ -124,7 +145,7 @@ impl Sockets {
 
     pub fn stop(&self) {
         self.inputs.closed.store(true, Ordering::Release);
-        self.seal.lock().unwrap().stop();
+        self.seal.lock().unwrap().0.stop();
         self.receive.lock().unwrap().stop();
     }
 }
@@ -156,14 +177,22 @@ pub(super) async fn open(
     let (ring, rest) = mpsc::sync_channel(128);
     let hook = Rest {
         host: addr,
+        checking: None,
         ring: ring.clone(),
     };
     let mut endpoint = endpoint(socket.try_clone()?, None, Arc::new(hook))?;
     let name = transport::tls_server_name(&peer.host, addr)
         .to_str()
         .into_owned();
-    endpoint.set_default_client_config(config);
-    let pending = endpoint.connect(addr, &name).map_err(io::Error::other)?;
+    let route = Arc::new(super::roam::Route::default());
+    let mut files = config.clone();
+    files.transport_config(route.transport(true));
+    endpoint.set_default_client_config(files);
+    let mut config = config;
+    config.transport_config(route.transport(false));
+    let pending = endpoint
+        .connect_with(config, addr, &name)
+        .map_err(io::Error::other)?;
     let connection = Connection::new(pending.await?)?;
     let microphone_only = offer.role == role::MICROPHONE;
     let (urgent, hello) = greet(&connection, offer).await?;
@@ -186,6 +215,10 @@ pub(super) async fn open(
     connection.export_media(&context, &mut exported)?;
     let (seal, opener) = native_media::connection(exported, suite, StreamRole::Client, addr);
     let mut receive = Receiver::new(opener);
+    if receive.collision {
+        connection.close(close::AGAIN);
+        return Err(io::ErrorKind::ConnectionAborted.into());
+    }
     let picture_wake = net::NextSocket::default();
     let (pictures, buffer) = if microphone_only {
         (socket.try_clone()?, None)
@@ -208,14 +241,16 @@ pub(super) async fn open(
         voice: Default::default(),
         motors: Default::default(),
         inputs: super::input::Records::new(&connection, hello.kinds.contains(&kind::INPUT)),
-        pictures,
+        pictures: Mutex::new(Some(pictures)),
+        location,
+        route,
+        split: !microphone_only,
         buffer,
         rest: Mutex::new(rest),
         picture_wake,
         sound_wake: ring,
         receive: Mutex::new(receive),
-        socket,
-        seal: Mutex::new(seal),
+        seal: Mutex::new((seal, socket)),
     });
     Ok(Open {
         endpoint,
@@ -240,19 +275,15 @@ async fn check_path(
         token: crypto::random(),
     };
     let mut packet = [0; FIRST_DATAGRAM];
+    let id = seal
+        .candidate(udp.peer_addr()?)
+        .map_err(|_| io::ErrorKind::NotConnected)?;
     loop {
-        let head = PartHead {
-            kind: kind::PATH,
-            ..Default::default()
-        }
-        .encode();
-        let body = HEADER_BYTES + head.len();
-        packet[HEADER_BYTES..body].copy_from_slice(&head);
-        packet[body..body + datagram::PATH_BYTES].copy_from_slice(&path.encode());
-        let size = body + datagram::PATH_BYTES + TAG_BYTES;
-        seal.seal(&mut packet[..size])
+        let mut bytes = migration::packet(path);
+        seal.claim_for(&id, 1)
+            .and_then(|mut batch| batch.seal(&mut bytes))
             .map_err(|_| io::ErrorKind::NotConnected)?;
-        udp.send(&packet[..size]).await?;
+        udp.send(&bytes).await?;
         let retry = tokio::time::Instant::now() + Duration::from_millis(150);
         while let Ok(got) = tokio::time::timeout_at(retry, udp.recv(&mut packet)).await {
             let Some((_, Part::Path(reply))) = receive.open(&mut packet[..got?], now_us()) else {
@@ -268,7 +299,9 @@ async fn check_path(
                     break;
                 }
                 Step::Moved if path.step == Step::Confirm && reply.token == path.token => {
-                    return Ok(());
+                    return seal
+                        .commit_pictures(&id)
+                        .map_err(|_| io::ErrorKind::NotConnected.into());
                 }
                 _ => {}
             }

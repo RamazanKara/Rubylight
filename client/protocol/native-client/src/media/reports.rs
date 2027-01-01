@@ -15,6 +15,7 @@ const EMPTY: u64 = u64::MAX;
 
 pub(super) struct Arrivals {
     times: Box<[u64]>,
+    path_start: u64,
     base: u64,
     end: u64,
     next: u64,
@@ -26,6 +27,7 @@ impl Default for Arrivals {
     fn default() -> Self {
         Self {
             times: vec![EMPTY; HISTORY].into_boxed_slice(),
+            path_start: 0,
             base: 0,
             end: 0,
             next: 0,
@@ -41,7 +43,18 @@ impl Default for Arrivals {
 }
 
 impl Arrivals {
+    pub fn reset_path(&mut self, after_proof: u64) {
+        self.end = self.end.max(after_proof);
+        self.path_start = self.end;
+        self.base = self.end;
+        self.skipped = false;
+        self.report.late = 0;
+        self.next = 0;
+    }
     pub fn packet(&mut self, sequence: u64, now: u64) {
+        if sequence < self.path_start {
+            return;
+        }
         if sequence < self.base {
             self.report.late = self.report.late.saturating_add(1);
             return;

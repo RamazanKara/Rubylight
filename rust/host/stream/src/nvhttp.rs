@@ -1,7 +1,7 @@
 //! GameStream/Moonlight HTTP and HTTPS API routing, pairing, serverinfo, and app launch handlers.
 
 use crate::{
-    state::{AppStop, Launch, PendingPin, Sessions, Shared},
+    state::{Launch, PendingPin, Shared},
     tls::Connection,
 };
 use anyhow::{Context, Result, bail};
@@ -11,8 +11,6 @@ use butterpollo_win_display::display::virtual_display_available;
 fn virtual_display_available() -> bool {
     false
 }
-// Tests never touch the clipboard of the PC running them: they get the fake
-// in parity_tests.
 use axum::{
     Extension, Router,
     body::Bytes,
@@ -27,11 +25,9 @@ use butterpollo_session::{
     session::Role,
     state::{App, Client, device_uuid},
 };
-#[cfg(not(any(test, feature = "test-support")))]
-use butterpollo_win_io::clipboard;
 use serde_json::json;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::HashMap,
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -45,12 +41,25 @@ pub(crate) mod launch_steps;
 pub mod pairing;
 #[cfg(not(any(test, feature = "test-support")))]
 mod pairing;
-pub(crate) mod pake;
+mod pake;
 mod probe;
 mod quit;
 mod serverinfo;
 mod slow_list;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::clipboard_service::{
+    ClipboardType, IMAGE_TURNS, ImageTurns, RefusalLog, UNPAIRED_REFUSAL_LOG_INTERVAL,
+    UNPAIRED_REFUSAL_LOG_PEERS,
+};
+pub use crate::device_access::{
+    CLIENT_DISABLED, CLIENT_NOT_PERMITTED, VIEW, as_requested, authenticated, authenticated_viewer,
+    end_all_devices, end_device, release_all_devices, release_device, remote_owner, same_device,
+};
+use crate::device_access::{
+    CLIENT_NOT_PAIRED, comes_back, mark_second_screen, note_client_agent, paired_connection,
+    switched_off,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::launch::keep_background_sound_off_the_pc;
 #[cfg(test)]
@@ -65,12 +74,18 @@ pub use crate::launch::steps::{
 pub use crate::launch::steps::{validate_background_launch, validate_launch_client};
 use crate::launch::{LaunchRefusal, STARTUP_CODEC_WAIT, names_game, remote_game};
 pub use crate::launch::{WebRtcLaunch, WebRtcLaunchError, check_streaming_session, launch_webrtc};
+#[cfg(test)]
+use crate::quit::quit_vacated_background;
+use crate::quit::{QUIT_REFUSED, game_target};
+pub use crate::quit::{
+    QuitTarget, StopStreams, quit_nucleus_stream, stop_streams, stop_streams_for, terminate_refused,
+};
+pub(crate) use crate::quit::{
+    quit_nucleus_stream_at, quit_separate, release_parked_pads, wait_for_teardown,
+};
 use clipboard_route::*;
 #[cfg(any(test, feature = "test-support"))]
-pub use clipboard_route::{
-    ClipboardType, IMAGE_TURNS, ImageTurns, RefusalLog, UNPAIRED_REFUSAL_LOG_INTERVAL,
-    UNPAIRED_REFUSAL_LOG_PEERS, clipboard_client, clipboard_write,
-};
+pub use clipboard_route::{clipboard_client, clipboard_write};
 #[cfg(any(test, feature = "test-support"))]
 pub use launch::start;
 use launch::*;
@@ -85,11 +100,6 @@ pub use pairing::pairing_id;
 use pairing::*;
 use probe::*;
 use quit::*;
-pub use quit::{
-    QuitTarget, StopStreams, quit_nucleus_stream, same_device, stop_streams, stop_streams_for,
-    terminate_refused,
-};
-pub(crate) use quit::{quit_nucleus_stream_at, quit_separate, release_parked_pads};
 pub use serverinfo::ServerInfoCache;
 #[cfg(any(test, feature = "test-support"))]
 pub use serverinfo::serverinfo_response;
@@ -105,82 +115,15 @@ const GAME_IS_DESKTOP: &str = "GameIsDesktop";
 #[cfg(test)]
 mod bandwidth_probe_tests;
 #[cfg(test)]
+mod paired_routes_tests;
+#[cfg(test)]
 mod remote_monitor_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
-/// This device has no pairing record (or presents another device's certificate).
-pub(crate) const CLIENT_NOT_PAIRED: &str =
-    "This PC does not know this device. Pair it again, then start the stream.";
-/// This device's pairing record exists but the PC has it switched off.
-pub const CLIENT_DISABLED: &str = "This device is switched off on the PC. In the Rubylight console, under Devices, turn on Allow this device to connect.";
 /// [`CLIENT_DISABLED`] for a peer that only named the certificate, as plain `/pair` does: a
 /// certificate is no secret, so this doesn't say that the PC knows it.
 const CLIENT_MAY_BE_DISABLED: &str = "This PC did not accept this device. In the Rubylight console, open Devices. If this device is listed there, turn on Allow this device to connect.";
-/// This device is paired and enabled but lacks the permission this launch needs.
-pub const CLIENT_NOT_PERMITTED: &str =
-    "Turn on Launch apps for this device in the Rubylight console, under Devices.";
 pub const APPLICATION_NOT_FOUND: &str = "application not found";
-pub(crate) fn wait_for_teardown(
-    sessions: &Mutex<Sessions>,
-    ids: &[String],
-    timeout: Duration,
-) -> bool {
-    let started = Instant::now();
-    let mut sessions = sessions.lock().unwrap();
-    let freed = sessions.freed();
-    loop {
-        let active = ids.iter().any(|id| sessions.active.contains_key(id));
-        if !active && !ids.iter().any(|id| sessions.teardown.contains_key(id)) {
-            return true;
-        }
-        if started.elapsed() >= timeout {
-            for id in ids {
-                if let Some(since) = sessions.teardown.get(id) {
-                    tracing::warn!(session = %id, teardown_seconds = since.elapsed().as_secs_f64(), "session teardown exceeded the launch wait");
-                } else if sessions.active.contains_key(id) {
-                    tracing::warn!(session = %id, waited_seconds = started.elapsed().as_secs_f64(), "session worker has not stopped within the launch wait");
-                }
-            }
-            return false;
-        }
-        sessions = freed
-            .wait_timeout(sessions, timeout.saturating_sub(started.elapsed()))
-            .unwrap()
-            .0;
-    }
-}
-pub fn remote_owner(h: &Shared, client: &str) -> butterpollo_session::remote::Owner {
-    use butterpollo_session::remote::Owner;
-    if h.monitors.lock().unwrap().contains_key(client) {
-        return Owner::Monitor;
-    }
-    let sessions = h.sessions.lock().unwrap();
-    if sessions
-        .pending
-        .values()
-        .any(|s| s.client.uuid == client && s.role == Role::RemoteMonitor)
-        || sessions.active.values().any(|s| {
-            !s.stopping() && s.launch.client.uuid == client && s.launch.role == Role::RemoteMonitor
-        })
-    {
-        Owner::Monitor
-    } else if sessions
-        .pending
-        .values()
-        // A sound-only session holds no remote input: the device's game stays its own.
-        .any(|s| s.client.uuid == client && s.role == Role::InputOnly && !s.sound_only())
-        || sessions.active.values().any(|s| {
-            !s.stopping()
-                && s.launch.client.uuid == client
-                && s.launch.role == Role::InputOnly
-                && !s.launch.sound_only()
-        })
-    {
-        Owner::Input
-    } else {
-        Owner::None
-    }
-}
 fn is_xml10_char(c: char) -> bool {
     matches!(
         c as u32,
@@ -218,134 +161,6 @@ pub fn xml(code: u16, fields: &[(&str, String)], error: Option<String>) -> Respo
         s,
     )
         .into_response()
-}
-/// Whether the device with this certificate is paired but switched off in the console. Pairing it
-/// again would change nothing: its record is kept as it is.
-fn switched_off(h: &Shared, der: &[u8]) -> bool {
-    let state = h.paired.read().unwrap();
-    state.client_by_certificate(der).is_none()
-        && state
-            .refused_by_certificate(der)
-            .is_some_and(|known| !known.enabled)
-}
-pub fn authenticated(h: &Shared, connection: &Connection, permission: u32) -> Result<Client> {
-    if !connection.tls {
-        bail!("TLS client authentication required");
-    }
-    let der = connection
-        .certificate
-        .as_deref()
-        .context("client certificate required")?;
-    let state = h.paired.read().unwrap();
-    let Some(c) = state.client_by_certificate(der) else {
-        bail!(match state.refused_by_certificate(der) {
-            Some(known) if !known.enabled => CLIENT_DISABLED,
-            Some(_) => CLIENT_NOT_PERMITTED,
-            None => CLIENT_NOT_PAIRED,
-        });
-    };
-    // An invited device's time ends here, not at the sweep that unpairs it later.
-    if crate::invites::invited_expired(c) {
-        bail!(CLIENT_NOT_PAIRED);
-    }
-    if !c.allows(permission) {
-        let permission = match permission {
-            0x0100_0000 => "List apps",
-            0x0200_0000 => "View streams",
-            0x0400_0000 => "Launch apps",
-            _ => "this permission",
-        };
-        bail!("Turn on {permission} for this device in the Rubylight console, under Devices.");
-    }
-    crate::wake::note_client_request(h);
-    Ok(as_requested(c.clone(), connection))
-}
-/// The paired device as this request's sender: its second screen when the request says so
-/// ([`Connection::second_screen`]), so a request about a stream reaches that screen's stream.
-/// The device's own pairing, permissions and settings are the same either way.
-pub fn as_requested(client: Client, connection: &Connection) -> Client {
-    if connection.second_screen {
-        client.second_screen()
-    } else {
-        client
-    }
-}
-/// Request parameter of Nightjar's Dual screen mode: `1` on every HTTPS request of a device's
-/// second screen, its `/launch` and `/resume` included.
-const SECOND_SCREEN: &str = "rlSecondScreen";
-fn second_screen_query(query: Option<&str>) -> bool {
-    query.is_some_and(|query| {
-        url::form_urlencoded::parse(query.as_bytes())
-            .any(|(key, value)| key == SECOND_SCREEN && value == "1")
-    })
-}
-/// Marks the request of a device's second screen on its [`Connection`], before any handler
-/// resolves the sender.
-async fn mark_second_screen(mut request: axum::extract::Request) -> axum::extract::Request {
-    let second_screen = second_screen_query(request.uri().query());
-    if let Some(connection) = request.extensions_mut().get_mut::<Connection>() {
-        connection.second_screen = second_screen;
-    }
-    request
-}
-/// Ends every session of a paired device, its second screen's too: an unpaired or turned off
-/// device keeps neither streaming.
-pub fn end_device(h: &Shared, device: &str) {
-    h.stop_launch(|launching| same_device(launching, device));
-    let device = butterpollo_session::state::device_uuid(device);
-    for uuid in [
-        device.to_owned(),
-        butterpollo_session::state::second_screen_uuid(device),
-    ] {
-        let canceled = h.sessions.lock().unwrap().request_stop(Some(&uuid));
-        drop(canceled);
-        crate::remote_display::disconnect(h, Some(&uuid));
-    }
-}
-/// Ends every session and in-flight launch of all paired devices (called on unpair-all).
-pub fn end_all_devices(h: &Shared) {
-    h.stop_launch(|_| true);
-    let canceled = h.sessions.lock().unwrap().request_stop(None);
-    drop(canceled);
-    crate::remote_display::disconnect(h, None);
-}
-/// Releases what an unpaired or turned off device held — guest places, parked controllers,
-/// Radeon settings, game files, and Internet Play rendezvous entries — for both of its screens.
-pub fn release_device(h: &Shared, device: &str) {
-    let device = butterpollo_session::state::device_uuid(device);
-    h.device_guests.remove_device(h, device);
-    for uuid in [
-        device.to_owned(),
-        butterpollo_session::state::second_screen_uuid(device),
-    ] {
-        h.controller_sessions.unplug_device(&uuid);
-        h.radeon.release_device(&uuid);
-        h.game_files.release_device(&h.directory, &uuid);
-        crate::stream::clipboard_blobs::CLIPBOARD_BLOBS.release_device(&uuid);
-    }
-    crate::internet_play::refresh(h);
-}
-/// Releases guest places, parked controllers, Radeon settings, game files, and Internet Play
-/// rendezvous entries for all devices (called on unpair-all).
-pub fn release_all_devices(h: &Shared) {
-    h.device_guests.remove_all(h);
-    h.controller_sessions.unplug_all();
-    h.radeon.release_all();
-    h.game_files.release_all(&h.directory);
-    crate::stream::clipboard_blobs::CLIPBOARD_BLOBS.release_all();
-    crate::internet_play::refresh(h);
-}
-/// Watching a stream needs the view or the launch permission, as in
-/// Vibepollo: a device that may launch a game may also resume it.
-pub const VIEW: u32 = (1 << 25) | (1 << 26);
-pub fn authenticated_viewer(h: &Shared, connection: &Connection) -> Result<Client> {
-    let client = authenticated(h, connection, 0)?;
-    if client.perm & VIEW == 0 {
-        bail!(
-            "Turn on View streams or Launch apps for this device in the Rubylight console, under Devices."
-        );
-    }
-    Ok(client)
 }
 pub fn router(h: Shared, https: bool) -> Router {
     router_with(h, https, None)

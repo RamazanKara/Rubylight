@@ -208,6 +208,12 @@ impl Book {
         })
     }
 
+    pub(super) fn offline_browser_holder(&self, owner: &Attachment) -> bool {
+        self.grants
+            .iter()
+            .any(|g| g.owns_attachment && !g.online && g.issuer == *owner && active(g))
+    }
+
     pub(super) fn online_browser_controller(&self) -> bool {
         self.grants
             .iter()

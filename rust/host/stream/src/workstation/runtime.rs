@@ -1486,7 +1486,16 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                                 && let Some(owner) = live.workstation().and_then(|s| {
                                     s.attachments().find(|a| a.role == Role::Control).cloned()
                                 }) {
-                                live.begin_paired_handoff(&owner, device(c), a, owner.presentation)
+                                if owner.device == c.uuid && book.offline_browser_holder(&owner) {
+                                    live.begin_reclaim_from_browser(&owner, device(c), a)
+                                } else {
+                                    live.begin_paired_handoff(
+                                        &owner,
+                                        device(c),
+                                        a,
+                                        owner.presentation,
+                                    )
+                                }
                             } else if fresh {
                                 live.begin_paired_start(
                                     device(c),

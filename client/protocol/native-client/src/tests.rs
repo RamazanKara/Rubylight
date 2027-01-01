@@ -588,7 +588,7 @@ async fn page_asks_once_for_the_saved_reply_and_forgets_ids_after_restart() {
 
 #[tokio::test]
 async fn a_reset_stream_recovers_put_with_etag_without_interrupting_a_sibling() {
-    use nightjar_engine::http::{HubPutResult, native_api::power::PcPower};
+    use nightjar_engine::http::{HubDeleteResult, HubPutResult, native_api::power::PcPower};
     let _guard = installed().await;
     timeout(Duration::from_secs(8), async {
         let (server, pc) = pair();
@@ -603,6 +603,8 @@ async fn a_reset_stream_recovers_put_with_etag_without_interrupting_a_sibling() 
             let saved = pc.put_hub_profile("couch", "5", &Default::default()).unwrap();
             assert!(matches!(saved, HubPutResult::Saved{profile,etag} if profile.revision == 6 && etag.as_deref() == Some("\"6\"")));
             pc.power_pc(PcPower::Restart, "test").unwrap();
+            assert_eq!(pc.put_hub_profile("couch", "6", &Default::default()).unwrap(), HubPutResult::Accepted);
+            assert_eq!(pc.delete_hub_profile("couch", "6").unwrap(), HubDeleteResult::Accepted);
         });
         let (mut stream, put) = request(&conn).await;
         assert_eq!(RouteRequest::decode(&put.json).unwrap().verb, "PUT");
@@ -618,11 +620,14 @@ async fn a_reset_stream_recovers_put_with_etag_without_interrupting_a_sibling() 
         }).await.unwrap();
         answer_route(sibling, 200, br#"{"microphone_busy":true}"#).await;
         assert!(other.await.unwrap().unwrap());
-        let (mut stream, power) = request(&conn).await;
-        stream.reset(close::TIME);
-        let (check, ask) = request(&conn).await;
-        assert_eq!((ask.method, ask.operation), (method::OPERATION, power.operation));
-        check.answer(method::OPERATION, &Answer {status:202, json:b"{}".to_vec(), body:vec![]}).await.unwrap();
+        for verb in ["POST", "PUT", "DELETE"] {
+            let (mut stream, pending) = request(&conn).await;
+            assert_eq!(RouteRequest::decode(&pending.json).unwrap().verb, verb);
+            stream.reset(close::TIME);
+            let (check, ask) = request(&conn).await;
+            assert_eq!((ask.method, ask.operation), (method::OPERATION, pending.operation));
+            check.answer(method::OPERATION, &Answer {status:202, json:b"{}".to_vec(), body:vec![]}).await.unwrap();
+        }
         worker.await.unwrap();
         assert!(conn.close_reason().is_none());
         GLOBAL.hide();

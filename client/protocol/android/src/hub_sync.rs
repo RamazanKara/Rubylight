@@ -168,6 +168,7 @@ pub fn execute(host: &dyn HubHost, op: &str, argument: &str) -> Option<String> {
                 Err(e) => return Some(err_arg(format!("hub.profile.put: {e}"))),
             };
             match host.put_hub_profile(&args.id, &args.if_match, &args.write) {
+                Ok(HubPutResult::Accepted) => ok_val(json!({"status":"ok"})),
                 Ok(HubPutResult::Saved { profile, etag }) => ok_val(json!({
                     "status": "ok",
                     "etag": etag,
@@ -190,6 +191,7 @@ pub fn execute(host: &dyn HubHost, op: &str, argument: &str) -> Option<String> {
                 Err(e) => return Some(err_arg(format!("hub.profile.delete: {e}"))),
             };
             match host.delete_hub_profile(&args.id, &args.if_match) {
+                Ok(HubDeleteResult::Accepted) => ok_val(json!({"status":"ok"})),
                 Ok(HubDeleteResult::Deleted(res)) => ok_val(json!({
                     "status": "ok",
                     "deleted": res.deleted,

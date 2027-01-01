@@ -579,6 +579,10 @@ fn replay_put(
     write: &ProfileWrite,
 ) -> bool {
     match client.put_hub_profile(id, &base_revision.to_string(), write) {
+        Ok(HubPutResult::Accepted) => {
+            engine.on_change_accepted(id);
+            true
+        }
         Ok(HubPutResult::Saved { profile, .. }) => {
             engine.on_put_succeeded(profile);
             true
@@ -599,6 +603,10 @@ fn replay_put(
             }) = engine.reconcile_conflict(id, remote.as_ref())
             {
                 match client.put_hub_profile(id, &new_rev.to_string(), &merged) {
+                    Ok(HubPutResult::Accepted) => {
+                        engine.on_change_accepted(id);
+                        return true;
+                    }
                     Ok(HubPutResult::Saved { profile, .. }) => {
                         engine.on_put_succeeded(profile);
                         return true;
@@ -638,6 +646,10 @@ fn replay_delete(
     base_revision: u64,
 ) -> bool {
     match client.delete_hub_profile(id, &base_revision.to_string()) {
+        Ok(HubDeleteResult::Accepted) => {
+            engine.on_change_accepted(id);
+            true
+        }
         Ok(HubDeleteResult::Deleted(res)) => {
             engine.on_delete_succeeded(id, res.snapshot_revision);
             true
@@ -662,6 +674,10 @@ fn replay_delete(
             }) = engine.reconcile_conflict(id, remote.as_ref())
             {
                 match client.delete_hub_profile(id, &new_rev.to_string()) {
+                    Ok(HubDeleteResult::Accepted) => {
+                        engine.on_change_accepted(id);
+                        return true;
+                    }
                     Ok(HubDeleteResult::Deleted(res)) => {
                         engine.on_delete_succeeded(id, res.snapshot_revision);
                         return true;

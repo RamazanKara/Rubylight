@@ -42,7 +42,8 @@ impl Device {
             && self
                 .current()
                 .is_some_and(|c| Some(&c.uuid) == self.id.as_ref())
-            && self.peer.peer == self.connection.remote_address()
+            && self.peer.peer
+                == butterpollo_stream::network::udp_peer(self.connection.remote_address())
     }
 
     async fn invalidated(&self) -> u32 {
@@ -51,7 +52,7 @@ impl Device {
             tick.tick().await;
             if let Some(code) = invalidation(
                 self.peer.peer,
-                self.connection.remote_address(),
+                butterpollo_stream::network::udp_peer(self.connection.remote_address()),
                 self.id.is_none() || self.authorized(),
             ) {
                 return code;
@@ -225,13 +226,10 @@ impl Device {
                 }
                 let (limit, large) = route::request_limit(json)?;
                 if large {
+                    let key =
+                        crate::operations::device_key(self).map_err(|_| close::NOT_ALLOWED)?;
                     bulk = Some(Arc::new(
-                        self.service
-                            .limits
-                            .large
-                            .clone()
-                            .try_acquire_owned()
-                            .map_err(|_| close::LIMIT)?,
+                        self.service.limits.large(key).ok_or(close::LIMIT)?,
                     ));
                 }
                 Ok(limit)
@@ -239,7 +237,9 @@ impl Device {
             .await?;
         let method = request.method;
         if matches!(method, method::SUBSCRIBE | method::UNSUBSCRIBE) {
-            commands.send((stream, request)).await?;
+            if let Err(err) = commands.try_send((stream, request)) {
+                err.into_inner().0.reset(close::LIMIT);
+            }
             return Ok(());
         }
         let end = tls::ConnectionEnd::default();
@@ -250,7 +250,7 @@ impl Device {
             let reservation = bulk.clone();
             // The operation may finish after the connection is lost. A peer explicitly
             // cancelling this stream instead cancels just its request.
-            let task = tokio::spawn(async move {
+            let task = self.service.spawn(async move {
                 let _reservation = reservation;
                 tokio::select! {
                     biased;
@@ -258,7 +258,7 @@ impl Device {
                     answer=device.service.operations.dispatch(&device,request,notify)=>answer.map(Some),
                 }
             });
-            let Some(answer) = task.await?? else {
+            let Some(answer) = task.await?.transpose()?.flatten() else {
                 return Ok(());
             };
             answer
@@ -267,21 +267,21 @@ impl Device {
         };
         ensure!(self.authorized());
         let delivery = stream.delivery();
-        if matches!(
-            timeout(Duration::from_secs(30), stream.answer(method, &answer)).await,
-            Ok(Ok(()))
-        ) {
-            end.finish(delivery.await);
-        } else {
-            end.finish(false);
-        }
+        let sent = timeout(Duration::from_secs(30), async {
+            stream.answer(method, &answer).await.is_ok() && delivery.await
+        })
+        .await
+        .unwrap_or(false);
+        end.finish(sent);
         Ok(())
     }
 
     async fn dispatch(&self, request: Request) -> Result<Answer> {
         let paired = self.id.is_some();
         ensure!(
-            self.peer.peer == self.connection.remote_address() && (!paired || self.authorized())
+            self.peer.peer
+                == butterpollo_stream::network::udp_peer(self.connection.remote_address())
+                && (!paired || self.authorized())
         );
         Ok(match request.method {
             method::OPERATION if paired => self.service.operations.status(self, &request)?,
@@ -315,7 +315,7 @@ pub(super) async fn serve(service: Arc<Service>, local: SocketAddr, connection: 
     };
     let peer = tls::Connection {
         local,
-        peer: connection.remote_address(),
+        peer: butterpollo_stream::network::udp_peer(connection.remote_address()),
         tls: true,
         certificate: Some(certificate.to_vec()),
         second_screen: false,
@@ -332,7 +332,7 @@ pub(super) async fn serve(service: Arc<Service>, local: SocketAddr, connection: 
         _=device.connection.closed()=>return,
         code=device.invalidated()=>code,
         _=device.run()=>invalidation(
-            device.peer.peer,device.connection.remote_address(),
+            device.peer.peer,butterpollo_stream::network::udp_peer(device.connection.remote_address()),
             device.id.is_none() || device.authorized(),
         ).unwrap_or(close::DONE),
     };
@@ -340,7 +340,7 @@ pub(super) async fn serve(service: Arc<Service>, local: SocketAddr, connection: 
 }
 
 fn invalidation(initial: SocketAddr, current: SocketAddr, enabled: bool) -> Option<u32> {
-    if initial != current {
+    if crate::canonical(initial) != crate::canonical(current) {
         Some(close::AGAIN)
     } else if !enabled {
         Some(close::REVOKED)
@@ -356,6 +356,10 @@ mod tests {
     fn address_changes_request_a_fresh_path_without_revoking_the_pairing() {
         let a = "127.0.0.1:1".parse().unwrap();
         let b = "127.0.0.1:2".parse().unwrap();
+        let mapped = "[::ffff:127.0.0.1]:1".parse().unwrap();
+        assert_eq!(invalidation(a, mapped, true), None);
+        let local = crate::local_address("[::]:1".parse().unwrap(), None, a).unwrap();
+        assert_eq!(local, a);
         assert_eq!(invalidation(a, b, false), Some(close::AGAIN));
         assert_eq!(invalidation(a, a, false), Some(close::REVOKED));
         assert_eq!(invalidation(a, a, true), None);

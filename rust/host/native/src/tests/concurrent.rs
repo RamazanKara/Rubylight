@@ -136,7 +136,7 @@ async fn cancelling_a_stream_ends_its_operation_without_cancelling_the_connectio
 }
 
 #[tokio::test]
-async fn two_large_replies_leave_room_for_small_requests_but_no_third_large_body() {
+async fn one_large_reply_per_device_leaves_room_for_other_devices_and_small_requests() {
     let f = role_fixture("owner");
     let waiting = Arc::new(tokio::sync::Semaphore::new(0));
     let resume = Arc::new(Notify::new());
@@ -158,8 +158,9 @@ async fn two_large_replies_leave_room_for_small_requests_but_no_third_large_body
     let (h, client) = setup_with(&f, routes);
     let (c, _urgent, _) = connect(h.endpoint.local_addr().unwrap(), &client).await;
     let mut tasks = tokio::task::JoinSet::new();
-    for _ in 0..2 {
-        let c = c.clone();
+    let second = super::second_device(&f);
+    let (other, _other_urgent, _) = connect(h.endpoint.local_addr().unwrap(), &second).await;
+    for c in [c.clone(), other] {
         tasks.spawn(async move { c.request(&request("GET", LIBRARY, vec![], 0), 32).await });
     }
     timeout(Duration::from_secs(3), async {

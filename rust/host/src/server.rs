@@ -1048,7 +1048,9 @@ async fn run_logged(
     // peer still held; the clients told above detach theirs already.
     h.usb.disable();
     h.stop.store(true, Ordering::Release);
-    drop(native);
+    if let Some(listener) = native {
+        let _ = tokio::time::timeout(left(Duration::from_secs(2)), listener.shutdown()).await;
+    }
     h.rehearsal_note.host_stops();
     h.encoder_starts.host_stops();
     // A background game closes with its own Windows session, which can take longer than the

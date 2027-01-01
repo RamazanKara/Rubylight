@@ -144,11 +144,11 @@ mod tests {
         let other = second.endpoint.local_addr().unwrap().port();
         assert_ne!(port, other);
         assert_eq!(warning(&b.host), None);
-        drop(first);
+        first.shutdown().await;
         mapping_changed(&a.host).await;
         assert_eq!(a.host.native_play_port(), None);
         assert_eq!(b.host.native_play_port(), Some(other));
-        drop(second);
+        second.shutdown().await;
         assert_eq!(b.host.native_play_port(), None);
         assert_eq!(warning(&a.host), None);
     }

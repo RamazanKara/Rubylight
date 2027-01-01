@@ -56,7 +56,7 @@ enum Action {
     Refuse(StatusCode),
 }
 
-fn device_key(device: &Device) -> Result<Hash> {
+pub(super) fn device_key(device: &Device) -> Result<Hash> {
     let der = device
         .peer
         .certificate

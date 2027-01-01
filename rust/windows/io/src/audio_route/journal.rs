@@ -1,5 +1,7 @@
 //! Crash-safe `audio-recovery.json` persistence and Windows audio defaults/format restoration.
 
+pub(super) mod replacement;
+
 use super::{
     microphone::{MICROPHONE_ACTIVE, microphone_owns_recording, microphone_owns_recording_with},
     policy::{
@@ -58,6 +60,15 @@ impl FormatChange {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct Journal {
     pub(super) before: [Option<String>; 3],
+    #[serde(default)]
+    pub(super) replacement: replacement::Replacement,
+    /// Absent in pre-fix profiles. A fresh or cleared journal always closes
+    /// the one-time startup check, even when the user already had sound.
+    #[serde(default = "unchecked")]
+    pub(super) unchecked_startup: bool,
+    /// PnP can promote the speakers after the endpoint first appeared.
+    #[serde(default)]
+    pub(super) install_until: Option<SystemTime>,
     /// The device `before` named until the user first picked another one during the stream.
     /// It goes back when the picked one is gone by the end (a headset that was unplugged).
     #[serde(default)]
@@ -87,13 +98,28 @@ pub(super) struct Journal {
     pub(super) had_no_playback_endpoints: bool,
 }
 
+fn unchecked() -> bool {
+    true
+}
+
 impl Journal {
     pub(super) fn pending(&self) -> bool {
-        !self.applied.is_empty()
+        self.replacement.repair
+            || self.install_until.is_some()
+            || !self.applied.is_empty()
             || self.format.is_some()
             || !self.retired_formats.is_empty()
             || self.capture_before.iter().any(Option::is_some)
             || self.reenabled_endpoint.is_some()
+    }
+
+    /// An old journal may contain nothing but the endpoint we took.
+    /// Keep it pending until Windows can tell whether it belongs to us.
+    fn only_host_defaults(&self, all: &[Endpoint]) -> bool {
+        self.before.iter().any(Option::is_some)
+            && self.before.iter().flatten().all(|id| {
+                host_owned(all, id) || (all.is_empty() && id.eq_ignore_ascii_case(&self.applied))
+            })
     }
 
     /// Saves the devices the user picked while the stream played on `sink`, to put back instead
@@ -115,11 +141,26 @@ impl Journal {
                     || (controller_speaker(all, id) && !(present(all, sink) && plugged_in(id)))
             });
         for (index, earlier) in earlier.into_iter().enumerate() {
-            if self.before[index] != earlier && self.replaced[index].is_none() {
-                self.replaced[index] = earlier;
+            if self.before[index] != earlier {
+                self.replacement.finished[index] = false;
+                if self.replaced[index].is_none() {
+                    self.replaced[index] = earlier;
+                }
             }
         }
+        if changed {
+            self.replacement.speakers =
+                replacement::remember(&self.before, all, &self.replacement.speakers);
+        }
         changed
+    }
+}
+
+fn same_default(a: Option<&str>, b: Option<&str>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        (None, None) => true,
+        _ => false,
     }
 }
 
@@ -182,6 +223,51 @@ fn read_journal_with(journal_file: &Mutex<()>, directory: &Path) -> Result<Journ
     Ok(serde_json::from_slice(&bytes)?)
 }
 
+/// Keep strict reads for stream upkeep. Only recovery can replace an
+/// undecodable journal, and only playback roles still on our own speakers.
+fn recovery_journal(lock: &Mutex<()>, directory: &Path) -> Result<Journal> {
+    match read_journal_with(lock, directory) {
+        Err(error) if error.is::<serde_json::Error>() => {
+            let mut journal = Journal::default();
+            journal.replacement.repair = true;
+            Ok(journal)
+        }
+        other => other,
+    }
+}
+
+/// A profile that predates recovery may have a cleared journal or none.
+/// Record the check even on a healthy desktop, before accepting streams.
+pub(super) fn check_startup(
+    directory: &Path,
+    defaults: &[Option<String>; 3],
+    active: &[Endpoint],
+) -> Result<bool> {
+    if active.is_empty() || defaults.iter().all(Option::is_none) {
+        return Ok(false);
+    }
+    match recovery_journal(&JOURNAL_FILE, directory) {
+        Ok(journal) if journal.pending() || !journal.unchecked_startup => return Ok(false),
+        Ok(_) => {}
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {}
+        Err(error) => return Err(error),
+    }
+    let mut journal = Journal::default();
+    if defaults.iter().flatten().any(|id| {
+        active
+            .iter()
+            .any(|e| e.virtual_sink && e.id.eq_ignore_ascii_case(id))
+    }) {
+        journal.replacement.repair = true;
+        journal.replacement.migration = true;
+    }
+    save(directory, &journal)?;
+    Ok(journal.pending())
+}
+
 pub(super) fn clear_pending_capture_before(directory: &Path) -> Result<()> {
     let _guard = JOURNAL_FILE.lock().unwrap();
     let file = path(directory);
@@ -199,6 +285,9 @@ pub(super) fn clear_pending_capture_before(directory: &Path) -> Result<()> {
 }
 
 pub(super) trait RestoreBackend {
+    fn outputs(&self) -> Result<replacement::Outputs> {
+        bail!("playback hardware enumeration unavailable")
+    }
     fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]>;
     fn set_default(&self, id: &str, role: ERole) -> Result<()>;
     fn format(&self, id: &str) -> Result<Vec<u8>>;
@@ -226,6 +315,9 @@ pub(super) trait RestoreBackend {
 struct HostRestoreBackend(Policy);
 
 impl RestoreBackend for HostRestoreBackend {
+    fn outputs(&self) -> Result<replacement::Outputs> {
+        replacement::Outputs::windows()
+    }
     fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]> {
         defaults_for(flow)
     }
@@ -267,7 +359,7 @@ pub(super) fn restore_inner_report(directory: &Path, quiet_retry: bool) -> (Resu
     // Check the journal before initializing COM and enumerating every playback
     // and recording endpoint: `restore()` clears the file to `Journal::default()`
     // rather than deleting it, so `!file.exists()` is false after the first stream.
-    match read_journal_with(&JOURNAL_FILE, directory) {
+    match recovery_journal(&JOURNAL_FILE, directory) {
         Ok(journal) if !journal.pending() => return (Ok(()), false),
         Ok(_) => {}
         Err(error)
@@ -549,7 +641,7 @@ pub(super) fn restore_with_logging_lock_report(
     backend: &dyn RestoreBackend,
     quiet_retry: bool,
 ) -> (Result<()>, bool) {
-    let mut journal = match read_journal_with(journal_file, directory) {
+    let mut journal = match recovery_journal(journal_file, directory) {
         Ok(journal) => journal,
         Err(error)
             if error
@@ -579,8 +671,16 @@ pub(super) fn restore_with_logging_lock_report(
     // A forwarded controller's speaker outlives the stream by a while. Left as the default, it
     // would take the user's device with it when it goes. One that was plugged into this PC before
     // the stream is the default only because the user picked it.
+    let first_pass = !quiet_retry
+        && !journal.replacement.finished.contains(&true)
+        && journal
+            .replacement
+            .missing_since
+            .iter()
+            .all(Option::is_none);
     let passing_controller = |id: &str| {
-        controller_speaker(all, id)
+        first_pass
+            && controller_speaker(all, id)
             && !(present(all, &journal.applied)
                 && journal
                     .taken_at
@@ -595,9 +695,28 @@ pub(super) fn restore_with_logging_lock_report(
     // the user selects another non-host device.
     let mut failed = None;
     let mut playback_failed = false;
+    let mut waiting_for_output = false;
     let mut restored = 0;
     let mut called_set_default = false;
     let mut playback_after: Option<[Option<String>; 3]> = None;
+    // A slow driver can outlast the initial deadline. Extend it before
+    // deciding if an unchanged default is final. A clock step backwards
+    // must not buy more than one normal settling interval.
+    let previous_deadline = journal.install_until;
+    let now = SystemTime::now();
+    if let Some(end) = previous_deadline {
+        let limit = now + super::steam_driver::STEAM_ENDPOINT_WAIT;
+        if end > limit
+            || matches!(&*super::STEAM_INSTALL.lock().unwrap(),
+            Some(super::steam_driver::SteamInstall::Installing { directory: running, .. }) if running == directory)
+        {
+            journal.install_until = Some(limit);
+        }
+    }
+    let settling = journal.install_until.is_some_and(|end| now < end);
+    let missing = journal.replacement.missing_since;
+    let mut done = [false; 3];
+    let mut fallback = [false; 3];
     for (flow, direction, saved) in [
         (eRender, "playback", &journal.before),
         (eCapture, "recording", &journal.capture_before),
@@ -626,6 +745,44 @@ pub(super) fn restore_with_logging_lock_report(
                     *target = Some(earlier.clone());
                 }
             }
+            let host_only = journal.only_host_defaults(all);
+            let original = targets.clone();
+            if let Err(error) = journal.replacement.choose(
+                &current,
+                &mut targets,
+                all,
+                backend,
+                host_only,
+                &journal.applied,
+            ) {
+                playback_failed = true;
+                if error.is::<replacement::NoOutput>() {
+                    waiting_for_output = true;
+                } else {
+                    failed.get_or_insert(error);
+                }
+            }
+            fallback = std::array::from_fn(|i| targets[i] != original[i] && targets[i].is_some());
+            for (i, target) in targets.iter_mut().enumerate() {
+                let Some(id) = current[i].as_deref() else {
+                    continue;
+                };
+                // A controller appearing during a later retry is the player's choice.
+                if !switchable(id) && !passing_controller(id) {
+                    // Setup can still promote Steam after an early unchanged read.
+                    let unchanged = settling
+                        && saved[i]
+                            .as_deref()
+                            .is_some_and(|old| id.eq_ignore_ascii_case(old));
+                    done[i] = !unchanged && present(all, id);
+                    *target = None;
+                } else if target
+                    .as_deref()
+                    .is_some_and(|old| id.eq_ignore_ascii_case(old))
+                {
+                    done[i] = !settling && present(all, id);
+                }
+            }
         }
         let mut attempted = Vec::new();
         for (index, target) in
@@ -650,12 +807,40 @@ pub(super) fn restore_with_logging_lock_report(
                 if flow == eRender {
                     playback_failed = true;
                 }
-                failed.get_or_insert_with(|| {
-                    anyhow::anyhow!(
-                        "audio default ({direction} {role}) still waiting for its device to return"
-                    )
-                });
+                if flow != eRender || !waiting_for_output {
+                    failed.get_or_insert_with(|| {
+                        anyhow::anyhow!(
+                            "audio default ({direction} {role}) still waiting for its device to return"
+                        )
+                    });
+                }
                 continue;
+            }
+            // Looking up hardware can take time. If Windows has moved on
+            // since that snapshot, leave the newer selection alone.
+            if flow == eRender && fallback[index] {
+                match backend.defaults_for(flow) {
+                    Ok(live)
+                        if !same_default(live[index].as_deref(), current[index].as_deref()) =>
+                    {
+                        done[index] = live[index].as_deref().is_some_and(|id| {
+                            present(all, id) && !switchable(id) && !passing_controller(id)
+                        });
+                        if !done[index] {
+                            playback_failed = true;
+                            failed.get_or_insert_with(|| {
+                                anyhow::anyhow!("audio default changed during recovery")
+                            });
+                        }
+                        continue;
+                    }
+                    Err(error) => {
+                        playback_failed = true;
+                        failed.get_or_insert(error);
+                        continue;
+                    }
+                    Ok(_) => {}
+                }
             }
             called_set_default = true;
             match backend.set_default(&target, ROLES[index]) {
@@ -725,6 +910,16 @@ pub(super) fn restore_with_logging_lock_report(
                             });
                         } else {
                             restored += 1;
+                            if flow == eRender && !settling {
+                                done[index] = true;
+                            }
+                            if flow == eRender && fallback[index] {
+                                if !journal.replacement.migration {
+                                    tracing::info!(role, device = %device_name(all, actual),
+                                        "the previous speakers are gone; using a physical Windows output");
+                                }
+                                continue;
+                            }
                             tracing::info!(
                                 direction,
                                 role,
@@ -762,7 +957,25 @@ pub(super) fn restore_with_logging_lock_report(
             playback_after = Some(current);
         }
     }
-    let mut journal_dirty = false;
+    let mut journal_dirty =
+        missing != journal.replacement.missing_since || previous_deadline != journal.install_until;
+    for (i, finished) in done.into_iter().enumerate() {
+        if finished && !journal.replacement.finished[i] {
+            journal.before[i] = None;
+            journal.replaced[i] = None;
+            journal.replacement.missing_since[i] = None;
+            journal.replacement.finished[i] = true;
+            journal_dirty = true;
+        }
+    }
+    if journal.replacement.migration && restored > 0 {
+        tracing::info!(
+            "restored the PC speakers left on Steam Streaming Speakers by an older version"
+        );
+    }
+    if settling {
+        failed.get_or_insert_with(|| anyhow::anyhow!("waiting for speaker installation to settle"));
+    }
     if let Some(format) = &journal.format
         && restore_format_entry(
             all,
@@ -869,7 +1082,11 @@ pub(super) fn restore_with_logging_lock_report(
             }
         }
     }
-    if !quiet_retry || restored > 0 || failed.is_none() {
+    // Only park for hardware if no other work needs timed retries.
+    if waiting_for_output {
+        failed.get_or_insert_with(|| anyhow::anyhow!(replacement::NoOutput));
+    }
+    if !journal.replacement.migration && (!quiet_retry || restored > 0 || failed.is_none()) {
         let playback = backend
             .defaults_for(eRender)
             .map(|d| device_names(all, &d))
@@ -904,11 +1121,7 @@ pub(super) fn has_pending_playback(directory: &Path) -> bool {
 
 /// The journal of a restore that has not completed yet, if any.
 pub(super) fn pending(directory: &Path) -> Option<Journal> {
-    let bytes = {
-        let _guard = JOURNAL_FILE.lock().unwrap();
-        std::fs::read(path(directory)).ok()?
-    };
-    let journal: Journal = serde_json::from_slice(&bytes).ok()?;
+    let journal = recovery_journal(&JOURNAL_FILE, directory).ok()?;
     journal.pending().then_some(journal)
 }
 
@@ -1044,9 +1257,11 @@ pub(super) fn originals(
     pending: Option<&Journal>,
     owned: impl Fn(&str) -> bool,
 ) -> [Option<String>; 3] {
-    let Some(pending) = pending
-        .filter(|journal| !journal.applied.is_empty() || journal.reenabled_endpoint.is_some())
-    else {
+    let Some(pending) = pending.filter(|journal| {
+        journal.install_until.is_some()
+            || !journal.applied.is_empty()
+            || journal.reenabled_endpoint.is_some()
+    }) else {
         return current;
     };
     let pending_owned = |id: &str| {

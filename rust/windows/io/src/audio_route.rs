@@ -112,6 +112,27 @@ static NEXT_ROUTE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 /// start at 1.
 const DETACHED: u64 = 0;
 
+/// Run once before clients can launch. If setup left the virtual speakers
+/// behind in an older version, use the normal recovery path and watcher.
+pub fn check_startup_speakers(directory: &Path) -> Result<()> {
+    recover_inner_with(&PLAYBACK_SETUP, &ACTIVE, directory, |directory| {
+        let _com = crate::os_helpers::ComGuard::new()?;
+        if journal::check_startup(directory, &defaults()?, &endpoints()?)? {
+            hooks::mark_audio(true)?;
+            if restore(directory).is_ok() {
+                hooks::mark_audio(false)?;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Setup has stopped the host. Replay only the audio journal, without
+/// invoking startup migration or touching unrelated recovery files.
+pub fn restore_for_uninstall(directory: &Path) -> Result<()> {
+    recover_inner_with(&PLAYBACK_SETUP, &ACTIVE, directory, restore)
+}
+
 pub fn recover(directory: &Path) -> Result<()> {
     recover_inner_report(directory, false).0
 }
@@ -363,27 +384,10 @@ impl Route {
                     config,
                 )
                 .is_some();
-            if !has_disabled_candidate
-                && needs_steam_speakers_install(directory, config, &available)
-            {
-                let pending = pending(directory);
-                let before = {
-                    let install = STEAM_INSTALL.lock().unwrap();
-                    let all = all_endpoints_with_render(&available);
-                    let current_defaults = defaults()?;
-                    prefer_pre_display(
-                        snapshot_defaults(
-                            current_defaults,
-                            pending.as_ref(),
-                            &all,
-                            install.as_ref(),
-                        ),
-                        pre_display.map(|s| &s.playback),
-                    )
-                };
+            if !has_disabled_candidate && needs_steam_speakers_install(config, &available) {
                 // Run Steam Streaming Speakers install + PnP endpoint wait outside `ACTIVE`
                 // (and outside `PLAYBACK_SETUP`) so mic toggles and snapshots never stall.
-                steam_speakers_without_active(directory, config, &before, available)?;
+                steam_speakers_without_active(directory, config, pre_display, available)?;
             } else if available.iter().any(|endpoint| endpoint.virtual_sink) {
                 clear_futile_install(directory);
             }
@@ -414,6 +418,7 @@ impl Route {
         let policy = Policy::new()?;
         let (
             before,
+            replacement,
             selected,
             default,
             managed_virtual,
@@ -434,6 +439,22 @@ impl Route {
                 pre_display.map(|s| &s.playback),
             );
             drop(install);
+            let prior = pre_display
+                .map(|s| s.speakers.as_slice())
+                .or_else(|| {
+                    pending_before
+                        .as_ref()
+                        .map(|j| j.replacement.speakers.as_slice())
+                })
+                .unwrap_or_default();
+            let speakers = journal::replacement::remember(&before, &all, prior);
+            let replacement = journal::replacement::Replacement::for_stream(
+                pending_before.as_ref(),
+                host_audio,
+                &before,
+                speakers,
+                &all,
+            );
             let mut reenabled_endpoint = pending_before
                 .as_ref()
                 .and_then(|j| j.reenabled_endpoint.clone());
@@ -521,6 +542,7 @@ impl Route {
                 };
             (
                 before,
+                replacement,
                 selected.clone(),
                 default.clone(),
                 managed_virtual,
@@ -538,6 +560,9 @@ impl Route {
         };
         let mut journal = Journal {
             before,
+            install_until: pending_before.as_ref().and_then(|j| j.install_until),
+            replacement,
+            unchecked_startup: false,
             replaced: pending_before
                 .as_ref()
                 .map(|pending| pending.replaced.clone())

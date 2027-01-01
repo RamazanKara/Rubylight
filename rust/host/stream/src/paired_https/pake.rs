@@ -258,6 +258,7 @@ mod tests {
             let start_resp = pake_start(
                 State(f.host.clone()),
                 Extension(conn.clone()),
+                None,
                 Json(StartRequest {
                     unique_id: format!("dev-{attempt}"),
                     name: Some("Phone".into()),
@@ -292,6 +293,7 @@ mod tests {
         let start_resp = pake_start(
             State(f.host.clone()),
             Extension(conn.clone()),
+            None,
             Json(StartRequest {
                 unique_id: "dev-final".into(),
                 name: Some("Phone".into()),
@@ -350,6 +352,7 @@ mod tests {
         let refused = pake_start(
             State(f.host.clone()),
             Extension(test_connection(peer, client_id.der.clone())),
+            None,
             Json(StartRequest {
                 unique_id: "tv".into(),
                 name: Some("TV".into()),
@@ -380,6 +383,7 @@ mod tests {
             pake_start(
                 State(f.host.clone()),
                 Extension(test_connection(peer, client_id.der.clone())),
+                None,
                 Json(StartRequest {
                     unique_id: "tv".into(),
                     name: Some("TV".into()),
@@ -479,6 +483,7 @@ mod tests {
         let resp = pake_start(
             State(f.host.clone()),
             Extension(conn),
+            None,
             Json(StartRequest {
                 unique_id: "third-req".into(),
                 name: Some("Phone".into()),
@@ -510,6 +515,7 @@ mod tests {
         let start_resp = pake_start(
             State(f.host.clone()),
             Extension(owner_conn.clone()),
+            None,
             Json(StartRequest {
                 unique_id: "owner-dev".into(),
                 name: Some("Phone".into()),
@@ -590,6 +596,7 @@ mod tests {
         let cap_resp = pake_start(
             State(f.host.clone()),
             Extension(fresh_conn),
+            None,
             Json(StartRequest {
                 unique_id: "fresh-dev".into(),
                 name: Some("Tablet".into()),

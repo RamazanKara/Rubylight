@@ -423,7 +423,7 @@ mod tests {
             .insert(session.launch.id.clone(), Arc::downgrade(&ready));
 
         // Before grant: GET reports ineligible and POST refuses with PermissionRequired.
-        let before = list(State(h.clone()), Extension(conn.clone()))
+        let before = list(State(h.clone()), Extension(conn.clone()), None)
             .await
             .expect("list succeeds before grant");
         let before_body: StreamDisplaysResponse =
@@ -448,7 +448,7 @@ mod tests {
         assert!(!session.launch.client.allows(KEYBOARD_PERMISSION));
 
         // After mid-stream grant: GET reports eligible and POST switches cleanly.
-        let after = list(State(h.clone()), Extension(conn.clone()))
+        let after = list(State(h.clone()), Extension(conn.clone()), None)
             .await
             .expect("list succeeds after grant");
         let after_body: StreamDisplaysResponse =

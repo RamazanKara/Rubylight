@@ -1,7 +1,7 @@
 //! The real host sender to Nightjar's receiver over ephemeral loopback UDP.
 //! Drop 1 or 3 in each hundred picture datagrams after reading from the socket.
 use super::{
-    packet::{Frame, Pictures, Small},
+    packet::{Frame, Pictures, Small, Sounds},
     send::{Output, Socket},
 };
 use nightjar_native::media::{Audio, Receiver, Video};
@@ -48,6 +48,7 @@ fn exercise(percent: u32) {
     let mut audio = Audio::new(2, 1, 1, 240);
     let mut pictures = Pictures::default();
     let mut small = Small::default();
+    let mut sounds = Sounds::default();
     let mut received = 0;
     let mut played = 0;
     let mut dropped = 0;
@@ -95,7 +96,7 @@ fn exercise(percent: u32) {
         for _ in 0..sound_count {
             now += 5000;
             let sound = [sample as u8; 127];
-            small
+            sounds
                 .sound(
                     &out,
                     Track { id: 2, epoch: 1 },
@@ -178,7 +179,7 @@ fn exercise(percent: u32) {
     out.stop();
     receiver.stop();
     assert!(
-        small
+        sounds
             .sound(&out, Track { id: 2, epoch: 1 }, 1, 0, 0, b"end")
             .is_err()
     );
@@ -397,4 +398,57 @@ fn native_stream_retry_only_current_missing_data_on_clear_path() {
         client.recv(&mut packet).unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
     );
+}
+
+#[test]
+fn native_stream_repeat_sound_only_after_loss_and_within_the_epoch_and_mtu() {
+    use rubylight_native::wire::feedback::{Feedback, NOT_RECEIVED};
+    let (host, client) = (socket(), socket());
+    let keys = |role, peer| connection(Zeroizing::new([41; 32]), MediaSuite::Aes128Gcm, role, peer);
+    let (sealer, _) = keys(StreamRole::Host, client.local_addr().unwrap());
+    let (_, mut receiver) = keys(StreamRole::Client, host.local_addr().unwrap());
+    let output = Output::new(
+        Socket::new(host).unwrap(),
+        client.local_addr().unwrap(),
+        sealer,
+    );
+    output.configure(1_000, 256, Duration::from_millis(5));
+    let mut sounds = Sounds::default();
+    let mut packet = [0; dg::FIRST_DATAGRAM];
+    for (i, (epoch, bytes, expected)) in [
+        (1, 100, None),
+        (1, 100, None),
+        (1, 100, Some(1)),
+        (1, 1080, None),
+        (2, 100, None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let track = Track { id: 2, epoch };
+        let position = u32::MAX.wrapping_add(i as u32 * 240);
+        sounds
+            .sound(&output, track, 1, position, 1, &[i as u8; 1080][..bytes])
+            .unwrap();
+        let n = client.recv(&mut packet).unwrap();
+        let opened = receiver.open(&mut packet[..n]).unwrap();
+        let (_, Part::Sound(sound)) = Part::decode(opened.part, Side::Host).unwrap() else {
+            panic!()
+        };
+        assert_eq!(sound.position, if epoch == 1 { i as u32 * 240 } else { 0 });
+        assert_eq!(
+            sound.copies[0].map(|c| (c.back, c.packet[0])),
+            expected.map(|byte| (240, byte))
+        );
+        assert!(output.feedback(
+            &Feedback {
+                report: i as u32,
+                base: opened.sequence,
+                stride: 1,
+                entries: vec![if i == 0 { 0 } else { NOT_RECEIVED }],
+                ..Default::default()
+            },
+            Duration::from_millis(1)
+        ));
+    }
 }

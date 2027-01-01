@@ -272,36 +272,6 @@ impl Small {
         out.send(class, track.id, picture, &mut self.0)
     }
 
-    pub fn sound(
-        &mut self,
-        out: &Output,
-        track: Track,
-        format: u8,
-        position: u32,
-        captured_us: u32,
-        data: &[u8],
-    ) -> Result<()> {
-        ensure!((1..=dg::MAX_SOUND_PACKET).contains(&data.len()));
-        const BYTES: usize = MTU - dg::MIN_DATAGRAM - 12;
-        let chunks = data.chunks(BYTES);
-        let pieces = chunks.len() as u8;
-        for (piece, packet) in chunks.enumerate() {
-            self.begin(kind::SOUND, track);
-            let part = dg::Sound {
-                position,
-                captured_us: Some(captured_us),
-                format,
-                piece: piece as u8,
-                pieces,
-                packet,
-                copies: [None; 2],
-            };
-            ensure!(part.encode_into(kind::SOUND, &mut self.0));
-            self.send(out, Class::Sound, track, 0)?;
-        }
-        Ok(())
-    }
-
     pub fn beside(
         &mut self,
         out: &Output,
@@ -326,6 +296,73 @@ impl Small {
             };
             ensure!(part.encode_into(&mut self.0));
             self.send(out, Class::Metadata, track, picture)?;
+        }
+        Ok(())
+    }
+}
+
+/// Only the immediately preceding packet can be copied, and only in the
+/// same format and epoch. Never hold the current packet for a later one.
+#[derive(Default)]
+pub(super) struct Sounds {
+    small: Small,
+    previous: Small,
+    last: Option<(Track, u8)>,
+    origin: u32,
+    position: u32,
+}
+impl Sounds {
+    pub fn sound(
+        &mut self,
+        out: &Output,
+        track: Track,
+        format: u8,
+        position: u32,
+        captured_us: u32,
+        data: &[u8],
+    ) -> Result<()> {
+        ensure!((1..=dg::MAX_SOUND_PACKET).contains(&data.len()));
+        const BYTES: usize = MTU - dg::MIN_DATAGRAM - 12;
+        if self.last != Some((track, format)) {
+            self.last = Some((track, format));
+            self.previous.0.clear();
+            self.origin = position;
+        }
+        let position = position.wrapping_sub(self.origin);
+        let chunks = data.chunks(BYTES);
+        let pieces = chunks.len() as u8;
+        for (piece, packet) in chunks.enumerate() {
+            self.small.begin(kind::SOUND, track);
+            let mut part = dg::Sound {
+                position,
+                captured_us: Some(captured_us),
+                format,
+                piece: piece as u8,
+                pieces,
+                packet,
+                copies: [None; 2],
+            };
+            if pieces == 1
+                && !self.previous.0.is_empty()
+                && let Ok(back) = u16::try_from(position.wrapping_sub(self.position))
+                && back != 0
+                && out.repeat_sound()
+            {
+                part.copies[0] = Some(dg::SoundCopy {
+                    back,
+                    packet: &self.previous.0,
+                });
+                if part.encoded_len(kind::SOUND) + dg::MIN_DATAGRAM > MTU {
+                    part.copies[0] = None;
+                }
+            }
+            ensure!(part.encode_into(kind::SOUND, &mut self.small.0));
+            self.small.send(out, Class::Sound, track, 0)?;
+        }
+        self.previous.0.clear();
+        if pieces == 1 {
+            self.previous.0.extend_from_slice(data);
+            self.position = position;
         }
         Ok(())
     }

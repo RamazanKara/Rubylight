@@ -366,7 +366,7 @@ pub(crate) struct Active {
     wake: Condvar,
     // These are scratch buffers, each used by exactly one producer.
     video: Mutex<sink::Video>,
-    audio: Mutex<packet::Small>,
+    audio: Mutex<packet::Sounds>,
 }
 impl Active {
     fn session(&self) -> Option<Arc<Session>> {

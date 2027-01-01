@@ -680,6 +680,13 @@ reason = "Lower bitrate when the network is busy, before folding into lower_bitr
 
 # ---------- Android PreferenceConfiguration constants ----------
 
+# No Android row or desktop control while the private connection is disabled.
+[[android_const]]
+name = "CONNECTION_MODE_PREF_STRING"
+vis = "public"
+type = "String"
+value = "connection_mode"
+
 [[android_const]]
 name = "LEGACY_RES_FPS_PREF_STRING"
 vis = "package"
@@ -5679,6 +5686,13 @@ key = "packet_size"
 rust_type = "u32"
 default_expr = "0"
 scope = "runtime"
+override_allowed = false
+
+[[desktop_setting]]
+key = "connection_mode"
+rust_type = "nightjar_policy::connection::Mode"
+default_expr = "nightjar_policy::connection::Mode::Automatic"
+scope = "global"
 override_allowed = false
 
 [[desktop_setting]]

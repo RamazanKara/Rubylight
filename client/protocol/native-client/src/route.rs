@@ -149,6 +149,15 @@ fn read_only(method: &str, target: &str) -> bool {
         )
 }
 
+impl Pages {
+    /// None for no page. A pending handshake and an expired page both use HTTPS.
+    pub fn connected(&self) -> Option<bool> {
+        let pages = self.0.lock().unwrap();
+        let phase = pages.as_ref()?.link.phase.lock().unwrap();
+        Some(matches!(*phase, Phase::Ready(_)))
+    }
+}
+
 impl Transport for Pages {
     fn status(
         &self,

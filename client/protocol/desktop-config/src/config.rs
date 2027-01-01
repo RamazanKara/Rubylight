@@ -336,6 +336,9 @@ pub struct Settings {
     /// (0 follows the stream's route and the setting). Never above the PC's per-stream offer.
     #[serde(skip)]
     pub packet_size: u32,
+    /// The private PC page transport. Preserve older settings files at the default.
+    #[serde(skip_serializing_if = "nightjar_policy::connection::Mode::is_automatic")]
+    pub connection_mode: nightjar_policy::connection::Mode,
     /// "Play over the internet" (Android's `checkbox_internet_play`): after the local network,
     /// IPv6 and a forwarded port, reach a PC that offers it through a punched path
     /// (`nightjar_core::internet`). On by default: at home the local network answers first.

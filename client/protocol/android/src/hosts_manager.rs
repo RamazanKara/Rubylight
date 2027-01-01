@@ -83,12 +83,21 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHostsJni_nativeCo
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_nativeConnectionRoad(
+    env: JNIEnv,
+    _: JClass,
+) -> jstring {
+    nightjar_core::host_page::road().map_or(ptr::null_mut(), |road| new_jstring(&env, road))
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHostsJni_visibleHostPage(
     mut env: JNIEnv,
     _: JClass,
     handle: jlong,
     uuid: JString,
     listing: JString,
+    mode: JString,
 ) {
     use nightjar_core::host_page;
     if !host_page::ENABLED {
@@ -110,7 +119,10 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHostsJni_visibleH
             snap.request_https_port(),
             snap.entry.server_certificate_der().as_deref(),
         ) {
-            host_page::visible(&pc, &info.capabilities, listing.as_ref());
+            let mode = jstr(&mut env, &mode)
+                .and_then(|s| serde_json::from_value(serde_json::Value::String(s)).ok())
+                .unwrap_or_default();
+            host_page::visible(&pc, &info.capabilities, listing.as_ref(), mode);
             return;
         }
     }

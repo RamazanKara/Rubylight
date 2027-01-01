@@ -233,8 +233,11 @@ impl<'a> App<'a> {
                     &pc,
                     &info.capabilities,
                     host.native.capabilities.as_ref(),
+                    self.launcher.settings.connection_mode,
                 );
+                self.launcher.connection = nightjar_core::host_page::road().map(|road| (id, road));
             } else {
+                self.launcher.connection = None;
                 nightjar_core::host_page::hide();
             }
         }

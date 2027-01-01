@@ -78,6 +78,7 @@ async fn page_opens_once_and_closes_on_hide_or_lost_pin() {
         for hide in [true, false] {
             pages.show(&pc);
             let (conn, _urgent) = accept(&server).await;
+            assert_eq!(pages.connected(), Some(true));
             pages.show(&pc.detached());
             assert!(
                 timeout(Duration::from_millis(100), server.accept())
@@ -90,6 +91,7 @@ async fn page_opens_once_and_closes_on_hide_or_lost_pin() {
                 pc.pin_server_certificate_der(None);
                 pages.show(&pc);
             }
+            assert_eq!(pages.connected(), None);
             timeout(Duration::from_secs(1), conn.closed())
                 .await
                 .unwrap();

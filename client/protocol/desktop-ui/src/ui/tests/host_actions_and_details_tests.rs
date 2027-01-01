@@ -2543,3 +2543,18 @@ fn top_bar_power_button_opens_confirm_exit_across_desktop_screens_and_hides_on_i
         );
     }
 }
+
+#[test]
+fn native_connection_appears_only_for_the_active_pc_in_enabled_builds() {
+    let mut f = details(Reach::Online, "SUNSHINE_SERVER_FREE", RUBYLIGHT);
+    let id = f.hosts.list[0].id;
+    assert!(!shows(&f, "Native") && !shows(&f, "Moonlight"));
+    f.l.connection = Some((id + 1, "Native"));
+    f.settle();
+    assert!(!shows(&f, "Native"));
+    for road in ["Native", "Moonlight"] {
+        f.l.connection = Some((id, road));
+        f.settle();
+        assert!(shows(&f, road));
+    }
+}

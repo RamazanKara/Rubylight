@@ -68,6 +68,9 @@ pub struct SessionPads {
 struct Plugged {
     thread: Weak<GamepadThread>,
     indices: Vec<u8>,
+    /// XInput clients see a player number without the device path. Publish only
+    /// the numbers we saw our own pads take, for exactly their plugged lifetime.
+    markers: Vec<std::os::windows::io::OwnedHandle>,
     /// Pads the host dropped while their thread was stuck in the driver:
     /// kept until a later session finds them unplugged.
     abandoned: Option<Arc<GamepadThread>>,
@@ -142,6 +145,10 @@ impl Pads for SessionPads {
         let own = Arc::downgrade(&self.thread);
         if let Some(set) = plugged().iter_mut().find(|p| p.thread.ptr_eq(&own)) {
             set.indices = indices.to_vec();
+            set.markers = indices
+                .iter()
+                .filter_map(|&player| mark_player(player))
+                .collect();
         }
     }
     fn warn(&self, code: &str, message: &str) {
@@ -201,12 +208,29 @@ fn session_pads(thread: GamepadThread, warnings: Arc<Warnings>) -> SessionPads {
     plugged().push(Plugged {
         thread: Arc::downgrade(&thread),
         indices: Vec::new(),
+        markers: Vec::new(),
         abandoned: None,
     });
     SessionPads {
         thread,
         warnings,
         unplugged: std::sync::atomic::AtomicBool::new(false),
+    }
+}
+
+/// The existence of this event is the marker. It holds no state or input, and
+/// disappears even on a crash. Failure leaves device identification to PnP.
+fn mark_player(player: u8) -> Option<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows::{Win32::System::Threading::CreateEventW, core::PCWSTR};
+    let name: Vec<_> = format!(r"Global\Rubylight.Coop.XInput.{player}")
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    // SAFETY: terminated name, default permissions, the one returned handle is owned.
+    unsafe {
+        let marker = CreateEventW(None, true, false, PCWSTR(name.as_ptr())).ok()?;
+        Some(OwnedHandle::from_raw_handle(marker.0))
     }
 }
 

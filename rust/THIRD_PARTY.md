@@ -1,5 +1,7 @@
 # Third-party code
 
+On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) added USB identification to the virtual Steam Deck controller and filtered host controllers in Nightjar. The existing controller code uses [InputPlumber](https://github.com/ShadowBlip/InputPlumber) (GPLv3), [SDL](https://github.com/libsdl-org/SDL) (zlib) and [Moonlight Qt](https://github.com/moonlight-stream/moonlight-qt) by Cameron Gutman and contributors (GPL-3.0). See [NOTICE](../NOTICE).
+
 On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) adapted [Material Design product sounds by Google](https://m2.material.io/design/sound/sound-resources.html), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), for Nightjar. [NOTICE](../NOTICE) lists the recordings and changes.
 
 On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) added the request for Steam update status to Nightjar. The existing HTTP launch code is based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors, GPL-3.0. [NOTICE](../NOTICE) lists the files.

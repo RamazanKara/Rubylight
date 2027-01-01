@@ -737,6 +737,13 @@ handler hub and are the user's own content.
 
 InputPlumber and SDL
 
+On 2027-01-01 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
+formerly Butterpollo) exposed the controller serial over USB in steam_deck.rs
+and filtered host outputs in Nightjar's desktop-media/src/gamepad.rs and
+steam_controller_2026/backend.rs. The existing controller mappings follow
+Cameron Gutman and contributors' Moonlight Qt (https://github.com/moonlight-stream/moonlight-qt,
+GPL-3.0). The Steam Controller and quick wheel credits below also apply.
+
 The virtual Steam Deck controller (rust/core/input-policy/src/steam_deck.rs) uses the Steam Deck's
 HID report descriptors and the feature-report replies Steam expects as captured by
 InputPlumber (https://github.com/ShadowBlip/InputPlumber, GPLv3), and the input

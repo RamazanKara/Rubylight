@@ -5,8 +5,8 @@
 use self::test_support::ensure_streaming_session as ensure_windows_streaming_session;
 use crate::{
     device_access::{
-        CLIENT_DISABLED, CLIENT_NOT_PAIRED, CLIENT_NOT_PERMITTED, VIEW, authenticated,
-        authenticated_viewer, remote_owner, same_device,
+        CLIENT_ACCESS_ENDED, CLIENT_DISABLED, CLIENT_NOT_PAIRED, CLIENT_NOT_PERMITTED, VIEW,
+        authenticated, authenticated_viewer, remote_owner, same_device,
     },
     quit::{QuitTarget, release_parked_pads, wait_for_teardown},
     state::{AppStop, Launch, Shared},
@@ -919,11 +919,15 @@ pub fn launch_back_half(
         None
     };
     let canceled = {
-        let paired = required_permission.map(|_| h.paired.read().unwrap());
+        let paired = h.paired.read().unwrap();
         let mut sessions = h.sessions.lock().unwrap();
-        if let (Some(permission), Some(paired)) = (required_permission, paired.as_ref()) {
-            recheck_launch_client(&paired.clients, &mut launch.client, permission)?;
-        }
+        // Browser launches check their own permissions. The same live pairing
+        // and its current deadline are required for every hand-off.
+        recheck_launch_client(
+            &paired.clients,
+            &mut launch.client,
+            required_permission.unwrap_or(0),
+        )?;
         sessions.queue(launch.clone())?
     };
     drop(canceled);
@@ -1532,6 +1536,9 @@ fn recheck_launch_client(clients: &[Client], device: &mut Client, permission: u3
         .iter()
         .filter(|c| c.uuid == uuid && crypto::equal(c.cert.as_bytes(), device.cert.as_bytes()))
     {
+        if c.access_ended() || device.access_ended() {
+            return Err(LaunchRefusal::Forbidden(CLIENT_ACCESS_ENDED).into());
+        }
         let permitted = if permission == butterpollo_session::state::VIEW_STREAMS {
             c.perm & VIEW != 0
         } else {
@@ -1786,6 +1793,19 @@ mod tests {
             joined_display(&guest_ask, Some(running_desktop)).as_deref(),
             Some("device-1")
         );
+    }
+
+    #[test]
+    fn access_ends_mid_launch_reports_the_proven_devices_deadline() {
+        let f = crate::state::test_support::Fixture::new();
+        let mut launch = f.client(u32::MAX);
+        let mut ended = launch.clone();
+        ended.extra.insert(
+            butterpollo_session::state::access::WINDOW.into(),
+            serde_json::Value::Null,
+        );
+        let error = recheck_launch_client(&[ended], &mut launch, VIEW).unwrap_err();
+        assert_eq!(error.to_string(), CLIENT_ACCESS_ENDED);
     }
 
     #[test]

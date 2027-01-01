@@ -156,6 +156,16 @@ pub fn pairing_id(id: &str, peer: std::net::IpAddr) -> String {
         hex::encode(crypto::hash(peer.to_canonical().to_string().as_bytes()))
     )
 }
+/// A known pairing restriction, safe to return after proof of the certificate.
+#[derive(Debug)]
+pub(crate) struct PairingRefused(pub &'static str);
+impl std::fmt::Display for PairingRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for PairingRefused {}
+
 /// Pairs the device that answered invite `invite`, and spends it. A device already paired on its own
 /// keeps its rights, and the invite stays.
 pub fn complete_invite_pairing(
@@ -167,11 +177,20 @@ pub fn complete_invite_pairing(
 ) -> Result<()> {
     let der = crypto::certificate_der(certificate)?;
     let mut state = h.paired.write().unwrap();
+    if let Some(reason) = crate::device_access::pairing_refusal(&state, &der) {
+        return Err(PairingRefused(reason).into());
+    }
     let existing = state
         .clients
         .iter()
-        .find(|c| c.der().is_ok_and(|b| crypto::equal(&b, &der)))
-        .map(|c| c.uuid.clone());
+        .find(|c| c.der().is_ok_and(|b| crypto::equal(&b, &der)));
+    if existing.is_some_and(|c| crate::invites::invited(c).is_none()) {
+        return Err(PairingRefused(
+            "This device is already paired with this PC. Open the PC without the invite.",
+        )
+        .into());
+    }
+    let existing = existing.map(|c| c.uuid.clone());
     let uuid = existing
         .clone()
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
@@ -198,7 +217,6 @@ pub fn complete_invite_pairing(
             tracing::error!(error = %format!("{error:#}"), "an invited device could not be saved");
             error.context(crate::pairing_approvals::NotSaved)
         })?;
-    let mut applied_invite = existing.is_none();
     if existing.is_some() {
         let mut next = state.clone();
         if let Some(client) = next.clients.iter_mut().find(|c| c.uuid == uuid)
@@ -206,19 +224,7 @@ pub fn complete_invite_pairing(
         {
             next.save(&h.paired_path)?;
             *state = next;
-            applied_invite = true;
         }
-    }
-    if !applied_invite {
-        // An already-paired full client keeps its own pairing without burning a single-use invite.
-        drop(state);
-        tracing::info!(
-            client = %name,
-            invite,
-            %peer,
-            "already-paired device redeemed an invite; keeping existing pairing and leaving invite unspent"
-        );
-        return Ok(());
     }
     // Spent only now: a device that could not be saved leaves the link usable. `paired` is still
     // held, so no other pairing took it meanwhile; one taken back or ended in between pairs
@@ -288,7 +294,7 @@ mod tests {
     }
 
     #[test]
-    fn complete_invite_pairing_matches_existing_client_by_der_without_burning_invite() {
+    fn access_ends_full_pairing_keeps_its_name_rights_and_unused_invite() {
         let f = crate::state::test_support::Fixture::new();
         let identity = crypto::Identity::generate().unwrap();
         let uuid = "paired-full-uuid";
@@ -314,16 +320,24 @@ mod tests {
             "  {}\r\n",
             identity.certificate.trim().replace('\n', "\r\n")
         );
-        complete_invite_pairing(
+        {
+            let mut state = f.host.paired.write().unwrap();
+            state.clients[0]
+                .set_access_duration(Some(butterpollo_session::state::access::FOUR_HOURS));
+        }
+        let end = f.host.paired.read().unwrap().clients[0].access_end();
+        let refusal = complete_invite_pairing(
             &f.host,
             created.id,
             "Steam Deck Renamed",
             &reformatted,
             "127.0.0.1".parse().unwrap(),
         )
-        .unwrap();
+        .unwrap_err();
+        assert!(refusal.to_string().contains("already paired"));
 
         let paired = f.host.paired.read().unwrap();
+        assert_eq!(paired.clients[0].access_end(), end);
         assert_eq!(paired.clients.len(), 1);
         assert_eq!(paired.clients[0].uuid, uuid);
         assert_eq!(paired.clients[0].perm, u32::MAX);
@@ -331,7 +345,7 @@ mod tests {
             butterpollo_session::invites::invited_guest(&paired.clients[0]).is_none(),
             "existing full client must not be marked as an invite guest"
         );
-        assert_eq!(paired.clients[0].name, "Steam Deck Renamed");
+        assert_eq!(paired.clients[0].name, "Steam Deck");
         drop(paired);
         let invite = f.host.invites.locked().revoke(created.id).unwrap();
         assert!(

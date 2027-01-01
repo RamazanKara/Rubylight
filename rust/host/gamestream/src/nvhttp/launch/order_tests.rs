@@ -105,6 +105,25 @@ fn browser_checks_pause_conflicts_before_app_lookup_and_room_occupancy() {
 }
 
 #[test]
+fn access_ends_browser_queue_uses_the_grant_changed_during_launch() {
+    let f = fixture();
+    let mut r = browser(&f);
+    r.client = Client::paired_over_webrtc("Browser".into(), "browser", "key");
+    r.client.perm = u32::MAX;
+    r.guest_room = true;
+    let mut current = r.client.clone();
+    current.set_access_duration(Some(butterpollo_session::state::access::FOUR_HOURS));
+    f.host.paired.write().unwrap().clients[0] = current.clone();
+    let launch = launch_webrtc(&f.host, r).unwrap();
+    assert_eq!(launch.client.access_end(), current.access_end());
+    let sessions = f.host.sessions.lock().unwrap();
+    assert_eq!(
+        sessions.pending[&launch.id].client.access_end(),
+        current.access_end()
+    );
+}
+
+#[test]
 fn browser_room_uses_the_hosts_display_and_keeps_the_game() {
     let f = fixture();
     let mut r = browser(&f);

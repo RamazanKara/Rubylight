@@ -197,6 +197,7 @@ pub fn release_device(h: &Shared, device: &str) {
         device.to_owned(),
         butterpollo_session::state::second_screen_uuid(device),
     ] {
+        h.nucleus.release_device(&uuid);
         h.usb.end_ahead(&uuid);
         h.controller_sessions.unplug_device(&uuid);
         h.radeon.release_device(&uuid);

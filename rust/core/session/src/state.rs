@@ -812,10 +812,7 @@ impl PairedState {
             extra.remove(PAIRING_APPROVE_KEY);
         }
         if let Some(seconds) = offer.and_then(|o| o.seconds) {
-            extra.insert(
-                access::WINDOW.into(),
-                access::window(seconds, access::now()),
-            );
+            extra.insert(access::WINDOW.into(), access::owner_window(seconds));
         }
         (perm, extra)
     }

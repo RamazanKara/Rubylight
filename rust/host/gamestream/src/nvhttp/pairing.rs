@@ -327,6 +327,9 @@ async fn do_pair_peer(
                 Step::Secret(secret) => {
                     p.finish(secret)?;
                     let mut state = h.paired.write().unwrap();
+                    if let Some(reason) = pairing_refusal(&state, &crypto::certificate_der(&p.certificate)?) {
+                        bail!(reason);
+                    }
                     let (perm, extra) = state.paired_device_rights(p.permission, p.offer);
                     let butterpollo_stream::pairing_approvals::Granted {
                         perm,
@@ -498,6 +501,16 @@ mod notice_tests {
         why.remove("clientcert");
         assert_eq!(ask(why, own.clone()).await, CLIENT_DISABLED);
         assert!(f.host.pins.lock().unwrap().is_empty());
+        {
+            let mut roster = f.host.paired.write().unwrap();
+            roster.clients[0].enabled = true;
+            roster.clients[0].extra.insert(
+                butterpollo_session::state::access::WINDOW.into(),
+                serde_json::Value::Null,
+            );
+        }
+        assert_eq!(ask(args.clone(), None).await, named);
+        assert_eq!(ask(args.clone(), own.clone()).await, CLIENT_ACCESS_ENDED);
         // With pairing off, that comes first, on both paths.
         f.host
             .config

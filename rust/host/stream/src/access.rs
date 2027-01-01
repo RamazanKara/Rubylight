@@ -34,8 +34,39 @@ pub(crate) fn pending(h: &Shared) -> bool {
         .any(Client::access_pending)
 }
 
+fn retire(h: &Shared, uuid: &str) {
+    // Renewal may have won since the checkpoint. Keep it serialized until
+    // both screens and their resources are released, without blocking readers.
+    let _cleanup = h.access_cleanup.lock().unwrap();
+    if !h
+        .paired
+        .read()
+        .unwrap()
+        .clients
+        .iter()
+        .any(|c| c.uuid == uuid && c.access_ended())
+    {
+        return;
+    }
+    crate::device_access::end_device(h, uuid);
+    if let Some(live) = h.workspaces.get()
+        && !live.invalidate(Some(uuid))
+    {
+        tracing::warn!("Work provider cleanup pending after device access ended");
+    }
+    crate::device_access::release_device(h, uuid);
+}
+
 pub(crate) fn sweep(h: &Shared) {
-    if !pending(h) {
+    let time = access::now();
+    if !h
+        .paired
+        .read()
+        .unwrap()
+        .clients
+        .iter()
+        .any(|c| c.access_checkpoint_due(time))
+    {
         return;
     }
     let mut ended = Vec::new();
@@ -54,22 +85,22 @@ pub(crate) fn sweep(h: &Shared) {
         if !dirty {
             return;
         }
-        if !ended.is_empty() && h.work_access.reconcile(&state.clients).is_err() {
-            tracing::warn!("Could not retire Work permissions after device access ended");
+        if !ended.is_empty() {
+            h.invites.reconcile_creators(&state.clients);
+            if h.work_access.reconcile(&state.clients).is_err() {
+                tracing::warn!("Could not retire Work permissions after device access ended");
+            }
         }
         state.snapshot()
     };
     if !ended.is_empty() {
         h.notify_webrtc_clients_changed();
+        if let Err(error) = crate::wake_relay::reconcile_paired(h, true) {
+            tracing::warn!(%error, "Could not update wake relays after device access ended");
+        }
     }
     for uuid in ended {
-        crate::device_access::end_device(h, &uuid);
-        if let Some(live) = h.workspaces.get()
-            && !live.invalidate(Some(&uuid))
-        {
-            tracing::warn!("Work provider cleanup pending after device access ended");
-        }
-        crate::device_access::release_device(h, &uuid);
+        retire(h, &uuid);
     }
     if let Err(error) = snapshot.save(&h.paired_path) {
         tracing::warn!(%error, "Could not save device access checkpoint");
@@ -81,6 +112,35 @@ mod tests {
     use super::*;
     use crate::state::test_support::Fixture;
     use butterpollo_session::session::Role;
+
+    #[test]
+    fn access_ends_stale_cleanup_leaves_a_renewed_stream_alone() {
+        let f = Fixture::new();
+        let mut client = f.client(u32::MAX);
+        client.set_access_duration(Some(access::DAY));
+        f.host.paired.write().unwrap().clients[0] = client.clone();
+        let renewed = f.session(client.clone(), Role::Stream);
+        retire(&f.host, &client.uuid);
+        assert!(!renewed.stopping());
+    }
+
+    #[test]
+    fn access_ends_unchanged_sweep_does_not_need_an_exclusive_lock() {
+        let f = Fixture::new();
+        f.client(u32::MAX);
+        f.host.paired.write().unwrap().clients[0].set_access_duration(Some(access::DAY));
+        let read = f.host.paired.read().unwrap();
+        let other = f.host.clone();
+        let (done, wait) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            sweep(&other);
+            done.send(()).unwrap();
+        });
+        let result = wait.recv_timeout(std::time::Duration::from_secs(3));
+        drop(read);
+        worker.join().unwrap();
+        result.expect("no checkpoint is due");
+    }
 
     #[test]
     fn access_ends_both_screens_and_denies_an_open_connection_without_unpairing() {

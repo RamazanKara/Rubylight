@@ -150,6 +150,7 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
             json!({"status":true})
         }
         ("POST", "/api/clients/update") => {
+            let _cleanup = timed.then(|| h.access_cleanup.lock().unwrap());
             let mut state = h.paired.write().unwrap();
             let mut next = state.clone();
             let c = next
@@ -307,13 +308,21 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
                 renew_binding(c);
             }
             next.save(&h.paired_path)?;
+            let old_links_changed = h.invites.reconcile_creators(&state.clients);
             *state = next;
+            let links_changed = h.invites.reconcile_creators(&state.clients) || old_links_changed;
             if disabled && h.work_access.reconcile(&state.clients).is_err() {
                 tracing::warn!("Could not retire Work permissions after disabling a device");
             }
             drop(state);
             if timed {
                 butterpollo_stream::access::changed(h);
+            }
+            if enabled_changed
+                && disabled
+                && let Err(error) = butterpollo_stream::wake_relay::reconcile_paired(h, true)
+            {
+                tracing::warn!(%error, "Could not update wake relays after disabling a device");
             }
             if (disabled || lost_view)
                 && let Some(live) = h.workspaces.get()
@@ -332,7 +341,7 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
             // permission does not: pending changes go back with the session.
             if data.get("enabled").and_then(Value::as_bool) == Some(false) {
                 butterpollo_stream::device_access::release_device(h, text("uuid"));
-            } else if enabled_changed || (timed && was_ended) {
+            } else if links_changed || enabled_changed || (timed && was_ended) {
                 butterpollo_stream::internet_play::refresh(h);
             }
             json!({"status":true,"disconnected":revoked})

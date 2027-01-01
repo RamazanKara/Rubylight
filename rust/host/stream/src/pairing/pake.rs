@@ -463,13 +463,20 @@ pub async fn finish(
                 &active.cert_pem,
                 peer,
             ) {
+                if let Some(refused) = e.downcast_ref::<super::PairingRefused>() {
+                    return Err(PakeError::Refused(refused.0));
+                }
                 tracing::warn!(error = %e, client = %active.pake.name, "SPAKE2 invite pairing failed");
                 return Err(PakeError::InviteNotCompleted);
             }
             return Ok(());
         }
+        let mut state = h.paired.write().unwrap();
+        let der = crypto::certificate_der(&active.cert_pem).map_err(PakeError::InvalidCertificate)?;
+        if let Some(reason) = pairing_refusal(&state, &der) {
+            return Err(PakeError::Refused(reason));
+        }
         let saved = (|| -> anyhow::Result<()> {
-            let mut state = h.paired.write().unwrap();
             let (perm, extra) = state.paired_device_rights(active.permission, active.offer);
             let crate::pairing_approvals::Granted {
                 perm,

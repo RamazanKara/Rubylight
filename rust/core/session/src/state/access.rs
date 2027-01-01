@@ -13,13 +13,32 @@ pub const WEEK: u32 = 604_800;
 /// Count shutdown and sleep on the wall clock. A rollback cannot buy time in
 /// this process. A saved high-water mark protects the next process too.
 pub fn now() -> u64 {
+    clock(observed)
+}
+
+fn millis(duration: std::time::Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn clock(read: fn(&AtomicU64, u64, u64) -> u64) -> u64 {
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     static BASE_MS: AtomicU64 = AtomicU64::new(0);
     let Ok(wall) = SystemTime::now().duration_since(UNIX_EPOCH) else {
         return u64::MAX;
     };
-    let elapsed = START.get_or_init(Instant::now).elapsed().as_millis() as u64;
-    observed(&BASE_MS, wall.as_millis() as u64, elapsed) / 1000
+    let elapsed = millis(START.get_or_init(Instant::now).elapsed());
+    read(&BASE_MS, millis(wall), elapsed) / 1000
+}
+
+// An explicit owner grant trusts the PC clock again after a correction.
+// Other windows still have to pass their own persisted start and seen checks.
+fn owner_time(anchor: &AtomicU64, wall_ms: u64, elapsed: u64) -> u64 {
+    anchor.store(wall_ms.saturating_sub(elapsed), Ordering::Relaxed);
+    wall_ms
+}
+
+pub(super) fn owner_window(seconds: u32) -> Value {
+    window(seconds, clock(owner_time))
 }
 
 fn observed(anchor: &AtomicU64, wall_ms: u64, elapsed: u64) -> u64 {
@@ -87,7 +106,7 @@ impl Client {
 
     pub fn set_access_duration(&mut self, seconds: Option<u32>) {
         if let Some(seconds) = seconds {
-            self.extra.insert(WINDOW.into(), window(seconds, now()));
+            self.extra.insert(WINDOW.into(), owner_window(seconds));
         } else {
             self.extra.remove(WINDOW);
         }
@@ -101,10 +120,18 @@ impl Client {
             .is_some_and(|w| w.get("ended") != Some(&Value::Bool(true)))
     }
 
+    pub fn access_checkpoint_due(&self, time: u64) -> bool {
+        self.extra.get(WINDOW).is_some_and(|w| {
+            self.access_pending()
+                && (deadline(w, time).is_none_or(|end| time >= end)
+                    || time.saturating_sub(w["seen"].as_u64().unwrap_or_default()) >= 60)
+        })
+    }
+
     /// True if the caller needs to save the pairing. Between checkpoints
     /// authorization always checks the deadline itself.
     pub fn checkpoint_access(&mut self, time: u64) -> bool {
-        if !self.access_pending() {
+        if !self.access_checkpoint_due(time) {
             return false;
         }
         let w = self.extra.get_mut(WINDOW).unwrap();
@@ -114,10 +141,8 @@ impl Client {
             }
             w["ended"] = true.into();
             w["seen"] = Value::Null;
-        } else if time.saturating_sub(w["seen"].as_u64().unwrap()) >= 60 {
-            w["seen"] = time.into();
         } else {
-            return false;
+            w["seen"] = time.into();
         }
         true
     }
@@ -156,6 +181,23 @@ mod tests {
         assert_eq!(observed(&clock, 3_610_000, 100), 3_610_000);
         assert_eq!(observed(&clock, 12_000, 200), 3_610_100);
         assert_eq!(observed(&clock, 12_000, 500), 3_610_400);
+    }
+
+    #[test]
+    fn access_ends_owner_can_reset_a_bad_clock_without_opening_a_future_grant() {
+        let clock = AtomicU64::new(0);
+        let spike = observed(&clock, 2_100_000_000_000, 0) / 1000;
+        let old = window(WEEK, spike);
+        let start = owner_time(&clock, 1_800_000_000_000, 1000) / 1000;
+        assert_eq!(start, 1_800_000_000);
+        let now = observed(&clock, 1_700_000_000_000, 2000) / 1000;
+        assert_eq!(now, start + 1);
+        assert_eq!(deadline(&old, now), None);
+        assert_eq!(
+            deadline(&window(DAY, start), now),
+            Some(start + u64::from(DAY))
+        );
+        assert_eq!(millis(std::time::Duration::MAX), u64::MAX);
     }
 
     #[test]

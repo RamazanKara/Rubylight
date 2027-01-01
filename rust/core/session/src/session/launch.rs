@@ -156,6 +156,7 @@ pub struct LaunchExtensions {
     pub input_repeat: bool,
     pub clipboard_sync: bool,
     pub launch_curtain: bool,
+    pub access_notice: bool,
     pub guests_changed: bool,
     pub session_switch: bool,
     pub ltr_ack: bool,

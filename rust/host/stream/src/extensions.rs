@@ -167,10 +167,7 @@ pub fn motion_cover_stream(launch: &Launch) -> bool {
 /// This device's own deadline also applies to a background stream.
 pub fn access_notice_stream(launch: &Launch) -> bool {
     launch.role == butterpollo_session::session::Role::Stream
-        && launch
-            .options
-            .get(rubylight_protocol::access::LAUNCH_PARAMETER)
-            .is_some_and(|v| v == "1")
+        && launch.options.extensions.access_notice
 }
 
 /// Only a full, interactive stream that negotiated the notification can receive it.

@@ -904,6 +904,44 @@ fn grip_chords_follow_saved_app_and_device_overrides_through_launch_and_reset() 
 }
 
 #[test]
+fn access_ends_disabling_a_device_rotates_the_wake_relay_epoch() {
+    use butterpollo_stream::wake_relay;
+    let f = Fixture::new();
+    let client = f.client(PERM);
+    wake_relay::console_change(&f.host, None).unwrap();
+    let before = wake_relay::load(&f.host).unwrap().epoch();
+    handle(
+        &f.host,
+        "POST",
+        "/api/clients/update",
+        &json!({"uuid":client.uuid, "enabled":false}),
+    )
+    .unwrap();
+    assert_eq!(wake_relay::load(&f.host).unwrap().epoch(), before + 1);
+}
+
+#[test]
+fn access_ends_renewal_before_cleanup_still_cancels_the_old_invite() {
+    use butterpollo_session::state::access;
+    use butterpollo_stream::invites;
+    let f = Fixture::new();
+    let mut device = f.client(PERM);
+    device.extra.insert("host_control".into(), true.into());
+    device.set_access_duration(Some(access::DAY));
+    f.host.paired.write().unwrap().clients[0] = device.clone();
+    let link = invites::create(&f.host, None, None, Some(&device)).unwrap();
+    f.host.paired.write().unwrap().clients[0].checkpoint_access(link.expires);
+    handle(
+        &f.host,
+        "POST",
+        "/api/clients/update/timed",
+        &json!({"uuid":device.uuid, "access_duration":"7d"}),
+    )
+    .unwrap();
+    assert!(!invites::revoke(&f.host, link.id));
+}
+
+#[test]
 fn access_ends_only_on_an_explicit_edit_and_renews_for_the_chosen_period() {
     use butterpollo_session::state::{PairedState, access};
     let f = Fixture::new();

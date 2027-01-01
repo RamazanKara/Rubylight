@@ -105,6 +105,8 @@ jobs:
           workspaces: client/protocol -> target
           key: ${{ env.DEPENDENCY_CACHE }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - &clear-native
+        run: rm -rf client/protocol/target/webos-deps
       # Zig, SDL and Opus as downloaded; the build checks each against its SHA-256.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: downloads
@@ -131,3 +133,4 @@ jobs:
           path: ${{ runner.temp }}/webos-package.log
           if-no-files-found: ignore
           retention-days: 7
+      - *clear-native

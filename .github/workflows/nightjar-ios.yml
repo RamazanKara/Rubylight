@@ -127,6 +127,9 @@ jobs:
           workspaces: 'client/protocol -> target'
           key: ios-device-${{ env.DEPENDENCY_CACHE }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Keep ios-native out of the Rust restore and its post-job save.
+      - &clear-native
+        run: rm -rf target/ios-native
       # Static media libraries built by ios-deps.sh (SDL3, Opus, libde265, dav1d, decode-only FFmpeg)
       # for iphoneos, restored and saved apart so later packaging/verification failures keep a warm cache.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -157,6 +160,7 @@ jobs:
           name: nightjar-ios-device
           path: ${{ runner.temp }}/ios-artifacts
           retention-days: 7
+      - *clear-native
 
   ios-simulator:
     needs: gate
@@ -211,6 +215,7 @@ jobs:
           workspaces: 'client/protocol -> target'
           key: ios-simulator-${{ env.DEPENDENCY_CACHE }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - *clear-native
       # Static media libraries built by ios-deps.sh (SDL3, Opus, libde265, dav1d, decode-only FFmpeg)
       # for iphonesimulator, restored and saved apart so later build/smoke failures keep a warm cache.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -242,6 +247,7 @@ jobs:
           name: nightjar-ios-simulator
           path: ${{ runner.temp }}/ios-artifacts
           retention-days: 7
+      - *clear-native
 
   tvos:
     needs: gate

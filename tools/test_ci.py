@@ -2543,7 +2543,77 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
                 for metal_input in ('metal-gpu-textures.patch', 'pyrowave-sdk.pin'):
                     self.assertEqual(metal_input in cache['key'], cache_id == 'metal-cache')
                 cache['key'] = cache['key'].replace(prefix, 'macos-media-')
+                if not path.startswith('client/'):
+                    # The root workflow uses exact local paths. The mirror keeps
+                    # the glob version expected by release-apple for the same key.
+                    output = 'arm-prefixes.outputs.metal' if cache_id == 'metal-cache' else 'media-paths.outputs.regular'
+                    self.assertEqual(cache['path'], '${{ steps.' + output + ' }}')
+                    cache['path'] = 'protocol/target/macos-native/' + variant.split('-')[0] + '-*/prefix'
                 self.assertIn(cache, release_caches)
+
+    def test_native_builds_stay_out_of_rust_target_caches(self):
+        for workflow in ('nightjar-macos', 'nightjar-ios', 'nightjar-webos', 'macos', 'ios'):
+            root = ci.ROOT if workflow.startswith('nightjar-') else ci.ROOT / 'client'
+            jobs = yaml.safe_load((root / f'.github/workflows/{workflow}.yml').read_text(encoding='utf-8'))['jobs']
+            for name, job in jobs.items():
+                steps = job.get('steps', [])
+                for index, step in enumerate(steps):
+                    if not step.get('uses', '').startswith('Swatinem/rust-cache@') or not step['with'].get('cache-targets', True):
+                        continue
+                    with self.subTest(workflow=workflow, job=name):
+                        clean = steps[index + 1]
+                        folder = {'macos': 'macos-native', 'ios': 'ios-native', 'webos': 'webos-deps'}[workflow.split('-')[-1]]
+                        self.assertIn('target/' + folder, clean['run'])
+                        self.assertIn('rm -rf ', clean['run'])
+                        self.assertNotIn('if', clean)
+                        self.assertEqual(steps[-1], clean)
+                        self.assertFalse(any('cache/restore@' in s.get('uses', '') for s in steps[:index]))
+                        if name == 'kosmickrisp':
+                            self.assertIn('target/macos-vulkan', clean['run'])
+                        if workflow == 'nightjar-macos':
+                            self.assertNotIn('macos-native/arm64-*', str(steps))
+                            for restore in (s for s in steps if s.get('id') in ('media-cache', 'metal-cache', 'arm64-regular-cache')):
+                                key = '${{ steps.' + restore['id'] + '.outputs.cache-primary-key }}'
+                                [save] = [s for s in steps if s.get('with', {}).get('key') == key]
+                                self.assertEqual(save['with']['path'], restore['with']['path'])
+                                self.assertNotIn('*', save['with']['path'])
+
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('shasum'), 'runs the macOS prefix selector')
+    def test_macos_media_selection_ignores_stale_rust_cache_folders(self):
+        workflow = yaml.safe_load((ci.ROOT / '.github/workflows/nightjar-macos.yml').read_text(encoding='utf-8'))
+        steps = workflow['jobs']['universal']['steps']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for folder in ('desktop-media', 'vendor'):
+                (root / folder).symlink_to(ci.ROOT / 'client/protocol' / folder, target_is_directory=True)
+            out = root / 'outputs'
+            env = dict(os.environ, GITHUB_OUTPUT=str(out), MEDIA_ARCH='x86_64')
+            def run(step, **extra):
+                return subprocess.run(['bash', '-e', '-c', step['run']], cwd=root,
+                                      env={**env, **extra}, check=True, capture_output=True, text=True)
+            native = root / 'target/macos-native'
+            for stale in ('arm64-old', 'arm64-obsolete'):
+                (native / stale / 'prefix').mkdir(parents=True)
+            (root / 'target/debug').mkdir()
+            self.assertIn('arm64-old', run(steps[-1]).stdout)
+            self.assertFalse(native.exists())
+            self.assertTrue((root / 'target/debug').is_dir())
+            run(next(s for s in steps if s.get('id') == 'media-paths'))
+            run(next(s for s in steps if s.get('id') == 'arm-prefixes'))
+            intel, metal, plain = [pathlib.Path(line.split('=', 1)[1]) for line in out.read_text().splitlines()]
+            self.assertEqual(len({intel, metal, plain}), 3)
+            self.assertFalse(native.exists())
+            for prefix in (intel, metal, plain):
+                (prefix / 'lib').mkdir(parents=True)
+                (prefix / '.complete').touch()
+                (prefix / 'lib/libavcodec.dylib').write_bytes(b'codec')
+            (metal / 'lib/libpyrowave-metal.a').write_bytes(b'metal')
+            check = next(s for s in steps if s.get('name') == 'Check the regular prefix before caching it')
+            run(check)
+            run(check, MEDIA_ARCH='arm64')
+            (plain / '.complete').unlink()
+            with self.assertRaises(subprocess.CalledProcessError):
+                run(check, MEDIA_ARCH='arm64')
 
     def test_nightjar_validation_profiles_leave_shipping_codegen_alone(self):
         mac = yaml.safe_load((ci.ROOT / '.github/workflows/nightjar-macos.yml').read_text(encoding='utf-8'))

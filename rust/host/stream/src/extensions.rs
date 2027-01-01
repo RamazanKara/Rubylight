@@ -19,6 +19,7 @@ pub fn offered(h: &Shared, config: &Config) -> Offered {
             bandwidth_probe: bandwidth_probe(h, config),
             pake_pairing: config.boolean("enable_pairing", true),
             stream_dvr: true,
+            access_notice: true,
             guests_changed: true,
             quick_suspend: quick_suspend(config),
             text_input: text_input(h, config),
@@ -104,6 +105,7 @@ fn any_stream_offered(h: &Shared, config: &Config, dolby: u8, launch: &Launch) -
         party_audio_stream: party_audio_stream(launch),
         motion_cover_stream: motion_cover_stream(launch),
         input_repeat_stream: input_repeat_stream(launch),
+        access_notice_stream: access_notice_stream(launch),
         guests_changed_stream: guests_changed_stream(launch),
         running_game_stream: running_game_stream(config, launch),
         screen_change_stream: crate::display_session::launch_offers_screens(h, launch, config),
@@ -160,6 +162,12 @@ pub fn party_audio_stream(launch: &Launch) -> bool {
 pub fn motion_cover_stream(launch: &Launch) -> bool {
     launch.options.extensions.motion_cover
         && launch.role == butterpollo_session::session::Role::Stream
+}
+
+/// This device's own deadline also applies to a background stream.
+pub fn access_notice_stream(launch: &Launch) -> bool {
+    launch.role == butterpollo_session::session::Role::Stream
+        && launch.options.extensions.access_notice
 }
 
 /// Only a full, interactive stream that negotiated the notification can receive it.
@@ -305,7 +313,9 @@ fn offer(h: &Shared, config: &Config, dolby: u8) -> Offered {
         ltr_ack: true,
         input_repeat: true,
         input_repeat_stream: false,
+        access_notice: true,
         guests_changed: true,
+        access_notice_stream: false,
         guests_changed_stream: false,
         running_game_stream: false,
         hdr_calibration: true,

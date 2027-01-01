@@ -443,7 +443,11 @@ async fn pin_endpoint_and_fallback_devices_ignore_expired_pairing_requests() {
     )
     .await;
     assert_eq!(res.status(), StatusCode::OK);
-    let (pin, name, _, _) = rx_new.await.unwrap();
+    let (pin, name, _, _, offer) = rx_new.await.unwrap();
+    assert!(
+        offer.is_none(),
+        "ordinary PIN approval keeps permanent access"
+    );
     assert_eq!(pin, "1234");
     assert_eq!(name, "Fresh TV");
     assert!(!f.host.pins.lock().unwrap().contains_key("expired-id"));

@@ -38,6 +38,19 @@ fn first_player() -> (Arc<fake::Pc>, Registry, CoopApp, Client, Seat) {
 }
 
 #[test]
+fn access_ends_releases_active_and_reserved_coop_seats_without_a_ban() {
+    let (_, registry, _, mut client, seat) = first_player();
+    let session = registry.instance(seat.session).unwrap();
+    registry.release_device(&client.uuid);
+    assert_eq!(session.session(|s| s.slot_of(&client.uuid)), None);
+    assert_eq!(registry.join(seat.session, &client).unwrap().0, seat.slot);
+    registry.leave(seat, "a");
+    registry.release_device(&client.uuid);
+    client.uuid = "B".into();
+    assert_eq!(registry.join(seat.session, &client).unwrap().0, seat.slot);
+}
+
+#[test]
 fn joining_player_never_gets_rumble_from_before_their_launch() {
     let (pc, registry, coop, mut client, a) = first_player();
     let rumble = |n| PadReport::Feedback {

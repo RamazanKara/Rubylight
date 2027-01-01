@@ -105,6 +105,9 @@ of one capture may borrow up to three surfaces in total. Further submissions and
 menus use private copies. If native capture fails, the worker stays on BGRA across
 reopens. It checks the current viewer sizes when the display mode is checked.
 Other SDR formats and scaling use BGRA capture and VideoToolbox conversion.
+At native size, HDR 4:2:0 uses Metal to average six samples in linear light around the left
+column. VideoToolbox supplies the luma range conversion and handles the whole picture while
+the shader compiles or if Metal is unavailable.
 HEVC keyframes carry static mastering data. An encoder must return a picture before the
 host publishes its profile. AV1 needs a complete sequence header in the bitstream.
 
@@ -116,9 +119,18 @@ one-second HEVC rate limit after a pause. A driver may still overshoot when moti
 it saves up no bits for the first pictures that move. Up to 60 fps it gets a keyframe's bitrate
 while pictures stay small, and until the pace has caught up (`worker.rs`, `Hold`). It is told to
 expect far more pictures than the stream has, because macOS slows the media engine down after
-three seconds' worth of them (`plan.rs`, `KEEPS_FAST`). Recovery requests a keyframe. The browser
-throughput estimate uses short 1440p encodes while idle and caches the result by chip and macOS
-build.
+three seconds' worth of them (`plan.rs`, `KEEPS_FAST`).
+
+The Mac advertises repair when the probe and launch mode allow bounded 8-bit HEVC. The client
+picks its codec later, so the encoder checks the actual session too. Only a confirmed picture
+before the gap can anchor a repair. The host checks the HEVC slice references against the
+client's history before marking a repair. A first loss, a single reference, an old confirmation
+or an unsupported session still calls for a keyframe. High-rate
+H.264 can omit the decoder buffer limits even with reordering disabled. For its single-reference
+SPS the host signals zero reorder delay and one buffered picture.
+
+The browser throughput estimate uses short 1440p encodes while idle and caches the result by
+chip and macOS build.
 
 One host uses a profile at a time (`host.lock`). Switching to another user of the Mac ends the
 streams, removes their controllers and stops their input; a locked screen does not.

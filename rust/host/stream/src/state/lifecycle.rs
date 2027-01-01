@@ -915,6 +915,7 @@ impl Host {
             identity,
             console,
             paired: RwLock::new(paired),
+            access_cleanup: Mutex::new(()),
             keyframe_loss_epochs: Default::default(),
             audio_memory: Default::default(),
             credentials: RwLock::new(credentials),

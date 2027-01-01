@@ -136,7 +136,7 @@ impl Invites {
             pin,
             permission,
             created: now,
-            expires: now + lifetime.as_secs(),
+            expires: now.saturating_add(lifetime.as_secs()),
             creator,
             redeemed: None,
         });
@@ -178,6 +178,38 @@ impl Invites {
         let at = self.list.iter().position(|i| i.id == id)?;
         self.changed();
         Some(self.list.remove(at))
+    }
+
+    /// A link cannot outlive its maker. Shortening a grant is permanent for
+    /// existing links, even if the owner subsequently renews the device.
+    pub fn reconcile_creators(&mut self, clients: &[Client]) -> bool {
+        let mut changed = false;
+        self.list.retain_mut(|invite| {
+            let Some(uuid) = &invite.creator else {
+                return true;
+            };
+            if invite.redeemed.is_some() {
+                return true;
+            }
+            let Some(maker) = clients
+                .iter()
+                .find(|c| &c.uuid == uuid && c.may_approve_pairing())
+            else {
+                changed = true;
+                return false;
+            };
+            if let Some(end) = maker.access_end()
+                && end < invite.expires
+            {
+                invite.expires = end;
+                changed = true;
+            }
+            true
+        });
+        if changed {
+            self.changed();
+        }
+        changed
     }
 
     /// Forgets invites past their time, and spent ones once their rendezvous grace is over.

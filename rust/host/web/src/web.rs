@@ -740,6 +740,7 @@ pub(crate) async fn api(
             | ("POST", "/api/clients/disconnect")
             | ("POST", "/api/clients/reset-network-history")
             | ("POST", "/api/clients/update")
+            | ("POST", "/api/clients/update/timed")
             | ("POST", "/api/clients/pending/deny")
             | ("GET", "/api/clients/pending") => clients::handle(&h, method.as_str(), path, &data)?,
             ("GET", "/api/rtsp/sessions") | ("GET", "/api/session/status") => {
@@ -759,9 +760,15 @@ pub(crate) async fn api(
             ("GET", "/api/display-devices") | ("GET", "/api/framegen/edid-refresh") => {
                 displays::handle(&h, method.as_str(), &uri, &data)?
             }
-            ("POST", "/api/otp") | ("POST", "/api/pin") | ("POST", "/api/pairing/qr") => {
-                clients::handle(&h, method.as_str(), path, &data)?
-            }
+            (
+                "POST",
+                "/api/otp"
+                | "/api/pin"
+                | "/api/pairing/qr"
+                | "/api/otp/timed"
+                | "/api/pin/timed"
+                | "/api/pairing/qr/timed",
+            ) => clients::handle(&h, method.as_str(), path, &data)?,
             ("GET" | "POST", "/api/webhooks")
             | ("POST", "/api/webhooks/delete")
             | ("POST", "/api/webhooks/test") => webhooks::handle(&h, method.as_str(), path, &data)?,

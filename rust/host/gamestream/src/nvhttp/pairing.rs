@@ -112,8 +112,9 @@ async fn do_pair_peer(
                 "This PC pairs new devices only on its own network. Connect this device to the same network, then pair again."
             );
         }
-        if proven.is_some_and(|der| switched_off(&h, der)) {
-            bail!(CLIENT_DISABLED);
+        if let Some(reason) = proven.and_then(|der| pairing_refusal(&h.paired.read().unwrap(), der))
+        {
+            bail!(reason);
         }
         let text = args
             .get("clientcert")
@@ -123,7 +124,12 @@ async fn do_pair_peer(
         }
         let certificate = String::from_utf8(hex::decode(text)?)?;
         crypto::verify_pairing_certificate(&certificate)?;
-        if switched_off(&h, &crypto::certificate_der(&certificate)?) {
+        if pairing_refusal(
+            &h.paired.read().unwrap(),
+            &crypto::certificate_der(&certificate)?,
+        )
+        .is_some()
+        {
             bail!(CLIENT_MAY_BE_DISABLED);
         }
         let salt = hex::decode(args.get("salt").context("missing salt")?)?;
@@ -242,12 +248,13 @@ async fn do_pair_peer(
         guard.notify(&name, peer_addr);
         let response = tokio::time::timeout(Duration::from_secs(300), receiver).await;
         drop(guard);
-        let (pin, name, permission, approver) = response
+        let (pin, name, permission, approver, offer) = response
             .context(PAIRING_TIMED_OUT)?
             .context(PAIRING_CANCELLED)?;
         let mut pair = Pairing::new(id, name, certificate, &salt, &pin)?;
         pair.peer = Some(peer);
         pair.permission = permission;
+        pair.offer = offer;
         pair.approver = approver;
         pairings.lock().unwrap().insert(pair)?;
         return Ok(vec![
@@ -320,6 +327,9 @@ async fn do_pair_peer(
                 Step::Secret(secret) => {
                     p.finish(secret)?;
                     let mut state = h.paired.write().unwrap();
+                    if let Some(reason) = pairing_refusal(&state, &crypto::certificate_der(&p.certificate)?) {
+                        bail!(reason);
+                    }
                     let (perm, extra) = state.paired_device_rights(p.permission, p.offer);
                     let butterpollo_stream::pairing_approvals::Granted {
                         perm,
@@ -346,6 +356,7 @@ async fn do_pair_peer(
                         )
                         .map_err(|error| error.context(butterpollo_stream::pairing_approvals::NotSaved))?;
                     drop(state);
+                    butterpollo_stream::access::changed(&h);
                     tracing::info!(client=%p.name,"Client paired and saved");
                     let mut paired = serde_json::json!({"device": butterpollo_stream::webhooks::device(&uuid, &p.name), "transport": "moonlight"});
                     if let Some(approver) = &approver {
@@ -435,6 +446,7 @@ pub(super) async fn unpair(
 #[cfg(test)]
 mod notice_tests {
     use super::*;
+    use butterpollo_stream::device_access::CLIENT_DISABLED;
 
     #[tokio::test]
     async fn a_switched_off_device_is_refused_before_anyone_is_asked_for_a_pin() {
@@ -490,6 +502,16 @@ mod notice_tests {
         why.remove("clientcert");
         assert_eq!(ask(why, own.clone()).await, CLIENT_DISABLED);
         assert!(f.host.pins.lock().unwrap().is_empty());
+        {
+            let mut roster = f.host.paired.write().unwrap();
+            roster.clients[0].enabled = true;
+            roster.clients[0].extra.insert(
+                butterpollo_session::state::access::WINDOW.into(),
+                serde_json::Value::Null,
+            );
+        }
+        assert_eq!(ask(args.clone(), None).await, named);
+        assert_eq!(ask(args.clone(), own.clone()).await, CLIENT_ACCESS_ENDED);
         // With pairing off, that comes first, on both paths.
         f.host
             .config
@@ -541,7 +563,7 @@ mod notice_tests {
         let id = pairing_id("0123456789ABCDEF", peers[1].ip());
         let pending = f.host.pins.lock().unwrap().remove(&id).unwrap();
         assert_eq!(pending.address, peers[1].ip());
-        let entry = ("1234".into(), "TV".into(), None, None);
+        let entry = ("1234".into(), "TV".into(), None, None, None);
         assert!(pending.sender.send(entry).is_ok());
         let [first, second] = waiting;
         assert!(second.await.unwrap().is_ok());

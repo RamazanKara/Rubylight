@@ -6,7 +6,9 @@ use nightjar_policy::launch::Leaving;
 mod loop_times;
 pub(crate) use loop_times::LoopTimes;
 mod runtime;
-pub(crate) use runtime::{PendingEnd, StreamDiskIo, StreamEnd, TimerResolution};
+pub(crate) use runtime::{
+    MenuHold, PendingEnd, StreamDiskIo, StreamEnd, TimerResolution,
+};
 use runtime::{REASON_WAIT, StreamAgain, save_stream_settings};
 
 fn numbered_macro(saved: &shortcuts::Shortcuts, digit: usize) -> Option<&shortcuts::Shortcut> {
@@ -879,7 +881,9 @@ impl App {
         let renderer_lost = self.note_stream_end_device(&exit, &mut streaming);
         // Microphone only has no video; it is going once connected.
         let local_video = matches!(exit, Exit::DecoderFailed(_));
-        let reconnect = if local_video
+        let reconnect = if streaming.access_ended {
+            None
+        } else if local_video
             || matches!(exit, Exit::Reconnect)
             || exit.retryable(streaming.video_started() || streaming.audio_only())
         {
@@ -1020,6 +1024,7 @@ impl App {
         self.cancel_sc26_stream_pointer_buttons();
         streaming.clear_pending_warps();
         let client_commands = streaming.plan.client_commands.clone();
+        let access_ended = streaming.access_ended;
         if reconnect.is_some() {
             self.pads.keep_players_for_reconnect();
         }
@@ -1067,7 +1072,7 @@ impl App {
             self.hosts.install_update(host);
         }
         // A reconnect asks the PC itself before it launches.
-        if reconnect.is_none() && self.running {
+        if reconnect.is_none() && self.running && !access_ended {
             self.hosts.read_stream_move(
                 host,
                 streaming_app,
@@ -1127,6 +1132,7 @@ impl App {
                 self.refresh_tip();
             }
             match reason_poll {
+                _ if access_ended => self.launcher.access_ended(),
                 Some(seq) if self.running => {
                     self.pending_end = Some(PendingEnd {
                         host,
@@ -1610,6 +1616,12 @@ impl App {
                 if let Some(rem) = tap_wait {
                     d = d.min(rem.max(Duration::from_millis(1)));
                 }
+                let hold = split::menu_pads(self.split.as_ref(), &self.pads).guide_hold();
+                if streaming.menu_visible
+                    && let Some(rem) = self.overlay.menu_hold.left(hold, Instant::now())
+                {
+                    d = d.min(rem.max(Duration::from_millis(1)));
+                }
                 match self.overlay.radial_wheel.phase() {
                     nightjar_policy::radial_wheel::Phase::HoldPending => {
                         let rem = self.overlay.radial_wheel.hold_remaining_ms(radial_now);
@@ -1674,8 +1686,13 @@ impl App {
             streaming.tick_controller_mouse(&mut self.pads);
             streaming.follow_stick(self.window);
         }
+        // Closed some other way (by touch), the menu does not see the button let go.
+        if self.streaming.as_ref().is_none_or(|(s, _)| !s.menu_visible) {
+            self.overlay.menu_hold = MenuHold::default();
+        }
         // A held D-pad or stick steps the stream menu or PC keyboard again, as in the launcher.
         if self.streaming.as_ref().is_some_and(|(s, _)| s.menu_visible) {
+            self.close_menu_by_hold(after_events);
             if self.repeat_navigation()
                 && let Some((s, _)) = self.streaming.as_mut()
             {
@@ -3986,6 +4003,7 @@ impl App {
         self.stick_nav.clear();
         self.trigger_nav.clear();
         self.nav_repeat.clear();
+        self.overlay.menu_hold = MenuHold::default();
         self.cancel_sc26_stream_pointer_buttons();
         self.flush_pending_radial_start_tap();
         if self.overlay.radial_wheel.dismiss(true) {

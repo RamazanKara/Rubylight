@@ -5,8 +5,8 @@
 use self::test_support::ensure_streaming_session as ensure_windows_streaming_session;
 use crate::{
     device_access::{
-        CLIENT_DISABLED, CLIENT_NOT_PAIRED, CLIENT_NOT_PERMITTED, VIEW, authenticated,
-        authenticated_viewer, remote_owner, same_device,
+        CLIENT_ACCESS_ENDED, CLIENT_DISABLED, CLIENT_NOT_PAIRED, CLIENT_NOT_PERMITTED, VIEW,
+        authenticated, authenticated_viewer, remote_owner, same_device,
     },
     quit::{QuitTarget, release_parked_pads, wait_for_teardown},
     state::{AppStop, Launch, Shared},
@@ -757,7 +757,7 @@ pub fn launch_back_half(
             required_permission.ok_or(LaunchRefusal::Forbidden(CLIENT_NOT_PERMITTED))?;
         recheck_launch_client(
             &h.paired.read().unwrap().clients,
-            &launch.client,
+            &mut launch.client,
             permission,
         )?;
         return provider
@@ -919,11 +919,15 @@ pub fn launch_back_half(
         None
     };
     let canceled = {
-        let paired = required_permission.map(|_| h.paired.read().unwrap());
+        let paired = h.paired.read().unwrap();
         let mut sessions = h.sessions.lock().unwrap();
-        if let (Some(permission), Some(paired)) = (required_permission, paired.as_ref()) {
-            recheck_launch_client(&paired.clients, &launch.client, permission)?;
-        }
+        // Browser launches check their own permissions. The same live pairing
+        // and its current deadline are required for every hand-off.
+        recheck_launch_client(
+            &paired.clients,
+            &mut launch.client,
+            required_permission.unwrap_or(0),
+        )?;
         sessions.queue(launch.clone())?
     };
     drop(canceled);
@@ -1212,6 +1216,11 @@ pub(crate) fn launch_size(args: &LaunchRequest, config: &Config) -> Result<(u32,
         .mode
         .as_deref()
         .unwrap_or(config.get("fallback_mode", "1920x1080x60"));
+    let (width, height, _) = parse_launch_mode(mode)?;
+    Ok((width, height))
+}
+
+fn parse_launch_mode(mode: &str) -> Result<(u32, u32, butterpollo_media_policy::framegen::Rate)> {
     let mut dimensions = mode.split('x');
     let (Some(width), Some(height), Some(fps), None) = (
         dimensions.next(),
@@ -1223,11 +1232,11 @@ pub(crate) fn launch_size(args: &LaunchRequest, config: &Config) -> Result<(u32,
     };
     let width = width.parse::<u32>().context("invalid launch width")? & !1;
     let height = height.parse::<u32>().context("invalid launch height")? & !1;
-    let _rate = parse_launch_mode_rate(fps)?;
+    let rate = parse_launch_mode_rate(fps)?;
     if !(64..=16384).contains(&width) || !(64..=16384).contains(&height) {
         bail!("invalid stream dimensions");
     }
-    Ok((width, height))
+    Ok((width, height, rate))
 }
 /// What a WebRTC start-session asks the launch for. The settings are the validated ones.
 pub struct WebRtcLaunch {
@@ -1525,20 +1534,25 @@ pub(crate) fn effective_resume(
 
 /// Check the live roster at the last hand-off to either launch path. The
 /// provider must also check again when it publishes a prepared game.
-fn recheck_launch_client(clients: &[Client], device: &Client, permission: u32) -> Result<()> {
+fn recheck_launch_client(clients: &[Client], device: &mut Client, permission: u32) -> Result<()> {
     let uuid = device_uuid(&device.uuid);
     let mut current = None;
     for c in clients
         .iter()
         .filter(|c| c.uuid == uuid && crypto::equal(c.cert.as_bytes(), device.cert.as_bytes()))
     {
+        if c.access_ended() || device.access_ended() {
+            return Err(LaunchRefusal::Forbidden(CLIENT_ACCESS_ENDED).into());
+        }
         let permitted = if permission == butterpollo_session::state::VIEW_STREAMS {
             c.perm & VIEW != 0
         } else {
             c.allows(permission)
         };
-        current = Some((c.enabled, permitted));
-        if c.enabled && permitted {
+        let enabled = c.active();
+        current = Some((enabled, permitted));
+        if enabled && permitted {
+            device.refresh_access(c);
             break;
         }
     }
@@ -1784,6 +1798,19 @@ mod tests {
             joined_display(&guest_ask, Some(running_desktop)).as_deref(),
             Some("device-1")
         );
+    }
+
+    #[test]
+    fn access_ends_mid_launch_reports_the_proven_devices_deadline() {
+        let f = crate::state::test_support::Fixture::new();
+        let mut launch = f.client(u32::MAX);
+        let mut ended = launch.clone();
+        ended.extra.insert(
+            butterpollo_session::state::access::WINDOW.into(),
+            serde_json::Value::Null,
+        );
+        let error = recheck_launch_client(&[ended], &mut launch, VIEW).unwrap_err();
+        assert_eq!(error.to_string(), CLIENT_ACCESS_ENDED);
     }
 
     #[test]

@@ -509,7 +509,7 @@ impl Journal {
     fn retain_active(&mut self, resolved: &[Resolved<'_>]) -> Vec<String> {
         let active: BTreeSet<&str> = resolved
             .iter()
-            .filter(|device| device.client.enabled)
+            .filter(|device| device.client.active())
             .map(|device| device.id.as_str())
             .collect();
         self.devices
@@ -814,7 +814,7 @@ impl AccessStore {
                 return None;
             }
             if layout_owners.is_some()
-                && other.enabled
+                && other.active()
                 && !other.is_webrtc()
                 && other.console().is_none()
             {
@@ -907,7 +907,7 @@ impl AccessStore {
                 // still requires a refresh, even on the first attempt to save.
                 let device = resolved
                     .iter()
-                    .find(|device| device.client.enabled && device.id == id)
+                    .find(|device| device.client.active() && device.id == id)
                     .ok_or(AccessError::Conflict)?;
                 let previous = journal.grant(&id);
                 if !grant.is_default() {
@@ -956,7 +956,7 @@ impl AccessStore {
     /// denied default; this never creates, modifies or authorizes live access.
     pub fn grant(&self, client: &Client) -> Result<Grant, AccessError> {
         let journal = self.lock().load(&self.path)?;
-        if !client.enabled {
+        if !client.active() {
             return Ok(Grant::default());
         }
         let Some((_, id)) = device_identity(client) else {
@@ -1083,8 +1083,8 @@ fn build_snapshot(journal: &Journal, resolved: &[Resolved<'_>], state: &ProfileS
         .map(|device| Device {
             id: device.id.clone(),
             name: device.client.name.clone(),
-            enabled: device.client.enabled,
-            grant: if device.client.enabled {
+            enabled: device.client.active(),
+            grant: if device.client.active() {
                 journal.grant(&device.id)
             } else {
                 Grant::default()
@@ -1593,6 +1593,28 @@ mod tests {
         assert_eq!(saved.revision, 1);
         assert_eq!(saved.devices[0].grant, Grant::view_only());
         assert_eq!(saved.activity.len(), 1);
+    }
+
+    #[test]
+    fn access_ends_before_work_can_authorize_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = AccessStore::new(dir.path());
+        let mut device = client("device-uuid", "Device");
+        device.set_access_duration(Some(crate::state::access::DAY));
+        let id = device_id_of(&store, &device);
+        store
+            .update(
+                std::slice::from_ref(&device),
+                grant_update(0, &id, Grant::view_only()),
+            )
+            .unwrap();
+        assert_eq!(store.grant(&device).unwrap(), Grant::view_only());
+        let end = device.access_end().unwrap();
+        device.checkpoint_access(end);
+        assert_eq!(store.grant(&device).unwrap(), Grant::default());
+        store.reconcile(std::slice::from_ref(&device)).unwrap();
+        device.set_access_duration(Some(crate::state::access::DAY));
+        assert_eq!(store.grant(&device).unwrap(), Grant::default());
     }
 
     #[test]

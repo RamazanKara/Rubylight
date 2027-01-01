@@ -45,14 +45,15 @@ impl ClientView {
     }
 
     /// Wire frame `frame`, as `encoded` and as `sent`. `named` is the one picture it may be
-    /// predicted from. After an error only a keyframe goes on.
+    /// predicted from. Returns whether a reference was used at all. After an error
+    /// only a keyframe goes on.
     pub fn picture(
         &mut self,
         frame: u64,
         encoded: &[u8],
         sent: &[u8],
         named: Option<u64>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let meant = self.encoder.decode(frame, encoded)?;
         if named.is_some_and(|named| meant.iter().any(|used| *used != named)) {
             return Err(Unsupported("predicted from another picture than asked for"));
@@ -68,7 +69,7 @@ impl ClientView {
             self.after.pop_front();
         }
         self.after.push_back((frame, self.client.state.clone()));
-        Ok(())
+        Ok(!meant.is_empty())
     }
 }
 

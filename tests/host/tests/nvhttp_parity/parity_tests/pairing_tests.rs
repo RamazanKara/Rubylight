@@ -55,6 +55,29 @@ fn set_otp(f: &Fixture, age: Duration) {
 }
 
 #[tokio::test]
+async fn access_ends_while_an_approved_pin_is_in_flight() {
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    set_otp(&f, Duration::ZERO);
+    let peer = "127.0.0.1".parse().unwrap();
+    do_pair(f.gamestream.clone(), &otp_request(&f), peer)
+        .await
+        .unwrap();
+    f.host.paired.write().unwrap().clients[0].extra.insert(
+        butterpollo_session::state::access::WINDOW.into(),
+        serde_json::Value::Null,
+    );
+    let error = finish_pairing(&f, &f.host.identity, "otp-fixture", "1234")
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        butterpollo_stream::device_access::CLIENT_ACCESS_ENDED
+    );
+    assert_eq!(f.host.paired.read().unwrap().clients[0].name, client.name);
+}
+
+#[tokio::test]
 async fn otp_handshake_persists_the_device_name_and_consumes_the_pin_once() {
     let f = Fixture::new();
     set_otp(&f, Duration::ZERO);
@@ -537,7 +560,7 @@ async fn the_access_typed_with_a_console_pin_is_applied_and_the_first_device_get
         };
         pending
             .sender
-            .send(("4321".into(), name.into(), access, None))
+            .send(("4321".into(), name.into(), access, None, None))
             .unwrap();
         task.await.unwrap().unwrap();
         finish_pairing(&f, &client, name, "4321").await.unwrap();

@@ -779,7 +779,7 @@ General rules for every brief:
   - `SettingsKeysTest`.
   - `strings.xml`.
 - Rust:
-  - `protocol/client/src/http/native.rs` (`audio`, `write_audio`) and `protocol/client/src/http/launch.rs` (`LaunchRequest` audio choices).
+  - `protocol/client/src/http/native.rs` (`audio`, `write_audio`) and `protocol/client/src/connect/request.rs` (`LaunchRequest` audio choices).
   - `protocol/android/src/native_api.rs` (ops `audio` and `audio_write`).
   - `protocol/desktop/src/session_ui.rs` and `protocol/desktop/src/audio_panel.rs` (new).
 

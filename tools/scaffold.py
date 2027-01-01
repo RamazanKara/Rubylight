@@ -159,7 +159,7 @@ mod tests {{
         f'2. Reserve `({name}::{upper}_MESSAGE_TYPE, "{name.replace("_", " ")}")` in client/protocol/core/src/ids.rs',
         '3. Offer it in rust/core/media-policy/src/extensions.rs (Offered) & rust/host/stream/src/extensions.rs',
         '4. Dispatch it in a family handler under rust/host/stream/src/stream/control/ (chained in event_loop.rs; a stateful one gets its own worker module)',
-        '5. Wire Nightjar in client/protocol/client/src/control/{messages.rs,events.rs,session.rs} + Android/Desktop',
+        '5. Wire Nightjar in client/protocol/client/src/gamestream/control/{messages.rs,events.rs,session.rs} + Android/Desktop',
         '6. Document in docs/control-messages.md and check tests/host/tests/reconnect_tests/extension_tests.rs',
     ]
     return files, checklist

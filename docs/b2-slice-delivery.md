@@ -43,7 +43,7 @@ Receivers, checked:
   block count. Blocks must arrive in order; a block that cannot be recovered drops the frame and calls
   `notifyFrameLost` (~595-662), as today. Every non-EOF data packet must be a full shard (~732); only the frame's
   final shard may be short, zero padded at the tail (~440-443).
-- Nightjar `protocol/client/src/video/queue.rs` `add_ordinary` (~366-440) and `depacketizer.rs` (~446-519): same rules.
+- Nightjar `protocol/client/src/gamestream/video/queue.rs` `add_ordinary` (~366-440) and `depacketizer.rs` (~446-519): same rules.
 - `isFirstPacket` masks PIC_DATA, so our first-packet flags `0x05` stay valid.
 
 So the only new constraint is the data layout: a block may not end on a short shard. Blocks are contiguous shard

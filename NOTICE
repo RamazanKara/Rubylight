@@ -1025,8 +1025,8 @@ follow Nonary's wire format and rules, read on 2026-11-26 from src/ControllerSpe
 Nonary/moonlight-common-c (merge 8101f711 of pull request 2) and src/controller_speaker_pcm.h
 and docs/controller_speaker_pcm.md of Nonary/vibeshine (merge c90dadd2 of pull request 337),
 both GPL-3.0-or-later: client/protocol/core/src/ps_speaker_pcm.rs,
-rust/core/input-policy/src/ps_speaker.rs and client/protocol/client/src/control/ps_speaker.rs
-are Rubylight's own Rust implementation of it.
+rust/core/input-policy/src/ps_speaker.rs, client/protocol/client/src/gamestream/control/ps_speaker.rs
+and client/protocol/client/src/input/speaker.rs are Rubylight's own Rust implementation of it.
 Nightjar desktop's DualSense speaker and haptics over Bluetooth
 (client/protocol/desktop-media/src/dualsense_bt_audio.rs: report 0x36's layout, the
 512-to-480 frame resampling and the Opus settings) was ported on 2026-11-26 from Nonary's

@@ -1,18 +1,19 @@
 //! Both ends of the input log: [`InputSender`] stamps leases and generations and begins rounds,
-//! [`InputReceiver`] decides what counts.
+//! [`InputReceiver`] says what counts.
 
 use alloc::vec::Vec;
 
 use super::super::datagram::{PartHead, kind, newer};
 use super::super::record::Long;
 use super::{
-    CONTROLLER, CONTROLLERS, Event, Events, InputPart, KEYBOARD, MAX_LONG_EVENT, MOUSE, Place, What,
+    CONTROLLER, CONTROLLERS, Event, Events, InputPart, KEYBOARD, MAX_LONG_EVENT, MOUSE, Place,
+    What, event,
 };
 use crate::input_repeat::{Confirm, DecodeError, MAX_LOGGED_BYTES, ReceiverOf, SenderOf, Takes};
 use crate::native::MAX_CONTROLLERS;
 
-/// A counter this high ends the round at the next moment with nothing unconfirmed. At 2,000
-/// datagrams a second that is after twelve days, with as many left.
+/// A counter this high ends the round. At 2,000 datagrams a second that is after twelve days, with
+/// as many left.
 const RENEWED: u32 = 1 << 31;
 
 fn slot(device: u8) -> Option<usize> {
@@ -32,8 +33,8 @@ pub enum Taken {
     Logged,
     /// A long one: its record was appended for the text stream.
     OnStream,
-    /// The log is full. Keep it and all that comes after it, and offer them again after the next
-    /// confirmation.
+    /// The log is full, or the round is ending. Keep it and all that comes after it, and offer them
+    /// again after the next confirmation.
     Full,
     /// Not an edge of that device, out of range, for a controller that isn't there, or before the
     /// first focus. Never offer it again.
@@ -50,8 +51,11 @@ pub enum Confirmed {
     NewRound,
 }
 
-/// Lease and surface.
-type Lease = (u16, u16);
+/// A controller that is there: its events as they were sent, for the next round.
+struct Controller {
+    arrival: Vec<u8>,
+    attributes: Option<Vec<u8>>,
+}
 
 /// Nightjar's end.
 pub struct InputSender {
@@ -65,15 +69,13 @@ pub struct InputSender {
     packet: Vec<u8>,
     message: Vec<u8>,
     body: Vec<u8>,
-    /// The last lease number given out.
+    /// The last focus: its lease, 0 before the first, and its surface.
     lease: u16,
-    /// The last lease the PC granted, or the round's first.
-    held: Option<Lease>,
-    /// The newest one, as long as the PC hasn't decided.
-    asked: Option<Lease>,
+    surface: u16,
     generations: [u16; MAX_CONTROLLERS as usize],
-    /// The controllers that are there, each as it arrived.
-    arrivals: [Option<What<'static>>; MAX_CONTROLLERS as usize],
+    controllers: [Option<Controller>; MAX_CONTROLLERS as usize],
+    /// The round ends once every edge is confirmed. The mouse's motion since, for the next one.
+    ending: Option<(i32, i32)>,
 }
 
 impl Default for InputSender {
@@ -88,51 +90,53 @@ impl Default for InputSender {
             message: Vec::new(),
             body: Vec::with_capacity(256),
             lease: 0,
-            held: None,
-            asked: None,
+            surface: 0,
             generations: [0; MAX_CONTROLLERS as usize],
-            arrivals: [None; MAX_CONTROLLERS as usize],
+            controllers: Default::default(),
+            ending: None,
         };
-        sender.begin(1);
+        sender.begin(1, &mut Vec::new());
         sender
     }
 }
 
 impl InputSender {
-    /// Begins a round: who is there and where the focus is, in one datagram.
-    fn begin(&mut self, round: u16) {
+    /// Begins a round: who is there and where the focus is, in one datagram. The controllers'
+    /// attributes go to `stream`.
+    fn begin(&mut self, round: u16, stream: &mut Vec<u8>) {
         self.round = round;
         self.number = 0;
         self.log = SenderOf::default();
         self.streamed = 0;
-        let arrivals = self.arrivals;
-        let there = arrivals.iter().enumerate();
-        let there = there.fold(0, |bits, (slot, arrival)| {
-            bits | u16::from(arrival.is_some()) << slot
+        self.ending = None;
+        let controllers = core::mem::take(&mut self.controllers);
+        let there = controllers.iter().enumerate();
+        let there = there.fold(0, |bits, (slot, controller)| {
+            bits | u16::from(controller.is_some()) << slot
         });
         self.log_edge(CONTROLLERS, 0, 0, What::Controllers(there));
-        for (slot, arrival) in arrivals.into_iter().enumerate() {
-            if let Some(arrival) = arrival {
-                let device = CONTROLLER + slot as u8;
-                self.log_edge(device, self.generations[slot], 0, arrival);
+        for (device, controller) in (CONTROLLER..).zip(&controllers) {
+            let Some(controller) = controller else {
+                continue;
+            };
+            self.packet.clone_from(&controller.arrival);
+            self.log_packet(device);
+            if let Some(attributes) = &controller.attributes {
+                self.packet.clone_from(attributes);
+                self.stream_packet(device, stream);
             }
         }
-        // New numbers, so that a decision still on its way can't be taken for these. The click that
-        // asked is too old to count.
-        let (held, asked) = (self.held, self.asked);
-        if let Some((_, surface)) = held {
-            self.focus(surface, 0, None);
-            self.held = self.asked.take();
-        }
-        if let Some((_, surface)) = asked {
-            self.focus(surface, 0, None);
+        self.controllers = controllers;
+        // The click of a focus the PC didn't confirm is too old to count.
+        if self.lease != 0 {
+            self.focus(self.surface, 0, None);
         }
     }
 
     /// The same input over a new connection, whose other end knows nothing of it: begins a round,
-    /// as [`Confirmed::NewRound`].
-    pub fn restart(&mut self) {
-        self.begin(after(self.round));
+    /// as [`Confirmed::NewRound`]. `stream` is the text stream, for the controllers' attributes.
+    pub fn restart(&mut self, stream: &mut Vec<u8>) {
+        self.begin(after(self.round), stream);
     }
 
     /// Encodes an event into `packet`; false for one that isn't `device`'s or is out of range.
@@ -156,21 +160,27 @@ impl InputSender {
         {
             return Taken::Refused;
         }
-        if !self.log.log_has_room() {
+        if self.ending.is_some() || !self.log.log_has_room() {
             return Taken::Full;
         }
+        self.log_packet(device);
+        Taken::Logged
+    }
+
+    fn log_packet(&mut self, device: u8) {
         self.message.clear();
         self.log.transition(device, &self.packet, &mut self.message);
         self.edges = true;
         self.streamed &= !(1 << device);
-        Taken::Logged
     }
 
     /// The lease or generation the device's next event has.
     fn stamp(&self, device: u8) -> Option<u16> {
         match slot(device) {
-            Some(slot) => self.arrivals[slot].map(|_| self.generations[slot]),
-            None => self.asked.or(self.held).map(|(lease, _)| lease),
+            Some(slot) => self.controllers[slot]
+                .is_some()
+                .then_some(self.generations[slot]),
+            None => Some(self.lease).filter(|lease| *lease != 0),
         }
     }
 
@@ -190,23 +200,14 @@ impl InputSender {
         let taken = self.log_edge(device, lease, surface, what);
         if taken == Taken::Logged {
             match what {
-                What::Arrival {
-                    family,
-                    capabilities,
-                    buttons,
-                    vendor,
-                    product,
-                } => {
+                What::Arrival { .. } => {
                     self.generations[slot] = lease;
-                    self.arrivals[slot] = Some(What::Arrival {
-                        family,
-                        capabilities,
-                        buttons,
-                        vendor,
-                        product,
+                    self.controllers[slot] = Some(Controller {
+                        arrival: self.packet.clone(),
+                        attributes: None,
                     });
                 }
-                What::Left => self.arrivals[slot] = None,
+                What::Left => self.controllers[slot] = None,
                 _ => {}
             }
         }
@@ -236,6 +237,19 @@ impl InputSender {
         if self.packet.len() <= MAX_LOGGED_BYTES {
             return self.edge(device, surface, what);
         }
+        if self.ending.is_some() {
+            return Taken::Full;
+        }
+        if let (Some(slot), What::Attributes(_)) = (slot(device), what)
+            && let Some(controller) = &mut self.controllers[slot]
+        {
+            controller.attributes = Some(self.packet.clone());
+        }
+        self.stream_packet(device, stream);
+        Taken::OnStream
+    }
+
+    fn stream_packet(&mut self, device: u8, stream: &mut Vec<u8>) {
         debug_assert!(self.packet.len() <= MAX_LONG_EVENT);
         let number = self.log.elsewhere(device, &self.packet);
         self.streamed |= 1 << device;
@@ -247,11 +261,11 @@ impl InputSender {
         }
         .encode_into(stream);
         debug_assert!(written);
-        Taken::OnStream
     }
 
-    /// Asks for the focus with the next lease: a deliberate click, whose button and place are in
-    /// the same edge, or with button 0 none. All that follows has the new lease.
+    /// The focus goes to `surface` with the next lease: a deliberate click, whose button and place
+    /// are in the same edge, or with button 0 none. All that follows has the new lease. States of
+    /// the old one that still wait are dropped; set what is held anew.
     pub fn focus(&mut self, surface: u16, button: u8, place: Option<Place>) -> Taken {
         let lease = after(self.lease);
         let what = What::Focus {
@@ -261,21 +275,19 @@ impl InputSender {
         };
         let taken = self.log_edge(MOUSE, lease, surface, what);
         if taken == Taken::Logged {
-            self.lease = lease;
-            self.asked = Some((lease, surface));
+            (self.lease, self.surface) = (lease, surface);
+            for device in KEYBOARD..CONTROLLER {
+                self.log.forget(device);
+            }
         }
         taken
     }
 
-    /// The PC's decision ([`super::super::record::Urgent::Focus`]). After a refusal all that
-    /// follows has the lease granted before.
-    pub fn decided(&mut self, lease: u16, surface: u16, taken: bool) {
-        if taken && self.held.is_none_or(|(held, _)| newer(lease, held)) {
-            self.held = Some((lease, surface));
-        }
-        if self.asked.is_some_and(|(asked, _)| asked == lease) {
-            self.asked = None;
-        }
+    /// The PC's news ([`super::super::record::Urgent::FocusLost`]): the surface that hasn't the
+    /// focus, to show it and to ask anew with [`Self::focus`]. `None` when a later focus has
+    /// overtaken it. What is sent doesn't depend on it.
+    pub fn lost(&self, lease: u16) -> Option<u16> {
+        (lease != 0 && lease == self.lease).then_some(self.surface)
     }
 
     /// Sets the newest value of a state. `repeat` keeps it in every datagram until it is
@@ -297,7 +309,10 @@ impl InputSender {
 
     /// Adds relative mouse motion.
     pub fn motion(&mut self, dx: i32, dy: i32) {
-        self.log.motion(dx, dy);
+        match &mut self.ending {
+            Some((x, y)) => (*x, *y) = (x.wrapping_add(dx), y.wrapping_add(dy)),
+            None => self.log.motion(dx, dy),
+        }
     }
 
     /// Whether something was added that no datagram has carried: send one now.
@@ -334,17 +349,30 @@ impl InputSender {
         true
     }
 
-    /// The PC's feedback: its round and the newest datagram it applied completely.
-    pub fn confirmed(&mut self, round: u16, number: u32) -> Confirmed {
+    /// The PC's feedback: its round and the newest datagram it applied completely. `stream` is the
+    /// text stream, for the controllers' attributes in a new round.
+    pub fn confirmed(&mut self, round: u16, number: u32, stream: &mut Vec<u8>) -> Confirmed {
         if round == self.round {
             self.log.confirmed(number.min(self.number));
-            let high = self.number.max(self.log.highest()) >= RENEWED;
-            if high && self.streamed == 0 && !self.log.pending() {
-                self.restart();
+            if self.ending.is_none() && self.number.max(self.log.highest()) >= RENEWED {
+                self.ending = Some((0, 0));
+            }
+            let Some((dx, dy)) = self.ending else {
+                return Confirmed::Here;
+            };
+            // Confirmed, an edge that does nothing says that the long one before it is there.
+            while self.streamed != 0 && self.log.log_has_room() {
+                self.packet.clear();
+                self.packet.push(event::NOTHING);
+                self.log_packet(self.streamed.trailing_zeros() as u8);
+            }
+            if self.streamed == 0 && self.log.settled() {
+                self.restart(stream);
+                self.log.motion(dx, dy);
                 return Confirmed::NewRound;
             }
         } else if round != 0 && newer(round, self.round) {
-            self.begin(round);
+            self.begin(round, stream);
             return Confirmed::NewRound;
         }
         Confirmed::Here
@@ -359,16 +387,17 @@ pub enum Applies {
     /// wherever that was pressed, and does nothing else. A [`What::HeldKeys`] with `more` lets go
     /// of nothing.
     Releases,
-    /// A focus that was refused, and the click with it. Say so on urgent.
-    Refused,
 }
 
 /// What the receiver needs of the PC.
 pub trait Pc {
-    /// Whether this device may have the focus on `surface`.
-    fn may_focus(&mut self, surface: u16) -> bool;
-    /// Gets each device's events in order. A focus that is taken is to be told on urgent as well.
-    /// An arrival with the generation and type of the controller already there changes nothing.
+    /// Decides on a [`What::Focus`] in its turn. True: the surface has the focus, and the click is
+    /// done. False, for a surface that is gone or not this device's, or a place of an old revision:
+    /// nothing has the focus and nothing was clicked, which is to be told on urgent
+    /// ([`super::super::record::Urgent::FocusLost`]).
+    fn focus(&mut self, lease: u16, surface: u16, button: u8, place: Option<Place>) -> bool;
+    /// Gets each device's other events in order. An arrival with the generation and type of the
+    /// controller already there, and attributes it has, change nothing.
     fn apply(&mut self, device: u8, event: &Event<'_>, how: Applies);
 }
 
@@ -394,9 +423,9 @@ pub struct InputReceiver {
 /// Whose events count, in this round.
 #[derive(Default)]
 struct Holds {
-    /// The lease decided last.
-    decided: Option<u16>,
-    granted: Option<Lease>,
+    /// The last focus, and its surface while that has it.
+    lease: Option<u16>,
+    surface: Option<u16>,
     /// Each controller's generation.
     controllers: [Option<u16>; MAX_CONTROLLERS as usize],
 }
@@ -417,8 +446,8 @@ impl<P: Pc> Takes for Gate<'_, P> {
             What::Focus { keyboard, .. } => count(KEYBOARD) < keyboard,
             _ => self
                 .holds
-                .decided
-                .is_none_or(|decided| newer(event.lease, decided)),
+                .lease
+                .is_none_or(|lease| newer(event.lease, lease)),
         }
     }
 
@@ -426,17 +455,19 @@ impl<P: Pc> Takes for Gate<'_, P> {
         let Some(mut event) = Event::decode(packet).filter(|event| event.belongs_to(device)) else {
             return;
         };
-        let how = match self.holds.judge(device, &mut event, self.pc) {
-            Some(how) => how,
-            None => return,
-        };
-        self.pc.apply(device, &event, how);
+        if let What::Focus { button, place, .. } = event.what {
+            let taken = self.pc.focus(event.lease, event.surface, button, place);
+            self.holds.lease = Some(event.lease);
+            self.holds.surface = taken.then_some(event.surface);
+        } else if let Some(how) = self.holds.judge(device, &mut event) {
+            self.pc.apply(device, &event, how);
+        }
     }
 }
 
 impl Holds {
     /// How an event counts whose turn has come; `None` for not at all.
-    fn judge(&mut self, device: u8, event: &mut Event<'_>, pc: &mut impl Pc) -> Option<Applies> {
+    fn judge(&mut self, device: u8, event: &mut Event<'_>) -> Option<Applies> {
         if let Some(slot) = slot(device) {
             let generation = &mut self.controllers[slot];
             match event.what {
@@ -449,16 +480,9 @@ impl Holds {
         }
         match event.what {
             What::Controllers(_) => {}
-            What::Focus { .. } => {
-                self.decided = Some(event.lease);
-                if !pc.may_focus(event.surface) {
-                    return Some(Applies::Refused);
-                }
-                self.granted = Some((event.lease, event.surface));
-            }
             // A hand's motion goes where the focus is.
-            What::Move { .. } => (event.lease, event.surface) = self.granted?,
-            _ if self.granted.is_some_and(|(lease, _)| lease == event.lease) => {}
+            What::Move { .. } => (event.lease, event.surface) = (self.lease?, self.surface?),
+            _ if self.surface.is_some() && self.lease == Some(event.lease) => {}
             _ => return event.lets_go().then_some(Applies::Releases),
         }
         Some(Applies::Whole)
@@ -518,6 +542,12 @@ impl InputReceiver {
         } else {
             LongRead::Early
         }
+    }
+
+    /// The surface with the focus is gone, or the PC gave the focus away: nothing has it now. The
+    /// lease to tell Nightjar.
+    pub fn unfocus(&mut self) -> Option<u16> {
+        self.holds.surface.take().and(self.holds.lease)
     }
 
     /// Nothing was heard for 1.0 s and the caller let go of everything held: begins the next

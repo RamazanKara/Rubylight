@@ -60,6 +60,7 @@ pub(super) fn request(verb: &str, target: &str, body: Vec<u8>, op: u64) -> Reque
         target: target.into(),
         kind: Some("application/json".into()),
         bytes: body.len() as u64,
+        headers: vec![],
     };
     Request {
         method: method::ROUTE,

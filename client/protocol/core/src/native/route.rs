@@ -6,12 +6,13 @@
 //! exactly the body HTTPS has. They end the stream.
 //!
 //! ```text
-//! {"verb":"GET","target":"/api/…?query","type":"application/json","bytes":0}
+//! {"verb":"PUT","target":"/api/…?query","type":"application/json","bytes":96,"headers":{"if-match":"\"3\""}}
 //! {"type":"application/json","bytes":812,"headers":{"etag":"\"7f3a\""}}
 //! ```
 //!
-//! `type` is the content type and is absent without one. Of other headers only [`HEADERS`] go
-//! along. A reader skips keys and headers it doesn't know, and refuses one it knows twice.
+//! `type` is the content type and is absent without one. Of other headers only [`REQUEST_HEADERS`]
+//! and [`HEADERS`] go along, and the key is absent from a request without any. A reader skips keys
+//! and headers it doesn't know, and refuses one it knows twice.
 
 use crate::clipboard_sync::offers::{Parser, json_escape};
 use alloc::format;
@@ -27,14 +28,20 @@ pub const MAX_TARGET: usize = 2 << 10;
 /// A content type or a header's value.
 pub const MAX_VALUE: usize = 1 << 10;
 
-/// The answer's headers that go along, named as here.
-pub const HEADERS: [&str; 5] = [
+/// The request's headers that go along, named as here: the conditions an answer may depend on.
+pub const REQUEST_HEADERS: [&str; 2] = ["if-match", "if-none-match"];
+/// The answer's.
+pub const HEADERS: [&str; 6] = [
     "etag",
     "cache-control",
     "content-disposition",
     "retry-after",
     "content-range",
+    "x-hub-current-revision",
 ];
+
+/// Names of [`REQUEST_HEADERS`] or [`HEADERS`], each once at most, and their values.
+pub type Headers = Vec<(&'static str, String)>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RouteRequest {
@@ -44,14 +51,14 @@ pub struct RouteRequest {
     pub target: String,
     pub kind: Option<String>,
     pub bytes: u64,
+    pub headers: Headers,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RouteAnswer {
     pub kind: Option<String>,
     pub bytes: u64,
-    /// Each of [`HEADERS`] once at most.
-    pub headers: Vec<(&'static str, String)>,
+    pub headers: Headers,
 }
 
 /// Printable ASCII, as a header's value has to be.
@@ -115,6 +122,31 @@ fn kind_json(kind: Option<&String>) -> String {
     })
 }
 
+fn headers_ok(headers: &Headers, known: &[&str]) -> bool {
+    headers.iter().enumerate().all(|(i, (name, value))| {
+        let before = &headers[..i];
+        known.contains(name) && value_ok(value) && before.iter().all(|(n, _)| n != name)
+    })
+}
+
+fn headers_json(headers: &Headers) -> String {
+    let header = |(name, value): &(_, String)| format!("\"{name}\":\"{}\"", json_escape(value));
+    let headers: Vec<String> = headers.iter().map(header).collect();
+    format!("\"headers\":{{{}}}", headers.join(","))
+}
+
+fn read_headers(json: &mut Parser<'_>, known: &[&'static str]) -> Option<Headers> {
+    let mut all = Vec::new();
+    object(json, |key, json| {
+        match known.iter().find(|name| **name == key) {
+            Some(name) => all.push((*name, json.parse_string()?)),
+            None => json.skip_value()?,
+        }
+        Some(())
+    })?;
+    Some(all)
+}
+
 fn bounded(json: String) -> Option<String> {
     (json.len() <= MAX_JSON as usize).then_some(json)
 }
@@ -126,6 +158,7 @@ impl RouteRequest {
             && target_ok(&self.target)
             && self.kind.as_deref().is_none_or(value_ok)
             && self.bytes <= MAX_BYTES
+            && headers_ok(&self.headers, &REQUEST_HEADERS)
     }
 
     /// `None` for what [`Self::decode`] refuses.
@@ -133,8 +166,12 @@ impl RouteRequest {
         if !self.valid() {
             return None;
         }
+        let headers = match self.headers.is_empty() {
+            true => String::new(),
+            false => format!(",{}", headers_json(&self.headers)),
+        };
         bounded(format!(
-            "{{\"verb\":\"{}\",\"target\":\"{}\",{}\"bytes\":{}}}",
+            "{{\"verb\":\"{}\",\"target\":\"{}\",{}\"bytes\":{}{headers}}}",
             self.verb,
             json_escape(&self.target),
             kind_json(self.kind.as_ref()),
@@ -144,11 +181,13 @@ impl RouteRequest {
 
     pub fn decode(json: &[u8]) -> Option<Self> {
         let (mut verb, mut target, mut kind, mut bytes) = (None, None, None, None);
+        let mut headers = None;
         whole(json, |key, json| match key {
             "verb" => once(&mut verb, json.parse_string()),
             "target" => once(&mut target, json.parse_string()),
             "type" => once(&mut kind, json.parse_string()),
             "bytes" => once(&mut bytes, json.parse_u64()),
+            "headers" => once(&mut headers, read_headers(json, &REQUEST_HEADERS)),
             _ => json.skip_value(),
         })?;
         let request = Self {
@@ -156,6 +195,7 @@ impl RouteRequest {
             target: target?,
             kind,
             bytes: bytes?,
+            headers: headers.unwrap_or_default(),
         };
         request.valid().then_some(request)
     }
@@ -163,13 +203,9 @@ impl RouteRequest {
 
 impl RouteAnswer {
     fn valid(&self) -> bool {
-        let headers = self.headers.iter().enumerate();
         self.kind.as_deref().is_none_or(value_ok)
             && self.bytes <= MAX_BYTES
-            && headers.into_iter().all(|(i, (name, value))| {
-                let before = &self.headers[..i];
-                HEADERS.contains(name) && value_ok(value) && before.iter().all(|(n, _)| n != name)
-            })
+            && headers_ok(&self.headers, &HEADERS)
     }
 
     /// `None` for what [`Self::decode`] refuses.
@@ -177,13 +213,11 @@ impl RouteAnswer {
         if !self.valid() {
             return None;
         }
-        let header = |(name, value): &(_, String)| format!("\"{name}\":\"{}\"", json_escape(value));
-        let headers: Vec<String> = self.headers.iter().map(header).collect();
         bounded(format!(
-            "{{{}\"bytes\":{},\"headers\":{{{}}}}}",
+            "{{{}\"bytes\":{},{}}}",
             kind_json(self.kind.as_ref()),
             self.bytes,
-            headers.join(",")
+            headers_json(&self.headers)
         ))
     }
 
@@ -192,17 +226,7 @@ impl RouteAnswer {
         whole(json, |key, json| match key {
             "type" => once(&mut kind, json.parse_string()),
             "bytes" => once(&mut bytes, json.parse_u64()),
-            "headers" => {
-                let mut all = Vec::new();
-                object(json, |key, json| {
-                    match HEADERS.into_iter().find(|name| *name == key) {
-                        Some(name) => all.push((name, json.parse_string()?)),
-                        None => json.skip_value()?,
-                    }
-                    Some(())
-                })?;
-                once(&mut headers, Some(all))
-            }
+            "headers" => once(&mut headers, read_headers(json, &HEADERS)),
             _ => json.skip_value(),
         })?;
         let answer = Self {
@@ -256,8 +280,8 @@ mod tests {
         let wanted = RouteRequest {
             verb: "PUT".to_owned(),
             target: "/a".to_owned(),
-            kind: None,
             bytes: MAX_BYTES,
+            ..Default::default()
         };
         let json = "{\"verb\":\"PUT\",\"target\":\"/a\",\"bytes\":33554432}";
         assert_eq!(wanted.encode().as_deref(), Some(json));
@@ -286,12 +310,31 @@ mod tests {
             // Two readers could take different ones.
             "{\"verb\":\"PUT\",\"target\":\"/a\",\"target\":\"/b\",\"bytes\":0}",
             "{\"verb\":\"PUT\",\"target\":\"/a\",\"bytes\":0}x",
+            "{\"verb\":\"PUT\",\"target\":\"/a\",\"bytes\":0,\"headers\":{\"if-match\":3}}",
+            "{\"verb\":\"PUT\",\"target\":\"/a\",\"bytes\":0,\"headers\":{\"if-match\":\"1\",\"if-match\":\"2\"}}",
+            "{\"verb\":\"PUT\",\"target\":\"/a\",\"bytes\":0,\"headers\":{\"if-match\":\"1\\r\\nx: y\"}}",
         ] {
             assert_eq!(read(bad), None, "{bad}");
         }
         let long = format!("{json}{}", " ".repeat(MAX_JSON as usize - json.len()));
         assert_eq!(read(&long), Some(wanted));
         assert_eq!(read(&format!("{long} ")), None);
+        // Of headers the conditions alone.
+        let json = "{\"verb\":\"PUT\",\"target\":\"/a\",\"bytes\":0,\"headers\":{\"cookie\":\"a\",\"if-match\":\"\\\"0\\\"\",\"etag\":\"b\"}}";
+        let headers = Vec::from([("if-match", "\"0\"".to_owned())]);
+        assert_eq!(read(json).unwrap().headers, headers);
+        for bad in [
+            ("etag", "\"0\"".to_owned()),
+            ("if-match", "a".repeat(MAX_VALUE + 1)),
+        ] {
+            let request = RouteRequest {
+                verb: "PUT".to_owned(),
+                target: "/a".to_owned(),
+                headers: Vec::from([bad]),
+                ..Default::default()
+            };
+            assert_eq!(request.encode(), None);
+        }
     }
 
     #[test]

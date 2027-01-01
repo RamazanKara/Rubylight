@@ -21,7 +21,7 @@ use rubylight_protocol::native::record::{
     self, Cursor, Long, MAX_HELLO, MAX_STATE, MAX_TEXT, MAX_URGENT, Message, Record, State, Urgent,
     Usb, kind, next, next_usb,
 };
-use rubylight_protocol::native::route::{HEADERS, RouteAnswer, RouteRequest};
+use rubylight_protocol::native::route::{HEADERS, REQUEST_HEADERS, RouteAnswer, RouteRequest};
 use rubylight_protocol::native::stream::{self, AnswerHead, FileHead, RequestHead};
 use rubylight_protocol::steam_controller::{SteamAttributes, SteamHaptic};
 use rubylight_protocol::text_input::{TEXT_INPUT_MESSAGE_TYPE, TextInputRequest};
@@ -161,24 +161,27 @@ fn routes() {
     each(include_str!("native/routes.txt"), |v| {
         let text = |key| v.maybe(key);
         let (kind, bytes) = (text("type"), v.n("bytes"));
+        let headers = |known: &[&'static str]| {
+            let known = known.iter();
+            known
+                .filter_map(|name| Some((*name, text(name)?)))
+                .collect()
+        };
         if v.name.starts_with("request-") {
             let head = RouteRequest {
                 verb: text("verb").unwrap(),
                 target: text("target").unwrap(),
                 kind,
                 bytes,
+                headers: headers(&REQUEST_HEADERS),
             };
             assert_eq!(head.encode().unwrap().as_bytes(), v.bytes, "{}", v.name);
             assert_eq!(RouteRequest::decode(&v.bytes), Some(head), "{}", v.name);
         } else {
-            let mut headers = Vec::new();
-            for name in HEADERS {
-                headers.extend(text(name).map(|value| (name, value)));
-            }
             let head = RouteAnswer {
                 kind,
                 bytes,
-                headers,
+                headers: headers(&HEADERS),
             };
             assert_eq!(head.encode().unwrap().as_bytes(), v.bytes, "{}", v.name);
             assert_eq!(RouteAnswer::decode(&v.bytes), Some(head), "{}", v.name);
@@ -264,7 +267,6 @@ fn record<'a>(v: &Vector, bytes: &'a mut Vec<u8>) -> Any<'a> {
             sound_tracks: v.n("sound_tracks"),
             ciphers: v.n("ciphers"),
             fastest: v.n("fastest"),
-            block_shards: v.n("block_shards"),
             features: v.list("features"),
             kinds: v.list("kinds"),
             codecs: v
@@ -314,10 +316,8 @@ fn record<'a>(v: &Vector, bytes: &'a mut Vec<u8>) -> Any<'a> {
             track: v.n("track"),
             reason: v.n("reason"),
         }),
-        _ if is("focus") => Any::Urgent(Urgent::Focus {
+        "focus-lost" => Any::Urgent(Urgent::FocusLost {
             lease: v.n("lease"),
-            surface: v.n("surface"),
-            taken: v.n::<u8>("taken") == 1,
         }),
         "cancel" => Any::Urgent(Urgent::Cancel {
             operation: v.n("operation"),
@@ -335,6 +335,10 @@ fn record<'a>(v: &Vector, bytes: &'a mut Vec<u8>) -> Any<'a> {
             controller: v.n("controller"),
             generation: v.n("generation"),
             counter: v.n("counter"),
+        }),
+        _ if is("track-pause") => Any::Urgent(Urgent::TrackPause {
+            track: v.n("track"),
+            paused: v.n::<u8>("paused") == 1,
         }),
         "message-action" => Any::State(State::Message(message(true, bytes))),
         _ if is("message") => Any::Urgent(Urgent::Message(message(false, bytes))),
@@ -385,7 +389,13 @@ fn records() {
     each(RECORDS, |v| {
         let mut bytes = Vec::new();
         let value = record(v, &mut bytes);
-        assert_eq!(value.encode().as_ref(), Some(&v.bytes), "{}", v.name);
+        // Tagged fields of a later version, which this one can only read.
+        let tagged = v.fields.contains_key("tagged").then(|| v.hex("tagged"));
+        let mut encoded = value.encode().unwrap();
+        if let Some(tagged) = tagged {
+            encoded = with_body(v, &[&encoded[4..], &tagged].concat());
+        }
+        assert_eq!(encoded, v.bytes, "{}", v.name);
         assert_eq!(value.decode_like(&v.bytes).as_ref(), Some(&value));
         reads_on(&value, v.name);
     });
@@ -463,7 +473,18 @@ fn every_kind_of_record_can_grow_at_its_end_and_not_shrink() {
         if v.name.ends_with("-largest") {
             return;
         }
-        for more in [&[0][..], &[0xFF; 9]] {
+        if v.fields.contains_key("tagged") {
+            v.text("tagged");
+            return;
+        }
+        // Both hellos by tagged fields, every other record by any bytes.
+        let hello = matches!(value, Any::Client(_) | Any::Host(_));
+        let more: [&[u8]; 2] = if hello {
+            [&[0; 4], &[9, 0, 1, 0, 0xFF, 8, 0, 0, 0]]
+        } else {
+            [&[0], &[0xFF; 9]]
+        };
+        for more in more {
             let grown = with_body(v, &[body, more].concat());
             assert_eq!(
                 value.decode_like(&grown).as_ref(),
@@ -485,7 +506,7 @@ fn every_kind_of_record_can_grow_at_its_end_and_not_shrink() {
         kind::TRACK_READY,
         kind::TRACK_CHANGED,
         kind::TRACK_ENDED,
-        kind::FOCUS,
+        kind::FOCUS_LOST,
         kind::CURSOR_SHAPE,
         kind::CLIPBOARD_OFFER,
         kind::CHANGED,
@@ -498,6 +519,7 @@ fn every_kind_of_record_can_grow_at_its_end_and_not_shrink() {
         kind::STOP,
         kind::REVOKE,
         kind::MOTOR_ZERO,
+        kind::TRACK_PAUSE,
         kind::MESSAGE_ACTION,
     ];
     // No type that a decoder takes is missing above, and none is without a vector.
@@ -526,6 +548,126 @@ fn known_by_length(kind: u16) -> bool {
     let data = &[1, 0, 0, 0, 7];
     Long::decode(Record { kind, body: long }).is_some()
         || Usb::decode(Record { kind, body: data }).is_some()
+}
+
+/// The modules with numbers in them: all of `native.rs`.
+const MODULES: [(&str, &str); 10] = [
+    ("native", include_str!("../src/native.rs")),
+    ("datagram", include_str!("../src/native/datagram.rs")),
+    ("feedback", include_str!("../src/native/feedback.rs")),
+    ("hello", include_str!("../src/native/hello.rs")),
+    ("input", include_str!("../src/native/input.rs")),
+    ("picture", include_str!("../src/native/picture.rs")),
+    ("record", include_str!("../src/native/record.rs")),
+    ("route", include_str!("../src/native/route.rs")),
+    ("sort", include_str!("../src/native/sort.rs")),
+    ("stream", include_str!("../src/native/stream.rs")),
+];
+
+/// The value of a constant as it is written: numbers and names of `known` with `|` and `<<`.
+fn value(text: &str, known: &BTreeMap<String, u64>) -> u64 {
+    let one = |text: &str| match text.trim() {
+        "crate::input_repeat::MOUSE_CHANNEL" => {
+            rubylight_protocol::input_repeat::MOUSE_CHANNEL.into()
+        }
+        hex if hex.starts_with("0x") => {
+            u64::from_str_radix(&hex[2..].replace('_', ""), 16).unwrap()
+        }
+        name => known.get(name).copied().unwrap_or_else(|| {
+            let number = name.replace('_', "");
+            number.parse().unwrap_or_else(|_| panic!("{text}"))
+        }),
+    };
+    let term = |term: &str| match term.split_once("<<") {
+        Some((value, by)) => one(value) << one(by),
+        None => one(term),
+    };
+    text.split('|').map(term).fold(0, |all, term| all | term)
+}
+
+/// Every number of `source` by its path, but for limits and sizes: constants of u8 to u64, and
+/// enums whose variants have one.
+fn defined(module: &str, source: &str, out: &mut BTreeMap<String, u64>) {
+    let mut inside = None;
+    let mut known = BTreeMap::new();
+    for line in source.lines() {
+        if line.starts_with("#[cfg(test)]") {
+            break;
+        }
+        if line == "}" {
+            inside = None;
+        }
+        for start in ["mod ", "enum "] {
+            let name = line
+                .strip_prefix("pub ")
+                .unwrap_or(line)
+                .strip_prefix(start);
+            inside = name.and_then(|name| name.strip_suffix(" {")).or(inside);
+        }
+        let line = line.trim();
+        let constant = line.strip_prefix("pub ").unwrap_or(line);
+        let number = match constant.strip_prefix("const ") {
+            Some(constant) => constant.split_once(": ").and_then(|(name, rest)| {
+                let (kind, text) = rest.split_once(" = ")?;
+                let sized = ["u8", "u16", "u32", "u64"].contains(&kind);
+                let limit = name.starts_with("MAX_") || name == "HAPTICS_HOLD_MS";
+                (sized && !limit).then(|| (name, text.strip_suffix(';').unwrap()))
+            }),
+            None => inside
+                .and(line.strip_suffix(','))
+                .and_then(|line| line.split_once(" = ")),
+        };
+        let Some((name, text)) = number else {
+            continue;
+        };
+        if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            continue;
+        }
+        let number = value(text, &known);
+        known.insert(name.into(), number);
+        let path = [module].into_iter().chain(inside).chain([name]);
+        out.insert(path.collect::<Vec<_>>().join("::"), number);
+    }
+}
+
+/// `numbers.txt` as path and number, each space's numbers only once.
+fn listed(file: &str) -> Result<BTreeMap<String, u64>, String> {
+    let mut all = BTreeMap::new();
+    for space in file.split("\n\n") {
+        let mut lines = space.lines().filter(|line| !line.starts_with('#'));
+        let Some(path) = lines.next().and_then(|head| head.split(' ').next()) else {
+            continue;
+        };
+        let mut given = BTreeSet::new();
+        for line in lines {
+            let (number, name) = line.split_once(' ').ok_or(line)?;
+            let number = value(number, &BTreeMap::new());
+            if !given.insert(number) {
+                return Err(format!("{path}: {number} twice"));
+            }
+            let retired = name.starts_with("retired: ");
+            if !retired && all.insert(format!("{path}::{name}"), number).is_some() {
+                return Err(format!("{path}: {name} twice"));
+            }
+        }
+    }
+    Ok(all)
+}
+
+#[test]
+fn every_number_is_in_the_list_and_given_once() {
+    let modules = MODULES[0].1.lines();
+    let modules = modules.filter_map(|line| line.strip_prefix("pub mod ")?.strip_suffix(';'));
+    assert!(modules.eq(MODULES[1..].iter().map(|(name, _)| *name)));
+    let mut all = BTreeMap::new();
+    for (module, source) in MODULES {
+        defined(module, source, &mut all);
+    }
+    assert_eq!(listed(include_str!("native/numbers.txt")), Ok(all));
+    // The list's own rules.
+    assert!(listed("a::b what\n1 ONE\n2 TWO\n3 retired: three\n\na::c\n1 ONE").is_ok());
+    assert!(listed("a::b\n1 ONE\n2 TWO\n1 retired: one").is_err());
+    assert!(listed("a::b\n1 ONE\n0x1 UNO").is_err());
 }
 
 #[test]
@@ -791,8 +933,8 @@ fn feedback(v: &Vector) -> Feedback {
                 track: row[0] as u16,
                 picture: row[1] as u32,
                 block: row[2] as u8,
-                first: row[3] as u16,
-                shards: row[4] as u16,
+                first: row[3] as u8,
+                shards: row[4] as u8,
             })
             .collect(),
         tracks: v
@@ -973,12 +1115,17 @@ fn words(text: &'static str) -> &'static str {
     }
 }
 
+fn focused(surface: u16, button: u8, place: Option<Place>) -> String {
+    format!("{surface} has the focus by button {button} at {place:?}")
+}
+
 /// Writes down what it is told.
 #[derive(Default)]
 struct Host(Vec<String>);
 
 impl Pc for Host {
-    fn may_focus(&mut self, _: u16) -> bool {
+    fn focus(&mut self, _: u16, surface: u16, button: u8, place: Option<Place>) -> bool {
+        self.0.push(focused(surface, button, place));
         true
     }
 
@@ -1037,14 +1184,8 @@ fn a_whole_part(events: &BTreeMap<&str, What<'_>>, expected: &[u8]) {
     assert_eq!(sender.edge(CONTROLLER, 0, events["arrival"]), Taken::Logged);
     assert!(sender.state(CONTROLLER, 0, events["pad"], true));
     assert!(sender.state(KEYBOARD, 4, events["held-keys"], true));
-    let focus = What::Focus {
-        keyboard: 0,
-        button: 0,
-        place: None,
-    };
     let expected_events = [
         (CONTROLLERS, What::Controllers(0)),
-        (MOUSE, focus),
         (KEYBOARD, events["key"]),
         (MOUSE, What::Move { dx: 10, dy: -2 }),
         (MOUSE, events["button"]),
@@ -1054,6 +1195,8 @@ fn a_whole_part(events: &BTreeMap<&str, What<'_>>, expected: &[u8]) {
         (CONTROLLER, events["pad"]),
     ]
     .map(|(device, what)| format!("{device} {what:?}"));
+    let mut expected_events = expected_events.to_vec();
+    expected_events.insert(1, focused(4, 0, None));
     assert_eq!(exchange(&mut sender, expected), expected_events);
 }
 

@@ -23,10 +23,12 @@
 //!
 //! **[`kind::SOUND`], [`kind::MICROPHONE`]** ([`Sound`]): position u32, format u8, piece u8,
 //! pieces u8, copies u8, then for each copy `back: u16`, `bytes: u16`; then the packet or its
-//! piece, then the copies. `back` is how many samples before this packet the copy starts.
+//! piece, then the copies. `back` is how many samples before this packet the copy starts. The
+//! position counts samples and is no time; 0 is the epoch's first sample.
 //!
 //! **[`kind::CLOCK`]** ([`Clock`]): asked u64, received u64, answered u64, µs of each side's own
-//! clock. The question has 0 in the last two and is as long as its answer.
+//! monotonic clock; the host's is the one of its pictures ([`super::picture`]). The question has 0
+//! in the last two and is as long as its answer.
 //!
 //! **[`kind::BESIDE`]** ([`Beside`]), what goes with a picture: picture u32, revision u16, piece
 //! u8, pieces u8, item u8 ([`item`]), reserved u8, then the item or its piece. Each item keeps the
@@ -330,7 +332,7 @@ pub const MAX_CLOCKS_PER_SECOND: u32 = 4;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Clock {
-    /// When the question left, by the asker's clock.
+    /// When the question left, by the asker's monotonic clock.
     pub asked_us: u64,
     /// When it came and when the answer left, by the other side's.
     pub received_us: u64,

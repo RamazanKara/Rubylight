@@ -578,7 +578,9 @@ impl Relay {
             let mut replies = tokio::task::JoinSet::new();
             let mut data = vec![0; 65536];
             loop {
-                let (n, client) = local.recv_from(&mut data).await.unwrap();
+                let Ok((n, client)) = local.recv_from(&mut data).await else {
+                    continue;
+                };
                 let bit = match client.ip() {
                     std::net::IpAddr::V4(ip) if ip.octets()[3] < 8 => 1u8 << ip.octets()[3],
                     _ => 0,
@@ -931,7 +933,9 @@ impl LossyRelay {
             let mut mappings = std::collections::HashMap::new();
             let mut data = vec![0; 65536];
             loop {
-                let (n, client) = local.recv_from(&mut data).await.unwrap();
+                let Ok((n, client)) = local.recv_from(&mut data).await else {
+                    continue;
+                };
                 let bit = match client.ip() {
                     std::net::IpAddr::V4(ip) if ip.octets()[3] < 8 => 1u8 << ip.octets()[3],
                     _ => 0,

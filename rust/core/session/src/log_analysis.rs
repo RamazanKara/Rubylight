@@ -103,7 +103,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "graphics_card_hung",
         category: Category::Driver,
-        // Not the words of a refused start (`CARD_HUNG` in nvhttp/launch_steps.rs): they say
+        // Not the words of a refused start (`CARD_HUNG` in launch/steps.rs): they say
         // all of this to the player, and clients get them as they are.
         all: &["the graphics card has answered nothing for too long"],
         any: &[],

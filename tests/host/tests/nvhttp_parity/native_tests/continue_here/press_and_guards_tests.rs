@@ -75,8 +75,8 @@ async fn a_game_closed_before_the_next_tick_settles_the_move_its_stream_complete
     });
     // The TV quits the game (WebRTC's stop-host-session, as Moonlight's /cancel).
     assert_eq!(
-        butterpollo_stream::nvhttp::stop_streams(s.host(), Some(tv.uuid.as_str())),
-        butterpollo_stream::nvhttp::StopStreams::Stopped
+        butterpollo_stream::quit::stop_streams(s.host(), Some(tv.uuid.as_str())),
+        butterpollo_stream::quit::StopStreams::Stopped
     );
     worker.join().unwrap();
     assert!(!s.game_running());

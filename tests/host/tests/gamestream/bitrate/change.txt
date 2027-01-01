@@ -1,0 +1,9 @@
+200 OK
+content-type: application/xml; charset=utf-8
+content-length: 113
+
+<?xml version="1.0" encoding="utf-8"?>
+<root status_code="200">
+<bitrate>12345</bitrate>
+<updated>1</updated>
+</root>

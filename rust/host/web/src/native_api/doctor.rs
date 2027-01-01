@@ -24,7 +24,7 @@ use butterpollo_session::{
     state::Client,
 };
 use butterpollo_stream::{
-    nvhttp, pc_access,
+    launch, pc_access,
     state::{Session, Shared},
     tls::Connection,
 };
@@ -127,7 +127,7 @@ fn run(
             if !set {
                 return Err(refused(Refusal::Moved));
             }
-            nvhttp::client_bitrate_set(&s, kbps, kbps);
+            launch::bitrate::client_bitrate_set(&s, kbps, kbps);
             if undo {
                 trials.undone();
             } else {

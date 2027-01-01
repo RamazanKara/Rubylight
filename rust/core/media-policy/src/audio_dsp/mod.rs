@@ -175,22 +175,54 @@ impl Conditions {
     }
 }
 
+/// Explicit choices override live memory. Keep invalid text to warn when the
+/// audio route is resolved and to avoid remembering overrides for that key.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LaunchChoices {
+    pub night_mode: Option<Choice>,
+    pub headphone_surround: Option<Choice>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Choice {
+    On,
+    Off,
+    Invalid(String),
+}
+impl From<&str> for Choice {
+    fn from(value: &str) -> Self {
+        match value.trim() {
+            "on" => Self::On,
+            "off" => Self::Off,
+            other => Self::Invalid(other.to_owned()),
+        }
+    }
+}
+impl LaunchChoices {
+    fn of(&self, key: Key) -> Option<&Choice> {
+        match key {
+            Key::NightMode => self.night_mode.as_ref(),
+            Key::HeadphoneSurround => self.headphone_surround.as_ref(),
+        }
+    }
+}
+
 /// The session's choice before live changes: the `/launch` or `/resume`
 /// parameter, then what the client last chose live for this app
 /// (`remembered`, from [`Memory`]), then the effective app, device and host
 /// `config`. A parameter other than `on` or `off` is logged and ignored.
 pub fn resolve(
     config: &butterpollo_config::config::Config,
-    options: &BTreeMap<String, String>,
+    options: &LaunchChoices,
     remembered: Live,
 ) -> Settings {
     let choice = |key: Key| {
-        let parameter = options.get(key.parameter()).map(|value| value.trim());
+        let parameter = options.of(key);
         match parameter {
-            Some("on") => true,
-            Some("off") => false,
+            Some(Choice::On) => true,
+            Some(Choice::Off) => false,
             other => {
-                if let Some(value) = other {
+                if let Some(Choice::Invalid(value)) = other {
                     tracing::info!(
                         parameter = key.parameter(),
                         value,
@@ -227,9 +259,9 @@ impl Live {
     /// What to remember of a session launched with `options`. A client that chose a setting at
     /// its launch says so at each one, and its live changes follow what the player listens on:
     /// none of them is the player's choice for a launch without the parameter.
-    pub fn worth_remembering(self, options: &BTreeMap<String, String>) -> Self {
+    pub fn worth_remembering(self, options: &LaunchChoices) -> Self {
         let keep = |key: Key, live| {
-            if options.contains_key(key.parameter()) {
+            if options.of(key).is_some() {
                 None
             } else {
                 live

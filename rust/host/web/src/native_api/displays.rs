@@ -472,10 +472,7 @@ mod tests {
         *owner.output.write().unwrap() = r"\\.\DISPLAY1".into();
 
         let mut guest_launch = f.launch(guest_client, Role::Stream);
-        guest_launch.options.insert(
-            butterpollo_session::multiclient::LAUNCH_OPTION.into(),
-            "1".into(),
-        );
+        guest_launch.options.guest = Some(1);
         let guest = Session::new(guest_launch.clone(), Default::default());
         *guest.output.write().unwrap() = r"\\.\DISPLAY1".into();
         h.sessions

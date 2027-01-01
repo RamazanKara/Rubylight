@@ -1033,10 +1033,7 @@ fn guest_rights_disconnect_only_the_requesting_stream() {
     for action in [Action::EndSession, Action::CloseGame] {
         assert!(act(&f.host, &guest, &action, &text).is_err());
     }
-    assert!(crate::nvhttp::terminate_refused(
-        &f.host,
-        &guest_device.uuid
-    ));
+    assert!(crate::quit::terminate_refused(&f.host, &guest_device.uuid));
     let join = crate::multiclient::Join {
         client: &guest_device,
         joins_game: false,
@@ -1146,10 +1143,7 @@ fn guest_rights_cover_an_earlier_monitor_without_disconnecting_the_other_screen(
     assert_eq!(disconnect().unwrap_err().code, ErrorCode::NoSession);
     assert!(!second.stopping());
     let mut pending = f.launch(client.clone(), Role::Stream);
-    pending.options.insert(
-        butterpollo_session::multiclient::LAUNCH_OPTION.into(),
-        "1".into(),
-    );
+    pending.options.guest = Some(1);
     f.host
         .sessions
         .lock()

@@ -6,6 +6,7 @@
 use crate::common::{LOADED, device, stream, stream_asking, stream_configured};
 use anyhow::Result;
 use butterpollo_crypto::aead_media::MediaSuite;
+use butterpollo_gamestream::reconnect_harness::{Harness, until};
 use butterpollo_input_policy::input::Input;
 use butterpollo_media_policy::{
     audio_passthrough::pcm_s24le_into,
@@ -17,7 +18,6 @@ use butterpollo_media_policy::{
 use butterpollo_session::direct_input::{
     DirectInputKeys, DirectInputTable, ReliableInput, seal_into,
 };
-use butterpollo_stream::stream::reconnect_harness::{Harness, until};
 use nightjar_core::{
     audio::{AudioConfig, AudioEncryption, AudioOutput, AudioReceiver},
     control::{ClientMessage, ControlEvent, FrameFecStatus},
@@ -415,17 +415,14 @@ async fn direct_input_and_stream_fences_order_live_motion_and_reliable_0x0206() 
 /// twice, over ENet and in the direct datagrams.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn numbered_input_0x5554_reaches_the_game_once_and_in_order() -> Result<()> {
-    use rubylight_protocol::input_repeat::{INPUT_REPEAT_MESSAGE_TYPE, LAUNCH_PARAMETER};
+    use rubylight_protocol::input_repeat::INPUT_REPEAT_MESSAGE_TYPE;
     const TAPS: u16 = 12;
     const BUTTON: u32 = 0x1000;
     let h = Harness::configured(10_000, 1, "").await?;
     h.fixture.record_inputs.store(true, Ordering::Release);
     let client = device(&h, u32::MAX, &[])?;
     let (launch, _session, stream, _recorder) = stream(&h, &client).await?;
-    assert_eq!(
-        launch.options.get(LAUNCH_PARAMETER).map(String::as_str),
-        Some("1")
-    );
+    assert!(launch.options.extensions.input_repeat);
     assert!(
         stream
             .outcome()
@@ -803,4 +800,54 @@ async fn control_messages_0x5548_0x554a_0x554b_0x554c_round_trip_over_live_enet(
     })
     .await;
     h.finish().await
+}
+
+#[test]
+fn launch_curtain_steam_progress_requires_both_peers() {
+    use nightjar_policy::http::HostCapabilities;
+    use rubylight_protocol::launch_curtain::{
+        CurtainState, Download, DownloadState, Phase, PromptKind,
+    };
+
+    let request = LaunchRequest {
+        launch_curtain: true,
+        ..Default::default()
+    };
+    let query = |version| {
+        let xml = format!("<root><LaunchCurtainVersion>{version}</LaunchCurtainVersion></root>");
+        request.query(
+            &HostCapabilities::from_server_info_xml(&xml).unwrap(),
+            false,
+        )
+    };
+    let old = query(1);
+    assert!(old.contains("&rlLaunchCurtain=1") && !old.contains("rlCurtainProgress"));
+    let new = query(2);
+    assert!(new.contains("&rlLaunchCurtain=1&rlCurtainProgress=1"));
+
+    let frame = CurtainState {
+        phase: Phase::AttentionNeeded,
+        prompt: PromptKind::Update,
+        launcher: "steam".into(),
+        download: Some(Download {
+            state: DownloadState::Paused,
+            done: 123,
+            total: 456,
+        }),
+        ..Default::default()
+    };
+    // A v1 client never opts in. A v1 host sends exactly these same bytes to the new client.
+    let v1 = frame.encode_for(false).unwrap();
+    assert_eq!(
+        &v1,
+        b"\x01\x04\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x05\x00\x00\x00\x00steam"
+    );
+    let now = Instant::now();
+    let mut curtain = nightjar_policy::launch_curtain::Curtain::new(now);
+    curtain.heard(now, CurtainState::decode(&v1).unwrap());
+    assert_eq!(curtain.view().attention.unwrap().words.en, "{} is updating");
+
+    let v2 = frame.encode_for(true).unwrap();
+    assert!(v2.starts_with(&v1));
+    assert_eq!(CurtainState::decode(&v2), Some(frame));
 }

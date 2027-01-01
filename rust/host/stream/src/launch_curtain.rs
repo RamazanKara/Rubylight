@@ -16,7 +16,9 @@ use crate::state::Shared;
 use butterpollo_session::launch_curtain::{Curtain, GameWindow, Look};
 use butterpollo_win_graphics::foreground::ForegroundWindow;
 use rubylight_native_api::curtain::LaunchCurtainSnapshot;
-use rubylight_protocol::launch_curtain::{CurtainState, Phase, flags};
+use rubylight_protocol::launch_curtain::{
+    CurtainState, Download, PROGRESS_PARAMETER, Phase, flags,
+};
 use std::{
     collections::BTreeSet,
     sync::{
@@ -48,6 +50,25 @@ struct Active {
     display: Option<Weak<crate::display_session::Ready>>,
     started: Instant,
     curtain: Curtain,
+    download: Option<(Instant, Download)>,
+}
+
+impl Active {
+    fn record_download(
+        &mut self,
+        sample: Result<Option<Download>, butterpollo_session::steam::ManifestUnavailable>,
+        now: Instant,
+    ) {
+        if let Ok(download) = sample {
+            self.download = download.map(|value| (now, value));
+        }
+    }
+
+    fn recent_download(&self, now: Instant) -> Option<Download> {
+        // Keep the last reading across a brief file lock, even if the worker stalls.
+        let (at, value) = self.download?;
+        (now.duration_since(at) < Duration::from_secs(3)).then_some(value)
+    }
 }
 
 /// Why a device may not lift the curtain.
@@ -100,6 +121,7 @@ impl Tracker {
             generation,
             display: curtain.active().then_some(display).flatten(),
             started: Instant::now(),
+            download: None,
             curtain,
         });
         self.bump();
@@ -199,13 +221,14 @@ impl Tracker {
     }
 
     /// Hands `look` to the curtain if it still follows `generation`'s app.
-    fn apply(&self, generation: &str, look: &Look) {
+    fn apply(&self, generation: &str, mut look: Look) {
         let mut inner = self.locked();
         let Some(active) = inner.as_mut().filter(|a| a.generation == generation) else {
             return;
         };
         let before = active.curtain.state().phase;
-        if active.curtain.look(look) {
+        look.download = active.recent_download(Instant::now());
+        if active.curtain.look(&look) {
             let after = active.curtain.state().phase;
             if !active.curtain.active() {
                 active.display = None;
@@ -268,7 +291,12 @@ fn now_unix_ms() -> u64 {
 /// A launch whose app is now running begins its curtain, if it asked for one
 /// ([`crate::extensions::launch_curtain_stream`]). A resume, and an app with no game window to
 /// wait for, begin one that is lifted from the start.
-pub fn begin_for(h: &Shared, launch: &crate::state::Launch, resume: bool) {
+pub fn begin_for(
+    h: &Shared,
+    launch: &crate::state::Launch,
+    resume: bool,
+    app: Option<&butterpollo_session::state::App>,
+) {
     let Ok(config) = crate::stream::effective_config(h, launch) else {
         return;
     };
@@ -306,11 +334,51 @@ pub fn begin_for(h: &Shared, launch: &crate::state::Launch, resume: bool) {
     h.curtain.begin_with_display(
         &launch.id,
         &launch.client.uuid,
-        generation,
+        generation.clone(),
         // A private game's windows are no windows of the desktop: nothing here would see them.
         resume || !waits || crate::gamescope::held(launch),
         display,
     );
+    if launch
+        .options
+        .get(PROGRESS_PARAMETER)
+        .is_some_and(|v| v == "1")
+        && h.curtain.up()
+        && let Some(appid) = app.and_then(|app| crate::game_updates::steam_app(app, None))
+    {
+        watch_download(h, generation, appid);
+    }
+}
+
+/// A slow or unreachable Steam library cannot delay window detection. Drop a sample if the
+/// curtain was dismissed or replaced during the read, even when the new launch is the same game.
+fn watch_download(h: &Shared, generation: String, appid: u32) {
+    let host = Arc::downgrade(h);
+    let watch = std::thread::Builder::new()
+        .name("curtain-download".into())
+        .spawn(move || {
+            let started = Instant::now();
+            while started.elapsed() < butterpollo_session::launch_curtain::TIMEOUT {
+                let Some(h) = host.upgrade() else { break };
+                let current = |a: &Active| a.generation == generation && a.curtain.active();
+                if !h.curtain.locked().as_ref().is_some_and(current) {
+                    break;
+                }
+                let download = crate::game_updates::download(&h, appid);
+                {
+                    let mut inner = h.curtain.locked();
+                    let Some(active) = inner.as_mut().filter(|a| current(a)) else {
+                        break;
+                    };
+                    active.record_download(download, Instant::now());
+                }
+                drop(h);
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        });
+    if let Err(error) = watch {
+        tracing::debug!(%error, "could not follow the game's update");
+    }
 }
 
 /// The housekeeping loop's next look at `every` after now, or [`EVERY`] while a curtain is up.
@@ -418,7 +486,7 @@ fn look_with<Ctx>(
     look.launcher = seen
         .as_ref()
         .and_then(|(_, owner)| h.notes.launcher_notice(owner));
-    h.curtain.apply(&generation, &look);
+    h.curtain.apply(&generation, look);
 }
 
 #[cfg(test)]

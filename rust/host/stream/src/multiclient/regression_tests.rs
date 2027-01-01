@@ -32,7 +32,7 @@ fn sweep_unplugs_guest_pads_outside_state_lock() {
     // Structural regression guard: `controller_sessions.evict` must happen after the
     // `guests.state` lock scope ends in `sweep`.
     let source = include_str!("../multiclient.rs").replace("\r\n", "\n");
-    let sweep_fn = &source[source.find("pub(crate) fn sweep(").unwrap()..];
+    let sweep_fn = &source[source.find("fn sweep(").unwrap()..];
     let sweep_end = sweep_fn.find("\n/// Watches the PC's own").unwrap();
     let body = &sweep_fn[..sweep_end];
     let state_lock = body.find("locked(&guests.state)").unwrap();
@@ -170,9 +170,7 @@ fn admits_denies_removed_and_expired_guests_even_when_streaming_is_false() {
     let mut removed_client = f.client(u32::MAX);
     removed_client.uuid = "removed-guest".into();
     let mut removed_launch = f.launch(removed_client, Role::Stream);
-    removed_launch
-        .options
-        .insert(policy::LAUNCH_OPTION.into(), "999".into());
+    removed_launch.options.guest = Some(999);
     let removed_session = Session::new(removed_launch, Default::default());
     assert!(!guests.streaming.load(Ordering::Acquire));
     assert!(!guests.admits(&removed_session, gamepad_perm));
@@ -207,9 +205,7 @@ fn admits_denies_removed_and_expired_guests_even_when_streaming_is_false() {
     let mut exp_client = f.client(u32::MAX);
     exp_client.uuid = "expired-guest".into();
     let mut exp_launch = f.launch(exp_client, Role::Stream);
-    exp_launch
-        .options
-        .insert(policy::LAUNCH_OPTION.into(), expired_id.to_string());
+    exp_launch.options.guest = Some(expired_id);
     let exp_session = Session::new(exp_launch, Default::default());
     assert!(!guests.admits(&exp_session, gamepad_perm));
     assert!(!guests.admits(&exp_session, kbm_perm));
@@ -241,9 +237,7 @@ fn kick_revoke_and_sweep_stop_guest_streams_before_clearing_streaming_flag() {
         }) else {
             panic!("expected immediate grant");
         };
-        launch
-            .options
-            .insert(policy::LAUNCH_OPTION.into(), id.to_string());
+        launch.options.guest = Some(id);
         assert!(guests.joined(id, &launch));
         let canceled = f
             .host

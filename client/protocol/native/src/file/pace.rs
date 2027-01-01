@@ -53,6 +53,13 @@ impl Delivery {
             n => n,
         }
     }
+    /// A blocked writer cannot take a new turn until QUIC delivers
+    /// something. Retire lost capacity immediately, even in that gap.
+    pub fn lost(&self, bytes: u64) {
+        let _ = self.cap.fetch_update(Relaxed, Relaxed, |window| {
+            (window > 3 * MTU).then(|| window.saturating_sub(bytes).max(3 * MTU))
+        });
+    }
     pub fn reset(&self) {
         self.generation.fetch_add(1, Relaxed);
         self.bytes.store(0, Relaxed);
@@ -325,6 +332,18 @@ mod tests {
         );
         assert!(r.bps > 15_000_000);
         assert!((r.bps - 15_000_000) * 60_000 <= 8 * MTU * 8_000_000);
+    }
+
+    #[test]
+    fn loss_shrinks_an_outstanding_window_without_an_application_turn() {
+        let sender = Delivery::default();
+        sender.lost(50_000);
+        assert_eq!(sender.window(12345), 12345);
+        sender.cap.store(120_000, Relaxed);
+        sender.lost(60_000);
+        assert_eq!(sender.window(1 << 20), 60_000);
+        sender.lost(120_000);
+        assert_eq!(sender.window(1 << 20), 3 * MTU);
     }
 
     #[test]

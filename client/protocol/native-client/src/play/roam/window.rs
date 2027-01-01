@@ -210,6 +210,9 @@ impl Controller for Path {
     fn on_congestion_event(&mut self, now: Instant, sent: Instant, persistent: bool, lost: u64) {
         self.reset_if_moved(now);
         if sent >= self.since {
+            if self.file {
+                self.delivery.lost(lost);
+            }
             self.cubic.on_congestion_event(now, sent, persistent, lost);
         }
     }

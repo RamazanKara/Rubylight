@@ -104,8 +104,7 @@ impl Controller for Play {
         self.quic.on_end_acks(now, flight, limited, largest);
     }
     fn on_congestion_event(&mut self, now: Instant, sent: Instant, persistent: bool, lost: u64) {
-        // Keep Cubic current for idle periods. The active file controller
-        // sees lost capacity in acknowledged bytes.
+        self.window.files.lost(lost);
         self.quic.on_congestion_event(now, sent, persistent, lost);
     }
     fn on_mtu_update(&mut self, mtu: u16) {

@@ -46,7 +46,7 @@ function install({ stress = '' }) {
   ];
   const all = !viewer;
   const grant = () => ({
-    grant_token: 'shot', expires_at_ms: Date.now() + (state === 'expired' ? 1500 : 3 * 3_600_000), host_name: words.host, generation: 7, role: viewer ? 'viewer' : 'controller',
+    certificate: 'c'.repeat(64), grant_token: 'shot', expires_at_ms: Date.now() + (state === 'expired' ? 1500 : 3 * 3_600_000), host_name: words.host, generation: 7, role: viewer ? 'viewer' : 'controller',
     device_name: words.me, path: 'lan',
     ...(state === 'approving' ? { approval_pending: true, approval_expires_at_ms: Date.now() + 84_000 } : {}),
     permissions: { control: all, clipboard_read: all, clipboard_write: all, clipboard_image: all, files_read: all, files_write: all, playback: all,
@@ -135,6 +135,7 @@ function install({ stress = '' }) {
       this.readyState = 1;
       window.__shotSocket = this;
       later(() => this.onopen?.());
+      this.say({ type: 'work-challenge', certificate: 'c'.repeat(64), nonce: 'b'.repeat(64) });
     }
     say(message) { later(() => this.onmessage?.({ data: JSON.stringify({ version: 2, ...message }) })); }
     send(raw) {

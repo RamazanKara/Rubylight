@@ -12,6 +12,7 @@ globalThis.window = new EventTarget();
 const server = await createTestServer();
 const { render } = await server.ssrLoadModule('svelte/server');
 const work = await server.ssrLoadModule('/src/lib/webrtc/work.ts');
+const { signVisit } = await server.ssrLoadModule('/src/lib/webrtc/work-visit.ts');
 const WorkPage = (await server.ssrLoadModule('/src/work/Work.svelte')).default;
 const WorkAuthCard = (await server.ssrLoadModule('/src/work/WorkAuthCard.svelte')).default;
 const WorkMenu = (await server.ssrLoadModule('/src/work/WorkMenu.svelte')).default;
@@ -65,7 +66,7 @@ test('authorizeWorkSession posts to /work/auth with credentials: omit and reject
     requests.push({ url: String(url), init });
     return new Response(
       JSON.stringify({
-        grant_token: 'work-grant-opaque-1',
+        certificate: 'c'.repeat(64), grant_token: 'work-grant-opaque-1',
         expires_at_ms: Date.now() + 300_000,
         host_name: 'Office PC',
         generation: 5,
@@ -102,6 +103,16 @@ test('authorizeWorkSession posts to /work/auth with credentials: omit and reject
   assert.equal(requests[0].url, '/work/auth');
   assert.equal(requests[0].init.method, 'POST');
   assert.equal(requests[0].init.credentials, 'omit');
+  assert.match(JSON.parse(requests[0].init.body).public_key, /^04[0-9a-f]{128}$/);
+  assert.equal(grant.privateKey.extractable, false);
+  const challenge = { nonce: 'b'.repeat(64), certificate: grant.certificate };
+  const signature = await signVisit(grant, challenge);
+  const key = await crypto.subtle.importKey('raw', Buffer.from(JSON.parse(requests[0].init.body).public_key, 'hex'),
+    { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+  const message = ['rubylight/work/v1', challenge.nonce, challenge.certificate, location.origin, grant.grantToken, 'controller', '5'].join('\n');
+  assert.ok(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key,
+    Buffer.from(signature, 'hex'), new TextEncoder().encode(message)));
+  await assert.rejects(signVisit(grant, { ...challenge, certificate: 'd'.repeat(64) }), err => err.code === 'revoked');
   assert.equal(grant.hostName, 'Office PC');
   assert.equal(grant.generation, 5);
   assert.equal(grant.role, 'controller');
@@ -366,6 +377,9 @@ test('WorkAudiencePanel, WorkDiagnosticsCard and Work root render cleanly withou
   assert.match(rootHtml, /Open Work/);
 });
 
+const { privateKey } = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+const testProof = { privateKey, certificate: 'c'.repeat(64) };
+
 class FakeWorkSocket {
   static instances = [];
   constructor(url, protocols) {
@@ -378,15 +392,18 @@ class FakeWorkSocket {
   }
   send(data) {
     this.sent.push(JSON.parse(data));
+    this.signed?.();
   }
   close(reason = '') {
     if (this.closed) return;
     this.closed = true;
     this.onclose?.({ reason });
   }
-  open(protocol = work.WORK_PROTOCOL) {
+  async open(protocol = work.WORK_PROTOCOL) {
     this.protocol = protocol;
     this.onopen?.();
+    this.receive({ type: 'work-challenge', nonce: 'b'.repeat(64), certificate: testProof.certificate });
+    await new Promise(resolve => { this.signed = resolve; });
   }
   receive(message) {
     this.onmessage?.({ data: JSON.stringify({ version: 2, ...message }) });
@@ -516,13 +533,13 @@ async function connectAuthenticatedWorkStream({
   controlReady = true,
 } = {}) {
   const connectPromise = work.WorkStream.connect(
-    grant,
+    { ...grant, ...testProof },
     { onMedia: () => {}, ...callbacks },
     url,
     options,
   );
   const ws = FakeWorkSocket.instances.at(-1);
-  ws.open();
+  await ws.open();
   await new Promise((r) => setTimeout(r, 0));
   ws.receive({ type: 'work-authenticated', generation, visit, audience });
   await new Promise((r) => setTimeout(r, 0));
@@ -535,7 +552,7 @@ async function connectAuthenticatedWorkStream({
 
 function makeGrant(overrides = {}) {
   const now = Date.now();
-  return work.normalizeWorkAuthGrant(
+  return { ...testProof, ...work.normalizeWorkAuthGrant(
     {
       grant_token: 'work-grant-token-64',
       expires_at_ms: now + 300_000,
@@ -565,7 +582,7 @@ function makeGrant(overrides = {}) {
       ...overrides,
     },
     now,
-  );
+  ) };
 }
 
 test('generation === 0 and non-positive generations are rejected cleanly by work.ts', async () => {
@@ -646,7 +663,7 @@ test('approving phase watches both approvalExpiresAtMs and expiresAtMs and trans
     const ws = FakeWorkSocket.instances[0];
     assert.ok(ws, 'must open /work/signal immediately during approvalPending');
     assert.deepEqual(ws.protocols, [work.WORK_PROTOCOL]);
-    ws.open();
+    await ws.open();
 
     await new Promise((r) => setTimeout(r, 0));
     assert.equal(ws.sent[0].type, 'work-authenticate');
@@ -684,7 +701,7 @@ test('approving phase watches both approvalExpiresAtMs and expiresAtMs and trans
     );
 
     const ws = FakeWorkSocket.instances[0];
-    ws.open();
+    await ws.open();
     await new Promise((r) => setTimeout(r, 0));
     ws.receive({ type: 'revoked', message: 'Denied by PC owner.' });
 
@@ -709,7 +726,7 @@ test('approving phase watches both approvalExpiresAtMs and expiresAtMs and trans
       'wss://workstation.local/work/signal',
     );
     const ws = FakeWorkSocket.instances[0];
-    ws.open();
+    await ws.open();
     await new Promise((r) => setTimeout(r, 0));
     ws.receive({ type: 'workstation-ended' });
 
@@ -735,7 +752,7 @@ test('approving phase watches both approvalExpiresAtMs and expiresAtMs and trans
       { signal: controller.signal },
     );
     const ws = FakeWorkSocket.instances[0];
-    ws.open();
+    await ws.open();
     await new Promise((r) => setTimeout(r, 0));
     controller.abort('approval-expired');
 
@@ -2366,7 +2383,7 @@ test('Wave 19B-Fix3 H2/H8/M4 sign-off: desync releases held keys, strict gen on 
       'wss://workstation.local/work/signal',
     );
     const ws = FakeWorkSocket.instances[0];
-    ws.open();
+    await ws.open();
     await new Promise((r) => setTimeout(r, 0));
     ws.receive({ type: 'revoked', generation: 4 });
     await new Promise((r) => setTimeout(r, 10));

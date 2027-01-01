@@ -265,7 +265,7 @@ impl Book {
             .iter()
             .filter(|v| !v.fenced)
             .map(|v| v.last_active)
-            .chain(self.browser_activity())
+            .chain(self.browser_activity(true))
             .max();
         match self.idle_timer.due(
             &self.preferences.idle_policy,

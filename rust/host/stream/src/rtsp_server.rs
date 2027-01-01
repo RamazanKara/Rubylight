@@ -1,6 +1,10 @@
 //! Encrypted and plaintext RTSP session handshake server for incoming stream launches.
 
 use crate::launch::bitrate::{note_codec_refusal, note_pyrowave_minimum};
+use crate::launch::negotiate::{
+    cap_pyrowave_packets, encryption_refusal, ffmpeg_directory, is_superseded, offers_invalidation,
+    takes_mic,
+};
 use crate::state::{Launch, Shared};
 use anyhow::{Context, Result, bail};
 use butterpollo_crypto::crypto;
@@ -946,77 +950,11 @@ fn handshake_deadline(h: &Shared) -> Duration {
     let _ = h;
     HANDSHAKE_DEADLINE
 }
-/// The encoder packs PyroWave records on shard boundaries. Give it the same
-/// tunnel limit as the sender, or those boundaries and their parity are lost.
-/// Resolve the route at PLAY, before locking the session table.
-fn cap_pyrowave_packets(config: &mut Negotiated, peer: std::net::IpAddr) {
-    if config.codec == 3 {
-        config.packet_size = crate::video_send::tunnel_capped_packet_size(
-            config.packet_size,
-            config.encryption & 2 != 0,
-            peer,
-        );
-    }
-}
-/// The folder FFmpeg's libraries load from, or the reconnect matrix's failure to find it.
-fn ffmpeg_directory(h: &Shared) -> Result<std::path::PathBuf> {
-    #[cfg(any(test, feature = "test-support"))]
-    if h.reconnect_fixture()
-        .is_some_and(|f| f.ffmpeg_directory_unknown())
-    {
-        bail!("the test host's folder is unknown");
-    }
-    let _ = h;
-    crate::stream::audio_encoder::ffmpeg_directory()
-}
-fn offers_invalidation(
-    flags: u32,
-    backend: &str,
-    config: &butterpollo_config::config::Config,
-) -> bool {
-    flags & 0x40000000 != 0
-        && (backend == "nvenc"
-            || (cfg!(target_os = "linux") && backend == "software")
-            || (matches!(backend, "amf" | "qsv")
-                && butterpollo_media_policy::encoder_policy::amf_offers_invalidation(config)))
-}
-
 /// Whether the host's `DESCRIBE` advertises `0x5538` link notices: only when at least one
 /// host bitrate controller (`link_rate_adaptation` or `congestion_control`) is enabled.
 pub(crate) fn offers_link_notice(config: &butterpollo_config::config::Config) -> bool {
     config.link_rate_adaptation() || config.congestion_control()
 }
-/// Whether the host takes client microphones on this stream.
-fn takes_mic(config: &butterpollo_config::config::Config, media: &crate::stream::Media) -> bool {
-    config.boolean("stream_mic", true) && media.mic.is_some()
-}
-/// Why a stream that must be encrypted was refused, as the device shows it: the words of the
-/// same refusal at launch, for a device that asked for encryption there but not at ANNOUNCE.
-fn encryption_refusal(peer: SocketAddr) -> String {
-    let (network, setting) = if crate::network::peer_reach(peer) <= crate::network::Reach::Lan {
-        ("the local network", "Local network encryption")
-    } else {
-        ("the internet", "Internet encryption")
-    };
-    format!(
-        "this PC requires encrypted streams on {network} and this device did not turn encryption on: update its Moonlight app, or set {setting} to Optional (when supported) in the Rubylight console"
-    )
-}
-/// Whether `launch` was already replaced by a newer pending or live session of the same
-/// client and role, so its late RTSP failure must not overwrite the newer launch's state.
-fn is_superseded(h: &Shared, launch: &Launch) -> bool {
-    let sessions = h.sessions.lock().unwrap();
-    !sessions.pending.contains_key(&launch.id)
-        && !sessions.active.contains_key(&launch.id)
-        && (sessions
-            .pending
-            .values()
-            .any(|p| p.client.uuid == launch.client.uuid && p.role == launch.role)
-            || sessions.active.values().any(|s| {
-                !s.stopping()
-                    && s.launch.client.uuid == launch.client.uuid
-                    && s.launch.role == launch.role
-            }))
-}
+
 #[cfg(test)]
 mod tests;

@@ -68,6 +68,7 @@ pub struct LaunchRequest {
     pub rate_change: butterpollo_media_policy::extensions::LaunchSwitch,
 }
 pub mod bitrate;
+pub(crate) mod negotiate;
 pub(crate) mod steps;
 use crate::{
     nvhttp::{QuitTarget, authenticated, authenticated_viewer},

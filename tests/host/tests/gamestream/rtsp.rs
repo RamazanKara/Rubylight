@@ -49,7 +49,7 @@ fn append(trace: &mut String, launch: &Launch, origin: u8, wire: &[u8]) -> Resul
     Ok(())
 }
 
-async fn start(encrypted: bool, current: bool) -> Result<(Harness, Launch)> {
+async fn start(encrypted: bool, extra: &str) -> Result<(Harness, Launch)> {
     let h = Harness::configured(
         10_000,
         1,
@@ -57,11 +57,6 @@ async fn start(encrypted: bool, current: bool) -> Result<(Harness, Launch)> {
     )
     .await?;
     let app = h.h.apps.read().unwrap()[0].id();
-    let extra = if current {
-        "&rlRateChange=1&rlFecPercentage=15"
-    } else {
-        ""
-    };
     let url = format!(
         "https://127.0.0.1:{}/launch?appid={app}&mode=640x480x60&rikey=07070707070707070707070707070707&rikeyid=1&corever={}{extra}",
         h.ports.https,
@@ -170,7 +165,7 @@ async fn finish(h: Harness, l: Launch, mut trace: String, name: &str) -> Result<
 // Stock ANNOUNCE follows the Moonlight-qt attributes in stock_announce.rs. The older
 // Nightjar profile adds encrypted mono microphone, without newer framing or GF16.
 async fn legacy(encrypted: bool, mic: bool) -> Result<()> {
-    let (h, l) = start(encrypted, false).await?;
+    let (h, l) = start(encrypted, "").await?;
     let mut trace = String::new();
     let mut seq = 0;
     let mut body = String::new();
@@ -222,7 +217,7 @@ async fn legacy(encrypted: bool, mic: bool) -> Result<()> {
 }
 
 async fn current(encrypted: bool) -> Result<()> {
-    let (h, l) = start(encrypted, true).await?;
+    let (h, l) = start(encrypted, "&rlRateChange=1&rlFecPercentage=15").await?;
     let scheme = if encrypted { "rtspenc" } else { "rtsp" };
     let mut client = Handshake::new(HandshakeParams {
         address: "127.0.0.1".parse()?,
@@ -295,4 +290,16 @@ async fn gamestream_legacy_rtsp() -> Result<()> {
 async fn gamestream_nightjar_rtsp() -> Result<()> {
     current(false).await?;
     current(true).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn gamestream_custom_surround() -> Result<()> {
+    let (h, launch) = start(true, "&surroundParams=660012345").await?;
+    let request = sealed_rtsp(&launch, 1, "DESCRIBE", "rtspenc://127.0.0.1:48010", "")?;
+    let mut trace = String::new();
+    append(&mut trace, &launch, b'H', &exchange(&h, &request).await?)?;
+    assert!(trace.contains("surround-params=660012345"));
+    writeln!(trace, "--- end ---")?;
+    check("rtsp/surround", &trace);
+    Ok(())
 }

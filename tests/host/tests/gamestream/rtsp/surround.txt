@@ -1,0 +1,41 @@
+--- host ---
+header 8000051b00000001
+RTSP/1.0 200 OK\r
+CSeq: 1\r
+X-RL-Setup: 1 48000 47998 47999 305419896 0123456789abcdef\r
+Content-Type: application/sdp\r
+Content-Length: 1166\r
+\r
+a=x-ss-general.featureFlags:2\r
+a=x-ss-general.encryptionSupported:15\r
+a=x-ss-general.encryptionRequested:9\r
+a=x-rl-control:0x5530,0x5531,0x5532,0x5533,0x5534,0x5535,0x5536,0x5537,0x5538\r
+a=x-rl-roaming:1\r
+a=x-rl-direct-input:1\r
+a=fmtp:97 surround-params=660012453\r
+a=fmtp:97 surround-params=660012345\r
+a=fmtp:97 surround-params=21101\r
+a=fmtp:97 surround-params=642014235\r
+a=fmtp:97 surround-params=85301623457\r
+a=fmtp:97 surround-params=21101\r
+a=fmtp:97 surround-params=660014523\r
+a=fmtp:97 surround-params=88001672345\r
+a=x-rl-hevc-main10:1\r
+a=x-ss-video.captureTiming:1\r
+a=x-rl-rtsp-parallel:1\r
+a=x-rl-video.hdrFormats:79\r
+a=x-rl-audio.codecs:3\r
+a=x-rl-audio.layout714:12,8,4,0,1,2,3,4,5,6,7,8,9,10,11\r
+a=x-rl-audio.layout714Hq:12,12,0,0,1,2,3,4,5,6,7,8,9,10,11\r
+a=fmtp:97 surround-params=12,8,4,0,1,2,3,4,5,6,7,8,9,10,11\r
+a=fmtp:97 surround-params=12,12,0,0,1,2,3,4,5,6,7,8,9,10,11\r
+a=x-rl-video.fecGf16:1\r
+a=x-rl-video.wifiKeepAwake:1\r
+a=x-rl-audio.pcmFormats:48000,24\r
+a=x-rl-cipher:7\r
+a=x-rl-control:0x5539,0x553b,0x553d,0x553e,0x5543,0x5544,0x5545,0x5546,0x5549,0x554a\r
+m=audio 48002 RTP/AVP 96\r
+a=rtpmap:96 opus/48000/1\r
+a=fmtp:96 minptime=10;useinbandfec=1\r
+
+--- end ---

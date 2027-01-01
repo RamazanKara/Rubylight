@@ -1,0 +1,16 @@
+200 OK
+content-type: application/xml
+cache-control: no-store
+connection: close
+content-length: 392
+
+<?xml version="1.0" encoding="utf-8"?>\n<root status_code="200" status_message="">
+<PowerActionVersion>1</PowerActionVersion>
+<SleepSupported>1</SleepSupported>
+<SleepAllowed>0</SleepAllowed>
+<SleepAvailable>0</SleepAvailable>
+<SleepActiveSessionPolicy>idle-only</SleepActiveSessionPolicy>
+<SleepToken/>
+<SleepTokenLifetimeSeconds>30</SleepTokenLifetimeSeconds>
+<SleepAccepted>0</SleepAccepted>
+</root>

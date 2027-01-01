@@ -1,0 +1,5 @@
+400 Bad Request
+content-type: application/json
+content-length: 44
+
+{"paired":false,"error":"invalid unique_id"}

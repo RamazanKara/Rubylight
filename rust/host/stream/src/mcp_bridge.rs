@@ -41,6 +41,7 @@ use crate::state::Host;
 
 #[cfg(target_os = "linux")]
 mod linux;
+mod sign;
 
 #[cfg(target_os = "macos")]
 fn unavailable(feature: &str) -> McpIpcError {
@@ -194,6 +195,8 @@ pub fn sync_bridge(host: &Arc<Host>, start: &BridgeStart) -> Result<(), McpIpcEr
 /// Set once computer use was on in this process. Until then a stream's input costs one
 /// atomic read in [`note_stream_input`].
 static COMPUTER_USE_SEEN: AtomicBool = AtomicBool::new(false);
+/// Survives an Off/On cycle in this host process. It can only delay a decision.
+static DECISIONS_HELD_UNTIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Tells the host's agent about `events` of a person at the other end of a stream, before
 /// they are injected. They take over from it like somebody at the PC does. Raw Input doesn't
@@ -1955,10 +1958,30 @@ impl HostMcpBackend for StreamMcpBackend {
         })
     }
 
+    fn show_control(&self) -> Result<Option<butterpollo_session::assist::AccessSign>, McpIpcError> {
+        if !self.physical_input_monitor.enforced.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        #[cfg(test)]
+        if self.nobody_at_the_pc.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        sign::show(&self.host, true).map(Some).ok_or_else(|| {
+            McpIpcError::new(
+                McpErrorCode::Preempted,
+                "the owner’s access notice cannot be shown safely",
+            )
+        })
+    }
+
     #[cfg(not(target_os = "macos"))]
     fn desktop_generation(&self) -> Result<Option<u64>, McpIpcError> {
         if !self.physical_input_monitor.enforced.load(Ordering::Acquire) {
             return Ok(None);
+        }
+        #[cfg(test)]
+        if self.nobody_at_the_pc.load(Ordering::Acquire) {
+            return Ok(Some(1));
         }
         #[cfg(target_os = "linux")]
         let target = self.linux_target()?;
@@ -1988,6 +2011,24 @@ impl HostMcpBackend for StreamMcpBackend {
         let next = current.as_ref().map_or(1, |(_, n)| n.saturating_add(1));
         *current = Some((target, next));
         Ok(Some(next))
+    }
+
+    fn ready_for_request(&self) -> bool {
+        if active_bridge(&self.host)
+            .is_some_and(|bridge| bridge.server_running.load(Ordering::Acquire))
+        {
+            return self.panic_hotkey.is_registered();
+        }
+        self.physical_input_monitor_healthy()
+    }
+
+    fn begin_control_monitoring(&self) {
+        if let Some(bridge) = active_bridge(&self.host)
+            && bridge.server_running.load(Ordering::Acquire)
+            && std::ptr::eq(bridge.backend.as_ref(), self)
+        {
+            bridge.sync_raw_input_watcher(true);
+        }
     }
 
     fn physical_input_monitor_healthy(&self) -> bool {
@@ -3006,6 +3047,7 @@ impl StreamMcpBridge {
     /// Creates a bridge with explicit guard configuration and dev-profile opt-in.
     /// When `allow_dev` is `true`, enables the opt-in tracing ring buffer in
     /// [`crate::logging`].
+    #[cfg(any(test, feature = "test-support"))]
     pub fn new(host: Arc<Host>, config: AgentGuardConfig, allow_dev: bool) -> Self {
         if allow_dev {
             logging::set_dev_log_ring_enabled(true);
@@ -3077,7 +3119,12 @@ impl StreamMcpBridge {
         let config = config.supervised();
         let hotkey_enabled = config.enabled;
         let panic_hotkey = config.panic_hotkey.clone();
-        let backend = Arc::new(StreamMcpBackend::new(Arc::clone(&host)));
+        let mut live_backend = StreamMcpBackend::new(Arc::clone(&host));
+        let host_for_sign = Arc::clone(&host);
+        live_backend
+            .assist
+            .require_sign(move || sign::show(&host_for_sign, false));
+        let backend = Arc::new(live_backend);
         backend.set_runtime_metadata(resolved_endpoint.clone(), allow_dev);
         // The socket must never admit a control request before the physical input
         // monitor is ready, including while its first subscription is starting.
@@ -3087,6 +3134,8 @@ impl StreamMcpBridge {
             Arc::clone(&backend) as Arc<dyn HostMcpBackend>,
             allow_dev,
         ));
+
+        dispatcher.hold_decisions_until(DECISIONS_HELD_UNTIL.load(Ordering::Acquire));
 
         #[cfg(windows)]
         let server_handle = {
@@ -3125,7 +3174,7 @@ impl StreamMcpBridge {
             hotkey_watcher: Mutex::new(HotkeyWatcherState::default()),
             raw_input_watcher: Mutex::new(RawInputWatcherState::default()),
         });
-        bridge.sync_watchers(hotkey_enabled, &panic_hotkey);
+        bridge.sync_panic_hotkey_only(hotkey_enabled, &panic_hotkey);
 
         let weak_bridge = Arc::downgrade(&bridge);
         let watchdog_thread = std::thread::Builder::new()
@@ -3137,13 +3186,22 @@ impl StreamMcpBridge {
                         break;
                     };
                     let now = unix_time_ms();
+                    live.assist().supervise();
                     let _ = live.dispatcher.sweep_watchdog(now);
                     #[cfg(windows)]
                     windows_input::retry_unsent_releases();
                     live.backend.mark_watchdog_sweep();
                     let cfg = live.dispatcher.config();
                     if cfg.enabled && live.server_running.load(Ordering::Acquire) {
-                        if !live.backend.physical_input_monitor_healthy() {
+                        let state = live.dispatcher.control_state(now);
+                        if !matches!(state, AgentState::AwaitingApproval | AgentState::Active)
+                            && live.raw_input_watcher_active()
+                        {
+                            live.sync_raw_input_watcher(false);
+                        }
+                        if state == AgentState::Active
+                            && !live.backend.physical_input_monitor_healthy()
+                        {
                             if !live.backend.physical_input_monitor.is_healthy() {
                                 live.raw_input_watcher_active
                                     .store(false, Ordering::Release);
@@ -3153,8 +3211,8 @@ impl StreamMcpBridge {
                         retry_ticks = retry_ticks.wrapping_add(1);
                         if retry_ticks >= 20 {
                             retry_ticks = 0;
-                            if !live.raw_input_watcher_active() || !live.panic_hotkey_registered() {
-                                live.sync_watchers(true, &cfg.panic_hotkey);
+                            if !live.panic_hotkey_registered() {
+                                live.sync_panic_hotkey_only(true, &cfg.panic_hotkey);
                             }
                         }
                     } else {
@@ -3190,7 +3248,9 @@ impl StreamMcpBridge {
     /// panic hotkey independently so failure of either never suppresses retries
     /// of the other.
     fn sync_watchers(&self, enabled: bool, spec: &str) {
-        self.sync_raw_input_watcher(enabled);
+        if !enabled {
+            self.sync_raw_input_watcher(false);
+        }
         self.sync_panic_hotkey_only(enabled, spec);
     }
 
@@ -3416,6 +3476,14 @@ impl StreamMcpBridge {
         let panic_hotkey = config.panic_hotkey.clone();
         if enabled {
             COMPUTER_USE_SEEN.store(true, Ordering::Release);
+        }
+        if !enabled && self.server_running.load(Ordering::Acquire) {
+            let now = unix_time_ms();
+            if self.dispatcher.decisions_blocked(now) {
+                let until = now.saturating_add(10_000);
+                DECISIONS_HELD_UNTIL.fetch_max(until, Ordering::AcqRel);
+                self.dispatcher.hold_decisions_until(until);
+            }
         }
         let held = self.dispatcher.update_config(config);
         if self.server_running.load(Ordering::Acquire) {
@@ -5694,6 +5762,7 @@ mod tests {
                 .backend
                 .physical_input_monitor
                 .set_test_state(true, true);
+            bridge.set_panic_hotkey_registered_for_test(true);
             install_bridge(&f.host, Arc::clone(&bridge));
             let asked = bridge.dispatcher().handle_request(
                 McpIpcRequest {
@@ -6205,6 +6274,12 @@ mod tests {
             .backend
             .nobody_at_the_pc
             .store(true, Ordering::Release);
+        // Named-pipe ownership is independent of the test runner's interactive desktop.
+        bridge
+            .backend
+            .physical_input_monitor
+            .set_test_state(true, true);
+        bridge.set_panic_hotkey_registered_for_test(true);
 
         let send = |file: &mut std::fs::File, id: u64, op: McpOp| -> serde_json::Value {
             let req = McpIpcRequest {
@@ -6394,6 +6469,12 @@ mod tests {
             .backend
             .nobody_at_the_pc
             .store(true, Ordering::Release);
+        // Named-pipe ownership is independent of the test runner's interactive desktop.
+        bridge
+            .backend
+            .physical_input_monitor
+            .set_test_state(true, true);
+        bridge.set_panic_hotkey_registered_for_test(true);
 
         let open_pipe = || {
             for _ in 0..40 {

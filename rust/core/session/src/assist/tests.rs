@@ -244,6 +244,30 @@ fn token() -> AssistToken {
     AssistToken::new("a".repeat(TOKEN_CHARS))
 }
 
+#[test]
+fn supervision_must_appear_before_measurements_and_stay_until_the_last_answer() {
+    let mut service = Service::new(Fake::new(), true);
+    service.require_sign(|| None);
+    service
+        .call(
+            &token(),
+            AssistCall::Request {
+                client: "Helper".into(),
+                reason: "Look at a stream".into(),
+            },
+        )
+        .unwrap();
+    assert!(!service.allow("ask-1"));
+    assert!(!service.has_access());
+    let (sign, pulse) = AccessSign::shown();
+    service.require_sign(move || Some(sign.clone()));
+    assert!(service.allow("ask-1"));
+    assert!(service.has_access());
+    drop(pulse);
+    assert!(service.call(&token(), AssistCall::Overview).is_err());
+    assert!(!service.has_access());
+}
+
 /// A service whose owner allowed [`token`].
 fn allowed(host: &Arc<Fake>) -> Service {
     let service = Service::new(host.clone(), true);

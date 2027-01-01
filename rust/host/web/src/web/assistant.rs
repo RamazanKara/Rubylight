@@ -190,10 +190,17 @@ fn run(h: &Shared, click: Option<Click>) -> Result<Value, String> {
                 .dispatcher()
                 .approve_signed_in_for_request(&id, unix_time_ms())
                 .map_err(|_| {
-                    "The request ended or the desktop could not be verified.".to_owned()
+                    "The request ended, the desktop changed or the access notice could not be shown.".to_owned()
                 })?;
         }
-        Some(Click::Allow { id }) => answered(service.allow(&id))?,
+        Some(Click::Allow { id }) => {
+            if !service.allow(&id) {
+                if service.console()["pending"]["id"].as_str() == Some(id.as_str()) {
+                    return Err("Rubylight could not show the access notice on this desktop. Check that the PC is unlocked and the notice can stay visible, then try again.".into());
+                }
+                return Err(gone.into());
+            }
+        }
         Some(Click::Right { id, right, on }) => answered(service.set_right(&id, right, on))?,
         Some(Click::Deny { id }) => answered(service.deny(&id))?,
         // Ending twice is what the owner wanted either way.

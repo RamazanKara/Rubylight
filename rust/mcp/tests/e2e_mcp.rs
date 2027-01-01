@@ -1053,16 +1053,16 @@ mod unix_e2e {
             enabled: true,
             ..AgentGuardConfig::default()
         };
-        for (target, supervised, allowed) in [
-            ("nightjar", true, true),
-            ("host", true, false),
-            ("nightjar", false, false),
+        for (target, supervised, required, allowed) in [
+            ("nightjar", true, true, true),
+            ("host", true, true, false),
+            ("nightjar", false, true, false),
+            ("nightjar", true, false, false),
         ] {
             let bridge = MockBridge::start(config.clone()).await;
             bridge.state.lock().await.bridge_info = Some(json!({
                 "target":target,
-                "capabilities": if supervised { vec!["supervised_assistant"] } else { vec![] },
-                "effective_guard_config":config,
+                "capabilities": if !supervised { vec![] } else if required { vec!["supervised_assistant", "approval_required"] } else { vec!["supervised_assistant"] },
             }));
             let mut client = StdioClient::spawn_args(
                 &[

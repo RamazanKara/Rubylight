@@ -302,9 +302,7 @@ fn offer(h: &Shared, config: &Config, dolby: u8) -> Offered {
         away_wake_relay: crate::wake_relay::offered(config),
         party_audio: true,
         party_audio_stream: false,
-        // Only the LG app ever asked for it, and its 32-bit chips have no fast path for it: four
-        // lost packets made a picture late. Without the offer it takes the ordinary code.
-        fec_gf16: false,
+        fec_gf16: h.offers_gf16.load(std::sync::atomic::Ordering::Acquire),
         // The capture paths guarantee 48 kHz. Keep 24-bit samples and the
         // existing format attribute, which also advertises packet redundancy.
         hires_pcm: Some(rubylight_protocol::audio_ext::PcmFormat {

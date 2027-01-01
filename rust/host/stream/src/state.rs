@@ -172,6 +172,10 @@ pub struct Host {
     /// Whether that driver makes a display with a second size (`CAP_ADD_PAIR`), for a
     /// foldable's two screens. Probed with the cursor.
     pub vdisplay_second_size: std::sync::atomic::AtomicBool,
+    /// Whether streams are offered error correction in GF(2^16). Only the LG app ever asked for it,
+    /// and its 32-bit chips have no fast path for it: four lost packets made a picture late. So
+    /// only tests switch it on, until its code goes.
+    pub offers_gf16: std::sync::atomic::AtomicBool,
     /// Why the startup check found an enhancement unavailable, per
     /// enhancement, for the console; empty in other builds.
     pub nvidia_enhancement_errors: Mutex<Vec<(&'static str, String)>>,

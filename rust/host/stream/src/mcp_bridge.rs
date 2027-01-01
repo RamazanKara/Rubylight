@@ -3144,8 +3144,10 @@ impl StreamMcpBridge {
                     let cfg = live.dispatcher.config();
                     if cfg.enabled && live.server_running.load(Ordering::Acquire) {
                         if !live.backend.physical_input_monitor_healthy() {
-                            live.raw_input_watcher_active
-                                .store(false, Ordering::Release);
+                            if !live.backend.physical_input_monitor.is_healthy() {
+                                live.raw_input_watcher_active
+                                    .store(false, Ordering::Release);
+                            }
                             let _ = live.dispatcher.on_physical_input_monitor_unhealthy(now);
                         }
                         retry_ticks = retry_ticks.wrapping_add(1);
@@ -3391,7 +3393,7 @@ impl StreamMcpBridge {
     /// watcher is currently active and healthy.
     pub fn raw_input_watcher_active(&self) -> bool {
         self.raw_input_watcher_active.load(Ordering::Acquire)
-            && self.backend.physical_input_monitor_healthy()
+            && self.backend.physical_input_monitor.is_healthy()
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -7748,7 +7750,10 @@ mod tests {
             .raw_input_watcher_active
             .store(true, Ordering::Release);
         let hotkey_alive = Arc::new(AtomicBool::new(true));
-        bridge.panic_hotkey.attach(Arc::clone(&hotkey_alive));
+        bridge
+            .backend
+            .panic_hotkey
+            .attach(Arc::clone(&hotkey_alive));
 
         assert!(bridge.raw_input_watcher_active());
         assert!(bridge.panic_hotkey_registered());

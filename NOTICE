@@ -204,8 +204,8 @@ splitting and Windows socket handoff in client/protocol/client/src/session/net/
 (batch.rs, uro.rs and tests/batch.rs, moonlight-common-c attribution below).
 
 2026-12-29 — Nightjar places reordered packets by sequence offset in
-client/protocol/client/src/video/queue.rs, tested in video/queue/tests.rs.
-The moonlight-common-c attribution below applies.
+client/protocol/client/src/gamestream/video/queue.rs, tested in
+queue/tests.rs beside it. The moonlight-common-c attribution below applies.
 
 client/protocol/traverse/src/overlay/ and tsnet/main.go implement optional
 application networking for Rubylight and Nightjar. Apollo and Artemis by

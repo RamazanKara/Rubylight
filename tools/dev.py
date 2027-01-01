@@ -102,6 +102,7 @@ WORKSTATION_INPUTS = (
     'rust/core/media-policy/src/workstation.rs', 'rust/core/media-policy/src/workstation/',
     'rust/host/stream/src/workstation.rs', 'rust/host/stream/src/workstation/',
     'rust/host/stream/src/runtime.rs', 'rust/host/stream/src/nvhttp/launch.rs',
+    'rust/host/stream/src/launch.rs', 'rust/host/stream/src/launch/',
     'rust/core/session/src/nucleus/mode.rs',
     'rust/core/session/src/tray.rs', 'rust/core/session/src/tray/', 'rust/core/src/tray/',
     'rust/windows/io/src/tray.rs', 'rust/linux/io/src/tray.rs',

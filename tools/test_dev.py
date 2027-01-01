@@ -2024,6 +2024,8 @@ class LinuxTier0(unittest.TestCase):
                      'rust/host/stream/src/workstation/games.rs',
                      'rust/host/stream/src/runtime.rs',
                      'rust/host/stream/src/nvhttp/launch.rs',
+                     'rust/host/stream/src/launch.rs',
+                     'rust/host/stream/src/launch/steps.rs',
                      'rust/core/session/src/nucleus/mode.rs',
                      'rust/windows/io/src/tray.rs',
                      'rust/core/session/src/tray.rs',

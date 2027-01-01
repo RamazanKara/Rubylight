@@ -12,7 +12,7 @@ const DEV = '/@languages/';
 const ROOT = SRC.replaceAll('\\', '/');
 
 /** What a stream in the browser hears from the host, with why a launch was refused. */
-const STREAM = /^host\/(webrtc\/|stream\/src\/(nvhttp\/launch(_steps)?|process|process\/launch)\.rs$)/;
+const STREAM = /^host\/(webrtc\/|stream\/src\/(launch|launch\/(bitrate|steps)|nvhttp\/launch(_steps)?|process|process\/launch)\.rs$)/;
 
 /** Why a game stayed closed, for who starts one in the browser. */
 const LAUNCH = /^core\/session\/src\/(nucleus\/mode|steam\/accounts\/switch|workstation\/game\/refusal)\.rs$/;

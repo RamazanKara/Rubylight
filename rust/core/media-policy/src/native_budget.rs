@@ -197,21 +197,8 @@ impl Pictures {
         )
     }
 
-    /// A burst that already caused a FEC boost keeps the full protection.
-    pub fn parity(
-        &self,
-        send: &Budget,
-        now_us: u64,
-        deadline_us: u64,
-        pending_bytes: u64,
-    ) -> usize {
-        // Even a gap near the end must have time for a return trip.
-        let last = send.finish_us(now_us, pending_bytes);
-        if !self.fec.boosted() && send.timely(last, deadline_us, MARGIN_US) {
-            5
-        } else {
-            self.fec.percent().max(usize::from(MINIMUM_PERCENT))
-        }
+    pub fn parity(&self) -> usize {
+        self.fec.percent().max(usize::from(MINIMUM_PERCENT))
     }
 
     /// Record immediately before the first batch. All counts include parity except
@@ -435,14 +422,7 @@ impl Pictures {
         ceiling = ceiling.min((four_parity / 1_000).clamp(1, u64::from(u32::MAX)) as u32);
         self.kbps = self.wire.encoder_kbps(capacity, ceiling, fec, self.period);
         let needed = self.wire.video_bps(self.kbps, fec, self.period);
-        // As before, only burst spacing follows serialization speed.
-        // The file allowance does not constrain the picture controller.
-        let burst = if path.delivery_bps == 0 {
-            bound
-        } else {
-            path.delivery_bps.max(needed)
-        };
-        let pace = pace_bps.unwrap_or(bound).min(bound).min(burst);
+        let pace = pace_bps.unwrap_or(bound).min(bound);
         send.set_pace(if path.reader_stalled {
             network_pacing::apply_recv_buf_pace_cap(pace, 0, send.data_kib(), self.kbps, needed)
         } else {
@@ -581,9 +561,9 @@ mod tests {
             ..Path::default()
         };
         b.feedback(0, path);
-        assert!(p.parity(&b, 0, 4_001, 0) < 10);
-        assert!(p.parity(&b, 0, 4_000, 0) >= 10);
-        assert!(p.parity(&b, 0, 4_001, 1_200) >= 10);
+        assert!(p.parity() >= 10);
+        assert!(b.timely(0, 4_001, MARGIN_US));
+        assert!(!b.timely(0, 4_000, MARGIN_US));
         let id = p.begin(0, 10_000, 24, 24_000, 20_000, false);
         for i in 0..4 {
             b.media(0, 3, id, Class::Picture, 1_000, || Ok::<_, ()>(i))
@@ -599,7 +579,7 @@ mod tests {
             },
         );
         assert!(p.resend(&b, 5_003, 1).is_none());
-        assert!(p.parity(&b, 5_003, 10_000, 0) >= 10);
+        assert!(p.parity() >= 10);
         b.feedback(5_004, path);
         assert!(p.resend(&b, 5_005, 1).is_some());
         assert!(p.resend(&b, 5_006, 2).is_none());
@@ -669,7 +649,7 @@ mod tests {
         p.reset(&mut send, 1_000_000, &mode);
         p.tick(&mut send, 1_008_000, Path::default());
         assert!(p.kbps(0) <= 25_000 && send.pace() <= 50_000_000);
-        assert!(send.finish_us(1_008_000, 1474) > 1_008_000);
+        assert!(send.pace() > 0);
     }
 
     #[test]

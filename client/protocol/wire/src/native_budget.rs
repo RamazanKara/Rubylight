@@ -385,12 +385,6 @@ impl Budget {
         }
     }
 
-    pub fn finish_us(&self, now_us: u64, bytes: u64) -> u64 {
-        now_us
-            .max(self.due_us)
-            .saturating_add(bytes.saturating_mul(8_000_000).div_ceil(self.pace()))
-    }
-
     /// Only present QUIC work allowed by its window. A queued picture wins
     /// between batches too. A missed prediction means no known future capture.
     pub fn grant(

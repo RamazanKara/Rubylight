@@ -324,11 +324,7 @@ impl Run {
         self.newest = None;
         let period = self.case.period();
         let key = at == 0;
-        let mut pending = self.frames[self.sending..]
-            .iter()
-            .map(|f| u64::from(f.status.data + f.status.parity - f.sent) * f.wire)
-            .sum::<u64>();
-        let mut blocks = Vec::new();
+        let share = self.policy.parity();
         self.ready[0].push(Work::small(at, Metadata, 180));
         let mut tracks: Vec<_> = (0..self.case.tracks).collect();
         self.policy.order(&mut tracks);
@@ -351,14 +347,6 @@ impl Run {
             }
             let shards = (size + 24).div_ceil(DATAGRAM - 56);
             let wire = (size + 24).div_ceil(shards.max(4)).next_multiple_of(2) + 56 + 66;
-            pending += shards.max(4) * wire;
-            blocks.push((track, kbps, shards, wire, recovery));
-        }
-        // All tracks' data precedes the first parity packet.
-        let share = self
-            .policy
-            .parity(&self.pipe[0].send, now, at + period + LATE_US, pending);
-        for (track, kbps, shards, wire, recovery) in blocks {
             let percentage = if recovery { share.max(20) } else { share };
             let (data, parity) = Pictures::shards(shards as usize, percentage);
             let (data, parity) = (data as u16, parity as u16);

@@ -140,8 +140,8 @@ impl WebRtcVideoSink for Video {
 pub struct Screen {
     watch: std::sync::OnceLock<butterpollo_win_io::session_lock::SessionLockWatch>,
     locked: Arc<std::sync::atomic::AtomicBool>,
-    #[cfg(all(windows, any(test, feature = "test-support")))]
-    recording: bool,
+    #[cfg(windows)]
+    private: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Screen {
@@ -157,43 +157,59 @@ impl Screen {
                 watch: Default::default(),
                 locked: fixture.screen_locked.clone(),
                 #[cfg(windows)]
-                recording: true,
+                private: Default::default(),
             });
         }
         let screen = Arc::new(Self {
             watch: Default::default(),
             locked: Arc::new(AtomicBool::new(true)),
-            #[cfg(all(windows, any(test, feature = "test-support")))]
-            recording: false,
+            #[cfg(windows)]
+            private: Arc::new(AtomicBool::new(true)),
         });
-        let owner = screen.clone();
+        let weak = Arc::downgrade(&screen);
         let wake = Arc::downgrade(media);
         // Linux's login manager client drives its own runtime. Never start it
         // inside the QUIC task, or stall the input worker on an OS lookup.
         let _ = std::thread::Builder::new()
             .name("input-lock".into())
             .spawn(move || {
-                let locked = owner.locked.clone();
-                let changed = wake.clone();
-                let report = move |lock| {
-                    locked.store(!matches!(lock, Lock::Unlocked), Ordering::Release);
-                    if let Some(media) = changed.upgrade() {
-                        media.input_ready();
-                    }
+                let install = |owner: &Self| {
+                    let locked = owner.locked.clone();
+                    let changed = wake.clone();
+                    let report = move |lock| {
+                        locked.store(!matches!(lock, Lock::Unlocked), Ordering::Release);
+                        if let Some(media) = changed.upgrade() {
+                            media.input_ready();
+                        }
+                    };
+                    #[cfg(windows)]
+                    let watch = SessionLockWatch::start_known(report, owner.private.clone());
+                    #[cfg(not(windows))]
+                    let watch = SessionLockWatch::start(report);
+                    let Ok(watch) = watch else {
+                        return false;
+                    };
+                    let _ = owner.watch.set(watch);
+                    true
                 };
                 #[cfg(windows)]
-                let watch = SessionLockWatch::start_known(report);
+                while let Some(owner) = weak.upgrade() {
+                    if install(&owner) {
+                        return;
+                    }
+                    // WTS can be unavailable early at boot. Stay private
+                    // and retry registration instead of polling forever.
+                    drop(owner);
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
                 #[cfg(not(windows))]
-                let watch = SessionLockWatch::start(report);
-                if let Ok(watch) = watch {
-                    let _ = owner.watch.set(watch);
+                if weak.upgrade().is_some_and(|owner| install(&owner)) {
                     return;
                 }
                 // macOS has a login query but no event subscription. Keep
                 // the check off the injector and fail closed on query errors.
-                let screen = Arc::downgrade(&owner);
-                drop(owner);
-                while let Some(owner) = screen.upgrade() {
+                #[cfg(not(windows))]
+                while let Some(owner) = weak.upgrade() {
                     let locked = butterpollo_win_io::process::session_locked().unwrap_or(true);
                     let previous = owner.locked.swap(locked, Ordering::AcqRel);
                     if previous != locked
@@ -218,14 +234,9 @@ impl Screen {
         if self.locked() {
             return true;
         }
-        #[cfg(all(windows, any(test, feature = "test-support")))]
-        if self.recording {
-            return false;
-        }
         #[cfg(windows)]
         {
-            butterpollo_win_io::input::input_desktop_name()
-                .is_none_or(|name| !name.eq_ignore_ascii_case("default"))
+            self.private.load(std::sync::atomic::Ordering::Acquire)
         }
         #[cfg(not(windows))]
         {

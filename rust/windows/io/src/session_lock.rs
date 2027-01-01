@@ -3,6 +3,7 @@
 //! Windows sends the news as WM_WTSSESSION_CHANGE to every window that registered for it, a
 //! message-only one too. Somebody who only wants to know the state now and then asks
 //! [`session_locked`](crate::process::session_locked) instead.
+mod desktop;
 use crate::{
     process::{current_session, session_locked},
     wake::last_input_tick,
@@ -10,7 +11,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use std::{
     cell::{Cell, RefCell},
-    sync::mpsc,
+    sync::{Arc, atomic::AtomicBool, mpsc},
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -295,6 +296,7 @@ unsafe extern "system" fn window(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
     match message {
         WM_WTSSESSION_CHANGE => {}
         WM_TIMER => {
+            desktop::refresh();
             unattended(|now| now.saver(screen_saver_runs(), sent_at()));
             return LRESULT(0);
         }
@@ -315,6 +317,9 @@ unsafe extern "system" fn window(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             && let Some(lock) = news(*session, w.0, l.0, LOCKED.get(), who)
         {
             LOCKED.set(lock != Lock::Unlocked);
+            if lock == Lock::Unlocked {
+                desktop::refresh();
+            }
             handler(lock);
         }
     });
@@ -330,21 +335,26 @@ pub struct SessionLockWatch {
 impl SessionLockWatch {
     /// `tell` runs on the watch's thread, once for each change and in their order.
     pub fn start(tell: impl FnMut(Lock) + Send + 'static) -> Result<Self> {
-        Self::open(tell, false)
+        Self::open(tell, None)
     }
 
-    /// Require a known initial state before returning. A caller that gates
-    /// private data can fall back to probing if Windows hasn't answered yet.
-    pub fn start_known(tell: impl FnMut(Lock) + Send + 'static) -> Result<Self> {
-        Self::open(tell, true)
+    /// Require a known WTS state and a desktop-switch subscription.
+    pub fn start_known(
+        tell: impl FnMut(Lock) + Send + 'static,
+        private: Arc<AtomicBool>,
+    ) -> Result<Self> {
+        Self::open(tell, Some(private))
     }
 
-    fn open(tell: impl FnMut(Lock) + Send + 'static, initial: bool) -> Result<Self> {
+    fn open(
+        tell: impl FnMut(Lock) + Send + 'static,
+        private: Option<Arc<AtomicBool>>,
+    ) -> Result<Self> {
         let session = current_session()?;
         let (ready, started) = mpsc::sync_channel(1);
         let thread = thread::Builder::new()
             .name("session-lock".into())
-            .spawn(move || run(session, Box::new(tell), &ready, initial))?;
+            .spawn(move || run(session, Box::new(tell), &ready, private))?;
         let window = started
             .recv_timeout(Duration::from_secs(10))
             .context("the lock watch did not start")??;
@@ -467,7 +477,12 @@ impl Drop for Window {
     }
 }
 
-fn run(session: u32, mut tell: Handler, ready: &mpsc::SyncSender<Result<isize>>, initial: bool) {
+fn run(
+    session: u32,
+    mut tell: Handler,
+    ready: &mpsc::SyncSender<Result<isize>>,
+    private: Option<Arc<AtomicBool>>,
+) {
     let window = match Window::open() {
         Ok(window) => window,
         Err(error) => {
@@ -475,6 +490,14 @@ fn run(session: u32, mut tell: Handler, ready: &mpsc::SyncSender<Result<isize>>,
             return;
         }
     };
+    let desktop = match private.map(desktop::Watch::open).transpose() {
+        Ok(watch) => watch,
+        Err(error) => {
+            let _ = ready.send(Err(error));
+            return;
+        }
+    };
+    let initial = desktop.is_some();
     // Asked after the registration, so no change falls in between. One that came meanwhile
     // waits in the queue and is told after this.
     match session_locked() {

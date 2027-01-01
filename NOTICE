@@ -1860,3 +1860,11 @@ crates/core/punktfunk-core/src/input.rs. Copyright (c) 2026 unom - Enrico Bühle
 Apache-2.0 (used under MIT; full text in third-party/licenses/punktfunk-LICENSE-MIT.txt).
 Changed by Rubylight, 2027-01-01: removed external crate dependencies and added explicit
 EVIOCGRAB release on Drop, disconnect, panic unwind/hook, and termination signal stop flag.
+
+2027-01-02 — RamazanKara's Rubylight (formerly Butterpollo,
+https://github.com/RamazanKara/Rubylight) packages companion shared libraries for the
+LibreELEC Kodi add-on (client/kodi/companion_libs.json, loaded only for Nightjar, never for
+Kodi): libopus0 1.3.1-3 (Xiph.Org Foundation and contributors, BSD-3-Clause), libva2 2.17.0-1
+and libva-drm2 2.17.0-1 (Intel Corporation and libva contributors, MIT), from Debian 12
+(bookworm) with pinned SHA-256 checksums. Full license texts are bundled in
+client/kodi/addon/script.nightjar/licenses/{libopus0,libva2,libva-drm2}-copyright.txt.

@@ -390,6 +390,16 @@ Rubylight 7.4's parity work ([design](../docs/designs/30-r71-parity.md)) ports o
 | Standalone Kodi/CoreELEC Amlogic decoder (2027-01-01; never linked into Apple targets) | `crates/codec/pf-amcodec/src/{lib.rs,profile.rs,decoder.rs}`, `crates/codec/pf-v4l2dec/src/uapi.rs` | `client/kodi/src/amcodec/{mod.rs,profile.rs,decoder.rs}` |
 | Standalone Kodi/CoreELEC evdev input & `EVIOCGRAB` (2027-01-01; never linked into Apple targets) | `clients/kodi/src/keys.rs`, `crates/core/punktfunk-core/src/input.rs` (`evdev_to_vk`) | `client/kodi/src/keys.rs` |
 
+## Kodi / LibreELEC companion shared libraries
+
+The standalone `script.nightjar` add-on (`client/kodi/companion_libs.json`, fetched by `client/kodi/scripts/fetch_companion_libs.py` with pinned SHA-256 checksums and loaded only by Nightjar via `LD_LIBRARY_PATH`, never by Kodi) packages Debian 12 (bookworm) binaries for libraries absent from stock LibreELEC 12.2.1:
+
+- `libopus0` 1.3.1-3 (`libopus.so.0`, `aarch64` and `x86_64`) — Xiph.Org Foundation and contributors, BSD-3-Clause (`client/kodi/addon/script.nightjar/licenses/libopus0-copyright.txt`).
+- `libva2` 2.17.0-1 (`libva.so.2`, `aarch64`) — Intel Corporation and contributors, MIT (`client/kodi/addon/script.nightjar/licenses/libva2-copyright.txt`).
+- `libva-drm2` 2.17.0-1 (`libva-drm.so.2`, `aarch64`) — Intel Corporation and contributors, MIT (`client/kodi/addon/script.nightjar/licenses/libva-drm2-copyright.txt`).
+
+On `x86_64`, LibreELEC 12.2.1 already ships `libva.so.2` and `libva-drm.so.2` matching its video drivers, so the `x86_64` add-on folder ships only `libopus.so.0` to avoid shadowing system `libva`. All bundled libraries require at most `GLIBC_2.34` (LibreELEC 12.2.1 ships `glibc 2.38`) and have no `libstdc++` dependency.
+
 Dependencies these ports bring are recorded in `rust-dependencies.json` and `Cargo.lock`, not ported: `reed-solomon-simd` 3.1 (MIT, Anders Trier Olesen; a port of Christopher A. Taylor's Leopard-RS, BSD-3-Clause) for GF(2^16) in `rubylight-wire` (the `video-fec` feature used by `butterpollo-media-policy` and `nightjar-core`), `spake2` (MIT OR Apache-2.0) and `chacha20poly1305` (Apache-2.0 OR MIT). Punktfunk's vendored `fec-rs` (BSD-2-Clause, Hans Gaiser) is not used; Rubylight keeps its own GF(2^8) Reed-Solomon. The MIT notice under which Rubylight uses Punktfunk:
 
 MIT License

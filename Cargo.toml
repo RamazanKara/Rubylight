@@ -51,7 +51,7 @@ resolver = "3"
 rusty_enet = { path = "client/protocol/vendor/rusty_enet" }
 
 [workspace.package]
-version = "8.3.1"
+version = "8.3.2-beta.1"
 edition = "2024"
 rust-version = "1.94"
 license = "GPL-3.0-only"

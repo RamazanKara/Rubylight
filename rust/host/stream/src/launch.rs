@@ -1212,6 +1212,11 @@ fn launch_size(args: &LaunchRequest, config: &Config) -> Result<(u32, u32)> {
         .mode
         .as_deref()
         .unwrap_or(config.get("fallback_mode", "1920x1080x60"));
+    let (width, height, _) = parse_launch_mode(mode)?;
+    Ok((width, height))
+}
+
+fn parse_launch_mode(mode: &str) -> Result<(u32, u32, butterpollo_media_policy::framegen::Rate)> {
     let mut dimensions = mode.split('x');
     let (Some(width), Some(height), Some(fps), None) = (
         dimensions.next(),
@@ -1223,11 +1228,11 @@ fn launch_size(args: &LaunchRequest, config: &Config) -> Result<(u32, u32)> {
     };
     let width = width.parse::<u32>().context("invalid launch width")? & !1;
     let height = height.parse::<u32>().context("invalid launch height")? & !1;
-    let _rate = parse_launch_mode_rate(fps)?;
+    let rate = parse_launch_mode_rate(fps)?;
     if !(64..=16384).contains(&width) || !(64..=16384).contains(&height) {
         bail!("invalid stream dimensions");
     }
-    Ok((width, height))
+    Ok((width, height, rate))
 }
 /// What a WebRTC start-session asks the launch for. The settings are the validated ones.
 pub struct WebRtcLaunch {

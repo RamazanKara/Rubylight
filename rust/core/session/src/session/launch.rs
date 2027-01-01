@@ -56,6 +56,8 @@ pub struct Launch<P = (), A = ()> {
     pub limiter_policy: Arc<std::sync::Mutex<Option<butterpollo_media_policy::framegen::Policy>>>,
     pub vrr_requested: bool,
     pub host_audio: bool,
+    /// Even pixel dimensions from the launch, retained for the RTSP offer after preparation.
+    pub requested_size: Option<(u32, u32)>,
     pub requested_rate: u32,
     pub options: LaunchOptions,
     /// Host-owned privacy guard between application launch and capture.
@@ -116,6 +118,7 @@ impl<P, A> Clone for Launch<P, A> {
             limiter_policy: self.limiter_policy.clone(),
             vrr_requested: self.vrr_requested,
             host_audio: self.host_audio,
+            requested_size: self.requested_size,
             requested_rate: self.requested_rate,
             options: self.options.clone(),
             curtain: self.curtain.clone(),

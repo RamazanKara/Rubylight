@@ -343,7 +343,7 @@ async fn connection(
                     // natively. Flag 0x40000000: the driver took the settings for it when the
                     // probe opened the encoder. No loss was tried.
                     let backend = *h.probed_encoder.lock().unwrap();
-                    if offers_invalidation(flags, backend, &config) {
+                    if offers_invalidation(flags, backend, &config, &launch) {
                         body.extend_from_slice(b"a=x-nv-video[0].refPicInvalidation:1\r\n");
                     }
                     if let Some(custom) = launch.options.surround_params.as_ref()

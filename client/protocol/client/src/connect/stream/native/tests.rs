@@ -22,7 +22,7 @@ fn never() -> Result<Option<Launched>, Error> {
 #[test]
 fn fallback_is_pre_dispatch_automatic_only_and_keeps_a_notice() {
     let key = [42; 16];
-    let result = complete(Mode::Automatic, Err(Failure::Offline), &key, || {
+    let result = complete(Offer::default(), Err(Failure::Offline), &key, || {
         let mut launch = classic()?.unwrap();
         launch.warning = Some(LaunchWarning {
             code: "steam_account_kept".into(),
@@ -39,8 +39,19 @@ fn fallback_is_pre_dispatch_automatic_only_and_keeps_a_notice() {
     assert!(fallback_notice(Some(classic_road(&key))).is_none());
     assert_eq!(fallback_notice(Some(USB.road)), Some(USB.road));
     assert!(fallback_notice(None).is_none());
-    assert!(complete(Mode::Native, Err(Failure::Offline), &[0; 16], never).is_err());
-    let unknown = complete(Mode::Automatic, Err(Failure::Unknown), &[0; 16], never).unwrap_err();
+    assert!(
+        complete(
+            Offer {
+                mode: Mode::Native,
+                ..Default::default()
+            },
+            Err(Failure::Offline),
+            &[0; 16],
+            never
+        )
+        .is_err()
+    );
+    let unknown = complete(Offer::default(), Err(Failure::Unknown), &[0; 16], never).unwrap_err();
     assert!(crate::http::page::may_have_changed(&unknown));
     for (status, reason) in [
         (403, Reason::Forbidden),
@@ -57,7 +68,7 @@ fn fallback_is_pre_dispatch_automatic_only_and_keeps_a_notice() {
         };
         let failure = Failure::Refused(status, Box::new(refusal));
         let Err(Error::Status { code, message }) =
-            complete(Mode::Automatic, Err(failure), &[0; 16], never)
+            complete(Offer::default(), Err(failure), &[0; 16], never)
         else {
             panic!()
         };
@@ -297,4 +308,41 @@ fn explicit_native_never_sends_special_launches_to_moonlight() {
         );
         assert!(matches!(result,Err(Error::InvalidArgument(why)) if why==feature.reason));
     }
+}
+
+#[test]
+fn recovery_keeps_native_until_the_pc_answers_without_the_capability() {
+    let (caps, mut listing, pc) = paired_listing();
+    let offer: Offer = serde_json::from_str(r#"{"resume":true,"recover_native":true}"#).unwrap();
+    let req = LaunchRequest {
+        ri_key: [89; 16],
+        ..Default::default()
+    };
+    assert!(super::launch(&pc, &req, &caps, Some(&listing), offer, never).is_err());
+    let timeout = complete(offer, Err(Failure::Offline), &req.ri_key, never).unwrap_err();
+    assert!(crate::connect::launch::is_retryable_http_error(&timeout));
+    assert!(super::launch(&pc, &req, &HostCapabilities::UNKNOWN, None, offer, never).is_err());
+    listing.capabilities.features.clear();
+    assert!(
+        super::launch(
+            &pc,
+            &req,
+            &caps,
+            Some(&listing),
+            Offer {
+                mode: Mode::Native,
+                ..offer
+            },
+            never
+        )
+        .is_err()
+    );
+    assert!(
+        super::launch(&pc, &req, &caps, Some(&listing), offer, classic)
+            .unwrap()
+            .is_some()
+    );
+    let road = classic_road(&req.ri_key);
+    assert_eq!(road, OLDER_PC);
+    assert!(fallback_notice(Some(road)).unwrap().contains("no longer"));
 }

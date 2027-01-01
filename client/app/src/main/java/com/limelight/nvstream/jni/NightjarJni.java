@@ -78,7 +78,7 @@ public final class NightjarJni {
 
     private static native String nativeConnectionRoad(String uuid);
 
-    /** Only for a native timeout followed by a successful Moonlight start. */
+    /** Only for a successful automatic switch to Moonlight. */
     public static String connectionNotice() {
         return isAvailable() && NightjarHostsJni.nativeConnectionEnabled() ? nativeConnectionNotice() : null;
     }

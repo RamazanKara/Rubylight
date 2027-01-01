@@ -279,6 +279,10 @@ pub(crate) fn connect(
         if let Some(text) = failure_text::guest_stays_out(automatic, info.last_failure.as_deref()) {
             return Err(text.into());
         }
+        if plan.was_native {
+            // Never merge a pre-restart Play offer into a fresh recovery answer.
+            plan.native = None;
+        }
         plan.info = info;
         crate::hosts_types::merge_native(&mut plan.info, plan.native.as_ref());
     }
@@ -534,6 +538,7 @@ pub(crate) fn connect(
                         launch(&client, &request, &plan.info.capabilities, native, Offer {
                             mode: settings.connection_mode,
                             resume: plan.resume,
+                            recover_native: plan.was_native,
                             guest: plan.join || plan.joined,
                             usb: usb.is_some() || !plan.usb.devices.is_empty(),
                             wireless: client_wireless,

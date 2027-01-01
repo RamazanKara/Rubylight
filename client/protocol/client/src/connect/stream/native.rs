@@ -277,15 +277,22 @@ pub(super) fn launch(
     o: Offer,
     classic: impl FnOnce() -> Result<Option<Launched>, Error>,
 ) -> Result<Option<Launched>, Error> {
-    if o.mode == Mode::Moonlight
-        || !caps.evidence().is_some_and(|e| e.paired) && o.mode == Mode::Automatic
-    {
+    if o.mode == Mode::Moonlight {
         return classic();
     }
+    if !caps.evidence().is_some_and(|e| e.paired) {
+        return if o.mode == Mode::Native || o.recover_native {
+            Err(Error::NotPaired)
+        } else {
+            classic()
+        };
+    }
+    // A cached listing may predate a PC restart. A failed read is not an
+    // answer from an older PC and cannot authorize a different protocol.
     let read;
     let listing = if listing.is_none() && caps.has(crate::http::Feature::NativeApi) {
-        read = pc.native_capabilities_with_files().ok();
-        read.as_ref()
+        read = pc.native_capabilities_with_files()?;
+        Some(&read)
     } else {
         listing
     };
@@ -293,29 +300,38 @@ pub(super) fn launch(
         if o.mode == Mode::Native {
             return Err(failed(Failure::Invalid));
         }
+        if o.recover_native {
+            return fallback(classic, OLDER_PC, &req.ri_key);
+        }
         return classic();
     }
     if let Some(feature) = needs_classic(req, caps, o)
         .or_else(|| pc.page_peer().is_some_and(|p| p.second).then_some(SCREENS))
     {
-        if o.mode == Mode::Native {
+        if o.mode == Mode::Native || o.recover_native {
             return Err(Error::InvalidArgument(feature.reason.into()));
         }
         return fallback(classic, feature.road, &req.ri_key);
     }
     let launch = build(req, caps, o).ok_or_else(|| failed(Failure::Invalid))?;
-    complete(o.mode, Play::start(pc, launch), &req.ri_key, classic)
+    complete(o, Play::start(pc, launch), &req.ri_key, classic)
 }
 
 fn complete(
-    mode: Mode,
+    offer: Offer,
     started: Result<Play, Failure>,
     key: &[u8; 16],
     classic: impl FnOnce() -> Result<Option<Launched>, Error>,
 ) -> Result<Option<Launched>, Error> {
     let play = match started {
         Ok(play) => play,
-        Err(Failure::Offline) if mode == Mode::Automatic => return fallback(classic, TIMEOUT, key),
+        Err(Failure::Offline) if offer.recover_native => {
+            // Let the app spend its recovery budget on this same transport.
+            return Err(Error::Io(std::io::ErrorKind::TimedOut.into()));
+        }
+        Err(Failure::Offline) if offer.mode == Mode::Automatic => {
+            return fallback(classic, TIMEOUT, key);
+        }
         Err(error) => return Err(failed(error)),
     };
     let answer = play.answer();

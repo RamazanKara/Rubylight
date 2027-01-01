@@ -10,6 +10,7 @@ mod native;
 #[cfg(feature = "native-connection")]
 pub(crate) use native::{classic_road, take, unavailable};
 
+const OLDER_PC: &str = "Moonlight (the PC no longer offers the native connection)";
 const TIMEOUT: &str = "Moonlight (no answer on the native connection)";
 
 /// Explain a fallback once on the stream that actually started. Keep the PC's
@@ -19,6 +20,9 @@ pub fn fallback_notice(road: Option<&str>) -> Option<&str> {
         return None;
     }
     match road? {
+        OLDER_PC => Some(
+            "The PC no longer offers the native connection. This stream resumed with Moonlight.",
+        ),
         TIMEOUT => {
             Some("The PC did not answer on the native connection. This stream uses Moonlight.")
         }
@@ -32,6 +36,8 @@ pub fn fallback_notice(road: Option<&str>) -> Option<&str> {
 pub struct Offer {
     pub mode: Mode,
     pub resume: bool,
+    /// The stream being recovered ran on Play. A manual Resume may have no prior stream.
+    pub recover_native: bool,
     pub guest: bool,
     pub usb: bool,
     pub wireless: bool,

@@ -137,6 +137,7 @@ final class NvHttpLaunch {
                 .put("party_audio", app != null && role == NvApp.Role.STREAM && app.getControl() != NvApp.Control.TERMINATE);
         if (ctx.playOffer != null) {
             j.put("play", ctx.playOffer
+                    .put("recover_native", sc.recoveringNative())
                     .put("formats", ctx.negotiatedVideoFormats)
                     .put("server_formats", ctx.serverCodecModeSupport)
                     .put("bitrate_kbps", ctx.startBitrateKbps)

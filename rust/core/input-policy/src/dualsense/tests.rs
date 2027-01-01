@@ -675,7 +675,7 @@ fn actuator_shots_hold_then_stop_between_rounds() {
             }
         }
         assert_eq!(changes.len(), 8, "{changes:?}");
-        for (i, pair) in changes.chunks_exact(2).enumerate() {
+        for (i, pair) in changes.as_chunks::<2>().0.iter().enumerate() {
             assert!(pair[0] - i as u64 * 100 < 8);
             assert!((40..=60).contains(&(pair[1] - pair[0])));
         }
@@ -765,7 +765,7 @@ fn waveform_pad_gets_original_actuator_bytes_and_no_converted_rumble() {
     let start = Instant::now();
     for ms in 0..5 {
         let data = actuator_packet(ms, 300., 20000., [1, -1]);
-        expected.extend(data.chunks_exact(8).flat_map(|frame| &frame[4..]));
+        expected.extend(data.as_chunks::<8>().0.iter().flat_map(|frame| &frame[4..]));
         pad.iso(1, false, &data, data.len()).unwrap();
     }
     assert_eq!(pad.take_pcm_at(start)[0].samples, expected);

@@ -69,6 +69,55 @@ impl Packets for Rest {
     }
 }
 
+/// Quinn's `CidQueue::LEN` is 5 (1 active + 4 spare server-issued CIDs).
+const SPARE_CIDS: u64 = 4;
+
+pub(super) struct CidBudget {
+    seen: u64,
+    spares: u64,
+}
+
+impl Default for CidBudget {
+    fn default() -> Self {
+        Self {
+            seen: SPARE_CIDS,
+            spares: SPARE_CIDS,
+        }
+    }
+}
+
+impl CidBudget {
+    fn new(received: u64) -> Self {
+        Self {
+            seen: received,
+            spares: received.min(SPARE_CIDS),
+        }
+    }
+
+    fn sync(&mut self, connection: Option<&Connection>) {
+        if let Some(connection) = connection {
+            let received = connection.new_connection_ids();
+            let added = received.saturating_sub(self.seen);
+            self.seen = self.seen.max(received);
+            self.spares = (self.spares + added).min(SPARE_CIDS);
+        }
+    }
+
+    pub(super) fn available(&mut self, connection: Option<&Connection>) -> u64 {
+        self.sync(connection);
+        self.spares
+    }
+
+    pub(super) fn take(&mut self, connection: Option<&Connection>, min_required: u64) -> bool {
+        self.sync(connection);
+        if self.spares < min_required.max(1) {
+            return false;
+        }
+        self.spares -= 1;
+        true
+    }
+}
+
 pub(super) struct Sockets {
     pub inputs: Option<super::input::Records>,
     pub voice: Mutex<super::microphone::Voice>,
@@ -85,6 +134,7 @@ pub(super) struct Sockets {
     seal: Mutex<(Sealer, UdpSocket)>,
     fallback: Mutex<Option<Arc<rubylight_native::Fallback>>>,
     on_old: AtomicBool,
+    cids: Mutex<CidBudget>,
 }
 
 impl Sockets {
@@ -162,6 +212,10 @@ impl Sockets {
         self.on_old.load(Ordering::Acquire)
     }
 
+    pub(in crate::play) fn spare_cids(&self, connection: Option<&Connection>) -> u64 {
+        self.cids.lock().unwrap().available(connection)
+    }
+
     pub fn stop(&self) {
         if let Some(inputs) = &self.inputs {
             inputs.closed.store(true, Ordering::Release);
@@ -198,6 +252,7 @@ impl Sockets {
             seal: Mutex::new((sealer, udp)),
             fallback: Mutex::new(None),
             on_old: AtomicBool::new(true),
+            cids: Mutex::new(CidBudget::default()),
         })
     }
 }
@@ -310,6 +365,7 @@ pub(super) async fn open(
         seal: Mutex::new((seal, socket)),
         fallback: Mutex::new(None),
         on_old: AtomicBool::new(true),
+        cids: Mutex::new(CidBudget::new(connection.new_connection_ids())),
     });
     Ok(Open {
         endpoint,

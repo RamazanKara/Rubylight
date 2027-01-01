@@ -66,6 +66,11 @@ impl Connection {
         self.0.rtt()
     }
 
+    /// Count of peer-issued `NEW_CONNECTION_ID` frames received so far.
+    pub fn new_connection_ids(&self) -> u64 {
+        self.0.stats().frame_rx.new_connection_id
+    }
+
     pub fn remote_address(&self) -> SocketAddr {
         self.0.remote_address()
     }

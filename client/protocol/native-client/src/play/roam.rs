@@ -157,7 +157,7 @@ impl Play {
                 watch.changed.notify_one();
                 return NetworkChange::Roamed;
             }
-            if state.probing.is_some_and(|p| !stays_on(local, p)) {
+            if state.probing.is_some_and(|p| !stays_on(local, p)) || !active.sockets.on_old() {
                 state.target = None;
                 state.return_to_old = true;
                 watch.changed.notify_one();
@@ -171,7 +171,8 @@ impl Play {
 
     /// The same explicit rebind used by the CLI and the loopback fixture.
     pub fn roam_to(&self, ip: Option<IpAddr>) -> io::Result<()> {
-        let local = self.live.current().sockets.local();
+        let active = self.live.current();
+        let local = active.sockets.local();
         let watch = &self.live.roam;
         let mut state = watch.state.lock().unwrap();
         if !state.config.enabled || state.held {
@@ -180,7 +181,7 @@ impl Play {
         let target = roam_target(local, ip);
         if ip.is_some()
             && stays_on(local, target)
-            && state.probing.is_some_and(|p| !stays_on(local, p))
+            && (state.probing.is_some_and(|p| !stays_on(local, p)) || !active.sockets.on_old())
         {
             state.target = None;
             state.return_to_old = true;
@@ -223,6 +224,38 @@ impl Watch {
         }
     }
 
+    async fn wait_for_spare_cid(
+        &self,
+        connection: &Connection,
+        sockets: &Sockets,
+        stop_on_hold: bool,
+    ) -> bool {
+        if sockets.spare_cids(Some(connection)) > 0 {
+            return true;
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(300);
+        loop {
+            if sockets.spare_cids(Some(connection)) > 0 {
+                return true;
+            }
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            let wait = (now + Duration::from_millis(15)).min(deadline);
+            tokio::select! {
+                biased;
+                _ = self.changed.notified(), if stop_on_hold => {
+                    let state = self.state.lock().unwrap();
+                    if state.held || !state.config.enabled {
+                        return false;
+                    }
+                }
+                _ = tokio::time::sleep_until(wait) => {}
+            }
+        }
+    }
+
     pub(super) async fn monitor(
         &self,
         live: &Live,
@@ -238,29 +271,90 @@ impl Watch {
         let mut retry = Instant::now();
         let mut restore_backoff = Duration::from_secs(2);
         let mut last_picture = 0u64;
+        let mut burst_started: Option<Instant> = None;
+        let mut settle_until: Option<Instant> = None;
         let mut tick = tokio::time::interval(Duration::from_millis(50));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let restore_if_probing = || {
-            if !sockets.on_old() {
-                let _ = sockets.restore(endpoint, remote);
+        let restore_if_probing = || -> bool {
+            if sockets.on_old() {
+                return true;
+            }
+            if sockets.restore(endpoint, Some(connection), remote).is_ok() {
                 sockets.route.finish();
                 live.input.wake();
+                return true;
             }
+            false
         };
         loop {
-            tokio::select! {
-                biased;
-                _ = self.changed.notified() => {}
-                _ = tick.tick() => {}
+            if let Some(deadline) = settle_until {
+                loop {
+                    let stop_settling = {
+                        let state = self.state.lock().unwrap();
+                        state.held || !state.config.enabled || state.return_to_old
+                    };
+                    if stop_settling {
+                        settle_until = None;
+                        break;
+                    }
+                    let now_inst = Instant::now();
+                    if now_inst >= deadline {
+                        settle_until = None;
+                        break;
+                    }
+                    tokio::select! {
+                        biased;
+                        _ = self.changed.notified() => {
+                            if let Some(first) = burst_started {
+                                let cap = first + Duration::from_millis(100);
+                                let next = (Instant::now() + Duration::from_millis(30)).min(cap);
+                                settle_until = Some(next);
+                            }
+                            break;
+                        }
+                        _ = tokio::time::sleep_until(deadline.into()) => {
+                            settle_until = None;
+                            break;
+                        }
+                    }
+                }
+                if settle_until.is_some() {
+                    continue;
+                }
+            } else {
+                tokio::select! {
+                    biased;
+                    _ = self.changed.notified() => {}
+                    _ = tick.tick() => {}
+                }
             }
             if live.listener().is_none() {
-                restore_if_probing();
+                if !restore_if_probing() {
+                    return None;
+                }
                 since = now_us();
                 continue;
             }
             let now = now_us();
             let local = sockets.local();
-            let requested = self.state.lock().unwrap().target.take();
+            let (requested, return_to_old) = {
+                let mut state = self.state.lock().unwrap();
+                let back = std::mem::take(&mut state.return_to_old);
+                (state.target.take(), back)
+            };
+            if return_to_old && !sockets.on_old() {
+                burst_started = None;
+                if !self.wait_for_spare_cid(connection, sockets, false).await
+                    || !restore_if_probing()
+                {
+                    return None;
+                }
+                live.event(RoamEvent::Unneeded {
+                    elapsed: Duration::ZERO,
+                });
+                since = now_us();
+                continue;
+            }
             let mic_only = microphone::only(&live.current().answer.plan);
             if mic_only {
                 // Voice has no playback worker. Keep the same authenticated
@@ -291,11 +385,15 @@ impl Watch {
                 picture > since.max(parked) && now.saturating_sub(picture) >= 900_000;
             let quiet = now.saturating_sub(last) >= 650_000 || picture_stalled;
             if requested.is_none() && Instant::now() < retry {
-                restore_if_probing();
+                if !restore_if_probing() {
+                    return None;
+                }
                 continue;
             }
             if requested.is_none() && !quiet && Instant::now() < poll {
-                restore_if_probing();
+                if !restore_if_probing() {
+                    return None;
+                }
                 continue;
             }
             poll = Instant::now() + Duration::from_secs(1);
@@ -314,7 +412,9 @@ impl Watch {
                     return None;
                 }
                 _ => {
-                    restore_if_probing();
+                    if !restore_if_probing() {
+                        return None;
+                    }
                     continue;
                 }
             };
@@ -330,7 +430,9 @@ impl Watch {
                 (allowed, state.held)
             };
             if !allowed {
-                restore_if_probing();
+                if !restore_if_probing() {
+                    return None;
+                }
                 if now.saturating_sub(last.max(sockets.route.last_ack.load(Ordering::Acquire)))
                     >= 4_000_000
                 {
@@ -340,6 +442,18 @@ impl Watch {
                     return Some(error::DISCONNECTED);
                 }
                 continue;
+            }
+            if !self.wait_for_spare_cid(connection, sockets, true).await {
+                if self.state.lock().unwrap().held
+                    && self.wait_for_spare_cid(connection, sockets, false).await
+                    && restore_if_probing()
+                {
+                    since = now_us();
+                    continue;
+                }
+                // No spare QUIC CID is available; fall back to RESUME on a fresh
+                // connection instead of reusing a DCID across addresses.
+                return None;
             }
             struct Probing<'a>(&'a Mutex<State>);
             impl Drop for Probing<'_> {
@@ -367,7 +481,7 @@ impl Watch {
             heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let attempt = timeout(
                 Duration::from_secs(3),
-                sockets.migrate(endpoint, remote, target),
+                sockets.migrate(endpoint, Some(connection), remote, target),
             );
             tokio::pin!(attempt);
             let outcome = loop {
@@ -391,6 +505,8 @@ impl Watch {
             let elapsed = started.elapsed();
             match outcome {
                 Outcome::Moved => {
+                    burst_started = None;
+                    settle_until = None;
                     sockets.route.finish();
                     live.input.wake();
                     restore_backoff = Duration::from_secs(2);
@@ -403,29 +519,50 @@ impl Watch {
                     since = now_us();
                 }
                 Outcome::Interrupted(Interrupt::HeldOrDisabled) => {
-                    let _ = sockets.restore(endpoint, remote);
-                    sockets.route.finish();
-                    live.input.wake();
+                    burst_started = None;
+                    settle_until = None;
+                    if !self.wait_for_spare_cid(connection, sockets, false).await
+                        || !restore_if_probing()
+                    {
+                        return None;
+                    }
                     since = now_us();
                 }
                 Outcome::Interrupted(Interrupt::ReturnToOld) => {
-                    let _ = sockets.restore(endpoint, remote);
-                    sockets.route.finish();
-                    live.input.wake();
+                    burst_started = None;
+                    settle_until = None;
+                    if !self.wait_for_spare_cid(connection, sockets, false).await
+                        || !restore_if_probing()
+                    {
+                        return None;
+                    }
                     live.event(RoamEvent::Unneeded { elapsed });
                     since = now_us();
                 }
                 Outcome::Interrupted(Interrupt::Superseded) => {
                     if self.state.lock().unwrap().target.is_none() {
-                        let _ = sockets.restore(endpoint, remote);
-                        sockets.route.finish();
-                        live.input.wake();
+                        burst_started = None;
+                        settle_until = None;
+                        if !self.wait_for_spare_cid(connection, sockets, false).await
+                            || !restore_if_probing()
+                        {
+                            return None;
+                        }
                         since = now_us();
+                    } else {
+                        let now_inst = Instant::now();
+                        let first = *burst_started.get_or_insert(now_inst);
+                        let cap = first + Duration::from_millis(100);
+                        settle_until = Some((now_inst + Duration::from_millis(30)).min(cap));
                     }
                 }
                 Outcome::Failed => {
+                    burst_started = None;
+                    settle_until = None;
                     let old_heard = sockets.receive.lock().unwrap().last_us > now;
-                    let restored = old_heard && sockets.restore(endpoint, remote).is_ok();
+                    let restored = old_heard
+                        && self.wait_for_spare_cid(connection, sockets, false).await
+                        && sockets.restore(endpoint, Some(connection), remote).is_ok();
                     if restored {
                         sockets.route.finish();
                         live.input.wake();

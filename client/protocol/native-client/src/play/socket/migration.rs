@@ -156,12 +156,20 @@ impl Sockets {
             .expect("bound Play socket")
     }
 
-    pub(in crate::play) fn restore(&self, endpoint: &Endpoint, host: SocketAddr) -> io::Result<()> {
+    pub(in crate::play) fn restore(
+        &self,
+        endpoint: &Endpoint,
+        connection: Option<&Connection>,
+        host: SocketAddr,
+    ) -> io::Result<()> {
         if let Some(fallback) = self.fallback.lock().unwrap().take() {
             fallback.stop();
         }
         if self.on_old.load(Ordering::Acquire) {
             return Ok(());
+        }
+        if !self.cids.lock().unwrap().take(connection, 1) {
+            return Err(io::ErrorKind::ResourceBusy.into());
         }
         let socket = self.seal.lock().unwrap().1.try_clone()?;
         rubylight_native::rebind(
@@ -180,9 +188,13 @@ impl Sockets {
     pub(in crate::play) async fn migrate(
         &self,
         endpoint: &Endpoint,
+        connection: Option<&Connection>,
         remote: SocketAddr,
         local: SocketAddr,
     ) -> io::Result<()> {
+        if self.spare_cids(connection) == 0 {
+            return Err(io::ErrorKind::ResourceBusy.into());
+        }
         let bind = |bytes, qos| {
             net::bind_udp_sized(
                 net::with_port(local, 0),
@@ -222,7 +234,10 @@ impl Sockets {
             checking: Some(next),
         });
         let began = now_us();
-        let rebind = || -> io::Result<()> {
+        let rebind = |min_required: u64| -> io::Result<()> {
+            if !self.cids.lock().unwrap().take(connection, min_required) {
+                return Err(io::ErrorKind::ResourceBusy.into());
+            }
             if !self.on_old.load(Ordering::Acquire) {
                 let old_socket = self.seal.lock().unwrap().1.try_clone()?;
                 let old_hook = Arc::new(Rest {
@@ -246,7 +261,7 @@ impl Sockets {
             self.on_old.store(false, Ordering::Release);
             Ok(())
         };
-        rebind()?;
+        rebind(1)?;
         let token = crypto::random();
         let (mut video, mut control) = {
             let pair = self.seal.lock().unwrap();
@@ -283,7 +298,10 @@ impl Sockets {
                             && d.at.saturating_sub(began) >= 500_000
                             && self.route.last_ack.load(Ordering::Acquire) < began
                         {
-                            rebind()?;
+                            // Keep at least one spare CID in reserve; if spares
+                            // are low, skip the optional prompt rather than risking
+                            // DCID reuse on a later hop or restore.
+                            let _ = rebind(2);
                             retry = retry.min(tokio::time::Instant::now() + Duration::from_millis(25));
                         }
                         control.send(&rest,&self.seal.lock().unwrap().0)?;
@@ -438,6 +456,7 @@ async fn review_m1_transient_udp_error_retries_within_window() {
         seal: Mutex::new((client_seal, old_rest)),
         fallback: Mutex::new(None),
         on_old: AtomicBool::new(true),
+        cids: Mutex::new(CidBudget::default()),
     };
 
     let responder = tokio::spawn(async move {
@@ -486,7 +505,12 @@ async fn review_m1_transient_udp_error_retries_within_window() {
 
     let result = tokio::time::timeout(
         Duration::from_secs(3),
-        sockets.migrate(&endpoint, remote, SocketAddr::from(([127, 0, 0, 1], 0))),
+        sockets.migrate(
+            &endpoint,
+            None,
+            remote,
+            SocketAddr::from(([127, 0, 0, 1], 0)),
+        ),
     )
     .await
     .unwrap();
@@ -513,4 +537,170 @@ async fn review_m1_transient_udp_error_retries_within_window() {
         assert!(transient_error(&io::Error::from_raw_os_error(112)));
     }
     assert!(!transient_error(&io::ErrorKind::PermissionDenied.into()));
+}
+
+#[tokio::test]
+async fn review_l1_rapid_rebinds_never_reuse_quic_dcid() {
+    use nightjar_engine::http::identity::tests::{fixture, fixture_host};
+    use std::sync::atomic::AtomicBool;
+
+    let drop_replies = Arc::new(AtomicBool::new(false));
+    let seen_dcids: Arc<Mutex<Vec<(SocketAddr, Vec<u8>)>>> = Default::default();
+
+    let (server, _pc) = crate::tests::pair();
+    let server_addr = server.local_addr().unwrap();
+
+    let relay = AsyncUdp::bind("127.0.0.1:0").await.unwrap();
+    let relay_addr = relay.local_addr().unwrap();
+    let relay = Arc::new(relay);
+    let upstream = Arc::new(AsyncUdp::bind("127.0.0.1:0").await.unwrap());
+    upstream.connect(server_addr).await.unwrap();
+    let last_client: Arc<Mutex<Option<SocketAddr>>> = Default::default();
+
+    let fwd = tokio::spawn({
+        let relay = relay.clone();
+        let upstream = upstream.clone();
+        let seen = seen_dcids.clone();
+        let drop_replies = drop_replies.clone();
+        let last_client = last_client.clone();
+        async move {
+            let mut buf = [0u8; 2048];
+            loop {
+                let (n, from) = relay.recv_from(&mut buf).await.unwrap();
+                *last_client.lock().unwrap() = Some(from);
+                if drop_replies.load(Ordering::Acquire) && n >= 9 && (buf[0] & 0x80) == 0 {
+                    // 1-RTT QUIC short header: byte 0 flags, bytes 1..9 are 8-byte DCID.
+                    seen.lock().unwrap().push((from, buf[1..9].to_vec()));
+                }
+                let _ = upstream.send(&buf[..n]).await;
+            }
+        }
+    });
+    let rev = tokio::spawn({
+        let relay = relay.clone();
+        let upstream = upstream.clone();
+        let drop_replies = drop_replies.clone();
+        let last_client = last_client.clone();
+        async move {
+            let mut buf = [0u8; 2048];
+            loop {
+                let n = upstream.recv(&mut buf).await.unwrap();
+                if drop_replies.load(Ordering::Acquire) {
+                    continue;
+                }
+                let client = *last_client.lock().unwrap();
+                if let Some(client) = client {
+                    let _ = relay.send_to(&buf[..n], client).await;
+                }
+            }
+        }
+    });
+
+    let old_rest = UdpSocket::bind("127.0.0.1:0").unwrap();
+    old_rest.set_nonblocking(true).unwrap();
+    let (ring, rest_rx) = mpsc::sync_channel(64);
+    let ep = rubylight_native::endpoint(
+        old_rest.try_clone().unwrap(),
+        None,
+        Arc::new(Rest {
+            host: relay_addr,
+            checking: None,
+            ring: ring.clone(),
+        }),
+    )
+    .unwrap();
+    let cfg = rubylight_native::client_config(
+        crate::identity(&fixture()),
+        Some(fixture_host().certificate_der()),
+        false,
+    )
+    .unwrap();
+    let connecting = ep.connect_with(cfg, relay_addr, "127.0.0.1").unwrap();
+    let (client_conn, _server_conn) = tokio::join!(connecting, async {
+        server.accept().await.unwrap().await.unwrap()
+    });
+    let client_conn = Connection::new(client_conn.unwrap()).unwrap();
+    // Wait until the server's initial 4 NEW_CONNECTION_ID frames arrive.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while client_conn.new_connection_ids() < 4 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(client_conn.new_connection_ids() >= 4);
+
+    let (sealer, opener) = native_media::connection(
+        Zeroizing::new([44; 32]),
+        MediaSuite::Aes128Gcm,
+        StreamRole::Client,
+        relay_addr,
+    );
+    let sockets = Sockets {
+        inputs: None,
+        voice: Default::default(),
+        motors: Default::default(),
+        pictures: Mutex::new(None),
+        route: Arc::new(super::roam::Route::default()),
+        location: StreamLocation::Local,
+        split: false,
+        buffer: None,
+        rest: Mutex::new(rest_rx),
+        picture_wake: net::NextSocket::default(),
+        sound_wake: ring,
+        receive: Mutex::new(Receiver::new(opener)),
+        seal: Mutex::new((sealer, old_rest)),
+        fallback: Mutex::new(None),
+        on_old: AtomicBool::new(true),
+        cids: Mutex::new(CidBudget::new(client_conn.new_connection_ids())),
+    };
+
+    // Cut server -> client replies so no NEW_CONNECTION_ID can replenish spares.
+    drop_replies.store(true, Ordering::Release);
+    let mut exhausted = 0usize;
+    for _ in 0..6 {
+        let res = tokio::time::timeout(
+            Duration::from_millis(40),
+            sockets.migrate(
+                &ep,
+                Some(&client_conn),
+                relay_addr,
+                SocketAddr::from(([127, 0, 0, 1], 0)),
+            ),
+        )
+        .await;
+        if let Ok(Err(err)) = res
+            && err.kind() == io::ErrorKind::ResourceBusy
+        {
+            exhausted += 1;
+        }
+    }
+    // At least the 5th and 6th attempts must refuse to rebind once spares hit 0.
+    assert!(
+        exhausted >= 2,
+        "expected CID budget exhaustion on attempts 5..6, got {exhausted}"
+    );
+    // Restore must also refuse to rebind while spares == 0.
+    assert_eq!(
+        sockets
+            .restore(&ep, Some(&client_conn), relay_addr)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::ResourceBusy
+    );
+
+    let captured = seen_dcids.lock().unwrap().clone();
+    fwd.abort();
+    rev.abort();
+    let mut by_dcid: std::collections::HashMap<Vec<u8>, SocketAddr> = Default::default();
+    for (addr, dcid) in captured {
+        if let Some(prev) = by_dcid.insert(dcid.clone(), addr) {
+            assert_eq!(
+                prev, addr,
+                "QUIC DCID {dcid:02x?} reused across addresses {prev} and {addr}"
+            );
+        }
+    }
+    assert!(
+        by_dcid.len() >= 4,
+        "expected 4 distinct QUIC DCIDs across initial 4 spares, saw {}",
+        by_dcid.len()
+    );
 }

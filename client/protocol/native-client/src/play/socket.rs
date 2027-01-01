@@ -70,15 +70,15 @@ pub(super) struct Sockets {
     sound_wake: mpsc::SyncSender<Datagram>,
     pub receive: Mutex<Receiver>,
     socket: UdpSocket,
-    seal: Sealer,
+    seal: Mutex<Sealer>,
 }
 
 impl Sockets {
     pub fn send(&self, packet: &mut [u8]) -> io::Result<()> {
-        let (_, destination) = self
-            .seal
-            .seal(packet)
-            .map_err(|_| io::ErrorKind::NotConnected)?;
+        // Sealer assigns unique numbers. Hold this guard through send_to so
+        // the input, mic, feedback and clock workers also send in that order.
+        let seal = self.seal.lock().unwrap();
+        let (_, destination) = seal.seal(packet).map_err(|_| io::ErrorKind::NotConnected)?;
         self.socket.send_to(packet, destination)?;
         Ok(())
     }
@@ -216,7 +216,7 @@ pub(super) async fn open(
         sound_wake: ring,
         receive: Mutex::new(receive),
         socket,
-        seal,
+        seal: Mutex::new(seal),
     });
     Ok(Open {
         endpoint,

@@ -73,6 +73,18 @@ that changes the arrangement never again sees displays come and go, so a helper 
 (`--hold-main-display`) does it, and macOS undoes it when the helper ends with the stream or the
 host. When it can't, the stream goes on without.
 
+With the exclusive layout (`--hold-only-display`) the other displays also mirror the stream's, with
+a black gamma table. One desktop is left, and nobody in the room sees it. Switching a display off
+takes a private call that macOS does not undo when the process dies. macOS drops the mirroring and
+the gamma table together when a display leaves or the screens sleep, and a display that arrives
+starts as its own screen. The host looks four times a second and starts a new helper. A display
+that comes back a fourth time without ten quiet seconds in between stays on. macOS also remembers
+the mirroring for a set of displays when one arrives meanwhile, and would bring it back with that
+set. So at the stream's end, and before a virtual display is used in another layout, a short helper
+(`--part-from-display`) ends what is left of it for good. Mirroring the user set up between real
+displays stays. Streams with displays of their own take turns: the next one holds the desktop when
+the first ends.
+
 ScreenCaptureKit uses a serial output and keeps the newest complete IOSurface. On Apple
 silicon from macOS 15, HDR sessions on physical displays request canonical HDR with
 10-bit 4:4:4 samples, BT.2020 and PQ. The capture session owns this setting. Virtual
@@ -100,7 +112,8 @@ streams, removes their controllers and stops their input; a locked screen does n
 A virtual stream can cover the other screens with black AppKit panels. The helper owns every
 window. A click dismisses them and EOF on the parent pipe exits even if AppKit stops responding.
 The host counts all physical displays, including captured and mirrored screens, but covers only
-active, independent screens outside the stream. A click dismisses the curtain. A monitor change
+active, independent screens outside the stream. A screen the exclusive layout turned black counts
+as covered. A click dismisses the curtain. A monitor change
 or helper exit resets coverage and triggers a retry. The curtain leaves display preferences alone.
 
 The shared clipboard protocol enforces the paired device permissions and transfer limits.

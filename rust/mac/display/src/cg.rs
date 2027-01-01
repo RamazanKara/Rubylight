@@ -3,7 +3,9 @@
 //! Every call here reads display metadata only and triggers no macOS permission prompt.
 
 use anyhow::{Result, bail};
-use objc2_core_graphics::CGDisplayIsAsleep;
+use objc2_core_graphics::{
+    CGDisplayIsAsleep, CGGetDisplayTransferByFormula, CGSetDisplayTransferByFormula,
+};
 use std::{
     ffi::{CStr, CString, c_char, c_void},
     ptr,
@@ -293,6 +295,28 @@ pub(crate) fn output_awake() -> Result<bool> {
 pub(crate) fn display_active(display: CGDirectDisplayID) -> bool {
     // SAFETY: CGDisplayIsActive accepts a numeric display id and reads its state.
     unsafe { CGDisplayIsActive(display) > 0 }
+}
+
+/// Shows a display in black without changing its picture. macOS undoes it when this process ends.
+pub(crate) fn darken(display: CGDirectDisplayID) {
+    CGSetDisplayTransferByFormula(display, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0);
+}
+
+/// Whether a display repeats another one and is black, as [`darken`] makes it.
+pub(crate) fn dark_mirror(display: CGDirectDisplayID) -> bool {
+    let (mut low, mut gamma, mut brightest) = ([0.0; 3], [0.0; 3], [1.0; 3]);
+    let [low_r, low_g, low_b] = &mut low;
+    let [gamma_r, gamma_g, gamma_b] = &mut gamma;
+    let [red, green, blue] = &mut brightest;
+    // SAFETY: The id is only looked up, and every pointer is to a live, writable float.
+    let read = unsafe {
+        CGDisplayMirrorsDisplay(display) != 0
+            && CGGetDisplayTransferByFormula(
+                display, low_r, red, gamma_r, low_g, green, gamma_g, low_b, blue, gamma_b,
+            )
+            .0 == K_CG_ERROR_SUCCESS
+    };
+    read && brightest == [0.0; 3]
 }
 
 /// -1 as in `display_active`.

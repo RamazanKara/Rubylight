@@ -1,9 +1,9 @@
-//! macOS places new displays. A stream can temporarily select the main display.
+//! macOS places new displays. A stream can temporarily be the main display, or the only one.
 
 mod primary;
 
 use primary::Primary;
-pub use primary::hold_main_display;
+pub use primary::{hold_main_display, part_from_display};
 
 use crate::display::{Monitor, Snapshot, Topology};
 use anyhow::Result;
@@ -45,19 +45,20 @@ pub struct Lease {
 
 impl Lease {
     pub fn exclusive(&self) -> bool {
-        false
+        self.arrangement() == Arrangement::Exclusive
     }
 
+    /// What the stream's display is now: with two displays, the first stream's comes first.
     pub fn arrangement(&self) -> Arrangement {
-        if self.makes_primary() {
-            Arrangement::Primary
-        } else {
-            Arrangement::Extended
+        match self.primary.as_ref().and_then(Primary::only) {
+            Some(true) => Arrangement::Exclusive,
+            Some(false) => Arrangement::Primary,
+            None => Arrangement::Extended,
         }
     }
 
     pub fn makes_primary(&self) -> bool {
-        self.primary.is_some()
+        self.arrangement().makes_stream_main()
     }
 
     pub fn repair_failure(&self) -> Option<&str> {
@@ -72,13 +73,13 @@ impl Lease {
         _original: Option<Snapshot>,
         _device: &str,
     ) -> Result<Self> {
-        // A Mac can't switch its other displays off, so exclusive makes the stream's the main one.
-        // macOS shows the lock screen's password field and new windows only there.
-        let primary = if arrangement.keeps_primary() {
-            None
-        } else {
-            Primary::acquire(output)?
-        };
+        // macOS shows the lock screen's password field and new windows only on the main display.
+        if arrangement != Arrangement::Exclusive {
+            primary::part_from(output)?;
+        }
+        let primary = (!arrangement.keeps_primary())
+            .then(|| Primary::acquire(output, arrangement == Arrangement::Exclusive))
+            .transpose()?;
         Ok(Self { primary })
     }
 
@@ -114,9 +115,15 @@ impl Lease {
         output: &str,
         _retained: &[String],
     ) -> bool {
+        let arrangement = self.arrangement();
+        let only = arrangement == Arrangement::Exclusive;
         monitors
             .iter()
-            .any(|m| m.matches(output) && (!self.makes_primary() || m.primary))
+            .any(|m| m.matches(output) && (!arrangement.makes_stream_main() || m.primary))
+            && (!only
+                || monitors
+                    .iter()
+                    .all(|m| m.is_rubylight() || m.matches(output)))
     }
 
     pub fn reapply_after_departure(

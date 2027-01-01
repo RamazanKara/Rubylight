@@ -74,6 +74,14 @@ pub struct Args {
     #[cfg(target_os = "macos")]
     #[arg(long, hide = true, exclusive = true, value_name = "ID")]
     hold_main_display: Option<u32>,
+    /// The same, and the other displays repeat it in black.
+    #[cfg(target_os = "macos")]
+    #[arg(long, hide = true, exclusive = true, value_name = "ID")]
+    hold_only_display: Option<u32>,
+    /// The displays after the first one no longer repeat it, for good.
+    #[cfg(target_os = "macos")]
+    #[arg(long, hide = true, exclusive = true, num_args = 2.., value_name = "ID")]
+    part_from_display: Option<Vec<u32>>,
     /// Switches a virtual display to this mode, in millihertz and pixels per point.
     #[cfg(target_os = "macos")]
     #[arg(long, hide = true, exclusive = true, num_args = 5, value_names = ["ID", "WIDTH", "HEIGHT", "MHZ", "DENSITY"])]
@@ -198,8 +206,13 @@ pub fn run() -> Result<()> {
         std::process::exit(butterpollo_win_io::permission::answer());
     }
     #[cfg(target_os = "macos")]
-    if let Some(display) = args.hold_main_display {
-        return butterpollo_win_display::display_arrangement::hold_main_display(display);
+    if let Some(display) = args.hold_main_display.or(args.hold_only_display) {
+        let only = args.hold_only_display.is_some();
+        return butterpollo_win_display::display_arrangement::hold_main_display(display, only);
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(displays) = &args.part_from_display {
+        return butterpollo_win_display::display_arrangement::part_from_display(displays);
     }
     #[cfg(target_os = "macos")]
     if let Some(numbers) = &args.pick_display_mode {

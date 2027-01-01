@@ -1,4 +1,5 @@
-//! Only cover physical screens outside the stream and outside mirror sets.
+//! Only cover physical screens outside the stream and outside mirror sets. Screens that an
+//! exclusive stream turned black already count as covered.
 //! Only a disposable process owns the windows. Its private stdin closes if the host dies.
 
 use crate::{
@@ -51,7 +52,14 @@ impl Drop for CurtainHandle {
 #[derive(Debug, PartialEq, Eq)]
 struct Layout {
     total: u32,
+    /// Black without a panel.
+    dark: u32,
     panels: Vec<u32>,
+}
+impl Layout {
+    fn covered(&self) -> u32 {
+        self.dark + self.panels.len() as u32
+    }
 }
 
 fn targets(captured: &[u32], displays: &[(u32, bool, bool)]) -> Result<Layout> {
@@ -73,7 +81,11 @@ fn targets(captured: &[u32], displays: &[(u32, bool, bool)]) -> Result<Layout> {
         }
     }
     panels.sort_unstable();
-    Ok(Layout { total, panels })
+    Ok(Layout {
+        total,
+        dark: 0,
+        panels,
+    })
 }
 
 // The host owns the virtual displays. Its per-process registry is empty in
@@ -90,16 +102,24 @@ fn online_layout(
 
 fn screens(captured: &[u32]) -> Result<Layout> {
     use objc2_core_graphics::{CGDisplayIsInMirrorSet, CGDisplayVendorNumber};
-    online_layout(
+    let online = crate::cg::display_ids(true)?;
+    let layout = online_layout(
         captured,
-        crate::cg::display_ids(true)?.into_iter().map(|id| {
+        online.iter().map(|&id| {
             (
                 id,
                 CGDisplayVendorNumber(id),
                 crate::cg::display_active(id) && !CGDisplayIsInMirrorSet(id),
             )
         }),
-    )
+    )?;
+    let dark = |id: &&u32| {
+        CGDisplayVendorNumber(**id) != display::VIRTUAL_VENDOR && crate::cg::dark_mirror(**id)
+    };
+    Ok(Layout {
+        dark: online.iter().filter(dark).count() as u32,
+        ..layout
+    })
 }
 
 impl CurtainHandle {
@@ -138,7 +158,7 @@ impl CurtainHandle {
             .collect::<Result<Vec<_>>>()?;
         let layout = screens(&ids)?;
         let coverage = Coverage {
-            covered: layout.panels.len() as u32,
+            covered: layout.covered(),
             total: layout.total,
         };
         // Check the same panel set in the helper before reporting coverage. Even
@@ -324,6 +344,7 @@ fn captured_physical_screens_count_but_are_never_covered() {
         targets(&[2, 4], &screens).unwrap(),
         Layout {
             total: 2,
+            dark: 0,
             panels: vec![1, 3]
         }
     );
@@ -331,6 +352,7 @@ fn captured_physical_screens_count_but_are_never_covered() {
         targets(&[1, 2], &screens).unwrap(),
         Layout {
             total: 2,
+            dark: 0,
             panels: vec![3]
         }
     );
@@ -338,6 +360,7 @@ fn captured_physical_screens_count_but_are_never_covered() {
         targets(&[1, 3], &screens).unwrap(),
         Layout {
             total: 2,
+            dark: 0,
             panels: vec![]
         }
     );
@@ -346,9 +369,16 @@ fn captured_physical_screens_count_but_are_never_covered() {
         targets(&[2], &[(2, true, true), (1, false, false)]).unwrap(),
         Layout {
             total: 1,
+            dark: 0,
             panels: vec![]
         }
     );
+    let exclusive = Layout {
+        total: 2,
+        dark: 1,
+        panels: vec![3],
+    };
+    assert_eq!(exclusive.covered(), 2);
     assert!(targets(&[5], &screens).is_err());
     assert!(targets(&[], &screens).is_err());
 }
@@ -421,6 +451,7 @@ fn helper_recognizes_the_hosts_virtual_screen_without_a_local_lease() {
         online_layout(&[12], online.into_iter()).unwrap(),
         Layout {
             total: 2,
+            dark: 0,
             panels: vec![17]
         }
     );

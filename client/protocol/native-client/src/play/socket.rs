@@ -42,7 +42,7 @@ impl std::fmt::Debug for Rest {
 }
 
 impl Packets for Rest {
-    fn receive(&self, from: SocketAddr, packet: Packet, bytes: &[u8]) {
+    fn receive(&self, from: SocketAddr, packet: Packet, bytes: &mut [u8]) {
         if from != self.host
             || packet != Packet::Ours
             || !(datagram::MIN_DATAGRAM..=FIRST_DATAGRAM).contains(&bytes.len())

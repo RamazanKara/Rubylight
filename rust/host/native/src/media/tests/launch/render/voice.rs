@@ -68,7 +68,7 @@ async fn send(only: bool) {
         .as_ref()
         .unwrap()
         .routes
-        .lock()
+        .read()
         .unwrap()
         .peers
         .values()

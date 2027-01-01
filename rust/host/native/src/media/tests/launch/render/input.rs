@@ -186,7 +186,7 @@ async fn while_held(stop: Stop) {
             .as_ref()
             .unwrap()
             .routes
-            .lock()
+            .read()
             .unwrap()
             .peers
             .values()
@@ -238,7 +238,7 @@ async fn while_held(stop: Stop) {
             .as_ref()
             .unwrap()
             .routes
-            .lock()
+            .read()
             .unwrap()
             .peers
             .values()
@@ -353,7 +353,7 @@ async fn while_held(stop: Stop) {
             let hub = listener.service.hub.as_ref().unwrap();
             let link = hub
                 .routes
-                .lock()
+                .read()
                 .unwrap()
                 .peers
                 .values()
@@ -376,7 +376,7 @@ async fn while_held(stop: Stop) {
             .as_ref()
             .unwrap()
             .routes
-            .lock()
+            .read()
             .unwrap()
             .peers
             .values()

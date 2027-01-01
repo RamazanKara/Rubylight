@@ -49,7 +49,7 @@ async fn native_input_driver_timing() {
     let hub = listener.service.hub.as_ref().unwrap();
     let link = hub
         .routes
-        .lock()
+        .read()
         .unwrap()
         .peers
         .values()

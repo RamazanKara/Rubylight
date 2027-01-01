@@ -30,7 +30,7 @@ use std::{
     collections::HashMap,
     fmt, io,
     net::{SocketAddr, UdpSocket},
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex, RwLock, Weak},
 };
 
 #[derive(Default)]
@@ -41,7 +41,7 @@ struct Routes {
 
 pub(crate) struct Hub {
     socket: Arc<send::Socket>,
-    routes: Mutex<Routes>,
+    routes: RwLock<Routes>,
     other: Arc<dyn Packets>,
 }
 
@@ -55,7 +55,7 @@ impl Hub {
     pub fn new(socket: &UdpSocket, other: Arc<dyn Packets>) -> io::Result<Arc<Self>> {
         Ok(Arc::new(Self {
             socket: send::Socket::new(socket.try_clone()?)?,
-            routes: Mutex::default(),
+            routes: RwLock::default(),
             other,
         }))
     }
@@ -64,7 +64,7 @@ impl Hub {
     /// paired identity on this listener even across two different sockets.
     pub fn player(&self, certificate: &[u8]) -> Option<Arc<Link>> {
         self.routes
-            .lock()
+            .read()
             .unwrap()
             .peers
             .values()
@@ -120,13 +120,10 @@ impl Hub {
             voice_track: Default::default(),
             inbox: Default::default(),
             desktop: Default::default(),
-            input: Mutex::new(Input {
-                opener,
-                clock_at: None,
-            }),
+            opener: Mutex::new(opener),
         });
         link.output.bind(&link);
-        let mut routes = self.routes.lock().unwrap();
+        let mut routes = self.routes.write().unwrap();
         ensure!(
             !routes.peers.contains_key(&peer) && ids.iter().all(|id| !routes.ids.contains_key(id))
         );
@@ -143,6 +140,7 @@ impl Hub {
             // The guard wakes us on disconnect. Keep the listener's drain
             // open until this worker releases its last packet.
             let _stop = stop;
+            let mut clock_at = None;
             while let Some(mut packet) = PacketQueue::take(&mut packets) {
                 let Some(link) = owner.upgrade() else { break };
                 if link.closed.load(std::sync::atomic::Ordering::Acquire) {
@@ -150,7 +148,7 @@ impl Hub {
                 }
                 let data = &mut packet.bytes[..packet.len];
                 match packet.direction {
-                    Direction::Receive(from) => link.receive(from, packet.at, data),
+                    Direction::Receive(from) => link.control(from, packet.at, data, &mut clock_at),
                     Direction::Send(class) => {
                         let _ = link.output.send(class, 0, 0, data);
                     }
@@ -184,7 +182,7 @@ impl Packets for Hub {
     fn punched(&self, from: SocketAddr) -> Option<(bool, bool)> {
         self.other.punched(from)
     }
-    fn receive(&self, from: SocketAddr, kind: Packet, bytes: &[u8]) {
+    fn receive(&self, from: SocketAddr, kind: Packet, bytes: &mut [u8]) {
         if kind != Packet::Ours {
             return self.other.receive(from, kind, bytes);
         }
@@ -193,25 +191,28 @@ impl Packets for Hub {
         };
         let Some(link) = self
             .routes
-            .try_lock()
-            .ok()
-            .and_then(|routes| routes.ids.get(&header.connection)?.upgrade())
+            .read()
+            .unwrap()
+            .ids
+            .get(&header.connection)
+            .and_then(Weak::upgrade)
         else {
             return;
         };
         if bytes.len() > dg::FIRST_DATAGRAM || from.ip() != link.output.peer.ip() {
             return;
         }
-        link.work
-            .push(Direction::Receive(from), link.output.now(), bytes);
+        link.receive(from, link.output.now(), bytes);
     }
 
     fn try_send(&self, socket: &dyn AsyncUdpSocket, tx: &Transmit<'_>) -> io::Result<()> {
         let link = self
             .routes
-            .try_lock()
-            .ok()
-            .and_then(|routes| routes.peers.get(&tx.destination)?.upgrade());
+            .read()
+            .unwrap()
+            .peers
+            .get(&tx.destination)
+            .and_then(Weak::upgrade);
         match link {
             Some(link) => link.output.quic(socket, tx),
             None => self.other.try_send(socket, tx),
@@ -230,20 +231,15 @@ impl Drop for Guard {
     fn drop(&mut self) {
         let link = Arc::downgrade(&self.link);
         {
-            let mut routes = self.hub.routes.lock().unwrap();
+            let mut routes = self.hub.routes.write().unwrap();
             routes.ids.retain(|_, owner| !Weak::ptr_eq(&link, owner));
             routes.peers.remove(&self.link.output.peer);
         }
         self.link.disconnect();
         self.link.work.close();
-        self.link.input.lock().unwrap().opener.stop();
+        self.link.opener.lock().unwrap().stop();
         self.link.output.stop();
     }
-}
-
-struct Input {
-    opener: Opener,
-    clock_at: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -316,7 +312,7 @@ pub(crate) struct Link {
     voice_track: std::sync::atomic::AtomicU32,
     inbox: session::input::Inbox,
     desktop: session::desktop::Desktop,
-    input: Mutex<Input>,
+    opener: Mutex<Opener>,
 }
 
 impl Link {
@@ -359,48 +355,75 @@ impl Link {
                     && !butterpollo_stream::invites::invited_expired(client)
             })
     }
+    // Quinn lends us its datagram buffer. Open once, in place. The
+    // opener guard ends before any queue, wake or processing of a reply.
     fn receive(self: &Arc<Self>, from: SocketAddr, received_us: u64, packet: &mut [u8]) {
-        let mut input = self.input.lock().unwrap();
-        let Ok(opened) = input.opener.open(packet) else {
+        let Ok(opened) = self.opener.lock().unwrap().open(packet) else {
             return;
         };
-        if !self.may_send() {
+        let Some((head, _)) = PartHead::decode(opened.part) else {
+            return;
+        };
+        if self.closed.load(std::sync::atomic::Ordering::Acquire) {
             return;
         }
-        let Some((head, part)) = Part::decode(opened.part, Side::Client) else {
-            return;
-        };
-        if let Part::Path(path) = part {
+        if head.kind == kind::PATH {
             if opened.may_answer_path(false) {
-                drop(input);
-                let _ = self.output.path(from, path);
+                self.work
+                    .push(Direction::Receive(from), received_us, opened.part);
             }
             return;
         }
         if from != self.output.peer {
             return;
         }
-        self.heard(received_us);
-        let received = self.output.start + std::time::Duration::from_micros(received_us);
-        self.window.received(received);
+        if !matches!(head.kind, kind::INPUT | kind::MICROPHONE) {
+            // Feedback decoding may allocate. Path, clock and resend can
+            // take a send turn, so only the worker handles those packets.
+            self.work
+                .push(Direction::Receive(from), received_us, opened.part);
+            return;
+        }
+        let Some((head, part)) = Part::decode(opened.part, Side::Client) else {
+            return;
+        };
+        // Injection and microphone playout recheck live authorization.
+        let at = self.arrival(received_us);
         match part {
-            Part::Sound(sound) if head.kind == kind::MICROPHONE => {
-                drop(input);
-                self.voice(head, sound);
-            }
-            Part::Input(part) if head.track == 0 => {
-                drop(input);
-                self.enqueue(received, head.epoch, part);
-            }
+            Part::Sound(sound) => self.voice(head, sound),
+            Part::Input(part) if head.track == 0 => self.enqueue(at, head.epoch, part),
+            _ => {}
+        }
+    }
+
+    fn arrival(&self, received_us: u64) -> std::time::Instant {
+        self.heard(received_us);
+        let at = self.output.start + std::time::Duration::from_micros(received_us);
+        self.window.received(at);
+        at
+    }
+
+    fn control(&self, from: SocketAddr, received_us: u64, part: &[u8], clock_at: &mut Option<u64>) {
+        if !self.may_send() {
+            return;
+        }
+        let Some((head, part)) = Part::decode(part, Side::Client) else {
+            return;
+        };
+        if let Part::Path(path) = part {
+            let _ = self.output.path(from, path);
+            return;
+        }
+        self.arrival(received_us);
+        match part {
             Part::Clock(mut clock) if head.flags & dg::CLOCK_ANSWER == 0 => {
-                if input.clock_at.is_some_and(|last| {
+                if clock_at.is_some_and(|last| {
                     received_us.saturating_sub(last)
                         < 1_000_000 / u64::from(dg::MAX_CLOCKS_PER_SECOND)
                 }) {
                     return;
                 }
-                input.clock_at = Some(received_us);
-                drop(input);
+                *clock_at = Some(received_us);
                 let mut reply = [0; dg::MIN_DATAGRAM + 24];
                 let at = dg::HEADER_BYTES + dg::PART_HEAD_BYTES;
                 reply[dg::HEADER_BYTES..at].copy_from_slice(
@@ -417,7 +440,6 @@ impl Link {
                 let _ = self.output.send(Class::Feedback, 0, 0, &mut reply);
             }
             Part::Feedback(report) => {
-                drop(input);
                 if self.output.feedback(&report, self.connection.rtt())
                     && let Some(active) = self.current()
                 {

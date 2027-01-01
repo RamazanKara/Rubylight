@@ -94,7 +94,8 @@ impl Inbox {
 
 impl Link {
     pub(in crate::media) fn heard(&self, now: u64) {
-        self.inbox.last.store(now, Ordering::Release);
+        // The control worker may drain an earlier packet after a fresh key.
+        self.inbox.last.fetch_max(now, Ordering::Release);
     }
     pub(in crate::media) fn wake_input(&self) {
         if let Some(host) = self.host.upgrade()

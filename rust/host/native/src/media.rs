@@ -17,7 +17,7 @@ use rubylight_native::{
     wire::{
         ALPN,
         datagram::{self as dg, Header, Part, PartHead, Side, kind},
-        hello::{ClientHello, HostHello},
+        hello::{ClientHello, HostHello, role},
         sort::Packet,
     },
 };
@@ -67,7 +67,9 @@ impl Hub {
         reply: &mut HostHello,
     ) -> Result<Option<Guard>> {
         use butterpollo_stream::device_access::VIEW;
-        if reply.permissions & VIEW == 0 || hello.kinds.is_empty() {
+        if reply.permissions & VIEW == 0
+            || (hello.kinds.is_empty() && hello.role != role::MICROPHONE)
+        {
             return Ok(None);
         }
         let suite =
@@ -115,6 +117,17 @@ impl Hub {
         routes.peers.insert(peer, Arc::downgrade(&link));
         reply.cipher = suite.cipher_mask_bit();
         reply.kinds = vec![kind::FEEDBACK, kind::CLOCK, kind::PATH];
+        if link.hello.role != role::SPEAKERS
+            && device
+                .service
+                .h
+                .config
+                .read()
+                .unwrap()
+                .boolean("stream_mic", true)
+        {
+            reply.kinds.push(kind::MICROPHONE);
+        }
         Ok(Some(Guard {
             link,
             hub: self.clone(),

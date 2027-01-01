@@ -83,7 +83,10 @@ impl Device {
         let mut bytes = vec![];
         let hello = ClientHello::decode(urgent.read_record(&mut bytes).await?)
             .ok_or_else(|| anyhow::anyhow!("bad hello"))?;
-        ensure!(hello.version == VERSION && matches!(hello.role, role::PLAY | role::SPEAKERS));
+        ensure!(
+            hello.version == VERSION
+                && matches!(hello.role, role::PLAY | role::SPEAKERS | role::MICROPHONE)
+        );
         let mut reply = HostHello {
             version: VERSION,
             ..Default::default()

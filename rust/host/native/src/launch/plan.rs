@@ -36,16 +36,26 @@ fn offered(hello: &ClientHello, p: &Picture) -> bool {
 }
 
 pub(crate) fn check(hello: &ClientHello, plan: &Plan) -> Result<Negotiated, Failure> {
-    if plan.pictures.len() > 1 || plan.sounds.len() > 1 || plan.microphone {
+    if plan.pictures.len() > 1 || plan.sounds.len() > 1 {
         return Err(fail(
             Reason::UnsupportedSource,
             "This connection supports one display and one sound mix.",
         ));
     }
-    if plan.pictures.is_empty() && plan.sounds.is_empty() {
+    let mic_only = plan.microphone && plan.pictures.is_empty() && plan.sounds.is_empty();
+    if !plan.microphone && plan.pictures.is_empty() && plan.sounds.is_empty() {
         return Err(fail(
             Reason::Invalid,
-            "The stream needs a display or sound.",
+            "The stream needs a display, sound or a microphone.",
+        ));
+    }
+    if hello.role == role::MICROPHONE && !mic_only
+        || plan.microphone
+            && (hello.role == role::SPEAKERS || plan.pictures.is_empty() && !mic_only)
+    {
+        return Err(fail(
+            Reason::UnsupportedSource,
+            "Speakers and microphone-only sessions each carry one direction of sound.",
         ));
     }
     if plan.pictures.len() > hello.picture_tracks.into()
@@ -172,7 +182,9 @@ pub(super) fn prepare(
         app_uuid: request.app_uuid.clone(),
         nightjar: true,
         encrypted: true,
-        speakers_only: plan.pictures.is_empty(),
+        input_only: plan.pictures.is_empty(),
+        mic_only: plan.pictures.is_empty() && plan.microphone,
+        speakers_only: plan.pictures.is_empty() && !plan.microphone,
         pause_and_play: opts.pause_and_play.clone(),
         confirm_replace: opts.confirm_replace,
         controllers: opts.controllers.clone(),

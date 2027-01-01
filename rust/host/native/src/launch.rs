@@ -67,7 +67,7 @@ fn refused(refusal: LaunchRefusal) -> Failure {
     error
 }
 
-fn failed(error: anyhow::Error) -> Failure {
+pub(crate) fn failed(error: anyhow::Error) -> Failure {
     if let Some(refusal) = error.downcast_ref::<LaunchRefusal>() {
         return refused(*refusal);
     }
@@ -177,6 +177,17 @@ struct Native<'a> {
     settings: Negotiated,
 }
 
+// The native track receives sealed microphone data under its attachment.
+// Leave Negotiated.mic off: it selects sessions on the GameStream UDP port.
+pub(crate) fn check_microphone(h: &Shared, launch: &Launch) -> Result<()> {
+    let config = butterpollo_stream::stream::effective_config(h, launch)?;
+    ensure!(
+        config.boolean("stream_mic", true),
+        LaunchRefusal::Forbidden("Client microphones are off on this PC.")
+    );
+    Ok(())
+}
+
 impl DeviceProtocol for Native<'_> {
     type Ticket = ();
     type Started = Result<Answer>;
@@ -203,7 +214,10 @@ impl DeviceProtocol for Native<'_> {
         // The legacy fields must never contain a native connection key.
         Ok((rand::random(), rand::random()))
     }
-    fn prepare(&self, _h: &Shared, launch: &Launch) -> Result<()> {
+    fn prepare(&self, h: &Shared, launch: &Launch) -> Result<()> {
+        if self.launch.plan.microphone {
+            check_microphone(h, launch)?;
+        }
         ensure!(
             launch.options.guest.is_none() && launch.background != Some(true),
             LaunchRefusal::Invalid("This stream needs a separate desktop or guest connection.")

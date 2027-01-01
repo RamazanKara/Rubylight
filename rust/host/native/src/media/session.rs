@@ -80,6 +80,9 @@ impl Book {
                 format: 1,
             });
         }
+        if answer.plan.microphone {
+            answer.tracks.microphone = Some(Track { id: 3, epoch: 1 });
+        }
         let hold = network::ping_timeout(&service.h.config.read().unwrap());
         let state = State {
             answer: answer.clone(),
@@ -159,6 +162,21 @@ impl Book {
         for a in &mut answer.tracks.sounds {
             a.track.epoch = a.track.epoch.checked_add(1).ok_or_else(stale)?;
         }
+        if let Some(mic) = &mut answer.tracks.microphone {
+            crate::launch::check_microphone(&service.h, &session.launch)
+                .map_err(crate::launch::failed)?;
+            if session.launch.mic_only()
+                && !device
+                    .current()
+                    .is_some_and(|c| c.allows(butterpollo_session::state::LAUNCH_APPS))
+            {
+                return Err(fail(
+                    Reason::Forbidden,
+                    "A microphone-only session needs the launch permission.",
+                ));
+            }
+            mic.epoch = mic.epoch.checked_add(1).ok_or_else(stale)?;
+        }
         link.attach(&active, &answer, active.buffer)
             .map_err(|_| stale())?;
         if let Some(old) = state.link.upgrade() {
@@ -193,6 +211,9 @@ impl Link {
         } else if let Some(a) = answer.plan.sounds.first() {
             self.output
                 .configure(1_000, buffer, Duration::from_millis(u64::from(a.packet_ms)));
+        } else if answer.tracks.microphone.is_some() {
+            self.output
+                .configure(1_000, buffer, Duration::from_millis(10));
         }
         *current = Arc::downgrade(active);
         Ok(())

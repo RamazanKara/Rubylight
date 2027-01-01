@@ -22,6 +22,24 @@ pub(super) async fn serverinfo(
     Extension(connection): Extension<Connection>,
     headers: axum::http::HeaderMap,
 ) -> Response {
+    status(state, connection, headers, true).await
+}
+
+/// A subscription or a refresh of it carries no user agent and must not extend
+/// wake grace. Everything that decides the answer is shared with the HTTPS page.
+pub(super) async fn passive_serverinfo(
+    State(state): State<GamestreamState>,
+    Extension(connection): Extension<Connection>,
+) -> Response {
+    status(state, connection, Default::default(), false).await
+}
+
+async fn status(
+    state: GamestreamState,
+    connection: Connection,
+    headers: axum::http::HeaderMap,
+    activity: bool,
+) -> Response {
     let h = state.host.clone();
     h.request_codec_probe();
     let deadline = Instant::now() + STARTUP_CODEC_WAIT;
@@ -30,14 +48,19 @@ pub(super) async fn serverinfo(
     // once would otherwise cache none. A launch does not wait for it.
     h.wait_for_startup_packed(deadline).await;
     let config = h.config_snapshot();
-    let client = authenticated(&h, &connection, 0).ok();
+    let client = if activity {
+        authenticated(&h, &connection, 0)
+    } else {
+        butterpollo_stream::device_access::status_client(&h, &connection)
+    }
+    .ok();
     if client.is_some() {
         h.ask_pyrowave();
     }
     let device_config = client
         .as_ref()
         .and_then(|client| butterpollo_stream::stream::device_config(&h, client).ok());
-    if let Some(client) = &client {
+    if activity && let Some(client) = &client {
         note_client_agent(
             &h,
             butterpollo_session::state::device_uuid(&client.uuid),
@@ -589,6 +612,28 @@ pub(crate) mod tests {
             let header = response.headers().get("keep-alive");
             assert_eq!(header.map(|value| value.to_str().unwrap()), expected);
         }
+    }
+
+    #[tokio::test]
+    async fn a_passive_status_read_preserves_the_agent_and_returns_the_paired_page() {
+        let f = butterpollo_stream::state::test_support::Fixture::new();
+        let client = f.client(u32::MAX);
+        let state = GamestreamState::new(f.host.clone());
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(header::USER_AGENT, "device".parse().unwrap());
+        let answered =
+            super::serverinfo(State(state.clone()), Extension(f.connection(true)), headers).await;
+        let passive = super::passive_serverinfo(State(state), Extension(f.connection(true))).await;
+        assert_eq!(answered.status(), passive.status());
+        assert_eq!(
+            axum::body::to_bytes(answered.into_body(), 1 << 20)
+                .await
+                .unwrap(),
+            axum::body::to_bytes(passive.into_body(), 1 << 20)
+                .await
+                .unwrap()
+        );
+        assert_eq!(f.host.client_agents.lock().unwrap()[&client.uuid], "device");
     }
 
     /// Anybody on the network can ask; only a paired device may start a PyroWave check.

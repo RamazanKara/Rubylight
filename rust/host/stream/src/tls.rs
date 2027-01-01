@@ -236,6 +236,7 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Delivery<S> {
 /// require one exact enabled pairing record; a self-signed certificate is not authorization.
 #[derive(Debug)]
 struct ClientProof {
+    mandatory: bool,
     work: Option<std::sync::Weak<crate::state::Host>>,
     provider: Arc<rustls::crypto::CryptoProvider>,
 }
@@ -252,7 +253,7 @@ fn client_key<'a>(
 }
 impl ClientCertVerifier for ClientProof {
     fn client_auth_mandatory(&self) -> bool {
-        self.work.is_some()
+        self.mandatory
     }
     fn root_hint_subjects(&self) -> &[DistinguishedName] {
         &[]
@@ -325,6 +326,15 @@ impl ClientCertVerifier for ClientProof {
             .supported_schemes()
     }
 }
+/// Native Play requires proof even before pairing. Only Work checks its grant in TLS.
+pub fn native_proof() -> Arc<dyn ClientCertVerifier> {
+    Arc::new(ClientProof {
+        provider: Arc::new(rustls::crypto::ring::default_provider()),
+        work: None,
+        mandatory: true,
+    })
+}
+
 pub fn acceptor(
     identity: &butterpollo_crypto::crypto::Identity,
     client_auth: bool,
@@ -335,6 +345,7 @@ pub fn acceptor(
     let builder = if client_auth {
         builder.with_client_cert_verifier(Arc::new(ClientProof {
             provider,
+            mandatory: false,
             work: None,
         }))
     } else {
@@ -353,6 +364,7 @@ pub(crate) fn work_config(host: &crate::state::Shared) -> Result<Arc<rustls::Ser
     let verifier = ClientProof {
         provider: provider.clone(),
         work: Some(Arc::downgrade(host)),
+        mandatory: true,
     };
     let key = rustls_pemfile::private_key(&mut host.identity.private_pem.as_bytes())?
         .ok_or_else(|| anyhow::anyhow!("empty server private key"))?;
@@ -491,17 +503,22 @@ async fn serve_listener(
 }
 /// The listener's connection caps ([`Limits`]): a connection holds one
 /// [`Admitted`] until it ends.
-struct Admission {
+pub struct Admission {
     connections: Arc<Semaphore>,
     peers: Arc<Mutex<HashMap<IpAddr, usize>>>,
     per_peer: usize,
 }
-struct Admitted {
+pub struct Admitted {
     _permit: OwnedSemaphorePermit,
     peer: IpAddr,
     peers: Arc<Mutex<HashMap<IpAddr, usize>>>,
 }
 impl Admission {
+    /// An independent listener with the same caps as the paired HTTPS port.
+    pub fn listener() -> Self {
+        Self::new(Limits::LISTENER)
+    }
+
     fn new(limits: Limits) -> Self {
         Self {
             connections: Arc::new(Semaphore::new(limits.connections)),
@@ -511,7 +528,7 @@ impl Admission {
     }
     /// `None` when the listener, or `peer`, already holds every connection
     /// it may.
-    fn admit(&self, peer: IpAddr) -> Option<Admitted> {
+    pub fn admit(&self, peer: IpAddr) -> Option<Admitted> {
         let permit = self.connections.clone().try_acquire_owned().ok()?;
         let peer = crate::network::peer_group(peer.to_canonical());
         let mut peers = self.peers.lock().unwrap();

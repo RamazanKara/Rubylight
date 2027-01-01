@@ -59,7 +59,7 @@ MOONLIGHT_CRATE_USERS = frozenset({'rust/host/Cargo.toml', 'tests/host/Cargo.tom
 # The host binary's package uses it, so nobody may reach it through that one's library either.
 HOST_PACKAGE = 'butterpollo'
 HOST_PACKAGE_DIR = 'rust/host'
-MOONLIGHT_FREE_SCOPE = ('rust/host/stream/', 'rust/host/web/', 'rust/host/webrtc/', 'rust/core/')
+MOONLIGHT_FREE_SCOPE = ('rust/host/native/', 'rust/host/stream/', 'rust/host/web/', 'rust/host/webrtc/', 'rust/core/')
 MOONLIGHT_WORD = re.compile(r'\b(?:nvhttp|rtsp_server|butterpollo_gamestream)\b')
 MOONLIGHT_FILE = re.compile(
     r'(?:\bpath\s*=|\binclude(?:_str|_bytes)?!\s*\()[^;\]]*?"[^"\n]*(?:\bgamestream/src/|\bnvhttp\b|\brtsp_server\b)')
@@ -988,7 +988,8 @@ def _cargo_dependencies(manifest):
 def find_moonlight_crate_uses(root, sources):
     """Violations of the rule that nothing shared depends on Moonlight's front end."""
     violations = []
-    closed = [(MOONLIGHT_CRATE, MOONLIGHT_CRATE_DIR), (HOST_PACKAGE, HOST_PACKAGE_DIR)]
+    closed = [(MOONLIGHT_CRATE, MOONLIGHT_CRATE_DIR), ('butterpollo-native', 'rust/host/native'),
+              (HOST_PACKAGE, HOST_PACKAGE_DIR)]
     for dirpath, dirnames, filenames in os.walk(root):
         # A tool's crate may live in a folder called `build`.
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_WALK_DIRS - {'build'})
@@ -1003,12 +1004,12 @@ def find_moonlight_crate_uses(root, sources):
                 by_path = 'path' in spec and (path.parent / spec['path']).resolve() == (root / folder).resolve()
                 if not by_path and crate not in (name, spec.get('package')):
                     continue
-                if crate == MOONLIGHT_CRATE and rel in MOONLIGHT_CRATE_USERS:
+                if crate != HOST_PACKAGE and rel in MOONLIGHT_CRATE_USERS:
                     continue
                 line = next((n for n, row in enumerate(text.splitlines(), 1) if name in row), 1)
                 violations.append((
                     rel, line, 'moonlight-crate',
-                    f'only the host binary and the test crates may depend on {MOONLIGHT_CRATE}, and nothing on {HOST_PACKAGE}',
+                    f'only the host binary and the test crates may depend on {crate}, and nothing on {HOST_PACKAGE}',
                 ))
     for rel in sources:
         if not (rel.startswith(MOONLIGHT_FREE_SCOPE) and rel.endswith('.rs')):

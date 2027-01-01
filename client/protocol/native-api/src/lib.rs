@@ -51,6 +51,8 @@ pub const SERVERINFO_FIELD: &str = "NativeApiVersion";
 
 /// Feature strings in `Capabilities::features`. Clients ignore unknown ones.
 pub mod feature {
+    /// Native Play over QUIC on the host’s HTTPS port number (UDP).
+    pub const NATIVE_CONNECTION: &str = "connection.native.v1";
     pub const LIBRARY: &str = "library";
     /// [`crate::library::Game::update`] is filled in where a store's files say it, and
     /// `POST /library/update` asks the store to update a game without starting a stream.

@@ -251,6 +251,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
 /// setting also read at startup for part of what it does stays here.
 const RESTART_KEYS: &[&str] = &[
     // The listeners: their ports and the address they bind to.
+    "native_connection",
     "port",
     "address_family",
     "bind_address",

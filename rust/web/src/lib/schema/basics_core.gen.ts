@@ -269,6 +269,17 @@ export const settings: Setting[] = [
     visibleWhen: (values) => on(values, 'usb_forwarding', false),
   },
   {
+    key: 'native_connection',
+    label: "Nightjar's own connection",
+    description: 'Let Nightjar receive changes while the PC page is open. Leave this off if your network blocks the additional UDP port.',
+    category: 'network',
+    group: 'Ports and addresses',
+    control: { kind: 'toggle' },
+    default: false,
+    restart: true,
+    pending: true,
+  },
+  {
     key: 'port',
     label: 'Base port',
     description: "Starting network port used by Moonlight and Rubylight services. Change only if another program conflicts; moves this console's port too.",

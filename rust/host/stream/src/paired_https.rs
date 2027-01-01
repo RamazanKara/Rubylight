@@ -17,7 +17,44 @@ use rubylight_protocol::session_cipher::{PAKE_FINISH_PATH, PAKE_START_PATH};
 /// The HTTPS port of `h`: the routes here and `more`, those of the native API and of each protocol
 /// that streams.
 pub fn router(h: Shared, more: Router<Shared>) -> Router {
-    let routes = Router::new()
+    served(h, registered(|_| {}).merge(more))
+}
+
+/// Visit each concrete path as it is installed. The native parity test walks both
+/// routers this way, including routes added after the test was written.
+pub struct Routes<F> {
+    router: Router<Shared>,
+    visit: F,
+}
+
+impl<F: FnMut(&str)> Routes<F> {
+    pub fn new(visit: F) -> Self {
+        Self {
+            router: Router::new(),
+            visit,
+        }
+    }
+
+    pub fn route(mut self, path: &str, methods: axum::routing::MethodRouter<Shared>) -> Self {
+        (self.visit)(path);
+        self.router = self.router.route(path, methods);
+        self
+    }
+
+    pub fn finish(self) -> Router<Shared> {
+        self.router
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub fn registered_paths() -> Vec<String> {
+    let mut paths = Vec::new();
+    let _ = registered(|p| paths.push(p.to_owned()));
+    paths
+}
+
+fn registered(visit: impl FnMut(&str)) -> Router<Shared> {
+    Routes::new(visit)
         .route("/api/hardware-metrics", get(status::hardware_metrics))
         .route("/api/network-path", get(status::network_path))
         .route(crate::internet_play::ROUTE, get(status::internet_play))
@@ -46,8 +83,7 @@ pub fn router(h: Shared, more: Router<Shared>) -> Router {
         )
         .route(PAKE_START_PATH, post(pake::pake_start))
         .route(PAKE_FINISH_PATH, post(pake::pake_finish))
-        .merge(more);
-    served(h, routes)
+        .finish()
 }
 
 /// `routes` as either port serves them: each request marked with the screen it comes from, and its

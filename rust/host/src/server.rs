@@ -760,6 +760,23 @@ async fn run_logged(
         Arc::new(WebRtcRuntime::install(&h, Some(media.clone())));
     let mut tasks = tokio::task::JoinSet::new();
     let gamestream = GamestreamState::new(h.clone());
+    let _native = butterpollo_native::configured_port(&h, ports.http).and_then(|port| {
+        let start = || {
+            let socket = network::udp((bind, port).into())?;
+            let routes = native_api::router().merge(nvhttp::serverinfo_route(gamestream.clone()));
+            butterpollo_native::listen(
+                h.clone(),
+                socket,
+                Arc::new(()),
+                paired_https::router(h.clone(), routes),
+            )
+        };
+        start()
+            .inspect_err(|error| {
+                tracing::warn!(%error, port, "Nightjar will use HTTPS on this PC");
+            })
+            .ok()
+    });
     for (port, https, web) in [
         (ports.http, false, false),
         (ports.https, true, false),

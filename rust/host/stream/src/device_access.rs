@@ -26,6 +26,16 @@ pub fn switched_off(h: &Shared, der: &[u8]) -> bool {
             .is_some_and(|known| !known.enabled)
 }
 pub fn authenticated(h: &Shared, connection: &Connection, permission: u32) -> Result<Client> {
+    check(h, connection, permission, true)
+}
+
+/// Reading status on behalf of a subscription is not an incoming device request.
+/// Check the same grant without extending the grace period after a wake.
+pub fn status_client(h: &Shared, connection: &Connection) -> Result<Client> {
+    check(h, connection, 0, false)
+}
+
+fn check(h: &Shared, connection: &Connection, permission: u32, activity: bool) -> Result<Client> {
     if !connection.tls {
         bail!("TLS client authentication required");
     }
@@ -54,7 +64,9 @@ pub fn authenticated(h: &Shared, connection: &Connection, permission: u32) -> Re
         };
         bail!("Turn on {permission} for this device in the Rubylight console, under Devices.");
     }
-    crate::wake::note_client_request(h);
+    if activity {
+        crate::wake::note_client_request(h);
+    }
     Ok(as_requested(c.clone(), connection))
 }
 /// The paired device as this request's sender: its second screen when the request says so

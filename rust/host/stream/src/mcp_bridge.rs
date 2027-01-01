@@ -5976,38 +5976,14 @@ mod tests {
         let dispatcher = HostMcpDispatcher::new(
             AgentGuardConfig {
                 enabled: true,
-                prefer_spectator_virtual_display: true,
+                // Only Windows can acquire the inert lease through the dispatcher.
+                prefer_spectator_virtual_display: cfg!(windows),
+                require_session_approval: true,
                 ..Default::default()
             },
             Arc::clone(&backend_arc) as Arc<dyn HostMcpBackend>,
             false,
         );
-        // Populate the dispatcher's cached spectator_lease via SelectSpectatorDisplay
-        // (reuses the verified lease on Windows) so we verify the dispatcher does not
-        // force spectator_isolated = true or stale output IDs from its cache after recovery.
-        let select_resp = dispatcher.handle_request(
-            McpIpcRequest {
-                id: 0,
-                version: IPC_PROTOCOL_VERSION,
-                profile: McpProfile::ComputerUse,
-                op: McpOp::AgentControl {
-                    action: AgentControlAction::SelectSpectatorDisplay,
-                    reason: None,
-                    limit: None,
-                },
-            },
-            99,
-        );
-        #[cfg(windows)]
-        {
-            assert!(select_resp.ok);
-            assert_eq!(
-                dispatcher.active_spectator_display_id().as_deref(),
-                Some(r"\\.\DISPLAY9")
-            );
-        }
-        #[cfg(not(windows))]
-        let _ = select_resp;
         let status_geom = |id| match dispatcher
             .handle_request(
                 McpIpcRequest {
@@ -6016,7 +5992,7 @@ mod tests {
                     profile: McpProfile::ComputerUse,
                     op: McpOp::SessionStatus,
                 },
-                100 + id,
+                100 + id * 10,
             )
             .result
             .unwrap()
@@ -6024,6 +6000,32 @@ mod tests {
             rubylight_native_api::mcp_ipc::McpResult::SessionStatus(s) => s.geometry,
             other => panic!("unexpected result: {other:?}"),
         };
+        let redacted = status_geom(0);
+        assert!(!redacted.spectator_isolated);
+        assert!(redacted.display_id.is_none());
+        assert_eq!(redacted.stream_width, 0);
+        let ask = dispatcher.handle_request(
+            McpIpcRequest {
+                id: 8,
+                version: IPC_PROTOCOL_VERSION,
+                profile: McpProfile::ComputerUse,
+                op: McpOp::AgentControl {
+                    action: AgentControlAction::RequestControl,
+                    reason: None,
+                    limit: None,
+                },
+            },
+            101,
+        );
+        assert!(ask.ok, "{ask:?}");
+        assert_eq!(dispatcher.approve_local(102).unwrap(), AgentState::Active);
+        // Approval itself populates the cache. A subsequent recovery must
+        // never serve the old identity or claim that a lost lease is isolated.
+        #[cfg(windows)]
+        assert_eq!(
+            dispatcher.active_spectator_display_id().as_deref(),
+            Some(r"\\.\DISPLAY9")
+        );
         assert!(status_geom(1).spectator_isolated);
 
         // Failed reapply error -> isolated_verified cleared to false and generation bumped.

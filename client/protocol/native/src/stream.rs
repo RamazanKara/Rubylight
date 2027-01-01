@@ -48,6 +48,10 @@ impl Connection {
     pub fn close(&self, code: u32) {
         self.0.close(code.into(), b"");
     }
+    /// A failed stream may leave the connection available for OPERATION.
+    pub fn close_reason(&self) -> Option<quinn::ConnectionError> {
+        self.0.close_reason()
+    }
     pub async fn closed(&self) -> quinn::ConnectionError {
         self.0.closed().await
     }
@@ -471,6 +475,7 @@ mod tests {
         .unwrap()
         .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert!(peer.close_reason().is_none());
         let mut record = peer.open(stream::STATE).await.unwrap();
         let mut head = [0; 4];
         head[2..].copy_from_slice(&(record::MAX_STATE as u16).to_le_bytes());

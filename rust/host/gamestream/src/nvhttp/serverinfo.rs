@@ -384,10 +384,9 @@ pub fn serverinfo_response(
         ("ControllerPreparation", "1".into()),
         (
             "VirtualDisplayHDRCapable",
-            // macOS has no HDR on virtual displays.
-            (!cfg!(target_os = "macos")
-                && config.virtual_display_mode(windows_11) != "disabled"
-                && butterpollo_stream::extensions::supports_hdr(codecs))
+            (config.virtual_display_mode(windows_11) != "disabled"
+                && butterpollo_stream::extensions::supports_hdr(codecs)
+                && virtual_display_has_hdr())
             .to_string(),
         ),
         // The web console ships the Devices page and global pending banner, so Nightjar may use
@@ -473,6 +472,14 @@ pub fn serverinfo_response(
         response.headers_mut().insert("keep-alive", keep);
     }
     response
+}
+
+/// Whether virtual displays here have HDR. On a Mac that depends on the chip and on macOS.
+fn virtual_display_has_hdr() -> bool {
+    #[cfg(target_os = "macos")]
+    return butterpollo_win_display::display::virtual_display_hdr();
+    #[cfg(not(target_os = "macos"))]
+    true
 }
 
 #[cfg(test)]
@@ -611,10 +618,10 @@ pub(crate) mod tests {
                 body.contains("<HostPlatform>macos</HostPlatform>"),
                 "{body}"
             );
-            assert!(
-                body.contains("<VirtualDisplayHDRCapable>false</VirtualDisplayHDRCapable>"),
-                "{body}"
-            );
+            // Depends on the chip and on macOS.
+            let hdr = butterpollo_win_display::display::virtual_display_hdr();
+            let hdr = format!("<VirtualDisplayHDRCapable>{hdr}</VirtualDisplayHDRCapable>");
+            assert!(body.contains(&hdr), "{body}");
             for field in [
                 rubylight_protocol::audio_ext::CODECS_SERVERINFO_FIELD,
                 rubylight_protocol::gamepad_override::GAMEPAD_OVERRIDE_SERVERINFO_FIELD,

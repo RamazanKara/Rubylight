@@ -18,6 +18,15 @@ use sha2::{Digest, Sha256};
 /// work-attached, the grant returns to its original lifetime.
 const VIEWER_JOIN_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long an unused code opens Work, whatever the visit's length: one left in
+/// a clipboard or a note must not open the PC days later.
+const CODE_LIFETIME: Duration = Duration::from_secs(3600);
+
+/// Time for a browser that this PC's user let take control to sign in with what
+/// it got for its code. Counts from that approval, however long it took. Until
+/// then the browser keeps others from control without being shown anywhere.
+const CONTROLLER_AUTH_TIMEOUT: Duration = Duration::from_secs(60);
+
 pub enum BrowserCommand {
     Exchange {
         code: String,
@@ -37,10 +46,17 @@ pub enum BrowserCommand {
     },
     Check(u64),
     Close(u64),
-    /// Test hook: move every incomplete viewer join to its deadline so
-    /// timeout cleanup is exercised deterministically without waiting.
+    /// Test hook: move every incomplete viewer join, and every controller that
+    /// has not signed in, to its deadline so timeout cleanup is exercised
+    /// deterministically without waiting.
     #[cfg(any(test, feature = "test-support"))]
     TestExpireViewerJoins,
+    /// Test hook: move every unused code to the end of its hour, by the clock
+    /// on the wall alone if the PC `slept` through it.
+    #[cfg(any(test, feature = "test-support"))]
+    TestLapseCodes {
+        slept: bool,
+    },
 }
 #[derive(Clone)]
 pub(super) struct Grant {
@@ -68,9 +84,13 @@ pub(super) struct Grant {
     socket: Option<[u8; 32]>,
     expires: u64,
     deadline: Instant,
-    /// Monotonic deadline for an exchanged viewer grant to complete its first
-    /// `work-attach`. Set once at exchange; never extended. Cleared only by
-    /// consuming the grant.
+    /// Wall-clock end of an unused code beside its `join_deadline`, which may
+    /// stand still while the PC sleeps. `None` once the code is used.
+    code_expires: Option<u64>,
+    /// Monotonic deadline of the next step: for an unused code its exchange,
+    /// then for a viewer its first `work-attach` and for a controller its
+    /// authentication. Set once at each; never extended. A controller that
+    /// signed in has none.
     join_deadline: Option<Instant>,
     used: Option<u64>,
     last_active: Arc<Mutex<Instant>>,
@@ -96,6 +116,21 @@ fn path(p: AccessPath) -> &'static str {
 fn viewer_join_deadline(exchanged_at: Instant, grant_deadline: Instant) -> Instant {
     (exchanged_at + VIEWER_JOIN_TIMEOUT).min(grant_deadline)
 }
+fn code_deadline(issued_at: Instant, grant_deadline: Instant) -> Instant {
+    (issued_at + CODE_LIFETIME).min(grant_deadline)
+}
+fn code_expires(issued_ms: u64, grant_expires: u64) -> u64 {
+    issued_ms
+        .saturating_add(CODE_LIFETIME.as_millis() as u64)
+        .min(grant_expires)
+}
+fn controller_auth_deadline(approved_at: Instant, grant_deadline: Instant) -> Instant {
+    (approved_at + CONTROLLER_AUTH_TIMEOUT).min(grant_deadline)
+}
+/// The end by the clock on the wall: of an unused code its own, then the visit's.
+fn wall_end(expires: u64, code_expires: Option<u64>) -> u64 {
+    code_expires.map_or(expires, |code| code.min(expires))
+}
 fn join_open(join_deadline: Option<Instant>, attached: bool, at: Instant) -> bool {
     attached || join_deadline.is_none_or(|deadline| at < deadline)
 }
@@ -112,7 +147,7 @@ fn grant_live(
 }
 fn active(g: &Grant) -> bool {
     grant_live(
-        g.expires,
+        wall_end(g.expires, g.code_expires),
         g.deadline,
         g.join_deadline,
         g.attached,
@@ -444,8 +479,11 @@ impl Book {
                 let grant_current =
                     Arc::new(live.watch_controller_grant(&m, &access).ok_or(Stale)?);
                 let code = token();
-                let expires = now() + u64::from(seconds) * 1000;
+                let issued_ms = now();
+                let expires = issued_ms.saturating_add(u64::from(seconds) * 1000);
                 let visit = self.number();
+                let issued_at = Instant::now();
+                let deadline = issued_at + Duration::from_secs(seconds.into());
                 self.grants.push(Grant {
                     issuer: m.clone(),
                     origin: m.clone(),
@@ -459,8 +497,9 @@ impl Book {
                     code: digest(&code),
                     socket: None,
                     expires,
-                    deadline: Instant::now() + Duration::from_secs(seconds.into()),
-                    join_deadline: None,
+                    deadline,
+                    code_expires: Some(code_expires(issued_ms, expires)),
+                    join_deadline: Some(code_deadline(issued_at, deadline)),
                     used: None,
                     last_active: Arc::new(Mutex::new(Instant::now())),
                     name: String::new(),
@@ -476,13 +515,15 @@ impl Book {
                 })
             }
             wire::BrowserOperation::Revoke { token } => {
-                let index = self
-                    .grants
-                    .iter()
-                    .position(|g| g.origin == m && matches(&token, &g.code))
-                    .ok_or(Stale)?;
-                self.grants[index].expires = 0;
-                self.expire_grants_live(h, live);
+                // A lapsed code or a visit that is over already is what the
+                // caller asked for. Somebody else's stays refused.
+                if let Some(g) = self.grants.iter_mut().find(|g| matches(&token, &g.code)) {
+                    if g.origin != m {
+                        return Err(Stale);
+                    }
+                    g.expires = 0;
+                    self.expire_grants_live(h, live);
+                }
                 None
             }
         };
@@ -540,6 +581,19 @@ impl Book {
                 })
             });
         paired.chain(browsers).collect()
+    }
+    /// Somebody locked this PC, which takes control away. A browser that was let
+    /// take it but has not signed in yet is among them.
+    pub(super) fn drop_unauthenticated_controllers(&mut self, h: &Shared) {
+        let waiting: Vec<u64> = self
+            .grants
+            .iter()
+            .filter(|g| g.control && !g.connected)
+            .map(|g| g.visit)
+            .collect();
+        for visit in waiting {
+            self.remove_browser(h, visit);
+        }
     }
     pub(super) fn remove_browser(&mut self, h: &Shared, visit: u64) -> bool {
         let Some(index) = self.grants.iter().position(|g| g.visit == visit) else {
@@ -826,14 +880,6 @@ impl<D: ChildDesktop> Engine<D> {
                 let expires;
                 let grant_generation;
                 let grant_name;
-                let join_deadline = if want {
-                    None
-                } else {
-                    Some(viewer_join_deadline(
-                        exchanged_at,
-                        book.grants[index].deadline,
-                    ))
-                };
                 {
                     let g = &mut book.grants[index];
                     g.issuer = issuer;
@@ -841,7 +887,13 @@ impl<D: ChildDesktop> Engine<D> {
                     g.generation = generation;
                     g.socket = Some(digest(&secret));
                     g.control = want;
-                    g.join_deadline = join_deadline;
+                    // For a controller this pass began with the approval.
+                    g.join_deadline = Some(if want {
+                        controller_auth_deadline(exchanged_at, g.deadline)
+                    } else {
+                        viewer_join_deadline(exchanged_at, g.deadline)
+                    });
+                    g.code_expires = None;
                     g.used = Some(now());
                     g.name = name.trim().to_owned();
                     expires = g.expires;
@@ -897,7 +949,7 @@ impl<D: ChildDesktop> Engine<D> {
                             && issuer_authorized(h, g)
                     })
                     .ok_or(Denied)?;
-                let snapshot = book.grants[index].clone();
+                let mut snapshot = book.grants[index].clone();
                 let mut admitted_holder = None;
                 if want {
                     if book.any_control_grant(Some(snapshot.visit)) {
@@ -907,6 +959,11 @@ impl<D: ChildDesktop> Engine<D> {
                         return Err(Denied);
                     }
                     let access = issuer_access(h, &snapshot).ok_or(Denied)?;
+                    // It came in time. From here on it gets control or is
+                    // closed, also after a question that the PC's user takes
+                    // all the time for.
+                    book.grants[index].join_deadline = None;
+                    snapshot.join_deadline = None;
                     let current_owner = live.workstation().is_some_and(|ws| {
                         ws.generation() == snapshot.generation
                             && snapshot.issuer.role == Role::Control
@@ -1418,10 +1475,21 @@ impl<D: ChildDesktop> Engine<D> {
             }
             Close(_) => unreachable!(),
             #[cfg(any(test, feature = "test-support"))]
+            TestLapseCodes { slept } => {
+                for g in book.grants.iter_mut().filter(|g| g.used.is_none()) {
+                    if slept {
+                        g.code_expires = Some(now());
+                    } else {
+                        g.join_deadline = Some(Instant::now());
+                    }
+                }
+                Ok(Value::Null)
+            }
+            #[cfg(any(test, feature = "test-support"))]
             TestExpireViewerJoins => {
                 let at = Instant::now();
                 for g in &mut book.grants {
-                    if !g.control && g.used.is_some() && !g.attached && g.join_deadline.is_some() {
+                    if g.used.is_some() && !g.attached && g.join_deadline.is_some() {
                         g.join_deadline = Some(at);
                     }
                 }
@@ -1452,6 +1520,88 @@ mod tests {
         assert_eq!(viewer_join_deadline(base, short_deadline), short_deadline);
         let exact = base + VIEWER_JOIN_TIMEOUT;
         assert_eq!(viewer_join_deadline(base, exact), exact);
+    }
+
+    #[test]
+    fn an_unused_code_lapses_after_an_hour_while_a_redeemed_visit_keeps_its_end() {
+        let issued = Instant::now();
+        let hour = Duration::from_secs(3600);
+        let week = issued + Duration::from_secs(u64::from(wire::MAX_BROWSER_SECONDS));
+        let live =
+            |join_deadline, attached, at| grant_live(2, week, join_deadline, attached, 1, at, true);
+        let code = Some(code_deadline(issued, week));
+        assert!(live(code, false, issued + hour - Duration::from_millis(1)));
+        assert!(!live(code, false, issued + hour));
+        // Redeemed in time: a viewer once attached, a controller at once.
+        let exchanged = issued + hour - Duration::from_secs(1);
+        let viewer = Some(viewer_join_deadline(exchanged, week));
+        for (join, attached) in [(viewer, true), (None, false)] {
+            assert!(live(join, attached, week - Duration::from_millis(1)));
+            assert!(!live(join, attached, week));
+        }
+        // A short visit's code never outlives the visit.
+        let short = issued + Duration::from_secs(u64::from(wire::MIN_BROWSER_SECONDS));
+        assert_eq!(code_deadline(issued, short), short);
+        assert_eq!(code_expires(1_000, 61_000), 61_000);
+    }
+
+    #[test]
+    fn an_unused_code_lapses_by_whichever_clock_says_so_first() {
+        let (hour, minute) = (3_600_000, 60_000);
+        let issued = Instant::now();
+        let wall = 50 * hour;
+        let week = issued + Duration::from_secs(u64::from(wire::MAX_BROWSER_SECONDS));
+        let expires = wall + 7 * 24 * hour;
+        let code = Some(code_expires(wall, expires));
+        let live = |code: Option<u64>, join, attached, wall_ms, later_ms| {
+            let at = issued + Duration::from_millis(later_ms);
+            grant_live(
+                wall_end(expires, code),
+                week,
+                join,
+                attached,
+                wall_ms,
+                at,
+                true,
+            )
+        };
+        let unused = |wall_ms, later_ms| {
+            live(
+                code,
+                Some(code_deadline(issued, week)),
+                false,
+                wall_ms,
+                later_ms,
+            )
+        };
+        assert!(unused(wall + hour - 1, hour - 1));
+        // The PC slept, or its clock was put forward: the monotonic one stood still.
+        assert!(!unused(wall + hour, minute));
+        assert!(!unused(wall + 30 * hour, minute));
+        // Its clock was put back: the monotonic one still counts.
+        assert!(unused(wall - 20 * hour, hour - 1));
+        assert!(!unused(wall - 20 * hour, hour));
+        // A visit the code opened in time goes on through all of that, up to its own end.
+        for (join, attached) in [(Some(issued), true), (None, false)] {
+            assert!(live(None, join, attached, wall + 30 * hour, minute));
+            assert!(live(None, join, attached, wall - 20 * hour, 2 * hour));
+            assert!(!live(None, join, attached, expires, minute));
+        }
+    }
+
+    #[test]
+    fn an_approved_controller_has_a_minute_to_sign_in() {
+        let approved = Instant::now();
+        let week = approved + Duration::from_secs(u64::from(wire::MAX_BROWSER_SECONDS));
+        let minute = approved + Duration::from_secs(60);
+        let sign_in = Some(controller_auth_deadline(approved, week));
+        let live = |join, at| grant_live(2, week, join, false, 1, at, true);
+        assert!(live(sign_in, minute - Duration::from_millis(1)));
+        assert!(!live(sign_in, minute));
+        // Once signed in only the visit's end is left.
+        assert!(live(None, week - Duration::from_millis(1)) && !live(None, week));
+        let soon = approved + Duration::from_secs(5);
+        assert_eq!(controller_auth_deadline(approved, soon), soon);
     }
 
     #[test]
@@ -1525,7 +1675,7 @@ mod tests {
             true
         ));
         assert!(!live(deadline, true, None, expires, wall, true));
-        // Controller and unexchanged grants keep their original lifetime.
+        // A controller that signed in keeps the original lifetime.
         assert!(live(
             join + Duration::from_secs(20),
             false,

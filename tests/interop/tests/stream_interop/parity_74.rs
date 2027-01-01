@@ -390,7 +390,8 @@ async fn spake2_pairing_over_real_host_https_succeeds_and_rejects_wrong_pin() ->
         info.capabilities
             .has(nightjar_core::http::Feature::PakePairing)
     );
-    assert!(info.capabilities.has(nightjar_core::http::Feature::Gf16Fec));
+    // A host offers the ordinary code only.
+    assert!(!info.capabilities.has(nightjar_core::http::Feature::Gf16Fec));
     assert!(
         info.capabilities
             .has(nightjar_core::http::Feature::HiResPcm)

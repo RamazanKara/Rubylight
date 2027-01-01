@@ -64,7 +64,7 @@ impl SizeChange {
 
     /// Pixels per point the display gets at `size`.
     fn density(&self, (width, height): Size) -> u32 {
-        let dense = self.reservation.view().is_some_and(|view| view.dense);
+        let dense = self.reservation.view().is_some_and(|view| view.look.dense);
         density((width, height, 0), dense)
     }
 }

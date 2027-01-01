@@ -322,6 +322,8 @@ pub fn activate(
         dense: false,
         #[cfg(target_os = "macos")]
         relaunch_client: None,
+        #[cfg(target_os = "macos")]
+        device: None,
         skip_hotplug_settle: false,
         #[cfg(windows)]
         swap_chain: crate::win_bridge::swap_chain_options(&device_config),

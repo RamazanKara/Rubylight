@@ -486,6 +486,14 @@ pub fn wake_console(reason: &str) -> Result<()> {
     tracing::info!(reason, "waking the display");
     crate::input::nudge()
 }
+/// Whether the PC's screens are off. Only Windows' co-op streams ask.
+pub fn screens_off() -> bool {
+    false
+}
+/// How often they went off.
+pub fn screens_went_off() -> u64 {
+    0
+}
 pub fn wake_console_if_idle(reason: &str) -> bool {
     match idle_seconds() {
         Ok(seconds) if should_wake(seconds) => match wake_console(reason) {

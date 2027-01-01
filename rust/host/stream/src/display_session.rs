@@ -23,6 +23,8 @@ mod lifecycle;
 mod mac_release;
 mod mode_report;
 mod monitor_override;
+#[cfg(any(test, target_os = "macos"))]
+mod pause;
 mod policy;
 mod remembered;
 mod restore;
@@ -88,6 +90,8 @@ pub struct Prepared {
     // Restore topology while the selected monitor still exists, then remove it.
     _arrangement: Option<display_arrangement::Lease>,
     _activation: Option<display_arrangement::Activation>,
+    #[cfg(target_os = "macos")]
+    pause: pause::Pause,
     _profile: Option<hdr_profile::Lease>,
     _retained: Option<Arc<Retained>>,
     _vulkan: Option<vulkan::Lease>,
@@ -170,6 +174,8 @@ impl Prepared {
             framegen,
             _arrangement: None,
             _activation: None,
+            #[cfg(target_os = "macos")]
+            pause: Default::default(),
             _profile: None,
             _retained: None,
             _vulkan: None,

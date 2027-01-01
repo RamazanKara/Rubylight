@@ -32,7 +32,8 @@ pub fn supported(verb: &str, target: &str) -> bool {
     match (verb, components.as_slice()) {
         ("GET", ["appasset"] | ["api", "native", "v1", "files", "content"])
         | ("POST", ["api", "native", "v1", "files"] | ["api", "v1", "clipboard", "blob"])
-        | ("GET" | "POST", ["actions", "clipboard"]) => true,
+        | ("POST", ["actions", "clipboard"]) => true,
+        ("GET", ["actions", "clipboard"]) => crate::routes::lookup(verb, target).is_none(),
         ("GET" | "PUT", ["api", "native", "v1", "folders", key, "content"])
         | ("GET", ["api", "native", "v1", "dvr", "clips", key, "content"])
         | ("GET", ["api", "native", "v1", "hub", "covers", key])
@@ -165,7 +166,7 @@ impl File {
     pub async fn request(&mut self) -> io::Result<RouteRequest> {
         let mut raw = [0; stream::REQUEST_HEAD_BYTES];
         self.inner.read(&mut raw).await?;
-        let head = RequestHead::decode(&raw)
+        let head = RequestHead::decode_file(&raw)
             .filter(|h| h.flags == 0 && h.method == method::ROUTE && h.operation == 0)
             .ok_or_else(invalid)?;
         let json = self.inner.bytes(head.json as usize).await?;

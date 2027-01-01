@@ -365,15 +365,7 @@ fn copy(
                 n
             }
             Event::End(result) => {
-                result.map_err(|e| {
-                    if last.elapsed() + Duration::from_millis(100) >= STALL {
-                        return stalled();
-                    }
-                    io::Error::new(
-                        e.kind(),
-                        "The file transfer ended before the PC confirmed completion.",
-                    )
-                })?;
+                result.map_err(transfer_error)?;
                 if streaming && total.is_none() {
                     (call.progress)(done, None);
                 }
@@ -385,5 +377,60 @@ fn copy(
         if throttle.as_mut().is_some_and(|t| t.due(done, last)) {
             (call.progress)(done, total);
         }
+    }
+}
+
+fn transfer_error(error: io::Error) -> io::Error {
+    use rubylight_native::{
+        quinn::{ReadError, WriteError},
+        wire::stream::close,
+    };
+    let code = error.get_ref().and_then(|inner| {
+        match (
+            inner.downcast_ref::<ReadError>(),
+            inner.downcast_ref::<WriteError>(),
+        ) {
+            (Some(ReadError::Reset(code)), _) | (_, Some(WriteError::Stopped(code))) => {
+                u32::try_from(code.into_inner()).ok()
+            }
+            _ => None,
+        }
+    });
+    match code {
+        Some(close::TIME) => stalled(),
+        Some(close::REVOKED | close::NOT_ALLOWED) => io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "The PC no longer allows this transfer.",
+        ),
+        Some(close::LIMIT) => io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "The PC has reached its transfer limit.",
+        ),
+        _ => io::Error::new(
+            error.kind(),
+            "The file transfer ended before the PC confirmed completion.",
+        ),
+    }
+}
+
+#[test]
+fn reset_codes_take_precedence_over_elapsed_time() {
+    use rubylight_native::{
+        quinn::{ReadError, WriteError},
+        wire::stream::close,
+    };
+    for (code, kind) in [
+        (close::TIME, io::ErrorKind::TimedOut),
+        (close::LIMIT, io::ErrorKind::WouldBlock),
+        (close::REVOKED, io::ErrorKind::PermissionDenied),
+    ] {
+        assert_eq!(
+            transfer_error(ReadError::Reset(code.into()).into()).kind(),
+            kind
+        );
+        assert_eq!(
+            transfer_error(WriteError::Stopped(code.into()).into()).kind(),
+            kind
+        );
     }
 }

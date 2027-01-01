@@ -32,6 +32,13 @@ pub const MAX_JSON: u32 = 8 << 10;
 pub const MAX_BYTES: u64 = 32 << 20;
 pub const MAX_VERB: usize = 16;
 pub const MAX_TARGET: usize = 2 << 10;
+/// A percent-encoded folder path may fill the entire HTTP URI. Keep
+/// ordinary requests and all answers at their existing smaller limits.
+pub const MAX_FILE_TARGET: usize = u16::MAX as usize - 1;
+pub const MAX_FILE_JSON: u32 = (MAX_FILE_TARGET as u32) + MAX_JSON;
+const fn request_limit(file: bool) -> u32 {
+    if file { MAX_FILE_JSON } else { MAX_JSON }
+}
 /// A content type or a header's value.
 pub const MAX_VALUE: usize = 1 << 10;
 
@@ -45,7 +52,8 @@ pub const FILE_HEADERS: [&str; 4] = [
     "x-file-transfer-error",
 ];
 /// The answer's.
-pub const HEADERS: [&str; 6] = [
+pub const HEADERS: [&str; 7] = [
+    "accept-ranges",
     "etag",
     "cache-control",
     "content-disposition",
@@ -80,8 +88,8 @@ fn value_ok(value: &str) -> bool {
     value.len() <= MAX_VALUE && value.bytes().all(|b| matches!(b, b' '..=b'~'))
 }
 
-fn target_ok(target: &str) -> bool {
-    target.len() <= MAX_TARGET
+fn target_ok(target: &str, file: bool) -> bool {
+    target.len() <= (if file { MAX_FILE_TARGET } else { MAX_TARGET })
         && target.starts_with('/')
         && !target.starts_with("//")
         && target
@@ -113,7 +121,14 @@ fn object<'a>(
 
 /// [`object`] with nothing around it.
 fn whole<'a>(json: &'a [u8], take: impl FnMut(&str, &mut Parser<'a>) -> Option<()>) -> Option<()> {
-    if json.len() > MAX_JSON as usize {
+    whole_with_limit(json, MAX_JSON, take)
+}
+fn whole_with_limit<'a>(
+    json: &'a [u8],
+    limit: u32,
+    take: impl FnMut(&str, &mut Parser<'a>) -> Option<()>,
+) -> Option<()> {
+    if json.len() > limit as usize {
         return None;
     }
     let mut json = Parser::new(str::from_utf8(json).ok()?);
@@ -227,7 +242,7 @@ impl RouteRequest {
         }
         ((1..=MAX_VERB).contains(&self.verb.len())
             && self.verb.bytes().all(|b| b.is_ascii_uppercase())
-            && target_ok(&self.target)
+            && target_ok(&self.target, file)
             && self.kind.as_deref().is_none_or(value_ok)
             && (file || self.bytes <= MAX_BYTES)
             && headers_ok(
@@ -258,14 +273,16 @@ impl RouteRequest {
             true => String::new(),
             false => format!(",{}", headers_json(&self.headers)),
         };
-        bounded(format!(
+        let json = format!(
             "{{\"verb\":\"{}\",\"target\":\"{}\",{}\"bytes\":{}{headers}}}",
             self.verb,
             json_escape(&self.target),
             kind_json(self.kind.as_ref()),
             self.bytes
-        ))
-        .ok_or(close::LIMIT)
+        );
+        (json.len() <= request_limit(file) as usize)
+            .then_some(json)
+            .ok_or(close::LIMIT)
     }
 
     /// Reads the request or gives the stream close code for the caller to send.
@@ -281,7 +298,7 @@ impl RouteRequest {
         let mut range = false;
         let (mut verb, mut target, mut kind, mut bytes) = (None, None, None, None);
         let mut headers = None;
-        whole(json, |key, json| match key {
+        whole_with_limit(json, request_limit(file), |key, json| match key {
             "verb" => once(&mut verb, json.parse_string()),
             "target" => once(&mut target, json.parse_string()),
             "type" => once(&mut kind, json.parse_string()),
@@ -389,6 +406,26 @@ impl RouteAnswer {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn file_handles_long_percent_encoded_names_without_expanding_requests() {
+        let mut req = RouteRequest {
+            verb: "GET".into(),
+            target: format!(
+                "/api/native/v1/folders/key/content?path={}",
+                "%E8%89%B2".repeat(230)
+            ),
+            ..Default::default()
+        };
+        assert!(req.encode().is_err());
+        for len in [req.target.len(), MAX_FILE_TARGET] {
+            req.target.push_str(&"x".repeat(len - req.target.len()));
+            let json = req.encode_file().unwrap();
+            assert!(RouteRequest::decode_file(json.as_bytes()).is_ok_and(|r| r == req));
+        }
+        req.target.push('x');
+        assert!(req.encode_file().is_err());
+    }
+
     use super::*;
     use alloc::borrow::ToOwned;
 

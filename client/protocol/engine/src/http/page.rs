@@ -92,7 +92,11 @@ impl<P> Client<P> {
     ) -> Option<Result<Response, Error>> {
         let path = request.target.split('?').next().unwrap_or_default();
         let clipboard = path == "actions/clipboard"
-            && (method == "GET"
+            && ((method == "GET"
+                && request
+                    .target
+                    .split_once('?')
+                    .is_none_or(|(_, query)| query.split('&').next() != Some("type=text")))
                 || body.is_some_and(|b| {
                     b.bytes.len() > rubylight_protocol::clipboard_sync::MAX_PAYLOAD_BYTES
                 }));

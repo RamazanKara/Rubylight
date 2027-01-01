@@ -891,7 +891,11 @@ impl Launcher {
             };
             let sizes = (size_text(done), size_text(total));
             let words = trf(template, &[&transfer.name, &sizes.0, &sizes.1]);
-            let stays = tr("Leaving this page cancels the transfer.");
+            let stays = if transfer.progress.waiting() {
+                tr("Waiting")
+            } else {
+                tr("Leaving this page cancels the transfer.")
+            };
             let bar = |ui: &mut Ui| progress_bar(ui, done, total);
             cancel = item_row(ui, &words, stays, *ON_SURFACE_VARIANT, bar, |ui| {
                 quiet_button(ui, "Cancel").clicked()
@@ -1065,7 +1069,12 @@ impl Launcher {
             let sizes = (size_text(done), size_text(total));
             let words = trf(en("Saving {}: {} of {}"), &[&dl.title, &sizes.0, &sizes.1]);
             let bar = |ui: &mut Ui| progress_bar(ui, done, total);
-            item_row(ui, &words, "", *ON_SURFACE_VARIANT, bar, |_| {});
+            let status = if dl.progress.waiting() {
+                tr("Waiting")
+            } else {
+                ""
+            };
+            item_row(ui, &words, status, *ON_SURFACE_VARIANT, bar, |_| {});
             ui.add_space(crate::theme::plugin_metrics::gap(space::S));
         }
         if let Some(error) = &open.action_error {

@@ -103,12 +103,35 @@ public final class DvrClipsActivity extends NightjarActivity {
     private TextView downloadStatusView;
     private LinearProgressIndicator downloadProgressBar;
     private MaterialButton downloadCancelButton;
+    private ComputerManagerService.ComputerManagerBinder manager;
+    private boolean foreground;
+
+    private void showHost() {
+        if (foreground && manager != null) {
+            ComputerManagerService.visibleHostPage(manager, getIntent().getStringExtra(EXTRA_PC_UUID));
+        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        foreground = true;
+        showHost();
+    }
+
+    @Override protected void onPause() {
+        foreground = false;
+        ComputerManagerService.visibleHostPage(null, null);
+        super.onPause();
+    }
+
     private final ServiceConnection service = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
             if (!(binder instanceof ComputerManagerService.ComputerManagerBinder)) return;
-            start((ComputerManagerService.ComputerManagerBinder) binder);
+            manager = (ComputerManagerService.ComputerManagerBinder) binder;
+            showHost();
+            start(manager);
         }
-        @Override public void onServiceDisconnected(ComponentName name) { }
+        @Override public void onServiceDisconnected(ComponentName name) { manager = null; }
     };
 
     /** Opens the saved DVR clips browser for {@code computer}. */
@@ -234,6 +257,10 @@ public final class DvrClipsActivity extends NightjarActivity {
                 downloadCancelButton.setEnabled(false);
                 downloadCancelButton.setText(R.string.dvr_clips_cancelling);
             }
+            return;
+        }
+        if (work.waitingForData) {
+            downloadStatusView.setText(R.string.files_queued);
             return;
         }
         long total = work.activeDownloadTotalBytes;
@@ -407,6 +434,8 @@ public final class DvrClipsActivity extends NightjarActivity {
         String activeDownloadClipId;
         String activeDownloadTitle;
         long activeDownloadDoneBytes;
+        private long advancedAt;
+        private boolean waitingForData;
         long activeDownloadTotalBytes;
         boolean activeDownloadCancelling;
         private volatile CancellationBox activeDownloadCancel;
@@ -641,6 +670,8 @@ public final class DvrClipsActivity extends NightjarActivity {
             activeDownloadTitle = clip.displayTitle();
             activeDownloadDoneBytes = 0L;
             activeDownloadTotalBytes = Math.max(0L, clip.sizeBytes);
+            advancedAt = android.os.SystemClock.elapsedRealtime();
+            waitingForData = false;
             activeDownloadCancelling = false;
             CancellationBox cancelBox = new CancellationBox(getApplication());
             activeDownloadCancel = cancelBox;
@@ -668,6 +699,9 @@ public final class DvrClipsActivity extends NightjarActivity {
                     client.downloadDvrClip(clip.id, temp.getAbsolutePath(), handle, (done, total) ->
                             main.post(() -> {
                                 if (cleared || seq != downloadSeq || activeDownloadTitle == null) return;
+                                long now = android.os.SystemClock.elapsedRealtime();
+                                if (activeDownloadDoneBytes != done) advancedAt = now;
+                                waitingForData = now - advancedAt >= 1000;
                                 activeDownloadDoneBytes = Math.max(0L, done);
                                 if (total > 0L) {
                                     activeDownloadTotalBytes = total;

@@ -105,7 +105,6 @@ pub static ROUTES: &[Route] = &[
     get("/api/native/v1/hub/snapshot", 8 << 20),
     change("PUT", "/api/native/v1/hub/profiles/{id}"),
     change("DELETE", "/api/native/v1/hub/profiles/{id}"),
-    get("/api/native/v1/hub/covers/{app_id}", 16 << 20),
     get("/api/native/v1/usb/setup", 1 << 20),
     change("POST", "/api/native/v1/usb/setup"),
     change("POST", "/api/native/v1/usb/attach"),

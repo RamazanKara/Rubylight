@@ -343,6 +343,7 @@ fn start_transfer(
         stop: Arc::new(TransferCancel::new()),
     };
     let progress = transfer.progress.clone();
+    progress.set(0, 0);
     let stop = transfer.stop.clone();
     open.transfer_error = None;
     open.done = None;

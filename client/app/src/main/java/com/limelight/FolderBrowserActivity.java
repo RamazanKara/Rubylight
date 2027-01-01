@@ -78,10 +78,31 @@ public final class FolderBrowserActivity extends NightjarActivity {
     private FolderWork work;
     private boolean bound;
     private ComputerManagerService.ComputerManagerBinder manager;
+    private boolean foreground;
+
+    private void showHost() {
+        if (foreground && manager != null) {
+            ComputerManagerService.visibleHostPage(manager, getIntent().getStringExtra(EXTRA_PC_UUID));
+        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        foreground = true;
+        showHost();
+    }
+
+    @Override protected void onPause() {
+        foreground = false;
+        ComputerManagerService.visibleHostPage(null, null);
+        super.onPause();
+    }
+
     private final ServiceConnection service = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
             if (!(binder instanceof ComputerManagerService.ComputerManagerBinder)) return;
             manager = (ComputerManagerService.ComputerManagerBinder) binder;
+            showHost();
             start(manager);
         }
         @Override public void onServiceDisconnected(ComponentName name) { manager = null; }
@@ -224,7 +245,7 @@ public final class FolderBrowserActivity extends NightjarActivity {
     private void showProgress(Transfer run) {
         if (transferText == null) return;
         long done = run.done, total = run.total;
-        transferText.setText(getString(run.upload ? R.string.folders_uploading : R.string.folders_downloading, run.name,
+        transferText.setText(run.waitingForData ? getString(R.string.files_queued) : getString(run.upload ? R.string.folders_uploading : R.string.folders_downloading, run.name,
                 Formatter.formatShortFileSize(this, done), Formatter.formatShortFileSize(this, Math.max(total, done))));
         transferBar.setIndeterminate(total <= 0);
         if (total > 0) transferBar.setProgressCompat((int) (Math.min(done, total) * 1000 / total), false);
@@ -347,6 +368,8 @@ public final class FolderBrowserActivity extends NightjarActivity {
         volatile String name;
         final TransferCancel cancel = new TransferCancel();
         volatile long done, total;
+        volatile boolean waitingForData;
+        private long advancedAt = android.os.SystemClock.elapsedRealtime();
         private long shownAt;
         /** What it does on the transfer thread, with the folder and file it was asked for; set before it is queued. */
         Runnable job;
@@ -694,10 +717,14 @@ public final class FolderBrowserActivity extends NightjarActivity {
         }
 
         private void progress(Transfer run, long done, long total) {
-            run.done = done;
-            run.total = total;
             long now = android.os.SystemClock.elapsedRealtime();
-            if (now - run.shownAt >= 200 || done == total) {
+            if (done != run.done) run.advancedAt = now;
+            boolean waiting = now - run.advancedAt >= 1000;
+            boolean changed = waiting != run.waitingForData;
+            run.waitingForData = waiting;
+            run.done = done;
+            if (total > 0) run.total = total;
+            if (changed || now - run.shownAt >= 200 || done == total) {
                 run.shownAt = now;
                 progressed.postValue(run);
             }

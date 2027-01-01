@@ -143,6 +143,7 @@ impl<P> Client<P> {
     pub(in crate::http) fn bulk_download(
         &self,
         request: &Request<'_>,
+        listed: u64,
         sink: &mut dyn Write,
         progress: &mut dyn FnMut(u64, u64),
         transfer: &Cancel,
@@ -150,21 +151,14 @@ impl<P> Client<P> {
         let Some(connection) = self.connection(request) else {
             return transport::download(request, &self.cancel, sink, progress, transfer);
         };
-        let response = connection.send(Call {
+        self.read_file(
+            connection,
             request,
-            cancel: &self.cancel,
-            method: "GET",
-            headers: &[],
+            sink,
+            &mut |n, t| progress(n, t.unwrap_or(listed)),
             transfer,
-            upload: None,
-            check: &mut |_, _| Ok(()),
-            chunk: Some(&mut |bytes| Ok(sink.write_all(bytes)?)),
-            progress: &mut |n, t| progress(n, t.unwrap_or_default()),
-        })?;
-        if (200..300).contains(&response.status) {
-            sink.flush()?;
-        }
-        Ok(response)
+            true,
+        )
     }
 
     pub(in crate::http) fn bulk_optional(
@@ -177,6 +171,18 @@ impl<P> Client<P> {
         let Some(connection) = self.connection(request) else {
             return transport::download_optional(request, &self.cancel, sink, progress, transfer);
         };
+        self.read_file(connection, request, sink, progress, transfer, false)
+    }
+
+    fn read_file(
+        &self,
+        connection: Arc<dyn Transport>,
+        request: &Request<'_>,
+        sink: &mut dyn Write,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+        transfer: &Cancel,
+        listed: bool,
+    ) -> Result<Response, Error> {
         let response = connection.send(Call {
             request,
             cancel: &self.cancel,
@@ -184,7 +190,14 @@ impl<P> Client<P> {
             headers: &[],
             transfer,
             upload: None,
-            check: &mut |_, _| Ok(()),
+            check: &mut |r, len| {
+                if listed && (200..300).contains(&r.status) && len.is_none() {
+                    return Err(Error::Malformed(
+                        "a download without a Content-Length".into(),
+                    ));
+                }
+                Ok(())
+            },
             chunk: Some(&mut |bytes| Ok(sink.write_all(bytes)?)),
             progress,
         })?;

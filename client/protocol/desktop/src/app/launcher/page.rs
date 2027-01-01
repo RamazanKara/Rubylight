@@ -35,9 +35,18 @@ impl PageBinding {
 
 impl App {
     pub(super) fn sync_host_page(&mut self, shown: bool) {
+        // Shared folders and the clips browser live inside PC details.
+        // A game page can also have its own clips browser.
+        let page = match self.launcher.screen {
+            Screen::Apps(id) | Screen::HostDetails(id) | Screen::Files(id) => Some(id),
+            Screen::Game { host, .. } if self.launcher.dvr_clips.state_for(host).is_some() => {
+                Some(host)
+            }
+            _ => None,
+        };
         if shown
             && !self.attempts.is_connecting()
-            && let Screen::Apps(id) | Screen::HostDetails(id) = self.launcher.screen
+            && let Some(id) = page
             && let Some(host) = self.hosts.get(id)
             && host.reach == crate::hosts::Reach::Online
             && let Some(info) = &host.info

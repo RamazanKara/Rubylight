@@ -177,6 +177,14 @@ impl RequestHead {
 
     /// `None` for JSON past the method's [`json_limit`].
     pub fn decode(bytes: &[u8; REQUEST_HEAD_BYTES]) -> Option<Self> {
+        let head = Self::read(bytes)?;
+        (head.json <= json_limit(head.method)).then_some(head)
+    }
+    pub fn decode_file(bytes: &[u8; REQUEST_HEAD_BYTES]) -> Option<Self> {
+        let head = Self::read(bytes)?;
+        (head.method == method::ROUTE && head.json <= super::route::MAX_FILE_JSON).then_some(head)
+    }
+    fn read(bytes: &[u8; REQUEST_HEAD_BYTES]) -> Option<Self> {
         let mut f = Fields(bytes);
         let head = Self {
             method: f.u16()?,
@@ -184,7 +192,7 @@ impl RequestHead {
             json: f.u32()?,
             operation: f.u64()?,
         };
-        (head.json <= json_limit(head.method)).then_some(head)
+        Some(head)
     }
 }
 

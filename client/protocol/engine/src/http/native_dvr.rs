@@ -379,7 +379,7 @@ impl<P> crate::http::Client<P> {
         };
         let mut counting = CountingSink::new(sink);
         let transfer_cancel = transport::Cancel::default();
-        let res = self.bulk_download(&request, &mut counting, progress, &transfer_cancel);
+        let res = self.bulk_download(&request, 0, &mut counting, progress, &transfer_cancel);
         match res {
             Ok(response) if response.status == 200 => Ok(counting.written),
             Ok(response) if (201..=299).contains(&response.status) => Err(Error::Status {

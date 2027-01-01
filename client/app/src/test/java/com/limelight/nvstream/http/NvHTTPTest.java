@@ -67,6 +67,14 @@ public class NvHTTPTest {
     }
 
     @Test
+    public void aNativeRefusalIsReportedSeparatelyFromNetworkFailures() {
+        String reply = "{\"error\":{\"kind\":\"play_refused\",\"message\":\"Access was withdrawn.\"}}";
+        NvHTTP.PlayRefusedException failure = assertThrows(NvHTTP.PlayRefusedException.class,
+                () -> NvHttpJson.unwrapOkObj(reply, true));
+        assertEquals("Access was withdrawn.", failure.getMessage());
+    }
+
+    @Test
     public void aRefusalKeepsTheReasonThePcNames() throws Exception {
         for (String named : new String[] {"", ",\"refusal\":\"other_account\""}) {
             try {

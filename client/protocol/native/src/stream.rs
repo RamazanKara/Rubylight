@@ -14,6 +14,14 @@ const READ: Duration = Duration::from_secs(10);
 #[derive(Clone, Debug)]
 pub struct Connection(quinn::Connection);
 
+// Keep the peer's close/reset code available through io::Error::get_ref().
+fn read_error(e: quinn::ReadExactError) -> io::Error {
+    match e {
+        quinn::ReadExactError::FinishedEarly(_) => io::ErrorKind::UnexpectedEof.into(),
+        quinn::ReadExactError::ReadError(e) => e.into(),
+    }
+}
+
 fn invalid() -> io::Error {
     io::ErrorKind::InvalidData.into()
 }
@@ -222,7 +230,7 @@ impl Stream {
     }
 
     async fn read(&mut self, buf: &mut [u8]) -> io::Result<()> {
-        self.recv.read_exact(buf).await.map_err(io::Error::other)
+        self.recv.read_exact(buf).await.map_err(read_error)
     }
     async fn bytes(&mut self, n: usize) -> io::Result<Vec<u8>> {
         let mut buf = Vec::new();
@@ -245,7 +253,10 @@ impl Stream {
 
     async fn body(&mut self, n: usize) -> io::Result<Vec<u8>> {
         // Grow with received bytes, not a length claimed by a peer.
-        let bytes = self.recv.read_to_end(n).await.map_err(io::Error::other)?;
+        let bytes = self.recv.read_to_end(n).await.map_err(|e| match e {
+            quinn::ReadToEndError::Read(e) => io::Error::from(e),
+            quinn::ReadToEndError::TooLong => limit(),
+        })?;
         if bytes.len() != n {
             return Err(invalid());
         }
@@ -431,17 +442,14 @@ impl UrgentReader {
         buf: &'a mut Vec<u8>,
     ) -> io::Result<record::Record<'a>> {
         let mut head = [0; 4];
-        self.0
-            .read_exact(&mut head)
-            .await
-            .map_err(io::Error::other)?;
+        self.0.read_exact(&mut head).await.map_err(read_error)?;
         let n = usize::from(u16::from_le_bytes([head[2], head[3]]));
         if n > record::MAX_URGENT {
             let _ = self.0.stop(close::LIMIT.into());
             return Err(limit());
         }
         buf.resize(n, 0);
-        self.0.read_exact(buf).await.map_err(io::Error::other)?;
+        self.0.read_exact(buf).await.map_err(read_error)?;
         Ok(record::Record {
             kind: u16::from_le_bytes([head[0], head[1]]),
             body: buf,
@@ -457,7 +465,7 @@ impl UrgentWriter {
         {
             return Err(invalid());
         }
-        self.0.write_all(bytes).await.map_err(io::Error::other)
+        self.0.write_all(bytes).await.map_err(Into::into)
     }
 }
 

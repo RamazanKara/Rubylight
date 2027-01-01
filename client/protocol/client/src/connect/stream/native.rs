@@ -217,6 +217,7 @@ fn failed(why: Failure) -> Error {
             code: i32::from(status),
             message: body.message,
         },
+        Failure::Connection(reason) => Error::InvalidArgument(reason.message().into()),
         Failure::Unknown => crate::http::page::unknown_outcome(),
         Failure::Stale => Error::InvalidArgument("The stream has moved or ended.".into()),
         Failure::Offline => {

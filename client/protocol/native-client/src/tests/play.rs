@@ -1,6 +1,7 @@
 //! Exercise the real two-socket path, request and urgent stream. All sockets are loopback.
 use super::*;
 use crate::play::{Failure, Play};
+use nightjar_engine::session::error::NativeFailure;
 use rubylight_native::{
     Packets,
     wire::{
@@ -221,25 +222,7 @@ async fn play_returns_only_to_its_attachment_and_stops_on_takeover() {
             serde_json::from_slice::<Attachment>(&returning.json).unwrap(),
             answer(2).attachment
         );
-        struct Termination(mpsc::Sender<i32>);
-        impl Listener for Termination {
-            fn connection_terminated(&self, code: i32) {
-                self.0.try_send(code).unwrap();
-            }
-        }
-        let (tx, mut terminated) = mpsc::channel(1);
-        let session = Arc::new(Shared::new(Arc::new(Termination(tx)), false, false));
-        let (output, _rx) = mpsc::channel(1);
-        let started = play
-            .start_media(
-                SessionConfig::default(),
-                Box::new(Output(output.clone())),
-                Box::new(Output(output)),
-                session.clone(),
-                Arc::new(AudioShared::default()),
-            )
-            .unwrap();
-        session.started();
+        let (started, mut terminated) = start_for_termination(play);
         let refusal = api::Refusal {
             reason: api::Reason::Moved,
             message: "moved".into(),
@@ -275,7 +258,33 @@ async fn play_unpaired_hello_cannot_dispatch_or_fallback() {
     let (server, pc) = pair();
     let player = tokio::task::spawn_blocking(move || Play::start(&pc, launch()));
     let (_conn, _urgent) = hello_for(&server, [0; 16]).await;
-    assert!(matches!(player.await.unwrap(), Err(Failure::Invalid)));
+    assert!(matches!(
+        player.await.unwrap(),
+        Err(Failure::Connection(NativeFailure::Denied))
+    ));
+}
+
+fn start_for_termination(play: Play) -> (crate::play::Started, mpsc::Receiver<i32>) {
+    struct Termination(mpsc::Sender<i32>);
+    impl Listener for Termination {
+        fn connection_terminated(&self, code: i32) {
+            self.0.try_send(code).unwrap();
+        }
+    }
+    let (tx, terminated) = mpsc::channel(1);
+    let session = Arc::new(Shared::new(Arc::new(Termination(tx)), false, false));
+    let (output, _rx) = mpsc::channel(1);
+    let started = play
+        .start_media(
+            SessionConfig::default(),
+            Box::new(Output(output.clone())),
+            Box::new(Output(output)),
+            session.clone(),
+            Arc::new(AudioShared::default()),
+        )
+        .unwrap();
+    session.started();
+    (started, terminated)
 }
 
 struct Output(mpsc::Sender<Vec<u8>>);
@@ -454,7 +463,10 @@ async fn silent_receivers_release_the_next_connection() {
             });
             let (_conn, _urgent) = hello_for(&next_server, [0; 16]).await;
             let (elapsed, attempt) = next.await.unwrap();
-            assert!(matches!(attempt, Err(Failure::Invalid)));
+            assert!(matches!(
+                attempt,
+                Err(Failure::Connection(NativeFailure::Denied))
+            ));
             eprintln!("after {phase} ms of silence, loss to next Play start {elapsed:?}");
             times.push(elapsed);
         }
@@ -639,6 +651,98 @@ async fn rate_change_revises_the_holding_plan_without_restarting_play() {
         assert_eq!(reply.fps, Outcome::refused(Reason::Disabled));
         assert_eq!(reply.bitrate, Outcome::APPLIED);
         assert_eq!(play.answer(), current);
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_close_or_stream_reset_during_hello_is_not_an_unanswered_dial() {
+    timeout(Duration::from_secs(12), async {
+        for code in [
+            close::REVOKED,
+            close::NOT_ALLOWED,
+            close::FORMAT,
+            close::LIMIT,
+            0x7fff,
+        ] {
+            for reset in [false, true] {
+                let (server, pc) = pair();
+                let player = tokio::task::spawn_blocking(move || Play::start(&pc, launch()));
+                let conn = Connection::new(server.accept().await.unwrap().await.unwrap()).unwrap();
+                let mut stream = conn.accept().await.unwrap();
+                let _ = stream.read_record(&mut Vec::new()).await.unwrap();
+                if reset {
+                    stream.reset(code);
+                } else {
+                    conn.close(code);
+                }
+                let failure = player.await.unwrap().err().unwrap();
+                let expected = match code {
+                    close::REVOKED => NativeFailure::Revoked,
+                    close::NOT_ALLOWED => NativeFailure::Denied,
+                    close::FORMAT => NativeFailure::Format,
+                    close::LIMIT => NativeFailure::Limit,
+                    _ => NativeFailure::Refused,
+                };
+                assert!(
+                    matches!(failure,Failure::Connection(why) if why == expected),
+                    "{code} reset={reset}: {failure:?}"
+                );
+            }
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_wrong_pc_certificate_is_not_an_unanswered_dial() {
+    timeout(Duration::from_secs(5), async {
+        let (server, pc) = pair();
+        pc.pin_server_certificate_der(Some(fixture().certificate_der().to_vec()));
+        let player = tokio::task::spawn_blocking(move || Play::start(&pc, launch()));
+        let handshake = server.accept().await.unwrap();
+        tokio::select! {
+            result=handshake=>assert!(result.is_err()),
+            _=tokio::time::sleep(Duration::from_millis(500))=>{}
+        }
+        let failure = player.await.unwrap().err().unwrap();
+        assert!(
+            matches!(failure, Failure::Connection(NativeFailure::Identity)),
+            "{failure:?}"
+        );
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn revoked_while_reconnecting_ends_play_without_an_app_retry() {
+    timeout(Duration::from_secs(5), async {
+        let (tx, mut incoming) = mpsc::channel(8);
+        let (server, pc, socket) = pair_with(Arc::new(Hook(tx)));
+        let player = tokio::task::spawn_blocking(move || Play::start(&pc, launch()));
+        let (conn, _urgent) = admit(&server, &socket, &mut incoming).await;
+        let (s, q) = request(&conn).await;
+        s.answer(
+            q.method,
+            &Answer {
+                status: 200,
+                json: serde_json::to_vec(&answer(1)).unwrap(),
+                body: vec![],
+            },
+        )
+        .await
+        .unwrap();
+        let (started, mut terminated) = start_for_termination(player.await.unwrap().unwrap());
+        conn.close(close::AGAIN);
+        let next = Connection::new(server.accept().await.unwrap().await.unwrap()).unwrap();
+        let mut urgent = next.accept().await.unwrap();
+        urgent.read_record(&mut vec![]).await.unwrap();
+        next.close(close::REVOKED);
+        assert_eq!(terminated.recv().await, Some(NativeFailure::Revoked as i32));
+        assert!(started.playback.play.ended());
     })
     .await
     .unwrap()

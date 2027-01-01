@@ -179,6 +179,9 @@ pub(super) async fn open(
         .map_err(io::Error::other)?;
     let connection = Connection::new(pending.await?)?;
     let (urgent, hello) = greet(&connection, offer).await?;
+    if hello.cipher == 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     let suite = MediaSuite::from_cipher_mask_bit(hello.cipher).ok_or(io::ErrorKind::InvalidData)?;
     let context = Handshake {
         alpn: wire::ALPN,
@@ -199,7 +202,11 @@ pub(super) async fn open(
     pictures.connect(addr)?;
     pictures.set_nonblocking(true)?;
     let udp = tokio::net::UdpSocket::from_std(pictures)?;
-    check_path(&udp, &seal, &mut receive).await?;
+    tokio::select! {
+        biased;
+        error = connection.closed() => return Err(error.into()),
+        checked = check_path(&udp, &seal, &mut receive) => checked?,
+    }
     let pictures = udp.into_std()?;
     let picture_wake = net::NextSocket::default();
     picture_wake.prepare(&pictures)?;

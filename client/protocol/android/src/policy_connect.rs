@@ -86,6 +86,18 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarSessionJni_termin
     new_jstring(&env, classify_termination(code).tag())
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarSessionJni_nativeFailure(
+    env: JNIEnv,
+    _: JClass,
+    code: jint,
+) -> jstring {
+    nightjar_policy::connect_text::NativeFailure::from_code(code)
+        .map_or(std::ptr::null_mut(), |reason| {
+            new_jstring(&env, reason.message())
+        })
+}
+
 /// Null when [`classify_termination`] says it best.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarSessionJni_noPictureKey(

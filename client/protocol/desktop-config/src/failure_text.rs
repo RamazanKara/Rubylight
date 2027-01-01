@@ -307,6 +307,9 @@ pub fn stage_failed_text(
 
 /// Why a running stream ended, by the engine's code; `None` when it ended as asked. `http_port`: the PC's.
 pub fn termination_text(code: i32, http_port: u16) -> Option<String> {
+    if let Some(reason) = nightjar_policy::connect_text::NativeFailure::from_code(code) {
+        return Some(tr(reason.message()).to_owned());
+    }
     // nightjar-core reports a lost connection with DISCONNECTED (-1, also passed as FAILED) or
     // this device's own socket error, while the shared classifier's Disconnected case is -105:
     // read those here, or a real disconnect is called an error of the PC's.

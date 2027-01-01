@@ -292,6 +292,9 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHttpJni_launchApp
             Ok(None) => ok_json(json!({
                 "ok": false,
             })),
+            Err(Error::InvalidArgument(message)) if nightjar_core::host_page::ENABLED => {
+                json!({"error":{"kind":"play_refused","message":message}}).to_string()
+            }
             Err(Error::Status { code: 410, message }) => ok_json(json!({
                 "ok": false,
                 "confirming": true,

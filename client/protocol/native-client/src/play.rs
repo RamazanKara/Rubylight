@@ -2,11 +2,13 @@
 //! Dispatch is a one-way boundary. Only an unanswered connection attempt can
 //! authorize the caller's automatic Moonlight fallback.
 
+mod failure;
 mod pipeline;
 mod rate;
 mod setup;
 mod socket;
-use super::{CONNECT, addresses, greet, identity, retryable, route};
+use super::{CONNECT, addresses, greet, identity, route};
+use failure::Cause;
 use nightjar_engine::{
     http::{Client, page::Peer, transport},
     session::error,
@@ -45,6 +47,7 @@ use tokio::{runtime::Builder, sync::watch, time::timeout};
 pub enum Failure {
     /// Before dispatch only.
     Offline,
+    Connection(error::NativeFailure),
     Invalid,
     Refused(u16, Box<Refusal>),
     /// Lost answer. Never repeat a change, even over another protocol.
@@ -116,7 +119,7 @@ impl Dial {
         )
         .map_err(|_| Failure::Invalid)?;
         timeout(CONNECT, async {
-            let mut list = addresses(&self.peer).await.map_err(|_| Failure::Offline)?.into_iter();
+            let mut list = addresses(&self.peer).await.map_err(Cause::dial)?.into_iter();
             let mut tasks = tokio::task::JoinSet::<io::Result<Open>>::new();
             let mut next = tokio::time::Instant::now();
 
@@ -126,10 +129,10 @@ impl Dial {
                         match result.unwrap().map_err(|_| Failure::Invalid)? {
                             Ok(open) => return Ok(open),
                             Err(err) => {
-                                if matches!(err.kind(),io::ErrorKind::InvalidData | io::ErrorKind::PermissionDenied) {
-                                    return Err(Failure::Invalid);
+                                match Cause::dial(err) {
+                                    Failure::Offline => next = tokio::time::Instant::now(),
+                                    other => return Err(other),
                                 }
-                                next = tokio::time::Instant::now();
                             }
                         }
                     }
@@ -163,7 +166,10 @@ async fn change(
     let answer = timeout(Duration::from_secs(120), conn.request(&request, 0))
         .await
         .map_err(|_| Failure::Unknown)?
-        .map_err(|_| Failure::Unknown)?;
+        .map_err(|e| match Cause::stream(&e) {
+            Cause::Rejected(reason) => Failure::Connection(reason),
+            _ => Failure::Unknown,
+        })?;
     if answer.status != 200 {
         let refusal = serde_json::from_slice(&answer.json).map_err(|_| Failure::Invalid)?;
         return Err(Failure::Refused(answer.status, refusal));
@@ -494,13 +500,13 @@ async fn drive(
         };
         // A takeover, a refusal or a deliberate stop must also stop the
         // app's recovery loop. DISCONNECTED there would start a fresh launch.
-        let closed = |e| (!retryable(e)).then_some(error::GRACEFUL);
+        let ended = |e: io::Error| Cause::stream(&e).termination();
         let reason = tokio::select! {
             biased;
-            result = command => result.map_or_else(|_| open.connection.close_reason().and_then(closed), |_| Some(error::GRACEFUL)),
+            result = command => result.map_or_else(ended, |_| Some(error::GRACEFUL)),
             _ = planning => Some(error::GRACEFUL),
-            error = open.connection.closed() => closed(error),
-            result = listen => result.map_or_else(|_| open.connection.close_reason().and_then(closed), Some),
+            error = open.connection.closed() => Cause::connection(&error).termination(),
+            result = listen => result.map_or_else(ended, Some),
         };
         open.sockets.stop();
         let old = live.current();
@@ -541,9 +547,7 @@ async fn drive(
         tokio::select! {
             next = reconnect => match next {
                 Ok(next) => open=next,
-                Err(Failure::Offline) => return error::DISCONNECTED,
-                Err(Failure::Stale | Failure::Refused(..)) => return error::GRACEFUL,
-                Err(Failure::Invalid | Failure::Unknown) => return error::HOST_FAILED,
+                Err(failure) => return failure.termination(),
             },
             _ = async { while pause.changed().await.is_ok() {} } => return error::GRACEFUL,
         }

@@ -57,3 +57,11 @@ client/design/sounds/*.wav binary
 
 # GameStream wire snapshots escape CR explicitly and compare LF byte for byte.
 **/tests/gamestream/**/*.txt text eol=lf
+
+# Hand-kept lists and docs: `python tools/generated_docs.py install` registers
+# rubylight-list so independent table rows and credit entries merge without conflicts.
+NOTICE text eol=lf merge=rubylight-list
+rust/THIRD_PARTY.md text eol=lf merge=rubylight-list
+docs/code-map.md text eol=lf merge=rubylight-list
+client/docs/code-map.md text eol=lf merge=rubylight-list
+docs/configuration.md text eol=lf merge=rubylight-list

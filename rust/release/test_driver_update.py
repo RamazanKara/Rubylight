@@ -736,7 +736,11 @@ class Workflows(unittest.TestCase):
         self.assertIn("-DriverProbe:($env:SIGNPATH_ENABLED -ne 'true')", build['run'])
         script = (ROOT / 'rust/build.ps1').read_text(encoding='utf-8')
         self.assertEqual(re.findall(r'.*installed_driver_probe\'.*', script),
-                         ["    if ($DriverProbe) { $buildArgs += '--bin', 'installed_driver_probe' }"])
+                         ["    if ($DriverProbe -and $DebugBuild) { $buildArgs += '--bin', 'installed_driver_probe' }"])
+        self.assertIn('if ($DriverProbe -and !$DebugBuild) {', script)
+        self.assertIn('--profile fixture -p butterpollo-probes --bin installed_driver_probe', script)
+        self.assertIn(r'Copy-Item -LiteralPath "$TargetDirectory\fixture\installed_driver_probe.exe" -Destination $output', script)
+        self.assertNotIn('installed_driver_probe', script[script.index('$distribution = Join-Path'):])
 
 
 if __name__ == '__main__':

@@ -11,6 +11,7 @@ import release_nightjar  # noqa: E402
 CACHE_KEYS = '.github/actions/setup-windows-rust/cache_keys.py'
 
 
+
 def cache_key(kind, cwd, env):
     """The step output a workflow gets from cache_keys.py, run in cwd."""
     with tempfile.TemporaryDirectory() as td:
@@ -246,6 +247,52 @@ chmod +x "$2"/configure"""
         self.assertEqual({key.split('-media-')[0] for key in released}, {'ios', 'macos', 'tvos'})
         self.assertEqual(released - built, set())
 
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('gzip'), 'runs the Android workflow with bash')
+    def test_android_shards_share_one_complete_timing_snapshot_or_the_checked_in_plan(self):
+        jobs = yaml.safe_load((ci.ROOT / '.github/workflows/nightjar-android.yml').read_text(encoding='utf-8'))['jobs']
+        shards = jobs['unit-tests']['steps']
+        collect = next(s for s in shards if s.get('name') == 'Collect class times')
+        snapshot = next(s for s in jobs['gate']['steps'] if s.get('id') == 'weights')
+        load = next(s for s in shards if 'TIMINGS' in s.get('env', {}))
+        self.assertEqual(load['env']['TIMINGS'], "${{ needs.gate.outputs.timings }}")
+        self.assertEqual(load['if'], "needs.gate.outputs.timings != ''")
+        self.assertIn('${SHARD_TIMINGS:+-PtestShardTimings=', next(s['run'] for s in shards if '-PtestShard=' in s.get('run', '')))
+        self.assertIn("needs.unit-tests.result == 'success'", jobs['timings']['if'])
+        merge = next(s for s in jobs['timings']['steps'] if 'run' in s)
+        save = next(s for s in jobs['timings']['steps'] if 'cache/save@' in s.get('uses', ''))
+        self.assertEqual(save['if'], "github.ref == 'refs/heads/main'")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            client = root / 'client'
+            (client / 'scripts').mkdir(parents=True)
+            shutil.copy(ci.ROOT / 'client/scripts/update_test_shard_timings.py', client / 'scripts')
+            def run(step, cwd=client, **env):
+                return subprocess.run(['bash', '-eo', 'pipefail', '-c', step['run']], cwd=cwd,
+                                      env={**os.environ, **env}, check=True, capture_output=True)
+            out = root / 'output'
+            run(snapshot, root, GITHUB_OUTPUT=str(out))
+            self.assertFalse(out.exists())
+            source = client / 'app/src/test/java'
+            report = client / 'app/build/test-results/testDebugUnitTest/TEST-case.xml'
+            source.mkdir(parents=True)
+            report.parent.mkdir(parents=True)
+            for i in range(1, 5):
+                (source / f'Case{i}Test.java').touch()
+                report.write_text(f'<testsuite name="Case{i}Test" time="{i}" failures="0" errors="0"><system-out>log</system-out></testsuite>')
+                run(collect)
+                shard = root / f'testDebugShard{i}UnitTest'
+                (client / 'suite-times').rename(shard)
+                self.assertNotIn('system-out', (shard / 'TEST-0.xml').read_text())
+            (client / 'suite-times').mkdir()
+            for shard in root.glob('testDebug*UnitTest'):
+                shard.rename(client / 'suite-times' / shard.name)
+            run(merge)
+            run(snapshot, root, GITHUB_OUTPUT=str(out))
+            run(load, TIMINGS=out.read_text().strip().split('=', 1)[1], GITHUB_ENV=str(root / 'env'))
+            weights = (client / 'android-times.properties').read_text()
+            self.assertEqual(weights, (root / 'android-times.properties').read_text())
+            self.assertIn('Case4Test=4000', weights)
+
     def test_desktop_lint_caches_both_clippy_targets_on_main(self):
         # rust-cache names a cache v0-rust-<key>-<job id>, or v0-rust-<shared-key>.
         jobs = yaml.safe_load((ci.ROOT / '.github/workflows/nightjar-android.yml').read_text(encoding='utf-8'))['jobs']
@@ -267,6 +314,62 @@ chmod +x "$2"/configure"""
                         cache = step['with'].get('key', step['with'].get('shared-key'))
                         self.assertIn('${{ env.DEPENDENCY_CACHE }}', cache, f'{name}/{job_name}')
                         self.assertNotIn('hashFiles', cache, f'{name}/{job_name}')
+
+    def test_weekly_ucrt_toolchain_only_feeds_checks(self):
+        action = yaml.safe_load((ci.ROOT / '.github/actions/setup-windows-rust/action.yml').read_text(encoding='utf-8'))
+        steps = action['runs']['steps']
+        restore = next(s for s in steps if s.get('id') == 'tools-cache')
+        save = next(s for s in steps if 'cache/save@' in s.get('uses', ''))
+        self.assertEqual(save['with']['path'], restore['with']['path'])
+        self.assertIn('steps.week.outputs.key', restore['with']['key'])
+        self.assertLess(next(i for i, s in enumerate(steps) if s.get('id') == 'tools'), steps.index(save))
+        main = PullRequestRunners.PUSH | {'github.job': 'windows', 'env.SIGNPATH_ENABLED': 'false'}
+        self.assertFalse(_expression(restore['if'], main))
+        self.assertTrue(_expression(restore['if'], main | {'github.job': 'test-build'}))
+        self.assertTrue(_expression(save['if'], main | {'github.job': 'test-build'}))
+        self.assertFalse(_expression(save['if'], main | {'github.job': 'test-build', 'github.ref': 'refs/heads/wip/a'}))
+        build = (ci.ROOT / 'rust/build.ps1').read_text(encoding='utf-8')
+        self.assertEqual([line.split('--profile fixture ')[1] for line in build.splitlines() if '--profile fixture ' in line],
+                         ['-p butterpollo-probes --bin installed_driver_probe'])
+
+    def test_promotable_host_packages_do_not_restore_compiled_output(self):
+        jobs = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))['jobs']
+        for name in ('linux-package', 'windows', 'nvidia'):
+            for step in jobs[name]['steps']:
+                action = step.get('uses', '').split('@')[0]
+                if action not in ('actions/cache', 'actions/cache/restore', 'Swatinem/rust-cache'):
+                    continue
+                cache = step.get('id', action)
+                for event in ({}, {'inputs.beta': 'version-commit'}, {'inputs.publish': True},
+                              {'github.ref_type': 'tag', 'github.ref': 'refs/tags/v1'}):
+                    values = PullRequestRunners.PUSH | {'github.ref_type': 'branch', 'env.SIGNPATH_ENABLED': 'false'} | event
+                    with self.subTest(job=name, cache=cache, event=event):
+                        if _expression(str(step.get('if', 'true')), values):
+                            self.assertTrue(_expression(str(step['with'].get('lookup-only', 'false')), values))
+
+    def test_network_input_cache_is_limited_to_validation_jobs(self):
+        action = './.github/actions/network-inputs'
+        users = set()
+        for folder in ('.github/workflows', 'client/.github/workflows'):
+            for path in (ci.ROOT / folder).glob('*.yml'):
+                workflow = yaml.safe_load(path.read_text(encoding='utf-8'))
+                for name, job in workflow['jobs'].items():
+                    for step in job.get('steps', []):
+                        if step.get('uses') == action:
+                            users.add((folder, path.stem, name))
+                            if name == 'linux-package':
+                                for guard in ('!inputs.beta', '!inputs.publish', "github.ref_type != 'tag'"):
+                                    self.assertIn(guard, step['if'])
+                self.assertNotIn('RUBYLIGHT_CI_LIBZT', str(workflow))
+        self.assertEqual(users, {('.github/workflows', 'nightjar-ios', job)
+                                 for job in ('ios-device', 'ios-simulator', 'tvos')} |
+                         {('.github/workflows', 'rust-windows', 'linux-package'),
+                          ('.github/workflows', 'nightjar-webos', 'package')})
+        setup = yaml.safe_load((ci.ROOT / '.github/actions/setup-windows-rust/action.yml').read_text(encoding='utf-8'))
+        [use] = [step for step in setup['runs']['steps'] if step.get('uses') == action]
+        self.assertIn("env.SIGNPATH_ENABLED == 'false'", use['if'])
+        self.assertIn("startsWith(github.ref, 'refs/heads/wip/')", use['if'])
+        self.assertNotIn('main', use['if'])
 
     def test_only_host_package_jobs_enable_private_networks(self):
         rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
@@ -520,6 +623,7 @@ chmod +x "$2"/configure"""
                 '.cargo/config.toml',
                 '.signpath/binaries.xml',
                 '.github/actions/setup-windows-rust/action.yml',
+                '.github/actions/network-inputs/action.yml',
                 '.github/workflows/rust-windows.yml',
                 'Cargo.toml',
                 'Cargo.lock',
@@ -674,7 +778,7 @@ chmod +x "$2"/configure"""
             check = next(s for s in steps if s.get('id') == 'new-shaders')
             save = steps[steps.index(check) + 1]
             self.assertEqual(check['run'], f'python {CACHE_KEYS} shaders-complete', name)
-            self.assertIn("github.ref == 'refs/heads/main'" if name == 'windows' else "startsWith(github.ref, 'refs/heads/')", check['if'], name)
+            self.assertIn("github.ref == 'refs/heads/main'", check['if'], name)
             self.assertEqual("env.SIGNPATH_ENABLED != 'true'" in check['if'], name == 'windows', name)
             self.assertEqual(save['if'], "${{ always() && steps.new-shaders.outputs.complete == 'true' }}", name)
             self.assertEqual(save['with']['key'], '${{ steps.shader-cache.outputs.cache-primary-key }}', name)

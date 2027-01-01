@@ -20,6 +20,7 @@ on:
       - 'client/app/src/main/assets/NOTICE-FSR1.txt'
       - 'client/app/src/main/assets/NOTICE-SGSR1.txt'
       - 'client/app/src/main/assets/bench/**'
+      - '.github/actions/network-inputs/**'
       - '.github/workflows/nightjar-ios.yml'
   # Only when the maintainer asks with the label `full checks`, for the commit the pull request is at then
   # (docs/building.md, "What a pull request runs"). A later push runs nothing here and stops what still runs.
@@ -37,6 +38,7 @@ on:
       - 'client/app/src/main/assets/NOTICE-FSR1.txt'
       - 'client/app/src/main/assets/NOTICE-SGSR1.txt'
       - 'client/app/src/main/assets/bench/**'
+      - '.github/actions/network-inputs/**'
       - '.github/workflows/nightjar-ios.yml'
   # Weekly, so that main's caches stay fresh when its pushes were tested before (already-green).
   schedule:
@@ -106,6 +108,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - uses: ./.github/actions/network-inputs
       - name: Install Go for the private network SDKs
         uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
         with:
@@ -179,6 +182,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - uses: ./.github/actions/network-inputs
       - name: Install Go for the private network SDKs
         uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
         with:
@@ -266,6 +270,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - uses: ./.github/actions/network-inputs
       - name: Install Go for the private network SDKs
         uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
         with:

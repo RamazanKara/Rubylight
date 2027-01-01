@@ -365,7 +365,7 @@ try {
         '--bin', 'butterpollo-video-packet-performance',
         '--bin', 'rubylight-mcp',
         '--locked')
-    if ($DriverProbe) { $buildArgs += '--bin', 'installed_driver_probe' }
+    if ($DriverProbe -and $DebugBuild) { $buildArgs += '--bin', 'installed_driver_probe' }
     $profile = 'debug'
     if (!$DebugBuild) { $buildArgs += '--release'; $profile = 'release' }
     if ($ValidationBuild) {
@@ -382,6 +382,13 @@ try {
     & cargo $toolchain @buildArgs
     Assert-NativeExit 'Rust host build'
     $output = Join-Path $TargetDirectory $profile
+    if ($DriverProbe -and !$DebugBuild) {
+        # The driver update test consumes this separate artifact. Leave every
+        # executable copied into the distribution on the release profile.
+        & cargo $toolchain build --locked --profile fixture -p butterpollo-probes --bin installed_driver_probe
+        Assert-NativeExit 'Installed driver probe'
+        Copy-Item -LiteralPath "$TargetDirectory\fixture\installed_driver_probe.exe" -Destination $output
+    }
     # The service's own script makes the same file from the same inputs, in a
     # clean environment and its own target folder, debug packages included.
     & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'rust\service\build.ps1') -TargetDirectory (Join-Path $TargetDirectory 'service')

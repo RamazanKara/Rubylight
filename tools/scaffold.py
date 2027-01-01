@@ -159,7 +159,7 @@ mod tests {{
         f'2. Reserve `({name}::{upper}_MESSAGE_TYPE, "{name.replace("_", " ")}")` in client/protocol/core/src/ids.rs',
         '3. Offer it in rust/core/media-policy/src/extensions.rs (Offered) & rust/host/stream/src/extensions.rs',
         '4. Dispatch it in a family handler under rust/host/stream/src/stream/control/ (chained in event_loop.rs; a stateful one gets its own worker module)',
-        '5. Wire Nightjar in client/protocol/client/src/gamestream/control/{messages.rs,events.rs,session.rs} + Android/Desktop',
+        '5. Wire Nightjar in client/protocol/gamestream/src/control/{messages.rs,events.rs,session.rs} + Android/Desktop',
         '6. Document in docs/control-messages.md and check tests/host/tests/reconnect_tests/extension_tests.rs',
     ]
     return files, checklist
@@ -341,7 +341,7 @@ async fn {name}_enforces_caller_permissions() {{
         f'`.route(&path("{path}"), {method}({name}::{"read" if method == "get" else "write"}))` before `.method_not_allowed_fallback(unknown)`',
         f'3. Add `mod {name};` in tests/host/tests/nvhttp_parity/native_tests.rs (or parity module)',
         '4. Document the endpoint contract in docs/native-api.md',
-        '5. Wire capability (policy/src/http/capabilities/types.rs Feature) + HTTP client (client/src/http/native.rs) in Nightjar, Android + Desktop',
+        '5. Wire capability (policy/src/http/capabilities/types.rs Feature) + HTTP client (engine/src/http/native.rs) in Nightjar, Android + Desktop',
     ]
     return files, checklist
 

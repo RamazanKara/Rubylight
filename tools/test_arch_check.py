@@ -192,6 +192,22 @@ class ModuleHeaderTests(unittest.TestCase):
 
 
 class RuleLintTests(unittest.TestCase):
+    def test_only_the_client_facade_can_depend_on_gamestream(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write_files(root / 'client/protocol', {
+                'Cargo.toml': '[workspace.dependencies]\nwire = { package = "nightjar-gamestream", version = "1" }',
+                'client/Cargo.toml': '[dependencies]\nnightjar-gamestream = { path = "../gamestream" }',
+                'policy/Cargo.toml': '[build-dependencies]\nwire.workspace = true',
+                'engine/Cargo.toml': '[dev-dependencies]\nnightjar-gamestream = "1"',
+                'android/Cargo.toml': '[target."cfg(unix)".dependencies]\ncodec = { package = "nightjar-gamestream", version = "1" }',
+                'desktop/Cargo.toml': '[dependencies]\nnightjar-core = "1"',
+            })
+            self.assertEqual([(path, line, rule) for path, line, rule, _ in arch_check.check_repo(root)], [
+                (f'client/protocol/{member}/Cargo.toml', 2, 'nightjar-protocol-dependency')
+                for member in ('android', 'engine', 'policy')
+            ])
+
     def test_raw_config_read_rule(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)

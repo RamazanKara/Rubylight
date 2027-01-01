@@ -2606,10 +2606,24 @@ dependencies = [
 name = "nightjar-core"
 version = "0.1.0"
 dependencies = [
- "aes",
- "aes-gcm",
- "cbc",
  "if-addrs",
+ "nightjar-engine",
+ "nightjar-gamestream",
+ "nightjar-policy",
+ "ring",
+ "rubylight-native-api",
+ "rubylight-protocol",
+ "rubylight-traverse",
+ "rubylight-wire",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "nightjar-engine"
+version = "0.1.0"
+dependencies = [
+ "aes",
  "libc",
  "nightjar-policy",
  "rand_core 0.6.4",
@@ -2621,7 +2635,6 @@ dependencies = [
  "rubylight-traverse",
  "rubylight-wire",
  "rustls",
- "rusty_enet",
  "serde",
  "serde_json",
  "socket2",
@@ -2629,6 +2642,28 @@ dependencies = [
  "windows-sys 0.61.2",
  "zbus",
  "zeroize",
+]
+
+[[package]]
+name = "nightjar-gamestream"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "aes-gcm",
+ "cbc",
+ "libc",
+ "nightjar-engine",
+ "nightjar-policy",
+ "rand_core 0.6.4",
+ "ring",
+ "rubylight-native-api",
+ "rubylight-protocol",
+ "rubylight-traverse",
+ "rubylight-wire",
+ "rusty_enet",
+ "serde_json",
+ "socket2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

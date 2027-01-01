@@ -233,6 +233,29 @@ impl Drop for Watch {
     }
 }
 
+/// Wakes the PC's screens while they are off and the stream needs them ([`DarkScreens`]), and has
+/// Windows go on with the picture of slot `slot`'s window then. If they don't come on, the stream
+/// says so.
+fn keep_screens_on(
+    instance: &dyn Instance,
+    slot: usize,
+    screens: &mut DarkScreens,
+    warnings: &Warnings,
+    now: Instant,
+) {
+    match screens.look(instance.screens_off(), now) {
+        Some(Screens::Wake) => instance.wake_screens(),
+        Some(Screens::CameOn) => instance.still(slot),
+        None => {}
+    }
+    if screens.stay_off(now) {
+        warnings.set("coop_screens_off", SCREENS_OFF);
+    } else {
+        warnings.clear("coop_screens_off");
+    }
+}
+const SCREENS_OFF: &str = "The PC's screens are off and didn't turn on, so Windows draws no new picture of the game; turn a screen on at the PC";
+
 /// The stream of a co-op launch: its player's game window at the stream's
 /// size, once Nucleus Co-op shows it: within `start_wait` while it starts the
 /// games, within [`WINDOW_WAIT`] once the session runs, but never longer than
@@ -323,6 +346,7 @@ pub fn prepare(
         butterpollo_win_display::display::windows_build(),
         &launch.warnings,
     );
+    let (warnings, mut screens) = (launch.warnings.clone(), DarkScreens::default());
     crate::display_session::Ready::window(
         h,
         stream,
@@ -331,7 +355,15 @@ pub fn prepare(
         Box::new(move |still| {
             if still {
                 instance.still(seat.slot);
+                screens.still();
             }
+            keep_screens_on(
+                instance.as_ref(),
+                seat.slot,
+                &mut screens,
+                &warnings,
+                Instant::now(),
+            );
             instance.capture_target(seat.slot, &display)
         }),
         launch.warnings.clone(),
@@ -614,6 +646,48 @@ mod tests {
         );
     }
 
+    #[test]
+    fn screens_that_are_off_are_woken_and_the_stream_says_when_they_stay_off() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let session = coop::Session::new(
+            1,
+            Kind::Background,
+            fake::GUID,
+            "Portal 2",
+            &[0],
+            ("A", "A"),
+        );
+        let pc = Arc::new(fake::Instance {
+            session: Mutex::new(session.unwrap()),
+            stopped: Default::default(),
+            sizes: Default::default(),
+            still: Default::default(),
+            screens_off: Default::default(),
+            woken: Default::default(),
+            inputs: Default::default(),
+            reports: Default::default(),
+        });
+        let (mut screens, warnings) = (DarkScreens::default(), Warnings::default());
+        screens.still();
+        let start = Instant::now();
+        let mut look = |ms| {
+            let now = start + Duration::from_millis(ms);
+            keep_screens_on(&pc, 0, &mut screens, &warnings, now);
+            (pc.woken.load(SeqCst), !warnings.snapshot().is_empty())
+        };
+        assert_eq!(look(0), (0, false));
+        pc.screens_off.store(true, SeqCst);
+        assert_eq!(look(100), (1, false));
+        assert_eq!(look(200), (1, false));
+        assert_eq!(look(1100), (2, false));
+        assert_eq!(look(9000), (3, true));
+        assert!(pc.still.lock().unwrap().is_empty());
+        pc.screens_off.store(false, SeqCst);
+        assert_eq!(look(9100), (3, false));
+        assert_eq!(look(9200), (3, false));
+        assert_eq!(*pc.still.lock().unwrap(), [0], "drawn again, once");
+    }
+
     /// #516: the games start one after another. The first player's stream
     /// needs only their own window; the next one waits past the limit of a
     /// running session, then hears what is going on.
@@ -635,6 +709,8 @@ mod tests {
             stopped: Default::default(),
             sizes: Default::default(),
             still: Default::default(),
+            screens_off: Default::default(),
+            woken: Default::default(),
             inputs: Default::default(),
             reports: Default::default(),
         });

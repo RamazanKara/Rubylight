@@ -680,6 +680,8 @@ pub fn wake_console_if_idle(reason: &str) -> bool {
 }
 
 mod nics;
+mod screens;
+pub use screens::screens_off;
 
 #[cfg(test)]
 mod tests;

@@ -263,6 +263,10 @@ pub fn wake_console(reason: &str) -> Result<()> {
     );
     Ok(())
 }
+/// Whether the Mac's screen is off.
+pub fn screens_off() -> bool {
+    awake::state().asleep
+}
 /// The idle time says nothing here: a Mac's screen may be off right after its last input.
 pub fn wake_console_if_idle(reason: &str) -> bool {
     if !awake::state().asleep {

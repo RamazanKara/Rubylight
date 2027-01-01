@@ -1060,46 +1060,6 @@ fn a_launch_stops_the_watch_before_it_looks_at_a_display() {
     assert_eq!(WAKE_WATCH_HOLDS.with(std::cell::Cell::get), 1);
 }
 #[test]
-fn a_slow_teardown_blocks_the_next_launch_after_the_wait() {
-    use super::{Duration, Instant, Mutex, Sessions, wait_for_teardown};
-    let sessions = Mutex::new(Sessions::default());
-    sessions
-        .lock()
-        .unwrap()
-        .teardown
-        .insert("slow".into(), Instant::now() - Duration::from_secs(6));
-    assert!(!wait_for_teardown(
-        &sessions,
-        &["slow".into()],
-        Duration::ZERO
-    ));
-    assert!(sessions.lock().unwrap().owns_capture());
-    sessions.lock().unwrap().teardown.remove("slow");
-    assert!(wait_for_teardown(
-        &sessions,
-        &["slow".into()],
-        Duration::from_secs(5)
-    ));
-}
-#[test]
-fn a_waiting_launch_hears_when_the_old_stream_is_gone() {
-    use super::{Duration, Instant, Mutex, Sessions};
-    let sessions = Mutex::new(Sessions::default());
-    let mut held = sessions.lock().unwrap();
-    held.teardown.insert("old".into(), Instant::now());
-    let freed = held.freed();
-    std::thread::scope(|scope| {
-        scope.spawn(|| sessions.lock().unwrap().end_teardown("old"));
-        let (held, wait) = freed
-            .wait_timeout_while(held, Duration::from_secs(5), |s| {
-                s.teardown.contains_key("old")
-            })
-            .unwrap();
-        assert!(!wait.timed_out());
-        assert!(!held.owns_capture());
-    });
-}
-#[test]
 fn another_device_cannot_take_over_a_pairing_in_progress() {
     use super::another_device_pairing as blocked;
     // Nothing pending, or this device asking again (after a wrong PIN).

@@ -1,7 +1,7 @@
 //! GameStream/Moonlight HTTP and HTTPS API routing, pairing, serverinfo, and app launch handlers.
 
 use crate::{
-    state::{AppStop, Launch, PendingPin, Session, Sessions, Shared},
+    state::{AppStop, Launch, PendingPin, Session, Shared},
     tls::Connection,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -65,6 +65,15 @@ use crate::device_access::{
     CLIENT_NOT_PAIRED, comes_back, mark_second_screen, note_client_agent, paired_connection,
     switched_off,
 };
+#[cfg(test)]
+use crate::quit::quit_vacated_background;
+use crate::quit::{QUIT_REFUSED, game_target};
+pub use crate::quit::{
+    QuitTarget, StopStreams, quit_nucleus_stream, stop_streams, stop_streams_for, terminate_refused,
+};
+pub(crate) use crate::quit::{
+    quit_nucleus_stream_at, quit_separate, release_parked_pads, wait_for_teardown,
+};
 use clipboard_route::*;
 #[cfg(any(test, feature = "test-support"))]
 pub use clipboard_route::{
@@ -91,10 +100,6 @@ pub use pairing::pairing_id;
 use pairing::*;
 use probe::*;
 use quit::*;
-pub use quit::{
-    QuitTarget, StopStreams, quit_nucleus_stream, stop_streams, stop_streams_for, terminate_refused,
-};
-pub(crate) use quit::{quit_nucleus_stream_at, quit_separate, release_parked_pads};
 pub use serverinfo::ServerInfoCache;
 #[cfg(any(test, feature = "test-support"))]
 pub use serverinfo::serverinfo_response;
@@ -132,36 +137,7 @@ impl std::error::Error for LaunchFailure {}
 /// certificate is no secret, so this doesn't say that the PC knows it.
 const CLIENT_MAY_BE_DISABLED: &str = "This PC did not accept this device. In the Rubylight console, open Devices. If this device is listed there, turn on Allow this device to connect.";
 pub const APPLICATION_NOT_FOUND: &str = "application not found";
-pub(crate) fn wait_for_teardown(
-    sessions: &Mutex<Sessions>,
-    ids: &[String],
-    timeout: Duration,
-) -> bool {
-    let started = Instant::now();
-    let mut sessions = sessions.lock().unwrap();
-    let freed = sessions.freed();
-    loop {
-        let active = ids.iter().any(|id| sessions.active.contains_key(id));
-        if !active && !ids.iter().any(|id| sessions.teardown.contains_key(id)) {
-            return true;
-        }
-        if started.elapsed() >= timeout {
-            for id in ids {
-                if let Some(since) = sessions.teardown.get(id) {
-                    tracing::warn!(session = %id, teardown_seconds = since.elapsed().as_secs_f64(), "session teardown exceeded the launch wait");
-                } else if sessions.active.contains_key(id) {
-                    tracing::warn!(session = %id, waited_seconds = started.elapsed().as_secs_f64(), "session worker has not stopped within the launch wait");
-                }
-            }
-            return false;
-        }
-        sessions = freed
-            .wait_timeout(sessions, timeout.saturating_sub(started.elapsed()))
-            .unwrap()
-            .0;
-    }
-}
-fn remote_game(h: &Shared) -> Option<butterpollo_session::remote::Game> {
+pub(crate) fn remote_game(h: &Shared) -> Option<butterpollo_session::remote::Game> {
     let (id, name, owner, generation, desktop) =
         h.current_app.lock().unwrap().as_ref().map(|app| {
             (

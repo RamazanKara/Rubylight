@@ -32,6 +32,11 @@ pub(super) fn sends_controllers_to_host(
 
 impl Streaming {
     pub fn save_timing_report(&mut self) {
+        #[cfg(target_os = "ios")]
+        self.shared
+            .timing
+            .save(nightjar_core::timing::share_directory());
+        #[cfg(not(target_os = "ios"))]
         if let Ok(dir) = crate::config::config_dir() {
             self.shared.timing.save(dir.join("reports"));
         } else {

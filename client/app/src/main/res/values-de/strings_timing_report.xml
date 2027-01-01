@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="timing_title">Stream-Timingbericht</string>
-    <string name="timing_start">Timingbericht starten</string>
-    <string name="timing_stop">Timingbericht beenden</string>
+    <string name="timing_title">Messbericht</string>
+    <string name="timing_start">Messbericht starten</string>
+    <string name="timing_stop">Messbericht beenden</string>
     <string name="timing_recording">Zeiten werden erfasst</string>
-    <string name="timing_ready">Timingbericht ist fertig</string>
+    <string name="timing_ready">Messbericht ist fertig</string>
     <string name="timing_waiting">Warten auf Nightjar</string>
     <string name="timing_preparing">Bericht wird erstellt</string>
     <string name="timing_failed">Bericht konnte nicht erstellt werden.</string>
@@ -29,4 +29,6 @@
     <string name="timing_saved">Auf deinem PC unter Hilfe gespeichert. Du kannst dieselbe Datei auch von diesem Telefon aus teilen.</string>
     <string name="timing_kept">Wird noch %1$d Minuten aufbewahrt</string>
     <string name="timing_removed">Wird in weniger als zwei Minuten entfernt</string>
+    <string name="timing_gone">Der Messbericht ist nicht mehr auf dem PC.</string>
+    <string name="timing_none">Keine Messwerte vom Gerät.</string>
 </resources>

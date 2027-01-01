@@ -412,7 +412,7 @@ impl Host<'_> {
         if *input.page == Page::PartyAudio {
             self.party_audio(ui, input.focus_first);
         } else if *input.page == Page::Overlay {
-            self.overlay_diagnostics(ui);
+            self.overlay_diagnostics(ui, input.focus_first);
         } else if *input.page == Page::UsbDevices
             && let Some(panel) = self.s.usb.as_mut()
         {
@@ -1291,7 +1291,7 @@ impl Host<'_> {
     /// Overlay settings, stutter diagnosis ("Why did my stream stutter?"), and diagnostics export
     /// folded under a single "Overlay & diagnostics" sub-page (keeping the 1-tap Overlay toggle on
     /// Quick).
-    fn overlay_diagnostics(&mut self, ui: &mut egui::Ui) {
+    fn overlay_diagnostics(&mut self, ui: &mut egui::Ui, focus_first: bool) {
         use nightjar_core::http::AppRole;
         use nightjar_desktop_ui::device::{HAS_CLIPBOARD, HAS_FILES};
         let window = self.window;
@@ -1306,7 +1306,7 @@ impl Host<'_> {
         } else {
             Export::Save
         };
-        if let Some(press) = show(ui, s.shared.timing.view(), export) {
+        if let Some(press) = show(ui, s.shared.timing.view(), export, focus_first) {
             if press == nightjar_policy::timing::Press::Download {
                 s.save_timing_report();
             } else {

@@ -29,4 +29,6 @@
     <string name="timing_saved">Enregistré sur votre PC dans Aide. Vous pouvez aussi partager le même fichier depuis ce téléphone.</string>
     <string name="timing_kept">Conservé encore %1$d minutes</string>
     <string name="timing_removed">Suppression dans moins de deux minutes</string>
+    <string name="timing_gone">Le rapport n’est plus sur le PC.</string>
+    <string name="timing_none">Aucune mesure de l’appareil.</string>
 </resources>

@@ -129,6 +129,7 @@ fn control_center_screenshots() {
                             demo.lang = Some(lang);
                             demo.timing = Some(ReportView {
                                 phase: Some(phase),
+                                can_start: true,
                                 consent: (state != "consent").then_some(true),
                                 elapsed: 47_000,
                                 remaining: 1_629_000,

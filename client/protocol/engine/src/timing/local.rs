@@ -3,9 +3,11 @@ use super::{
     capture::{Collector, Data, Tap},
     *,
 };
-use rubylight_native_api::timing_report::{Device, PICTURE_BYTES, Second, WINDOW_US};
+use rubylight_native_api::timing_report::{Device, PICTURE_BYTES, Second, WINDOW_US, ZIP_BYTES};
 use std::io::{Cursor, Write};
 use zip::{ZipWriter, write::SimpleFileOptions};
+
+const SECONDS_BYTES: usize = 512 << 10;
 
 impl Data {
     pub fn archive(&self, elapsed: i64, stop: u8, partial: u8) -> Option<Vec<u8>> {
@@ -27,18 +29,24 @@ impl Data {
         let mut seconds = Second::header();
         for r in &self.seconds {
             let line = r.try_line().ok()?;
+            if seconds.len() + line.len() > SECONDS_BYTES {
+                break;
+            }
             seconds.try_reserve(line.len()).ok()?;
             seconds.push_str(&line);
         }
+        let elapsed = elapsed.clamp(0, i64::from(u32::MAX));
         let manifest=serde_json::json!({
             "major":MAJOR,"dictionary":1,"device":1,"clock":0,"stop":stop,"partial":partial,
             "elapsed_us":elapsed,"duration_us":elapsed.min(WINDOW_US),"quota":u8::from(count<self.pictures.len()),
             "host_lost":0,"device_lost":self.lost,"device_rows":count,"host_rows":0
         }).to_string();
         let mut buffer = Vec::new();
-        buffer
-            .try_reserve_exact(csv.len() + seconds.len() + manifest.len() + 1024)
-            .ok()?;
+        let capacity = csv.len() + seconds.len() + manifest.len() + 1024;
+        if capacity > ZIP_BYTES {
+            return None;
+        }
+        buffer.try_reserve_exact(capacity).ok()?;
         let mut zip = ZipWriter::new(Cursor::new(buffer));
         let options = SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Stored)
@@ -51,7 +59,18 @@ impl Data {
             zip.start_file(name, options).ok()?;
             zip.write_all(bytes).ok()?;
         }
-        Some(zip.finish().ok()?.into_inner())
+        let bytes = zip.finish().ok()?.into_inner();
+        (bytes.len() <= ZIP_BYTES).then_some(bytes)
+    }
+}
+
+fn idle(gone: bool) -> View {
+    View {
+        phase: Some(Phase::Idle),
+        local: true,
+        can_start: true,
+        gone,
+        ..Default::default()
     }
 }
 
@@ -62,22 +81,18 @@ pub(super) fn run(tap: Arc<Tap>, shared: &Mutex<Ui>, events: &AtomicU8, rx: Rece
     let mut stopped = None;
     let mut reason = 1;
     let deadline = Duration::from_secs(1800);
-    let mut state = View {
-        phase: Some(Phase::Idle),
-        local: true,
-        ..Default::default()
-    };
+    let mut state = idle(false);
     loop {
         let at = Instant::now();
         let until = stopped.unwrap_or(start) + deadline;
         if stopped.is_some() && at >= until {
             report = None;
             stopped = None;
-            state = View {
-                phase: Some(Phase::Idle),
-                local: true,
-                ..Default::default()
-            };
+            state = idle(true);
+            let mut ui = shared.lock().unwrap();
+            ui.saved = None;
+            ui.lease = None;
+            events.store(0, Ordering::Release);
         }
         {
             let mut ui = shared.lock().unwrap();
@@ -100,8 +115,9 @@ pub(super) fn run(tap: Arc<Tap>, shared: &Mutex<Ui>, events: &AtomicU8, rx: Rece
         match cmd {
             None | Some(Command::End) => return,
             Some(Command::Press(Press::Start)) if state.phase == Some(Phase::Idle) => {
-                state.failed = false;
+                state = idle(false);
                 start = Instant::now();
+                stopped = None;
                 collector = Collector::start(tap.clone(), 0);
                 if collector.is_some() {
                     state.phase = Some(Phase::Recording);
@@ -122,27 +138,26 @@ pub(super) fn run(tap: Arc<Tap>, shared: &Mutex<Ui>, events: &AtomicU8, rx: Rece
                 state.phase = Some(Phase::Preparing);
             }
             Some(Command::Press(Press::Retry)) if report.is_some() => {
-                state.phase = Some(Phase::Preparing)
+                state.failed = false;
+                state.phase = Some(Phase::Preparing);
             }
             Some(Command::Press(Press::Discard)) => {
                 collector = None;
                 stopped = None;
                 report = None;
-                state = View {
-                    phase: Some(Phase::Idle),
-                    local: true,
-                    ..Default::default()
-                };
+                state = idle(false);
+                let mut ui = shared.lock().unwrap();
+                ui.saved = None;
+                ui.lease = None;
+                ui.discarding = false;
+                events.store(0, Ordering::Release);
             }
             Some(Command::Save(dir)) if report.is_some() => {
-                shared.lock().unwrap().view.saving = true;
-                let file = report
+                let bytes = report
                     .as_ref()
-                    .and_then(|d| d.archive(i64::from(state.elapsed) * 1000, reason, 6))
-                    .and_then(|b| publish(dir, &b).ok());
-                state.failed = file.is_none();
-                shared.lock().unwrap().saved = file;
-                events.store(if state.failed { 4 } else { 3 }, Ordering::Release);
+                    .and_then(|d| d.archive(i64::from(state.elapsed) * 1000, reason, 6));
+                store_file(dir, bytes, shared, events);
+                state.failed = shared.lock().unwrap().view.failed;
             }
             _ => {}
         }

@@ -29,4 +29,6 @@
     <string name="timing_saved">Salvo no PC em Ajuda. Você também pode compartilhar o mesmo arquivo deste celular.</string>
     <string name="timing_kept">Será mantido por mais %1$d minutos</string>
     <string name="timing_removed">Será excluído em menos de dois minutos</string>
+    <string name="timing_gone">O relatório não está mais no PC.</string>
+    <string name="timing_none">Sem tempos do dispositivo.</string>
 </resources>

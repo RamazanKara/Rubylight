@@ -29,4 +29,6 @@
     <string name="timing_saved">Saved on your PC under Help. You can also share the same file from this phone.</string>
     <string name="timing_kept">Kept for another %1$d minutes</string>
     <string name="timing_removed">Removed in less than two minutes</string>
+    <string name="timing_gone">The report is no longer on the PC.</string>
+    <string name="timing_none">No device timings.</string>
 </resources>

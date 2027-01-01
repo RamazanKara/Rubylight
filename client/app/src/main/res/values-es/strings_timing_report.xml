@@ -29,4 +29,6 @@
     <string name="timing_saved">Guardado en tu PC en Ayuda. También puedes compartir el mismo archivo desde este teléfono.</string>
     <string name="timing_kept">Se conservará %1$d minutos más</string>
     <string name="timing_removed">Se eliminará en menos de dos minutos</string>
+    <string name="timing_gone">El informe ya no está en el PC.</string>
+    <string name="timing_none">Sin tiempos del dispositivo.</string>
 </resources>

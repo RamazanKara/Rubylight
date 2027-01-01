@@ -29,4 +29,6 @@
     <string name="timing_saved">Salvato sul PC in Aiuto. Puoi condividere lo stesso file anche da questo telefono.</string>
     <string name="timing_kept">Conservato per altri %1$d minuti</string>
     <string name="timing_removed">Verrà eliminato tra meno di due minuti</string>
+    <string name="timing_gone">Il report non è più sul PC.</string>
+    <string name="timing_none">Nessun tempo dal dispositivo.</string>
 </resources>

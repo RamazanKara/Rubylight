@@ -13,6 +13,8 @@ pub struct View {
     pub partial: u8,
     pub host_only: bool,
     pub local: bool,
+    pub gone: bool,
+    pub can_start: bool,
     pub failed: bool,
     pub saving: bool,
 }

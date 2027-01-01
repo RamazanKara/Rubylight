@@ -373,7 +373,7 @@ impl Demo {
                         FormFactor::Tv => Export::Pc,
                         _ => Export::Save,
                     };
-                    show(ui, view, export);
+                    show(ui, view, export, focus_first);
                     if self.form != FormFactor::Tv {
                         for (icon, label) in [
                             (glyphs::Icon::ClipboardDown, tr("Copy stats")),

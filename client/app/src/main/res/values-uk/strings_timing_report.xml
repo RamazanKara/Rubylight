@@ -29,4 +29,6 @@
     <string name="timing_saved">Збережено на ПК у розділі «Довідка». Цим файлом також можна поділитися з телефона.</string>
     <string name="timing_kept">Зберігатиметься ще %1$d хв</string>
     <string name="timing_removed">Буде видалено менш ніж за дві хвилини</string>
+    <string name="timing_gone">Звіту більше немає на ПК.</string>
+    <string name="timing_none">Немає вимірів із пристрою.</string>
 </resources>

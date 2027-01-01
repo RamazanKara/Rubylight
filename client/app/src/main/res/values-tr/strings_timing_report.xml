@@ -29,4 +29,6 @@
     <string name="timing_saved">Bilgisayarınızda Yardım bölümüne kaydedildi. Aynı dosyayı bu telefondan da paylaşabilirsiniz.</string>
     <string name="timing_kept">%1$d dakika daha saklanacak</string>
     <string name="timing_removed">İki dakika içinde silinecek</string>
+    <string name="timing_gone">Rapor artık bilgisayarda yok.</string>
+    <string name="timing_none">Cihaz ölçümü yok.</string>
 </resources>

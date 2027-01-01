@@ -10,6 +10,13 @@ use super::{
 use anyhow::{Result, bail};
 use std::path::PathBuf;
 
+/// Playback programs selected when voice chat routing is first enabled.
+pub const DEFAULT_VOICE_CHAT_APPS: &[&str] = &[
+    "Discord.exe",
+    "TeamSpeak.exe",
+    "Mumble.exe",
+];
+
 /// Hardware metrics the host may report (`hardware_metrics_selection`).
 pub const HARDWARE_METRICS: &[&str] = &[
     "cpu_usage_percent",
@@ -418,6 +425,11 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     }
     if changed("play_audio_on_pc") && parse_boolean(&next.values["play_audio_on_pc"]).is_none() {
         bail!("play_audio_on_pc must be true or false");
+    }
+    if changed("voice_chat_exclusion")
+        && parse_boolean(&next.values["voice_chat_exclusion"]).is_none()
+    {
+        bail!("voice_chat_exclusion must be true or false");
     }
     if changed("audio_night_mode") && parse_boolean(&next.values["audio_night_mode"]).is_none() {
         bail!("audio_night_mode must be true or false");

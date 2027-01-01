@@ -50,6 +50,16 @@ test('Linux keeps shared encoder IDs and window matching, with a private close d
   assert.equal(linux.has('capture_window_frame'), false);
 });
 
+test('only Windows offers per-app voice chat routing', async () => {
+  const { linuxSettings } = await server.ssrLoadModule('/src/lib/schema/linux.ts');
+  const { macSettings } = await server.ssrLoadModule('/src/lib/schema/macos.ts');
+  for (const key of ['voice_chat_exclusion', 'voice_chat_apps']) {
+    assert.ok(settings.has(key), key);
+    assert.ok(!linuxSettings(parts).some(setting => setting.key === key), key);
+    assert.ok(!macSettings(parts).some(setting => setting.key === key), key);
+  }
+});
+
 test('Linux alone offers its Gamescope and its GPU priority', async () => {
   const { linuxSettings, linuxOnly } = await server.ssrLoadModule('/src/lib/schema/linux.ts');
   const { macSettings } = await server.ssrLoadModule('/src/lib/schema/macos.ts');
@@ -1342,7 +1352,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 281);
+  assert.equal(parts.length, 283);
 });
 
 test('D3D12 for virtual displays has four choices, keeps what was saved and never calls direct conversion a custom value', () => {

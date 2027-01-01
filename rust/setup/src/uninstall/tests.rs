@@ -282,6 +282,23 @@ fn the_uninstaller_goes_once_it_ended_and_a_new_installation_keeps_its_own() {
 }
 
 #[test]
+fn voice_chat_uninstall_attempts_recovery_and_explains_any_remaining_pin() {
+    for pending in [false, true] {
+        let mut attempted = false;
+        let note = audio_reset_note(|| {
+            attempted = true;
+            Ok(pending)
+        });
+        assert!(attempted);
+        assert_eq!(note.is_some(), pending);
+        if let Some(text) = note {
+            assert!(text.contains("Volume mixer") && text.contains("Reset"));
+        }
+    }
+    assert!(audio_reset_note(|| anyhow::bail!("no audio service")).is_some());
+}
+
+#[test]
 fn uninstall_attempts_audio_once_before_removing_the_file_even_on_failure() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("audio-recovery.json");
@@ -299,6 +316,34 @@ fn uninstall_attempts_audio_once_before_removing_the_file_even_on_failure() -> R
         assert_eq!(result.is_err(), fails);
         assert!(!file.exists());
         put_back_audio(dir.path(), |_| unreachable!())?;
+    }
+    Ok(())
+}
+
+#[test]
+fn voice_chat_uninstall_restores_speakers_before_apps_even_if_recovery_fails() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("audio-recovery.json");
+    for fails in [false, true] {
+        std::fs::write(&file, b"saved")?;
+        let speakers = std::cell::Cell::new(false);
+        let mut apps = false;
+        let notes = restore_audio(
+            dir.path(),
+            |_| {
+                speakers.set(true);
+                anyhow::ensure!(!fails, "device unavailable");
+                Ok(())
+            },
+            |profile| {
+                assert_eq!(profile, dir.path());
+                assert!(speakers.get() && !file.exists());
+                apps = true;
+                Ok(false)
+            },
+        );
+        assert!(apps);
+        assert_eq!(notes.len(), usize::from(fails));
     }
     Ok(())
 }

@@ -484,3 +484,42 @@ fn failed_format_acquire_locks_active_and_restore_reads_journal_under_journal_fi
     assert!(!has_pending_playback(dir.path()));
     Ok(())
 }
+
+#[test]
+fn voice_chat_uses_a_held_virtual_route_but_never_a_speaker_repair() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut journal = Journal {
+        applied: "virtual".into(),
+        before: [None, None, Some("calls".into())],
+        ..Journal::default()
+    };
+    save(dir.path(), &journal)?;
+    let mut active = Some(Active {
+        directory: dir.path().into(),
+        sink: journal.applied.clone(),
+        virtual_sink: true,
+        host_audio: false,
+        requested_sink: String::new(),
+        owns_journal: true,
+        users: 1,
+        channels: BTreeMap::new(),
+    });
+    let mut route =
+        acquire_shared_active(&mut active, &Config::parse("")?, dir.path(), false)?.unwrap();
+    route.id = DETACHED;
+    assert!(!watch::playback_pending(dir.path(), &Mutex::new(active)));
+    assert_eq!(
+        route.voice_defaults()?.unwrap()[2].as_deref(),
+        Some("calls")
+    );
+
+    // Even a matching sink and a leftover role are not a chat baseline.
+    for migration in [false, true] {
+        journal.replacement.repair = !migration;
+        journal.replacement.migration = migration;
+        save(dir.path(), &journal)?;
+        assert!(watch::playback_pending(dir.path(), &Mutex::new(None)));
+        assert!(route.voice_defaults()?.is_none());
+    }
+    Ok(())
+}

@@ -75,6 +75,7 @@ export const SEARCH_WORDS: Readonly<Record<string, readonly string[]>> = {
   mcp_allow_requests: ['ai agent', 'claude', 'mcp', 'troubleshooting', 'computer use', 'codex'],
   stream_audio: ['no sound', 'mute', 'silent'],
   play_audio_on_pc: ['no sound on pc', 'mute pc', 'pc speakers', 'sound on both'],
+  voice_chat_exclusion: ['voice chat', 'echo'],
   audio_night_mode: ['too loud at night', 'loud explosions', 'quiet voices', 'compressor'],
   audio_headphone_surround: ['5.1', '7.1', 'spatial audio', 'dolby', 'headphones'],
   virtual_sink: ['5.1', '7.1', 'surround sound', 'steam streaming speakers'],

@@ -65,7 +65,7 @@ impl SpeakerLayout {
 }
 
 /// The render or capture endpoint `id`. COM must be initialised on this thread.
-fn endpoint(id: &str) -> Result<IMMDevice> {
+pub(super) fn endpoint(id: &str) -> Result<IMMDevice> {
     let wide = crate::text::to_wide(id);
     // SAFETY: `wide` is NUL-terminated and outlives the call.
     Ok(unsafe { enumerator()?.GetDevice(PCWSTR(wide.as_ptr()))? })

@@ -286,6 +286,7 @@ export function normalise(setting: Setting, value: ConfigValue | undefined): Con
     case 'number':
       return toNumber(value);
     case 'list':
+      return toList(value ?? setting.default);
     case 'display-sizes':
       return toList(value);
     case 'flags':
@@ -457,6 +458,7 @@ export function describeDefault(setting: Setting): DefaultText {
     case 'audio':
       return literal(toText(value), setting.key === 'virtual_sink' ? 'Automatic' : 'System default');
     case 'list':
+      if (setting.key === 'voice_chat_apps') return literal(toList(value).map(name => name.replace(/\.exe$/i, '')).join(', '), 'None');
       return literal(toList(value).join(', '), setting.key === 'hardware_metrics_selection' ? 'All supported readings' : 'None');
     case 'flags': {
       const on = toList(value);

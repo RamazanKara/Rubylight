@@ -70,6 +70,9 @@ impl Packets for Rest {
 }
 
 pub(super) struct Sockets {
+    pub inputs: super::input::Records,
+    pub voice: Mutex<super::microphone::Voice>,
+    pub motors: Mutex<super::motors::Motors>,
     pub pictures: UdpSocket,
     pub buffer: Option<ReceiveBuffer>,
     pub rest: Mutex<mpsc::Receiver<Datagram>>,
@@ -134,6 +137,7 @@ impl Sockets {
     }
 
     pub fn stop(&self) {
+        self.inputs.closed.store(true, Ordering::Release);
         self.seal.stop();
         self.receive.lock().unwrap().stop();
     }
@@ -178,6 +182,7 @@ pub(super) async fn open(
         .connect_with(config, addr, &name)
         .map_err(io::Error::other)?;
     let connection = Connection::new(pending.await?)?;
+    let microphone_only = offer.role == role::MICROPHONE;
     let (urgent, hello) = greet(&connection, offer).await?;
     if hello.cipher == 0 {
         return Err(io::ErrorKind::PermissionDenied.into());
@@ -198,20 +203,28 @@ pub(super) async fn open(
     connection.export_media(&context, &mut exported)?;
     let (seal, opener) = native_media::connection(exported, suite, StreamRole::Client, addr);
     let mut receive = Receiver::new(opener);
-    let (pictures, buffer) = bind(4 << 20, Qos::Video)?;
-    pictures.connect(addr)?;
-    pictures.set_nonblocking(true)?;
-    let udp = tokio::net::UdpSocket::from_std(pictures)?;
-    tokio::select! {
-        biased;
-        error = connection.closed() => return Err(error.into()),
-        checked = check_path(&udp, &seal, &mut receive) => checked?,
-    }
-    let pictures = udp.into_std()?;
     let picture_wake = net::NextSocket::default();
-    picture_wake.prepare(&pictures)?;
+    let (pictures, buffer) = if microphone_only {
+        (socket.try_clone()?, None)
+    } else {
+        let (pictures, buffer) = bind(4 << 20, Qos::Video)?;
+        pictures.connect(addr)?;
+        pictures.set_nonblocking(true)?;
+        let udp = tokio::net::UdpSocket::from_std(pictures)?;
+        tokio::select! {
+            biased;
+            error = connection.closed() => return Err(error.into()),
+            checked = check_path(&udp, &seal, &mut receive) => checked?,
+        }
+        let pictures = udp.into_std()?;
+        picture_wake.prepare(&pictures)?;
+        (pictures, buffer)
+    };
     let kib = [buffer, audio].map(|b| b.map_or(0, |b| b.granted_kib()));
     let sockets = Arc::new(Sockets {
+        voice: Default::default(),
+        motors: Default::default(),
+        inputs: super::input::Records::new(&connection, hello.kinds.contains(&kind::INPUT)),
         pictures,
         buffer,
         rest: Mutex::new(rest),

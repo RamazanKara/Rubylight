@@ -138,21 +138,26 @@ impl InputEncoder<Moonlight> for InputBatch {
 
 impl InputQueue {
     pub fn new(caps: &HostCapabilities) -> Self {
+        let mut queue = Self::scheduler(caps.feature_flags, caps.is_sunshine(), caps.repeats_input());
+        let _ = queue.offer_event(InputEvent::EnableHaptics);
+        queue
+    }
+
+    /// The same application-facing queue for a semantic poll_into consumer.
+    /// No setup packets, direct sender or packet encoder participate.
+    pub fn for_events(features: u32) -> Self {
+        Self::scheduler(features, true, false)
+    }
+
+    fn scheduler(features: u32, sunshine: bool, repeat: bool) -> Self {
         let transport = Moonlight {
-            sunshine: caps.is_sunshine(),
+            sunshine,
             frame_warp: None,
             direct_input: None,
             direct_scratch: Vec::with_capacity(64),
-            repeat: caps.repeats_input().then(|| Box::new(Repeat::new())),
+            repeat: repeat.then(|| Box::new(Repeat::new())),
         };
-        let mut queue = Queue::with_transport(
-            transport,
-            caps.feature_flags,
-            caps.is_sunshine(),
-            !caps.is_sunshine(),
-        );
-        let _ = queue.offer_event(InputEvent::EnableHaptics);
-        Self(queue)
+        Self(Queue::with_transport(transport, features, sunshine, !sunshine))
     }
 
     /// Attaches or clears the direct-UDP continuous input sender.

@@ -1,0 +1,119 @@
+//! Keep Quinn's loss response. Its connection window may shrink further to
+//! the foreground allowance of the same budget that admits picture batches.
+//! A controller is called under Quinn's lock. Only atomics cross that lock.
+use quinn_proto::{
+    RttEstimator,
+    congestion::{Controller, ControllerFactory, Cubic, CubicConfig},
+};
+use rubylight_native::Connection;
+use rubylight_wire::native_budget::{Budget, Class, Flight};
+use std::{
+    any::Any,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Instant,
+};
+
+#[derive(Default)]
+pub(super) struct Window {
+    limit: AtomicU64,
+    in_flight: AtomicU64,
+}
+
+impl Window {
+    pub fn of(connection: &Connection) -> Option<Arc<Self>> {
+        connection
+            .congestion_state()
+            .into_any()
+            .downcast::<Play>()
+            .ok()
+            .map(|state| state.window)
+    }
+    pub fn update(&self, budget: &Budget, now: u64) {
+        let flight = Flight {
+            in_flight: self.in_flight.load(Ordering::Relaxed),
+            queued: 0,
+        };
+        self.limit.store(
+            budget.window(now, Class::Urgent, flight).bytes,
+            Ordering::Relaxed,
+        );
+    }
+    pub fn clear(&self) {
+        self.limit.store(0, Ordering::Relaxed);
+    }
+}
+
+pub(crate) struct Factory;
+impl ControllerFactory for Factory {
+    fn build(self: Arc<Self>, now: Instant, mtu: u16) -> Box<dyn Controller> {
+        Box::new(Play {
+            quic: Cubic::new(Arc::new(CubicConfig::default()), now, mtu),
+            window: Arc::default(),
+        })
+    }
+}
+
+#[derive(Clone)]
+struct Play {
+    quic: Cubic,
+    window: Arc<Window>,
+}
+
+impl Controller for Play {
+    fn on_sent(&mut self, now: Instant, bytes: u64, number: u64) {
+        self.window.in_flight.fetch_add(bytes, Ordering::Relaxed);
+        self.quic.on_sent(now, bytes, number);
+    }
+    fn on_ack(
+        &mut self,
+        now: Instant,
+        sent: Instant,
+        bytes: u64,
+        limited: bool,
+        rtt: &RttEstimator,
+    ) {
+        self.quic.on_ack(now, sent, bytes, limited, rtt);
+    }
+    fn on_end_acks(&mut self, now: Instant, flight: u64, limited: bool, largest: Option<u64>) {
+        self.window.in_flight.store(flight, Ordering::Relaxed);
+        self.quic.on_end_acks(now, flight, limited, largest);
+    }
+    fn on_congestion_event(&mut self, now: Instant, sent: Instant, persistent: bool, lost: u64) {
+        self.quic.on_congestion_event(now, sent, persistent, lost);
+    }
+    fn on_mtu_update(&mut self, mtu: u16) {
+        self.quic.on_mtu_update(mtu);
+    }
+    fn window(&self) -> u64 {
+        match self.window.limit.load(Ordering::Relaxed) {
+            0 => self.quic.window(),
+            limit => self.quic.window().min(limit),
+        }
+    }
+    fn initial_window(&self) -> u64 {
+        self.quic.initial_window()
+    }
+    fn clone_box(&self) -> Box<dyn Controller> {
+        Box::new(self.clone())
+    }
+    fn into_any(self: Box<Self>) -> Box<dyn Any> {
+        self
+    }
+}
+
+#[test]
+fn native_stream_quic_only_uses_the_budget_during_play() {
+    let c = Arc::new(Factory).build(Instant::now(), 1200);
+    let initial = c.window();
+    let state = c.clone_box().into_any().downcast::<Play>().unwrap();
+    let budget = Budget::default();
+    state.window.update(&budget, 0);
+    let limit = budget.window(0, Class::Urgent, Flight::default()).bytes;
+    assert_eq!(c.window(), initial.min(limit));
+    assert!(c.window() >= 1200);
+    state.window.clear();
+    assert_eq!(c.window(), initial);
+}

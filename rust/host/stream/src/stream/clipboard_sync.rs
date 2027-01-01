@@ -88,6 +88,14 @@ impl Allowed {
         }
     }
 
+    /// A native attachment cannot inherit new rights after launch.
+    pub fn live(mut self, rights: u32) -> Self {
+        self.write &= rights & WRITE != 0;
+        self.read &= rights & READ != 0;
+        self.files_read = false;
+        self.files_write = false;
+        self
+    }
     pub fn any(&self) -> bool {
         self.write || self.read
     }

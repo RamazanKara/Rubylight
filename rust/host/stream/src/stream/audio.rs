@@ -469,6 +469,12 @@ impl Media {
         };
         let mut output: Box<dyn AudioSink + '_> = match webrtc {
             Some(sender) => Box::new(WebRtcAudio(sender)),
+            None if s.launch.transport == butterpollo_session::session::Transport::Native => {
+                Box::new(native::Audio(
+                    self.native_sink(&s)?
+                        .context("missing native sound track")?,
+                ))
+            }
             None => {
                 let chunked_dolby =
                     matches!(codec, Codec::Ac3 | Codec::Eac3) && !s.config.audio_unchunked;

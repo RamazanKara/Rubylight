@@ -57,6 +57,11 @@ impl Connection {
             .map_err(|_| invalid())
     }
 
+    /// A snapshot of the installed controller, including any shared window.
+    pub fn congestion_state(&self) -> Box<dyn quinn::congestion::Controller> {
+        self.0.congestion_state()
+    }
+
     pub fn rtt(&self) -> Duration {
         self.0.rtt()
     }
@@ -182,7 +187,9 @@ fn checked_length(n: u64, max_body: usize) -> io::Result<usize> {
 }
 
 fn answer_length(method: u16, status: u16, json: &[u8], max_body: usize) -> io::Result<usize> {
-    if method != method::ROUTE && !(method == method::OPERATION && status == 200) {
+    if method != method::ROUTE
+        && !(matches!(method, method::OPERATION | method::FETCH) && status == 200)
+    {
         return Ok(0);
     }
     checked_length(

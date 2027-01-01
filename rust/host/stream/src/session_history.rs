@@ -465,6 +465,7 @@ fn role_name(role: Role) -> &'static str {
 fn transport_name(transport: Transport) -> &'static str {
     match transport {
         Transport::GameStream => "moonlight",
+        Transport::Native => "native",
         Transport::WebRtc => "webrtc",
     }
 }

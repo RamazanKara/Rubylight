@@ -53,9 +53,7 @@ const RESUME: Unsupported = Unsupported {
 };
 
 fn needs_classic(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Unsupported> {
-    if req.role != AppRole::Stream
-        || req.small_stream_input_only
-        || req.mic_only
+    if !req.mic_only && (req.role != AppRole::Stream || req.small_stream_input_only)
         || req.speakers_only
     {
         return Some(ROLE);
@@ -68,6 +66,9 @@ fn needs_classic(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Opti
     }
     if o.guest {
         return Some(GUEST);
+    }
+    if req.mic_only {
+        return None;
     }
     if matches!(
         req.host_display,
@@ -185,6 +186,16 @@ fn picture(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Pic
 }
 
 fn build(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Launch> {
+    if req.mic_only {
+        return Some(Launch {
+            app_id: 0,
+            plan: Plan {
+                microphone: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    }
     let p = picture(req, caps, o)?;
     let channels = req.audio.channel_count;
     let offered = caps
@@ -347,7 +358,7 @@ fn complete(
         game_target: answer.game,
         targeted_quit: true,
         desktop: answer.desktop,
-        controllers_only: false,
+        controllers_only: answer.controllers_only,
         stream_address: Some(address),
         ticket: SessionTicket::GameStream {
             rtsp_session_url: Some(TICKET.into()),

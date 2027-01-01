@@ -36,6 +36,10 @@ impl<T: InputTransport> Queue<T> {
         let mut wake: Option<Instant> = None;
         let mut index = 0;
         while index < self.entries.len() {
+            if !out.ready() {
+                waited_for_window = true;
+                break;
+            }
             if !force {
                 let entry = &self.entries[index];
                 if matches!(entry, Entry::Text(_)) && !contact_lost {
@@ -337,19 +341,28 @@ impl<T: InputTransport> Queue<T> {
                         out,
                     );
                 }
-                Entry::Text(text) => {
+                Entry::Text(mut text) => {
                     if contact_lost {
                         // Text typed while the host is silent would arrive late.
                         self.note_held(made);
                         continue;
                     }
-                    for code_point in code_points(&text) {
-                        self.emit(
-                            Pending::new(InputEvent::Text(code_point.to_vec())),
-                            made,
-                            contact_lost,
-                            out,
-                        );
+                    if let Some(used) = out.text(&text) {
+                        if used < text.len() {
+                            text.drain(..used);
+                            self.entries.insert(index, Entry::Text(text), since);
+                            waited_for_window = true;
+                            break;
+                        }
+                    } else {
+                        for code_point in code_points(&text) {
+                            self.emit(
+                                Pending::new(InputEvent::Text(code_point.to_vec())),
+                                made,
+                                contact_lost,
+                                out,
+                            );
+                        }
                     }
                 }
             }

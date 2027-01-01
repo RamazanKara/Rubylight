@@ -1,0 +1,130 @@
+//! One paired TLS connection and two client sockets, from the shared host
+//! workers to Nightjar's renderer callbacks. No audio or display device.
+use super::{desktop, launch};
+use butterpollo_stream::{
+    state::test_support::Fixture,
+    stream::{
+        native::Sink,
+        reconnect_harness::{self, WAIT, until},
+    },
+};
+use nightjar_engine::{
+    http::{Client, ClientIdentity},
+    session::{
+        AudioRenderer, AudioSetup, DecodeStatus, Listener, SessionConfig, Shared, VideoDecoder,
+        VideoSetup, audio::AudioShared,
+    },
+    video::Frame,
+};
+use nightjar_native::play::Play;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
+#[derive(Default, Clone)]
+struct Output {
+    video: Arc<AtomicUsize>,
+    audio: Arc<AtomicUsize>,
+}
+impl Listener for Output {}
+impl VideoDecoder for Output {
+    fn setup(&mut self, setup: &VideoSetup) -> Result<(), i32> {
+        assert_eq!((setup.width, setup.height), (1280, 720));
+        Ok(())
+    }
+    fn submit(&mut self, frame: &Frame) -> DecodeStatus {
+        if !frame.data.as_slice().is_empty() {
+            self.video.fetch_add(1, Ordering::Relaxed);
+        }
+        DecodeStatus::Ok
+    }
+}
+impl AudioRenderer for Output {
+    fn init(&mut self, setup: &AudioSetup) -> Result<(), i32> {
+        assert_eq!(setup.samples_per_frame, 240);
+        Ok(())
+    }
+    fn play(&mut self, sound: Option<&[u8]>) {
+        if sound.is_some_and(|s| !s.is_empty()) {
+            self.audio.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_stream_both_sockets_reach_nightjar_and_audio_survives_pause() {
+    let fixture = Fixture::new();
+    let client = fixture.client(u32::MAX);
+    fixture
+        .host
+        .set_reconnect_fixture(Arc::new(reconnect_harness::Fixture::default()));
+    let (app, listener) = desktop(&fixture);
+    let id = &fixture.host.identity;
+    let device = ClientIdentity::from_pem(client.uuid, &id.certificate, &id.private_pem).unwrap();
+    let port = listener.endpoint.local_addr().unwrap().port();
+    let pc = Client::<()>::new("127.0.0.1", port + 5, Arc::new(device))
+        .unwrap()
+        .with_https_port(port);
+    pc.pin_server_certificate_der(Some(id.der.clone()));
+    let play = tokio::task::spawn_blocking(move || Play::start(&pc, launch(app.id())))
+        .await
+        .unwrap()
+        .unwrap();
+    let out = Output::default();
+    let shared = Arc::new(Shared::new(Arc::new(out.clone()), false, false));
+    let started = play
+        .start_media(
+            SessionConfig::default(),
+            Box::new(out.clone()),
+            Box::new(out.clone()),
+            shared.clone(),
+            Arc::new(AudioShared::default()),
+        )
+        .unwrap();
+    shared.started();
+    let video = || out.video.load(Ordering::Relaxed);
+    let audio = || out.audio.load(Ordering::Relaxed);
+    until("decoded picture and sound", WAIT, || {
+        video() >= 3 && audio() >= 3
+    })
+    .await;
+    let play = &started.playback.play;
+    play.pause(true);
+    until("host parks the picture", WAIT, || {
+        let routes = listener
+            .service
+            .hub
+            .as_ref()
+            .unwrap()
+            .routes
+            .lock()
+            .unwrap();
+        routes.peers.values().any(|weak| {
+            weak.upgrade()
+                .and_then(|link| link.current())
+                .is_some_and(|stream| stream.paused())
+        })
+    })
+    .await;
+    let played = audio();
+    until("audio while paused", WAIT, || audio() >= played + 10).await;
+    let shown = video();
+    play.pause(false);
+    until("decode from picture one of the new epoch", WAIT, || {
+        video() >= shown + 3
+    })
+    .await;
+    tokio::task::spawn_blocking(move || drop(started))
+        .await
+        .unwrap();
+    until("client ended the session", WAIT, || {
+        fixture.host.sessions.lock().unwrap().idle()
+    })
+    .await;
+    listener.shutdown().await;
+}
+
+mod input;
+
+mod voice;

@@ -346,3 +346,32 @@ fn recovery_keeps_native_until_the_pc_answers_without_the_capability() {
     assert_eq!(road, OLDER_PC);
     assert!(fallback_notice(Some(road)).unwrap().contains("no longer"));
 }
+
+#[test]
+fn native_input_microphone_only_does_not_require_a_decoder_or_an_app() {
+    let caps =
+        HostCapabilities::from_server_info_xml("<root><PairStatus>1</PairStatus></root>").unwrap();
+    let req = LaunchRequest {
+        mic_only: true,
+        small_stream_input_only: true,
+        ..Default::default()
+    };
+    let offer = Offer::default();
+    assert_eq!(needs_classic(&req, &caps, offer), None);
+    let voice = build(&req, &caps, offer).unwrap();
+    assert!(
+        voice.plan.microphone && voice.plan.pictures.is_empty() && voice.plan.sounds.is_empty()
+    );
+    assert_eq!(voice.app_id, 0);
+    assert_eq!(
+        needs_classic(
+            &req,
+            &caps,
+            Offer {
+                guest: true,
+                ..offer
+            }
+        ),
+        Some(GUEST)
+    );
+}

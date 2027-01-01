@@ -2,7 +2,12 @@
 //! Dispatch is a one-way boundary. Only an unanswered connection attempt can
 //! authorize the caller's automatic Moonlight fallback.
 
+mod desktop;
 mod failure;
+mod input;
+mod microphone;
+mod motors;
+pub use input::Driver;
 mod pipeline;
 mod rate;
 mod setup;
@@ -56,6 +61,17 @@ pub enum Failure {
 }
 
 fn offer(plan: &Plan) -> Result<ClientHello, Failure> {
+    if microphone::only(plan) {
+        let (ciphers, fastest) = rubylight_wire::native_media::ciphers();
+        return Ok(ClientHello {
+            version: wire::VERSION,
+            role: role::MICROPHONE,
+            ciphers,
+            fastest,
+            kinds: vec![kind::CLOCK, kind::FEEDBACK],
+            ..Default::default()
+        });
+    }
     let ([p], [_]) = (&plan.pictures[..], &plan.sounds[..]) else {
         return Err(Failure::Invalid);
     };
@@ -94,6 +110,7 @@ fn offer(plan: &Plan) -> Result<ClientHello, Failure> {
             kind::SOUND,
             kind::CLOCK,
             kind::FEEDBACK,
+            kind::HAPTICS,
             kind::PATH,
         ],
         ..Default::default()
@@ -195,6 +212,24 @@ fn validate(
     {
         return Err(Failure::Stale);
     }
+    if answer.tracks.microphone.is_some_and(|t| {
+        t.id == 0
+            || t.epoch == 0
+            || answer.tracks.pictures.iter().any(|p| p.track.id == t.id)
+            || answer.tracks.sounds.iter().any(|s| s.track.id == t.id)
+    }) {
+        return Err(Failure::Invalid);
+    }
+    if microphone::only(desired) {
+        if !microphone::only(&answer.plan)
+            || !answer.tracks.pictures.is_empty()
+            || !answer.tracks.sounds.is_empty()
+            || answer.tracks.microphone.is_none()
+        {
+            return Err(Failure::Invalid);
+        }
+        return Ok(answer);
+    }
     let ([p], [s], [video], [audio]) = (
         &answer.plan.pictures[..],
         &answer.plan.sounds[..],
@@ -248,22 +283,29 @@ impl Active {
         match what {
             record::target::DEVICE => id == 0,
             record::target::ATTACHMENT => id == self.answer.attachment.id,
-            record::target::TRACK => {
-                id == u32::from(self.answer.tracks.pictures[0].track.id)
-                    || id == u32::from(self.answer.tracks.sounds[0].track.id)
-            }
+            record::target::TRACK => self
+                .answer
+                .tracks
+                .pictures
+                .iter()
+                .map(|p| p.track)
+                .chain(self.answer.tracks.sounds.iter().map(|s| s.track))
+                .chain(self.answer.tracks.microphone)
+                .any(|t| u32::from(t.id) == id),
             _ => false,
         }
     }
 
     fn new(connection: Connection, sockets: Arc<Sockets>, answer: Answer) -> Arc<Self> {
-        let video = answer.tracks.pictures[0];
-        let audio = answer.tracks.sounds[0];
+        let video = answer.tracks.pictures.first();
+        let audio = answer.tracks.sounds.first();
         Arc::new(Self {
-            video_epoch: AtomicU16::new(video.track.epoch),
+            video_epoch: AtomicU16::new(video.map_or(0, |p| p.track.epoch)),
             audio_report: Mutex::new(None),
             hdr: Mutex::new((false, None)),
-            audio_epoch_format: AtomicU32::new(sound_id(audio.track.epoch, audio.format)),
+            audio_epoch_format: AtomicU32::new(
+                audio.map_or(0, |a| sound_id(a.track.epoch, a.format)),
+            ),
             answer,
             sockets,
             connection,
@@ -278,7 +320,10 @@ fn sound_id(epoch: u16, format: u8) -> u32 {
 struct Live {
     pub active: RwLock<Arc<Active>>,
     termination: OnceLock<i32>,
+    input: input::Signal,
+    shared: OnceLock<std::sync::Weak<nightjar_engine::session::Shared>>,
     rate_change: bool,
+    clipboard: bool,
 }
 
 impl Live {
@@ -316,6 +361,9 @@ impl Play {
                 runtime.block_on(async move {
                     let started = async {
                         let open = dial.connect(&launch.plan).await?;
+                        if launch.plan.microphone && !open.hello.kinds.contains(&kind::MICROPHONE) {
+                            return Err(Failure::Invalid);
+                        }
                         launch.options.receive_kib = open.kib;
                         let bytes = change(
                             &open.connection,
@@ -331,6 +379,9 @@ impl Play {
                                 answer,
                             )),
                             termination: OnceLock::new(),
+                            input: Default::default(),
+                            shared: Default::default(),
+                            clipboard: launch.options.clipboard_sync,
                             rate_change: launch.options.rate_change == Some(true),
                         });
                         Ok((open, live))
@@ -344,6 +395,12 @@ impl Play {
                             latest.sockets.stop();
                             let _ = live.termination.set(reason);
                             latest.sockets.wake_readers();
+                            live.input.wake();
+                            if microphone::only(&latest.answer.plan)
+                                && let Some(session) = live.listener()
+                            {
+                                session.terminate(reason);
+                            }
                         }
                         Err(error) => {
                             let _ = ready.send(Err(error));
@@ -382,7 +439,9 @@ impl Play {
             .clock_probe(nightjar_engine::session::now_us(), Some(client_us))
     }
     pub fn pause(&self, paused: bool) {
-        self.paused.send_replace(paused);
+        if !self.microphone_only() {
+            self.paused.send_replace(paused);
+        }
     }
     pub fn plan(&self, plan: Plan) -> Result<Answer, Failure> {
         offer(&plan)?;
@@ -422,6 +481,22 @@ async fn drive(
                     let incoming = reader.read_record(&mut buf).await?;
                     let active = live.current();
                     match Urgent::decode(incoming) {
+                        Some(Urgent::MotorZero {
+                            controller,
+                            generation,
+                            counter,
+                        }) => active.haptics(
+                            live,
+                            wire::datagram::Haptics {
+                                controller,
+                                generation,
+                                counter,
+                                what: wire::datagram::haptic::LEVELS,
+                                bytes: &[0; 8],
+                            },
+                        ),
+                        Some(Urgent::Message(m)) if !m.action => live.pad_message(m),
+                        Some(Urgent::FocusLost { lease }) => live.input.lost(lease),
                         Some(Urgent::Revoke { what, id, .. } | Urgent::Stop { what, id })
                             if active.concerns(what, id) =>
                         {
@@ -450,9 +525,21 @@ async fn drive(
                                 ..
                             },
                         ) => {
-                            if track == active.answer.tracks.pictures[0].track.id {
+                            if active
+                                .answer
+                                .tracks
+                                .pictures
+                                .first()
+                                .is_some_and(|p| track == p.track.id)
+                            {
                                 active.video_epoch.store(epoch, Ordering::Release);
-                            } else if track == active.answer.tracks.sounds[0].track.id {
+                            } else if active
+                                .answer
+                                .tracks
+                                .sounds
+                                .first()
+                                .is_some_and(|s| track == s.track.id)
+                            {
                                 active
                                     .audio_epoch_format
                                     .store(sound_id(epoch, format), Ordering::Release);
@@ -474,7 +561,8 @@ async fn drive(
                     updated = pause.changed() => {
                         if updated.is_err() { return Ok::<(), io::Error>(()); }
                         let mut out = vec![];
-                        Urgent::TrackPause { track:live.current().answer.tracks.pictures[0].track.id, paused:*pause.borrow_and_update() }.encode_into(&mut out);
+                        let Some(picture)=live.current().answer.tracks.pictures.first().copied() else{continue};
+                        Urgent::TrackPause { track:picture.track.id, paused:*pause.borrow_and_update() }.encode_into(&mut out);
                         writer.write_record(&out).await?;
                     }
                     Some(kind) = rejections.recv() => {
@@ -505,6 +593,7 @@ async fn drive(
             biased;
             result = command => result.map_or_else(ended, |_| Some(error::GRACEFUL)),
             _ = planning => Some(error::GRACEFUL),
+            result = desktop::serve(live) => result.map_or_else(ended, |_| Some(error::GRACEFUL)),
             error = open.connection.closed() => Cause::connection(&error).termination(),
             result = listen => result.map_or_else(ended, Some),
         };
@@ -542,6 +631,7 @@ async fn drive(
             *live.active.write().unwrap() =
                 Active::new(next.connection.clone(), next.sockets.clone(), answer);
             old.sockets.wake_readers();
+            live.input.wake();
             Ok(next)
         };
         tokio::select! {

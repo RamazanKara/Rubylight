@@ -598,3 +598,36 @@ fn the_wake_message_clears_as_soon_as_video_returns() -> Result<()> {
     assert!(warnings.snapshot().is_empty());
     Ok(())
 }
+
+#[test]
+fn native_stream_capture_parks_only_when_all_consumers_pause() -> Result<()> {
+    let source = Arc::new(Latest::<u8>::new());
+    let first = source.subscribe(Weak::new())?;
+    let second = source.subscribe(Weak::new())?;
+    source.pause(&first, true);
+    let worker = source.clone();
+    let (sent, received) = std::sync::mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let finished = stop.clone();
+    let (next, go) = std::sync::mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        worker.wait_while_paused(&finished);
+        sent.send(()).unwrap();
+        if go.recv().is_ok() {
+            worker.wait_while_paused(&finished);
+            sent.send(()).unwrap();
+        }
+    });
+    let shared = received.recv_timeout(Duration::from_secs(2));
+    source.pause(&second, true);
+    next.send(())?;
+    let parked = received.recv_timeout(Duration::from_millis(20));
+    source.pause(&first, false);
+    let resumed = received.recv_timeout(Duration::from_secs(2));
+    stop.store(true, Ordering::Release);
+    thread.join().unwrap();
+    shared?;
+    assert_eq!(parked, Err(std::sync::mpsc::RecvTimeoutError::Timeout));
+    resumed?;
+    Ok(())
+}

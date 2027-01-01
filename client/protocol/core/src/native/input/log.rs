@@ -157,6 +157,20 @@ impl InputSender {
         }
     }
 
+    /// The current input round number.
+    pub fn round(&self) -> u16 {
+        self.round
+    }
+
+    /// Drop a controller that left while offline before a new round re-announces it.
+    pub fn forget_controller(&mut self, controller: u8) {
+        if let Some(device) = CONTROLLER.checked_add(controller)
+            && let Some(slot) = slot(device)
+        {
+            self.controllers[slot] = None;
+        }
+    }
+
     /// The same input over a new connection, whose other end knows nothing of it: begins a round,
     /// as [`Confirmed::NewRound`]. `stream` is the text stream, for the controllers' attributes.
     pub fn restart(&mut self, stream: &mut Vec<u8>) {

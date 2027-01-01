@@ -200,7 +200,9 @@ impl Running {
                     }
                     queue.offer_event(script(down)[0].clone()).unwrap();
                 }
-                queue.poll_into(now, false, false, false, sender).0
+                queue
+                    .poll_into(now, false, sender.offline(), false, sender)
+                    .0
             })
             .unwrap()
             .unwrap();
@@ -1164,4 +1166,223 @@ async fn review_h1_spoof_from_wan_to_pc_cannot_escalate_and_pc_to_wan_narrows() 
         drop(peer);
         host.shutdown().await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn review_h2_released_key_during_outage_is_not_repressed() {
+    let fixture = Fixture::new();
+    let mut line = Line::default();
+    let run = start_on(&fixture, 1, Output::default(), |addr| line.listen(addr)).await;
+    let media = run.host.service.pipeline.clone().unwrap();
+    let mut poll = media.recorded_input(&fixture.host);
+    let (driver, send) = run.keyboard();
+
+    send.send(true).unwrap();
+    driver.waker().unpark();
+    until("key held before outage", WAIT, || {
+        poll();
+        run.edges() == [true]
+    })
+    .await;
+
+    let before_releases = run.recorder.input_releases.load(Ordering::Acquire);
+    line.generation.store(usize::MAX, Ordering::Release);
+    let cut = Instant::now();
+    while cut.elapsed() < Duration::from_millis(1300) {
+        poll();
+        tokio::time::sleep(Duration::from_millis(8)).await;
+    }
+    assert!(
+        run.recorder.input_releases.load(Ordering::Acquire) > before_releases,
+        "host must release held keys on 1 s silence"
+    );
+
+    // Player releases the key while the line is still cut.
+    send.send(false).unwrap();
+    driver.waker().unpark();
+    tokio::time::sleep(Duration::from_millis(40)).await;
+
+    // Line returns on path 1; the already-released key must NEVER be pressed again.
+    let video = run.out.video.load(Ordering::Relaxed);
+    line.generation.store(1, Ordering::Release);
+    until("media returned", WAIT, || {
+        poll();
+        run.out.video.load(Ordering::Relaxed) > video + 5
+    })
+    .await;
+    let settle = Instant::now();
+    while settle.elapsed() < Duration::from_millis(250) {
+        poll();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(
+        run.edges(),
+        [true],
+        "key released during outage must not be re-pressed on return"
+    );
+    drop(driver);
+    run.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn review_h2_outage_drops_queued_events_and_restores_only_held_controls() {
+    use nightjar_engine::input::InputEvent as E;
+    use rubylight_wire::input::Input;
+
+    let fixture = Fixture::new();
+    let mut line = Line::default();
+    let run = start_on(&fixture, 1, Output::default(), |addr| line.listen(addr)).await;
+    let media = run.host.service.pipeline.clone().unwrap();
+    let mut poll = media.recorded_input(&fixture.host);
+    run.recorder.record_inputs.store(true, Ordering::Release);
+    let (send, receive) = std::sync::mpsc::channel::<E>();
+    let mut queue = nightjar_gamestream::input::InputQueue::for_events(u32::MAX);
+    let driver = run
+        .started
+        .playback
+        .play
+        .start_input(move |now, sender| {
+            for event in receive.try_iter() {
+                queue.offer_event(event).unwrap();
+            }
+            queue
+                .poll_into(now, false, sender.offline(), false, sender)
+                .0
+        })
+        .unwrap()
+        .unwrap();
+
+    // Hold key A (0x41) and mouse button 1 before the cut.
+    send.send(E::Keyboard {
+        key_code: 0x8041,
+        down: true,
+        modifiers: 0,
+        flags: 0,
+    })
+    .unwrap();
+    send.send(E::MouseButton {
+        button: 1,
+        down: true,
+    })
+    .unwrap();
+    driver.waker().unpark();
+    until("initial held controls reached host", WAIT, || {
+        poll();
+        let events = run.recorder.forwarded_inputs.lock().unwrap();
+        events.iter().any(|e| {
+            matches!(
+                e,
+                Input::Keyboard {
+                    key: 0x41,
+                    down: true,
+                    ..
+                }
+            )
+        }) && events.iter().any(|e| {
+            matches!(
+                e,
+                Input::MouseButton {
+                    button: 1,
+                    down: true
+                }
+            )
+        })
+    })
+    .await;
+
+    let before_releases = run.recorder.input_releases.load(Ordering::Acquire);
+    line.generation.store(usize::MAX, Ordering::Release);
+    let cut = Instant::now();
+    while cut.elapsed() < Duration::from_millis(1300) {
+        poll();
+        tokio::time::sleep(Duration::from_millis(8)).await;
+    }
+    assert!(run.recorder.input_releases.load(Ordering::Acquire) > before_releases);
+    run.recorder.forwarded_inputs.lock().unwrap().clear();
+
+    // During the outage: release A and mouse button 1, tap B, scroll, move, paste text,
+    // and press+hold C (0x43).
+    for ev in [
+        E::Keyboard {
+            key_code: 0x8041,
+            down: false,
+            modifiers: 0,
+            flags: 0,
+        },
+        E::MouseButton {
+            button: 1,
+            down: false,
+        },
+        E::Keyboard {
+            key_code: 0x8042,
+            down: true,
+            modifiers: 0,
+            flags: 0,
+        },
+        E::Keyboard {
+            key_code: 0x8042,
+            down: false,
+            modifiers: 0,
+            flags: 0,
+        },
+        E::Scroll { amount: 120 },
+        E::MouseMove { dx: 40, dy: -15 },
+        E::Text(b"stale outage text".to_vec()),
+        E::Keyboard {
+            key_code: 0x8043,
+            down: true,
+            modifiers: 0,
+            flags: 0,
+        },
+    ] {
+        send.send(ev).unwrap();
+    }
+    driver.waker().unpark();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let video = run.out.video.load(Ordering::Relaxed);
+    line.generation.store(1, Ordering::Release);
+    until("still-held C restored after outage", WAIT, || {
+        poll();
+        run.out.video.load(Ordering::Relaxed) > video + 5
+            && run
+                .recorder
+                .forwarded_inputs
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| {
+                    matches!(
+                        e,
+                        Input::Keyboard {
+                            key: 0x43,
+                            down: true,
+                            ..
+                        }
+                    )
+                })
+    })
+    .await;
+    let settle = Instant::now();
+    while settle.elapsed() < Duration::from_millis(200) {
+        poll();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let after = run.recorder.forwarded_inputs.lock().unwrap().clone();
+    assert!(
+        !after.iter().any(|e| matches!(
+            e,
+            Input::Keyboard {
+                key: 0x41 | 0x42,
+                ..
+            } | Input::MouseButton { .. }
+                | Input::Scroll { .. }
+                | Input::Relative { .. }
+                | Input::Text(_)
+        )),
+        "released or queued outage events must not replay after return: {after:?}"
+    );
+
+    drop(driver);
+    run.stop().await;
 }

@@ -121,14 +121,16 @@ impl Case {
 struct Quality {
     rate: u64,
     shown: Vec<u64>,
+    completed: Vec<u64>,
     hidden: u64,
 }
 
 impl Quality {
-    fn add(&mut self, kbps: u32, delay: Option<u64>) {
+    fn add(&mut self, captured: u64, kbps: u32, delay: Option<u64>) {
         self.rate += u64::from(kbps);
         if let Some(us) = delay {
             self.shown.push(us);
+            self.completed.push(captured + us);
         } else {
             self.hidden += 1;
         }
@@ -163,7 +165,6 @@ struct Trace {
     recovered_us: u64,
     pictures: Vec<Option<u64>>,
     stop: u64,
-    quality: Quality,
     unsent: usize,
     drops: [u64; 2],
     initial_drops: u64,
@@ -711,7 +712,7 @@ impl Run {
                 continue;
             }
             let delay = f.done.filter(|_| !*waiting).map(|at| at - f.captured);
-            trace.tracks[f.track as usize].add(f.kbps, delay);
+            trace.tracks[f.track as usize].add(f.captured, f.kbps, delay);
             trace.pictures.push(delay);
             if f.track == 0 {
                 trace.end_kbps = u64::from(f.kbps) * u64::from(case.tracks);

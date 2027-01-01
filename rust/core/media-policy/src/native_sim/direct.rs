@@ -18,24 +18,33 @@ pub(super) fn available(at: u64) -> bool {
 }
 
 pub(super) fn reference(case: Case, gf16: bool, files: usize) -> Trace {
-    if case.tracks != 1 {
+    if case.tracks == 0 {
         return Trace::default();
     }
     let seed = case.seed();
     let mut agenda = Agenda::default();
     let end = case.end();
-    let mut stream = Stream::new(
-        &StreamCfg {
-            gf16,
-            ..case.stream()
-        },
-        seed,
-        Who::Stream(0),
-        Instant::now(),
-        0,
-        (end + DRAIN).div_ceil(1_000_000) as usize,
-        &mut agenda,
-    );
+    // One of today's senders per track, sharing the request, content,
+    // capture clock and bottleneck. A track has its own controllers.
+    let mut cfg = StreamCfg {
+        gf16,
+        ..case.stream()
+    };
+    cfg.requested_kbps /= u32::from(case.tracks);
+    let base = Instant::now();
+    let mut streams: Vec<_> = (0..case.tracks)
+        .map(|id| {
+            Stream::new(
+                &cfg,
+                seed,
+                Who::Stream(id as usize),
+                base,
+                0,
+                (end + DRAIN).div_ceil(1_000_000) as usize,
+                &mut agenda,
+            )
+        })
+        .collect();
     let mut down = Link::new(case.link(false), seed);
     let mut up = Link::new(case.link(true), seed ^ 1);
     let mut other = [false, true].map(|up| Link::new(case.link(up), seed ^ u64::from(up) ^ 20));
@@ -75,8 +84,8 @@ pub(super) fn reference(case: Case, gf16: bool, files: usize) -> Trace {
                 tcp[i].send_with(due, who, link, &mut agenda, Some(&mut loss[i]));
             } else if matches!(event, Event::Send) && !ready(due) {
                 agenda.add((due + 1).next_multiple_of(STEP), who, event);
-            } else {
-                stream.on(due, event, &mut down, &mut agenda);
+            } else if let Who::Stream(i) = who {
+                streams[i].on(due, event, &mut down, &mut agenda);
             }
         }
         if at == end {
@@ -94,7 +103,7 @@ pub(super) fn reference(case: Case, gf16: bool, files: usize) -> Trace {
             };
             let arrival = match link.offer_with(at, bytes, Some(&mut other[side])) {
                 Fate::Arrived(us) if side == 1 => Some(us),
-                Fate::Arrived(us) if case.stress == "internet" => stream.socket.read_us(us),
+                Fate::Arrived(us) if case.stress == "internet" => streams[0].socket.read_us(us),
                 Fate::Arrived(us) => speaker.read_us(us),
                 _ => None,
             };
@@ -110,10 +119,14 @@ pub(super) fn reference(case: Case, gf16: bool, files: usize) -> Trace {
             sound += 5_000;
         }
     }
-    for f in &stream.trace.frames {
-        if (START..end).contains(&f.at_us) {
-            trace.quality.add(f.kbps, f.delay_us);
+    for stream in streams {
+        let mut q = super::Quality::default();
+        for f in stream.trace.frames {
+            if (START..end).contains(&f.at_us) {
+                q.add(f.at_us, f.kbps, f.delay_us);
+            }
         }
+        trace.tracks.push(q);
     }
     trace
 }

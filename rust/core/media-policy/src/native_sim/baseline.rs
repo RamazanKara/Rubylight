@@ -1,10 +1,10 @@
 //! Twenty-second gates. Durations are microseconds. Compare the same handoffs
 //! in each pair and keep losses separate. See README.md for the table.
 
-use super::{Case, Run, Trace, direct::reference};
+use super::{Case, LATE_US, Run, Trace, direct::reference};
 use std::fmt::Write;
 
-const HEADER: &str = "case\tseed\tfiles\tinput99\tinput+99\tsound99\tsound+99\tmic99\tmic+99\tinputLost\tsoundLost\tmicLost\tpic+50\tpic+99\tstopMax\tanswerMax\tanswers\tacks\tunsent\trouter\tsocket\tbaseSocket\tinitialSocket\tbaseInitialSocket\tdownPm\tupPm\tgapMax\tusb\tretry\tkbps\tendKbps\trecoverUs\thitches\tbaseHitches\thidden\tbaseHidden\tbaseKbps\trefKbps\trefHitches\trefHidden\tgf16Kbps\tgf16Hitches\tgf16Hidden\ttcpKbps\tbaseTcpKbps\trefTcpKbps\tdownKbps\tupKbps\ttcpDownKbps\ttcpUpKbps\ttcpForeignKbps\ttcpVideoKbps\ttcpHitches\ttcpHidden\ttcpInput+99\ttcpSound+99\ttcpMic+99\ttcpInputLost\ttcpSoundLost\ttcpMicLost\tdeltaInputSend\tdeltaInputArrival\tdeltaSoundSend\tdeltaSoundArrival\tdeltaMicSend\tdeltaMicArrival";
+const HEADER: &str = "case\tseed\tfiles\tinput99\tinput+99\tsound99\tsound+99\tmic99\tmic+99\tinputLost\tsoundLost\tmicLost\tpic+50\tpic+99\tstopMax\tanswerMax\tanswers\tacks\tunsent\trouter\tsocket\tbaseSocket\tinitialSocket\tbaseInitialSocket\tdownPm\tupPm\tgapMax\tusb\tretry\tkbps\tendKbps\trecoverUs\thitches\tbaseHitches\thidden\tbaseHidden\tbaseKbps\trefKbps\trefHitches\trefHidden\tgf16Kbps\tgf16Hitches\tgf16Hidden\ttcpKbps\tbaseTcpKbps\trefTcpKbps\tdownKbps\tupKbps\ttcpDownKbps\ttcpUpKbps\ttcpForeignKbps\ttcpVideoKbps\ttcpHitches\ttcpHidden\ttcpInput+99\ttcpSound+99\ttcpMic+99\ttcpInputLost\ttcpSoundLost\ttcpMicLost\tdeltaInputSend\tdeltaInputArrival\tdeltaSoundSend\tdeltaSoundArrival\tdeltaMicSend\tdeltaMicArrival\tbaseLate\tbaseUneven\tbaseP99\tbasePast50\tbaseFreezes\tbaseMedian\trefLate\trefUneven\trefP99\trefPast50\trefFreezes\trefMedian\tfileLate\tfileUneven\tfileP99\tfilePast50\tfileFreezes\tfileMedian\ttcpLate\ttcpUneven\ttcpP99\ttcpPast50\ttcpFreezes\ttcpMedian";
 
 pub(super) fn percentile(mut values: Vec<u64>, p: usize) -> u64 {
     if values.is_empty() {
@@ -42,6 +42,39 @@ impl Trace {
     }
     fn hitches(&self) -> u64 {
         self.tracks.iter().map(|q| q.hitches()).sum()
+    }
+    /// Use the same threshold for both senders. A sender with a slow
+    /// median otherwise earns a bigger allowance for every picture.
+    fn scores(&self, reference: &Trace, way_us: u64) -> [u64; 6] {
+        assert_eq!(self.tracks.len(), reference.tracks.len());
+        let mut late = self.hidden();
+        let mut uneven = late;
+        let mut freezes = 0;
+        let mut delays = Vec::new();
+        for (q, other) in self.tracks.iter().zip(&reference.tracks) {
+            let bar = percentile(other.shown.clone(), 50) + LATE_US;
+            late += q.shown.iter().filter(|&&d| d > bar).count() as u64;
+            // The difference between the arrival and capture intervals
+            // equals the change in delay, also across missing pictures.
+            uneven += q
+                .shown
+                .windows(2)
+                .filter(|w| w[0].abs_diff(w[1]) > LATE_US)
+                .count() as u64;
+            let mut shown = q.completed.clone();
+            shown.sort_unstable();
+            freezes += shown.windows(2).filter(|w| w[1] - w[0] > 50_000).count() as u64;
+            delays.extend_from_slice(&q.shown);
+        }
+        let past = delays.iter().filter(|&&d| d > way_us + 50_000).count() as u64;
+        [
+            late,
+            uneven,
+            percentile(delays.clone(), 99),
+            past,
+            freezes,
+            percentile(delays, 50),
+        ]
     }
 }
 
@@ -120,12 +153,12 @@ fn row(c: Case, dirs: usize, base: &Trace, t: &Trace, legacy: &Trace, gf: &Trace
         t.hidden(),
         base.hidden(),
         base.rate(),
-        legacy.quality.mean(),
-        legacy.quality.hitches(),
-        legacy.quality.hidden,
-        gf.quality.mean(),
-        gf.quality.hitches(),
-        gf.quality.hidden,
+        legacy.rate(),
+        legacy.hitches(),
+        legacy.hidden(),
+        gf.rate(),
+        gf.hitches(),
+        gf.hidden(),
         t.download * 8_000 / c.end(),
         base.download * 8_000 / c.end(),
         legacy.download * 8_000 / c.end(),
@@ -134,9 +167,9 @@ fn row(c: Case, dirs: usize, base: &Trace, t: &Trace, legacy: &Trace, gf: &Trace
         comparison.file_kbps[0],
         comparison.file_kbps[1],
         comparison.download * 8_000 / c.end(),
-        comparison.quality.mean(),
-        comparison.quality.hitches(),
-        comparison.quality.hidden,
+        comparison.rate(),
+        comparison.hitches(),
+        comparison.hidden(),
         direct(&legacy.input, &comparison.input).1,
         direct(&legacy.sound, &comparison.sound).1,
         direct(&legacy.mic, &comparison.mic).1,
@@ -159,6 +192,16 @@ fn row(c: Case, dirs: usize, base: &Trace, t: &Trace, legacy: &Trace, gf: &Trace
             (delay(new) - delay(old), arrival(new) - arrival(old))
         };
         write!(line, "\t{send}\t{receive}").unwrap();
+    }
+    for (run, today) in [
+        (base, legacy),
+        (legacy, legacy),
+        (t, comparison),
+        (comparison, comparison),
+    ] {
+        for value in run.scores(today, c.rtt * 500) {
+            write!(line, "\t{value}").unwrap();
+        }
     }
     line
 }
@@ -247,6 +290,9 @@ fn table(first: u64) -> String {
 
 fn matrix(first: u64) {
     let got = table(first);
+    if std::env::var_os("NATIVE_SIM_OTHER_SEEDS").is_some() {
+        eprintln!("OTHER TABLE\n{}\nEND TABLE", table(first + 8));
+    }
     let saved = include_str!("baseline.tsv");
     let pair = saved.lines().filter(|line| {
         line.split('\t')
@@ -307,8 +353,8 @@ fn paired_runs_repeat() {
         );
         assert!(t.stop <= 2000 && t.unsent == 0 && t.usb > 0);
         assert!(t.answer <= 50_000 + case.rtt * 1000 && t.answers == 400 && t.acks > 0);
-        assert!(t.rate() >= legacy.quality.mean());
-        assert!(t.hitches() <= base.hitches() && t.hidden() <= legacy.quality.hidden);
+        assert!(t.rate() >= legacy.rate());
+        assert!(t.hitches() <= base.hitches() && t.hidden() <= legacy.hidden());
         row(case, 2, &base, &t, &legacy, &gf)
     };
     let got = loaded();
@@ -348,4 +394,23 @@ fn steady_file_gaps_include_initial_reader_stalls() {
             assert!(total <= 8_000_000, "{name}");
         }
     }
+}
+
+#[test]
+fn shared_bar_counts_hidden_and_distinguishes_slow_from_uneven() {
+    let mut today = Trace::default();
+    let mut native = Trace::default();
+    today.tracks.push(Default::default());
+    native.tracks.push(Default::default());
+    for (i, d) in [Some(15_000), None, Some(21_000), Some(60_001)]
+        .into_iter()
+        .enumerate()
+    {
+        let at = i as u64 * 20_000;
+        today.tracks[0].add(at, 1000, Some(10_000));
+        native.tracks[0].add(at, 1000, d);
+    }
+    // One hidden, two over 15 ms, two changes over 5 ms, one gap of 59 ms.
+    assert_eq!(native.scores(&today, 10_000), [3, 3, 60_001, 1, 1, 21_000]);
+    assert_eq!(native.hitches(), 1);
 }

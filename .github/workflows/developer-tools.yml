@@ -60,6 +60,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tools/i18n.py check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/check_shader_sources.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/check_env_docs.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Check workflow coordination without hardware
         run: |
           python tools/dev.py test-suite tools

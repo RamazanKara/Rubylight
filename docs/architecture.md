@@ -415,8 +415,8 @@ The application queue holds 150 entries and reserves another eight for releases.
 It batches motion for 0.5 to 1 ms and lets earlier key events settle for 10 ms before text.
 The driver drops the queue mutex before sending. The numbered log holds up to 64 transitions
 within 512 bytes. After a second without progress it restarts the round and restores held state.
-A second stall ends the connection. The socket order mutex covers the budget, sealing and a
-single nonblocking send. The picture decoder and request handlers run independently.
+A second stall ends the connection. The socket mutex covers sealing and a single
+nonblocking send. The picture decoder and request handlers run independently.
 
 Each [host inbox](../rust/host/native/src/media/session/input.rs) holds up to 32 datagrams of
 1,200 bytes each. A full inbox refuses new packets and the control worker skips packets
@@ -425,9 +425,19 @@ eight queued batches, one in flight and a one-second deadline. Text batches hold
 10 KiB. The host retains one record per stream until its turn in the input order.
 The control worker copies the attachment binding under a short lock, drains the inbox
 and checks live rights again before [injection](../rust/host/stream/src/stream/control/devices.rs).
+Each attachment has one 32-slot packet ring. The control worker puts confirmations and
+haptics there without taking a picture send turn. The packet worker sends them in budget
+order. A full ring replaces its oldest entry. Only level updates and urgent motor stops
+share a counter. Samples and controller reports each have their own.
+
 A lock, takeover, revocation, disconnect or a second of silence releases held input.
-On systems without lock notifications a background worker queries the login every 100 ms
-and treats a failed query as locked.
+A fresh press can take focus at sign-in under the usual input permissions. One lock
+watcher serves the host. On systems without notifications it queries the login every
+100 ms. An unknown lock state or secure Windows desktop suspends clipboard, cursor and
+microphone access. Cursor preferences and clipboard setup survive startup. Each side
+can fetch one body per kind while continuing to read STATE. A started record has ten
+seconds to finish. Each microphone source has its own sample clock and eight queued
+packets. Playout rejects packets older than 60 ms and rechecks the owner and live rights.
 
 ## Stream extensions
 

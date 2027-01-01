@@ -245,6 +245,42 @@ fn token() -> AssistToken {
 }
 
 #[test]
+fn the_owner_can_withdraw_while_the_measurement_notice_is_opening() {
+    use std::{sync::mpsc::channel, time::Duration};
+    let mut service = Service::new(Fake::new(), true);
+    let (started, opening) = channel();
+    let (resume, wait) = channel::<()>();
+    let (done, denied) = channel();
+    let wait = std::sync::Mutex::new(wait);
+    let (sign, pulse) = AccessSign::shown();
+    service.require_sign(move || {
+        started.send(()).unwrap();
+        let _ = wait.lock().unwrap().recv();
+        Some(sign.clone())
+    });
+    service
+        .call(
+            &token(),
+            AssistCall::Request {
+                client: "Helper".into(),
+                reason: "A measurement".into(),
+            },
+        )
+        .unwrap();
+    std::thread::scope(|scope| {
+        let approval = scope.spawn(|| service.allow("ask-1"));
+        opening.recv_timeout(Duration::from_secs(2)).unwrap();
+        scope.spawn(|| done.send(service.deny("ask-1")).unwrap());
+        let withdrew = denied.recv_timeout(Duration::from_secs(1));
+        drop(resume);
+        assert_eq!(withdrew, Ok(true));
+        assert!(!approval.join().unwrap());
+        assert!(!service.has_access());
+        drop(pulse);
+    });
+}
+
+#[test]
 fn supervision_must_appear_before_measurements_and_stay_until_the_last_answer() {
     let mut service = Service::new(Fake::new(), true);
     service.require_sign(|| None);

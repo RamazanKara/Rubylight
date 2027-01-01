@@ -575,6 +575,16 @@ struct LeaseState {
     desktop_generation: Option<u64>,
 }
 
+impl LeaseState {
+    fn supervised_owner(&self, conn_id: Option<u64>) -> bool {
+        self.control == conn_id
+            && self
+                .sign
+                .as_ref()
+                .is_none_or(crate::assist::AccessSign::visible)
+    }
+}
+
 fn ensure_control_owner(
     leases: &mut LeaseState,
     guard_state: AgentState,
@@ -814,20 +824,34 @@ impl HostMcpDispatcher {
         self.lock_guard().decisions_blocked(now_ms)
     }
 
+    fn pause_locked(
+        &self,
+        guard: &mut AgentGuard,
+        leases: &mut LeaseState,
+        now_ms: u64,
+    ) -> Option<HeldRelease> {
+        let held = guard.note_human_input(now_ms);
+        let pending = guard.state(now_ms) == AgentState::AwaitingApproval;
+        if !pending {
+            leases.pending_request_id = None;
+        }
+        // While a notice opens there is no control yet to revoke. Invalidate
+        // that click too, without preventing a later, deliberate approval.
+        if pending || held.is_some() {
+            if let Some(sign) = leases.sign.take() {
+                sign.end();
+            }
+            self.bump_human_epoch();
+        }
+        held
+    }
+
     /// Records human input and immediately releases any preempted agent inputs.
     pub fn note_human_input(&self, now_ms: u64) -> Option<HeldRelease> {
         let held = {
             let mut guard = self.lock_guard();
             let mut leases = self.lock_leases();
-            let held = guard.note_human_input(now_ms);
-            if guard.state(now_ms) != AgentState::AwaitingApproval {
-                leases.pending_request_id = None;
-            }
-            if held.is_some() {
-                leases.sign = None;
-                self.bump_human_epoch();
-            }
-            held
+            self.pause_locked(&mut guard, &mut leases, now_ms)
         };
         if let Some(release) = held.as_ref().filter(|r| !r.is_empty()) {
             self.backend.release_held(release);
@@ -1059,14 +1083,7 @@ impl HostMcpDispatcher {
                     if !guard.config().enabled {
                         return Err(AgentActionError::Disabled);
                     }
-                    let held = guard.note_human_input(now_ms);
-                    if guard.state(now_ms) != AgentState::AwaitingApproval {
-                        leases.pending_request_id = None;
-                    }
-                    if held.is_some() {
-                        self.bump_human_epoch();
-                    }
-                    held
+                    self.pause_locked(&mut guard, &mut leases, now_ms)
                 };
                 if let Some(release) = held.as_ref().filter(|r| !r.is_empty()) {
                     self.backend.release_held(release);
@@ -1141,11 +1158,11 @@ impl HostMcpDispatcher {
         guard: &mut AgentGuard,
         leases: &mut LeaseState,
         now_ms: u64,
+        sign: Option<crate::assist::AccessSign>,
     ) -> Result<AgentState, McpIpcError> {
         if guard.state(now_ms) != AgentState::AwaitingApproval {
             return guard.approve_session(now_ms);
         }
-        let sign = self.backend.show_control()?;
         let state = guard.approve_session(now_ms)?;
         leases.sign = sign;
         Ok(state)
@@ -1157,7 +1174,7 @@ impl HostMcpDispatcher {
         now_ms: u64,
         signed_in: bool,
     ) -> Result<AgentState, McpIpcError> {
-        let (prefer_spectator, existing_lease, control_owner) = {
+        let (prefer_spectator, existing_lease, control_owner, request, epoch, initial) = {
             let mut guard = self.lock_guard();
             let leases = self.lock_leases();
             let cur_state =
@@ -1170,11 +1187,44 @@ impl HostMcpDispatcher {
                 guard.config().prefer_spectator_virtual_display,
                 leases.spectator_lease.clone(),
                 leases.control,
+                leases.pending_request_id.clone(),
+                self.human_epoch(),
+                cur_state,
             )
         };
 
         self.backend.begin_control_monitoring();
         self.require_physical_input_monitor_healthy(now_ms)?;
+
+        // A window may never open. Keep both locks free for the emergency
+        // shortcut, input, and withdrawal. Bind even unlabelled local approvals
+        // to the request at the click, not a successor on the same connection.
+        let opening = rubylight_native_api::mcp_ipc::clock::Clock::start();
+        let sign = if initial == AgentState::AwaitingApproval {
+            self.backend.show_control()?
+        } else {
+            None
+        };
+        let now_ms = now_ms.saturating_add(opening.elapsed_ms());
+        self.require_physical_input_monitor_healthy(now_ms)?;
+        let recheck = |guard: &AgentGuard, leases: &LeaseState, now: u64| {
+            let state =
+                Self::check_approval_request_match(guard, leases, now, expected_request_id)?;
+            if self.human_epoch() != epoch
+                || state != initial
+                || leases.control != control_owner
+                || leases.pending_request_id != request
+                || guard.config().prefer_spectator_virtual_display != prefer_spectator
+                || sign.as_ref().is_some_and(|s| !s.visible())
+                || !leases.supervised_owner(control_owner)
+            {
+                return Err(McpIpcError::new(
+                    McpErrorCode::Preempted,
+                    "the approval or the access notice changed while opening",
+                ));
+            }
+            Ok(state)
+        };
 
         if !prefer_spectator || signed_in {
             let generation = self.backend.desktop_generation()?;
@@ -1186,8 +1236,7 @@ impl HostMcpDispatcher {
             }
             let mut guard = self.lock_guard();
             let mut leases = self.lock_leases();
-            let _ =
-                Self::check_approval_request_match(&guard, &leases, now_ms, expected_request_id)?;
+            let _ = recheck(&guard, &leases, now_ms)?;
             if guard.state(now_ms) == AgentState::AwaitingApproval {
                 if leases.spectator_lease.is_some() || leases.pending_spectator.is_some() {
                     return Err(McpIpcError::new(
@@ -1197,7 +1246,7 @@ impl HostMcpDispatcher {
                 }
                 leases.desktop_generation = generation;
             }
-            let state = self.grant_control(&mut guard, &mut leases, now_ms)?;
+            let state = self.grant_control(&mut guard, &mut leases, now_ms, sign)?;
             leases.pending_request_id = None;
             return Ok(state);
         }
@@ -1211,14 +1260,13 @@ impl HostMcpDispatcher {
             self.require_physical_input_monitor_healthy(now_ms)?;
             let mut guard = self.lock_guard();
             let mut leases = self.lock_leases();
-            let _ =
-                Self::check_approval_request_match(&guard, &leases, now_ms, expected_request_id)?;
+            let _ = recheck(&guard, &leases, now_ms)?;
             if leases
                 .spectator_lease
                 .as_ref()
                 .is_some_and(|l| l.matches_identity(&existing))
             {
-                let state = self.grant_control(&mut guard, &mut leases, now_ms)?;
+                let state = self.grant_control(&mut guard, &mut leases, now_ms, sign)?;
                 leases.pending_request_id = None;
                 if leases.spectator.is_none() && leases.control.is_some() {
                     leases.spectator = leases.control;
@@ -1252,12 +1300,11 @@ impl HostMcpDispatcher {
         let attempt_id = {
             let mut guard = self.lock_guard();
             let mut leases = self.lock_leases();
-            let cur_state =
-                Self::check_approval_request_match(&guard, &leases, now_ms, expected_request_id)?;
+            let cur_state = recheck(&guard, &leases, now_ms)?;
             if !guard.config().prefer_spectator_virtual_display
                 || !matches!(cur_state, AgentState::AwaitingApproval | AgentState::Active)
             {
-                let state = self.grant_control(&mut guard, &mut leases, now_ms)?;
+                let state = self.grant_control(&mut guard, &mut leases, now_ms, sign)?;
                 leases.pending_request_id = None;
                 return Ok(state);
             }
@@ -1321,9 +1368,7 @@ impl HostMcpDispatcher {
                     McpErrorCode::Disabled,
                     "spectator virtual display was disabled while approving session",
                 ))
-            } else if let Err(err) =
-                Self::check_approval_request_match(&guard, &leases, now_ms, expected_request_id)
-            {
+            } else if let Err(err) = recheck(&guard, &leases, now_ms) {
                 Some(err)
             } else if !attempt_live || leases.control != control_owner {
                 Some(McpIpcError::new(
@@ -1341,7 +1386,7 @@ impl HostMcpDispatcher {
                     .is_none_or(|active| !active.matches_identity(&tracked));
                 Err((tracked, release_display, err))
             } else {
-                match self.grant_control(&mut guard, &mut leases, now_ms) {
+                match self.grant_control(&mut guard, &mut leases, now_ms, sign) {
                     Ok(state) => {
                         leases.pending_request_id = None;
                         if leases.control.is_some() {
@@ -1880,7 +1925,7 @@ impl HostMcpDispatcher {
 
     fn owns_control(&self, conn_id: Option<u64>, now_ms: u64) -> bool {
         let guard = self.lock_guard();
-        guard.state(now_ms) == AgentState::Active && self.lock_leases().control == conn_id
+        guard.state(now_ms) == AgentState::Active && self.lock_leases().supervised_owner(conn_id)
     }
 
     fn dispatch_op(
@@ -1903,7 +1948,9 @@ impl HostMcpDispatcher {
                     self.effective_backend_session_status();
                 let guard = self.lock_guard();
                 let agent_state = guard.state(now_ms);
-                if agent_state != AgentState::Active || self.lock_leases().control != conn_id {
+                if agent_state != AgentState::Active
+                    || !self.lock_leases().supervised_owner(conn_id)
+                {
                     return Ok(McpResult::SessionStatus(
                         SessionStatusResult::before_control(McpTarget::Host, agent_state),
                     ));
@@ -2114,7 +2161,7 @@ impl HostMcpDispatcher {
                         let state = guard.request_control(now_ms, reason.as_deref())?;
                         return Ok(McpResult::AgentControl {
                             state,
-                            hud: (state == AgentState::Active && leases.control == conn_id)
+                            hud: (state == AgentState::Active && leases.supervised_owner(conn_id))
                                 .then(|| guard.hud_snapshot(now_ms)),
                             audit: None,
                             spectator_display_id: None,
@@ -2165,7 +2212,7 @@ impl HostMcpDispatcher {
                     }
                     return Ok(McpResult::AgentControl {
                         state,
-                        hud: (state == AgentState::Active && leases.control == conn_id)
+                        hud: (state == AgentState::Active && leases.supervised_owner(conn_id))
                             .then(|| guard.hud_snapshot(now_ms)),
                         audit: None,
                         spectator_display_id: None,
@@ -2455,7 +2502,7 @@ impl HostMcpDispatcher {
                             "display selection requires an approved control session",
                         ));
                     }
-                    if leases.control != conn_id {
+                    if !leases.supervised_owner(conn_id) {
                         return Err(McpIpcError::new(
                             McpErrorCode::Busy,
                             "only the approved connection can select a display",
@@ -2594,7 +2641,9 @@ impl HostMcpDispatcher {
                                 McpErrorCode::KillSwitch,
                                 "panic kill switch tripped while acquiring spectator display lease",
                             ))
-                        } else if post_state != AgentState::Active || leases.control != conn_id {
+                        } else if post_state != AgentState::Active
+                            || !leases.supervised_owner(conn_id)
+                        {
                             Some(McpIpcError::new(
                                 McpErrorCode::Busy,
                                 "the approved control session ended during display acquisition",
@@ -2665,12 +2714,8 @@ impl HostMcpDispatcher {
                 let mut guard = self.lock_guard();
                 let mut leases = self.lock_leases();
                 ensure_control_owner(&mut leases, guard.state(now_ms), conn_id)?;
-                if let Some(held) = guard.note_human_input(now_ms) {
-                    self.bump_human_epoch();
+                if let Some(held) = self.pause_locked(&mut guard, &mut leases, now_ms) {
                     release = held;
-                }
-                if guard.state(now_ms) != AgentState::AwaitingApproval {
-                    leases.pending_request_id = None;
                 }
                 (guard.state(now_ms), guard.hud_snapshot(now_ms))
             }
@@ -2689,7 +2734,7 @@ impl HostMcpDispatcher {
             AgentControlAction::AuditTail => {
                 let guard = self.lock_guard();
                 if guard.state(now_ms) != AgentState::Active
-                    || self.lock_leases().control != conn_id
+                    || !self.lock_leases().supervised_owner(conn_id)
                 {
                     return Err(McpIpcError::new(
                         McpErrorCode::AwaitingApproval,
@@ -4495,6 +4540,7 @@ mod tests {
     }
 
     struct FakeBackend {
+        before_show: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         sign: Mutex<Option<crate::assist::AccessSign>>,
         desktop: AtomicU64,
         monitor_starts: AtomicU64,
@@ -4505,6 +4551,7 @@ mod tests {
     impl FakeBackend {
         fn new() -> Arc<Self> {
             Arc::new(Self {
+                before_show: Mutex::default(),
                 sign: Mutex::default(),
                 desktop: AtomicU64::new(0),
                 monitor_starts: AtomicU64::new(0),
@@ -4523,6 +4570,9 @@ mod tests {
             self.monitor_starts.fetch_add(1, Ordering::Relaxed);
         }
         fn show_control(&self) -> Result<Option<crate::assist::AccessSign>, McpIpcError> {
+            if let Some(wait) = self.before_show.lock().unwrap().take() {
+                wait();
+            }
             Ok(self.sign.lock().unwrap().take())
         }
         fn desktop_generation(&self) -> Result<Option<u64>, McpIpcError> {
@@ -5045,6 +5095,124 @@ mod tests {
         assert!(!r3.ok);
         assert_eq!(r3.error.unwrap().code, McpErrorCode::Disabled);
         assert_eq!(dispatcher.hud_snapshot(12).state, AgentState::Disabled);
+    }
+
+    #[test]
+    fn slow_control_notice_never_blocks_takeover_or_revives_a_withdrawn_request() {
+        use std::{sync::mpsc::channel, time::Duration};
+        for action in ["kill", "input", "disconnect", "deny", "replace", "pause"] {
+            let backend = FakeBackend::new();
+            let disp = HostMcpDispatcher::new(enabled_cfg(true, 10), backend.clone(), false);
+            assert!(
+                disp.handle_request_for_conn(Some(1), request_control_req(1, None), 10)
+                    .ok
+            );
+            let (started, opened) = channel();
+            let (resume, wait) = channel::<()>();
+            let (done, stopped) = channel();
+            let (sign, pulse) = crate::assist::AccessSign::shown();
+            *backend.sign.lock().unwrap() = Some(sign);
+            *backend.before_show.lock().unwrap() = Some(Box::new(move || {
+                started.send(()).unwrap();
+                // No answer at all until the test has confirmed that stopping completed.
+                let _ = wait.recv();
+            }));
+            std::thread::scope(|scope| {
+                let allow = scope.spawn(|| disp.approve_local(11));
+                opened.recv_timeout(Duration::from_secs(2)).unwrap();
+                scope.spawn(|| {
+                    match action {
+                        "kill" => {
+                            disp.trigger_panic_kill_switch(12);
+                        }
+                        "input" => {
+                            disp.note_human_input(12);
+                        }
+                        "disconnect" => {
+                            disp.on_connection_disconnect(1, 12);
+                        }
+                        "deny" => {
+                            disp.deny_local(12);
+                        }
+                        "replace" => {
+                            disp.on_connection_disconnect(1, 12);
+                            assert!(
+                                disp.handle_request_for_conn(
+                                    Some(2),
+                                    request_control_req(2, None),
+                                    13
+                                )
+                                .ok
+                            );
+                        }
+                        _ => {
+                            disp.apply_native_agent_action(WorkstationAgentAction::Pause, None, 12)
+                                .unwrap();
+                        }
+                    }
+                    done.send(()).unwrap();
+                });
+                let immediate = stopped.recv_timeout(Duration::from_secs(1)).is_ok();
+                drop(resume);
+                assert!(immediate, "{action} waited for the notice");
+                assert!(
+                    allow.join().unwrap().is_err(),
+                    "{action} let a late notice grant control"
+                );
+                assert!(!disp.hud_snapshot(20).active);
+                assert!(!pulse.beat());
+            });
+        }
+    }
+
+    #[test]
+    fn lost_notice_hides_status_history_and_blocks_display_selection_at_once() {
+        let backend = FakeBackend::new();
+        backend.state().spectator_supported = true;
+        let disp = HostMcpDispatcher::new(enabled_spectator_cfg(true, 10), backend.clone(), false);
+        approved_for_display(&disp, Some(1), 1);
+        let (sign, pulse) = crate::assist::AccessSign::shown();
+        disp.lock_leases().sign = Some(sign);
+        drop(pulse);
+        assert!(!disp.owns_control(Some(1), 2));
+        let status = disp.dispatch_op(Some(1), McpOp::SessionStatus, 2).unwrap();
+        assert!(
+            matches!(status, McpResult::SessionStatus(s) if s.geometry.stream_width == 0 && s.active_app.is_none())
+        );
+        for req in [
+            select_spectator_req(2),
+            agent_control_req(3, AgentControlAction::AuditTail, None),
+        ] {
+            assert!(!disp.handle_request_for_conn(Some(1), req, 2).ok);
+        }
+        assert!(backend.state().spectator_acquired.is_empty());
+    }
+
+    #[test]
+    fn pause_stops_the_notice_without_a_watchdog_tick() {
+        for native in [true, false] {
+            let backend = FakeBackend::new();
+            let disp = HostMcpDispatcher::new(enabled_cfg(true, 10), backend, false);
+            approved_for_display(&disp, Some(1), 1);
+            let (sign, pulse) = crate::assist::AccessSign::shown();
+            let in_flight = sign.clone();
+            disp.lock_leases().sign = Some(sign);
+            if native {
+                disp.apply_native_agent_action(WorkstationAgentAction::Pause, None, 2)
+                    .unwrap();
+            } else {
+                assert!(
+                    disp.handle_request_for_conn(
+                        Some(1),
+                        agent_control_req(2, AgentControlAction::PauseForHuman, None),
+                        2
+                    )
+                    .ok
+                );
+            }
+            assert!(!in_flight.visible());
+            assert!(!pulse.beat());
+        }
     }
 
     #[test]

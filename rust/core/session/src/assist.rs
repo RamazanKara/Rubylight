@@ -138,6 +138,11 @@ impl AccessSign {
         (Self(clock), pulse)
     }
 
+    /// Stop the window even when a pending OS operation still has a guard.
+    pub(crate) fn end(&self) {
+        *lock(&self.0) = None;
+    }
+
     pub fn visible(&self) -> bool {
         let mut stamp = lock(&self.0);
         if stamp.is_some_and(|at| at.elapsed() > std::time::Duration::from_secs(1)) {
@@ -719,25 +724,27 @@ impl Service {
 
     /// The owner allows request `id` for an hour, to read measurements and settings.
     pub fn allow(&self, id: &str) -> bool {
-        let mut guard = lock(&self.guard);
-        if let Some(show) = &self.show {
-            if !guard
+        let sign = if let Some(show) = &self.show {
+            if !lock(&self.guard)
                 .snapshot(self.now())
                 .pending
                 .is_some_and(|p| p.id == id)
             {
                 return false;
             }
-            let Some(sign) = show().filter(AccessSign::visible) else {
-                return false;
-            };
-            if !guard.allow(id, self.now()) {
-                return false;
-            }
-            *lock(&self.sign) = Some(sign);
-            return true;
+            // The desktop may take seconds to reply. Let the owner refuse and the
+            // bridge disconnect meanwhile. allow() rechecks the exact request.
+            let Some(sign) = show() else { return false };
+            Some(sign)
+        } else {
+            None
+        };
+        let mut guard = lock(&self.guard);
+        if sign.as_ref().is_some_and(|s| !s.visible()) || !guard.allow(id, self.now()) {
+            return false;
         }
-        guard.allow(id, self.now())
+        *lock(&self.sign) = sign;
+        true
     }
 
     /// The owner turns one more right on or off for access `id`.

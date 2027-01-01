@@ -1,0 +1,8 @@
+200 OK
+content-type: application/xml; charset=utf-8
+content-length: 123
+
+<?xml version="1.0" encoding="utf-8"?>
+<root status_code="503" status_message="missing stream key">
+<resume>0</resume>
+</root>

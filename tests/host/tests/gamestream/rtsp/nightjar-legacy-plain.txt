@@ -1,0 +1,148 @@
+OPTIONS rtsp://127.0.0.1:48010
+--- host ---
+RTSP/1.0 200 OK\r
+CSeq: 1\r
+Public: OPTIONS, DESCRIBE, SETUP, ANNOUNCE, PLAY, TEARDOWN\r
+\r
+
+DESCRIBE rtsp://127.0.0.1:48010
+--- host ---
+RTSP/1.0 200 OK\r
+CSeq: 2\r
+Content-Type: application/sdp\r
+Content-Length: 1092\r
+\r
+a=x-ss-general.featureFlags:2\r
+a=x-ss-general.encryptionSupported:15\r
+a=x-ss-general.encryptionRequested:9\r
+a=x-rl-control:0x5530,0x5531,0x5532,0x5533,0x5534,0x5535,0x5536,0x5537,0x5538\r
+a=x-rl-roaming:1\r
+a=x-rl-direct-input:1\r
+a=fmtp:97 surround-params=21101\r
+a=fmtp:97 surround-params=642014235\r
+a=fmtp:97 surround-params=85301623457\r
+a=fmtp:97 surround-params=21101\r
+a=fmtp:97 surround-params=660014523\r
+a=fmtp:97 surround-params=88001672345\r
+a=x-rl-hevc-main10:1\r
+a=x-ss-video.captureTiming:1\r
+a=x-rl-rtsp-parallel:1\r
+a=x-rl-video.hdrFormats:79\r
+a=x-rl-audio.codecs:3\r
+a=x-rl-audio.layout714:12,8,4,0,1,2,3,4,5,6,7,8,9,10,11\r
+a=x-rl-audio.layout714Hq:12,12,0,0,1,2,3,4,5,6,7,8,9,10,11\r
+a=fmtp:97 surround-params=12,8,4,0,1,2,3,4,5,6,7,8,9,10,11\r
+a=fmtp:97 surround-params=12,12,0,0,1,2,3,4,5,6,7,8,9,10,11\r
+a=x-rl-video.fecGf16:1\r
+a=x-rl-video.wifiKeepAwake:1\r
+a=x-rl-audio.pcmFormats:48000,24\r
+a=x-rl-cipher:7\r
+a=x-rl-control:0x5539,0x553b,0x553d,0x553e,0x5543,0x5544,0x5545,0x5546,0x5549,0x554a\r
+m=audio 48002 RTP/AVP 96\r
+a=rtpmap:96 opus/48000/1\r
+a=fmtp:96 minptime=10;useinbandfec=1\r
+
+SETUP streamid=audio/0/0
+--- host ---
+RTSP/1.0 200 OK\r
+CSeq: 3\r
+Session: DEADBEEFCAFE;timeout = 90\r
+Transport: server_port=48000\r
+X-SS-Ping-Payload: 0123456789abcdef\r
+\r
+
+SETUP streamid=video/0/0
+--- host ---
+RTSP/1.0 200 OK\r
+CSeq: 4\r
+Session: DEADBEEFCAFE;timeout = 90\r
+Transport: server_port=47998\r
+X-SS-Ping-Payload: 0123456789abcdef\r
+\r
+
+SETUP streamid=control/13/0
+--- host ---
+RTSP/1.0 200 OK\r
+CSeq: 5\r
+Session: DEADBEEFCAFE;timeout = 90\r
+Transport: server_port=47999\r
+X-SS-Connect-Data: 305419896\r
+\r
+
+SETUP streamid=mic/0/0
+--- host ---
+RTSP/1.0 200 OK\r
+CSeq: 6\r
+Session: DEADBEEFCAFE;timeout = 90\r
+Transport: server_port=48002\r
+X-RL-Mic-Framing: 1\r
+X-SS-Ping-Payload: 0123456789abcdef\r
+\r
+
+ANNOUNCE streamid=control/13/0
+--- host ---
+RTSP/1.0 200 OK\r
+CSeq: 7\r
+\r
+
+PLAY /
+--- host ---
+RTSP/1.0 200 OK\r
+CSeq: 8\r
+\r
+
+--- settings at PLAY ---
+width = 640
+height = 480
+display_width = 0
+display_height = 0
+fps = 60
+rate_millihz = 60000
+bitrate_kbps = 15404
+configured_bitrate_kbps = 20000
+launch_fec = 20
+csc_mode = 2
+codec = 0
+hdr = false
+sdr_10bit = false
+yuv444 = false
+chroma_packing = 0
+slices = 1
+references = 0
+intra_refresh = false
+whole_frames = false
+vrr_low_latency = false
+pyrowave_records = false
+pyrowave_client_link_mbps = 0
+client_wireless = false
+client_recv_buf_kib = 0
+screen_rate_millihz = 0
+pyrowave_client_pace_mbps = 0
+pyrowave_row_order = false
+packet_size = 1392
+min_fec = 2
+audio_channels = 2
+audio_packet_ms = 5
+audio_quality = false
+encryption = 13
+reliable_control = 13
+moonlight_features = 3
+video_qos = true
+audio_qos = true
+mic = true
+mic_single_pkcs7 = false
+hdr_format = 0
+dolby_vision_full_range = false
+packed_hdr10_plus = false
+audio_codec = 0
+ss_audio_codec_accept = null
+audio_unchunked = false
+capture_timing = false
+sdr_tone_map = false
+fec_gf16 = false
+audio_pcm_rate_hz = 0
+audio_pcm_bits = 0
+audio_redundancy = false
+cipher_choice = 0
+audio_aead = false
+wifi_keepawake_ms = 0

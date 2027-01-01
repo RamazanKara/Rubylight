@@ -1,0 +1,7 @@
+200 OK
+content-type: application/xml; charset=utf-8
+content-length: 204
+
+<?xml version="1.0" encoding="utf-8"?>
+<root status_code="401" status_message="This device is switched off on the PC. In the Rubylight console, under Devices, turn on Allow this device to connect.">
+</root>

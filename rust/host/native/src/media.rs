@@ -27,10 +27,10 @@ use rubylight_wire::{
     native_media::{self, ConnectionId, Handshake, Opener, Zeroizing},
 };
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
     fmt, io,
     net::{SocketAddr, UdpSocket},
-    sync::{Arc, Condvar, Mutex, Weak},
+    sync::{Arc, Mutex, Weak},
 };
 
 #[derive(Default)]
@@ -104,9 +104,9 @@ impl Hub {
         let peer = device.connection.remote_address();
         let (sealer, opener) = native_media::connection(secret, suite, StreamRole::Host, peer);
         let ids = opener.ids().collect::<Vec<_>>();
-        let packets = Arc::new(PacketQueue::default());
+        let (work, mut packets) = PacketQueue::channel();
         let link = Arc::new(Link {
-            work: packets.clone(),
+            work,
             window: window::Window::of(&device.connection).context("missing Play controller")?,
             connection: device.connection.clone(),
             host: Arc::downgrade(&device.service),
@@ -143,8 +143,11 @@ impl Hub {
             // The guard wakes us on disconnect. Keep the listener's drain
             // open until this worker releases its last packet.
             let _stop = stop;
-            while let Some(mut packet) = packets.take() {
+            while let Some(mut packet) = PacketQueue::take(&mut packets) {
                 let Some(link) = owner.upgrade() else { break };
+                if link.closed.load(std::sync::atomic::Ordering::Acquire) {
+                    break;
+                }
                 let data = &mut packet.bytes[..packet.len];
                 match packet.direction {
                     Direction::Receive(from) => link.receive(from, packet.at, data),
@@ -236,8 +239,8 @@ impl Drop for Guard {
             routes.ids.retain(|_, owner| !Weak::ptr_eq(&link, owner));
             routes.peers.remove(&self.link.output.peer);
         }
-        self.link.work.close();
         self.link.disconnect();
+        self.link.work.close();
         self.link.input.lock().unwrap().opener.stop();
         self.link.output.stop();
     }
@@ -248,11 +251,13 @@ struct Input {
     clock_at: Option<u64>,
 }
 
+#[derive(Clone, Copy)]
 enum Direction {
     Receive(SocketAddr),
     Send(Class),
 }
 
+#[derive(Clone)]
 struct Work {
     direction: Direction,
     at: u64,
@@ -260,35 +265,20 @@ struct Work {
     bytes: [u8; dg::FIRST_DATAGRAM],
 }
 
-/// Neither the endpoint nor the shared input thread may wait on the media
-/// sender. Keep the newest window in order, even before a packet's kind is known.
-struct PacketQueue {
-    packets: Mutex<Option<VecDeque<Work>>>,
-    changed: Condvar,
-}
-
+/// One reader, many producers. The ring overwrites the oldest slot only
+/// at capacity. A reader taking a packet must not drop a simultaneous
+/// one-shot controller report from a producer.
+struct PacketQueue(tokio::sync::broadcast::Sender<Option<Work>>);
+type Reader = tokio::sync::broadcast::Receiver<Option<Work>>;
 const QUEUE_SIZE: usize = 32;
 
-impl Default for PacketQueue {
-    fn default() -> Self {
-        Self {
-            packets: Mutex::new(Some(VecDeque::with_capacity(QUEUE_SIZE))),
-            changed: Condvar::new(),
-        }
-    }
-}
-
 impl PacketQueue {
+    fn channel() -> (Self, Reader) {
+        let (tx, rx) = tokio::sync::broadcast::channel(QUEUE_SIZE);
+        (Self(tx), rx)
+    }
+
     fn push(&self, direction: Direction, at: u64, bytes: &[u8]) -> bool {
-        let Ok(mut guard) = self.packets.try_lock() else {
-            return false;
-        };
-        let Some(queue) = guard.as_mut() else {
-            return false;
-        };
-        if queue.len() == QUEUE_SIZE {
-            queue.pop_front();
-        }
         let mut packet = Work {
             direction,
             at,
@@ -296,27 +286,27 @@ impl PacketQueue {
             bytes: [0; dg::FIRST_DATAGRAM],
         };
         packet.bytes[..bytes.len()].copy_from_slice(bytes);
-        queue.push_back(packet);
-        self.changed.notify_one();
-        true
+        self.0.send(Some(packet)).is_ok()
     }
-    fn take(&self) -> Option<Work> {
-        let mut guard = self
-            .changed
-            .wait_while(self.packets.lock().unwrap(), |q| {
-                q.as_ref().is_some_and(VecDeque::is_empty)
-            })
-            .unwrap();
-        guard.as_mut()?.pop_front()
+
+    fn take(packets: &mut Reader) -> Option<Work> {
+        use tokio::sync::broadcast::error::RecvError;
+        loop {
+            match packets.blocking_recv() {
+                Ok(packet) => return packet,
+                Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => return None,
+            }
+        }
     }
+
     fn close(&self) {
-        *self.packets.lock().unwrap() = None;
-        self.changed.notify_one();
+        let _ = self.0.send(None);
     }
 }
 
 pub(crate) struct Link {
-    work: Arc<PacketQueue>,
+    work: PacketQueue,
     window: Arc<window::Window>,
     connection: Connection,
     host: Weak<crate::Service>,

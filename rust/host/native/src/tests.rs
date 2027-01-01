@@ -94,7 +94,14 @@ async fn unpaired_gets_only_identity_and_pairing_with_shared_lockouts() {
         serde_json::from_slice::<Value>(&info.json).unwrap(),
         json!({"paired":false,"id":f.host.paired.read().unwrap().unique_id})
     );
-    for method in [method::LAUNCH, method::SUBSCRIBE, method::TEST] {
+    let session = parity::request("GET", "/api/native/v1/session", vec![], 0);
+    assert!(c.request(&session, 1 << 20).await.is_err());
+    for method in [
+        method::LAUNCH,
+        method::SUBSCRIBE,
+        method::TEST,
+        method::OPERATION,
+    ] {
         assert!(
             c.request(
                 &Request {
@@ -245,3 +252,74 @@ async fn one_time_pin_requires_both_confirmations_and_a_fresh_connection() {
 
 mod concurrent;
 mod parity;
+mod push;
+
+#[tokio::test]
+async fn migrated_v2_device_must_present_its_own_key() {
+    let f = Fixture::new();
+    let (h, mut client) = setup(&f);
+    let der = butterpollo_crypto::crypto::certificate_der(include_str!(
+        "../../../core/crypto/testdata/moonlight-tv-client.pem"
+    ))
+    .unwrap();
+    let private = include_str!("../../../core/crypto/testdata/moonlight-tv-client.key");
+    let config = |key| {
+        client_config(
+            Identity {
+                certificate: der.clone().into(),
+                key,
+            },
+            Some(&f.host.identity.der),
+            false,
+        )
+    };
+    assert!(config(identity(&f.host).unwrap().key).is_err());
+    let key = rustls_pemfile::private_key(&mut private.as_bytes())
+        .unwrap()
+        .unwrap();
+    client.set_default_client_config(config(key).unwrap());
+    let (c, _urgent, hello) = connect(h.endpoint.local_addr().unwrap(), &client).await;
+    assert_eq!(hello.permissions, 0);
+    assert_eq!(call(&c, method::IDENTIFY, json!({})).await.status, 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unanswered_initials_trigger_retry_and_leave_room_for_a_proven_address() {
+    // Drop every reply at this test client's receive hook. None of its handshakes completes.
+    #[derive(Debug)]
+    struct Silent;
+    impl Packets for Silent {
+        fn punched(&self, _: SocketAddr) -> Option<(bool, bool)> {
+            Some((false, false))
+        }
+    }
+    let f = Fixture::new();
+    f.client(u32::MAX);
+    let (h, client) = setup(&f);
+    let address = h.endpoint.local_addr().unwrap();
+    let (live, _urgent, hello) = connect(address, &client).await;
+    let mut silent = endpoint(udp(), None, Arc::new(Silent)).unwrap();
+    silent.set_default_client_config(
+        client_config(
+            identity(&f.host).unwrap(),
+            Some(&f.host.identity.der),
+            false,
+        )
+        .unwrap(),
+    );
+    let pending: Vec<_> = (0..100)
+        .map(|_| silent.connect(address, "localhost").unwrap())
+        .collect();
+    timeout(Duration::from_secs(5), async {
+        while h.handshakes.available_permits() > HANDSHAKES / 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let (_next, _urgent, next) = connect(address, &client).await;
+        assert_eq!(hello.run, next.run);
+        assert_eq!(call(&live, method::IDENTIFY, json!({})).await.status, 200);
+        assert_eq!(h.handshakes.available_permits(), HANDSHAKES / 2);
+    })
+    .await
+    .unwrap();
+    drop(pending);
+}

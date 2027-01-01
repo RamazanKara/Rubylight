@@ -934,6 +934,7 @@ impl Host {
             approvals: Default::default(),
             webrtc_clients_epoch: Arc::new(tokio::sync::watch::channel(0).0),
             webrtc_links: Default::default(),
+            native_listening: Default::default(),
             guest_net: Default::default(),
             webrtc_service: Mutex::new(None),
             invites: Default::default(),

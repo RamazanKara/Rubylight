@@ -514,6 +514,7 @@ dependencies = [
  "anyhow",
  "butterpollo-gamestream",
  "butterpollo-media-policy",
+ "butterpollo-native",
  "butterpollo-session",
  "butterpollo-stream",
  "butterpollo-web",

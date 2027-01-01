@@ -11,6 +11,7 @@ fn config_default_snapshot_covers_all_generated_typed_accessors() {
     assert!(c.phase_lock());
     assert!(c.keyboard_follows_focus());
     assert!(!c.text_input_surrounding_text());
+    assert!(!c.native_connection());
     assert!(!c.webrtc_server());
     assert!(!c.file_transfer());
     assert!(!c.usb_forwarding());
@@ -101,7 +102,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
             toml_restarts.insert(key);
         }
     }
-    assert_eq!(toml_keys.len(), 303);
+    assert_eq!(toml_keys.len(), 304);
 
     let generated_overrides: BTreeSet<&str> = super::super::catalog_gen::OVERRIDE_ALLOWED
         .iter()
@@ -121,7 +122,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
     let generated_restarts: BTreeSet<&str> = RESTART_KEYS.iter().copied().collect();
     assert_eq!(generated_restarts.len(), RESTART_KEYS.len());
     assert_eq!(generated_restarts, toml_restarts);
-    assert_eq!(generated_restarts.len(), 30);
+    assert_eq!(generated_restarts.len(), 31);
 
     assert_eq!(HARDWARE_METRICS.len(), 15);
     assert_eq!(SETTINGS_30.len(), 11);

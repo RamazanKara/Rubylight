@@ -18,7 +18,7 @@ use wire::{
     stream::{self, method},
 };
 
-fn identity() -> Identity {
+pub(super) fn identity() -> Identity {
     let c = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
     Identity {
         certificate: c.cert.der().clone(),
@@ -31,8 +31,16 @@ fn udp() -> UdpSocket {
 }
 
 pub(super) fn pair(wrong_pin: bool) -> (Endpoint, Endpoint) {
+    endpoints(wrong_pin, identity(), Arc::new(()), Arc::new(()))
+}
+
+pub(super) fn endpoints(
+    wrong_pin: bool,
+    client: Identity,
+    inbound: Arc<dyn Packets>,
+    outbound: Arc<dyn Packets>,
+) -> (Endpoint, Endpoint) {
     let host = identity();
-    let client = identity();
     let mut roots = RootCertStore::empty();
     roots.add(client.certificate.clone()).unwrap();
     let verifier = WebPkiClientVerifier::builder_with_provider(
@@ -46,13 +54,8 @@ pub(super) fn pair(wrong_pin: bool) -> (Endpoint, Endpoint) {
     } else {
         host.certificate.clone()
     };
-    let server = endpoint(
-        udp(),
-        Some(server_config(host, verifier).unwrap()),
-        Arc::new(()),
-    )
-    .unwrap();
-    let mut e = endpoint(udp(), None, Arc::new(())).unwrap();
+    let server = endpoint(udp(), Some(server_config(host, verifier).unwrap()), inbound).unwrap();
+    let mut e = endpoint(udp(), None, outbound).unwrap();
     e.set_default_client_config(client_config(client, Some(&pin), true).unwrap());
     (server, e)
 }
@@ -180,4 +183,42 @@ async fn a8_is_delivered_outside_quinn() -> io::Result<()> {
     .unwrap();
     assert_eq!(count.0.load(Ordering::Relaxed), 1);
     Ok(())
+}
+
+#[derive(Debug, Default)]
+struct Unproven(AtomicUsize);
+impl Packets for Unproven {
+    fn punched(&self, _: std::net::SocketAddr) -> Option<(bool, bool)> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Some((false, false))
+    }
+    fn receive(&self, _: std::net::SocketAddr, _: wire::sort::Packet, _: &[u8]) {
+        panic!("unproven address reached the packet handler")
+    }
+}
+
+#[tokio::test]
+async fn first_packets_from_a_stranger_on_a_punched_socket_get_no_reply() {
+    let incoming = Arc::new(Unproven::default());
+    let replies = Arc::new(Unproven::default());
+    let (server, client) = endpoints(false, identity(), incoming.clone(), replies.clone());
+    let address = server.local_addr().unwrap();
+    // Real Quinn Initials, with both sides observing what reaches their socket.
+    let connections: Vec<_> = (0..100)
+        .map(|_| client.connect(address, "localhost").unwrap())
+        .collect();
+    timeout(Duration::from_secs(4), async {
+        while incoming.0.load(Ordering::Relaxed) < 50 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        timeout(Duration::from_millis(250), server.accept())
+            .await
+            .is_err()
+    );
+    assert_eq!(replies.0.load(Ordering::Relaxed), 0);
+    drop(connections);
 }

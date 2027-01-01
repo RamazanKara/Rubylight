@@ -814,6 +814,9 @@ const live = [
 ];
 
 test('settings still pending stay out of the console, and shipped ones are in it', () => {
+  assert.equal(own.get('native_connection').default, false);
+  assert.equal(own.get('native_connection').pending, true);
+  assert.equal(settings.has('native_connection'), false);
   assert.equal(pending.length, 11);
   for (const setting of pending) {
     const shipped = live.includes(setting.key);
@@ -1209,9 +1212,9 @@ test('"Applies after a restart" marks exactly the settings the host answers a sa
   assert(restartKeys.length > 20, `only ${restartKeys.length} keys found: the pattern no longer matches the code`);
   const marked = schema.settings.filter(setting => setting.restart).map(setting => setting.key).sort();
   assert.deepEqual(marked, restartKeys.filter(key => settings.has(key)).sort());
-  // The profile's file paths are read once and have no row of their own.
+  // Profile paths and the pending Nightjar listener have no visible row.
   assert.deepEqual(restartKeys.filter(key => !settings.has(key)).sort(),
-    ['cert', 'credentials_file', 'file_apps', 'file_state', 'pkey']);
+    ['cert', 'credentials_file', 'file_apps', 'file_state', 'native_connection', 'pkey']);
   // Settings read where they are used save without the restart notice.
   for (const key of ['updates', 'locale', 'packed_444', 'stream_audio', 'min_log_level']) assert.equal(restartKeys.includes(key), false, key);
   assert(restartKeys.includes('port'));
@@ -1342,7 +1345,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 287);
+  assert.equal(parts.length, 288);
 });
 
 test('D3D12 for virtual displays has four choices, keeps what was saved and never calls direct conversion a custom value', () => {

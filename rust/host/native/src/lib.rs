@@ -4,6 +4,7 @@ mod admission;
 mod device;
 mod operations;
 mod pairing;
+mod push;
 mod route;
 
 use admission::{HANDSHAKES, Limits};
@@ -26,6 +27,8 @@ use tokio::{runtime::Handle, time::timeout};
 
 pub struct Listener {
     endpoint: Endpoint,
+    #[cfg(test)]
+    handshakes: Arc<tokio::sync::Semaphore>,
     accept: Option<thread::JoinHandle<()>>,
 }
 
@@ -43,7 +46,24 @@ struct Service {
     router: Router,
     limits: Limits,
     operations: operations::Operations,
+    versions: push::Versions,
     run: [u8; 16],
+}
+
+/// No socket, feature or new behavior while the rollout gate is closed.
+pub fn configured_port(h: &Shared, base: u16) -> Option<u16> {
+    use rubylight_protocol::native_ports;
+    (native_ports::ENABLED && h.config.read().unwrap().native_connection())
+        .then(|| native_ports::play_udp(base))
+}
+
+struct Listening(Shared);
+impl Drop for Listening {
+    fn drop(&mut self) {
+        self.0
+            .native_listening
+            .store(false, std::sync::atomic::Ordering::Release);
+    }
 }
 
 fn identity(h: &Shared) -> Result<Identity> {
@@ -70,8 +90,11 @@ pub fn listen(
         h,
         limits: Limits::default(),
         operations: Default::default(),
+        versions: Default::default(),
         run: rand::random(),
     });
+    #[cfg(test)]
+    let handshakes = service.limits.handshakes.clone();
     let runtime = Handle::current();
     let listener = endpoint.clone();
     // Initial acceptance (including the first TLS flight) is synchronous in Quinn.
@@ -79,6 +102,11 @@ pub fn listen(
     let accept = thread::Builder::new()
         .name("native-accept".into())
         .spawn(move || {
+            let _listening = Listening(service.h.clone());
+            service
+                .h
+                .native_listening
+                .store(true, std::sync::atomic::Ordering::Release);
             runtime.block_on(async move {
                 while let Some(incoming) = listener.accept().await {
                     accept_one(&service, address, incoming);
@@ -87,6 +115,8 @@ pub fn listen(
         })?;
     Ok(Listener {
         endpoint,
+        #[cfg(test)]
+        handshakes,
         accept: Some(accept),
     })
 }

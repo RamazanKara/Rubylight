@@ -137,6 +137,8 @@ pub struct Host {
     pub webrtc_clients_epoch: Arc<tokio::sync::watch::Sender<u64>>,
     /// The media transport of each WebRTC session between its signalling task and its stream.
     pub webrtc_links: crate::webrtc_bridge::WebRtcLinks,
+    /// Set only while the native listener is accepting connections.
+    pub native_listening: std::sync::atomic::AtomicBool,
     /// Shared network/port-mapping state for browser guests.
     pub guest_net: Arc<crate::webrtc_bridge::GuestNetworkState>,
     /// Installed WebRTC web-service implementation (`butterpollo_webrtc::WebRtcRuntime`).

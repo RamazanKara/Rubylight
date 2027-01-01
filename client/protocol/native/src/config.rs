@@ -7,6 +7,7 @@ use rustls::{
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     pki_types::{CertificateDer, PrivateKeyDer, ServerName, SubjectPublicKeyInfoDer, UnixTime},
     server::danger::ClientCertVerifier,
+    sign::{CertifiedKey, SingleCertAndKey},
 };
 use std::{io, sync::Arc, time::Duration};
 
@@ -83,13 +84,33 @@ pub fn client_config(
             .map_err(io::Error::other)?
             .map(Vec::from),
     );
-    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+    // A migrated device can still hold an X.509 v2 identity. rustls's usual
+    // certificate/key consistency check accepts v3 only. Compare the same SPKI
+    // against the signing key for a v2 identity, leaving the v3 path unchanged.
+    let old = x509_parser::parse_x509_certificate(&identity.certificate)
+        .is_ok_and(|(_, c)| c.version() == x509_parser::x509::X509Version::V2);
+    let provider = Arc::new(provider);
+    let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(io::Error::other)?
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(verifier))
-        .with_client_auth_cert(vec![identity.certificate], identity.key)
-        .map_err(io::Error::other)?;
+        .with_custom_certificate_verifier(Arc::new(verifier));
+    let mut tls = if old {
+        let signing = provider
+            .key_provider
+            .load_private_key(identity.key)
+            .map_err(io::Error::other)?;
+        let spki = key(&identity.certificate).map_err(io::Error::other)?;
+        if signing.public_key().as_deref() != Some(spki) {
+            return Err(io::Error::other("device key differs from certificate"));
+        }
+        let cert = CertifiedKey::new(vec![identity.certificate], signing);
+        builder.with_client_cert_resolver(Arc::new(SingleCertAndKey::from(cert)))
+    } else {
+        builder
+            .with_client_auth_cert(vec![identity.certificate], identity.key)
+            .map_err(io::Error::other)?
+    };
     tls.alpn_protocols = vec![ALPN.to_vec()];
     tls.resumption = rustls::client::Resumption::disabled();
     tls.enable_early_data = false;
@@ -182,5 +203,49 @@ mod tests {
         let (host, _client) =
             tokio::join!(async { server.accept().await.unwrap().await }, connecting);
         assert!(host.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_resumption_capable_peer_receives_no_ticket_and_must_prove_its_key_again() {
+        use crate::{
+            tests::{connect, endpoints, identity},
+            wire::stream,
+        };
+        use rustls::client::{ClientSessionMemoryCache, ClientSessionStore, Resumption};
+        let device = identity();
+        let same = Identity {
+            certificate: device.certificate.clone(),
+            key: device.key.clone_key(),
+        };
+        let (server, mut client) = endpoints(false, same, Arc::new(()), Arc::new(()));
+        let cache = Arc::new(ClientSessionMemoryCache::new(8));
+        let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(HostProof(None)))
+        .with_client_auth_cert(vec![device.certificate], device.key)
+        .unwrap();
+        tls.alpn_protocols = vec![ALPN.to_vec()];
+        tls.resumption = Resumption::store(cache.clone());
+        tls.enable_early_data = true;
+        client.set_default_client_config(ClientConfig::new(Arc::new(
+            QuicClientConfig::try_from(tls).unwrap(),
+        )));
+        for _ in 0..2 {
+            let (host, device) = connect(&server, &client).await;
+            // Deliver post-handshake data before inspecting the client's ticket store.
+            let _state = host.open(stream::STATE).await.unwrap();
+            assert_eq!(device.accept().await.unwrap().kind(), stream::STATE);
+            assert!(
+                cache
+                    .take_tls13_ticket(&ServerName::try_from("localhost").unwrap())
+                    .is_none()
+            );
+            device.close(stream::close::DONE);
+            host.closed().await;
+        }
     }
 }

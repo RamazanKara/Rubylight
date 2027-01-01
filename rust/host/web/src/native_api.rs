@@ -659,6 +659,11 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         // While another device may join the running game as a guest.
         .chain(guests.then_some(feature::SESSION_GUESTS))
         .chain(pairing.then_some(feature::GUEST_INVITES))
+        .chain(
+            (rubylight_protocol::native_ports::ENABLED
+                && h.native_listening.load(std::sync::atomic::Ordering::Acquire))
+                .then_some(feature::NATIVE_CONNECTION),
+        )
         .chain(extension_features)
         // A Mac's sound is stereo to begin with; the rest isn't there yet.
         .filter(|name| {

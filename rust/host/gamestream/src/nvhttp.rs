@@ -142,6 +142,13 @@ pub fn http_router(state: GamestreamState) -> Router {
     butterpollo_stream::paired_https::served(host, routes().with_state(state))
 }
 
+/// Only the status page is shared with the native paired router.
+pub fn serverinfo_route(state: GamestreamState) -> Router<Shared> {
+    Router::new()
+        .route("/serverinfo", get(passive_serverinfo))
+        .with_state(state)
+}
+
 /// What both ports answer.
 fn routes() -> Router<GamestreamState> {
     Router::new()

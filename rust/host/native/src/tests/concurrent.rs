@@ -110,3 +110,71 @@ async fn reconnect_joins_the_running_change_and_finds_a_taken_id_without_saved_b
     assert_eq!(response.body.len(), 300 << 10);
     assert_eq!(status(&next, 2).await.status, 410);
 }
+
+#[tokio::test]
+async fn cancelling_a_stream_ends_its_operation_without_cancelling_the_connection() {
+    let f = role_fixture("owner");
+    let action = Arc::new(Change::default());
+    let (h, client) = setup_with(&f, routes(action.clone()));
+    let (c, _urgent, _) = connect(h.endpoint.local_addr().unwrap(), &client).await;
+    let first = change(&c);
+    timeout(Duration::from_secs(3), action.began.notified())
+        .await
+        .unwrap();
+    first.abort();
+    assert!(first.await.unwrap_err().is_cancelled());
+    timeout(Duration::from_secs(3), async {
+        while status(&c, 1).await.status == 202 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(status(&c, 1).await.status, 410);
+    assert_eq!(change(&c).await.unwrap().unwrap().status, 410);
+    assert_eq!(action.count.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn two_large_replies_leave_room_for_small_requests_but_no_third_large_body() {
+    let f = role_fixture("owner");
+    let waiting = Arc::new(tokio::sync::Semaphore::new(0));
+    let resume = Arc::new(Notify::new());
+    let entered = waiting.clone();
+    let go = resume.clone();
+    const LIBRARY: &str = "/api/native/v1/library";
+    let routes = Router::new().route(
+        LIBRARY,
+        axum::routing::get(move || {
+            let go = go.clone();
+            let entered = entered.clone();
+            async move {
+                entered.add_permits(1);
+                go.notified().await;
+                "done"
+            }
+        }),
+    );
+    let (h, client) = setup_with(&f, routes);
+    let (c, _urgent, _) = connect(h.endpoint.local_addr().unwrap(), &client).await;
+    let mut tasks = tokio::task::JoinSet::new();
+    for _ in 0..2 {
+        let c = c.clone();
+        tasks.spawn(async move { c.request(&request("GET", LIBRARY, vec![], 0), 32).await });
+    }
+    timeout(Duration::from_secs(3), async {
+        let _both = waiting.acquire_many(2).await.unwrap();
+        assert!(
+            c.request(&request("GET", LIBRARY, vec![], 0), 32)
+                .await
+                .is_err()
+        );
+        assert_eq!(call(&c, method::IDENTIFY, json!({})).await.status, 200);
+        resume.notify_waiters();
+        while let Some(answer) = tasks.join_next().await {
+            assert_eq!(answer.unwrap().unwrap().body, b"done");
+        }
+    })
+    .await
+    .unwrap();
+}

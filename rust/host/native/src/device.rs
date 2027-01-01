@@ -129,13 +129,18 @@ impl Device {
     async fn requests(&self, mut exit: Option<Exit>, mut expires: Instant) -> Result<()> {
         if self.id.is_some() {
             let mut active = tokio::task::JoinSet::new();
+            let (send, commands) = tokio::sync::mpsc::channel(16);
+            let publisher = crate::push::serve(self, commands);
+            tokio::pin!(publisher);
             loop {
                 tokio::select! {
+                    result=&mut publisher=>return result,
                     _=active.join_next(),if !active.is_empty()=>{},
                     next=self.connection.incoming(), if active.len()<16=>{
                         let next=next?;
                         let device=self.clone();
-                        active.spawn(async move{device.paired_request(next.await?).await});
+                        let send=send.clone();
+                        active.spawn(async move{device.paired_request(next.await?,send).await});
                     }
                 }
             }
@@ -187,7 +192,11 @@ impl Device {
         }
     }
 
-    async fn paired_request(&self, mut stream: Stream) -> Result<()> {
+    async fn paired_request(
+        &self,
+        mut stream: Stream,
+        commands: tokio::sync::mpsc::Sender<crate::push::Command>,
+    ) -> Result<()> {
         if stream.kind() != stream::REQUEST {
             stream.reset(close::NOT_ALLOWED);
             return Ok(());
@@ -213,6 +222,10 @@ impl Device {
             })
             .await?;
         let method = request.method;
+        if matches!(method, method::SUBSCRIBE | method::UNSUBSCRIBE) {
+            commands.send((stream, request)).await?;
+            return Ok(());
+        }
         let end = tls::ConnectionEnd::default();
         let answer = if method == method::ROUTE {
             let device = self.clone();
@@ -302,7 +315,10 @@ pub(super) async fn serve(service: Arc<Service>, local: SocketAddr, connection: 
         biased;
         _=device.connection.closed()=>return,
         code=device.invalidated()=>code,
-        _=device.run()=>close::DONE,
+        _=device.run()=>invalidation(
+            device.peer.peer,device.connection.remote_address(),
+            device.id.is_none() || device.authorized(),
+        ).unwrap_or(close::DONE),
     };
     device.connection.close(code);
 }

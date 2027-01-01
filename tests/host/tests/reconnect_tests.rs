@@ -148,3 +148,8 @@ mod monitor_switch_tests;
 mod motion_cover_tests;
 #[path = "reconnect_tests/rtsp_lifecycle_tests.rs"]
 mod rtsp_lifecycle_tests;
+
+#[path = "../../../client/protocol/client/tests/gamestream/check.rs"]
+mod snapshot;
+#[path = "gamestream/rtsp.rs"]
+mod gamestream_rtsp;

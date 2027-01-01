@@ -65,6 +65,7 @@ pub(super) struct Session {
     rhythm: Option<Rhythm>,
     /// Pictures until it is certain that macOS takes them at the rate it was told to expect.
     pub untried: u32,
+    pub ltr: bool,
 }
 
 /// The times of pictures above 60 fps. The rate control counts bits by them, and macOS sets the media
@@ -172,6 +173,7 @@ impl Session {
             rhythm: (plan.control == Control::Streaming && plan.rate_millihz > 60_000)
                 .then(|| Rhythm::new(plan.fps())),
             untried,
+            ltr: false,
         };
         this.configure(plan)?;
         // SAFETY: The session is live.
@@ -251,6 +253,11 @@ impl Session {
                 &CFString::from_static_str("ThroughputMode"),
                 &CFNumber::new_i32(5),
             )?;
+        }
+        if plan.codec == Codec::Hevc && plan.control == Control::Bounded && plan.references != 1 {
+            // SAFETY: VideoToolbox takes a boolean. Support is optional, even in low latency mode.
+            let key = unsafe { objc2_video_toolbox::kVTCompressionPropertyKey_EnableLTR };
+            self.ltr = self.set(key, yes).is_ok();
         }
         self.set_kbps(plan.kbps)
     }
@@ -366,6 +373,7 @@ impl Session {
         &mut self,
         picture: &CVPixelBuffer,
         keyframe: bool,
+        refresh: Option<i64>,
         repeat: bool,
         at: Instant,
         answer: impl Fn(Answer) + Send + Sync + 'static,
@@ -378,11 +386,29 @@ impl Session {
             None => step(self.control, gap),
         };
         self.last = at;
-        let options = keyframe.then(|| {
+        let options = if keyframe {
             // SAFETY: This is a constant string of VideoToolbox.
             let key = unsafe { kVTEncodeFrameOptionKey_ForceKeyFrame };
-            CFDictionary::<CFString, CFType>::from_slices(&[key], &[CFBoolean::new(true)])
-        });
+            Some(CFDictionary::<CFString, CFType>::from_slices(
+                &[key],
+                &[CFBoolean::new(true)],
+            ))
+        } else if let Some(token) = refresh {
+            let tokens = CFArray::from_objects(&[&*CFNumber::new_i64(token)]);
+            // SAFETY: The keys are constants. VideoToolbox takes an array of numbers and a boolean.
+            let keys = unsafe {
+                [
+                    objc2_video_toolbox::kVTEncodeFrameOptionKey_AcknowledgedLTRTokens,
+                    objc2_video_toolbox::kVTEncodeFrameOptionKey_ForceLTRRefresh,
+                ]
+            };
+            Some(CFDictionary::<CFString, CFType>::from_slices(
+                &keys,
+                &[&tokens, CFBoolean::new(true)],
+            ))
+        } else {
+            None
+        };
         let codec = self.codec;
         let answer = Arc::new(answer);
         let refused = answer.clone();

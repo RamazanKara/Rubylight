@@ -339,3 +339,65 @@ fn a_mac_that_gives_no_picture_at_the_high_rate_goes_on_at_the_former_one() {
         decoder.decode(1, false, &made.bytes);
     }
 }
+
+#[test]
+fn hevc_repairs_a_gap_from_a_picture_the_decoder_received() {
+    use butterpollo_media_policy::ltr::AckedRefs;
+
+    let _alone = alone();
+    let config = Negotiated {
+        bitrate_kbps: 40_000,
+        ..stream(1, 1280, 720)
+    };
+    let plan = Plan::new(&config, &Config::default()).unwrap();
+    // Some Macs lack the faster mode or the optional reference support.
+    if session::Session::open(&refused(plan), false).is_err() {
+        return;
+    }
+    let images = size::there_and_back(1280, 720);
+    let mut encoder = Encoder::new_gpu(&config, &images[0]).unwrap();
+    if !encoder.supports_invalidation() {
+        return;
+    }
+    let mut acks = AckedRefs::default();
+    let mut complete = Decoder::default();
+    let mut impaired = Decoder::default();
+    encoder.set_next_frame(101);
+    for n in 101..=165 {
+        let idr = match n {
+            105 | 161 => {
+                acks.on_loss(Instant::now());
+                encoder.acknowledge_references(&acks.for_repair(Instant::now()));
+                let repair = encoder.invalidate_ref_frames(n - 3, n - 1);
+                assert_eq!(repair, n == 161);
+                !repair
+            }
+            _ => false,
+        };
+        let out = encode(
+            &mut encoder,
+            &images[(n as usize - 101) % images.len()],
+            idr,
+        );
+        let frame = &out[0];
+        let expected = complete.decode(1, false, &frame.bytes);
+        if matches!(n, 102..=104 | 158..=160) {
+            continue;
+        }
+        let actual = impaired.decode(1, false, &frame.bytes);
+        if acks.extra_flags(frame.ltr_marked, Instant::now()) != 0 {
+            acks.on_ack(n as u32);
+        }
+        if n == 105 {
+            assert!(frame.idr);
+        }
+        if n == 161 {
+            assert!(frame.after_invalidation);
+            assert!(!frame.idr);
+        }
+        assert!(
+            actual.luma == expected.luma && actual.chroma == expected.chroma,
+            "wire picture {n}"
+        );
+    }
+}

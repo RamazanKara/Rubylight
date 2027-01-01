@@ -11,6 +11,7 @@ use super::{
     failure::Gone,
     limit::Limit,
     plan::{self, Control, Plan},
+    references::References,
     session::{Answer, Session},
 };
 use crate::{
@@ -65,6 +66,7 @@ struct Input {
 #[derive(Default)]
 struct Output {
     ready: Vec<Encoded>,
+    references: References,
     /// Picture order of the next HEVC picture, excluding unfinished jobs.
     next_poc: u64,
     error: Option<Error>,
@@ -136,6 +138,21 @@ impl Worker {
                 state.ended.notify_all();
             })?;
         Ok(Self(shared))
+    }
+
+    pub fn repair(
+        &self,
+        first: u64,
+        last: u64,
+        repair: &butterpollo_media_policy::ltr::Repair,
+    ) -> bool {
+        lock(&self.0.output)
+            .references
+            .repair(first, last, repair, self.backlog())
+    }
+
+    pub fn restart(&self, next: u64) {
+        lock(&self.0.output).references = References::starting_at(next);
     }
 
     pub fn submit(&self, mut job: Job, rollover: Option<u64>) -> Result<bool> {
@@ -519,6 +536,7 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
                             session.encode(
                                 &picture,
                                 keyframe,
+                                None,
                                 asked.repeat,
                                 asked.submitted,
                                 bounded_callback(send, loan.clone()),
@@ -546,6 +564,7 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
                     session.encode(
                         &picture,
                         keyframe,
+                        None,
                         asked.repeat,
                         asked.submitted,
                         move |answer| ticket.answer(answer),
@@ -733,6 +752,11 @@ fn bounded(
     shared: &Shared,
 ) -> Result<Option<Encoded>> {
     let deadline = Instant::now() + Duration::from_secs(2);
+    let refresh = if session.ltr {
+        lock(&shared.output).references.pending.take()
+    } else {
+        None
+    };
     let mut floor = limit.floor(keyframe, asked.cap);
     let mut attempt = 0;
     let mut before = None;
@@ -743,13 +767,14 @@ fn bounded(
         session.encode(
             &input.picture,
             keyframe,
+            refresh,
             asked.repeat,
             asked.submitted,
             bounded_callback(send, input.loan.clone()),
         )?;
         let Some(made) = wait(&answers, deadline, || shared.stopped())? else {
             // Also when it only became one here: the picture it replaces was never sent.
-            if keyframe {
+            if keyframe || refresh.is_some() {
                 shared.owes_keyframe.store(true, Ordering::Release);
             }
             return Ok(None);
@@ -771,7 +796,16 @@ fn bounded(
             .cap
             .map(|cap| room(cap, asked.share, began.elapsed(), asked.period));
         limit.sent(made.keyframe, floor, bytes, room);
-        return Ok(Some(asked.output(made, attempt > 0, shared)));
+        let marked = session.ltr && made.token.is_some();
+        if session.ltr {
+            lock(&shared.output)
+                .references
+                .record(made.keyframe, made.token);
+        }
+        let mut output = asked.output(made, attempt > 0, shared);
+        output.ltr_marked = marked;
+        output.after_invalidation = refresh.is_some() && !output.idr;
+        return Ok(Some(output));
     }
 }
 
@@ -938,6 +972,7 @@ mod tests {
             Ok(Some(Picture {
                 bytes: vec![1],
                 keyframe: true,
+                token: None,
             }))
         }
         let slower: Encodes = |kbps| made(kbps, 4);

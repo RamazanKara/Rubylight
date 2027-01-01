@@ -119,9 +119,16 @@ one-second HEVC rate limit after a pause. A driver may still overshoot when moti
 it saves up no bits for the first pictures that move. Up to 60 fps it gets a keyframe's bitrate
 while pictures stay small, and until the pace has caught up (`worker.rs`, `Hold`). It is told to
 expect far more pictures than the stream has, because macOS slows the media engine down after
-three seconds' worth of them (`plan.rs`, `KEEPS_FAST`). Recovery requests a keyframe. The browser
-throughput estimate uses short 1440p encodes while idle and caches the result by chip and macOS
-build.
+three seconds' worth of them (`plan.rs`, `KEEPS_FAST`).
+
+Bounded HEVC can repair a loss with a VideoToolbox long-term reference. Only a token on a
+delivered picture confirmed by the client before the gap is eligible. A first loss, a single
+reference, an old confirmation or an unsupported session still calls for a keyframe. High-rate
+H.264 can omit the decoder buffer limits even with reordering disabled. For its single-reference
+SPS the host signals zero reorder delay and one buffered picture.
+
+The browser throughput estimate uses short 1440p encodes while idle and caches the result by
+chip and macOS build.
 
 One host uses a profile at a time (`host.lock`). Switching to another user of the Mac ends the
 streams, removes their controllers and stops their input; a locked screen does not.

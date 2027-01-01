@@ -21,6 +21,10 @@ pub fn show(ui: &mut egui::Ui, v: View, export: Export, focus_first: bool) -> Op
         return None;
     }
     let key = ui.scope_id().with("timing-report-actions");
+    // Read card focus before drawing: a changed state can reuse an earlier
+    // button's auto-id on a non-focusable separator or note and clear focus.
+    let previous = ui.data(|d| d.get_temp::<Targets>(key)).unwrap_or_default();
+    let was_here = ui.memory(|m| previous.iter().any(|(id, _)| m.has_focus(*id)));
     let mut buttons = Targets::new();
     let mut pressed = None;
     let mut action = |response: egui::Response, p| {
@@ -45,8 +49,6 @@ pub fn show(ui: &mut egui::Ui, v: View, export: Export, focus_first: bool) -> Op
         );
         buttons.push((anchor.id, None));
     }
-    let previous = ui.data(|d| d.get_temp::<Targets>(key)).unwrap_or_default();
-    let was_here = ui.memory(|m| previous.iter().any(|(id, _)| m.has_focus(*id)));
     if focus_first || (was_here && previous != buttons) {
         ui.memory_mut(|m| m.request_focus(buttons[0].0));
     }

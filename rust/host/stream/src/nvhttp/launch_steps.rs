@@ -200,43 +200,6 @@ fn launch_failure_text(error: &anyhow::Error) -> String {
         _ => text,
     }
 }
-#[cfg(test)]
-mod launch_failure_text_tests {
-    use super::*;
-
-    /// Nightjar compares these word for word (`nightjar_policy::continue_here::resume_refusal`,
-    /// `recovery::host_still_closing`), older versions included, so no help text may join them.
-    #[test]
-    fn the_refusals_clients_compare_stay_word_for_word() {
-        for text in [
-            NOTHING_TO_RESUME,
-            RESUME_GAME_CHANGED,
-            WEBRTC_HELD_BY_OTHER,
-            STILL_CLOSING,
-            CARD_HUNG,
-        ] {
-            assert_eq!(launch_failure_text(&anyhow::anyhow!(text)), text);
-            assert_eq!(
-                launch_failure_text(&LaunchRefusal::Unavailable(text).into()),
-                text
-            );
-        }
-        assert_eq!(
-            NOTHING_TO_RESUME,
-            "no application or remote monitor to resume"
-        );
-        assert_eq!(RESUME_GAME_CHANGED, "The game running on this PC changed");
-        assert_eq!(
-            WEBRTC_HELD_BY_OTHER,
-            "Another device is streaming over WebRTC"
-        );
-        assert_eq!(
-            STILL_CLOSING,
-            "The previous stream is still closing. Try again in a few seconds."
-        );
-    }
-}
-
 pub(super) fn status(failure: &LaunchRefusal) -> u16 {
     match failure {
         LaunchRefusal::Invalid(_) => 400,
@@ -289,4 +252,41 @@ pub fn build_launch(
         key,
         key_id,
     )
+}
+
+#[cfg(test)]
+mod launch_failure_text_tests {
+    use super::*;
+
+    /// Nightjar compares these word for word (`nightjar_policy::continue_here::resume_refusal`,
+    /// `recovery::host_still_closing`), older versions included, so no help text may join them.
+    #[test]
+    fn the_refusals_clients_compare_stay_word_for_word() {
+        for text in [
+            NOTHING_TO_RESUME,
+            RESUME_GAME_CHANGED,
+            WEBRTC_HELD_BY_OTHER,
+            STILL_CLOSING,
+            CARD_HUNG,
+        ] {
+            assert_eq!(launch_failure_text(&anyhow::anyhow!(text)), text);
+            assert_eq!(
+                launch_failure_text(&LaunchRefusal::Unavailable(text).into()),
+                text
+            );
+        }
+        assert_eq!(
+            NOTHING_TO_RESUME,
+            "no application or remote monitor to resume"
+        );
+        assert_eq!(RESUME_GAME_CHANGED, "The game running on this PC changed");
+        assert_eq!(
+            WEBRTC_HELD_BY_OTHER,
+            "Another device is streaming over WebRTC"
+        );
+        assert_eq!(
+            STILL_CLOSING,
+            "The previous stream is still closing. Try again in a few seconds."
+        );
+    }
 }

@@ -347,14 +347,6 @@ pub fn authenticated_viewer(h: &Shared, connection: &Connection) -> Result<Clien
     }
     Ok(client)
 }
-fn stream_key_id(value: &str) -> Result<u32> {
-    // Android sends Java's signed random int; desktop clients can send the
-    // same 32 bits as an unsigned decimal. Both forms describe the same IV.
-    value
-        .parse::<u32>()
-        .or_else(|_| value.parse::<i32>().map(|id| id as u32))
-        .context("stream key ID must be a signed or unsigned 32-bit decimal integer")
-}
 pub fn router(h: Shared, https: bool) -> Router {
     router_with(h, https, None)
 }

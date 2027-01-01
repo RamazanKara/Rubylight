@@ -2,6 +2,7 @@
 //! replacing a running game, and preparing the display and the app.
 
 use super::*;
+use std::collections::HashMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     GameChanged,
@@ -646,8 +647,7 @@ pub fn check_background_mode(h: &Shared, client: &Client, app_id: u32) -> Result
     if validate_background_launch(h, &launch)? {
         use butterpollo_session::nucleus::mode::Mode;
         if background_provider(h)? == Mode::Workstation {
-            crate::workstation::games::checked(h, &launch)
-                .map_err(|why| LaunchRefusal::Unavailable(why))?;
+            crate::workstation::games::checked(h, &launch).map_err(LaunchRefusal::Unavailable)?;
         }
     }
     Ok(())
@@ -746,8 +746,7 @@ pub(crate) fn prepare_launch_display(
     let config = crate::stream::effective_config(h, launch)?;
     let mode = args
         .mode
-        .as_ref()
-        .map(String::as_str)
+        .as_deref()
         .unwrap_or(config.get("fallback_mode", "1920x1080x60"));
     let dimensions: Vec<_> = mode.split('x').collect();
     if dimensions.len() != 3 {
@@ -1234,7 +1233,7 @@ pub fn force_vsync<'a>(
 
 /// What the host alone decides about starting an app, written over whatever the client's request
 /// says. It stays with an app that waits for someone to sign in to Windows.
-fn host_decides(args: &mut Args, sdl_gamepad: bool, steam_account: String) {
+fn host_decides(args: &mut HashMap<String, String>, sdl_gamepad: bool, steam_account: String) {
     args.insert(
         crate::process::SDL_GAMEPAD_ARG.into(),
         if sdl_gamepad { "1" } else { "0" }.into(),

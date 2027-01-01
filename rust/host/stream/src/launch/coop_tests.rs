@@ -63,6 +63,7 @@ fn start(f: &Fixture, client: &Client, coop: &CoopApp) -> (String, JoinHandle<Re
             remote::Owner::None,
             None,
             &mut turn,
+            |_, _, _| {},
         )
     });
     (id, thread)

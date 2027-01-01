@@ -1,14 +1,14 @@
 //! Starting and resuming a stream, whatever protocol asked for it: the typed request, its refusals
 //! and the order of a launch.
 
-#[cfg(test)]
-use crate::nvhttp::start;
 #[cfg(any(test, feature = "test-support"))]
 use crate::nvhttp::test_support::ensure_streaming_session as ensure_windows_streaming_session;
+#[cfg(test)]
+use crate::nvhttp::{Args, start};
 use crate::{
     nvhttp::{
-        APPLICATION_NOT_FOUND, Args, CLIENT_DISABLED, CLIENT_NOT_PAIRED, CLIENT_NOT_PERMITTED,
-        VIEW, release_parked_pads, remote_owner, same_device, wait_for_teardown,
+        APPLICATION_NOT_FOUND, CLIENT_DISABLED, CLIENT_NOT_PAIRED, CLIENT_NOT_PERMITTED, VIEW,
+        release_parked_pads, remote_owner, same_device, wait_for_teardown,
     },
     state::{AppStop, Launch, Shared},
 };
@@ -29,8 +29,6 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-
-pub type LogParameters = Box<dyn Fn(&Launch, bool, &str) + Send + Sync>;
 
 /// What a client wants to launch. Invalid individual choices are checked at the step
 /// that uses them, after authorization and in the same order as a successful launch.
@@ -68,36 +66,6 @@ pub struct LaunchRequest {
     pub psmap: Option<String>,
     pub auto_rate: Option<crate::auto_rate::LaunchCheck>,
     pub rate_change: butterpollo_media_policy::extensions::LaunchSwitch,
-    pub log_parameters: Option<LogParameters>,
-}
-impl LaunchRequest {
-    // Commands parse some of these again and expose the original spelling, including
-    // negative Java speaker masks. Never pass any other client values to a process.
-    fn process_args(&self) -> Args {
-        let mut args = Args::new();
-        for (key, value) in [
-            ("mode", &self.mode),
-            ("scaleFactor", &self.scale_factor),
-            ("surroundAudioInfo", &self.surround_audio_info),
-            ("surroundParams", &self.surround_params),
-            ("gcmap", &self.gcmap),
-            ("psmap", &self.psmap),
-        ] {
-            if let Some(value) = value {
-                args.insert(key.into(), value.clone());
-            }
-        }
-        for (name, enabled) in [
-            ("hdrMode", self.hdr == Some(true)),
-            ("localAudioPlayMode", self.host_audio),
-            ("sops", self.sops),
-        ] {
-            if enabled {
-                args.insert(name.into(), "1".into());
-            }
-        }
-        args
-    }
 }
 pub mod bitrate;
 pub(crate) mod steps;
@@ -124,6 +92,7 @@ pub trait DeviceProtocol {
         control: Option<Control>,
         ticket: Self::Ticket,
     ) -> Self::Started;
+    fn log_parameters(&self, _launch: &Launch, _resume: bool, _mode: &str) {}
     fn reply(&self, outcome: DeviceOutcome<Self::Started>) -> Self::Reply;
 }
 
@@ -487,6 +456,7 @@ pub fn start_stream<P: DeviceProtocol>(
             owner,
             required_permission,
             &mut turn,
+            |launch, resume, mode| protocol.log_parameters(launch, resume, mode),
         )?;
         if let Some(id) = guest
             && (!h.device_guests.guest_live(&h, id) || !h.device_guests.joined(id, &launch))
@@ -712,6 +682,7 @@ pub(crate) fn launch_back_half(
     owner: remote::Owner,
     required_permission: Option<u32>,
     turn: &mut Option<Turn<'_>>,
+    log_parameters: impl FnOnce(&Launch, bool, &str),
 ) -> Result<Launch> {
     // The app as this device streams it: the device's block in its `device-overrides` on top,
     // for its Radeon profile and its managed game files.
@@ -767,8 +738,8 @@ pub(crate) fn launch_back_half(
         && launch.background == Some(true)
         && background_provider(h)? == butterpollo_session::nucleus::mode::Mode::Workstation
     {
-        let (provider, game) = crate::workstation::games::checked(h, &launch)
-            .map_err(|why| LaunchRefusal::Unavailable(why))?;
+        let (provider, game) =
+            crate::workstation::games::checked(h, &launch).map_err(LaunchRefusal::Unavailable)?;
         if app
             .as_ref()
             .is_none_or(|app| app.id() != game.id() || app.cmd.trim().is_empty())
@@ -1204,9 +1175,7 @@ pub(crate) fn launch_back_half(
     } else {
         tracing::info!(client = %launch.client.name, app_id, role = ?role, mode, hdr, resume, "Moonlight session launched");
     }
-    if let Some(log) = &args.log_parameters {
-        log(&launch, resume, mode);
-    }
+    log_parameters(&launch, resume, mode);
     if let Some(session) = &mut session {
         session.succeed();
     }
@@ -1239,8 +1208,7 @@ pub(crate) fn launch_back_half(
 fn launch_size(args: &LaunchRequest, config: &Config) -> Result<(u32, u32)> {
     let mode = args
         .mode
-        .as_ref()
-        .map(String::as_str)
+        .as_deref()
         .unwrap_or(config.get("fallback_mode", "1920x1080x60"));
     let mut dimensions = mode.split('x');
     let (Some(width), Some(height), Some(fps), None) = (
@@ -1435,7 +1403,16 @@ pub fn launch_webrtc(
                 })?;
         }
         launch_back_half(
-            h, &args, launch, app, coop, continuing, owner, None, &mut turn,
+            h,
+            &args,
+            launch,
+            app,
+            coop,
+            continuing,
+            owner,
+            None,
+            &mut turn,
+            |_, _, _| {},
         )
     })();
     // See [`start_stream`].
@@ -2004,6 +1981,7 @@ mod tests {
             remote::Owner::None,
             Some(1 << 26),
             &mut turn,
+            |_, _, _| {},
         )
         .err()
         .expect("the fake opens nothing");
@@ -2057,6 +2035,7 @@ mod tests {
                 remote::Owner::None,
                 Some(1 << 26),
                 &mut None,
+                |_, _, _| {},
             )
             .err()
             .expect("nobody ends the browser's stream here");

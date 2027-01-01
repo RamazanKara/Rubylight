@@ -394,6 +394,7 @@ fn a_pair_without_the_whole_display_refuses_before_changing_a_stream() {
         remote::Owner::None,
         None,
         &mut None,
+        |_, _, _| {},
     )
     .err()
     .unwrap();

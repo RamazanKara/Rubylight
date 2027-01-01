@@ -125,7 +125,6 @@ pub(crate) fn request(args: &Args) -> LaunchRequest {
                 ticket: get("rlAutoRateTicket"),
             })
         })(),
-        log_parameters: None,
     }
 }
 
@@ -159,12 +158,8 @@ pub(super) async fn resume(
     dispatch(h, connection, args, true).await
 }
 
-fn terminate_target(h: &Shared, args: &Args) -> Option<QuitTarget> {
-    let requested = args
-        .get("appid")
-        .and_then(|id| id.parse().ok())
-        .unwrap_or(0);
-    if remote::identify(requested, args.get("appuuid").map_or("", String::as_str))
+fn terminate_target(h: &Shared, request: &LaunchRequest) -> Option<QuitTarget> {
+    if remote::identify(request.app_id, request.app_uuid.as_deref().unwrap_or(""))
         == Some(Control::Terminate)
     {
         QuitTarget::capture(h)
@@ -174,8 +169,9 @@ fn terminate_target(h: &Shared, args: &Args) -> Option<QuitTarget> {
 }
 
 async fn dispatch(h: Shared, connection: Connection, args: Args, resume: bool) -> Response {
-    let target = terminate_target(&h, &args);
-    blocking(move || start_received(h, connection, args, resume, target)).await
+    let request = request(&args);
+    let target = terminate_target(&h, &request);
+    blocking(move || start_received(h, connection, args, request, resume, target)).await
 }
 pub(super) async fn blocking(work: impl FnOnce() -> Response + Send + 'static) -> Response {
     let asked = Instant::now();
@@ -194,11 +190,22 @@ pub(super) async fn blocking(work: impl FnOnce() -> Response + Send + 'static) -
 }
 #[cfg(any(test, feature = "test-support"))]
 pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Response {
-    let target = terminate_target(&h, &args);
-    start_received(h, connection, args, resume, target)
+    let request = request(&args);
+    let target = terminate_target(&h, &request);
+    start_received(h, connection, args, request, resume, target)
+}
+
+pub(super) fn stream_key_id(value: &str) -> Result<u32> {
+    // Android sends Java's signed random int; desktop clients can send the
+    // same 32 bits as an unsigned decimal. Both forms describe the same IV.
+    value
+        .parse::<u32>()
+        .or_else(|_| value.parse::<i32>().map(|id| id as u32))
+        .context("stream key ID must be a signed or unsigned 32-bit decimal integer")
 }
 
 struct Moonlight {
+    parameters: Args,
     key: Option<String>,
     key_id: Option<String>,
     connection: Connection,
@@ -210,29 +217,19 @@ fn start_received(
     h: Shared,
     connection: Connection,
     mut args: Args,
+    request: LaunchRequest,
     resume: bool,
     target: Option<QuitTarget>,
 ) -> Response {
-    let mut request = request(&args);
+    args.remove("rlPauseAndPlay");
     let protocol = Moonlight {
         key: args.remove("rikey"),
         key_id: args.remove("rikeyid"),
+        parameters: args,
         connection: connection.clone(),
         requested: request.app_id,
         reply: if resume { "resume" } else { "gamesession" },
     };
-    args.remove("rlPauseAndPlay");
-    request.log_parameters = Some(Box::new(move |launch, resume, mode| {
-        let extra =
-            (!args.contains_key("mode") && !mode.is_empty()).then(|| format!("mode={mode}"));
-        let parameters = args
-            .iter()
-            .map(|(name, value)| format!("{name}={value}"))
-            .chain(extra)
-            .collect::<Vec<_>>()
-            .join("&");
-        tracing::info!(client = %launch.client.name, resume, ?parameters, "Moonlight launch parameters");
-    }));
     start_stream(h, connection, request, resume, target, protocol)
 }
 
@@ -281,6 +278,18 @@ impl DeviceProtocol for Moonlight {
     ) -> Started {
         let url = rtsp_url(scheme, self.connection.local.ip(), port);
         started(h, launch, control, self.reply, url)
+    }
+    fn log_parameters(&self, launch: &Launch, resume: bool, mode: &str) {
+        let args = &self.parameters;
+        let extra =
+            (!args.contains_key("mode") && !mode.is_empty()).then(|| format!("mode={mode}"));
+        let parameters = args
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .chain(extra)
+            .collect::<Vec<_>>()
+            .join("&");
+        tracing::info!(client = %launch.client.name, resume, ?parameters, "Moonlight launch parameters");
     }
     fn reply(&self, outcome: DeviceOutcome<Started>) -> Response {
         match outcome {

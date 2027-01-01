@@ -228,8 +228,7 @@ impl<P, A> Launch<P, A> {
             .then(|| {
                 self.options
                     .guest_room_output
-                    .as_ref()
-                    .map(String::as_str)
+                    .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
             })

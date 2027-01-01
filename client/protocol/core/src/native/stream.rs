@@ -7,7 +7,10 @@
 //! - [`REQUEST`], from the side that asks: [`RequestHead`], the JSON, raw bytes to the end of the
 //!   stream. Their number is a u64 in the JSON. The answer on the same stream: [`AnswerHead`], the
 //!   JSON, raw bytes. Exactly one answer or a close.
-//! - [`FILE`]: [`FileHead`], then the bytes.
+//! - [`FILE`]: one [`method::ROUTE`] request and answer, with streaming bodies. The
+//!   request declares the upload length, the final answer may omit its length. Both
+//!   require FIN. An interim 100 with zero JSON bytes is followed by [`FileHead`]
+//!   granting upload credit at that offset on this stream (transfer zero).
 //!
 //! | Request | Type | Field |
 //! |---|---|---|

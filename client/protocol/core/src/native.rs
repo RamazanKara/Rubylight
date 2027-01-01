@@ -1,6 +1,6 @@
 //! Rubylight's native protocol, version 1: every byte of it, once for the host and Nightjar.
 //!
-//! One QUIC connection carries the handshake, requests, control and files. Picture, sound, input
+//! One QUIC connection carries control and requests, a second carries files. Picture, sound, input
 //! and all that is worthless when late travel as datagrams of our own on the same socket, sealed
 //! with keys from that connection (`native_media` in `rubylight-wire`).
 //!

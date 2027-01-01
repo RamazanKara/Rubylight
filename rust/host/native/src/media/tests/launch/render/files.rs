@@ -90,13 +90,15 @@ impl Write for Count {
     }
 }
 
-struct WaitingSink {
+struct WaitingSink<'a> {
+    staged: &'a mut dyn Write,
     sum: Sha256,
     player: Arc<Link>,
     first: Option<tokio::sync::oneshot::Sender<()>>,
 }
-impl Write for WaitingSink {
+impl Write for WaitingSink<'_> {
     fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.staged.write_all(data)?;
         self.sum.update(data);
         if let Some(first) = self.first.take() {
             self.player.output.close_file_window(true);
@@ -105,7 +107,7 @@ impl Write for WaitingSink {
         Ok(data.len())
     }
     fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
+        self.staged.flush()
     }
 }
 
@@ -123,28 +125,39 @@ async fn bulk_wait_cancel_resume_and_expire_beside_play() {
         let cancel = stop.clone();
         let row = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let waiting = row.clone();
+        let dir = fixture
+            .host
+            .config_path
+            .parent()
+            .unwrap()
+            .join(seconds.to_string());
+        std::fs::create_dir(&dir).unwrap();
+        let target = dir.join("out");
         let work = tokio::task::spawn_blocking(move || {
-            let mut sink = WaitingSink {
-                sum: Sha256::new(),
-                player,
-                first: Some(first),
-            };
-            let result = client.download_file(
-                "x",
-                SIZE,
-                &mut sink,
-                &mut |_, _| {
-                    if cancel.waiting_since().is_some() {
-                        waiting.store(true, Ordering::Relaxed);
-                    }
-                },
-                &cancel,
-            );
-            if let Ok(n) = result {
-                assert_eq!(n, SIZE);
-                assert!(Sha256::digest([37; SIZE as usize]) == sink.sum.finalize());
-            }
-            result
+            nightjar_engine::http::transfers::download_into(&target, |staged| {
+                let mut sink = WaitingSink {
+                    staged,
+                    sum: Sha256::new(),
+                    player,
+                    first: Some(first),
+                };
+                let result = client.download_file(
+                    "x",
+                    SIZE,
+                    &mut sink,
+                    &mut |_, _| {
+                        if cancel.waiting_since().is_some() {
+                            waiting.store(true, Ordering::Relaxed);
+                        }
+                    },
+                    &cancel,
+                );
+                if let Ok(n) = result {
+                    assert_eq!(n, SIZE);
+                    assert!(Sha256::digest([37; SIZE as usize]) == sink.sum.finalize());
+                }
+                result
+            })
         });
         tokio::time::timeout(WAIT, started).await.unwrap().unwrap();
         let since = Instant::now();
@@ -170,6 +183,16 @@ async fn bulk_wait_cancel_resume_and_expire_beside_play() {
         }
         let result = tokio::time::timeout(WAIT, work).await.unwrap().unwrap();
         assert_eq!(result.is_ok(), matches!(seconds, 5 | 17), "{seconds}s");
+        assert_eq!(
+            std::fs::read_dir(dir).unwrap().count(),
+            usize::from(result.is_ok())
+        );
+        if seconds > 18 {
+            use nightjar_engine::http::{Error, FileError};
+            assert!(
+                matches!(result, Err(FileError::Host(Error::Io(e))) if e.kind() == std::io::ErrorKind::TimedOut)
+            );
+        }
         assert!(stop.waiting_since().is_none());
         if seconds == 0 {
             assert!(resume.elapsed() < Duration::from_millis(300));

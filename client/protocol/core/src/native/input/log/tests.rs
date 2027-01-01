@@ -632,10 +632,13 @@ fn a_window_that_closes_in_a_silence_has_no_focus_after_it() {
         assert_eq!(host.keys, BTreeSet::new());
         confirm(&mut sender, &receiver);
         assert_eq!(sender.repeat_after_ms(), None);
-        // News of the round before is no news.
-        assert_eq!(sender.lost(lease - 1), None);
+        // An automatic resume inherits the previous window's revocation.
+        // A deliberate focus, however, supersedes both notifications.
+        assert_eq!(sender.lost(lease - 1), Some(9));
         assert_eq!(sender.lost(lease), Some(9));
-        sender.focus(HOME, 0, None);
+        assert_eq!(sender.focus(HOME, 0, None), Taken::Logged);
+        assert_eq!(sender.lost(lease - 1), None);
+        assert_eq!(sender.lost(lease), None);
         sender.state(KEYBOARD, HOME, holding(&[87]), true);
         take(&mut receiver, &write(&mut sender), &mut host);
         assert_eq!(host.keys, BTreeSet::from([87]));
@@ -1108,6 +1111,7 @@ fn every_edge_arrives_once_and_in_order_over_a_bad_line() {
         let mut line: Vec<Vec<u8>> = Vec::new();
         let mut stream = Vec::new();
         let ends = random.below(400);
+        let mut inherited = None;
         sender.focus(HOME, 0, None);
         sender.edge(PAD, 0, ARRIVAL);
         for step in 0..500u32 {
@@ -1200,7 +1204,10 @@ fn every_edge_arrives_once_and_in_order_over_a_bad_line() {
             {
                 assert!(locked[usize::from(lease)]);
                 let surface = sender.lost(lease);
-                assert_eq!(surface.is_some(), lease == sender.lease);
+                assert_eq!(
+                    surface.is_some(),
+                    lease == sender.lease || inherited == Some(lease)
+                );
                 click = surface.map(|_| HOME).or(click);
             }
             if step == 445 {
@@ -1209,6 +1216,7 @@ fn every_edge_arrives_once_and_in_order_over_a_bad_line() {
             if let Some(surface) = click
                 && sender.focus(surface, 1, None) == Taken::Logged
             {
+                inherited = None;
                 locked[usize::from(sender.lease)] = surface == LOCKED;
                 let what = holding(&Vec::from_iter(keys.last().unwrap().clone()));
                 assert!(sender.state(KEYBOARD, surface, what, true));
@@ -1245,9 +1253,11 @@ fn every_edge_arrives_once_and_in_order_over_a_bad_line() {
                 }
                 stream.drain(..used);
             }
+            let previous = sender.lease;
             if (random.below(100) >= loss || step >= 450)
                 && confirm_to(&mut sender, &receiver, &mut stream) == Confirmed::NewRound
             {
+                inherited = sender.surface.map(|_| previous);
                 if sender.surface.is_none() {
                     // A request made while ending was full. Retry the deliberate focus now.
                     assert_eq!(sender.focus(HOME, 1, None), Taken::Logged);

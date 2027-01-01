@@ -4031,7 +4031,9 @@ dependencies = [
 name = "rubylight-native-api"
 version = "1.1.0"
 dependencies = [
+ "base64 0.23.1",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

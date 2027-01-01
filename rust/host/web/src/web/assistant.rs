@@ -56,7 +56,7 @@ enum Click {
     },
 }
 
-pub(super) async fn handle(h: &Shared, method: Method, body: Bytes) -> Response {
+pub(super) async fn handle(h: &Shared, method: Method, body: Bytes, local: bool) -> Response {
     let click = match method {
         Method::GET => None,
         Method::POST if body.len() > MAX_BODY => {
@@ -70,7 +70,17 @@ pub(super) async fn handle(h: &Shared, method: Method, body: Bytes) -> Response 
     };
     let h = h.clone();
     // Applying writes the settings file.
-    match tokio::task::spawn_blocking(move || run(&h, click)).await {
+    match tokio::task::spawn_blocking(move || {
+        let mut status = run(&h, click)?;
+        status["local"] = json!(local);
+        if local && status["requests"] == true {
+            use rubylight_native_api::mcp_ipc::{McpTarget, setup::Setup};
+            status["setup"] = json!(Setup::installed(McpTarget::Host));
+        }
+        Ok::<_, String>(status)
+    })
+    .await
+    {
         Ok(Ok(value)) => axum::Json(value).into_response(),
         Ok(Err(message)) => error(StatusCode::CONFLICT, &message),
         Err(err) => error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),

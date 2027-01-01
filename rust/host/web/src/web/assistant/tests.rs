@@ -63,6 +63,7 @@ async fn click(f: &Fixture, body: Value) -> Response {
         &f.host,
         Method::POST,
         Bytes::from(serde_json::to_vec(&body).unwrap()),
+        false,
     )
     .await
 }
@@ -71,7 +72,7 @@ async fn click(f: &Fixture, body: Value) -> Response {
 async fn without_a_bridge_the_console_reads_off_and_a_click_is_refused() {
     let f = Fixture::new();
     let shown = value(
-        handle(&f.host, Method::GET, Bytes::new()).await,
+        handle(&f.host, Method::GET, Bytes::new(), false).await,
         StatusCode::OK,
     )
     .await;
@@ -86,7 +87,7 @@ async fn an_allowed_proposal_changes_the_settings_file_and_undo_takes_it_back() 
     let bridge = bridge(&f, false);
     request(&bridge);
     let shown = value(
-        handle(&f.host, Method::GET, Bytes::new()).await,
+        handle(&f.host, Method::GET, Bytes::new(), false).await,
         StatusCode::OK,
     )
     .await;

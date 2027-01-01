@@ -435,7 +435,12 @@ pub(crate) async fn api(
         return workstations::store_apps(method).await;
     }
     if path == assistant::PATH {
-        return assistant::handle(&h, method, body).await;
+        let local = butterpollo_stream::network::browser_on_this_pc(
+            connection.peer,
+            connection.local,
+            &headers,
+        );
+        return assistant::handle(&h, method, body, local).await;
     }
     // Settings backup: `inspect` takes the archive itself as the body.
     if path.starts_with("/api/backup/") {

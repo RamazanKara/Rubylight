@@ -393,8 +393,8 @@ impl Ticket {
         if let Some(loan) = &self.loan {
             loan.finish(false);
         }
-        if let Ok(Some(picture)) = &answer {
-            lock(&self.shared.made).add(picture.bytes.len());
+        if let Ok(picture) = &answer {
+            lock(&self.shared.made).add(picture.as_ref().map(|picture| picture.bytes.len()));
         }
         if self.keyframe && matches!(answer, Ok(None)) {
             self.shared.owes_keyframe.store(true, Ordering::Release);
@@ -480,11 +480,16 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
                     let held = keyframe_kbps(kbps, cap, plan.fps());
                     let made = std::mem::take(&mut *lock(&shared.made));
                     let share = f64::from(held) * 125. / plan.fps();
-                    // What the pace sends in the time of one picture.
-                    let sent = cap.unwrap_or(0) as f64 / 2.;
-                    let hold = hold.as_mut().is_some_and(|hold| {
-                        hold.next(asked.submitted, made, share, sent, asked.period)
-                    });
+                    let hold = match (&mut hold, cap.filter(|&cap| cap > 0)) {
+                        (Some(hold), Some(cap)) => {
+                            // What the pace sends in the time of one picture. A small receive buffer
+                            // lowers the cap to two pictures of the stream, but not the pace.
+                            let usual = f64::from(kbps) * 125. / plan.fps();
+                            let sent = (cap as f64 / 2.).max(usual * 1.5);
+                            hold.next(asked.submitted, kbps, made, share, sent, asked.period)
+                        }
+                        _ => false,
+                    };
                     let rate = if keyframe || hold { held } else { kbps };
                     session.set_kbps(rate)?;
                     session.limit_after_idle(asked.submitted, kbps);
@@ -532,9 +537,11 @@ struct Made {
 }
 
 impl Made {
-    fn add(&mut self, bytes: usize) {
-        self.largest = self.largest.max(bytes as f64);
-        self.all += bytes as f64;
+    /// None for a picture the encoder left out, which says nothing about a rest.
+    fn add(&mut self, bytes: Option<usize>) {
+        let bytes = bytes.map(|bytes| bytes as f64);
+        self.largest = self.largest.max(bytes.unwrap_or(f64::INFINITY));
+        self.all += bytes.unwrap_or(0.);
     }
 }
 
@@ -545,33 +552,47 @@ impl Made {
 struct Hold {
     /// The last picture handed over.
     at: Instant,
-    /// When a finished picture last took more than that bitrate gives it.
+    /// When a finished picture was last no small one, or the stream's bitrate went up.
     large: Instant,
+    kbps: u32,
     /// What the pace has not sent yet, in bytes.
     waiting: f64,
 }
 
 impl Hold {
-    /// After small pictures for so long, a page may come all at once. They fit the lower bitrate, so
-    /// they lose nothing by it.
+    /// After small pictures for so long, a page may come all at once.
     const QUIET: Duration = Duration::from_millis(250);
+    /// The part of the lower bitrate's share that a small picture takes at most. A pointer on a page
+    /// takes a twentieth. A film or a slow pan takes the whole share at the lower bitrate, and has to
+    /// get its own back.
+    const SMALL: f64 = 0.25;
 
     fn new(at: Instant) -> Self {
         Self {
             at,
             large: at,
+            kbps: 0,
             waiting: 0.,
         }
     }
 
-    /// For the picture at `at`. `share` is what the lower bitrate gives a picture, and `sent` what the
-    /// pace sends in a `period`.
-    fn next(&mut self, at: Instant, made: Made, share: f64, sent: f64, period: Duration) -> bool {
+    /// For the picture at `at`, of a stream with `kbps`. `share` is what the lower bitrate gives a
+    /// picture, and `sent` what the pace sends in a `period`.
+    fn next(
+        &mut self,
+        at: Instant,
+        kbps: u32,
+        made: Made,
+        share: f64,
+        sent: f64,
+        period: Duration,
+    ) -> bool {
         let gap = at.saturating_duration_since(self.at);
         self.at = at;
-        if made.largest > share {
+        if made.largest > share * Self::SMALL || kbps > self.kbps {
             self.large = at;
         }
+        self.kbps = kbps;
         let gone = sent * gap.as_secs_f64() / period.as_secs_f64();
         self.waiting = (self.waiting + made.all - gone).max(0.);
         at.saturating_duration_since(self.large) >= Self::QUIET || self.waiting > sent
@@ -786,34 +807,45 @@ mod tests {
         let (share, sent, period) = (43_000., 300_000., Duration::from_micros(16_667));
         let mut at = Instant::now();
         let mut hold = Hold::new(at);
-        // How many of `count` pictures are held, each after one of `bytes`.
-        let mut held = |count: u32, gap: u64, bytes: usize| {
+        // How many of `count` pictures are held, each after one of `bytes`. None: left out.
+        let mut held = |count: u32, gap: u64, kbps: u32, bytes: Option<usize>| {
             (0..count)
                 .map(|_| {
                     at += Duration::from_millis(gap);
                     let mut made = Made::default();
                     made.add(bytes);
-                    u32::from(hold.next(at, made, share, sent, period))
+                    u32::from(hold.next(at, kbps, made, share, sent, period))
                 })
                 .sum::<u32>()
         };
+        let full = 64_000;
         // A game, a film, and something slow with its picture sent again in between.
-        assert_eq!(held(60, 17, 133_000), 0);
-        assert_eq!(held(60, 42, 300_000), 0);
+        assert_eq!(held(60, 17, full, Some(133_000)), 0);
+        assert_eq!(held(60, 42, full, Some(300_000)), 0);
         for _ in 0..20 {
-            assert_eq!(held(1, 50, 300_000) + held(2, 50, 2_000), 0);
+            assert_eq!(held(1, 50, full, Some(300_000)), 0);
+            assert_eq!(held(2, 50, full, Some(2_000)), 0);
         }
         // A cut in the game holds back one picture after it.
-        assert_eq!(held(1, 17, 133_000) + held(1, 17, 700_000), 1);
-        assert_eq!(held(20, 17, 133_000), 0);
+        assert_eq!(held(1, 17, full, Some(133_000)), 0);
+        assert_eq!(held(1, 17, full, Some(700_000)), 1);
+        assert_eq!(held(20, 17, full, Some(133_000)), 0);
         // A rest, or a pointer that moves.
-        assert_eq!(held(14, 17, 2_000), 0);
-        assert_eq!(held(60, 17, 2_000), 60);
-        assert_eq!(held(4, 500, 2_000), 4);
+        assert_eq!(held(14, 17, full, Some(2_000)), 0);
+        assert_eq!(held(60, 17, full, Some(2_000)), 60);
+        assert_eq!(held(4, 500, full, Some(2_000)), 4);
         // A scroll whose pictures the pace can't send in time, until it has caught up.
-        assert_eq!(held(1, 17, 560_000), 0);
-        assert_eq!(held(3, 17, 900_000), 3);
-        assert_eq!(held(20, 17, 50_000), 6);
+        assert_eq!(held(1, 17, full, Some(560_000)), 0);
+        assert_eq!(held(3, 17, full, Some(900_000)), 3);
+        assert_eq!(held(20, 17, full, Some(50_000)), 6);
+        // A dark film after a rest fits the lower bitrate, and gets its own back at once.
+        assert_eq!(held(60, 17, full, Some(2_000)), 46);
+        assert_eq!(held(60, 17, full, Some(20_000)), 0);
+        // So does a bitrate that goes up, and a picture that was left out.
+        assert_eq!(held(60, 17, full, Some(2_000)), 46);
+        assert_eq!(held(1, 17, full + 1, Some(2_000)), 0);
+        assert_eq!(held(60, 17, full + 1, Some(2_000)), 46);
+        assert_eq!(held(1, 17, full + 1, None), 0);
     }
 
     #[test]

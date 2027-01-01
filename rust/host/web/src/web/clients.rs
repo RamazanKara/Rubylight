@@ -1,5 +1,6 @@
 //! Paired-client management and pairing API handlers.
 
+use butterpollo_session::state::access;
 use butterpollo_session::workstation::access::{BINDING_KEY, renew_binding};
 use butterpollo_stream::state::Shared;
 use rubylight_native_api::folders::FolderAccess;
@@ -25,6 +26,18 @@ fn check_wait(
 }
 
 pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Result<Value> {
+    // A cached console must never send a time limit to an older host that
+    // would silently ignore it. Only these distinct routes accept the choice.
+    let timed = path.ends_with("/timed");
+    let path = path.strip_suffix("/timed").unwrap_or(path);
+    let seconds = match (timed, data.get("access_duration")) {
+        (false, None) => None,
+        (true, Some(v)) if v == "never" && path == "/api/clients/update" => None,
+        (true, Some(v)) if v == "4h" => Some(access::FOUR_HOURS),
+        (true, Some(v)) if v == "1d" => Some(access::DAY),
+        (true, Some(v)) if v == "7d" => Some(access::WEEK),
+        _ => anyhow::bail!("Invalid access duration."),
+    };
     let text = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or("");
     Ok(match (method, path) {
         ("GET", "/api/clients/list") => {
@@ -50,6 +63,25 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
                 .map(|c| {
                     let mut v = serde_json::to_value(c).unwrap();
                     v.as_object_mut().unwrap().remove("cert");
+                    v.as_object_mut().unwrap().remove(access::WINDOW);
+                    v["access_editable"] = json!(
+                        c.console().is_none()
+                            && !c.extra.contains_key(butterpollo_session::invites::MARKER)
+                    );
+                    if let Some(end) = c.access_end() {
+                        v["access_ended"] = json!(c.access_ended());
+                        v["access_end"] = json!(end);
+                        let seconds = c.extra[access::WINDOW]
+                            .get("seconds")
+                            .and_then(Value::as_u64)
+                            .and_then(|n| u32::try_from(n).ok());
+                        v["access_duration"] = json!(match seconds {
+                            Some(access::FOUR_HOURS) => Some("4h"),
+                            Some(access::DAY) => Some("1d"),
+                            Some(access::WEEK) => Some("7d"),
+                            _ => None,
+                        });
+                    }
                     v.as_object_mut().unwrap().remove(BINDING_KEY);
                     // The Internet Play rendezvous secret derives the device's signing
                     // keys; it never leaves the host either.
@@ -160,6 +192,15 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
             let previous_usb = c.allows_usb();
             let previous_coop_join = c.allows_coop_join();
             let previous_folders = folder_grants(c);
+            let was_ended = c.access_ended();
+            if timed {
+                anyhow::ensure!(
+                    c.console().is_none()
+                        && !c.extra.contains_key(butterpollo_session::invites::MARKER),
+                    "This device has its own access rules."
+                );
+                c.set_access_duration(seconds);
+            }
             let previous_layout = c.extra.get("virtual_display_layout").cloned();
             if let Some(n) = data.get("name").and_then(Value::as_str) {
                 // The editor sends the name back with any change: a device paired
@@ -184,6 +225,11 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
                     "uuid"
                         | "cert"
                         | BINDING_KEY
+                        | access::WINDOW
+                        | "access_duration"
+                        | "access_ended"
+                        | "access_end"
+                        | "access_editable"
                         // The WebRTC credentials are written only by pairing; the
                         // Internet Play rendezvous secret likewise.
                         | "webrtc"
@@ -257,7 +303,7 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
             let disabled = !c.enabled;
             // Commit the new Work binding with the re-enable itself. A bad
             // Work journal cannot block the device's ordinary game access.
-            if enabled_changed && !disabled {
+            if (enabled_changed || (timed && was_ended)) && !disabled {
                 renew_binding(c);
             }
             next.save(&h.paired_path)?;
@@ -266,6 +312,9 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
                 tracing::warn!("Could not retire Work permissions after disabling a device");
             }
             drop(state);
+            if timed {
+                butterpollo_stream::access::changed(h);
+            }
             if (disabled || lost_view)
                 && let Some(live) = h.workspaces.get()
                 && !live.invalidate(Some(text("uuid")))
@@ -283,7 +332,7 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
             // permission does not: pending changes go back with the session.
             if data.get("enabled").and_then(Value::as_bool) == Some(false) {
                 butterpollo_stream::nvhttp::release_device(h, text("uuid"));
-            } else if enabled_changed {
+            } else if enabled_changed || (timed && was_ended) {
                 butterpollo_stream::internet_play::refresh(h);
             }
             json!({"status":true,"disconnected":revoked})
@@ -325,7 +374,7 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
                 anyhow::bail!("passphrase must have at least four characters");
             }
             let permission = butterpollo_session::state::pairing_access(text("access"))?;
-            let pin = typed_one_time_pin(h, passphrase, text("deviceName"), permission);
+            let pin = typed_one_time_pin(h, passphrase, text("deviceName"), permission, seconds);
             let config = h.config.read().unwrap().clone();
             json!({
                 "status": true,
@@ -343,6 +392,12 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
             if pin.len() != 4 || !pin.bytes().all(|c| c.is_ascii_digit()) {
                 anyhow::bail!("PIN must contain four digits");
             }
+            let permission = butterpollo_session::state::pairing_access(text("access"))?;
+            let offer = seconds.map(|seconds| {
+                let mut offer = h.paired.read().unwrap().offer(permission);
+                offer.seconds = Some(seconds);
+                offer
+            });
             let mut pins = h.pins.lock().unwrap();
             // Legacy console callers can still select the sole request by PIN.
             // An explicit ID, even a malformed one, must never fall back to that path.
@@ -367,7 +422,6 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
                     .cloned()
                     .ok_or_else(|| anyhow::anyhow!("no pending pairing request"))?
             };
-            let permission = butterpollo_session::state::pairing_access(text("access"))?;
             // A WebRTC device keeps its own default.
             if permission.is_some() && pins.get(&key).is_some_and(|p| p.certificate.is_empty()) {
                 anyhow::bail!("access applies only to Moonlight pairing requests");
@@ -381,7 +435,7 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
                 text("name").to_owned()
             };
             p.sender
-                .send((pin.into(), name, permission, None))
+                .send((pin.into(), name, permission, None, offer))
                 .map_err(|_| anyhow::anyhow!("pairing request expired"))?;
             json!({"status":true})
         }
@@ -390,6 +444,7 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
             text("address"),
             butterpollo_session::state::pairing_access(text("access"))?,
             pairing_addresses(h)?,
+            seconds,
         )?,
         _ => return Err(anyhow::anyhow!("unknown API endpoint")),
     })
@@ -429,8 +484,10 @@ fn typed_one_time_pin(
     passphrase: &str,
     device_name: &str,
     permission: Option<u32>,
+    seconds: Option<u32>,
 ) -> String {
-    let offer = h.paired.read().unwrap().offer(permission);
+    let mut offer = h.paired.read().unwrap().offer(permission);
+    offer.seconds = seconds;
     let otp = new_one_time_pin(passphrase, device_name, permission, offer);
     let pin = otp.pin.clone();
     h.otp.lock().unwrap().typed = Some(otp);
@@ -454,6 +511,7 @@ pub fn pairing_qr(
     address: &str,
     permission: Option<u32>,
     mut addresses: Vec<String>,
+    seconds: Option<u32>,
 ) -> anyhow::Result<Value> {
     use sha2::Digest;
     let config = h.config.read().unwrap().clone();
@@ -469,7 +527,8 @@ pub fn pairing_qr(
         anyhow::bail!("this PC has no network address a device could reach");
     }
     let (pin, passphrase, left) = {
-        let offer = h.paired.read().unwrap().offer(permission);
+        let mut offer = h.paired.read().unwrap().offer(permission);
+        offer.seconds = seconds;
         let mut otp = h.otp.lock().unwrap();
         let qr = otp.show_qr(permission, offer, QR_REUSE_LEFT, || {
             let passphrase = hex::encode(butterpollo_crypto::crypto::random::<8>());

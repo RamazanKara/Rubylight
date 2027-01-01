@@ -54,7 +54,7 @@ impl PreviousDisplay {
             .unwrap()
             .clients
             .iter()
-            .find(|c| c.uuid == self.device && c.enabled)
+            .find(|c| c.uuid == self.device && c.active())
             .cloned()
         else {
             return Ok(());
@@ -125,7 +125,7 @@ fn allowed(h: &Host, who: Who<'_>) -> Option<String> {
         .find(|c| {
             c.uuid == device.uuid
                 && c.cert == device.cert
-                && c.enabled
+                && c.active()
                 && c.allows(butterpollo_session::native::LAUNCH)
         })?
         .clone();

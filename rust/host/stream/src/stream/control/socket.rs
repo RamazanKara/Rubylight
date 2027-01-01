@@ -400,6 +400,9 @@ pub(super) fn tell_client_stopping(
             tracing::warn!(error = %format!("{e:#}"), ?usb, "USB message not sent");
         }
     }
+    if s.access_ended() {
+        super::access::send(host, peer_id, p, s, true);
+    }
     // Before the client hears it: it asks `/serverinfo` for the reason then.
     h.record_failure(s);
     // A stream that ends as Windows moves the console to another session (its display goes

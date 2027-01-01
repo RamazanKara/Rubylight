@@ -61,10 +61,27 @@ async fn pending_pairing_requests_expire_and_pin_submission_selects_one_device()
     .await;
     assert_eq!(
         receivers[0].try_recv().unwrap(),
-        ("1234".into(), "Living room".into(), None, None)
+        ("1234".into(), "Living room".into(), None, None, None)
     );
     assert!(receivers[1].try_recv().is_err());
     assert!(!f.host.pins.lock().unwrap().contains_key("first"));
+    let approve = |duration| {
+        request(
+            &f,
+            "POST",
+            "/api/pin/timed",
+            json!({"pin":"1234","uniqueid":"second","access_duration":duration}),
+        )
+    };
+    value(approve("2h").await, StatusCode::BAD_REQUEST).await;
+    assert!(f.host.pins.lock().unwrap().contains_key("second"));
+    value(approve("4h").await, StatusCode::OK).await;
+    let (_, name, _, _, offer) = receivers[1].try_recv().unwrap();
+    assert_eq!(name, "second");
+    assert_eq!(
+        offer.unwrap().seconds,
+        Some(butterpollo_session::state::access::FOUR_HOURS)
+    );
 }
 
 #[tokio::test]

@@ -252,12 +252,15 @@ The second line appears only when the host offers something, and stock clients i
 | `0x554A` | Stream DVR | `stream_dvr::Message` (`Request`, `HostState`, `ClipResult`) | both | always (whether the replay buffer runs is in `HostState`) | `StreamDvrVersion` |
 | `0x5547` | Transport feedback | `transport_feedback::TransportFeedback` | client to host | while `bitrate_adaptation` is `delay`, or while the host runs the measure-only congestion A/B (neither is the default; the default setting does not arm it) | none |
 | `0x554B` | Quick Suspend | `quick_suspend::ClientRequest`, `quick_suspend::HostState` | both | while `quick_suspend` is `manual` (not the default) | `QuickSuspendVersion` |
+| `0x5556` | Device access | `access::Notice` | host to client | on a stream whose launch sent `rlAccessNotice=1` | `AccessNoticeVersion=1` |
 | `0x5559` | Motion cover | `motion_cover::Request`, `motion_cover::Moves` | both | on a stream whose launch sent `rlMotionCover=1` | `MotionCoverVersion` |
 | `0x5548` | Launch curtain | `launch_curtain::CurtainState` | host to client | on a stream whose launch sent `rlLaunchCurtain=1`, while `launch_curtain` is on (not the default) | `LaunchCurtainVersion` |
 | `0x5554` | Numbered input and its confirmation | `input_repeat::Sender`, `input_repeat::Receiver` | both | on a stream whose launch sent `rlInputRepeat=1` | `InputRepeatVersion` |
 | `0x555E` | Screen change | `screen_change::Request`, `screen_change::Outcome` | both | on a stream whose launch named both screens (`rlScreenChange=1`, `rlOtherScreen`) and whose own virtual display lists both sizes | `ScreenChangeVersion` |
 | `0x555D` | Running game | `running_game::encode` | host to client | on a stream whose launch sent `rlRunningGame=1` | none |
 | `0x555F` | Guests changed | `guests_changed::NOTICE` | host to client | on a stream that asked with `rlGuestsChanged=1` | `GuestsChangedVersion` |
+
+`0x5556` carries a reliable encrypted notice on channel 0. Byte 0 is version 1. Bytes 1–4 hold remaining seconds as a little-endian u32. Bytes 5–8 are reserved and sent as zero. Byte 9 is 1 with 1–300 seconds remaining, or 3 with zero seconds when access ends. The end precedes the normal goodbye. The host enforces the deadline for every client regardless of negotiation. A notice confers no permissions.
 
 `0x5508` (clipboard sync, above) goes on the same second line. `0x5506`-`0x5510` belong to other clients and hosts: Rubylight takes `0x5508` with Moonlight V+'s frame unchanged and defines nothing else there. Nightjar sends `0x5510` (FEC summary, Moonlight V+'s format) only to a host whose `DESCRIBE` has `x-ss-video[0].fecControlVersion`, which Rubylight does not send.
 

@@ -671,7 +671,7 @@ fn launch_back_half(
         let permission = required_permission.ok_or(LaunchFailure(403, CLIENT_NOT_PERMITTED))?;
         recheck_launch_client(
             &h.paired.read().unwrap().clients,
-            &launch.client,
+            &mut launch.client,
             permission,
         )?;
         return provider
@@ -840,7 +840,7 @@ fn launch_back_half(
         let paired = required_permission.map(|_| h.paired.read().unwrap());
         let mut sessions = h.sessions.lock().unwrap();
         if let (Some(permission), Some(paired)) = (required_permission, paired.as_ref()) {
-            recheck_launch_client(&paired.clients, &launch.client, permission)?;
+            recheck_launch_client(&paired.clients, &mut launch.client, permission)?;
         }
         sessions.queue(launch.clone())?
     };
@@ -1469,7 +1469,7 @@ fn effective_resume(
 
 /// Check the live roster at the last hand-off to either launch path. The
 /// provider must also check again when it publishes a prepared game.
-fn recheck_launch_client(clients: &[Client], device: &Client, permission: u32) -> Result<()> {
+fn recheck_launch_client(clients: &[Client], device: &mut Client, permission: u32) -> Result<()> {
     let uuid = device_uuid(&device.uuid);
     let mut current = None;
     for c in clients
@@ -1481,8 +1481,10 @@ fn recheck_launch_client(clients: &[Client], device: &Client, permission: u32) -
         } else {
             c.allows(permission)
         };
-        current = Some((c.enabled, permitted));
-        if c.enabled && permitted {
+        let enabled = c.active();
+        current = Some((enabled, permitted));
+        if enabled && permitted {
+            device.refresh_access(c);
             break;
         }
     }

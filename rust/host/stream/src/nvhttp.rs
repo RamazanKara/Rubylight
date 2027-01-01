@@ -122,6 +122,8 @@ impl std::error::Error for LaunchFailure {}
 /// This device has no pairing record (or presents another device's certificate).
 pub(crate) const CLIENT_NOT_PAIRED: &str =
     "This PC does not know this device. Pair it again, then start the stream.";
+/// Only for the proven holder of a timed device certificate.
+pub const CLIENT_ACCESS_ENDED: &str = rubylight_protocol::access::ENDED_REASON;
 /// This device's pairing record exists but the PC has it switched off.
 pub const CLIENT_DISABLED: &str = "This device is switched off on the PC. In the Rubylight console, under Devices, turn on Allow this device to connect.";
 /// [`CLIENT_DISABLED`] for a peer that only named the certificate, as plain `/pair` does: a
@@ -275,14 +277,18 @@ pub fn xml(code: u16, fields: &[(&str, String)], error: Option<String>) -> Respo
     )
         .into_response()
 }
-/// Whether the device with this certificate is paired but switched off in the console. Pairing it
-/// again would change nothing: its record is kept as it is.
-fn switched_off(h: &Shared, der: &[u8]) -> bool {
+/// Re-pairing the same certificate cannot lift an owner restriction.
+fn pairing_refusal(h: &Shared, der: &[u8]) -> Option<&'static str> {
     let state = h.paired.read().unwrap();
-    state.client_by_certificate(der).is_none()
-        && state
-            .refused_by_certificate(der)
-            .is_some_and(|known| !known.enabled)
+    if state.client_by_certificate(der).is_some() {
+        return None;
+    }
+    let known = state.refused_by_certificate(der)?;
+    if known.access_ended() {
+        Some(CLIENT_ACCESS_ENDED)
+    } else {
+        (!known.enabled).then_some(CLIENT_DISABLED)
+    }
 }
 pub fn authenticated(h: &Shared, connection: &Connection, permission: u32) -> Result<Client> {
     if !connection.tls {
@@ -295,6 +301,7 @@ pub fn authenticated(h: &Shared, connection: &Connection, permission: u32) -> Re
     let state = h.paired.read().unwrap();
     let Some(c) = state.client_by_certificate(der) else {
         bail!(match state.refused_by_certificate(der) {
+            Some(known) if known.access_ended() => CLIENT_ACCESS_ENDED,
             Some(known) if !known.enabled => CLIENT_DISABLED,
             Some(_) => CLIENT_NOT_PERMITTED,
             None => CLIENT_NOT_PAIRED,
@@ -374,6 +381,7 @@ pub fn release_device(h: &Shared, device: &str) {
         device.to_owned(),
         butterpollo_session::state::second_screen_uuid(device),
     ] {
+        h.usb.end_ahead(&uuid);
         h.controller_sessions.unplug_device(&uuid);
         h.radeon.release_device(&uuid);
         h.game_files.release_device(&h.directory, &uuid);
@@ -619,6 +627,10 @@ async fn applist(
         s.push_str(&format!("<App><AppTitle>{}</AppTitle><UUID>{}</UUID><IDX>{}</IDX><ID>{}</ID><ArtVersion>{}</ArtVersion><IsHdrSupported>{hdr}</IsHdrSupported>{desktop}</App>", escape(&entry.title), escape(&entry.uuid), entry.index, entry.id, escape(&entry.art_version)));
     }
     s.push_str("</root>");
+    // The device's time can end during the codec probe or library reload.
+    if let Err(reason) = authenticated(&h, &connection, 1 << 24) {
+        return xml(401, &[], Some(reason.to_string()));
+    }
     list.answered();
     ([(header::CONTENT_TYPE, "application/xml")], s).into_response()
 }
@@ -734,6 +746,9 @@ async fn appasset(
     } else {
         return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
     };
+    if authenticated(&h, &c, 1 << 24).is_err() {
+        return xml(401, &[], None);
+    }
     ([(header::CONTENT_TYPE, mime)], bytes).into_response()
 }
 async fn bitrate(

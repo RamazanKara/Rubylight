@@ -108,7 +108,10 @@ impl OneTimePins {
                     && otp.created.elapsed() + reuse_left <= ONE_TIME_PIN_LIFETIME
             })
             .map(|at| codes.remove(at));
-        codes.retain(|otp| otp.within(permission));
+        codes.retain(|otp| {
+            otp.within(permission)
+                && otp.offer.seconds.unwrap_or(u32::MAX) <= offer.seconds.unwrap_or(u32::MAX)
+        });
         self.earlier = codes;
         self.qr.insert(shown.unwrap_or_else(make))
     }
@@ -173,8 +176,9 @@ impl OneTimePins {
 
 /// What the console sends a waiting pairing request: the PIN, the device's
 /// name, the access the owner chose (`None` keeps the default) and the uuid of
-/// the paired device that typed the PIN (`None` from the console).
-pub type PinEntry = (String, String, Option<u32>, Option<String>);
+/// the paired device that typed the PIN (`None` from the console), and
+/// a time-limited offer when the owner chose an end.
+pub type PinEntry = (String, String, Option<u32>, Option<String>, Option<Offer>);
 
 pub struct PendingPin {
     /// Per wait, even when the device retries with the same unique ID and certificate.
@@ -355,7 +359,7 @@ pub fn apply_popup_outcome(
     };
     if let Some(p) = pending {
         if let Some(pin) = pin {
-            if p.sender.send((pin, p.name, None, None)).is_ok() {
+            if p.sender.send((pin, p.name, None, None, None)).is_ok() {
                 tracing::info!("pairing PIN approved from host prompt");
             }
         } else {
@@ -429,6 +433,7 @@ mod tests {
     fn a_new_qr_code_leaves_the_last_one_its_last_minute() {
         const REUSE_LEFT: Duration = Duration::from_secs(60);
         let offer = Offer {
+            seconds: None,
             permission: 1,
             approve: false,
         };
@@ -503,7 +508,7 @@ mod tests {
             request_id,
             PopupOutcome::Approved("7391".into()),
         );
-        let (pin, name, perm, approver) = rx.blocking_recv().unwrap();
+        let (pin, name, perm, approver, _) = rx.blocking_recv().unwrap();
         assert_eq!(pin, "7391");
         assert_eq!(name, "Shield TV");
         assert_eq!(perm, None);

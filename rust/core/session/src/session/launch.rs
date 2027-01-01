@@ -233,6 +233,9 @@ impl<P, A> Launch<P, A> {
     /// [`LAUNCH_WAIT`] of that, or while a claimed handshake's lease runs,
     /// never past [`CLAIM_LIMIT`].
     pub(super) fn claimable(&self) -> Result<()> {
+        if self.client.access_ended() {
+            bail!("Access ended.");
+        }
         if self.preparing.load(Ordering::Acquire) {
             bail!("the launch is still being prepared; the device connects after its reply");
         }

@@ -21,7 +21,7 @@ use std::{
 };
 
 /// The host's control extensions Nightjar must know, in the order the host announces them.
-const CONTROL_EXTENSIONS: [u16; 21] = [
+const CONTROL_EXTENSIONS: [u16; 22] = [
     ptype::PHASE_LOCK_REPORT,
     ptype::DISPLAY_CAPS,
     ptype::RECONFIGURE,
@@ -44,6 +44,7 @@ const CONTROL_EXTENSIONS: [u16; 21] = [
     rubylight_protocol::stream_dvr::DVR_STATE_MESSAGE_TYPE,
     // For Nightjar's launch, which asks for it.
     ptype::INPUT_REPEAT,
+    ptype::ACCESS_NOTICE,
     ptype::GUESTS_CHANGED,
 ];
 
@@ -738,5 +739,39 @@ async fn nightjar_hears_the_running_steam_game_only_after_asking() -> Result<()>
         .await;
         assert_eq!(heard(), running_game);
     }
+    h.finish().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn access_ends_with_a_warning_then_a_graceful_nightjar_goodbye() -> Result<()> {
+    use butterpollo_session::state::access;
+    use rubylight_protocol::access::Notice;
+    let h = Harness::new(10_000, 1).await?;
+    let client = device(&h, u32::MAX, &[])?;
+    let (_, session, stream, recorder) = stream(&h, &client).await?;
+    assert!(
+        stream
+            .outcome()
+            .host_control_messages
+            .contains(&ptype::ACCESS_NOTICE)
+    );
+    // Move only this fixture's deadline, never the machine clock.
+    session.set_access_end(Some(access::now() + 300));
+    until("the five-minute warning", LOADED, || {
+        recorder.saw(|event| matches!(event, ControlEvent::AccessNotice(Notice::Ending(1..=300))))
+    })
+    .await;
+    assert!(!session.stopping());
+    session.set_access_end(Some(1));
+    until("access ended", LOADED, || {
+        recorder.seen(|s| s.terminated.is_some())
+    })
+    .await;
+    assert_eq!(
+        recorder.seen(|s| s.terminated),
+        Some(nightjar_core::session::error::GRACEFUL)
+    );
+    assert!(recorder.saw(|event| matches!(event, ControlEvent::AccessNotice(Notice::Ended))));
+    stream.stop();
     h.finish().await
 }

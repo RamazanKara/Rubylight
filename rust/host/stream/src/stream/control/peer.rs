@@ -88,6 +88,8 @@ pub(in crate::stream) struct ControlPeer {
     pub(super) quick_suspend: super::quick_suspend::PeerSuspend,
     /// The launch curtain's state (0x5548), for a stream whose launch asked.
     pub(super) launch_curtain: super::launch_curtain::PeerCurtain,
+    /// None unless negotiated. The last deadline this peer was warned about.
+    pub(super) access_warning: Option<u64>,
     pub(super) guest_revision: Option<((u64, u64), u64)>,
     /// The Steam game the stream shows (0x555D), for a stream whose launch asked.
     pub(super) running_game: super::running_game::PeerGame,
@@ -177,6 +179,7 @@ impl ControlPeer {
             clipboard_sync: Default::default(),
             quick_suspend: Default::default(),
             launch_curtain: Default::default(),
+            access_warning: crate::extensions::access_notice_stream(launch).then_some(0),
             guest_revision: crate::extensions::guests_changed_stream(launch)
                 .then(|| super::guests::revision(h)),
             running_game: Default::default(),

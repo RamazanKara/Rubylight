@@ -351,7 +351,7 @@ fn here(h: &Shared, clients: &[Client], tips: &Tips) -> Here {
 fn device_of<'a>(clients: &'a [Client], peer: &str) -> Option<&'a Client> {
     clients
         .iter()
-        .find(|client| client.enabled && tips::peer(&client.uuid) == peer)
+        .find(|client| client.active() && tips::peer(&client.uuid) == peer)
 }
 
 /// What there is to say, and about which device, with the bitrates it leads from and to.
@@ -590,7 +590,7 @@ fn save_limit(h: &Host, limit: Limit) -> Result<()> {
         ensure!(own_limit(client) == limit.from, CHANGED);
         if let Some((expected, host_mark)) = &limit.automatic_for {
             ensure!(
-                client.enabled
+                client.active()
                     && client.cert == expected.cert
                     && client.extra.get("config_overrides")
                         == expected.extra.get("config_overrides"),

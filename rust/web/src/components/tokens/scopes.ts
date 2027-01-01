@@ -7,6 +7,7 @@ export function displayPath(path: string): string {
 
 /** Only the signed-in console can decide pairing requests and stream tips. Mirrors the host's session-only list. */
 export const SESSION_ONLY_SCOPES: readonly string[] = [
+  '/api/pin/timed', '/api/otp/timed', '/api/pairing/qr/timed', '/api/clients/update/timed',
   '/api/pin', '/api/otp', '/api/pairing/qr', '/api/clients/pending/deny',
   '/api/advice', '/api/advice/answer', '/api/advice/undo',
 ];

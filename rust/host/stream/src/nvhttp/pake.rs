@@ -175,8 +175,8 @@ pub(super) async fn pake_start(
     if !h.config.read().unwrap().boolean("enable_pairing", true) {
         return json_error(StatusCode::FORBIDDEN, pairing::PAIRING_OFF);
     }
-    if switched_off(&h, client_der) {
-        return json_error(StatusCode::FORBIDDEN, CLIENT_DISABLED);
+    if let Some(reason) = pairing_refusal(&h, client_der) {
+        return json_error(StatusCode::FORBIDDEN, reason);
     }
     let (locked, abandoned) = h.pake_sessions.lock().unwrap().locked_out(peer);
     strike_abandoned_approvals(&h, abandoned);
@@ -270,7 +270,7 @@ pub(super) async fn pake_start(
         guard.notify(&name, connection.peer);
         let response = tokio::time::timeout(SESSION_TTL, receiver).await;
         drop(guard);
-        let (pin, approved_name, permission, approver) = match response {
+        let (pin, approved_name, permission, approver, offer) = match response {
             Ok(Ok(approved)) => approved,
             Ok(Err(_)) => {
                 return json_error(StatusCode::REQUEST_TIMEOUT, pairing::PAIRING_CANCELLED);
@@ -279,7 +279,7 @@ pub(super) async fn pake_start(
                 return json_error(StatusCode::REQUEST_TIMEOUT, pairing::PAIRING_TIMED_OUT);
             }
         };
-        (pin, approved_name, permission, None, approver, None)
+        (pin, approved_name, permission, offer, approver, None)
     };
 
     let host_fp = identity_fingerprint(&h.identity);
@@ -494,6 +494,7 @@ pub(super) async fn pake_finish(
                 },
             )?;
             drop(state);
+            crate::access::changed(&h);
             tracing::info!(client = %active.pake.name, "Client paired via SPAKE2 and saved");
             let mut paired = serde_json::json!({
                 "device": crate::webhooks::device(&uuid, &active.pake.name),

@@ -249,8 +249,8 @@ async fn do_pair_peer(
                 "This PC pairs new devices only on its own network. Connect this device to the same network, then pair again."
             );
         }
-        if proven.is_some_and(|der| switched_off(&h, der)) {
-            bail!(CLIENT_DISABLED);
+        if let Some(reason) = proven.and_then(|der| pairing_refusal(&h, der)) {
+            bail!(reason);
         }
         let text = args
             .get("clientcert")
@@ -260,7 +260,7 @@ async fn do_pair_peer(
         }
         let certificate = String::from_utf8(hex::decode(text)?)?;
         crypto::verify_pairing_certificate(&certificate)?;
-        if switched_off(&h, &crypto::certificate_der(&certificate)?) {
+        if pairing_refusal(&h, &crypto::certificate_der(&certificate)?).is_some() {
             bail!(CLIENT_MAY_BE_DISABLED);
         }
         let salt = hex::decode(args.get("salt").context("missing salt")?)?;
@@ -380,12 +380,13 @@ async fn do_pair_peer(
         guard.notify(&name, peer_addr);
         let response = tokio::time::timeout(Duration::from_secs(300), receiver).await;
         drop(guard);
-        let (pin, name, permission, approver) = response
+        let (pin, name, permission, approver, offer) = response
             .context(PAIRING_TIMED_OUT)?
             .context(PAIRING_CANCELLED)?;
         let mut pair = Pairing::new(id, name, certificate, &salt, &pin)?;
         pair.peer = Some(peer);
         pair.permission = permission;
+        pair.offer = offer;
         pair.approver = approver;
         h.pairings.lock().unwrap().insert(pair)?;
         return Ok(vec![
@@ -484,6 +485,7 @@ async fn do_pair_peer(
                         )
                         .map_err(|error| error.context(crate::pairing_approvals::NotSaved))?;
                     drop(state);
+                    crate::access::changed(&h);
                     tracing::info!(client=%p.name,"Client paired and saved");
                     let mut paired = serde_json::json!({"device": crate::webhooks::device(&uuid, &p.name), "transport": "moonlight"});
                     if let Some(approver) = &approver {
@@ -764,7 +766,7 @@ mod notice_tests {
         let id = pairing_id("0123456789ABCDEF", peers[1].ip());
         let pending = f.host.pins.lock().unwrap().remove(&id).unwrap();
         assert_eq!(pending.address, peers[1].ip());
-        let entry = ("1234".into(), "TV".into(), None, None);
+        let entry = ("1234".into(), "TV".into(), None, None, None);
         assert!(pending.sender.send(entry).is_ok());
         let [first, second] = waiting;
         assert!(second.await.unwrap().is_ok());

@@ -44,7 +44,7 @@ impl HostInvites {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn notify_sweeper(&self) {
+    pub fn notify_sweeper(&self) {
         self.wake.notify_one();
     }
 
@@ -349,21 +349,20 @@ pub(crate) fn entitle(
         .cloned()
         .context("this invite was already used, taken back or has expired")?;
     let mut permission = invite.permission;
+    let mut until = invite.expires;
     if let Some(creator) = &invite.creator {
         let maker = state
             .clients
             .iter()
             .find(|c| &c.uuid == creator && c.may_approve_pairing())
             .context("the device that made this invite may no longer approve new devices")?;
+        until = until.min(maker.access_end().unwrap_or(until));
         permission = policy::capped(permission, maker.perm)
             .context("the device that made this invite may no longer watch streams")?;
     }
     Ok((
         policy::device_permission(permission),
-        InvitedGuest {
-            until: invite.expires,
-            permission,
-        },
+        InvitedGuest { until, permission },
     ))
 }
 
@@ -408,6 +407,7 @@ pub fn need_rendezvous(h: &Shared) -> bool {
 
 /// Forgets spent and expired invites and removes invited devices whose time ended.
 pub fn sweep(h: &Shared) {
+    crate::access::sweep(h);
     let now = unix_now();
     let expired = h.invites.locked().expire(now);
     let ended: Vec<(String, String)> = h
@@ -441,7 +441,7 @@ pub fn sweep(h: &Shared) {
     }
 }
 
-/// Whether any open invite or paired invited guest exists that needs periodic expiry sweeps.
+/// Whether any invite, invited guest or timed pairing needs expiry sweeps.
 pub fn has_pending_work(h: &crate::state::Host) -> bool {
     !h.invites.locked().list().is_empty()
         || h.paired
@@ -449,12 +449,11 @@ pub fn has_pending_work(h: &crate::state::Host) -> bool {
             .unwrap()
             .clients
             .iter()
-            .any(|c| invited(c).is_some())
+            .any(|c| c.access_pending() || invited(c).is_some())
 }
 
 /// Runs [`sweep`] until the host stops, parking with zero timer wakeups whenever
-/// no invites or invited guests exist. Runs an initial sweep immediately whenever
-/// pending work already exists at startup so expired invited guests are removed at once.
+/// no deadline needs attention. Sweep at startup to retire grants that expired offline.
 pub fn start(h: Shared) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut initial_sweep = true;
@@ -485,7 +484,9 @@ pub fn start(h: Shared) -> tokio::task::JoinHandle<()> {
                     return;
                 }
                 tokio::select! {
-                    () = tokio::time::sleep(SWEEP_EVERY) => {}
+                    () = tokio::time::sleep(if crate::access::pending(&h) {
+                        Duration::from_secs(1)
+                    } else { SWEEP_EVERY }) => {}
                     () = notified => {
                         if h.stop.load(std::sync::atomic::Ordering::Acquire) {
                             return;

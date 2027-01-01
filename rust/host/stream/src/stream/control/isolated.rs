@@ -88,7 +88,10 @@ fn deliver(
     event: Input,
 ) -> Option<ReliableInput> {
     let permission = required_permission(&event);
-    if permission != CONTROLLER_PERMISSION || !s.launch.client.allows(permission) {
+    if s.access_ended()
+        || permission != CONTROLLER_PERMISSION
+        || !s.launch.client.allows(permission)
+    {
         if p.denied & permission == 0 {
             p.denied |= permission;
             if permission == CONTROLLER_PERMISSION {

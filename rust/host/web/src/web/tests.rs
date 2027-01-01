@@ -914,7 +914,15 @@ async fn api_tokens_cannot_enroll_devices() {
     .unwrap();
     f.host.aliases.lock().unwrap()["root"]["api_tokens"] = json!([token]);
     let bearer = format!("Bearer {secret}");
-    for path in ["/api/pin", "/api/otp", "/api/pairing/qr"] {
+    for path in [
+        "/api/pin",
+        "/api/otp",
+        "/api/pairing/qr",
+        "/api/pin/timed",
+        "/api/otp/timed",
+        "/api/pairing/qr/timed",
+        "/api/clients/update/timed",
+    ] {
         let response = console_request(
             &f,
             "POST",
@@ -928,7 +936,7 @@ async fn api_tokens_cannot_enroll_devices() {
     // The catalogue still lists the scopes, flagged session-only for the console.
     assert!(tokens::SESSION_ONLY.contains(&"/api/pin"));
     assert!(tokens::SESSION_ONLY.contains(&"/api/clients/pending/deny"));
-    assert_eq!(tokens::SESSION_ONLY.len(), 7);
+    assert_eq!(tokens::SESSION_ONLY.len(), 11);
 }
 
 #[tokio::test]

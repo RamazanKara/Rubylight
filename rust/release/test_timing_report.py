@@ -741,6 +741,16 @@ class TimingZip(Temporary):
             self.read()
             self.assertIn(reason, self.text)
 
+    def test_empty_device_only_report_reads_cleanly(self):
+        del self.files['host.csv'], self.files['clock.csv']
+        self.files['device.csv'] = 'segment,picture,outcome\n'
+        self.files['seconds.csv'] = 'segment,side,at_us\n'
+        self.manifest.update(host_rows=0, device_rows=0, partial=6)
+        report = self.read()
+        self.assertEqual(report['pictures'], 0)
+        self.assertIn('No completed pictures in the window.', self.text)
+        self.assertIn('PC did not participate.', self.text)
+
     def test_only_lf_separates_rows_and_negative_rates_are_rejected(self):
         import timing_zip
         for separator in [b'\r', b'\x0b', b'\x0c', b'\x1c', b'\x1d', b'\x1e']:

@@ -970,6 +970,7 @@ impl Streaming {
             self.session.input(|q| pads.release(q));
         }
         self.text_field.stop(window);
+        self.shared.timing.stop_for_background();
         self.shared.background_muted.store(true, Ordering::Relaxed);
         let ui_window = crate::ios_bridge::uikit_window(window);
         crate::ios_bridge::stop_haptics();

@@ -283,3 +283,363 @@ fn timing_report_clock_uses_best_exchange_only_within_its_segment() {
     assert_eq!(data.clocks[2].rtt_us, 50);
     assert_eq!(data.clocks[3].rtt_us, 100);
 }
+
+#[test]
+fn timing_report_pre_start_frame_stays_in_first_segment() {
+    let base = 10_000_000;
+    let mut paired = Window::new(base);
+    paired.add(
+        Sample {
+            wire: 42,
+            first_packet: (base - 5_000) as u64,
+            handoff: (base + 2_000) as u64,
+            render: (base + 5_000) as u64,
+            ..Default::default()
+        },
+        base + 5_000,
+    );
+    let origin = Origin {
+        segment: 0,
+        wire: 42,
+        epoch: 0,
+        path: 0,
+        base_us: 0,
+        at_us: 0,
+    };
+    let data = paired.finish(&[origin], Some(((0, 0), (0, 5))), base + 10_000);
+    assert_eq!(data.pictures.len(), 1);
+    assert_eq!(data.pictures[0].picture, 0);
+    assert_eq!(data.pictures[0].first_packet_us, Some(-5_000));
+
+    let mut local = Window::new(base);
+    local.add(
+        Sample {
+            wire: 42,
+            first_packet: (base - 5_000) as u64,
+            handoff: (base + 2_000) as u64,
+            ..Default::default()
+        },
+        base + 5_000,
+    );
+    let data = local.finish(&[], None, base + 10_000);
+    assert_eq!(data.pictures.len(), 1);
+    assert_eq!(data.pictures[0].first_packet_us, Some(-5_000));
+}
+
+#[test]
+fn timing_report_local_lifecycle_covers_end_background_second_start_and_empty_stop() {
+    use std::io::{Cursor, Read};
+    let wait_for = |r: &Report, target: Phase| {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            let v = r.view();
+            if v.phase == Some(target) {
+                return v;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("timed out waiting for {target:?}, got {:?}", r.view());
+    };
+    let wait_saved = |r: &Report| {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if let Some(Event::Saved(path)) = r.event() {
+                return path;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("timed out waiting for Event::Saved");
+    };
+    let read_manifest = |path: &std::path::Path| -> serde_json::Value {
+        let bytes = std::fs::read(path).unwrap();
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut text = String::new();
+        zip.by_name("manifest.json")
+            .unwrap()
+            .read_to_string(&mut text)
+            .unwrap();
+        serde_json::from_str(&text).unwrap()
+    };
+
+    let dir = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("timing-local-life-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let tap = Arc::new(Tap::default());
+    let report = Report::with_tap(tap.clone());
+    report.local();
+
+    let idle = wait_for(&report, Phase::Idle);
+    assert!(idle.local && idle.can_start && !idle.gone);
+
+    // 1. Stop without rows -> valid 0-row device-only archive.
+    report.press(Press::Start);
+    wait_for(&report, Phase::Recording);
+    assert!(tap.enabled());
+    assert!(matches!(report.event(), Some(Event::Recording)));
+    report.press(Press::Stop);
+    let ready = wait_for(&report, Phase::Ready);
+    assert!(!tap.enabled());
+    assert!(ready.bytes > 0);
+    // Backgrounding while Ready must not discard or reset the ready report.
+    report.stop_for_background();
+    std::thread::sleep(Duration::from_millis(30));
+    assert_eq!(report.view().phase, Some(Phase::Ready));
+    report.save(dir.clone());
+    let empty_zip = wait_saved(&report);
+    let m0 = read_manifest(&empty_zip);
+    assert_eq!(m0["device_rows"], 0);
+    assert_eq!(m0["host_rows"], 0);
+    assert_eq!(m0["partial"], 6);
+
+    // 2. Second start after Discard + backgrounding freezes Recording cleanly.
+    report.press(Press::Discard);
+    let idle2 = wait_for(&report, Phase::Idle);
+    assert!(!idle2.gone);
+    report.press(Press::Start);
+    wait_for(&report, Phase::Recording);
+    assert!(tap.enabled());
+    let now = crate::session::now_us().max(10_000);
+    for i in 0..5u32 {
+        tap.picture(|| Sample {
+            wire: 100 + i,
+            first_packet: now + u64::from(i) * 4_000,
+            handoff: now + u64::from(i) * 4_000 + 500,
+            render: now + u64::from(i) * 4_000 + 900,
+            ..Default::default()
+        });
+    }
+    report.stop_for_background();
+    let ready2 = wait_for(&report, Phase::Ready);
+    assert!(!tap.enabled());
+    assert!(ready2.bytes > 0);
+    report.save(dir.clone());
+    let second_zip = wait_saved(&report);
+    let m1 = read_manifest(&second_zip);
+    assert_eq!(m1["device_rows"], 5);
+    assert_eq!(m1["partial"], 6);
+
+    // 3. Stream end (drop) while Recording disarms tap cleanly.
+    report.press(Press::Discard);
+    wait_for(&report, Phase::Idle);
+    report.press(Press::Start);
+    wait_for(&report, Phase::Recording);
+    assert!(tap.enabled());
+    drop(report);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while tap.enabled() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!tap.enabled());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn timing_report_stalled_upload_exports_local_copy_and_allows_retry() {
+    use std::io::{Cursor, Read};
+    let tap = Arc::new(Tap::default());
+    let mut transfer = transfer::Transfer::default();
+    let mut status = Status {
+        stream: "stream-a".into(),
+        attachment: 1,
+        revision: 1,
+        handle: 7,
+        phase: Phase::Recording,
+        consent: Some(true),
+        elapsed_ms: 0,
+        remaining_ms: 1_800_000,
+        stop: 1,
+        partial: 0,
+        host_only: true,
+        origins: vec![Origin {
+            segment: 0,
+            wire: 10,
+            epoch: 0,
+            path: 0,
+            base_us: 0,
+            at_us: 0,
+        }],
+        first: None,
+        last: None,
+        next: 0,
+        bytes: 0,
+    };
+    transfer.observe(&status, &tap);
+    assert!(tap.enabled());
+    let now = crate::session::now_us().max(10_000);
+    for i in 0..3u32 {
+        tap.picture(|| Sample {
+            wire: 10 + i,
+            first_packet: now + u64::from(i) * 4_000,
+            handoff: now + u64::from(i) * 4_000 + 500,
+            ..Default::default()
+        });
+    }
+    status.phase = Phase::Waiting;
+    status.first = Some((0, 0));
+    status.last = Some((0, 2));
+    transfer.observe(&status, &tap);
+    assert!(!tap.enabled());
+    assert!(transfer.pending(&status).is_some());
+    for _ in 0..3 {
+        transfer.acknowledged(false);
+    }
+    assert!(transfer.stalled());
+    assert!(transfer.pending(&status).is_none());
+    assert!(Ui::can_save(View {
+        phase: Some(Phase::Waiting),
+        failed: true,
+        ..Default::default()
+    }));
+    let bytes = transfer.local_copy(&status).unwrap();
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut manifest = String::new();
+    zip.by_name("manifest.json")
+        .unwrap()
+        .read_to_string(&mut manifest)
+        .unwrap();
+    let m: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    assert_eq!(m["partial"], 7);
+    assert_eq!(m["device_rows"], 3);
+    assert_eq!(m["host_rows"], 0);
+    transfer.acknowledged(true);
+    assert!(!transfer.stalled());
+    assert!(transfer.pending(&status).is_some());
+}
+
+#[test]
+#[ignore]
+fn timing_report_measure_240fps_cost_and_memory() {
+    use std::hint::black_box;
+    use std::mem::size_of;
+
+    // 1. Hot-path cost while off (10M calls).
+    let off = Tap::default();
+    let t0 = Instant::now();
+    for i in 0..10_000_000u32 {
+        off.picture(|| Sample {
+            wire: black_box(i),
+            ..Default::default()
+        });
+    }
+    let off_ns = t0.elapsed().as_nanos() as f64 / 10_000_000.0;
+    assert!(!off.allocated());
+
+    // 2. Hot-path producer cost while active (2 minutes at 240 fps = 28,800 rows).
+    const FPS: u64 = 240;
+    const TWO_MIN: usize = (FPS * 120) as usize;
+    let tap = Arc::new(Tap::default());
+    let collector = Collector::start(tap.clone(), 0).unwrap();
+    let base = crate::session::now_us().max(1_000_000);
+    let mut total_push = Duration::ZERO;
+    for batch in 0..(TWO_MIN / 240) {
+        let start = Instant::now();
+        for j in 0..240usize {
+            let idx = (batch * 240 + j) as u64;
+            let at = base + idx * 4_167;
+            tap.picture(|| Sample {
+                wire: idx as u32,
+                first_packet: at,
+                assembled: at + 300,
+                input: at + 400,
+                output: at + 1_200,
+                target: at + 2_000,
+                release: at + 2_100,
+                handoff: at + 2_300,
+                render: at + 3_500,
+                queue: Some(1),
+                ..Default::default()
+            });
+        }
+        total_push += start.elapsed();
+        // Yield briefly so the background worker drains as in real streaming.
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let on_ns = total_push.as_nanos() as f64 / TWO_MIN as f64;
+    let window = collector.stop().unwrap();
+    assert_eq!(window.lost, 0);
+    assert_eq!(window.rows.len(), TWO_MIN);
+
+    // 3. Sustained 3 minutes at 240 fps in Window: proves 2-minute rotation & bounded memory.
+    let mut w = Window::new(base as i64);
+    let three_min = (FPS * 180) as usize;
+    let t_win = Instant::now();
+    for i in 0..three_min {
+        let at = base + (i as u64) * 4_167;
+        w.add(
+            Sample {
+                wire: i as u32,
+                first_packet: at,
+                assembled: at + 300,
+                input: at + 400,
+                output: at + 1_200,
+                target: at + 2_000,
+                release: at + 2_100,
+                handoff: at + 2_300,
+                render: at + 3_500,
+                queue: Some(1),
+                ..Default::default()
+            },
+            at as i64,
+        );
+        if i % 240 == 0 {
+            w.summary(
+                Second {
+                    rate_mhz: Some(240_000),
+                    received: Some(240),
+                    decoded: Some(240),
+                    shown: Some(240),
+                    ..Default::default()
+                },
+                at as i64,
+            );
+        }
+        if i % 60 == 0 {
+            w.exchange(
+                rubylight_protocol::control::ClockSyncReply {
+                    client_us: at.saturating_sub(200),
+                    host_receive_us: at.saturating_sub(100),
+                    host_send_us: at.saturating_sub(100),
+                    ..Default::default()
+                },
+                at,
+            );
+        }
+    }
+    let window_ns = t_win.elapsed().as_nanos() as f64 / three_min as f64;
+    let rows_len = w.rows.len();
+    let rows_cap = w.rows.capacity();
+    let secs_len = w.seconds.len();
+    let secs_cap = w.seconds.capacity();
+    let clks_len = w.clocks.len();
+    let clks_cap = w.clocks.capacity();
+    let tap_queue_bytes = 2048 * size_of::<(u64, Sample)>()
+        + 8 * size_of::<(u64, Second)>()
+        + 32 * size_of::<(u64, rubylight_protocol::control::ClockSyncReply, u64)>();
+    let window_bytes = rows_cap * size_of::<(i64, Sample)>()
+        + secs_cap * size_of::<Second>()
+        + clks_cap * size_of::<(i64, rubylight_protocol::control::ClockSyncReply)>();
+    assert!(rows_len <= TWO_MIN + 1);
+    assert!(secs_len <= MAX_SECONDS);
+    assert!(clks_len <= MAX_CLOCKS);
+    assert_eq!(w.lost, 0);
+
+    let last_at = (base + (three_min as u64 - 1) * 4_167) as i64;
+    let t_fin = Instant::now();
+    let data = w.finish(&[], None, last_at);
+    let zip = data.archive(180_000_000, 1, 6).unwrap();
+    let finish_ms = t_fin.elapsed().as_secs_f64() * 1000.0;
+    assert!(zip.len() <= ZIP_BYTES);
+    println!(
+        "MEASURE 240fps: off={off_ns:.2} ns/call, on_push={on_ns:.2} ns/row, worker_add={window_ns:.2} ns/row, \
+         sample_bytes={}, window_rows={rows_len} (cap={rows_cap}), secs={secs_len}, clocks={clks_len}, \
+         tap_queues={} KiB, window_mem={:.2} MiB, total_mem={:.2} MiB, zip={:.2} MiB, finish_zip={finish_ms:.2} ms",
+        size_of::<Sample>(),
+        tap_queue_bytes / 1024,
+        window_bytes as f64 / 1_048_576.0,
+        (tap_queue_bytes + window_bytes) as f64 / 1_048_576.0,
+        zip.len() as f64 / 1_048_576.0,
+    );
+}

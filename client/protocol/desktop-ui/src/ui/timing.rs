@@ -327,4 +327,60 @@ mod tests {
     fn timing_report_lg_tv_arrows_reach_every_action() {
         walk_tv(388.0)
     }
+    #[test]
+    fn timing_report_start_visibility_matches_collector_and_export() {
+        let targets = |view: View, export: Export| {
+            let ctx = egui::Context::default();
+            let mut found = None;
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                let id = ui.scope_id().with("timing-report-actions");
+                show(ui, view, export, false);
+                found = ui.data(|d| d.get_temp::<Targets>(id));
+            });
+            output.textures_delta.clear();
+            found
+        };
+        // Ineligible / unattached session hides the card completely.
+        assert!(targets(View::default(), Export::Save).is_none());
+        // Older PC: desktop & phone show Start; TV shows upgrade note without Start.
+        let older_pc = View {
+            phase: Some(Phase::Idle),
+            local: true,
+            can_start: true,
+            ..Default::default()
+        };
+        for export in [Export::Save, Export::Share] {
+            let buttons = targets(older_pc, export).unwrap();
+            assert!(buttons.iter().any(|(_, p)| *p == Some(Press::Start)));
+        }
+        let tv_buttons = targets(older_pc, Export::Pc).unwrap();
+        assert!(!tv_buttons.iter().any(|(_, p)| *p == Some(Press::Start)));
+        // Interrupted upload in Waiting offers Device only on desktop/phone, never on TV.
+        let stalled = View {
+            phase: Some(Phase::Waiting),
+            can_start: true,
+            failed: true,
+            host_only: true,
+            ..Default::default()
+        };
+        let desktop_stalled = targets(stalled, Export::Save).unwrap();
+        assert!(
+            desktop_stalled
+                .iter()
+                .any(|(_, p)| *p == Some(Press::Download))
+        );
+        assert!(
+            desktop_stalled
+                .iter()
+                .any(|(_, p)| *p == Some(Press::Retry))
+        );
+        assert!(
+            desktop_stalled
+                .iter()
+                .any(|(_, p)| *p == Some(Press::HostOnly))
+        );
+        let tv_stalled = targets(stalled, Export::Pc).unwrap();
+        assert!(!tv_stalled.iter().any(|(_, p)| *p == Some(Press::Download)));
+        assert!(tv_stalled.iter().any(|(_, p)| *p == Some(Press::Retry)));
+    }
 }

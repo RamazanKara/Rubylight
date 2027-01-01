@@ -203,11 +203,11 @@ impl Drop for Collector {
 type Key = (i64, i64);
 pub(super) struct Window {
     base: i64,
-    rows: VecDeque<(i64, Sample)>,
-    seconds: VecDeque<Second>,
-    clocks: VecDeque<(i64, ClockSyncReply)>,
+    pub(super) rows: VecDeque<(i64, Sample)>,
+    pub(super) seconds: VecDeque<Second>,
+    pub(super) clocks: VecDeque<(i64, ClockSyncReply)>,
     last_offset: Option<i64>,
-    lost: u32,
+    pub(super) lost: u32,
 }
 impl Window {
     pub fn new(base: i64) -> Self {
@@ -321,7 +321,13 @@ impl Window {
         } else {
             origins
         };
-        let segment = |t: i64| origins.iter().rev().find(|o| o.at_us <= t);
+        let segment = |t: i64| {
+            origins
+                .iter()
+                .rev()
+                .find(|o| o.at_us <= t)
+                .or_else(|| (t >= -2_000_000).then(|| &origins[0]))
+        };
         for mut summary in self.seconds {
             if let Some(o) = segment(summary.at_us) {
                 summary.segment = o.segment;

@@ -27,6 +27,10 @@
 
 #include "rubylight_vdisplay.h"
 
+#ifndef DRM_CLIENT_CAP_CURSOR_PLANE_HOTSPOT
+#define DRM_CLIENT_CAP_CURSOR_PLANE_HOTSPOT 6
+#endif
+
 #define PTR(p) ((uint64_t)(uintptr_t)(p))
 #define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
 
@@ -166,6 +170,10 @@ static inline int comp_open(struct comp *c, uint32_t connector, uint32_t crtc)
 	if (drmSetClientCap(c->fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1) ||
 	    drmSetClientCap(c->fd, DRM_CLIENT_CAP_ATOMIC, 1))
 		return -errno;
+	/* The module option can turn hotspot support off. */
+	if (drmSetClientCap(c->fd, DRM_CLIENT_CAP_CURSOR_PLANE_HOTSPOT, 1) &&
+	    errno != EOPNOTSUPP)
+		return -errno;
 	c->connector = connector;
 	c->crtc = crtc;
 	res = drmModeGetResources(c->fd);
@@ -188,7 +196,7 @@ static inline int comp_open(struct comp *c, uint32_t connector, uint32_t crtc)
 		drmModeFreePlane(plane);
 	}
 	drmModeFreePlaneResources(planes);
-	return c->primary && c->cursor ? 0 : -ENOENT;
+	return c->primary ? 0 : -ENOENT;
 }
 
 static inline void comp_close(struct comp *c)
@@ -351,9 +359,11 @@ static inline drmModeAtomicReqPtr modeset_req(struct comp *c, const struct buffe
 	/* Properties outlive whoever set them. */
 	plane_add(c, req, c->primary, "rotation", DRM_MODE_ROTATE_0);
 	crtc_add(c, req, "VRR_ENABLED", 0);
-	crtc_add(c, req, "DEGAMMA_LUT", 0);
-	crtc_add(c, req, "CTM", 0);
-	crtc_add(c, req, "GAMMA_LUT", 0);
+	if (prop_id(c->fd, c->crtc, DRM_MODE_OBJECT_CRTC, "GAMMA_LUT", NULL)) {
+		crtc_add(c, req, "DEGAMMA_LUT", 0);
+		crtc_add(c, req, "CTM", 0);
+		crtc_add(c, req, "GAMMA_LUT", 0);
+	}
 	return req;
 }
 

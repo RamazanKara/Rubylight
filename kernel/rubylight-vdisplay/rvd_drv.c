@@ -22,10 +22,14 @@
 
 #define DRIVER_NAME "rubylight-vdisplay"
 
-bool rvd_cursor_hotspot;
+/* Some atomic clients infer cursor support for the whole card from any
+ * cursor plane, even one on a disconnected CRTC. Require the virtual
+ * cursor opt-in before exposing those planes to atomic clients.
+ */
+bool rvd_cursor_hotspot = true;
 module_param_named(cursor_hotspot, rvd_cursor_hotspot, bool, 0444);
 MODULE_PARM_DESC(cursor_hotspot,
-	"Give cursor planes hotspot properties. Hides them from compositors that do not know those (default: no)");
+	"Give cursor planes hotspot properties. Hides them from compositors that do not know those (default: yes)");
 
 bool rvd_linear_only;
 module_param_named(linear_only, rvd_linear_only, bool, 0444);
@@ -89,6 +93,7 @@ static const struct drm_driver drm_driver = {
 	RVD_DRIVER_DATE
 	.major = RVD_ABI_MAJOR,
 	.minor = RVD_ABI_MINOR,
+	.patchlevel = 1,
 };
 
 static const struct drm_driver drm_driver_hotspot = {
@@ -103,6 +108,7 @@ static const struct drm_driver drm_driver_hotspot = {
 	RVD_DRIVER_DATE
 	.major = RVD_ABI_MAJOR,
 	.minor = RVD_ABI_MINOR,
+	.patchlevel = 1,
 };
 
 /* The device the control node works on; NULL while none is bound. */

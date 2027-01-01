@@ -2,8 +2,8 @@
 /*
  * Rubylight virtual display: internal declarations.
  *
- * One DRM device exists while the module is bound. It has RVD_SLOTS fixed
- * pipelines (rvd_slot: primary and cursor plane, CRTC, encoder, connector). A
+ * One DRM device exists while the module is bound. It has fixed pipelines
+ * (rvd_slot: primary, optional cursor, CRTC, encoder, connector). A
  * display (rvd_display) is the monitor userspace plugged into a slot, and lives
  * as long as its file, its grace period or an ioctl needs it.
  *
@@ -54,9 +54,11 @@
 #define drm_gem_vunmap		drm_gem_vunmap_unlocked
 #endif
 
-#define RVD_VERSION		"1.0.0"
+#define RVD_VERSION		"1.0.1"
 
-#define RVD_SLOTS		16	/* DRM allows 32 planes: two per slot */
+#define RVD_SLOTS		16
+#define RVD_PIPELINES		(RVD_SLOTS + 8)
+#define RVD_KMS_FLAGS		(RVD_DISPLAY_CURSOR | RVD_DISPLAY_COLOR)
 #define RVD_MAX_MODES		64
 #define RVD_MAX_EDID		(8 * 128)
 #define RVD_MAX_HELD		8
@@ -74,7 +76,7 @@
 
 /* DRM warns about a driver without a date when a program asks for its version. */
 #ifdef RVD_HAVE_DRIVER_DATE
-#define RVD_DRIVER_DATE		.date = "20261231",
+#define RVD_DRIVER_DATE		.date = "20270101",
 #else
 #define RVD_DRIVER_DATE
 #endif
@@ -224,7 +226,8 @@ struct rvd_plane {
 
 struct rvd_slot {
 	struct rvd_device *rvd;
-	u32 index;
+	u32 index;		/* userspace slot, shared by its alternative pipelines */
+	u32 kms_flags;
 	struct drm_plane *primary;
 	struct drm_plane *cursor;
 	struct drm_crtc crtc;
@@ -327,7 +330,7 @@ struct rvd_device {
 	struct list_head users;
 	struct workqueue_struct *commits;
 	struct workqueue_struct *grace;
-	struct rvd_slot slots[RVD_SLOTS];
+	struct rvd_slot slots[RVD_PIPELINES];
 };
 
 #define to_rvd(dev) container_of(dev, struct rvd_device, drm)

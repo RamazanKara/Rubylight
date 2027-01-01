@@ -30,11 +30,19 @@ EVDI or another virtual display driver.
 
 ## How it works
 
-The DRM device exists while the module is loaded. It has 16 pipelines, each a primary plane,
-cursor plane, CRTC, encoder and connector (`Virtual-1` to `Virtual-16`), all disconnected.
-DRM cannot add a CRTC later, and a fixed set is what makes turning a display on cheap: the
-ioctl fills in modes and EDID and sends a hotplug event. Further changes to a display within 10 ms
-share one event, so nobody can keep udev busy with them.
+The DRM device exists while the module is loaded. Each of its 16 slots has a primary plane,
+CRTC, encoder and connector. DRM clients can cache the planes and CRTC properties before a
+monitor is plugged in. The driver registers fixed pipelines at load time, then fills in modes
+and EDID and sends a hotplug event when the host creates a display. Further changes within
+10 ms share one event, so nobody can keep udev busy with them.
+
+Rubylight takes a finished picture. Its pipelines have no cursor plane, colour lookup tables
+or colour matrix, so the compositor draws the pointer and applies colour adjustments itself.
+Consumers that request separate handling at creation can use eight alternative pipelines.
+Slots 1–4 have an alternative with a cursor plane, 5–6 with colour controls and 7–8 with
+both. Only one pipeline per slot can be in use, including during grace. If no matching
+alternative is free, the compositor can still supply the finished picture. Read the connector
+name and object IDs returned by `RVD_IOC_CREATE` as the slot number alone does not identify them.
 
 ```
 host                         rubylight_vdisplay              compositor
@@ -86,10 +94,11 @@ miss it. `Display::wait_lit` in the crate waits for the mode set and replugs if 
 **Identity.** The caller's 16 bytes choose the connector and the crate derives the EDID's
 serial number from them, so compositors find the client's saved scale and position again.
 
-**Cursor.** With `RVD_DISPLAY_CURSOR` the pointer has its own plane: position, picture and
-hotspot come through `RVD_IOC_CURSOR`, and moving it does not make a frame. Compositors tell
-the hotspot only if the module option `cursor_hotspot` is on, which hides the plane
-from those that do not know it.
+**Cursor.** With `RVD_DISPLAY_CURSOR` the pointer can have its own plane. Position, picture and
+hotspot come through `RVD_IOC_CURSOR`, and moving it does not make a frame. By default DRM
+shows cursor planes only to atomic clients that opt in to virtual cursor hotspots. This
+also protects clients that assume a cursor plane anywhere on the card works on every output.
+The module option `cursor_hotspot=0` restores the previous behaviour for those planes.
 
 **HDR and colour.** This too depends on the compositor; [stock KWin on a real GPU sends 8-bit
 SDR pictures only](#compositors-and-gpus). `HDR_OUTPUT_METADATA`, `Colorspace` and `max bpc` pass through with the
@@ -139,6 +148,13 @@ buffers of the first GPU directly, with explicit modifiers only (`init_mgpu_rend
 
 **mutter.** `init_secondary_gpu_data` chooses its zero-copy mode for cards without hardware
 rendering, and shared surfaces are allocated linear without 10-bit formats.
+
+## Driver changes
+
+**1.0.1 (2027-01-01)** fixes a blank virtual display on GNOME Wayland. Mutter could include
+a cursor plane or colour controls in the first atomic commit and lose the entire mode set
+when the driver refused them. The host interface stays at ABI 1.0. Earlier hosts benefit
+from the new driver. Updating the host alone leaves the old driver's behaviour in place.
 
 ## Limits
 

@@ -84,7 +84,13 @@ struct rvd_mode {
 	__u32 reserved;
 };
 
-/* Display properties: rvd_create::flags, rvd_configure::flags */
+/*
+ * Display properties: rvd_create::flags, rvd_configure::flags.
+ * CURSOR and COLOR permit separate handling. Request them at creation:
+ * the chosen connector's planes and CRTC properties are fixed. A compositor
+ * can always provide the finished picture instead, including when all
+ * pipelines with the requested capabilities are busy.
+ */
 #define RVD_DISPLAY_HDR		(1U << 0)  /* accept HDR metadata and wide colorspaces */
 #define RVD_DISPLAY_VRR		(1U << 1)  /* vrr_capable */
 #define RVD_DISPLAY_CURSOR	(1U << 2)  /* consumer draws the cursor plane */
@@ -112,7 +118,7 @@ struct rvd_create {
 	__u8 identity[RVD_IDENTITY_LEN]; /* stable client id; all zero: anonymous */
 	char name[RVD_NAME_LEN];	/* for logs and RVD_IOC_LIST */
 	/* EAGAIN: this user creates displays too fast. ENOSPC: no slot, or over the user's share. */
-	__u32 slot;			/* 1-based preferred connector, 0: chosen by identity */
+	__u32 slot;			/* 1-based preferred slot, 0: chosen by identity */
 	__u32 create_flags;
 #define RVD_CREATE_EXACT_SLOT	(1U << 0)  /* EBUSY rather than another slot */
 #define RVD_CREATE_NO_REATTACH	(1U << 1)  /* replug instead of taking over in grace */
@@ -129,7 +135,7 @@ struct rvd_create {
 	__u32 assigned_slot;
 	__u32 reattached;		/* 1: took over a display in its grace period */
 	__u32 pad;
-	char connector[RVD_NAME_LEN];	/* "Virtual-3" */
+	char connector[RVD_NAME_LEN];	/* "Virtual-3"; use this, not a name built from assigned_slot */
 	__aligned_u64 generation;		/* new for every plug-in, never reused */
 	__aligned_u64 reserved[4];
 };

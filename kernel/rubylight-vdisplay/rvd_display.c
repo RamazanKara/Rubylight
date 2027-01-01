@@ -349,15 +349,34 @@ static bool slot_was_owned_by(const struct rvd_slot *slot, const struct rvd_disp
 	       !memcmp(slot->last_identity, display->identity, RVD_IDENTITY_LEN);
 }
 
-static struct rvd_slot *slot_pick(struct rvd_device *rvd, const struct rvd_display *display,
-				  u32 wanted, bool exact)
+/*
+ * Each userspace slot has a primary-only pipeline. Some have a second
+ * connector for a consumer that advertised exactly its extra capabilities.
+ * Never offer a plane or LUT that the consumer cannot reproduce. The two
+ * connectors are mutually exclusive, including during grace.
+ */
+static struct rvd_slot *slot_at(struct rvd_device *rvd, u32 index, u32 caps)
 {
-	struct rvd_slot *slot, *stale = NULL, *evict = NULL;
+	struct rvd_slot *plain = &rvd->slots[index];
+	struct rvd_slot *extra;
+
+	lockdep_assert_held(&rvd->lock);
+	if (plain->display || index + RVD_SLOTS >= RVD_PIPELINES)
+		return plain;
+	extra = &rvd->slots[index + RVD_SLOTS];
+	return extra->display || extra->kms_flags == caps ? extra : plain;
+}
+
+static struct rvd_slot *slot_pick(struct rvd_device *rvd, const struct rvd_display *display,
+				  u32 wanted, bool exact, struct rvd_slot **left)
+{
+	struct rvd_slot *slot, *stale = NULL, *evict = NULL, *plain = NULL;
+	u32 caps = display->flags & RVD_KMS_FLAGS;
 	u32 i, start = 0;
 
 	lockdep_assert_held(&rvd->lock);
 	if (wanted) {
-		slot = &rvd->slots[wanted - 1];
+		slot = slot_at(rvd, wanted - 1, caps);
 		if (!slot->display)
 			return slot;
 		if (exact)
@@ -365,31 +384,38 @@ static struct rvd_slot *slot_pick(struct rvd_device *rvd, const struct rvd_displ
 	}
 	if (identity_set(display->identity)) {
 		for (i = 0; i < RVD_SLOTS; i++) {
-			slot = &rvd->slots[i];
-			if (!slot->display && slot_was_owned_by(slot, display))
+			slot = slot_at(rvd, i, caps);
+			if (!slot->display && slot->kms_flags == caps &&
+			    slot_was_owned_by(slot, display))
 				return slot;
 		}
 		/* The same connector even after the module was reloaded */
 		start = jhash(display->identity, RVD_IDENTITY_LEN, 0) % RVD_SLOTS;
 	}
 	for (i = 0; i < RVD_SLOTS; i++) {
-		slot = &rvd->slots[(start + i) % RVD_SLOTS];
+		slot = slot_at(rvd, (start + i) % RVD_SLOTS, caps);
 		if (slot->display) {
 			if (!slot->display->owned &&
 			    (!evict || slot->display->grace_end_ns < evict->display->grace_end_ns))
 				evict = slot;
 			continue;
 		}
-		if (!READ_ONCE(slot->stale) && !READ_ONCE(slot->scan.active))
-			return slot;
-		stale = stale ?: slot;
+		if (!READ_ONCE(slot->stale) && !READ_ONCE(slot->scan.active)) {
+			if (slot->kms_flags == caps)
+				return slot;
+			plain = plain ?: slot;
+		} else if (!stale || (stale->kms_flags != caps && slot->kms_flags == caps)) {
+			stale = slot;
+		}
 	}
-	if (stale)
-		return stale;
+	/* A consumer can always take a finished picture. */
+	if (plain || stale)
+		return plain ?: stale;
 	if (evict) {
 		/* A display nobody owns must not keep a live client out. */
 		display_unplug(evict->display);
-		return evict;
+		*left = evict;
+		return slot_at(rvd, evict->index, caps);
 	}
 	return ERR_PTR(-ENOSPC);
 }
@@ -466,7 +492,7 @@ void rvd_unplug_all(struct rvd_device *rvd)
 {
 	mutex_lock(&rvd->lock);
 	rvd->dead = true;
-	for (u32 i = 0; i < RVD_SLOTS; i++) {
+	for (u32 i = 0; i < RVD_PIPELINES; i++) {
 		struct rvd_display *display = rvd->slots[i].display;
 
 		if (display)
@@ -1556,7 +1582,7 @@ static struct rvd_display *display_find(struct rvd_device *rvd, const struct rvd
 {
 	if (!identity_set(like->identity))
 		return NULL;
-	for (u32 i = 0; i < RVD_SLOTS; i++) {
+	for (u32 i = 0; i < RVD_PIPELINES; i++) {
 		struct rvd_display *display = rvd->slots[i].display;
 
 		if (display && uid_eq(display->uid, like->uid) &&
@@ -1608,7 +1634,9 @@ static int ioctl_create(void *context, void *arg, struct rvd_fds *fds)
 		ret = -EEXIST;
 		goto err_unlock;
 	}
-	if (old && io->create_flags & RVD_CREATE_NO_REATTACH) {
+	/* Keep the connector unless it offers something the new owner cannot use. */
+	if (old && ((io->create_flags & RVD_CREATE_NO_REATTACH) ||
+		    (old->slot->kms_flags & ~display->flags))) {
 		left = old->slot;
 		display_unplug(old);
 		old = NULL;
@@ -1635,7 +1663,7 @@ static int ioctl_create(void *context, void *arg, struct rvd_fds *fds)
 			goto err_unlock;
 		}
 		slot = slot_pick(rvd, display, io->slot,
-				 io->create_flags & RVD_CREATE_EXACT_SLOT);
+				 io->create_flags & RVD_CREATE_EXACT_SLOT, &left);
 		if (IS_ERR(slot)) {
 			ret = PTR_ERR(slot);
 			goto err_unlock;
@@ -1706,7 +1734,7 @@ static int ioctl_list(void *context, void *arg, struct rvd_fds *fds)
 
 	mutex_lock(&rvd->lock);
 	for (i = 0; i < RVD_SLOTS; i++) {
-		struct rvd_slot *slot = &rvd->slots[i];
+		struct rvd_slot *slot = slot_at(rvd, i, 0);
 		struct rvd_display *display = slot->display;
 		struct rvd_list_entry *entry = &entries[count];
 		u64 now = ktime_get_ns();

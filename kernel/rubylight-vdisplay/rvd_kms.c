@@ -906,6 +906,8 @@ static int prepare_handover(struct drm_atomic_commit *state)
 		if (!own->frame)
 			return -ENOMEM;
 
+		if (!slot->cursor)
+			continue;
 		cursor = drm_atomic_get_new_plane_state(state, slot->cursor);
 		old_cursor = drm_atomic_get_old_plane_state(state, slot->cursor);
 		if (!cursor || !cursor_image_changed(old_cursor, cursor))
@@ -1122,7 +1124,8 @@ static void handover(struct rvd_slot *slot, struct drm_atomic_commit *state,
 	changed = handover_output(slot, state, new, modeset);
 	if (!new->active)
 		return;
-	handover_cursor(slot, state, own);
+	if (slot->cursor)
+		handover_cursor(slot, state, own);
 
 	if (!plane || !plane->visible || WARN_ON(!plane->fb))
 		return;
@@ -1180,15 +1183,17 @@ static void handover(struct rvd_slot *slot, struct drm_atomic_commit *state,
 static bool handover_early(struct rvd_slot *slot, struct drm_atomic_commit *state,
 			   struct drm_crtc_state *old, struct drm_crtc_state *new)
 {
-	struct drm_plane_state *cursor = drm_atomic_get_new_plane_state(state, slot->cursor);
+	struct drm_plane_state *cursor;
 
 	if (!new->active || drm_atomic_crtc_needs_modeset(new))
 		return false;
 	if (old->commit && (!completion_done(&old->commit->hw_done) ||
 			    !completion_done(&old->commit->flip_done)))
 		return false;
-	return !cursor || !to_rvd_crtc_state(new)->image || !cursor->fence ||
-	       dma_fence_is_signaled(cursor->fence);
+	if (!to_rvd_crtc_state(new)->image)
+		return true;
+	cursor = drm_atomic_get_new_plane_state(state, slot->cursor);
+	return !cursor || !cursor->fence || dma_fence_is_signaled(cursor->fence);
 }
 
 /* If a flip never completed, its vblank must not find a freed framebuffer. */
@@ -1321,13 +1326,26 @@ static struct drm_plane *plane_init(struct rvd_device *rvd, u32 index, enum drm_
 
 static int slot_init(struct rvd_device *rvd, u32 index, const u64 *modifiers)
 {
+	/*
+	 * DRM clients cache planes and CRTC properties before a monitor is
+	 * plugged in. Keep all 16 ordinary outputs and spend the remaining
+	 * plane budget on alternatives for consumers that do their own work.
+	 * 24 primary + 6 cursor planes fit DRM's 32-bit plane mask.
+	 */
+	static const u32 extra[] = {
+		RVD_DISPLAY_CURSOR, RVD_DISPLAY_CURSOR, RVD_DISPLAY_CURSOR, RVD_DISPLAY_CURSOR,
+		RVD_DISPLAY_COLOR, RVD_DISPLAY_COLOR, RVD_KMS_FLAGS, RVD_KMS_FLAGS,
+	};
 	struct rvd_slot *slot = &rvd->slots[index];
 	struct drm_connector *connector = &slot->connector;
 	struct drm_device *drm = &rvd->drm;
 	int ret;
 
 	slot->rvd = rvd;
-	slot->index = index;
+	static_assert(RVD_PIPELINES == RVD_SLOTS + ARRAY_SIZE(extra));
+	slot->index = index % RVD_SLOTS;
+	if (index >= RVD_SLOTS)
+		slot->kms_flags = extra[index - RVD_SLOTS];
 	spin_lock_init(&slot->lock);
 	INIT_DELAYED_WORK(&slot->replug, replug_work);
 	rvd_vblank_init(slot);
@@ -1342,19 +1360,23 @@ static int slot_init(struct rvd_device *rvd, u32 index, const u64 *modifiers)
 	if (ret)
 		return ret;
 
-	slot->cursor = plane_init(rvd, index, DRM_PLANE_TYPE_CURSOR, cursor_modifiers);
-	if (IS_ERR(slot->cursor))
-		return PTR_ERR(slot->cursor);
+	if (slot->kms_flags & RVD_DISPLAY_CURSOR) {
+		slot->cursor = plane_init(rvd, index, DRM_PLANE_TYPE_CURSOR, cursor_modifiers);
+		if (IS_ERR(slot->cursor))
+			return PTR_ERR(slot->cursor);
+	}
 
 	ret = drmm_crtc_init_with_planes(drm, &slot->crtc, slot->primary, slot->cursor,
 					 &crtc_funcs, NULL);
 	if (ret)
 		return ret;
 	drm_crtc_helper_add(&slot->crtc, &crtc_helper_funcs);
-	drm_crtc_enable_color_mgmt(&slot->crtc, COLOR_LUT_SIZE, true, COLOR_LUT_SIZE);
-	ret = drm_mode_crtc_set_gamma_size(&slot->crtc, LEGACY_LUT_SIZE);
-	if (ret)
-		return ret;
+	if (slot->kms_flags & RVD_DISPLAY_COLOR) {
+		drm_crtc_enable_color_mgmt(&slot->crtc, COLOR_LUT_SIZE, true, COLOR_LUT_SIZE);
+		ret = drm_mode_crtc_set_gamma_size(&slot->crtc, LEGACY_LUT_SIZE);
+		if (ret)
+			return ret;
+	}
 
 	ret = drmm_encoder_init(drm, &slot->encoder, NULL, DRM_MODE_ENCODER_VIRTUAL, NULL);
 	if (ret)
@@ -1409,7 +1431,7 @@ int rvd_kms_init(struct rvd_device *rvd)
 	modifiers = primary_modifiers();
 	if (!modifiers)
 		return -ENOMEM;
-	for (u32 i = 0; i < RVD_SLOTS && !ret; i++)
+	for (u32 i = 0; i < RVD_PIPELINES && !ret; i++)
 		ret = slot_init(rvd, i, modifiers);
 	kfree(modifiers);
 	if (ret)
@@ -1418,7 +1440,7 @@ int rvd_kms_init(struct rvd_device *rvd)
 	/* The counter and its timestamps are exact, so idle timers stop at once. */
 	drm->max_vblank_count = U32_MAX;
 	drm->vblank_disable_immediate = true;
-	ret = drm_vblank_init(drm, RVD_SLOTS);
+	ret = drm_vblank_init(drm, RVD_PIPELINES);
 	if (ret)
 		return ret;
 	drm_mode_config_reset(drm);
@@ -1437,11 +1459,11 @@ void rvd_kms_forget(struct rvd_device *rvd)
 	int ret;
 
 	DRM_MODESET_LOCK_ALL_BEGIN(drm, ctx, 0, ret);
-	for (u32 i = 0; i < RVD_SLOTS; i++)
+	for (u32 i = 0; i < RVD_PIPELINES; i++)
 		lit |= rvd->slots[i].crtc.state->enable;
 	if (!lit) {
 		drm_mode_config_reset(drm);
-		for (u32 i = 0; i < RVD_SLOTS; i++) {
+		for (u32 i = 0; i < RVD_PIPELINES; i++) {
 			struct drm_connector_state *state = rvd->slots[i].connector.state;
 
 			state->max_requested_bpc = RVD_MAX_BPC;
@@ -1450,7 +1472,7 @@ void rvd_kms_forget(struct rvd_device *rvd)
 	}
 	DRM_MODESET_LOCK_ALL_END(drm, ctx, ret);
 
-	for (u32 i = 0; i < RVD_SLOTS; i++) {
+	for (u32 i = 0; i < RVD_PIPELINES; i++) {
 		struct rvd_slot *slot = &rvd->slots[i];
 		unsigned long flags;
 
@@ -1465,7 +1487,7 @@ void rvd_kms_forget(struct rvd_device *rvd)
 /* After the last commit, when no display is plugged in any more */
 void rvd_kms_fini(struct rvd_device *rvd)
 {
-	for (u32 i = 0; i < RVD_SLOTS; i++) {
+	for (u32 i = 0; i < RVD_PIPELINES; i++) {
 		struct rvd_slot *slot = &rvd->slots[i];
 		struct rvd_scanout *scan = &slot->scan;
 

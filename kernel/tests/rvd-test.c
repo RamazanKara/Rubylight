@@ -67,6 +67,7 @@ static void setup_flags(struct setup *s, uint32_t width, uint32_t height, uint32
 	s->fd = create(&s->in);
 	CHECK(s->fd >= 0);
 	EQ(comp_open(&s->c, s->in.connector_id, s->in.crtc_id), 0);
+	EQ(!!s->c.cursor, !!(flags & RVD_DISPLAY_CURSOR));
 	CHECK(comp_probe(&s->c));
 }
 
@@ -651,6 +652,50 @@ static void t_damage(void)
 	teardown(&s);
 }
 
+/* A compositor can commit its first frame without trying an unsupported plane or LUT. */
+static void t_pipeline(void)
+{
+	const uint32_t flags[] = { 0, RVD_DISPLAY_CURSOR, RVD_DISPLAY_COLOR,
+				   RVD_DISPLAY_CURSOR | RVD_DISPLAY_COLOR, RVD_DISPLAY_HDR };
+	const char *props[] = { "DEGAMMA_LUT", "DEGAMMA_LUT_SIZE", "CTM",
+				"GAMMA_LUT", "GAMMA_LUT_SIZE" };
+	struct setup s;
+
+	/* Some clients decide whether to draw a pointer once for the whole card. */
+	if (driver_info().features & RVD_FEATURE_CURSOR_HOTSPOT) {
+		int fd = open_card();
+		drmModePlaneResPtr planes;
+
+		CHECK(fd >= 0);
+		EQ(drmSetClientCap(fd, DRM_CLIENT_CAP_ATOMIC, 1), 0);
+		planes = drmModeGetPlaneResources(fd);
+		CHECK(planes && planes->count_planes);
+		for (uint32_t i = 0; i < planes->count_planes; i++)
+			EQ(prop_value(fd, planes->planes[i], DRM_MODE_OBJECT_PLANE, "type"),
+			   DRM_PLANE_TYPE_PRIMARY);
+		drmModeFreePlaneResources(planes);
+		close(fd);
+	}
+
+	for (int i = 0; i < ARRAY_LEN(flags); i++) {
+		bool color = flags[i] & RVD_DISPLAY_COLOR;
+		drmModeCrtcPtr crtc;
+
+		setup_flags(&s, 640, 480, 60, 1, flags[i]);
+		crtc = drmModeGetCrtc(s.c.fd, s.c.crtc);
+		CHECK(crtc);
+		EQ(!!crtc->gamma_size, color);
+		drmModeFreeCrtc(crtc);
+		for (int j = 0; j < ARRAY_LEN(props); j++)
+			EQ(!!prop_id(s.c.fd, s.c.crtc, DRM_MODE_OBJECT_CRTC, props[j], NULL), color);
+		light(&s, DRM_FORMAT_XRGB8888);
+		expect_picture(s.fd, &s.b[0], 1);
+		EQ(comp_flip(&s.c, s.b[1].fb), 0);
+		expect_picture(s.fd, &s.b[1], 2);
+		teardown(&s);
+	}
+}
+
 /* Cursor */
 
 static int cursor_commit(struct setup *s, const struct buffer *b, int x, int y, uint32_t flags)
@@ -866,8 +911,13 @@ static void t_color(void)
 
 	for (int i = 0; i < 1024; i++)
 		lut[i] = (struct drm_color_lut){ .red = i, .green = 2 * i, .blue = 65535 - i };
-	setup_lit(&s, 640, 480, 240);
+	setup_flags(&s, 640, 480, 240, 1, RVD_DISPLAY_COLOR);
+	light(&s, DRM_FORMAT_XRGB8888);
 	EQ(acquire(s.fd, 0, &a), 0);
+	/* A consumer may stop applying colour while the monitor stays plugged in. */
+	cfg.flags = 0;
+	EQ(xioctl(s.fd, RVD_IOC_CONFIGURE, &cfg), 0);
+	cfg.flags = RVD_DISPLAY_COLOR;
 	drmModeCreatePropertyBlob(s.c.fd, lut, sizeof(lut), &blob_lut);
 	drmModeCreatePropertyBlob(s.c.fd, &ctm, sizeof(ctm), &blob_ctm);
 	crtc_add(&s.c, req, "GAMMA_LUT", blob_lut);
@@ -1116,6 +1166,59 @@ static void t_grace(void)
 	in.create_flags = 0;
 	fd = create(&in);
 	EQ(xioctl(fd, RVD_IOC_DESTROY, NULL), 0);
+	close(fd);
+	EQ(display_count(), 0);
+}
+
+/* Changing the consumer in grace cannot leak its plane into a plain display. */
+static void t_pipeline_grace(void)
+{
+	struct rvd_mode m = mode(640, 480, 60, 1);
+	struct rvd_configure cfg = { .mask = RVD_CONFIGURE_FLAGS, .flags = RVD_DISPLAY_CURSOR };
+	struct rvd_create in, plain;
+	struct rvd_list_entry entry;
+	struct rvd_list list = { .entries_ptr = PTR(&entry), .count = 1,
+				 .entry_size = sizeof(entry) };
+	struct comp c;
+	int fd;
+
+	create_init(&in, &m, 1);
+	identity(&in, 5);
+	in.grace_ms = 60000;
+	fd = create(&in);
+	CHECK(fd >= 0);
+	EQ(comp_open(&c, in.connector_id, in.crtc_id), 0);
+	CHECK(c.cursor);
+	comp_close(&c);
+	create_init(&plain, &m, 1);
+	plain.flags = 0;
+	plain.create_flags = RVD_CREATE_EXACT_SLOT;
+	plain.slot = in.assigned_slot;
+	EQ(create(&plain), -EBUSY);
+	close(fd);
+	EQ(create(&plain), -EBUSY);
+	identity(&plain, 5);
+	plain.grace_ms = 60000;
+	fd = create(&plain);
+	CHECK(fd >= 0);
+	EQ(plain.reattached, 0);
+	EQ(plain.assigned_slot, in.assigned_slot);
+	CHECK(plain.connector_id != in.connector_id);
+	EQ(comp_open(&c, plain.connector_id, plain.crtc_id), 0);
+	EQ(c.cursor, 0);
+	EQ(xioctl(control, RVD_IOC_LIST, &list), 0);
+	EQ(list.count, 1);
+	EQ(entry.connector_id, plain.connector_id);
+	EQ(entry.slot, plain.assigned_slot);
+	comp_close(&c);
+	/* Capture can ask for the pointer after the compositor has lit the display. */
+	EQ(xioctl(fd, RVD_IOC_CONFIGURE, &cfg), 0);
+	close(fd);
+	plain.grace_ms = 0;
+	fd = create(&plain);
+	CHECK(fd >= 0);
+	EQ(plain.reattached, 1);
+	EQ(plain.connector_id, entry.connector_id);
 	close(fd);
 	EQ(display_count(), 0);
 }
@@ -2433,6 +2536,7 @@ static const struct {
 	{ "newest-wins", t_newest_wins },
 	{ "overrun", t_overrun },
 	{ "damage", t_damage },
+	{ "pipeline", t_pipeline },
 	{ "cursor", t_cursor },
 	{ "hdr", t_hdr },
 	{ "color", t_color },
@@ -2441,6 +2545,7 @@ static const struct {
 	{ "change-events", t_change_events },
 	{ "identity", t_identity },
 	{ "grace", t_grace },
+	{ "pipeline-grace", t_pipeline_grace },
 	{ "pool", t_pool },
 	{ "user-limits", t_user_limits },
 	{ "owner-death", t_owner_death },

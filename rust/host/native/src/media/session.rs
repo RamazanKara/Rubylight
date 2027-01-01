@@ -14,7 +14,11 @@ use crate::{
     operations::device_key,
 };
 use anyhow::{Result, ensure};
-use butterpollo_stream::{network, state::Session};
+use butterpollo_stream::{
+    network,
+    state::Session,
+    stream::{LOST_CONNECTION_HOLD, connection_lost},
+};
 use rubylight_native::wire::{
     feedback::{Feedback, Need},
     record::{Urgent, reason, target},
@@ -35,7 +39,37 @@ use std::{
 #[derive(Default)]
 pub(crate) struct Book {
     next: AtomicU32,
-    sessions: Mutex<HashMap<u64, Weak<Active>>>,
+    sessions: Mutex<HashMap<u64, Entry>>,
+}
+
+#[derive(Clone)]
+enum Entry {
+    Live(Weak<Active>),
+    Lost(Arc<Recovery>),
+}
+
+/// No codec, display lease, session, input state or connection survives here.
+/// The shared host alone decides whether the original game can still be joined.
+pub(crate) struct Recovery {
+    owner: [u8; 32],
+    until: Instant,
+    pub answer: Answer,
+    pub options: rubylight_native_api::stream::Options,
+    pub game: Option<rubylight_native_api::session::GameTarget>,
+}
+
+fn advance(answer: &mut Answer) -> Option<()> {
+    for track in answer
+        .tracks
+        .pictures
+        .iter_mut()
+        .map(|p| &mut p.track)
+        .chain(answer.tracks.sounds.iter_mut().map(|s| &mut s.track))
+        .chain(answer.tracks.microphone.iter_mut())
+    {
+        track.epoch = track.epoch.checked_add(1)?;
+    }
+    Some(())
 }
 
 fn stale() -> Failure {
@@ -46,23 +80,81 @@ fn moved() -> Failure {
 }
 
 impl Book {
-    /// Use the service's existing maintenance tick, including for a parked
-    /// session. A disconnect never starts a second timeout.
+    /// One clock from the last packet. At the ping timeout release the workers
+    /// just like GameStream. Keep only the right to request a fresh shared
+    /// resume during the display hold. Shutdown cancels both stages.
     pub(crate) fn expire(&self, shutdown: bool) {
+        let now = Instant::now();
         self.sessions.lock().unwrap().retain(|_, entry| {
-            let Some(active) = entry.upgrade() else {
+            let weak = match entry {
+                Entry::Lost(saved) => return !shutdown && now < saved.until,
+                Entry::Live(weak) => weak,
+            };
+            let Some(active) = weak.upgrade() else {
                 return false;
             };
             let mut state = active.state.lock().unwrap();
-            if !state.ending && (shutdown || state.expired(active.hold)) {
-                if !shutdown {
-                    // QUIC may still carry TrackEnded after a silent line.
-                    state.lost = state.last_received();
-                }
-                active.stop(&mut state);
+            if state.ending {
+                return false;
             }
-            !state.ending
+            if shutdown {
+                active.stop(&mut state);
+                return false;
+            }
+            let Some(last) = state.last_received() else {
+                active.stop(&mut state);
+                return false;
+            };
+            let lost = last + active.hold;
+            if now < lost {
+                return true;
+            }
+            let Some(session) = active.session().filter(|s| !s.stopping()) else {
+                return active.session.get().is_none();
+            };
+            let Some(service) = active.host.upgrade() else {
+                return false;
+            };
+            state.lost = Some(last);
+            connection_lost(&service.h, &session);
+            active.stop(&mut state);
+            let until = lost + LOST_CONNECTION_HOLD;
+            if now >= until || (!state.answer.plan.pictures.is_empty() && active.game.is_none()) {
+                return false;
+            }
+            *entry = Entry::Lost(Arc::new(Recovery {
+                owner: active.owner,
+                until,
+                answer: state.answer.clone(),
+                options: active.options.clone(),
+                game: active.game.clone(),
+            }));
+            true
         });
+    }
+
+    /// Check again under the shared launch turn after admission. Another
+    /// connection might have returned or started a new stream in the meantime.
+    pub(crate) fn holds(&self, saved: &Arc<Recovery>) -> bool {
+        matches!(self.sessions.lock().unwrap().get(&saved.answer.attachment.session),
+            Some(Entry::Lost(current)) if Arc::ptr_eq(current, saved) && Instant::now() < current.until)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn age_disconnect(&self, id: u64, age: Duration) -> bool {
+        let table = self.sessions.lock().unwrap();
+        let Some(Entry::Live(weak)) = table.get(&id) else {
+            return false;
+        };
+        let Some(active) = weak.upgrade() else {
+            return false;
+        };
+        let mut state = active.state.lock().unwrap();
+        if state.lost.is_none() {
+            return false;
+        }
+        state.lost = Some(Instant::now() - age);
+        true
     }
 
     fn next_id(&self) -> Option<u32> {
@@ -78,35 +170,53 @@ impl Book {
         owner: [u8; 32],
         link: &Arc<Link>,
         mut answer: Answer,
-        buffer: u32,
+        options: &rubylight_native_api::stream::Options,
+        previous: Option<&Recovery>,
     ) -> Result<(Arc<Active>, Answer)> {
+        let buffer = options.receive_kib[0];
         let id = self
             .next_id()
             .ok_or_else(|| anyhow::anyhow!("attachment limit"))?;
-        answer.attachment = Attachment {
-            run: service.run,
-            session: u64::from(id),
-            id,
-            owner_revision: service.h.moves.owner_revision(),
+        if let Some(saved) = previous {
+            answer.attachment = Attachment {
+                id,
+                ..saved.answer.attachment
+            };
+            answer.tracks = saved.answer.tracks.clone();
+            answer.plan.revision = saved.answer.plan.revision;
+            advance(&mut answer).ok_or_else(|| anyhow::anyhow!("track epoch exhausted"))?;
+        } else {
+            answer.attachment = Attachment {
+                run: service.run,
+                session: u64::from(id),
+                id,
+                owner_revision: service.h.moves.owner_revision(),
+            };
+            if let Some(p) = answer.plan.pictures.first() {
+                answer.tracks.pictures.push(PictureTrack {
+                    entry: p.id,
+                    track: Track { id: 1, epoch: 1 },
+                    surface: 1,
+                    transform: 1,
+                });
+            }
+            if let Some(a) = answer.plan.sounds.first() {
+                answer.tracks.sounds.push(SoundTrack {
+                    entry: a.id,
+                    track: Track { id: 2, epoch: 1 },
+                    format: 1,
+                });
+            }
+            if answer.plan.microphone {
+                answer.tracks.microphone = Some(Track { id: 3, epoch: 1 });
+            }
+        }
+        let game = if answer.plan.pictures.is_empty() {
+            None
+        } else {
+            butterpollo_stream::launch::remote_game(&service.h)
+                .map(|game| butterpollo_stream::quit::game_target(&service.h, &game))
         };
-        if let Some(p) = answer.plan.pictures.first() {
-            answer.tracks.pictures.push(PictureTrack {
-                entry: p.id,
-                track: Track { id: 1, epoch: 1 },
-                surface: 1,
-                transform: 1,
-            });
-        }
-        if let Some(a) = answer.plan.sounds.first() {
-            answer.tracks.sounds.push(SoundTrack {
-                entry: a.id,
-                track: Track { id: 2, epoch: 1 },
-                format: 1,
-            });
-        }
-        if answer.plan.microphone {
-            answer.tracks.microphone = Some(Track { id: 3, epoch: 1 });
-        }
         let hold = network::ping_timeout(&service.h.config.read().unwrap());
         let state = State {
             answer: answer.clone(),
@@ -121,6 +231,8 @@ impl Book {
             owner,
             host: Arc::downgrade(service),
             hold,
+            game,
+            options: options.clone(),
             buffer,
             session: OnceLock::new(),
             state: Mutex::new(state),
@@ -134,7 +246,13 @@ impl Book {
         link.attach(&active, &answer, buffer)?;
         let mut table = self.sessions.lock().unwrap();
         ensure!(!*service.stopping.borrow());
-        table.insert(answer.attachment.session, Arc::downgrade(&active));
+        table.retain(|_, entry| !matches!(entry, Entry::Lost(saved)
+            if owner == saved.owner && saved.answer.plan.pictures.is_empty() == answer.plan.pictures.is_empty()
+                && saved.answer.plan.sounds.is_empty() == answer.plan.sounds.is_empty()));
+        table.insert(
+            answer.attachment.session,
+            Entry::Live(Arc::downgrade(&active)),
+        );
         Ok((active, answer))
     }
 
@@ -153,16 +271,31 @@ impl Book {
         if old.owner_revision != service.h.moves.owner_revision() {
             return Err(moved());
         }
-        let active = self
+        self.expire(false);
+        let owner = device_key(device).map_err(|_| stale())?;
+        if !device.viewer() || *service.stopping.borrow() {
+            return Err(stale());
+        }
+        let entry = self
             .sessions
             .lock()
             .unwrap()
             .get(&old.session)
-            .and_then(Weak::upgrade)
+            .cloned()
             .ok_or_else(stale)?;
-        if active.owner != device_key(device).map_err(|_| stale())? || !device.viewer() {
-            return Err(stale());
-        }
+        let active = match entry {
+            Entry::Live(active) => active
+                .upgrade()
+                .filter(|a| a.owner == owner)
+                .ok_or_else(stale)?,
+            Entry::Lost(saved) => {
+                if saved.owner != owner || saved.answer.attachment != old {
+                    return Err(stale());
+                }
+                drop(_turn);
+                return crate::launch::recover(device, link, saved);
+            }
+        };
         let session = active.session().ok_or_else(stale)?;
         butterpollo_stream::launch::negotiate::check_attachment(
             &service.h,
@@ -174,7 +307,6 @@ impl Book {
         if state.ending
             || state.answer.attachment != old
             || state.on(link)
-            || state.expired(active.hold)
             || *service.stopping.borrow()
             || session.stopping()
         {
@@ -190,13 +322,8 @@ impl Book {
             .map_err(|error| error.holding(&state.answer))?;
         let mut answer = state.answer.clone();
         answer.attachment.id = self.next_id().ok_or_else(stale)?;
-        for p in &mut answer.tracks.pictures {
-            p.track.epoch = p.track.epoch.checked_add(1).ok_or_else(stale)?;
-        }
-        for a in &mut answer.tracks.sounds {
-            a.track.epoch = a.track.epoch.checked_add(1).ok_or_else(stale)?;
-        }
-        if let Some(mic) = &mut answer.tracks.microphone {
+        advance(&mut answer).ok_or_else(stale)?;
+        if answer.tracks.microphone.is_some() {
             crate::launch::check_microphone(&service.h, &session.launch)
                 .map_err(crate::launch::failed)?;
             if session.launch.mic_only()
@@ -208,7 +335,6 @@ impl Book {
                     "A microphone-only session needs the launch permission.",
                 ));
             }
-            mic.epoch = mic.epoch.checked_add(1).ok_or_else(stale)?;
         }
         link.attach(&active, &answer, active.buffer)
             .map_err(|_| stale())?;
@@ -314,9 +440,6 @@ impl Link {
         }
         state.lost = Some(self.window.read().unwrap().last_received());
         state.link = Weak::new();
-        if state.expired(active.hold) {
-            active.stop(&mut state);
-        }
     }
 
     pub fn action(&self, action: Urgent<'_>) -> Result<(), u16> {
@@ -413,10 +536,6 @@ impl State {
                 .map(|l| l.window.read().unwrap().last_received())
         })
     }
-    fn expired(&self, hold: Duration) -> bool {
-        self.last_received()
-            .is_none_or(|last| last.elapsed() >= hold)
-    }
     fn on(&self, link: &Link) -> bool {
         std::ptr::eq(self.link.as_ptr(), link)
     }
@@ -429,6 +548,8 @@ pub(crate) struct Active {
     owner: [u8; 32],
     host: Weak<Service>,
     hold: Duration,
+    game: Option<rubylight_native_api::session::GameTarget>,
+    options: rubylight_native_api::stream::Options,
     buffer: u32,
     session: OnceLock<Weak<Session>>,
     state: Mutex<State>,
@@ -528,13 +649,17 @@ impl Active {
         {
             // Never delay an in-progress picture to retry one it supersedes.
             drop(state);
-            video
-                .packets
-                .resend(&link.output, track, &report.missing, || {
-                    !session.stopping()
-                        && link.live()
-                        && self.state.lock().unwrap().sending(link, track)
-                });
+            let sink::Video {
+                recent, packets, ..
+            } = &mut *video;
+            let Some(payload) = recent.as_ref().and_then(|frame| frame.payload().ok()) else {
+                return;
+            };
+            packets.resend(&link.output, track, payload, &report.missing, || {
+                !session.stopping()
+                    && link.live()
+                    && self.state.lock().unwrap().sending(link, track)
+            });
         }
     }
 }

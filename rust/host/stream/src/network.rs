@@ -32,7 +32,9 @@ mod upnp_forward;
 
 pub use discovery::Discovery;
 
-pub use butterpollo_win_io::net::datagram_lost;
+pub use butterpollo_win_io::net::{
+    SegmentedFailure, UNSEGMENTED_FOR, datagram_lost, segmented_failure,
+};
 #[cfg(test)]
 use forward_loop::{Held, RENEWAL, renew, until_renewal_or_stop};
 pub use forward_loop::{PortForward, port_forward};

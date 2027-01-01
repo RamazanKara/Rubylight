@@ -113,6 +113,7 @@ fn measure(native: bool) {
         key: Some([47; 16]),
     };
     let pool = SlabPool::default();
+    let mut refused = None;
     let data = [true, false].map(|key| {
         let mut bytes = access_unit(0, key);
         bytes.resize(22_000, 13);
@@ -234,7 +235,9 @@ fn measure(native: bool) {
                     assert_eq!(count, PACKETS);
                     for block in blocks {
                         let block = block.unwrap();
-                        socket.send(to, block.as_bytes(), block.stride()).unwrap();
+                        socket
+                            .send(to, block.as_bytes(), block.stride(), &mut refused)
+                            .unwrap();
                         pool.give(block);
                     }
                 }

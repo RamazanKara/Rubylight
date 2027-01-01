@@ -115,22 +115,42 @@ const DRAIN_US: u64 = 16_000;
 #[derive(Default)]
 struct Socket {
     packets: usize,
-    sent: VecDeque<u64>,
+    used: usize,
+    sent: VecDeque<(u64, usize)>,
 }
 
 impl Socket {
+    /// One entry per send, but each datagram still uses one receive slot.
+    fn record(&mut self, now: u64, count: usize) {
+        let count = count.min(self.packets);
+        let mut excess = (self.used + count).saturating_sub(self.packets);
+        self.used = (self.used + count).min(self.packets);
+        while excess != 0 {
+            let (_, oldest) = self.sent.front_mut().unwrap();
+            if *oldest > excess {
+                *oldest -= excess;
+                break;
+            }
+            excess -= *oldest;
+            self.sent.pop_front();
+        }
+        self.sent.push_back((now, count));
+    }
+
     fn room(&mut self, now: u64, reserve: usize) -> usize {
         if self.packets == 0 {
             return 32;
         }
-        let expired = |&t: &u64| now.saturating_sub(t) >= DRAIN_US;
-        while self.sent.front().is_some_and(expired) {
+        while let Some(&(t, count)) = self.sent.front()
+            && now.saturating_sub(t) >= DRAIN_US
+        {
+            self.used -= count;
             self.sent.pop_front();
         }
         // Keep one slot for a packet that reaches the socket a little
         // earlier than its predecessor one drain interval ago.
         self.packets.saturating_sub(
-            self.sent.len() + reserve.min(self.packets / 2) + usize::from(self.packets > 1),
+            self.used + reserve.min(self.packets / 2) + usize::from(self.packets > 1),
         )
     }
 }
@@ -166,7 +186,15 @@ impl Budget {
     /// 2 Gbit/s for 500 ms). Sealing numbers belong exclusively to the sealer.
     pub fn new(slots: usize) -> Self {
         Self {
-            history: vec![None; slots.min(MAX_SLOTS)].into_boxed_slice(),
+            history: vec![
+                None;
+                if slots == 0 {
+                    0
+                } else {
+                    slots.min(MAX_SLOTS).next_power_of_two()
+                }
+            ]
+            .into_boxed_slice(),
             ..Self::default()
         }
     }
@@ -175,12 +203,14 @@ impl Budget {
     /// from both pictures and files. Zero means no reported limit.
     pub fn receiver(&mut self, data_kib: u32, split: bool) {
         self.split = split;
+        self.data.used = 0;
         self.data.sent.clear();
         let n = (u64::from(data_kib) * 2048 / 4400).min(MAX_SOCKET);
         self.data.packets = n.max(u64::from(data_kib != 0)) as usize;
     }
 
     pub fn reset(&mut self, now_us: u64) {
+        self.data.used = 0;
         self.data.sent.clear();
         *self = Self {
             generation: self.generation.wrapping_add(1),
@@ -483,7 +513,8 @@ impl Budget {
         })
     }
 
-    fn charge(&mut self, now: u64, class: Class, bytes: u32) {
+    fn charge(&mut self, now: u64, class: Class, wire: u32, count: usize) {
+        let bytes = wire.saturating_mul(count as u32);
         let socket = &mut self.data;
         let picture = matches!(class, Class::Picture | Class::Parity | Class::Resend);
         self.pictures |= picture;
@@ -493,12 +524,9 @@ impl Budget {
         if socket.packets != 0 && (!self.split || picture || class.bulk()) {
             // Foreground may run without a file grant for the entire session.
             // Only the newest bufferful can affect the next room calculation.
-            if socket.sent.len() == socket.packets {
-                socket.sent.pop_front();
-            }
-            socket.sent.push_back(now);
+            socket.record(now, count);
         }
-        let bits = u64::from(bytes) * 8_000_000;
+        let bits = u64::from(wire) * 8_000_000;
         let rate = if class.bulk() {
             // Save at most one frame of unused file credit for the next gap.
             self.bulk_due = self
@@ -519,13 +547,13 @@ impl Budget {
         self.busy_until = self
             .busy_until
             .max(now)
-            .saturating_add(bits.div_ceil(rate))
+            .saturating_add(bits.div_ceil(rate).saturating_mul(count as u64))
             .min(now.saturating_add(MTU * 8_000_000 / MIN_BPS));
     }
 
     pub fn quic_sent(&mut self, now: u64, class: Class, bytes: u32) {
         debug_assert!(class.quic());
-        self.charge(now, class, bytes);
+        self.charge(now, class, bytes, 1);
     }
 
     /// Supply Sealer::seal or Batch::seal (including preclaimed runs). Never
@@ -541,11 +569,56 @@ impl Budget {
     ) -> Result<u64, E> {
         debug_assert!(!class.quic());
         let sequence = seal()?;
-        self.charge(now, class, bytes);
+        self.charge(now, class, bytes, 1);
+        self.remember(now, track, picture, class, bytes, sequence);
+        Ok(sequence)
+    }
+
+    /// Data and parity share a single paced UDP send. Record the actual seal
+    /// result for every shard, including a partial run if the sealer stops.
+    pub fn picture_batch<E>(
+        &mut self,
+        now: u64,
+        track: u16,
+        picture: u32,
+        wire: u32,
+        packets: impl IntoIterator<Item = Result<(Class, u64), E>>,
+    ) -> Result<(), E> {
+        let mut count = 0;
+        for result in packets {
+            let (class, sequence) = match result {
+                Ok(pair) => pair,
+                Err(error) => {
+                    if count != 0 {
+                        self.charge(now, Class::Picture, wire, count);
+                    }
+                    return Err(error);
+                }
+            };
+            debug_assert!(matches!(class, Class::Picture | Class::Parity));
+            self.remember(now, track, picture, class, wire, sequence);
+            count += 1;
+        }
+        if count != 0 {
+            self.charge(now, Class::Picture, wire, count);
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn remember(
+        &mut self,
+        now: u64,
+        track: u16,
+        picture: u32,
+        class: Class,
+        bytes: u32,
+        sequence: u64,
+    ) {
         self.highest = self.highest.max(sequence);
-        let slots = self.history.len();
         if self.recent(sequence) {
-            self.history[(sequence % slots as u64) as usize] = Some(Sent {
+            let slot = (sequence as usize) & (self.history.len() - 1);
+            self.history[slot] = Some(Sent {
                 generation: self.generation,
                 sequence,
                 at_us: now,
@@ -555,7 +628,6 @@ impl Budget {
                 bytes,
             });
         }
-        Ok(sequence)
     }
 
     fn recent(&self, sequence: u64) -> bool {
@@ -569,7 +641,7 @@ impl Budget {
         if !self.recent(sequence) {
             return None;
         }
-        self.history[(sequence % slots as u64) as usize]
+        self.history[(sequence as usize) & (slots - 1)]
             .filter(|s| s.sequence == sequence && s.generation == self.generation)
     }
 }
@@ -937,6 +1009,38 @@ mod tests {
         b.quic_sent(160_002, File, 150_000);
         b.feedback(210_000, path());
         assert_eq!(b.window(210_000, File, empty).bytes, 0);
+    }
+
+    #[test]
+    fn picture_batch_preserves_per_packet_history_and_file_allowance() {
+        let mut batch = Budget::new(19);
+        let mut singles = Budget::new(32);
+        for b in [&mut batch, &mut singles] {
+            b.receiver(64, true);
+            b.feedback(0, path());
+        }
+        let packets = (0..24).map(|i| (if i < 20 { Picture } else { Parity }, 100 + i));
+        for at in [1, 2001] {
+            batch
+                .picture_batch(at, 3, 5, 1242, packets.clone().map(Ok::<_, ()>))
+                .unwrap();
+            for (class, sequence) in packets.clone() {
+                singles
+                    .media(at, 3, 5, class, 1242, || Ok::<_, ()>(sequence))
+                    .unwrap();
+                let sent = batch.lookup(sequence).unwrap();
+                assert_eq!(
+                    (sent.class, sent.picture, sent.bytes, sent.at_us),
+                    (class, 5, 1242, at)
+                );
+            }
+            assert_eq!(singles.busy_until, batch.busy_until);
+            assert_eq!(singles.foreground, batch.foreground);
+            assert_eq!(singles.train_bytes, batch.train_bytes);
+        }
+        for now in [2002, super::DRAIN_US + 1, super::DRAIN_US + 2001] {
+            assert_eq!(singles.data.room(now, 0), batch.data.room(now, 0));
+        }
     }
 
     #[test]

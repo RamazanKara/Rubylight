@@ -321,9 +321,10 @@ impl Media {
                     .retain_launches(control_live.iter().map(|(id, key)| (id.as_str(), key)));
             }
             menus.retain(|id| {
-                native_inputs.contains(id) || peers
-                    .values()
-                    .any(|p| p.id == id && p.session.as_ref().is_some_and(|s| !s.stopping()))
+                native_inputs.contains(id)
+                    || peers
+                        .values()
+                        .any(|p| p.id == id && p.session.as_ref().is_some_and(|s| !s.stopping()))
             });
             // A session whose client never connected control, or whose peer
             // this worker lost when it restarted, would otherwise hold the
@@ -610,14 +611,6 @@ fn register_direct_input(
             .insert_with_replay(peer_id, &s.launch.key, address, replay);
         p.direct_input = true;
     }
-}
-
-/// The client went quiet for longer than the ping timeout. It did not leave, so its game's
-/// display waits for it (`Host::note_lost_connection`).
-fn connection_lost(h: &Shared, session: &Session) {
-    tracing::warn!(client=%session.launch.client.name,"client control stream timed out");
-    session.fail(rubylight_protocol::control::DEVICE_LOST);
-    h.note_lost_connection(&session.launch);
 }
 
 fn handle_disconnect(

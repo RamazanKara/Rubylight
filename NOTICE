@@ -1837,3 +1837,15 @@ Design reference (no source copied), 2026-12-31: the options and the shape of th
 its virtual machine test (packaging/nix/module.nix and test.nix) follow services.sunshine in nixpkgs
 (nixpkgs contributors, MIT, nixos/modules/services/networking/sunshine.nix and nixos/tests/sunshine.nix).
 https://github.com/NixOS/nixpkgs
+
+2027-01-01 — RamazanKara's Rubylight (formerly Butterpollo,
+https://github.com/RamazanKara/Rubylight) ported the Amlogic CoreELEC hardware decoder
+interface into the standalone client/kodi/ crate (never linked into iOS, iPadOS or Apple TV
+targets): client/kodi/src/amcodec/{mod.rs,profile.rs,decoder.rs}.
+Ported from Punktfunk (https://github.com/punktfunk/punktfunk, upstream
+https://git.unom.io/unom/punktfunk), crates/codec/pf-amcodec/src/{lib.rs,profile.rs,decoder.rs}
+and crates/codec/pf-v4l2dec/src/uapi.rs (V4l2Buffer, VIDIOC_QBUF, VIDIOC_DQBUF).
+Copyright (c) 2026 unom - Enrico Bühler, MIT OR Apache-2.0 (used under MIT; full text in
+third-party/licenses/punktfunk-LICENSE-MIT.txt). Changed by Rubylight, 2027-01-01: removed
+external crate dependencies, added default-on TV-stick multi-slice HEVC guard and temp-root
+Knobs testing.

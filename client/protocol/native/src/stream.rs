@@ -179,7 +179,9 @@ fn checked_length(n: u64, max_body: usize) -> io::Result<usize> {
 }
 
 fn answer_length(method: u16, status: u16, json: &[u8], max_body: usize) -> io::Result<usize> {
-    if method != method::ROUTE && !(method == method::OPERATION && status == 200) {
+    if method != method::ROUTE
+        && !(matches!(method, method::OPERATION | method::FETCH) && status == 200)
+    {
         return Ok(0);
     }
     checked_length(

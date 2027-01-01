@@ -8,6 +8,7 @@
 compile_error!("rubylight-native needs either the ring or the pq feature");
 
 mod config;
+pub mod fetch;
 pub mod push;
 pub mod routes;
 mod socket;

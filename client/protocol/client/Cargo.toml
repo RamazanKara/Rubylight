@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [features]
 native-connection = ["dep:nightjar-native"]
+test-support = ["nightjar-native?/test-support"]
 
 [dependencies]
 nightjar-engine = { path = "../engine" }

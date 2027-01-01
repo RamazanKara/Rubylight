@@ -6,7 +6,8 @@ media libraries, SDKs) that take 3 to 10 minutes to build again. So trim-caches.
 
 - on main, a large cache once a newer one of the same kind exists: every job restores the newest by its prefix;
 - a branch's large cache once main has a newer one of the same kind;
-- everything a deleted branch or a closed pull request left.
+- everything a deleted branch or a closed pull request left;
+- when still over budget, the least recently used large Cargo caches first.
 
 usage: trim_caches.py [--dry-run]     needs gh, GITHUB_REPOSITORY and a token with actions: write
 """
@@ -14,7 +15,9 @@ import json, os, re, subprocess, sys
 
 # Below this a cache costs next to no room, and an older branch may still ask for exactly that key.
 LARGE = 50 * 1024 * 1024
-LIMIT = 10 * 1024 ** 3
+# Leave headroom for several jobs finishing together. GitHub measures the
+# repository limit in bytes, including caches created by other workflows.
+BUDGET = 8_500_000_000
 MAIN = 'refs/heads/main'
 
 
@@ -34,10 +37,23 @@ def superfluous(caches, refs):
     found = []
     for cache in caches:
         best = newest.get(kind(cache['key']))
+        # Tags count towards the limit, but leave their caches to GitHub.
+        if cache['ref'].startswith('refs/tags/'):
+            continue
         if cache['ref'] != MAIN and cache['ref'] not in refs:
             found.append((cache, f"{cache['ref']} is gone"))
         elif cache['size_in_bytes'] >= LARGE and best and best['created_at'] > cache['created_at']:
             found.append((cache, 'main has a newer one'))
+    removed = {cache['id'] for cache, _ in found}
+    kept = [cache for cache in caches if cache['id'] not in removed]
+    total = sum(cache['size_in_bytes'] for cache in kept)
+    cargo = [cache for cache in kept if cache['key'].startswith('v0-rust-') and cache['size_in_bytes'] >= LARGE
+             and not cache['ref'].startswith('refs/tags/')]
+    for cache in sorted(cargo, key=lambda c: c.get('last_accessed_at') or c['created_at']):
+        if total <= BUDGET:
+            break
+        found.append((cache, 'least recently used Cargo cache over budget'))
+        total -= cache['size_in_bytes']
     return found
 
 
@@ -60,8 +76,6 @@ def main(argv):
     if argv not in ([], ['--dry-run']):
         raise SystemExit(__doc__)
     caches = api('actions/caches?per_page=100', '--paginate', '--jq', '.actions_caches[] | tojson')
-    # Tags are not listed as branches: leave what they saved to GitHub.
-    caches = [cache for cache in caches if not cache['ref'].startswith('refs/tags/')]
     left = sum(cache['size_in_bytes'] for cache in caches)
     for cache, why in superfluous(caches, existing_refs()):
         print(f"{cache['size_in_bytes'] / 2**20:6.0f} MB  {cache['key'][:120]}  ({why})")
@@ -73,9 +87,9 @@ def main(argv):
                 print(f'  not deleted: {error.stderr.strip()[:200]}')
                 continue
         left -= cache['size_in_bytes']
-    print(f'{left / 2**30:.1f} GB of caches left')
-    if left > 0.95 * LIMIT:
-        print('::warning::The caches are at GitHub\'s limit of 10 GB: small ones that cost minutes will be dropped')
+    print(f'{left / 10**9:.1f} GB of caches left')
+    if left > BUDGET:
+        print('::warning::Caches still exceed the 8.5 GB budget')
 
 
 if __name__ == '__main__':

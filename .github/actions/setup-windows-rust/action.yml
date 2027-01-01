@@ -12,13 +12,41 @@ inputs:
 outputs:
   msys2-location:
     description: Path to the installed MSYS2 root directory
-    value: ${{ steps.msys.outputs.msys2-location }}
+    value: ${{ steps.tools.outputs.root }}
 runs:
   using: composite
   steps:
+    # A weekly toolchain for checks only. Keep pacman's keyring, home, and
+    # package downloads out of the archive. Main packages may be signed later.
+    - id: week
+      shell: pwsh
+      run: |
+        $now = [DateTime]::UtcNow
+        $monday = $now.AddDays(-(([int]$now.DayOfWeek + 6) % 7))
+        "key=$($monday.ToString('yyyyMMdd'))" >> $env:GITHUB_OUTPUT
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      id: tools-cache
+      if: github.job == 'test-build' || github.job == 'lint' || (env.SIGNPATH_ENABLED == 'false' && (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/wip/')))
+      with:
+        key: host-ucrt64-${{ runner.arch }}-${{ steps.week.outputs.key }}-${{ hashFiles('.github/actions/setup-windows-rust/action.yml', 'rust-toolchain.toml') }}
+        path: |
+          ${{ runner.temp }}/msys64/ucrt64
+          ${{ runner.temp }}/msys64/usr
+          ${{ runner.temp }}/msys64/etc/profile
+          ${{ runner.temp }}/msys64/etc/profile.d
+          ${{ runner.temp }}/msys64/etc/msystem
+          ${{ runner.temp }}/msys64/etc/msystem.d
+          ${{ runner.temp }}/msys64/etc/ssl/certs
+          ${{ runner.temp }}/msys64/etc/ssl/cert.pem
+          ${{ runner.temp }}/msys64/etc/pki/ca-trust
+          ${{ runner.temp }}/msys64/etc/ca-certificates
+          ${{ runner.temp }}/msys64/etc/bash.bashrc
     - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e
       id: msys
+      if: steps.tools-cache.outputs.cache-hit != 'true'
       with:
+        location: ${{ runner.temp }}
+        cache: false
         msystem: UCRT64
         update: true
         install: >-
@@ -32,6 +60,39 @@ runs:
           mingw-w64-ucrt-x86_64-opus
           mingw-w64-ucrt-x86_64-nasm
           make
+    - id: tools
+      name: Check the UCRT64 installation
+      shell: pwsh
+      run: |
+        $root = Join-Path $env:RUNNER_TEMP 'msys64'
+        foreach ($file in 'usr/bin/bash.exe', 'usr/bin/cygpath.exe', 'usr/bin/git.exe', 'usr/bin/make.exe',
+                          'ucrt64/bin/gcc.exe', 'ucrt64/bin/clang.exe', 'ucrt64/bin/ld.lld.exe',
+                          'ucrt64/bin/cmake.exe', 'ucrt64/bin/ninja.exe', 'ucrt64/bin/nasm.exe',
+                          'ucrt64/bin/libopus-0.dll', 'ucrt64/include/vulkan/vulkan.h') {
+          if (!(Get-Item -LiteralPath (Join-Path $root $file)).Length) { throw "Missing or empty MSYS2 tool: $file" }
+        }
+        & "$root\usr\bin\bash.exe" -c 'export PATH="/ucrt64/bin:/usr/bin:$PATH"; mkdir -p /tmp && test -s /etc/profile && gcc --version && git --version'
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        "root=$root" >> $env:GITHUB_OUTPUT
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: github.ref == 'refs/heads/main' && github.job == 'test-build' && steps.tools-cache.outputs.cache-hit != 'true'
+      with:
+        key: ${{ steps.tools-cache.outputs.cache-primary-key }}
+        path: |
+          ${{ runner.temp }}/msys64/ucrt64
+          ${{ runner.temp }}/msys64/usr
+          ${{ runner.temp }}/msys64/etc/profile
+          ${{ runner.temp }}/msys64/etc/profile.d
+          ${{ runner.temp }}/msys64/etc/msystem
+          ${{ runner.temp }}/msys64/etc/msystem.d
+          ${{ runner.temp }}/msys64/etc/ssl/certs
+          ${{ runner.temp }}/msys64/etc/ssl/cert.pem
+          ${{ runner.temp }}/msys64/etc/pki/ca-trust
+          ${{ runner.temp }}/msys64/etc/ca-certificates
+          ${{ runner.temp }}/msys64/etc/bash.bashrc
+    # A host package from main can go to Certum after this workflow finishes.
+    - uses: ./.github/actions/network-inputs
+      if: github.job == 'windows' && env.SIGNPATH_ENABLED == 'false' && (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/wip/'))
     - name: Rust toolchain
       shell: pwsh
       env:

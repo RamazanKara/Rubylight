@@ -267,7 +267,8 @@ fn driver_task_scripts_preserve_unicode_paths_and_literal_arguments() -> Result<
     run(
         &system32("cmd.exe"),
         &["/D", "/C", &script.display().to_string()],
-        Duration::from_secs(30),
+        // Only against a hang: the first PowerShell of a fresh, busy PC took longer than 30 s.
+        Duration::from_secs(120),
     )?;
     let output = std::fs::read_to_string(log)?;
     assert!(output.lines().any(|line| line == expected), "{output}");
@@ -314,7 +315,8 @@ Write-Output $task.Task.Actions.Exec.Arguments
             &check.display().to_string(),
             &definition.display().to_string(),
         ],
-        Duration::from_secs(30),
+        // Only against a hang, as above.
+        Duration::from_secs(120),
     )?;
     assert_eq!(code, 0, "{output}");
     assert!(

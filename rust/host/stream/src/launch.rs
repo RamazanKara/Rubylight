@@ -323,7 +323,16 @@ pub fn start_stream<P: DeviceProtocol>(
     }
     h.auto_rate.cancel_idle();
     let mut turn = Some(Turn {
-        _started: h.launch_started(&client.uuid),
+        // A return to this seat and a remote action start no other game.
+        _started: if returning.is_some()
+            || matches!(
+                control,
+                Some(Control::Terminate | Control::DisconnectMonitor | Control::DisconnectInput)
+            ) {
+            h.track_launch(&client.uuid)
+        } else {
+            h.launch_started(&client.uuid)
+        },
         _transition: transition,
     });
     let own_gpu = crate::stream::first_picture::OwnGpu::before();
@@ -851,7 +860,6 @@ pub fn launch_back_half(
         )?;
         return provider
             .start(h, launch, game, size, &mut || drop(turn.take()))
-            .inspect(|launch| h.nucleus.playing_elsewhere(&launch.client.uuid))
             .map_err(|error| {
                 match error
                     .downcast_ref::<butterpollo_session::workstation::game::refusal::Refusal>()
@@ -1277,9 +1285,6 @@ pub fn launch_back_half(
     }
     // Without a turn the device's next launch, or an End, may have come since: the profile is theirs.
     let wanted = !stopped() && h.sessions.lock().unwrap().pending.contains_key(&id);
-    if wanted && role == Role::Stream && launch.nucleus.is_none() {
-        h.nucleus.playing_elsewhere(&launch.client.uuid);
-    }
     if wanted && role == Role::Stream && launch.guest().is_none() {
         // Off the launch path: the profile's settings are written on a thread of their own.
         crate::radeon_profile::launched(

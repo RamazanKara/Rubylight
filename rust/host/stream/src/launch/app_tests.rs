@@ -347,32 +347,97 @@ fn speakers_only_respects_the_pcs_audio_source_and_mute() {
     }
 }
 
+fn coop_fixture() -> (
+    crate::state::test_support::Fixture,
+    butterpollo_session::state::Client,
+    crate::nucleus::CoopApp,
+) {
+    use crate::{nucleus, state::test_support::Fixture};
+    let f = Fixture::new();
+    let h = &f.host;
+    let client = f.client(u32::MAX);
+    h.nucleus
+        .use_pc(std::sync::Arc::new(nucleus::fake::Pc::installed()));
+    let mut app = h.apps.read().unwrap()[0].clone();
+    app.name = "Portal 2".into();
+    app.cmd = format!("\"{}\"", nucleus::fake::EXE);
+    app.computed_id = None;
+    // running_app uses the first entry as the desktop. On Windows
+    // its executable must exist, unlike the fake co-op game's.
+    h.apps.write().unwrap().push(app.clone());
+    let coop = h.nucleus.entries(&[app], "").remove(0);
+
+    (f, client, coop)
+}
+
+#[test]
+fn coop_resume_does_not_block_cancelling_a_new_launch_on_either_screen() {
+    use crate::{
+        nucleus::{Admission, Game},
+        quit::{self, QuitOutcome, QuitTarget},
+    };
+    use std::time::{Duration, Instant};
+    for second in [false, true] {
+        let (f, client, coop) = coop_fixture();
+        let h = &f.host;
+        let seat = h
+            .nucleus
+            .admit(Admission {
+                client: &client,
+                launch: "first",
+                game: Game::Coop(&coop),
+                size: (1920, 1080),
+                config: &h.config_snapshot(),
+                warnings: Default::default(),
+                release_parked: &|| Ok(()),
+                instances: None,
+            })
+            .unwrap();
+        h.nucleus.leave(seat, "first");
+        assert!(h.nucleus.last_coop(&client.uuid).is_some());
+        // Moonlight sends Cancel before the new game has a current_app.
+        let screen = if second {
+            butterpollo_session::state::second_screen_uuid(&client.uuid)
+        } else {
+            client.uuid.clone()
+        };
+        let turn = h.launch_transition.lock().unwrap();
+        let started = h.launch_started(&screen);
+        let receipt = QuitTarget::capture(h);
+        let host = h.clone();
+        let device = client.uuid.clone();
+        let quit = std::thread::spawn(move || quit::quit_running(&host, &device, receipt));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !h.launch_stopped() && !quit.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let stopped = h.launch_stopped();
+        drop(started);
+        drop(turn);
+        let outcome = quit.join().unwrap();
+        assert!(stopped, "second screen: {second}");
+        assert!(matches!(outcome, QuitOutcome::Done));
+        assert!(h.nucleus.last_coop(&client.uuid).is_none());
+        assert!(super::held_coop_for(h, &client, None).is_none());
+        // The player can still explicitly choose the seat from Join co-op.
+        assert_eq!(h.nucleus.join(seat.session, &client).unwrap().0, seat.slot);
+    }
+}
+
 /// A retained co-op seat has the ordinary Resume and Quit controls. A
 /// console-started game can even be absent from the device's library.
 #[test]
 fn coop_resume_and_both_quits_can_only_reach_the_devices_held_seat() {
     use crate::{
-        nucleus::{self, Admission, Game},
+        nucleus::{Admission, Game},
         quit::{self, QuitOutcome, QuitTarget},
-        state::test_support::Fixture,
     };
     use butterpollo_session::remote::Owner;
     for (named, expired) in [(false, false), (true, false), (false, true)] {
-        let f = Fixture::new();
+        let (f, client, coop) = coop_fixture();
         let h = &f.host;
-        let client = f.client(u32::MAX);
         let mut other = client.clone();
         other.uuid = "another".into();
-        h.nucleus
-            .use_pc(std::sync::Arc::new(nucleus::fake::Pc::installed()));
-        let mut app = h.apps.read().unwrap()[0].clone();
-        app.name = "Portal 2".into();
-        app.cmd = format!("\"{}\"", nucleus::fake::EXE);
-        app.computed_id = None;
-        // running_app uses the first entry as the desktop. On Windows
-        // its executable must exist, unlike the fake co-op game's.
-        h.apps.write().unwrap().push(app.clone());
-        let coop = h.nucleus.entries(&[app], "").remove(0);
         let launch = "fedcba98-7654-4321-8123-678901abcdef";
         let admit = |client, launch, coop| {
             h.nucleus.admit(Admission {
@@ -465,13 +530,24 @@ fn coop_resume_and_both_quits_can_only_reach_the_devices_held_seat() {
             stale();
             let _ = quit::quit_running(h, &client.uuid, QuitTarget::capture(h));
             assert_eq!(super::remote_game(h).unwrap().owner, other.uuid);
+            let delayed = QuitTarget::capture(h);
             h.nucleus.end(seat.session);
-            stale();
-            h.current_app.lock().unwrap().take();
+            // A Cancel received before the end cannot follow it to the desktop.
             assert!(matches!(
-                quit::quit_running(h, &client.uuid, QuitTarget::capture(h)),
+                quit::quit_running(h, &client.uuid, delayed),
                 QuitOutcome::Changed
             ));
+            assert_eq!(super::remote_game(h).unwrap().owner, other.uuid);
+            // A named request stays tied to that game. The ordinary
+            // Moonlight actions once again reach an abandoned desktop.
+            assert!(named_resume(&client, coop.id()).is_err());
+            assert!(h.nucleus.last_coop(&client.uuid).is_none());
+            assert!(resume(&client).unwrap().3.is_none());
+            assert!(matches!(
+                quit::quit_running(h, &client.uuid, QuitTarget::capture(h)),
+                QuitOutcome::Done
+            ));
+            assert!(super::remote_game(h).is_none());
             continue;
         }
         let outcome = if named {
@@ -480,6 +556,7 @@ fn coop_resume_and_both_quits_can_only_reach_the_devices_held_seat() {
             quit::quit_running(h, &client.uuid, QuitTarget::capture(h))
         };
         assert!(matches!(outcome, QuitOutcome::Done));
+        assert!(h.nucleus.last_coop(&client.uuid).is_none());
         assert!(resume(&client).is_err());
         assert!(admit(&client, "stale", &returned).is_err());
         assert_eq!(

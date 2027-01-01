@@ -42,6 +42,9 @@ struct Entry {
     app_id: u32,
     /// The launch streaming each slot; a leave from any other launch is stale.
     holders: Vec<Option<PlayerLaunch>>,
+    /// Devices for which this is still the last game. A delayed Cancel
+    /// can arrive after the cleanup tick removed or reassigned their seat.
+    last_coop: BTreeSet<String>,
     /// Each slot's feedback its stream has not taken yet.
     feedback: Vec<Vec<PadReport>>,
     /// When the registry first saw the session ended.
@@ -54,9 +57,6 @@ struct Entry {
 pub(super) struct State {
     sessions: BTreeMap<u32, Entry>,
     next: u32,
-    /// An old Resume or untargeted Cancel can arrive after the cleanup
-    /// tick has freed the seat. Remember only the device's last co-op id.
-    last_coop: BTreeMap<String, u32>,
 }
 
 struct Cached {

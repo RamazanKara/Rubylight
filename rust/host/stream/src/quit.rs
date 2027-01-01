@@ -75,8 +75,12 @@ fn stop_player(h: &Shared, player: &crate::nucleus::PlayerLaunch, keep_game: boo
         .unwrap()
         .stop_separate(&player.client, &player.id);
     drop(canceled);
-    if player.background && !keep_game {
-        h.nucleus.end(player.session);
+    if !keep_game {
+        if player.background {
+            h.nucleus.end(player.session);
+        } else {
+            h.nucleus.playing_elsewhere(&player.client);
+        }
     }
 }
 
@@ -279,6 +283,8 @@ pub struct QuitTarget {
     isolated: Option<IsolatedStart>,
     /// Includes slots retained after their stream disappears.
     players: Vec<crate::nucleus::PlayerLaunch>,
+    /// Which devices' untargeted Cancels still referred to this co-op game.
+    last_coop: std::collections::BTreeSet<String>,
     /// Only this preparation, if any, can be cancelled by the queued request.
     preparing: Option<std::sync::Weak<butterpollo_win_io::process::CommandCancellation>>,
 }
@@ -302,12 +308,14 @@ impl QuitTarget {
         let owner = current.as_ref().map(|app| app.owner.clone());
         let returns = h.quick_suspend.returns();
         drop(current);
+        let (players, last_coop) = h.nucleus.quit_snapshot();
         Some(Self {
             generation,
             returns,
             stream: None,
             isolated: isolated_target(h, owner.as_deref()),
-            players: h.nucleus.player_launches(),
+            players,
+            last_coop,
             preparing: h
                 .launch_cancellation()
                 .as_ref()
@@ -706,7 +714,7 @@ pub fn quit_running(h: &Shared, client: &str, target: Option<QuitTarget>) -> Qui
         .players
         .iter()
         .find(|p| p.client == client && !p.background);
-    if previous.map_or_else(|| h.nucleus.last_coop(client).is_some(), |p| !p.held) {
+    if target.last_coop.contains(client) && previous.is_none_or(|p| !p.held) {
         if !target.matches(h) {
             return QuitOutcome::Changed;
         }

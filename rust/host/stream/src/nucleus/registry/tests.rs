@@ -298,3 +298,29 @@ fn only_an_away_players_previous_stream_can_resume_until_its_deadline() {
     assert!(!registry.release_held_coop(&old));
     assert_eq!(session.session(|s| s.slot_of(&second.uuid)), Some(1));
 }
+
+#[test]
+fn coop_history_lasts_only_while_someone_is_playing_or_waiting() {
+    let (_, registry, _, client, seat) = first_player();
+    let mut second = client.clone();
+    second.uuid = "B".into();
+    registry.join(seat.session, &second).unwrap();
+    registry.leave(seat, "a");
+    registry.kick(seat.session, seat.slot).unwrap();
+    assert!(registry.last_coop(&client.uuid).is_none());
+
+    let (_, registry, _, client, seat) = first_player();
+    registry.leave(seat, "a");
+    assert!(registry.last_coop(&client.uuid).is_some());
+    registry.instance(seat.session).unwrap().session(|s| {
+        s.slots[seat.slot].seat.as_mut().unwrap().away_since = Some(Instant::now() - coop::GRACE);
+    });
+    let (seats, history) = registry.quit_snapshot();
+    assert_eq!(
+        seats.len(),
+        1,
+        "the cleanup tick has not yet freed the seat"
+    );
+    assert!(history.is_empty());
+    assert!(registry.last_coop(&client.uuid).is_none());
+}

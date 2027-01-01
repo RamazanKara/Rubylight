@@ -3,6 +3,16 @@
 use super::super::*;
 use super::{Registry, stop};
 
+fn occupied(session: &coop::Session, now: Instant) -> bool {
+    !session.ended()
+        && session.slots.iter().enumerate().any(|(i, slot)| {
+            slot.seat.is_some()
+                && session
+                    .rejoin_left(i, now)
+                    .is_none_or(|left| !left.is_zero())
+        })
+}
+
 impl super::Entry {
     fn release_seat(&mut self, slot: usize, device: &str) {
         // A held button can only be released while input still routes here.
@@ -10,6 +20,7 @@ impl super::Entry {
             .instance
             .input(device, super::stream::neutral_controller());
         self.instance.session(|s| s.slots[slot].seat = None);
+        self.last_coop.remove(device);
         if let Some(holder) = self.holders.get_mut(slot) {
             *holder = None;
         }
@@ -47,6 +58,7 @@ impl Registry {
         self.lock().sessions.values().find_map(|entry| {
             entry.instance.session(|s| {
                 if s.kind != Kind::Coop
+                    || !entry.last_coop.contains(&client.uuid)
                     || s.ended()
                     || !s.allows_join(&client.uuid, client.allows_coop_join())
                 {
@@ -157,10 +169,6 @@ impl Registry {
                         s.leave(&device, Instant::now());
                     });
                 }
-                if !holder.background {
-                    let last = (holder.client.clone(), holder.app_id);
-                    state.last_coop.insert(last.0, last.1);
-                }
                 tracing::info!(
                     session = seat.session,
                     slot = seat.slot,
@@ -209,18 +217,25 @@ impl Registry {
     }
 
     pub(crate) fn last_coop(&self, device: &str) -> Option<u32> {
-        self.lock().last_coop.get(device).copied()
+        self.lock().sessions.values().find_map(|entry| {
+            (entry.last_coop.contains(device)
+                && entry.instance.session(|s| occupied(s, Instant::now())))
+            .then_some(entry.app_id)
+        })
     }
 
     pub(crate) fn playing_elsewhere(&self, device: &str) {
-        self.lock().last_coop.remove(device);
+        let device = butterpollo_session::state::device_uuid(device);
+        for entry in self.lock().sessions.values_mut() {
+            entry.last_coop.remove(device);
+        }
     }
 
     /// Release even a reservation made before launch. A renewed device may rejoin.
     pub(crate) fn release_device(&self, device: &str) {
         let mut state = self.lock();
-        state.last_coop.remove(device);
         for entry in state.sessions.values_mut() {
+            entry.last_coop.remove(device);
             if let Some(slot) = entry.instance.session(|s| s.slot_of(device)) {
                 entry.release_seat(slot, device);
             }
@@ -230,8 +245,8 @@ impl Registry {
     /// Unpair all has already cleared the roster. A reservation may have no stream.
     pub(crate) fn release_all_devices(&self) {
         let mut state = self.lock();
-        state.last_coop.clear();
         for entry in state.sessions.values_mut() {
+            entry.last_coop.clear();
             for player in entry.instance.session(|s| s.players()) {
                 if let Some(device) = player.device {
                     entry.release_seat(player.slot, &device);
@@ -257,6 +272,7 @@ impl Registry {
                 .input(device, super::stream::neutral_controller());
         }
         let device = entry.instance.session(|s| s.kick(slot))?;
+        entry.last_coop.remove(&device);
         if let Some(holder) = entry.holders.get_mut(slot) {
             *holder = None;
         }
@@ -269,13 +285,24 @@ impl Registry {
         Some(device)
     }
 
-    /// Receipt snapshot only. Do not reap or wait for a worker on a request thread.
+    /// A device can keep its slot for an explicit Join even after starting
+    /// something else. Its seat and what a new Cancel means are distinct.
     pub(crate) fn player_launches(&self) -> Vec<PlayerLaunch> {
+        self.quit_snapshot().0
+    }
+
+    /// Take both at receipt, under the same lock. Do not reap or wait
+    /// for a worker on a request thread.
+    pub(crate) fn quit_snapshot(&self) -> (Vec<PlayerLaunch>, BTreeSet<String>) {
         let mut players = Vec::new();
+        let mut last_coop = BTreeSet::new();
         for entry in self.lock().sessions.values() {
             entry.instance.session(|session| {
                 if session.ended() {
                     return;
+                }
+                if !entry.last_coop.is_empty() && occupied(session, Instant::now()) {
+                    last_coop.extend(entry.last_coop.iter().cloned());
                 }
                 for (i, launch) in entry.holders.iter().enumerate() {
                     if let Some(launch) = launch
@@ -286,7 +313,7 @@ impl Registry {
                 }
             });
         }
-        players
+        (players, last_coop)
     }
 
     /// The running background stream `device` plays in, whether its stream
@@ -365,7 +392,13 @@ impl Registry {
         let now = Instant::now();
         let mut stopping = Vec::new();
         self.lock().sessions.retain(|_, entry| {
-            if !entry.instance.session(|s| s.ended()) {
+            let ended = entry.instance.session(|s| {
+                if !entry.last_coop.is_empty() && !occupied(s, now) {
+                    entry.last_coop.clear();
+                }
+                s.ended()
+            });
+            if !ended {
                 return true;
             }
             let since = *entry.ended.get_or_insert_with(|| {

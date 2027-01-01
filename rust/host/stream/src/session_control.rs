@@ -859,10 +859,17 @@ impl Host {
             Err(TryLockError::WouldBlock) => Err(Refusal::Busy),
         }
     }
+    /// From the start of preparation a stock Cancel means the new game,
+    /// even if it is opening on the second screen or in its own session.
+    pub fn launch_started(&self, device: &str) -> LaunchStarted<'_> {
+        self.nucleus.playing_elsewhere(device);
+        self.track_launch(device)
+    }
+
     /// Names the launch that holds `launch_transition` (`device` asked for it) until the
     /// returned guard drops, so Quit, End session, Close game and the device's next launch can
     /// stop it (`stop_launch`). The caller holds `launch_transition`.
-    pub fn launch_started(&self, device: &str) -> LaunchStarted<'_> {
+    pub(crate) fn track_launch(&self, device: &str) -> LaunchStarted<'_> {
         self.launch_epoch
             .fetch_add(1, std::sync::atomic::Ordering::Release);
         let cancel = butterpollo_win_io::process::CommandCancellation::new()

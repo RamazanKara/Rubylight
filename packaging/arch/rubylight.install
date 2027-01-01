@@ -31,8 +31,11 @@ input_devices() {
 	modprobe -a uinput uhid 2>/dev/null
 	udevadm control --reload 2>/dev/null
 	for device in uinput uhid; do
-		udevadm trigger --settle --action=add --name-match=$device 2>/dev/null
+		udevadm trigger --action=add --name-match=$device 2>/dev/null
 	done
+	# `trigger --settle` can miss its own event and then never returns (systemd#29863), which holds the
+	# package manager and the update for good. This waits for the same events, but not without an end.
+	timeout 15 udevadm settle --timeout=10 2>/dev/null
 	return 0
 }
 
@@ -46,6 +49,7 @@ post_remove() {
 		chmod 0600 /dev/$device
 		# What another package's rules give is back at once.
 		udevadm control --reload 2>/dev/null
-		udevadm trigger --settle --action=add --name-match=$device 2>/dev/null
+		udevadm trigger --action=add --name-match=$device 2>/dev/null
+		timeout 15 udevadm settle --timeout=10 2>/dev/null
 	done
 }

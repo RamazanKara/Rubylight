@@ -11,6 +11,7 @@ for device in uinput uhid; do
 	chmod 0600 /dev/$device
 	# What another package's rules give is back at once.
 	udevadm control --reload 2>/dev/null
-	udevadm trigger --settle --action=add --name-match=$device 2>/dev/null
+	udevadm trigger --action=add --name-match=$device 2>/dev/null
+	timeout 15 udevadm settle --timeout=10 2>/dev/null
 done
 exit 0

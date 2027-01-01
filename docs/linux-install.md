@@ -112,7 +112,7 @@ installation, check `loginctl session-status` from the local desktop. With an ac
 and the system package installed, reload just these devices without signing out:
 
 ```sh
-sudo modprobe -a uinput uhid && sudo udevadm control --reload && sudo udevadm trigger --settle --action=add --name-match=uinput --name-match=uhid
+sudo modprobe -a uinput uhid && sudo udevadm control --reload && sudo udevadm trigger --action=add --name-match=uinput --name-match=uhid && sudo udevadm settle --timeout=10
 ```
 
 ### If the first connection fails

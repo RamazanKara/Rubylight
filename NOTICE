@@ -7,7 +7,7 @@ The moonlight-common-c credits below (Cameron Gutman and contributors, GPL-3.0) 
 Butterpollo) added a hidden Play transport to Nightjar's session facade
 (client/protocol/client/src/session/) and Android launch and details
 (client/app/src/main/java/com/limelight/{GameMenuActions.java,console/ConnectionInfo.java,
-GameBackground.java,nvstream/{ConnectionContext.java,NvConnectionPreflight.java,
+GameBackground.java,GameConnection.java,nvstream/{ConnectionContext.java,NvConnectionPreflight.java,
 http/NvHttpLaunch.java,jni/NightjarJni.java}}).
 The moonlight-common-c and Moonlight Android credits below (Cameron Gutman and
 contributors, GPL-3.0) apply.

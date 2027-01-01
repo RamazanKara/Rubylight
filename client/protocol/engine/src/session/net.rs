@@ -8,6 +8,7 @@
 //! isNat64SynthesizedAddress) and the ping threads of `VideoStream.c` and `AudioStream.c`.
 //! Modified 2026-12-21 for [Rubylight](https://github.com/RamazanKara/Rubylight) by
 //! RamazanKara and contributors: use the padded Wi-Fi sentinel between video pings.
+//! Modified 2027-01-01 by [Rubylight](https://github.com/RamazanKara/Rubylight) for prompt receiver shutdown.
 
 mod batch;
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -625,6 +626,20 @@ impl NextSocket {
     pub fn set(&self, socket: UdpSocket) {
         let mut slot = self.socket.lock().unwrap_or_else(|p| p.into_inner());
         let signal = slot.replace(socket).is_none();
+        self.notify_reader(signal);
+    }
+
+    /// After setting the reader's stop flag, interrupt either a media poll or a
+    /// wait for a replacement socket. Hold the slot lock across the notification
+    /// so the latter cannot miss it between checking the flag and going to sleep.
+    pub fn wake_for_stop(&self) {
+        let _slot = self.socket.lock().unwrap_or_else(|p| p.into_inner());
+        self.notify_reader(true);
+    }
+
+    fn notify_reader(&self, signal: bool) {
+        // A wake byte alone can be stale. Publish pending work even for a stop
+        // without a replacement socket, including when the poll hasn't begun.
         self.pending.store(true, Ordering::Release);
         if signal && let Some((_, writer)) = self.wake.get() {
             let _ = writer.send(&[1]);

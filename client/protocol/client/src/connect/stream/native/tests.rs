@@ -21,10 +21,24 @@ fn never() -> Result<Option<Launched>, Error> {
 
 #[test]
 fn fallback_is_pre_dispatch_automatic_only_and_keeps_a_notice() {
-    let result = complete(Mode::Automatic, Err(Failure::Offline), &[0; 16], classic)
-        .unwrap()
-        .unwrap();
-    assert_eq!(result.warning.unwrap().message.as_deref(), Some(TIMEOUT));
+    let key = [42; 16];
+    let result = complete(Mode::Automatic, Err(Failure::Offline), &key, || {
+        let mut launch = classic()?.unwrap();
+        launch.warning = Some(LaunchWarning {
+            code: "steam_account_kept".into(),
+            message: None,
+        });
+        Ok(Some(launch))
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(result.warning.unwrap().code, "steam_account_kept");
+    let road = classic_road(&key);
+    assert_eq!(road, TIMEOUT);
+    assert!(fallback_notice(Some(road)).is_some());
+    assert!(fallback_notice(Some(classic_road(&key))).is_none());
+    assert!(fallback_notice(Some(USB)).is_none());
+    assert!(fallback_notice(None).is_none());
     assert!(complete(Mode::Native, Err(Failure::Offline), &[0; 16], never).is_err());
     let unknown = complete(Mode::Automatic, Err(Failure::Unknown), &[0; 16], never).unwrap_err();
     assert!(crate::http::page::may_have_changed(&unknown));

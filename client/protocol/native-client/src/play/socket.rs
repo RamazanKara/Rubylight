@@ -76,6 +76,8 @@ pub(super) struct Sockets {
     pub pictures: UdpSocket,
     pub buffer: Option<ReceiveBuffer>,
     pub rest: Mutex<mpsc::Receiver<Datagram>>,
+    pub picture_wake: net::NextSocket,
+    sound_wake: mpsc::SyncSender<Datagram>,
     pub receive: Mutex<Receiver>,
     socket: UdpSocket,
     order: Arc<Mutex<Budget>>,
@@ -99,7 +101,10 @@ impl Sockets {
         let question = {
             let mut receiver = self.receive.lock().unwrap();
             match stamp {
-                Some(app) => receiver.clock.probe(now, app),
+                Some(app) => receiver
+                    .clock
+                    .probe(now, app)
+                    .ok_or(io::ErrorKind::WouldBlock)?,
                 None => match receiver.clock.ask(now) {
                     Some(c) => c,
                     None => return Ok(()),
@@ -117,6 +122,18 @@ impl Sockets {
         header.copy_from_slice(&head);
         bytes[..body.len()].copy_from_slice(&body);
         self.send(&mut packet, Traffic::Feedback, 0)
+    }
+
+    /// Only after publishing shutdown or replacing this attachment.
+    /// A full sound ring already has work to wake its reader. The empty
+    /// marker is local, so no peer can send one or receive one.
+    pub(super) fn wake_readers(&self) {
+        self.picture_wake.wake_for_stop();
+        let _ = self.sound_wake.try_send(Datagram {
+            at: 0,
+            size: 0,
+            bytes: [0; FIRST_DATAGRAM],
+        });
     }
 
     pub fn stop(&self) {
@@ -154,7 +171,7 @@ pub(super) async fn open(
     let order = Arc::new(Mutex::new(Budget::new(2048)));
     let hook = Rest {
         host: addr,
-        ring,
+        ring: ring.clone(),
         send: order.clone(),
     };
     let endpoint = endpoint(socket.try_clone()?, None, Arc::new(hook))?;
@@ -183,6 +200,7 @@ pub(super) async fn open(
     connection.export_media(&context, &mut exported)?;
     let (seal, opener) = native_media::connection(exported, suite, StreamRole::Client, addr);
     let mut receive = Receiver::new(opener);
+    let picture_wake = net::NextSocket::default();
     let (pictures, buffer) = if microphone_only {
         (socket.try_clone()?, None)
     } else {
@@ -192,8 +210,7 @@ pub(super) async fn open(
         let udp = tokio::net::UdpSocket::from_std(pictures)?;
         check_path(&udp, &seal, &mut receive).await?;
         let pictures = udp.into_std()?;
-        pictures.set_nonblocking(false)?;
-        pictures.set_read_timeout(Some(Duration::from_millis(50)))?;
+        picture_wake.prepare(&pictures)?;
         (pictures, buffer)
     };
     let kib = [buffer, audio].map(|b| b.map_or(0, |b| b.granted_kib()));
@@ -204,6 +221,8 @@ pub(super) async fn open(
         pictures,
         buffer,
         rest: Mutex::new(rest),
+        picture_wake,
+        sound_wake: ring,
         receive: Mutex::new(receive),
         socket,
         order,

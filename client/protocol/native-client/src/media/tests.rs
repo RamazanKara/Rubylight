@@ -375,7 +375,7 @@ fn clock_matches_one_question_removes_service_and_extends_sound_wrap() {
 #[test]
 fn app_clock_echo_is_distinct_from_the_receiver_time_origin() {
     let mut sync = ClockSync::default();
-    let question = sync.probe(100, 9_000_000_000);
+    let question = sync.probe(100, 9_000_000_000).unwrap();
     let response = Clock {
         asked_us: question.asked_us,
         received_us: 1010,
@@ -420,4 +420,18 @@ fn epoch_can_restart_picture_numbers_before_or_after_track_changed() {
         assert!(video.push(new, one(1), &key, 4).is_none());
         assert!(video.push(new, one(2), &picture(false), 5).is_some());
     }
+}
+
+#[test]
+fn app_and_idle_worker_share_one_clock_limit() {
+    let mut sync = ClockSync::default();
+    assert!(sync.ask(0).is_some());
+    for at in [200_000, 400_000, 600_000] {
+        assert!(sync.probe(at, at + 10).is_some());
+    }
+    assert!(sync.ask(750_000).is_none());
+    assert!(sync.probe(800_000, 800_010).is_none());
+    assert!(sync.probe(1_000_000, 1_000_010).is_some());
+    assert!(sync.ask(1_250_000).is_none());
+    assert!(sync.ask(4_000_000).is_some());
 }

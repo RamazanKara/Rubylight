@@ -258,7 +258,8 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHttpJni_launchApp
         };
         let timeout =
             Duration::from_millis(u64::try_from(read_timeout_ms.max(1)).unwrap_or(120_000));
-        let classic = || client.launch_with_capabilities(verb, &req, &caps, nvidia != JNI_FALSE, timeout);
+        let classic =
+            || client.launch_with_capabilities(verb, &req, &caps, nvidia != JNI_FALSE, timeout);
         let result = if nightjar_core::host_page::ENABLED
             && let Ok(mut raw) = serde_json::from_str::<Value>(&raw_req)
             && let Some(data) = raw.get_mut("play")

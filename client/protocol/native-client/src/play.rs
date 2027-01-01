@@ -385,10 +385,12 @@ impl Play {
                         Ok((open, live)) => {
                             let _ = ready.send(Ok(live.clone()));
                             let reason = drive(dial, open, &live, pause, requests).await;
-                            live.current().sockets.stop();
+                            let latest = live.current();
+                            latest.sockets.stop();
                             let _ = live.termination.set(reason);
+                            latest.sockets.wake_readers();
                             live.input.wake();
-                            if microphone::only(&live.current().answer.plan)
+                            if microphone::only(&latest.answer.plan)
                                 && let Some(session) = live.listener()
                             {
                                 session.terminate(reason);
@@ -622,6 +624,7 @@ async fn drive(
             }
             *live.active.write().unwrap() =
                 Active::new(next.connection.clone(), next.sockets.clone(), answer);
+            old.sockets.wake_readers();
             live.input.wake();
             Ok(next)
         };

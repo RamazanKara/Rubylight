@@ -229,6 +229,7 @@ impl Playback {
 impl Drop for Playback {
     fn drop(&mut self) {
         self.session.stopping.store(true, Ordering::SeqCst);
+        self.play.live.current().sockets.wake_readers();
         self.video.queue.shutdown();
         let deadline = Instant::now() + TEARDOWN_JOIN_BUDGET;
         for worker in [self.receive.take(), self.decoder.take()]
@@ -285,7 +286,18 @@ fn receive(
             && live.termination.get().is_none()
             && Arc::ptr_eq(&active, &live.current())
         {
-            let count = batch.receive(&sockets.pictures)?;
+            let count = sockets.picture_wake.receive(
+                &mut batch,
+                &sockets.pictures,
+                Duration::from_millis(50),
+            )?;
+            if count == 0
+                && (shared.stopping.load(Ordering::Acquire)
+                    || live.termination.get().is_some()
+                    || !Arc::ptr_eq(&active, &live.current()))
+            {
+                break;
+            }
             let now = now_us();
             let mut source = lock(&video.receiver);
             video.returns.take_into(&mut *source);

@@ -83,6 +83,17 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHostsJni_nativeCo
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_nativeConnectionNotice(
+    env: JNIEnv,
+    _: JClass,
+) -> jstring {
+    let notice = crate::engine::with_session(None, |session| {
+        nightjar_core::connect::stream::fallback_notice(session.connection_road())
+    });
+    notice.map_or(ptr::null_mut(), |text| new_jstring(&env, text))
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_nativeConnectionRoad(
     mut env: JNIEnv,
     _: JClass,
@@ -96,7 +107,8 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_nativeConnect
         };
         Some(id)
     };
-    if uuid.is_none() && nightjar_core::host_page::ENABLED
+    if uuid.is_none()
+        && nightjar_core::host_page::ENABLED
         && let Some(road) = crate::engine::with_session(None, |session| session.connection_road())
     {
         return new_jstring(&env, road);

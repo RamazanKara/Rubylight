@@ -661,6 +661,11 @@ impl Streaming {
         if quality_failed {
             streaming.show_toast(tr(MSG_AUTO_QUALITY_NO_MODE));
         }
+        if let Some(notice) = nightjar_core::connect::stream::fallback_notice(
+            streaming.session.connection_road(),
+        ) {
+            streaming.show_toast(notice);
+        }
         streaming
     }
 

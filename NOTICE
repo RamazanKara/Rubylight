@@ -112,8 +112,8 @@ https://github.com/RamazanKara/Rubylight — Nightjar updated guest notification
 Game.java, GameConnection.java, GameLifecycle.java, nvstream/{NvConnection,
 NvConnectionActions,NvConnectionListener}.java, nvstream/jni/{MoonBridge,
 MoonBridgeConstants}.java and nvstream/http/HostCapabilities.java (Moonlight
-Android), and the corresponding HTTP and control paths in client/protocol/client
-(Moonlight Android and moonlight-common-c), Cameron Gutman and contributors, GPL-3.0.
+Android), and the corresponding HTTP and control paths in client/protocol/{client,
+engine,gamestream} (Moonlight Android and moonlight-common-c), Cameron Gutman and contributors, GPL-3.0.
 
 On 2026-12-30 RamazanKara's Rubylight (formerly Butterpollo,
 https://github.com/RamazanKara/Rubylight) added HEVC startup diagnostics in
@@ -831,7 +831,7 @@ limelight/nvstream/jni/PortFlags.java) are those of its LiGetStageName,
 LiGetPortFlagsFromStage, LiGetPortFlagsFromTerminationErrorCode and LiStringifyPortFlags,
 as Moonlight Android (https://github.com/moonlight-stream/moonlight-android, GPL-3.0,
 Cameron Gutman and contributors) shows them. Nightjar's receive path, control stream
-and their tests in client/protocol/client were ported from the same library, which
+and their tests in client/protocol/{client,engine,gamestream} were ported from the same library, which
 Nightjar's Android app carried until its Rust engine replaced it.
 
 Artemis

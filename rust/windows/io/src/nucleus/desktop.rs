@@ -43,6 +43,8 @@ pub struct Win32 {
     /// Cached `csrss.exe` PIDs so `message_boxes` does not enumerate all OS processes
     /// twice every 250 ms (`csrss.exe` lives for the entire Windows session).
     csrss_pids: Option<Vec<u32>>,
+    /// Do not keep nudging Windows on every pass when an app declines focus.
+    refused_focus: Option<(u64, u64)>,
 }
 
 impl Win32 {
@@ -805,13 +807,31 @@ impl Desktop for Win32 {
         // SAFETY: the foreground, owner and visibility can change since
         // enumeration. Never restore a minimised app or raise a replacement.
         unsafe {
-            let target = previous
+            let app = previous
                 .filter(|&(id, pid)| self.owner(id).ok() == Some(pid))
+                .filter(|&(id, _)| pressable(hwnd(id)) && !IsIconic(hwnd(id)).as_bool());
+            let target = app
                 .map(|(id, _)| hwnd(id))
-                .filter(|&w| IsWindowVisible(w).as_bool() && !IsIconic(w).as_bool())
                 .unwrap_or_else(|| GetShellWindow());
             if !target.is_invalid() && self.foreground() == Some(game) {
-                let restored = SetForegroundWindow(target).as_bool();
+                let mut restored = SetForegroundWindow(target).as_bool();
+                // A background worker may lack foreground rights. Use the
+                // same quiet raise as the foreground fallback, once, only
+                // while this parked game still owns the keyboard.
+                if !restored
+                    && let Some((id, pid)) = app
+                    && self.refused_focus != Some((game.0, id))
+                    && !IsHungAppWindow(target).as_bool()
+                    && self.owner(id).ok() == Some(pid)
+                    && !IsIconic(target).as_bool()
+                    && self.foreground() == Some(game)
+                {
+                    restored = self.to_front(id);
+                    self.refused_focus = Some((game.0, id));
+                }
+                if restored {
+                    self.refused_focus = None;
+                }
                 tracing::debug!(
                     window = game.0,
                     restored,

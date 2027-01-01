@@ -78,7 +78,7 @@ pub fn client_bitrate_set(s: &Session, requested: u32, applied: u32) {
 
 /// Show why a launch was refused for its codec, or drop that refusal once a
 /// later attempt on the same launch asks for something the host has.
-pub(crate) fn note_codec_refusal(
+pub fn note_codec_refusal(
     warnings: &butterpollo_session::session::Warnings,
     refusal: Option<String>,
 ) {
@@ -91,7 +91,7 @@ pub(crate) fn note_codec_refusal(
 /// console card and the log say so, and the stream still starts. The floor is the same function
 /// link-rate adaptation stops at, so the two agree, and a client asking exactly the floor is not
 /// below it just because the picture gives up a few Mbps to sound and control.
-pub(crate) fn note_pyrowave_minimum(
+pub fn note_pyrowave_minimum(
     warnings: &butterpollo_session::session::Warnings,
     stream: &Negotiated,
 ) {

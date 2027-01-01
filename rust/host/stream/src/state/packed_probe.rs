@@ -379,7 +379,7 @@ impl Host {
 
 /// The packed 4:4:4 modes the settings let clients be offered: none for a codec
 /// or 10-bit mode turned off.
-pub(crate) fn packed_modes_allowed(config: &Config) -> u8 {
+pub fn packed_modes_allowed(config: &Config) -> u8 {
     PACKED_MODES
         .into_iter()
         .filter(|&(codec, _)| {

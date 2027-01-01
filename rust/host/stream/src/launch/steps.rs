@@ -683,9 +683,7 @@ pub fn validate_background_launch(h: &Shared, launch: &Launch) -> Result<bool> {
 /// - `0` (legacy Moonlight GFE >60 FPS SOPS workaround) defaults to 60 Hz;
 /// - decimal strings with >3 fractional digits (e.g. `59.940000`) are rounded to 3 decimals;
 /// - integer values follow [`Rate::from_client`] (Hz below 1000, millihertz at/above 1000).
-pub(crate) fn parse_launch_mode_rate(
-    raw: &str,
-) -> Result<butterpollo_media_policy::framegen::Rate> {
+pub fn parse_launch_mode_rate(raw: &str) -> Result<butterpollo_media_policy::framegen::Rate> {
     use butterpollo_media_policy::framegen::Rate;
     let trimmed = raw.trim();
     if trimmed == "0" {
@@ -1103,7 +1101,7 @@ pub(crate) fn prepare_launch_app(
     }
     Ok(None)
 }
-pub(crate) fn retain_launch_app(
+pub fn retain_launch_app(
     h: &Shared,
     launch: &Launch,
     prepared_app: Option<crate::process::RunningApp>,
@@ -1183,10 +1181,7 @@ fn retain_display(
 }
 /// The setup fallback a successful launch reports to the client, if any; a control tile's
 /// launch (Resume, Running Game) reports none.
-pub(crate) fn launch_warning(
-    launch: &Launch,
-    control: Option<Control>,
-) -> Option<(String, String)> {
+pub fn launch_warning(launch: &Launch, control: Option<Control>) -> Option<(String, String)> {
     if control.is_some() {
         return None;
     }

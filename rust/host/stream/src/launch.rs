@@ -68,8 +68,8 @@ pub struct LaunchRequest {
     pub rate_change: butterpollo_media_policy::extensions::LaunchSwitch,
 }
 pub mod bitrate;
-pub(crate) mod negotiate;
-pub(crate) mod steps;
+pub mod negotiate;
+pub mod steps;
 use std::ops::ControlFlow;
 use steps::*;
 pub use steps::{
@@ -512,7 +512,7 @@ pub fn start_stream<P: DeviceProtocol>(
 /// standard codecs took 0.6–1.3 s to publish on test PCs; five seconds also
 /// cover a driver still starting with Windows. A probe stuck longer keeps
 /// each request for no more than that, where 2.2.1 waited ten seconds.
-pub(crate) const STARTUP_CODEC_WAIT: Duration = Duration::from_secs(5);
+pub const STARTUP_CODEC_WAIT: Duration = Duration::from_secs(5);
 /// A refusal the transport should report as such, distinct from a preparation error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaunchRefusal {
@@ -546,7 +546,7 @@ impl std::fmt::Display for LaunchRefusal {
     }
 }
 impl std::error::Error for LaunchRefusal {}
-pub(crate) fn remote_game(h: &Shared) -> Option<butterpollo_session::remote::Game> {
+pub fn remote_game(h: &Shared) -> Option<butterpollo_session::remote::Game> {
     let (id, name, owner, generation, desktop) =
         h.current_app.lock().unwrap().as_ref().map(|app| {
             (
@@ -584,7 +584,7 @@ pub(crate) fn remote_game(h: &Shared) -> Option<butterpollo_session::remote::Gam
 }
 /// Whether `requested` names the running game, also by an id its app had before: a device can have
 /// an older app list, and joining a game asks its owner whatever the device calls it.
-pub(crate) fn names_game(
+pub fn names_game(
     h: &Shared,
     requested: u32,
     game: Option<&butterpollo_session::remote::Game>,
@@ -1564,7 +1564,7 @@ fn client_launch_refusal(entry: Option<(bool, bool)>) -> Option<LaunchRefusal> {
 /// A failed app lookup keeps its own typed status. An unknown app is refused by its producers
 /// as `LaunchRefusal::ApplicationNotFound`; statuses are never guessed from message
 /// text, so a failure that merely says the same words keeps the status it arrived with.
-pub(crate) fn launch_app_error(error: anyhow::Error) -> anyhow::Error {
+pub fn launch_app_error(error: anyhow::Error) -> anyhow::Error {
     error
 }
 

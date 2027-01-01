@@ -116,7 +116,7 @@ pub struct RunningApp {
     /// The devices that streamed it, its owner among them, each by its first screen's id: the ones
     /// with a stream of it to come back to. Continue here empties it, as the game is one device's
     /// from then on. A guest's place is kept apart ([`crate::multiclient`]).
-    pub(crate) streamed_by: std::collections::BTreeSet<String>,
+    pub streamed_by: std::collections::BTreeSet<String>,
     /// The identity of the virtual display the game is on, as streams lease it:
     /// not the owner's as such, since a press moves the owner while the game
     /// stays. None on a physical display, or before a stream showed it (a game

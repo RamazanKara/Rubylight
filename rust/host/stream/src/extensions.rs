@@ -337,7 +337,7 @@ fn session_ciphers(config: &Config) -> u8 {
 const ENCODER_WRITES_HLG: bool = true;
 
 /// The PC's probe, narrowed by the device and, during a launch, the game.
-pub(crate) fn offered_codecs(h: &Shared, config: &Config) -> u32 {
+pub fn offered_codecs(h: &Shared, config: &Config) -> u32 {
     butterpollo_media_policy::codec_support::allowed(
         h.codecs.load(std::sync::atomic::Ordering::Acquire),
         config,
@@ -345,7 +345,7 @@ pub(crate) fn offered_codecs(h: &Shared, config: &Config) -> u32 {
 }
 
 /// Any of `codecs` is a 10-bit one.
-pub(crate) fn supports_hdr(codecs: u32) -> bool {
+pub fn supports_hdr(codecs: u32) -> bool {
     codecs & (0x200 | 0x20000 | 0x2000000 | 0x4000000) != 0
 }
 
@@ -521,7 +521,7 @@ fn virtual_display_active(
 }
 
 /// Before an app or a launch override is known, what this PC would give this device.
-pub(crate) fn default_virtual_display(
+pub fn default_virtual_display(
     config: &Config,
     windows_11: bool,
     client: Option<&butterpollo_session::state::Client>,

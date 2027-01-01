@@ -273,7 +273,7 @@ pub fn idle_or_busy(h: &Shared) -> Result<MutexGuard<'_, ()>, Busy> {
     }
 }
 /// A co-op game can stay open for reconnect after the last stream ends.
-pub(crate) fn open_coop(h: &Shared) -> Option<u32> {
+pub fn open_coop(h: &Shared) -> Option<u32> {
     h.nucleus
         .sessions()
         .into_iter()

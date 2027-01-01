@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes go into the latest [release](https://github.com/RamazanKara/Rubylight/releases/latest) for Windows, Linux and Mac, and into the daily betas before it. Older releases don't get them, so please update before reporting.
+Security fixes go into the latest [release](https://github.com/RamazanKara/Rubylight/releases/latest) for Windows, Linux and Mac, and into the beta releases before it. Older releases don't get them, so please update before reporting.
 
 ## Reporting a vulnerability
 

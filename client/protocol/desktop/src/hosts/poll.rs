@@ -1246,7 +1246,7 @@ impl Hosts {
                 })
             };
             let through_the_path = |reply: &InternetPlay, tried| {
-                poll_through_the_path(&identity, &record, reply, tried, &internet_polls)
+                poll_through_the_path(&identity, &record, reply, tried, &internet_polls, lane)
             };
             let mut path_silent = false;
             if let Some(reply) = &reply {
@@ -1295,7 +1295,7 @@ impl Hosts {
                 match poll_addresses_staggered(addresses, POLL_STAGGER_DELAY, move |address| {
                     let result =
                         client_for(&probe_identity, &probe_record, address).and_then(|c| {
-                            let checked = c.server_info_polled(likely_online);
+                            let checked = lane.server_info(&c, likely_online);
                             if probe_announced.iter().any(|a| a == address)
                                 && let Some(info) = stranger_at(&c, &checked, &probe_record)
                             {
@@ -1442,6 +1442,19 @@ impl Hosts {
     }
 }
 
+impl Lane {
+    fn server_info(
+        self,
+        client: &nightjar_core::http::HostClient,
+        likely_online: bool,
+    ) -> Result<(ServerInfo, InfoPath), nightjar_core::http::Error> {
+        match self {
+            Self::Asked => client.server_info_refreshed(likely_online),
+            Self::Background => client.server_info_polled(likely_online),
+        }
+    }
+}
+
 /// Why the punched path gave no answer.
 struct PathSilent {
     another_pc: bool,
@@ -1456,6 +1469,7 @@ fn poll_through_the_path(
     reply: &InternetPlay,
     tried: internet::Tried,
     polls: &PollCancel,
+    lane: Lane,
 ) -> Result<(String, (ServerInfo, InfoPath)), PathSilent> {
     let at = internet::punch_for_poll(&record.unique_id, reply, tried, Some(polls));
     let (http, https) = at.map_err(|words| PathSilent {
@@ -1464,7 +1478,7 @@ fn poll_through_the_path(
     })?;
     let address = http.ip().to_string();
     super::client_at_ports(identity, record, &address, http.port(), https)
-        .and_then(|c| c.server_info_polled(true).map_err(|e| poll_error(&e)))
+        .and_then(|c| lane.server_info(&c, true).map_err(|e| poll_error(&e)))
         .map(|answer| (address, answer))
         .map_err(|e| PathSilent {
             another_pc: e == ANOTHER_PC_ANSWERS,

@@ -32,10 +32,9 @@ async fn first_answer() {
                     h.show();
                     // Include the entire handshake. A call before the page is ready would
                     // measure the immediate HTTPS fallback instead.
-                    while host_page::road() != Some("Native") {
-                        assert!(start.elapsed() < Duration::from_secs(3));
-                        std::thread::sleep(Duration::from_micros(100));
-                    }
+                    assert!(host_page::wait_ready(
+                        Duration::from_secs(3).saturating_sub(start.elapsed())
+                    ));
                 }
                 for times in &mut measurements[native] {
                     let answer = h.pc.native_capabilities_with_files().unwrap();

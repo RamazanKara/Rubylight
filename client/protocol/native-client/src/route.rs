@@ -155,6 +155,20 @@ fn limits(method: &str, target: &str, bytes: usize) -> Option<usize> {
 }
 
 impl Pages {
+    /// Let the loopback benchmark time the handshake without polling the page.
+    #[cfg(feature = "test-support")]
+    pub fn wait_ready(&self, budget: Duration) -> bool {
+        let link = self.page.lock().unwrap().as_ref().map(|p| p.link.clone());
+        let Some(link) = link else { return false };
+        let (phase, _) = link
+            .changed
+            .wait_timeout_while(link.phase.lock().unwrap(), budget, |phase| {
+                matches!(phase, Phase::Connecting)
+            })
+            .unwrap();
+        matches!(&*phase, Phase::Ready(live) if !live.push.stale())
+    }
+
     pub fn road(&self) -> Option<&'static str> {
         let pages = self.page.lock().unwrap();
         let page = pages.as_ref()?;

@@ -544,7 +544,10 @@ fn expected(feature: Feature) -> Availability {
         // Always listed; the device has every permission, View and Launch among them.
         Feature::ContinueHere | Feature::SpeakersOnly => Supported,
         // Gaming permissions do not establish a live, separately granted Work controller.
-        Feature::WorkstationControl | Feature::WorkstationWorkspaces => Unsupported(None),
+        // Nor do they give the whole desktop: the owner allows that per device, at the PC.
+        Feature::WorkstationControl
+        | Feature::WorkstationWorkspaces
+        | Feature::WorkstationDesktopInput => Unsupported(None),
         // Restart/shutdown and pairing approval are offered, but this client has no grant.
         Feature::PcRestart | Feature::PcShutdown => {
             Unsupported(Some(Reason::RestartShutdownPermission))

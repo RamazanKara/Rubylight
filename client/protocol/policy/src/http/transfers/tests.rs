@@ -33,6 +33,20 @@ fn every_refusal_has_its_problem() {
         Problem::of(&FileError::Host(Error::Io(io()))),
         Some(Problem::Network)
     );
+    assert_eq!(
+        Problem::of(&FileError::Host(Error::Io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "revoked",
+        )))),
+        Some(Problem::NoPermission)
+    );
+    assert_eq!(
+        Problem::of(&FileError::Host(Error::Io(std::io::Error::new(
+            std::io::ErrorKind::WouldBlock,
+            "limit",
+        )))),
+        Some(Problem::Busy)
+    );
     assert_eq!(Problem::of(&FileError::Host(Error::Cancelled)), None);
     for other in [
         Error::CertificateMismatch,

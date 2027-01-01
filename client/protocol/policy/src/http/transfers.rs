@@ -99,7 +99,11 @@ impl Problem {
             },
             FileError::Local(_) => Problem::Local,
             FileError::Host(Error::Cancelled) => return None,
-            FileError::Host(Error::Io(_)) => Problem::Network,
+            FileError::Host(Error::Io(e)) => match e.kind() {
+                std::io::ErrorKind::PermissionDenied => Problem::NoPermission,
+                std::io::ErrorKind::WouldBlock => Problem::Busy,
+                _ => Problem::Network,
+            },
             FileError::Host(_) => Problem::Host,
         })
     }

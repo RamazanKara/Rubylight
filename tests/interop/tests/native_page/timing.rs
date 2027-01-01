@@ -102,5 +102,6 @@ async fn quiet_page_packets() {
     let count = h.line.host_packets() - before;
     println!("quiet page: {count} host UDP packets in 6 seconds");
     assert_eq!(host_page::road(), Some("Native"));
+    // Three heartbeats fit in six seconds. A late Windows client ACK can trigger two extra QUIC probes.
     assert!((2..=3).contains(&count));
 }

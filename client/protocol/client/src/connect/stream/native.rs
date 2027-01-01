@@ -21,14 +21,38 @@ use std::{
 };
 
 const TICKET: &str = "nightjar:play";
-const SCREENS: &str = "Moonlight (second screen)";
-const USB: &str = "Moonlight (USB devices)";
-const GUEST: &str = "Moonlight (shared session)";
-const ROLE: &str = "Moonlight (special session)";
-const DISPLAY: &str = "Moonlight (display settings)";
-const RESUME: &str = "Moonlight (no game identity for Continue here)";
+#[derive(Debug, PartialEq, Eq)]
+struct Unsupported {
+    road: &'static str,
+    reason: &'static str,
+}
 
-fn needs_classic(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<&'static str> {
+const SCREENS: Unsupported = Unsupported {
+    road: "Moonlight (second screen)",
+    reason: "A second screen needs Moonlight.",
+};
+const USB: Unsupported = Unsupported {
+    road: "Moonlight (USB devices)",
+    reason: "Sharing USB devices needs Moonlight.",
+};
+const GUEST: Unsupported = Unsupported {
+    road: "Moonlight (shared session)",
+    reason: "Joining as a guest needs Moonlight.",
+};
+const ROLE: Unsupported = Unsupported {
+    road: "Moonlight (special session)",
+    reason: "This session type needs Moonlight.",
+};
+const DISPLAY: Unsupported = Unsupported {
+    road: "Moonlight (display settings)",
+    reason: "Extending or scaling the display needs Moonlight.",
+};
+const RESUME: Unsupported = Unsupported {
+    road: "Moonlight (no game identity for Continue here)",
+    reason: "The PC did not identify which game to continue on the native connection.",
+};
+
+fn needs_classic(req: &LaunchRequest, caps: &HostCapabilities, o: Offer) -> Option<Unsupported> {
     if req.role != AppRole::Stream
         || req.small_stream_input_only
         || req.mic_only
@@ -234,19 +258,13 @@ fn fallback(
     reason: &'static str,
     key: &[u8; 16],
 ) -> Result<Option<Launched>, Error> {
-    let mut launch = classic()?;
-    if let Some(ok) = &mut launch {
+    let launch = classic()?;
+    if launch.is_some() {
         let mut reasons = REASONS.lock().unwrap();
         if reasons.len() == 4 {
             reasons.pop_front();
         }
         reasons.push_back((id(key), reason));
-        if reason != TIMEOUT {
-            ok.warning.get_or_insert_with(|| LaunchWarning {
-                code: "moonlight".into(),
-                message: Some(reason.into()),
-            });
-        }
     }
     Ok(launch)
 }
@@ -277,11 +295,13 @@ pub(super) fn launch(
         }
         return classic();
     }
-    if let Some(reason) = needs_classic(req, caps, o) {
-        return fallback(classic, reason, &req.ri_key);
-    }
-    if pc.page_peer().is_some_and(|p| p.second) {
-        return fallback(classic, SCREENS, &req.ri_key);
+    if let Some(feature) = needs_classic(req, caps, o)
+        .or_else(|| pc.page_peer().is_some_and(|p| p.second).then_some(SCREENS))
+    {
+        if o.mode == Mode::Native {
+            return Err(Error::InvalidArgument(feature.reason.into()));
+        }
+        return fallback(classic, feature.road, &req.ri_key);
     }
     let launch = build(req, caps, o).ok_or_else(|| failed(Failure::Invalid))?;
     complete(o.mode, Play::start(pc, launch), &req.ri_key, classic)

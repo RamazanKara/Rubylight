@@ -37,7 +37,7 @@ fn fallback_is_pre_dispatch_automatic_only_and_keeps_a_notice() {
     assert_eq!(road, TIMEOUT);
     assert!(fallback_notice(Some(road)).is_some());
     assert!(fallback_notice(Some(classic_road(&key))).is_none());
-    assert!(fallback_notice(Some(USB)).is_none());
+    assert_eq!(fallback_notice(Some(USB.road)), Some(USB.road));
     assert!(fallback_notice(None).is_none());
     assert!(complete(Mode::Native, Err(Failure::Offline), &[0; 16], never).is_err());
     let unknown = complete(Mode::Automatic, Err(Failure::Unknown), &[0; 16], never).unwrap_err();
@@ -68,12 +68,8 @@ fn fallback_is_pre_dispatch_automatic_only_and_keeps_a_notice() {
 
 #[test]
 fn a_missing_offer_or_a_second_screen_cannot_start_native() {
-    let caps =
-        HostCapabilities::from_server_info_xml("<root><PairStatus>1</PairStatus></root>").unwrap();
-    let mut listing:NativeCapabilities=serde_json::from_str(
-        r#"{"api_version":1,"host":{"name":"RL","version":"9","unique_id":"rl"},"features":[],"permissions":{"list":true,"view":true,"launch":true,"host_control":false}}"#
-    ).unwrap();
-    let pc = HostClient::new_unauthenticated("127.0.0.1", 1234, "test").unwrap();
+    let (caps, mut listing, pc) = paired_listing();
+    listing.capabilities.features.clear();
     let req = LaunchRequest::default();
     let launch =
         |mode, listing: &NativeCapabilities, classic: fn() -> Result<Option<Launched>, Error>| {
@@ -125,10 +121,13 @@ fn a_missing_offer_or_a_second_screen_cannot_start_native() {
             RESUME,
         ),
     ] {
-        let result = super::launch(&pc, &req, &caps, Some(&listing), offer, classic)
+        super::launch(&pc, &req, &caps, Some(&listing), offer, classic)
             .unwrap()
             .unwrap();
-        assert_eq!(result.warning.unwrap().message.as_deref(), Some(reason));
+        assert_eq!(
+            fallback_notice(Some(classic_road(&req.ri_key))),
+            Some(reason.road)
+        );
     }
     let req = LaunchRequest {
         other_screen: Some((720, 480)),
@@ -214,4 +213,88 @@ fn existing_desktop_reuses_its_app_id_and_dpi_is_windows_scale() {
             ..
         }
     ));
+}
+
+fn paired_listing() -> (HostCapabilities, NativeCapabilities, HostClient) {
+    let caps =
+        HostCapabilities::from_server_info_xml("<root><PairStatus>1</PairStatus></root>").unwrap();
+    let mut listing:NativeCapabilities=serde_json::from_str(r#"{"api_version":1,"host":{"name":"RL","version":"9","unique_id":"rl"},"features":[],"permissions":{"list":true,"view":true,"launch":true,"host_control":false}}"#).unwrap();
+    listing
+        .capabilities
+        .features
+        .push(rubylight_native_api::feature::NATIVE_CONNECTION.into());
+    (
+        caps,
+        listing,
+        HostClient::new_unauthenticated("127.0.0.1", 1234, "test").unwrap(),
+    )
+}
+
+#[test]
+fn explicit_native_never_sends_special_launches_to_moonlight() {
+    let (caps, listing, pc) = paired_listing();
+    let req = LaunchRequest::default();
+    for (request, offer, feature) in [
+        (
+            req.clone(),
+            Offer {
+                usb: true,
+                ..Default::default()
+            },
+            USB,
+        ),
+        (
+            req.clone(),
+            Offer {
+                guest: true,
+                ..Default::default()
+            },
+            GUEST,
+        ),
+        (
+            req.clone(),
+            Offer {
+                resume: true,
+                ..Default::default()
+            },
+            RESUME,
+        ),
+        (
+            LaunchRequest {
+                other_screen: Some((720, 480)),
+                ..req.clone()
+            },
+            Offer::default(),
+            SCREENS,
+        ),
+        (
+            LaunchRequest {
+                host_display: HostDisplay::ExtendedIsolated,
+                ..req.clone()
+            },
+            Offer::default(),
+            DISPLAY,
+        ),
+        (
+            LaunchRequest {
+                speakers_only: true,
+                ..req
+            },
+            Offer::default(),
+            ROLE,
+        ),
+    ] {
+        let result = super::launch(
+            &pc,
+            &request,
+            &caps,
+            Some(&listing),
+            Offer {
+                mode: Mode::Native,
+                ..offer
+            },
+            never,
+        );
+        assert!(matches!(result,Err(Error::InvalidArgument(why)) if why==feature.reason));
+    }
 }

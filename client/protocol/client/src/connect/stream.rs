@@ -12,11 +12,19 @@ pub(crate) use native::{classic_road, take, unavailable};
 
 const TIMEOUT: &str = "Moonlight (no answer on the native connection)";
 
-/// Show a timeout once on the stream that actually started. Keep the PC's
+/// Explain a fallback once on the stream that actually started. Keep the PC's
 /// own launch warning independent of this local choice of transport.
-pub fn fallback_notice(road: Option<&str>) -> Option<&'static str> {
-    (crate::host_page::ENABLED && road == Some(TIMEOUT))
-        .then_some("The PC did not answer on the native connection. This stream uses Moonlight.")
+pub fn fallback_notice(road: Option<&str>) -> Option<&str> {
+    if !crate::host_page::ENABLED {
+        return None;
+    }
+    match road? {
+        TIMEOUT => {
+            Some("The PC did not answer on the native connection. This stream uses Moonlight.")
+        }
+        reason if reason.starts_with("Moonlight (") => Some(reason),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, serde::Deserialize)]

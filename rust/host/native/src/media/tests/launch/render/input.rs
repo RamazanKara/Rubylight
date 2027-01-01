@@ -193,6 +193,15 @@ async fn while_held(stop: Stop) {
             .find_map(|l| l.upgrade())
             .unwrap();
         link.output.with_picture_turn(|| {
+            // A concurrent route lookup must not discard the incoming key.
+            let _reader = listener
+                .service
+                .hub
+                .as_ref()
+                .unwrap()
+                .routes
+                .read()
+                .unwrap();
             // The feedback burst must be waiting for this turn by the
             // time the player presses a key on a different socket.
             poll();

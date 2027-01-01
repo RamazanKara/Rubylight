@@ -86,7 +86,7 @@ impl Counters {
             q.pop_front();
             self.refused.fetch_add(1, Ordering::Relaxed);
         }
-        let mut packet = Packet {
+        q.push_back(Packet {
             track,
             epoch,
             position,
@@ -94,9 +94,8 @@ impl Counters {
             at: Instant::now(),
             size: opus.len(),
             data: [0; rubylight_wire::mic::MAX_PACKET_BYTES],
-        };
-        packet.data[..opus.len()].copy_from_slice(opus);
-        q.push_back(packet);
+        });
+        q.back_mut().unwrap().data[..opus.len()].copy_from_slice(opus);
         q.len() == 1
     }
 }

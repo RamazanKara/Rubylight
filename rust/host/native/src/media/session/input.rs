@@ -115,16 +115,15 @@ impl Link {
         if packets.len() >= LIMIT {
             return;
         }
-        let mut packet = Packet {
-            // MAX_AGE includes time in the endpoint's datagram queue.
+        // Fill the inbox slot directly from Quinn's decrypted slice.
+        packets.push_back(Packet {
             at,
             epoch,
             number: part.number,
             len: part.body.len(),
             bytes: [0; dg::FIRST_DATAGRAM],
-        };
-        packet.bytes[..packet.len].copy_from_slice(part.body);
-        packets.push_back(packet);
+        });
+        packets.back_mut().unwrap().bytes[..part.body.len()].copy_from_slice(part.body);
         if packets.len() == 1 {
             drop(packets);
             self.wake_input();

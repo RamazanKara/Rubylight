@@ -769,6 +769,7 @@ pub fn request(endpoint: &Endpoint, op: &str, argument: &str) -> String {
         Ok(client) if op == crate::wake_relay::KEYS_OP => ok(client.wake_relay()),
         // Show PC screen on the launch curtain (`LaunchCurtainController`).
         Ok(client) if op == "session.curtain.dismiss" => ok(client.dismiss_launch_curtain()),
+        Ok(client) if op == "timing.connect" => timing::connect(client.client()),
         Ok(client) => quick_suspend::execute(client.client(), op)
             .or_else(|| stream_doctor::execute(client.client(), op, argument))
             .or_else(|| party_audio::execute(client.client(), op, argument))
@@ -875,6 +876,7 @@ mod party_audio;
 mod privacy_curtain;
 mod quick_suspend;
 mod stream_doctor;
+mod timing;
 mod workstation_agent;
 
 #[cfg(test)]

@@ -276,6 +276,7 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
             // Other changes apply from the device's next stream; disabling
             // it or removing permissions ends what it is doing now.
             if revoked {
+                h.timing_reports.revoke(Some(text("uuid")));
                 butterpollo_stream::device_access::end_device(h, text("uuid"));
             }
             // Turning a device off ends its claim on the host's guests, parked controllers,

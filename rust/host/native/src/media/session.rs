@@ -390,6 +390,14 @@ impl Book {
         *active.input_route.lock().unwrap() = input::Route::new(link, &answer);
         state.answer = answer.clone();
         state.link = Arc::downgrade(link);
+        session
+            .timing_report
+            .attachment
+            .store(u64::from(answer.attachment.id), Ordering::Release);
+        session
+            .timing_report
+            .disconnected
+            .store(false, Ordering::Release);
         state.lost = None;
         state.paused = false;
         state.ready = false;
@@ -482,6 +490,9 @@ impl Link {
         if !self.viewer() {
             active.stop(&mut state);
             return;
+        }
+        if let Some(session) = active.session() {
+            session.timing_report.disconnect();
         }
         state.lost = Some(self.window.last_received());
         state.link = Weak::new();

@@ -1,0 +1,23 @@
+name: Stream timing report
+description: The stream stutters or feels slow.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue and its attachments will be public. A timing report is enough.
+        Leave out names, addresses, memory dumps and private logs.
+  - type: textarea
+    id: symptoms
+    attributes:
+      label: What happened while you were recording?
+      description: Describe the delay or stutter and roughly when it happened.
+    validations:
+      required: true
+  - type: textarea
+    id: timings
+    attributes:
+      label: Attach stream-timing.zip
+      description: In Rubylight, open Help and choose Download report. Drop the ZIP here.
+    validations:
+      required: true

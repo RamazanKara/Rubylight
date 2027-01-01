@@ -652,7 +652,7 @@ def format_table(report):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    parser.add_argument('client', type=pathlib.Path, help='a Nightjar latency CSV or a frames.csv')
+    parser.add_argument('client', type=pathlib.Path, help='stream-timing.zip, a Nightjar latency CSV or a frames.csv')
     parser.add_argument('--host-record', type=pathlib.Path, help='host-<stream_id>.csv or a directory with one matching stream')
     parser.add_argument('--join', choices=JOINS, help='force a join mode instead of choosing one')
     parser.add_argument('--json', type=pathlib.Path, metavar='PATH', help='also write the report as JSON')
@@ -664,6 +664,15 @@ def main(argv=None):
                         help='fail when clock_offset_us differs from the shared QPC offset by more than rtt/2 on over 1%% of rows')
     args = parser.parse_args(argv)
     try:
+        if args.client.suffix.lower() == '.zip':
+            import timing_zip
+            if args.host_record or args.join or args.check_bound or args.skip_first or args.gaps_ms is not None:
+                raise ValueError('CSV join and filtering options do not apply to a timing ZIP')
+            report = timing_zip.read(args.client, summarize)
+            timing_zip.display(report)
+            if args.json:
+                args.json.write_text(json.dumps(report, indent=2) + '\n')
+            return 0
         report, client, record = build_report(args.client, args.host_record, args.join, args.skip_first)
         if args.gaps_ms is not None:
             if record and record['duplicates']:

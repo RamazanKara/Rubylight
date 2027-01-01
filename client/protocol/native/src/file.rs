@@ -29,7 +29,8 @@ pub fn supported(verb: &str, target: &str) -> bool {
     };
     let components: Vec<_> = path.split('/').collect();
     match (verb, components.as_slice()) {
-        ("GET", ["appasset"] | ["api", "native", "v1", "files", "content"])
+        ("POST", ["api", "native", "v1", "stream", "timing", "transfer"])
+        | ("GET", ["appasset"] | ["api", "native", "v1", "files", "content"])
         | ("POST", ["api", "native", "v1", "files"] | ["api", "v1", "clipboard", "blob"])
         | ("GET" | "POST", ["actions", "clipboard"]) => true,
         ("GET" | "PUT", ["api", "native", "v1", "folders", key, "content"])
@@ -142,7 +143,12 @@ impl File {
             .ok_or_else(invalid)?;
         let json = self.inner.bytes(head.json as usize).await?;
         let route = RouteRequest::decode_file(&json).map_err(|_| invalid())?;
-        if !supported(&route.verb, &route.target) || (route.verb == "GET" && route.bytes != 0) {
+        if !supported(&route.verb, &route.target)
+            || (route.verb == "GET" && route.bytes != 0)
+            || (route.target.trim_start_matches('/').split('?').next()
+                == Some("api/native/v1/stream/timing/transfer")
+                && route.bytes > 16384)
+        {
             self.reset(close::NOT_ALLOWED);
             return Err(invalid());
         }

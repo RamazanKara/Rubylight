@@ -58,6 +58,14 @@ Everything else stays between your PC and devices on your network or your own VP
 
 The installer makes no internet connections. The [graphics card check](troubleshooting.md#logs-and-a-useful-report) runs only when you start it and shows its report in the console, which sends it nowhere. Support bundles and crash dumps are files on your PC; you decide whether to share them. A support bundle's logs and diagnostics have addresses, names and secrets replaced by marks, and it holds a crash memory dump only when you ask for one.
 
+## Stream timing reports
+
+A timing report starts only when you choose **Start timing report** during a stream. Starting in Nightjar includes the device’s timings and sends them to your paired PC after recording stops. If you start in Help on the PC, Nightjar asks before including its timings. Choose **PC only** or ignore the question to keep them off the PC. Your choice lasts for that stream.
+
+The report keeps the last two minutes of picture timings and performance counters. It can include network loss, sound buffer and input delay statistics, device software and hardware categories, and clock estimates. It excludes video, sound, keystrokes, names, addresses, identifiers and logs. Timing patterns can still distinguish one session from another.
+
+Stopping the report leaves the game running. It also stops after 30 minutes or when the stream ends. The PC holds the report in memory for up to 30 minutes after it stops. **Discard** or restarting the host clears the temporary report. Downloads and copies you share remain wherever you saved or sent them. Nothing is posted automatically. Review the file before attaching it to a public issue.
+
 ## Code signing
 
 Windows releases are signed with the maintainer's Certum code signing certificate through Certum's SimplySign service, by GitHub Actions; SimplySign receives only the hashes of the release's files, never anything from your PC. See the [code signing policy](code-signing-policy.md).

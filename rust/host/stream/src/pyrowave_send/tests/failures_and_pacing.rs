@@ -56,6 +56,8 @@ fn a_failed_block_abandons_a_frame_handed_over_block_by_block() {
             age: 0,
             wire_frame: 1,
             wire_bytes: 0,
+            payload_bytes: 0,
+            kind: 1,
             interval: Duration::ZERO,
             kbps: 0,
             claim: None,

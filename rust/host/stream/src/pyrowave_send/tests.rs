@@ -99,6 +99,7 @@ fn a_pyrowave_picture_yields_host_timing_stages_and_a_record_row() {
     assert_eq!(session.host_timings.on_request(&asked), Some(true));
     let (sink, rows) = butterpollo_media_policy::timing_record::channel(8);
     *session.timing_record.write().unwrap() = Some(Arc::new(sink));
+    session.timing_report.begin(7);
     let client = UdpSocket::bind("127.0.0.1:0").unwrap();
     let socket = Arc::new(ReplySocket::bind("127.0.0.1:0").unwrap());
     // The media clock started 500 ms ago; the picture was presented 6 ms ago.
@@ -176,6 +177,9 @@ fn a_pyrowave_picture_yields_host_timing_stages_and_a_record_row() {
     // The stage samples exist too, and the record has its row.
     let performance = &session.info()["performance"];
     assert_eq!(performance["stages"]["frames"], 1);
+    let sample = session.timing_report.drain(7).next().unwrap();
+    assert!(sample.stamps.is_some());
+    assert_eq!((sample.bytes, sample.kind), (3000, 1));
     let row = rows.try_recv().unwrap();
     assert_eq!(row.wire_frame, 1);
     assert!(row.rtp_us.abs_diff(494_000) <= 12, "{}", row.rtp_us);

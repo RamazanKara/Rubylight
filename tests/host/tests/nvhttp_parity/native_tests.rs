@@ -82,6 +82,8 @@ mod radeon;
 mod reply;
 #[path = "native_tests/route.rs"]
 mod route;
+#[path = "native_tests/timing_report.rs"]
+mod timing_report;
 #[path = "native_tests/usb.rs"]
 mod usb;
 #[path = "native_tests/usb_setup.rs"]

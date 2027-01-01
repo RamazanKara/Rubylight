@@ -101,6 +101,7 @@ public class HostCapabilitiesContractTest {
             case STREAM_DVR: return "stream_dvr";
             case AWAY_WAKE_RELAY: return "away_wake_relay";
             case STREAM_DOCTOR_V2: return "stream_doctor_v2";
+            case TIMING_REPORT: return "timing_report";
             case LAUNCH_CURTAIN: return "launch_curtain";
             case HEADPHONE_SURROUND: return "headphone_surround";
             case HUB_SYNC: return "hub_sync";

@@ -13,8 +13,9 @@
   let includeDump = $state(false);
 </script>
 
-<Panel id="support" title="Report a problem" description="Download the support bundle, open a report, say what happened and drop the file in. It holds Rubylight’s logs, setup’s log and diagnostics. Addresses, user and device names and game titles are replaced by marks such as [lan‑ip] or [app‑1].">
+<Panel id="support" title="Report a problem" collapsible description="For crashes and other problems, download the support bundle.">
   <div class="stack">
+    <p class="note">Download the support bundle, open a report, say what happened and drop the file in. It holds Rubylight’s logs, setup’s log and diagnostics. Addresses, user and device names and game titles are replaced by marks such as [lan‑ip] or [app‑1].</p>
     {#if !macHost}
     <Toggle
       label="Include the crash memory dump"

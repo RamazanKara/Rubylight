@@ -757,6 +757,7 @@ dependencies = [
  "butterpollo-crypto",
  "butterpollo-input-policy",
  "butterpollo-media-policy",
+ "concurrent-queue",
  "crc32fast",
  "hex",
  "png",
@@ -4155,6 +4156,7 @@ name = "rubylight-native-api"
 version = "1.1.0"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]

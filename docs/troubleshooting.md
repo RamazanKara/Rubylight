@@ -200,6 +200,13 @@ At 60 fps the floor and recommendation are **139/277 Mbps for 720p**, **187/399 
 
 Raise the bitrate in Moonlight on a fast wired network with headroom for packet overhead and recovery data. 4K60 at the recommended rate needs more than gigabit Ethernet. If the client or network cannot carry it, use HEVC or AV1. Compare the same scene after changing the rate; the warning does not diagnose packet loss or HDR rendering.
 
+## Send a timing report for a stutter
+
+1. While playing, open Nightjar’s **Diagnostics** or **Overlay & diagnostics** and choose **Start timing report**. On LG TVs open stream health. You can also start in Rubylight’s **Help** on the PC. If Nightjar asks, choose **Include** to record both ends.
+2. Keep playing until the stream stutters. Choose **Stop timing report** on either end. The stream keeps running. The report keeps the last two minutes and stops automatically after 30 minutes or when the stream ends.
+3. In **Help**, choose **Download report** within 30 minutes. If Nightjar cannot deliver its part, you can choose **Save PC only** after 15 seconds. A PC-only report can still show capture, encoding and sending delays.
+4. [Review what the report contains](privacy.md#stream-timing-reports). **Open a report** opens a blank public issue. Attach `stream-timing.zip` yourself and describe what you saw. For crashes, use the separate support bundle.
+
 ## Low latency is reported, but motion still stutters
 
 Compare the same moving scene at the same resolution, frame rate, codec and bitrate. A static desktop may legitimately send repeated or fewer frames. Begin with 1080p60 SDR, then change one variable.

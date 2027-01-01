@@ -919,6 +919,33 @@ impl Transport<'_> {
             );
         }
         drop(performance);
+
+        s.timing_report
+            .record(|| butterpollo_session::session::timing_report::Sample {
+                wire: frame.wire_frame,
+                epoch: 0,
+                path: s.roams(),
+                clock: start,
+                at: sent,
+                stamps,
+                first: first_sent,
+                rtp: Some(frame.timestamp),
+                bytes: frame.payload_bytes,
+                kind: if frame.idr {
+                    1
+                } else if frame.after_invalidation {
+                    3
+                } else {
+                    2
+                },
+                abandoned: unrecoverable,
+                shards: (frame.stream.is_none() && !frame.layout.is_empty()).then(|| {
+                    frame
+                        .layout
+                        .iter()
+                        .fold((0, 0), |(d, p), &(a, b)| (d + a, p + b))
+                }),
+            });
         if let Some(stamps) = &stamps {
             s.record_sent(frame.wire_frame, frame.timestamp, stamps, start);
         }

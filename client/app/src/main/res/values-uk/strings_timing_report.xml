@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="timing_title">Звіт про затримки трансляції</string>
+    <string name="timing_start">Почати запис затримок</string>
+    <string name="timing_stop">Зупинити запис затримок</string>
+    <string name="timing_recording">Запис затримок</string>
+    <string name="timing_ready">Звіт про затримки готовий</string>
+    <string name="timing_waiting">Очікування Nightjar</string>
+    <string name="timing_preparing">Підготовка звіту</string>
+    <string name="timing_failed">Не вдалося підготувати звіт.</string>
+    <string name="timing_both">ПК і Nightjar</string>
+    <string name="timing_pc">Лише ПК</string>
+    <string name="timing_solo">Зберегти лише дані ПК</string>
+    <string name="timing_privacy">Без відео, звуку, натискань клавіш та імен. Запис триває до зупинки, але не довше 30 хвилин. Зберігаються останні 2 хвилини.</string>
+    <string name="timing_missing">Бракує частини вимірів пристрою.</string>
+    <string name="timing_consent">Додати виміри Nightjar?</string>
+    <string name="timing_location">Зберігає дані про продуктивність на ПК.</string>
+    <string name="timing_play">Грайте до наступного ривка й зупиніть запис тут. Гра триватиме.</string>
+    <string name="timing_share">Поділитися звітом</string>
+    <string name="timing_save">Зберегти звіт</string>
+    <string name="timing_tv">Готово на ПК · Довідка → Завантажити звіт</string>
+    <string name="timing_discard">Видалити</string>
+    <string name="timing_retry">Повторити</string>
+    <string name="timing_include">Додати</string>
+    <string name="timing_device">Лише пристрій</string>
+    <string name="timing_upgrade">Оновіть Rubylight на ПК для запису затримок.</string>
+    <string name="timing_notice">Запис затримок · Зупиніть у діагностиці або довідці</string>
+    <string name="timing_phone">Виберіть, куди надіслати файл. Нічого не опубліковано.</string>
+    <string name="timing_saved">Збережено на ПК у розділі «Довідка». Цим файлом також можна поділитися з телефона.</string>
+    <string name="timing_kept">Зберігатиметься ще %1$d хв</string>
+    <string name="timing_removed">Буде видалено менш ніж за дві хвилини</string>
+    <string name="timing_gone">Звіту більше немає на ПК.</string>
+    <string name="timing_none">Немає вимірів із пристрою.</string>
+</resources>

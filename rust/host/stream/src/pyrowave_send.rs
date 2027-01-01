@@ -78,6 +78,8 @@ struct Prepared {
     latency: u64,
     age: u64,
     wire_frame: u32,
+    payload_bytes: usize,
+    kind: u8,
     /// Whole picture including parity, encryption and route overhead, even for early blocks.
     wire_bytes: usize,
     /// Time between encoder submissions, before either queue can replace a picture.
@@ -480,7 +482,9 @@ impl Sender {
                 let wire_len = frame.wire_len();
                 let packet_size = packetizer.packet_size;
                 let overhead = crate::video_send::peer_wire_overhead(crate::video_send::peer_is_ipv6(peer.ip()), peer);
+                let kind = if frame.idr { 1 } else if frame.after_invalidation { 3 } else { 2 };
                 let details = |packets, blocks, streamed| Prepared {
+                    payload_bytes: wire_len, kind,
                     blocks, peer, packet_size, claimed, processing, latency: micros(latency),
                     age: micros(claimed.saturating_duration_since(captured)), wire_frame, kbps,
                     wire_bytes: frame_wire_bytes(packets, packet_size, current.config.encryption & 2 != 0, overhead),

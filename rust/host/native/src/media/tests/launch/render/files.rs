@@ -309,3 +309,69 @@ async fn bulk_quiet_screen_still_delivers_and_yields_when_pictures_return() {
     assert!(resumed - returned < 256 << 10);
     run.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn timing_report_records_a_live_native_track_without_stopping_either_socket() {
+    use butterpollo_stream::timing_report::{Reply, call};
+    use rubylight_native_api::timing_report::{Action, MAJOR, Phase, Request};
+    let f = Fixture::new();
+    let running = start(&f, 0, Output::default()).await;
+    let host = &f.host;
+    let session = host
+        .sessions
+        .lock()
+        .unwrap()
+        .active
+        .values()
+        .next()
+        .unwrap()
+        .clone();
+    let attachment = session.timing_report.attachment.load(Ordering::Acquire);
+    assert_ne!(attachment, 0);
+    let request = |handle, action| {
+        call(
+            host,
+            None,
+            Request {
+                version: MAJOR,
+                stream: session.launch.id.clone(),
+                attachment,
+                handle,
+                action,
+            },
+        )
+        .unwrap()
+    };
+    let Reply::State(started) = request(0, Action::Start) else {
+        panic!()
+    };
+    let video = || running.out.video.load(Ordering::Relaxed);
+    let sound = || running.out.audio.load(Ordering::Relaxed);
+    let before = video();
+    until("timing samples", WAIT, || video() >= before + 5).await;
+    let id = started.handle;
+    request(id, Action::Stop);
+    until(
+        "PC-only ZIP",
+        WAIT,
+        || matches!(request(id, Action::Status), Reply::State(s) if s.phase == Phase::Ready),
+    )
+    .await;
+    let Reply::State(done) = request(id, Action::Status) else {
+        panic!()
+    };
+    assert!(done.first.is_some() && done.last > done.first);
+    assert_eq!(done.origins.len(), 1);
+    assert_ne!(done.origins[0].epoch, 0);
+    let Reply::Bytes(bytes) = request(id, Action::Fetch { offset: 0 }) else {
+        panic!()
+    };
+    assert!(bytes.starts_with(b"PK"));
+    request(id, Action::Discard);
+    let (a, v) = (sound(), video());
+    until("audio and video after discard", WAIT, || {
+        sound() > a && video() > v
+    })
+    .await;
+    running.stop().await;
+}

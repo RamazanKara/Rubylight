@@ -30,6 +30,7 @@ pub mod sharp_color;
 pub mod stream_settings;
 pub mod stun;
 pub use nightjar_policy::tile;
+pub mod timing;
 pub mod timing_record;
 pub mod update;
 pub mod usb;
@@ -38,9 +39,9 @@ pub mod wol;
 pub mod work_audio;
 pub mod work_clipboard;
 pub mod work_connection;
+#[doc(hidden)]
+pub mod work_consent;
 pub mod work_files;
 pub mod work_input;
 pub mod work_picture;
 pub mod work_webauthn;
-#[doc(hidden)]
-pub mod work_consent;

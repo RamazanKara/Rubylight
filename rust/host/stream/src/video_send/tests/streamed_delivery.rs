@@ -279,6 +279,7 @@ fn a_streamed_frame_goes_out_in_order_and_is_timed_once() {
     .unwrap();
     let (sink, rows) = butterpollo_media_policy::timing_record::channel(8);
     *session.timing_record.write().unwrap() = Some(Arc::new(sink));
+    session.timing_report.begin(7);
     let mut claims = Claims::default();
     let key = now - Duration::from_millis(6);
     claims.push(Claim {
@@ -360,6 +361,9 @@ fn a_streamed_frame_goes_out_in_order_and_is_timed_once() {
     expected.extend(std::iter::repeat_n(2u8, 20 * 1008));
     assert_eq!(stream[8..8 + 40 * 1008], expected[8..]);
     // One record, one set of stage timings, for the whole frame.
+    let sample = session.timing_report.drain(7).next().unwrap();
+    assert!(sample.stamps.is_some());
+    assert!(sample.stamps.unwrap().streamed.is_some());
     let row = rows.try_recv().unwrap();
     assert!(rows.try_recv().is_err());
     assert_eq!(row.wire_frame, 1);

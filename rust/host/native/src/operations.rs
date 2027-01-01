@@ -225,7 +225,18 @@ impl Operations {
         } else {
             let meta = RouteRequest::decode(&request.json)
                 .map_err(|code| anyhow::anyhow!("invalid route ({code})"))?;
-            if matches!(meta.verb.as_str(), "GET" | "HEAD") {
+            // The report has its own resumable cursor. Never cache a handle or
+            // replay a pre-revocation result after discard or expiry.
+            if matches!(meta.verb.as_str(), "GET" | "HEAD")
+                || meta
+                    .target
+                    .split('?')
+                    .next()
+                    .is_some_and(|p| p.trim_start_matches('/') == "api/native/v1/stream/timing")
+            {
+                if meta.verb == "POST" && request.operation == 0 {
+                    return Ok(route::refuse(StatusCode::BAD_REQUEST));
+                }
                 return route::dispatch(device, request, end).await;
             }
             meta.target.split('?').next().unwrap_or_default().into()

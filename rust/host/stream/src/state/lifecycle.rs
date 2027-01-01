@@ -1001,6 +1001,7 @@ impl Host {
             dvr: Default::default(),
             session: Mutex::new(session),
             session_history,
+            timing_reports: Default::default(),
             stream_tips,
             graphics_check: Default::default(),
             hub,

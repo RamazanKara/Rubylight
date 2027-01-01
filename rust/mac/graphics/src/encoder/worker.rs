@@ -8,8 +8,9 @@ use super::{
     Encoded, Unit,
     annexb::Picture,
     convert::{Converter, Input as Converted},
+    failure::Gone,
     limit::Limit,
-    plan::{Control, Plan},
+    plan::{self, Control, Plan},
     session::{Answer, Session},
 };
 use crate::{
@@ -34,6 +35,9 @@ const CLOSING: Duration = Duration::from_secs(1);
 /// Low-latency control leaves pictures out to keep to a very low bitrate, one or two at a time.
 /// This many in a row means that no picture will ever come.
 const MOST_LEFT_OUT: u64 = 60;
+/// How long each picture may take while it is not certain that macOS takes the rate. The first took
+/// 20 ms.
+const UNTRIED: Duration = Duration::from_secs(1);
 /// How a keyframe of the streaming control compares with the bitrate's share for one picture.
 const STREAMING_KEYFRAME: f64 = 14.;
 
@@ -399,6 +403,11 @@ impl Ticket {
         if self.keyframe && matches!(answer, Ok(None)) {
             self.shared.owes_keyframe.store(true, Ordering::Release);
         }
+        if matches!(answer, Ok(None))
+            && self.shared.left_out.load(Ordering::Relaxed) + 1 >= MOST_LEFT_OUT
+        {
+            plan::expect_fast(false);
+        }
         self.shared.end(
             answer.map(|picture| {
                 picture.map(|picture| self.asked.output(picture, false, &self.shared))
@@ -493,6 +502,32 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
                     let rate = if keyframe || hold { held } else { kbps };
                     session.set_kbps(rate)?;
                     session.limit_after_idle(asked.submitted, kbps);
+                    if session.untried > 0 {
+                        session.untried -= 1;
+                        let encode = |session: &mut Session| {
+                            session.set_kbps(rate)?;
+                            let (send, answers) = mpsc::channel();
+                            session.encode(
+                                &picture,
+                                keyframe,
+                                asked.repeat,
+                                asked.submitted,
+                                bounded_callback(send, ticket.loan.clone()),
+                            )?;
+                            wait(&answers, Instant::now() + UNTRIED, || shared.stopped())
+                        };
+                        let answer = try_picture(&mut session, encode, || {
+                            anyhow::ensure!(!shared.stopped(), "the stream has ended");
+                            plan::expect_fast(false);
+                            Session::open(&plan)
+                        });
+                        if !matches!(answer, Ok(Some(_))) {
+                            // Nor at the lower rate, as while the Mac sleeps.
+                            plan::expect_fast(true);
+                        }
+                        ticket.answer(answer);
+                        return Ok(());
+                    }
                     session.encode(
                         &picture,
                         keyframe,
@@ -527,6 +562,24 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
         })?;
     }
     Ok(())
+}
+
+/// One of the first pictures of a session that expects more than macOS may take. Where it gives none,
+/// what `slower` opens encodes the same picture and goes on with the stream. A session that is gone,
+/// as when the Mac sleeps, is the host's to replace.
+fn try_picture<S>(
+    session: &mut S,
+    encode: impl Fn(&mut S) -> Answer,
+    slower: impl FnOnce() -> Result<S>,
+) -> Answer {
+    let answer = encode(session);
+    match &answer {
+        Ok(Some(_)) => return answer,
+        Err(error) if error.is::<Gone>() => return answer,
+        _ => {}
+    }
+    *session = slower()?;
+    encode(session)
 }
 
 /// Finished pictures, in bytes.
@@ -846,6 +899,39 @@ mod tests {
         assert_eq!(held(1, 17, full + 1, Some(2_000)), 0);
         assert_eq!(held(60, 17, full + 1, Some(2_000)), 46);
         assert_eq!(held(1, 17, full + 1, None), 0);
+    }
+
+    #[test]
+    fn a_rate_that_macos_does_not_take_costs_no_picture() {
+        let answers = |fast: fn() -> Answer, slow: fn() -> Answer| {
+            let opened = std::cell::Cell::new(0);
+            let mut session = fast;
+            let answer = try_picture(
+                &mut session,
+                |session| session(),
+                || {
+                    opened.set(opened.get() + 1);
+                    Ok(slow)
+                },
+            );
+            (answer.is_ok_and(|picture| picture.is_some()), opened.get())
+        };
+        let taken = || {
+            Ok(Some(Picture {
+                bytes: vec![1],
+                keyframe: true,
+            }))
+        };
+        assert_eq!(answers(taken, || Ok(None)), (true, 0));
+        // Left out, refused, or no answer in time.
+        assert_eq!(answers(|| Ok(None), taken), (true, 1));
+        assert_eq!(answers(|| Err(anyhow!("refused")), taken), (true, 1));
+        // Nor at the lower rate: the host gets the error.
+        let refused = || Err(anyhow!("refused"));
+        assert_eq!(answers(refused, refused), (false, 1));
+        // A Mac that sleeps ends the session, whatever rate it was told.
+        let asleep = || Err(super::super::failure::check(-12903, "asleep").unwrap_err());
+        assert_eq!(answers(asleep, taken), (false, 0));
     }
 
     #[test]

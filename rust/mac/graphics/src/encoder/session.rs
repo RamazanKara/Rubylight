@@ -63,6 +63,8 @@ pub(super) struct Session {
     stamp: i64,
     /// How far apart pictures count in a fast stream under [`Control::Streaming`].
     rhythm: Option<Rhythm>,
+    /// Pictures until it is certain that macOS takes them at the rate it was told to expect.
+    pub untried: u32,
 }
 
 /// The times of pictures above 60 fps. The rate control counts bits by them, and macOS sets the media
@@ -108,6 +110,9 @@ unsafe impl Send for Session {}
 
 impl Session {
     pub fn open(plan: &Plan) -> Result<Self> {
+        let untried = if plan.hurries_most() { 3 } else { 0 };
+        #[cfg(test)]
+        let plan = &super::tests::recovery::refusing(*plan);
         let yes = CFBoolean::new(true);
         // SAFETY: These are constant strings of VideoToolbox.
         let (hardware, bounded) = unsafe {
@@ -160,6 +165,7 @@ impl Session {
             stamp: -1,
             rhythm: (plan.control == Control::Streaming && plan.rate_millihz > 60_000)
                 .then(|| Rhythm::new(plan.fps())),
+            untried,
         };
         this.configure(plan)?;
         // SAFETY: The session is live.

@@ -4,6 +4,7 @@ use super::{NotOnThisGpu, SizeTooLarge};
 use anyhow::Result;
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::{encoder_policy, rtsp::Negotiated};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Codec {
@@ -50,6 +51,25 @@ const BOUNDED_PIXELS_PER_SECOND: u64 = 300_000_000;
 /// short movements, rests and a film.
 const FAST_BOUNDED_PIXELS_PER_SECOND: u64 = 500_000_000;
 
+/// The pictures a second that [`Control::Streaming`] is told to expect. macOS gives the media engine
+/// its full speed for three seconds' worth of pictures at the expected rate, then only what the
+/// stream needs: with twice the stream's rate that was the seventh second, and a 10-bit picture of
+/// 3200x2080 took 29 ms instead of 10 from then on. At this rate it should be 180,000 pictures, 50
+/// minutes at 60 fps. The size of pictures and the level in the stream stay as they are.
+const KEEPS_FAST: f64 = 60_000.;
+/// Whether macOS takes pictures at that rate. Measured on an M5 with macOS 27 only. Low-latency
+/// control leaves every picture out at 10,000.
+static TAKES_FAST: AtomicBool = AtomicBool::new(true);
+
+/// For every session from now on. Without the high rate the ordinary control expects twice the
+/// stream's, as it did before.
+pub(super) fn expect_fast(takes: bool) {
+    if TAKES_FAST.swap(takes, Ordering::Relaxed) && !takes {
+        tracing::warn!(
+            "macOS gives no picture at the rate that keeps the video encoder fast; it may slow down after six seconds of motion"
+        );
+    }
+}
 /// Low-latency control leaves the media engine fast from this size on.
 const STAYS_FAST: u32 = 1920 * 1080;
 /// The most macroblocks a second it is told to expect. Near the 2,073,600 of H.264's level 5.2 it
@@ -189,13 +209,19 @@ impl Plan {
                 > BOUNDED_PIXELS_PER_SECOND
     }
 
-    /// The rate to expect so that macOS does not slow the media engine down three seconds into the
-    /// stream. On an M6 a picture then took twice as long: 14 ms at 2560x1440, and at 1728x1080
+    /// Whether the rate to expect is one that macOS may not take.
+    pub fn hurries_most(&self) -> bool {
+        self.hurried_fps() == Some(KEEPS_FAST)
+    }
+
+    /// The rate to expect so that macOS does not slow the media engine down soon after the stream
+    /// starts. On an M6 a picture then took twice as long: 14 ms at 2560x1440, and at 1728x1080
     /// too long for 120 fps. None where that does not happen, or would do harm.
     pub fn hurried_fps(&self) -> Option<f64> {
         let twice = self.fps() * 2.;
         let macroblocks = f64::from(self.width.div_ceil(16) * self.height.div_ceil(16));
         match self.control {
+            Control::Streaming if TAKES_FAST.load(Ordering::Relaxed) => Some(KEEPS_FAST),
             Control::Streaming => Some(twice),
             Control::Bounded if self.width * self.height >= STAYS_FAST => None,
             // Here it raises the level named in the stream.

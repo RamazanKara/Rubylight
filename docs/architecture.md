@@ -112,9 +112,11 @@ bounded one in the media engine's faster mode, if macOS has it. The host asks Vi
 one-second HEVC rate limit after a pause. A driver may still overshoot when motion resumes. Above
 60 fps the two-picture controller therefore gets no time for a rest (`session.rs`, `Rhythm`), so
 it saves up no bits for the first pictures that move. Up to 60 fps it gets a keyframe's bitrate
-while pictures stay small, and until the pace has caught up (`worker.rs`, `Hold`). Recovery
-requests a keyframe. The browser throughput estimate uses short 1440p encodes while idle and
-caches the result by chip and macOS build.
+while pictures stay small, and until the pace has caught up (`worker.rs`, `Hold`). It is told to
+expect far more pictures than the stream has, because macOS slows the media engine down after
+three seconds' worth of them (`plan.rs`, `KEEPS_FAST`). Recovery requests a keyframe. The browser
+throughput estimate uses short 1440p encodes while idle and caches the result by chip and macOS
+build.
 
 One host uses a profile at a time (`host.lock`). Switching to another user of the Mac ends the
 streams, removes their controllers and stops their input; a locked screen does not.

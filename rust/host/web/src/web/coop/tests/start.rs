@@ -326,3 +326,44 @@ async fn console_coop_does_not_duplicate_a_game_running_under_its_old_id() {
     start(&f, StatusCode::CONFLICT).await;
     assert!(pc.started.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn unpair_all_releases_both_playing_and_reserved_console_coop_seats() {
+    let (f, pc) = configured();
+    let h = &f.host;
+    let playing = f.client(u32::MAX);
+    let mut waiting = playing.clone();
+    waiting.uuid = "waiting".into();
+    h.paired.write().unwrap().clients.push(waiting.clone());
+    start(&f, StatusCode::OK).await;
+    let entry = h.nucleus.entries(&h.apps.read().unwrap(), "").remove(0);
+    let seat = h
+        .nucleus
+        .admit(Admission {
+            launch: "playing",
+            client: &playing,
+            game: Game::Coop(&entry),
+            size: (1280, 720),
+            config: &Config::default(),
+            warnings: Default::default(),
+            release_parked: &|| panic!("already started"),
+            instances: None,
+        })
+        .unwrap();
+    assert_eq!(h.nucleus.join(seat.session, &waiting).unwrap().0, 1);
+    let live = &h.nucleus.sessions()[0];
+    assert_eq!(live.held, [true, false]);
+    assert!(live.session.players()[1].away);
+
+    value(
+        request(&f, "POST", "/api/clients/unpair-all", json!({})).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert!(h.paired.read().unwrap().clients.is_empty());
+    let live = &h.nucleus.sessions()[0];
+    assert_eq!(live.held, [false, false]);
+    assert!(live.session.players().iter().all(|p| p.device.is_none()));
+    assert_eq!(live.session.route(&playing.uuid), None);
+    assert_eq!(pc.last().inputs.lock().unwrap().last().unwrap().0, 0);
+}

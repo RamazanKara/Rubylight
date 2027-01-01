@@ -4,6 +4,17 @@ use super::super::*;
 use super::{Registry, stop};
 
 impl super::Entry {
+    fn release_seat(&mut self, slot: usize, device: &str) {
+        // A held button can only be released while input still routes here.
+        let _ = self
+            .instance
+            .input(device, super::stream::neutral_controller());
+        self.instance.session(|s| s.slots[slot].seat = None);
+        if let Some(holder) = self.holders.get_mut(slot) {
+            *holder = None;
+        }
+    }
+
     // Drain and distribute under the same lock as admission. Two streams
     // polling together must not put an older rumble after its stop.
     pub(super) fn take_feedback(&mut self, player: usize) -> Vec<PadReport> {
@@ -127,15 +138,19 @@ impl Registry {
     /// Release even a reservation made before launch. A renewed device may rejoin.
     pub(crate) fn release_device(&self, device: &str) {
         for entry in self.lock().sessions.values_mut() {
-            let Some(slot) = entry.instance.session(|s| s.slot_of(device)) else {
-                continue;
-            };
-            let _ = entry
-                .instance
-                .input(device, super::stream::neutral_controller());
-            entry.instance.session(|s| s.slots[slot].seat = None);
-            if let Some(holder) = entry.holders.get_mut(slot) {
-                *holder = None;
+            if let Some(slot) = entry.instance.session(|s| s.slot_of(device)) {
+                entry.release_seat(slot, device);
+            }
+        }
+    }
+
+    /// Unpair all has already cleared the roster. A reservation may have no stream.
+    pub(crate) fn release_all_devices(&self) {
+        for entry in self.lock().sessions.values_mut() {
+            for player in entry.instance.session(|s| s.players()) {
+                if let Some(device) = player.device {
+                    entry.release_seat(player.slot, &device);
+                }
             }
         }
     }

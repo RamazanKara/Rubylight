@@ -373,6 +373,14 @@ impl Launcher {
                         .iter()
                         .any(|key| m.has_focus(Id::unique(*key)))
                 });
+            // On a phone held sideways no part of the bar stands over the buttons beside Play.
+            let beside = home_action
+                && self.slims(&ctx)
+                && ctx.memory(|m| {
+                    ["hero-star", "hero-options"]
+                        .iter()
+                        .any(|key| m.has_focus(Id::unique(*key)))
+                });
             // Play is where the bar's Down goes: on Home once there is a game on the stage.
             let play = match self.screen {
                 Screen::Home => self.hero.as_ref().map(|_| "hero-play"),
@@ -385,7 +393,7 @@ impl Launcher {
                 ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowUp));
                 ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
             } else if !blocked
-                && (title || hidden && home_action)
+                && (title || beside || hidden && home_action)
                 && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowUp))
             {
                 ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
@@ -648,6 +656,13 @@ impl Launcher {
                 fit.picker = fit.picker.min(PICKER_LEAST);
             }
         }
+        let slim = self.slims(ui.ctx());
+        let mut parts = parts;
+        if slim {
+            // The name of the game stands between the two ends of the bar.
+            (fit.name, fit.words, fit.icons) = (false, false, true);
+            parts.current = None;
+        }
         let mut x = bar.left();
         let at = Rect::from_center_size(pos2(x + mark / 2.0, bar.center().y), Vec2::splat(mark));
         let uv = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
@@ -697,7 +712,7 @@ impl Launcher {
         }
         for (n, (place, slot)) in places.iter().zip(&slots).enumerate() {
             let on = current == Some(n);
-            let worded = fit.words || on || named == Some(n);
+            let worded = fit.words || on && !slim || named == Some(n);
             let response = self.destination(ui, *place, *slot, *slot, on, blocked, |ui, feel| {
                 let lit = on || feel.hovered || feel.focused;
                 let ink = if lit {

@@ -357,7 +357,8 @@ impl Launcher {
             let top = ui.min_rect().left_top();
             if under_stage
                 && self.stage_is_ground()
-                && shelf.bottom() - top.y <= frame::page_rect(ui.ctx()).height()
+                && (self.slims(ui.ctx())
+                    || shelf.bottom() - top.y <= frame::page_rect(ui.ctx()).height())
             {
                 ui.scroll_to_rect(Rect::from_min_size(top, Vec2::splat(1.0)), Some(Align::TOP));
                 return;

@@ -578,6 +578,7 @@ impl Launcher {
         });
         self.below_stage(ui, came.or(next));
         self.walk.led = false;
+        let slim = self.slims(&ctx);
         let mut gap = shelves::shelf_gap(&ctx, hero.is_some() || !loading);
         let below = shelves::shelf_gap(&ctx, false);
         let mut view_placed = false;
@@ -621,8 +622,8 @@ impl Launcher {
             if items.is_empty() {
                 continue;
             }
-            // On a TV all games stand right under it, with a heading that opens them and has View.
-            let plain = self.tv && *kind == Row::Yours;
+            // On a TV and a phone held sideways all games stand right under it, with a heading that opens them and has View.
+            let plain = (self.tv || slim) && *kind == Row::Yours;
             let heading = Heading {
                 key,
                 name,
@@ -641,6 +642,12 @@ impl Launcher {
             ui.add_space(gap + 12.0);
             loading_covers(ui, tr("Loading the games…"), 1, self.shelf_cover(&ctx));
         }
+    }
+
+    /// [`stage::slims`], of the look that is on.
+    pub(super) fn slims(&self, ctx: &egui::Context) -> bool {
+        let look = self.plugins.look.as_deref();
+        look.is_some_and(|look| stage::slims(ctx, look))
     }
 
     /// The grid of a look's pages: its shelves, the library and a search stand in the same columns.

@@ -21,6 +21,7 @@ pub mod clipboard_sync;
 pub mod control;
 pub mod controller_identity;
 pub mod cursor_shape;
+pub mod der;
 pub mod direct_input;
 pub mod fec_gf16;
 pub mod fec_report;

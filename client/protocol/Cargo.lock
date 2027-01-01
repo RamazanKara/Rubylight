@@ -2985,7 +2985,6 @@ dependencies = [
  "rustls",
  "serde",
  "tokio",
- "x509-parser",
 ]
 
 [[package]]

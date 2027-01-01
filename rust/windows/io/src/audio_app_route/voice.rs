@@ -37,7 +37,7 @@ pub(super) fn program(pid: u32, owner: &str) -> Option<(AudioProcess, String)> {
 
 /// Built-in choices follow the executable name across updates. Additional
 /// choices are bound to an account and full path, neither sent to the picker.
-fn key(exe: &str, owner: &str) -> String {
+pub(super) fn key(exe: &str, owner: &str) -> String {
     let name = super::policy::file_name(exe);
     if let Some(default) = known(name) {
         return default.into();
@@ -91,7 +91,11 @@ pub(super) fn pin(
         "program stopping"
     );
     let mut journal = load(directory)?;
-    if let Some(app) = journal.apps.iter().find(|app| same_program(&app.exe, exe)) {
+    if let Some(app) = journal
+        .apps
+        .iter()
+        .find(|app| app.for_user(Some(owner)) && same_program(&app.exe, exe))
+    {
         ensure!(
             app.exe == exe
                 && app.voice.as_ref().is_some_and(|v| v.owner == owner)
@@ -104,9 +108,13 @@ pub(super) fn pin(
             apps.get(pid, ROLES[1])?,
             apps.get(pid, eCommunications)?,
         ];
-        let change = before
-            .each_ref()
-            .map(|value| value.is_empty() || value.eq_ignore_ascii_case(capture));
+        // An explicit choice of the captured endpoint is still a choice.
+        // Leave this app alone and tell the player it can still be heard.
+        ensure!(
+            !before.iter().any(|d| d.eq_ignore_ascii_case(capture)),
+            "program chose the captured device"
+        );
+        let change = before.each_ref().map(String::is_empty);
         ensure!(change.contains(&true), "program has its own output");
         let [console, multimedia, communications] = before;
         journal.apps.push(App {
@@ -131,48 +139,142 @@ pub(super) fn pin(
             }
         }
     }
+    Ok(hold(state, exe))
+}
+
+fn hold(state: &mut State, exe: &str) -> u64 {
     let id = super::NEXT_ROUTE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     state.active.entry(exe.into()).or_default().insert(id);
-    Ok(id)
+    id
+}
+
+/// A selected app can be silent or closed while Windows retains its pin.
+/// Take our share before enumerating sessions, under the recovery lock.
+pub(super) fn claim(
+    state: &mut State,
+    directory: &Path,
+    owner: &str,
+    output: &str,
+    selected: &[String],
+    held: &BTreeMap<String, AppRoute>,
+) -> Result<Vec<(String, u64)>> {
+    let mut tokens = Vec::new();
+    for app in load(directory)?.apps {
+        if app.voice.is_some()
+            && app.for_user(Some(owner))
+            && app.applied.eq_ignore_ascii_case(output)
+            && !held.contains_key(&app.exe)
+            && selected.contains(&key(&app.exe, owner))
+            && !state.closing.keys().any(|e| same_program(e, &app.exe))
+        {
+            let id = hold(state, &app.exe);
+            tokens.push((app.exe, id));
+        }
+    }
+    Ok(tokens)
 }
 
 /// Held by the stream's audio route worker. Windows keeps the choice for
 /// the executable across a restart. Dropping the last token restores it.
 #[derive(Default)]
 pub struct Routes {
+    policy: std::cell::OnceCell<Option<Windows>>,
+    generation: Option<u64>,
     watched: String,
     sessions: Option<crate::audio_route::notify::SessionWatch>,
     output: String,
+    owner: String,
     held: BTreeMap<String, AppRoute>,
 }
 
 impl Routes {
+    fn prepare<T>(
+        &mut self,
+        sink: &str,
+        output: impl FnOnce() -> Result<T>,
+        open: impl FnOnce() -> Result<Windows>,
+        subscribe: impl FnOnce(&str) -> Result<crate::audio_route::notify::SessionWatch>,
+    ) -> Result<T> {
+        ensure!(!self.unsupported(), "per-app audio unavailable");
+        let output = output().inspect_err(|_| {
+            self.sessions = None;
+            self.watched.clear();
+            self.generation = None;
+            self.held.clear();
+        })?;
+        self.policy
+            .get_or_init(|| open().ok())
+            .as_ref()
+            .context("per-app audio unavailable")?;
+        if self.watched != sink {
+            sink.clone_into(&mut self.watched);
+            self.sessions = subscribe(sink)
+                .inspect_err(|error| {
+                    tracing::debug!(%error, "checking chat sessions at the regular interval");
+                })
+                .ok();
+        }
+        Ok(output)
+    }
+
+    /// The OS exposes neither per-app policy interface. A different
+    /// endpoint cannot change that during this stream.
+    pub fn unsupported(&self) -> bool {
+        matches!(self.policy.get(), Some(None))
+    }
+
     pub fn update(
         &mut self,
         route: &crate::audio_route::Route,
         sink: &str,
         selected: &[String],
     ) -> Result<()> {
-        if self.watched != sink {
-            sink.clone_into(&mut self.watched);
-            self.sessions = crate::audio_route::notify::SessionWatch::new(sink)
-                .inspect_err(|error| {
-                    tracing::debug!(%error, "checking chat sessions at the regular interval");
-                })
-                .ok();
-        }
-        let output = route
-            .voice_output(sink)
-            .and_then(|output| output.context("no separate chat output"))
-            .inspect_err(|_| self.held.clear())?;
-        if self.output != output.id {
+        let output = self.prepare(
+            sink,
+            || route.voice_output(sink)?.context("no separate chat output"),
+            Windows::new,
+            crate::audio_route::notify::SessionWatch::new,
+        )?;
+        let owner = process::user_sid().context("no signed-in account")?;
+        if self.output != output.id || self.owner != owner {
+            self.generation = None;
             self.held.clear();
             self.output.clone_from(&output.id);
+            self.owner.clone_from(&owner);
         }
-        let owner = process::user_sid().context("no signed-in account")?;
         let directory = route.directory();
         let capture = format!("{MMDEVAPI}{sink}{RENDER_INTERFACE}");
         let device = format!("{MMDEVAPI}{}{RENDER_INTERFACE}", output.id);
+        let generation = super::journal_generation();
+        if self.generation != Some(generation) {
+            let tokens = claim(
+                &mut STATE.lock().unwrap(),
+                directory,
+                &owner,
+                &device,
+                selected,
+                &self.held,
+            )?;
+            for (exe, id) in tokens {
+                self.held.insert(
+                    exe.clone(),
+                    AppRoute {
+                        directory: directory.into(),
+                        exe,
+                        pid: 0, // A shared pin can precede the process.
+                        sink_id: output.id.clone(),
+                        sink: output.name.clone(),
+                        routed: Routed::Sink(id),
+                    },
+                );
+            }
+            self.generation = Some(generation);
+        }
+        let apps = self
+            .policy
+            .get()
+            .and_then(Option::as_ref)
+            .context("per-app audio unavailable")?;
         let mut failed = false;
         let mut seen = std::collections::BTreeSet::new();
         for (pid, endpoint, active) in voice_sessions(sink)? {
@@ -191,7 +293,6 @@ impl Routes {
             if !endpoint.eq_ignore_ascii_case(sink) && !endpoint.eq_ignore_ascii_case(&output.id) {
                 continue;
             }
-            let apps = Windows::new()?;
             let result = {
                 let mut state = STATE.lock().unwrap();
                 // Already playing elsewhere: only take a share of an existing
@@ -200,7 +301,7 @@ impl Routes {
                     continue;
                 }
                 pin(
-                    &apps,
+                    apps,
                     &mut state,
                     directory,
                     Target {
@@ -232,7 +333,7 @@ impl Routes {
                     failed = true;
                     // A partial change is already journalled. Restore it now
                     // or let the existing restart watcher finish the job.
-                    let (guard, result) = super::restore_unlocked(&apps, &STATE, directory);
+                    let (guard, result) = super::restore_unlocked(apps, &STATE, directory);
                     drop(guard);
                     if !matches!(result, Ok(false)) {
                         watch(directory);
@@ -248,6 +349,52 @@ impl Routes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn voice_chat_missing_output_never_subscribes() {
+        let mut routes = Routes::default();
+        let mut subscribed = false;
+        let result: Result<()> = routes.prepare(
+            "capture",
+            || anyhow::bail!("one device"),
+            || panic!("no policy needed"),
+            |_| {
+                subscribed = true;
+                anyhow::bail!("watch")
+            },
+        );
+        assert!(result.is_err());
+        assert!(!subscribed);
+    }
+
+    #[test]
+    fn voice_chat_unsupported_policy_is_checked_only_once() {
+        let mut routes = Routes::default();
+        let (mut outputs, mut opened, mut watched) = (0, 0, 0);
+        for _ in 0..3 {
+            assert!(
+                routes
+                    .prepare(
+                        "capture",
+                        || {
+                            outputs += 1;
+                            Ok(())
+                        },
+                        || {
+                            opened += 1;
+                            anyhow::bail!("interface unavailable")
+                        },
+                        |_| {
+                            watched += 1;
+                            anyhow::bail!("watch")
+                        }
+                    )
+                    .is_err()
+            );
+        }
+        assert_eq!((outputs, opened, watched), (1, 1, 0));
+        assert!(routes.unsupported());
+    }
+
     #[test]
     fn voice_chat_defaults_follow_updates_but_never_select_a_browser_or_game() {
         for file in ["Discord.exe", "Mumble.exe", "TeamSpeak.exe"] {

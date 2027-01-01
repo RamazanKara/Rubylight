@@ -550,7 +550,7 @@ fn the_audio_thread_encodes_the_negotiated_layout_and_else_the_launch_one() {
         OpusLayout::select(
             s.config.audio_channels as usize,
             s.config.audio_quality,
-            s.launch.options.get("surroundParams").map(String::as_str),
+            s.launch.options.surround_params.as_deref(),
         )
         .unwrap()
     );
@@ -794,10 +794,7 @@ fn webrtc_audio_ready_tracks_sink_receivers_and_guest_room_never_times_out_ping(
         butterpollo_session::session::Role::Stream,
     );
     launch.transport = butterpollo_session::session::Transport::WebRtc;
-    launch.options.insert(
-        butterpollo_session::session::GUEST_ROOM_OPTION.into(),
-        "1".into(),
-    );
+    launch.options.guest_room = true;
     let session = Session::new(
         launch,
         butterpollo_media_policy::rtsp::Negotiated::default(),

@@ -26,6 +26,7 @@ rubylight-wire = { path = "../../client/protocol/wire" }
 butterpollo-win-display = { path = "../../rust/windows/display" }
 butterpollo-win-graphics = { path = "../../rust/windows/graphics" }
 butterpollo-win-io = { path = "../../rust/windows/io", features = ["test-folder", "test-route"] }
+butterpollo-gamestream = { path = "../../rust/host/gamestream", features = ["test-support"] }
 butterpollo-stream = { path = "../../rust/host/stream", features = ["test-support"] }
 butterpollo-webrtc = { path = "../../rust/host/webrtc", features = ["test-support"] }
 butterpollo-web = { path = "../../rust/host/web", features = ["test-support"] }

@@ -523,8 +523,14 @@ impl Prepared {
         let hdr_volume = crate::stream::effective_hdr_calibration(launch, config);
         #[cfg(target_os = "macos")]
         let mac_scale = |virtual_layout| {
-            scale_setup(config, &launch.options, virtual_layout, false, || Ok(500))?
-                .on_a_mac((width, height))
+            scale_setup(
+                config,
+                launch.options.display.scale.as_ref(),
+                virtual_layout,
+                false,
+                || Ok(500),
+            )?
+            .on_a_mac((width, height))
         };
         let virtual_options = display::VirtualOptions {
             peak_nits: hdr_volume.map_or_else(
@@ -644,7 +650,7 @@ impl Prepared {
         #[cfg(not(target_os = "macos"))]
         let setup = scale_setup(
             config,
-            &launch.options,
+            launch.options.display.scale.as_ref(),
             changes.scale,
             remember && display.is_some(),
             || display::largest_scale(&output),

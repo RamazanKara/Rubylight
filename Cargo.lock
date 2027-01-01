@@ -512,6 +512,7 @@ name = "butterpollo"
 version = "8.3.1"
 dependencies = [
  "anyhow",
+ "butterpollo-gamestream",
  "butterpollo-media-policy",
  "butterpollo-session",
  "butterpollo-stream",
@@ -568,6 +569,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "butterpollo-gamestream"
+version = "8.3.1"
+dependencies = [
+ "anyhow",
+ "axum",
+ "butterpollo-config",
+ "butterpollo-crypto",
+ "butterpollo-input-policy",
+ "butterpollo-media-policy",
+ "butterpollo-session",
+ "butterpollo-stream",
+ "butterpollo-win-display",
+ "butterpollo-win-io",
+ "hex",
+ "proptest",
+ "rand 0.8.8",
+ "reqwest",
+ "rubylight-native-api",
+ "rubylight-protocol",
+ "rubylight-traverse",
+ "rusty_enet",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "tracing",
+ "url",
+ "uuid",
+ "xmltree",
+]
+
+[[package]]
 name = "butterpollo-host-tests"
 version = "0.0.0"
 dependencies = [
@@ -575,6 +608,7 @@ dependencies = [
  "axum",
  "butterpollo-config",
  "butterpollo-crypto",
+ "butterpollo-gamestream",
  "butterpollo-input-policy",
  "butterpollo-media-policy",
  "butterpollo-session",
@@ -723,6 +757,7 @@ dependencies = [
  "butterpollo-config",
  "butterpollo-crypto",
  "butterpollo-session",
+ "butterpollo-win-io",
  "embed-resource",
  "png",
  "serde",
@@ -2606,10 +2641,24 @@ dependencies = [
 name = "nightjar-core"
 version = "0.1.0"
 dependencies = [
- "aes",
- "aes-gcm",
- "cbc",
  "if-addrs",
+ "nightjar-engine",
+ "nightjar-gamestream",
+ "nightjar-policy",
+ "ring",
+ "rubylight-native-api",
+ "rubylight-protocol",
+ "rubylight-traverse",
+ "rubylight-wire",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "nightjar-engine"
+version = "0.1.0"
+dependencies = [
+ "aes",
  "libc",
  "nightjar-policy",
  "rand_core 0.6.4",
@@ -2621,7 +2670,6 @@ dependencies = [
  "rubylight-traverse",
  "rubylight-wire",
  "rustls",
- "rusty_enet",
  "serde",
  "serde_json",
  "socket2",
@@ -2629,6 +2677,28 @@ dependencies = [
  "windows-sys 0.61.2",
  "zbus",
  "zeroize",
+]
+
+[[package]]
+name = "nightjar-gamestream"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "aes-gcm",
+ "cbc",
+ "libc",
+ "nightjar-engine",
+ "nightjar-policy",
+ "rand_core 0.6.4",
+ "ring",
+ "rubylight-native-api",
+ "rubylight-protocol",
+ "rubylight-traverse",
+ "rubylight-wire",
+ "rusty_enet",
+ "serde_json",
+ "socket2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3718,6 +3788,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "butterpollo-crypto",
+ "butterpollo-gamestream",
  "butterpollo-input-policy",
  "butterpollo-media-policy",
  "butterpollo-session",
@@ -3938,6 +4009,7 @@ dependencies = [
  "objc2-core-media",
  "objc2-core-video",
  "objc2-foundation",
+ "objc2-metal",
  "objc2-screen-capture-kit",
  "objc2-video-toolbox",
  "rubylight-mac-display",

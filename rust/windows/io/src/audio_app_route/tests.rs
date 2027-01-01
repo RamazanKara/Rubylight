@@ -2,6 +2,7 @@
 use super::*;
 use std::cell::RefCell;
 
+mod regressions;
 mod watch;
 
 const SINK: &str = r"\\?\SWD#MMDEVAPI#{steam}#{e6327cad-dcec-4949-ae8a-991e976a79d2}";
@@ -23,6 +24,7 @@ struct Fake {
     listed: RefCell<Vec<bool>>,
     watch_listed: std::cell::Cell<bool>,
     other_user: std::cell::Cell<Option<u32>>,
+    uninstalled: std::cell::Cell<bool>,
     /// Processes that haven't opened their sound: Windows refuses both calls.
     silent: RefCell<std::collections::BTreeSet<u32>>,
 }
@@ -51,6 +53,12 @@ impl Fake {
     }
 }
 impl Apps for Fake {
+    fn owner(&self) -> Option<String> {
+        Some("owner".into())
+    }
+    fn uninstalled(&self, _: &str) -> bool {
+        self.uninstalled.get()
+    }
     fn voice_process(
         &self,
         pid: u32,
@@ -615,16 +623,16 @@ fn voice_chat_routes_the_apps_communications_and_keeps_a_users_later_choice() ->
     let fake = Fake::default();
     let mut state = State::default();
     started(&fake, 10);
-    fake.set(10, eConsole, "other")?;
-    fake.set(10, eCommunications, SINK)?;
+    const OTHER: &str = r"\\?\SWD#MMDEVAPI#{other}#{e6327cad-dcec-4949-ae8a-991e976a79d2}";
+    fake.set(10, eConsole, OTHER)?;
     let id = chat(&fake, &mut state, &dir, 10)?;
-    assert_eq!(fake.device(GAME, eConsole), "other");
+    assert_eq!(fake.device(GAME, eConsole), OTHER);
     assert_eq!(fake.device(GAME, eMultimedia), HEADSET);
     assert_eq!(fake.device(GAME, eCommunications), HEADSET);
     fake.set(10, eMultimedia, "chosen")?;
     fake.set(10, eCommunications, "")?;
     assert!(!stop(&fake, &mut state, &dir, id)?);
-    assert_eq!(fake.device(GAME, eConsole), "other");
+    assert_eq!(fake.device(GAME, eConsole), OTHER);
     assert_eq!(fake.device(GAME, eMultimedia), "chosen");
     assert_eq!(fake.device(GAME, eCommunications), "");
     Ok(())
@@ -635,8 +643,12 @@ fn voice_chat_closed_at_disconnect_recovers_on_a_child_audio_session() -> Result
     let dir = tempfile::tempdir()?;
     let (fake, mut state) = (Fake::default(), State::default());
     started(&fake, 10);
-    fake.set(10, eCommunications, SINK)?;
     let id = chat(&fake, &mut state, &dir, 10)?;
+    // Older versions also moved explicit pins. Recovery must still put
+    // them back, although a new stream leaves them untouched.
+    let mut journal = load(dir.path())?;
+    journal.apps[0].voice.as_mut().unwrap().communications = SINK.into();
+    save(dir.path(), &journal)?;
     exited(&fake);
     assert!(stop(&fake, &mut state, &dir, id)?);
     state.voice_restore = Some(std::thread::current());
@@ -660,8 +672,10 @@ fn voice_chat_pending_restore_survives_host_restart_in_either_start_order() -> R
         let dir = tempfile::tempdir()?;
         let (fake, mut state) = (Fake::default(), State::default());
         started(&fake, 10);
-        fake.set(10, eMultimedia, SINK)?;
         let id = chat(&fake, &mut state, &dir, 10)?;
+        let mut journal = load(dir.path())?;
+        journal.apps[0].before[1] = SINK.into();
+        save(dir.path(), &journal)?;
         exited(&fake);
         assert!(stop(&fake, &mut state, &dir, id)?);
         let restarted = Mutex::new(State::default());
@@ -683,8 +697,10 @@ fn voice_chat_recovery_waits_for_the_same_account_after_a_crash_and_app_restart(
     let dir = tempfile::tempdir()?;
     let fake = Fake::default();
     started(&fake, 10);
-    fake.set(10, eCommunications, SINK)?;
     chat(&fake, &mut State::default(), &dir, 10)?;
+    let mut journal = load(dir.path())?;
+    journal.apps[0].voice.as_mut().unwrap().communications = SINK.into();
+    save(dir.path(), &journal)?;
     exited(&fake);
     let after_crash = State::default();
     assert!(restore_with(&fake, &after_crash, dir.path())?);

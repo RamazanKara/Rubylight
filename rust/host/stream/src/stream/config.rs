@@ -141,9 +141,7 @@ const HDR_PEAK_OVERRIDDEN_KEY: &str = "__runtime_override_hdr_peak_brightness";
 pub fn launch_hdr_calibration(
     launch: &Launch,
 ) -> Option<butterpollo_media_policy::hdr_calibration::HdrCalibrationVolume> {
-    butterpollo_media_policy::hdr_calibration::HdrCalibrationVolume::parse_launch(|key| {
-        launch.options.get(key).map(String::as_str)
-    })
+    launch.options.display.calibration
 }
 
 /// Effective calibrated HDR luminance volume for `launch` under `config`.
@@ -207,8 +205,10 @@ fn launch_enhancement_offered(launch: &Launch, config: &Config, offered: u8) -> 
         video_overridden: bool,
     }
 
-    let has_hdr_param = launch.options.contains_key(ne::RTX_HDR_PARAMETER);
-    let has_video_param = launch.options.contains_key(ne::RTX_VIDEO_PARAMETER);
+    let has_hdr_param = launch.options.enhancements.hdr
+        != butterpollo_media_policy::extensions::LaunchSwitch::Absent;
+    let has_video_param = launch.options.enhancements.video
+        != butterpollo_media_policy::extensions::LaunchSwitch::Absent;
     if !has_hdr_param && !has_video_param {
         return offered;
     }
@@ -254,16 +254,10 @@ fn launch_enhancement_offered(launch: &Launch, config: &Config, offered: u8) -> 
 /// the stream wins over the stale launch-time parameter instead of being clobbered on every
 /// `effective_config` reload.
 fn apply_launch_gamepad(launch: &Launch, config: &mut Config) {
-    use rubylight_protocol::gamepad_override as go;
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
-    let Some(requested) = go::parse_gamepad_choice(
-        launch
-            .options
-            .get(go::GAMEPAD_PARAMETER)
-            .map(String::as_str),
-    ) else {
+    let Some(requested) = launch.options.gamepad else {
         return;
     };
 
@@ -413,7 +407,27 @@ pub(super) fn reload_video_config(
 
 /// The stream's settings: host, then device, then app, then the app's block for the device.
 pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
-    let mut config = h.config.read().unwrap().clone();
+    let base = h.config.read().unwrap().clone();
+    effective_from(h, launch, base, &launch.warnings)
+}
+
+/// Evaluate both sides of a settings change with the same launch overrides
+/// as the stream, without publishing warnings for a proposed configuration.
+#[cfg(windows)]
+pub fn voice_chat_changed(h: &Shared, launch: &Launch, current: &Config, next: &Config) -> bool {
+    let choices = |base: &Config| {
+        let config = effective_from(h, launch, base.clone(), &Default::default()).ok()?;
+        voice_chat_apps(&config, launch)
+    };
+    choices(current) != choices(next)
+}
+
+fn effective_from(
+    h: &Shared,
+    launch: &Launch,
+    mut config: Config,
+    warnings: &butterpollo_session::session::Warnings,
+) -> Result<Config> {
     let mut peak_chosen = device_layer(&mut config, &launch.client)?;
     let app = launch_app(h, launch);
     if let Some(app) = &app {
@@ -522,11 +536,14 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
     let launch_offered = launch_enhancement_offered(launch, &config, offered);
     butterpollo_media_policy::nvidia_enhance::apply_launch(
         &mut config,
-        &launch.options,
+        launch.options.enhancements,
         launch_offered,
     );
     // And its `rlHdrDynamic=0` turns HDR10+ and HDR Vivid off for this stream.
-    butterpollo_media_policy::extensions::apply_hdr_dynamic(&mut config, &launch.options)?;
+    butterpollo_media_policy::extensions::apply_hdr_dynamic(
+        &mut config,
+        launch.options.hdr_dynamic,
+    )?;
     if gamepad_chosen(&launch.client, app.as_ref()) {
         config
             .values
@@ -598,7 +615,7 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
             config.values.remove(key);
         }
     } else {
-        app_window_capture(&mut config, &launch.warnings);
+        app_window_capture(&mut config, warnings);
     }
     if launch.isolated {
         // The game's own worker captures it: the PC's display, sound and
@@ -1320,9 +1337,7 @@ mod tests {
         // toggled back to its initial value).
         *f.host.config.write().unwrap() = Config::parse("rtx_hdr = false\n").unwrap();
         let mut launch = f.launch(client, Role::Stream);
-        launch
-            .options
-            .insert(ne::RTX_HDR_PARAMETER.into(), "1".into());
+        launch.options.enhancements.hdr = butterpollo_media_policy::extensions::LaunchSwitch::On;
         let at_start = effective_config(&f.host, &launch).unwrap();
         assert!(ne::rtx_hdr_enabled(&at_start));
 
@@ -1355,9 +1370,8 @@ mod tests {
             serde_json::json!({"rtx_hdr": false}),
         );
         let mut device_launch = f.launch(device_off_client, Role::Stream);
-        device_launch
-            .options
-            .insert(ne::RTX_HDR_PARAMETER.into(), "1".into());
+        device_launch.options.enhancements.hdr =
+            butterpollo_media_policy::extensions::LaunchSwitch::On;
         let device_cfg = effective_config(&f.host, &device_launch).unwrap();
         assert!(!ne::rtx_hdr_enabled(&device_cfg));
         assert_eq!(ne::rtx_hdr_source(&device_cfg), "device_or_app");
@@ -1375,9 +1389,8 @@ mod tests {
             .extra
             .insert("rtx-hdr".into(), serde_json::json!(false));
         let mut app_launch = f.launch(plain_client.clone(), Role::Stream);
-        app_launch
-            .options
-            .insert(ne::RTX_HDR_PARAMETER.into(), "1".into());
+        app_launch.options.enhancements.hdr =
+            butterpollo_media_policy::extensions::LaunchSwitch::On;
         let app_cfg = effective_config(&f.host, &app_launch).unwrap();
         assert!(!ne::rtx_hdr_enabled(&app_cfg));
         assert_eq!(ne::rtx_hdr_source(&app_cfg), "device_or_app");
@@ -1392,9 +1405,8 @@ mod tests {
             .extra
             .insert("rtx-hdr".into(), serde_json::json!(true));
         let mut disable_launch = f.launch(plain_client, Role::Stream);
-        disable_launch
-            .options
-            .insert(ne::RTX_HDR_PARAMETER.into(), "0".into());
+        disable_launch.options.enhancements.hdr =
+            butterpollo_media_policy::extensions::LaunchSwitch::Off;
         let disabled_cfg = effective_config(&f.host, &disable_launch).unwrap();
         assert!(!ne::rtx_hdr_enabled(&disabled_cfg));
         assert_eq!(ne::rtx_hdr_source(&disabled_cfg), "client_param");
@@ -1402,22 +1414,15 @@ mod tests {
 
     #[test]
     fn launch_hdr_calibration_applies_to_effective_config_unless_explicitly_overridden() {
-        use butterpollo_media_policy::hdr_calibration::{
-            HdrCalibrationVolume, MAX_FALL_NITS_PARAMETER, MIN_MILLINITS_PARAMETER,
-            PEAK_NITS_PARAMETER,
-        };
+        use butterpollo_media_policy::hdr_calibration::HdrCalibrationVolume;
         let f = crate::state::test_support::Fixture::new();
         let mut client = f.client(u32::MAX);
         let mut launch = f.launch(client.clone(), Role::Stream);
-        launch
-            .options
-            .insert(MIN_MILLINITS_PARAMETER.into(), "10".into());
-        launch
-            .options
-            .insert(PEAK_NITS_PARAMETER.into(), "1500".into());
-        launch
-            .options
-            .insert(MAX_FALL_NITS_PARAMETER.into(), "550".into());
+        launch.options.display.calibration = Some(HdrCalibrationVolume {
+            min_millinits: 10,
+            peak_nits: 1500,
+            max_fall_nits: 550,
+        });
 
         assert_eq!(
             launch_hdr_calibration(&launch),
@@ -1446,15 +1451,11 @@ mod tests {
             serde_json::json!({"hdr_peak_brightness": 900}),
         );
         let mut overridden_launch = f.launch(client.clone(), Role::Stream);
-        overridden_launch
-            .options
-            .insert(MIN_MILLINITS_PARAMETER.into(), "10".into());
-        overridden_launch
-            .options
-            .insert(PEAK_NITS_PARAMETER.into(), "1500".into());
-        overridden_launch
-            .options
-            .insert(MAX_FALL_NITS_PARAMETER.into(), "1100".into());
+        overridden_launch.options.display.calibration = Some(HdrCalibrationVolume {
+            min_millinits: 10,
+            peak_nits: 1500,
+            max_fall_nits: 1100,
+        });
         let overridden = effective_config(&f.host, &overridden_launch).unwrap();
         assert_eq!(overridden.integer("hdr_peak_brightness", 1000), 900);
         let eff_vol = effective_hdr_calibration(&overridden_launch, &overridden).unwrap();
@@ -1475,15 +1476,11 @@ mod tests {
             .extra
             .insert("rtx-hdr-peak-brightness".into(), serde_json::json!(750));
         let mut app_launch = f.launch(app_client, Role::Stream);
-        app_launch
-            .options
-            .insert(MIN_MILLINITS_PARAMETER.into(), "5".into());
-        app_launch
-            .options
-            .insert(PEAK_NITS_PARAMETER.into(), "1600".into());
-        app_launch
-            .options
-            .insert(MAX_FALL_NITS_PARAMETER.into(), "600".into());
+        app_launch.options.display.calibration = Some(HdrCalibrationVolume {
+            min_millinits: 5,
+            peak_nits: 1600,
+            max_fall_nits: 600,
+        });
         let app_cfg = effective_config(&f.host, &app_launch).unwrap();
         assert_eq!(app_cfg.integer("hdr_peak_brightness", 1000), 750);
         assert_eq!(
@@ -1498,16 +1495,14 @@ mod tests {
 
     #[test]
     fn launch_rl_gamepad_overrides_virtual_controller_and_yields_to_live_console_edits() {
-        use rubylight_protocol::gamepad_override::GAMEPAD_PARAMETER;
+        use rubylight_protocol::gamepad_override::parse_gamepad_choice;
         let f = crate::state::test_support::Fixture::new();
         *f.host.config.write().unwrap() = Config::parse("gamepad = vhf_xbox\n").unwrap();
         let client = f.client(u32::MAX);
 
         // Launch with rlGamepad=vhf_steam overrides host gamepad at launch and across reloads.
         let mut launch = f.launch(client.clone(), Role::Stream);
-        launch
-            .options
-            .insert(GAMEPAD_PARAMETER.into(), "vhf_steam".into());
+        launch.options.gamepad = parse_gamepad_choice(Some("vhf_steam"));
         let at_start = effective_config(&f.host, &launch).unwrap();
         assert_eq!(gamepad_setting(&at_start), "vhf_steam");
         let reloaded = effective_config(&f.host, &launch).unwrap();
@@ -1515,9 +1510,7 @@ mod tests {
 
         // Case-insensitive and trimmed values normalize to the canonical profile token.
         let mut upper_launch = f.launch(client.clone(), Role::Stream);
-        upper_launch
-            .options
-            .insert(GAMEPAD_PARAMETER.into(), " VHF_DS5 ".into());
+        upper_launch.options.gamepad = parse_gamepad_choice(Some(" VHF_DS5 "));
         let normalized = effective_config(&f.host, &upper_launch).unwrap();
         assert_eq!(gamepad_setting(&normalized), "vhf_ds5");
 
@@ -1534,9 +1527,7 @@ mod tests {
 
         // A live per-app gamepad edit mid-stream also wins over stale rlGamepad.
         let mut app_launch = f.launch(client, Role::Stream);
-        app_launch
-            .options
-            .insert(GAMEPAD_PARAMETER.into(), "vhf_steam".into());
+        app_launch.options.gamepad = parse_gamepad_choice(Some("vhf_steam"));
         assert_eq!(
             gamepad_setting(&effective_config(&f.host, &app_launch).unwrap()),
             "vhf_steam"
@@ -1555,7 +1546,7 @@ mod tests {
     #[test]
     fn only_a_choice_for_this_device_or_game_keeps_a_fifth_xbox_controller() {
         use butterpollo_input_policy::input_policy::Policy;
-        use rubylight_protocol::gamepad_override::GAMEPAD_PARAMETER;
+        use rubylight_protocol::gamepad_override::parse_gamepad_choice;
         let f = crate::state::test_support::Fixture::new();
         *f.host.config.write().unwrap() = Config::parse("gamepad = vhf_xbox\n").unwrap();
         let stands_in = |launch: &Launch| {
@@ -1567,7 +1558,7 @@ mod tests {
 
         let mut asked = f.launch(client.clone(), Role::Stream);
         let mut ask = |value: &str| {
-            asked.options.insert(GAMEPAD_PARAMETER.into(), value.into());
+            asked.options.gamepad = parse_gamepad_choice(Some(value));
             stands_in(&asked)
         };
         assert!(ask("auto"));
@@ -1599,7 +1590,7 @@ mod tests {
 
     #[test]
     fn invalid_auto_or_absent_rl_gamepad_preserves_host_device_and_app_settings() {
-        use rubylight_protocol::gamepad_override::GAMEPAD_PARAMETER;
+        use rubylight_protocol::gamepad_override::parse_gamepad_choice;
         let f = crate::state::test_support::Fixture::new();
         *f.host.config.write().unwrap() = Config::parse("gamepad = vhf_xbox_one\n").unwrap();
         let mut client = f.client(u32::MAX);
@@ -1615,9 +1606,7 @@ mod tests {
         ] {
             let mut launch = f.launch(client.clone(), Role::Stream);
             if let Some(value) = param {
-                launch
-                    .options
-                    .insert(GAMEPAD_PARAMETER.into(), value.into());
+                launch.options.gamepad = parse_gamepad_choice(Some(value));
             }
             let eff = effective_config(&f.host, &launch).unwrap();
             assert_eq!(gamepad_setting(&eff), "vhf_xbox_one", "{param:?}");
@@ -1629,9 +1618,7 @@ mod tests {
             serde_json::json!({"gamepad": "vigem_x360"}),
         );
         let mut dev_launch = f.launch(client.clone(), Role::Stream);
-        dev_launch
-            .options
-            .insert(GAMEPAD_PARAMETER.into(), "bogus".into());
+        dev_launch.options.gamepad = parse_gamepad_choice(Some("bogus"));
         assert_eq!(
             gamepad_setting(&effective_config(&f.host, &dev_launch).unwrap()),
             "vigem_x360"
@@ -1642,9 +1629,7 @@ mod tests {
             .extra
             .insert("gamepad".into(), serde_json::json!("vhf_switch"));
         let mut app_launch = f.launch(client, Role::Stream);
-        app_launch
-            .options
-            .insert(GAMEPAD_PARAMETER.into(), "auto".into());
+        app_launch.options.gamepad = parse_gamepad_choice(Some("auto"));
         assert_eq!(
             gamepad_setting(&effective_config(&f.host, &app_launch).unwrap()),
             "vhf_switch"

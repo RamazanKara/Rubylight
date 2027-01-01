@@ -17,7 +17,7 @@ mod config;
 #[cfg(target_os = "linux")]
 pub use config::gamescope_config;
 #[cfg(windows)]
-pub use config::voice_chat_apps;
+pub use config::voice_chat_changed;
 mod control;
 mod couch_audio;
 #[cfg(target_os = "linux")]
@@ -539,8 +539,8 @@ impl Drop for Media {
 
 impl Media {
     /// Sockets on loopback, without the workers that serve them.
-    #[cfg(test)]
-    pub(crate) fn loopback() -> Result<Arc<Self>> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn loopback() -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
             video: Arc::new(ReplySocket::bind("127.0.0.1:0")?),
             audio: Arc::new(ReplySocket::bind("127.0.0.1:0")?),
@@ -762,7 +762,7 @@ fn configure_video_fec_on_route(
         requested_fec.clamp(0, 80) as usize
     };
     // A client's `rlFecPercentage` was checked at /launch.
-    let choice = butterpollo_media_policy::extensions::fec_choice(&s.launch.options)?;
+    let choice = s.launch.options.extensions.fec.choice()?;
     let maximum = butterpollo_config::config::FEC_MAX_PERCENTAGE;
     let wired_lan_default = wired_lan_fec_default(
         s.config.codec,
@@ -813,7 +813,7 @@ fn configure_video_fec_on_route(
 ///
 /// `BUTTERPOLLO_CONGESTION_SHADOW=1` runs it measure-only for the A/B
 /// (`rust/release/congestion_ab.py`): it logs what it would do, applies nothing.
-pub(crate) fn congestion_mode(c: &Config) -> (bool, bool) {
+pub fn congestion_mode(c: &Config) -> (bool, bool) {
     let shadow = std::env::var("BUTTERPOLLO_CONGESTION_SHADOW").is_ok_and(|v| v == "1");
     (c.congestion_control() || shadow, shadow)
 }

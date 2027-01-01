@@ -192,6 +192,22 @@ class ModuleHeaderTests(unittest.TestCase):
 
 
 class RuleLintTests(unittest.TestCase):
+    def test_only_the_client_facade_can_depend_on_gamestream(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write_files(root / 'client/protocol', {
+                'Cargo.toml': '[workspace.dependencies]\nwire = { package = "nightjar-gamestream", version = "1" }',
+                'client/Cargo.toml': '[dependencies]\nnightjar-gamestream = { path = "../gamestream" }',
+                'policy/Cargo.toml': '[build-dependencies]\nwire.workspace = true',
+                'engine/Cargo.toml': '[dev-dependencies]\nnightjar-gamestream = "1"',
+                'android/Cargo.toml': '[target."cfg(unix)".dependencies]\ncodec = { package = "nightjar-gamestream", version = "1" }',
+                'desktop/Cargo.toml': '[dependencies]\nnightjar-core = "1"',
+            })
+            self.assertEqual([(path, line, rule) for path, line, rule, _ in arch_check.check_repo(root)], [
+                (f'client/protocol/{member}/Cargo.toml', 2, 'nightjar-protocol-dependency')
+                for member in ('android', 'engine', 'policy')
+            ])
+
     def test_raw_config_read_rule(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -602,6 +618,69 @@ class CliAndDevIntegrationTests(unittest.TestCase):
             )
             stale = arch_check.find_stale_baselines(root)
             self.assertEqual(stale, ['missing_headers.rust: src/already_fixed.rs'])
+
+
+class MoonlightCrateTests(unittest.TestCase):
+    def found(self, files):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write_configs(root)
+            _write_files(root, files)
+            return [(rel, line) for rel, line, rule, _ in arch_check.check_repo(root) if rule == 'moonlight-crate']
+
+    def test_only_the_host_binary_and_the_test_crates_may_depend_on_it(self):
+        plain = '[dependencies]\nbutterpollo-gamestream = { path = "x" }\n'
+        self.assertEqual(self.found({
+            'rust/host/Cargo.toml': plain,
+            'tests/host/Cargo.toml': plain.replace('[dep', '[dev-dep'),
+            'tests/interop/Cargo.toml': plain.replace('[dep', '[dev-dep'),
+            'rust/host/gamestream/Cargo.toml': '[package]\nname = "butterpollo-gamestream"\n',
+            'rust/host/stream/Cargo.toml': '[dependencies]\nanyhow = "1"\n',
+        }), [])
+        for manifest, text, line in (
+            ('rust/host/stream/Cargo.toml', plain, 2),
+            ('rust/host/web/Cargo.toml', '[dev-dependencies]\nbutterpollo-gamestream.workspace = true\n', 2),
+            ('rust/service/Cargo.toml', '[target.\'cfg(windows)\'.build-dependencies]\nbutterpollo-gamestream = "1"\n', 2),
+            ('rust/core/session/Cargo.toml', '[dependencies]\nmoon = { package = "butterpollo-gamestream", version = "1" }\n', 2),
+            ('rust/host/webrtc/Cargo.toml', '[dependencies]\na = "1"\nmoon = { path = "../gamestream" }\n', 3),
+            ('Cargo.toml', '[workspace.dependencies]\nbutterpollo-gamestream = { path = "x" }\n', 2),
+            ('tools/build/Cargo.toml', plain, 2),
+            # Through the host binary's library.
+            ('tests/host/Cargo.toml', '[dependencies]\nall = { package = "butterpollo", path = "../../rust/host" }\n', 2),
+            ('rust/host/web/Cargo.toml', '[build-dependencies]\nall = { path = ".." }\n', 2),
+        ):
+            with self.subTest(manifest=manifest):
+                self.assertEqual(self.found({manifest: text}), [(manifest, line)])
+
+    def test_shared_code_may_not_name_its_modules(self):
+        for scope in ('rust/host/stream', 'rust/host/web', 'rust/host/webrtc', 'rust/core/session'):
+            rel = f'{scope}/src/a.rs'
+            with self.subTest(scope=scope):
+                self.assertEqual(self.found({rel: (
+                    '//! Once `nvhttp::start`.\n'
+                    'use butterpollo_gamestream::nvhttp;\n'
+                    '// rtsp_server is named in a comment.\n'
+                    'use crate::{\n'
+                    '    rtsp_server,\n'
+                    '};\n'
+                    'fn f() { crate::nvhttp::start("nvhttp::start"); }\n'
+                    'const LOG: &str = "butterpollo_gamestream::rtsp_server";\n'
+                    '#[path = "../../gamestream/src/state.rs"]\n'
+                    'mod state;\n'
+                    'const SOURCE: &str = include_str!("nvhttp/launch.rs");\n'
+                    '#[path = r#"../../gamestream/src/quit.rs"#]\n'
+                    'mod quit;\n'
+                    'const A: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../gamestream/src/a.rs"));\n'
+                )}), [(rel, 2), (rel, 5), (rel, 7), (rel, 9), (rel, 11), (rel, 12), (rel, 14)])
+        header = '//! Moonlight.\nuse crate::nvhttp;\n'
+        self.assertEqual(self.found({
+            'rust/host/gamestream/src/a.rs': header,
+            'rust/host/src/server.rs': header,
+            'tests/host/tests/a.rs': header,
+        }), [])
+
+    def test_this_repository_keeps_the_rule(self):
+        self.assertEqual(arch_check.find_moonlight_crate_uses(ROOT, arch_check.discover_files(ROOT)), [])
 
 
 if __name__ == '__main__':

@@ -652,6 +652,44 @@ async fn the_session_history_route_lists_ended_streams_newest_first_and_requires
 
 #[cfg(windows)]
 #[tokio::test]
+async fn voice_chat_needs_no_reconnect_for_game_only_or_muted_streams() {
+    for game_only in [true, false] {
+        let f = Fixture::new();
+        let mut client = f.client(0x071f1f00);
+        if game_only {
+            f.host.apps.write().unwrap()[0].extra.insert(
+                "config-overrides".into(),
+                json!({"audio_capture_mode":"game"}),
+            );
+        } else {
+            client
+                .extra
+                .insert("config_overrides".into(), json!({"stream_audio":false}));
+        }
+        let _stream = f.session(client, Role::Stream);
+        let result = value(
+            request(
+                &f,
+                "PATCH",
+                "/api/config",
+                json!({"voice_chat_exclusion":true}),
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        assert!(
+            !result["warning"]
+                .as_str()
+                .unwrap_or("")
+                .contains("voice chat"),
+            "{result}"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[tokio::test]
 async fn voice_chat_selection_is_optional_and_only_the_console_lists_playback_apps() {
     let f = Fixture::new();
     let anonymous = router(f.host.clone())

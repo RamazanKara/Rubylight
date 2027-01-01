@@ -1,7 +1,7 @@
 //! Session action execution and permission checks shared by `couch_menu`, `native_api`, and
 //! `reconnect_tests`, decoupled from `axum` response types.
 
-use crate::{nvhttp::QuitTarget, session_control::CloseGame, state::Shared};
+use crate::{quit::QuitTarget, session_control::CloseGame, state::Shared};
 use butterpollo_session::error_catalog;
 use butterpollo_session::{
     native::{self, LAUNCH, VIEW},
@@ -233,7 +233,7 @@ pub fn close_named_game(
     require(client, LAUNCH, "Launch apps")?;
     require_host_control(client)?;
     if target.separate {
-        return crate::nvhttp::quit_separate(h, &client.uuid, target).map_err(Failure::from);
+        return crate::quit::quit_separate(h, &client.uuid, target).map_err(Failure::from);
     }
     h.close_game_for(&client.uuid, CloseGame::Confirmed(target))
         .map(drop)
@@ -314,13 +314,13 @@ pub fn session_action_at(
         Action::Disconnect => false,
         Action::End => h.stop_launch_at(target, |launching| launching == device),
         Action::CloseGame => h.stop_launch_at(target, |launching| {
-            crate::nvhttp::same_device(launching, device)
+            crate::device_access::same_device(launching, device)
         }),
     };
     if target.is_some_and(|received| !received.matches(h)) {
         return Ok(());
     }
-    if crate::nvhttp::quit_nucleus_stream_at(h, device, keep_game, target)? {
+    if crate::quit::quit_nucleus_stream_at(h, device, keep_game, target)? {
         return Ok(());
     }
     let done = match action {
@@ -341,7 +341,7 @@ pub fn session_action_at(
                     || h.with_session(|machine, _, _| {
                         machine
                             .owner()
-                            .is_some_and(|owner| crate::nvhttp::same_device(owner, device))
+                            .is_some_and(|owner| crate::device_access::same_device(owner, device))
                     }));
             if own_part {
                 end_second_screen(
@@ -464,7 +464,7 @@ mod tests {
                 f.host.session_snapshot().owner.as_deref(),
                 Some(second.uuid.as_str())
             );
-            let target = crate::nvhttp::QuitTarget::capture(&f.host)
+            let target = crate::quit::QuitTarget::capture(&f.host)
                 .expect("a quit target")
                 .on_stream(&first);
             let result = session_action_at(&f.host, &device, action, Some(target));

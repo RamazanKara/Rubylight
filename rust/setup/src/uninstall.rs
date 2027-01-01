@@ -154,6 +154,12 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     if delete {
         system::delete_service(service)?;
     }
+    // The host no longer owns these pins. Try before factory reset can
+    // remove the journal and before uninstall removes the audio drivers.
+    let mut notes = Vec::new();
+    notes.extend(audio_reset_note(|| {
+        butterpollo_win_io::audio_app_route::restore_for_removal(&profile())
+    }));
     put_back_session_rate(HKEY_LOCAL_MACHINE, SESSION_RATE.1, &profile());
     system::firewall_remove(FIREWALL_RULE);
     system::firewall_remove(LEGACY_FIREWALL_RULE);
@@ -162,7 +168,6 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     // Other programs' Vulkan layers are listed there too: only empty keys go.
     system::delete_empty_keys(HKEY_LOCAL_MACHINE, LAYERS, "SOFTWARE\\Khronos");
     remove_earlier_folder(&install);
-    let mut notes = Vec::new();
 
     let powershell = format!(
         "{}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
@@ -483,6 +488,13 @@ fn removal_outcome(
 
 #[cfg(test)]
 use files::*;
+
+fn audio_reset_note(restore: impl FnOnce() -> Result<bool>) -> Option<String> {
+    if matches!(restore(), Ok(false)) {
+        return None;
+    }
+    Some("Windows could not restore the sound output for some games or chat apps. Reopen any closed apps. In Windows Settings > System > Sound > Volume mixer, set each affected app’s output to Default. The Reset button affects all apps.".into())
+}
 
 #[cfg(test)]
 mod tests;

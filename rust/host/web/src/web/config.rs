@@ -128,12 +128,18 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             #[cfg(windows)]
             if object.contains_key("voice_chat_exclusion") || object.contains_key("voice_chat_apps")
             {
-                use butterpollo_stream::stream::voice_chat_apps;
+                use butterpollo_stream::stream::voice_chat_changed;
                 let current = h.config.read().unwrap().clone();
-                if h.sessions.lock().unwrap().active.values().any(|session| {
-                    !session.stopping()
-                        && voice_chat_apps(&current, &session.launch)
-                            != voice_chat_apps(&next, &session.launch)
+                let sessions: Vec<_> = h
+                    .sessions
+                    .lock()
+                    .unwrap()
+                    .active
+                    .values()
+                    .cloned()
+                    .collect();
+                if sessions.iter().any(|session| {
+                    !session.stopping() && voice_chat_changed(h, &session.launch, &current, &next)
                 }) {
                     warnings.push(
                         "Settings saved. Reconnect the current stream to apply the voice chat changes."

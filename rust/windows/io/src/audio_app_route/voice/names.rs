@@ -95,14 +95,17 @@ fn description(path: &str) -> Option<String> {
         let offset = (ptr as usize).checked_sub(data.as_ptr() as usize)?;
         data.get(offset..)?.get(..(len as usize).checked_mul(unit)?)
     };
-    for pair in query(r"\VarFileInfo\Translation", 1)?.chunks_exact(4) {
+    for pair in query(r"\VarFileInfo\Translation", 1)?.as_chunks::<4>().0 {
         let language = u16::from_le_bytes([pair[0], pair[1]]);
         let codepage = u16::from_le_bytes([pair[2], pair[3]]);
         let field = format!(r"\StringFileInfo\{language:04x}{codepage:04x}\FileDescription");
         if let Some(bytes) = query(&field, 2) {
             let units: Vec<_> = bytes
-                .chunks_exact(2)
-                .map(|p| u16::from_le_bytes([p[0], p[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .copied()
+                .map(u16::from_le_bytes)
                 .take_while(|c| *c != 0)
                 .take(128)
                 .collect();

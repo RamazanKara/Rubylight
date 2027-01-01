@@ -62,7 +62,7 @@ impl Gate {
         self.state().drivers = drivers;
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn was_asked(&self) -> bool {
         self.state().asked
     }

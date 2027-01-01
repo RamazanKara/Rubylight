@@ -3,7 +3,7 @@
 //!
 //! One actor per signalling connection runs the requests in order. It validates a request
 //! against the host's capabilities, launches the app and display through the same back half as a
-//! Moonlight launch (`nvhttp::launch_webrtc`), offers the str0m session over the socket, and on
+//! launch of every device (`launch::launch_webrtc`), offers the str0m session over the socket, and on
 //! the client's answer starts the media transport and the stream worker. The worker takes the
 //! transport from [`Links`] and sends each encoded access unit through a [`Sender`]; the
 //! GameStream video, audio and ENet paths do not run for the session.
@@ -447,7 +447,7 @@ pub enum Command {
         next: Option<Request>,
         queued: Instant,
         session_id: Option<u64>,
-        target: Option<butterpollo_stream::nvhttp::QuitTarget>,
+        target: Option<butterpollo_stream::quit::QuitTarget>,
     },
     Answer {
         session_id: u64,
@@ -473,7 +473,7 @@ impl Command {
             next,
             queued: Instant::now(),
             session_id,
-            target: butterpollo_stream::nvhttp::QuitTarget::capture_for(h, quit_target),
+            target: butterpollo_stream::quit::QuitTarget::capture_for(h, quit_target),
         }
     }
 

@@ -610,3 +610,34 @@ fn launch_curtain_does_not_reset_settle_grace_on_brief_unfocus_while_window_stay
     assert_eq!(curtain.state().phase, Phase::Ready);
     assert!(!curtain.active());
 }
+
+#[test]
+fn launch_curtain_download_changes_do_not_hold_the_game_or_hide_prompts() {
+    use rubylight_protocol::launch_curtain::DownloadState;
+    let mut curtain = Curtain::new(false);
+    let mut look = Look {
+        download: Some(Download {
+            state: DownloadState::Updating,
+            done: 3,
+            total: 10,
+        }),
+        ..at(0.25)
+    };
+    assert!(curtain.look(&look));
+    assert_eq!(curtain.state().download, look.download);
+    assert!(!curtain.look(&look));
+    look.download.as_mut().unwrap().done = 4;
+    assert!(curtain.look(&look));
+    look.launcher = Some(notice(LauncherKind::Update));
+    assert!(curtain.look(&look));
+    assert_eq!(curtain.state().download, look.download);
+    look.secure_desktop = true;
+    assert!(curtain.look(&look));
+    assert!(curtain.state().download.is_none());
+    look.secure_desktop = false;
+    look.window = GameWindow::Front;
+    curtain.look(&look);
+    curtain.look(&look);
+    assert_eq!(curtain.state().phase, Phase::Ready);
+    assert!(curtain.state().download.is_none());
+}

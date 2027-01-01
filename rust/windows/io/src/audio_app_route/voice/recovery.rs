@@ -18,18 +18,20 @@ use std::{
     time::Instant,
 };
 
-fn pending(state: &State, directory: &Path) -> bool {
+fn pending(state: &State, directory: &Path, owner: Option<&str>) -> bool {
     load(directory).is_ok_and(|journal| {
         journal
             .apps
             .iter()
-            .any(|app| app.voice.is_some() && idle(state, app))
+            .any(|app| app.voice.is_some() && app.for_user(owner) && idle(state, app))
     })
 }
 
 /// The ordinary process watcher and its sweep stay in place as a fallback.
 pub(in crate::audio_app_route) fn watch_pending(state: &mut State, directory: &Path) {
-    if state.voice_restore.is_some() || !pending(state, directory) {
+    if state.voice_restore.is_some()
+        || !pending(state, directory, crate::process::user_sid().as_deref())
+    {
         return;
     }
     let directory = directory.to_owned();
@@ -87,7 +89,7 @@ pub(in crate::audio_app_route) fn restore_pending(
     // Share the account, manual-device-change and active-stream guards
     // with regular recovery. The process watcher reports and retries errors.
     let (mut guard, _) = restore_unlocked(apps, state, directory);
-    if pending(&guard, directory) {
+    if pending(&guard, directory, apps.owner().as_deref()) {
         return true;
     }
     // A concurrent disconnect either saw this worker or will start another.

@@ -249,7 +249,7 @@ fn route_unlocked(
                 // Whatever this set goes back now, or when the program next runs.
                 let (_guard, restore) = restore_unlocked(apps, state, directory);
                 if let Err(restore) = restore {
-                    tracing::warn!(exe, error = %format!("{restore:#}"), "game audio device could not be restored after a failed route");
+                    tracing::warn!(error = %format!("{restore:#}"), "app audio device could not be restored after a failed route");
                 }
             }
             Err(error)
@@ -273,7 +273,7 @@ fn route_with(
             need_restore,
         } => {
             if need_restore && let Err(restore) = restore_with(apps, state, directory) {
-                tracing::warn!(exe, error = %format!("{restore:#}"), "game audio device could not be restored after a failed route");
+                tracing::warn!(error = %format!("{restore:#}"), "app audio device could not be restored after a failed route");
             }
             Err(error)
         }
@@ -335,7 +335,7 @@ fn forget(state: &mut State, exes: &[String]) {
 /// back when it ends).
 #[cfg(test)]
 fn restore_with(apps: &dyn Apps, state: &State, directory: &Path) -> Result<bool> {
-    let waiting = waiting(state, &load(directory)?);
+    let waiting = waiting(apps, state, &load(directory)?);
     if waiting.is_empty() {
         return Ok(false);
     }
@@ -344,11 +344,12 @@ fn restore_with(apps: &dyn Apps, state: &State, directory: &Path) -> Result<bool
 }
 
 /// The journalled programs no stream plays.
-fn waiting(state: &State, journal: &Journal) -> Vec<String> {
+fn waiting(apps: &dyn Apps, state: &State, journal: &Journal) -> Vec<String> {
+    let owner = std::cell::LazyCell::new(|| apps.owner());
     journal
         .apps
         .iter()
-        .filter(|app| idle(state, app))
+        .filter(|app| idle(state, app) && (app.voice.is_none() || app.for_user(owner.as_deref())))
         .map(|app| app.exe.clone())
         .collect()
 }
@@ -394,7 +395,7 @@ fn restore_unlocked_with_cache<'a>(
                         journal.apps.iter().map(|app| app.exe.clone()).collect(),
                     ));
                 }
-                waiting(&state, &journal)
+                waiting(apps, &state, &journal)
             }
             Err(error) => return (state, Err(error)),
         }
@@ -427,7 +428,10 @@ fn restore_running(
     let mut journal = load(directory)?;
     let mut failed = None;
     let mut done = vec![];
-    for app in journal.apps.iter().filter(|app| idle(state, app)) {
+    let owner = std::cell::LazyCell::new(|| apps.owner());
+    let pending =
+        |app: &App| idle(state, app) && (app.voice.is_none() || app.for_user(owner.as_deref()));
+    for app in journal.apps.iter().filter(|app| pending(app)) {
         let restore = |pid: u32| {
             ROLES
                 .into_iter()
@@ -444,7 +448,7 @@ fn restore_running(
                     if let Err(error) = apps.set(pid, role, before) {
                         // The device it had is gone (unplugged, uninstalled): it
                         // follows the default instead of waiting forever.
-                        tracing::warn!(exe = app.exe, device = before, error = %format!("{error:#}"), "the game's own audio device is unavailable; it follows the default device again");
+                        tracing::warn!(error = %format!("{error:#}"), "the app's saved audio device is unavailable. It follows the default device again");
                         apps.set(pid, role, "")?;
                     }
                     Ok(())
@@ -474,12 +478,15 @@ fn restore_running(
             }
         }
         let Some(result) = result else {
+            if app.voice.is_some() && apps.uninstalled(&app.exe) {
+                done.push(app.clone());
+            }
             continue;
         };
         match result {
             Ok(()) => {
-                tracing::info!(exe = app.exe, "game audio device restored");
-                done.push(app.exe.clone());
+                tracing::info!("app audio device restored");
+                done.push(app.clone());
             }
             // Just started: put back once it opened its sound
             // (`watcher::watch_starts` looks again soon); Windows moves no sound a
@@ -488,21 +495,21 @@ fn restore_running(
                 failed.get_or_insert(error);
             }
             Err(error) => {
-                tracing::warn!(exe = app.exe, error = %format!("{error:#}"), "game audio device could not be restored");
+                tracing::warn!(error = %format!("{error:#}"), "app audio device could not be restored");
                 if failed.as_ref().is_none_or(no_sound_yet) {
                     failed = Some(error);
                 }
             }
         }
     }
-    journal.apps.retain(|app| !done.contains(&app.exe));
+    journal.apps.retain(|app| !done.contains(app));
     if !done.is_empty() {
         save(directory, &journal)?;
     }
     if let Some(error) = failed {
         return Err(error);
     }
-    Ok(journal.apps.iter().any(|app| idle(state, app)))
+    Ok(journal.apps.iter().any(pending))
 }
 
 /// The game's process played on a virtual sink while this lives.
@@ -550,7 +557,6 @@ impl AppRoute {
         let routed = match routed {
             Ok(Routed::Sink(id)) => {
                 tracing::info!(
-                    exe,
                     pid,
                     sink = sink.name,
                     "game audio plays on the virtual sink"
@@ -558,16 +564,11 @@ impl AppRoute {
                 Routed::Sink(id)
             }
             Ok(Routed::Closing) => {
-                tracing::info!(
-                    exe,
-                    pid,
-                    "game audio not moved: the host is stopping the game"
-                );
+                tracing::info!(pid, "game audio not moved: the host is stopping the game");
                 Routed::Closing
             }
             Ok(Routed::Users(device)) => {
                 tracing::info!(
-                    exe,
                     pid,
                     device,
                     "game audio stays on the device the user chose for it"
@@ -652,16 +653,44 @@ impl Drop for AppRoute {
             Ok(true) => watch(&self.directory),
             Err(error) if no_sound_yet(&error) => watch(&self.directory),
             Err(error) => {
-                tracing::warn!(exe = self.exe, error = %format!("{error:#}"), "game audio device could not be restored; retrying while the host runs");
+                tracing::warn!(error = %format!("{error:#}"), "app audio device could not be restored; retrying while the host runs");
                 watch(&self.directory);
             }
         }
     }
 }
 
+/// Setup has stopped the host. Try once, without starting either watcher.
+/// True means some apps may still need a manual reset in Volume mixer.
+pub fn restore_for_removal(directory: &Path) -> Result<bool> {
+    restore_for_removal_with(directory, || {
+        let (state, result) = restore_now(directory);
+        drop(state);
+        result
+    })
+}
+
+fn restore_for_removal_with(
+    directory: &Path,
+    restore: impl FnOnce() -> Result<bool>,
+) -> Result<bool> {
+    let file = policy::path(directory);
+    if !file.try_exists()? {
+        return Ok(false);
+    }
+    if load(directory)?.apps.is_empty() {
+        // An invalid journal was moved aside.
+        return Ok(!file.try_exists()?);
+    }
+    restore()?;
+    // Entries from another account do not keep a watcher running, but
+    // uninstall must still warn before factory reset can remove the file.
+    Ok(!load(directory)?.apps.is_empty())
+}
+
 /// Restore what an interrupted stream left (host start), and keep looking
 /// for programs that are not running yet.
-/// An error leaves the watcher retrying.
+/// A failed restore can be retried while the audio policy is available.
 pub fn recover(directory: &Path) -> Result<()> {
     match load(directory) {
         Ok(journal) if journal.apps.is_empty() => return Ok(()),
@@ -671,7 +700,11 @@ pub fn recover(directory: &Path) -> Result<()> {
             return Err(error);
         }
     }
-    let (state, result) = restore_now(directory);
+    // If neither policy interface exists, a watcher cannot restore
+    // anything. Leave the record for a later startup.
+    let _com = crate::os_helpers::ComGuard::new()?;
+    let apps = Windows::new()?;
+    let (state, result) = restore_unlocked(&apps, &STATE, directory);
     drop(state);
     if !matches!(result, Ok(false)) {
         watch(directory);
@@ -700,7 +733,11 @@ pub fn put_back(directory: &Path, pids: impl FnOnce() -> Result<Vec<u32>>) -> Re
         return Ok(closing);
     }
     forget(&mut STATE.lock().unwrap(), &closing.exes);
-    let (state, result) = restore_now(directory);
+    // If neither policy interface exists, a watcher cannot restore
+    // anything. Leave the record for a later startup.
+    let _com = crate::os_helpers::ComGuard::new()?;
+    let apps = Windows::new()?;
+    let (state, result) = restore_unlocked(&apps, &STATE, directory);
     drop(state);
     if !matches!(result, Ok(false)) {
         watch(directory);

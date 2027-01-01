@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::state::test_support::Fixture;
-use butterpollo_session::{multiclient::LAUNCH_OPTION, session::Role};
+use butterpollo_session::session::Role;
 
 /// Guest device `device` in the running game with `permission`, and its stream.
 pub(crate) fn guest_session(
@@ -28,7 +28,7 @@ pub(crate) fn guest_session(
     }) else {
         panic!("expected guest to be admitted");
     };
-    launch.options.insert(LAUNCH_OPTION.into(), id.to_string());
+    launch.options.guest = Some(id);
     assert!(guests.joined(id, &launch));
     (id, Session::new(launch, Default::default()))
 }
@@ -39,7 +39,7 @@ fn joined_rejects_unknown_or_ended_guests_without_recording_pads() {
     let mut guest_client = f.client(0);
     guest_client.uuid = "guest-device".into();
     let mut launch = f.launch(guest_client, Role::Stream);
-    launch.options.insert(LAUNCH_OPTION.into(), "42".into());
+    launch.options.guest = Some(42);
 
     let guests = &f.host.device_guests;
     assert!(!guests.joined(42, &launch));
@@ -61,7 +61,7 @@ fn joined_rejects_unknown_or_ended_guests_without_recording_pads() {
     }) else {
         panic!("expected guest to be admitted");
     };
-    launch.options.insert(LAUNCH_OPTION.into(), id.to_string());
+    launch.options.guest = Some(id);
     assert!(guests.joined(id, &launch));
     assert!(locked(&guests.pads).contains_key(&id));
     assert!(guests.streaming.load(Ordering::Acquire));
@@ -91,7 +91,7 @@ fn a_refused_second_screen_leaves_the_first_ones_controllers_listed() {
     };
     let [first, second] = [client.clone(), client.second_screen()].map(|client| {
         let mut launch = f.launch(client, Role::Stream);
-        launch.options.insert(LAUNCH_OPTION.into(), id.to_string());
+        launch.options.guest = Some(id);
         launch
     });
     assert!(guests.joined(id, &first));
@@ -125,7 +125,7 @@ fn a_guest_without_a_stream_learns_why_its_place_ended() {
             panic!("expected guest to be admitted");
         };
         drop(state);
-        launch.options.insert(LAUNCH_OPTION.into(), id.to_string());
+        launch.options.guest = Some(id);
         assert!(guests.joined(id, &launch));
         if !streams {
             locked(&guests.state).left(&launch.id);
@@ -257,7 +257,7 @@ fn a_guests_streams_end_on_both_screens() {
             };
             let [first, second] = [client.clone(), client.second_screen()].map(|client| {
                 let mut launch = f.launch(client, Role::Stream);
-                launch.options.insert(LAUNCH_OPTION.into(), id.to_string());
+                launch.options.guest = Some(id);
                 let canceled = f.host.sessions.lock().unwrap().queue(launch.clone());
                 assert!(canceled.unwrap().is_empty(), "the screens stream together");
                 assert!(guests.joined(id, &launch));
@@ -308,9 +308,7 @@ fn kbm_transfer_away_from_owner_records_owner_release() {
     }) else {
         panic!("expected guest to be admitted");
     };
-    guest_launch
-        .options
-        .insert(LAUNCH_OPTION.into(), id.to_string());
+    guest_launch.options.guest = Some(id);
     assert!(guests.joined(id, &guest_launch));
     let guest = Session::new(guest_launch, Default::default());
 
@@ -365,9 +363,7 @@ fn kbm_transfer_away_from_owner_notifies_every_owner_session() {
     }) else {
         panic!("expected guest to be admitted");
     };
-    guest_launch
-        .options
-        .insert(LAUNCH_OPTION.into(), id.to_string());
+    guest_launch.options.guest = Some(id);
     assert!(guests.joined(id, &guest_launch));
 
     guests.give_keyboard_mouse(Some(id)).unwrap();
@@ -400,7 +396,7 @@ fn a_guest_lets_go_on_both_screens() {
     };
     let [first, second] = [client.clone(), client.second_screen()].map(|client| {
         let mut launch = f.launch(client, Role::Stream);
-        launch.options.insert(LAUNCH_OPTION.into(), id.to_string());
+        launch.options.guest = Some(id);
         assert!(guests.joined(id, &launch));
         Session::new(launch, Default::default())
     });

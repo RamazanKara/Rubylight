@@ -15,7 +15,7 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
 // ---------------------------------------------------------------------------------------
-// Pairing and HTTPS against a host built from butterpollo-core's pairing (rust/host/src/nvhttp/pairing.rs).
+// Pairing and HTTPS against a host built from butterpollo-core's pairing (rust/host/gamestream/src/nvhttp/pairing.rs).
 
 fn hex(data: &[u8]) -> String {
     data.iter().map(|b| format!("{b:02x}")).collect()
@@ -32,6 +32,7 @@ const PIN: &str = "4321";
 
 #[derive(Default)]
 struct HostState {
+    trace: Option<String>,
     pairing: Option<Pairing>,
     paired_certificate: Option<Vec<u8>>,
     unpairs: u32,
@@ -188,8 +189,12 @@ fn respond(stream: &mut impl Write, body: &str) {
     stream.flush().unwrap();
 }
 
-fn read_head(stream: &mut impl Read) -> Option<String> {
-    Some(read_headers(stream)?.split(' ').nth(1)?.to_owned())
+fn trace(state: &Mutex<HostState>, scheme: &str, headers: &str, port: u16) {
+    if let Some(trace) = &mut state.lock().unwrap().trace {
+        trace.push_str(scheme);
+        trace.push('\n');
+        trace.push_str(&crate::request::head(headers, port));
+    }
 }
 
 fn read_headers(stream: &mut impl Read) -> Option<String> {
@@ -223,8 +228,10 @@ fn start_test_host() -> TestHost {
     std::thread::spawn(move || {
         for stream in http.incoming() {
             let mut stream = stream.unwrap();
-            if let Some(target) = read_head(&mut stream) {
-                let body = handle(&shared, &target, None, https_port);
+            if let Some(headers) = read_headers(&mut stream) {
+                trace(&shared, "HTTP", &headers, http_port);
+                let target = headers.split(' ').nth(1).unwrap();
+                let body = handle(&shared, target, None, https_port);
                 respond(&mut stream, &body);
             }
         }
@@ -251,6 +258,7 @@ fn start_test_host() -> TestHost {
             let Some(headers) = read_headers(&mut tls) else {
                 continue;
             };
+            trace(&shared, "HTTPS", &headers, https_port);
             let target = headers.split(' ').nth(1).unwrap();
             if target.starts_with("/pyrowave-udp-probe?") {
                 use nightjar_core::http::pace;
@@ -450,7 +458,7 @@ fn pairing_https_launch_and_cancel_against_the_hosts_pairing() {
     };
     let launched = client.launch(&request, &info).unwrap().unwrap();
     assert_eq!(
-        launched.rtsp_session_url.as_deref(),
+        launched.ticket.rtsp_session_url(),
         Some("rtspenc://127.0.0.1:48010")
     );
     let args = host.state.lock().unwrap().launches[0].clone();
@@ -671,4 +679,34 @@ fn host_and_client_generated_pairing_certificates_verify_mutually() {
         .with_server_certificate_pem(&host_id.certificate)
         .unwrap();
     drop(verified_client);
+}
+
+/// Both older hosts use the same five requests. The harness verifies all variable
+/// challenges and proofs before masking them in the captured request headers.
+#[test]
+fn gamestream_pair_requests() {
+    for profile in ["sunshine", "older"] {
+        let host = start_test_host();
+        let client = HostClient::new("127.0.0.1", host.http_port, client_identity())
+            .unwrap()
+            .with_device_name("Nightjar test");
+        let mut info = client.server_info(true).unwrap();
+        if profile == "sunshine" {
+            let xml = info
+                .game_stream()
+                .raw
+                .replace("<RustHostVersion>2.2.21</RustHostVersion>", "")
+                .replace("<Permission>0</Permission>", "");
+            info = nightjar_core::http::ServerInfo::parse(&xml, host.http_port).unwrap();
+        }
+        host.state.lock().unwrap().trace = Some(String::new());
+        let result = client.pair(&info, PIN).unwrap();
+        assert!(matches!(result, PairResult::Paired { .. }));
+        assert_eq!(
+            client.server_certificate_der().as_deref(),
+            Some(host_identity().der.as_slice())
+        );
+        let requests = host.state.lock().unwrap().trace.take().unwrap();
+        crate::snapshot::check("pair-legacy", &requests);
+    }
 }

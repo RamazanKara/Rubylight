@@ -534,7 +534,8 @@ Turn it off when sound crackles or the picture stutters with one router and not 
 
 On Windows, choose **System audio** and use separate outputs for the stream and your calls.
 For example, use the PC's virtual speakers for the stream and your usual headset for calls.
-Leave the chat app's output on **Default**.
+Choose **Default** both in the chat app and for that app in Windows Volume mixer.
+Rubylight leaves an explicit output choice alone, even if the stream captures it.
 
 1. In the PC console, open **Settings → Sound & controls → Voice chat** and turn on
    **Leave voice chat out**. Discord, TeamSpeak and Mumble are already selected.
@@ -556,8 +557,12 @@ When the stream ends, Rubylight restores the per-app choices in Volume mixer and
 any output you selected during the stream. If you closed a chat app, Rubylight
 restores its output when the app opens sound again. If Rubylight was also closed,
 start it again to finish restoring the output. If Windows misses the notification,
-Rubylight checks again within about 30 seconds. To remove an app
-from the list, uncheck it even if it is closed. Game only, Display app, background
+Rubylight checks again within about 30 seconds. If you uninstall or reset Rubylight
+while a chat app is closed, reopen that app and set its output to **Default** in
+**Windows Settings → System → Sound → Volume mixer**. The **Reset** button there
+affects all apps.
+
+To remove an app from the list, uncheck it even if it is closed. Game only, Display app, background
 games and co-op instances use their own audio routing.
 
 ## Game-only audio

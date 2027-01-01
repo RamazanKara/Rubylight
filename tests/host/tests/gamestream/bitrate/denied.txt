@@ -1,0 +1,8 @@
+200 OK
+content-type: application/xml; charset=utf-8
+content-length: 183
+
+<?xml version="1.0" encoding="utf-8"?>
+<root status_code="403" status_message="Turn on Launch apps for this device in the Rubylight console, under Devices.">
+<bitrate>0</bitrate>
+</root>

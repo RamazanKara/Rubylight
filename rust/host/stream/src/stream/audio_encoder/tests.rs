@@ -178,8 +178,8 @@ fn ffmpeg_probes_once_per_codec_and_channels_and_retries_failures_later() {
 
 #[test]
 fn a_launch_is_offered_only_the_dolby_codecs_that_open_for_its_channels() {
-    use super::{PROBE_RETRY, Probes, dolby_bits, launch_channels};
-    use std::{collections::BTreeMap, time::Duration};
+    use super::{PROBE_RETRY, Probes, dolby_bits, surround_channels};
+    use std::time::Duration;
     let bit = |codec| match codec {
         Codec::Ac3 => CODEC_AC3,
         Codec::Eac3 => CODEC_EAC3,
@@ -232,11 +232,7 @@ fn a_launch_is_offered_only_the_dolby_codecs_that_open_for_its_channels() {
     );
 
     // The launch's channels, as `/launch` reads `surroundAudioInfo` (mask << 16 | count).
-    let launch = |info: Option<String>| {
-        launch_channels(&BTreeMap::from_iter(
-            info.map(|info| ("surroundAudioInfo".to_owned(), info)),
-        ))
-    };
+    let launch = |info: Option<String>| surround_channels(info.as_deref());
     for (info, channels) in [
         (None, 2),
         (Some((3 << 16 | 2).to_string()), 2),

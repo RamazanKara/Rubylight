@@ -280,3 +280,20 @@ fn the_uninstaller_goes_once_it_ended_and_a_new_installation_keeps_its_own() {
     let window = main.find("\"Rubylight was removed\",").unwrap();
     assert!(window < main.find("itself.remove();").unwrap());
 }
+
+#[test]
+fn voice_chat_uninstall_attempts_recovery_and_explains_any_remaining_pin() {
+    for pending in [false, true] {
+        let mut attempted = false;
+        let note = audio_reset_note(|| {
+            attempted = true;
+            Ok(pending)
+        });
+        assert!(attempted);
+        assert_eq!(note.is_some(), pending);
+        if let Some(text) = note {
+            assert!(text.contains("Volume mixer") && text.contains("Reset"));
+        }
+    }
+    assert!(audio_reset_note(|| anyhow::bail!("no audio service")).is_some());
+}

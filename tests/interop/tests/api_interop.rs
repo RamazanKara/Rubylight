@@ -8,3 +8,7 @@ mod native_api;
 mod pairing_capabilities;
 #[path = "api_interop/pairing_https.rs"]
 mod pairing_https;
+#[path = "../../../client/protocol/client/tests/gamestream/request.rs"]
+mod request;
+#[path = "../../../client/protocol/client/tests/gamestream/check.rs"]
+mod snapshot;

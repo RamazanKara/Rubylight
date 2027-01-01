@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+butterpollo-win-io = { path = "../windows/io" }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"

@@ -29,6 +29,14 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarSessionJni_timing
                 report.local();
                 return None;
             }
+            "background" => {
+                report.stop_for_background();
+                return None;
+            }
+            "end" => {
+                report.end();
+                return None;
+            }
             "view" => serde_json::to_value(report.view()).ok()?,
             "event" => match report.event()? {
                 Event::Consent => json!({"event":"consent"}),

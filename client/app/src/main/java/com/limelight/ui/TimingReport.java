@@ -27,12 +27,13 @@ public final class TimingReport {
     private final Activity activity;
     private final File cache;
     private final boolean tv;
+    private final boolean connected;
     private final int spacing;
     private WeakReference<LinearLayout> card = new WeakReference<>(null);
     private TextView clock;
     private WeakReference<MaterialButton> primary = new WeakReference<>(null);
     private String previous;
-    private boolean closed;
+    private volatile boolean closed;
     private WeakReference<ControlCenterPage> page = new WeakReference<>(null);
     private File shared;
     private final android.os.Handler expiry = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -67,16 +68,28 @@ public final class TimingReport {
         new Thread(() -> remove(context, file), "timing-revoke").start();
     }
 
+    static boolean canSave(Json.Obj view) {
+        if (view == null) return false;
+        String phase = view.optString("phase");
+        return "ready".equals(phase) || ("waiting".equals(phase) && view.optBoolean("failed"));
+    }
+
     TimingReport(Activity activity, boolean television) {
+        this(activity, television, false);
+    }
+
+    private TimingReport(Activity activity, boolean television, boolean connected) {
         this.activity = activity;
         cache = new File(activity.getCacheDir(), "reports/timing");
         tv = television;
+        this.connected = connected;
         spacing = ActionSheetRows.spacing(activity);
     }
 
     public TimingReport(Activity activity, NativeApiClient client) {
-        this(activity, ControlCenterCards.television(activity));
+        this(activity, ControlCenterCards.television(activity), true);
         new Thread(() -> {
+            if (closed) return;
             if (client == null) {
                 NightjarSessionJni.timingReport("local", null);
                 return;
@@ -89,8 +102,13 @@ public final class TimingReport {
         }, "timing-connect").start();
     }
 
+    public void onBackground() {
+        if (connected && !closed) NightjarSessionJni.timingReport("background", null);
+    }
+
     public void close() {
         closed = true;
+        if (connected) NightjarSessionJni.timingReport("end", null);
         revoke();
         card.clear();
         clock = null;
@@ -113,14 +131,15 @@ public final class TimingReport {
     public void tick() {
         if (closed || activity.isFinishing()) return;
         String state = NightjarSessionJni.timingReport("view", null);
-        if (shared != null && (state == null || !"ready".equals(Json.parseObject(state).optString("phase")))) revoke();
+        Json.Obj snapshot = state == null ? null : Json.parseObject(state);
+        if (shared != null && !canSave(snapshot)) revoke();
         String raw = NightjarSessionJni.timingReport("event", null);
         if (raw != null) {
             Json.Obj event = Json.parseObject(raw);
             switch (event.optString("event")) {
                 case "share":
-                    if (state != null && "ready".equals(Json.parseObject(state).optString("phase"))) {
-                        share(new File(event.optString("file")), Json.parseObject(state).optInt("remaining", 0));
+                    if (canSave(snapshot)) {
+                        share(new File(event.optString("file")), snapshot.optInt("remaining", 0));
                     }
                     break;
                 case "consent": notice(R.string.timing_consent); break;

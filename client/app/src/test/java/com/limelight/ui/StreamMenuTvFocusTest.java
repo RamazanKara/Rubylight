@@ -342,6 +342,33 @@ public class StreamMenuTvFocusTest {
         }
     }
 
+    @Test
+    public void timingCardAllowsDeviceOnlyStartOnPhoneAndLocalSaveOnStalledUpload() {
+        assertTrue(TimingReport.canSave(com.limelight.nvstream.jni.Json.parseObject("{\"phase\":\"ready\"}")));
+        assertTrue(TimingReport.canSave(com.limelight.nvstream.jni.Json.parseObject("{\"phase\":\"waiting\",\"failed\":true}")));
+        assertFalse(TimingReport.canSave(com.limelight.nvstream.jni.Json.parseObject("{\"phase\":\"waiting\",\"failed\":false}")));
+        assertFalse(TimingReport.canSave(com.limelight.nvstream.jni.Json.parseObject("{\"phase\":\"recording\"}")));
+        try (var controller = Robolectric.buildActivity(Activity.class).setup().visible()) {
+            Activity activity = controller.get();
+            activity.setTheme(R.style.StreamTheme);
+            ControlCenterPage phonePage = new ControlCenterPage(activity);
+            TimingReport phone = new TimingReport(activity, false);
+            assertNotNull("phone older PC shows Start", phone.show(phonePage, "{\"phase\":\"idle\",\"local\":true,\"can_start\":true}"));
+            phone.refresh("{\"phase\":\"waiting\",\"can_start\":true,\"failed\":true,\"host_only\":true}");
+            assertEquals("phone stalled upload offers Retry, Device only, Save PC only, Discard",
+                    4, phonePage.content().getChildAt(0).getFocusables(View.FOCUS_FORWARD).size());
+            phone.close();
+
+            ControlCenterPage tvPage = new ControlCenterPage(activity);
+            TimingReport tv = new TimingReport(activity, true);
+            assertNull("TV older PC shows upgrade note without Start", tv.show(tvPage, "{\"phase\":\"idle\",\"local\":true,\"can_start\":true}"));
+            tv.refresh("{\"phase\":\"waiting\",\"can_start\":true,\"failed\":true,\"host_only\":true}");
+            assertEquals("TV stalled upload omits Device only",
+                    3, tvPage.content().getChildAt(0).getFocusables(View.FOCUS_FORWARD).size());
+            tv.close();
+        }
+    }
+
     private static void layOut(StreamMenu menu) {
         ShadowLooper.idleMainLooper(400, TimeUnit.MILLISECONDS);
         View sheet = menu.sheet().getWindow().getDecorView();

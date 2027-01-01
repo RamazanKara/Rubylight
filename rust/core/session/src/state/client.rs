@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 fn enabled() -> bool {
     true
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Client {
     pub name: String,
     pub cert: String,

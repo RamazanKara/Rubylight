@@ -33,16 +33,14 @@ pub(super) struct Device {
 }
 
 impl Device {
-    pub fn current(&self) -> Option<Client> {
+    fn current<T>(&self, read: impl FnOnce(&Client) -> T) -> Option<T> {
         let paired = self.service.h.paired.read().ok()?;
         let client = paired.client_by_certificate(self.peer.certificate.as_deref()?)?;
-        (!invites::invited_expired(client)).then(|| client.clone())
+        (!invites::invited_expired(client)).then(|| read(client))
     }
     pub fn authorized(&self) -> bool {
         self.id.is_some()
-            && self
-                .current()
-                .is_some_and(|c| Some(&c.uuid) == self.id.as_ref())
+            && self.current(|c| Some(&c.uuid) == self.id.as_ref()) == Some(true)
             && self.peer.peer
                 == butterpollo_stream::network::udp_peer(self.connection.remote_address())
     }
@@ -76,7 +74,7 @@ impl Device {
             ensure!(self.authorized());
             reply.run = self.service.run;
             reply.nonce = rand::random();
-            reply.permissions = self.current().map_or(0, |c| c.perm);
+            reply.permissions = self.current(|c| c.perm).unwrap_or_default();
             self.connection.paired();
         }
         bytes.clear();
@@ -391,7 +389,7 @@ pub(super) async fn serve(service: Arc<Service>, local: SocketAddr, connection: 
         peer,
         id: None,
     };
-    device.id = device.current().map(|c| c.uuid);
+    device.id = device.current(|c| c.uuid.clone());
     let code = tokio::select! {
         biased;
         _=device.connection.closed()=>return,

@@ -176,7 +176,7 @@ fn persist_epoch_and_seq_guard_against_stale_inflight_writes() {
 }
 
 #[test]
-fn an_unconfirmed_hub_change_leaves_the_outbox_but_an_unreachable_pc_does_not() {
+fn an_unconfirmed_hub_change_stops_replay_until_a_fresh_snapshot() {
     let mut engine = SyncEngine::from_cached(None, Vec::new());
     engine.queue_delete("couch", 1);
     engine.snapshot_etag = Some("old".into());
@@ -184,8 +184,12 @@ fn an_unconfirmed_hub_change_leaves_the_outbox_but_an_unreachable_pc_does_not() 
     assert!(!classify_replay_error(&mut engine, &offline));
     assert_eq!(engine.outbox.len(), 1);
     let lost = nightjar_core::http::page::unknown_outcome();
-    assert!(classify_replay_error(&mut engine, &lost));
-    assert!(engine.outbox.is_empty());
+    engine.queue_put("next".into(), ProfileWrite::default(), 2);
+    assert!(!classify_replay_error(&mut engine, &lost));
+    assert_eq!(engine.status, SyncStatus::OfflineDegraded);
+    assert_eq!(engine.outbox.len(), 2);
+    assert_eq!(engine.outbox[0].id(), "couch");
+    assert_eq!(engine.outbox[1].id(), "next");
     assert!(engine.snapshot_etag.is_none());
     assert_eq!(engine.last_error, Some(lost.to_string()));
 }

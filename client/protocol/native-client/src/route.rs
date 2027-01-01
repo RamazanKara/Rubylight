@@ -364,15 +364,8 @@ fn outcome(mut answer: Answer) -> io::Result<Response> {
                 .ok_or(io::ErrorKind::InvalidData)? as u16;
             response(answer)
         }
-        // The PC accepted the change and is still working. Preserve its receipt for
-        // void actions. Never invent a profile, revision or other result.
-        202 => Ok(Response {
-            status: 202,
-            reason: String::new(),
-            content_type: Some("application/json".into()),
-            headers: vec![],
-            body: answer.json,
-        }),
+        // A 202 only means the handler is still running. Its eventual result may
+        // be a refusal. Preserve the unknown outcome for every kind of change.
         _ => Err(io::ErrorKind::Other.into()),
     }
 }

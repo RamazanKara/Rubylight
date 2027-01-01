@@ -12,7 +12,11 @@ use rubylight_native::{
     },
 };
 use serde_json::json;
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{
     sync::mpsc,
     time::{Instant, sleep_until, timeout},
@@ -26,7 +30,12 @@ struct Watching {
 pub(super) type Command = (Stream, Call);
 type Watches = BTreeMap<u16, Watching>;
 
-async fn change(device: &mut Device, active: &mut Watches, command: Command) -> Result<()> {
+async fn change(
+    device: &mut Device,
+    active: &mut Watches,
+    subscribed: &mut BTreeSet<u16>,
+    command: Command,
+) -> Result<()> {
     let (stream, call) = command;
     let Ok(Subscription {
         resources,
@@ -54,7 +63,7 @@ async fn change(device: &mut Device, active: &mut Watches, command: Command) -> 
     }
     device.peer.second_screen = second_screen;
     let mut reply = Subscribed::default();
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = BTreeSet::new();
     for id in resources {
         if !seen.insert(id) {
             continue;
@@ -67,10 +76,12 @@ async fn change(device: &mut Device, active: &mut Watches, command: Command) -> 
             continue;
         }
         if call.method == method::UNSUBSCRIBE {
+            subscribed.remove(&id);
             active.remove(&id);
         } else {
             match device.service.publisher.snapshot(device, id).await {
                 Ok(last) => {
+                    subscribed.insert(id);
                     active.insert(
                         id,
                         Watching {
@@ -106,12 +117,11 @@ async fn publish(
     changed: bool,
 ) -> Result<bool> {
     let mut sent = false;
-    let current = grant(device)?;
     let mut ended = Vec::new();
     for (&id, watch) in active.iter_mut() {
         // A sample may already have waited behind a different resource. On a
         // change of grant only a new GET can decide whether this watch survives.
-        if changed || current != watch.last.grant {
+        if changed {
             match device.service.publisher.snapshot(device, id).await {
                 Ok(next) => {
                     watch.pending |= next.revision != watch.last.revision;
@@ -151,23 +161,22 @@ pub(super) async fn serve(device: &Device, mut commands: mpsc::Receiver<Command>
     const QUIET: Duration = Duration::from_secs(2);
     let mut device = device.clone();
     let mut active = Watches::new();
+    // Losing the last resource does not unsubscribe a connected page.
+    let mut subscribed = BTreeSet::new();
     let mut state = None;
     let mut updates = device.service.publisher.subscribe();
     let mut heartbeat = Instant::now() + QUIET;
-    let mut rights = tokio::time::interval(Duration::from_millis(200));
-    rights.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         let changed = tokio::select! {
             command=commands.recv()=>{
                 let Some(command)=command else{return Ok(())};
-                timeout(WAIT, change(&mut device,&mut active,command)).await??;
+                timeout(WAIT, change(&mut device,&mut active,&mut subscribed,command)).await??;
                 false
             }
             result=updates.changed(),if !active.is_empty()=>{ result?; true }
-            _=rights.tick(),if !active.is_empty()=>false,
-            _=sleep_until(heartbeat),if !active.is_empty()=>false,
+            _=sleep_until(heartbeat),if !subscribed.is_empty()=>false,
         };
-        if active.is_empty() {
+        if subscribed.is_empty() {
             continue;
         }
         if state.is_none() {
@@ -176,7 +185,7 @@ pub(super) async fn serve(device: &Device, mut commands: mpsc::Receiver<Command>
         if let Some(state) = state.as_mut() {
             if timeout(WAIT, publish(&device, state, &mut active, changed)).await?? {
                 heartbeat = Instant::now() + QUIET;
-            } else if !active.is_empty() && Instant::now() >= heartbeat {
+            } else if Instant::now() >= heartbeat {
                 let mut bytes = vec![];
                 ensure!(State::Heartbeat.encode_into(&mut bytes));
                 timeout(WAIT, state.write_record(&bytes)).await??;

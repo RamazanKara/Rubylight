@@ -215,6 +215,19 @@ pub fn profile_to_write(p: &SyncProfile) -> ProfileWrite {
     }
 }
 
+/// Compare the editable fields. An omitted owner lets the PC supply the default.
+pub fn matches_saved_profile(write: &ProfileWrite, saved: &SyncProfile) -> bool {
+    write.scope == saved.scope
+        && write
+            .owner_device_uuid
+            .as_deref()
+            .is_none_or(|id| id == saved.owner_device_uuid)
+        && write.name == saved.name
+        && write.network_matcher == saved.network_matcher
+        && write.stream == saved.stream
+        && write.input_deck_id == saved.input_deck_id
+}
+
 /// Strips optional weak indicator (`W/`) and surrounding quotes from an HTTP `ETag`.
 pub fn normalize_etag(tag: &str) -> &str {
     let trimmed = tag.trim();
@@ -352,11 +365,30 @@ impl SyncEngine {
         self.outbox = compact_outbox(std::mem::take(&mut self.outbox));
     }
 
-    /// A pending receipt consumes the write. Fetch the actual revision on the next pass.
-    pub fn on_change_accepted(&mut self, id: &str) {
-        self.outbox.retain(|op| op.id() != id);
-        self.snapshot_etag = None;
-        self.apply_snapshot_304();
+    /// Reconcile the front of the queue against the snapshot fetched before replay.
+    /// A lost acknowledgment need not cause another write or a merge prompt.
+    pub fn confirm_saved_head(&mut self) -> bool {
+        let (Some(op), Some(snapshot)) = (self.outbox.first(), self.snapshot.as_ref()) else {
+            return false;
+        };
+        let remote = snapshot.profiles.iter().find(|p| p.id == op.id());
+        let done = match (op, remote) {
+            (
+                OutboxOp::Put {
+                    write,
+                    base_revision,
+                    ..
+                },
+                Some(saved),
+            ) => saved.revision > *base_revision && matches_saved_profile(write, saved),
+            (OutboxOp::Delete { .. }, None) => true,
+            _ => false,
+        };
+        if done {
+            self.outbox.remove(0);
+            self.apply_snapshot_304();
+        }
+        done
     }
 
     /// Pops the next queued op once the server acknowledges it.
@@ -412,6 +444,12 @@ impl SyncEngine {
         let idx = self.outbox.iter().position(|op| op.id() == id)?;
         let op = self.outbox[idx].clone();
         match (op, remote) {
+            (OutboxOp::Put { ref write, .. }, Some(saved))
+                if matches_saved_profile(write, saved) =>
+            {
+                self.on_put_succeeded(saved.clone());
+                None
+            }
             (
                 OutboxOp::Put {
                     base,

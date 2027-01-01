@@ -210,22 +210,26 @@ fn save_as_copy_keeps_remote_create_and_prunes_remote_delete() {
 }
 
 #[test]
-fn an_accepted_profile_is_not_replayed_or_assigned_a_made_up_revision() {
+fn a_fresh_snapshot_confirms_only_edits_that_reached_the_pc() {
     let mut engine = SyncEngine::default();
-    engine.apply_snapshot_200(
-        HubSnapshot {
-            profiles: vec![profile(5, 60, 1000, None)],
-            ..Default::default()
-        },
-        None,
-    );
-    engine.queue_put("couch".into(), ProfileWrite::default(), 1);
+    let base = profile(5, 60, 1000, None);
+    let saved = profile(6, 120, 1000, None);
+    let snapshot = |profile| HubSnapshot {
+        profiles: vec![profile],
+        ..Default::default()
+    };
+    engine.apply_snapshot_200(snapshot(base.clone()), None);
+    let mut write = profile_to_write(&saved);
+    write.owner_device_uuid = None;
+    engine.queue_put("couch".into(), write, 1);
     engine.queue_delete("other", 2);
-    engine.on_change_accepted("couch");
-    assert_eq!(engine.outbox.len(), 1);
+    assert!(!engine.confirm_saved_head());
+    engine.apply_snapshot_200(snapshot(profile(6, 90, 1000, None)), None);
+    assert!(!engine.confirm_saved_head());
+    engine.apply_snapshot_200(snapshot(saved), None);
+    assert!(engine.confirm_saved_head());
     assert_eq!(engine.outbox[0].id(), "other");
-    assert_eq!(engine.snapshot.as_ref().unwrap().profiles[0].revision, 5);
-    assert!(engine.snapshot_etag.is_none());
-    engine.on_change_accepted("other");
-    assert!(engine.outbox.is_empty());
+    assert!(engine.confirm_saved_head());
+    assert_eq!(engine.status, SyncStatus::Synced);
+    assert!(engine.conflict.is_none() && engine.outbox.is_empty());
 }

@@ -133,10 +133,12 @@ async fn exchange(
                     send(Event::Read(want, upload, reply))?;
                     upload = data.await.map_err(|_| io::ErrorKind::Interrupted)?;
                     if let Some(checking) = &mut checking {
-                        checking
-                            .wait_for(|busy| !*busy)
-                            .await
-                            .map_err(|_| io::ErrorKind::Interrupted)?;
+                        tokio::select! {
+                            _ = pool.parent.closed() => return Err(io::ErrorKind::Interrupted.into()),
+                            ready = checking.wait_for(|busy| !*busy) => {
+                                ready.map_err(|_| io::ErrorKind::Interrupted)?;
+                            }
+                        }
                     }
                     stream.write(&upload[..want]).await?;
                     left -= want as u64;

@@ -102,6 +102,18 @@ impl Live {
 }
 
 impl Watch {
+    // A hint can wake us just before another one replaces the target.
+    // Once we have taken that target, its pending wake is harmless.
+    async fn superseded(&self) {
+        loop {
+            self.changed.notified().await;
+            let state = self.state.lock().unwrap();
+            if state.target.is_some() || state.held || !state.config.enabled {
+                return;
+            }
+        }
+    }
+
     pub(super) async fn monitor(
         &self,
         live: &Live,
@@ -208,12 +220,15 @@ impl Watch {
             live.event(RoamEvent::Started { trigger });
             let moved = tokio::select! {
                 biased;
-                _=self.changed.notified()=> false,
+                _=self.superseded()=> false,
                 result=timeout(Duration::from_secs(3), sockets.migrate(endpoint, remote, target))=>matches!(result, Ok(Ok(()))),
             };
             let old_heard = sockets.receive.lock().unwrap().last_us > now;
             let restored = !moved && old_heard && sockets.restore(endpoint, remote).is_ok();
-            sockets.route.finish();
+            if moved || restored {
+                sockets.route.finish();
+                live.input.wake();
+            }
             let elapsed = started.elapsed();
             if moved {
                 if let Some(session) = live.listener()
@@ -221,7 +236,6 @@ impl Watch {
                 {
                     session.packet_route_changed();
                 }
-                live.input.wake();
                 live.event(RoamEvent::Roamed { elapsed });
                 since = now_us();
             } else if restored {

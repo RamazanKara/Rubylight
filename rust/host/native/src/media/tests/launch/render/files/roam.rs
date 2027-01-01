@@ -126,9 +126,7 @@ async fn native_stream_roam_on_silent_address_and_port_change() {
             2 => "port-only",
             _ => "picture port",
         });
-        run.out.callbacks.lock().unwrap().iter_mut().for_each(|t| {
-            t.drain(..t.len().saturating_sub(1));
-        });
+        run.retain_last_callback();
         assert_eq!(play.answer().attachment, old);
         assert!(run.link.live());
     }
@@ -137,6 +135,12 @@ async fn native_stream_roam_on_silent_address_and_port_change() {
 }
 
 impl Running {
+    fn retain_last_callback(&self) {
+        for t in self.out.callbacks.lock().unwrap().iter_mut() {
+            t.drain(..t.len().saturating_sub(1));
+        }
+    }
+
     fn gaps(&self, name: &str) {
         let gaps = self.out.callbacks.lock().unwrap().each_ref().map(|times| {
             times
@@ -244,6 +248,20 @@ async fn native_stream_roam_while_holding_a_key_and_while_paused() {
         .await;
         assert_eq!(run.edges(), [true, false]);
         run.gaps(if pause { "paused" } else { "signal+held" });
+        if !pause {
+            run.retain_last_callback();
+            let before = run.link.peer();
+            let received = run.out.video.load(Ordering::Acquire);
+            play.roam_to(None).unwrap();
+            until("new ports on the same address", WAIT, || {
+                run.link.peer().port() != before.port()
+                    && run.out.video.load(Ordering::Acquire) > received + 10
+            })
+            .await;
+            assert_eq!(before.ip(), run.link.peer().ip());
+            assert_eq!(old, play.answer().attachment);
+            run.gaps("signaled port");
+        }
         drop(driver);
         run.stop().await;
     }
@@ -268,6 +286,8 @@ async fn native_stream_roam_after_outage() {
             run.edges() == [true]
         })
         .await;
+        let releases = || run.recorder.input_releases.load(Ordering::Acquire);
+        let before = releases();
         line.generation.store(usize::MAX, Ordering::Release);
         let cut = Instant::now();
         while cut.elapsed() < Duration::from_secs(seconds) {
@@ -276,6 +296,10 @@ async fn native_stream_roam_after_outage() {
         }
         let video = run.out.video.load(Ordering::Relaxed);
         let audio = run.out.audio.load(Ordering::Relaxed);
+        assert!(
+            releases() > before,
+            "the host must release held keys on silence"
+        );
         line.generation.store(1, Ordering::Release);
         until(
             "same session after line returns",
@@ -298,8 +322,15 @@ async fn native_stream_roam_after_outage() {
             tokio::time::sleep(Duration::from_millis(4)).await;
         }
         let edges = run.edges();
-        eprintln!("outage {seconds}s input={edges:?}");
-        assert_eq!(edges.last(), Some(&false));
+        eprintln!(
+            "outage {seconds}s input={edges:?}, host release calls={}",
+            releases() - before
+        );
+        assert_eq!(
+            edges,
+            [true, true, false],
+            "reassert held state, then release on key up"
+        );
         run.gaps("outage");
         drop(driver);
         run.stop().await;
@@ -346,6 +377,7 @@ async fn native_stream_roam_with_upload() {
             })
             .await;
         }
+        run.retain_last_callback();
         let start = Instant::now();
         let mut n = read();
         eprintln!("upload={upload} switch after {n} bytes");
@@ -373,7 +405,9 @@ async fn native_stream_roam_with_upload() {
                 (i + 1) * 500,
                 run.edges()
             );
-            if i < 6 && rate >= 14.0 {
+            // The first sample can include bytes already in flight
+            // on the fast link. Use complete slow-link intervals.
+            if (1..6).contains(&i) && rate >= 14.0 {
                 recovered = true;
             }
         }
@@ -386,6 +420,11 @@ async fn native_stream_roam_with_upload() {
             [true, false, true, false, true, false, true, false]
         );
         if let Some(worker) = worker {
+            // Complete the file even on a failed speed check without
+            // waiting for the remainder on a stalled or very slow line.
+            if !recovered {
+                run.signal(1);
+            }
             worker.await.unwrap();
             assert_eq!(read(), SIZE as usize);
             assert!(recovered, "did not reach 70% in three seconds");

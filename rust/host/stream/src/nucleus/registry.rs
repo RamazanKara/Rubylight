@@ -10,7 +10,7 @@ mod tests;
 
 /// Keep a left player's last launch with the retained slot. A reconnect
 /// replaces it, so a delayed Quit cannot follow a player into the new stream.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct PlayerLaunch {
     pub client: String,
     pub id: String,
@@ -42,9 +42,6 @@ struct Entry {
     app_id: u32,
     /// The launch streaming each slot; a leave from any other launch is stale.
     holders: Vec<Option<PlayerLaunch>>,
-    /// Devices for which this is still the last game. A delayed Cancel
-    /// can arrive after the cleanup tick removed or reassigned their seat.
-    last_coop: BTreeSet<String>,
     /// Each slot's feedback its stream has not taken yet.
     feedback: Vec<Vec<PadReport>>,
     /// When the registry first saw the session ended.
@@ -74,6 +71,7 @@ pub struct OwnStatus {
 
 /// The host's Nucleus Co-op sessions.
 pub struct Registry {
+    pub(crate) starts: Arc<crate::quit::starts::Starts>,
     pc: RwLock<Arc<dyn Pc>>,
     /// One co-op launch is admitted at a time, so two first players of one
     /// game start one session.
@@ -97,6 +95,7 @@ pub struct Registry {
 impl Registry {
     pub fn new(pc: Arc<dyn Pc>) -> Self {
         Self {
+            starts: Arc::default(),
             pc: RwLock::new(pc),
             admit: Mutex::new(()),
             state: Mutex::default(),

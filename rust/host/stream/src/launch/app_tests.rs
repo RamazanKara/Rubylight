@@ -395,8 +395,27 @@ enum Expiry {
     Ended(u64),
 }
 
+type Receipt = Result<crate::quit::Ticket, Option<crate::quit::QuitTarget>>;
+
+fn received(h: &crate::state::Shared, device: &str) -> Receipt {
+    h.starts
+        .latest(device)
+        .ok_or_else(|| crate::quit::QuitTarget::capture(h))
+}
+
+fn stock_cancel(
+    h: &crate::state::Shared,
+    device: &str,
+    receipt: Receipt,
+) -> crate::quit::QuitOutcome {
+    match receipt {
+        Ok(ticket) => crate::quit::cancel_start(h, device, ticket),
+        Err(target) => crate::quit::quit_running(h, device, target),
+    }
+}
+
 fn expired_player(expiry: Expiry, guarded: bool) {
-    use crate::quit::{self, QuitOutcome, QuitTarget};
+    use crate::quit::QuitOutcome;
     use butterpollo_session::{
         nucleus::coop::GRACE,
         remote::{Control, Owner},
@@ -423,7 +442,7 @@ fn expired_player(expiry: Expiry, guarded: bool) {
             }
             Expiry::Ended(age) => age,
         };
-        let in_flight = QuitTarget::capture(h);
+        let in_flight = received(h, &client.uuid);
         let when = Instant::now() - Duration::from_secs(age);
         let session = h.nucleus.instance(seat.session).unwrap();
         session.session(|s| {
@@ -449,7 +468,7 @@ fn expired_player(expiry: Expiry, guarded: bool) {
         if guarded {
             // A late Cancel cannot adopt the other desktop, even without
             // an active stream to protect it.
-            let outcome = quit::quit_running(h, &client.uuid, QuitTarget::capture(h));
+            let outcome = stock_cancel(h, &client.uuid, received(h, &client.uuid));
             assert!(
                 resumed.is_err() && super::remote_game(h).is_some(),
                 "reached the other desktop: resumed={}, closed={}",
@@ -458,7 +477,7 @@ fn expired_player(expiry: Expiry, guarded: bool) {
             );
             assert!(matches!(outcome, QuitOutcome::Done));
             assert!(matches!(
-                quit::quit_running(h, &client.uuid, in_flight),
+                stock_cancel(h, &client.uuid, in_flight),
                 QuitOutcome::Done
             ));
             assert!(super::remote_game(h).is_some());
@@ -480,11 +499,11 @@ fn expired_player(expiry: Expiry, guarded: bool) {
             }
             if matches!(expiry, Expiry::AnotherPlayer) {
                 assert!(session.session(|s| s.slot_of("seated")).is_some());
-                let delayed = QuitTarget::capture(h);
+                let delayed = received(h, &client.uuid);
                 h.nucleus.end(seat.session);
-                for receipt in [delayed, QuitTarget::capture(h)] {
+                for receipt in [delayed, received(h, &client.uuid)] {
                     assert!(matches!(
-                        quit::quit_running(h, &client.uuid, receipt),
+                        stock_cancel(h, &client.uuid, receipt),
                         QuitOutcome::Done
                     ));
                     assert_eq!(super::remote_game(h).unwrap().owner, "other");
@@ -497,7 +516,7 @@ fn expired_player(expiry: Expiry, guarded: bool) {
             assert!(result(0, None).unwrap().3.is_none());
             if !streaming {
                 assert!(matches!(
-                    quit::quit_running(h, &client.uuid, QuitTarget::capture(h)),
+                    stock_cancel(h, &client.uuid, received(h, &client.uuid)),
                     QuitOutcome::Done
                 ));
                 assert!(super::remote_game(h).is_none());
@@ -539,7 +558,7 @@ enum Opening {
 }
 
 fn cancel_opening_launch(opening: Opening) {
-    use crate::quit::{self, QuitOutcome, QuitTarget};
+    use crate::quit::QuitOutcome;
     use std::time::{Duration, Instant};
     for streaming in [None, Some(false), Some(true)] {
         let (f, client, coop) = coop_fixture();
@@ -560,14 +579,11 @@ fn cancel_opening_launch(opening: Opening) {
             client.uuid.clone()
         };
         let turn = h.launch_transition.lock().unwrap();
-        let started = match opening {
-            Opening::Resume => h.track_launch(&screen),
-            _ => h.launch_started(&screen),
-        };
-        let receipt = QuitTarget::capture(h);
+        let started = h.launch_started(&screen);
+        let receipt = received(h, &client.uuid);
         let host = h.clone();
         let device = client.uuid.clone();
-        let quit = std::thread::spawn(move || quit::quit_running(&host, &device, receipt));
+        let quit = std::thread::spawn(move || stock_cancel(&host, &device, receipt));
         let deadline = Instant::now() + Duration::from_secs(2);
         while !h.launch_stopped() && !quit.is_finished() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(5));
@@ -583,14 +599,9 @@ fn cancel_opening_launch(opening: Opening) {
         );
         assert!(other_stream.as_ref().is_none_or(|s| !s.stopping()));
         assert!(matches!(outcome, QuitOutcome::Done));
-        assert_eq!(
-            h.nucleus.last_coop(&client.uuid).is_some(),
-            opening == Opening::Resume
-        );
-        assert_eq!(
-            super::held_coop_for(h, &client, None).is_some(),
-            opening == Opening::Resume
-        );
+        // An unsuccessful start leaves the previous game intact.
+        assert!(h.nucleus.last_coop(&client.uuid).is_some());
+        assert!(super::held_coop_for(h, &client, None).is_some());
         // The player can still explicitly choose the seat from Join co-op.
         assert_eq!(h.nucleus.join(seat.session, &client).unwrap().0, seat.slot);
     }
@@ -613,16 +624,13 @@ fn coop_resume_cancel_stops_the_opening_resume_itself() {
 
 #[test]
 fn coop_resume_cancel_releases_a_held_seat_only_with_the_turn() {
-    use crate::{
-        quit::{self, QuitOutcome, QuitTarget},
-        state::test_support::returns_while_locked,
-    };
+    use crate::{quit::QuitOutcome, state::test_support::returns_while_locked};
     let (f, client, coop) = coop_fixture();
     let h = &f.host;
     let seat = admit_coop(h, &client, "first", &coop).unwrap();
     h.nucleus.leave(seat, "first");
     running_app(&f, "other");
-    let cancel = || quit::quit_running(h, &client.uuid, QuitTarget::capture(h));
+    let cancel = || stock_cancel(h, &client.uuid, received(h, &client.uuid));
     assert_eq!(
         returns_while_locked(&h.launch_transition, cancel),
         QuitOutcome::Busy
@@ -634,10 +642,9 @@ fn coop_resume_cancel_releases_a_held_seat_only_with_the_turn() {
 }
 
 #[test]
-fn coop_resume_cancel_waits_for_another_launch_then_stops_the_playing_seat() {
-    use crate::quit::{self, QuitOutcome, QuitTarget};
+fn coop_resume_cancel_is_busy_during_another_launch_then_stops_the_playing_seat() {
+    use crate::quit::QuitOutcome;
     use butterpollo_session::session::Role;
-    use std::{sync::mpsc, time::Duration};
 
     let (f, client, coop) = coop_fixture();
     let h = &f.host;
@@ -647,35 +654,28 @@ fn coop_resume_cancel_waits_for_another_launch_then_stops_the_playing_seat() {
     running_app(&f, "other");
     let turn = h.launch_transition.lock().unwrap();
     let started = h.launch_started("other");
-    let receipt = QuitTarget::capture(h);
-    let (send, receive) = mpsc::channel();
-    std::thread::scope(|scope| {
-        let quit = scope.spawn(|| {
-            send.send(()).unwrap();
-            quit::quit_running(h, &client.uuid, receipt)
-        });
-        receive.recv().unwrap();
-        std::thread::sleep(Duration::from_millis(50));
-        let waiting = !quit.is_finished() && !stream.stopping() && !h.launch_stopped();
-        drop(started);
-        drop(turn);
-        assert_eq!(quit.join().unwrap(), QuitOutcome::Done);
-        assert!(waiting && stream.stopping());
-        assert_eq!(super::remote_game(h).unwrap().owner, "other");
-    });
+    let cancel = || stock_cancel(h, &client.uuid, received(h, &client.uuid));
+    assert_eq!(cancel(), QuitOutcome::Busy);
+    assert!(!stream.stopping() && !h.launch_stopped());
+    drop(started);
+    drop(turn);
+    assert_eq!(cancel(), QuitOutcome::Done);
+    assert!(stream.stopping());
+    assert_eq!(super::remote_game(h).unwrap().owner, "other");
 }
 
 #[test]
 fn coop_resume_cancel_quits_the_devices_own_desktop_before_its_held_seat() {
-    use crate::quit::{self, QuitOutcome, QuitTarget};
+    use crate::quit::QuitOutcome;
     let (f, client, coop) = coop_fixture();
     let h = &f.host;
     let seat = admit_coop(h, &client, "first", &coop).unwrap();
     h.nucleus.leave(seat, "first");
     running_app(&f, &client.uuid);
+    cancel_order::record_desktop(h, &client.uuid);
     assert!(super::held_coop_for(h, &client, super::remote_game(h).as_ref()).is_none());
     assert_eq!(
-        quit::quit_running(h, &client.uuid, QuitTarget::capture(h)),
+        stock_cancel(h, &client.uuid, received(h, &client.uuid)),
         QuitOutcome::Done
     );
     assert!(super::remote_game(h).is_none());
@@ -686,7 +686,7 @@ fn coop_resume_cancel_quits_the_devices_own_desktop_before_its_held_seat() {
 /// console-started game can even be absent from the device's library.
 #[test]
 fn coop_resume_and_both_quits_can_only_reach_the_devices_held_seat() {
-    use crate::quit::{self, QuitOutcome, QuitTarget};
+    use crate::quit::QuitOutcome;
     use butterpollo_session::remote::Owner;
     for named in [false, true] {
         let (f, client, coop) = coop_fixture();
@@ -724,13 +724,13 @@ fn coop_resume_and_both_quits_can_only_reach_the_devices_held_seat() {
         assert_eq!(id, coop.id());
         let returned = returned.unwrap();
         assert_eq!(returned.joined_session, Some(seat.session));
-        let receipt = QuitTarget::capture(h);
+        let receipt = received(h, &client.uuid);
         assert_eq!(admit(&client, "new", &returned).unwrap().slot, seat.slot);
         assert!(matches!(
-            quit::quit_named(h, &client.uuid, &target),
+            crate::quit::quit_named(h, &client.uuid, &target),
             QuitOutcome::Changed
         ));
-        let _ = quit::quit_running(h, &client.uuid, receipt);
+        assert_eq!(stock_cancel(h, &client.uuid, receipt), QuitOutcome::Changed);
         assert!(
             h.nucleus
                 .player_launches()
@@ -744,9 +744,9 @@ fn coop_resume_and_both_quits_can_only_reach_the_devices_held_seat() {
         h.current_app.lock().unwrap().take();
         let (_, target) = super::held_coop_for(h, &client, None).unwrap();
         let outcome = if named {
-            quit::quit_named(h, &client.uuid, &target)
+            crate::quit::quit_named(h, &client.uuid, &target)
         } else {
-            quit::quit_running(h, &client.uuid, QuitTarget::capture(h))
+            stock_cancel(h, &client.uuid, received(h, &client.uuid))
         };
         assert!(matches!(outcome, QuitOutcome::Done));
         assert_eq!(h.nucleus.last_coop(&client.uuid), Some(coop.id()));

@@ -91,6 +91,7 @@ struct Player {
 }
 
 struct Start {
+    starts: Arc<crate::quit::starts::Starts>,
     launch: IsolatedStart,
     /// Its device quit meanwhile, so nothing of the game may stay.
     quit: bool,
@@ -304,6 +305,9 @@ where
                     plays.tick();
                     if !plays.busy() {
                         // Under the lock, so the next start sees it.
+                        if let Some(start) = me.start().as_ref().filter(|s| !s.launch.opening) {
+                            start.starts.remove(&start.launch.client, &start.launch.id);
+                        }
                         me.kept.store(false, Ordering::Release);
                         return;
                     }
@@ -536,6 +540,7 @@ where
                 bail!(Refusal::Closing);
             }
             *last = Some(Start {
+                starts: h.starts.clone(),
                 launch: IsolatedStart {
                     app_id: launch.app_id,
                     client: launch.client.uuid.clone(),

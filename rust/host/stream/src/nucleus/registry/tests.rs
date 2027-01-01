@@ -317,5 +317,5 @@ fn unpairing_forgets_the_devices_coop_game_immediately() {
     registry.leave(seat, "a");
     registry.release_device(&client.uuid);
     assert!(registry.last_coop(&client.uuid).is_none());
-    assert!(registry.quit_snapshot().1.is_empty());
+    assert!(registry.starts.latest(&client.uuid).is_none());
 }

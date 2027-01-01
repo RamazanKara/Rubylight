@@ -227,14 +227,8 @@ pub struct Host {
     pub launch_transition: Mutex<()>,
     /// A legacy Quit retry must notice even a whole launch between two lock attempts.
     pub launch_epoch: std::sync::atomic::AtomicU64,
-    /// The launch holding `launch_transition`: its device and what stops its preparation
-    /// commands (`Host::stop_launch`). Taken only to read or signal, never across a wait.
-    pub(crate) launch_cancel: Mutex<
-        Option<(
-            String,
-            Arc<butterpollo_win_io::process::CommandCancellation>,
-        )>,
-    >,
+    /// One launch order per device, shared with the co-op seat lifecycle.
+    pub(crate) starts: Arc<crate::quit::starts::Starts>,
     /// Sleep PC tokens and the suspend backend.
     pub power: crate::power_action::PowerActions,
     /// Each paired client's `GET /bandwidth-probe` cooldown and budget.

@@ -859,36 +859,35 @@ impl Host {
             Err(TryLockError::WouldBlock) => Err(Refusal::Busy),
         }
     }
-    /// From the start of preparation a stock Cancel means the new game,
-    /// even if it is opening on the second screen or in its own session.
-    pub fn launch_started(&self, device: &str) -> LaunchStarted<'_> {
-        self.nucleus.playing_elsewhere(device);
-        self.track_launch(device)
-    }
-
     /// Names the launch that holds `launch_transition` (`device` asked for it) until the
     /// returned guard drops, so Quit, End session, Close game and the device's next launch can
     /// stop it (`stop_launch`). The caller holds `launch_transition`.
-    pub(crate) fn track_launch(&self, device: &str) -> LaunchStarted<'_> {
+    pub fn launch_started(&self, device: &str) -> LaunchStarted<'_> {
         self.launch_epoch
             .fetch_add(1, std::sync::atomic::Ordering::Release);
         let cancel = butterpollo_win_io::process::CommandCancellation::new()
             .map(std::sync::Arc::new)
             .map_err(|error| tracing::warn!(%error, "this launch cannot be stopped early"))
             .ok();
-        *locked(&self.launch_cancel) = cancel.clone().map(|cancel| (device.to_owned(), cancel));
+        let opening = Some(self.starts.begin(device, cancel.clone()));
         // A launch that waited for the lock, or arrived, while the host was stopping: it is
         // named first, so the stop's own pass or this one stops it, and it starts no game.
         if self.stop.load(std::sync::atomic::Ordering::Acquire) {
             self.stop_launch_for_shutdown();
         }
-        LaunchStarted { host: self, cancel }
+        LaunchStarted {
+            host: self,
+            cancel,
+            opening,
+        }
     }
     /// What ends the running launch's preparation commands; none outside a launch.
     pub fn launch_cancellation(
         &self,
     ) -> Option<std::sync::Arc<butterpollo_win_io::process::CommandCancellation>> {
-        locked(&self.launch_cancel)
+        self.starts
+            .lock()
+            .preparing
             .as_ref()
             .map(|(_, cancel)| cancel.clone())
     }
@@ -938,7 +937,7 @@ impl Host {
                 return stopped || game;
             }
             if !stopped
-                && let Some((device, cancel)) = locked(&self.launch_cancel).as_ref()
+                && let Some((device, cancel)) = self.starts.lock().preparing.as_ref()
                 && target.is_none_or(|target| target.preparing(cancel))
                 && device_may(device.as_str())
             {
@@ -1169,12 +1168,14 @@ impl LaunchSession<'_> {
 }
 /// The running launch named by `Host::launch_started`, until it drops.
 pub struct LaunchStarted<'a> {
+    pub(crate) opening: Option<crate::quit::starts::Opening>,
     host: &'a Host,
     cancel: Option<std::sync::Arc<butterpollo_win_io::process::CommandCancellation>>,
 }
 impl Drop for LaunchStarted<'_> {
     fn drop(&mut self) {
-        let mut slot = locked(&self.host.launch_cancel);
+        let mut book = self.host.starts.lock();
+        let slot = &mut book.preparing;
         let ours = match (slot.as_ref(), self.cancel.as_ref()) {
             (Some((_, named)), Some(cancel)) => std::sync::Arc::ptr_eq(named, cancel),
             _ => false,

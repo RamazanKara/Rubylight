@@ -138,6 +138,19 @@ impl Registry {
 
     fn admit_game(&self, request: Admission) -> Result<Seat, Refusal> {
         let (session, slot) = self.admit_session(request.config, Source::Device(&request))?;
+        if let Some(instance) = self.instance(session) {
+            use crate::quit::starts::Kind as StartKind;
+            let kind = match request.game.kind() {
+                Kind::Coop => StartKind::Coop(session),
+                Kind::Background => StartKind::Background(session),
+            };
+            self.starts.seated(
+                &request.client.uuid,
+                request.launch,
+                kind,
+                instance.session(|s| s.end_time()),
+            );
+        }
         Ok(Seat {
             session,
             slot: slot.expect("a device always takes a seat"),
@@ -243,9 +256,7 @@ impl Registry {
                     Refusal::unavailable(format!("the session has no slot {slot}"))
                 })?;
                 *holder = Some(super::PlayerLaunch::new(id, request));
-                if kind == Kind::Coop {
-                    entry.last_coop.insert(client.uuid.clone());
-                }
+
                 tracing::info!(session = id, ?kind, slot, client = %client.name, title = %app.name, "Co-op helper: a player joined");
                 Ok((id, Some(slot)))
             }
@@ -438,11 +449,6 @@ impl Registry {
                         instance,
                         app_id: target.app_id(),
                         holders,
-                        last_coop: device
-                            .filter(|_| kind == Kind::Coop)
-                            .map(|r| r.client.uuid.clone())
-                            .into_iter()
-                            .collect(),
                         feedback: (0..players).map(|_| Vec::new()).collect(),
                         ended: None,
                         audio: instances,

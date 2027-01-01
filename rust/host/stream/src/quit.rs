@@ -1,6 +1,11 @@
 //! Ending streams and games: who may close the running game, what a quit means for a co-op player,
 //! and waiting for a stream that still closes.
 
+pub(crate) mod starts;
+mod stock;
+pub use starts::Ticket;
+pub use stock::{cancel_start, start_at_receipt};
+
 use crate::{
     device_access::same_device,
     launch::remote_game,
@@ -272,7 +277,6 @@ fn switch_refused(h: &Shared, client: &str, stop_app: bool) -> bool {
 #[derive(Debug)]
 pub struct QuitTarget {
     generation: Option<String>,
-    owner: Option<String>,
     returns: u64,
     /// A menu or WebRTC session can act only for its own live stream.
     stream: Option<String>,
@@ -280,27 +284,8 @@ pub struct QuitTarget {
     isolated: Option<IsolatedStart>,
     /// Includes slots retained after their stream disappears.
     players: Vec<crate::nucleus::PlayerLaunch>,
-    /// Which devices' untargeted Cancels still referred to this co-op game.
-    last_coop: std::collections::BTreeSet<String>,
     /// Only this preparation, if any, can be cancelled by the queued request.
-    preparing: Option<(
-        String,
-        std::sync::Weak<butterpollo_win_io::process::CommandCancellation>,
-    )>,
-}
-
-/// The only object a stock Cancel may affect, decided from the receipt.
-/// A playing seat waits for the launch turn. A held seat never waits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Cancel<'a> {
-    Opening,
-    Desktop,
-    Playing(&'a crate::nucleus::PlayerLaunch),
-    Held(&'a crate::nucleus::PlayerLaunch),
-    Busy,
-    Ignore,
-    Isolated,
-    Ordinary,
+    preparing: Option<std::sync::Weak<butterpollo_win_io::process::CommandCancellation>>,
 }
 
 impl QuitTarget {
@@ -322,77 +307,17 @@ impl QuitTarget {
         let owner = current.as_ref().map(|app| app.owner.clone());
         let returns = h.quick_suspend.returns();
         drop(current);
-        let (players, last_coop) = h.nucleus.quit_snapshot();
         Some(Self {
             generation,
             returns,
             stream: None,
             isolated: isolated_target(h, owner.as_deref()),
-            owner,
-            players,
-            last_coop,
+            players: h.nucleus.player_launches(),
             preparing: h
-                .launch_cancel
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
+                .launch_cancellation()
                 .as_ref()
-                .map(|(device, cancel)| (device.clone(), std::sync::Arc::downgrade(cancel))),
+                .map(std::sync::Arc::downgrade),
         })
-    }
-
-    fn cancel_for(&self, client: &str, busy: bool) -> Cancel<'_> {
-        let isolated = self
-            .isolated
-            .as_ref()
-            .filter(|start| start.client == client);
-        if isolated.is_some_and(|start| start.opening) {
-            return Cancel::Isolated;
-        }
-        if self
-            .preparing
-            .as_ref()
-            .is_some_and(|(device, _)| same_device(device, client))
-        {
-            return Cancel::Opening;
-        }
-        if self
-            .owner
-            .as_deref()
-            .is_some_and(|owner| same_device(owner, client))
-        {
-            return Cancel::Desktop;
-        }
-        if let Some(player) = self
-            .players
-            .iter()
-            .find(|p| p.client == client && !p.background)
-        {
-            return if player.held {
-                Cancel::Playing(player)
-            } else if busy {
-                Cancel::Busy
-            } else {
-                Cancel::Held(player)
-            };
-        }
-        if self.owner.is_some() && self.last_coop.contains(client) {
-            return Cancel::Ignore;
-        }
-        if isolated.is_some() {
-            return Cancel::Isolated;
-        }
-        Cancel::Ordinary
-    }
-
-    /// Do not claim to have stopped a game that was published after its
-    /// preparation passed the last cancellation check. A restored game is
-    /// distinct even when its launch id matches the one we saw.
-    fn changed(&self, h: &Shared) -> QuitOutcome {
-        if self.generation.is_none() && self.returns == h.quick_suspend.returns() {
-            QuitOutcome::Changed
-        } else {
-            QuitOutcome::Done
-        }
     }
 
     pub fn on_stream(mut self, session: &crate::state::Session) -> Self {
@@ -457,7 +382,7 @@ impl QuitTarget {
     ) -> bool {
         self.preparing
             .as_ref()
-            .is_some_and(|(_, pending)| pending.ptr_eq(&std::sync::Arc::downgrade(cancel)))
+            .is_some_and(|pending| pending.ptr_eq(&std::sync::Arc::downgrade(cancel)))
     }
 
     /// Check again under the launch transition immediately before stopping.
@@ -779,47 +704,8 @@ pub fn quit_running(h: &Shared, client: &str, target: Option<QuitTarget>) -> Qui
     let Some(target) = target else {
         return QuitOutcome::Busy;
     };
-    let turn = h.transition().ok();
-    let action = target.cancel_for(client, turn.is_none());
-    match action {
-        Cancel::Busy => return QuitOutcome::Busy,
-        Cancel::Ignore => return QuitOutcome::Done,
-        Cancel::Opening => {
-            // The preparation holds the turn itself. Signal only the exact
-            // handle captured at receipt, even on a co-op reconnect.
-            drop(turn);
-            h.stop_launch_at(Some(&target), |device| same_device(device, client));
-            return if target.matches(h) {
-                QuitOutcome::Done
-            } else {
-                target.changed(h)
-            };
-        }
-        Cancel::Isolated => {
-            drop(turn);
-            return if target.quit_isolated(h, client, false) {
-                QuitOutcome::Done
-            } else {
-                QuitOutcome::Changed
-            };
-        }
-        Cancel::Playing(player) => {
-            let _turn = turn.unwrap_or_else(|| h.launch_transition.lock().unwrap());
-            stop_player(h, player, false);
-            return QuitOutcome::Done;
-        }
-        Cancel::Held(player) => {
-            // A rejoin or expiry can remove the original seat while queued.
-            // Neither makes a newer stream a valid target.
-            return if h.nucleus.release_held_coop(player)
-                || target.player_changed(&h.nucleus.player_launches(), client)
-            {
-                QuitOutcome::Done
-            } else {
-                QuitOutcome::Changed
-            };
-        }
-        Cancel::Desktop | Cancel::Ordinary => {}
+    if target.quit_isolated(h, client, false) {
+        return QuitOutcome::Done;
     }
     if !has_active_nucleus_stream(h, client)
         && remote_game(h).is_some()
@@ -827,16 +713,27 @@ pub fn quit_running(h: &Shared, client: &str, target: Option<QuitTarget>) -> Qui
     {
         return QuitOutcome::Refused;
     }
+    // A vanished game or a return to a parked game still means the original
+    // target is gone. But a launch can pass its last cancellation check and
+    // publish after an empty snapshot. We cannot claim it stopped or adopt it
+    // as the target, even when the owner is the same.
+    let changed = || {
+        if target.generation.is_none() && target.returns == h.quick_suspend.returns() {
+            QuitOutcome::Changed
+        } else {
+            QuitOutcome::Done
+        }
+    };
     if !target.matches(h) {
-        return target.changed(h);
+        return changed();
     }
-    let _turn = turn.unwrap_or_else(|| h.launch_transition.lock().unwrap());
+    // A Quit during the device's own launch stops only that launch.
+    h.stop_launch_at(Some(&target), |device| same_device(device, client));
+    let _transition = h.launch_transition.lock().unwrap();
     if !target.matches(h) {
-        return target.changed(h);
+        return changed();
     }
-    if action == Cancel::Ordinary
-        && quit_nucleus_player(h, client, false, true, Some(&target)).is_some()
-    {
+    if quit_nucleus_player(h, client, false, true, Some(&target)).is_some() {
         return QuitOutcome::Done;
     }
     if remote_game(h).is_none() {

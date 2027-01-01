@@ -323,16 +323,7 @@ pub fn start_stream<P: DeviceProtocol>(
     }
     h.auto_rate.cancel_idle();
     let mut turn = Some(Turn {
-        // A return to this seat and a remote action start no other game.
-        _started: if returning.is_some()
-            || matches!(
-                control,
-                Some(Control::Terminate | Control::DisconnectMonitor | Control::DisconnectInput)
-            ) {
-            h.track_launch(&client.uuid)
-        } else {
-            h.launch_started(&client.uuid)
-        },
+        _started: h.launch_started(&client.uuid),
         _transition: transition,
     });
     let own_gpu = crate::stream::first_picture::OwnGpu::before();
@@ -794,6 +785,10 @@ pub fn launch_back_half(
     let role = launch.role;
     let app_id = launch.app_id;
     let id = launch.id.clone();
+    let opening = turn.as_mut().and_then(|turn| turn._started.opening.take());
+    if let Some(start) = &opening {
+        start.identify(&id);
+    }
     card_answers(h, role)?;
     // Refuse an incompatible pair before pausing or replacing the current game.
     if let Some(game) = app.as_ref()
@@ -857,16 +852,23 @@ pub fn launch_back_half(
             &mut launch.client,
             permission,
         )?;
-        return provider
-            .start(h, launch, game, size, &mut || drop(turn.take()))
-            .map_err(|error| {
-                match error
+        let launch =
+            provider
+                .start(h, launch, game, size, &mut || drop(turn.take()))
+                .map_err(|error| match error
                     .downcast_ref::<butterpollo_session::workstation::game::refusal::Refusal>()
                 {
                     Some(refusal) => LaunchRefusal::Unavailable(refusal.text()).into(),
                     None => error,
-                }
-            });
+                })?;
+        if let Some(start) = opening
+            && !start.publish(crate::quit::starts::Kind::Isolated, &id)
+        {
+            provider.quit_at(&launch.client.uuid, &id);
+            drop(h.sessions.lock().unwrap().pending.remove(&id));
+            bail!(crate::process::LAUNCH_STOPPED);
+        }
+        return Ok(launch);
     }
     // A stream of Nucleus Co-op's (a co-op or a background launch) streams a
     // game window of its own: it neither ends the other transport's streams
@@ -1252,6 +1254,18 @@ pub fn launch_back_half(
         let canceled = h.sessions.lock().unwrap().pending.remove(&id);
         drop(canceled);
         return Err(LaunchRefusal::Conflict(crate::quick_suspend::switch::REFUSED).into());
+    }
+    if let Some(start) = opening
+        && !start.complete(
+            h,
+            &launch,
+            prepared_app.as_ref().map(|app| app.generation.as_str()),
+        )
+    {
+        let canceled = h.sessions.lock().unwrap().pending.remove(&id);
+        drop(prepared_app);
+        drop(canceled);
+        bail!(crate::process::LAUNCH_STOPPED);
     }
     if launch.nucleus.is_none() && !launch.is_guest_room() {
         retain_launch_app(h, &launch, prepared_app);

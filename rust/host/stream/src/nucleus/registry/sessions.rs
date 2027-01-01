@@ -3,14 +3,6 @@
 use super::super::*;
 use super::{Registry, stop};
 
-/// A request already in flight can arrive after the last seat, or even
-/// the game, disappears. This is separate from the player's rejoin grace.
-fn remembers_game(session: &coop::Session, now: Instant) -> bool {
-    session
-        .ended_at()
-        .is_none_or(|end| now.saturating_duration_since(end) < Duration::from_secs(30))
-}
-
 impl super::Entry {
     fn release_seat(&mut self, slot: usize, device: &str) {
         // A held button can only be released while input still routes here.
@@ -52,10 +44,10 @@ impl Registry {
         if !client.allows(butterpollo_session::state::LAUNCH_APPS) {
             return None;
         }
-        self.lock().sessions.values().find_map(|entry| {
+        let last = self.starts.last_coop(&client.uuid)?;
+        self.lock().sessions.get(&last).and_then(|entry| {
             entry.instance.session(|s| {
                 if s.kind != Kind::Coop
-                    || !entry.last_coop.contains(&client.uuid)
                     || s.ended()
                     || !s.allows_join(&client.uuid, client.allows_coop_join())
                 {
@@ -88,13 +80,24 @@ impl Registry {
     /// Give up only the away player's seat. A newer launch, even in the
     /// same seat, supersedes the confirmation of Quit.
     pub(crate) fn release_held_coop(&self, player: &super::PlayerLaunch) -> bool {
+        self.release_coop_if(player, true)
+    }
+
+    /// Stock Cancel also releases an active seat. Stop only the holder
+    /// named in the receipt, even if a reconnect has taken the same slot.
+    pub(crate) fn release_coop(&self, player: &super::PlayerLaunch) {
+        self.release_coop_if(player, false);
+    }
+
+    fn release_coop_if(&self, player: &super::PlayerLaunch, away: bool) -> bool {
         let mut state = self.lock();
         let Some(entry) = state.sessions.get_mut(&player.session) else {
             return false;
         };
         let Some(slot) = entry.instance.session(|s| {
             let slot = s.slot_of(&player.client)?;
-            (!s.ended() && !s.rejoin_left(slot, Instant::now())?.is_zero()).then_some(slot)
+            (!s.ended() && (!away || !s.rejoin_left(slot, Instant::now())?.is_zero()))
+                .then_some(slot)
         }) else {
             return false;
         };
@@ -103,12 +106,16 @@ impl Registry {
             .get(slot)
             .and_then(Option::as_ref)
             .is_some_and(|p| {
-                !p.held && !p.background && p.id == player.id && p.client == player.client
+                (!away || !p.held)
+                    && !p.background
+                    && p.id == player.id
+                    && p.client == player.client
             })
         {
             return false;
         }
         entry.release_seat(slot, &player.client);
+        self.starts.finished(&player.client, &player.id);
         true
     }
 
@@ -150,6 +157,7 @@ impl Registry {
                 && holder.id == launch
             {
                 holder.held = false;
+                self.starts.left(&holder.client, launch);
                 let device = entry.instance.session(|s| {
                     s.slots
                         .get(seat.slot)
@@ -214,27 +222,15 @@ impl Registry {
     }
 
     pub(crate) fn last_coop(&self, device: &str) -> Option<u32> {
-        self.lock().sessions.values().find_map(|entry| {
-            (entry.last_coop.contains(device)
-                && entry
-                    .instance
-                    .session(|s| remembers_game(s, Instant::now())))
-            .then_some(entry.app_id)
-        })
-    }
-
-    pub(crate) fn playing_elsewhere(&self, device: &str) {
-        let device = butterpollo_session::state::device_uuid(device);
-        for entry in self.lock().sessions.values_mut() {
-            entry.last_coop.remove(device);
-        }
+        let session = self.starts.last_coop(device)?;
+        Some(self.lock().sessions.get(&session)?.app_id)
     }
 
     /// Release even a reservation made before launch. A renewed device may rejoin.
     pub(crate) fn release_device(&self, device: &str) {
         let mut state = self.lock();
+        self.starts.forget(device);
         for entry in state.sessions.values_mut() {
-            entry.last_coop.remove(device);
             if let Some(slot) = entry.instance.session(|s| s.slot_of(device)) {
                 entry.release_seat(slot, device);
             }
@@ -244,8 +240,8 @@ impl Registry {
     /// Unpair all has already cleared the roster. A reservation may have no stream.
     pub(crate) fn release_all_devices(&self) {
         let mut state = self.lock();
+        self.starts.clear();
         for entry in state.sessions.values_mut() {
-            entry.last_coop.clear();
             for player in entry.instance.session(|s| s.players()) {
                 if let Some(device) = player.device {
                     entry.release_seat(player.slot, &device);
@@ -271,9 +267,8 @@ impl Registry {
                 .input(device, super::stream::neutral_controller());
         }
         let device = entry.instance.session(|s| s.kick(slot))?;
-        entry.last_coop.remove(&device);
-        if let Some(holder) = entry.holders.get_mut(slot) {
-            *holder = None;
+        if let Some(holder) = entry.holders.get_mut(slot).and_then(Option::take) {
+            self.starts.remove(&device, &holder.id);
         }
         tracing::info!(
             session,
@@ -284,23 +279,12 @@ impl Registry {
         Some(device)
     }
 
-    /// A device can keep its slot for an explicit Join even after starting
-    /// something else. Its seat and what a new Cancel means are distinct.
+    /// The launches still holding or reserving a live seat.
     pub(crate) fn player_launches(&self) -> Vec<PlayerLaunch> {
-        self.quit_snapshot().0
-    }
-
-    /// Take both at receipt, under the same lock. Do not reap or wait
-    /// for a worker on a request thread.
-    pub(crate) fn quit_snapshot(&self) -> (Vec<PlayerLaunch>, BTreeSet<String>) {
         let mut players = Vec::new();
-        let mut last_coop = BTreeSet::new();
         for entry in self.lock().sessions.values() {
             entry.instance.session(|session| {
                 let now = Instant::now();
-                if !entry.last_coop.is_empty() && remembers_game(session, now) {
-                    last_coop.extend(entry.last_coop.iter().cloned());
-                }
                 if session.ended() {
                     return;
                 }
@@ -317,7 +301,7 @@ impl Registry {
                 }
             });
         }
-        (players, last_coop)
+        players
     }
 
     /// The running background stream `device` plays in, whether its stream
@@ -396,12 +380,7 @@ impl Registry {
         let now = Instant::now();
         let mut stopping = Vec::new();
         self.lock().sessions.retain(|_, entry| {
-            let ended = entry.instance.session(|s| {
-                if !entry.last_coop.is_empty() && !remembers_game(s, now) {
-                    entry.last_coop.clear();
-                }
-                s.ended()
-            });
+            let ended = entry.instance.session(|s| s.ended());
             if !ended {
                 return true;
             }

@@ -3,19 +3,30 @@
 use super::{admit_coop, coop_fixture, running_app};
 use crate::{
     nucleus::{Admission, Game},
-    quit::{QuitOutcome, QuitTarget, quit_running},
-    state::{Launch, Shared, test_support::Fixture},
+    quit::{self, QuitOutcome, Ticket, starts::Kind},
+    state::Shared,
     workstation::games::fake::Pad,
 };
 use butterpollo_session::session::Role;
 use std::sync::Arc;
 
-fn receipt(h: &Shared, _device: &str) -> Option<QuitTarget> {
-    QuitTarget::capture(h)
+fn receipt(h: &Shared, device: &str) -> Ticket {
+    h.starts.latest(device).expect("a start at receipt")
 }
 
-fn publish(f: &Fixture, launch: Launch) -> Arc<crate::state::Session> {
-    f.stream(launch)
+pub(super) fn record_desktop(h: &Shared, owner: &str) {
+    let generation = super::super::remote_game(h).unwrap().generation;
+    let turn = h.transition().unwrap();
+    let started = h.launch_started(owner);
+    assert!(
+        started
+            .opening
+            .as_ref()
+            .unwrap()
+            .publish(Kind::Desktop, &generation)
+    );
+    drop(started);
+    drop(turn);
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -34,7 +45,9 @@ fn exercise(start: Start, queued: bool, held: bool) {
     let h = &f.host;
     client.uuid = "device".into();
     let device = &client.uuid;
-    running_app(&f, if held { "another" } else { device });
+    let owner = if held { "another" } else { device };
+    running_app(&f, owner);
+    record_desktop(h, owner);
     let initial = super::super::remote_game(h).unwrap().generation;
     if held || matches!(start, Start::Return) {
         let seat = admit_coop(h, &client, "before", &coop).unwrap();
@@ -45,11 +58,9 @@ fn exercise(start: Start, queued: bool, held: bool) {
         launch.client = client.clone().second_screen();
     }
     let turn = h.transition().unwrap();
-    let started = if matches!(start, Start::Return) {
-        h.track_launch(device)
-    } else {
-        h.launch_started(&launch.client.uuid)
-    };
+    let started = h.launch_started(&launch.client.uuid);
+    let opening = started.opening.as_ref().unwrap();
+    opening.identify(&launch.id);
     let early = queued.then(|| receipt(h, device));
     match start {
         Start::Coop | Start::Return => {
@@ -79,17 +90,22 @@ fn exercise(start: Start, queued: bool, held: bool) {
         Start::Isolated => {
             let pad = Arc::new(Pad::plugged());
             pad.bind(&launch.id);
-            assert!(h.background_games.set(pad).is_ok());
+            assert!(
+                h.background_games
+                    .set(pad as Arc<dyn crate::workstation::games::BackgroundGames>)
+                    .is_ok()
+            );
             launch.isolated = true;
         }
         Start::Replace => running_app(&f, device),
         Start::Second | Start::Resume => {}
     }
-    let stream = publish(&f, launch);
+    assert!(opening.complete(h, &launch, None));
+    let stream = f.stream(launch);
     drop(started);
     drop(turn);
     let target = early.unwrap_or_else(|| receipt(h, device));
-    assert_eq!(quit_running(h, device, target), QuitOutcome::Done);
+    assert_eq!(quit::cancel_start(h, device, target), QuitOutcome::Done);
     assert!(stream.stopping(), "{start:?} still running");
     let desktop = super::super::remote_game(h).map(|g| g.generation);
     if matches!(start, Start::Resume | Start::Replace) {
@@ -117,6 +133,10 @@ fn desktop_then_isolated() {
 #[test]
 fn held_then_isolated() {
     exercise(Start::Isolated, false, true);
+}
+#[test]
+fn held_then_background() {
+    exercise(Start::Background, false, true);
 }
 #[test]
 fn queued_coop_resume() {
@@ -152,10 +172,13 @@ fn newer_start_supersedes_a_queued_cancel() {
     let turn = h.transition().unwrap();
     let started = h.launch_started(device);
     let mut launch = f.launch(client.clone(), Role::Stream);
+    let opening = started.opening.as_ref().unwrap();
+    opening.identify(&launch.id);
     launch.nucleus = Some(admit_coop(h, &client, &launch.id, &coop).unwrap());
-    let stream = publish(&f, launch);
+    assert!(opening.complete(h, &launch, None));
+    let stream = f.stream(launch);
     drop(started);
     drop(turn);
-    assert_eq!(quit_running(h, device, before), QuitOutcome::Changed);
+    assert_eq!(quit::cancel_start(h, device, before), QuitOutcome::Changed);
     assert!(!stream.stopping());
 }

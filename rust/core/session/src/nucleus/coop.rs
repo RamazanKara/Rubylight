@@ -164,7 +164,7 @@ pub struct Session {
     kicked: BTreeSet<String>,
     ready_since: Option<Instant>,
     empty_since: Option<Instant>,
-    ended_at: Option<Instant>,
+    ended_at: std::sync::Arc<std::sync::OnceLock<Instant>>,
 }
 
 impl Session {
@@ -218,7 +218,7 @@ impl Session {
             kicked: BTreeSet::new(),
             ready_since: None,
             empty_since: None,
-            ended_at: None,
+            ended_at: Default::default(),
         })
     }
 
@@ -345,8 +345,8 @@ impl Session {
     }
 
     /// The first end, even when the registry observes it much later.
-    pub fn ended_at(&self) -> Option<Instant> {
-        self.ended_at
+    pub fn end_time(&self) -> std::sync::Arc<std::sync::OnceLock<Instant>> {
+        self.ended_at.clone()
     }
 
     fn end_at(&mut self, why: End, now: Instant) -> bool {
@@ -354,7 +354,7 @@ impl Session {
             return false;
         }
         self.phase = Phase::Ended(why);
-        self.ended_at = Some(now);
+        let _ = self.ended_at.set(now);
         true
     }
 

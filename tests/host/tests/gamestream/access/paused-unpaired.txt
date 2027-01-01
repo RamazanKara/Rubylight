@@ -1,0 +1,7 @@
+200 OK
+content-type: application/xml; charset=utf-8
+content-length: 159
+
+<?xml version="1.0" encoding="utf-8"?>
+<root status_code="401" status_message="This PC does not know this device. Pair it again, then start the stream.">
+</root>

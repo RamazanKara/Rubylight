@@ -140,7 +140,7 @@ async fn a_co_op_launch_that_fails_later_gives_its_slot_back() -> Result<()> {
 /// busy or refused is SessionActive, anything else a failure.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn webrtc_co_op_launches_take_seats_and_answer_refusals() -> Result<()> {
-    use butterpollo_stream::nvhttp::{WebRtcLaunch, WebRtcLaunchError};
+    use butterpollo_stream::launch::{WebRtcLaunch, WebRtcLaunchError};
     let (h, pc, id) = coop_harness().await?;
     let webrtc = |client: usize| {
         let request = WebRtcLaunch {
@@ -160,7 +160,7 @@ async fn webrtc_co_op_launches_take_seats_and_answer_refusals() -> Result<()> {
         };
         let host = h.h.clone();
         tokio::task::spawn_blocking(move || {
-            butterpollo_stream::nvhttp::launch_webrtc(&host, request)
+            butterpollo_stream::launch::launch_webrtc(&host, request)
         })
     };
     *pc.start_error.lock().unwrap() = Some("The co-op helper did not start".into());

@@ -1120,7 +1120,7 @@ fn only_a_launcher_receives_the_running_games_quit_target() {
         list.iter()
             .all(|app| app.running == app.quit_target.is_some())
     );
-    let capture = || butterpollo_stream::nvhttp::QuitTarget::capture_for(h, Some(ticket));
+    let capture = || butterpollo_stream::quit::QuitTarget::capture_for(h, Some(ticket));
     let original = capture().unwrap();
     assert!(original.matches(h));
     *h.current_app.lock().unwrap() = Some(launch());

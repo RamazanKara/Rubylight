@@ -1,0 +1,16 @@
+409 Conflict
+content-type: application/xml
+cache-control: no-store
+connection: close
+content-length: 453
+
+<?xml version="1.0" encoding="utf-8"?>\n<root status_code="409" status_message="Sleep token expired or already used; confirm the action again">
+<PowerActionVersion>1</PowerActionVersion>
+<SleepSupported>0</SleepSupported>
+<SleepAllowed>0</SleepAllowed>
+<SleepAvailable>0</SleepAvailable>
+<SleepActiveSessionPolicy>idle-only</SleepActiveSessionPolicy>
+<SleepToken/>
+<SleepTokenLifetimeSeconds>30</SleepTokenLifetimeSeconds>
+<SleepAccepted>0</SleepAccepted>
+</root>

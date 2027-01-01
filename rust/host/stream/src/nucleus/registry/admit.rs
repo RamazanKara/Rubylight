@@ -25,9 +25,9 @@ pub fn start_on_pc(h: &Shared, uuid: &str) -> Result<u32, Refusal> {
     if crate::updater::installing(h) {
         return Err(Refusal::busy("Rubylight is installing an update"));
     }
-    crate::nvhttp::launch_steps::card_answers(h, butterpollo_session::session::Role::Stream)
+    crate::launch::steps::card_answers(h, butterpollo_session::session::Role::Stream)
         .map_err(|error| Refusal::unavailable(format!("{error:#}")))?;
-    crate::nvhttp::check_streaming_session(h, "coop_start")
+    crate::launch::check_streaming_session(h, "coop_start")
         .map_err(|error| Refusal::unavailable(format!("{error:#}")))?;
     // A previous host may have left this game running with its settings
     // swapped in. The console must offer to quit it before starting copies.
@@ -213,7 +213,7 @@ impl Registry {
         };
         // A launch racing Quit or a new session cannot turn an old Join
         // into a fresh start or a seat in the replacement game.
-        let missing = || Refusal::not_found(crate::nvhttp::APPLICATION_NOT_FOUND);
+        let missing = || Refusal::not_found(crate::launch::APPLICATION_NOT_FOUND);
         if joined.is_some_and(|id| decision != Admit::Join(id)) {
             return Err(missing());
         }
@@ -258,7 +258,7 @@ impl Registry {
                 // XInput slot, and the game would read that one (#56).
                 match source {
                     Source::Device(request) => (request.release_parked)(),
-                    Source::Console { host, .. } => crate::nvhttp::release_parked_pads(
+                    Source::Console { host, .. } => crate::quit::release_parked_pads(
                         host, &crate::controller_sessions::under_way(host),
                     ),
                 }.map_err(|error| {
@@ -293,7 +293,7 @@ impl Registry {
                         // Same fallback as a launch without a mode. Each stream
                         // resizes its own window in nucleus::prepare. Route all
                         // instances off the PC until a player asks otherwise.
-                        let size = crate::nvhttp::launch::launch_size(&Default::default(), config)
+                        let size = crate::launch::launch_size(&Default::default(), config)
                             .map_err(|error| {
                                 Refusal::unavailable(format!(
                                     "Check the fallback display mode in Settings. {error:#}"

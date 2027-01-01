@@ -42,9 +42,7 @@ fn other_clients_and_other_stops_keep_the_reasons_moonlight_knows() {
 
 fn asked(id: &str) -> Arc<Session> {
     let mut launch = launch(id, Role::Stream);
-    launch
-        .options
-        .insert(SESSION_SWITCH_LAUNCH_PARAMETER.into(), "1".into());
+    launch.options.extensions.session_switch = true;
     Session::new(launch, Negotiated::default())
 }
 

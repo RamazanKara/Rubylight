@@ -429,7 +429,7 @@ pub(crate) async fn api(
         };
     }
     let close_target = if method == Method::POST && path == "/api/apps/close" {
-        butterpollo_stream::nvhttp::QuitTarget::capture(&h)
+        butterpollo_stream::quit::QuitTarget::capture(&h)
     } else {
         None
     };

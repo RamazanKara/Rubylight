@@ -90,7 +90,7 @@ Pure decisions in `rust/core/{crypto,config,media-policy,input-policy,session}/`
 
 | Item | Decides | Does (Windows / drivers) | Wires (host) | Nightjar |
 | --- | --- | --- | --- | --- |
-| GF(2^16) FEC | `media-policy/src/fec_gf16.rs`, `packet.rs`, `pyrowave.rs` | — | `video_send.rs`, `stream/slices.rs` | `client/protocol/core/src/fec_gf16.rs`, `client/protocol/client/src/fec_gf16.rs`, `fec.rs`, `video/queue.rs` |
+| GF(2^16) FEC | `media-policy/src/fec_gf16.rs`, `packet.rs`, `pyrowave.rs` | — | `video_send.rs`, `stream/slices.rs` | `client/protocol/core/src/fec_gf16.rs`, `client/protocol/gamestream/src/fec_gf16.rs`, `fec.rs`, `video/queue.rs` |
 | Hi-Res PCM, redundancy | `media-policy/src/audio_passthrough.rs`, `audio.rs` | `io/src/audio.rs` | `stream/audio.rs`, `audio_encoder.rs` | `client/protocol/core/src/audio_ext.rs`, `client/src/audio/` |
 | SPAKE2, ChaCha20, AEAD audio | `crypto/src/spake2.rs`, `crypto/src/aead_media.rs`, `crypto/src/pairing.rs` | — | `nvhttp/access.rs` (new), `rtsp_server.rs` | `client/protocol/wire/src/spake2.rs`, `aead_media.rs`, `crypto.rs`; `client/src/http/pake.rs` (new) |
 | Bitrate simulator | `media-policy/src/abr_sim/` over `adaptive_bitrate.rs`, `link_rate.rs`, `network_pacing.rs`, `congestion.rs` | — | — | — |
@@ -116,7 +116,7 @@ Pure decisions in `rust/core/{crypto,config,media-policy,input-policy,session}/`
 | Events, hooks, holds | `session/src/events.rs`, `session/src/hooks.rs` | `io/src/process.rs` (run as session user) | `stream/events.rs`, `stream/hooks.rs`, `web/events.rs` | `client/protocol/client/src/http/events.rs` |
 | Request Access, expiring access | `session/src/access.rs`, `crypto/src/auth.rs` | — | `nvhttp/access.rs`, `native_api/access.rs`, `stream/control/access.rs` | `client/protocol/client/src/http/access.rs`, both apps' pairing screens |
 | Take turns | `session/src/take_turns.rs` | `io/src/console_session.rs` | `native_api/take_turns.rs` | host page in both apps |
-| Shared overrides | `session/src/device_overrides.rs` | — | `stream/config.rs`, `native_api/overrides.rs` | `client/protocol/client/src/http/native.rs` |
+| Shared overrides | `session/src/device_overrides.rs` | — | `stream/config.rs`, `native_api/overrides.rs` | `client/protocol/engine/src/http/native.rs` |
 | Pointer mode, controller mouse, Hold-Select, CLI, shortcuts | `input-policy/src/pointer_mode.rs` | `io/src/input.rs` (cursor clip/visibility read) | `stream/control/pointer_mode.rs` | `client/protocol/policy/src/{controller_mouse,hold_select,shortcuts}.rs`, `protocol/cli/`, `desktop/src/cli.rs` |
 
 ### 3.2 Notes per area
@@ -308,7 +308,7 @@ Craft: safe measured defaults over extra settings; zero stream-time blur; dynami
 | Slice | Owner | Exclusive files |
 | --- | --- | --- |
 | Credits, reservations, this design | spec-notices | `NOTICE`, `rust/THIRD_PARTY.md`, `third-party/licenses/punktfunk-LICENSE-{MIT,APACHE}.txt`, `docs/designs/00-protocol-reservations.md`, `docs/designs/30-r71-parity.md` |
-| GF(2^16) FEC, PyroWave cap, Hi-Res PCM, audio redundancy | fec-gf16 | `client/protocol/core/src/fec_gf16.rs`, `client/protocol/client/src/fec_gf16.rs`, `rust/core/media-policy/src/fec_gf16.rs`, `packet.rs`, `pyrowave.rs`, `audio_passthrough.rs`, `client/protocol/client/src/fec.rs`, `client/protocol/core/src/audio_ext.rs` |
+| GF(2^16) FEC, PyroWave cap, Hi-Res PCM, audio redundancy | fec-gf16 | `client/protocol/core/src/fec_gf16.rs`, `client/protocol/gamestream/src/fec_gf16.rs`, `rust/core/media-policy/src/fec_gf16.rs`, `packet.rs`, `pyrowave.rs`, `audio_passthrough.rs`, `client/protocol/gamestream/src/fec.rs`, `client/protocol/core/src/audio_ext.rs` |
 | SPAKE2, ChaCha20, AEAD audio | crypto-spake2 | `rust/core/crypto/src/{spake2,aead_media}.rs`, `client/protocol/wire/src/{spake2,aead_media}.rs` |
 | Bitrate simulator, recovery gate, acked references | abr-sim | `rust/core/media-policy/src/abr_sim/`, `client/protocol/policy/src/reanchor_gate.rs`, `rust/core/media-policy/src/ltr.rs`, `rust/host/stream/src/stream/control/qos.rs`, `client/protocol/core/src/ids.rs` (0x0350 entry only) |
 

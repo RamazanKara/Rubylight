@@ -295,9 +295,7 @@ fn a_microphone_only_session_plays_its_microphone() {
     use butterpollo_session::session::Role;
     let f = Fixture::new();
     let mut launch = f.launch(f.client(u32::MAX), Role::InputOnly);
-    launch
-        .options
-        .insert(butterpollo_session::mic::ONLY_OPTION.into(), "1".into());
+    launch.options.mic_only = true;
     assert!(launch.mic_only());
     let negotiated = butterpollo_media_policy::rtsp::Negotiated {
         mic: true,

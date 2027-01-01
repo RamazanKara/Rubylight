@@ -162,7 +162,7 @@ fn queued(host: &Shared, peer: &mut ControlPeer, packets: &[&[u8]]) -> Vec<input
 #[test]
 fn continue_here_gives_the_former_owner_a_new_guest_peer() {
     use crate::multiclient::{Gate, Join};
-    use butterpollo_session::multiclient::{JOIN_SETTING, LAUNCH_OPTION, PERMISSION_SETTING};
+    use butterpollo_session::multiclient::{JOIN_SETTING, PERMISSION_SETTING};
 
     let f = crate::state::test_support::Fixture::new();
     let mut config = f.host.config.write().unwrap();
@@ -190,7 +190,7 @@ fn continue_here_gives_the_former_owner_a_new_guest_peer() {
             plain: true,
         };
         if let Gate::Guest { id, .. } = guests.gate(&f.host, &join).unwrap() {
-            launch.options.insert(LAUNCH_OPTION.into(), id.to_string());
+            launch.options.guest = Some(id);
             assert!(guests.joined(id, &launch));
         }
         let s = Session::new(launch, Default::default());
@@ -347,7 +347,8 @@ fn a_sound_only_session_ignores_input_without_blaming_the_devices_permissions() 
         let mut launch = f.launch(f.client(u32::MAX), Role::InputOnly);
         launch.client.perm &= butterpollo_session::mic::ONLY_PERMISSION;
         if let Some(option) = option {
-            launch.options.insert(option.into(), "1".into());
+            launch.options.mic_only = option == butterpollo_session::mic::ONLY_OPTION;
+            launch.options.speakers_only = option == "rlSpeakersOnly";
         }
         let session = Session::new(launch, Default::default());
         let mut peer = peer_for(&f.host, &session);

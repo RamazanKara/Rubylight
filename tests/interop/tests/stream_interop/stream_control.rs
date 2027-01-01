@@ -4,11 +4,11 @@ use crate::common::{
     LOADED, MOVED, Recorder, device, stream, stream_asking, stream_configured, stream_with,
 };
 use anyhow::Result;
+use butterpollo_gamestream::reconnect_harness::{CLOSED, Harness, until};
 use butterpollo_media_policy::{
-    extensions::FecChoice,
+    extensions::{FecChoice, LaunchFec, LaunchSwitch},
     statistical_fec::{FEC_REPORT_MESSAGE_TYPE, FecReport},
 };
-use butterpollo_stream::stream::reconnect_harness::{CLOSED, Harness, until};
 use nightjar_core::{
     control::{ControlEvent, ptype},
     http::{Availability, Feature, LaunchRequest},
@@ -430,8 +430,8 @@ async fn nightjar_chooses_the_video_fec() -> Result<()> {
 
     let (launch, session, stream, _) = stream_with(&h, &client, Some(FecChoice::Auto)).await?;
     assert_eq!(
-        launch.options.get("rlFecPercentage").map(String::as_str),
-        Some("auto")
+        launch.options.extensions.fec,
+        LaunchFec::Chosen(FecChoice::Auto)
     );
     assert!(session.client_fec.lock().unwrap().is_some());
     assert_eq!(
@@ -489,7 +489,7 @@ async fn nightjar_chooses_the_video_fec() -> Result<()> {
     .await;
 
     let (launch, session, stream, _) = stream_with(&h, &client, None).await?;
-    assert!(!launch.options.contains_key("rlFecPercentage"));
+    assert_eq!(launch.options.extensions.fec, LaunchFec::Absent);
     assert!(session.client_fec.lock().unwrap().is_none());
     assert_eq!(session.fec_ceiling(), 20);
     stream.stop();
@@ -537,7 +537,7 @@ async fn nightjar_changes_the_bitrate_mid_stream() -> Result<()> {
     };
 
     let (launch, _, stream, recorder) = stream(&h, &client).await?;
-    assert!(!launch.options.contains_key("rlRateChange"));
+    assert_eq!(launch.options.rate_change, LaunchSwitch::Absent);
     assert!(
         !stream
             .outcome()
@@ -565,10 +565,7 @@ async fn nightjar_changes_the_bitrate_mid_stream() -> Result<()> {
         },
     )
     .await?;
-    assert_eq!(
-        launch.options.get("rlRateChange").map(String::as_str),
-        Some("1")
-    );
+    assert_eq!(launch.options.rate_change, LaunchSwitch::On);
     assert!(
         stream
             .outcome()

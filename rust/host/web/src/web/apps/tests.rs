@@ -993,7 +993,7 @@ fn a_quit_confirmation_cannot_end_another_launch_of_the_same_game() {
     let error = super::close(
         &f.host,
         &json!({"launch": previous}),
-        butterpollo_stream::nvhttp::QuitTarget::capture(&f.host),
+        butterpollo_stream::quit::QuitTarget::capture(&f.host),
     )
     .unwrap_err();
     assert!(matches!(
@@ -1014,7 +1014,7 @@ fn a_quit_confirmation_cannot_end_another_launch_of_the_same_game() {
 
 #[test]
 fn a_quit_requires_the_same_visit_to_the_foreground() {
-    use butterpollo_stream::{nvhttp::QuitTarget, process::RunningApp};
+    use butterpollo_stream::{process::RunningApp, quit::QuitTarget};
     let f = Fixture::new();
     let h = &f.host;
     let app = h.apps.read().unwrap()[0].clone();

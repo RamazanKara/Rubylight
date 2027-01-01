@@ -313,7 +313,7 @@ impl Setup {
         self.busy.load(Ordering::Acquire)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_busy_for_test(&self, busy: bool) {
         self.busy.store(busy, Ordering::Release);
     }

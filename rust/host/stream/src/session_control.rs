@@ -14,7 +14,7 @@
 //!
 //! Lock order: the session mutex is outermost. Nothing calls into it while
 //! holding `sessions`, `current_app` or `app_display`.
-use crate::nvhttp::QuitTarget;
+use crate::quit::QuitTarget;
 use crate::state::{Host, app_identity};
 use butterpollo_session::{
     native::{self, SessionSnapshot},
@@ -776,7 +776,7 @@ impl Host {
 
     /// Convert a device's confirmed game to the private identity checked again
     /// at teardown. Call under the launch transition, before stopping streams.
-    pub(crate) fn quit_identity(&self, target: &GameTarget) -> Option<crate::state::AppIdentity> {
+    pub fn quit_identity(&self, target: &GameTarget) -> Option<crate::state::AppIdentity> {
         if target.separate {
             return None;
         }
@@ -794,7 +794,7 @@ impl Host {
         target: &GameTarget,
     ) -> Result<crate::state::AppIdentity, Refusal> {
         let identity = self.quit_identity(target).ok_or(Refusal::NoSession)?;
-        if !identity.1.is_empty() && !crate::nvhttp::same_device(&identity.1, caller) {
+        if !identity.1.is_empty() && !crate::device_access::same_device(&identity.1, caller) {
             return Err(Refusal::NotOwner);
         }
         Ok(identity)
@@ -852,7 +852,7 @@ impl Host {
     /// The launch lock, or `Busy` while a launch holds it: an action must not
     /// race a launch of the same device, which a Disconnect or Resume would
     /// otherwise cancel.
-    pub(crate) fn transition(&self) -> Result<MutexGuard<'_, ()>, Refusal> {
+    pub fn transition(&self) -> Result<MutexGuard<'_, ()>, Refusal> {
         match self.launch_transition.try_lock() {
             Ok(guard) => Ok(guard),
             Err(TryLockError::Poisoned(poisoned)) => Ok(poisoned.into_inner()),
@@ -906,7 +906,7 @@ impl Host {
     /// run, and the launch fails before it starts the game. Then waits, holding no lock, until
     /// the launch has let go of `launch_transition`. False, after at most a short look, when
     /// no such launch runs: the caller goes on as it always did.
-    pub(crate) fn stop_launch(&self, device_may: impl Fn(&str) -> bool) -> bool {
+    pub fn stop_launch(&self, device_may: impl Fn(&str) -> bool) -> bool {
         self.stop_launch_at(None, device_may)
     }
 
@@ -975,7 +975,7 @@ impl Host {
         let wait = self.teardown_wait.lock().unwrap().unwrap_or(TEARDOWN_WAIT);
         #[cfg(not(any(test, feature = "test-support")))]
         let wait = TEARDOWN_WAIT;
-        if !crate::nvhttp::wait_for_teardown(&self.sessions, &ids, wait) {
+        if !crate::quit::wait_for_teardown(&self.sessions, &ids, wait) {
             tracing::warn!("streams are still stopping; the session is reported idle anyway");
         }
     }

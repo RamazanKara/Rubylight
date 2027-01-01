@@ -693,7 +693,7 @@ mod tests {
         launching(h, &app, &args("phone#screen2", "1920x1080x60"));
         assert!(std::fs::read_to_string(&file).unwrap().contains("=60"));
         // Unpaired or turned off from either screen.
-        crate::nvhttp::release_device(h, "phone");
+        crate::device_access::release_device(h, "phone");
         assert!(h.game_files.flush(Duration::from_secs(10)));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), INI);
     }

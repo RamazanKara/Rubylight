@@ -826,7 +826,7 @@ test('the page asks about quitting only where quitting helps, and shows every ot
   const { begin, list, refuse, game } = await switching(t);
   const running = game('1', 'Portal 2', true);
   const wanted = game('2', 'Skybound');
-  const launch = rustText('stream/src/nvhttp/launch.rs');
+  const launch = rustText('stream/src/launch.rs');
   assert.ok(launch.includes(`"${client.ANOTHER_GAME_RUNS}"`), 'the host still says it in these words');
   const actor = rustText('webrtc/src/session/actor.rs');
 

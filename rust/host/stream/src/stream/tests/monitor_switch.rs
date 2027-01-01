@@ -39,10 +39,7 @@ fn monitor_switch_allowed_enforces_role_mode_and_keyboard_permission() {
 
     // Disallowed for joined guest sessions.
     let mut guest_launch = f.launch(allowed.clone(), Role::Stream);
-    guest_launch.options.insert(
-        butterpollo_session::multiclient::LAUNCH_OPTION.into(),
-        "7".into(),
-    );
+    guest_launch.options.guest = Some(7);
     let guest = Session::new(guest_launch, Default::default());
     guest
         .monitor_switch_eligible
@@ -277,10 +274,7 @@ fn monitor_switch_ownership_and_keyboard_eligibility_cover_returning_owners_and_
     let other_session = f.session(other_client.clone(), Role::Stream);
 
     let mut guest_launch = f.launch(other_client, Role::Stream);
-    guest_launch.options.insert(
-        butterpollo_session::multiclient::LAUNCH_OPTION.into(),
-        "3".into(),
-    );
+    guest_launch.options.guest = Some(3);
     let guest_session = Session::new(guest_launch, Default::default());
 
     let mut app = f.host.apps.read().unwrap()[0].clone();
@@ -376,8 +370,7 @@ impl SharedGame {
         let mut launch = self.f.launch(client, Role::Stream);
         launch.id = format!("{device}-{output}");
         if guest {
-            let option = butterpollo_session::multiclient::LAUNCH_OPTION;
-            launch.options.insert(option.into(), "1".into());
+            launch.options.guest = Some(1);
         }
         let session = Session::new(launch, Default::default());
         let display = crate::display_session::test_support::stream_on_monitor(

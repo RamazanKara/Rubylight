@@ -210,10 +210,7 @@ fn another_devices_stream_takes_over_and_a_guests_does_not() {
     let setup = Setup::new("");
     setup.lost("phone");
     let mut guest = setup.launch("guest");
-    guest.options.insert(
-        butterpollo_session::multiclient::LAUNCH_OPTION.into(),
-        "1".into(),
-    );
+    guest.options.guest = Some(1);
     let display = retained_display(&setup.fixture.host, &Config::default());
     setup.fixture.host.stream_took_display(&guest, &display);
     assert_eq!(setup.kept(), ["phone"]);
@@ -281,10 +278,7 @@ fn guests_and_monitors_that_drop_out_keep_nothing() {
     }
     let setup = Setup::new("");
     let mut launch = setup.streams("phone");
-    launch.options.insert(
-        butterpollo_session::multiclient::LAUNCH_OPTION.into(),
-        "1".into(),
-    );
+    launch.options.guest = Some(1);
     setup.fixture.host.note_lost_connection(&launch);
     assert!(!setup.with_display("phone", |display| display.loss.waits()));
 }

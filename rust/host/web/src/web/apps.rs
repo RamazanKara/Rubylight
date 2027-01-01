@@ -64,7 +64,7 @@ fn listed(app: &App) -> anyhow::Result<Value> {
 pub(super) fn close(
     h: &Shared,
     data: &Value,
-    target: Option<butterpollo_stream::nvhttp::QuitTarget>,
+    target: Option<butterpollo_stream::quit::QuitTarget>,
 ) -> anyhow::Result<Value> {
     let _transition = h.launch_transition.lock().unwrap();
     if !target.is_some_and(|target| target.matches(h)) {

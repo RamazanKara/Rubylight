@@ -286,3 +286,6 @@ fn fetch<P>(host: &Client<P>, caps: &HostCapabilities, s: &Status) -> Option<Vec
     }
     Some(bytes)
 }
+
+#[cfg(test)]
+mod review_tests;

@@ -164,3 +164,23 @@ pub fn show(ui: &mut egui::Ui, v: View, export: Export) -> Option<Press> {
     }
     pressed
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn timing_report_tv_page_focuses_the_card_on_entry() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            show(
+                ui,
+                View {
+                    phase: Some(Phase::Ready),
+                    ..Default::default()
+                },
+                Export::Pc,
+            );
+        });
+        assert!(ctx.memory(|m| m.focused().is_some()));
+    }
+}

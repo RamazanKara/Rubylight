@@ -40,7 +40,7 @@ pub struct HostInvites {
 }
 
 impl HostInvites {
-    fn locked(&self) -> MutexGuard<'_, Invites> {
+    pub(crate) fn locked(&self) -> MutexGuard<'_, Invites> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 

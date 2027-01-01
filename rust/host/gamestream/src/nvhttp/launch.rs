@@ -225,6 +225,8 @@ fn start_received(
     target: Option<QuitTarget>,
 ) -> Response {
     args.remove("rlPauseAndPlay");
+    // Spent by now, and the parameters that stay are for the log.
+    args.remove("rlAutoRateTicket");
     let protocol = Moonlight {
         key: args.remove("rikey"),
         key_id: args.remove("rikeyid"),

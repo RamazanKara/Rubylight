@@ -331,9 +331,11 @@ mod tests {
             butterpollo_session::invites::invited_guest(&paired.clients[0]).is_none(),
             "existing full client must not be marked as an invite guest"
         );
+        assert_eq!(paired.clients[0].name, "Steam Deck Renamed");
         drop(paired);
+        let invite = f.host.invites.locked().revoke(created.id).unwrap();
         assert!(
-            crate::invites::revoke(&f.host, created.id),
+            invite.redeemed.is_none(),
             "single-use invite must stay unspent when redeemed by an already-paired client"
         );
     }

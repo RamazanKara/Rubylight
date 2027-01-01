@@ -166,3 +166,24 @@ async fn bulk_failed_move_releases_the_paused_upload() {
     );
     run.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn bulk_play_after_a_move_opens_on_the_proven_ip_then_reports_view_revocation() {
+    use nightjar_engine::session::error::NativeFailure;
+    let f = Fixture::new();
+    let run = start(&f, 1, Output::default()).await;
+    run.signal(2);
+    run.moving(false).await;
+    // Open a first child on the proven second address, on its own port.
+    run.upload(1).await.unwrap();
+    f.host.paired.write().unwrap().clients[0].perm &= !butterpollo_stream::device_access::VIEW;
+    until("view revoked after move", WAIT, || {
+        run.out.terminated.get().is_some()
+    })
+    .await;
+    assert_eq!(
+        run.out.terminated.get().copied(),
+        Some(NativeFailure::Revoked as i32)
+    );
+    run.stop().await;
+}

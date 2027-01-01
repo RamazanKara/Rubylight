@@ -28,6 +28,7 @@ struct Output {
     clock: Option<std::time::Instant>,
     times: Arc<std::sync::Mutex<[Vec<u64>; 2]>>,
     callbacks: Arc<std::sync::Mutex<[Vec<std::time::Instant>; 2]>>,
+    terminated: Arc<std::sync::OnceLock<i32>>,
     video: Arc<AtomicUsize>,
     audio: Arc<AtomicUsize>,
 }
@@ -47,7 +48,11 @@ impl Output {
         }
     }
 }
-impl Listener for Output {}
+impl Listener for Output {
+    fn connection_terminated(&self, error: i32) {
+        let _ = self.terminated.set(error);
+    }
+}
 impl VideoDecoder for Output {
     fn setup(&mut self, setup: &VideoSetup) -> Result<(), i32> {
         assert_eq!((setup.width, setup.height), (1280, 720));

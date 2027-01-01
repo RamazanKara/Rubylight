@@ -23,7 +23,7 @@ Write English in components and TypeScript, as if there were no translations. A 
 
 ## Checks
 
-`I18n.test.mjs` refuses a translation that would show wrong: a missing placeholder, a lost tag, a missing plural form. It also fails while no language has a text: translate it, or if it is a name, list it in `NOT_TEXT` ([words.mjs](words.mjs)). `npm run texts check` does the same and refuses translations of texts that no longer exist; `npm run texts prune` drops them. Run both before a release.
+`I18n.test.mjs` refuses a translation that would show wrong: a missing placeholder, a lost tag, a missing plural form. Feature branches carry English only — missing or stale entries do not block a branch. At beta/release cut (`RUBYLIGHT_I18N_CUT=1` or `npm run texts -- check --cut`, enforced by `tools/release_prep.py`), `I18n.test.mjs` and `texts.mjs check --cut` enforce that every text has translations and no stale entries remain (`npm run texts prune` drops them; names that stay English go in `NOT_TEXT` in [words.mjs](words.mjs)).
 
 English must not change through the build step: `SHOT_TEXT=1 SHOT_LOCALE=en-US node scripts/screenshots.cjs <dir> a` with and without `SHOT_PLAIN=1` writes the same files.
 

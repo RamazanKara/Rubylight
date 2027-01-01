@@ -138,7 +138,7 @@ def _next_patch(version: str) -> str:
 
 def _ok_gates(_root: pathlib.Path) -> list[dict]:
     return [
-        {"name": "i18n", "command": ["python3", "tools/i18n.py", "check"], "ok": True, "returncode": 0, "duration_s": 0.01, "output_tail": []},
+        {"name": "i18n", "command": ["python3", "tools/i18n.py", "check", "--cut"], "ok": True, "returncode": 0, "duration_s": 0.01, "output_tail": []},
         {"name": "git_diff_check", "command": ["git", "diff", "--check"], "ok": True, "returncode": 0, "duration_s": 0.01, "output_tail": []},
     ]
 

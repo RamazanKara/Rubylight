@@ -535,5 +535,154 @@ class AndroidAndCrossFillTests(unittest.TestCase):
         self.assertEqual((self.root / i18n.HOST_REL / 'en.json').read_text(encoding='utf-8'), before_host)
 
 
+class BranchCutAndFoldTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = pathlib.Path(self._tmp.name)
+        seed_temp_repo(self.root)
+        # Seed console locales as well.
+        for loc in i18n.CONSOLE_LOCALES:
+            write_lf(
+                self.root / i18n.CONSOLE_REL / f'{loc}.json',
+                '{\n"Save": ' + json.dumps(f'Save_{loc}') + '\n}\n',
+            )
+
+    def test_branch_mode_allows_english_only_additions_while_cut_enforces_completeness(self):
+        # Add a brand new English key to Android values/ and Host en.json without translating.
+        and_path = self.root / i18n.ANDROID_REL / 'values/strings.xml'
+        and_path.write_text(
+            and_path.read_text(encoding='utf-8').replace(
+                '</resources>',
+                '    <string name="new_branch_only">New branch label</string>\n</resources>',
+            ),
+            encoding='utf-8',
+            newline='\n',
+        )
+        en_host = self.root / i18n.HOST_REL / 'en.json'
+        doc = json.loads(en_host.read_text(encoding='utf-8'))
+        doc['config']['new_branch_key'] = 'Branch host label'
+        write_lf(en_host, json.dumps(doc, indent=2) + '\n')
+
+        # Default branch mode passes and reports pending counts.
+        rc, out, err = run_cli(['--root', str(self.root), 'check', '--json'])
+        self.assertEqual(rc, 0, out + err)
+        data = json.loads(out)
+        self.assertTrue(data['ok'])
+        self.assertFalse(data['cut'])
+        self.assertGreater(data['surfaces']['android']['pending'], 0)
+        self.assertGreater(data['surfaces']['host']['pending'], 0)
+
+        # --cut fails with exact missing key errors.
+        rc, out, _ = run_cli(['--root', str(self.root), 'check', '--cut', '--json'])
+        self.assertEqual(rc, 1)
+        cut_data = json.loads(out)
+        self.assertFalse(cut_data['ok'])
+        self.assertTrue(any('new_branch_only' in i for i in cut_data['surfaces']['android']['issues']))
+        self.assertTrue(any('new_branch_key' in i for i in cut_data['surfaces']['host']['issues']))
+
+        # `pending` lists both keys.
+        rc, out, err = run_cli(['--root', str(self.root), 'pending', '--json'])
+        self.assertEqual(rc, 0, out + err)
+        pend = json.loads(out)
+        self.assertIn('new_branch_only', pend['android'])
+        self.assertIn('config.new_branch_key', pend['host'])
+
+    def test_fold_and_apply_pack_round_trip_without_conflicts(self):
+        def git(*args):
+            res = subprocess.run(['git', '-C', str(self.root), *args], capture_output=True, text=True, encoding='utf-8')
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            return res.stdout.strip()
+
+        git('init', '-q', '-b', 'main')
+        git('config', 'user.email', 'test@example.invalid')
+        git('config', 'user.name', 'test')
+        git('config', 'core.autocrlf', 'false')
+        git('add', '-A')
+        git('commit', '-q', '-m', 'base')
+        base_sha = git('rev-parse', 'HEAD')
+
+        # Old-style branch adds English + all non-English translations across all 4 surfaces.
+        git('checkout', '-q', '-b', 'legacy-feat')
+        spec = self.root / 'legacy.json'
+        write_lf(spec, json.dumps({
+            'host': [{'key': 'config.feat_host', 'en': 'Feature Host', 'translations': {l: f'FH_{l}' for l in i18n.HOST_LOCALES if l != 'en'}}],
+            'desktop': [{'key': 'Feature Desktop', 'translations': {l: f'FD_{l}' for l in i18n.DESKTOP_LOCALES}}],
+            'android': [{'key': 'feat_android', 'en': 'Feature Android', 'translations': {l: f'FA_{l}' for l in i18n.ANDROID_LOCALES}}],
+        }))
+        rc, _, err = run_cli(['--root', str(self.root), 'apply', str(spec)])
+        self.assertEqual(rc, 0, err)
+        spec.unlink()
+        for loc in i18n.CONSOLE_LOCALES:
+            p = self.root / i18n.CONSOLE_REL / f'{loc}.json'
+            d = json.loads(p.read_text(encoding='utf-8'))
+            d['Feature Console'] = f'FC_{loc}'
+            i18n._write_console_locale(p, d)
+        git('add', '-A')
+        git('commit', '-q', '-m', 'legacy feature with all locales')
+
+        # Fold legacy-feat into a pack and strip non-English edits from the branch.
+        pack_path = self.root / 'pack.json'
+        rc, out, err = run_cli([
+            '--root', str(self.root), 'fold',
+            '--branch', 'legacy-feat', '--base', base_sha,
+            '--out', str(pack_path), '--apply-to-worktree',
+        ])
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn('console=1', out)
+        self.assertIn('desktop=1', out)
+        self.assertIn('android=1', out)
+        self.assertIn('host=1', out)
+
+        # English source stays, non-English files reverted, branch mode passes, --cut fails until pack applied.
+        self.assertIn('feat_android', (self.root / i18n.ANDROID_REL / 'values/strings.xml').read_text(encoding='utf-8'))
+        self.assertNotIn('feat_android', (self.root / i18n.ANDROID_REL / 'values-de/strings.xml').read_text(encoding='utf-8'))
+        rc, out, err = run_cli(['--root', str(self.root), 'check'])
+        self.assertEqual(rc, 0, out + err)
+        rc, _, _ = run_cli(['--root', str(self.root), 'check', '--cut'])
+        self.assertEqual(rc, 1)
+
+        # Apply the pack at beta cut -> 100% restored and --cut passes!
+        rc, out, err = run_cli(['--root', str(self.root), 'apply-pack', str(pack_path)])
+        self.assertEqual(rc, 0, out + err)
+        rc, out, err = run_cli(['--root', str(self.root), 'check', '--cut'])
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn('FA_de', (self.root / i18n.ANDROID_REL / 'values-de/strings.xml').read_text(encoding='utf-8'))
+        self.assertIn('FD_de', (self.root / i18n.DESKTOP_REL / 'de.jsonl').read_text(encoding='utf-8'))
+        self.assertIn('FC_de', (self.root / i18n.CONSOLE_REL / 'de.json').read_text(encoding='utf-8'))
+
+    def test_i18n_merge_driver_merges_console_json_and_android_xml_by_key(self):
+        import i18n_merge  # noqa: E402
+
+        # 1. Console JSON: both sides append at end of file -> 0 conflicts!
+        b = self.root / 'b.json'
+        o = self.root / 'o.json'
+        t = self.root / 't.json'
+        write_lf(b, '{\n"A": "A_de"\n}\n')
+        write_lf(o, '{\n"A": "A_de",\n"B": "B_de"\n}\n')
+        write_lf(t, '{\n"A": "A_de",\n"C": "C_de"\n}\n')
+        self.assertEqual(i18n_merge.merge_files(str(b), str(o), str(t), name='de.json'), 0)
+        merged = json.loads(o.read_text(encoding='utf-8'))
+        self.assertEqual(merged, {'A': 'A_de', 'B': 'B_de', 'C': 'C_de'})
+
+        # 2. Android XML: both sides append <string> at end of <resources> -> 0 conflicts!
+        bx = self.root / 'b.xml'
+        ox = self.root / 'o.xml'
+        tx = self.root / 't.xml'
+        write_lf(bx, '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <string name="a">A</string>\n</resources>\n')
+        write_lf(ox, '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <string name="a">A</string>\n    <string name="b">B</string>\n</resources>\n')
+        write_lf(tx, '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <string name="a">A</string>\n    <string name="c">C</string>\n</resources>\n')
+        self.assertEqual(i18n_merge.merge_files(str(bx), str(ox), str(tx), name='strings.xml'), 0)
+        xml_txt = ox.read_text(encoding='utf-8')
+        self.assertIn('name="b">B</string>', xml_txt)
+        self.assertIn('name="c">C</string>', xml_txt)
+
+        # 3. Real same-key conflict returns exit 1 with markers.
+        write_lf(ox, '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <string name="a">A_ours</string>\n</resources>\n')
+        write_lf(tx, '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <string name="a">A_theirs</string>\n</resources>\n')
+        self.assertEqual(i18n_merge.merge_files(str(bx), str(ox), str(tx), name='strings.xml'), 1)
+        self.assertIn('<<<<<<< ours', ox.read_text(encoding='utf-8'))
+
+
 if __name__ == '__main__':
     unittest.main()

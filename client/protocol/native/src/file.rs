@@ -10,6 +10,8 @@ use crate::{
 };
 use std::{io, time::Duration};
 
+/// Per paired device, across all of its connections to this listener.
+pub const FILES: usize = 4;
 pub const IDLE: Duration = Duration::from_secs(60);
 pub const STALL: Duration = Duration::from_secs(18);
 pub const CHUNK: usize = 64 << 10;

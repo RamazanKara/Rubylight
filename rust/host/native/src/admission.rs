@@ -12,7 +12,7 @@ pub(crate) const UNPROVEN: usize = 8;
 const GROUP_HANDSHAKES: usize = HANDSHAKES / 2;
 const UNKNOWN: usize = 16;
 const PER_GROUP: usize = 2;
-pub(super) const FILES: usize = 4;
+pub(super) use rubylight_native::file::FILES;
 const APPROVALS: usize = 4;
 
 pub(crate) struct Limits {

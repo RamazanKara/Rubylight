@@ -15,12 +15,10 @@
 //! and headers it doesn't know, and refuses one it knows twice. The target is the complete
 //! HTTPS path and query, including `/api/native/v1` for the native API.
 //!
-//! Range is explicitly refused ([`close::RANGE`]). A request for
-//! `/api/native/v1/dvr/clips/{id}/content` always gets [`close::USE_FILE`] instead. Arrange a
-//! [file](super::stream::FILE) on the bulk connection with the same device rights. The transfer
-//! request gives the offset and length in bytes, the answer gives the total size (all u64).
-//! For a range starting at or past EOF answer 416 with that size and no file. Otherwise the file
-//! head names the offset and actual length, clipped at EOF.
+//! On REQUEST, Range is refused ([`close::RANGE`]) and the clip content path gets
+//! [`close::USE_FILE`]. On [FILE](super::stream::FILE), the paired router receives
+//! the original Range header and returns its status and Content-Range. The final
+//! answer may omit the length or set it to null. Only FIN ends the body.
 
 use super::stream::close;
 use crate::clipboard_sync::offers::{Parser, json_escape};
@@ -319,14 +317,23 @@ impl FileAnswer {
         let (mut kind, mut bytes, mut headers) = (None, None, None);
         whole(json, |key, json| match key {
             "type" => once(&mut kind, json.parse_string()),
-            "bytes" => once(&mut bytes, json.parse_u64()),
+            "bytes" => {
+                json.skip_ws();
+                let length = if json.peek() == Some('n') {
+                    json.skip_value()?;
+                    None
+                } else {
+                    Some(json.parse_u64()?)
+                };
+                once(&mut bytes, Some(length))
+            }
             "headers" => once(&mut headers, read_headers(json, &HEADERS, None, false)),
             _ => json.skip_value(),
         })?;
         let headers = headers.unwrap_or_default();
         (kind.as_deref().is_none_or(value_ok) && headers_ok(&headers, &HEADERS)).then_some(Self {
             kind,
-            bytes,
+            bytes: bytes.flatten(),
             headers,
         })
     }
@@ -378,6 +385,10 @@ mod tests {
             assert_eq!(FileAnswer::decode(vector), Some(reply));
             assert_eq!(RouteAnswer::decode(vector).is_some(), length == Some(0));
         }
+        let unknown = br#"{"bytes":null,"headers":{}}"#;
+        assert_eq!(FileAnswer::decode(unknown), Some(FileAnswer::default()));
+        assert!(RouteAnswer::decode(unknown).is_none());
+        assert!(FileAnswer::decode(br#"{"bytes":null,"bytes":0}"#).is_none());
         let range = br#"{"verb":"GET","target":"/api/v1/file-transfer/a/1","bytes":0,"headers":{"range":"bytes=1-9"}}"#;
         assert_eq!(
             RouteRequest::decode_file(range)

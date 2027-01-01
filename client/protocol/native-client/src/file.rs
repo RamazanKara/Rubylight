@@ -21,7 +21,7 @@ use std::{
 };
 use tokio::{
     runtime::Handle,
-    sync::{Mutex, OwnedSemaphorePermit, Semaphore, oneshot},
+    sync::{Mutex, Semaphore, mpsc as buffers, oneshot},
     time::timeout,
 };
 
@@ -39,6 +39,7 @@ struct Pool {
 struct Files {
     pool: Arc<Pool>,
     owner: Handle,
+    slots: Arc<Semaphore>,
 }
 
 pub(super) fn register(
@@ -47,7 +48,7 @@ pub(super) fn register(
     endpoint: &Endpoint,
     parent: &Connection,
     run: [u8; 16],
-) -> impl Drop + use<> {
+) -> (impl Drop + use<>, Arc<Semaphore>) {
     let name = transport::tls_server_name(&peer.host, parent.remote_address())
         .to_str()
         .into_owned();
@@ -58,14 +59,17 @@ pub(super) fn register(
         run,
         child: Mutex::default(),
     });
-    file::register(
+    let slots = Arc::new(Semaphore::new(rubylight_native::file::FILES));
+    let entry = file::register(
         peer,
         play,
         Arc::new(Files {
             pool,
             owner: Handle::current(),
+            slots: slots.clone(),
         }),
-    )
+    );
+    (entry, slots)
 }
 
 impl Pool {
@@ -95,9 +99,9 @@ impl Pool {
 }
 
 enum Event {
-    Read(usize, oneshot::Sender<Vec<u8>>),
+    Read(usize, Vec<u8>, oneshot::Sender<Vec<u8>>),
     Head(u16, FileAnswer),
-    Data(Vec<u8>, OwnedSemaphorePermit),
+    Data(usize, Vec<u8>),
     End(io::Result<()>),
 }
 
@@ -105,11 +109,13 @@ async fn exchange(
     pool: Arc<Pool>,
     route: RouteRequest,
     tx: &mpsc::Sender<Event>,
+    mut spare: buffers::Receiver<Vec<u8>>,
 ) -> io::Result<()> {
     let conn = timeout(super::CONNECT, pool.get()).await??;
     let mut stream = conn.file(&route).await?;
     let send = |event| tx.send(event).map_err(|_| io::ErrorKind::Interrupted);
     let mut sent = 0;
+    let mut upload = Vec::new();
     let declared = loop {
         match stream.response().await? {
             Reply::Credit(h) => {
@@ -120,9 +126,9 @@ async fn exchange(
                 while left > 0 {
                     let want = left.min(CHUNK as u64) as usize;
                     let (reply, data) = oneshot::channel();
-                    send(Event::Read(want, reply))?;
-                    let bytes = data.await.map_err(|_| io::ErrorKind::Interrupted)?;
-                    stream.write(&bytes).await?;
+                    send(Event::Read(want, upload, reply))?;
+                    upload = data.await.map_err(|_| io::ErrorKind::Interrupted)?;
+                    stream.write(&upload[..want]).await?;
                     left -= want as u64;
                     sent += want as u64;
                 }
@@ -141,22 +147,26 @@ async fn exchange(
         }
     };
     // Two 64 KiB buffers, including the one being written by the app.
-    let room = Arc::new(Semaphore::new(2));
+    drop(upload);
+    let mut available = 2;
     let mut received = 0u64;
     loop {
-        let permit = room.clone().acquire_owned().await.unwrap();
-        let mut bytes = vec![0; CHUNK];
+        let mut bytes = if available > 0 {
+            available -= 1;
+            vec![0; CHUNK]
+        } else {
+            spare.recv().await.ok_or(io::ErrorKind::Interrupted)?
+        };
         let Some(n) = stream.read(&mut bytes).await? else {
             break;
         };
-        bytes.truncate(n);
         received = received
             .checked_add(n as u64)
             .ok_or(io::ErrorKind::InvalidData)?;
         if declared.is_some_and(|len| received > len) {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        send(Event::Data(bytes, permit))?;
+        send(Event::Data(n, bytes))?;
     }
     if declared.is_some_and(|len| received != len) {
         return Err(io::ErrorKind::UnexpectedEof.into());
@@ -169,6 +179,12 @@ impl file::Transport for Files {
         if call.cancel.is_cancelled() || call.transfer.is_cancelled() {
             return Err(Error::Cancelled);
         }
+        let _slot = self.slots.try_acquire().map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "Too many transfers are already in progress.",
+            )
+        })?;
         let headers = call
             .headers
             .iter()
@@ -193,11 +209,12 @@ impl file::Transport for Files {
         };
         let pool = self.pool.clone();
         let (tx, rx) = mpsc::channel();
+        let (recycle, spare) = buffers::channel(2);
         let task = self.owner.spawn(async move {
-            let result = exchange(pool, route, &tx).await;
+            let result = exchange(pool, route, &tx, spare).await;
             let _ = tx.send(Event::End(result));
         });
-        let result = copy(&mut call, rx);
+        let result = copy(&mut call, rx, recycle);
         task.abort();
         call.transfer.waiting(None);
         result
@@ -225,7 +242,18 @@ fn response(status: u16, answer: FileAnswer) -> Response {
     }
 }
 
-fn copy(call: &mut Call<'_, '_>, rx: mpsc::Receiver<Event>) -> Result<Response, Error> {
+fn stalled() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        "File transfer stopped after 18 seconds without progress.",
+    )
+}
+
+fn copy(
+    call: &mut Call<'_, '_>,
+    rx: mpsc::Receiver<Event>,
+    recycle: buffers::Sender<Vec<u8>>,
+) -> Result<Response, Error> {
     let mut last = Instant::now();
     let mut waiting = false;
     let mut answer = None;
@@ -244,11 +272,7 @@ fn copy(call: &mut Call<'_, '_>, rx: mpsc::Receiver<Event>) -> Result<Response, 
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if last.elapsed() >= STALL {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "File transfer stopped after 18 seconds without progress.",
-                    )
-                    .into());
+                    return Err(stalled().into());
                 }
                 if !waiting && last.elapsed() >= Duration::from_secs(1) && total != Some(done) {
                     waiting = true;
@@ -264,7 +288,7 @@ fn copy(call: &mut Call<'_, '_>, rx: mpsc::Receiver<Event>) -> Result<Response, 
             waiting = false;
         }
         let count = match event {
-            Event::Read(n, send) => {
+            Event::Read(n, mut data, send) => {
                 let reader = &mut call.upload.as_mut().unwrap().reader;
                 if throttle.is_none() {
                     throttle = Some(Throttle::start(
@@ -272,8 +296,10 @@ fn copy(call: &mut Call<'_, '_>, rx: mpsc::Receiver<Event>) -> Result<Response, 
                         total.unwrap(),
                     ));
                 }
-                let mut data = vec![0; n];
-                reader.read_exact(&mut data)?;
+                if data.len() < n {
+                    data.resize(n, 0);
+                }
+                reader.read_exact(&mut data[..n])?;
                 send.send(data)
                     .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))?;
                 n
@@ -295,22 +321,29 @@ fn copy(call: &mut Call<'_, '_>, rx: mpsc::Receiver<Event>) -> Result<Response, 
                 answer = Some(reply);
                 continue;
             }
-            Event::Data(bytes, _permit) => {
+            Event::Data(n, bytes) => {
                 if streaming {
-                    call.chunk.as_mut().unwrap()(&bytes)?;
-                    bytes.len()
+                    call.chunk.as_mut().unwrap()(&bytes[..n])?;
                 } else {
                     let reply = answer.as_mut().unwrap();
-                    if bytes.len() > call.request.body_limit.saturating_sub(reply.body.len()) {
+                    if n > call.request.body_limit.saturating_sub(reply.body.len()) {
                         return Err(io::Error::from(io::ErrorKind::FileTooLarge).into());
                     }
-                    reply.body.extend_from_slice(&bytes);
+                    reply.body.extend_from_slice(&bytes[..n]);
+                }
+                // A closed channel means FIN has already arrived.
+                let _ = recycle.try_send(bytes);
+                if !streaming {
                     last = Instant::now();
                     continue;
                 }
+                n
             }
             Event::End(result) => {
                 result.map_err(|e| {
+                    if last.elapsed() + Duration::from_millis(100) >= STALL {
+                        return stalled();
+                    }
                     io::Error::new(
                         e.kind(),
                         "The file transfer ended before the PC confirmed completion.",

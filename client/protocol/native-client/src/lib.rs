@@ -210,7 +210,7 @@ async fn run(target: Arc<Peer>, device: Identity, mut closed: oneshot::Receiver<
             target.clone(),
             revisions.clone(),
         ));
-        let _files = file::register(target.clone(), false, &endpoint, &connection, run);
+        let (_files, slots) = file::register(target.clone(), false, &endpoint, &connection, run);
         link.ready(Arc::new(Live {
             push,
             connection: connection.clone(),
@@ -220,7 +220,12 @@ async fn run(target: Arc<Peer>, device: Identity, mut closed: oneshot::Receiver<
         let retry = tokio::select! {
             biased;
             _ = &mut closed => false,
-            _ = tokio::time::sleep_until(until) => false,
+            // The page lifetime must not cut a large transfer off at five
+            // minutes. Hide, quit and revocation still end both immediately.
+            _ = async {
+                tokio::time::sleep_until(until).await;
+                let _idle = slots.acquire_many(rubylight_native::file::FILES as u32).await;
+            } => false,
             error = connection.closed() => retryable(error),
             result = control(&mut urgent) => result.is_err()
                 && connection.close_reason().is_some_and(retryable),

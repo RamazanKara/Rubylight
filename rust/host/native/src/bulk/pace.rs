@@ -36,6 +36,9 @@ impl Pace {
         if self.sender.is_none() {
             let certificate = device.peer.certificate.as_ref().ok_or(close::REVOKED)?;
             if hub.player(certificate).is_none() {
+                if let Some(window) = &self.window {
+                    window.clear();
+                }
                 return Ok(limit);
             }
             let window = self.window.clone().ok_or(close::CANCELLED)?;

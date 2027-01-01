@@ -169,7 +169,8 @@ pub(super) async fn maintain(service: Arc<Service>) {
     let mut previous = service.h.page_revisions();
     let mut safety = Instant::now();
     let mut prune = Instant::now();
-    let mut tick = interval(Duration::from_millis(200));
+    // Coalesce bursts into at most four publications per resource per second.
+    let mut tick = interval(Duration::from_millis(250));
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         tick.tick().await;

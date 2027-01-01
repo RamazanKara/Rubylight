@@ -230,20 +230,37 @@ impl Device {
         }
         let mut bulk = None;
         let request = stream
-            .read_request(|kind, json| {
-                if kind != method::ROUTE {
-                    return Ok(0);
-                }
-                let (limit, large) = route::request_limit(json)?;
-                if large {
-                    let key =
-                        crate::operations::device_key(self).map_err(|_| close::NOT_ALLOWED)?;
-                    bulk = Some(Arc::new(
-                        self.service.limits.large(key).ok_or(close::LIMIT)?,
-                    ));
-                }
-                Ok(limit)
-            })
+            .read_request_if(
+                |kind| {
+                    matches!(
+                        kind,
+                        method::ROUTE
+                            | method::OPERATION
+                            | method::IDENTIFY
+                            | method::SUBSCRIBE
+                            | method::UNSUBSCRIBE
+                            | method::LAUNCH
+                            | method::RESUME
+                            | method::END
+                            | method::PLAN
+                            | method::TEST
+                    )
+                },
+                |kind, json| {
+                    if kind != method::ROUTE {
+                        return Ok(0);
+                    }
+                    let (limit, large) = route::request_limit(json)?;
+                    if large {
+                        let key =
+                            crate::operations::device_key(self).map_err(|_| close::NOT_ALLOWED)?;
+                        bulk = Some(Arc::new(
+                            self.service.limits.large(key).ok_or(close::LIMIT)?,
+                        ));
+                    }
+                    Ok(limit)
+                },
+            )
             .await?;
         let method = request.method;
         if matches!(method, method::SUBSCRIBE | method::UNSUBSCRIBE) {
@@ -269,11 +286,12 @@ impl Device {
                     second_screen: bool,
                 }
                 let Ok(query) = serde_json::from_slice::<Query>(&request.json) else {
-                    return Ok(timeout(
+                    timeout(
                         Duration::from_secs(3),
                         stream.answer(method, &json_answer(400, json!({}))),
                     )
-                    .await??);
+                    .await??;
+                    return Ok(());
                 };
                 query.second_screen
             }

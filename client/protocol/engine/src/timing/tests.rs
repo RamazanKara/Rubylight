@@ -29,12 +29,20 @@ fn timing_report_rotates_reorders_and_rebases_a_wrapped_pair() {
                 wire,
                 first_packet: at,
                 handoff: at + 10,
-                clock: Some((920_000, 41)),
                 ..Default::default()
             },
             at as i64,
         );
     }
+    rows.exchange(
+        rubylight_protocol::control::ClockSyncReply {
+            client_us: 122_999_958,
+            host_receive_us: 122_079_979,
+            host_send_us: 122_079_979,
+            ..Default::default()
+        },
+        123_000_000,
+    );
     let origin = Origin {
         segment: 0,
         wire: u32::MAX,
@@ -49,6 +57,7 @@ fn timing_report_rotates_reorders_and_rebases_a_wrapped_pair() {
     assert_eq!(data.pictures[0].handoff_us, Some(122000010));
     assert_eq!(data.pictures[0].render_us, None);
     assert_eq!(data.clocks[0].uncertainty_us, 21);
+    assert_eq!(data.clocks[0].age_us, 21);
     assert_eq!(data.clocks[0].offset_us, 0);
     let parts = Request {
         version: 1,
@@ -217,4 +226,60 @@ fn timing_report_device_zip_contains_only_relative_numbers() {
             );
         }
     }
+}
+
+#[test]
+fn timing_report_clock_uses_best_exchange_only_within_its_segment() {
+    let mut w = Window::new(0);
+    for (at, rtt, offset) in [
+        (1_000_000, 20, 90),
+        (1_250_000, 3000, 110),
+        (1_500_000, 50, 145),
+    ] {
+        let host = at - rtt / 2 - offset;
+        assert!(!w.exchange(
+            rubylight_protocol::control::ClockSyncReply {
+                client_us: at - rtt,
+                host_receive_us: host,
+                host_send_us: host,
+                ..Default::default()
+            },
+            at
+        ));
+    }
+    assert!(w.exchange(
+        rubylight_protocol::control::ClockSyncReply {
+            client_us: 2_999_900,
+            host_receive_us: 80,
+            host_send_us: 80,
+            ..Default::default()
+        },
+        3_000_000
+    ));
+    let origin = Origin {
+        segment: 0,
+        wire: 0,
+        at_us: 0,
+        base_us: 0,
+        epoch: 0,
+        path: 0,
+    };
+    let data = w.finish(
+        &[
+            origin,
+            Origin {
+                segment: 1,
+                at_us: 1_500_000,
+                ..origin
+            },
+        ],
+        None,
+        3_000_000,
+    );
+    assert_eq!(data.clocks[1].offset_us, 90);
+    assert_eq!(data.clocks[1].age_us, 250_010);
+    assert_eq!(data.clocks[1].rtt_us, 20);
+    assert_eq!(data.clocks[2].offset_us, 145);
+    assert_eq!(data.clocks[2].rtt_us, 50);
+    assert_eq!(data.clocks[3].rtt_us, 100);
 }

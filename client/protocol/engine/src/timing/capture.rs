@@ -2,6 +2,7 @@
 //! worker rotates completed samples independently of long control waits.
 use concurrent_queue::ConcurrentQueue;
 use rubylight_native_api::timing_report::*;
+use rubylight_protocol::{control::ClockSyncReply, present_clock::ClockOffset};
 use std::collections::VecDeque;
 use std::sync::{
     Arc, OnceLock,
@@ -26,12 +27,13 @@ pub struct Sample {
     pub missing: Option<u16>,
     pub drop_reason: u8,
     pub repeated: bool,
-    pub clock: Option<(i64, i64)>,
 }
 
 #[derive(Default)]
 pub struct Tap {
     active: AtomicU64,
+    reset: AtomicU64,
+    exchanges: OnceLock<ConcurrentQueue<(u64, ClockSyncReply, u64)>>,
     lost: AtomicU32,
     pictures: OnceLock<ConcurrentQueue<(u64, Sample)>>,
     seconds: OnceLock<ConcurrentQueue<(u64, Second)>>,
@@ -40,6 +42,8 @@ impl Tap {
     pub(super) fn arm(&self, id: u64) {
         let q = self.pictures.get_or_init(|| ConcurrentQueue::bounded(2048));
         let s = self.seconds.get_or_init(|| ConcurrentQueue::bounded(8));
+        let c = self.exchanges.get_or_init(|| ConcurrentQueue::bounded(32));
+        while c.pop().is_ok() {}
         while q.pop().is_ok() {}
         while s.pop().is_ok() {}
         self.lost.store(0, Relaxed);
@@ -88,31 +92,29 @@ impl Tap {
         received: u64,
         client_origin: u64,
     ) {
-        if !self.enabled() {
+        let id = self.generation();
+        if id == 0 {
             return;
         }
-        let Some(client_us) = client.checked_sub(client_origin) else {
+        let (Some(client_us), Some(at)) = (
+            client.checked_sub(client_origin),
+            received.checked_sub(client_origin),
+        ) else {
             return;
         };
-        let Some(at) = received.checked_sub(client_origin) else {
-            return;
-        };
-        let mut estimate = rubylight_protocol::present_clock::ClockOffset::default();
-        let reply = rubylight_protocol::control::ClockSyncReply {
+        let reply = ClockSyncReply {
             sequence: 0,
             client_us,
             host_receive_us: host_in,
             host_send_us: host_out,
         };
-        if let Some(rtt) = estimate.add(&reply, at)
-            && let Some(offset) = estimate.offset_at(at as i64)
-        {
-            self.picture(|| Sample {
-                first_packet: at,
-                clock: Some((offset, rtt)),
-                ..Default::default()
-            });
+        if self.exchanges.get().unwrap().push((id, reply, at)).is_err() {
+            self.lost.fetch_add(1, Relaxed);
         }
+    }
+    pub(super) fn take_reset(&self) -> bool {
+        let id = self.reset.swap(0, Relaxed);
+        id != 0 && id == self.generation()
     }
     /// Invoked by an existing statistics sample, never by a new hardware poll.
     pub fn second(&self, build: impl FnOnce() -> Second) {
@@ -161,6 +163,11 @@ impl Collector {
                             rows.summary(r, now);
                         }
                     }
+                    while let Ok((token, reply, at)) = copy.exchanges.get().unwrap().pop() {
+                        if token == id && rows.exchange(reply, at) {
+                            copy.reset.store(id, Relaxed);
+                        }
+                    }
                     rows.expire(now);
                     if !active {
                         rows.lost = rows.lost.saturating_add(copy.lost());
@@ -198,7 +205,8 @@ pub(super) struct Window {
     base: i64,
     rows: VecDeque<(i64, Sample)>,
     seconds: VecDeque<Second>,
-    clocks: VecDeque<Clock>,
+    clocks: VecDeque<(i64, ClockSyncReply)>,
+    last_offset: Option<i64>,
     lost: u32,
 }
 impl Window {
@@ -208,12 +216,13 @@ impl Window {
             rows: VecDeque::new(),
             seconds: VecDeque::new(),
             clocks: VecDeque::new(),
+            last_offset: None,
             lost: 0,
         }
     }
     fn expire(&mut self, now: i64) {
         let first = now - WINDOW_US;
-        while self.clocks.front().is_some_and(|r| r.at_us < first) {
+        while self.clocks.front().is_some_and(|r| r.0 < first) {
             self.clocks.pop_front();
         }
         while self.rows.front().is_some_and(|(t, _)| *t < first) {
@@ -227,29 +236,35 @@ impl Window {
             self.seconds.pop_front();
         }
     }
+    /// Keep raw exchanges private. The final host segment list determines
+    /// where the shortest-RTT estimator must restart, including route changes.
+    pub(super) fn exchange(&mut self, reply: ClockSyncReply, at: u64) -> bool {
+        let mut sample = ClockOffset::default();
+        if sample.add(&reply, at).is_none() {
+            return false;
+        }
+        let at = at as i64;
+        let Some(offset) = sample.offset_at(at) else {
+            return false;
+        };
+        let reset = self
+            .last_offset
+            .replace(offset)
+            .is_some_and(|old| old.abs_diff(offset) > 1_000_000);
+        if self
+            .clocks
+            .back()
+            .is_none_or(|(t, _)| at > *t && (at / 250_000 > *t / 250_000 || reset))
+        {
+            if self.clocks.len() == MAX_CLOCKS {
+                self.clocks.pop_front();
+            }
+            self.clocks.push_back((at, reply));
+        }
+        reset
+    }
     pub fn add(&mut self, r: Sample, now: i64) {
         self.expire(now);
-        if let Some((offset_us, rtt_us)) = r.clock {
-            let at_us = r.first_packet as i64;
-            if self
-                .clocks
-                .back()
-                .is_none_or(|c| at_us - c.at_us >= 250_000)
-            {
-                if self.clocks.len() == MAX_CLOCKS {
-                    self.clocks.pop_front();
-                }
-                self.clocks.push_back(Clock {
-                    at_us,
-                    offset_us,
-                    rtt_us,
-                    ..Default::default()
-                });
-            }
-            if r.handoff == 0 && r.render == 0 {
-                return;
-            }
-        }
         // A later compositor callback upgrades the already recorded handoff.
         // Match only the recent presentation queue, never a new track.
         if r.render != 0 && r.first_packet == 0 {
@@ -366,11 +381,33 @@ impl Window {
             data.pictures.push(r);
         }
         if !standalone {
-            for mut clock in self.clocks {
-                let Some(o) = segment(clock.at_us - self.base) else {
+            let mut estimate = ClockOffset::default();
+            let mut previous = None;
+            for (at_us, reply) in self.clocks {
+                let Some(o) = segment(at_us - self.base) else {
                     continue;
                 };
-                clock.segment = o.segment;
+                if previous.replace(o.segment) != Some(o.segment) {
+                    estimate.clear();
+                }
+                if estimate.add(&reply, at_us as u64).is_none() {
+                    continue;
+                }
+                let (Some(offset_us), Some(rtt_us), Some(age_us)) = (
+                    estimate.offset_at(at_us),
+                    estimate.rtt_us(),
+                    estimate.sample_age_us(at_us),
+                ) else {
+                    continue;
+                };
+                let mut clock = Clock {
+                    segment: o.segment,
+                    at_us,
+                    offset_us,
+                    rtt_us,
+                    age_us,
+                    uncertainty_us: 0,
+                };
                 if clock.rebase(o.base_us, self.base).is_some() {
                     data.clocks.push(clock);
                 }

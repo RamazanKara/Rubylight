@@ -301,6 +301,22 @@ fn run<P>(
                 }
                 host.timing_report(&caps, &request(&status, Action::Stop))
             }
+            Err(mpsc::TryRecvError::Empty)
+                if status.phase == Phase::Recording
+                    && let Some(origin) = status.origins.last()
+                    && tap.take_reset() =>
+            {
+                shared.lock().unwrap().waiting.take();
+                host.timing_report(
+                    &caps,
+                    &request(
+                        &status,
+                        Action::Reset {
+                            segment: origin.segment,
+                        },
+                    ),
+                )
+            }
             Err(mpsc::TryRecvError::Empty) if let Some(chunk) = transfer.pending(&status) => {
                 shared.lock().unwrap().waiting.take();
                 let answer = host.timing_report(&caps, &request(&status, Action::Append(chunk)));

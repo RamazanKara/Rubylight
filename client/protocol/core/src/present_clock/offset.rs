@@ -85,6 +85,12 @@ impl ClockOffset {
         Self::best(self.live().iter().copied()).map(|s| s.rtt_us)
     }
 
+    /// Distance from the midpoint of the same exchange used by offset_at.
+    pub fn sample_age_us(&self, local_us: i64) -> Option<i64> {
+        let best = Self::best(self.live().iter().copied())?;
+        Some(local_us.saturating_sub(best.local_us).max(0))
+    }
+
     /// The offset at client time `local_us`: the exchange with the shortest round trip
     /// (whose error is at most half of it), carried forward by the drift between the best
     /// exchanges of the older and the newer half of the samples.

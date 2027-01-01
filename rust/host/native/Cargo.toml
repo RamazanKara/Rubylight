@@ -26,6 +26,7 @@ rand = "0.8"
 sha2 = "0.10"
 
 [dev-dependencies]
+nightjar-engine = { path = "../../../client/protocol/engine" }
 nightjar-native = { path = "../../../client/protocol/native-client" }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 butterpollo-stream = { path = "../stream", features = ["test-support"] }

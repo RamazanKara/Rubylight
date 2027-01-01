@@ -96,7 +96,7 @@ fn everything_offered_gives_the_exact_fields_and_lines() {
             ("ControllerIdentityVersion", "1"),
             ("QuickSuspendVersion", "1"),
             ("StreamDvrVersion", "1"),
-            ("LaunchCurtainVersion", "1"),
+            ("LaunchCurtainVersion", "2"),
             ("NvidiaEnhancements", "3"),
             ("HdrDynamicControl", "1"),
             ("AwayWakeRelayVersion", "1"),
@@ -182,7 +182,7 @@ fn launch_curtain_is_a_serverinfo_element_and_a_describe_id_per_launch() {
     };
     assert_eq!(
         host.serverinfo_fields(),
-        [("LaunchCurtainVersion", "1".to_string())]
+        [("LaunchCurtainVersion", "2".to_string())]
     );
     assert_eq!(host.describe_lines(), "");
     let stream = Offered {

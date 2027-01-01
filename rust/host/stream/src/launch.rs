@@ -1165,7 +1165,7 @@ pub fn launch_back_half(
         crate::quick_suspend::switch::superseded(h, &launch);
     }
     if !launch.is_guest_room() {
-        crate::launch_curtain::begin_for(h, &launch, resume);
+        crate::launch_curtain::begin_for(h, &launch, resume, app.as_ref());
     }
     if let Some(vsync) = vsync {
         vsync.keep();

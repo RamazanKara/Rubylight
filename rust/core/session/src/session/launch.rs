@@ -156,6 +156,8 @@ pub struct LaunchExtensions {
     pub input_repeat: bool,
     pub clipboard_sync: bool,
     pub launch_curtain: bool,
+    /// The client also draws how far Steam is with an update.
+    pub launch_curtain_progress: bool,
     pub access_notice: bool,
     pub guests_changed: bool,
     pub session_switch: bool,

@@ -125,7 +125,7 @@ async fn run(target: Arc<Peer>, device: Identity, mut closed: oneshot::Receiver<
                 _ => return,
             }
         };
-        let push = Arc::new(push::Push::default());
+        let push = Arc::new(push::Push::new(target.second));
         // Carry only the revision numbers across a reconnect to the same PC run.
         // Even an equal revision needs a fresh body under the current permissions.
         let revisions = previous

@@ -273,7 +273,7 @@ async fn page_without_a_hello_falls_back_to_pinned_https_before_dispatch() {
 }
 
 use rubylight_native::{
-    push::{Refused, Subscribe, Subscribed},
+    push::{Refused, Subscribed, Subscription},
     wire::record::{
         FETCH, State,
         resource::{AUDIO, DISPLAYS, GUESTS, HOST, SESSION},
@@ -300,7 +300,7 @@ async fn subscribe(conn: &Connection, accepted: &[u16]) {
 
 async fn answer_subscription((s, ask): (Stream, Request), accepted: &[u16]) {
     assert_eq!(ask.method, method::SUBSCRIBE);
-    let list: Subscribe = serde_json::from_slice(&ask.json).unwrap();
+    let list: Subscription = serde_json::from_slice(&ask.json).unwrap();
     assert_eq!(list.resources, [SESSION, GUESTS, DISPLAYS, AUDIO, HOST]);
     let reply = Subscribed {
         accepted: accepted.to_vec(),
@@ -701,6 +701,59 @@ async fn page_keeps_conditional_reads_and_writes_on_the_same_native_connection()
         assert_eq!(route.headers, [("if-match", "\"6\"".into())]);
         answer_route(s, 200, br#"{"deleted":true,"snapshot_revision":7}"#).await;
         worker.await.unwrap();
+        GLOBAL.hide();
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn second_screen_state_needs_the_right_role_and_a_live_publisher() {
+    use nightjar_engine::http::page::Transport;
+    let _guard = installed().await;
+    timeout(Duration::from_secs(12), async {
+        let (server, pc) = pair();
+        let pc = pc.with_second_screen();
+        let peer = pc.page_peer().unwrap();
+        GLOBAL.show(&pc);
+        let (conn, _urgent) = hello(&server).await;
+        let sub = request(&conn).await;
+        assert!(
+            serde_json::from_slice::<Subscription>(&sub.1.json)
+                .unwrap()
+                .second_screen
+        );
+        answer_subscription(sub, &[HOST, SESSION]).await;
+        let mut state = conn.open(stream::STATE).await.unwrap();
+        push(&mut state, changed(SESSION, 1, SESSION_BODY)).await;
+        push(&mut state, changed(HOST, 1, b"")).await;
+        let (s, fetch) = request(&conn).await;
+        assert!(
+            RouteRequest::decode(&fetch.json)
+                .unwrap()
+                .target
+                .ends_with("&rlSecondScreen=1")
+        );
+        answer_route(s, 200, HOST_BODY).await;
+        until(|| GLOBAL.status(&peer).is_some()).await;
+        {
+            let page = GLOBAL.0.lock().unwrap();
+            let page = page.as_ref().unwrap();
+            let live = page.link.current().unwrap();
+            let second = peer.get_target("api/native/v1/session");
+            let primary = second.strip_suffix("&rlSecondScreen=1").unwrap();
+            assert!(live.push.get(primary, 1 << 20).is_none());
+            assert!(live.push.get(&second, 1 << 20).is_some());
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        push(&mut state, State::Heartbeat).await;
+        tokio::time::sleep(Duration::from_millis(3300)).await;
+        assert!(GLOBAL.status(&peer).is_some());
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(GLOBAL.status(&peer).is_none());
+        assert_eq!(GLOBAL.connected(), Some(false));
+        // No change can keep a stale state stream alive through a QUIC ACK.
+        assert!(conn.close_reason().is_none());
         GLOBAL.hide();
     })
     .await

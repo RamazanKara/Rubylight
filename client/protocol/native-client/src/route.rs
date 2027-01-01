@@ -46,6 +46,13 @@ pub(super) struct Link {
 }
 
 impl Link {
+    pub(super) fn current(&self) -> Option<Arc<Live>> {
+        match &*self.phase.lock().unwrap() {
+            Phase::Ready(live) if !live.push.stale() => Some(live.clone()),
+            _ => None,
+        }
+    }
+
     pub fn ready(&self, live: Arc<Live>) {
         let mut phase = self.phase.lock().unwrap();
         if matches!(*phase, Phase::Connecting) {
@@ -145,8 +152,7 @@ impl Pages {
     /// None for no page. A pending handshake and an expired page both use HTTPS.
     pub fn connected(&self) -> Option<bool> {
         let pages = self.0.lock().unwrap();
-        let phase = pages.as_ref()?.link.phase.lock().unwrap();
-        Some(matches!(*phase, Phase::Ready(_)))
+        Some(pages.as_ref()?.link.current().is_some())
     }
 }
 
@@ -157,11 +163,7 @@ impl Transport for Pages {
     ) -> Option<nightjar_engine::http::ServerInfo> {
         let pages = self.0.lock().unwrap();
         let page = pages.as_ref().filter(|p| *p.target == *peer)?;
-        let phase = page.link.phase.lock().unwrap();
-        let Phase::Ready(live) = &*phase else {
-            return None;
-        };
-        live.push.status(peer.base)
+        page.link.current()?.push.status(peer.base)
     }
 
     fn send(&self, call: Call<'_>) -> Option<Result<Response, Error>> {
@@ -192,10 +194,7 @@ impl Transport for Pages {
         let deadline = Instant::now() + budget;
         // Opening the page starts the handshake in the background. Until it
         // finishes, even a black-holed UDP port must add no wait to HTTPS.
-        let live = match &*link.phase.lock().unwrap() {
-            Phase::Ready(live) => live.clone(),
-            _ => return None,
-        };
+        let live = link.current()?;
         if call.cancel.is_cancelled() {
             return Some(Err(Error::Cancelled));
         }

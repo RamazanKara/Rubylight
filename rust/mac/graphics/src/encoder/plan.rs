@@ -113,6 +113,7 @@ impl Plan {
     pub fn sharpen_start(&self, kbps: u32, cap: u64) -> bool {
         let pixels = f64::from(self.width) * f64::from(self.height);
         self.control == Control::Streaming
+            && self.codec == Codec::Hevc
             && self.ten_bit
             && !self.yuv444
             && f64::from(kbps) * 1000. >= pixels * self.fps() * 0.05
@@ -265,6 +266,9 @@ mod tests {
         plan.yuv444 = true;
         assert!(!plan.sharpen_start(20_949, 611_022));
         plan.yuv444 = false;
+        plan.codec = Codec::Av1;
+        assert!(!plan.sharpen_start(20_949, 611_022));
+        plan.codec = Codec::Hevc;
         plan.ten_bit = false;
         assert!(!plan.sharpen_start(20_949, 611_022));
     }

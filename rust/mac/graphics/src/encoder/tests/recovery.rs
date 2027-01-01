@@ -401,3 +401,37 @@ fn hevc_repairs_a_gap_from_a_picture_the_decoder_received() {
         );
     }
 }
+
+#[test]
+fn an_opening_qp_error_retries_at_the_same_rate_unless_the_session_ended() {
+    let _alone = alone();
+    let config = Negotiated {
+        sdr_10bit: true,
+        bitrate_kbps: 64_200,
+        ..stream(1, 3200, 2080)
+    };
+    let plan = Plan::new(&config, &Config::default()).unwrap();
+    if session::Session::open(&refused(plan), false).is_err() {
+        return;
+    }
+    for gone in [false, true] {
+        let mut session = session::Session::open(&plan, true).unwrap();
+        session.untried -= 1;
+        let mut calls = 0;
+        let result = session.opening_picture(&plan, Some(611_022), 20_949, |session, _| {
+            assert_eq!(session.untried, 1);
+            calls += 1;
+            if calls == 1 {
+                failure::check(if gone { -12903 } else { -12902 }, "opening picture")?;
+            }
+            Ok(None)
+        });
+        if gone {
+            assert!(result.err().unwrap().is::<failure::Gone>());
+            assert_eq!(calls, 1);
+        } else {
+            assert!(result.is_ok());
+            assert_eq!(calls, 2);
+        }
+    }
+}

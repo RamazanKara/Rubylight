@@ -342,7 +342,7 @@ impl Session {
         plan: &Plan,
         cap: Option<u64>,
         kbps: u32,
-        encode: impl Fn(&mut Session, u32) -> Answer,
+        mut encode: impl FnMut(&mut Session, u32) -> Answer,
     ) -> Answer {
         let Some(cap) = cap.filter(|&cap| self.untried == 1 && plan.sharpen_start(kbps, cap))
         else {
@@ -353,14 +353,20 @@ impl Session {
         if self.set(key, &CFNumber::new_i32(35)).is_err() {
             return encode(self, kbps);
         }
-        let answer = encode(self, kbps)?;
-        if let Some(picture) = &answer
-            && picture.bytes.len() as u64 <= cap
-            && self.set(key, &CFNumber::new_i32(51)).is_ok()
-        {
-            return Ok(answer);
+        match encode(self, kbps) {
+            Ok(Some(picture)) => {
+                if picture.bytes.len() as u64 <= cap
+                    && self.set(key, &CFNumber::new_i32(51)).is_ok()
+                {
+                    return Ok(Some(picture));
+                }
+                butterpollo_media_policy::frame_pool::give(picture.bytes);
+            }
+            Err(error) if error.is::<super::failure::Gone>() => return Err(error),
+            Err(error) => tracing::debug!(%error, "retrying without the opening QP limit"),
+            Ok(None) => {}
         }
-        // The extra constraint can itself cause a drop. Retry without it
+        // A drop or refusal may be the QP limit alone. Retry without it
         // before deciding that this Mac cannot take the high rate.
         *self = Self::open(plan, true)?;
         self.untried -= 1;

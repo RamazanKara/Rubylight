@@ -138,7 +138,8 @@ impl Order {
     }
 }
 
-const CLASSES: [Class; 6] = [
+const CLASSES: [Class; 7] = [
+    Class::Feedback,
     Class::Sound,
     Class::Metadata,
     Class::Haptics,
@@ -436,17 +437,26 @@ impl Output {
         .map_err(|_| io::Error::from(io::ErrorKind::NotConnected))?;
         let destination = batch.destination();
         let wire = (stride + network_pacing::overhead(destination.is_ipv6())) as u32;
-        for packet in bytes.chunks_exact_mut(stride) {
-            let class = if class == Class::Picture && packet[dg::HEADER_BYTES] == kind::PARITY {
-                Class::Parity
-            } else {
-                class
-            };
+        let result = if matches!(class, Class::Picture | Class::Parity) {
+            let packets = bytes.chunks_exact_mut(stride).map(|packet| {
+                let kind = if packet[dg::HEADER_BYTES] == kind::PARITY {
+                    Class::Parity
+                } else {
+                    class
+                };
+                batch.seal(packet).map(|sequence| (kind, sequence))
+            });
             order
                 .budget
-                .media(now, track, picture, class, wire, || batch.seal(packet))
-                .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
-        }
+                .picture_batch(now, track, picture, wire, packets)
+        } else {
+            debug_assert_eq!(count, 1);
+            order
+                .budget
+                .media(now, track, picture, class, wire, || batch.seal(bytes))
+                .map(|_| ())
+        };
+        result.map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
         self.socket
             .send(destination, bytes, stride, &mut order.refused)?;
         #[cfg(test)]
@@ -558,20 +568,24 @@ mod tests {
 
     #[test]
     fn native_stream_recheck_resend_bypasses_sound_winner_repro() {
-        let out = output();
-        out.order.lock().unwrap().winner = Some(Class::Sound);
-        let (done, rx) = mpsc::channel();
-        let worker = out.clone();
-        let resend = thread::spawn(move || {
-            worker.turn(Class::Resend, |_, _| done.send(()).unwrap());
-        });
-        assert!(matches!(
-            rx.recv_timeout(Duration::from_millis(100)),
-            Err(mpsc::RecvTimeoutError::Timeout)
-        ));
-        out.turn(Class::Sound, |_, _| assert!(rx.try_recv().is_err()));
-        rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        resend.join().unwrap();
+        // A higher-priority report arriving after a grant also waits for
+        // its winner. New grants rank feedback above sound and resends below.
+        for class in [Class::Resend, Class::Feedback] {
+            let out = output();
+            out.order.lock().unwrap().winner = Some(Class::Sound);
+            let (done, rx) = mpsc::channel();
+            let worker = out.clone();
+            let sender = thread::spawn(move || {
+                worker.turn(class, |_, _| done.send(()).unwrap());
+            });
+            assert!(matches!(
+                rx.recv_timeout(Duration::from_millis(100)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ));
+            out.turn(Class::Sound, |_, _| assert!(rx.try_recv().is_err()));
+            rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            sender.join().unwrap();
+        }
     }
 
     #[test]

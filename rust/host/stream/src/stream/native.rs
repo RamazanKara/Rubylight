@@ -35,7 +35,7 @@ pub trait Sink: Send + Sync {
     fn video(
         &self,
         session: &Session,
-        frame: &Encoded,
+        frame: Encoded,
         latency: Duration,
         claims: &mut Claims,
     ) -> Result<()>;
@@ -129,7 +129,7 @@ impl WebRtcVideoSink for Video {
         claims: &mut Claims,
     ) -> Result<()> {
         for frame in frames {
-            self.0.video(session, &frame, latency, claims)?;
+            self.0.video(session, frame, latency, claims)?;
         }
         Ok(())
     }

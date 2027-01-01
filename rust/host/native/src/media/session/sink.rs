@@ -23,6 +23,7 @@ use std::{
 #[derive(Default)]
 pub(super) struct Video {
     pub(super) packets: Pictures,
+    pub(super) recent: Option<Encoded>,
     previous_us: u32,
     model: u16,
     beside: Small,
@@ -251,7 +252,7 @@ impl Sink for Active {
     fn video(
         &self,
         s: &Session,
-        frame: &Encoded,
+        frame: Encoded,
         latency: Duration,
         claims: &mut Claims,
     ) -> Result<()> {
@@ -407,6 +408,9 @@ impl Sink for Active {
             },
             || !s.stopping() && link.live() && self.state.lock().unwrap().sending(&link, track),
         );
+        // Ownership moves from the encoder pool for at most one picture.
+        // A retry can read it without keeping a second plaintext slab.
+        video.recent = result.as_ref().is_ok_and(|sent| *sent).then_some(frame);
         let mut state = self.state.lock().unwrap();
         if state.sending(&link, track)
             && !s.stopping()

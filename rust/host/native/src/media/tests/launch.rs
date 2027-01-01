@@ -586,18 +586,18 @@ async fn native_stream_silence_uses_one_ping_timeout_without_waiting_for_quic_cl
     // Stop driving the client runtime after startup. No END, close, ACK or
     // feedback can get through, and the listener's runtime keeps running.
     let device = f.clone();
-    let (runtime, peer) = tokio::task::spawn_blocking(move || {
+    let (runtime, peer, attachment) = tokio::task::spawn_blocking(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
         let peer = runtime.block_on(async {
             let mut peer = Peer::new(&device, address).await;
-            peer.change(method::LAUNCH, 1, launch(app.id())).await;
+            let answer = peer.change(method::LAUNCH, 1, launch(app.id())).await;
             peer.ready(1, true, false).await;
-            peer
+            (peer, answer.attachment)
         });
-        (runtime, peer)
+        (runtime, peer.0, peer.1)
     })
     .await
     .unwrap();
@@ -625,6 +625,87 @@ async fn native_stream_silence_uses_one_ping_timeout_without_waiting_for_quic_cl
     })
     .await
     .unwrap();
+    let mut next = Peer::new(&f, address).await;
+    let resumed = next.change(method::RESUME, 2, attachment).await;
+    next.ready(2, true, false).await;
+    assert_eq!(
+        next.call(method::END, 3, resumed.attachment).await.status,
+        200
+    );
+    listener.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_stream_returns_during_the_shared_lost_display_hold() {
+    let f = Fixture::new();
+    f.client(u32::MAX);
+    f.host
+        .set_reconnect_fixture(Arc::new(reconnect_harness::Fixture::default()));
+    let (app, listener) = desktop(&f);
+    let address = listener.endpoint.local_addr().unwrap();
+    let mut peer = Peer::new(&f, address).await;
+    let mut answer = peer.change(method::LAUNCH, 1, launch(app.id())).await;
+    peer.ready(1, true, false).await;
+    let game = f
+        .host
+        .current_app
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .generation
+        .clone();
+    for seconds in [15, 30, 65, 71] {
+        let old = answer.attachment;
+        let session = f
+            .host
+            .sessions
+            .lock()
+            .unwrap()
+            .active
+            .values()
+            .next()
+            .unwrap()
+            .clone();
+        peer.conn.close(stream::close::DONE);
+        until("line lost", WAIT, || {
+            listener
+                .service
+                .sessions
+                .age_disconnect(old.session, Duration::from_secs(seconds))
+        })
+        .await;
+        listener.service.sessions.expire(false);
+        until("workers released after ping timeout", WAIT, || {
+            f.host.sessions.lock().unwrap().idle()
+        })
+        .await;
+        assert_eq!(
+            session.failure().as_deref(),
+            Some(rubylight_protocol::control::DEVICE_LOST)
+        );
+        drop(session);
+        peer = Peer::new(&f, address).await;
+        if seconds == 71 {
+            assert_eq!(peer.call(method::RESUME, seconds, old).await.status, 409);
+            break;
+        }
+        answer = peer.change(method::RESUME, seconds, old).await;
+        assert_eq!(answer.attachment.session, old.session);
+        assert_ne!(answer.attachment.id, old.id);
+        peer.ready(answer.tracks.pictures[0].track.epoch, true, false)
+            .await;
+        assert_eq!(
+            f.host
+                .current_app
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .generation,
+            game
+        );
+    }
     listener.shutdown().await;
 }
 
@@ -711,7 +792,7 @@ async fn native_stream_failed_start_gives_back_the_claim_without_ending_unstarte
     };
     let (active, _) = service
         .sessions
-        .begin(service, [1; 32], &link, answer, 256)
+        .begin(service, [1; 32], &link, answer, &Default::default(), None)
         .unwrap();
     let media = service.pipeline.as_ref().unwrap();
     media.register_native("refused", active);

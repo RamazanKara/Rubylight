@@ -136,7 +136,11 @@ right after another still got only the time since, and four in a row without a r
 counted as video. The same page on the same Windows PCs, one run: none changed with the
 square every 21 to 58 ms, 16 of 99 reads every 100 ms (0.6 % of the letters' pixels at
 once), 29 at 9 to 250 ms apart (79 %), 30 in pairs 9 ms apart (63 %), and 31 and 33 as on
-the real desktop (80 and 97 %).
+the real desktop (80 and 97 %). On Linux (KWin, SDR 8-bit), also one run: none every
+100 ms, 16 at 9 to 250 ms apart (45 %), 14 in pairs 9 ms apart (80 %), 2 at 21 to 58 ms
+(88 %), and 6 and 9 as on the real desktop (87 and 97 %). Neither rule fully covers
+changes just under the 60 ms after which a picture is repeated: one late picture can
+still switch the quality once and back.
 
 ## December 30, NVENC keyframes and overlap
 
@@ -356,6 +360,29 @@ in 4:4:4 at 85 Mbps, ten times from still to moving: that picture shrank from
 3.79 to 3.06 MB after a cut and from 2.25 to 1.66 MB in a pan, so it is smaller
 but still far over its share. Encoding a moving picture takes 4.3 ms instead of
 7.9, and a still screen stays at 1.6 Mbps.
+
+The rest is the quantizer: a still picture gets a very fine one, and so does the
+first moving picture after it. HEVC on AMD now has a lowest quantizer of 18, or
+12 in HDR, for the whole stream, finer above about 1.3 bits a coded point, and
+none above 3.6. In software encodes (x265 at a fixed quantizer), still text in
+RGB against the source, and the first picture after a cut and in a pan:
+
+| Stream | Without (10) | With (18, HDR 12) |
+|---|---|---|
+| 1080p60 4:4:4, 85 Mbps | 52.0 dB, 2.28 and 1.50 MB | 45.1 dB, 1.17 and 0.56 MB |
+| 1080p60 4:2:0, 40 Mbps | 51.0 dB, 1.18 and 0.52 MB | 44.1 dB, 0.63 and 0.14 MB |
+| 4K120 4:2:0, 150 Mbps | 51.7 dB, 4.74 and 2.07 MB | 45.0 dB, 2.52 and 0.54 MB |
+| 1080p60 HDR, 40 Mbps | 43.8 dB, 0.63 and 0.15 MB | 41.9 dB, 0.51 and 0.10 MB |
+
+Small text at these values looked like the source, also three times enlarged. At
+18 in HDR (36.3 dB) it loses colour. 10 stands for no limit, as the reporter's
+picture after a cut had that size.
+
+On the reporter's RX 9060 XT (1080p60 4:4:4, 85 Mbps, ten cuts and ten pans, each
+after ten still seconds), the first picture after a cut shrank from 3.06 to
+0.86 MB and in a pan from 1.66 to 0.33 MB, and took 18 and 6 ms to send instead
+of 64 and 35. All 20 were sent late before, and none with the limit. A still
+screen stays at 1.6 Mbps, and its small text looked as sharp.
 
 ## December 22, each game frame once, as it arrives
 

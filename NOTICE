@@ -1,4 +1,9 @@
 2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
+Butterpollo) shared Nightjar's GF(2^8) code in client/protocol/engine/src/{fec.rs,fec/simd.rs},
+from gamestream/src/. The nanors (Joseph Calderon, MIT) and moonlight-common-c (Cameron
+Gutman and contributors, GPL-3.0) credits below still apply.
+
+2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
 Butterpollo) connected Nightjar's paired PC page to an optional native transport in
 client/protocol/engine/src/http/ and client/app/src/main/java/com/limelight/{AppView.java,
 AppViewChrome.java,computers/ComputerManagerService.java}. The Moonlight Android ports by

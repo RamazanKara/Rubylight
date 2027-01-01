@@ -9,6 +9,7 @@ use egui::TextureHandle;
 
 pub(super) mod cover_play;
 mod hero;
+mod screens;
 mod shelves;
 pub mod tip;
 pub mod tip_flow;
@@ -17,6 +18,7 @@ mod yours;
 #[cfg(test)]
 pub(super) use hero::placed;
 pub(super) use hero::{Follow, Known, MainAction, STAGE, game_lines, live_running, unix_now};
+pub(super) use screens::Screens;
 use shelves::Heading;
 pub(super) use shelves::cover_width;
 pub(super) use walk::Walk;
@@ -267,7 +269,10 @@ impl Launcher {
         data: HomeData,
         commands: &mut Vec<Command>,
     ) {
-        let to_top = self.chrome_to_top();
+        let to_top = match self.chrome_to_top() {
+            ToTop::No => self.screens.sent(),
+            to_top => to_top,
+        };
         let mut first = true;
         self.back_to_cover();
         self.docked_stage(ui, view, sources, &data, &mut first, commands);
@@ -288,6 +293,7 @@ impl Launcher {
             self.followed(ui.ctx());
             self.cover_play(ui, view, sources, commands);
         });
+        self.rest_on_screen(ui.ctx());
     }
 
     /// A look's one line for the game to continue, right over a phone's destinations: a thumb reaches it there, and the
@@ -839,6 +845,13 @@ impl Launcher {
         if self.tv && stands.over.is_some() {
             gap = gap.max(shelves::below_the_window(ui));
         }
+        let second =
+            stands.over.is_some() && self.home_layout() == HomeLayout::Grid && self.two_screens(ui);
+        if second {
+            self.split_screens(ui, count);
+            gap = 0.0;
+        }
+        let over = ui.cursor().top();
         let games = || row.game_indices.iter().map(move |&idx| &entries[idx]);
         if self.home_layout() == HomeLayout::Rows {
             let items: Vec<CoverItem<'_>> = games()
@@ -945,7 +958,12 @@ impl Launcher {
                     }
                 });
                 if line == 0 && stands.over.is_some() {
-                    self.lift_line(ui, was.as_deref(), head - stands.gap);
+                    let over = if second {
+                        over - shelves::HEAD_H - frame::page_top(ui.ctx())
+                    } else {
+                        head - stands.gap
+                    };
+                    self.lift_line(ui, was.as_deref(), over, second);
                 } else {
                     self.centre_line(ui, was.as_deref(), (line == 0).then_some(head));
                 }

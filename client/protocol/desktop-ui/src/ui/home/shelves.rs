@@ -361,9 +361,9 @@ impl Launcher {
     }
 
     /// [`Self::centre_line`] for the first line of a grid under a row: its heading goes to the top, and the row, which ends at
-    /// `over`, just out of sight.
-    pub(super) fn lift_line(&self, ui: &Ui, before: Option<&str>, over: f32) {
-        if self.tv && self.focused_key.as_deref() != before {
+    /// `over`, just out of sight. So it is on a TV, and where the grid is a phone's `second` screen.
+    pub(super) fn lift_line(&self, ui: &Ui, before: Option<&str>, over: f32, second: bool) {
+        if (self.tv || second) && self.focused_key.as_deref() != before {
             // As high as the page, so its middle is the page's: egui keeps the page's spacing over what goes to the top.
             let page = Rect::from_min_size(
                 pos2(ui.min_rect().left(), over),

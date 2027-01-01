@@ -16,6 +16,13 @@ Files in client/design/sounds/ and their sources:
   calm_launch.wav   hero_simple-celebration-02.ogg
 
 2027-01-01 — RamazanKara's Rubylight (formerly Butterpollo,
+https://github.com/RamazanKara/Rubylight) retained the connected address for
+Nightjar controller routing in client/protocol/engine/src/http/client_ops.rs
+and client/protocol/policy/src/{gamestream/serverinfo.rs,http/host_status.rs}.
+The HTTP client is based on Moonlight Android (Cameron Gutman and contributors,
+https://github.com/moonlight-stream/moonlight-android, GPL-3.0).
+
+2027-01-01 — RamazanKara's Rubylight (formerly Butterpollo,
 https://github.com/RamazanKara/Rubylight) added startup packet counts to Nightjar's
 client/protocol/gamestream/src/session/video_recv.rs, adapted from moonlight-common-c
 (Cameron Gutman and contributors, https://github.com/moonlight-stream/moonlight-common-c,
@@ -752,6 +759,13 @@ NucleusCoop.exe the host checks by size and SHA-256. Game handlers come from Nuc
 handler hub and are the user's own content.
 
 InputPlumber and SDL
+
+On 2027-01-01 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
+formerly Butterpollo) exposed the controller serial over USB in steam_deck.rs
+and filtered host outputs in Nightjar's desktop-media/src/gamepad.rs and
+steam_controller_2026/backend.rs. The existing controller mappings follow
+Cameron Gutman and contributors' Moonlight Qt (https://github.com/moonlight-stream/moonlight-qt,
+GPL-3.0). The Steam Controller and quick wheel credits below also apply.
 
 The virtual Steam Deck controller (rust/core/input-policy/src/steam_deck.rs) uses the Steam Deck's
 HID report descriptors and the feature-report replies Steam expects as captured by

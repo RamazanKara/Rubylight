@@ -391,18 +391,25 @@ fn begin(
         .into_iter()
         .map(|shown| shown.window)
         .collect();
+    // A one-player fallback with no hooks needs real focus for its pad.
+    // Supporting a keyboard is distinct from actually assigning one: our
+    // profile gives every player a controller.
+    let pc = (start.players > 1 && !start.handler.locks_input).then(|| desktop.foreground());
     let nucleus = launcher.launch(
         folder,
         &start.handler.guid,
         &steam_environment(start.steam_app),
     )?;
     let content = folder.join("content");
-    let keeper = Keeper::new(
+    let mut keeper = Keeper::new(
         start.players,
         std::slice::from_ref(&start.handler.executable),
         &content.to_string_lossy(),
         nucleus.since(),
     );
+    if let Some(previous) = pc {
+        keeper.keep_pc_focus(previous);
+    }
     let shared = Arc::new(Shared {
         session: Mutex::new(session),
         sizes: Mutex::new(vec![start.size; start.players]),

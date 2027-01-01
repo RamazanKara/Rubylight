@@ -279,6 +279,7 @@ test('ready: the players, how to start it, the library switch on by default, and
   assert.match(out, /Show “Portal 2 \(Co-op\)” in the library/);
   assert.match(out, /role="switch"[^>]*checked/);
   assert.ok(out.includes(COOP_LIMITS));
+  assert.match(COOP_LIMITS, /Each device uses its first controller/);
   // Turned off, the app saves coop-entry false; back on, the key goes again.
   const draft = new AppDraft({ name: 'Portal 2', uuid: 'portal' });
   assert.equal(draft.flag('coop-entry'), true);
@@ -571,6 +572,7 @@ test('a console start leaves every seat free, explains both ways to join and can
   const waiting = card(empty);
   assert.match(waiting, /0 of 2 players · 2 free slots/);
   assert.equal(waiting.match(/Free slot/g)?.length, 2);
+  assert.ok(waiting.includes("To play on this PC, open Nightjar here too."));
   assert.match(waiting, /On each device, choose Join in Nightjar or open “Portal 2 \(Co-op\)” in Moonlight\./);
   assert.match(waiting, /Quit game/);
   assert.match(waiting, /Ready. Closes by itself if nobody joins within 2 minutes/);

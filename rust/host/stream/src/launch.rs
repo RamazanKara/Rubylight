@@ -230,6 +230,17 @@ pub fn start_stream<P: DeviceProtocol>(
     let plain = matches!(control, None | Some(Control::Resume | Control::RunningGame))
         && !request.input_only
         && !request.remote_monitor;
+    // A seat beside another person's desktop is not a request to join
+    // their desktop. Bind it before the launch waits for the transition.
+    let returning =
+        if plain && (resume || matches!(control, Some(Control::Resume | Control::RunningGame))) {
+            match resume_seat(&h, &client, active.as_ref(), requested, control) {
+                Ok(seat) => seat,
+                Err(error) => return failed(error),
+            }
+        } else {
+            None
+        };
     let mut gate_attempts = 0u8;
     let (guest, transition) = loop {
         let active_now = remote_game(&h);
@@ -237,10 +248,11 @@ pub fn start_stream<P: DeviceProtocol>(
             || matches!(control, Some(Control::Resume | Control::RunningGame))
             || names_running(active_now.as_ref());
         // These two tiles only disconnect the caller's own peripheral session.
-        let guest = if matches!(
-            control,
-            Some(Control::DisconnectMonitor | Control::DisconnectInput)
-        ) {
+        let guest = if returning.is_some()
+            || matches!(
+                control,
+                Some(Control::DisconnectMonitor | Control::DisconnectInput)
+            ) {
             None
         } else {
             match h.device_guests.gate(
@@ -265,7 +277,11 @@ pub fn start_stream<P: DeviceProtocol>(
         let joins_now = resume
             || matches!(control, Some(Control::Resume | Control::RunningGame))
             || names_running(remote_game(&h).as_ref());
-        if guest.is_none() && plain && joins_now && h.device_guests.requires_guest_gate(&h, &client)
+        if returning.is_none()
+            && guest.is_none()
+            && plain
+            && joins_now
+            && h.device_guests.requires_guest_gate(&h, &client)
         {
             drop(transition);
             gate_attempts += 1;
@@ -344,6 +360,8 @@ pub fn start_stream<P: DeviceProtocol>(
     // A guest streams the running game, also when it named the game in a `/launch`.
     let required_permission = Some(if request.speakers_only {
         butterpollo_session::state::VIEW_STREAMS | butterpollo_session::state::LAUNCH_APPS
+    } else if returning.is_some() {
+        butterpollo_session::state::LAUNCH_APPS
     } else if resume
         || invited_view
         || guest.is_some()
@@ -387,9 +405,17 @@ pub fn start_stream<P: DeviceProtocol>(
         let (role, app, app_id, coop) = timed("app lookup", || {
             resolve_launch_app(&h, &request, &client, requested, control, owner, resume)
         })?;
+        if returning.is_some() {
+            // Access or Join may have changed while waiting for the launch lock.
+            let live = validate_launch_client(&h, &connection, control, resume)?;
+            if returning != held_coop_for(&h, &live, remote_game(&h).as_ref()) {
+                bail!(NOTHING_TO_RESUME);
+            }
+        }
         // A library reload inside resolve_launch_app can change the target
         // after admission. Never turn that change into an unapproved join.
-        if guest.is_none()
+        if returning.is_none()
+            && guest.is_none()
             && plain
             && role == Role::Stream
             && names_game(&h, app_id, remote_game(&h).as_ref())
@@ -438,6 +464,7 @@ pub fn start_stream<P: DeviceProtocol>(
         // Beside another device's game a Moonlight stream never ends what that device streams,
         // whether it joins by `/resume` or by a `/launch` of the Resume or Running Game tile.
         if resume
+            && coop.is_none()
             && launch.plain_stream()
             && !plays_game(&h, &launch.client.uuid)
             && h.sessions
@@ -546,6 +573,67 @@ impl std::fmt::Display for LaunchRefusal {
     }
 }
 impl std::error::Error for LaunchRefusal {}
+/// Bind a named Resume before guest admission, including when a tick
+/// already removed the player's seat. Never prompt a different game.
+fn resume_seat(
+    h: &Shared,
+    client: &Client,
+    game: Option<&remote::Game>,
+    requested: u32,
+    control: Option<Control>,
+) -> Result<Option<(u32, u32)>> {
+    let seat = held_coop_for(h, client, game);
+    let previous = h.nucleus.last_coop(&client.uuid);
+    // Resume and Running Game tiles carry a control id, not an app id.
+    // Like /resume without an id, they still belong to the last player.
+    if requested == 0 || control.is_some() {
+        if seat.is_none()
+            && previous.is_some()
+            && game.is_none_or(|g| !same_device(&g.owner, &client.uuid))
+        {
+            bail!(NOTHING_TO_RESUME);
+        }
+    } else if let Some((_, app_id)) = seat {
+        ensure!(app_id == requested, NOTHING_TO_RESUME);
+    } else if previous == Some(requested)
+        || (!names_game(h, requested, game)
+            && h.apps
+                .read()
+                .unwrap()
+                .iter()
+                .any(|app| crate::nucleus::entry_app(&app.name).id() == requested))
+    {
+        bail!(NOTHING_TO_RESUME);
+    }
+    Ok(seat)
+}
+
+/// The game this device can resume when its usual game is absent. Never
+/// replace its desktop, a guest's return path, or a remote monitor. The
+/// slot and the launcher use the same permission and lifetime checks.
+pub(crate) fn held_coop_for(
+    h: &Shared,
+    client: &Client,
+    game: Option<&remote::Game>,
+) -> Option<(u32, u32)> {
+    let seat = h.nucleus.held_coop(client)?;
+    if remote_owner(h, &client.uuid) != remote::Owner::None
+        || crate::invites::invited(client).is_some()
+        || game.is_some_and(|game| {
+            same_device(&game.owner, &client.uuid)
+                || crate::device_access::comes_back(h, client, &game.generation)
+                || h.confirmations.lock().unwrap().active(
+                    &client.uuid,
+                    remote::Confirmation::Replace,
+                    &game.generation,
+                )
+        })
+    {
+        return None;
+    }
+    Some(seat)
+}
+
 pub fn remote_game(h: &Shared) -> Option<butterpollo_session::remote::Game> {
     let (id, name, owner, generation, desktop) =
         h.current_app.lock().unwrap().as_ref().map(|app| {
@@ -762,6 +850,7 @@ pub fn launch_back_half(
         )?;
         return provider
             .start(h, launch, game, size, &mut || drop(turn.take()))
+            .inspect(|launch| h.nucleus.playing_elsewhere(&launch.client.uuid))
             .map_err(|error| {
                 match error
                     .downcast_ref::<butterpollo_session::workstation::game::refusal::Refusal>()
@@ -1187,6 +1276,12 @@ pub fn launch_back_half(
     }
     // Without a turn the device's next launch, or an End, may have come since: the profile is theirs.
     let wanted = !stopped() && h.sessions.lock().unwrap().pending.contains_key(&id);
+    if wanted
+        && role == Role::Stream
+        && (launch.nucleus.is_none() || launch.background == Some(true))
+    {
+        h.nucleus.playing_elsewhere(&launch.client.uuid);
+    }
     if wanted && role == Role::Stream && launch.guest().is_none() {
         // Off the launch path: the profile's settings are written on a thread of their own.
         crate::radeon_profile::launched(

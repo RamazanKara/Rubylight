@@ -262,7 +262,7 @@ export function pollsView(view: PlayTogetherView, opened = false): boolean {
 }
 
 /** The limits, said where co-op is ready. */
-export const COOP_LIMITS = 'Controllers only: keyboard and mouse don’t reach the game. A paired device that can play games joins unless “Can join co-op games” is off on its page under Devices.';
+export const COOP_LIMITS = 'Each device uses its first controller. Keyboard and mouse stay on the PC. A paired device that can play games joins unless “Can join co-op games” is off on its page under Devices.';
 
 // ---------- Home: one card per live co-op game ----------
 

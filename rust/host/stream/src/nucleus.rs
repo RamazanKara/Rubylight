@@ -399,8 +399,8 @@ pub(crate) use registry::PlayerLaunch;
 pub use registry::{Registry, start_on_pc};
 pub use stream::{Held, Player, Watch, audio, end_streams, isolate, prepare, resize};
 
-pub(crate) use apps::command;
 use apps::*;
+pub(crate) use apps::{command, entry_app};
 #[cfg(any(test, feature = "test-support"))]
 pub use on_pc::OnPc;
 #[cfg(not(any(test, feature = "test-support")))]

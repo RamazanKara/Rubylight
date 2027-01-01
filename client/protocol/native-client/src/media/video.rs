@@ -82,6 +82,9 @@ impl Video {
             self.state.epoch = epoch;
             self.state.need = Need::Keyframe;
             self.state.have = 0;
+            // The PC restarts numbering at one on resume. Its keyframe
+            // can win the race with TrackChanged on the urgent stream.
+            self.last = None;
             self.anchor = None;
             for slot in &mut self.slots {
                 if slot.epoch != epoch {
@@ -94,8 +97,9 @@ impl Video {
     fn accepts(&self, head: PartHead, picture: u32) -> bool {
         head.track == self.state.track
             && picture != 0
-            && (head.epoch == self.state.epoch || newer(head.epoch, self.state.epoch))
-            && self.last.is_none_or(|last| is_before32(last, picture))
+            && (newer(head.epoch, self.state.epoch)
+                || (head.epoch == self.state.epoch
+                    && self.last.is_none_or(|last| is_before32(last, picture))))
     }
 
     pub fn beside(&mut self, head: PartHead, piece: Beside<'_>) {
@@ -162,6 +166,7 @@ impl Video {
         {
             return None;
         }
+        self.change(head.epoch);
         self.stats.packets_received += 1;
         if shard.is_parity() {
             self.stats.packet_count_fec = self.stats.packet_count_fec.wrapping_add(1);
@@ -221,7 +226,6 @@ impl Video {
             };
             self.gap = true;
         }
-        self.change(head.epoch);
         let usable = match parsed.kind {
             PictureKind::Keyframe => true,
             PictureKind::Recovery => {

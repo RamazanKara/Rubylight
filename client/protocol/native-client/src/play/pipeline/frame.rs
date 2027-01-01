@@ -142,7 +142,11 @@ impl Source {
             _ => {}
         });
         let mut parts = self.buffers.pop().unwrap_or_default();
+        let mut enqueued = now;
         if key {
+            // Even two keyframes in one batch must identify different anchors.
+            self.key_us = now.max(self.key_us + 1);
+            enqueued = self.key_us;
             buffers(picture.data.as_slice(), p.codec, &mut parts);
         } else {
             parts.push(FrameBuffer {
@@ -158,7 +162,7 @@ impl Source {
             frame_type: if key { FrameType::Idr } else { FrameType::P },
             after_invalidation: picture.head.kind == PictureKind::Recovery,
             receive_time_us: picture.received_us,
-            enqueue_time_us: now,
+            enqueue_time_us: enqueued,
             presentation_time_us: pts,
             rtp_timestamp: ((u128::from(pts) * 9) / 100) as u32,
             capture_start_host_us: stamp,

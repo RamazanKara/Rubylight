@@ -14,7 +14,7 @@
 //!
 //! Lock order: the session mutex is outermost. Nothing calls into it while
 //! holding `sessions`, `current_app` or `app_display`.
-use crate::nvhttp::QuitTarget;
+use crate::quit::QuitTarget;
 use crate::state::{Host, app_identity};
 use butterpollo_session::{
     native::{self, SessionSnapshot},
@@ -794,7 +794,7 @@ impl Host {
         target: &GameTarget,
     ) -> Result<crate::state::AppIdentity, Refusal> {
         let identity = self.quit_identity(target).ok_or(Refusal::NoSession)?;
-        if !identity.1.is_empty() && !crate::nvhttp::same_device(&identity.1, caller) {
+        if !identity.1.is_empty() && !crate::device_access::same_device(&identity.1, caller) {
             return Err(Refusal::NotOwner);
         }
         Ok(identity)
@@ -975,7 +975,7 @@ impl Host {
         let wait = self.teardown_wait.lock().unwrap().unwrap_or(TEARDOWN_WAIT);
         #[cfg(not(any(test, feature = "test-support")))]
         let wait = TEARDOWN_WAIT;
-        if !crate::nvhttp::wait_for_teardown(&self.sessions, &ids, wait) {
+        if !crate::quit::wait_for_teardown(&self.sessions, &ids, wait) {
             tracing::warn!("streams are still stopping; the session is reported idle anyway");
         }
     }

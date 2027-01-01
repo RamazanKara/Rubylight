@@ -24,7 +24,7 @@ use butterpollo_session::webrtc::{
     protocol::{AudioSettings, ErrorCode, VideoSettings},
 };
 use butterpollo_stream::{
-    nvhttp::{self, WebRtcLaunch, WebRtcLaunchError},
+    launch::{self, WebRtcLaunch, WebRtcLaunchError},
     state::{Session, Shared},
     stream::cap_stream_resolution,
     webrtc_bridge::{
@@ -583,7 +583,7 @@ pub(crate) fn start(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
-    let launch = nvhttp::launch_webrtc(
+    let launch = launch::launch_webrtc(
         h,
         WebRtcLaunch {
             client,

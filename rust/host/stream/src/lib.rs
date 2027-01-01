@@ -45,6 +45,7 @@ pub mod nvhttp;
 pub mod nvidia_component;
 pub mod nvidia_enhance;
 pub mod outbound;
+pub mod paired_https;
 pub mod pairing;
 pub mod pairing_approvals;
 pub mod pc_access;

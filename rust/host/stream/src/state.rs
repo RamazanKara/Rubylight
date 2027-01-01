@@ -272,7 +272,7 @@ pub struct Host {
     /// Who uses the PC, and what still plays, on an idle `app_audio` route after a disconnect.
     pub(crate) desktop_sound: Mutex<desktop_sound::DesktopSound>,
     /// Until when a device that was told to try its launch again in a few seconds may do so
-    /// ([`crate::nvhttp::still_closing`]).
+    /// ([`crate::launch::still_closing`]).
     pub(crate) retry_until: Mutex<Option<Instant>>,
     /// Each client's game display, kept between its streams while the app runs.
     pub app_display: Mutex<BTreeMap<String, RetainedDisplay>>,

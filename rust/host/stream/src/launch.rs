@@ -75,8 +75,13 @@ pub mod bitrate;
 pub(crate) mod negotiate;
 pub(crate) mod steps;
 use std::ops::ControlFlow;
-pub use steps::Action;
 use steps::*;
+pub use steps::{
+    Action, CARD_HUNG, NOTHING_TO_RESUME, RESUME_GAME_CHANGED, STILL_CLOSING, WEBRTC_HELD_BY_OTHER,
+    check_background_mode,
+};
+#[cfg(any(test, feature = "test-support"))]
+pub use steps::{validate_background_launch, validate_launch_client};
 /// How a paired transport checks its key and endpoint and formats a reply. The calls
 /// occur inside the launch turn: an early return must not let a second launch through
 /// while its predecessor is still constructing the answer.
@@ -1413,7 +1418,10 @@ pub fn launch_webrtc(
             owner,
             None,
             &mut turn,
-            |_, _, _| {},
+            |launch, resume, mode| {
+                let (channels, host_audio) = (request.audio_channels, request.guest_room);
+                tracing::info!(client = %launch.client.name, resume, app_id, mode, hdr = request.hdr, channels, host_audio, "WebRTC launch parameters");
+            },
         )
     })();
     // See [`start_stream`].

@@ -2,6 +2,7 @@
 //! option map here only. Requests go through the HTTP query decoder, including
 //! repeated keys. Admission order and error texts are covered by order_tests.
 use super::*;
+use crate::launch::steps::parse_launch_mode_rate;
 use butterpollo_media_policy::{
     audio_dsp::Choice,
     display_policy::{self, HostDisplay},
@@ -228,6 +229,65 @@ fn compare(client: &Client, query: &str) {
         _ => false,
     });
     assert_eq!(request.process_args(), process);
+}
+
+/// The same start in plain values: `compare` above reads the choices below with the
+/// readers the host itself uses, so it cannot see one of them change its answer.
+#[test]
+fn a_full_start_in_plain_values() {
+    use butterpollo_media_policy::{
+        display_policy::{Arrangement, DisplayScale},
+        extensions::{LaunchFec, LaunchSwitch},
+    };
+    let read = |query: &str| {
+        let uri = format!("/launch?{query}").parse().unwrap();
+        let Query(args) = Query::<Args>::try_from_uri(&uri).unwrap();
+        request(&args)
+    };
+    let full = read(
+        "appid=7&mode=1920x1080x59.940&gcmap=0&remoteControllersBitmap=3&psmap=2&rlGamepad=+VHF_DS5+&rlFecPercentage=auto&hostDisplay=Physical&rlDisplayScale=+125+&rlOtherScreen=1920x1080&rlHdrMinMillinits=1&rlHdrPeakNits=800&rlHdrMaxFallNits=400&rlRtxHdr=1&rlRtxVideo=0&rlRateChange=1&audioNightMode=+off+&audioHeadphoneSurround=on",
+    );
+    assert_eq!(full.app_id, 7);
+    assert_eq!(full.mode.as_deref(), Some("1920x1080x59.940"));
+    assert_eq!(parse_launch_mode_rate("59.940").unwrap().0, 59_940);
+    assert_eq!(full.stock_controllers.as_deref(), Some("0:1:0:0,1:2:0:0"));
+    assert_eq!(full.gamepad, Some("vhf_ds5"));
+    assert_eq!(full.extensions.fec, LaunchFec::Chosen(FecChoice::Auto));
+    assert_eq!(full.display.host, Some(Ok(HostDisplay::Physical)));
+    assert_eq!(full.display.scale, Some(DisplayScale::Percent(125)));
+    assert_eq!(full.display.other_screen, Some((1920, 1080)));
+    assert_eq!(
+        full.display.calibration,
+        Some(HdrCalibrationVolume {
+            min_millinits: 1,
+            peak_nits: 800,
+            max_fall_nits: 400,
+        })
+    );
+    assert_eq!(full.enhancements.hdr, LaunchSwitch::On);
+    assert_eq!(full.enhancements.video, LaunchSwitch::Off);
+    assert_eq!(full.rate_change, LaunchSwitch::On);
+    assert_eq!(full.audio.night_mode, Some(Choice::Off));
+    assert_eq!(full.audio.headphone_surround, Some(Choice::On));
+
+    let bad = read("hostDisplay=+Beside+me+&rlDisplayScale=+120+&rlFecPercentage=x&rlGamepad=auto");
+    // The log line and the refusal name the value as the device sent it.
+    assert_eq!(bad.display.host, Some(Err(" Beside me ".to_owned())));
+    assert_eq!(
+        display_policy::client_display_scale(bad.display.scale.as_ref())
+            .unwrap_err()
+            .to_string(),
+        "invalid rlDisplayScale \" 120 \": Windows offers [100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500] percent"
+    );
+    assert_eq!(
+        bad.extensions.fec.choice().unwrap_err().to_string(),
+        "invalid rlFecPercentage"
+    );
+    assert_eq!(bad.gamepad, None);
+    assert_eq!(
+        read("hostDisplay=Extended-Primary").display.host,
+        Some(Ok(HostDisplay::Virtual(Arrangement::Primary)))
+    );
 }
 
 #[test]

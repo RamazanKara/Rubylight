@@ -134,7 +134,7 @@ async fn stock_cancel_does_not_claim_a_game_published_after_its_snapshot_stopped
         let turn = h.transition().unwrap();
         let started = h.launch_started(&client.uuid);
         assert!(!h.launch_stopped()); // The launch's last check before publication.
-        let target = super::QuitTarget::capture(h).unwrap();
+        let target = crate::quit::QuitTarget::capture(h).unwrap();
         let host = h.clone();
         let connection = f.connection(true);
         let cancel = move || super::quit::cancel_app(host, connection, Some(target));
@@ -377,19 +377,19 @@ fn a_running_game_is_resumed_after_its_app_was_removed_from_the_library() {
     // Starting it is not possible any more, nor is it another device's to resume unseen.
     assert_eq!(
         resolve(false).unwrap_err().to_string(),
-        super::APPLICATION_NOT_FOUND
+        crate::launch::APPLICATION_NOT_FOUND
     );
     let mut current = f.host.current_app.lock().unwrap();
     current.as_mut().unwrap().owner = "another-device".into();
     drop(current);
     assert_eq!(
         resolve(true).unwrap_err().to_string(),
-        super::APPLICATION_NOT_FOUND
+        crate::launch::APPLICATION_NOT_FOUND
     );
     f.host.current_app.lock().unwrap().take();
     assert_eq!(
         resolve(true).unwrap_err().to_string(),
-        super::NOTHING_TO_RESUME
+        crate::launch::NOTHING_TO_RESUME
     );
 }
 /// Nothing closes when a game replaces a desktop that its device has left, so nobody is asked. A
@@ -634,7 +634,7 @@ fn stopping_streams_ends_a_stream_and_waits_for_it_to_leave() {
 }
 #[test]
 fn only_the_games_owner_may_terminate_it_while_remote_sessions_are_active() {
-    use super::{StopStreams, stop_streams, terminate_refused};
+    use crate::quit::{StopStreams, stop_streams, terminate_refused};
     use crate::state::test_support::Fixture;
     use butterpollo_session::session::Role;
     let f = Fixture::new();
@@ -657,7 +657,7 @@ fn only_the_games_owner_may_terminate_it_while_remote_sessions_are_active() {
 }
 #[test]
 fn non_terminating_switch_enforces_owner_webrtc_exclusivity_and_preserves_nucleus_streams() {
-    use super::{StopStreams, stop_streams_for};
+    use crate::quit::{StopStreams, stop_streams_for};
     use crate::state::test_support::Fixture;
     use butterpollo_session::session::{Role, Seat, Transport};
     let f = Fixture::new();
@@ -795,8 +795,8 @@ fn a_delayed_quit_cannot_follow_a_player_into_their_next_background_launch() {
         host.nucleus.leave(seat, &target.generation);
     };
     let (a, seat) = admit();
-    let native = super::QuitTarget::capture(host);
-    let legacy = super::QuitTarget::capture(host);
+    let native = crate::quit::QuitTarget::capture(host);
+    let legacy = crate::quit::QuitTarget::capture(host);
     leave(&a, seat);
     let (b, next) = admit();
     assert_eq!(seat, next);
@@ -814,7 +814,7 @@ fn a_delayed_quit_cannot_follow_a_player_into_their_next_background_launch() {
     );
     assert!(!pc.last().stopped());
     assert!(host.current_app.lock().unwrap().is_some());
-    let end = super::QuitTarget::capture(host);
+    let end = crate::quit::QuitTarget::capture(host);
     session_action_at(host, &client, Action::End, end).unwrap();
     assert!(!pc.last().stopped());
     leave(&b, next);
@@ -825,7 +825,7 @@ fn a_delayed_quit_cannot_follow_a_player_into_their_next_background_launch() {
 }
 #[test]
 fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
-    use super::quit_nucleus_stream;
+    use crate::quit::quit_nucleus_stream;
     use crate::{
         state::{Session, test_support::Fixture},
         workstation::games::{BackgroundGames, fake::Pad},
@@ -885,8 +885,8 @@ fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
         let target = GameTarget::for_stream(stream.launch.app_id, &stream.launch.id);
         let other = GameTarget::for_stream(target.app_id.wrapping_add(1), &target.generation);
         assert!(close_named_game(host, &client, &target).is_err());
-        assert!(super::quit_separate(host, "other", &target).is_err());
-        assert!(super::quit_separate(host, &client.uuid, &other).is_err());
+        assert!(crate::quit::quit_separate(host, "other", &target).is_err());
+        assert!(crate::quit::quit_separate(host, &client.uuid, &other).is_err());
         assert!(pad.status().is_some());
         if native {
             client.extra.insert("host_control".into(), true.into());
@@ -895,7 +895,7 @@ fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
             super::quit::cancel_target(host, &client, &target);
         }
         assert!(pad.status().is_none());
-        assert!(super::quit_separate(host, &client.uuid, &target).is_err());
+        assert!(crate::quit::quit_separate(host, &client.uuid, &target).is_err());
         assert!(host.current_app.lock().unwrap().is_some());
     }
 
@@ -907,8 +907,8 @@ fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
         .insert("host_control".into(), serde_json::json!(true));
     f.host.paired.write().unwrap().clients[0] = client.clone();
     let host = &f.host;
-    let native = super::QuitTarget::capture(host);
-    let cancel = super::QuitTarget::capture(host);
+    let native = crate::quit::QuitTarget::capture(host);
+    let cancel = crate::quit::QuitTarget::capture(host);
     leave(&f, &stream);
     assert!(pad.quit_at("device", &stream.launch.id));
     let mut launch = f.launch(client.clone(), Role::Stream);
@@ -932,12 +932,12 @@ fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
         stream.launch.app_id,
         &stream.launch.id,
     );
-    assert!(super::quit_separate(host, "device", &old_target).is_err());
+    assert!(crate::quit::quit_separate(host, "device", &old_target).is_err());
     assert!(!next.stopping() && pad.status().is_some());
     super::quit::cancel_app(
         host.clone(),
         f.connection(true),
-        super::QuitTarget::capture(host),
+        crate::quit::QuitTarget::capture(host),
     );
     assert!(next.stopping() && pad.status().is_none());
 
@@ -950,7 +950,7 @@ fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
             .insert("host_control".into(), serde_json::json!(true));
         f.host.paired.write().unwrap().clients[0] = client.clone();
         running_app(&f, "device");
-        let target = super::QuitTarget::capture(&f.host);
+        let target = crate::quit::QuitTarget::capture(&f.host);
         stream.stop();
         if native {
             leave(&f, &stream);
@@ -980,7 +980,7 @@ fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
             .insert("host_control".into(), serde_json::json!(true));
         f.host.paired.write().unwrap().clients[0] = owner.clone();
         running_app(&f, &owner.uuid);
-        let target = super::QuitTarget::capture(&f.host);
+        let target = crate::quit::QuitTarget::capture(&f.host);
         pad.bind("other-device-stream");
         if native {
             crate::session_actions::session_action_at(
@@ -1013,7 +1013,7 @@ fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
 }
 #[test]
 fn a_failed_app_lookup_keeps_its_own_status_and_only_an_unknown_app_is_a_404() {
-    use super::{APPLICATION_NOT_FOUND, LaunchRefusal, launch_app_error};
+    use crate::launch::{APPLICATION_NOT_FOUND, LaunchRefusal, launch_app_error};
     let status = |error: anyhow::Error| {
         error
             .downcast_ref::<LaunchRefusal>()
@@ -1120,8 +1120,8 @@ fn refused_switch_does_not_cancel_callers_launch_and_end_device_stops_launch() {
     let transition = f.host.launch_transition.lock().unwrap();
     let _started = f.host.launch_started("other");
     assert_eq!(
-        super::stop_streams_for(&f.host, "other", false),
-        super::StopStreams::Refused
+        crate::quit::stop_streams_for(&f.host, "other", false),
+        crate::quit::StopStreams::Refused
     );
     assert!(!f.host.launch_stopped());
 
@@ -1132,7 +1132,7 @@ fn refused_switch_does_not_cancel_callers_launch_and_end_device_stops_launch() {
         .launch_started(&butterpollo_session::state::second_screen_uuid("other"));
     let host = f.host.clone();
     let ended = std::thread::spawn(move || {
-        crate::nvhttp::end_device(&host, "other");
+        crate::device_access::end_device(&host, "other");
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     while !f.host.launch_stopped() && std::time::Instant::now() < deadline {
@@ -1168,7 +1168,7 @@ fn refused_switch_does_not_cancel_callers_launch_and_end_device_stops_launch() {
     let _any_launch = f.host.launch_started("someone-else");
     let host = f.host.clone();
     let ended_all = std::thread::spawn(move || {
-        crate::nvhttp::end_all_devices(&host);
+        crate::device_access::end_all_devices(&host);
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     while !f.host.launch_stopped() && std::time::Instant::now() < deadline {
@@ -1188,9 +1188,9 @@ fn terminate_confirmation_and_vacated_background_share_device_identity_across_sc
     running_app(&f, "owner");
     let _monitor = f.session(f.client(u32::MAX), Role::RemoteMonitor);
     let owner_second = butterpollo_session::state::second_screen_uuid("owner");
-    assert!(super::same_device("owner", &owner_second));
-    assert!(!super::terminate_refused(&f.host, &owner_second));
-    assert!(super::quit_vacated_background(&f.host, &owner_second, false).is_none());
+    assert!(crate::device_access::same_device("owner", &owner_second));
+    assert!(!crate::quit::terminate_refused(&f.host, &owner_second));
+    assert!(crate::quit::quit_vacated_background(&f.host, &owner_second, false).is_none());
 }
 #[tokio::test]
 async fn a_successful_launch_reports_its_setup_fallback_and_a_failed_one_never_does() {
@@ -1545,7 +1545,7 @@ async fn an_unnamed_quit_from_another_paired_device_ends_the_game() {
         tv.uuid = "tv".into();
         running_app(&f, &tv.uuid);
         let playing = f.session(tv, Role::Stream);
-        let target = super::QuitTarget::capture(h);
+        let target = crate::quit::QuitTarget::capture(h);
         let answer = super::quit::cancel_app(h.clone(), f.connection(true), target);
         if allowed {
             assert_cancel(answer, 200).await;
@@ -1600,13 +1600,17 @@ async fn guest_rights_block_quit_after_leaving_only_for_the_game_joined() {
         .insert(guest.launch.id.clone(), guest.clone());
     guest.stop();
     crate::multiclient::sweep(h);
-    assert!(super::terminate_refused(h, &client.uuid));
-    assert!(super::terminate_refused(
+    assert!(crate::quit::terminate_refused(h, &client.uuid));
+    assert!(crate::quit::terminate_refused(
         h,
         &client.clone().second_screen().uuid
     ));
     assert_cancel(
-        super::quit::cancel_app(h.clone(), f.connection(true), super::QuitTarget::capture(h)),
+        super::quit::cancel_app(
+            h.clone(),
+            f.connection(true),
+            crate::quit::QuitTarget::capture(h),
+        ),
         403,
     )
     .await;
@@ -1618,7 +1622,11 @@ async fn guest_rights_block_quit_after_leaving_only_for_the_game_joined() {
 
     h.device_guests.kick(h, id).unwrap();
     assert_cancel(
-        super::quit::cancel_app(h.clone(), f.connection(true), super::QuitTarget::capture(h)),
+        super::quit::cancel_app(
+            h.clone(),
+            f.connection(true),
+            crate::quit::QuitTarget::capture(h),
+        ),
         403,
     )
     .await;
@@ -1626,10 +1634,13 @@ async fn guest_rights_block_quit_after_leaving_only_for_the_game_joined() {
 
     // A replacement has another generation, even before the guest sweeper runs.
     running_app(&f, "someone else");
-    assert!(!super::terminate_refused(h, &client.uuid));
+    assert!(!crate::quit::terminate_refused(h, &client.uuid));
     running_app(&f, &client.uuid);
-    assert!(!super::terminate_refused(h, &client.uuid));
-    assert!(!super::terminate_refused(h, &client.second_screen().uuid));
+    assert!(!crate::quit::terminate_refused(h, &client.uuid));
+    assert!(!crate::quit::terminate_refused(
+        h,
+        &client.second_screen().uuid
+    ));
 }
 
 #[test]

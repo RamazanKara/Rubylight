@@ -437,7 +437,7 @@ fn a_saved_phone_display_never_owns_a_second_game_on_the_pc() {
 
 #[tokio::test]
 async fn quit_during_the_second_launch_cannot_quit_the_restored_first_game() {
-    use crate::{nvhttp, session_actions};
+    use crate::{nvhttp, quit, session_actions};
     use axum::{
         Extension,
         body::{Body, to_bytes},
@@ -513,8 +513,8 @@ async fn quit_during_the_second_launch_cannot_quit_the_restored_first_game() {
                 assert!(String::from_utf8_lossy(&xml).contains("<cancel>1</cancel>"));
             }
             "browser" => assert_eq!(
-                nvhttp::stop_streams_for(h, &client.uuid, true),
-                nvhttp::StopStreams::Stopped
+                quit::stop_streams_for(h, &client.uuid, true),
+                quit::StopStreams::Stopped
             ),
             _ => session_actions::session_action(h, &client, session_actions::Action::CloseGame)
                 .unwrap(),
@@ -543,7 +543,7 @@ fn queued_legacy_quit_cannot_follow_the_owner_to_a_successful_replacement() {
 }
 
 fn queued_legacy_quit(replace: bool) {
-    use crate::{nvhttp, session_actions};
+    use crate::{nvhttp, quit, session_actions};
     use axum::{
         Extension,
         body::{Body, to_bytes},
@@ -571,7 +571,7 @@ fn queued_legacy_quit(replace: bool) {
     let turn = h.transition().unwrap();
     let attempt = (!replace).then(|| Switch::park(h, &original, "Phone".into()).unwrap());
     let returns = h.quick_suspend.returns();
-    let at_receipt = nvhttp::QuitTarget::capture(h);
+    let at_receipt = quit::QuitTarget::capture(h);
     let mut cancel = Box::pin(
         nvhttp::router(h.clone(), true)
             .layer(Extension(f.connection(true)))
@@ -661,7 +661,7 @@ fn a_reap_queued_before_a_failed_switch_leaves_the_returning_game_alone() {
 
 #[test]
 fn a_delayed_cancel_can_only_interrupt_the_preparation_at_receipt() {
-    use crate::nvhttp::QuitTarget;
+    use crate::quit::QuitTarget;
     let f = Fixture::new();
     let h = &f.host;
     let _turn = h.transition().unwrap();
@@ -702,7 +702,7 @@ fn offered_game(
 
 #[test]
 fn a_browser_quit_captured_before_a_failed_switch_cannot_end_the_restored_game() {
-    use crate::nvhttp::{QuitTarget, StopStreams};
+    use crate::quit::{QuitTarget, StopStreams};
     let f = Fixture::new();
     let h = &f.host;
     let original = initially_paused(&f);

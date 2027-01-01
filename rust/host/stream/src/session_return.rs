@@ -140,7 +140,7 @@ pub fn of_game(launch: &Launch) -> Option<(String, Returned)> {
 pub fn hold_game(h: &Host, launch: &Launch) {
     if launch.role == Role::Stream
         && let Some(game) = &mut *h.current_app.lock().unwrap()
-        && crate::nvhttp::same_device(&game.owner, &launch.client.uuid)
+        && crate::device_access::same_device(&game.owner, &launch.client.uuid)
     {
         game.returned = of_game(launch);
     }

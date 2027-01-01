@@ -1,6 +1,6 @@
 //! A co-op launch beside the others: what it holds while it waits for its player's game.
 use super::*;
-use crate::nvhttp::quit_nucleus_stream;
+use crate::quit::quit_nucleus_stream;
 use crate::{
     nucleus::{CoopApp, fake},
     state::test_support::Fixture,

@@ -12,9 +12,10 @@ use butterpollo_session::native::Scan;
 use butterpollo_session::session::Role;
 use butterpollo_session::state::{App, Client};
 use butterpollo_stream::{
+    device_access::{VIEW, authenticated},
     display_session::test_support::retained_display,
     library,
-    nvhttp::{self, VIEW, authenticated, serverinfo_response},
+    nvhttp::{self, serverinfo_response},
     session_actions::Failure,
     state::{Session, Shared, test_support::Fixture},
     tls::Connection,

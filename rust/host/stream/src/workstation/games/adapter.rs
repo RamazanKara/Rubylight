@@ -5,7 +5,7 @@
 use super::{IsolatedStart, PrivateGames, Refusal};
 use crate::{
     controller_sessions,
-    nvhttp::{release_parked_pads, wait_for_teardown},
+    quit::{release_parked_pads, wait_for_teardown},
     state::{Launch, Session, Shared},
     stream::{Media, audio_encoder::launch_channels},
 };

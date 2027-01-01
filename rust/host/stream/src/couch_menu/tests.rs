@@ -1033,10 +1033,7 @@ fn guest_rights_disconnect_only_the_requesting_stream() {
     for action in [Action::EndSession, Action::CloseGame] {
         assert!(act(&f.host, &guest, &action, &text).is_err());
     }
-    assert!(crate::nvhttp::terminate_refused(
-        &f.host,
-        &guest_device.uuid
-    ));
+    assert!(crate::quit::terminate_refused(&f.host, &guest_device.uuid));
     let join = crate::multiclient::Join {
         client: &guest_device,
         joins_game: false,

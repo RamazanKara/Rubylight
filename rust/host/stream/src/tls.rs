@@ -43,7 +43,7 @@ pub struct Connection {
     pub tls: bool,
     /// The request comes from the device's second screen (`rlSecondScreen=1` in its query):
     /// its client is [`butterpollo_session::state::Client::second_screen`]. Set per request by
-    /// `nvhttp::router`, never by a connection.
+    /// [`crate::paired_https`], never by a connection.
     pub second_screen: bool,
 }
 /// Whether a connection's answer left the host, told when the connection

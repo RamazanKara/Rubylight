@@ -133,7 +133,11 @@ fn quit_nucleus_player(
 /// The quit of a client that streams nothing: it ends the background stream it stepped away
 /// from, unless it owns the host's app, which Moonlight shows it as running and so quits. No
 /// stream is left to stop.
-pub(crate) fn quit_vacated_background(h: &Shared, client: &str, keep_game: bool) -> Option<Vec<String>> {
+pub(crate) fn quit_vacated_background(
+    h: &Shared,
+    client: &str,
+    keep_game: bool,
+) -> Option<Vec<String>> {
     if remote_game(h).is_some_and(|game| same_device(&game.owner, client)) {
         return None;
     }

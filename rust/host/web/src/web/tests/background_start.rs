@@ -10,8 +10,8 @@ use butterpollo_session::{
     workstation::game::Game as Isolated,
 };
 use butterpollo_stream::{
+    launch::check_background_mode,
     nucleus::{Admission, Game, fake},
-    nvhttp::check_background_mode,
     state::{Launch, Shared, test_support::Fixture},
     workstation::games::{BackgroundGames, pretend},
 };

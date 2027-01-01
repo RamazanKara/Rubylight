@@ -548,9 +548,9 @@ fn unpairing_all_devices_ends_and_releases_each_of_them() {
         store.insert_blob(uuid, "image/png", vec![1], 10).unwrap();
     }
     // Streams end first; what is held goes with the second step.
-    end_all_devices(h);
+    crate::device_access::end_all_devices(h);
     assert!(streams.iter().all(|stream| stream.stopping()));
     assert!(devices.iter().all(|uuid| store.blob_count(uuid) == 1));
-    release_all_devices(h);
+    crate::device_access::release_all_devices(h);
     assert!(devices.iter().all(|uuid| store.blob_count(uuid) == 0));
 }

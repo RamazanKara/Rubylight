@@ -130,7 +130,6 @@ pub(crate) fn request(args: &Args) -> LaunchRequest {
 
 #[cfg(all(test, windows))]
 use crate::launch::launch_back_half;
-pub(crate) use crate::launch::timed;
 #[cfg(test)]
 use std::sync::Arc;
 

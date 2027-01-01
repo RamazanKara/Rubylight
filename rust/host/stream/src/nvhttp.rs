@@ -47,44 +47,20 @@ mod quit;
 mod serverinfo;
 mod slow_list;
 
-#[cfg(any(test, feature = "test-support"))]
-pub use crate::clipboard_service::{
-    ClipboardType, IMAGE_TURNS, ImageTurns, RefusalLog, UNPAIRED_REFUSAL_LOG_INTERVAL,
-    UNPAIRED_REFUSAL_LOG_PEERS,
-};
 #[cfg(test)]
-use crate::device_access::CLIENT_NOT_PAIRED;
-pub use crate::device_access::{
-    CLIENT_DISABLED, CLIENT_NOT_PERMITTED, VIEW, as_requested, authenticated, authenticated_viewer,
-    end_all_devices, end_device, release_all_devices, release_device, remote_owner, same_device,
+use crate::{
+    device_access::CLIENT_NOT_PAIRED,
+    launch::bitrate::client_bitrate_set,
+    quit::{StopStreams, stop_streams},
 };
-use crate::device_access::{
-    comes_back, mark_second_screen, note_client_agent, paired_connection, switched_off,
-};
-#[cfg(any(test, feature = "test-support"))]
-pub use crate::launch::keep_background_sound_off_the_pc;
-#[cfg(test)]
-use crate::launch::launch_app_error;
-#[cfg(test)]
-pub(crate) use crate::launch::steps::still_closing;
-pub use crate::launch::steps::{
-    CARD_HUNG, NOTHING_TO_RESUME, RESUME_GAME_CHANGED, STILL_CLOSING, WEBRTC_HELD_BY_OTHER,
-    check_background_mode,
-};
-#[cfg(any(test, feature = "test-support"))]
-pub use crate::launch::steps::{validate_background_launch, validate_launch_client};
-pub use crate::launch::{
-    APPLICATION_NOT_FOUND, WebRtcLaunch, WebRtcLaunchError, check_streaming_session, launch_webrtc,
-};
-use crate::launch::{LaunchRefusal, STARTUP_CODEC_WAIT, names_game, remote_game};
-#[cfg(test)]
-use crate::quit::quit_vacated_background;
-use crate::quit::{QUIT_REFUSED, game_target};
-pub use crate::quit::{
-    QuitTarget, StopStreams, quit_nucleus_stream, stop_streams, stop_streams_for, terminate_refused,
-};
-pub(crate) use crate::quit::{
-    quit_nucleus_stream_at, quit_separate, release_parked_pads, wait_for_teardown,
+use crate::{
+    device_access::{
+        CLIENT_DISABLED, VIEW, authenticated, authenticated_viewer, comes_back, end_device,
+        note_client_agent, paired_connection, release_device, remote_owner, same_device,
+        switched_off,
+    },
+    launch::{LaunchRefusal, STARTUP_CODEC_WAIT, names_game, remote_game},
+    quit::{QUIT_REFUSED, QuitTarget, game_target},
 };
 use clipboard_route::*;
 #[cfg(any(test, feature = "test-support"))]
@@ -244,9 +220,11 @@ pub fn router_with(h: Shared, https: bool, extra: Option<Router<Shared>>) -> Rou
     } else {
         r
     };
-    r.layer(axum::middleware::map_request(mark_second_screen))
-        .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024))
-        .with_state(h)
+    r.layer(axum::middleware::map_request(
+        crate::paired_https::mark_second_screen,
+    ))
+    .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024))
+    .with_state(h)
 }
 
 fn supports_hdr(codecs: u32) -> bool {
@@ -523,7 +501,6 @@ async fn bitrate(
         None,
     )
 }
-pub use crate::launch::bitrate::{client_bitrate_set, set_client_bitrate};
 async fn abr(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Response {
     if authenticated_viewer(&h, &c).is_err() {
         return axum::http::StatusCode::UNAUTHORIZED.into_response();

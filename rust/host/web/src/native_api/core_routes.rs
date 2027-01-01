@@ -209,7 +209,7 @@ async fn act_on_game(h: Shared, c: Connection, request: Request, action: GameAct
 }
 
 async fn act(h: Shared, c: Connection, request: Request, action: Action) -> Reply {
-    let target = butterpollo_stream::nvhttp::QuitTarget::capture(&h);
+    let target = butterpollo_stream::quit::QuitTarget::capture(&h);
     caller(&h, &c)?;
     expect_empty_body(request).await?;
     // End session and Close game wait up to five seconds for the streams.
@@ -225,7 +225,7 @@ fn run(
     h: &Shared,
     connection: &Connection,
     action: Action,
-    target: Option<butterpollo_stream::nvhttp::QuitTarget>,
+    target: Option<butterpollo_stream::quit::QuitTarget>,
 ) -> Reply {
     let client = caller(h, connection)?;
     butterpollo_stream::session_actions::session_action_at(h, &client, action, target)?;

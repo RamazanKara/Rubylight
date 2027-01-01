@@ -63,7 +63,7 @@ pub(crate) fn expected(h: &Shared, here: Option<&str>) -> BTreeSet<String> {
     let mut kept = under_way(h);
     if let Some(app) = h.current_app.lock().unwrap().as_ref()
         && !app.owner.is_empty()
-        && here.is_none_or(|here| !crate::nvhttp::same_device(here, &app.owner))
+        && here.is_none_or(|here| !crate::device_access::same_device(here, &app.owner))
     {
         kept.insert(format!(
             "{}:{:?}",

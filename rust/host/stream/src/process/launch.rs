@@ -163,7 +163,7 @@ pub(crate) fn launch_after_prep(
     #[cfg(target_os = "linux")] after_prep: impl FnOnce() -> Result<()>,
 ) -> Result<RunningApp> {
     // Reading the signed-in user's environment opens their token: a launch stage of its own.
-    let environment = crate::nvhttp::launch::timed("app environment", || {
+    let environment = crate::launch::timed("app environment", || {
         // "I forgot my PIN" signs in an account of Windows' own for a moment. The game waits for
         // the player, as at the sign-in screen.
         anyhow::ensure!(
@@ -412,7 +412,7 @@ fn launch_in(
         environment.insert(name.into(), value);
     }
     if let Some(rate) = mode.get(2) {
-        let rate = crate::nvhttp::launch_steps::parse_launch_mode_rate(rate)?;
+        let rate = crate::launch::steps::parse_launch_mode_rate(rate)?;
         environment.insert("SUNSHINE_CLIENT_FPS".into(), rate.to_string());
     }
     for (key, value) in args {
@@ -542,7 +542,7 @@ fn launch_in(
         crate::gamescope::resolve_profile(&mut app)?;
     }
     // Before the settings files and preparation commands: a refusal leaves nothing to undo.
-    crate::nvhttp::launch::timed("Steam account", || {
+    crate::launch::timed("Steam account", || {
         crate::steam_account::before_launch(h, &app, args, &config, background)
     })?;
     let sdl_gamepad = playnite_id.is_none()
@@ -568,7 +568,7 @@ fn launch_in(
         .map(|_| butterpollo_win_io::process::processes().unwrap_or_default());
     // The game reads its own settings files as it starts: the device's own go in first (a
     // launch they cannot be swapped for fails), then the stream's keys.
-    let settings_swap = crate::nvhttp::launch::timed("game settings", || {
+    let settings_swap = crate::launch::timed("game settings", || {
         crate::game_settings::launching(h, &app, args, &environment)
     })?;
     // Until the game runs, a failed launch puts back only the PC's files: the device's copies
@@ -581,7 +581,7 @@ fn launch_in(
     let swapped = settings_swap
         .as_ref()
         .map_or_else(Vec::new, |swap| swap.files().to_vec());
-    let _targets = match crate::nvhttp::launch::timed("game files", || {
+    let _targets = match crate::launch::timed("game files", || {
         crate::game_files::launching_beside(h, &app, args, &swapped)
     }) {
         Ok(targets) => targets,

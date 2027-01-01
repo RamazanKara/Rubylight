@@ -148,11 +148,9 @@ async fn run(target: Arc<Peer>, device: Identity, mut closed: oneshot::Receiver<
             biased;
             _ = &mut closed => false,
             _ = tokio::time::sleep_until(until) => false,
-            error = connection.closed() => match error {
-                ConnectionError::ApplicationClosed(e) => e.error_code == close::AGAIN.into(),
-                _ => true,
-            },
-            _ = control(&mut urgent) => false,
+            error = connection.closed() => retryable(error),
+            result = control(&mut urgent) => result.is_err()
+                && connection.close_reason().is_some_and(retryable),
         };
         listener.abort();
         // One new handshake on loss or AGAIN. Do not reconnect to a revoked device or
@@ -165,6 +163,14 @@ async fn run(target: Arc<Peer>, device: Identity, mut closed: oneshot::Receiver<
         connection.close(close::DONE);
         let _ = timeout(Duration::from_millis(500), endpoint.wait_idle()).await;
         return;
+    }
+}
+
+fn retryable(error: ConnectionError) -> bool {
+    match error {
+        ConnectionError::ApplicationClosed(e) => e.error_code == close::AGAIN.into(),
+        ConnectionError::LocallyClosed => false,
+        _ => true,
     }
 }
 

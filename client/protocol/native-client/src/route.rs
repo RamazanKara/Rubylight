@@ -71,35 +71,41 @@ impl Link {
         }
     }
 
-    fn replacement(&self, previous: &Arc<Live>) -> Option<Arc<Live>> {
-        let (phase, _) = self
-            .changed
-            .wait_timeout_while(self.phase.lock().unwrap(), CONNECT, |state| {
-                matches!(state, Phase::Connecting)
-                    || matches!(state, Phase::Ready(now) if Arc::ptr_eq(previous, now))
-            })
-            .unwrap();
-        match &*phase {
-            Phase::Ready(live) if !Arc::ptr_eq(previous, live) => Some(live.clone()),
-            _ => None,
+    fn for_outcome(&self, previous: &Arc<Live>, cancel: &Cancel) -> Result<Arc<Live>, Error> {
+        // A reset of just this stream leaves the other requests and subscriptions alive.
+        let deadline = Instant::now() + CONNECT;
+        let mut phase = self.phase.lock().unwrap();
+        loop {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            match &*phase {
+                Phase::Closed => return Err(unknown()),
+                Phase::Ready(now) if now.run != previous.run => return Err(unknown()),
+                Phase::Ready(now) if now.connection.close_reason().is_none() => {
+                    return Ok(now.clone());
+                }
+                _ => (),
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(unknown());
+            }
+            phase = self
+                .changed
+                .wait_timeout(phase, left.min(CANCEL_POLL))
+                .unwrap()
+                .0;
         }
     }
 }
 
-fn operation(method: &str, target: &str) -> Option<u64> {
-    let path = target.split('?').next()?;
-    if matches!(method, "GET" | "HEAD" | "PUT")
-        || method == "POST"
-            && matches!(
-                path,
-                "api/native/v1/audio/settings"
-                    | "api/native/v1/radeon/settings"
-                    | "api/native/v1/session/auto-rate-check"
-            )
-    {
+const CANCEL_POLL: Duration = Duration::from_millis(50);
+
+fn operation(method: &str) -> Option<u64> {
+    if method == "GET" {
         return Some(0);
     }
-
     static START: OnceLock<u32> = OnceLock::new();
     static NEXT: AtomicU32 = AtomicU32::new(1);
     let start = *START.get_or_init(|| u32::from_le_bytes(crypto::random()));
@@ -128,23 +134,11 @@ pub(super) fn response(answer: Answer) -> io::Result<Response> {
     })
 }
 
-/// GET alone is not a safety guarantee. Even legacy launch and quit are GETs. Only these
-/// exact reads can fall back after dispatch. A refusal from the PC is always final.
-fn read_only(method: &str, target: &str) -> bool {
-    method == "GET"
-        && matches!(
-            target.split('?').next().unwrap_or_default(),
-            "api/native/v1/session"
-                | "api/native/v1/session/guests"
-                | "api/native/v1/session/displays"
-                | "api/native/v1/audio"
-                | "api/native/v1/capabilities"
-                | "api/native/v1/library"
-                | "api/abr/capabilities"
-                | "api/hardware-metrics"
-                | "api/network-path"
-                | "internet-play/v1"
-        )
+// The shared list contains only side-effect-free GETs. In particular it excludes
+// legacy launch/quit and unbounded transfers, even when they use the same verb.
+fn limits(method: &str, target: &str, bytes: usize) -> Option<usize> {
+    let route = rubylight_native::routes::lookup(method, target)?;
+    (bytes <= route.request_limit).then_some(route.reply_limit)
 }
 
 impl Pages {
@@ -171,6 +165,12 @@ impl Transport for Pages {
     }
 
     fn send(&self, call: Call<'_>) -> Option<Result<Response, Error>> {
+        let limit = limits(
+            call.method,
+            call.request.target,
+            call.body.map_or(0, |b| b.bytes.len()),
+        )?
+        .min(call.request.body_limit);
         let link = {
             let pages = self.0.lock().unwrap();
             let page = pages.as_ref().filter(|p| *p.target == call.peer)?;
@@ -215,51 +215,44 @@ impl Transport for Pages {
                 .map(|b| b.content_type.to_owned()),
             bytes: call.body.map_or(0, |b| b.bytes.len() as u64),
         };
-        let safe = read_only(call.method, request.target);
         let outgoing = Request {
             method: method::ROUTE,
-            operation: operation(call.method, request.target)?,
+            operation: operation(call.method)?,
             json: route.encode()?.into_bytes(),
             body: call.body.map_or_else(Vec::new, |b| b.bytes.to_vec()),
         };
         let id = outgoing.operation;
-        let limit = request.body_limit;
         let (tx, rx) = mpsc::sync_channel(1);
         let connection = live.connection.clone();
         let task = live.runtime.spawn(async move {
-            let answer = connection
-                .request(&outgoing, limit)
-                .await
-                .and_then(response);
+            // Losing the waiting caller must not send STOP_SENDING for a live change.
+            // Give the host its full dispatch budget, bounded even if it never responds.
+            let answer = tokio::time::timeout(
+                budget.max(Duration::from_secs(30)),
+                connection.request(&outgoing, limit),
+            )
+            .await
+            .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
+            .and_then(response);
             let _ = tx.send(answer);
         });
         match receive(rx, deadline, call.cancel) {
             Ok(reply) => Some(Ok(reply)),
             Err(Error::Cancelled) => {
-                task.abort();
+                if id == 0 {
+                    task.abort();
+                }
                 Some(Err(Error::Cancelled))
             }
-            Err(_) => {
+            Err(_) if id == 0 => {
                 task.abort();
-                live.connection.close(close::AGAIN);
-                if safe {
-                    return None;
-                }
-                // A failed exchange can still have changed the PC. Ask only for its
-                // result, never submit the ROUTE again, including after a 404.
-                if id != 0
-                    && let Some(next) = link.replacement(&live)
-                {
-                    return Some(Err(recover(
-                        &next,
-                        live.run,
-                        id,
-                        call.cancel,
-                        call.peer.get_target(refresh_path(request.target)),
-                    )));
-                }
-                Some(Err(unknown()))
+                None
             }
+            // Only OPERATION may follow a missing answer, once, on this PC run.
+            Err(_) => Some(
+                link.for_outcome(&live, call.cancel)
+                    .and_then(|next| recover(&next, id, call.peer.second, limit, call.cancel)),
+            ),
         }
     }
 }
@@ -274,7 +267,7 @@ fn receive<T>(
             return Err(Error::Cancelled);
         }
         let left = deadline.saturating_duration_since(Instant::now());
-        match rx.recv_timeout(left.min(Duration::from_millis(50))) {
+        match rx.recv_timeout(left.min(CANCEL_POLL)) {
             Ok(reply) => return reply.map_err(Error::Io),
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return Err(io::Error::from(io::ErrorKind::BrokenPipe).into());
@@ -292,134 +285,92 @@ fn unknown() -> Error {
     Error::Io(io::Error::other("native operation outcome unknown"))
 }
 
-/// Use only known reads, never the action's own URL, token or body.
-fn refresh_path(target: &str) -> &'static str {
-    let path = target.split('?').next().unwrap_or_default();
-    match path.strip_prefix("api/native/v1/") {
-        Some(p) if p.starts_with("library/") => "/api/native/v1/library",
-        Some(p) if p.starts_with("pairing/") => "/api/native/v1/pairing/requests",
-        Some(p) if p.starts_with("session/guests/") => "/api/native/v1/session/guests",
-        Some("session/displays/switch") => "/api/native/v1/session/displays",
-        Some("update/install") => "/api/native/v1/update",
-        _ => "/api/native/v1/session",
-    }
-}
-
-fn recover(live: &Live, run: [u8; 16], operation: u64, cancel: &Cancel, target: String) -> Error {
-    let (tx, rx) = mpsc::sync_channel(1);
-    let same_run = run == live.run;
-    let conn = live.connection.clone();
-    let task = live.runtime.spawn(async move {
-        let status = if same_run {
-            // Reserve part of the recovery budget for a state read even on repeated 202s.
-            tokio::time::timeout(CONNECT / 2, outcome(&conn, operation))
-                .await
-                .ok()
-                .flatten()
-        } else {
-            None
-        };
-        if status.is_none() {
-            // The refresh deliberately has no operation id. Never reuse the old id
-            // against a PC with a new run id.
-            let limit = if target.starts_with("/api/native/v1/library?") {
-                16 << 20
-            } else {
-                1 << 20
-            };
-            let request = RouteRequest {
-                verb: "GET".into(),
-                target,
-                ..Default::default()
-            };
-            if let Some(json) = request.encode() {
-                let read = Request {
-                    method: method::ROUTE,
-                    json: json.into_bytes(),
-                    ..Default::default()
-                };
-                let _ = conn.request(&read, limit).await;
-            }
-        }
-        let _ = tx.send(Ok(status));
-    });
-    let result = receive(rx, Instant::now() + CONNECT, cancel);
-    task.abort();
-    match result {
-        // OPERATION knows the status, but never invent a typed body for a successful change.
-        Ok(Some(code)) => Error::Status {
-            code: i32::from(code),
-            message: "native operation finished without its response body".into(),
-        },
-        Err(Error::Cancelled) => Error::Cancelled,
-        _ => unknown(),
-    }
-}
-
-async fn outcome(conn: &Connection, operation: u64) -> Option<u16> {
+fn recover(
+    live: &Live,
+    operation: u64,
+    second: bool,
+    limit: usize,
+    cancel: &Cancel,
+) -> Result<Response, Error> {
     let check = Request {
         method: method::OPERATION,
         operation,
-        json: b"{}".to_vec(),
+        json: if second {
+            br#"{"second_screen":true}"#.to_vec()
+        } else {
+            b"{}".to_vec()
+        },
         body: Vec::new(),
     };
-    loop {
-        let answer = conn.request(&check, 0).await.ok()?;
-        match answer.status {
-            202 => tokio::time::sleep(Duration::from_millis(250)).await,
-            200 => {
-                let value: serde_json::Value = serde_json::from_slice(&answer.json).ok()?;
-                let code = u16::try_from(value["status"].as_u64()?).ok()?;
-                return (100..=599).contains(&code).then_some(code);
-            }
-            _ => return None,
+    let (tx, rx) = mpsc::sync_channel(1);
+    let conn = live.connection.clone();
+    let task = live.runtime.spawn(async move {
+        let reply = conn
+            .request(&check, limit.min(256 << 10))
+            .await
+            .and_then(outcome);
+        let _ = tx.send(reply);
+    });
+    // The host can spend two seconds waiting for the original handler.
+    let result = receive(rx, Instant::now() + Duration::from_secs(4), cancel);
+    task.abort();
+    match result {
+        Err(Error::Cancelled) => Err(Error::Cancelled),
+        Err(_) => Err(unknown()),
+        ok => ok,
+    }
+}
+
+fn outcome(mut answer: Answer) -> io::Result<Response> {
+    match answer.status {
+        200 => {
+            let value: serde_json::Value = serde_json::from_slice(&answer.json)?;
+            answer.status = value["status"]
+                .as_u64()
+                .filter(|s| (100..=599).contains(s))
+                .ok_or(io::ErrorKind::InvalidData)? as u16;
+            response(answer)
         }
+        // The PC accepted the change and is still working. Preserve its receipt for
+        // void actions. Never invent a profile, revision or other result.
+        202 => Ok(Response {
+            status: 202,
+            reason: String::new(),
+            content_type: Some("application/json".into()),
+            headers: vec![],
+            body: answer.json,
+        }),
+        _ => Err(io::ErrorKind::Other.into()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn page_operation_numbers_are_unique_and_not_a_license_to_replay() {
-        let mut ids = std::collections::BTreeSet::new();
-        for path in [
-            "session/end",
-            "session/quit-game",
-            "session/continue-here",
-            "session/suspend",
-            "session/resume",
-            "power",
-            "update/install",
-            "pairing/approve",
-            "pairing/deny",
-            "session/guests",
-            "usb/attach",
-            "library/add",
-            "future",
-        ] {
-            let path = format!("api/native/v1/{path}?uniqueid=1");
-            for method in ["POST", "DELETE"] {
-                let id = operation(method, &path).unwrap();
+    fn only_listed_reads_can_be_repeated_and_every_change_has_its_own_number() {
+        let mut seen = std::collections::BTreeSet::new();
+        for r in rubylight_native::routes::ROUTES {
+            let id = operation(r.method).unwrap();
+            if r.method == "GET" {
+                assert_eq!(id, 0);
+            } else {
                 assert_ne!(id, 0);
-                assert!(ids.insert(id));
-                assert!(!read_only(method, &path));
+                assert!(seen.insert(id));
             }
         }
         for path in [
-            "audio/settings",
-            "radeon/settings",
-            "session/auto-rate-check",
+            "launch",
+            "cancel",
+            "api/native/v1/files",
+            "api/native/v1/folders/a/content",
+            "api/v1/clipboard/blob",
+            "api/native/v1/dvr",
+            "api/native/v1/future",
         ] {
-            let path = format!("api/native/v1/{path}?uniqueid=1");
-            assert_eq!(operation("POST", &path), Some(0));
-            assert!(!read_only("POST", &path));
+            assert!(limits("GET", path, 0).is_none());
         }
-        for verb in ["GET", "HEAD", "PUT"] {
-            assert_eq!(operation(verb, "api/native/v1/session"), Some(0));
-        }
-        assert!(!read_only("GET", "launch"));
-        assert!(!read_only("GET", "api/native/v1/future"));
+        assert!(limits("POST", "api/native/v1/library/update", 256 << 10).is_some());
+        assert!(limits("POST", "api/native/v1/library/update", (256 << 10) + 1).is_none());
     }
 }

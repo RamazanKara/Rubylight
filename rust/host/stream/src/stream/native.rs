@@ -24,7 +24,7 @@ pub trait Sink: Send + Sync {
     }
     fn input(&self, _desk: &mut InputDesk<'_>) {}
 
-    fn attached(&self, session: &Arc<Session>);
+    fn attached(self: Arc<Self>, session: &Arc<Session>);
     fn ended(&self, failed: bool);
     fn peer(&self) -> SocketAddr;
     fn paused(&self) -> bool;

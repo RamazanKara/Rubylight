@@ -433,10 +433,7 @@ impl Link {
             return;
         }
         if let Some(session) = active.session() {
-            session
-                .timing_report
-                .disconnected
-                .store(true, Ordering::Release);
+            session.timing_report.disconnect();
         }
         state.lost = Some(self.window.last_received());
         state.link = Weak::new();

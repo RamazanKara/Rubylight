@@ -375,6 +375,7 @@ pub fn call(h: &Shared, client: Option<&Client>, request: Request) -> Result<Rep
     };
     let mut window = capture::Window::new(now);
     window.start_counts(&s);
+    status.origins.extend(window.origins.iter().copied());
     let host = Arc::downgrade(h);
     let session = s.clone();
     s.timing_report.begin(id);

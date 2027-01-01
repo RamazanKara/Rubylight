@@ -43,6 +43,32 @@ impl Window {
     }
     pub fn start_counts(&mut self, s: &Session) {
         self.previous = counts(s);
+        let seed = match s.launch.transport {
+            super::Transport::Native => s
+                .timing_report
+                .native
+                .get()
+                .and_then(std::sync::Weak::upgrade)
+                .and_then(|native| native.next_picture()),
+            super::Transport::GameStream => s.media_epoch.try_read().ok().and_then(|epoch| {
+                let wire = s
+                    .stats
+                    .video_frame
+                    .load(std::sync::atomic::Ordering::Acquire);
+                epoch.map(|start| (wire.max(1) as u32, 0, s.roams(), start))
+            }),
+            _ => None,
+        };
+        if let Some((wire, epoch, path, start)) = seed {
+            self.origins.push_back(Origin {
+                segment: 0,
+                wire,
+                epoch,
+                path,
+                base_us: micros(self.start, start),
+                at_us: 0,
+            });
+        }
     }
     pub fn expire(&mut self, at: i64) {
         let first = at - WINDOW_US;
@@ -94,6 +120,10 @@ impl Window {
             });
         }
         let picture = i64::from(r.wire.wrapping_sub(self.origins.back().unwrap().wire));
+        // A picture offered before Start can complete while arming the tap.
+        if picture > i64::from(i32::MAX) {
+            return;
+        }
         let mut h = Host {
             segment: self.segment,
             picture,

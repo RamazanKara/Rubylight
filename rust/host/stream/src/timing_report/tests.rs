@@ -483,3 +483,25 @@ fn timing_report_attachment_and_owner_do_not_transfer_to_another_stream() {
     assert!(run(request(start.handle, Action::Status, 42)).is_err());
     assert!(!s.timing_report.enabled());
 }
+
+#[test]
+fn timing_report_midstream_origin_ignores_the_previous_in_flight_picture() {
+    let f = Fixture::new();
+    let s = f.session(f.client(u32::MAX), Role::Stream);
+    let at = Instant::now();
+    *s.media_epoch.write().unwrap() = Some(at);
+    s.stats
+        .video_frame
+        .store(58, std::sync::atomic::Ordering::Release);
+    let mut window = Window::new(at);
+    window.start_counts(&s);
+    assert_eq!(window.origins[0].wire, 58);
+    for wire in [57, 58] {
+        let mut row = sample(at, 1, wire);
+        row.epoch = 0;
+        window.add(row, false);
+    }
+    assert_eq!(window.rows.len(), 1);
+    assert_eq!(window.rows[0].1.picture, 0);
+    assert_eq!(window.lost, 0);
+}

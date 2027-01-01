@@ -7,6 +7,7 @@ use crate::media::{
 };
 use anyhow::Result;
 use butterpollo_media_policy::{encoded::Encoded, network_pacing, performance::Claims};
+use butterpollo_session::session::timing_report::NativeOrigin;
 use butterpollo_stream::{state::Session, stream::native::Sink};
 use rubylight_native::wire::{
     datagram::{item, kind},
@@ -113,6 +114,25 @@ impl State {
     }
 }
 
+impl NativeOrigin for Active {
+    fn next_picture(&self) -> Option<(u32, u16, u32, Instant)> {
+        let video = self.video.try_lock().ok()?;
+        let state = self.state.try_lock().ok()?;
+        let link = state.link.upgrade()?;
+        let epoch = state.answer.tracks.pictures.first()?.track.epoch;
+        let number = if video.epoch == epoch {
+            video.number.wrapping_add(1)
+        } else {
+            1
+        };
+        let path = link
+            .output
+            .picture_path
+            .load(std::sync::atomic::Ordering::Acquire);
+        Some((number, epoch, path as u32, link.output.start))
+    }
+}
+
 impl Sink for Active {
     fn input_session(&self) -> Option<Arc<Session>> {
         self.session()
@@ -121,7 +141,9 @@ impl Sink for Active {
     fn input(&self, desk: &mut butterpollo_stream::stream::native::InputDesk<'_>) {
         self.poll_input(desk);
     }
-    fn attached(&self, session: &Arc<Session>) {
+    fn attached(self: Arc<Self>, session: &Arc<Session>) {
+        let source = Arc::downgrade(&self);
+        let _ = session.timing_report.native.set(source);
         if (!session.launch.sound_only() || session.launch.mic_only())
             && let Some(host) = self.host.upgrade()
             && let Some(media) = &host.pipeline

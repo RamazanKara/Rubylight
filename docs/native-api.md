@@ -1321,8 +1321,10 @@ wait per device and cancel on exit. Recheck status after any uncertain result.
 - Keep the latest 120 seconds locally. Stop on either end, disconnect or
   30 minutes. Use the returned origins to map each epoch and path to a segment
   and subtract its wire number modulo 2³². A clock reset requests a fresh segment
-  with the previous segment number. Hold raw wire numbers locally until the
-  first complete picture of a segment supplies its origin. Never pair segments.
+  with the previous segment number. The PC returns the next wire number at
+  start when available. If the sender is busy or changes segment, keep wire
+  numbers locally until the first completed picture supplies the new origin.
+  Never pair segments.
 - Use integer microseconds. The PC uses the report start as H₀. For a clock
   sample measured at C with client minus host offset O, choose a private
   device origin C₀, send C−C₀ and O + origin.base_us − C₀, and include RTT,

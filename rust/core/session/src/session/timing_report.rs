@@ -46,8 +46,15 @@ impl Sample {
     }
 }
 
+/// Control-side snapshot of the native sender. If a batch is in progress,
+/// the worker takes its first completed sample as the origin instead.
+pub trait NativeOrigin: Send + Sync {
+    fn next_picture(&self) -> Option<(u32, u16, u32, Instant)>;
+}
+
 #[derive(Default)]
 pub struct Tap {
+    pub native: OnceLock<std::sync::Weak<dyn NativeOrigin>>,
     queue: OnceLock<ConcurrentQueue<(u64, Sample)>>,
     generation: AtomicU64,
     lost: AtomicU64,
@@ -72,6 +79,10 @@ impl Tap {
         while recent.pop().is_ok() {}
         self.lost.store(0, Ordering::Relaxed);
         self.generation.store(id, Ordering::Release);
+    }
+    pub fn disconnect(&self) {
+        self.disconnected.store(true, Ordering::Release);
+        self.generation.store(0, Ordering::Release);
     }
     pub fn end(&self, id: u64) {
         let _ = self

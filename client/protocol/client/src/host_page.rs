@@ -68,6 +68,17 @@ pub(crate) fn reset_network() {
     }
 }
 
+pub fn is_visible() -> bool {
+    #[cfg(feature = "native-connection")]
+    {
+        LAST.lock().unwrap().as_ref().is_some_and(|s| s.active)
+    }
+    #[cfg(not(feature = "native-connection"))]
+    {
+        false
+    }
+}
+
 pub fn hide() {
     #[cfg(feature = "native-connection")]
     if let Some(shown) = LAST.lock().unwrap().as_mut()

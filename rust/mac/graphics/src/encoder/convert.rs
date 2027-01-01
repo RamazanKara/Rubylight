@@ -1,5 +1,7 @@
 //! Captured pictures as the encoder's own input: scaled, in the stream's matrix and range.
 
+mod chroma;
+
 use super::{
     NotOnThisGpu,
     failure::check,
@@ -98,9 +100,10 @@ impl Pool {
                 kCVPixelBufferHeightKey,
                 kCVPixelBufferPixelFormatTypeKey,
                 kCVPixelBufferIOSurfacePropertiesKey,
+                objc2_core_video::kCVPixelBufferMetalCompatibilityKey,
             ]
         };
-        let values: [&CFType; 4] = [&width, &height, &format, &surface];
+        let values: [&CFType; 5] = [&width, &height, &format, &surface, CFBoolean::new(true)];
         let attributes = CFDictionary::<CFString, CFType>::from_slices(&keys, &values);
         let mut pool = null_mut();
         // SAFETY: The attributes have the documented types, and `pool` receives a +1 reference.
@@ -162,6 +165,8 @@ impl Drop for Locked<'_> {
 }
 
 pub(super) struct Converter {
+    filter_hdr: bool,
+    chroma: Option<chroma::Filter>,
     plan: Plan,
     transfer: CFRetained<VTPixelTransferSession>,
     pool: Pool,
@@ -205,7 +210,16 @@ pub(super) struct Input {
 impl Converter {
     pub fn new(plan: Plan) -> Result<Self> {
         let transfer = new_transfer()?;
+        let filter_hdr = plan.matrix == Matrix::Pq
+            && !plan.yuv444
+            && plan.width.is_multiple_of(2)
+            && plan.height.is_multiple_of(2);
+        if filter_hdr {
+            chroma::prepare();
+        }
         let mut this = Self {
+            filter_hdr,
+            chroma: None,
             pool: Pool::new(
                 plan.width,
                 plan.height,
@@ -302,9 +316,7 @@ impl Converter {
             }
         };
         let picture = self.pool.take()?;
-        // SAFETY: Both buffers are live, and no one else uses the new one yet.
-        let status = unsafe { self.transfer.transfer_image(source, &picture) };
-        check(status, "a picture could not be converted")?;
+        self.transfer_picture(source, &picture)?;
         self.label(&picture);
         if let Some(overlay) = overlay {
             self.menu(overlay, &picture)?;
@@ -313,6 +325,42 @@ impl Converter {
             picture,
             loan: None,
         })
+    }
+
+    fn transfer_picture(&mut self, source: &CVPixelBuffer, picture: &CVPixelBuffer) -> Result<()> {
+        use objc2_core_video::{
+            CVPixelBufferGetHeight, CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth,
+        };
+        if self.filter_hdr
+            && CVPixelBufferGetPixelFormatType(source)
+                == kCVPixelFormatType_444YpCbCr10BiPlanarFullRange
+            && CVPixelBufferGetWidth(source) == self.plan.width as usize
+            && CVPixelBufferGetHeight(source) == self.plan.height as usize
+        {
+            match self.filter_picture(source, picture) {
+                Ok(true) => return Ok(()),
+                Ok(false) => {}
+                Err(error) => {
+                    tracing::info!(%error, "using VideoToolbox for HDR colour conversion");
+                    self.filter_hdr = false;
+                    self.chroma = None;
+                }
+            }
+        }
+        // SAFETY: Both buffers are live, and no one else uses the new one yet.
+        let status = unsafe { self.transfer.transfer_image(source, picture) };
+        check(status, "a picture could not be converted")
+    }
+
+    fn filter_picture(&mut self, source: &CVPixelBuffer, picture: &CVPixelBuffer) -> Result<bool> {
+        if self.chroma.is_none() {
+            self.chroma = chroma::Filter::ready()?;
+        }
+        let Some(filter) = &self.chroma else {
+            return Ok(false);
+        };
+        filter.run(source, picture, self.plan.full_range)?;
+        Ok(true)
     }
 
     fn label(&self, picture: &CVPixelBuffer) {

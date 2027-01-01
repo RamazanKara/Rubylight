@@ -258,6 +258,7 @@ public class SplitSideStateTest {
                 Game.EXTRA_STREAM_PROFILE, Game.EXTRA_SHORTCUT_TITLE,
                 Game.EXTRA_RECOVERY_MEDIA_FAILURE, Game.EXTRA_TRIP_RESUME_STARTED, "rubylight.tripBudget",
                 "rubylight.outputResumeOnly", "RecoveryAttempts", "RecoveryStarted", "RecoveryVideoShown", "Reconnect",
+                GameRecovery.EXTRA_RECOVERY_NATIVE,
                 GameRecovery.EXTRA_RECOVERY_RELAUNCH, GameRecovery.EXTRA_RECOVERY_MANUAL_BITRATE,
                 GameRecovery.EXTRA_RECOVERY_AUTO_BITRATE, GameRecovery.EXTRA_RECOVERY_QUALITY_STEP,
                 GameRecovery.EXTRA_RECOVERY_PACKET_SIZE, GameRecovery.EXTRA_RECOVERY_PACKET_NETWORK,

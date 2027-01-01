@@ -55,7 +55,13 @@ stream::method methods of a request
 21 SUBSCRIBE
 22 UNSUBSCRIBE
 23 TEST
+24 FETCH
 256 ROUTE
+
+stream::fetch what a FETCH asks for
+1 CURSOR
+2 TEXT
+3 IMAGE
 
 hello::role what a device comes for
 1 PLAY

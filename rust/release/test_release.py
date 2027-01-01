@@ -32,6 +32,9 @@ class ReleaseVersions(unittest.TestCase):
             shutil.copyfile(source, target)
         self.version = re.search(r'(?m)^version = "([^"]+)"', (self.root / 'Cargo.toml').read_text(encoding='utf-8'))[1]
 
+        # Main can already have a beta number while the public notes still name the last release.
+        self.published = re.search(r'(?m)^## New in (\S+)', (self.root / 'rust/RELEASE_NOTES.md').read_text(encoding='utf-8'))[1]
+
     def run_tool(self, name, *args):
         return subprocess.run([sys.executable, str(self.root / 'rust/release' / name), *args],
                               capture_output=True, text=True, encoding='utf-8')
@@ -161,7 +164,7 @@ class ReleaseVersions(unittest.TestCase):
         notes = self.root / 'rust/RELEASE_NOTES.md'
         history = notes.read_text(encoding='utf-8')
         history = re.sub(r'(?ms)^## Unreleased\n.*?(?=^## )', '', history)
-        heading = f'## New in {self.version}'
+        heading = f'## New in {self.published}'
         pending = '- Bundled USB audio and haptics for Steam Deck and DualSense.'
         original = history.replace(heading, f'## Unreleased\n\n{pending}\n\n{heading}', 1)
         extra = self.root / 'extra.md'
@@ -187,8 +190,8 @@ class ReleaseVersions(unittest.TestCase):
     def test_bump_assembles_the_note_fragments_after_the_pending_notes(self):
         notes = self.root / 'rust/RELEASE_NOTES.md'
         history = re.sub(r'(?ms)^## Unreleased\n.*?(?=^## )', '', notes.read_text(encoding='utf-8'))
-        notes.write_text(history.replace(f'## New in {self.version}',
-                                         f'## Unreleased\n\n- Pending.\n\n## New in {self.version}', 1),
+        notes.write_text(history.replace(f'## New in {self.published}',
+                                         f'## Unreleased\n\n- Pending.\n\n## New in {self.published}', 1),
                          encoding='utf-8')
         fragments = self.root / 'rust/release/notes.d'
         (fragments / 'b-usb.md').write_text('# USB\n<!-- host side -->\n- USB forwarding.\n  Experimental.\n',
@@ -239,8 +242,8 @@ class ReleaseVersions(unittest.TestCase):
         fragment = self.root / 'rust/release/notes.d/roaming.md'
         for existing in ('', '- Already here.'):
             with self.subTest(existing=existing):
-                start = history.replace(f'## New in {self.version}',
-                                        f'## Unreleased\n\n{existing}\n\n## New in {self.version}', 1) \
+                start = history.replace(f'## New in {self.published}',
+                                        f'## Unreleased\n\n{existing}\n\n## New in {self.published}', 1) \
                     if existing else history
                 notes.write_text(start, encoding='utf-8')
                 fragment.write_text('- Roaming.\n', encoding='utf-8')
@@ -249,7 +252,7 @@ class ReleaseVersions(unittest.TestCase):
                 updated = notes.read_text(encoding='utf-8')
                 pending = updated.split('## Unreleased\n', 1)[1].split('\n## ', 1)[0]
                 self.assertEqual(pending.strip(), (existing + '\n' if existing else '') + '- Roaming.')
-                self.assertLess(updated.index('## Unreleased'), updated.index(f'## New in {self.version}'))
+                self.assertLess(updated.index('## Unreleased'), updated.index(f'## New in {self.published}'))
                 self.assertFalse(fragment.exists())
         result = self.run_tool('fragments.py')
         self.assertEqual(result.returncode, 0, result.stderr)

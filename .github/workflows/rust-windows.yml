@@ -787,12 +787,15 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: rust/web/package-lock.json
-      # A signed release is built from this run's checkout and downloads,
-      # never from an earlier run's cache. Swatinem/rust-cache handles ~/.cargo/registry.
+      # A push to main can become a signed beta. Look up cache keys for seeding
+      # validation jobs without downloading compiled inputs into a promotable build.
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
         id: sdk-cache
         if: env.SIGNPATH_ENABLED != 'true'
-        with: *sdk-restore
+        with:
+          path: *sdk-paths
+          key: rust-sdk-v8-pyro-a32b05e0-patched-${{ hashFiles('rust/codec-patches/pyrowave/*.patch', 'rust/tools/build_pyrowave.sh', 'rust/tools/build_ffmpeg.sh') }}-ffmpeg-8.1.3
+          lookup-only: &promotable ${{ github.ref == 'refs/heads/main' || inputs.beta != '' || github.ref_type == 'tag' || inputs.publish }}
       - name: Compute shader cache key
         id: shader-cache-key
         if: env.SIGNPATH_ENABLED != 'true'
@@ -801,6 +804,7 @@ jobs:
         id: shader-cache
         if: env.SIGNPATH_ENABLED != 'true'
         with:
+          lookup-only: *promotable
           path: ~/AppData/Local/ButterpolloRust/shader-cache
           key: rust-shaders-v2-${{ steps.shader-cache-key.outputs.key }}
       # Compiled dependencies (not the workspace crates), keyed on Cargo.lock,
@@ -813,6 +817,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         if: env.SIGNPATH_ENABLED != 'true'
         with:
+          lookup-only: *promotable
           workspaces: |
             . -> ../../_temp/butterpollo-rust-target
             rust/drivers/rubylight-vdisplay -> target
@@ -825,6 +830,7 @@ jobs:
         id: iddcx-cache
         if: env.SIGNPATH_ENABLED != 'true'
         with:
+          lookup-only: *promotable
           path: &iddcx-path rust/drivers/rubylight-vdisplay/target/iddcx-1.11
           key: wdk-iddcx-${{ hashFiles('rust/drivers/rubylight-vdisplay/fetch-iddcx.ps1') }}
       # The release list the package takes the previous release's service from
@@ -1040,12 +1046,10 @@ jobs:
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         if: env.SIGNPATH_ENABLED != 'true' && github.ref == 'refs/heads/main' && steps.sdk-cache.outputs.cache-hit != 'true'
         with: *sdk-save
-      # Under 1 MB, so wip/** keeps them too: a branch with a new shader otherwise compiled them
-      # for 10 minutes in every job of every run. Kept after a failed test or a cancelled run,
-      # but only when every shader is there.
+      # Seed validation builds from main only, after checking the whole set.
       - name: Check for new compiled shaders
         id: new-shaders
-        if: ${{ always() && env.SIGNPATH_ENABLED != 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && steps.shader-cache.outcome == 'success' && steps.shader-cache.outputs.cache-hit != 'true' }}
+        if: ${{ always() && env.SIGNPATH_ENABLED != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.shader-cache.outcome == 'success' && steps.shader-cache.outputs.cache-hit != 'true' }}
         run: python .github/actions/setup-windows-rust/cache_keys.py shaders-complete
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         if: ${{ always() && steps.new-shaders.outputs.complete == 'true' }}

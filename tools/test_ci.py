@@ -674,7 +674,7 @@ chmod +x "$2"/configure"""
             check = next(s for s in steps if s.get('id') == 'new-shaders')
             save = steps[steps.index(check) + 1]
             self.assertEqual(check['run'], f'python {CACHE_KEYS} shaders-complete', name)
-            self.assertIn("startsWith(github.ref, 'refs/heads/')", check['if'], name)
+            self.assertIn("github.ref == 'refs/heads/main'" if name == 'windows' else "startsWith(github.ref, 'refs/heads/')", check['if'], name)
             self.assertEqual("env.SIGNPATH_ENABLED != 'true'" in check['if'], name == 'windows', name)
             self.assertEqual(save['if'], "${{ always() && steps.new-shaders.outputs.complete == 'true' }}", name)
             self.assertEqual(save['with']['key'], '${{ steps.shader-cache.outputs.cache-primary-key }}', name)
@@ -1466,7 +1466,13 @@ class ForkWorkflows(unittest.TestCase):
     def test_nightjar_release_and_signing_take_only_version_tags_or_dispatch(self):
         events, jobs = self._workflow('release', client=True)
         self.assertEqual(set(events), {'push', 'workflow_dispatch'})
-        self.assertEqual(events['push'], {'tags': ['v*']})
+        self.assertEqual(events['push'], {'branches': ['main'], 'tags': ['v*']})
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'", jobs['preflight']['outputs']['prepare'])
+        for job in ['turn', 'sign-windows', 'release']:
+            self.assertIn("needs.preflight.outputs.prepare == 'false'", jobs[job]['if'])
+        for step in jobs['android']['steps']:
+            if 'secrets.' in str(step):
+                self.assertRegex(step['if'], "prepare == 'false'|prepared != ''")
         self.assertIs(events['workflow_dispatch']['inputs']['dry_run']['default'], True)
         self.assertEqual(jobs['sign-windows']['env']['SIGN'],
                          "${{ vars.CERTUM_SIGNING == 'true' && (github.ref == 'refs/heads/main' || "
@@ -2306,6 +2312,13 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
             resolved = ((ci.ROOT / wf_path).parents[2] if wf_path.startswith('client/') else ci.ROOT) / workdir
             self.assertEqual((resolved / '../scripts/ios-simulator-boot.sh').resolve(), boot_script.resolve(), wf_path)
             self.assertEqual((resolved / '../scripts/ios-simulator-verify.sh').resolve(), verify_script.resolve(), wf_path)
+
+    def test_promotable_windows_builds_never_restore_compiled_inputs(self):
+        steps = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))['jobs']['windows']['steps']
+        restores = [s for s in steps if s.get('uses', '').startswith(('actions/cache/restore@', 'Swatinem/rust-cache@'))]
+        self.assertEqual(len(restores), 4)
+        for step in restores:
+            self.assertEqual(step['with']['lookup-only'], "${{ github.ref == 'refs/heads/main' || inputs.beta != '' || github.ref_type == 'tag' || inputs.publish }}")
 
     def test_windows_dependency_caches_and_validation_only_codegen(self):
         jobs = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))['jobs']

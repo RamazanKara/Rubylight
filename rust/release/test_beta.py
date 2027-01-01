@@ -93,6 +93,28 @@ class Repository(unittest.TestCase):
 
 
 class Plan(Repository):
+    def test_number_only_then_tag_the_exact_cut_then_bump_stable(self):
+        self.commit('Picture fits', 'client/app/build.gradle', '    versionCode 123\n    versionName "9.8.0"\n')
+        original = (self.work / 'rust/RELEASE_NOTES.md').read_bytes()
+        with patch.object(beta, 'under_way', return_value=None), patch.object(beta, 'app_tags', return_value=[]):
+            beta.prepare()
+        self.assertEqual((self.work / 'rust/RELEASE_NOTES.md').read_bytes(), original)
+        self.assertIn('versionCode 123', (self.work / 'client/app/build.gradle').read_text())
+        self.commit('beta-number: 9.8.1-beta.1', 'rust/release/next-version', '0.0.0\n')
+        main = self.commit('Sound returns')
+        host = [release(f'v{FULL}')]
+        for old in (None, self.git('rev-parse', 'HEAD^')):
+            self.plan(host, old, '--cut', main, code=1)
+        with patch.object(beta.signed_files, 'runs', return_value=iter([dict(conclusion='success')])):
+            values, _, notes = self.plan(host, main, '--cut', main)
+        self.assertEqual(values['reuse'], 'true')
+        self.assertNotIn('beta-number', notes)
+        self.assertEqual(values['commit'], main)
+        self.assertEqual(self.git('ls-remote', 'origin', 'refs/tags/' + values['tag']).split()[0], main)
+        subprocess.run([os.sys.executable, 'rust/release/bump.py', '9.8.1'], cwd=self.work, check=True)
+        self.assertIn('9.8.1', (self.work / 'rust/RELEASE_NOTES.md').read_text().splitlines()[0])
+
+
     def test_a_beta_has_the_next_version_and_a_commit_that_only_sets_it(self):
         main = self.commit('fix(host): sound returns for @someone')
         values, _, notes = self.plan([release(f'v{FULL}')], main)
@@ -649,8 +671,9 @@ class Workflow(unittest.TestCase):
         self.assertEqual({name: job['steps'][-1]['env'][name] for name in ('TAG', 'COMMIT')},
                          {'TAG': '${{ needs.plan.outputs.tag }}', 'COMMIT': '${{ needs.plan.outputs.main }}'})
         self.assertIn('|| echo --rehearse', job['steps'][-1]['run'])
-        # The host's signing waits for its login, and goes on without it.
-        self.assertIn('nightjar', jobs['sign']['needs'])
+        self.assertNotIn('nightjar', jobs['sign']['needs'])
+        self.assertIn('reuse', jobs['sign']['needs'])
+        self.assertIn("needs.reuse.result == 'success'", jobs['sign']['if'])
         self.assertNotIn('nightjar', jobs['sign']['if'])
         for name in set(jobs) - {'nightjar', 'sign'}:
             self.assertNotIn('nightjar', jobs[name].get('needs', []), name)

@@ -4,8 +4,7 @@ main and the number both share.
   python rust/release/nightjar_beta.py --clone <folder> --commit <sha of main> --tag <tag> [--rehearse]
 
 It finds nightjar's commit with the same files as client/ has there. The mirror brings a commit over once Nightjar's checks
-passed (nightjar-mirror.yml): if it didn't yet, the newest one below it that nightjar has is taken, and the run's summary
-says which. None from before Nightjar's last beta. On top of it, outside any branch, it tags one commit that only sets the version and adds the
+passed (nightjar-mirror.yml). Without the exact tree, stop. On top of it, outside any branch, it tags one commit that only sets the version and adds the
 release text. The tag starts nightjar's release.yml, which builds, signs and publishes it like any release, and clears it
 away if that fails. There is none while a release is under way or when the app didn't change since its last beta. Before the
 tag it deletes what the new beta makes superfluous: betas older than the newest full release, of the newer ones all but the
@@ -18,7 +17,7 @@ import argparse, os, pathlib, re, sys
 import beta
 from beta import NIGHTJAR, Refused, git, key, newest
 sys.path.append(str(beta.ROOT / 'tools'))
-import nightjar_notes
+import nightjar_notes, beta_packages
 
 PAGE = f'https://github.com/{NIGHTJAR}'
 # What the app is made of: all but texts, store pages and what only runs on GitHub.
@@ -50,15 +49,13 @@ def notes(tag, commit, previous, full, lines, told):
 
 
 def mirrored(clone, commit):
-    """nightjar's commit with the files client/ has in this commit of Rubylight, or in the newest one below it that has one:
-    both commits. The mirror brings a commit over once Nightjar's checks passed, which takes longer than the host's."""
+    """The exact checked mirror of the cut's client/ tree."""
     there = {}
     for line in git('log', '--format=%T %H', 'origin/main', tree=clone).splitlines():
         there.setdefault(*line.split())  # The newest of several.
-    for sha in git('rev-list', '--first-parent', '--max-count=500', commit).splitlines():
-        if made := there.get(git('rev-parse', f'{sha}:client')):
-            return sha, made
-    raise Refused(f'nightjar has none of the newest 500 commits up to {commit}: does nightjar-mirror.yml still run?')
+    if made := there.get(git('rev-parse', f'{commit}:client')):
+        return made
+    raise Refused(f"nightjar doesn't have {commit} yet. Wait for nightjar-mirror.yml to mirror that exact client tree")
 
 
 def say(text):
@@ -84,7 +81,7 @@ def outdated(clone, app, tags):
             yield tag
 
 
-def make(clone, main, tag, rehearse):
+def make(clone, main, tag, rehearse, reuse=False):
     def none(why):
         say(f'No beta of Nightjar today: {why}')
 
@@ -92,9 +89,7 @@ def make(clone, main, tag, rehearse):
     full, last = newest(app, beta=False), newest(app, beta=True)
     if not full or not key(tag) or '-' not in tag or key(tag) <= key(full):
         raise Refused(f'{tag} is no beta newer than the full release {full}')
-    source, commit = mirrored(clone, main)
-    if source != main:
-        say(f"nightjar doesn't have {main} yet, or Nightjar's checks failed there. The newest one it has is {source}, there {commit}")
+    commit = mirrored(clone, main)
     # Its own release.yml makes the beta. An older one clears nothing away and asks nothing before the login.
     if not git('ls-tree', commit, '--', 'scripts/beta_ready.py', tree=clone):
         return none(f"nightjar's {commit} is older than the daily beta itself, and the mirror hasn't brought a newer one yet")
@@ -109,6 +104,11 @@ def make(clone, main, tag, rehearse):
         raise Refused(f'{tag} is there already: start a new beta instead of running this one again')
     text = notes(tag, commit, previous, full, lines, beta.news(previous, commit, 'notes.d', bullets, clone))
     print(text)
+    subject = f'Nightjar {version}: only the version and its text, on top of {commit[:10]}'
+    if reuse:
+        if VERSION_NAME.search(git('show', f'{commit}:{GRADLE}', tree=clone))[2] != version:
+            raise Refused('The prepared Nightjar version must match the host')
+        subject = beta_packages.subject(version, beta_packages.wait(commit))
     if rehearse:
         return
     for old in outdated(clone, app, tags):
@@ -116,10 +116,11 @@ def make(clone, main, tag, rehearse):
             print(f'deleted {old}')
     git('checkout', '--quiet', '--detach', commit, tree=clone)
     gradle, texts = clone / GRADLE, clone / NOTES
-    gradle.write_text(VERSION_NAME.sub(rf'\g<1>{version}\g<3>', gradle.read_text(encoding='utf-8'), count=1), encoding='utf-8', newline='\n')
+    if not reuse:
+        gradle.write_text(VERSION_NAME.sub(rf'\g<1>{version}\g<3>', gradle.read_text(encoding='utf-8'), count=1), encoding='utf-8', newline='\n')
     before, heading, after = texts.read_text(encoding='utf-8').partition('\n## New in ')
     texts.write_text(f'{before}\n## New in {version}\n\n{text}{heading}{after}', encoding='utf-8', newline='\n')
-    git('commit', '--quiet', '-m', f'Nightjar {version}: only the version and its text, on top of {commit[:10]}', '--', GRADLE, NOTES, tree=clone)
+    git('commit', '--quiet', '-m', subject, '--', GRADLE, NOTES, tree=clone)
     git('-c', 'credential.helper=!gh auth git-credential', 'push', '--quiet', 'origin', f'HEAD:refs/tags/{tag}', tree=clone)
     say(f'{PAGE}/actions/workflows/release.yml builds and publishes {tag} from {commit}, {len(lines)} changes since {previous}')
 
@@ -130,10 +131,11 @@ def main(arguments=None):
     parser.add_argument('--commit', required=True)
     parser.add_argument('--tag', required=True)
     parser.add_argument('--rehearse', action='store_true')
+    parser.add_argument('--reuse', action='store_true')
     args = parser.parse_args(arguments)
     try:
-        make(args.clone, args.commit, args.tag, args.rehearse)
-    except Refused as reason:
+        make(args.clone, args.commit, args.tag, args.rehearse, args.reuse)
+    except (Refused, ValueError) as reason:
         print(f'::error::{reason}', file=sys.stderr)
         return 1
     return 0

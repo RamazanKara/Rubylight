@@ -76,7 +76,11 @@ jobs:
           $asked = @(if ($env:COMMIT) { '--commit', $env:COMMIT }; if ($env:KEEP -eq 'true') { '--keep' }; if ($env:BETA_RUN) { '--beta', $env:BETA_RUN })
           $run = python rust/release/signed_files.py before-signing @asked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          gh run download $run -R $env:GITHUB_REPOSITORY -n butterpollo-rust-windows-x64 -D build
+          if ($env:BETA_RUN) {
+            python rust/release/signed_files.py fetch $run butterpollo-rust-windows-x64 build
+          } else {
+            gh run download $run -R $env:GITHUB_REPOSITORY -n butterpollo-rust-windows-x64 -D build
+          }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python client/protocol/traverse/verify_networks.py host build\butterpollo-rust-release.zip
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

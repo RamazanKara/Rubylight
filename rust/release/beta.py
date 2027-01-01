@@ -1,7 +1,8 @@
 """The beta, vX.Y.Z-beta.N: what beta.yml decides, starts and clears away. README.md in this folder explains it.
 Nightjar gets one with the same number from the same commit (nightjar_beta.py).
 
-  python rust/release/beta.py plan --notes <file> [--rehearse]
+  python rust/release/beta.py prepare
+  python rust/release/beta.py plan --cut <sha> --notes <file> [--rehearse] [--rebuild]
   python rust/release/beta.py verify <commit>
   python rust/release/beta.py ready <tag> <commit>
   python rust/release/beta.py quiet <tag> <commit>
@@ -10,8 +11,9 @@ Nightjar gets one with the same number from the same commit (nightjar_beta.py).
   python rust/release/beta.py clean <run of beta.yml> <tag> [--mac <run of macos-host.yml>]
   python rust/release/beta.py prune [--dry-run]
 
+prepare  sets the shared beta number in a clean checkout of main. Review and commit locally.
 plan     takes main's newest green commit and the next number, for both apps. Then it decides whether the host gets a beta
-         today. If so it writes the release text, makes the version commit and pushes it as the beta's tag. There is none
+         today. If so it writes the release text, pushes that commit as the beta's tag. There is none
          while a release is under way or when the host didn't change. --rehearse plans one even without changes.
 verify   ends with 0 only for a commit on main, or one on top of main that changes nothing but the version, to a beta of the
          next one, and takes its workflows from a newer commit of main.
@@ -28,7 +30,7 @@ prune    deletes the betas older than the newest full release, of the newer ones
          stopped before `clean` could: its tag, its draft and its kept signed files.
 
 X.Y.Z is the version in the file next-version, or the patch after the newest full release once that is as new. So
-8.3.1 < 8.3.2-beta.1 < 8.3.2-beta.2 < 8.3.2, also when 8.3.1 comes out between the two betas. The version commit is on
+8.3.1 < 8.3.2-beta.1 < 8.3.2-beta.2 < 8.3.2, also when 8.3.1 comes out between the two betas. Only before the first numbering, the version commit is on
 top of main's commit, outside any branch: its only ref is the beta's tag. GitHub never lets a workflow's token tag a
 commit whose workflows differ from those at main's head, and main moves on while a beta is made. So the commit takes
 main's newest workflows, which are also the ones that build it, and is tagged before anything is built or signed.
@@ -139,7 +141,7 @@ def cargo_version(text):
 def unreleased(version, full):
     """The version if it is newer than the full release. A quick 8.3.1 from a branch of its own leaves main at 8.3.0."""
     found = key(f'v{version}')
-    return None if found and found <= key(full) else version
+    return None if found and (found <= key(full) or '-beta.' in version) else version
 
 
 def under_way(full):
@@ -183,7 +185,8 @@ def green(full):
 def changes(since, commit, paths=HOST, tree=None):
     """What players may notice between two commits, from the commits' subjects."""
     subjects = git('log', '--no-merges', '--format=%s', f'{since}..{commit}', '--', *paths, tree=tree).splitlines()
-    return [plain(subject) for subject in dict.fromkeys(subjects)]
+    return [plain(subject) for subject in dict.fromkeys(subjects)
+            if not re.fullmatch(r'beta-number: \d+\.\d+\.\d+-beta\.\d+', subject)]
 
 
 def plain(subject):
@@ -316,7 +319,22 @@ def verify(commit):
     return parents[0]
 
 
-def plan(file, rehearse):
+def prepare():
+    if git('status', '--porcelain'):
+        raise Refused('Prepare the next beta in a clean checkout')
+    git('fetch', '--tags', 'origin', 'main')
+    if git('rev-parse', 'HEAD') != git('rev-parse', 'origin/main'):
+        raise Refused('Prepare the next beta from current main')
+    host, app = releases(), releases(NIGHTJAR)
+    if not newest(host, beta=False) or under_way(newest(host, beta=False)):
+        raise Refused('A stable release is being prepared')
+    tag = next_tag('HEAD', host, app)
+    if cargo_version(git('show', 'HEAD:Cargo.toml')) == tag[1:]:
+        raise Refused(f'Main already has {tag[1:]}')
+    subprocess.run([sys.executable, str(ROOT / 'rust/release/bump.py'), tag[1:], '--beta-number'], check=True)
+
+
+def plan(file, rehearse, cut=None, rebuild=False):
     def none(why):
         print(f'::notice::no beta today: {why}')
         output(go=False)
@@ -328,13 +346,27 @@ def plan(file, rehearse):
     if version := under_way(full):
         return none(f'the release of {version} is under way')
     if not (commit := green(full)):
+        if cut:
+            raise Refused(f'No green main commit for {cut}. Wait for its checks and retry on main')
         return none(f'main has no green commit since {full}')
+    if cut and (commit != cut or git('rev-parse', 'HEAD') != cut):
+        raise Refused(f'The requested cut {cut} is not green. Wait for its checks and retry on main')
     # The jobs after the login run the beta's own commit's scripts, and Nightjar's its whole workflow.
     if not git('ls-tree', commit, '--', 'rust/release/next-version'):
         return none(f'{commit} is older than the daily beta itself')
     if why := patient(signing_logins.refusal):
         raise Refused(why)
     tag = next_tag(commit, every, releases(NIGHTJAR))
+    current = cargo_version(git('show', f'{commit}:Cargo.toml'))
+    numbered = '-beta.' in current
+    if numbered and (current != tag[1:] or not re.search(
+            rf'(?m)^\s*versionName "{re.escape(current)}"$', git('show', f'{commit}:client/app/build.gradle'))):
+        raise Refused(f'Main must carry {tag[1:]} in both apps. Run beta.py prepare before the cut')
+    if cut:
+        tools = next(signed_files.runs('developer-tools.yml', 'push', commit=cut, green=False), None)
+        if not tools or tools['conclusion'] != 'success':
+            raise Refused(f'Developer workflow checks have not passed on {cut}')
+        output(reuse=numbered and not rebuild)
     output(tag=tag, main=commit)  # Nightjar's beta takes both, also on a day without a change to the host.
     previous = last if last and key(last) > key(full) else full
     lines = [] if contains(previous, commit) else changes(previous, commit)
@@ -342,7 +374,7 @@ def plan(file, rehearse):
         return none(f"the host didn't change since {previous}")
     file.write_text(notes(tag, commit, previous, full, lines, news(previous, commit)), encoding='utf-8', newline='\n')
     print(f'::notice::{tag} from {commit}, {len(lines)} changes since {previous}')
-    made = version_commit(commit, tag[1:])
+    made = commit if numbered else version_commit(commit, tag[1:])
     git('-c', 'credential.helper=!gh auth git-credential', 'push', '--quiet', 'origin', f'{made}:refs/tags/{tag}')
     output(go=True, version=tag[1:], commit=made)
 
@@ -456,7 +488,8 @@ def clean(run, tag, mac=None, minutes=60):
 def mac_images(run):
     """The signed images of this run of macos-host.yml that are a beta's. A full release's is built from a commit on main."""
     for files in api(f'actions/runs/{run}/artifacts', f'.artifacts[] | select(.name | startswith("{MAC_IMAGE}")) | {{id, name, expired}} | tojson'):
-        if not contains('origin/main', files['name'].removeprefix(MAC_IMAGE)):
+        sha = files['name'].removeprefix(MAC_IMAGE)
+        if not contains('origin/main', sha) or '-beta.' in cargo_version(git('show', f'{sha}:Cargo.toml')):
             yield {**files, 'run': run}
 
 
@@ -509,9 +542,12 @@ def prune(dry_run):
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest='what', required=True)
+    commands.add_parser('prepare')
     command = commands.add_parser('plan')
     command.add_argument('--notes', type=pathlib.Path, required=True)
     command.add_argument('--rehearse', action='store_true')
+    command.add_argument('--cut')
+    command.add_argument('--rebuild', action='store_true')
     commands.add_parser('verify').add_argument('commit')
     for name in ('ready', 'quiet'):
         command = commands.add_parser(name)
@@ -531,7 +567,9 @@ def main(arguments=None):
     args = parser.parse_args(arguments)
     try:
         if args.what == 'plan':
-            plan(args.notes, args.rehearse)
+            plan(args.notes, args.rehearse, args.cut, args.rebuild)
+        elif args.what == 'prepare':
+            prepare()
         elif args.what == 'verify':
             print(f'{args.commit}: {verify(args.commit)} of main')
         elif args.what == 'ready':

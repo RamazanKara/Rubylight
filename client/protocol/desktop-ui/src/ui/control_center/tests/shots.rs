@@ -107,6 +107,24 @@ fn control_center_screenshots() {
         return;
     };
     std::fs::create_dir_all(&dir).expect("the folder for the screenshots");
+    for (name, place) in [("phone", PHONE), ("tv", TV), ("desktop", DESK)] {
+        for (i, phase) in ["idle", "recording", "ready", "waiting", "failed"]
+            .iter()
+            .enumerate()
+        {
+            shoot(
+                &dir,
+                &format!("timing-{name}-{phase}"),
+                place,
+                Night,
+                false,
+                |demo, _| {
+                    demo.kbps = i as u32;
+                    demo.sub_page = Some("Overlay & diagnostics");
+                },
+            );
+        }
+    }
     let japanese = std::env::var_os("NIGHTJAR_SHOTS_JA_FONT").is_some();
     let langs = |all: &[Lang]| -> Vec<Lang> {
         let all = all.iter().copied();
@@ -160,7 +178,11 @@ fn control_center_screenshots() {
     }
     // Opened from the round button over the stream.
     for (at, place) in [("desktop", DESK), ("handheld", DECK), ("compact", COMPACT)] {
-        for (side, norm) in [("right", (1.0, 0.18)), ("left", (0.0, 0.5)), ("low", (1.0, 1.0))] {
+        for (side, norm) in [
+            ("right", (1.0, 0.18)),
+            ("left", (0.0, 0.5)),
+            ("low", (1.0, 1.0)),
+        ] {
             for view in ["row", "tune", "more", "picture", "question", "trouble"] {
                 let name = format!("button-{at}-{side}-{view}");
                 shoot(&dir, &name, place, Night, true, |demo, ctx| {

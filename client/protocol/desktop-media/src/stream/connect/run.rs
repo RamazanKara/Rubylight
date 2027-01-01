@@ -396,7 +396,11 @@ pub(crate) fn connect(
         .is_ok_and(nightjar_core::internet::is_tunnel);
     if fresh_auto_start(plan, role, pyrowave) {
         bitrate = super::auto_rate::with_limits(
-            &plan.record, &network, settings, bitrate, wired_port_mbps(&route, punched),
+            &plan.record,
+            &network,
+            settings,
+            bitrate,
+            wired_port_mbps(&route, punched),
         );
         request.auto_rate = super::auto_rate::launch(plan, &route, bitrate, sent_link_mbps);
     }
@@ -1106,6 +1110,17 @@ pub(crate) fn connect(
         q.set_controller_identity(controller_identity);
         q.set_gyro_button(settings.gyro_button);
     });
+    if role == AppRole::Stream
+        && !controllers_only
+        && !plan.join
+        && !plan.joined
+        && plan.audio_only.is_none()
+        && !crate::second_screen::this_process()
+    {
+        shared
+            .timing
+            .connect(&client, plan.info.capabilities.clone());
+    }
     Ok((session, facts))
 }
 

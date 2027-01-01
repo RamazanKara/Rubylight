@@ -363,6 +363,35 @@ impl Demo {
                 let focus_first = ctx.memory(|m| m.focused().is_none());
                 if !self.usb_list.is_empty() {
                     crate::ui::usb_devices::panel_list(ui, &self.usb_list, focus_first);
+                } else if self.sub_page == Some("Overlay & diagnostics") {
+                    use crate::ui::timing::{Export, show};
+                    use nightjar_policy::timing::{Phase, View};
+                    let export = match self.form {
+                        FormFactor::Phone => Export::Share,
+                        FormFactor::Tv => Export::Pc,
+                        _ => Export::Save,
+                    };
+                    let phase = match self.kbps {
+                        1 => Phase::Recording,
+                        2 => Phase::Ready,
+                        3 => Phase::Waiting,
+                        4 => Phase::Failed,
+                        _ => Phase::Idle,
+                    };
+                    menu_style::button(ui, tr("Copy diagnostics"));
+                    menu_style::button(ui, tr("Report a problem"));
+                    show(
+                        ui,
+                        View {
+                            phase: Some(phase),
+                            consent: Some(true),
+                            elapsed: 47_000,
+                            remaining: 1_629_000,
+                            bytes: 1468006,
+                            ..Default::default()
+                        },
+                        export,
+                    );
                 } else if self.sub_page == Some(HELP) {
                     let quit = crate::config::GamepadQuitCombo::default();
                     let style = glyphs::Style::Xbox;

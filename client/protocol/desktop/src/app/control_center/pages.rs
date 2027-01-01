@@ -39,9 +39,7 @@ fn show_frame_generation(
     let methods: Vec<FrameGeneration> = FrameGeneration::offered(choice)
         .filter(|each| each.on())
         .collect();
-    let says = device_offered
-        .then(|| s.frame_generation_says())
-        .flatten();
+    let says = device_offered.then(|| s.frame_generation_says()).flatten();
     let step = says.as_ref().and_then(|says| says.step);
     let action_label = step.map(|step| match step {
         Step::SwitchPacing => tr("Switch to Balanced and reconnect"),
@@ -1009,9 +1007,7 @@ impl Host<'_> {
                 let mut on = self.s.settings.audio_haptics;
                 Some(menu_style::switch(ui, Icon::Pulse, tr("Audio-to-haptics"), &mut on).changed())
             }
-            "zoom" => {
-                Some(menu_style::action(ui, Icon::Screen, tr("Reset zoom"), None).clicked())
-            }
+            "zoom" => Some(menu_style::action(ui, Icon::Screen, tr("Reset zoom"), None).clicked()),
             "controls_below" => {
                 let mut on = self.s.settings.osc_below;
                 Some(
@@ -1430,6 +1426,21 @@ impl Host<'_> {
                 s.export_problem_report = true;
             }
         });
+        use nightjar_desktop_ui::ui::timing::{Export, show};
+        let export = if !HAS_FILES {
+            Export::Pc
+        } else if cfg!(target_os = "ios") {
+            Export::Share
+        } else {
+            Export::Save
+        };
+        if let Some(press) = show(ui, s.shared.timing.view(), export) {
+            if press == nightjar_policy::timing::Press::Download {
+                s.save_timing_report();
+            } else {
+                s.shared.timing.press(press);
+            }
+        }
     }
 }
 

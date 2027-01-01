@@ -264,6 +264,7 @@ impl Counters {
 pub struct Shared {
     pub fps_millihz: AtomicU32,
     pub decode_window: Mutex<DecodeWindow>,
+    pub timing: nightjar_core::timing::Report,
     pub host_client: Mutex<Option<Arc<nightjar_core::http::HostClient>>>,
     /// The launch reply identifies this stream's game, even after a Home poll finds another.
     pub game_target: Mutex<(bool, Option<GameTarget>)>,
@@ -391,6 +392,7 @@ impl Shared {
         Arc::new(Self {
             fps_millihz: AtomicU32::new(60_000),
             decode_window: Mutex::new(DecodeWindow::default()),
+            timing: Default::default(),
             host_client: Mutex::new(None),
             game_target: Mutex::new((true, None)),
             desktop: std::sync::atomic::AtomicBool::new(false),

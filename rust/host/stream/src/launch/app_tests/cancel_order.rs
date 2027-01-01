@@ -187,3 +187,23 @@ fn newer_start_supersedes_a_queued_cancel() {
     assert_eq!(quit::cancel_start(h, device, before), QuitOutcome::Changed);
     assert!(!stream.stopping());
 }
+
+#[test]
+fn desktop_cancel_preserves_other_devices_and_the_older_second_screen() {
+    let (f, mut client, _) = coop_fixture();
+    let h = &f.host;
+    let device = client.uuid.clone();
+    running_app(&f, &device);
+    let secondary = f.session(client.clone().second_screen(), Role::Stream);
+    let main = f.session(client.clone(), Role::Stream);
+    client.uuid = "other".into();
+    let other = f.session(client, Role::Stream);
+    record_desktop(h, &device);
+    assert_eq!(
+        quit::cancel_start(h, &device, receipt(h, &device)),
+        QuitOutcome::Done
+    );
+    assert!(main.stopping());
+    assert!(!secondary.stopping() && !other.stopping());
+    assert!(super::super::remote_game(h).is_none());
+}

@@ -468,10 +468,14 @@ impl<P, A> Sessions<P, A> {
     /// Stop one co-op or isolated launch without affecting a later reconnect.
     #[must_use = "drop canceled launches after releasing the sessions lock"]
     pub fn stop_separate(&mut self, client: &str, id: &str) -> Vec<Launch<P, A>> {
-        let mine = |l: &Launch<P, A>| l.runs_apart() && l.id == id && l.client.uuid == client;
-        let canceled = self.remove_pending(mine);
+        self.stop_matching(|l| l.runs_apart() && l.id == id && l.client.uuid == client)
+    }
+    /// Stop only matching streams, including a launch that has yet to connect.
+    #[must_use = "drop canceled launches after releasing the sessions lock"]
+    pub fn stop_matching(&mut self, matches: impl Fn(&Launch<P, A>) -> bool) -> Vec<Launch<P, A>> {
+        let canceled = self.remove_pending(&matches);
         for s in self.active.values() {
-            if mine(&s.launch) {
+            if matches(&s.launch) {
                 s.stop();
             }
         }

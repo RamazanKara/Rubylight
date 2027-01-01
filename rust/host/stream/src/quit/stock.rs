@@ -44,17 +44,12 @@ pub fn cancel_start(h: &Shared, client: &str, ticket: Ticket) -> QuitOutcome {
             }
         }
         Kind::Screen => {
-            let mut sessions = h.sessions.lock().unwrap();
-            let mine =
-                |l: &crate::state::Launch| l.id == *id && same_device(&l.client.uuid, device);
-            if let Some(stream) = sessions.active.get(id).filter(|s| mine(&s.launch)) {
-                stream.stop();
-            }
-            if sessions.pending.get(id).is_some_and(mine) {
-                let pending = sessions.pending.remove(id);
-                drop(sessions);
-                drop(pending);
-            }
+            let pending = h
+                .sessions
+                .lock()
+                .unwrap()
+                .stop_matching(|l| l.id == *id && same_device(&l.client.uuid, device));
+            drop(pending);
         }
         Kind::Isolated => {
             if let Some(games) = h.background_games.get()
@@ -82,14 +77,14 @@ pub fn cancel_start(h: &Shared, client: &str, ticket: Ticket) -> QuitOutcome {
 }
 
 fn desktop(h: &Shared, device: &str, generation: &str) -> QuitOutcome {
-    let Some(identity) = h
-        .current_app
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(crate::state::app_identity)
-    else {
-        return QuitOutcome::Done;
+    let identity = {
+        let Some(current) = h.try_current_app() else {
+            return QuitOutcome::Busy;
+        };
+        let Some(app) = current.as_ref() else {
+            return QuitOutcome::Done;
+        };
+        crate::state::app_identity(app)
     };
     if identity.2 != generation || !same_device(&identity.1, device) {
         return QuitOutcome::Changed;
@@ -98,7 +93,10 @@ fn desktop(h: &Shared, device: &str, generation: &str) -> QuitOutcome {
         return QuitOutcome::Refused;
     }
     h.settle_move();
-    let canceled = h.sessions.lock().unwrap().stop_host_streams();
+    let canceled =
+        h.sessions.lock().unwrap().stop_matching(|l| {
+            l.plain_stream() && l.client.uuid == device && l.app_id == identity.0
+        });
     drop(canceled);
     if h.stop_app_if(AppStop::Cancel(device), Some(identity)) {
         QuitOutcome::Done

@@ -69,7 +69,7 @@ pub(super) fn device_key(device: &Device) -> Result<Hash> {
 
 pub(super) fn grant(device: &Device) -> Result<Hash> {
     ensure!(device.authorized());
-    let mut client = butterpollo_web::native_api::caller(&device.service.h, &device.peer)
+    let mut client = butterpollo_web::native_api::caller(&device.service.h, &device.peer())
         .map_err(|_| anyhow::anyhow!("device revoked"))?;
     // Starting the media worker updates presence. It changes no right.
     client.extra.remove("last_seen");

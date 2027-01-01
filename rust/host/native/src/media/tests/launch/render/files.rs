@@ -19,6 +19,8 @@ struct Running {
     client: Arc<Client<()>>,
     link: Arc<Link>,
     out: Output,
+    recorder: Arc<reconnect_harness::Fixture>,
+    uploaded: Arc<AtomicUsize>,
 }
 
 async fn start(f: &Fixture, size: u64, out: Output) -> Running {
@@ -32,14 +34,15 @@ async fn start_on(
     route: impl FnOnce(std::net::SocketAddr) -> u16,
 ) -> Running {
     let client = f.client(u32::MAX);
-    f.host
-        .set_reconnect_fixture(Arc::new(reconnect_harness::Fixture {
-            delivery_clock: out.clock,
-            ..Default::default()
-        }));
+    let recorder = Arc::new(reconnect_harness::Fixture {
+        delivery_clock: out.clock,
+        ..Default::default()
+    });
+    f.host.set_reconnect_fixture(recorder.clone());
+    let uploaded = Arc::new(AtomicUsize::new(0));
     let routes = butterpollo_stream::paired_https::router(
         f.host.clone(),
-        crate::tests::bulk::copy::generated(size),
+        crate::tests::bulk::copy::counted(size, uploaded.clone()),
     );
     let (app, host) = super::super::desktop_with(f, routes);
     let id = &f.host.identity;
@@ -73,6 +76,8 @@ async fn start_on(
     .await;
     let link = host.service.hub.as_ref().unwrap().player(&id.der).unwrap();
     Running {
+        uploaded,
+        recorder,
         host,
         started,
         client,

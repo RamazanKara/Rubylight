@@ -107,7 +107,9 @@ impl Hub {
         let (incoming, mut packets) = tokio::sync::mpsc::channel::<Incoming>(32);
         let link = Arc::new(Link {
             incoming,
-            window: window::Window::of(&device.connection).context("missing Play controller")?,
+            window: window::Window::of(&device.connection)
+                .context("missing Play controller")?
+                .into(),
             connection: device.connection.clone(),
             host: Arc::downgrade(&device.service),
             certificate: leaf.as_ref().to_vec(),
@@ -128,7 +130,9 @@ impl Hub {
         link.output.bind(&link);
         let mut routes = self.routes.lock().unwrap();
         ensure!(
-            !routes.peers.contains_key(&peer) && ids.iter().all(|id| !routes.ids.contains_key(id))
+            !routes.peers.contains_key(&peer)
+                && ids.iter().all(|id| !routes.ids.contains_key(id))
+                && distinct(&ids)
         );
         for id in ids {
             routes.ids.insert(id, Arc::downgrade(&link));
@@ -191,7 +195,11 @@ impl Packets for Hub {
         else {
             return;
         };
-        if bytes.len() > dg::FIRST_DATAGRAM || from.ip() != link.output.peer.ip() {
+        // Before proof, the only possible traffic is one fixed-size
+        // path message. Keep other sources out of the media queue.
+        if bytes.len() > dg::FIRST_DATAGRAM
+            || bytes.len() != dg::MIN_DATAGRAM + dg::PATH_BYTES && from != link.output.peer()
+        {
             return;
         }
         if let Ok(slot) = link.incoming.try_reserve() {
@@ -232,7 +240,7 @@ impl Drop for Guard {
         {
             let mut routes = self.hub.routes.lock().unwrap();
             routes.ids.retain(|_, owner| !Weak::ptr_eq(&link, owner));
-            routes.peers.remove(&self.link.output.peer);
+            routes.peers.retain(|_, owner| !Weak::ptr_eq(&link, owner));
         }
         self.link.disconnect();
         self.link.input.lock().unwrap().opener.stop();
@@ -254,7 +262,7 @@ struct Incoming {
 
 pub(crate) struct Link {
     incoming: tokio::sync::mpsc::Sender<Incoming>,
-    window: Arc<window::Window>,
+    window: std::sync::RwLock<Arc<window::Window>>,
     connection: Connection,
     host: Weak<crate::Service>,
     certificate: Vec<u8>,
@@ -271,7 +279,54 @@ pub(crate) struct Link {
     input: Mutex<Input>,
 }
 
+fn distinct(ids: &[ConnectionId]) -> bool {
+    ids.iter().enumerate().all(|(i, id)| !ids[..i].contains(id))
+}
+
 impl Link {
+    pub(crate) fn peer(&self) -> SocketAddr {
+        butterpollo_stream::network::udp_peer(self.output.peer())
+    }
+
+    // Only the packet worker advances ids. Guard::drop removes all routes
+    // under the same lock, so a late packet cannot resurrect a closed link.
+    fn publish(self: &Arc<Self>, ids: Option<&Opener>) -> bool {
+        let Some(service) = self.host.upgrade() else {
+            return false;
+        };
+        let Some(hub) = service.hub.as_ref() else {
+            return false;
+        };
+        let mut routes = hub.routes.lock().unwrap();
+        let owner = Arc::downgrade(self);
+        let ours = |l: &Weak<Link>| l.ptr_eq(&owner);
+        if !routes.peers.values().any(ours) {
+            return false;
+        }
+        if let Some(opener) = ids {
+            let ids: Vec<_> = opener.ids().collect();
+            if !distinct(&ids)
+                || ids
+                    .iter()
+                    .any(|id| routes.ids.get(id).is_some_and(|l| !ours(l)))
+            {
+                return false;
+            }
+            routes.ids.retain(|_, l| !ours(l));
+            routes
+                .ids
+                .extend(ids.into_iter().map(|id| (id, owner.clone())));
+        } else {
+            let peer = self.output.peer();
+            if routes.peers.get(&peer).is_some_and(|l| !ours(l)) {
+                return false;
+            }
+            routes.peers.retain(|_, l| !ours(l));
+            routes.peers.insert(peer, owner);
+        }
+        true
+    }
+
     pub fn file_turn(
         &self,
         window: &window::Window,
@@ -279,10 +334,13 @@ impl Link {
         destination: Option<SocketAddr>,
     ) -> Result<usize, std::time::Duration> {
         self.output
-            .file_turn(window, limit, destination == Some(self.output.peer))
+            .file_turn(window, limit, destination == Some(self.output.peer()))
     }
     pub(crate) fn received_control(&self) {
-        self.window.received(std::time::Instant::now());
+        self.window
+            .read()
+            .unwrap()
+            .received(std::time::Instant::now());
     }
 
     /// Check the live certificate entry without allocating a Client for each
@@ -310,22 +368,52 @@ impl Link {
         if !self.may_send() {
             return;
         }
+        if opened.moved && !self.publish(Some(&input.opener)) {
+            drop(input);
+            self.connection
+                .close(rubylight_native::wire::stream::close::AGAIN);
+            return;
+        }
         let Some((head, part)) = Part::decode(opened.part, Side::Client) else {
             return;
         };
         if let Part::Path(path) = part {
             if opened.may_answer_path(false) {
                 drop(input);
-                let _ = self.output.path(from, path);
+                let old = self.output.peer();
+                let migration = if self.current().is_some() {
+                    let Some(window) = window::Window::of(&self.connection) else {
+                        return;
+                    };
+                    Some((self.connection.remote_address(), window))
+                } else {
+                    None
+                };
+                let _ = self
+                    .output
+                    .check(from, opened.counter, path, migration.clone());
+                if self.output.peer() != old {
+                    if !self.publish(None) {
+                        self.connection
+                            .close(rubylight_native::wire::stream::close::AGAIN);
+                        return;
+                    }
+                    if let Some((_, window)) = migration {
+                        window.received(std::time::Instant::now());
+                        *self.window.write().unwrap() = window;
+                        self.roamed();
+                        self.heard(received_us);
+                    }
+                }
             }
             return;
         }
-        if from != self.output.peer {
+        if from != self.output.peer() {
             return;
         }
         self.heard(received_us);
         let received = self.output.start + std::time::Duration::from_micros(received_us);
-        self.window.received(received);
+        self.window.read().unwrap().received(received);
         match part {
             Part::Sound(sound) if head.kind == kind::MICROPHONE => {
                 drop(input);

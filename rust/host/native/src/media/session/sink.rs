@@ -185,7 +185,7 @@ impl Sink for Active {
             .unwrap()
             .link
             .upgrade()
-            .map_or_else(|| ([0, 0, 0, 0], 0).into(), |link| link.output.peer)
+            .map_or_else(|| ([0, 0, 0, 0], 0).into(), |link| link.output.peer())
     }
     fn paused(&self) -> bool {
         self.state.lock().unwrap().parked()

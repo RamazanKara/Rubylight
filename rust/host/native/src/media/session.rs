@@ -224,6 +224,9 @@ impl Book {
         state.paused = false;
         state.ready = false;
         state.sounding = false;
+        if session.client_ip() != link.peer().ip() {
+            link.roamed();
+        }
         session.request_host_keyframe();
         active.wake.notify_all();
         Ok(answer)
@@ -257,12 +260,23 @@ impl Link {
         self.heard(self.output.now());
         // Never hold this lock while configuring the output: each send turn
         // checks the current session before sealing a batch.
-        self.window.received(Instant::now());
+        self.window.read().unwrap().received(Instant::now());
         *self.active.lock().unwrap() = Some(Arc::downgrade(active));
         Ok(())
     }
     pub(crate) fn current(&self) -> Option<Arc<Active>> {
         self.active.lock().unwrap().as_ref()?.upgrade()
+    }
+    pub(super) fn roamed(&self) {
+        use butterpollo_stream::network;
+        if let Some(session) = self.current().and_then(|a| a.session()) {
+            let ip = self.peer().ip();
+            session.roamed_with_scope(
+                ip,
+                Instant::now(),
+                network::tunnelled_ip(ip) || !network::local_network(ip),
+            );
+        }
     }
     // Called with the send turn held. Do not lock QUIC or the stream state:
     // both can themselves be waiting for a turn.
@@ -298,7 +312,7 @@ impl Link {
             active.stop(&mut state);
             return;
         }
-        state.lost = Some(self.window.last_received());
+        state.lost = Some(self.window.read().unwrap().last_received());
         state.link = Weak::new();
         if state.expired(active.hold) {
             active.stop(&mut state);
@@ -393,8 +407,11 @@ struct State {
 }
 impl State {
     fn last_received(&self) -> Option<Instant> {
-        self.lost
-            .or_else(|| self.link.upgrade().map(|l| l.window.last_received()))
+        self.lost.or_else(|| {
+            self.link
+                .upgrade()
+                .map(|l| l.window.read().unwrap().last_received())
+        })
     }
     fn expired(&self, hold: Duration) -> bool {
         self.last_received()

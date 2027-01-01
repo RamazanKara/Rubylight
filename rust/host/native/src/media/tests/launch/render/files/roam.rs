@@ -28,7 +28,7 @@ impl Line {
         self.task = Some(tokio::spawn(async move {
             let mut mappings = std::collections::HashMap::new();
             let mut replies = tokio::task::JoinSet::new();
-            let mut data = [0; 65536];
+            let mut data = vec![0; 65536];
             loop {
                 let (n, client) = local.recv_from(&mut data).await.unwrap();
                 let path = generation.load(Ordering::Acquire);
@@ -74,7 +74,14 @@ async fn native_stream_roam_on_silent_address_and_port_change() {
     let run = start_on(&fixture, 1, Output::default(), |addr| line.listen(addr)).await;
     let play = &run.started.playback.play;
     let old = play.answer().attachment;
+    let media=run.host.service.pipeline.clone().unwrap();
+    let mut poll=media.recorded_input(&fixture.host);
+    let (driver,send)=run.keyboard();
     for path in 1..=2 {
+        send.send(true).unwrap();
+        driver.waker().unpark();
+        until("down before NAT change",WAIT,||{poll(); run.edges().len() == 2*path-1}).await;
+        let before = run.link.peer();
         line.generation.store(path, Ordering::Release);
         let video = run.out.video.load(Ordering::Relaxed);
         let audio = run.out.audio.load(Ordering::Relaxed);
@@ -82,13 +89,258 @@ async fn native_stream_roam_on_silent_address_and_port_change() {
             "both sockets moved in place",
             Duration::from_secs(3),
             || {
+                poll();
                 run.out.video.load(Ordering::Relaxed) > video + 10
                     && run.out.audio.load(Ordering::Relaxed) > audio + 10
             },
         )
         .await;
+        send.send(false).unwrap();
+        driver.waker().unpark();
+        until("release after NAT change",WAIT,||{poll(); run.edges().len()>=2*path}).await;
+        assert_eq!(run.edges(), [true,false].repeat(path));
+        assert_ne!(before, run.link.peer());
+        assert_eq!(path == 2, before.ip() == run.link.peer().ip());
+        run.gaps(if path == 1 { "silent" } else { "port-only" });
+        run.out.callbacks.lock().unwrap().iter_mut().for_each(|t| {
+            t.drain(..t.len().saturating_sub(1));
+        });
         assert_eq!(play.answer().attachment, old);
         assert!(run.link.live());
     }
+    drop(driver);
     run.stop().await;
+}
+
+impl Running {
+    fn gaps(&self, name: &str) {
+        let gaps = self.out.callbacks.lock().unwrap().each_ref().map(|times| {
+            times
+                .windows(2)
+                .map(|w| (w[1] - w[0]).as_micros())
+                .max()
+                .unwrap()
+        });
+        eprintln!("{name} max callback intervals (picture, sound) us={gaps:?}");
+    }
+    fn signal(&self, last: u8) {
+        let play = &self.started.playback.play;
+        play.roaming(nightjar_engine::session::RoamingConfig {
+            platform_hints: true,
+            ..Default::default()
+        });
+        play.roam_to(Some([127, 0, 0, last].into())).unwrap();
+    }
+    async fn moving(&self, paused: bool) {
+        let video = self.out.video.load(Ordering::Relaxed);
+        let audio = self.out.audio.load(Ordering::Relaxed);
+        until("media at the second address", WAIT, || {
+            self.link.peer().ip() == std::net::IpAddr::from([127, 0, 0, 2])
+                && self.out.audio.load(Ordering::Relaxed) > audio + 10
+                && (paused || self.out.video.load(Ordering::Relaxed) > video + 10)
+        })
+        .await;
+    }
+
+    fn keyboard(&self) -> (nightjar_native::play::Driver, std::sync::mpsc::Sender<bool>) {
+        use crate::media::session::input_tests::script;
+        self.recorder.record_inputs.store(true, Ordering::Release);
+        let (send, receive) = std::sync::mpsc::channel();
+        let mut queue = nightjar_gamestream::input::InputQueue::for_events(u32::MAX);
+        let driver = self
+            .started
+            .playback
+            .play
+            .start_input(move |now, sender| {
+                for down in receive.try_iter() {
+                    queue.offer_event(script(down)[0].clone()).unwrap();
+                }
+                queue.poll_into(now, false, false, false, sender).0
+            })
+            .unwrap()
+            .unwrap();
+        (driver, send)
+    }
+    fn edges(&self) -> Vec<bool> {
+        self.recorder
+            .forwarded_inputs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|input| {
+                if let rubylight_wire::input::Input::Keyboard { down, .. } = input {
+                    Some(*down)
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn native_stream_roam_while_holding_a_key_and_while_paused() {
+    for pause in [false, true] {
+        let fixture = Fixture::new();
+        let run = start(&fixture, 1, Output::default()).await;
+        let play = &run.started.playback.play;
+        let old = play.answer().attachment;
+        let media = run.host.service.pipeline.clone().unwrap();
+        let mut poll = media.recorded_input(&fixture.host);
+        let (driver, send) = run.keyboard();
+        send.send(true).unwrap();
+        driver.waker().unpark();
+        until("key held", WAIT, || {
+            poll();
+            run.edges() == [true]
+        })
+        .await;
+        if pause {
+            play.pause(true);
+            until("picture parked", WAIT, || {
+                run.link.current().unwrap().paused()
+            })
+            .await;
+        }
+        run.signal(2);
+        run.moving(pause).await;
+        assert_eq!(play.answer().attachment, old);
+        assert!(run.link.live());
+        if pause {
+            assert!(run.link.current().unwrap().paused());
+            play.pause(false);
+            run.moving(false).await;
+        }
+        send.send(false).unwrap();
+        driver.waker().unpark();
+        until("key released", WAIT, || {
+            poll();
+            run.edges().len() >= 2
+        })
+        .await;
+        assert_eq!(run.edges(), [true, false]);
+        run.gaps(if pause { "paused" } else { "signal+held" });
+        drop(driver);
+        run.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+#[ignore = "real outages of 3, 15 and 40 seconds"]
+async fn native_stream_roam_after_outage() {
+    for seconds in [3, 15, 40] {
+        let fixture = Fixture::new();
+        let mut line = Line::default();
+        let run = start_on(&fixture, 1, Output::default(), |addr| line.listen(addr)).await;
+        let play = &run.started.playback.play;
+        let old = play.answer().attachment;
+        line.generation.store(usize::MAX, Ordering::Release);
+        tokio::time::sleep(Duration::from_secs(seconds)).await;
+        let video = run.out.video.load(Ordering::Relaxed);
+        let audio = run.out.audio.load(Ordering::Relaxed);
+        line.generation.store(1, Ordering::Release);
+        until(
+            "same session after line returns",
+            Duration::from_secs(8),
+            || {
+                run.out.video.load(Ordering::Relaxed) > video + 10
+                    && run.out.audio.load(Ordering::Relaxed) > audio + 10
+            },
+        )
+        .await;
+        let returned = play.answer().attachment;
+        assert_eq!((old.run, old.session), (returned.run, returned.session));
+        eprintln!("outage {seconds}s resumed={}", returned.id != old.id);
+        run.gaps("outage");
+        run.stop().await;
+    }
+}
+
+/// Start with MTU 1500 on loopback. Shape traffic to and from .2 in a
+/// private namespace (20 Mbit/s each way, 30 ms each way, MTU 1280).
+/// Count bytes at the PC, independent of flow-control credit and buffering.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+#[ignore = "isolated shaped loopback, run alone"]
+async fn native_stream_roam_with_upload() {
+    use std::io::Read;
+    assert_eq!(std::env::var("RUBYLIGHT_LINE_MBPS").as_deref(), Ok("20"));
+    const SIZE: u64 = 500_000_000;
+    for upload in [false, true] {
+        let fixture = Fixture::new();
+        let run = start(&fixture, SIZE, Output::default()).await;
+        let old = run.started.playback.play.answer().attachment;
+        let read = || run.uploaded.load(Ordering::Acquire);
+        let media = run.host.service.pipeline.clone().unwrap();
+        let mut poll = media.recorded_input(&fixture.host);
+        let (driver, send) = run.keyboard();
+        let worker = upload.then(|| {
+            let client = run.client.clone();
+            tokio::task::spawn_blocking(move || {
+                let reply = client
+                    .upload_file(
+                        "a",
+                        &mut std::io::repeat(37).take(SIZE),
+                        SIZE,
+                        &mut |_, _| {},
+                        &TransferCancel::new(),
+                    )
+                    .unwrap();
+                assert_eq!(reply.size, SIZE);
+            })
+        });
+        // Leave at least 8 seconds of data for the slow leg. Finish the
+        // actual upload, including its response, before tearing down Play.
+        if upload {
+            until("fast upload", Duration::from_secs(120), || {
+                read() >= 470_000_000
+            })
+            .await;
+        }
+        let start = Instant::now();
+        let mut n = read();
+        eprintln!("upload={upload} switch after {n} bytes");
+        run.signal(2);
+        let mut recovered = false;
+        for i in 0..8 {
+            let down = i % 2 == 0;
+            send.send(down).unwrap();
+            driver.waker().unpark();
+            let sent=Instant::now();
+            let mut applied=None;
+            while start.elapsed()<Duration::from_millis(500*(i+1)) {
+                poll();
+                if applied.is_none() && run.edges().len()>i as usize {
+                    applied=Some(sent.elapsed().as_millis());
+                }
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            eprintln!("input edge {i} applied in ms={applied:?}");
+            let now = read();
+            let rate = (now - n) as f64 * 16e-6;
+            n = now;
+            eprintln!(
+                "upload={upload} t={} ms file={rate:.3} Mbit/s edges={:?}",
+                (i + 1) * 500,
+                run.edges()
+            );
+            if i < 6 && rate >= 14.0 {
+                recovered = true;
+            }
+        }
+        run.gaps(if upload { "upload" } else { "idle" });
+        poll();
+        assert_eq!(run.started.playback.play.answer().attachment, old);
+        assert!(run.link.live());
+        assert_eq!(
+            run.edges(),
+            [true, false, true, false, true, false, true, false]
+        );
+        if let Some(worker) = worker {
+            worker.await.unwrap();
+            assert_eq!(read(), SIZE as usize);
+            assert!(recovered, "did not reach 70% in three seconds");
+        }
+        drop(driver);
+        run.stop().await;
+    }
 }

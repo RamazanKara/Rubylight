@@ -246,7 +246,7 @@ impl Watch {
         let start = Instant::now();
         let local = old.sockets.local();
         let remote = old.connection.remote_address();
-        loop {
+        while start.elapsed() < Duration::from_millis(nightjar_policy::recovery::WINDOW_MS) {
             let route = net::local_address_toward(remote);
             if let Ok(route) = route {
                 {
@@ -271,13 +271,11 @@ impl Watch {
                     result => return result,
                 }
             }
-            if start.elapsed() >= Duration::from_millis(nightjar_policy::recovery::WINDOW_MS) {
-                return Err(Failure::Offline);
-            }
             tokio::select! {
                 _=tokio::time::sleep(Duration::from_millis(500))=>{},
                 _=self.changed.notified()=>{},
             }
         }
+        Err(Failure::Offline)
     }
 }

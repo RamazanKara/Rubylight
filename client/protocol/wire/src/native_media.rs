@@ -317,6 +317,17 @@ impl Sealer {
     /// For one more address to try, or for a socket that moves before the connection's other one.
     /// If [`CANDIDATES`] ids were given out since the current one, that moves on to a fresh one too.
     pub fn candidate(&self, destination: SocketAddr) -> Result<Candidate, SealError> {
+        self.issue(destination, 1)
+    }
+
+    /// The other socket may arrive later. If an earlier attempt delivered
+    /// only one probe, roll the current paths now, never halfway through
+    /// issuing the new pair.
+    pub fn first_of_pair(&self, destination: SocketAddr) -> Result<Candidate, SealError> {
+        self.issue(destination, 2)
+    }
+
+    fn issue(&self, destination: SocketAddr, needed: u64) -> Result<Candidate, SealError> {
         let mut state = self.state();
         if state.key.is_none() {
             return Err(SealError::Stopped);
@@ -325,7 +336,7 @@ impl Sealer {
             .pictures
             .as_ref()
             .map_or(state.counter, |p| state.counter.max(p.counter));
-        let hop = state.issued.saturating_sub(current) == CANDIDATES as u64;
+        let hop = state.issued.saturating_sub(current) + needed > CANDIDATES as u64;
         let split = state.pictures.is_some();
         let counter = state
             .issued

@@ -998,3 +998,21 @@ fn split_media_survives_two_candidates_failing_repeatedly() {
         }
     }
 }
+
+#[test]
+fn an_unanswered_single_probe_leaves_room_for_the_next_pair() {
+    let (seal, _) = host();
+    let pictures = seal.candidate(address(1)).unwrap();
+    seal.commit_pictures(&pictures).unwrap();
+    let unanswered = seal.first_of_pair(address(2)).unwrap();
+    let rest = seal.first_of_pair(address(3)).unwrap();
+    let next = seal.candidate(address(4)).unwrap();
+    assert_eq!(seal.claim_for(&unanswered, 1).err(), Some(SealError::Ended));
+    assert_eq!(
+        seal.claim_for(&pictures, 1).unwrap().destination(),
+        address(1)
+    );
+    seal.commit_pair(rest, Some(&next)).unwrap();
+    assert_eq!(seal.claim(1).unwrap().destination(), address(3));
+    assert_eq!(seal.claim_for(&next, 1).unwrap().destination(), address(4));
+}

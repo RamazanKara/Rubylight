@@ -97,11 +97,35 @@ impl Output {
                 ensure!(paths.floor.is_none_or(|floor| counter > floor));
                 ensure!(path.class == Channel::Rest || paths.pictures.is_some());
             }
+            let new_pair = path.step == Step::Probe
+                && paths.pictures.is_some()
+                && paths
+                    .checking
+                    .iter()
+                    .flatten()
+                    .all(|p| p.proof.request.token != path.token);
+            if new_pair {
+                // A delayed probe from a previous attempt must not retire
+                // either of the newer handles, even if its own slot is empty.
+                ensure!(
+                    paths
+                        .checking
+                        .iter()
+                        .flatten()
+                        .all(|p| p.proof.counter < counter)
+                );
+                paths.checking = Default::default();
+            }
             let slot = &mut paths.checking[index];
             match path.step {
                 Step::Probe => {
                     if slot.as_ref().is_none_or(|p| p.proof.counter < counter) {
-                        let candidate = self.sealer.candidate(from).map_err(ended)?;
+                        let candidate = if new_pair {
+                            self.sealer.first_of_pair(from)
+                        } else {
+                            self.sealer.candidate(from)
+                        }
+                        .map_err(ended)?;
                         *slot = Some(Check {
                             proof: Proof {
                                 from,

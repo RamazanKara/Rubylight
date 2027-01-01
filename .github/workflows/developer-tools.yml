@@ -2,11 +2,11 @@ name: Developer workflow checks
 on:
   push:
     branches: [main, 'wip/**']
-    paths: ['rust/**', '!rust/**/*.md', 'client/**', '!client/**/*.md', 'client/AGENTS.md', '!client/docs/**', '!client/fastlane/**', '!client/store-assets/**', '!client/LICENSE.txt', 'tests/**', '!tests/**/*.md', 'tools/**', 'AGENTS.md', '.agents/skills/**', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', 'clippy.toml', '.config/nextest.toml', '.github/workflows/*.yml', '.github/actions/**', '.github/scripts/**']
+    paths: ['rust/**', '!rust/**/*.md', 'packaging/linux/**', 'packaging/debian/**', 'packaging/dkms/**', 'kernel/rubylight-vdisplay/**', 'third-party/**', '.signpath/**', 'client/**', '!client/**/*.md', 'client/AGENTS.md', '!client/docs/**', '!client/fastlane/**', '!client/store-assets/**', '!client/LICENSE.txt', 'tests/**', '!tests/**/*.md', 'tools/**', 'AGENTS.md', '.agents/skills/**', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', 'clippy.toml', '.config/nextest.toml', '.github/workflows/*.yml', '.github/actions/**', '.github/scripts/**']
   # Without the label `full checks` only what a Linux runner can do (docs/building.md, "What a pull request runs").
   pull_request:
     types: [opened, reopened, synchronize, labeled]
-    paths: ['rust/**', '!rust/**/*.md', 'client/**', '!client/**/*.md', 'client/AGENTS.md', '!client/docs/**', '!client/fastlane/**', '!client/store-assets/**', '!client/LICENSE.txt', 'tests/**', '!tests/**/*.md', 'tools/**', 'AGENTS.md', '.agents/skills/**', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', 'clippy.toml', '.config/nextest.toml', '.github/workflows/*.yml', '.github/actions/**', '.github/scripts/**']
+    paths: ['rust/**', '!rust/**/*.md', 'packaging/linux/**', 'packaging/debian/**', 'packaging/dkms/**', 'kernel/rubylight-vdisplay/**', 'third-party/**', '.signpath/**', 'client/**', '!client/**/*.md', 'client/AGENTS.md', '!client/docs/**', '!client/fastlane/**', '!client/store-assets/**', '!client/LICENSE.txt', 'tests/**', '!tests/**/*.md', 'tools/**', 'AGENTS.md', '.agents/skills/**', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', 'clippy.toml', '.config/nextest.toml', '.github/workflows/*.yml', '.github/actions/**', '.github/scripts/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -104,6 +104,8 @@ jobs:
           python -m unittest -v tools.test_ci 2>&1 | tee tests.log
           if grep -F '... skipped ' tests.log; then echo "::error::a test was skipped on Linux"; exit 1; fi
       # Rubylight Windows runs them on Windows, which a pull request does only when asked.
+      - name: Test the signing queue and login guards offline
+        run: python3 -m unittest discover -s client/scripts -p 'test_signing*.py'
       - name: Test the release scripts
         run: python tools/dev.py test-suite rust/release
   decky:

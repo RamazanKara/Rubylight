@@ -10,6 +10,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The program under test. nextest says where it is when the tests run on another PC than the one that built them.
+fn program() -> std::ffi::OsString {
+    std::env::var_os("NEXTEST_BIN_EXE_butterpollo")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_butterpollo").into())
+}
+
 /// The only non-ignored test in this binary. The two copies the helper
 /// starts have no command-line options, just like direct game executables.
 #[test]
@@ -56,7 +62,7 @@ fn check_launch(dir: &Path) -> Result<()> {
     };
     let start = || {
         butterpollo_win_io::split_games::start(
-            Path::new(env!("CARGO_BIN_EXE_butterpollo")),
+            Path::new(&program()),
             &pair,
             "",
             &BTreeMap::from([

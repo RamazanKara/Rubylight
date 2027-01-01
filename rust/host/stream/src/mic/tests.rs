@@ -820,3 +820,50 @@ fn a_tailnet_devices_microphone_is_taken_only_from_that_device() {
     media_source(bind.into(), 0, 50001);
     media_source(bind.into(), 0, 50002);
 }
+
+#[test]
+fn native_input_second_microphone_cannot_advance_or_evict_the_first() {
+    struct Device(Arc<Session>);
+    impl native::Microphone for Device {
+        fn speaking(&self, _: u16, _: u16) -> Option<Arc<Session>> {
+            Some(self.0.clone())
+        }
+    }
+    let f = Fixture::new();
+    let source = || -> Arc<dyn native::Microphone> {
+        Arc::new(Device(Session::new(
+            f.launch(
+                f.client(u32::MAX),
+                butterpollo_session::session::Role::Stream,
+            ),
+            Default::default(),
+        )))
+    };
+    let a = source();
+    let b = source();
+    let counters = Arc::new(Counters::default());
+    let mut rx = Receiver::new(f.host.clone(), counters.clone(), PathBuf::new());
+    rx.native = false;
+    let packet = |s, pos| {
+        counters.enqueue(Arc::downgrade(s), 1, 1, pos, 480, &[1, 2, 3]);
+    };
+    packet(&a, 0);
+    rx.receive_native();
+    packet(&b, 0);
+    rx.receive_native();
+    packet(&a, 480);
+    rx.receive_native();
+    assert_eq!(counters.accepted.load(Ordering::Relaxed), 2);
+    packet(&a, 960);
+    for n in 1..=16 {
+        packet(&b, n * 480);
+    }
+    rx.receive_native();
+    assert_eq!(counters.accepted.load(Ordering::Relaxed), 3);
+    let restored: Arc<dyn native::Microphone> = Arc::new(Device(a.speaking(1, 1).unwrap()));
+    counters.enqueue(Arc::downgrade(&restored), 1, 2, 0, 480, &[1, 2, 3]);
+    rx.receive_native();
+    let speaker = rx.speaker.as_mut().unwrap();
+    assert_eq!(speaker.stats.late, 0);
+    assert_eq!(speaker.sequencer.arrive(5), Arrival::Next);
+}

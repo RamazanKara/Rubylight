@@ -25,13 +25,14 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{task::JoinHandle, time::timeout};
 
 pub(super) type Revisions = Arc<Mutex<BTreeMap<u16, u64>>>;
 
 const STALE: Duration = Duration::from_secs(5);
+const HOST_REFRESH_GRACE: Duration = Duration::from_secs(2);
 const WANTED: [u16; 5] = [SESSION, GUESTS, DISPLAYS, AUDIO, HOST];
 
 #[derive(Default)]
@@ -39,6 +40,23 @@ struct Slot {
     revision: Option<u64>,
     body: Option<Vec<u8>>,
     fetching: Option<JoinHandle<()>>,
+    refresh_until: Option<Instant>,
+}
+
+impl Slot {
+    fn begin_revision(&mut self, resource: u16, revision: u64) {
+        let mut old = std::mem::take(self);
+        self.revision = Some(revision);
+        // A background poll can arrive while HOST is being fetched. Keep only the
+        // last complete status on this subscription. Further changes cannot extend it.
+        if resource == HOST && old.body.is_some() {
+            self.body = old.body.take();
+            self.refresh_until = Some(
+                old.refresh_until
+                    .unwrap_or_else(|| Instant::now() + HOST_REFRESH_GRACE),
+            );
+        }
+    }
 }
 
 impl Drop for Slot {
@@ -83,7 +101,11 @@ impl Push {
         if self.stale() {
             return None;
         }
-        let body = slots.get(&HOST)?.body.as_deref()?;
+        let slot = slots.get(&HOST)?;
+        if slot.refresh_until.is_some_and(|end| Instant::now() >= end) {
+            return None;
+        }
+        let body = slot.body.as_deref()?;
         ServerInfo::parse(std::str::from_utf8(body).ok()?, port).ok()
     }
 
@@ -180,8 +202,7 @@ impl Push {
                     }
                     seen.insert(resource, revision);
                     drop(seen);
-                    *slot = Slot::default();
-                    slot.revision = Some(revision);
+                    slot.begin_revision(resource, revision);
                     match flags {
                         0 if resource != HOST && valid(resource, json, peer.base) => {
                             slot.body = Some(json.to_vec());
@@ -199,6 +220,7 @@ impl Push {
                                     && slot.revision == Some(revision)
                                 {
                                     slot.body = body;
+                                    slot.refresh_until = None;
                                 }
                             }));
                         }
@@ -248,4 +270,18 @@ async fn fetch(conn: &Connection, target: String, resource: u16, port: u16) -> O
         .ok()?;
     let reply = response(answer).ok()?;
     (reply.status == 200 && valid(resource, &reply.body, port)).then_some(reply.body)
+}
+
+#[test]
+fn repeated_host_changes_cannot_extend_an_expired_status() {
+    let push = Push::new(false);
+    let mut slots = push.slots.lock().unwrap();
+    let host = slots.entry(HOST).or_default();
+    host.body = Some(super::tests::HOST_BODY.to_vec());
+    host.begin_revision(HOST, 1);
+    assert!(host.refresh_until.unwrap() <= Instant::now() + Duration::from_secs(2));
+    host.refresh_until = Some(Instant::now());
+    host.begin_revision(HOST, 2);
+    drop(slots);
+    assert!(push.status(47989).is_none());
 }

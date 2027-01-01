@@ -355,6 +355,8 @@ fn system() -> impl Clipboard {
 #[derive(Default)]
 struct Inbox {
     allowed: Mutex<Option<Allowed>>,
+    // Odd while paused; a worker may sleep through both edges of a lock.
+    pause: std::sync::atomic::AtomicU64,
     /// The waiting copy, and whether the peer has gone.
     slot: Mutex<(Option<Item>, bool)>,
     ready: Condvar,
@@ -464,9 +466,22 @@ impl PeerSync {
             && self.refreshed.replace((version, access)) != Some((version, access))
     }
 
+    pub(super) fn pause(&mut self) {
+        if let Some(worker) = &self.worker
+            && worker.inbox.pause.fetch_or(1, Ordering::AcqRel) & 1 == 0
+        {
+            self.pending_compound = None;
+            worker.inbox.slot.lock().unwrap().0.take();
+            while self.outbox.take().is_some() {}
+        }
+    }
+
     pub(super) fn refresh(&self, allowed: Allowed) {
         if let Some(worker) = &self.worker {
             *worker.inbox.allowed.lock().unwrap() = Some(allowed);
+            if worker.inbox.pause.load(Ordering::Acquire) & 1 != 0 {
+                worker.inbox.pause.fetch_add(1, Ordering::Release);
+            }
         }
     }
 

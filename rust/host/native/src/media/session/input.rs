@@ -31,8 +31,8 @@ use std::{
 // once per attachment so input never takes the picture/PLAN state lock.
 #[derive(Clone)]
 pub(super) struct Route {
-    link: Weak<Link>,
-    attachment: Attachment,
+    pub(super) link: Weak<Link>,
+    pub(super) attachment: Attachment,
     picture: Option<PictureTrack>,
 }
 impl Route {
@@ -94,7 +94,8 @@ impl Inbox {
 
 impl Link {
     pub(in crate::media) fn heard(&self, now: u64) {
-        self.inbox.last.store(now, Ordering::Release);
+        // The control worker may drain an earlier packet after a fresh key.
+        self.inbox.last.fetch_max(now, Ordering::Release);
     }
     pub(in crate::media) fn wake_input(&self) {
         if let Some(host) = self.host.upgrade()
@@ -114,16 +115,15 @@ impl Link {
         if packets.len() >= LIMIT {
             return;
         }
-        let mut packet = Packet {
-            // MAX_AGE includes time in the endpoint's datagram queue.
+        // Fill the inbox slot directly from Quinn's decrypted slice.
+        packets.push_back(Packet {
             at,
             epoch,
             number: part.number,
             len: part.body.len(),
             bytes: [0; dg::FIRST_DATAGRAM],
-        };
-        packet.bytes[..packet.len].copy_from_slice(part.body);
-        packets.push_back(packet);
+        });
+        packets.back_mut().unwrap().bytes[..part.body.len()].copy_from_slice(part.body);
         if packets.len() == 1 {
             drop(packets);
             self.wake_input();
@@ -145,11 +145,16 @@ impl Link {
             return Ok(());
         }
         let mut bytes = Vec::new();
+        let mut pending = rubylight_native::fetch::Pending::default();
         loop {
-            let item = stream.read_record(&mut bytes).await?;
+            let item = pending
+                .read(&mut stream, &mut bytes, |key, bytes| {
+                    self.fetched(key, bytes)
+                })
+                .await?;
             if !text
                 && let Some(state) = State::decode(item)
-                && self.desktop_record(state).await
+                && self.desktop_record(state, &mut pending)
             {
                 continue;
             }
@@ -235,6 +240,7 @@ pub(super) struct Receiver {
     attachment: u32,
     rights: u32,
     released: bool,
+    locked: bool,
     ack: Vec<u8>,
     last_confirm: Option<Instant>,
     owed: bool,
@@ -256,9 +262,7 @@ impl Receiver {
             self.motors.follow(link, &[None; 16], Instant::now());
         }
         desk.release();
-        let dropped = self.devices.dropped;
-        self.devices = Devices::default();
-        self.devices.dropped = dropped;
+        self.devices.release(revoke);
         self.log.release();
         self.released = true;
     }
@@ -293,6 +297,18 @@ impl Receiver {
 }
 
 impl Active {
+    #[cfg(test)]
+    pub(in crate::media) fn change_input_owner(&self) {
+        self.input_route.lock().unwrap().attachment.owner_revision ^= 1;
+    }
+
+    pub(super) fn silence_pads(&self) {
+        let mut receiver = self.devices.lock().unwrap();
+        let route = self.input_route.lock().unwrap();
+        if let Some(link) = route.link.upgrade().filter(|l| l.live()) {
+            receiver.motors.follow(&link, &[None; 16], Instant::now());
+        }
+    }
     pub(super) fn poll_input(&self, desk: &mut InputDesk<'_>) {
         let mut receiver = self.devices.lock().unwrap();
         let receiver = &mut *receiver;
@@ -311,7 +327,6 @@ impl Active {
             self.host
                 .upgrade()
                 .is_none_or(|h| h.h.moves.owner_revision() != route.attachment.owner_revision)
-                || self.screen.get().is_none_or(|s| s.locked())
                 || !link.live()
         };
         let blocked = rights == 0 || blocked_now();
@@ -320,7 +335,12 @@ impl Active {
             .now()
             .saturating_sub(inbox.last.load(Ordering::Acquire))
             >= 1_000_000;
-        let revoked = blocked || receiver.rights & !rights != 0;
+        // GameStream follows the Windows sign-in desktop. Let go of old
+        // presses on lock, then admit fresh input under the ordinary rights.
+        let locked = self.screen.get().is_none_or(|s| s.locked());
+        let locking = !changed && locked && !receiver.locked;
+        receiver.locked = locked;
+        let revoked = blocked || receiver.rights & !rights != 0 || locking;
         receiver.rights = rights;
         receiver.attachment = route.attachment.id;
         if changed || revoked || silent {
@@ -330,10 +350,17 @@ impl Active {
                 receiver.confirm(&link);
             }
         }
-        if blocked || silent {
-            inbox.discard();
+        let desktop_due = desk.desktop_due();
+        let private = blocked
+            || silent
+            || locked
+            || desktop_due && self.screen.get().is_none_or(|s| s.private());
+        if private {
             link.desktop.clear();
-            desk.clipboard(0, None, |_| {});
+            desk.pause_clipboard();
+        }
+        if blocked || silent || locking {
+            inbox.discard();
             return;
         }
         let mut apply = Apply {
@@ -423,7 +450,9 @@ impl Active {
             {
                 receiver.confirm(&link);
             }
-            if let Ok(state) = self.state.try_lock()
+            if desktop_due
+                && !private
+                && let Ok(state) = self.state.try_lock()
                 && state.on(&link)
                 && let Some(p) = state.answer.tracks.pictures.first()
             {

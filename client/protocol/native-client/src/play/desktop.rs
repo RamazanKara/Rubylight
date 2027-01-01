@@ -14,7 +14,7 @@ use rubylight_native::{
     },
 };
 use rubylight_protocol::{
-    clipboard_sync::{CLIPBOARD_SYNC_MESSAGE_TYPE as CLIP, Frame},
+    clipboard_sync::CLIPBOARD_SYNC_MESSAGE_TYPE as CLIP,
     cursor_shape::{
         CURSOR_POSITION_MESSAGE_TYPE as POSITION, CURSOR_SHAPE_MESSAGE_TYPE as SHAPE,
         CURSOR_SHAPE_REQUEST_MESSAGE_TYPE as REQUEST, CursorPosition, CursorShape,
@@ -25,7 +25,11 @@ use rubylight_protocol::{
 impl Play {
     pub fn desktop(&self, command: ClientMessage) -> Result<(), SendError> {
         let active = self.live.current();
-        let inputs = &active.sockets.inputs;
+        let inputs = active
+            .sockets
+            .inputs
+            .as_ref()
+            .ok_or(SendError::Unsupported)?;
         let mut bytes = Vec::new();
         let payload;
         let state = match command {
@@ -77,10 +81,48 @@ impl Play {
             .map_err(|_| SendError::Stopped)
     }
 }
+fn fetched(live: &Live, key: Fetch, bytes: Vec<u8>) {
+    let Some(shared) = live
+        .listener()
+        .filter(|s| !s.stopping.load(Ordering::Acquire))
+    else {
+        return;
+    };
+    let event = if key.kind == body::CURSOR {
+        let Some(CursorShape::Image { id, image }) = CursorShape::decode(&bytes) else {
+            return;
+        };
+        if u64::from(id) != key.revision {
+            return;
+        }
+        Event::CursorShape(Shape::Image {
+            id,
+            width: image.width,
+            height: image.height,
+            hotspot_x: image.hotspot_x,
+            hotspot_y: image.hotspot_y,
+            scale_percent: image.scale,
+            original_width: image.original_width,
+            original_height: image.original_height,
+            rgba: image.pixels,
+        })
+    } else {
+        let Some(frame) = fetch::clipboard(key, &bytes) else {
+            return;
+        };
+        Event::ClipboardSync(frame)
+    };
+    shared.listener.control_event(event);
+}
 async fn read(live: &Live, mut stream: Stream) -> io::Result<()> {
+    let mut pending = fetch::Pending::default();
     let mut bytes = Vec::new();
     loop {
-        let record = stream.read_record(&mut bytes).await?;
+        let record = pending
+            .read(&mut stream, &mut bytes, |key, bytes| {
+                fetched(live, key, bytes)
+            })
+            .await?;
         let active = live.current();
         let Some(p) = active.answer.tracks.pictures.first() else {
             continue;
@@ -90,36 +132,20 @@ async fn read(live: &Live, mut stream: Stream) -> io::Result<()> {
         };
         let event = match State::decode(record) {
             Some(State::CursorShape { track, cursor, id }) if track == p.track.id => {
+                pending.forget_cursor();
                 let shape = match cursor {
                     Cursor::Default => Shape::Default,
                     Cursor::Hidden => Shape::Hide,
                     Cursor::Image => {
-                        let key = Fetch {
-                            kind: body::CURSOR,
-                            revision: id.into(),
-                        };
-                        let Some(bytes) = fetch::get(&active.connection, key, None).await else {
-                            continue;
-                        };
-                        let Some(CursorShape::Image { id: key, image }) =
-                            CursorShape::decode(&bytes)
-                        else {
-                            continue;
-                        };
-                        if id != key {
-                            continue;
-                        }
-                        Shape::Image {
-                            id,
-                            width: image.width,
-                            height: image.height,
-                            hotspot_x: image.hotspot_x,
-                            hotspot_y: image.hotspot_y,
-                            scale_percent: image.scale,
-                            original_width: image.original_width,
-                            original_height: image.original_height,
-                            rgba: image.pixels,
-                        }
+                        pending.start(
+                            &active.connection,
+                            Fetch {
+                                kind: body::CURSOR,
+                                revision: id.into(),
+                            },
+                            None,
+                        );
+                        continue;
                     }
                 };
                 Event::CursorShape(shape)
@@ -140,6 +166,7 @@ async fn read(live: &Live, mut stream: Stream) -> io::Result<()> {
                     }
                     SHAPE => {
                         if let Some(CursorShape::Show { id }) = CursorShape::decode(m.payload) {
+                            pending.forget_cursor();
                             Event::CursorShape(Shape::Show { id })
                         } else {
                             continue;
@@ -156,15 +183,8 @@ async fn read(live: &Live, mut stream: Stream) -> io::Result<()> {
                 let Some(key) = fetch::item(formats, revision) else {
                     continue;
                 };
-                let Some(bytes) = fetch::get(&active.connection, key, Some(size)).await else {
-                    continue;
-                };
-                let Some(frame) =
-                    Frame::decode(&bytes).filter(|frame| fetch::format(frame) == Some(formats))
-                else {
-                    continue;
-                };
-                Event::ClipboardSync(frame)
+                pending.start(&active.connection, key, Some(size));
+                continue;
             }
             _ => continue,
         };
@@ -176,25 +196,38 @@ async fn read(live: &Live, mut stream: Stream) -> io::Result<()> {
 
 pub(super) async fn serve(live: &Live) -> io::Result<()> {
     let active = live.current();
+    let Some(inputs) = &active.sockets.inputs else {
+        return Ok(());
+    };
     let (tx, rx) = tokio::sync::oneshot::channel();
     let mut send = Some(tx);
     let incoming = async {
         loop {
-            let mut s = active.connection.accept().await?;
+            // Losing the connection ends Play. A reset during a single
+            // stream header belongs to that stream alone.
+            let Ok(mut s) = active.connection.incoming().await?.await else {
+                continue;
+            };
             match s.kind() {
                 stream::STATE if send.is_some() => {
                     let _ = send.take().unwrap().send(s);
                 }
                 stream::REQUEST => {
-                    let request = s
-                        .read_request_if(|method| method == method::FETCH, |_, _| Ok(0))
-                        .await?;
-                    let answer = active
-                        .sockets
-                        .inputs
-                        .offers
-                        .answer(&request, |kind| live.clipboard && kind != body::CURSOR);
-                    s.answer(method::FETCH, &answer).await?;
+                    let reply = async {
+                        let request = s
+                            .read_request_if(|method| method == method::FETCH, |_, _| Ok(0))
+                            .await?;
+                        let answer = inputs
+                            .offers
+                            .answer(&request, |kind| live.clipboard && kind != body::CURSOR);
+                        s.send_answer(method::FETCH, &answer).await
+                    };
+                    if !matches!(
+                        tokio::time::timeout(std::time::Duration::from_secs(3), reply).await,
+                        Ok(Ok(()))
+                    ) {
+                        s.reset(close::FORMAT);
+                    }
                 }
                 _ => s.reset(close::NOT_ALLOWED),
             }

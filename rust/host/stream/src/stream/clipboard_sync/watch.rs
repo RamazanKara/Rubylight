@@ -672,8 +672,22 @@ pub(super) fn run<C: Clipboard>(
 ) {
     // Failures are warned about once until the clipboard works again.
     let (mut write_failed, mut read_failed) = (false, false);
+    let mut pause = 0;
     loop {
         let next = items.take(POLL);
+        if next.is_err() {
+            return;
+        }
+        let current = items.pause.load(Ordering::Acquire);
+        if current != pause || current & 1 != 0 {
+            pause = current;
+            watch.seen = watch.clipboard.sequence();
+            watch.last = None;
+            watch.cancel_pending_files();
+            if current & 1 != 0 {
+                continue;
+            }
+        }
         if let Some(allowed) = *items.allowed.lock().unwrap() {
             watch.allowed = allowed;
         }

@@ -366,7 +366,7 @@ async fn native_stream_picture_socket_requires_sealed_challenge_on_paired_connec
     conn.close(stream::close::DONE);
     let hub = listener.service.hub.as_ref().unwrap().clone();
     listener.shutdown().await;
-    assert!(hub.routes.lock().unwrap().ids.is_empty());
+    assert!(hub.routes.read().unwrap().ids.is_empty());
 }
 
 mod launch;

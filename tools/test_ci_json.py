@@ -466,15 +466,17 @@ class CiJsonAndDigest(unittest.TestCase):
                        conclusion='success', run_attempt=1)
         gate = dict(name='gate', databaseId=123, conclusion='success')
         local = _jobs('checks', 'windows', 'linux-package', 'installed')
-        jobs = {9: [gate, *_jobs('test', 'lint', 'linux', 'web-lint', conclusion='skipped'), *local], 8: HOST}
+        jobs = {9: [gate, *_jobs('test', 'lint', 'linux', 'web-lint', conclusion='skipped'), *local], 8: HOST, 10: TOOLS}
         url = f'https://github.com/{ci.REPO}/actions/runs/8'
 
         def replay(source, log=(f'##[notice]{sha} already passed in {url}',)):
-            return self.snapshot(host, branch='main', files=['packaging/linux/a'], jobs_by_id=jobs,
+            return self.snapshot(host, _run_item(10, 'Developer workflow checks'), branch='main',
+                                 files=['packaging/linux/a'], jobs_by_id=jobs,
                                  sources={'actions/runs/8': source}, gate_log=log)
         good = replay(earlier)
         self.assertTrue(good['ready'], good)
-        self.assertEqual(good['runs'][0]['reused_from'], dict(database_id=8, branch='wip/test', sha=sha, url=url, attempt=1))
+        windows = next(run for run in good['runs'] if run['workflow'] == 'Rubylight Windows')
+        self.assertEqual(windows['reused_from'], dict(database_id=8, branch='wip/test', sha=sha, url=url, attempt=1))
         for changes in (dict(head_sha='other'), dict(event='pull_request'), dict(head_repository=dict(full_name='fork/r')),
                         dict(path='.github/workflows/developer-tools.yml'), dict(conclusion='failure', run_attempt=2)):
             self.assertEqual(replay(dict(earlier, **changes))['readiness'], 'missing')
@@ -492,12 +494,12 @@ class CiJsonAndDigest(unittest.TestCase):
                       event='workflow_dispatch', head_repository=dict(full_name=ci.REPO), status='completed',
                       conclusion='success', run_attempt=1)
         gate = dict(name='gate', databaseId=123, conclusion='success')
-        jobs = {1: TOOLS, 2: [gate, *_jobs('checks', 'login', 'linux', 'decky', conclusion='skipped')]}
+        jobs = {1: TOOLS, 3: _jobs('package'), 2: [gate, *_jobs('checks', 'login', 'linux', 'decky', conclusion='skipped')]}
         args = dict(branch='main', files=['tools/dev.py'], jobs_by_id=jobs, sources={'actions/runs/1': source},
                     gate_log=[f'{sha} already passed in https://github.com/{ci.REPO}/actions/runs/1'])
-        self.assertTrue(self.snapshot(run, **args)['ready'])
+        self.assertTrue(self.snapshot(run, _run_item(3, 'macOS host'), **args)['ready'])
         jobs[1] = [j for j in TOOLS if j['name'] != 'login (windows-latest)']
-        self.assertFalse(self.snapshot(run, **args)['ready'])
+        self.assertFalse(self.snapshot(run, _run_item(3, 'macOS host'), **args)['ready'])
 
     def test_main_reads_large_release_pushes_locally_without_a_truncated_compare(self):
         before, head = 'a' * 40, 'b' * 40
@@ -534,9 +536,12 @@ class CiJsonAndDigest(unittest.TestCase):
 
     def test_default_branch_and_main_read_only_status(self):
         runs = [_run_item(501, 'Rubylight Windows'), _run_item(502, 'Developer workflow checks')]
+        manual = _run_item(503, 'macOS host', event='workflow_dispatch')
+        self.assertEqual(self.snapshot(*runs, manual, branch='main')['missing'], ['macOS host'])
+        runs.append(_run_item(503, 'macOS host'))
         with mock.patch.object(ci, 'current_branch', return_value='main'):
             code, out, _ = self._invoke(['--json', '--no-wait'], runs, branch=None,
-                                        jobs_by_id={501: HOST + _jobs('windows', 'linux-package', 'installed'), 502: TOOLS})
+                                        jobs_by_id={501: HOST + _jobs('windows', 'linux-package', 'installed'), 502: TOOLS, 503: _jobs('package')})
         self.assertEqual(code, 0, out)
         payload = json.loads(out)
         self.assertEqual(payload['branch'], 'main')

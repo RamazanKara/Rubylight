@@ -39,6 +39,8 @@ struct Peer {
     conn: Connection,
     urgent: Stream,
     _endpoint: Endpoint,
+    #[cfg(target_os = "linux")]
+    greeting: HostHello,
 }
 fn hello() -> ClientHello {
     let (ciphers, fastest) = rubylight_wire::native_media::ciphers();
@@ -102,6 +104,8 @@ impl Peer {
             conn,
             urgent,
             _endpoint: endpoint,
+            #[cfg(target_os = "linux")]
+            greeting: host,
         }
     }
     async fn call(
@@ -203,6 +207,8 @@ fn launch(app_id: u32) -> Launch {
     }
 }
 
+#[cfg(target_os = "linux")]
+mod driver;
 mod render;
 fn desktop(f: &Fixture) -> (App, crate::Listener) {
     desktop_with(f, axum::Router::new())
@@ -322,7 +328,7 @@ async fn native_stream_launch_plan_pause_return_and_takeover() {
             .as_ref()
             .unwrap()
             .routes
-            .lock()
+            .read()
             .unwrap();
         routes.peers.values().any(|weak| {
             weak.upgrade()
@@ -340,7 +346,7 @@ async fn native_stream_launch_plan_pause_return_and_takeover() {
             .as_ref()
             .unwrap()
             .routes
-            .lock()
+            .read()
             .unwrap()
             .ids
             .is_empty()
@@ -726,7 +732,7 @@ async fn native_stream_listener_shutdown_stops_even_a_parked_session() {
             .as_ref()
             .unwrap()
             .routes
-            .lock()
+            .read()
             .unwrap()
             .ids
             .is_empty()
@@ -780,7 +786,7 @@ async fn native_stream_failed_start_gives_back_the_claim_without_ending_unstarte
     let hub = service.hub.as_ref().unwrap();
     let link = hub
         .routes
-        .lock()
+        .read()
         .unwrap()
         .peers
         .values()

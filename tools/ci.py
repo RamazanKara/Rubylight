@@ -47,6 +47,7 @@ WORKFLOWS = {
     'www': 'www.yml',
     'windows-arm64': 'nightjar-windows-arm64.yml',
     'mirror': 'nightjar-mirror.yml',
+    'macos-host': 'macos-host.yml',
 }
 WORKFLOW_NAMES = {
     'host': 'Rubylight Windows',
@@ -59,9 +60,10 @@ WORKFLOW_NAMES = {
     'www': 'Website',
     'windows-arm64': 'Nightjar Windows ARM64',
     'mirror': 'Nightjar mirror',
+    'macos-host': 'macOS host',
 }
 # Keep --dispatch all's original scope. The mirror publishes to another repository.
-DISPATCH = [k for k in WORKFLOWS if k != 'mirror']
+DISPATCH = [k for k in WORKFLOWS if k not in ('mirror', 'macos-host')]
 DISPATCH_ALL = [k for k in DISPATCH if k not in ('www', 'windows-arm64')]
 # The Macs, and the quick job that must have compiled the commit before one is used.
 SCARCE = ('macos', 'ios')
@@ -237,6 +239,8 @@ def runs_for(branch, sha, dispatches=()):
     # manual runs for the latest verdict, including a failure after a green run.
     manual = MAC_WORKFLOWS.intersection(dispatches)
     return [r for r in data if r['headSha'] == sha and r.get('headBranch', branch) == branch
+            # A manual host release can check out a different commit via inputs.commit.
+            and (branch != 'main' or r['workflowName'] != WORKFLOW_NAMES['macos-host'] or r['event'] == 'push')
             and (r['workflowName'] not in manual or r['event'] == 'workflow_dispatch') and (
         r['event'] in ('push', 'workflow_dispatch') or
         # A non-push upstream run triggers a skipped mirror. It says nothing
@@ -295,7 +299,7 @@ def wait_until_compiled(branch, sha, args, earlier=(), deadline=None, dispatches
             return f'No Mac started: {COMPILES[1]} did not pass on {sha[:9]} ({state}). Fix that first.', 1
         if state is None and (args.no_wait or waited >= args.settle):
             return (f'No Mac started: nothing has compiled {sha[:9]} on Linux yet. '
-                    f'Add {COMPILES[0]} to --dispatch, or use --anyway.'), 2
+                    f'Add {COMPILES[0]} to --dispatch.'), 2
         remaining = (deadline if deadline is not None else started + args.timeout) - now
         if args.no_wait or remaining <= 0:
             return f'No Mac started: {COMPILES[1]} is still running on {sha[:9]}.', 3
@@ -431,6 +435,7 @@ CHECKS = {
     'webos': ('Package for LG TVs',),
     'www': ('Pages',),
     'mirror': ('mirror',),
+    'macos-host': ('package',),
     'windows-arm64': ('Compile',),
     'ios': ('iOS device on xcode-27', 'iOS simulator on xcode-27', 'Apple TV'),
     'macos': ('Desktop on macos-26', 'Universal DMG on macos-26'),
@@ -711,6 +716,9 @@ def watch(branch, args, wanted, locks):
         # The newest run per workflow (a re-run or a later dispatch replaces it).
         latest = latest_runs(found)
         state = {(n, r['status'], r['conclusion'], r['databaseId'], r.get('attempt', 1)) for n, r in latest.items()}
+        if branch == 'main' and not last and any(r['status'] != 'completed' and r['event'] == 'push'
+                                                 for r in latest.values()):
+            print('Main checks are running. Batch follow-up changes to avoid cancelling them.', file=sys.stderr)
         if state != last:
             for n, status, conclusion, run_id, attempt in sorted(state - last if args.resume else state):
                 if args.events:

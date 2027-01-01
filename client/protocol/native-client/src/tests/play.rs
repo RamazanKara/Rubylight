@@ -1,4 +1,5 @@
 //! Exercise the real two-socket path, request and urgent stream. All sockets are loopback.
+mod stop;
 use super::*;
 use crate::play::{Failure, Play};
 use nightjar_engine::session::error::NativeFailure;
@@ -22,7 +23,7 @@ use tokio::sync::mpsc;
 #[derive(Debug)]
 struct Hook(mpsc::Sender<(SocketAddr, Vec<u8>)>);
 impl Packets for Hook {
-    fn receive(&self, from: SocketAddr, packet: Packet, bytes: &[u8]) {
+    fn receive(&self, from: SocketAddr, packet: Packet, bytes: &mut [u8]) {
         if packet == Packet::Ours {
             let _ = self.0.try_send((from, bytes.to_vec()));
         }

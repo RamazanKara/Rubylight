@@ -180,7 +180,7 @@ async fn wrong_pinned_key_is_refused() {
 #[derive(Debug, Default)]
 struct Counter(AtomicUsize);
 impl Packets for Counter {
-    fn receive(&self, _: std::net::SocketAddr, kind: wire::sort::Packet, _: &[u8]) {
+    fn receive(&self, _: std::net::SocketAddr, kind: wire::sort::Packet, _: &mut [u8]) {
         assert_eq!(kind, wire::sort::Packet::Ours);
         self.0.fetch_add(1, Ordering::Relaxed);
     }
@@ -211,7 +211,7 @@ impl Packets for Unproven {
         self.0.fetch_add(1, Ordering::Relaxed);
         Some((false, false))
     }
-    fn receive(&self, _: std::net::SocketAddr, _: wire::sort::Packet, _: &[u8]) {
+    fn receive(&self, _: std::net::SocketAddr, _: wire::sort::Packet, _: &mut [u8]) {
         panic!("unproven address reached the packet handler")
     }
 }

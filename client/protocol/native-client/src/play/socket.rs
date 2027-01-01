@@ -42,7 +42,7 @@ impl std::fmt::Debug for Rest {
 }
 
 impl Packets for Rest {
-    fn receive(&self, from: SocketAddr, packet: Packet, bytes: &[u8]) {
+    fn receive(&self, from: SocketAddr, packet: Packet, bytes: &mut [u8]) {
         if from != self.host
             || packet != Packet::Ours
             || !(datagram::MIN_DATAGRAM..=FIRST_DATAGRAM).contains(&bytes.len())
@@ -60,10 +60,10 @@ impl Packets for Rest {
 }
 
 pub(super) struct Sockets {
-    pub inputs: super::input::Records,
+    pub inputs: Option<super::input::Records>,
     pub voice: Mutex<super::microphone::Voice>,
     pub motors: Mutex<super::motors::Motors>,
-    pub pictures: UdpSocket,
+    pub pictures: Option<UdpSocket>,
     pub buffer: Option<ReceiveBuffer>,
     pub rest: Mutex<mpsc::Receiver<Datagram>>,
     pub picture_wake: net::NextSocket,
@@ -115,6 +115,9 @@ impl Sockets {
     /// marker is local, so no peer can send one or receive one.
     pub(super) fn wake_readers(&self) {
         self.picture_wake.wake_for_stop();
+        self.wake_sound();
+    }
+    pub(super) fn wake_sound(&self) {
         let _ = self.sound_wake.try_send(Datagram {
             at: 0,
             size: 0,
@@ -123,7 +126,9 @@ impl Sockets {
     }
 
     pub fn stop(&self) {
-        self.inputs.closed.store(true, Ordering::Release);
+        if let Some(inputs) = &self.inputs {
+            inputs.closed.store(true, Ordering::Release);
+        }
         self.seal.lock().unwrap().stop();
         self.receive.lock().unwrap().stop();
     }
@@ -152,6 +157,9 @@ pub(super) async fn open(
     };
     let bind = |bytes, qos| net::bind_udp_sized(local, bytes, qos, location, true, |_| {});
     let (socket, audio) = bind(256 << 10, Qos::Audio)?;
+    // The send side holds the shared sealer through send_to. Do not rely on
+    // Quinn making this handle nonblocking when it registers its duplicate.
+    socket.set_nonblocking(true)?;
     // At most 128 datagrams (150 KiB) and 50 ms, enforced again by the consumer.
     let (ring, rest) = mpsc::sync_channel(128);
     let hook = Rest {
@@ -188,7 +196,7 @@ pub(super) async fn open(
     let mut receive = Receiver::new(opener);
     let picture_wake = net::NextSocket::default();
     let (pictures, buffer) = if microphone_only {
-        (socket.try_clone()?, None)
+        (None, None)
     } else {
         let (pictures, buffer) = bind(4 << 20, Qos::Video)?;
         pictures.connect(addr)?;
@@ -201,13 +209,14 @@ pub(super) async fn open(
         }
         let pictures = udp.into_std()?;
         picture_wake.prepare(&pictures)?;
-        (pictures, buffer)
+        (Some(pictures), buffer)
     };
     let kib = [buffer, audio].map(|b| b.map_or(0, |b| b.granted_kib()));
     let sockets = Arc::new(Sockets {
         voice: Default::default(),
         motors: Default::default(),
-        inputs: super::input::Records::new(&connection, hello.kinds.contains(&kind::INPUT)),
+        inputs: (!microphone_only && hello.kinds.contains(&kind::INPUT))
+            .then(|| super::input::Records::new(&connection)),
         pictures,
         buffer,
         rest: Mutex::new(rest),

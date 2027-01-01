@@ -2,7 +2,7 @@
 //! surviving teardown sees a stopped queue and cannot hold the driver open.
 use super::*;
 use nightjar_engine::input::event::feature;
-use std::sync::Mutex;
+use std::{sync::Mutex, time::Instant};
 
 #[derive(Clone)]
 pub(super) struct Handle {
@@ -89,9 +89,8 @@ impl Source {
 
 impl Native {
     /// END, then signal every producer and consumer, then join them on the
-    /// same deadline. Hand both devices to the usual watched release path.
+    /// teardown budget. Hand both devices to the usual watched release path.
     pub(super) fn teardown(mut self, parts: &mut Parts) {
-        use std::time::Instant;
         match &mut self.source {
             Source::Picture(picture) => picture.signal_stop(),
             Source::Microphone(play) => play.begin_stop(),
@@ -104,14 +103,98 @@ impl Native {
         }
 
         let deadline = Instant::now() + shared::TEARDOWN_JOIN_BUDGET;
-        if let Source::Picture(picture) = &mut self.source {
-            parts.video_decoder = picture.join_until(deadline);
+        join_workers(
+            parts,
+            deadline,
+            |deadline| {
+                if let Some(input) = &mut self.input.driver {
+                    input.join_until(deadline);
+                }
+            },
+            |deadline| match &mut self.source {
+                Source::Picture(picture) => picture.join_until(deadline),
+                Source::Microphone(_) => None,
+            },
+        );
+        let play = match &mut self.source {
+            Source::Picture(picture) => &mut picture.play,
+            Source::Microphone(play) => play,
+        };
+        play.join_control(deadline);
+    }
+}
+
+fn join_workers(
+    parts: &mut Parts,
+    deadline: Instant,
+    input: impl FnOnce(Instant),
+    picture: impl FnOnce(Instant) -> Option<Box<dyn VideoDecoder>>,
+) {
+    // All workers have already been signalled. Reserve the last two seconds
+    // for video, just as Parts does, even if a sound service never answers.
+    let audio_deadline = deadline - Duration::from_secs(2);
+    input(Instant::now() + Duration::from_millis(500));
+    if let Some(audio) = parts.audio.take()
+        && let Some(renderer) = audio.stop_until(audio_deadline)
+    {
+        shared::release_audio(renderer, audio_deadline, &parts.shared);
+    }
+    parts.video_decoder = picture(deadline);
+}
+
+#[test]
+fn a_stuck_picture_cannot_hold_sound_and_input_until_the_deadline() {
+    use std::sync::mpsc;
+    struct Output(mpsc::Sender<()>);
+    impl Listener for Output {}
+    impl AudioRenderer for Output {
+        fn init(&mut self, _: &AudioSetup) -> Result<(), i32> {
+            Ok(())
         }
-        if let Some(audio) = parts.audio.take() {
-            parts.audio_renderer = audio.stop_until(deadline);
-        }
-        if let Some(input) = &mut self.input.driver {
-            input.join_until(deadline);
+        fn play(&mut self, _: Option<&[u8]>) {}
+        fn cleanup(&mut self) {
+            self.0.send(()).unwrap();
         }
     }
+
+    let (release, released) = mpsc::channel();
+    let mut parts = Parts::new(Arc::new(Output(release.clone())), false, false);
+    parts.audio = Some(
+        audio::AudioStream::start(
+            || {
+                Ok(
+                    |_: &mut audio::AudioPipeline,
+                     _: &Arc<Shared>,
+                     _: &std::sync::atomic::AtomicBool| {},
+                )
+            },
+            Box::new(Output(release)),
+            true,
+            parts.audio_shared.clone(),
+            parts.shared.clone(),
+        )
+        .unwrap(),
+    );
+    parts.audio.as_ref().unwrap().signal_stop();
+    let (joined, input) = mpsc::channel();
+    join_workers(
+        &mut parts,
+        Instant::now() + shared::TEARDOWN_JOIN_BUDGET,
+        |deadline| {
+            assert!(deadline > Instant::now());
+            joined.send(()).unwrap();
+        },
+        |deadline| {
+            // Model a decoder that cannot return until the other workers finish.
+            let result = input.recv_timeout(Duration::from_millis(100));
+            assert!(result.is_ok(), "input still waiting behind video");
+            assert!(
+                released.try_recv().is_ok(),
+                "audio still waiting behind video"
+            );
+            assert!(deadline > Instant::now());
+            None
+        },
+    );
+    assert!(parts.teardown());
 }

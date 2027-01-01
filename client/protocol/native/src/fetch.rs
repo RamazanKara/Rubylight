@@ -121,9 +121,78 @@ impl Offers {
         }
     }
 }
+type Body = std::pin::Pin<Box<dyn Future<Output = (Fetch, Option<Vec<u8>>)> + Send>>;
+
+/// Pump up to one fetch of each kind alongside a single STATE read. Dropping
+/// the slot cancels a superseded request, without abandoning a partial header.
+#[derive(Default)]
+pub struct Pending {
+    cursor: Option<Body>,
+    // At most one text and one image. A compound copy must reach the
+    // existing clipboard worker in offer order, even if PNG is smaller.
+    copies: std::collections::VecDeque<(u16, Body)>,
+}
+
+impl Pending {
+    pub fn start(&mut self, connection: &Connection, key: Fetch, size: Option<u64>) {
+        if fetch::limit(key.kind).is_none() {
+            return;
+        }
+        let connection = connection.clone();
+        let body: Body = Box::pin(async move { (key, get(&connection, key, size).await) });
+        if key.kind == fetch::CURSOR {
+            self.cursor = Some(body);
+        } else {
+            self.copies.retain(|(kind, _)| *kind != key.kind);
+            self.copies.push_back((key.kind, body));
+        }
+    }
+    pub fn forget_cursor(&mut self) {
+        self.cursor = None;
+    }
+    async fn next(&mut self) -> (Fetch, Option<Vec<u8>>) {
+        use std::task::Poll;
+        std::future::poll_fn(|cx| {
+            if let Some(cursor) = &mut self.cursor
+                && let Poll::Ready(result) = cursor.as_mut().poll(cx)
+            {
+                self.cursor = None;
+                return Poll::Ready(result);
+            }
+            if let Some((_, body)) = self.copies.front_mut()
+                && let Poll::Ready(result) = body.as_mut().poll(cx)
+            {
+                self.copies.pop_front();
+                return Poll::Ready(result);
+            }
+            Poll::Pending
+        })
+        .await
+    }
+    pub async fn read<'a>(
+        &mut self,
+        stream: &mut crate::Stream,
+        bytes: &'a mut Vec<u8>,
+        mut receive: impl FnMut(Fetch, Vec<u8>),
+    ) -> std::io::Result<crate::wire::record::Record<'a>> {
+        let record = stream.read_record(bytes);
+        tokio::pin!(record);
+        loop {
+            tokio::select! {
+                record=&mut record=>return record,
+                (key,body)=self.next()=> if let Some(body)=body {receive(key,body)},
+            }
+        }
+    }
+}
+
+pub fn clipboard(key: Fetch, body: &[u8]) -> Option<Frame> {
+    let frame = Frame::decode(body)?;
+    (item(format(&frame)?, key.revision)? == key).then_some(frame)
+}
 pub async fn get(connection: &Connection, key: Fetch, size: Option<u64>) -> Option<Vec<u8>> {
     let max = fetch::limit(key.kind)?;
-    if size.is_some_and(|s| s > max as u64) {
+    if size.is_some_and(|s| s == 0 || s > max as u64) {
         return None;
     }
     let request = Request {
@@ -145,6 +214,87 @@ pub async fn get(connection: &Connection, key: Fetch, size: Option<u64>) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn native_input_compound_clipboard_preserves_offer_order() {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let text = Fetch {
+            kind: fetch::TEXT,
+            revision: 1,
+        };
+        let image = Fetch {
+            kind: fetch::IMAGE,
+            revision: 2,
+        };
+        let mut pending = Pending::default();
+        pending.copies.push_back((
+            text.kind,
+            Box::pin(async move {
+                let _ = rx.await;
+                (text, None)
+            }),
+        ));
+        pending
+            .copies
+            .push_back((image.kind, Box::pin(async move { (image, None) })));
+        // A ready image must not jump over the text sharing its token.
+        tokio::select! {
+            biased;
+            _=pending.next()=>panic!("image overtook text"),
+            ()=std::future::ready(())=>{}
+        }
+        tx.send(()).unwrap();
+        assert_eq!(pending.next().await.0, text);
+        assert_eq!(pending.next().await.0, image);
+    }
+
+    #[tokio::test]
+    async fn native_input_fetch_does_not_stop_state_or_deliver_an_old_cursor() {
+        use crate::tests::{connect, pair};
+        use crate::wire::stream;
+        let (server, client) = pair(false);
+        let (host, device) = connect(&server, &client).await;
+        let mut tx = host.open(stream::STATE).await.unwrap();
+        let mut rx = device.accept().await.unwrap();
+        let mut pending = Pending::default();
+        pending.start(
+            &device,
+            Fetch {
+                kind: fetch::CURSOR,
+                revision: 1,
+            },
+            None,
+        );
+        let mut bytes = Vec::new();
+        let unblock = async {
+            let mut stalled = host.accept().await.unwrap();
+            let request = stalled.read_request(|_, _| Ok(0)).await.unwrap();
+            let key = Fetch::decode(&request.json).unwrap();
+            assert_eq!(key.revision, 1);
+            let mut msg = vec![];
+            assert!(
+                State::Battery {
+                    controller: 1,
+                    generation: 1,
+                    state: 1,
+                    percent: 10
+                }
+                .encode_into(&mut msg)
+            );
+            tx.write_record(&msg).await.unwrap();
+            stalled
+        };
+        let (stalled, got) = tokio::join!(
+            unblock,
+            pending.read(&mut rx, &mut bytes, |_, _| panic!("premature body"))
+        );
+        assert!(matches!(
+            State::decode(got.unwrap()),
+            Some(State::Battery { .. })
+        ));
+        pending.forget_cursor();
+        assert!(pending.cursor.is_none() && pending.copies.is_empty());
+        drop(stalled);
+    }
     #[test]
     fn native_input_fetch_vector_is_scoped_bounded_and_rechecked() {
         let offers = Offers::default();

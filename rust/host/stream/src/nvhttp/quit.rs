@@ -31,10 +31,6 @@ pub fn terminate_refused(h: &Shared, client: &str) -> bool {
     let remote_active = remote_active || butterpollo_win_io::process::gamescope::reserved();
     (remote_active && !same_device(&game.owner, client)) || h.claimed_by_other(client)
 }
-/// Whether two clients are one device's screens: a quit closes the game of both.
-pub fn same_device(a: &str, b: &str) -> bool {
-    butterpollo_session::state::device_uuid(a) == butterpollo_session::state::device_uuid(b)
-}
 /// Unplug the controllers that streams which ended still park, except those in `kept`, and wait
 /// until XInput shows them gone: so a new Nucleus Co-op session's players take the first free
 /// slots (#56), and a background game reads none but its own. `kept` always has a pending

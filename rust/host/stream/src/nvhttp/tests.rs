@@ -1,20 +1,4 @@
 use super::stream_key_id;
-#[test]
-fn only_rl_second_screen_1_marks_a_request_of_the_second_screen() {
-    for (query, second) in [
-        (None, false),
-        (Some(""), false),
-        (Some("bitrate=1"), false),
-        (Some("rlSecondScreen=0"), false),
-        (Some("rlSecondScreen=true"), false),
-        (Some("xrlSecondScreen=1"), false),
-        (Some("rlSecondScreen=1"), true),
-        (Some("appid=1&rlSecondScreen=1&rikeyid=2"), true),
-        (Some("rlSecondScreen=%31"), true),
-    ] {
-        assert_eq!(super::second_screen_query(query), second, "{query:?}");
-    }
-}
 /// A running game of `owner`.
 fn running_app(f: &crate::state::test_support::Fixture, owner: &str) {
     running_desktop(f, owner);

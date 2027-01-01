@@ -87,18 +87,6 @@ impl RefusalLog {
         Some(suppressed)
     }
 }
-/// Whether `c` comes from a paired, enabled device, as [`authenticated`]
-/// finds it, without noting a request.
-fn paired_connection(h: &Shared, c: &Connection) -> bool {
-    c.tls
-        && c.certificate.as_deref().is_some_and(|der| {
-            h.paired
-                .read()
-                .unwrap()
-                .client_by_certificate(der)
-                .is_some()
-        })
-}
 /// Image clipboard requests take turns: each holds up to the image limit as
 /// its body or copy, and far more while it converts, so they would add up.
 /// A device asking again before its last image request has ended is

@@ -104,7 +104,9 @@ pub(super) async fn serverinfo(
         note_client_agent(
             &h,
             butterpollo_session::state::device_uuid(&client.uuid),
-            &headers,
+            headers
+                .get(header::USER_AGENT)
+                .and_then(|v| v.to_str().ok()),
         );
     }
     let paired = client.is_some();
@@ -170,38 +172,6 @@ pub(super) async fn serverinfo(
         pyrowave_link,
         driver_ready,
     )
-}
-/// Keeps what the device's client calls itself, for the console's warning
-/// about known-broken client builds. A request without one clears it.
-fn note_client_agent(h: &Shared, uuid: &str, headers: &axum::http::HeaderMap) {
-    let agent = headers
-        .get(axum::http::header::USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .map(|v| v.trim().chars().take(256).collect::<String>())
-        .unwrap_or_default();
-    let mut agents = h.client_agents.lock().unwrap();
-    if agent.is_empty() {
-        agents.remove(uuid);
-    } else {
-        agents.insert(uuid.to_owned(), agent);
-    }
-}
-/// Whether `client` has a stream of the running game to come back to, though another device or
-/// nobody owns the game: `/resume` takes it up again. Nightjar asks this after a lost connection and
-/// when the player returns, and a game that isn't named means that the PC ended the stream. Any
-/// other device learns nothing of the game.
-fn comes_back(h: &Shared, client: &Client, generation: &str) -> bool {
-    if client.perm & VIEW == 0 || crate::invites::invited(client).is_some() {
-        return false;
-    }
-    h.device_guests
-        .place_in(generation, &client.uuid)
-        .unwrap_or_else(|| {
-            h.current_app.lock().unwrap().as_ref().is_some_and(|game| {
-                game.generation == generation
-                    && game.streamed_by.contains(device_uuid(&client.uuid))
-            })
-        })
 }
 #[allow(clippy::too_many_arguments)]
 pub fn serverinfo_response(

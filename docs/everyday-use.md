@@ -12,7 +12,7 @@ The console is Rubylight's web page on the PC, at **https://localhost:47990**. *
 | --- | --- |
 | **Home** | See what is running, the active device and stream health, with **Stream details** for graphs and timing. Warnings, paused games, co-op seats and guest requests show here. |
 | **Games** | Add games from launchers or folders, manage covers and set options for individual games. |
-| **Work** | Set up [Work](workstation-mode.md), a second Windows desktop for work, and choose which devices may use it. |
+| **Second desktop** | Set up [Second desktop](workstation-mode.md), a second Windows desktop, and choose which devices may use it. |
 | **Devices** | Pair a device, choose what it can do and set its stream preferences. |
 | **Settings** | Start with **Quick settings** for **Smoothness**, **Picture**, **Sound** and **Controls**. Search once across all settings or open **Expert** for the encoder, capture and codecs. |
 | **Help** | The PC's address for a device that doesn't find it, **Log analysis**, the **Graphics card check** and **Report a problem**, with the support bundle. |
@@ -107,17 +107,19 @@ Each device can also have its own stream preset, display layout, controller type
 
 <a id="workstations"></a>
 
-## Work
+<a id="work"></a>
 
-On Windows Pro, Education and Enterprise, [Work](workstation-mode.md) opens a private desktop for approved programs while someone else uses the PC. The ordinary **Desktop** stream shares the current Windows session. Pairing alone gives no access to Work, even for the first device or one with **Everything** or **Host control**.
+## Second desktop
 
-1. Open **Work → Set up**. Run **PC checks** and review any fix before applying it.
+On Windows Pro, Education and Enterprise, [Second desktop](workstation-mode.md) opens a private desktop for approved programs while someone else uses the PC. The ordinary **Desktop** stream shares the current Windows session. Pairing alone gives no access to the second desktop, even for the first device or one with **Everything** or **Host control**.
+
+1. Open **Second desktop → Set up**. Run **PC checks** and review any fix before applying it.
 2. Add **Approved applications**. Choose any **Shared folders**, then review **Picture and sound**.
-3. Select **Enable & verify Work**. The page updates as checks finish and devices connect.
+3. Select **Enable & verify second desktop**. The page updates as checks finish and devices connect.
 4. Under **Device access**, select **Edit access**. Choose **View**, **Control** or **Full access**, or use **Custom** for individual permissions. Internet access always needs a separate choice in **Custom**.
-5. Check the changes, select **Save access** and confirm if asked. To remove access for one device, choose **Clear all rights** and then **Save access**. **Revoke all access** removes Work permissions for all devices and ends active connections immediately.
+5. Check the changes, select **Save access** and confirm if asked. To remove access for one device, choose **Clear all rights** and then **Save access**. **Revoke all access** removes second desktop permissions for all devices and ends active connections immediately.
 
-Work uses your signed-in Windows account. Grant access only to trusted devices. **Resource preference** lets you balance Work with local gaming. To play a game with a controller while someone uses the PC, see [background streaming](configuration.md#background-streaming).
+Second desktop uses your signed-in Windows account. Grant access only to trusted devices. **Resource preference** lets you balance the second desktop with local gaming. To play a game with a controller while someone uses the PC, see [background streaming](configuration.md#background-streaming).
 
 ## Sleep and wake
 

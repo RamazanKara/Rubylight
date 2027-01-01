@@ -162,7 +162,7 @@ These are defaults for **unset** keys, not a list of values you must copy into a
 
 In **Devices**, choose **Access ends** when you approve a PIN or create a pairing code. The time starts when the device pairs. Existing devices and new approvals start at **Never** unless you choose a duration. For a paired device, open **Settings → Permissions**. The selected date and time stay the same when you edit something else. Choosing a duration starts a new period when you save.
 
-Time passes while the PC sleeps or is off. Nightjar warns the player when five minutes or less remain. At the deadline the stream ends and the device loses access to the PC, including files, USB and Work. The device stays listed as **Access ended**. Choose **Allow for 7 days** to repeat a seven-day visit, for example. The PC renews access immediately. If an older app forgot the PC while access was off, pair it again. The same device certificate keeps its entry in the list. Review any separate Work permissions again in Work. Unpairing removes the device.
+Time passes while the PC sleeps or is off. Nightjar warns the player when five minutes or less remain. At the deadline the stream ends and the device loses access to the PC, including files, USB and the second desktop. The device stays listed as **Access ended**. Choose **Allow for 7 days** to repeat a seven-day visit, for example. The PC renews access immediately. If an older app forgot the PC while access was off, pair it again. The same device certificate keeps its entry in the list. Review any separate second desktop permissions again on the second desktop. Unpairing removes the device.
 
 An invite from a device with a time limit ends no later than that device’s access. When the device loses access, its unused invites are cancelled. Renewing the device leaves those links cancelled.
 
@@ -172,7 +172,7 @@ The host saves an absolute end time with the pairing. It also tracks elapsed tim
 
 Choose a `stream_preset` under **Settings → Picture → Preset**. Balanced is the default. The preset fills in settings that nobody has set. A value saved on the host, device or app takes priority, even if it matches the preset today. Reset that setting to follow the preset again.
 
-| Setting | Lowest latency (`lowest_latency`) | Balanced (`balanced`) | Reference quality (`reference`) | Work (`workstation`) |
+| Setting | Lowest latency (`lowest_latency`) | Balanced (`balanced`) | Reference quality (`reference`) | the second desktop (`workstation`) |
 | --- | --- | --- | --- | --- |
 | AMD maximum frame size | One frame | Automatic, based on packet pacing | Driver default | Two frames, fixed |
 | NVENC VBV buffer | One frame | One frame | Five frames | One frame |
@@ -183,7 +183,7 @@ Choose a `stream_preset` under **Settings → Picture → Preset**. Balanced is 
 | Linux software AV1 speed | 10 | 9 | 9 | 9 |
 | D3D12 frames in flight | 1 | Up to 2 | Up to 2 | Up to 2 |
 
-Work passes encoder tuning to its isolated worker, including the AMD long-term reference count and the host-wide AV1 tile count. The host manages NVIDIA power and virtual-display VSync profiles.
+Second desktop passes encoder tuning to its isolated worker, including the AMD long-term reference count and the host-wide AV1 tile count. The host manages NVIDIA power and virtual-display VSync profiles.
 
 The encoder quality defaults are AMD Speed and NVIDIA P1. AMD pre-analysis and NVIDIA temporal adaptive quantization default to off. The measurements below were made with AMF.
 
@@ -732,7 +732,7 @@ Some games read the controller's name rather than its reports. The VHF DualSense
 **Xbox 360 (works without focus)** (`gamepad = xinput_x360`) is for a game that isn't the window in front: one streamed to a tablet while someone works on the PC, or a [background stream](#background-streaming). Windows' own Xbox drivers can limit a controller to the program in front, and that applies to **Xbox One**, **Xbox Series** and **Xbox 360 (ViGEmBus)**. Rubylight's gamepad driver answers XInput for this pad itself, so that limit doesn't reach it.
 
 - **Every open XInput game on this PC receives its input.** If someone plays another game at the desk, that game sees the streamed controller too. Choose this type for the one game or device that needs it, not for all.
-- **Sharing the PC with a background game.** When [**Games in the background**](workstation-mode.md#faq) is on, a newly connected controller of this type stays in the PC’s Windows session. Reconnect an existing controller to apply the change. A [background game](#background-streaming) can keep running because it cannot read this controller. Programs in Work cannot read it either, and programs that use a Windows service may lose access. Changes to sound devices can still stop the game.
+- **Sharing the PC with a background game.** When [**Games in the background**](workstation-mode.md#faq) is on, a newly connected controller of this type stays in the PC’s Windows session. Reconnect an existing controller to apply the change. A [background game](#background-streaming) can keep running because it cannot read this controller. Programs on the second desktop cannot read it either, and programs that use a Windows service may lose access. Changes to sound devices can still stop the game.
 - **Windows without an Xbox controller driver.** Windows Server doesn't include the driver that shows an Xbox One or Xbox Series controller to games, and Windows Update doesn't offer it there. This type needs no such driver. On such a PC, **Automatic** uses it by itself where it would otherwise plug in an Xbox Series controller, and the console and Nightjar's Control Center say so. Nucleus Co-op sessions do the same for every player. A type you chose stays: the stream says that games can't see it, and Nightjar offers this one with a button, for that stream.
 - Only games that use XInput see it. A game that reads only DirectInput, Raw Input, Windows.Gaming.Input or GameInput doesn't. For one that reads PlayStation controllers, **DualShock 4** or **DualSense** also work without focus, unless the game itself ignores input in the background.
 - Tools that pair XInput pads with a DirectInput joystick leave this controller unlisted, because it has none. Nucleus Co-op's setup screen does so unless **Assign Gamepads By Index** is on for that game ([how to turn it on](nucleus-coop.md#split-screen-on-one-device)). **Xbox One** (`gamepad = vhf_xbox_one`) works there without it.
@@ -1041,7 +1041,7 @@ background** for one app (`background-stream`). Either one is enough; it applies
 from the next launch.
 
 The switch can be turned on once this PC can run a game that way. Until then the
-console says what is missing, such as an unfinished Work setup, a missing
+console says what is missing, such as an unfinished Second desktop setup, a missing
 gamepad driver or Windows Home, and links to where you change it. A device
 that starts a game anyway is told the same. You can always turn the switch off.
 
@@ -1053,17 +1053,17 @@ co-op library entries.
 - **Co-op helper** (`coop_helper`) plays the games the
   [helper](nucleus-coop.md) supports, with controllers only. Select it, then
   **Save changes**.
-- **Work** (`workstation`, default) plays the game in a Windows session of
+- **Second desktop** (`workstation`, default) plays the game in a Windows session of
   its own once **Games in the background** is on in the
-  [Work setup](workstation-mode.md#faq). It is off by default. Without
+  [Second desktop setup](workstation-mode.md#faq). It is off by default. Without
   it the game stays closed, and a stream that is running stays as it is.
 
-Neither choice gives the device access to the Work desktop, clipboard or files.
+Neither choice gives the device access to the second desktop, clipboard or files.
 
 Earlier versions could save `nucleus` automatically. On upgrade, Rubylight
 reports the change and replaces `nucleus`, `auto`, `child_session` and
-`virtual_display` with **Work**. If you used the helper, select it once
-after upgrading. Empty or missing settings also select **Work**.
+`virtual_display` with **Second desktop**. If you used the helper, select it once
+after upgrading. Empty or missing settings also select **Second desktop**.
 
 ### Background games with the co-op helper
 

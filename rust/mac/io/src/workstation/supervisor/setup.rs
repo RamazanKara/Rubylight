@@ -68,7 +68,7 @@ pub fn clipboard_privacy_preflight() -> ClipboardPreflight {
     ClipboardPreflight::Unknown
 }
 
-pub const UNAVAILABLE: &str = "Work isn't available on macOS yet.";
+pub const UNAVAILABLE: &str = "The second desktop isn't available on macOS yet.";
 pub fn installed(_audio: bool) -> bool {
     false
 }

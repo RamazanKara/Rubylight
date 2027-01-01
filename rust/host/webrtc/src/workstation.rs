@@ -211,7 +211,7 @@ impl BrowserPeers for Peers {
             "answer" | "ice-candidate" => peer
                 .signals
                 .try_send(message.clone())
-                .map_err(|_| anyhow::anyhow!("Work signalling stopped"))?,
+                .map_err(|_| anyhow::anyhow!("Second desktop signalling stopped"))?,
             _ => bail!("unsupported Work signal"),
         }
         Ok(None)
@@ -578,7 +578,9 @@ impl Driver {
             reliability: Reliability::Reliable,
             ..Default::default()
         });
-        let (offer, pending) = api.apply().context("Work negotiation unavailable")?;
+        let (offer, pending) = api
+            .apply()
+            .context("Second desktop negotiation unavailable")?;
         Ok((
             Self {
                 rtc,
@@ -857,7 +859,7 @@ impl Driver {
                                     if self.messages.execute(channel, &msg).is_err() {
                                         let transfer_id = safe_transfer_id(&msg["transfer_id"]);
                                         self.messages.reply(json!({"type":"work-error","transfer_id":transfer_id,
-                                            "message":"The requested Work action was refused. Check the current grant and shared folder."}),vec![])?;
+                                            "message":"The requested second desktop action was refused. Check the current grant and shared folder."}),vec![])?;
                                     }
                                 }
                                 _ => bail!("unsupported Work control"),

@@ -31,7 +31,7 @@ Start with the [everyday use guide](everyday-use.md). **Home** shows live stream
 | I want to | Read |
 | --- | --- |
 | Find my way around the console and its settings | [The console](everyday-use.md#the-console) · [How configuration works](configuration.md#how-configuration-works) |
-| Stream isolated Windows apps or manage Work permissions | [Work](workstation-mode.md) · [Work in the console](everyday-use.md#work) |
+| Stream isolated Windows apps or manage second desktop permissions | [Second desktop](workstation-mode.md) · [Second desktop in the console](everyday-use.md#work) |
 | Add games from Steam, Playnite or other launchers, or my own apps | [Games and apps](everyday-use.md#games-and-apps) · [Game library](features.md#game-library) |
 | Have the PC's covers on every Nightjar device | [Games and apps](everyday-use.md#games-and-apps) |
 | Leave, return to a game or quit | [Start, leave and end a game](everyday-use.md#start-leave-and-end-a-game) · [Session actions](configuration.md#session-actions) |
@@ -137,7 +137,7 @@ Controllers, haptics, keyboard, mouse, touch and the microphone. Start with the 
 | [Configuration](configuration.md) | Every feature's settings by topic. |
 | [All settings](settings.md) | Every setting in the console with its configuration key and default. |
 | [Features](features.md) | Everything Rubylight does, by area, with a link to where each is set up. |
-| [Work](workstation-mode.md) | Guided Console setup, isolated Windows apps, prerequisites, per-device grants, shared folders and `/work/` browser access. |
+| [Second desktop](workstation-mode.md) | Guided Console setup, isolated Windows apps, prerequisites, per-device grants, shared folders and `/work/` browser access. |
 | [Intel Quick Sync](quick-sync.md) | GPU selection, codec probing and Windows verification. |
 | [NVENC](nvenc.md) | The NVIDIA encoder, feature by feature next to AMF. |
 | [Privacy](privacy.md) | Every connection the host makes, what it sends, and how to turn it off. |

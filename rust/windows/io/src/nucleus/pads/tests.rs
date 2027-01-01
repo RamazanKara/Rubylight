@@ -236,6 +236,7 @@ fn a_stuck_earlier_set_is_waited_for_once_and_retired_once_it_ends() {
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     let abandoned = || plugged().iter().filter(|p| p.abandoned.is_some()).count();
+    let marks = || plugged().iter().map(|p| p.markers.len()).sum::<usize>();
     let (stuck, gate, log) = crate::input::fake_pads();
     let earlier = session_pads(stuck, Default::default());
     earlier.send(Input::Arrival {
@@ -245,6 +246,8 @@ fn a_stuck_earlier_set_is_waited_for_once_and_retired_once_it_ends() {
         buttons: 0,
     });
     gate.wait_entered(1);
+    earlier.took(&[250]); // A test marker outside the XInput range.
+    assert_eq!(marks(), 1);
     let (thread, next_gate, _) = crate::input::fake_pads();
     next_gate.open();
     let next = session_pads(thread, Default::default());
@@ -257,6 +260,7 @@ fn a_stuck_earlier_set_is_waited_for_once_and_retired_once_it_ends() {
         "{error}"
     );
     assert!(started.elapsed() >= RETIRE_TIMEOUT - Duration::from_millis(100));
+    assert_eq!(marks(), 0, "a stuck thread cannot keep a slot marked");
     let started = Instant::now();
     assert!(next.retire_earlier().is_err());
     // The host drops the earlier session meanwhile: not waited for, still
@@ -265,6 +269,7 @@ fn a_stuck_earlier_set_is_waited_for_once_and_retired_once_it_ends() {
     assert!(next.retire_earlier().is_err());
     assert!(started.elapsed() < Duration::from_secs(2));
     assert_eq!(abandoned(), 1);
+    assert_eq!(marks(), 0);
 
     gate.open();
     gate.wait_until(|| next.retire_earlier().is_ok());
@@ -587,4 +592,29 @@ fn a_session_with_the_vigem_pad_plugs_one_on_this_pc() -> Result<()> {
         std::thread::sleep(POLL);
     }
     Ok(())
+}
+
+#[test]
+fn the_console_user_can_check_a_slot_mark_but_cannot_signal_it() {
+    use windows::{
+        Win32::{
+            Foundation::CloseHandle,
+            System::Threading::{EVENT_MODIFY_STATE, OpenEventW, SYNCHRONIZATION_SYNCHRONIZE},
+        },
+        core::w,
+    };
+    let _serial = PLUGGED_TEST_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let name = w!(r"Global\Rubylight.Coop.XInput.249");
+    let mark = mark_player(249, &crate::process::user_sid().unwrap()).unwrap();
+    // SAFETY: static, terminated name outside the player range. Release
+    // the client handle before checking that the host's was the last.
+    unsafe {
+        let check = OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, name).unwrap();
+        CloseHandle(check).unwrap();
+        assert!(OpenEventW(EVENT_MODIFY_STATE, false, name).is_err());
+        drop(mark);
+        assert!(OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, name).is_err());
+    }
 }

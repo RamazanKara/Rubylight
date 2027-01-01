@@ -13,7 +13,7 @@ export interface EndingWords {
   next: string;
 }
 
-const LOOK = 'On the PC, open Rubylight and look at Work to see whether it happened.';
+const LOOK = 'On the PC, open Rubylight and look at Second desktop to see whether it happened.';
 const NEW_CODE = 'To come back, ask for a new code.';
 const WORDS: Readonly<Record<string, EndingWords>> = {
   disconnected: { title: 'You’re disconnected', what: 'Your apps keep running on the PC.', next: NEW_CODE },
@@ -24,11 +24,11 @@ const WORDS: Readonly<Record<string, EndingWords>> = {
   'approval-expired': { title: 'Nobody answered', what: 'The question at the PC timed out.', next: 'Make sure someone is there, then try again with a new code.' },
   'stale-generation': { title: 'This code is out of date', what: 'The private desktop was restarted since the code was made.', next: 'Ask for a new code.' },
   'wan-denied': { title: 'Only at home', what: 'This code does not work over the internet.', next: 'Connect in the PC’s network, or ask its owner to allow internet access.' },
-  'isolation-lost': { title: 'Stopped to be safe', what: 'The PC could not keep the private desktop separate, so picture and input stopped.', next: 'On the PC, open Rubylight and look at Work.' },
+  'isolation-lost': { title: 'Stopped to be safe', what: 'The PC could not keep the private desktop separate, so picture and input stopped.', next: 'On the PC, open Rubylight and look at Second desktop.' },
   'handoff-replaced': { title: 'Another device took over', what: 'The private desktop is now controlled from there.', next: 'To take it back, come back with a new code.' },
   revoked: { title: 'Access was removed', what: 'The PC’s owner ended your access.', next: 'Ask the owner if you still need it.' },
-  'end-unconfirmed': { title: 'Not confirmed yet', what: 'You asked to end Work. This browser disconnected, but the PC has not answered.', next: LOOK },
-  'restart-unconfirmed': { title: 'Not confirmed yet', what: 'You asked to restart Work. This browser disconnected, but the PC has not answered.', next: LOOK },
+  'end-unconfirmed': { title: 'Not confirmed yet', what: 'You asked to end the second desktop. This browser disconnected, but the PC has not answered.', next: LOOK },
+  'restart-unconfirmed': { title: 'Not confirmed yet', what: 'You asked to restart the second desktop. This browser disconnected, but the PC has not answered.', next: LOOK },
   'handoff-unconfirmed': { title: 'Not confirmed yet', what: 'You handed off control. This browser disconnected, but the PC has not answered.', next: LOOK },
   'unconfirmed-action': { title: 'Not confirmed yet', what: 'This browser disconnected, but the PC has not answered.', next: LOOK },
 };

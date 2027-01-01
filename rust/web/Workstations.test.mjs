@@ -429,7 +429,7 @@ test('workstations API retries once on stale CSRF 400 and expired session 401', 
 
 test('Workstations makes no availability claims or session offers while loading', () => {
   const { body } = render(WorkstationsPage);
-  assert.match(body, /<h1[^>]*>Work<\/h1>/);
+  assert.match(body, /<h1[^>]*>Second desktop<\/h1>/);
   assert.match(body, /prepare device access/);
   assert.doesNotMatch(body, /Work streaming is unavailable/);
   assert.doesNotMatch(body, />\s*Start\s*</i);
@@ -556,7 +556,7 @@ test('ReadinessPanel renders host guidance, non-pulsing pills and hides raw chec
 
   const { body } = render(ReadinessPanel, { props: { checks } });
   assert.match(body, /Windows edition/);
-  assert.match(body, /Set up Work/);
+  assert.match(body, /Set up the second desktop/);
   assert.doesNotMatch(body, /This build can.t stream a separate Windows desktop/i);
   assert.doesNotMatch(body, /workstation-windows\.json/i);
   const [lead, more] = body.split('<details');
@@ -631,7 +631,7 @@ test('everything in the way of Work stands on the page at once, and what it open
   }).body;
   const [lead] = panel().split('<details');
   const places = ['In the way on this PC', 'No second session yet', 'No encoder', 'Nobody is there', 'Something new',
-    'Work opens without these', 'No sound', 'Plans is gone'].map((text) => lead.indexOf(text));
+    'The second desktop opens without these', 'No sound', 'Plans is gone'].map((text) => lead.indexOf(text));
   assert.ok(places.every((at, i) => at > (places[i - 1] ?? -1)), String(places));
   assert.match(lead, /Go through this list from top to bottom\./);
   assert.doesNotMatch(lead, /The first reason|The check’s own words/);
@@ -640,13 +640,13 @@ test('everything in the way of Work stands on the page at once, and what it open
 
   // An extra alone never makes Work look broken.
   const extras = panel({ obstacles: obstacles.filter((one) => !one.blocks), setupState: 'ready', enabled: true });
-  assert.match(extras, /Work is ready/);
+  assert.match(extras, /Second desktop is ready/);
   assert.doesNotMatch(extras, /In the way on this PC/);
   assert.doesNotMatch(panel({ stale: true }), /In the way on this PC|<button/);
   // Windows changed since the check passed.
-  const changed = panel({ obstacles: obstacles.slice(0, 1), setupState: 'ready', enabled: true, setupMessage: 'Work is ready.' });
+  const changed = panel({ obstacles: obstacles.slice(0, 1), setupState: 'ready', enabled: true, setupMessage: 'The second desktop is ready.' });
   assert.match(changed, /One thing is in the way\./);
-  assert.doesNotMatch(changed, /Work is ready/);
+  assert.doesNotMatch(changed, /Second desktop is ready/);
   assert.match(panel({ obstacles: undefined }), /The first reason/);
 
   // A new look asks for no yes, so its press opens no dialog that could stay open.
@@ -712,14 +712,14 @@ test('one press changes what the list names in Windows, and turning Work off say
 test('a passing inventory cannot enable Work and stale details cannot report readiness', () => {
   const checks = [{ id: 'encoder', state: 'pass', title: 'Hardware encoding', detail: 'Probe passed.' }];
   const panel = (props) => render(ReadinessPanel, { props: { checks, ...props } }).body;
-  assert.match(panel({ enabled: false }), /Set up Work/);
-  assert.doesNotMatch(panel({ enabled: false }), /Work is ready/);
-  assert.match(panel({ enabled: true }), /Work is ready/);
+  assert.match(panel({ enabled: false }), /Set up the second desktop/);
+  assert.doesNotMatch(panel({ enabled: false }), /Second desktop is ready/);
+  assert.match(panel({ enabled: true }), /Second desktop is ready/);
   assert.match(panel({ enabled: true, checks: [] }), /Review this PC’s checks/);
   const stale = panel({ enabled: true, stale: true });
-  assert.match(stale, /Work status is out of date/);
+  assert.match(stale, /Second desktop status is out of date/);
   assert.match(stale, /Last known PC checks/);
-  assert.doesNotMatch(stale, /Work is ready|Set up Work/);
+  assert.doesNotMatch(stale, /Second desktop is ready|Set up the second desktop/);
   assert.doesNotMatch(stale, /<button/, 'an old report offers nothing to press');
   const blocked = panel({ checks: [{ ...checks[0], state: 'blocked' }] });
   assert.match(blocked, /href="[^"]*setting=encoder"/);
@@ -736,7 +736,7 @@ test('ProfilePanel renders all three profiles as future preferences', () => {
   });
   assert.match(body, /Balanced/);
   assert.match(body, /Protect local gaming/);
-  assert.match(body, /Work priority/);
+  assert.match(body, /Second desktop priority/);
   assert.match(body, /Unsaved change/);
   assert.match(body, /Save preference/);
 });
@@ -799,7 +799,7 @@ test('DeviceGrantCard hides raw device ids, shows changes review and locks disab
   assert.match(disabledHtml, /Unnamed device/);
   assert.doesNotMatch(disabledHtml, /raw-disabled-uuid-5678/);
   assert.match(disabledHtml, /Device is disabled/);
-  assert.match(disabledHtml, /cannot acquire Work rights/);
+  assert.match(disabledHtml, /cannot acquire second desktop rights/);
 
   // View-only device can use internet access and local approval while control-dependent groups explain the prerequisite.
   const viewOnlyHtml = render(DeviceGrantCard, {
@@ -931,7 +931,7 @@ test('ActivityPanel renders truthful empty state, all event variants, paths and 
   const emptyHtml = render(ActivityPanel, { props: { activity: [] } }).body;
   assert.match(emptyHtml, /Recent activity/);
   assert.match(emptyHtml, /No events/);
-  assert.match(emptyHtml, /No Work activity since Rubylight started\./);
+  assert.match(emptyHtml, /No second desktop activity since Rubylight started\./);
   assert.doesNotMatch(emptyHtml, /<ol\b/);
 
   const baseMs = Date.UTC(2026, 11, 16, 14, 30, 0);
@@ -1023,7 +1023,7 @@ test('ActivityPanel hides unknown kinds/fields, uses Former device for null name
 
   const { body } = render(ActivityPanel, { props: { activity: rawEvents } });
   assert.match(body, /Other activity/);
-  assert.match(body, /Recorded Work event\./);
+  assert.match(body, /Recorded second desktop event\./);
   assert.match(body, /The co-op helper &lt;script(?:>|&gt;)alert\("x"\) &amp; 1&lt;\/script(?:>|&gt;)/);
   assert.match(body, /Former device/);
   assert.match(body, /All access revoked/);
@@ -1080,7 +1080,7 @@ test('ProfilePanel supports Custom profile and only renders provider-supported G
   assert.match(withoutGpu, /Maximum frame rate/);
   assert.match(withoutGpu, /GPU cap unavailable/);
   assert.match(withoutGpu, /Leave a field empty to let Rubylight decide\./);
-  assert.doesNotMatch(withoutGpu, /Work GPU budget/);
+  assert.doesNotMatch(withoutGpu, /Second desktop GPU budget/);
 
   const withGpu = render(ProfilePanel, {
     props: {
@@ -1100,7 +1100,7 @@ test('ProfilePanel supports Custom profile and only renders provider-supported G
       onreset: () => {},
     },
   }).body;
-  assert.match(withGpu, /Work GPU budget/);
+  assert.match(withGpu, /Second desktop GPU budget/);
   assert.doesNotMatch(withGpu, /GPU cap unavailable/);
 });
 
@@ -1161,8 +1161,8 @@ test('ActiveSessionPanel renders generation, phase, controller, viewers, telemet
   assert.match(body, /Revoke/);
   assert.match(body, /Remove device/);
   assert.match(body, /Emergency disconnect/);
-  assert.match(body, /Restart Work/);
-  assert.match(body, /End Work/);
+  assert.match(body, /Restart second desktop/);
+  assert.match(body, /End second desktop/);
   assert.match(body, /Scope: Work session/);
   assert.match(body, /Scope: Work stream/);
   assert.match(body, /Local game active on physical display/);
@@ -1580,17 +1580,17 @@ test('a missing Windows password is one press, and the page follows the question
     assert.doesNotMatch(body, /needs attention|Blocked|sign out/i);
   }
   const elsewhere = panel({ setup_state: 'blocked', obstacles: [{
-    id: 'password', blocks: true, solver: 'person', detail: 'Windows needs your password before Work can open.',
-    action: { label: 'Open Work in the Rubylight console on this PC.' },
+    id: 'password', blocks: true, solver: 'person', detail: 'Windows needs your password before the second desktop can open.',
+    action: { label: 'Open Second desktop in the Rubylight console on this PC.' },
   }] });
-  assert.match(elsewhere, /Open Work in the Rubylight console on this PC/);
+  assert.match(elsewhere, /Open Second desktop in the Rubylight console on this PC/);
   assert.doesNotMatch(elsewhere, /<button|A small window opens/);
   // With more in the way the list leads, and the password is one of its rows.
   const encoder = { id: 'encoder', blocks: true, detail: 'No encoder.', action: { label: 'Open the encoder settings', open: 'encoder' } };
-  assert.match(panel({ setup_state: 'blocked', obstacles: [password('Windows needs it.'), encoder] }), /Work setup needs attention/);
+  assert.match(panel({ setup_state: 'blocked', obstacles: [password('Windows needs it.'), encoder] }), /Second desktop setup needs attention/);
 
   const said = { button: /Press the button on the PC’s screen/, windows: /Type your password into the window from Windows/,
-    again: /Windows did not accept that password/, signing_in: /Work is opening…/ };
+    again: /Windows did not accept that password/, signing_in: /Second desktop is opening…/ };
   for (const [asking, heading] of Object.entries(said)) {
     const body = panel({ setup_state: 'checking', setup_message: 'Checks.', asking, obstacles: [] });
     assert.match(body, heading);
@@ -1647,7 +1647,7 @@ test('SetupPanel renders all 4 guided steps, safety hints, impact badges and nev
   assert.match(body, /Needs administrator confirmation and a Windows restart\./);
   assert.match(body, /Import from Games/);
   assert.match(body, /Not verified on this host/);
-  assert.match(body, /Enable &amp; verify Work/);
+  assert.match(body, /Enable &amp; verify second desktop/);
   assert.match(body, /Restart to activate child sessions/);
   assert.doesNotMatch(body, /workstation-windows\.json/i);
   assert.doesNotMatch(body, /This build can.t stream/i);
@@ -1924,7 +1924,7 @@ test('Wave 19B-Fix M2, L1, L2, L3: optional checks do not block ready host, Togg
       ],
     },
   }).body;
-  assert.match(readyHtml, /Work is ready/);
+  assert.match(readyHtml, /Second desktop is ready/);
   assert.doesNotMatch(readyHtml, /Review this PC’s checks/);
   assert.match(readyHtml, /Optional/);
   assert.equal(workstations.isTransitionalSetupState('checking'), true);
@@ -2212,7 +2212,7 @@ test('Workstations page renders standalone MCP agent fallback controls when Work
   const activeRegisteredHtml = render(WorkstationsPage, {
     props: { initialStatus: activeRegisteredStatus },
   }).body;
-  assert.doesNotMatch(activeRegisteredHtml, /Active Work session/);
+  assert.doesNotMatch(activeRegisteredHtml, /Active second desktop session/);
   assert.match(activeRegisteredHtml, /AI Agent Active/);
   assert.match(activeRegisteredHtml, /Ctrl\+Alt\+Shift\+K/);
   assert.match(activeRegisteredHtml, /Pause agent/);
@@ -2361,7 +2361,7 @@ test('Workstations page renders standalone MCP agent fallback controls when Work
     },
   });
   const withSessionHtml = render(WorkstationsPage, { props: { initialStatus: withActiveSession } }).body;
-  assert.match(withSessionHtml, /Active Work session/);
+  assert.match(withSessionHtml, /Active second desktop session/);
   assert.equal((withSessionHtml.match(/AI Agent Active/g) ?? []).length, 2); // aria-label + h3 for ONE panel
 });
 
@@ -2707,17 +2707,17 @@ const titles = (html) => [...html.matchAll(/<h3[^>]*>([^<]*?)\s*(?:<!--.*?-->)*\
 
 test('before Work has started, a check that only the start can answer says so and is no open task', () => {
   const setup = setupOf({ setupState: 'unconfigured' });
-  assert.equal(setup.match(/Checked when you turn on Work/g)?.length, 3);
+  assert.equal(setup.match(/Checked when you turn on the second desktop/g)?.length, 3);
   assert.equal(setup.match(/Checked when a background game starts/g)?.length, 1);
   assert.doesNotMatch(setup, /Pending|Not confirmed yet|Unknown/);
   // They come last and do not keep the first step open: the two that can pass by now did.
   assert.deepEqual(titles(setup).slice(0, 2), ['Windows build', 'Hardware encoding']);
   assert.match(setup, /2 of 2 passed/);
-  assert.match(setup, /<button(?:(?!disabled)[^>])*>(?:(?!<\/button>)[\s\S])*?Enable &amp; verify Work/);
+  assert.match(setup, /<button(?:(?!disabled)[^>])*>(?:(?!<\/button>)[\s\S])*?Enable &amp; verify second desktop/);
   // Nor are they what the closed setup puts on top.
   const report = readiness({ setupState: 'unconfigured' });
   assert.doesNotMatch(report, /class="finding/);
-  assert.match(report, /3 checked when you turn on Work · 1 checked when a background game starts · 2 passed/);
+  assert.match(report, /3 checked when you turn on the second desktop · 1 checked when a background game starts · 2 passed/);
 });
 
 test('the counts of the closed list say what its rows say', () => {
@@ -2749,7 +2749,7 @@ test('a refused start never reads as one that nobody has tried', () => {
   const reason = 'Windows could not sign in to the child session.';
   const refused = { setupState: 'blocked', setupMessage: reason, checks: withRow('isolation', { state: 'blocked', detail: reason }) };
   const report = readiness(refused);
-  assert.match(report, /Work setup needs attention/);
+  assert.match(report, /Second desktop setup needs attention/);
   assert.ok(report.split('<details')[0].includes(reason));
   const setup = setupOf(refused);
   assert.equal(titles(setup)[0], 'Display and input isolation');
@@ -2862,14 +2862,14 @@ test('a blocked enabled setup can retry verification, and its repair is offered 
       draft: workstations.cloneProvisioning(saved),
       checks: checks.map((c) => ({ ...c, state: 'pass', repair: undefined })),
       setupState: 'ready',
-      setupMessage: 'Work is ready.',
+      setupMessage: 'The second desktop is ready.',
       open: true,
       onsave: () => {},
       onreset: () => {},
     },
   }).body;
   assert.doesNotMatch(readyHtml, /Save changes|Retry verification/);
-  assert.match(readyHtml, /Turn off Work/);
+  assert.match(readyHtml, /Turn off second desktop/);
 });
 
 test('Check again retains the base of a custom profile that another tab edited', () => {

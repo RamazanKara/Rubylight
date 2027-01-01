@@ -22,16 +22,6 @@ on:
       - '.github/workflows/macos-host.yml'
       - '.github/actions/**'
       - '!**/*.md'
-  # Only when the maintainer asks with the label `full checks`, for the commit the pull request is at then
-  # (docs/building.md, "What a pull request runs"). A later push runs nothing here and stops what still runs.
-  pull_request:
-    types: [labeled, synchronize]
-    paths:
-      - 'rust/mac/**'
-      - 'rust/host/stream/src/updater*'
-      - 'rust/host/stream/src/updater/**'
-      - 'packaging/macos/**'
-      - '.github/workflows/macos-host.yml'
   workflow_dispatch:
     inputs:
       release:
@@ -46,16 +36,11 @@ permissions:
   contents: read
 # A run by hand, such as a release's or a beta's, is never cancelled and never waits.
 concurrency:
-  group: macos-host-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'full checks' && github.run_id || '' }}
+  group: macos-host-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
   cancel-in-progress: true
 jobs:
   package:
-    if: github.event_name != 'pull_request' || github.event.label.name == 'full checks'
     runs-on: macos-15
-    # Pull requests get one Mac at a time here, so that a release finds the others free.
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'pull-request-macos' || format('{0}-package', github.run_id) }}
-      queue: max
     timeout-minutes: 90
     environment: ${{ inputs.release && 'macos-host-release' || 'macos-host-test' }}
     env:

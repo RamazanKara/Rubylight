@@ -100,7 +100,7 @@
       {/if}
       {#each unusable as group (group.reason)}
         <section class="group">
-          <h4>Can’t open in Work</h4>
+          <h4>Can’t open on the second desktop</h4>
           <p class="note">{STORE_APP_REASONS[group.reason]}</p>
           <ul class="names">
             {#each group.apps as app, index (index)}

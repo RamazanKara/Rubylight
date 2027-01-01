@@ -274,7 +274,7 @@
     {#if reconnect || folderError}
       <div class="notice danger" role="alert" {@attach revealFailure}>
         {#if reconnect}
-          <FailureText title="Reconnect to Work to use files again." detail={folderError} />
+          <FailureText title="Reconnect to the second desktop to use files again." detail={folderError} />
           <WorkButton onclick={onclose}>Close files</WorkButton>
         {:else}
           <FailureText title="Could not load shared folders." detail={folderError} />
@@ -285,7 +285,7 @@
     {#if !sharesReady && !folderError && !reconnect}
       <p class="quiet" role="status">Checking shared folders…</p>
     {:else if sharesReady && sharedFolders.length === 0 && !folderError && !reconnect}
-      <p class="quiet">No folder is shared. On the PC, open Rubylight, go to Work and share one.</p>
+      <p class="quiet">No folder is shared. On the PC, open Rubylight, go to Second desktop and share one.</p>
       <div class="buttons"><WorkButton icon="refresh" onclick={refresh}>Look again</WorkButton></div>
     {:else if sharesReady && sharedFolders.length && !reconnect}
       <div class="shares">

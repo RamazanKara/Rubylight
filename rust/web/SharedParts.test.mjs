@@ -162,6 +162,37 @@ test('the save bar is announced outside its buttons, and buttons repeated in a l
   const rows = buttons(html(SessionsPanel, { sessions: [browser('a', 'Chrome on Windows'), browser('b', 'Safari on iPhone')], error: '', onchange: none }));
   const names = rows.map((button) => button.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim());
   assert.deepEqual(names, ['Sign out Chrome on Windows', 'Sign out Safari on iPhone']);
+
+  const withFailed = html(SessionsPanel, {
+    sessions: [browser('a', 'Chrome on Windows')],
+    failedSignIns: [
+      { id: 'f-1', source: '192.168.1.x', count: 3, first_at: 1, last_at: 2, reason: 'locked_out', grouped: false },
+      { id: 'f-grouped', source: 'Multiple addresses', count: 12, first_at: 1, last_at: 3, reason: 'flood', grouped: true },
+    ],
+    error: '',
+    onchange: none,
+  });
+  assert.match(withFailed, /Failed sign-in/);
+  assert.match(withFailed, /3 attempts/);
+  assert.match(withFailed, /Rate limited/);
+  assert.match(withFailed, /192\.168\.1\.x/);
+  assert.match(withFailed, /Repeated failed sign-ins/);
+  assert.match(withFailed, /Multiple addresses/);
+  assert.equal(buttons(withFailed).length, 1, 'failed rows carry no Sign out button');
+
+  const manyFailed = html(SessionsPanel, {
+    sessions: [browser('a', 'Chrome on Windows')],
+    failedSignIns: [
+      { id: 'f-1', source: '192.168.1.x', count: 1, first_at: 1, last_at: 50, reason: 'invalid_credentials', grouped: false },
+      { id: 'f-2', source: '192.168.2.x', count: 2, first_at: 1, last_at: 40, reason: 'invalid_credentials', grouped: false },
+      { id: 'f-3', source: '192.168.3.x', count: 3, first_at: 1, last_at: 30, reason: 'locked_out', grouped: false },
+      { id: 'f-grouped', source: 'Multiple addresses', count: 19, first_at: 1, last_at: 20, reason: 'flood', grouped: true },
+    ],
+    error: '',
+    onchange: none,
+  });
+  assert.equal(manyFailed.match(/class="failure\b/g)?.length, 3, 'at most 3 failed rows shown before Show all');
+  assert.match(manyFailed, /Show all 5 entries/, 'Show all appears when only failed rows exceed 3');
 });
 
 test('names keep whole words and their own capitals in every language', () => {

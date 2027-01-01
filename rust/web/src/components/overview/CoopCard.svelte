@@ -116,6 +116,9 @@
     {:else if hasFree && session.phase === 'running' && (empty || session.closes_in != null)}
       <p class="steps" role="status">{closingGame(session.closes_in)}</p>
     {/if}
+    {#if empty || hasFree}
+      <p class="steps">To play on this PC, open Nightjar here too.</p>
+    {/if}
     {#if empty || (starting && hasFree)}
       <p class="steps">{joinSteps(session)}</p>
     {:else if hasFree}

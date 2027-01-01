@@ -23,7 +23,7 @@ pub struct SessionLockWatch(std::sync::Mutex<Box<dyn FnMut(Lock) + Send>>);
 
 impl SessionLockWatch {
     pub fn start(_tell: impl FnMut(Lock) + Send + 'static) -> Result<Self> {
-        bail!("Work isn't available on macOS yet")
+        bail!("The second desktop isn't available on macOS yet")
     }
     #[cfg(feature = "test-session-lock")]
     pub fn fixture(tell: impl FnMut(Lock) + Send + 'static) -> Self {

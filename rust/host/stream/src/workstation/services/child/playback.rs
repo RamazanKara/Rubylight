@@ -31,7 +31,7 @@ impl WindowOffers {
         &mut self,
         _: &WorkerIdentity,
     ) -> Result<Vec<PlaybackSource>> {
-        anyhow::bail!("Work playback isn't available on macOS yet.")
+        anyhow::bail!("Second desktop playback isn't available on macOS yet.")
     }
 
     #[cfg(not(target_os = "macos"))]

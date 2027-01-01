@@ -31,6 +31,7 @@ import type {
   UsbList,
   UsbipDiagnosis,
   UsbipRepairOutcome,
+  FailedSignIn,
   WebSession,
 } from './api/types-core';
 import type {
@@ -418,7 +419,7 @@ export const api = {
     async resume() {
       await refreshCsrf();
     },
-    sessions: () => get<{ status: true; sessions: WebSession[] }>('/api/auth/sessions'),
+    sessions: () => get<{ status: true; sessions: WebSession[]; failed_sign_ins?: FailedSignIn[] }>('/api/auth/sessions'),
     revokeSession: (id: string) => json<Ok>('DELETE', `/api/auth/sessions/${encodeURIComponent(id)}`),
     setPassword: (body: {
       currentUsername?: string;

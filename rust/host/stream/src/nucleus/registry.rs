@@ -42,6 +42,9 @@ struct Entry {
     app_id: u32,
     /// The launch streaming each slot; a leave from any other launch is stale.
     holders: Vec<Option<PlayerLaunch>>,
+    /// Devices for which this is still the last co-op game, so a stale Resume
+    /// never falls through to another player's desktop after the seat expires.
+    last_coop: BTreeSet<String>,
     /// Each slot's feedback its stream has not taken yet.
     feedback: Vec<Vec<PadReport>>,
     /// When the registry first saw the session ended.

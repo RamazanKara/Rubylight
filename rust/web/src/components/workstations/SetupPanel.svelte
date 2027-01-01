@@ -301,10 +301,10 @@
     if (setupState === 'starting') {
       return {
         tone: 'info' as const,
-        title: 'Starting Work…',
+        title: 'Starting second desktop…',
         body:
           setupMessage ||
-          'Rubylight is starting the Work listener and confirming readiness.',
+          'Rubylight is starting the second desktop listener and confirming readiness.',
       };
     }
     if (setupState === 'repairing') {
@@ -313,7 +313,7 @@
         title: 'Applying repair…',
         body:
           setupMessage ||
-          'Rubylight is applying the repair and re-checking Work readiness.',
+          'Rubylight is applying the repair and re-checking the second desktop readiness.',
       };
     }
     if (setupState === 'needs_restart') {
@@ -322,7 +322,7 @@
         title: 'Windows restart required',
         body:
           setupMessage ||
-          'Restart this PC to finish applying changes to Work, then return here to verify.',
+          'Restart this PC to finish applying changes to the second desktop, then return here to verify.',
       };
     }
     return null;
@@ -641,14 +641,14 @@
     <div id="{uid}-steps" class="steps">
       {#if hasUnsafeIds && unsafeIdsError}
         <div class="step">
-          <Banner tone="danger" live title="Saved Work IDs cannot be edited in browser">
+          <Banner tone="danger" live title="Saved second desktop IDs cannot be edited in browser">
             {unsafeIdsError}
           </Banner>
         </div>
       {/if}
 
       <section class="step" aria-labelledby="{uid}-step-1">
-        {@render stepHead(1, 'PC checks', linuxHost ? 'Choose Leave to keep apps running. When Work or Rubylight closes, only ~/Documents is kept as Work Documents.' : 'What an isolated desktop needs from Windows, the encoder, the sound and the clipboard.', checksDone, dueChecks ? `${checkSummary.pass} of ${dueChecks} passed` : '')}
+        {@render stepHead(1, 'PC checks', linuxHost ? 'Choose Leave to keep apps running. When the second desktop or Rubylight closes, only ~/Documents is kept as Work Documents.' : 'What an isolated desktop needs from Windows, the encoder, the sound and the clipboard.', checksDone, dueChecks ? `${checkSummary.pass} of ${dueChecks} passed` : '')}
         <div class="step-body">
           {#if orderedChecks.length === 0}
             <p class="empty-note">PC checks will appear when Rubylight finishes starting.</p>
@@ -681,7 +681,7 @@
           {/if}
 
           {#if draft.applications.length > 0}
-            <ol class="item-list rows" aria-label="Approved Work applications" {@attach keepRowFocus}>
+            <ol class="item-list rows" aria-label="Approved second desktop applications" {@attach keepRowFocus}>
               {#each draft.applications as app, index (app.id)}
                 {@const err = appErrorFor(app.id)}
                 <li class="item">
@@ -791,7 +791,7 @@
           {/if}
 
           {#if draft.shared_folders.length > 0}
-            <ul class="item-list rows" aria-label="Approved Work shared folders" {@attach keepRowFocus}>
+            <ul class="item-list rows" aria-label="Approved second desktop shared folders" {@attach keepRowFocus}>
               {#each draft.shared_folders as folder (folder.id)}
                 {@const err = folderErrorFor(folder.id)}
                 <li class="item">
@@ -839,7 +839,7 @@
               <summary>Connection details</summary>
               <div class="option">
                 <div class="option-copy">
-                  <label for="{uid}-port">Dedicated Work TCP port</label>
+                  <label for="{uid}-port">Dedicated second desktop TCP port</label>
                   {#if portError}
                     <p id="{uid}-port-hint" class="field-error" role="alert">{portError}</p>
                   {:else if isHostReservedPort(draft.port, portReservations)}
@@ -848,7 +848,7 @@
                     </p>
                   {:else if draft.port === 0 && !saved.enabled}
                     <p id="{uid}-port-hint">
-                      Port 0 keeps the listener disabled until you choose a port (default {DEFAULT_WORK_PORT}) and enable Work.
+                      Port 0 keeps the listener disabled until you choose a port (default {DEFAULT_WORK_PORT}) and enable the second desktop.
                     </p>
                   {:else}
                     <p id="{uid}-port-hint">Default is {DEFAULT_WORK_PORT}. {formatReservedPortsHint(portReservations)}</p>
@@ -877,7 +877,7 @@
             <div class="option">
               <div class="option-copy">
                 <label for="{uid}-height">Resolution</label>
-                <p id="{uid}-height-hint">The size Work opens with, on your device and in a browser. A larger picture needs a faster network and more of this PC’s processor or graphics card.</p>
+                <p id="{uid}-height-hint">The size the second desktop opens with, on your device and in a browser. A larger picture needs a faster network and more of this PC’s processor or graphics card.</p>
                 <p id="{uid}-height-match">Match device uses the size of the screen you connect from, up to 3840 × 2160, and follows when you change devices. Automatic matching requires Nightjar.</p>
               </div>
               <div class="picture">
@@ -894,7 +894,7 @@
             <div class="option">
               <div class="option-copy">
                 <label for="{uid}-rate">Frame rate</label>
-                <p id="{uid}-rate-hint">{linuxHost ? 'The most pictures Work sends each second. A window that stands still sends hardly any. If this PC can’t keep up, Work sends fewer.' : 'This is a limit. Windows may supply fewer pictures even when the desktop is moving. A still desktop sends very few.'}</p>
+                <p id="{uid}-rate-hint">{linuxHost ? 'The most pictures the second desktop sends each second. A window that stands still sends hardly any. If this PC can’t keep up, it sends fewer.' : 'This is a limit. Windows may supply fewer pictures even when the desktop is moving. A still desktop sends very few.'}</p>
               </div>
               <div class="picture">
                 <Select
@@ -914,7 +914,7 @@
                   <p id="{uid}-playback-hint">
                     {linuxHost
                       ? playbackSupported ? 'Send sound from approved applications to the controlling device.' : 'Unavailable on this host.'
-                      : 'Work sound goes to the controlling device through Steam Streaming Speakers, a virtual output that comes with Steam. The PC’s speakers never change.'}
+                      : 'Second desktop sound goes to the controlling device through Steam Streaming Speakers, a virtual output that comes with Steam. The PC’s speakers never change.'}
                   </p>
                 </div>
                 <Switch id="{uid}-playback" describedby="{uid}-playback-hint" checked={draft.playback} disabled={locked} onchange={(next) => (draft = { ...draft, playback: next })} />
@@ -994,10 +994,10 @@
 
       <footer class="setup-footer">
         {#if policySizeError}
-          <Banner tone="danger" live title="Work policy exceeds 64 KiB limit">{policySizeError}</Banner>
+          <Banner tone="danger" live title="Second desktop policy exceeds 64 KiB limit">{policySizeError}</Banner>
         {/if}
         {#if serverError}
-          <Banner tone="danger" live title="Could not save Work setup."><FailureText detail={serverError} /></Banner>
+          <Banner tone="danger" live title="Could not save second desktop setup."><FailureText detail={serverError} /></Banner>
         {/if}
         {#if setupStatusBanner}
           <Banner tone={setupStatusBanner.tone} live title={setupStatusBanner.title}>{setupStatusBanner.body}</Banner>
@@ -1018,7 +1018,7 @@
             {:else if !saved.enabled}
               <!-- A repair comes first: it is the page's one ruby until then. -->
               <Button variant={repairFirst ? 'secondary' : 'primary'} disabled={!canEnableOrSave} busy={saving} onclick={handleEnableOrSave}>
-                Enable &amp; verify Work
+                Enable &amp; verify second desktop
               </Button>
               {#if dirty}
                 <Button disabled={!canSaveDraft} busy={saving} onclick={handleSaveDraft}>Save draft</Button>
@@ -1030,12 +1030,12 @@
           </div>
 
           {#if saved.enabled}
-            <Button variant="danger" disabled={locked} busy={saving} onclick={handleRequestTurnOff}>Turn off Work</Button>
+            <Button variant="danger" disabled={locked} busy={saving} onclick={handleRequestTurnOff}>Turn off second desktop</Button>
           {/if}
         </div>
 
         {#if !enableValidation.valid && !saved.enabled}
-          <p class="empty-note">To enable Work: {enableValidation.summary[0]}</p>
+          <p class="empty-note">To enable the second desktop: {enableValidation.summary[0]}</p>
         {/if}
         {#if saved.enabled && changedInWindows.length}
           <p class="empty-note">{putBackNote(changedInWindows)}</p>
@@ -1047,19 +1047,19 @@
 
 <Dialog
   bind:open={turnOffDialogOpen}
-  title={activeSessionRunning ? 'End active Work session first' : 'Turn off Work?'}
+  title={activeSessionRunning ? 'End active second desktop session first' : 'Turn off the second desktop?'}
   description={activeSessionRunning
-    ? 'A Work session is currently running or detached. Rubylight refuses to retire Work until the active session is ended.'
-    : 'Turning off Work uses your currently saved configuration and discards unsaved edits in this form.'}
+    ? 'A second desktop session is currently running or detached. Rubylight refuses to turn it off until the active session is ended.'
+    : 'Turning off the second desktop uses your currently saved configuration and discards unsaved edits in this form.'}
   dismissible={!saving && !endingSession}
 >
   {#if activeSessionRunning}
     <p class="dialog-note">
-      End the running Work session first (this closes apps running inside the private desktop), then turn off Work. Your approved applications, shared folders and saved device permissions stay preserved.
+      End the running second desktop session first (this closes apps running inside it), then turn off the second desktop. Your approved applications, shared folders and saved device permissions stay preserved.
     </p>
   {:else}
     <p class="dialog-note">
-      Unrelated draft changes will not be saved. Your saved approved applications, shared folders and device permissions stay preserved so you can turn Work back on later.
+      Unrelated draft changes will not be saved. Your saved approved applications, shared folders and device permissions stay preserved so you can turn the second desktop back on later.
     </p>
   {/if}
   {#snippet actions()}
@@ -1074,7 +1074,7 @@
           disabled={saving}
           onclick={() => void onendsession()}
         >
-          End active Work session
+          End active second desktop session
         </Button>
       {/if}
     {:else}

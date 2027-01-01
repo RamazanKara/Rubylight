@@ -203,10 +203,10 @@ fn put_windows_back(
         Err(error) => format!("{error:#}"),
     };
     line(format!(
-        "warning: putting Windows back as it was before Work: {reason}"
+        "warning: putting Windows back as it was before the second desktop: {reason}"
     ));
     Some(format!(
-        "Not everything that Rubylight changed in Windows for Work could be put back: {}. Check Clipboard and Remote Desktop in Windows Settings. If child sessions are listed, ask your Windows administrator to review them.",
+        "Not everything that Rubylight changed in Windows for the second desktop could be put back: {}. Check Clipboard and Remote Desktop in Windows Settings. If child sessions are listed, ask your Windows administrator to review them.",
         reason.trim_end_matches('.')
     ))
 }

@@ -423,7 +423,7 @@ fn a_broken_program_or_folder_costs_only_itself() {
     };
     let all = list(on_windows(&prepared()), &ready);
     assert_eq!(ids(&all), ["programs", "folders"]);
-    assert_eq!(all[0].detail, "Work can’t open Paint, Mail.");
+    assert_eq!(all[0].detail, "The second desktop can’t open Paint, Mail.");
     assert_eq!(all[0].action.open, Some("setup"));
     // With none of them left there is nothing to open, and that is said once.
     let refused = Work {

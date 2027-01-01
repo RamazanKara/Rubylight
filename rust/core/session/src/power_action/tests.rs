@@ -448,7 +448,7 @@ fn every_busy_state_says_what_it_is() {
             "A stream is still ending.",
             "A browser guest is connected.",
             "A controller session is in use.",
-            "A Work session is active on this PC.",
+            "A second desktop session is active on this PC.",
         ]
     );
     assert_eq!(

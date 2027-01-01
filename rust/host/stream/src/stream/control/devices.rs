@@ -157,6 +157,18 @@ impl InputDesk<'_> {
         super::cursor::native_updates(self.wake, self.p, self.s, emit);
     }
 
+    pub fn desktop_due(&self) -> bool {
+        self.refresh
+            || self
+                .s
+                .client_cursor
+                .next_due()
+                .is_some_and(|at| at <= Instant::now())
+    }
+    pub fn pause_clipboard(&mut self) {
+        self.p.clipboard_sync.pause();
+    }
+
     pub fn clipboard(&mut self, rights: u32, packet: Option<&[u8]>, mut emit: impl FnMut(Vec<u8>)) {
         let p = &mut *self.p;
         let s = self.s;

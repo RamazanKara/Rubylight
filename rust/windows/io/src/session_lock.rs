@@ -330,11 +330,21 @@ pub struct SessionLockWatch {
 impl SessionLockWatch {
     /// `tell` runs on the watch's thread, once for each change and in their order.
     pub fn start(tell: impl FnMut(Lock) + Send + 'static) -> Result<Self> {
+        Self::open(tell, false)
+    }
+
+    /// Require a known initial state before returning. A caller that gates
+    /// private data can fall back to probing if Windows hasn't answered yet.
+    pub fn start_known(tell: impl FnMut(Lock) + Send + 'static) -> Result<Self> {
+        Self::open(tell, true)
+    }
+
+    fn open(tell: impl FnMut(Lock) + Send + 'static, initial: bool) -> Result<Self> {
         let session = current_session()?;
         let (ready, started) = mpsc::sync_channel(1);
         let thread = thread::Builder::new()
             .name("session-lock".into())
-            .spawn(move || run(session, Box::new(tell), &ready))?;
+            .spawn(move || run(session, Box::new(tell), &ready, initial))?;
         let window = started
             .recv_timeout(Duration::from_secs(10))
             .context("the lock watch did not start")??;
@@ -457,7 +467,7 @@ impl Drop for Window {
     }
 }
 
-fn run(session: u32, mut tell: Handler, ready: &mpsc::SyncSender<Result<isize>>) {
+fn run(session: u32, mut tell: Handler, ready: &mpsc::SyncSender<Result<isize>>, initial: bool) {
     let window = match Window::open() {
         Ok(window) => window,
         Err(error) => {
@@ -472,7 +482,12 @@ fn run(session: u32, mut tell: Handler, ready: &mpsc::SyncSender<Result<isize>>)
             LOCKED.set(true);
             tell(Lock::Found);
         }
+        Ok(false) if initial => tell(Lock::Unlocked),
         Ok(false) => {}
+        Err(error) if initial => {
+            let _ = ready.send(Err(error));
+            return;
+        }
         Err(error) => tracing::debug!("the lock state could not be read: {error:#}"),
     }
     WATCH.with(|watch| *watch.borrow_mut() = Some((session, tell)));

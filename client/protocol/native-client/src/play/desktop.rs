@@ -14,7 +14,7 @@ use rubylight_native::{
     },
 };
 use rubylight_protocol::{
-    clipboard_sync::{CLIPBOARD_SYNC_MESSAGE_TYPE as CLIP, Frame},
+    clipboard_sync::CLIPBOARD_SYNC_MESSAGE_TYPE as CLIP,
     cursor_shape::{
         CURSOR_POSITION_MESSAGE_TYPE as POSITION, CURSOR_SHAPE_MESSAGE_TYPE as SHAPE,
         CURSOR_SHAPE_REQUEST_MESSAGE_TYPE as REQUEST, CursorPosition, CursorShape,

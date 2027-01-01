@@ -51,7 +51,7 @@ impl Microphone for Link {
             || !self.live()
             || (mic.id, mic.epoch) != (track, epoch)
             || service.h.moves.owner_revision() != state.answer.attachment.owner_revision
-            || active.screen.get().is_none_or(|screen| screen.locked())
+            || active.screen.get().is_none_or(|screen| screen.private())
         {
             return None;
         }

@@ -56,6 +56,9 @@ async fn while_held(stop: Stop) {
         record_inputs: AtomicBool::new(true),
         ..Default::default()
     });
+    recorder
+        .screen_locked
+        .store(stop == Stop::Revoke, Ordering::Release);
     fixture.host.set_reconnect_fixture(recorder.clone());
     fixture
         .host
@@ -188,6 +191,36 @@ async fn while_held(stop: Stop) {
         use nightjar_engine::control::ClientMessage;
         use rubylight_protocol::clipboard_sync::{Frame, KIND_PNG, KIND_TEXT};
         let play = &started.playback.play;
+        // The two one-shot preferences can arrive before Windows reports
+        // a player desktop. Hold them across any number of locked passes.
+        let link = listener
+            .service
+            .hub
+            .as_ref()
+            .unwrap()
+            .routes
+            .lock()
+            .unwrap()
+            .peers
+            .values()
+            .find_map(|l| l.upgrade())
+            .unwrap();
+        play.desktop(ClientMessage::ClipboardSync(Frame::hello(1)))
+            .unwrap();
+        play.desktop(ClientMessage::CursorShapeRequest {
+            enabled: true,
+            want_position: true,
+            want_state: false,
+        })
+        .unwrap();
+        until("both preferences retained while locked", WAIT, || {
+            poll();
+            link.desktop.setup_pending()
+        })
+        .await;
+        assert!(!feedback.image.load(Ordering::Acquire) && !feedback.text.load(Ordering::Acquire));
+        recorder.screen_locked.store(false, Ordering::Release);
+        poll();
         let png = |v| {
             encode_png(&Image {
                 width: 2,
@@ -223,12 +256,6 @@ async fn while_held(stop: Stop) {
         .await;
         #[cfg(not(target_os = "macos"))]
         {
-            play.desktop(ClientMessage::CursorShapeRequest {
-                enabled: true,
-                want_position: true,
-                want_state: false,
-            })
-            .unwrap();
             let session = fixture
                 .host
                 .sessions

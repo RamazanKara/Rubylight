@@ -240,6 +240,7 @@ pub(super) struct Receiver {
     attachment: u32,
     rights: u32,
     released: bool,
+    locked: bool,
     ack: Vec<u8>,
     last_confirm: Option<Instant>,
     owed: bool,
@@ -323,7 +324,6 @@ impl Active {
             self.host
                 .upgrade()
                 .is_none_or(|h| h.h.moves.owner_revision() != route.attachment.owner_revision)
-                || self.screen.get().is_none_or(|s| s.locked())
                 || !link.live()
         };
         let blocked = rights == 0 || blocked_now();
@@ -332,7 +332,12 @@ impl Active {
             .now()
             .saturating_sub(inbox.last.load(Ordering::Acquire))
             >= 1_000_000;
-        let revoked = blocked || receiver.rights & !rights != 0;
+        // GameStream follows the Windows sign-in desktop. Let go of old
+        // presses on lock, then admit fresh input under the ordinary rights.
+        let locked = self.screen.get().is_none_or(|s| s.locked());
+        let locking = !changed && locked && !receiver.locked;
+        receiver.locked = locked;
+        let revoked = blocked || receiver.rights & !rights != 0 || locking;
         receiver.rights = rights;
         receiver.attachment = route.attachment.id;
         if changed || revoked || silent {
@@ -342,10 +347,17 @@ impl Active {
                 receiver.confirm(&link);
             }
         }
-        if blocked || silent {
-            inbox.discard();
+        let desktop_due = desk.desktop_due();
+        let private = blocked
+            || silent
+            || locked
+            || desktop_due && self.screen.get().is_none_or(|s| s.private());
+        if private {
             link.desktop.clear();
-            desk.clipboard(0, None, |_| {});
+            desk.pause_clipboard();
+        }
+        if blocked || silent || locking {
+            inbox.discard();
             return;
         }
         let mut apply = Apply {
@@ -435,7 +447,9 @@ impl Active {
             {
                 receiver.confirm(&link);
             }
-            if let Ok(state) = self.state.try_lock()
+            if desktop_due
+                && !private
+                && let Ok(state) = self.state.try_lock()
                 && state.on(&link)
                 && let Some(p) = state.answer.tracks.pictures.first()
             {

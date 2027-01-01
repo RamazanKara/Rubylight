@@ -140,11 +140,15 @@ impl WebRtcVideoSink for Video {
 pub struct Screen {
     watch: std::sync::OnceLock<butterpollo_win_io::session_lock::SessionLockWatch>,
     locked: Arc<std::sync::atomic::AtomicBool>,
-    ready: std::sync::atomic::AtomicBool,
+    #[cfg(all(windows, any(test, feature = "test-support")))]
+    recording: bool,
 }
 
 impl Screen {
     pub fn watch(media: &Arc<Media>, _h: &crate::state::Shared) -> Arc<Self> {
+        media.screen.get_or_init(|| Self::start(media, _h)).clone()
+    }
+    fn start(media: &Arc<Media>, _h: &crate::state::Shared) -> Arc<Self> {
         use butterpollo_win_io::session_lock::{Lock, SessionLockWatch};
         use std::sync::atomic::{AtomicBool, Ordering};
         #[cfg(any(test, feature = "test-support"))]
@@ -152,15 +156,15 @@ impl Screen {
             return Arc::new(Self {
                 watch: Default::default(),
                 locked: fixture.screen_locked.clone(),
-                ready: AtomicBool::new(true),
+                #[cfg(windows)]
+                recording: true,
             });
         }
         let screen = Arc::new(Self {
             watch: Default::default(),
-            // The Linux watcher always reports the initial state. Windows
-            // reports an initial lock only, before start returns.
-            locked: Arc::new(AtomicBool::new(cfg!(target_os = "linux"))),
-            ready: AtomicBool::new(false),
+            locked: Arc::new(AtomicBool::new(true)),
+            #[cfg(all(windows, any(test, feature = "test-support")))]
+            recording: false,
         });
         let owner = screen.clone();
         let wake = Arc::downgrade(media);
@@ -171,18 +175,18 @@ impl Screen {
             .spawn(move || {
                 let locked = owner.locked.clone();
                 let changed = wake.clone();
-                let watch = SessionLockWatch::start(move |lock| {
+                let report = move |lock| {
                     locked.store(!matches!(lock, Lock::Unlocked), Ordering::Release);
                     if let Some(media) = changed.upgrade() {
                         media.input_ready();
                     }
-                });
+                };
+                #[cfg(windows)]
+                let watch = SessionLockWatch::start_known(report);
+                #[cfg(not(windows))]
+                let watch = SessionLockWatch::start(report);
                 if let Ok(watch) = watch {
                     let _ = owner.watch.set(watch);
-                    owner.ready.store(true, Ordering::Release);
-                    if let Some(media) = wake.upgrade() {
-                        media.input_ready();
-                    }
                     return;
                 }
                 // macOS has a login query but no event subscription. Keep
@@ -192,8 +196,7 @@ impl Screen {
                 while let Some(owner) = screen.upgrade() {
                     let locked = butterpollo_win_io::process::session_locked().unwrap_or(true);
                     let previous = owner.locked.swap(locked, Ordering::AcqRel);
-                    let ready = owner.ready.swap(true, Ordering::AcqRel);
-                    if (!ready || previous != locked)
+                    if previous != locked
                         && let Some(media) = wake.upgrade()
                     {
                         media.input_ready();
@@ -206,6 +209,27 @@ impl Screen {
     }
     pub fn locked(&self) -> bool {
         use std::sync::atomic::Ordering;
-        !self.ready.load(Ordering::Acquire) || self.locked.load(Ordering::Acquire)
+        self.locked.load(Ordering::Acquire)
+    }
+
+    /// Windows also switches to Winlogon for UAC without a WTS lock.
+    /// Only a positively identified player desktop can share private data.
+    pub fn private(&self) -> bool {
+        if self.locked() {
+            return true;
+        }
+        #[cfg(all(windows, any(test, feature = "test-support")))]
+        if self.recording {
+            return false;
+        }
+        #[cfg(windows)]
+        {
+            butterpollo_win_io::input::input_desktop_name()
+                .is_none_or(|name| !name.eq_ignore_ascii_case("default"))
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
     }
 }

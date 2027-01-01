@@ -508,6 +508,7 @@ pub struct Media {
     pub mic: Option<Arc<crate::mic::Counters>>,
     pub peers: Mutex<Peers>,
     native: Mutex<HashMap<String, Arc<dyn native::Sink>>>,
+    screen: std::sync::OnceLock<Arc<native::Screen>>,
     captures: Mutex<HashMap<CaptureKey, Weak<Source>>>,
     bind: IpAddr,
     /// The control worker's answer to [`Media::clients_told_of_shutdown`].
@@ -551,6 +552,7 @@ impl Media {
             mic: Some(Default::default()),
             peers: Mutex::default(),
             native: Mutex::default(),
+            screen: Default::default(),
             captures: Mutex::new(HashMap::new()),
             bind: IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
             shutdown_requested: AtomicBool::new(false),
@@ -956,6 +958,7 @@ impl Media {
             mic,
             peers: Mutex::default(),
             native: Mutex::default(),
+            screen: Default::default(),
             captures: Mutex::new(HashMap::new()),
             bind,
             shutdown_requested: AtomicBool::new(false),

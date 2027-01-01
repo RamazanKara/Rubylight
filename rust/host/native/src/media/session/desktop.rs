@@ -25,9 +25,14 @@ pub(in crate::media) struct Desktop {
     changes: Mutex<VecDeque<(u16, Vec<u8>)>>,
     changed: tokio::sync::Notify,
     cursor: Mutex<Option<Vec<u8>>>,
+    hello: Mutex<Option<Vec<u8>>>,
     copies: Mutex<VecDeque<Vec<u8>>>,
 }
 impl Desktop {
+    #[cfg(test)]
+    pub(in crate::media) fn setup_pending(&self) -> bool {
+        self.hello.lock().unwrap().is_some() && self.cursor.lock().unwrap().is_some()
+    }
     fn publish(&self, kind: u16, state: State<'_>) -> bool {
         let mut bytes = Vec::new();
         if !state.encode_into(&mut bytes) {
@@ -77,7 +82,8 @@ impl Desktop {
         self.changes.lock().unwrap().clear();
         self.offers.clear();
         self.copies.lock().unwrap().clear();
-        self.cursor.lock().unwrap().take();
+        // Keep only setup preferences through startup, silence and lock.
+        // Clipboard bodies and offers must never survive a pause.
     }
 }
 
@@ -99,7 +105,7 @@ impl Link {
             || s.stopping()
             || state.answer.tracks.pictures.is_empty()
             || host.h.moves.owner_revision() != state.answer.attachment.owner_revision
-            || active.screen.get().is_none_or(|screen| screen.locked())
+            || active.screen.get().is_none_or(|screen| screen.private())
         {
             return false;
         }
@@ -147,7 +153,7 @@ impl Link {
         }
     }
     pub(super) fn desktop_record(&self, record: State<'_>, pending: &mut fetch::Pending) -> bool {
-        let bytes = match record {
+        match record {
             State::Message(m) if m.id == REQUEST => {
                 let Some(active) = self.current() else {
                     return true;
@@ -165,16 +171,17 @@ impl Link {
                     *self.desktop.cursor.lock().unwrap() = Some(m.payload.to_vec());
                     self.wake_input();
                 }
-                return true;
+                true
             }
             State::Message(m)
                 if m.id == CLIP
                     && m.scope == 0
                     && m.epoch == 0
-                    && self.access(CLIP, true)
                     && Frame::decode(m.payload).is_some_and(|frame| frame.is_hello()) =>
             {
-                m.payload.to_vec()
+                *self.desktop.hello.lock().unwrap() = Some(m.payload.to_vec());
+                self.wake_input();
+                true
             }
             State::ClipboardOffer {
                 revision,
@@ -188,12 +195,10 @@ impl Link {
                     return true;
                 }
                 pending.start(&self.connection, key, Some(size));
-                return true;
+                true
             }
-            _ => return false,
-        };
-        self.copy(bytes);
-        true
+            _ => false,
+        }
     }
     pub(super) fn fetched(&self, key: rubylight_native::wire::route::Fetch, bytes: Vec<u8>) {
         if self.access(key.kind, true) && fetch::clipboard(key, &bytes).is_some() {
@@ -222,7 +227,12 @@ impl Active {
         desk.cursor(request.as_deref(), |id, bytes| {
             desktop.cursor(track.id, track.epoch, id, bytes)
         });
-        let copy = desktop.copies.lock().unwrap().pop_front();
+        let copy = desktop
+            .hello
+            .lock()
+            .unwrap()
+            .take()
+            .or_else(|| desktop.copies.lock().unwrap().pop_front());
         desk.clipboard(rights, copy.as_deref(), |packet| {
             if let Some(frame) = Frame::decode(&packet)
                 && let Some(

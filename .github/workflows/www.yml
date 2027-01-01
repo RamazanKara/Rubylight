@@ -9,7 +9,7 @@ on:
   push:
     branches: [main, 'wip/**']
     # The site, and what it takes from the rest of the repository. tools/dev.py has the same list.
-    paths: &paths
+    paths:
       - 'www/**'
       - '**/*.md'
       - 'docs/**'
@@ -23,8 +23,6 @@ on:
       - 'rust/web/src/styles/tokens.css'
       - 'rust/web/src/assets/fonts/**'
       - '.github/workflows/www.yml'
-  pull_request:
-    paths: *paths
   workflow_dispatch:
     inputs:
       publish:

@@ -39,41 +39,6 @@ on:
       - 'rust/codec-patches/pyrowave/**'
       - '.config/nextest.toml'
       - '.github/workflows/nightjar-macos.yml'
-  # Only when the maintainer asks with the label `full checks`, for the commit the pull request is at then
-  # (docs/building.md, "What a pull request runs"). A later push runs nothing here and stops what still runs.
-  pull_request:
-    types: [labeled, synchronize]
-    paths:
-      - 'client/protocol/**'
-      - 'client/design/sounds/**'
-      - 'client/plugins/**'
-      - 'client/app/src/main/res/font/plugin_*'
-      - 'client/app/src/main/assets/PluginFonts-OFL.txt'
-      - 'client/scripts/**'
-      - 'client/packaging/homebrew/**'
-      - 'client/app/build.gradle'
-      - 'client/app/src/main/assets/pyrowave_notices.txt'
-      - 'client/app/src/main/assets/NOTICE-FSR1.txt'
-      - 'client/app/src/main/assets/NOTICE-SGSR1.txt'
-      - 'client/app/src/main/assets/bench/**'
-      - 'client/app/src/main/assets/packed444/**'
-      - 'client/app/src/main/jni/pyrowave-renderer/patches/**'
-      - 'client/app/src/main/java/com/limelight/binding/video/FrameLatencyStats.java'
-      - 'client/app/src/main/res/values*/strings.xml'
-      - 'client/app/src/main/res/values*/strings_stream_menu.xml'
-      - 'client/app/src/main/res/values*/strings_stream_hotkeys.xml'
-      - 'client/app/src/main/res/values/settings_tiers.xml'
-      - 'client/app/src/main/res/values/arrays.xml'
-      - 'client/app/src/main/res/values/quick_suspend.xml'
-      - 'client/app/src/main/res/values/stream_menu_buttons.xml'
-      - 'client/app/src/main/res/values/launch_curtain.xml'
-      - 'client/app/src/main/res/xml/preferences.xml'
-      - 'client/app/src/debug/assets/demo/art/**'
-      - 'client/app/src/debug/java/com/limelight/demo/DemoConsole.java'
-      - 'client/app/src/test/resources/protocol/**'
-      - 'rust/codec-patches/pyrowave/**'
-      - '.config/nextest.toml'
-      - '.github/workflows/nightjar-macos.yml'
   # Weekly, so that main's caches stay fresh when its pushes were tested before (already-green).
   schedule:
     - cron: '37 2 * * 1'
@@ -89,7 +54,7 @@ on:
 concurrency:
   group: >-
     nightjar-macos-${{ github.ref }}${{ github.event_name == 'schedule' && '-weekly' ||
-    startsWith(github.event.head_commit.message, 'release(') && github.sha || '' }}${{ github.event.action == 'labeled' && github.event.label.name != 'full checks' && github.run_id || '' }}
+    startsWith(github.event.head_commit.message, 'release(') && github.sha || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -105,7 +70,6 @@ env:
 jobs:
   # Seconds: whether this commit already passed here (.github/actions/already-green).
   gate:
-    if: github.event_name != 'pull_request' || github.event.label.name == 'full checks'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -142,8 +106,6 @@ jobs:
           persist-credentials: false
       - id: filter
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -153,10 +115,7 @@ jobs:
           passed="$(gh run list -R "$GITHUB_REPOSITORY" --workflow nightjar-macos.yml --branch main --event push --status success --limit 1 --json headSha --jq '.[0].headSha // empty' || true)"
           diff_ok=0
           changed=""
-          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
-            changed="$(git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA")"
-            diff_ok=1
-          elif [ -n "$passed" ] && git cat-file -e "${passed}^{commit}" 2>/dev/null; then
+          if [ -n "$passed" ] && git cat-file -e "${passed}^{commit}" 2>/dev/null; then
             changed="$(git diff --no-renames --name-only "$passed" "$HEAD_SHA")"
             diff_ok=1
           fi
@@ -178,10 +137,6 @@ jobs:
     if: needs.gate.outputs.green != 'true'
     name: Desktop on ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
-    # Pull requests get one Mac at a time here, so that a release finds the others free.
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'pull-request-macos' || format('{0}-desktop-{1}', github.run_id, matrix.runner) }}
-      queue: max
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -300,10 +255,6 @@ jobs:
     if: needs.gate.outputs.green != 'true'
     name: Universal DMG on macos-26
     runs-on: macos-26
-    # Pull requests get one Mac at a time here, so that a release finds the others free.
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'pull-request-macos' || format('{0}-universal', github.run_id) }}
-      queue: max
     timeout-minutes: 90
     env:
       MEDIA_ARCH: x86_64
@@ -404,10 +355,6 @@ jobs:
         needs.changes.outputs.kosmickrisp == 'true'
       )
     runs-on: macos-26
-    # Pull requests get one Mac at a time here, so that a release finds the others free.
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'pull-request-macos' || format('{0}-kosmickrisp', github.run_id) }}
-      queue: max
     timeout-minutes: 150
     env:
       MEDIA_ARCH: arm64

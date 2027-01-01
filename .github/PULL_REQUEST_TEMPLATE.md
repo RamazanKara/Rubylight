@@ -6,7 +6,7 @@ A new feature or option? Those are decided before each release, and an idea with
 
 ## Testing
 
-The PC, device and system you used, and what you ran or measured. Name the checks you skipped.
+Pull requests start no automatic checks on GitHub — the maintainer tests accepted changes together with the branch they are merged into. Please share the PC, device and system you used, what you ran or measured yourself, and any checks you skipped.
 
 ## Code from other projects
 

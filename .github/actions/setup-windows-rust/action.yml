@@ -26,7 +26,7 @@ runs:
         "key=$($monday.ToString('yyyyMMdd'))" >> $env:GITHUB_OUTPUT
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       id: tools-cache
-      if: github.job == 'test-build' || github.job == 'lint' || (env.SIGNPATH_ENABLED == 'false' && (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/wip/')))
+      if: github.job == 'test-build' || github.job == 'lint' || (env.SIGNPATH_ENABLED == 'false' && startsWith(github.ref, 'refs/heads/wip/'))
       with:
         key: host-ucrt64-${{ runner.arch }}-${{ steps.week.outputs.key }}-${{ hashFiles('.github/actions/setup-windows-rust/action.yml', 'rust-toolchain.toml') }}
         path: |
@@ -92,7 +92,7 @@ runs:
           ${{ runner.temp }}/msys64/etc/bash.bashrc
     # A host package from main can go to Certum after this workflow finishes.
     - uses: ./.github/actions/network-inputs
-      if: github.job == 'windows' && env.SIGNPATH_ENABLED == 'false' && (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/wip/'))
+      if: github.job == 'windows' && env.SIGNPATH_ENABLED == 'false' && startsWith(github.ref, 'refs/heads/wip/')
     - name: Rust toolchain
       shell: pwsh
       env:

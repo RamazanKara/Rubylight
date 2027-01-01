@@ -450,6 +450,7 @@ impl Route {
             let speakers = journal::replacement::remember(&before, &all, prior);
             let replacement = journal::replacement::Replacement::for_stream(
                 pending_before.as_ref(),
+                host_audio,
                 &before,
                 speakers,
                 &all,

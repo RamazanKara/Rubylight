@@ -175,6 +175,7 @@ impl Replacement {
     /// Steam IDs out, so keep the reason why a missing target needs repair.
     pub(in crate::audio_route) fn for_stream(
         pending: Option<&Journal>,
+        host_audio: bool,
         before: &Defaults,
         speakers: Vec<Speaker>,
         all: &[Endpoint],
@@ -182,7 +183,9 @@ impl Replacement {
         let finished = std::array::from_fn(|i| {
             before[i].is_none() && pending.is_some_and(|j| j.replacement.finished[i])
         });
-        let repair = pending.is_some_and(|j| j.replacement.repair || j.only_host_defaults(all))
+        // An applied host playback sink is the player's own choice.
+        let repair = !host_audio
+            && pending.is_some_and(|j| j.replacement.repair || j.only_host_defaults(all))
             && (0..3).any(|i| !finished[i] && before[i].is_none());
         Self {
             speakers,
@@ -192,8 +195,8 @@ impl Replacement {
         }
     }
 
-    /// Returns whether any role has to wait for an output. A failed
-    /// enumeration is never evidence that a specific device is gone.
+    /// Only a successful enumeration can put the watcher to sleep until
+    /// another device arrives. Errors and the grace interval need a retry.
     pub(super) fn choose(
         &mut self,
         current: &Defaults,
@@ -202,9 +205,9 @@ impl Replacement {
         backend: &dyn RestoreBackend,
         host_only: bool,
         applied: &str,
-    ) -> bool {
+    ) -> Result<()> {
         if (self.repair || host_only) && (all.is_empty() || current.iter().all(Option::is_none)) {
-            return true;
+            anyhow::bail!("audio defaults still unavailable");
         }
         let mut outputs = None;
         let mut waiting = false;
@@ -259,7 +262,23 @@ impl Replacement {
                 waiting = true;
             }
         }
-        waiting
+        if waiting {
+            if matches!(outputs, Some(Some(ref inventory)) if inventory.physical.is_empty()) {
+                anyhow::bail!(NoOutput);
+            }
+            anyhow::bail!("audio default still waiting for its device to return");
+        }
+        Ok(())
+    }
+}
+
+/// No active hardware exists. A timer cannot make an output appear.
+#[derive(Debug)]
+pub(in crate::audio_route) struct NoOutput;
+
+impl std::fmt::Display for NoOutput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("waiting for a playback device to connect")
     }
 }
 

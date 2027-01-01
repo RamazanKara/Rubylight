@@ -56,6 +56,8 @@ enum RecoverOutcome {
     Resolved,
     /// Still pending; this pass did not invoke `SetDefaultEndpoint`.
     PendingNoSwitch,
+    /// Only an endpoint arrival or state change can make progress.
+    WaitingForOutput,
     /// Still pending; this pass invoked `SetDefaultEndpoint`, which causes
     /// Windows to emit asynchronous `OnDefaultDeviceChanged` notifications.
     PendingAttemptedSwitch,
@@ -180,11 +182,16 @@ fn has_pending_restore(directory: &Path) -> bool {
 
 fn try_recover_once(directory: &Path) -> RecoverOutcome {
     let mut attempted_switch = false;
+    let mut waiting_for_output = false;
     if has_pending_playback(directory) {
         let (result, switched) = recover_quiet_report(directory);
         attempted_switch |= switched;
         match result {
             Ok(()) => {
+                let _ = hooks::mark_audio(false);
+            }
+            Err(error) if error.is::<super::journal::replacement::NoOutput>() => {
+                waiting_for_output = true;
                 let _ = hooks::mark_audio(false);
             }
             Err(error) => {
@@ -217,6 +224,8 @@ fn try_recover_once(directory: &Path) -> RecoverOutcome {
         RecoverOutcome::Resolved
     } else if attempted_switch {
         RecoverOutcome::PendingAttemptedSwitch
+    } else if waiting_for_output && !mic_pending {
+        RecoverOutcome::WaitingForOutput
     } else {
         RecoverOutcome::PendingNoSwitch
     }
@@ -442,7 +451,19 @@ fn run_watch_loop<W>(
                 // `SAFETY_POLL` instead of retriggering itself every 250 ms (#259).
                 signal.suppress_self_default_echo(timings.self_echo_cooldown);
             }
-            RecoverOutcome::PendingNoSwitch => {}
+            RecoverOutcome::WaitingForOutput if registration.is_some() => {
+                // Default changes and spurious unparks cannot add hardware.
+                // Keep the registration and let a new restore or shutdown interrupt us.
+                while !signal.event_fired.load(Ordering::Acquire)
+                    && !signal.transition_fired.load(Ordering::Acquire)
+                    && !signal.resolved_fired.load(Ordering::Acquire)
+                    && !signal.stop.load(Ordering::Acquire)
+                {
+                    thread::park();
+                }
+                continue;
+            }
+            RecoverOutcome::WaitingForOutput | RecoverOutcome::PendingNoSwitch => {}
         }
 
         let delay = if let Some(&delay) = timings.settle_schedule.get(settle_index) {
@@ -475,6 +496,41 @@ mod tests {
         fn drop(&mut self) {
             self.active.store(false, Ordering::Release);
         }
+    }
+
+    #[test]
+    fn no_hardware_parks_through_safety_polls_until_an_endpoint_event() {
+        let signal = Arc::new(WatchSignal::new(true));
+        let thread_signal = signal.clone();
+        let (send, receive) = std::sync::mpsc::channel();
+        let worker = thread::spawn(move || {
+            *thread_signal.thread.lock().unwrap() = Some(thread::current());
+            run_watch_loop(
+                &thread_signal,
+                WatchTimings {
+                    debounce: Duration::ZERO,
+                    settle_schedule: &[],
+                    safety_poll: Duration::from_millis(10),
+                    self_echo_cooldown: Duration::ZERO,
+                },
+                || true,
+                || {
+                    send.send(()).unwrap();
+                    RecoverOutcome::WaitingForOutput
+                },
+                |_, _| Ok(()),
+            );
+        });
+        let timeout = Duration::from_secs(2);
+        receive.recv_timeout(timeout).unwrap();
+        signal.notify_default_event();
+        let premature = receive.recv_timeout(Duration::from_millis(80));
+        signal.notify_endpoint_event();
+        let on_arrival = receive.recv_timeout(timeout);
+        signal.stop();
+        worker.join().unwrap();
+        assert!(premature.is_err());
+        assert!(on_arrival.is_ok());
     }
 
     #[test]

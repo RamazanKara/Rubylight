@@ -202,8 +202,13 @@ fn arm_install(
     };
     let speakers =
         journal::replacement::remember(&before, available, &journal.replacement.speakers);
-    journal.replacement =
-        journal::replacement::Replacement::for_stream(Some(&journal), &before, speakers, available);
+    journal.replacement = journal::replacement::Replacement::for_stream(
+        Some(&journal),
+        false,
+        &before,
+        speakers,
+        available,
+    );
     journal.before = before;
     journal.install_until = Some(std::time::SystemTime::now() + STEAM_ENDPOINT_WAIT);
     journal::save(directory, &journal)?;

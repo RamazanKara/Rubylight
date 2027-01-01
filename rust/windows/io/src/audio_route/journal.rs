@@ -156,6 +156,14 @@ impl Journal {
     }
 }
 
+fn same_default(a: Option<&str>, b: Option<&str>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 /// Whether `id` is among `all`. While the stream's speakers are, Windows had no reason to look
 /// for another default itself.
 fn present(all: &[Endpoint], id: &str) -> bool {
@@ -687,6 +695,7 @@ pub(super) fn restore_with_logging_lock_report(
     // the user selects another non-host device.
     let mut failed = None;
     let mut playback_failed = false;
+    let mut waiting_for_output = false;
     let mut restored = 0;
     let mut called_set_default = false;
     let mut playback_after: Option<[Option<String>; 3]> = None;
@@ -738,7 +747,7 @@ pub(super) fn restore_with_logging_lock_report(
             }
             let host_only = journal.only_host_defaults(all);
             let original = targets.clone();
-            if journal.replacement.choose(
+            if let Err(error) = journal.replacement.choose(
                 &current,
                 &mut targets,
                 all,
@@ -747,9 +756,11 @@ pub(super) fn restore_with_logging_lock_report(
                 &journal.applied,
             ) {
                 playback_failed = true;
-                failed.get_or_insert_with(|| {
-                    anyhow::anyhow!("audio default still waiting for its device to return")
-                });
+                if error.is::<replacement::NoOutput>() {
+                    waiting_for_output = true;
+                } else {
+                    failed.get_or_insert(error);
+                }
             }
             fallback = std::array::from_fn(|i| targets[i] != original[i] && targets[i].is_some());
             for (i, target) in targets.iter_mut().enumerate() {
@@ -769,7 +780,7 @@ pub(super) fn restore_with_logging_lock_report(
                     .as_deref()
                     .is_some_and(|old| id.eq_ignore_ascii_case(old))
                 {
-                    done[i] = present(all, id);
+                    done[i] = !settling && present(all, id);
                 }
             }
         }
@@ -796,23 +807,29 @@ pub(super) fn restore_with_logging_lock_report(
                 if flow == eRender {
                     playback_failed = true;
                 }
-                failed.get_or_insert_with(|| {
-                    anyhow::anyhow!(
-                        "audio default ({direction} {role}) still waiting for its device to return"
-                    )
-                });
+                if flow != eRender || !waiting_for_output {
+                    failed.get_or_insert_with(|| {
+                        anyhow::anyhow!(
+                            "audio default ({direction} {role}) still waiting for its device to return"
+                        )
+                    });
+                }
                 continue;
             }
             // Looking up hardware can take time. If Windows has moved on
             // since that snapshot, leave the newer selection alone.
             if flow == eRender && fallback[index] {
                 match backend.defaults_for(flow) {
-                    Ok(live) if live[index] != current[index] => {
-                        done[index] = live[index].is_some();
+                    Ok(live)
+                        if !same_default(live[index].as_deref(), current[index].as_deref()) =>
+                    {
+                        done[index] = live[index].as_deref().is_some_and(|id| {
+                            present(all, id) && !switchable(id) && !passing_controller(id)
+                        });
                         if !done[index] {
                             playback_failed = true;
                             failed.get_or_insert_with(|| {
-                                anyhow::anyhow!("audio default disappeared during recovery")
+                                anyhow::anyhow!("audio default changed during recovery")
                             });
                         }
                         continue;
@@ -893,7 +910,7 @@ pub(super) fn restore_with_logging_lock_report(
                             });
                         } else {
                             restored += 1;
-                            if flow == eRender {
+                            if flow == eRender && !settling {
                                 done[index] = true;
                             }
                             if flow == eRender && fallback[index] {
@@ -1064,6 +1081,10 @@ pub(super) fn restore_with_logging_lock_report(
                 }
             }
         }
+    }
+    // Only park for hardware if no other work needs timed retries.
+    if waiting_for_output {
+        failed.get_or_insert_with(|| anyhow::anyhow!(replacement::NoOutput));
     }
     if !journal.replacement.migration && (!quiet_retry || restored > 0 || failed.is_none()) {
         let playback = backend

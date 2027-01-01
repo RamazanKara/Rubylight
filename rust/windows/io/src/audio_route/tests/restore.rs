@@ -1295,6 +1295,7 @@ fn speakers_repair_survives_an_empty_inventory_and_an_intervening_stream() -> Re
         let mut stream = playback_journal(before, "steam", None);
         stream.replacement = journal::replacement::Replacement::for_stream(
             Some(&prior),
+            false,
             &stream.before,
             vec![],
             &all,
@@ -1396,6 +1397,7 @@ fn launch_ends_migration_and_only_reclaims_a_custom_sink_we_applied() -> Result<
         let mut saved = playback_journal(before, "cable", None);
         saved.replacement = journal::replacement::Replacement::for_stream(
             Some(&prior),
+            false,
             &saved.before,
             vec![],
             &all,
@@ -1438,6 +1440,140 @@ fn equally_ranked_hardware_uses_the_most_recent_selection_for_each_role() -> Res
     assert_eq!(
         backend.defaults_for(eRender)?,
         ["pc", "new", "pc"].map(|s| Some(s.into()))
+    );
+    Ok(())
+}
+
+#[test]
+fn setup_undoes_two_steam_promotions_inside_one_settling_window() -> Result<()> {
+    let (all, backend) = windows_speakers();
+    let dir = tempfile::tempdir()?;
+    let mut saved = playback_journal(roles_of("pc"), "", None);
+    saved.install_until = Some(std::time::SystemTime::now() + STEAM_ENDPOINT_WAIT);
+    save(dir.path(), &saved)?;
+    for _ in 0..2 {
+        *backend.playback.lock().unwrap() = roles_of("steam");
+        assert!(restore_with(dir.path(), &all, false, &backend).is_err());
+        assert_eq!(backend.defaults_for(eRender)?, saved.before);
+        assert_eq!(pending(dir.path()).unwrap().before, saved.before);
+    }
+    saved.install_until = Some(std::time::UNIX_EPOCH);
+    save(dir.path(), &saved)?;
+    restore_with(dir.path(), &all, false, &backend)?;
+    assert!(!has_pending_playback(dir.path()));
+    Ok(())
+}
+
+// The default changes while Windows is enumerating hardware for the fallback.
+struct ChangedDuringLookup(FakeRestoreBackend, &'static str);
+
+impl RestoreBackend for ChangedDuringLookup {
+    fn outputs(&self) -> Result<journal::replacement::Outputs> {
+        self.0.playback.lock().unwrap()[0] = Some(self.1.into());
+        self.0.outputs()
+    }
+    fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]> {
+        self.0.defaults_for(flow)
+    }
+    fn set_default(&self, id: &str, role: ERole) -> Result<()> {
+        self.0.set_default(id, role)
+    }
+    fn format(&self, _: &str) -> Result<Vec<u8>> {
+        unreachable!()
+    }
+    fn set_format(&self, _: &str, _: &[u8]) -> Result<()> {
+        unreachable!()
+    }
+}
+
+fn fallback_recheck(initial: Option<&str>, live: &'static str, retry: bool) -> Result<()> {
+    let (all, backend) = windows_speakers();
+    let dir = tempfile::tempdir()?;
+    let mut saved = playback_journal(roles_of("gone"), "steam", None);
+    saved.replacement.missing_since = [Some(std::time::UNIX_EPOCH); 3];
+    save(dir.path(), &saved)?;
+    backend.playback.lock().unwrap()[0] = initial.map(str::to_owned);
+    let changing = ChangedDuringLookup(backend, live);
+    let result = restore_with(dir.path(), &all, false, &changing);
+    if retry {
+        assert!(result.is_err());
+        let waiting = pending(dir.path()).unwrap();
+        assert_eq!(waiting.before[0], saved.before[0]);
+        assert!(!waiting.replacement.finished[0]);
+        restore_with(dir.path(), &all, false, &changing.0)?;
+    } else {
+        result?;
+    }
+    let expected = if live == "new" { "new" } else { "pc" };
+    assert_eq!(
+        changing.defaults_for(eRender)?[0].as_deref(),
+        Some(expected)
+    );
+    assert!(!has_pending_playback(dir.path()));
+    Ok(())
+}
+
+#[test]
+fn fallback_retries_a_vanished_default_that_became_steam() -> Result<()> {
+    fallback_recheck(None, "steam", true)
+}
+
+#[test]
+fn fallback_retries_a_change_to_another_host_endpoint() -> Result<()> {
+    fallback_recheck(Some("steam"), "mic", true)
+}
+
+#[test]
+fn fallback_ignores_id_case_but_respects_a_new_user_selection() -> Result<()> {
+    fallback_recheck(Some("steam"), "STEAM", false)?;
+    fallback_recheck(Some("steam"), "new", false)
+}
+
+#[test]
+fn host_playback_interrupting_repair_keeps_the_players_headphones() -> Result<()> {
+    let (all, backend) = windows_speakers();
+    let dir = tempfile::tempdir()?;
+    assert!(journal::check_startup(
+        dir.path(),
+        &roles_of("steam"),
+        &all
+    )?);
+    let prior = pending(dir.path()).unwrap();
+    let mut stream = playback_journal(Default::default(), "new", None);
+    stream.replacement = journal::replacement::Replacement::for_stream(
+        Some(&prior),
+        true,
+        &stream.before,
+        vec![],
+        &all,
+    );
+    stream.replacement.missing_since = [Some(std::time::UNIX_EPOCH); 3];
+    save(dir.path(), &stream)?;
+    *backend.playback.lock().unwrap() = roles_of("new");
+    restore_with(dir.path(), &all, false, &backend)?;
+    assert_eq!(backend.defaults_for(eRender)?, roles_of("new"));
+    assert!(!has_pending_playback(dir.path()));
+    Ok(())
+}
+
+#[test]
+fn steam_only_repair_waits_for_hardware_then_restores_on_arrival() -> Result<()> {
+    let (all, mut backend) = windows_speakers();
+    let dir = tempfile::tempdir()?;
+    let connected = backend.outputs.replace(Default::default());
+    assert!(journal::check_startup(
+        dir.path(),
+        &roles_of("steam"),
+        &all[..1]
+    )?);
+    let error = restore_with(dir.path(), &all[..1], false, &backend).unwrap_err();
+    assert!(error.is::<journal::replacement::NoOutput>());
+    assert!(has_pending_playback(dir.path()));
+    backend.outputs = connected;
+    restore_with(dir.path(), &all, false, &backend)?;
+    assert_eq!(
+        backend.defaults_for(eRender)?,
+        ["pc", "pc", "new"].map(|s| Some(s.into()))
     );
     Ok(())
 }

@@ -246,7 +246,18 @@ impl<T> Latest<T> {
         }
     }
 
-    pub(super) fn wait_while_paused(&self, stop: &AtomicBool) {
+    pub(super) fn stop_capture(&self, stop: &AtomicBool) {
+        let _guard = self.changed.lock().unwrap();
+        stop.store(true, Ordering::Release);
+        self.resumed.notify_one();
+    }
+
+    pub(super) fn wait_while_paused(
+        &self,
+        stop: &AtomicBool,
+        interval: std::time::Duration,
+        progress: impl Fn(),
+    ) {
         if !self.check_paused.load(Ordering::Acquire) {
             return;
         }
@@ -265,12 +276,10 @@ impl<T> Latest<T> {
             if active || !paused || stop.load(Ordering::Acquire) {
                 return;
             }
-            // Also notice a subscription dropped without a final resume.
-            waiters = self
-                .resumed
-                .wait_timeout(waiters, std::time::Duration::from_millis(100))
-                .unwrap()
-                .0;
+            // Keep the stall watch informed, and also notice a subscription
+            // dropped without a final resume.
+            progress();
+            waiters = self.resumed.wait_timeout(waiters, interval).unwrap().0;
         }
     }
 

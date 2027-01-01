@@ -267,8 +267,8 @@ fn every_way_a_session_ends_resumes_the_game_first() {
     let launch = include_str!("../launch/steps.rs").replace("\r\n", "\n");
     // Within `prepare_launch_app`: a stream of the game runs it again before
     // the app starts. The launch call may span lines, so anchor on its head.
-    let prepare = &launch[launch.find("pub(crate) fn prepare_launch_app(").unwrap()..];
-    let prepare = &prepare[..prepare.find("pub(crate) fn retain_launch_app(").unwrap()];
+    let prepare = &launch[launch.find("fn prepare_launch_app(").unwrap()..];
+    let prepare = &prepare[..prepare.find("fn retain_launch_app(").unwrap()];
     let resume = prepare.find("quick_suspend::resume_for(h,").unwrap();
     let start = prepare.find("crate::process::launch(").unwrap();
     assert!(resume < start);

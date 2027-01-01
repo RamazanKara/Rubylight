@@ -11,10 +11,10 @@ With --slot PATH the launcher holds its lock for the whole test, stages the buil
 The app itself must have Screen Recording permission. The launcher prints "pid N" and waits for it to exit.
 
 Each stream asks for the colours Nightjar asks for: BT.709, and BT.2020 with HDR on (`hevc-hdr`, and `h264-hdr` for a
-codec without HDR). A virtual display has no HDR on a Mac, so those streams have to arrive in standard colour, with the
-colours of the window's still patches the same as with HDR off.
+codec without HDR). The virtual display has HDR on macOS 15 or later, so `hevc-hdr` has to arrive in PQ with white at 100
+nits, and the colours of the window's still patches the same as with HDR off. H.264 arrives in standard colour.
 """
-import argparse, os, pathlib, re, signal, subprocess, sys, tempfile, time
+import argparse, os, pathlib, platform, re, signal, subprocess, sys, tempfile, time
 import requests, urllib3
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from start import ROOT, start, stop, wait_ready, write_profile  # noqa: E402
@@ -30,7 +30,7 @@ def cpu(pid):
 PATCHES = [(255, 255, 255), (191, 191, 0), (0, 191, 191), (0, 191, 0), (191, 0, 191), (191, 0, 0), (0, 0, 191), (64, 64, 64)]
 
 
-def patch_colours(picture, row):
+def patch_colours(picture, row, pq=False):
     """The still patches of motion.m in a decoded picture, read the way its own tags say: RGB in 0 to 255."""
     head, data = picture.split(b'\n', 1)
     name, width, height, form, depth, colour_range, matrix, _ = head.decode().split()
@@ -55,8 +55,19 @@ def patch_colours(picture, row):
         luma = means[0] / step if full else (means[0] - 16) / 219
         cb, cr = ((v - 128) / (step if full else 224) for v in means[1:])
         r, b = luma + 2 * (1 - kr) * cr, luma + 2 * (1 - kb) * cb
-        result.append(tuple(round(v * 255, 1) for v in (r, (luma - kr * r - kb * b) / (1 - kr - kb), b)))
+        rgb = r, (luma - kr * r - kb * b) / (1 - kr - kb), b
+        result.append(tuple(round(v * 255, 1) for v in (sdr_of_pq(rgb) if pq else rgb)))
     return result
+
+
+def sdr_of_pq(rgb):
+    """sRGB of a BT.2020 colour in PQ, with white at the 100 nits macOS gives it."""
+    def linear(value):
+        power = max(value, 0) ** (1 / 78.84375)
+        return 100 * (max(power - .8359375, 0) / (18.8515625 - 18.6875 * power)) ** (1 / .1593017578125)
+    r, g, b = map(linear, rgb)
+    wide = (1.6605 * r - .5876 * g - .0728 * b, -.1246 * r + 1.1329 * g - .0083 * b, -.0182 * r - .1006 * g + 1.1187 * b)
+    return tuple(12.92 * max(v, 0) if v <= .0031308 else 1.055 * v ** (1 / 2.4) - .055 for v in wide)
 
 
 def furthest(a, b):
@@ -180,21 +191,23 @@ def main():
                                BUTTERPOLLO_TEST_MIN_FPS=str(round(int(fps) * a.min_fps_share)), BUTTERPOLLO_TEST_FIRST_FRAME=str(case / 'first.yuv'),
                                BUTTERPOLLO_TEST_FRAME_DUMP=str(case / 'picture.yuv'), BUTTERPOLLO_TEST_FRAME_DUMP_AT=str(int(fps) * 3),
                                BUTTERPOLLO_TEST_COLOR_SPACE='2020' if codec.endswith('-hdr') else '709')
-                    if codec.endswith('-hdr'): env['BUTTERPOLLO_TEST_EXPECT_HDR_CONTROL'] = '0'
+                    has_hdr = codec == 'hevc-hdr' and int(platform.mac_ver()[0].split('.')[0]) >= 15
+                    if codec.endswith('-hdr'): env['BUTTERPOLLO_TEST_EXPECT_HDR_CONTROL'] = str(int(has_hdr))
                     used, began = cpu(host.pid), time.monotonic()
                     run = subprocess.run([sys.executable, str(ROOT / 'rust/tests/interop.py'), str(case), codec, w, h, fps, str(a.seconds), str(a.bitrate), '4'],
                                          env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=a.seconds + 90)
                     (case / 'interop.log').write_text(run.stdout); alive = host.poll() is None
                     ok = run.returncode == 0 and alive
                     if ok:
-                        seen[codec, mode] = found = patch_colours((case / 'picture.yuv').read_bytes(), [float(v) for v in row.read_text().split()])
+                        seen[codec, mode] = found = patch_colours((case / 'picture.yuv').read_bytes(), [float(v) for v in row.read_text().split()], has_hdr)
                         off = furthest(found, PATCHES)
                         print(f'colours {found}, at most {off:.1f} of 255 from the window', flush=True)
-                        ok = off <= 6
+                        # A step of PQ near black is several steps of sRGB.
+                        ok = off <= (14 if has_hdr else 6)
                         if plain := codec.endswith('-hdr') and seen.get((codec.removesuffix('-hdr'), mode)):
                             apart = furthest(found, plain)
                             print(f'HDR on and off are at most {apart:.1f} of 255 apart', flush=True)
-                            ok = ok and apart <= 3
+                            ok = ok and apart <= (14 if has_hdr else 3)
                     failed += not ok
                     load = round((cpu(host.pid) - used) / (time.monotonic() - began) * 100) if alive else None
                     print(f"{'PASS' if ok else 'FAIL'} {codec} {mode}, host CPU {load}% of one core", flush=True)

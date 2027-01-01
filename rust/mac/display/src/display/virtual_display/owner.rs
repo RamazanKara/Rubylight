@@ -24,6 +24,8 @@ const APPEAR: Duration = Duration::from_millis(1500);
 const CHANGE: Duration = Duration::from_millis(2000);
 /// How long another mode may show before the right one is picked. Most come up within 60 ms.
 const OTHER_MODE: Duration = Duration::from_millis(200);
+/// From seeing a mode to its HDR.
+const HDR: Duration = Duration::from_millis(300);
 const DISAPPEAR: Duration = Duration::from_millis(1500);
 const RETIRE_HOLD: Duration = Duration::from_secs(10);
 const SERIALS: u32 = 8;
@@ -37,7 +39,11 @@ pub(in crate::display) trait Platform {
     fn can_relaunch(&self) -> bool;
     fn online(&self) -> Result<Vec<OnlineDisplay>>;
     fn create(&self, serial: u32) -> Result<(u32, Self::Display)>;
-    fn apply(&self, display: &Self::Display, mode: Timing, dense: bool) -> Result<()>;
+    fn apply(&self, display: &Self::Display, mode: Timing, look: Look) -> Result<()>;
+    /// Whether this macOS can give a virtual display HDR.
+    fn offers_hdr(&self) -> bool;
+    /// Whether the display has it now, where macOS says.
+    fn has_hdr(&self, id: u32) -> Option<bool>;
     /// Has macOS switch a display that is on to a mode that was applied to it.
     fn pick(&self, id: u32, mode: Timing, dense: bool, until: Instant) -> Result<()>;
     fn visible(&self, id: u32) -> bool;
@@ -54,6 +60,14 @@ pub(in crate::display) trait Platform {
     }
 }
 
+/// What a mode leaves open: the pixels per point and the brightness above white.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::display) struct Look {
+    /// Double density was asked for, also where macOS would not choose it.
+    pub dense: bool,
+    pub hdr: bool,
+}
+
 pub(in crate::display) type Identity = [u8; 16];
 
 pub(super) fn device_id(identity: Identity) -> String {
@@ -65,8 +79,7 @@ pub(in crate::display) struct View {
     pub id: u32,
     pub serial: u32,
     pub mode: Timing,
-    /// Double density was asked for, also where macOS would not choose it.
-    pub dense: bool,
+    pub look: Look,
     pub generation: u64,
     pub screens: Option<[Size; 2]>,
     pub users: usize,
@@ -187,10 +200,19 @@ impl<P: Platform> Owner<P> {
             && self.platform.dots(id) == Some(density(timing, dense))
     }
 
+    /// What of `look` a display that shows its mode has: macOS may leave it in SDR.
+    fn reached(&self, id: u32, look: Look) -> Look {
+        let hdr = look.hdr
+            && self
+                .wait(HDR, || Ok(self.platform.has_hdr(id) != Some(false)))
+                .unwrap_or(false);
+        Look { hdr, ..look }
+    }
+
     /// Applies `mode` and waits until the display shows it.
-    fn put(&self, native: &Native<P>, mode: Timing, dense: bool) -> Result<()> {
-        self.platform.apply(&native.display, mode, dense)?;
-        self.await_mode(native, mode, dense, self.platform.now() + CHANGE)
+    fn put(&self, native: &Native<P>, mode: Timing, look: Look) -> Result<()> {
+        self.platform.apply(&native.display, mode, look)?;
+        self.await_mode(native, mode, look.dense, self.platform.now() + CHANGE)
     }
 
     fn await_mode(
@@ -226,7 +248,7 @@ impl<P: Platform> Owner<P> {
         Ok(())
     }
 
-    fn create_native(&mut self, key: Identity, mode: Timing, dense: bool) -> Result<Native<P>> {
+    fn create_native(&mut self, key: Identity, mode: Timing, look: Look) -> Result<Native<P>> {
         let hold = self.platform.hold()?;
         ensure!(
             self.wait(APPEAR, || self.platform.awake())?,
@@ -242,7 +264,7 @@ impl<P: Platform> Owner<P> {
         };
         let applied = (|| {
             ensure!(id != 0, "macOS returned no id for the virtual display");
-            self.put(&native, mode, dense)?;
+            self.put(&native, mode, look)?;
             ensure!(
                 self.wait(APPEAR, || Ok(self.platform.visible(id)))?,
                 "the virtual display did not come on"
@@ -260,9 +282,14 @@ impl<P: Platform> Owner<P> {
         &mut self,
         key: Identity,
         mode: Timing,
+        hdr: bool,
         options: &VirtualOptions,
     ) -> Result<(View, bool)> {
         ensure!(!self.stopping, "virtual displays are shutting down");
+        let mut look = Look {
+            dense: options.dense,
+            hdr: hdr && self.platform.offers_hdr(),
+        };
         let mode = offered(mode);
         ensure!(valid_mode(mode), "invalid virtual display mode");
         let client = options
@@ -283,13 +310,9 @@ impl<P: Platform> Owner<P> {
                 // The device quit and started again before its last stream let go of the display.
                 // It is this stream's alone, as if that had been in time.
                 let takes_over = client.is_some() && client == owner && view.users == 1;
-                let dense = if takes_over {
-                    options.dense
-                } else {
-                    view.dense
-                };
-                if (mode.2 > now.2 || takes_over && mode.2 != now.2 || dense != view.dense)
-                    && let Err(error) = self.change_to(key, mode, dense)
+                let look = if takes_over { look } else { view.look };
+                if (mode.2 > now.2 || takes_over && mode.2 != now.2 || look != view.look)
+                    && let Err(error) = self.change_to(key, mode, look)
                 {
                     tracing::warn!(%error, "the shared virtual display keeps its mode");
                 }
@@ -305,7 +328,7 @@ impl<P: Platform> Owner<P> {
             live.view.users += 1;
             return Ok((live.view, true));
         }
-        if let Some(view) = self.reclaim(key, client, mode, options.dense) {
+        if let Some(view) = self.reclaim(key, client, mode, look) {
             return Ok((view, false));
         }
         let until = self.platform.now() + DISAPPEAR;
@@ -323,12 +346,19 @@ impl<P: Platform> Owner<P> {
             );
             self.platform.pause(POLL);
         }
-        let native = self.create_native(key, mode, options.dense)?;
+        let native = match self.create_native(key, mode, look) {
+            Err(error) if look.hdr => {
+                tracing::warn!(%error, "no virtual display with HDR, trying one without");
+                look.hdr = false;
+                self.create_native(key, mode, look)?
+            }
+            created => created?,
+        };
         let view = View {
             id: native.id,
             serial: native.serial,
             mode,
-            dense: options.dense,
+            look: self.reached(native.id, look),
             generation: 0,
             screens: options.screens,
             users: 1,
@@ -346,28 +376,31 @@ impl<P: Platform> Owner<P> {
     }
 
     pub fn change(&mut self, key: Identity, mode: Timing) -> Result<View> {
-        let dense = self.lease(key)?.view.dense;
-        self.change_to(key, mode, dense)
+        let look = self.lease(key)?.view.look;
+        self.change_to(key, mode, look)
     }
 
-    fn change_to(&mut self, key: Identity, mode: Timing, dense: bool) -> Result<View> {
+    fn change_to(&mut self, key: Identity, mode: Timing, look: Look) -> Result<View> {
         let mode = offered(mode);
         ensure!(valid_mode(mode), "invalid virtual display mode");
         let before = self.lease(key)?.view;
-        let same = before.mode == mode && density(mode, before.dense) == density(mode, dense);
-        if !same || !self.shows(before.id, mode, dense) {
-            self.change_shown(key, before, mode, dense)?;
+        let same = before.mode == mode
+            && before.look.hdr == look.hdr
+            && density(mode, before.look.dense) == density(mode, look.dense);
+        if !same || !self.shows(before.id, mode, look.dense) {
+            self.change_shown(key, before, mode, look)?;
         }
+        let look = self.reached(before.id, look);
         let live = self.lease_mut(key)?;
         live.view.mode = mode;
-        live.view.dense = dense;
+        live.view.look = look;
         Ok(live.view)
     }
 
-    fn change_shown(&self, key: Identity, before: View, mode: Timing, dense: bool) -> Result<()> {
+    fn change_shown(&self, key: Identity, before: View, mode: Timing, look: Look) -> Result<()> {
         let live = self.lease(key)?;
-        if let Err(error) = self.put(&live.native, mode, dense) {
-            if let Err(error) = self.put(&live.native, before.mode, before.dense) {
+        if let Err(error) = self.put(&live.native, mode, look) {
+            if let Err(error) = self.put(&live.native, before.mode, before.look) {
                 tracing::warn!(
                     error = format!("{error:#}"),
                     "macOS could not restore the virtual display mode"
@@ -382,12 +415,26 @@ impl<P: Platform> Owner<P> {
     pub fn set_dense(&mut self, key: Identity, dense: bool) -> Result<()> {
         let view = self.lease(key)?.view;
         ensure!(
-            density(view.mode, view.dense) == density(view.mode, dense)
+            density(view.mode, view.look.dense) == density(view.mode, dense)
                 || view.users == 1 && !view.resizing,
             "another stream or mode change uses this virtual display"
         );
-        self.change_to(key, view.mode, dense)?;
+        let look = Look { dense, ..view.look };
+        self.change_to(key, view.mode, look)?;
         Ok(())
+    }
+
+    /// Whether the display has the HDR state asked for afterwards. Another stream on it keeps its.
+    pub fn set_hdr(&mut self, key: Identity, hdr: bool) -> Result<bool> {
+        let view = self.lease(key)?.view;
+        if view.look.hdr == hdr {
+            return Ok(true);
+        }
+        if view.users != 1 || view.resizing || hdr && !self.platform.offers_hdr() {
+            return Ok(false);
+        }
+        let changed = self.change_to(key, view.mode, Look { hdr, ..view.look })?;
+        Ok(changed.look.hdr == hdr)
     }
 
     pub fn set_mode(&mut self, key: Identity, mode: Timing) -> Result<()> {
@@ -462,8 +509,10 @@ impl<P: Platform> Owner<P> {
         {
             return Ok(view);
         }
-        let replacement = self.create_native(key, view.mode, view.dense)?;
+        let replacement = self.create_native(key, view.mode, view.look)?;
+        let look = self.reached(replacement.id, view.look);
         let live = self.lease_mut(key)?;
+        live.view.look = look;
         let old = std::mem::replace(&mut live.native, replacement);
         live.view.id = live.native.id;
         live.view.serial = live.native.serial;

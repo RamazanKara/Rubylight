@@ -20,7 +20,7 @@ fn asked_with_hdr_on(codec: u8, ten_bit: bool, full_range: bool) -> Negotiated {
     Negotiated::from_sdp(announce.as_bytes()).unwrap()
 }
 
-/// Issue #490: a virtual display on a Mac has no HDR, and the stream has to start all the same.
+/// Issue #490: a display on a Mac may have no HDR, and the stream has to start all the same.
 #[test]
 fn hdr_asked_for_without_an_hdr_picture_streams_the_colours_of_an_sdr_stream() {
     use butterpollo_media_policy::{hdr::restore_hdr, stream_policy::stream_sdr_10bit};

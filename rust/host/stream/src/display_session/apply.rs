@@ -713,7 +713,10 @@ impl Prepared {
                 request.hdr,
             )
         } else {
-            (turn.after, request.refresh, request.hdr)
+            // A Mac tells of no HDR state for its own screen. The first picture shows it, and the
+            // fallback to SDR has its own notice.
+            let hdr = request.hdr.filter(|_| !cfg!(target_os = "macos"));
+            (turn.after, request.refresh, hdr)
         };
         let mut mode_report =
             ModeReport::new(launch.warnings.clone(), requested, stream.fps_millihz());

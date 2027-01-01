@@ -64,7 +64,8 @@ pub struct Device {
     pub(crate) yuv: Option<super::Yuv420>,
     pub(crate) surfaces: SurfaceBudget,
     pub(super) request: super::YuvRequest,
-    pub(super) virtual_display: bool,
+    /// Whether a virtual display has HDR. `None` for a monitor.
+    virtual_hdr: Option<bool>,
 }
 
 impl Device {
@@ -76,11 +77,12 @@ impl Device {
         })
     }
 
-    /// A Mac's virtual display has no HDR, and an ordinary monitor shows nothing above white. One
-    /// nobody told of counts as able, as without the menu bar app.
+    /// A virtual display has HDR when its stream asked for it. An ordinary monitor shows nothing
+    /// above white. One nobody told of counts as able, as without the menu bar app.
     pub(super) fn shows_hdr(&self) -> bool {
         use rubylight_mac_display::display::headroom;
-        !self.virtual_display && headroom::shows_hdr(self.display_id) != Some(false)
+        self.virtual_hdr
+            .unwrap_or_else(|| headroom::shows_hdr(self.display_id) != Some(false))
     }
 
     pub fn for_display(name: &str, adapter_name: &str, pnp_id: &str) -> Result<Self> {
@@ -101,7 +103,7 @@ impl Device {
             display: Arc::new(display),
             refresh_mhz: monitor.refresh_mhz(),
             display_id: monitor.core_graphics_id(),
-            virtual_display: monitor.is_rubylight(),
+            virtual_hdr: monitor.is_rubylight().then_some(monitor.hdr_enabled),
             hdr: false,
             yuv: None,
             surfaces: SurfaceBudget::default(),
@@ -129,7 +131,7 @@ impl Device {
             luid: (0, 0),
             refresh_mhz: 0,
             display_id: 0,
-            virtual_display: false,
+            virtual_hdr: None,
             hdr: false,
             yuv: None,
             surfaces: SurfaceBudget::default(),
@@ -215,17 +217,19 @@ impl Mode {
 
 #[test]
 fn hdr_needs_a_display_that_shows_it() {
-    let shows = |display_id, virtual_display| {
+    let shows = |display_id, virtual_hdr| {
         Device {
             display_id,
-            virtual_display,
+            virtual_hdr,
             ..Device::none()
         }
         .shows_hdr()
     };
     rubylight_mac_display::display::headroom::told("1=2.0 5=1.0 7=2.0");
-    assert!(shows(1, false));
-    assert!(!shows(5, false), "an ordinary monitor");
-    assert!(!shows(7, true), "a virtual display");
-    assert!(shows(9, false), "nobody told of it");
+    assert!(shows(1, None));
+    assert!(!shows(5, None), "an ordinary monitor");
+    assert!(!shows(7, Some(false)), "a virtual display in SDR");
+    // The menu bar app may still tell of it as it was before.
+    assert!(shows(5, Some(true)), "a virtual display with HDR");
+    assert!(shows(9, None), "nobody told of it");
 }

@@ -418,10 +418,7 @@ impl Capture {
 
 const NOT_ALLOWED: &str = "Allow Rubylight in System Settings > Privacy & Security > Screen & System Audio Recording, then restart Rubylight.";
 
-/// Canonical HDR capture is available on Apple silicon from macOS 15.
-pub fn hdr_capture_available() -> bool {
-    cfg!(target_arch = "aarch64") && objc2::available!(macos = 15.0)
-}
+pub use rubylight_mac_display::hdr_capture_available;
 
 #[cfg(test)]
 mod tests;

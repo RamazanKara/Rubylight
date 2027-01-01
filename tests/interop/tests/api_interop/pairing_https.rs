@@ -693,6 +693,7 @@ fn gamestream_pair_requests() {
         let mut info = client.server_info(true).unwrap();
         if profile == "sunshine" {
             let xml = info
+                .game_stream()
                 .raw
                 .replace("<RustHostVersion>2.2.21</RustHostVersion>", "")
                 .replace("<Permission>0</Permission>", "");

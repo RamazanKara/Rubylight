@@ -3,6 +3,10 @@
 
 pub mod clipboard;
 mod pake;
+/// A local extension on Play pairing requests. It cannot be set by HTTP clients.
+#[derive(Clone, Copy)]
+pub struct NativePairing;
+
 pub mod probe;
 mod status;
 

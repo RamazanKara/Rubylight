@@ -814,3 +814,33 @@ async fn unanswered_udp_is_remembered_per_host_until_network_reset_or_ten_minute
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn explicit_native_never_silently_opens_https_and_observes_cancellation() {
+    let _guard = installed().await;
+    let (silent, pc) = pair();
+    let https = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    https.set_nonblocking(true).unwrap();
+    pc.set_https_port(https.local_addr().unwrap().port());
+    GLOBAL.open(&pc, Policy::Unavailable);
+    assert_eq!(GLOBAL.road(), Some("Native unavailable"));
+    let first = pc.detached();
+    let error = tokio::task::spawn_blocking(move || first.microphone_busy().unwrap_err())
+        .await
+        .unwrap();
+    assert!(error.to_string().contains("native connection"));
+    GLOBAL.open(&pc, Policy::Required);
+    let cancel = pc.canceller();
+    let call = tokio::task::spawn_blocking(move || pc.microphone_busy());
+    let _pending = timeout(CONNECT, silent.accept()).await.unwrap();
+    cancel.cancel();
+    assert!(matches!(
+        timeout(CONNECT / 2, call).await.unwrap().unwrap(),
+        Err(Error::Cancelled)
+    ));
+    assert_eq!(
+        https.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    GLOBAL.hide();
+}

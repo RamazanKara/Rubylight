@@ -8,7 +8,7 @@ pub const ENABLED: bool = cfg!(feature = "native-connection");
 #[cfg(feature = "native-connection")]
 static PAGES: nightjar_native::Pages = nightjar_native::Pages::new();
 #[cfg(feature = "native-connection")]
-static LAST: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
+static LAST: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
 
 pub fn visible(
     pc: &HostClient,
@@ -17,12 +17,20 @@ pub fn visible(
     mode: Mode,
 ) {
     #[cfg(feature = "native-connection")]
-    if mode.use_native(caps, listing) {
+    if mode == Mode::Native || mode.use_native(caps, listing) {
+        use nightjar_native::Policy;
         let _ = crate::http::page::TRANSPORT.set(&PAGES);
-        PAGES.show(pc);
+        let policy = if mode != Mode::Native {
+            Policy::Automatic
+        } else if mode.use_native(caps, listing) {
+            Policy::Required
+        } else {
+            Policy::Unavailable
+        };
+        PAGES.open(pc, policy);
     } else {
         PAGES.hide();
-        *LAST.lock().unwrap() = Some(false);
+        *LAST.lock().unwrap() = Some("Moonlight");
     }
     #[cfg(not(feature = "native-connection"))]
     let _ = (pc, caps, listing, mode);
@@ -35,7 +43,7 @@ pub(crate) fn reset_network() {
 
 pub fn hide() {
     #[cfg(feature = "native-connection")]
-    if let Some(native) = PAGES.connected() {
+    if let Some(native) = PAGES.road() {
         *LAST.lock().unwrap() = Some(native);
         PAGES.hide();
     }
@@ -46,8 +54,7 @@ pub fn hide() {
 pub fn road() -> Option<&'static str> {
     #[cfg(feature = "native-connection")]
     {
-        let native = PAGES.connected().or_else(|| *LAST.lock().unwrap())?;
-        Some(if native { "Native" } else { "Moonlight" })
+        PAGES.road().or_else(|| *LAST.lock().unwrap())
     }
     #[cfg(not(feature = "native-connection"))]
     None

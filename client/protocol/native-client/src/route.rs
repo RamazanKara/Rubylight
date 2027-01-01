@@ -1,6 +1,6 @@
 //! Bridge blocking HTTP workers to independent request streams. The dispatch boundary is
 //! deliberately conservative: once submitted to Quinn, a missing answer is not proof of failure.
-use super::{CONNECT, Pages};
+use super::{CONNECT, Pages, Policy};
 use nightjar_engine::http::{
     Error, crypto,
     page::{Call, Transport},
@@ -79,7 +79,7 @@ impl Link {
         }
     }
 
-    fn for_outcome(&self, previous: &Arc<Live>, cancel: &Cancel) -> Result<Arc<Live>, Error> {
+    fn wait(&self, previous: Option<&Live>, cancel: &Cancel) -> Result<Arc<Live>, Error> {
         // A reset of just this stream leaves the other requests and subscriptions alive.
         let deadline = Instant::now() + CONNECT;
         let mut phase = self.phase.lock().unwrap();
@@ -88,8 +88,19 @@ impl Link {
                 return Err(Error::Cancelled);
             }
             match &*phase {
-                Phase::Closed => return Err(unknown()),
-                Phase::Ready(now) if now.run != previous.run => return Err(unknown()),
+                Phase::Closed => {
+                    return Err(if previous.is_some() {
+                        unknown()
+                    } else {
+                        unavailable()
+                    });
+                }
+                Phase::Ready(now) if previous.is_some_and(|p| p.run != now.run) => {
+                    return Err(unknown());
+                }
+                Phase::Ready(now) if previous.is_none() && now.push.stale() => {
+                    return Err(unavailable());
+                }
                 Phase::Ready(now) if now.connection.close_reason().is_none() => {
                     return Ok(now.clone());
                 }
@@ -97,7 +108,11 @@ impl Link {
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Err(unknown());
+                return Err(if previous.is_some() {
+                    unknown()
+                } else {
+                    unavailable()
+                });
             }
             phase = self
                 .changed
@@ -150,7 +165,19 @@ fn limits(method: &str, target: &str, bytes: usize) -> Option<usize> {
 }
 
 impl Pages {
-    /// None for no page. A pending handshake and an expired page both use HTTPS.
+    pub fn road(&self) -> Option<&'static str> {
+        let pages = self.page.lock().unwrap();
+        let page = pages.as_ref()?;
+        Some(if page.link.current().is_some() {
+            "Native"
+        } else if page.policy == Policy::Automatic {
+            "Moonlight"
+        } else {
+            "Native unavailable"
+        })
+    }
+
+    /// Whether a page has a live native connection.
     pub fn connected(&self) -> Option<bool> {
         let pages = self.page.lock().unwrap();
         Some(pages.as_ref()?.link.current().is_some())
@@ -174,86 +201,110 @@ impl Transport for Pages {
             call.body.map_or(0, |b| b.bytes.len()),
         )?
         .min(call.request.body_limit);
-        let link = {
+        let (link, required) = {
             let pages = self.page.lock().unwrap();
             let page = pages.as_ref().filter(|p| *p.target == call.peer)?;
-            page.link.clone()
+            (page.link.clone(), page.policy != Policy::Automatic)
         };
-        // An unsupported header leaves the whole request on HTTPS. Never drop a precondition.
-        let headers = call
-            .headers
-            .iter()
-            .map(|(name, value)| {
-                let key = REQUEST_HEADERS
-                    .into_iter()
-                    .find(|k| k.eq_ignore_ascii_case(name))?;
-                Some((key, (*value).to_owned()))
-            })
-            .collect::<Option<Headers>>()?;
-        let request = call.request;
-        let budget = request.timeouts.read?;
-        let deadline = Instant::now() + budget;
-        // Opening the page starts the handshake in the background. Until it
-        // finishes, even a black-holed UDP port must add no wait to HTTPS.
-        let live = link.current()?;
         if call.cancel.is_cancelled() {
             return Some(Err(Error::Cancelled));
         }
-        if call.method == "GET"
-            && headers.is_empty()
-            && let Some(reply) = live.push.get(request.target, request.body_limit)
-        {
-            return Some(Ok(reply));
-        }
-        let route = RouteRequest {
-            verb: call.method.into(),
-            headers,
-            target: format!("/{}", request.target),
-            kind: call
-                .body
-                .filter(|b| !b.content_type.is_empty())
-                .map(|b| b.content_type.to_owned()),
-            bytes: call.body.map_or(0, |b| b.bytes.len() as u64),
-        };
-        let outgoing = Request {
-            method: method::ROUTE,
-            operation: operation(call.method)?,
-            json: route.encode()?.into_bytes(),
-            body: call.body.map_or_else(Vec::new, |b| b.bytes.to_vec()),
-        };
-        let id = outgoing.operation;
-        let (tx, rx) = mpsc::sync_channel(1);
-        let connection = live.connection.clone();
-        let task = live.runtime.spawn(async move {
-            // Losing the waiting caller must not send STOP_SENDING for a live change.
-            // Give the host its full dispatch budget, bounded even if it never responds.
-            let answer = tokio::time::timeout(
-                budget.max(Duration::from_secs(30)),
-                connection.request(&outgoing, limit),
-            )
-            .await
-            .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
-            .and_then(response);
-            let _ = tx.send(answer);
-        });
-        match receive(rx, deadline, call.cancel) {
-            Ok(reply) => Some(Ok(reply)),
-            Err(Error::Cancelled) => {
-                if id == 0 {
-                    task.abort();
-                }
-                Some(Err(Error::Cancelled))
+        let live = if required {
+            match link.wait(None, call.cancel) {
+                Ok(live) => live,
+                Err(error) => return Some(Err(error)),
             }
-            Err(_) if id == 0 => {
+        } else {
+            // Never delay automatic HTTPS for an unproven UDP connection.
+            link.current()?
+        };
+        exchange(call, &link, live, limit).or_else(|| required.then(|| Err(unavailable())))
+    }
+}
+
+fn unavailable() -> Error {
+    Error::Io(io::Error::other(
+        "The native connection to this PC is unavailable.",
+    ))
+}
+
+fn exchange(
+    call: Call<'_>,
+    link: &Link,
+    live: Arc<Live>,
+    limit: usize,
+) -> Option<Result<Response, Error>> {
+    // An unsupported header leaves the whole request on HTTPS. Never drop a precondition.
+    let headers = call
+        .headers
+        .iter()
+        .map(|(name, value)| {
+            let key = REQUEST_HEADERS
+                .into_iter()
+                .find(|k| k.eq_ignore_ascii_case(name))?;
+            Some((key, (*value).to_owned()))
+        })
+        .collect::<Option<Headers>>()?;
+    let request = call.request;
+    let budget = request.timeouts.read?;
+    let deadline = Instant::now() + budget;
+    if call.cancel.is_cancelled() {
+        return Some(Err(Error::Cancelled));
+    }
+    if call.method == "GET"
+        && headers.is_empty()
+        && let Some(reply) = live.push.get(request.target, request.body_limit)
+    {
+        return Some(Ok(reply));
+    }
+    let route = RouteRequest {
+        verb: call.method.into(),
+        headers,
+        target: format!("/{}", request.target),
+        kind: call
+            .body
+            .filter(|b| !b.content_type.is_empty())
+            .map(|b| b.content_type.to_owned()),
+        bytes: call.body.map_or(0, |b| b.bytes.len() as u64),
+    };
+    let outgoing = Request {
+        method: method::ROUTE,
+        operation: operation(call.method)?,
+        json: route.encode()?.into_bytes(),
+        body: call.body.map_or_else(Vec::new, |b| b.bytes.to_vec()),
+    };
+    let id = outgoing.operation;
+    let (tx, rx) = mpsc::sync_channel(1);
+    let connection = live.connection.clone();
+    let task = live.runtime.spawn(async move {
+        // Losing the waiting caller must not send STOP_SENDING for a live change.
+        // Give the host its full dispatch budget, bounded even if it never responds.
+        let answer = tokio::time::timeout(
+            budget.max(Duration::from_secs(30)),
+            connection.request(&outgoing, limit),
+        )
+        .await
+        .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
+        .and_then(response);
+        let _ = tx.send(answer);
+    });
+    match receive(rx, deadline, call.cancel) {
+        Ok(reply) => Some(Ok(reply)),
+        Err(Error::Cancelled) => {
+            if id == 0 {
                 task.abort();
-                None
             }
-            // Only OPERATION may follow a missing answer, once, on this PC run.
-            Err(_) => Some(
-                link.for_outcome(&live, call.cancel)
-                    .and_then(|next| recover(&next, id, call.peer.second, limit, call.cancel)),
-            ),
+            Some(Err(Error::Cancelled))
         }
+        Err(_) if id == 0 => {
+            task.abort();
+            None
+        }
+        // Only OPERATION may follow a missing answer, once, on this PC run.
+        Err(_) => Some(
+            link.wait(Some(&live), call.cancel)
+                .and_then(|next| recover(&next, id, call.peer.second, limit, call.cancel)),
+        ),
     }
 }
 

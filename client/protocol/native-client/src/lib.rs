@@ -52,7 +52,16 @@ fn identity(id: &ClientIdentity) -> Identity {
     }
 }
 
+/// Only an explicit Native selection may wait for a connection.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Policy {
+    Automatic,
+    Required,
+    Unavailable,
+}
+
 struct Page {
+    policy: Policy,
     target: Arc<Peer>,
     link: Arc<Link>,
     // Dropping the sender also cancels DNS, connect and the hello.
@@ -122,11 +131,15 @@ impl Pages {
     }
 
     pub fn show<P>(&self, pc: &Client<P>) {
+        self.open(pc, Policy::Automatic);
+    }
+
+    pub fn open<P>(&self, pc: &Client<P>, policy: Policy) {
         let mut page = self.page.lock().unwrap();
         let peer = pc.page_peer();
         if page
             .as_ref()
-            .is_some_and(|p| Some(&*p.target) == peer.as_ref())
+            .is_some_and(|p| p.policy == policy && Some(&*p.target) == peer.as_ref())
         {
             return;
         }
@@ -135,37 +148,32 @@ impl Pages {
             return;
         };
         let target = Arc::new(target);
-        let remote = target.clone();
         let link = Arc::new(Link::default());
-        if self.blocked(&target) {
+        let (stop, closed) = oneshot::channel();
+        *page = Some(Page {
+            target: target.clone(),
+            policy,
+            link: link.clone(),
+            _stop: stop,
+        });
+        if policy == Policy::Unavailable || self.blocked(&target) {
             link.close();
-            let (stop, _) = oneshot::channel();
-            *page = Some(Page {
-                target,
-                link,
-                _stop: stop,
-            });
             return;
         }
         let worker = link.clone();
         let device = identity(device);
-        let (stop, closed) = oneshot::channel();
         if std::thread::Builder::new()
             .name("host-page".into())
             .spawn(move || {
                 if let Ok(runtime) = Builder::new_current_thread().enable_all().build() {
-                    runtime.block_on(run(remote, device, closed, &worker));
+                    runtime.block_on(run(target, device, closed, &worker));
                     runtime.shutdown_background();
                 }
                 worker.close();
             })
-            .is_ok()
+            .is_err()
         {
-            *page = Some(Page {
-                target,
-                link,
-                _stop: stop,
-            });
+            link.close();
         }
     }
 }

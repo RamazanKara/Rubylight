@@ -111,6 +111,9 @@ pub struct Host {
     /// The web console's TLS certificate, separate from the pairing identity.
     pub console: butterpollo_crypto::crypto::ConsoleCertificate,
     pub paired: RwLock<PairedState>,
+    /// Serializes timed renewal with resource cleanup, which can wait for
+    /// a launch and must never do so holding the paired roster lock.
+    pub access_cleanup: Mutex<()>,
     /// Serializes route-memory writes with resets; epochs fence old sessions.
     keyframe_loss_epochs: Mutex<HashMap<String, u64>>,
     /// Each client's last live audio choice per app, for its next session.

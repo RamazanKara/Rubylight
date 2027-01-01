@@ -122,7 +122,10 @@ pub(super) fn permitted(h: &Shared, client: &Client) -> bool {
     client.allows(LAUNCH_APPS)
         && h.paired.read().is_ok_and(|paired| {
             paired.clients.iter().any(|c| {
-                c.enabled && c.uuid == client.uuid && c.cert == client.cert && c.perm == client.perm
+                c.active()
+                    && c.uuid == client.uuid
+                    && c.cert == client.cert
+                    && c.perm == client.perm
             })
         })
 }
@@ -640,8 +643,16 @@ where
         // Its client connects from now on.
         launch.created = Instant::now();
         let queued = {
+            let paired = h.paired.read().unwrap();
             let mut sessions = h.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-            if stands() {
+            if let Some(current) = paired
+                .clients
+                .iter()
+                .find(|c| c.uuid == client.uuid && c.cert == client.cert)
+                && current.active()
+                && stands()
+            {
+                launch.client.refresh_access(current);
                 sessions.queue(launch.clone())
             } else {
                 Err(Refusal::Cancelled.into())

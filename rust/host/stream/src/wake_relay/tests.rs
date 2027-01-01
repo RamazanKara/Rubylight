@@ -234,6 +234,21 @@ fn a_device_gets_keys_only_with_launch_and_they_match_what_the_relay_derives() {
 }
 
 #[test]
+fn access_ends_removes_the_wake_relay_and_rotates_other_devices_keys() {
+    let f = host();
+    let relay = device(&f, "relay", PLAY_DEVICE_PERMISSION, true);
+    let before = enroll_as(&f, &relay);
+    f.host.paired.write().unwrap().clients[0].extra.insert(
+        butterpollo_session::state::access::WINDOW.into(),
+        serde_json::Value::Null,
+    );
+    crate::access::sweep(&f.host);
+    let after = load(&f.host).unwrap();
+    assert!(after.relays.is_empty());
+    assert_eq!(after.epoch(), before.epoch + 1);
+}
+
+#[test]
 fn a_removed_relay_never_comes_back_by_refreshing() {
     let f = host();
     let relay = device(&f, "relay", PLAY_DEVICE_PERMISSION, true);

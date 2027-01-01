@@ -203,6 +203,17 @@ pub fn outputs_generation() -> Result<(Vec<Output>, u64)> {
     let state = shared.lock();
     Ok((state.outputs.clone(), state.generation))
 }
+/// Read the Wayland or RandR watch without cloning the output list or waiting
+/// for discovery. A missing desktop uses the same retry backoff as other readers.
+pub fn output_generation() -> Option<u64> {
+    if WATCH.unavailable() {
+        return None;
+    }
+    let watch = watch_until(Instant::now()).ok()?;
+    let state = watch.lock();
+    (!state.closed).then_some(state.generation)
+}
+
 /// Waits, on the compositor's events, until `found` says so or `timeout` passes.
 pub fn wait_outputs(
     timeout: Duration,
@@ -281,4 +292,28 @@ pub fn desktop_names() -> Vec<String> {
         }
     }
     names
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_generation_changes_only_when_the_published_layout_changes() {
+        let watch = Shared::default();
+        let mut screen = Output {
+            name: "DP-1".into(),
+            mode: (1920, 1080),
+            ..Default::default()
+        };
+        watch.publish(vec![screen.clone()]);
+        let first = watch.lock().generation;
+        watch.publish(vec![screen.clone()]);
+        assert_eq!(watch.lock().generation, first);
+        screen.mode = (2560, 1440);
+        watch.publish(vec![screen]);
+        assert_eq!(watch.lock().generation, first + 1);
+        watch.publish(vec![]);
+        assert_eq!(watch.lock().generation, first + 2);
+    }
 }

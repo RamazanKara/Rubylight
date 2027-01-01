@@ -28,7 +28,7 @@ sha2 = "0.10"
 
 [dev-dependencies]
 nightjar-gamestream = { path = "../../../client/protocol/gamestream" }
-nightjar-engine = { path = "../../../client/protocol/engine" }
+nightjar-engine = { path = "../../../client/protocol/engine", default-features = false }
 nightjar-native = { path = "../../../client/protocol/native-client" }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 butterpollo-stream = { path = "../stream", features = ["test-support"] }

@@ -1,1 +1,0 @@
-- **Mac: Command can work as Ctrl during a stream.** Choose **Command key** under **Mouse & keyboard** on macOS and pick **Works as Ctrl** so copy, paste and undo work as on a Mac. Both left and right Command keys release when focus or capture leaves, and local Mac shortcuts stay untouched outside capture.

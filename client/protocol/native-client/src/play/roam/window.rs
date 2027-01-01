@@ -1,7 +1,11 @@
 //! Play and its optional file connection share one migration signal.
 //! Quinn owns RTT and MTU discovery. Never let a pre-move ACK restore the
 //! old congestion window, or start a new upload before both checks finish.
-use nightjar_engine::session::now_us;
+use nightjar_engine::{
+    priority::Qos,
+    session::{net, now_us},
+    stream_settings::StreamLocation,
+};
 use quinn_proto::{
     RttEstimator, TransportConfig,
     congestion::{Controller, ControllerFactory, Cubic, CubicConfig},
@@ -9,6 +13,7 @@ use quinn_proto::{
 use rubylight_native::{file::pace::Delivery, quinn::Endpoint, wire::stream::close};
 use std::{
     any::Any,
+    net::SocketAddr,
     sync::{
         Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -20,6 +25,17 @@ use std::{
 struct Files {
     punched: bool,
     endpoint: Weak<Endpoint>,
+    path: Option<(SocketAddr, StreamLocation)>,
+}
+
+fn rebind_files(
+    endpoint: &Endpoint,
+    local: SocketAddr,
+    location: StreamLocation,
+) -> std::io::Result<()> {
+    let (socket, _) =
+        net::bind_udp_sized(local, 4 << 20, Qos::BestEffort, location, false, |_| {})?;
+    rubylight_native::rebind(endpoint, socket, Arc::new(()))
 }
 
 /// One Play path, optionally shared with a separate file endpoint.
@@ -67,8 +83,33 @@ impl Route {
         if files.punched {
             return false;
         }
+        // The pool may have begun opening its socket just before a
+        // change. Never leave a new child behind on the old address.
+        if let Some((local, location)) = files.path
+            && endpoint
+                .local_addr()
+                .is_ok_and(|at| net::with_port(at, 0) != net::with_port(local, 0))
+            && rebind_files(endpoint, local, location).is_err()
+        {
+            return false;
+        }
         files.endpoint = Arc::downgrade(endpoint);
         true
+    }
+
+    /// Called once at startup and on the proven path, before releasing
+    /// queued writes. A port-only change also needs a fresh NAT mapping.
+    pub(in crate::play) fn move_files(&self, local: SocketAddr, location: StreamLocation) {
+        let mut files = self.files.lock().unwrap();
+        files.path = Some((local, location));
+        if let Some(child) = files.endpoint.upgrade()
+            && rebind_files(&child, local, location).is_err()
+        {
+            files.endpoint = Weak::new();
+            drop(files);
+            // The caller can retry the transfer. Never undo proven media.
+            child.close(close::CANCELLED.into(), &[]);
+        }
     }
 
     pub(crate) fn transport(self: &Arc<Self>, file: bool) -> Arc<TransportConfig> {
@@ -187,7 +228,8 @@ impl Controller for Path {
 
 #[tokio::test]
 async fn roaming_files_only_register_on_an_unpunched_path() {
-    let route = Route::default();
+    use nightjar_engine::http::identity::tests::{fixture, fixture_host};
+    let route = Arc::new(Route::default());
     let new = || {
         Arc::new(
             rubylight_native::endpoint(
@@ -206,13 +248,60 @@ async fn roaming_files_only_register_on_an_unpunched_path() {
 
     let separate = new();
     assert!(route.files(&separate));
-    route.set_punched(true);
+    let before = separate.local_addr().unwrap();
+    let other = SocketAddr::from(([127, 0, 0, 2], 0));
+    let (server, _pc) = crate::tests::pair();
+    let mut config = rubylight_native::client_config(
+        crate::identity(&fixture()),
+        Some(fixture_host().certificate_der()),
+        false,
+    )
+    .unwrap();
+    config.transport_config(route.transport(true));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let connecting = separate
+            .connect_with(config, server.local_addr().unwrap(), "127.0.0.1")
+            .unwrap();
+        let (client, host) = tokio::join!(connecting, async {
+            server.accept().await.unwrap().await.unwrap()
+        });
+        let client = client.unwrap();
+        let (mut send, _response) = client.open_bi().await.unwrap();
+        send.write_all(&[1]).await.unwrap();
+        let (_reply, mut recv) = host.accept_bi().await.unwrap();
+        let mut byte = [0];
+        recv.read_exact(&mut byte).await.unwrap();
+        assert_eq!(byte, [1]);
+        // Both migrations continue on one QUIC stream, at the same offset.
+        for (marker, target) in [(2, before), (3, other)] {
+            let previous = separate.local_addr().unwrap();
+            route.start(false);
+            route.move_files(target, StreamLocation::Local);
+            route.finish();
+            let local = separate.local_addr().unwrap();
+            assert_ne!(previous, local);
+            assert_eq!(local.ip(), target.ip());
+            send.write_all(&[marker]).await.unwrap();
+            recv.read_exact(&mut byte).await.unwrap();
+            assert_eq!(byte, [marker]);
+            assert_eq!(host.remote_address(), local);
+        }
+        route.set_punched(true);
+        assert!(matches!(
+            client.closed().await,
+            rubylight_native::quinn::ConnectionError::LocallyClosed
+        ));
+    })
+    .await
+    .unwrap();
     assert!(route.files.lock().unwrap().endpoint.upgrade().is_none());
     let next = new();
     assert!(!route.files(&next));
+    assert_eq!(next.local_addr().unwrap().ip(), before.ip());
     assert!(route.files.lock().unwrap().endpoint.upgrade().is_none());
     route.set_punched(false);
     assert!(route.files(&next));
+    assert_eq!(next.local_addr().unwrap().ip(), other.ip());
     assert!(Arc::ptr_eq(
         &route.files.lock().unwrap().endpoint.upgrade().unwrap(),
         &next

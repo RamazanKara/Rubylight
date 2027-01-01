@@ -208,6 +208,8 @@ impl Sockets {
             drop(reader);
             self.picture_wake.set(socket);
         }
+        drop(pair);
+        self.route.move_files(local, self.location);
         Ok(())
     }
 }

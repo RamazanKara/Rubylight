@@ -15,7 +15,7 @@ fn first_address_starts_without_registering_a_timer() {
     assert!(start.as_mut().poll(&mut cx).is_ready());
 }
 
-fn pair() -> (Endpoint, HostClient) {
+pub(crate) fn pair() -> (Endpoint, HostClient) {
     let (endpoint, pc, _) = pair_with(Arc::new(()));
     (endpoint, pc)
 }

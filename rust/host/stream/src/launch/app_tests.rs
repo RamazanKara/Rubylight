@@ -369,7 +369,9 @@ fn coop_resume_and_both_quits_can_only_reach_the_devices_held_seat() {
         app.name = "Portal 2".into();
         app.cmd = format!("\"{}\"", nucleus::fake::EXE);
         app.computed_id = None;
-        *h.apps.write().unwrap() = vec![app.clone()];
+        // running_app uses the first entry as the desktop. On Windows
+        // its executable must exist, unlike the fake co-op game's.
+        h.apps.write().unwrap().push(app.clone());
         let coop = h.nucleus.entries(&[app], "").remove(0);
         let launch = "fedcba98-7654-4321-8123-678901abcdef";
         let admit = |client, launch, coop| {

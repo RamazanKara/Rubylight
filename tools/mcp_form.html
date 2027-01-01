@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Isolated MCP counter</title>
+<style>
+  body { margin: 0; background: #333; color: white; font: 4vh system-ui; text-align: center }
+  input { position: absolute; inset: 45% 25%; box-sizing: border-box; width: 50%; font: inherit }
+  canvas { position: absolute; inset: 60% 25%; width: 50%; height: 10%; image-rendering: pixelated }
+</style>
+<h1>Isolated MCP counter</h1>
+<p>Enter the next four digits. Each correct entry advances the counter once.</p>
+<input aria-label="Next value" autocomplete="off" maxlength="4" inputmode="numeric">
+<canvas width="16" height="1" aria-hidden="true"></canvas>
+<output></output>
+<script>
+  const field = document.querySelector("input")
+  const display = document.querySelector("canvas").getContext("2d")
+  let counter = 0
+  function paint() {
+    document.querySelector("output").value = String(counter).padStart(4, "0")
+    for (let bit = 0; bit < 16; bit++) {
+      display.fillStyle = (counter >> (15 - bit)) & 1 ? "white" : "black"
+      display.fillRect(bit, 0, 1, 1)
+    }
+  }
+  field.addEventListener("input", () => {
+    if (field.value === String(counter + 1).padStart(4, "0")) {
+      counter++
+      field.value = ""
+      field.blur()
+      paint()
+    }
+  })
+  paint()
+</script>
+</html>

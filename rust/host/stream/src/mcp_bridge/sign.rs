@@ -44,47 +44,41 @@ pub(super) fn show(host: &Arc<Host>, control: bool) -> Option<AccessSign> {
 }
 
 #[cfg(target_os = "linux")]
+fn notice_output(mut active: impl Iterator<Item = Option<String>>) -> Option<String> {
+    match active.next() {
+        None => Some(String::new()),
+        Some(Some(name))
+            if active.next().is_none() && !name.is_empty() && !name.starts_with("window:") =>
+        {
+            Some(name)
+        }
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn linux_notice(
     host: &std::sync::Weak<Host>,
     control: bool,
     locale: &str,
 ) -> Option<butterpollo_win_io::input::agent::notice::Notice> {
     use butterpollo_win_io::input::agent::{Target, notice::Notice};
-    // Linux desktop capture can include other applications' windows. Only the
-    // stream being controlled may share the notice's output. Unknown targets,
-    // a different stream or a later display change all end the lease.
+    // The player can see the same notice as the desktop owner. Keep both
+    // scopes on one identified output, including on each visibility check.
     let host = host.clone();
-    let output = {
+    let output = move || {
         let h = host.upgrade()?;
         let sessions = h.sessions.lock().ok()?;
-        let mut active = sessions.active.values();
-        match active.next() {
-            None => String::new(),
-            Some(session) if control && active.next().is_none() => {
-                let name = session.output.read().ok()?.clone();
-                if name.is_empty() || name.starts_with("window:") {
-                    return None;
-                }
-                name
-            }
-            _ => return None,
-        }
+        notice_output(
+            sessions
+                .active
+                .values()
+                .map(|session| session.output.read().ok().map(|output| output.clone())),
+        )
     };
-    let target = Target::find(&output).ok()?;
+    let target = Target::find(&output()?).ok()?;
     let name = target.name.clone();
-    let private = move || {
-        host.upgrade().is_some_and(|h| {
-            h.sessions.lock().is_ok_and(|sessions| {
-                sessions.active.is_empty()
-                    || (control
-                        && sessions.active.len() == 1
-                        && sessions
-                            .active
-                            .values()
-                            .all(|s| s.output.read().is_ok_and(|o| o.as_str() == name)))
-            })
-        })
-    };
+    let private = move || output().is_some_and(|current| current.is_empty() || current == name);
     if !private() {
         return None;
     }
@@ -200,6 +194,19 @@ impl NoticeImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn corner_sign_follows_one_streamed_desktop_for_measurements_or_control() {
+        let output =
+            |names: &[&str]| notice_output(names.iter().map(|name| Some(name.to_string())));
+        assert_eq!(output(&[]).as_deref(), Some(""));
+        assert_eq!(output(&["DP-1"]).as_deref(), Some("DP-1"));
+        assert!(output(&["window:1"]).is_none());
+        assert!(output(&[""]).is_none());
+        assert!(output(&["DP-1", "DP-2"]).is_none());
+        assert!(notice_output([None].into_iter()).is_none());
+    }
+
     #[test]
     fn corner_sign_gives_every_translated_end_button_room() {
         for locale in ["de", "es", "fr", "it", "pt", "pt_BR", "sv"] {

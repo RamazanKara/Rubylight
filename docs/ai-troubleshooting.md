@@ -40,7 +40,7 @@ The assistant can see the approved screen, click and type. It could open files o
 - **Pause** or move the mouse to interrupt and release held keys and buttons. A new request is required. **Take over** or **Ctrl+Alt+Esc** stops control until you reset it. If the console shows a different shortcut, use that one. If it cannot be registered, restore the default or free the shortcut. Resetting never approves a request.
 - **Stop all requests** by turning off **Allow requests**. Disconnecting or reaching the time limit also ends the current access. After control ends, wait ten seconds before allowing more access, granting extra rights or applying a suggestion. Keep signed-in consoles out of reach of other programs or devices controlling the mouse.
 
-Rubylight shows a small notice on the PC with an **End** button. On Windows and Linux, another program running under your account can hide this notice. Access needs a desktop where that notice can stay visible. A locked or headless desktop, a compositor without a suitable overlay, or a stream that would expose the notice to another player may prevent access. See [Linux desktop requirements](linux-mcp.md).
+Rubylight shows a small notice on the PC with an **End** button. On Windows and Linux, another program running under your account can hide this notice. Access needs a desktop where that notice can stay visible. On Linux, the player can see the notice on the streamed desktop. A locked or headless desktop, an unsupported compositor or an ambiguous stream target may prevent access. See [Linux desktop requirements](linux-mcp.md).
 
 ## After an update
 

@@ -26,6 +26,7 @@
     <string name="timing_upgrade">Cập nhật Rubylight trên PC để ghi thời gian.</string>
     <string name="timing_notice">Đang ghi thời gian · Dừng trong Chẩn đoán hoặc Trợ giúp</string>
     <string name="timing_phone">Chọn nơi gửi tệp. Chưa có gì được đăng.</string>
-    <string name="timing_left">Thời gian còn lại</string>
     <string name="timing_saved">Đã lưu trên PC trong mục Trợ giúp. Bạn cũng có thể chia sẻ cùng tệp này từ điện thoại.</string>
+    <string name="timing_kept">Sẽ được lưu thêm %1$d phút</string>
+    <string name="timing_removed">Sẽ bị xóa trong chưa đầy hai phút</string>
 </resources>

@@ -29,6 +29,7 @@ public final class TimingReport {
     private final int spacing;
     private WeakReference<LinearLayout> card = new WeakReference<>(null);
     private TextView clock;
+    private WeakReference<MaterialButton> primary = new WeakReference<>(null);
     private String previous;
     private boolean closed;
 
@@ -57,10 +58,12 @@ public final class TimingReport {
         clock = null;
     }
 
-    void show(ControlCenterPage page) {
+    MaterialButton show(ControlCenterPage page) {
         card = new WeakReference<>(page.addGroup());
         previous = null;
+        primary.clear();
         refresh();
+        return primary.get();
     }
 
     /** Called with the existing stream health sample. No additional network poll. */
@@ -108,6 +111,7 @@ public final class TimingReport {
 
     private void primary(LinearLayout group, int label, int icon, String command) {
         MaterialButton button = ActionSheetRows.addPrimary(activity, group, activity.getText(label), spacing);
+        primary = new WeakReference<>(button);
         button.setSingleLine(false);
         button.setIconResource(icon);
         button.setOnClickListener(v -> press(command));
@@ -140,8 +144,10 @@ public final class TimingReport {
         boolean solo = view.optBoolean("host_only");
         String state = phase + consent + saving + failed + solo + local + view.optBoolean("consent");
         String elapsed = time(view.optInt("elapsed", 0));
-        String timer = "ready".equals(phase) ? activity.getString(R.string.timing_left)
-                + " · " + time(view.optInt("remaining", 0)) : elapsed;
+        int minutes = view.optInt("remaining", 0) / 60000;
+        String timer = !"ready".equals(phase) ? elapsed : minutes < 2
+                ? activity.getString(R.string.timing_removed)
+                : activity.getString(R.string.timing_kept, minutes);
         if (state.equals(previous)) {
             if (clock != null) clock.setText(timer);
             return;

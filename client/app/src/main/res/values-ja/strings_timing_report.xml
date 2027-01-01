@@ -26,6 +26,7 @@
     <string name="timing_upgrade">タイミングを記録するには PC の Rubylight を更新してください。</string>
     <string name="timing_notice">タイミングを記録中 · 診断またはヘルプで停止</string>
     <string name="timing_phone">ファイルの送信先を選択してください。まだ何も投稿されていません。</string>
-    <string name="timing_left">残り時間</string>
     <string name="timing_saved">PC の「ヘルプ」に保存しました。このスマートフォンからも同じファイルを共有できます。</string>
+    <string name="timing_kept">あと %1$d 分間保存されます</string>
+    <string name="timing_removed">2 分以内に削除されます</string>
 </resources>

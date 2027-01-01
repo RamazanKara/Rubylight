@@ -3930,5 +3930,6 @@
 ["Update Rubylight on your PC to record timings.", "请更新电脑上的 Rubylight 以记录计时数据。"]
 ["Recording timings · Stop in Diagnostics or Help", "正在记录时间 · 可在诊断或帮助中停止"]
 ["Choose where to send the file. Nothing has been posted.", "请选择发送文件的位置。尚未发布任何内容。"]
-["Time left", "剩余时间"]
 ["Saved on your PC under Help. You can also share the same file from this phone.", "已保存在电脑的“帮助”中。你也可以从这部手机分享同一个文件。"]
+["Kept for another {} minutes", "还将保留 {} 分钟"]
+["Removed in less than two minutes", "将在两分钟内删除"]

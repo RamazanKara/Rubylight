@@ -26,6 +26,7 @@
     <string name="timing_upgrade">Aggiorna Rubylight sul PC per registrare i tempi.</string>
     <string name="timing_notice">Registrazione dei tempi · Interrompi da Diagnostica o Aiuto</string>
     <string name="timing_phone">Scegli dove inviare il file. Non è stato pubblicato nulla.</string>
-    <string name="timing_left">Tempo rimasto</string>
     <string name="timing_saved">Salvato sul PC in Aiuto. Puoi condividere lo stesso file anche da questo telefono.</string>
+    <string name="timing_kept">Conservato per altri %1$d minuti</string>
+    <string name="timing_removed">Verrà eliminato tra meno di due minuti</string>
 </resources>

@@ -888,6 +888,10 @@ impl<'a> App<'a> {
                     // Asked in the row's place.
                     MenuPage::Confirm(_) | MenuPage::ConfirmDisconnect => {}
                     MenuPage::Doctor => {
+                        use nightjar_desktop_ui::ui::timing::{Export, show};
+                        if let Some(press) = show(ui, running.timing.view(), Export::Pc) {
+                            running.timing.press(press);
+                        }
                         if let Some(diagnosis) = &diagnosis {
                             doctor_action = nightjar_desktop_ui::ui::doctor_card::show(
                                 ui,
@@ -906,10 +910,6 @@ impl<'a> App<'a> {
                                     colour: &[],
                                 },
                             );
-                        }
-                        use nightjar_desktop_ui::ui::timing::{Export, show};
-                        if let Some(press) = show(ui, running.timing.view(), Export::Pc) {
-                            running.timing.press(press);
                         }
                     }
                     MenuPage::Shortcuts => {

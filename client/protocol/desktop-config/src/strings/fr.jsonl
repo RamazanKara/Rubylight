@@ -3930,5 +3930,6 @@
 ["Update Rubylight on your PC to record timings.", "Mettez à jour Rubylight sur votre PC pour enregistrer les mesures."]
 ["Recording timings · Stop in Diagnostics or Help", "Mesure en cours · Arrêtez dans Diagnostic ou Aide"]
 ["Choose where to send the file. Nothing has been posted.", "Choisissez où envoyer le fichier. Rien n’a été publié."]
-["Time left", "Temps restant"]
 ["Saved on your PC under Help. You can also share the same file from this phone.", "Enregistré sur votre PC dans Aide. Vous pouvez aussi partager le même fichier depuis ce téléphone."]
+["Kept for another {} minutes", "Conservé encore {} minutes"]
+["Removed in less than two minutes", "Suppression dans moins de deux minutes"]

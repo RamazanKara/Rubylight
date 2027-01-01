@@ -373,6 +373,7 @@ impl Demo {
                         FormFactor::Tv => Export::Pc,
                         _ => Export::Save,
                     };
+                    show(ui, view, export);
                     if self.form != FormFactor::Tv {
                         for (icon, label) in [
                             (glyphs::Icon::ClipboardDown, tr("Copy stats")),
@@ -383,7 +384,6 @@ impl Demo {
                             menu_style::action(ui, icon, label, None);
                         }
                     }
-                    show(ui, view, export);
                 } else if self.sub_page == Some(HELP) {
                     let quit = crate::config::GamepadQuitCombo::default();
                     let style = glyphs::Style::Xbox;

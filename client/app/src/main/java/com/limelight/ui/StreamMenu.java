@@ -1105,6 +1105,7 @@ public final class StreamMenu {
         entries = new ArrayList<>(list);
         List<Entry> modes = new ArrayList<>(), rest = new ArrayList<>();
         for (Entry entry : list) (entry.section == Section.OVERLAY_STYLE ? modes : rest).add(entry);
+        MaterialButton timing = o.timing == null ? null : o.timing.show(view);
         addRows(modes);
         if (o.overlayShown && o.overlaySizeChange != null) {
             android.content.Context context = dock.getContext();
@@ -1132,8 +1133,7 @@ public final class StreamMenu {
             customizeButton.setOnClickListener(v -> o.overlayCustomize.run());
         }
         addRows(rest);
-        if (o.timing != null) o.timing.show(view);
-        view.setFirstAction(rows.get(firstFocus(list)));
+        view.setFirstAction(timing != null ? timing : rows.get(firstFocus(list)));
     }
 
     // Each section under its name: its tiles, what is done at once and the switches, then the rows that lead on or are chosen from.

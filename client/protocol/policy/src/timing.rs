@@ -21,10 +21,6 @@ impl View {
         let n = self.elapsed / 1000;
         format!("{:02}:{:02}", n / 60, n % 60)
     }
-    pub fn left(&self) -> String {
-        let n = self.remaining / 1000;
-        format!("{:02}:{:02}", n / 60, n % 60)
-    }
     pub fn paired(&self) -> bool {
         self.consent == Some(true) && self.partial != 3
     }
@@ -70,7 +66,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(v.clock(), "00:42");
-        assert_eq!(v.left(), "01:40");
+        assert_eq!(v.remaining / 60_000, 1);
         assert!(!v.paired());
     }
 }

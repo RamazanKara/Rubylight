@@ -3930,5 +3930,6 @@
 ["Update Rubylight on your PC to record timings.", "Оновіть Rubylight на ПК для запису затримок."]
 ["Recording timings · Stop in Diagnostics or Help", "Запис затримок · Зупиніть у діагностиці або довідці"]
 ["Choose where to send the file. Nothing has been posted.", "Виберіть, куди надіслати файл. Нічого не опубліковано."]
-["Time left", "Залишилося часу"]
 ["Saved on your PC under Help. You can also share the same file from this phone.", "Збережено на ПК у розділі «Довідка». Цим файлом також можна поділитися з телефона."]
+["Kept for another {} minutes", "Зберігатиметься ще {} хв"]
+["Removed in less than two minutes", "Буде видалено менш ніж за дві хвилини"]

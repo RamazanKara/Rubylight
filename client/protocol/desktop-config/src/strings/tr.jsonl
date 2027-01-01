@@ -3930,5 +3930,6 @@
 ["Update Rubylight on your PC to record timings.", "Ölçüm için PC’nizde Rubylight’ı güncelleyin."]
 ["Recording timings · Stop in Diagnostics or Help", "Ölçüm sürüyor · Tanılama veya Yardım’dan durdurun"]
 ["Choose where to send the file. Nothing has been posted.", "Dosyayı nereye göndereceğinizi seçin. Hiçbir şey yayımlanmadı."]
-["Time left", "Kalan süre"]
 ["Saved on your PC under Help. You can also share the same file from this phone.", "Bilgisayarınızda Yardım bölümüne kaydedildi. Aynı dosyayı bu telefondan da paylaşabilirsiniz."]
+["Kept for another {} minutes", "{} dakika daha saklanacak"]
+["Removed in less than two minutes", "İki dakika içinde silinecek"]

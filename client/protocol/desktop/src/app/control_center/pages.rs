@@ -1298,6 +1298,21 @@ impl Host<'_> {
         let renderer_name = self.renderer_name;
         let stats_on = self.stats_on;
         let s = &mut *self.s;
+        use nightjar_desktop_ui::ui::timing::{Export, show};
+        let export = if !HAS_FILES {
+            Export::Pc
+        } else if cfg!(target_os = "ios") {
+            Export::Share
+        } else {
+            Export::Save
+        };
+        if let Some(press) = show(ui, s.shared.timing.view(), export) {
+            if press == nightjar_policy::timing::Press::Download {
+                s.save_timing_report();
+            } else {
+                s.shared.timing.press(press);
+            }
+        }
         menu_style::group(ui, |ui| {
             cards::choice(ui, tr("Performance overlay"), |ui, width| {
                 let shown = if s.overlay_visible {
@@ -1426,21 +1441,6 @@ impl Host<'_> {
                 s.export_problem_report = true;
             }
         });
-        use nightjar_desktop_ui::ui::timing::{Export, show};
-        let export = if !HAS_FILES {
-            Export::Pc
-        } else if cfg!(target_os = "ios") {
-            Export::Share
-        } else {
-            Export::Save
-        };
-        if let Some(press) = show(ui, s.shared.timing.view(), export) {
-            if press == nightjar_policy::timing::Press::Download {
-                s.save_timing_report();
-            } else {
-                s.shared.timing.press(press);
-            }
-        }
     }
 }
 

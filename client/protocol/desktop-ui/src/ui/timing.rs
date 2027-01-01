@@ -1,6 +1,10 @@
-//! The last group in stream diagnostics, also used in LG's stream health view.
+//! The first group in stream diagnostics, also used in LG's stream health view.
 use super::{Icon, Tone, icons};
-use crate::{menu_style as menu, strings::tr, theme};
+use crate::{
+    menu_style as menu,
+    strings::{tr, trf},
+    theme,
+};
 use nightjar_policy::timing::{Phase, Press, View};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -116,7 +120,12 @@ pub fn show(ui: &mut egui::Ui, v: View, export: Export) -> Option<Press> {
                         v.bytes as f32 / 1048576.
                     ),
                 );
-                menu::note(ui, &format!("{} · {}", tr("Time left"), v.left()));
+                let minutes = v.remaining / 60_000;
+                if minutes < 2 {
+                    menu::note(ui, tr("Removed in less than two minutes"));
+                } else {
+                    menu::note(ui, &trf("Kept for another {} minutes", &[&minutes]));
+                }
                 if v.partial != 0 {
                     menu::note(ui, tr("Some device timings are missing."));
                 }

@@ -26,6 +26,7 @@
     <string name="timing_upgrade">请更新电脑上的 Rubylight 以记录计时数据。</string>
     <string name="timing_notice">正在记录时间 · 可在诊断或帮助中停止</string>
     <string name="timing_phone">请选择发送文件的位置。尚未发布任何内容。</string>
-    <string name="timing_left">剩余时间</string>
     <string name="timing_saved">已保存在电脑的“帮助”中。你也可以从这部手机分享同一个文件。</string>
+    <string name="timing_kept">还将保留 %1$d 分钟</string>
+    <string name="timing_removed">将在两分钟内删除</string>
 </resources>

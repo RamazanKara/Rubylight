@@ -26,6 +26,7 @@
     <string name="timing_upgrade">Обновите Rubylight на ПК для записи задержек.</string>
     <string name="timing_notice">Запись задержек · Остановите в диагностике или справке</string>
     <string name="timing_phone">Выберите, куда отправить файл. Ничего не опубликовано.</string>
-    <string name="timing_left">Осталось</string>
     <string name="timing_saved">Файл сохранён на ПК в разделе «Помощь». Им можно поделиться и с этого телефона.</string>
+    <string name="timing_kept">Будет храниться ещё %1$d мин</string>
+    <string name="timing_removed">Будет удалён менее чем через две минуты</string>
 </resources>

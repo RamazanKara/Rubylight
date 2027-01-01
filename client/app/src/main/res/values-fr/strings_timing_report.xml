@@ -26,6 +26,7 @@
     <string name="timing_upgrade">Mettez à jour Rubylight sur votre PC pour enregistrer les mesures.</string>
     <string name="timing_notice">Mesure en cours · Arrêtez dans Diagnostic ou Aide</string>
     <string name="timing_phone">Choisissez où envoyer le fichier. Rien n’a été publié.</string>
-    <string name="timing_left">Temps restant</string>
     <string name="timing_saved">Enregistré sur votre PC dans Aide. Vous pouvez aussi partager le même fichier depuis ce téléphone.</string>
+    <string name="timing_kept">Conservé encore %1$d minutes</string>
+    <string name="timing_removed">Suppression dans moins de deux minutes</string>
 </resources>

@@ -2305,8 +2305,15 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
             self.assertEqual([s['if'] for s in plain], ["matrix.runner != 'macos-26'"], path)
             self.assertLess(runs.index('package-macos-universal.py'), runs.index('package-macos.py --debug\n'), path)
             self.assertIn('verify_macos_bundle.py target/debug/Nightjar.app', runs[runs.index('package-macos.py --debug\n'):], path)
+            prefix = 'macos-media-' if path.startswith('client/') else 'macos-media-v2-'
+            if not path.startswith('client/'):
+                steps = jobs['desktop']['steps']
+                save = next(i for i, step in enumerate(steps) if 'cache/save@' in step.get('uses', ''))
+                self.assertIn('.complete', steps[save - 1]['run'])
+                self.assertIn('macos-deps.sh', steps[save - 2]['run'])
+                self.assertIn('steps.arm64-regular-cache.outputs.cache-primary-key', str(universal['steps']))
             shared = next(s['with']['key'] for s in universal['steps']
-                          if s.get('with', {}).get('key', '').startswith('macos-media-arm64-regular-'))
+                          if s.get('with', {}).get('key', '').startswith(prefix + 'arm64-regular-'))
             own = next(s['with']['key'] for s in jobs['desktop']['steps'] if s.get('id') == 'media-cache')
             self.assertEqual(shared, own.replace('${{ env.MEDIA_ARCH }}', 'arm64'), path)
             for check in ('--debug --pyrowave-metal', 'pyrowave_mode::tests', '--arch x86_64 --zip',
@@ -2320,6 +2327,7 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
                 self.assertIn('metal-command-queue.patch', cache['key'])
                 for metal_input in ('metal-gpu-textures.patch', 'pyrowave-sdk.pin'):
                     self.assertEqual(metal_input in cache['key'], cache_id == 'metal-cache')
+                cache['key'] = cache['key'].replace(prefix, 'macos-media-')
                 self.assertIn(cache, release_caches)
 
     def test_nightjar_validation_profiles_leave_shipping_codegen_alone(self):

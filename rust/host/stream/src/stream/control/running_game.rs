@@ -47,6 +47,7 @@ impl Watch {
 pub(in crate::stream) struct PeerGame {
     checked: bool,
     watch: Option<Watch>,
+    own: Option<u32>,
     look_at: Option<Instant>,
     told: Option<Option<u32>>,
     named: bool,
@@ -68,6 +69,13 @@ impl PeerGame {
     }
 }
 
+/// Match the launcher's Steam imports and links too. A Playnite library match alone
+/// does not mean that Steam launched the game.
+fn launched_game(app: &butterpollo_session::state::App) -> Option<u32> {
+    let entry = serde_json::to_value(app).ok()?;
+    butterpollo_session::steam::game_of(&entry).filter(|id| is_store_number(*id))
+}
+
 pub(super) fn send(
     h: &Shared,
     host: &mut Host<ControlSocket>,
@@ -80,6 +88,12 @@ pub(super) fn send(
         if p.config(h, s)
             .is_ok_and(|config| crate::extensions::running_game_stream(&config, &s.launch))
         {
+            // Resolve once, while the entry still describes the launch. A resumed game
+            // can keep its previous library ID after a sync.
+            let apps = h.apps.read().unwrap_or_else(PoisonError::into_inner);
+            p.running_game.own = crate::launch::steps::launch_entry(&apps, s.launch.app_id, None)
+                .and_then(launched_game);
+            drop(apps);
             p.running_game.watch = Watch::start()
                 .inspect_err(|error| tracing::warn!(%error, "the running game is not watched"))
                 .ok();
@@ -97,14 +111,7 @@ pub(super) fn send(
     let Some(others) = others_play(h, s) else {
         return;
     };
-    let own = h
-        .apps
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .iter()
-        .find(|app| app.id() == s.launch.app_id)
-        .and_then(butterpollo_session::native::steam_app_id);
-    let app = p.running_game.shown(steam, own, others);
+    let app = p.running_game.shown(steam, p.running_game.own, others);
     if p.running_game.told == Some(app) {
         return;
     }
@@ -147,6 +154,27 @@ mod tests {
     use crate::state::test_support::Fixture;
 
     const PORTAL: Option<u32> = Some(620);
+
+    #[test]
+    fn a_steam_import_or_launch_link_names_the_game_before_steam_sees_it() {
+        use serde_json::json;
+        for entry in [
+            json!({"name":"Control", "launcher-source":"steam", "launcher-id":"870780"}),
+            json!({"name":"Control", "cmd":"steam://rungameid/870780"}),
+            json!({"name":"Control", "cmd":"steam://run/870780"}),
+        ] {
+            let app = serde_json::from_value(entry).unwrap();
+            assert_eq!(launched_game(&app), Some(870780));
+        }
+        for entry in [
+            json!({"name":"Control", "launcher-source":"other", "launcher-id":"870780"}),
+            json!({"name":"Control", "playnite-steam-id":"870780"}),
+            json!({"name":"Control", "steam-id":"3000000000"}),
+        ] {
+            let app = serde_json::from_value(entry).unwrap();
+            assert_eq!(launched_game(&app), None);
+        }
+    }
 
     #[test]
     fn the_launchs_game_counts_until_steam_names_one() {

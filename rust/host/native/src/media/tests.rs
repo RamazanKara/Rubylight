@@ -305,3 +305,6 @@ async fn native_stream_picture_socket_requires_sealed_challenge_on_paired_connec
 }
 
 mod launch;
+
+#[cfg(target_os = "linux")]
+mod timing;

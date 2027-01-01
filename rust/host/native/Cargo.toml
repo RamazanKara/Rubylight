@@ -33,5 +33,9 @@ hex = "0.4"
 butterpollo-crypto = { path = "../../core/crypto" }
 tokio = { version = "1.48", features = ["rt-multi-thread"] }
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc = "0.2"
+nightjar-gamestream = { path = "../../../client/protocol/gamestream" }
+
 [lints]
 workspace = true

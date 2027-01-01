@@ -696,6 +696,8 @@ dependencies = [
  "butterpollo-stream",
  "butterpollo-web",
  "hex",
+ "libc",
+ "nightjar-gamestream",
  "nightjar-native",
  "rand 0.8.8",
  "rcgen",

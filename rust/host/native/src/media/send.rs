@@ -39,7 +39,12 @@ impl Socket {
         Ok(Arc::new(Self { udp, state }))
     }
 
-    fn send(&self, destination: SocketAddr, bytes: &[u8], stride: usize) -> io::Result<()> {
+    pub(super) fn send(
+        &self,
+        destination: SocketAddr,
+        bytes: &[u8],
+        stride: usize,
+    ) -> io::Result<()> {
         let segments = self.state.max_gso_segments().clamp(1, BATCH);
         for contents in bytes.chunks(stride * segments) {
             let tx = Transmit {

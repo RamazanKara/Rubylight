@@ -16,6 +16,13 @@ Files in client/design/sounds/ and their sources:
   calm_launch.wav   hero_simple-celebration-02.ogg
 
 2027-01-01 — RamazanKara's Rubylight (formerly Butterpollo,
+https://github.com/RamazanKara/Rubylight) retained the connected address for
+Nightjar controller routing in client/protocol/engine/src/http/client_ops.rs
+and client/protocol/policy/src/{gamestream/serverinfo.rs,http/host_status.rs}.
+The HTTP client is based on Moonlight Android (Cameron Gutman and contributors,
+https://github.com/moonlight-stream/moonlight-android, GPL-3.0).
+
+2027-01-01 — RamazanKara's Rubylight (formerly Butterpollo,
 https://github.com/RamazanKara/Rubylight) added startup packet counts to Nightjar's
 client/protocol/gamestream/src/session/video_recv.rs, adapted from moonlight-common-c
 (Cameron Gutman and contributors, https://github.com/moonlight-stream/moonlight-common-c,

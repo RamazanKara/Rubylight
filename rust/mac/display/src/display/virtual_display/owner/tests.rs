@@ -773,13 +773,13 @@ fn a_size_macos_keeps_at_one_pixel_a_point_still_streams_and_is_asked_once() {
     let asked = owner.platform.now();
     owner.repair_mode(key).unwrap();
     owner.set_dense(key, true).unwrap();
-    owner.release(key);
+    owner.release(key, None);
     let next = owner.acquire(key, small, true, &options).unwrap().0;
     assert_eq!((next.id, look(&owner, next)), (first.id, (false, true)));
     owner.platform.unplug(next.id);
     let lost = owner.feed(key).unwrap();
     assert!(lost.id != next.id && look(&owner, lost) == (false, true));
-    owner.release(key);
+    owner.release(key, None);
     let other = owner.acquire(key, small, false, &options).unwrap().0;
     assert!(other.id != lost.id && look(&owner, other) == (false, false));
     assert!(owner.platform.now() - asked < OTHER_MODE);

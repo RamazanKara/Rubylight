@@ -4,7 +4,7 @@ use super::{
     ACTIVE, PLAYBACK_SETUP,
     journal::{self, pending},
     policy::{Endpoint, all_endpoints, defaults, disabled_endpoints, endpoints},
-    snapshot::{desired_capture_only, snapshot_defaults},
+    snapshot::{PreDisplayDefaults, desired_capture_only, prefer_pre_display, snapshot_defaults},
 };
 use anyhow::Result;
 use butterpollo_config::config::Config;
@@ -179,26 +179,36 @@ fn claim_steam_install(
 /// snapshot is serialized with route setup, never the driver or its PnP wait.
 fn arm_install(
     directory: &Path,
-    before: &[Option<String>; 3],
+    inf: Option<&SteamInf>,
     available: &[Endpoint],
-) -> Result<bool> {
+    snapshot: impl FnOnce(&journal::Journal) -> Result<[Option<String>; 3]>,
+) -> Result<Option<InstallGuard>> {
     let Ok(_setup) = PLAYBACK_SETUP.try_lock() else {
-        return Ok(false);
+        return Ok(None);
     };
     let Ok(active) = ACTIVE.try_lock() else {
-        return Ok(false);
+        return Ok(None);
     };
-    if active.is_some() {
-        return Ok(false);
+    if active.is_some()
+        || inf.is_none()
+        || !steam_install_due(STEAM_INSTALL.lock().unwrap().as_ref(), directory, inf)
+    {
+        return Ok(None);
     }
     let mut journal = pending(directory).unwrap_or_default();
-    journal.before = before.clone();
-    journal.replacement.speakers =
-        journal::replacement::remember(before, available, &journal.replacement.speakers);
+    let before = snapshot(&journal)?;
+    let Some(guard) = claim_steam_install(directory, &before, inf) else {
+        return Ok(None);
+    };
+    let speakers =
+        journal::replacement::remember(&before, available, &journal.replacement.speakers);
+    journal.replacement =
+        journal::replacement::Replacement::for_stream(Some(&journal), &before, speakers, available);
+    journal.before = before;
     journal.install_until = Some(std::time::SystemTime::now() + STEAM_ENDPOINT_WAIT);
     journal::save(directory, &journal)?;
     super::hooks::mark_audio(true)?;
-    Ok(true)
+    Ok(Some(guard))
 }
 
 /// Try immediately when idle. If a launch already holds the locks its
@@ -215,13 +225,19 @@ fn restore_install(directory: &Path) {
 pub(super) fn steam_speakers_without_active(
     directory: &Path,
     config: &Config,
-    before: &[Option<String>; 3],
+    pre_display: Option<&PreDisplayDefaults>,
     available: Vec<Endpoint>,
 ) -> Result<()> {
     steam_speakers_with(
         directory,
         steam_inf_id().as_ref(),
-        before,
+        |pending| {
+            let all = all_endpoints();
+            Ok(prefer_pre_display(
+                snapshot_defaults(defaults()?, Some(pending), &all, None),
+                pre_display.map(|s| &s.playback),
+            ))
+        },
         available,
         |available| install_steam(config, available),
         endpoints,
@@ -264,7 +280,7 @@ pub(super) fn needs_steam_speakers_install(config: &Config, available: &[Endpoin
 pub(super) fn steam_speakers_with(
     directory: &Path,
     inf: Option<&SteamInf>,
-    before: &[Option<String>; 3],
+    snapshot: impl FnOnce(&journal::Journal) -> Result<[Option<String>; 3]>,
     mut available: Vec<Endpoint>,
     install: impl FnOnce(&[Endpoint]) -> bool,
     mut refresh: impl FnMut() -> Result<Vec<Endpoint>>,
@@ -279,20 +295,27 @@ pub(super) fn steam_speakers_with(
     // A launch never waits for an install another thread is running: it goes on
     // with the endpoints it has. Sinks that exist are used; a stream starting in
     // the seconds an install takes does not hold every other route up.
-    let Some(guard) = claim_steam_install(directory, before, inf) else {
-        tracing::debug!(
-            "Steam Streaming Speakers: an install runs or this driver found no endpoint; this route does not install them"
-        );
+    let Some(guard) = arm_install(directory, inf, &available, snapshot)? else {
         return Ok((available, false));
     };
-    if inf.is_none() || !arm_install(directory, before, &available)? {
-        return Ok((available, false));
-    }
     super::watch::arm_pending_restore();
     let began = std::time::Instant::now();
     if !install(&available) {
+        // A failed attempt can still have moved a default. Replay it once
+        // without extending the watch for a driver that never installed.
+        {
+            let setup = PLAYBACK_SETUP.try_lock();
+            guard.abandon();
+            if setup.is_ok()
+                && let Ok(active) = ACTIVE.try_lock()
+                && active.is_none()
+                && let Some(mut saved) = pending(directory)
+            {
+                saved.install_until = Some(std::time::UNIX_EPOCH);
+                journal::save(directory, &saved)?;
+            }
+        }
         restore();
-        guard.abandon();
         return Ok((available, false));
     }
     let install_ms = began.elapsed().as_millis() as u64;
@@ -384,27 +407,7 @@ pub fn warm_steam_speakers(config: &Config, directory: &Path) {
         );
         return;
     }
-    let pending = pending(directory);
-    let before = {
-        // Read under the install lock, as a launch does: a finished install has put
-        // the defaults back before it clears its state.
-        let install = STEAM_INSTALL.lock().unwrap();
-        let all = all_endpoints();
-        let Ok(current) = defaults() else {
-            return;
-        };
-        snapshot_defaults(current, pending.as_ref(), &all, install.as_ref())
-    };
-    if let Err(error) = steam_speakers_with(
-        directory,
-        steam_inf_id().as_ref(),
-        &before,
-        available,
-        |available| install_steam(config, available),
-        endpoints,
-        STEAM_ENDPOINT_WAIT,
-        || restore_install(directory),
-    ) {
+    if let Err(error) = steam_speakers_without_active(directory, config, None, available) {
         tracing::warn!(error = %format!("{error:#}"), "Steam Streaming Speakers warm-up failed");
     }
 }

@@ -2224,12 +2224,41 @@ mod startup_replay {
 
     #[test]
     fn speakers_retry_when_the_layout_brings_hdmi_back() -> Result<()> {
+        speakers_after_display(false)
+    }
+
+    #[test]
+    fn speakers_retry_when_only_hdr_changes() -> Result<()> {
+        speakers_after_display(true)
+    }
+
+    fn speakers_after_display(hdr_only: bool) -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("display-recovery.json");
         let mut journal: Journal = serde_json::from_slice(&exclusive_tv()?)?;
         journal
             .entries
             .retain(|_, entry| entry.arrangement.is_some());
+        let mut tv = monitor("tv", 1, false);
+        if hdr_only {
+            tv.hdr_enabled = true;
+            tv.hdr_requested = true;
+            journal.entries.clear();
+            journal.entries.insert(
+                "tv".into(),
+                Entry {
+                    output: "TV".into(),
+                    hdr: Some((false, true)),
+                    ..Default::default()
+                },
+            );
+        }
+        let monitors = || {
+            Ok(listing(
+                if hdr_only { vec![tv.clone()] } else { vec![] },
+                true,
+            ))
+        };
         journal.entries.insert(
             "audio-routing".into(),
             Entry {
@@ -2260,12 +2289,12 @@ mod startup_replay {
                 settle: &|_| Default::default(),
                 capture: &|| shown(4, (1440, 2560)),
                 arrange: &|_, _| once(dir.path(), "awake"),
-                active: &|| Ok(listing(vec![], true)),
-                available: &|| Ok(listing(vec![], true)),
+                active: &monitors,
+                available: &monitors,
                 rotation: &|_| unreachable!(),
                 set_rotation: &|_, _| unreachable!(),
                 timing: &|_, _, _, _, _, _| unreachable!(),
-                hdr: &|_, _| unreachable!(),
+                hdr: &|_, _| once(dir.path(), "awake"),
                 scale: &|_| unreachable!(),
                 set_scale: &|_, _| unreachable!(),
             },

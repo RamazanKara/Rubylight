@@ -247,7 +247,7 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
     let restores_layout = journal
         .entries
         .values()
-        .any(|e| (!stale_only || e.stale) && e.arrangement.is_some());
+        .any(|e| (!stale_only || e.stale) && e.concerns_displays());
     for (what, flag, restore, retry_after_layout) in [
         (
             "frame limiter",

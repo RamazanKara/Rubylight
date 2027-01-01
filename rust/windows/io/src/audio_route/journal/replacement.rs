@@ -1,4 +1,4 @@
-//! A last resort for speakers Windows no longer knows. Only active hardware
+//! A last resort for speakers that stayed inactive. Only active hardware
 //! outputs qualify, and only while our speakers are still the default.
 
 use super::{Endpoint, Journal, RestoreBackend, controller_speaker, host_owned, present};
@@ -10,8 +10,7 @@ use std::time::{Duration, SystemTime};
 use windows::{
     Win32::{
         Foundation::ERROR_SUCCESS,
-        Media::Audio::{DEVICE_STATE, DEVICE_STATEMASK_ALL, eRender},
-        System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW},
+        System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RegGetValueW},
     },
     core::PCWSTR,
 };
@@ -39,8 +38,10 @@ impl Speaker {
     }
 
     fn similarity(&self, other: &Self) -> u8 {
+        let same_kind = !self.description.is_empty()
+            && self.description.eq_ignore_ascii_case(&other.description);
         if self.container.is_some() && self.container == other.container {
-            return 2;
+            return 2 + u8::from(same_kind);
         }
         // Windows sometimes adds "2- " after a USB port change.
         let product = |name: &str| {
@@ -49,9 +50,8 @@ impl Speaker {
                 .to_ascii_lowercase()
         };
         u8::from(
-            !self.description.is_empty()
+            same_kind
                 && !self.adapter.is_empty()
-                && self.description.eq_ignore_ascii_case(&other.description)
                 && product(&self.adapter) == product(&other.adapter),
         )
     }
@@ -79,56 +79,64 @@ pub(in crate::audio_route) fn remember(
     speakers
 }
 
-// Per-role Windows endpoint preference. Some drivers have no recorded
-// user preference, so keep the Windows default as the tie-breaker.
-fn level(id: &str, role: usize) -> u32 {
+// Windows stores the role level and the last selection as a SYSTEMTIME.
+// Sort by date and time, excluding the day of the week.
+type Preference = (u32, [u16; 7]);
+
+fn preference(id: &str, role: usize) -> Preference {
     let Some((_, guid)) = id.rsplit_once('.') else {
-        return 0;
+        return Default::default();
     };
     let key = crate::text::to_wide(&format!(
         r"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\{guid}"
     ));
-    let name = crate::text::to_wide(&format!("Level:{role}"));
-    let mut value = 0u32;
-    let mut size = 4;
-    // SAFETY: strings live through the call and the DWORD fits in value.
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_LOCAL_MACHINE,
-            PCWSTR(key.as_ptr()),
-            PCWSTR(name.as_ptr()),
-            RRF_RT_REG_DWORD,
-            None,
-            Some((&raw mut value).cast()),
-            Some(&mut size),
-        )
+    let read = |name: &str, flags, bytes: &mut [u8]| {
+        let name = crate::text::to_wide(&format!("{name}:{role}"));
+        let mut size = bytes.len() as u32;
+        // SAFETY: strings and output slice live through the call; size bounds the write.
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                PCWSTR(key.as_ptr()),
+                PCWSTR(name.as_ptr()),
+                flags,
+                None,
+                Some(bytes.as_mut_ptr().cast()),
+                Some(&mut size),
+            )
+        };
+        if status != ERROR_SUCCESS || size as usize != bytes.len() {
+            bytes.fill(0);
+        }
     };
-    if status == ERROR_SUCCESS { value } else { 0 }
+    let mut level = [0; 4];
+    let mut when = [0; 16];
+    read("Level", RRF_RT_REG_DWORD, &mut level);
+    read("Role", RRF_RT_REG_BINARY, &mut when);
+    (
+        u32::from_le_bytes(level),
+        [0, 2, 6, 8, 10, 12, 14].map(|i| u16::from_le_bytes([when[i], when[i + 1]])),
+    )
 }
 
 #[derive(Clone, Default)]
 pub(in crate::audio_route) struct Outputs {
-    pub registered: Vec<Endpoint>,
-    pub physical: Vec<(Speaker, [u32; 3], bool)>,
+    physical: Vec<(Speaker, [Preference; 3])>,
 }
 
 impl Outputs {
     pub(super) fn windows() -> Result<Self> {
-        let registered = policy::endpoints_for_state(eRender, DEVICE_STATE(DEVICE_STATEMASK_ALL))?;
-        let active = policy::endpoints()?;
         Ok(Self::from_active(
-            registered,
-            &active,
+            &policy::endpoints()?,
             controller::physical,
-            level,
+            preference,
         ))
     }
 
     pub(in crate::audio_route) fn from_active(
-        registered: Vec<Endpoint>,
         active: &[Endpoint],
         hardware: impl Fn(&str) -> bool,
-        level: impl Fn(&str, usize) -> u32,
+        preference: impl Fn(&str, usize) -> Preference,
     ) -> Self {
         let physical = active
             .iter()
@@ -141,15 +149,11 @@ impl Outputs {
             .map(|e| {
                 (
                     Speaker::of(e),
-                    std::array::from_fn(|i| level(&e.id, i)),
-                    e.default,
+                    std::array::from_fn(|i| preference(&e.id, i)),
                 )
             })
             .collect();
-        Self {
-            registered,
-            physical,
-        }
+        Self { physical }
     }
 }
 
@@ -157,6 +161,9 @@ impl Outputs {
 #[serde(default)]
 pub(in crate::audio_route) struct Replacement {
     pub speakers: Vec<Speaker>,
+    // A repaired role can have no saved ID at all. Never enroll it again
+    // while a different role or format is waiting.
+    pub finished: [bool; 3],
     pub missing_since: [Option<SystemTime>; 3],
     /// No usable baseline survived (damaged journal or a one-time migration).
     pub repair: bool,
@@ -168,14 +175,19 @@ impl Replacement {
     /// Steam IDs out, so keep the reason why a missing target needs repair.
     pub(in crate::audio_route) fn for_stream(
         pending: Option<&Journal>,
+        before: &Defaults,
         speakers: Vec<Speaker>,
         all: &[Endpoint],
     ) -> Self {
-        let repair = pending.is_some_and(|j| j.replacement.repair || j.only_host_defaults(all));
+        let finished = std::array::from_fn(|i| {
+            before[i].is_none() && pending.is_some_and(|j| j.replacement.finished[i])
+        });
+        let repair = pending.is_some_and(|j| j.replacement.repair || j.only_host_defaults(all))
+            && (0..3).any(|i| !finished[i] && before[i].is_none());
         Self {
             speakers,
+            finished,
             repair,
-            migration: pending.is_some_and(|j| j.replacement.migration),
             ..Default::default()
         }
     }
@@ -189,6 +201,7 @@ impl Replacement {
         all: &[Endpoint],
         backend: &dyn RestoreBackend,
         host_only: bool,
+        applied: &str,
     ) -> bool {
         if (self.repair || host_only) && (all.is_empty() || current.iter().all(Option::is_none)) {
             return true;
@@ -196,12 +209,17 @@ impl Replacement {
         let mut outputs = None;
         let mut waiting = false;
         for (i, target) in targets.iter_mut().enumerate() {
-            let on_our_speakers = current[i].as_deref().is_some_and(|id| {
+            if self.finished[i] {
+                *target = None;
+                continue;
+            }
+            let on_our_speakers = current[i].as_deref().map_or(target.is_some(), |id| {
                 if self.migration {
                     all.iter()
                         .any(|e| e.virtual_sink && e.id.eq_ignore_ascii_case(id))
                 } else {
                     host_owned(all, id)
+                        || (self.repair && target.is_none() && id.eq_ignore_ascii_case(applied))
                 }
             });
             if !on_our_speakers
@@ -214,6 +232,7 @@ impl Replacement {
             }
             let now = SystemTime::now();
             let since = self.missing_since[i].get_or_insert(now);
+            *since = (*since).min(now);
             let old = target.as_deref();
             let choice = (|| {
                 if !self.migration && now.duration_since(*since).unwrap_or_default() < GRACE {
@@ -222,11 +241,6 @@ impl Replacement {
                 let outputs = outputs
                     .get_or_insert_with(|| backend.outputs().ok())
                     .as_ref()?;
-                // Even an endpoint Windows currently lists only as unplugged
-                // or disabled can be a sleeping television or headset.
-                if old.is_some_and(|id| present(&outputs.registered, id)) {
-                    return None;
-                }
                 let saved = self
                     .speakers
                     .iter()
@@ -234,14 +248,10 @@ impl Replacement {
                 outputs
                     .physical
                     .iter()
-                    .max_by_key(|(speaker, levels, default)| {
-                        (
-                            saved.map_or(0, |s| s.similarity(speaker)),
-                            levels[i],
-                            *default,
-                        )
+                    .max_by_key(|(speaker, levels)| {
+                        (saved.map_or(0, |s| s.similarity(speaker)), levels[i])
                     })
-                    .map(|(s, _, _)| s.id.clone())
+                    .map(|(s, _)| s.id.clone())
             })();
             if let Some(id) = choice {
                 *target = Some(id);
@@ -250,5 +260,26 @@ impl Replacement {
             }
         }
         waiting
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_container_prefers_the_same_headset_function() {
+        let game = Speaker {
+            container: Some("headset".into()),
+            description: "Headphones".into(),
+            ..Default::default()
+        };
+        let chat = Speaker {
+            description: "Headset Earphone".into(),
+            ..game.clone()
+        };
+        assert_eq!(game.similarity(&game), 3);
+        assert_eq!(game.similarity(&chat), 2);
+        assert!(chat.similarity(&chat) > chat.similarity(&game));
     }
 }

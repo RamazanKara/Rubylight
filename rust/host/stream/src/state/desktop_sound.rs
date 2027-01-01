@@ -42,13 +42,24 @@ pub(crate) struct DesktopSound {
     told: bool,
     /// Watches the PC's own keyboard and mouse while the speakers are idle.
     person: Option<Person>,
-    slept: Option<Duration>,
+    // The sample can itself be unavailable, as for a display lease.
+    pub(super) slept: Option<Option<Duration>>,
     retry_at: Option<Instant>,
 }
 
 struct Person {
     used: Arc<AtomicBool>,
     watching: Box<dyn Watching>,
+}
+
+impl super::Host {
+    /// Capture sleep at retention, before sleep itself can disconnect the stream.
+    pub(crate) fn audio_stream_started(&self) {
+        if cfg!(windows) {
+            let slept = self.lost_connections.slept();
+            self.desktop_sound.lock().unwrap().slept = Some(slept);
+        }
+    }
 }
 
 impl DesktopSound {
@@ -61,12 +72,15 @@ impl DesktopSound {
     /// desktop ends the wait even if a game still has its sound open.
     pub(super) fn release_reason(&mut self, pc: &dyn Pc, now: Instant) -> Option<&'static str> {
         if cfg!(windows) {
-            if pc.locked() == Some(true) {
-                return Some("Windows is locked");
+            if pc.locked() != Some(false) {
+                return Some("Windows is locked or its lock state is unavailable");
             }
-            if let Some(slept) = pc.slept()
-                && slept.saturating_sub(*self.slept.get_or_insert(slept)) > Duration::from_secs(1)
-            {
+            let now_slept = pc.slept();
+            let (Some(before), Some(slept)) = (*self.slept.get_or_insert(now_slept), now_slept)
+            else {
+                return Some("Windows does not say whether the PC slept");
+            };
+            if slept.saturating_sub(before) > Duration::from_secs(1) {
                 return Some("the PC slept");
             }
         }
@@ -175,18 +189,25 @@ mod tests {
         refuses: AtomicBool,
         asleep: AtomicBool,
         locked: AtomicBool,
+        unknown_lock: AtomicBool,
+        unknown_sleep: AtomicBool,
+        stopped: Arc<AtomicBool>,
     }
-    struct FakeWatch(#[allow(dead_code)] Arc<()>);
+    struct FakeWatch(#[allow(dead_code)] Arc<()>, Arc<AtomicBool>);
     impl Watching for FakeWatch {
         fn sees(&self) -> bool {
-            true
+            !self.1.load(Ordering::Acquire)
         }
     }
     impl Pc for FakePc {
         fn locked(&self) -> Option<bool> {
-            Some(self.locked.load(Ordering::Acquire))
+            (!self.unknown_lock.load(Ordering::Acquire))
+                .then(|| self.locked.load(Ordering::Acquire))
         }
         fn slept(&self) -> Option<Duration> {
+            if self.unknown_sleep.load(Ordering::Acquire) {
+                return None;
+            }
             Some(Duration::from_secs(
                 if self.asleep.load(Ordering::Acquire) {
                     5
@@ -198,7 +219,10 @@ mod tests {
         fn watch(&self, used: Arc<AtomicBool>) -> anyhow::Result<Box<dyn Watching>> {
             anyhow::ensure!(!self.refuses.load(Ordering::Acquire), "no raw input");
             *self.used.lock().unwrap() = Some(used);
-            Ok(Box::new(FakeWatch(self.watches.clone())))
+            Ok(Box::new(FakeWatch(
+                self.watches.clone(),
+                self.stopped.clone(),
+            )))
         }
     }
     impl FakePc {
@@ -432,6 +456,38 @@ mod tests {
         left.pc.refuses.store(true, Ordering::Release);
         *left.fixture.host.desktop_sound.lock().unwrap() = Default::default();
         assert!(left.held(3_600_000, &[]));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn paused_speakers_remember_sleep_during_a_stream_even_without_a_lock() {
+        let left = Left::game("");
+        let host = &left.fixture.host;
+        let stream = host.app_audio.lock().unwrap().clone();
+        *host.desktop_sound.lock().unwrap() = Default::default();
+        host.audio_stream_started();
+        assert!(left.held(100, &[]));
+        left.pc.asleep.store(true, Ordering::Release);
+        assert!(left.held(200, &[]), "a live stream still owns the speakers");
+        drop(stream);
+        assert!(!left.held(300, &[]));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn paused_speakers_release_when_the_watch_dies_or_windows_cannot_report_state() {
+        for failure in 0..3 {
+            let left = Left::game("");
+            assert!(left.pc.watching());
+            [
+                &left.pc.unknown_lock,
+                &left.pc.unknown_sleep,
+                &*left.pc.stopped,
+            ][failure]
+                .store(true, Ordering::Release);
+            assert!(!left.held(100, &[]));
+            assert!(!left.pc.watching());
+        }
     }
 
     #[cfg(windows)]

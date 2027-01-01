@@ -442,10 +442,10 @@ impl Host {
         let held_for_app = hold && app.is_some();
         let on_desktop = app.as_ref().is_some_and(|app| app.is_desktop());
         drop(app);
-        let idle = {
+        let (idle, active) = {
             let audio = self.app_audio.lock().unwrap();
             let mut idle_since = self.app_audio_idle_since.lock().unwrap();
-            match audio.as_ref() {
+            let idle = match audio.as_ref() {
                 Some(route) if Arc::strong_count(route) == 1 => {
                     let started = match idle_since.as_ref() {
                         Some((prev, since))
@@ -466,12 +466,16 @@ impl Host {
                     *idle_since = None;
                     None
                 }
-            }
+            };
+            (idle, audio.is_some())
         };
         let mut sound = self.desktop_sound.lock().unwrap();
         // A watch's thread is joined as it drops: outside the lock.
         let Some((idle_route, idle)) = idle else {
             let ended = std::mem::take(&mut *sound);
+            if active {
+                sound.slept = ended.slept;
+            }
             drop(sound);
             drop(ended);
             return;

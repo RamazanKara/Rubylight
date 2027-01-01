@@ -130,10 +130,7 @@ pub(super) fn disabled_endpoints() -> Result<Vec<Endpoint>> {
 }
 
 /// Endpoints of one direction matching `state_mask`; `default` is the console default.
-pub(super) fn endpoints_for_state(
-    flow: EDataFlow,
-    state_mask: DEVICE_STATE,
-) -> Result<Vec<Endpoint>> {
+fn endpoints_for_state(flow: EDataFlow, state_mask: DEVICE_STATE) -> Result<Vec<Endpoint>> {
     let _com = crate::os_helpers::ComGuard::new()?;
     let enumerator = enumerator()?;
     // SAFETY: COM is initialised on this thread by `_com`, every interface used is live, and each

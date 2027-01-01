@@ -141,8 +141,11 @@ impl Journal {
                     || (controller_speaker(all, id) && !(present(all, sink) && plugged_in(id)))
             });
         for (index, earlier) in earlier.into_iter().enumerate() {
-            if self.before[index] != earlier && self.replaced[index].is_none() {
-                self.replaced[index] = earlier;
+            if self.before[index] != earlier {
+                self.replacement.finished[index] = false;
+                if self.replaced[index].is_none() {
+                    self.replaced[index] = earlier;
+                }
             }
         }
         if changed {
@@ -232,6 +235,9 @@ pub(super) fn check_startup(
     defaults: &[Option<String>; 3],
     active: &[Endpoint],
 ) -> Result<bool> {
+    if active.is_empty() || defaults.iter().all(Option::is_none) {
+        return Ok(false);
+    }
     match recovery_journal(&JOURNAL_FILE, directory) {
         Ok(journal) if journal.pending() || !journal.unchecked_startup => return Ok(false),
         Ok(_) => {}
@@ -657,8 +663,16 @@ pub(super) fn restore_with_logging_lock_report(
     // A forwarded controller's speaker outlives the stream by a while. Left as the default, it
     // would take the user's device with it when it goes. One that was plugged into this PC before
     // the stream is the default only because the user picked it.
+    let first_pass = !quiet_retry
+        && !journal.replacement.finished.contains(&true)
+        && journal
+            .replacement
+            .missing_since
+            .iter()
+            .all(Option::is_none);
     let passing_controller = |id: &str| {
-        controller_speaker(all, id)
+        first_pass
+            && controller_speaker(all, id)
             && !(present(all, &journal.applied)
                 && journal
                     .taken_at
@@ -676,7 +690,23 @@ pub(super) fn restore_with_logging_lock_report(
     let mut restored = 0;
     let mut called_set_default = false;
     let mut playback_after: Option<[Option<String>; 3]> = None;
+    // A slow driver can outlast the initial deadline. Extend it before
+    // deciding if an unchanged default is final. A clock step backwards
+    // must not buy more than one normal settling interval.
+    let previous_deadline = journal.install_until;
+    let now = SystemTime::now();
+    if let Some(end) = previous_deadline {
+        let limit = now + super::steam_driver::STEAM_ENDPOINT_WAIT;
+        if end > limit
+            || matches!(&*super::STEAM_INSTALL.lock().unwrap(),
+            Some(super::steam_driver::SteamInstall::Installing { directory: running, .. }) if running == directory)
+        {
+            journal.install_until = Some(limit);
+        }
+    }
+    let settling = journal.install_until.is_some_and(|end| now < end);
     let missing = journal.replacement.missing_since;
+    let mut done = [false; 3];
     let mut fallback = [false; 3];
     for (flow, direction, saved) in [
         (eRender, "playback", &journal.before),
@@ -708,16 +738,40 @@ pub(super) fn restore_with_logging_lock_report(
             }
             let host_only = journal.only_host_defaults(all);
             let original = targets.clone();
-            if journal
-                .replacement
-                .choose(&current, &mut targets, all, backend, host_only)
-            {
+            if journal.replacement.choose(
+                &current,
+                &mut targets,
+                all,
+                backend,
+                host_only,
+                &journal.applied,
+            ) {
                 playback_failed = true;
                 failed.get_or_insert_with(|| {
                     anyhow::anyhow!("audio default still waiting for its device to return")
                 });
             }
-            fallback = std::array::from_fn(|i| targets[i] != original[i]);
+            fallback = std::array::from_fn(|i| targets[i] != original[i] && targets[i].is_some());
+            for (i, target) in targets.iter_mut().enumerate() {
+                let Some(id) = current[i].as_deref() else {
+                    continue;
+                };
+                // A controller appearing during a later retry is the player's choice.
+                if !switchable(id) && !passing_controller(id) {
+                    // Setup can still promote Steam after an early unchanged read.
+                    let unchanged = settling
+                        && saved[i]
+                            .as_deref()
+                            .is_some_and(|old| id.eq_ignore_ascii_case(old));
+                    done[i] = !unchanged && present(all, id);
+                    *target = None;
+                } else if target
+                    .as_deref()
+                    .is_some_and(|old| id.eq_ignore_ascii_case(old))
+                {
+                    done[i] = present(all, id);
+                }
+            }
         }
         let mut attempted = Vec::new();
         for (index, target) in
@@ -748,6 +802,28 @@ pub(super) fn restore_with_logging_lock_report(
                     )
                 });
                 continue;
+            }
+            // Looking up hardware can take time. If Windows has moved on
+            // since that snapshot, leave the newer selection alone.
+            if flow == eRender && fallback[index] {
+                match backend.defaults_for(flow) {
+                    Ok(live) if live[index] != current[index] => {
+                        done[index] = live[index].is_some();
+                        if !done[index] {
+                            playback_failed = true;
+                            failed.get_or_insert_with(|| {
+                                anyhow::anyhow!("audio default disappeared during recovery")
+                            });
+                        }
+                        continue;
+                    }
+                    Err(error) => {
+                        playback_failed = true;
+                        failed.get_or_insert(error);
+                        continue;
+                    }
+                    Ok(_) => {}
+                }
             }
             called_set_default = true;
             match backend.set_default(&target, ROLES[index]) {
@@ -817,6 +893,9 @@ pub(super) fn restore_with_logging_lock_report(
                             });
                         } else {
                             restored += 1;
+                            if flow == eRender {
+                                done[index] = true;
+                            }
                             if flow == eRender && fallback[index] {
                                 if !journal.replacement.migration {
                                     tracing::info!(role, device = %device_name(all, actual),
@@ -861,27 +940,24 @@ pub(super) fn restore_with_logging_lock_report(
             playback_after = Some(current);
         }
     }
-    let mut journal_dirty = missing != journal.replacement.missing_since;
+    let mut journal_dirty =
+        missing != journal.replacement.missing_since || previous_deadline != journal.install_until;
+    for (i, finished) in done.into_iter().enumerate() {
+        if finished && !journal.replacement.finished[i] {
+            journal.before[i] = None;
+            journal.replaced[i] = None;
+            journal.replacement.missing_since[i] = None;
+            journal.replacement.finished[i] = true;
+            journal_dirty = true;
+        }
+    }
     if journal.replacement.migration && restored > 0 {
         tracing::info!(
             "restored the PC speakers left on Steam Streaming Speakers by an older version"
         );
     }
-    if journal.install_until.is_some() {
-        let now = SystemTime::now();
-        if matches!(&*super::STEAM_INSTALL.lock().unwrap(),
-            Some(super::steam_driver::SteamInstall::Installing { directory: running, .. }) if running == directory)
-        {
-            journal.install_until = Some(now + super::steam_driver::STEAM_ENDPOINT_WAIT);
-            journal_dirty = true;
-        }
-        if journal.install_until.is_some_and(|end| now < end) {
-            failed.get_or_insert_with(|| {
-                anyhow::anyhow!("waiting for speaker installation to settle")
-            });
-        }
-        // Keep even an expired install record while a role is missing:
-        // no stream ran, so there may be no applied endpoint to carry it.
+    if settling {
+        failed.get_or_insert_with(|| anyhow::anyhow!("waiting for speaker installation to settle"));
     }
     if let Some(format) = &journal.format
         && restore_format_entry(

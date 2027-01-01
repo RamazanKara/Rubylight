@@ -50,7 +50,7 @@ fn install(
     let (_, installed) = steam_speakers_with(
         directory,
         Some(driver),
-        before,
+        |_| Ok(before.clone()),
         Vec::new(),
         |_| {
             installs += 1;
@@ -75,7 +75,7 @@ fn no_install(
     let (_, installed) = steam_speakers_with(
         directory,
         driver,
-        before,
+        |_| Ok(before.clone()),
         available,
         |_| panic!("{why}"),
         || unreachable!("nor wait for an endpoint"),
@@ -415,7 +415,7 @@ fn refresh_error_after_install_restores_or_preserves_unrestored_defaults() -> Re
     let err = steam_speakers_with(
         directory.path(),
         Some(&driver),
-        &users,
+        |_| Ok(users.clone()),
         Vec::new(),
         |_| true,
         || bail!("endpoint enumeration failed"),
@@ -467,12 +467,16 @@ fn concurrent_unrestored_retry_does_not_clobber_active_installing_state() -> Res
         .is_err()
     );
     assert!(has_pending_playback(dir.path()));
+    assert_eq!(
+        pending(dir.path()).unwrap().before,
+        roles(["{physical}", "", ""])
+    );
     assert_eq!(*STEAM_INSTALL.lock().unwrap(), Some(concurrent));
     Ok(())
 }
 
 #[test]
-fn restore_if_idle_skips_when_stream_is_active_and_runs_when_idle() {
+fn recovery_skips_when_stream_is_active_and_runs_when_idle() {
     let idle: Mutex<Option<Active>> = Mutex::new(None);
     let setup = Mutex::new(());
     let dir = Path::new("unused");
@@ -1039,7 +1043,7 @@ fn speakers_install_is_journaled_before_the_driver_and_survives_late_promotion()
     steam_speakers_with(
         dir.path(),
         Some(&driver(1)),
-        &users,
+        |_| Ok(users.clone()),
         vec![],
         |_| {
             assert_eq!(
@@ -1083,5 +1087,37 @@ fn speakers_install_is_journaled_before_the_driver_and_survives_late_promotion()
     restore_with(dir.path(), &all, false, &backend)?;
     assert!(!has_pending_playback(dir.path()));
     assert_eq!(backend.defaults_for(eRender)?, users);
+    Ok(())
+}
+
+#[test]
+fn failed_install_samples_under_setup_and_stops_waiting_before_replay() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let _fixture = install_fixture();
+    let before = roles(["new"; 3]);
+    steam_speakers_with(
+        dir.path(),
+        Some(&driver(1)),
+        |_| {
+            assert!(PLAYBACK_SETUP.try_lock().is_err());
+            assert!(ACTIVE.try_lock().is_err());
+            Ok(before.clone())
+        },
+        vec![],
+        |_| {
+            assert_eq!(pending(dir.path()).unwrap().before, before);
+            assert!(PLAYBACK_SETUP.try_lock().is_ok());
+            assert!(ACTIVE.try_lock().is_ok());
+            false
+        },
+        || unreachable!(),
+        Duration::ZERO,
+        || {
+            assert!(STEAM_INSTALL.lock().unwrap().is_none());
+            assert!(
+                pending(dir.path()).unwrap().install_until.unwrap() <= std::time::SystemTime::now()
+            );
+        },
+    )?;
     Ok(())
 }

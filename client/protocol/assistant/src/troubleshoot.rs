@@ -426,7 +426,7 @@ impl ServerHandler for TroubleshootServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new(
                 "rubylight-troubleshoot",
-                env!("CARGO_PKG_VERSION"),
+                crate::cli::version(),
             ))
             .with_instructions(INSTRUCTIONS)
     }

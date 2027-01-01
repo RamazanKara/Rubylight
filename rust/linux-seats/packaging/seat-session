@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Rubylight seat session wrapper: strips pad-broker token before spawning desktop/games (D5),
+# starts private session bus + PipeWire + headless KWin (Gamescope fallback), then butterpollo.
+set -euo pipefail
+
+PAD_TOKEN="${RUBYLIGHT_SEAT_PAD_TOKEN:-}"
+unset RUBYLIGHT_SEAT_PAD_TOKEN
+
+export XDG_RUNTIME_DIR="${RUNTIME_DIRECTORY:?missing RUNTIME_DIRECTORY}"
+chmod 700 "$XDG_RUNTIME_DIR"
+
+# Private session D-Bus inside this unit's namespace (never shares user@.service bus, D2).
+if command -v dbus-daemon >/dev/null 2>&1; then
+    BUS_OUT=$(dbus-daemon --session --fork --print-address=1 --print-pid=1 \
+        --address="unix:path=$XDG_RUNTIME_DIR/bus")
+    export DBUS_SESSION_BUS_ADDRESS="$(printf '%s\n' "$BUS_OUT" | head -n1)"
+    BUS_PID="$(printf '%s\n' "$BUS_OUT" | tail -n1)"
+else
+    BUS_PID=""
+fi
+
+cleanup() {
+    trap - TERM INT
+    kill $(jobs -p) 2>/dev/null || true
+    [[ -n "$BUS_PID" ]] && kill "$BUS_PID" 2>/dev/null || true
+    wait 2>/dev/null || true
+}
+trap cleanup TERM INT
+
+# In container integration tests without a compositor/host binary, hold the session alive so
+# systemd slice limits, mount isolation, and BPF rules can be exercised directly.
+if [[ -n "${RUBYLIGHT_SEAT_TEST_EXEC:-}" ]]; then
+    exec "$RUBYLIGHT_SEAT_TEST_EXEC"
+fi
+
+# Production path (Slices 3-5): start private pipewire/wireplumber, headless kwin_wayland --virtual
+# (with automatic gamescope fallback), then exec butterpollo with PAD_TOKEN restored ONLY for it.
+exec env RUBYLIGHT_SEAT_PAD_TOKEN="$PAD_TOKEN" /usr/lib/rubylight/butterpollo \
+    --config-dir "${RUBYLIGHT_CONFIG_DIR:?}" \
+    --port "${RUBYLIGHT_SEAT_BASE_PORT:?}" \
+    --no-tray

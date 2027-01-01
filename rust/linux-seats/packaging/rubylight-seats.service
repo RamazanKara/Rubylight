@@ -1,0 +1,26 @@
+[Unit]
+Description=Rubylight Linux multi-seat supervisor
+After=local-fs.target systemd-logind.service
+
+[Service]
+Type=notify
+ExecStart=/usr/libexec/rubylight/rubylight-seats serve
+ExecStopPost=-/usr/libexec/rubylight/rubylight-seats cleanup
+Restart=on-failure
+RestartSec=2
+FileDescriptorStoreMax=256
+# Minimal capabilities: NO CAP_SYS_ADMIN, NO CAP_BPF, NO CAP_NET_ADMIN, NO CAP_AUDIT_WRITE.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_FSETID CAP_KILL CAP_SETUID CAP_SETGID
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

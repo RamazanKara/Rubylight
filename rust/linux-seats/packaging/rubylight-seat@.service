@@ -1,0 +1,24 @@
+# Managed seat unit: NO PAMName=login (prevents unconfined user@.service escape, D2).
+# Resource limits and cgroup v2 BPF network rules are attached to user-<uid>.slice in
+# fail-closed ExecStartPre=+ drop-ins before any seat process runs (D2, D3).
+[Unit]
+Description=Rubylight multi-seat %i
+After=local-fs.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=%i
+PrivateTmp=yes
+PrivateIPC=yes
+TemporaryFileSystem=/dev/shm:mode=1777,size=512M
+ProtectHome=tmpfs
+TemporaryFileSystem=/run/media:mode=0755
+RuntimeDirectory=rubylight-seat-%i
+RuntimeDirectoryMode=0700
+Environment=XDG_SESSION_TYPE=wayland
+ExecStart=/usr/libexec/rubylight/seat-session
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20

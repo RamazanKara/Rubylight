@@ -1,0 +1,20 @@
+// Managed by rubylight-seats: deny system-level Polkit actions to managed seats (D4).
+polkit.addRule(function(action, subject) {
+    if (!/^rl-seat-[1-8]$/.test(subject.user)) {
+        return undefined;
+    }
+    var blocked = [
+        "org.freedesktop.login1.",
+        "org.freedesktop.NetworkManager.",
+        "org.freedesktop.UDisks2.",
+        "org.freedesktop.UPower.",
+        "org.bluez.",
+        "org.freedesktop.systemd1."
+    ];
+    for (var i = 0; i < blocked.length; i++) {
+        if (action.id.indexOf(blocked[i]) === 0) {
+            return polkit.Result.NO;
+        }
+    }
+    return undefined;
+});

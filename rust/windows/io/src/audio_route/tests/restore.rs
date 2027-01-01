@@ -1277,3 +1277,31 @@ fn speakers_startup_repairs_only_once_and_only_steam_roles() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn speakers_repair_survives_an_empty_inventory_and_an_intervening_stream() -> Result<()> {
+    for bytes in [
+        serde_json::to_vec(&playback_journal(roles_of("steam"), "steam", None))?,
+        b"{truncated".to_vec(),
+    ] {
+        let (all, backend) = windows_speakers();
+        let dir = tempfile::tempdir()?;
+        std::fs::write(path(dir.path()), bytes)?;
+        assert!(restore_with(dir.path(), &[], false, &backend).is_err());
+        let prior = pending(dir.path()).context("waiting for endpoint enumeration")?;
+        let before = snapshot_defaults(roles_of("steam"), Some(&prior), &all, None);
+        assert!(before.iter().all(Option::is_none));
+        let mut stream = playback_journal(before, "steam", None);
+        stream.replacement =
+            journal::replacement::Replacement::for_stream(Some(&prior), vec![], &all);
+        save(dir.path(), &stream)?;
+        assert!(restore_with(dir.path(), &all, false, &backend).is_err());
+        after_grace(dir.path())?;
+        restore_with(dir.path(), &all, false, &backend)?;
+        assert_eq!(
+            backend.defaults_for(eRender)?,
+            ["pc", "pc", "new"].map(|s| Some(s.into()))
+        );
+    }
+    Ok(())
+}

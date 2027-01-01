@@ -427,7 +427,7 @@ impl Route {
         let policy = Policy::new()?;
         let (
             before,
-            speakers,
+            replacement,
             selected,
             default,
             managed_virtual,
@@ -457,6 +457,11 @@ impl Route {
                 })
                 .unwrap_or_default();
             let speakers = journal::replacement::remember(&before, &all, prior);
+            let replacement = journal::replacement::Replacement::for_stream(
+                pending_before.as_ref(),
+                speakers,
+                &all,
+            );
             let mut reenabled_endpoint = pending_before
                 .as_ref()
                 .and_then(|j| j.reenabled_endpoint.clone());
@@ -544,7 +549,7 @@ impl Route {
                 };
             (
                 before,
-                speakers,
+                replacement,
                 selected.clone(),
                 default.clone(),
                 managed_virtual,
@@ -563,10 +568,7 @@ impl Route {
         let mut journal = Journal {
             before,
             install_until: pending_before.as_ref().and_then(|j| j.install_until),
-            replacement: journal::replacement::Replacement {
-                speakers,
-                ..Default::default()
-            },
+            replacement,
             unchecked_startup: false,
             replaced: pending_before
                 .as_ref()

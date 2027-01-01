@@ -113,6 +113,15 @@ impl Journal {
             || self.reenabled_endpoint.is_some()
     }
 
+    /// An old journal may contain nothing but the endpoint we took.
+    /// Keep it pending until Windows can tell whether it belongs to us.
+    fn only_host_defaults(&self, all: &[Endpoint]) -> bool {
+        self.before.iter().any(Option::is_some)
+            && self.before.iter().flatten().all(|id| {
+                host_owned(all, id) || (all.is_empty() && id.eq_ignore_ascii_case(&self.applied))
+            })
+    }
+
     /// Saves the devices the user picked while the stream played on `sink`, to put back instead
     /// of the earlier ones. A device Windows made default on its own is not one of them: Steam
     /// Streaming Microphone when its driver arrives, or the speaker of a controller, unless that
@@ -697,8 +706,7 @@ pub(super) fn restore_with_logging_lock_report(
                     *target = Some(earlier.clone());
                 }
             }
-            let host_only =
-                saved.iter().any(Option::is_some) && targets.iter().all(Option::is_none);
+            let host_only = journal.only_host_defaults(all);
             let original = targets.clone();
             if journal
                 .replacement

@@ -1,7 +1,7 @@
 //! A last resort for speakers Windows no longer knows. Only active hardware
 //! outputs qualify, and only while our speakers are still the default.
 
-use super::{Endpoint, RestoreBackend, controller_speaker, host_owned, present};
+use super::{Endpoint, Journal, RestoreBackend, controller_speaker, host_owned, present};
 use crate::audio_route::{controller, policy};
 use anyhow::Result;
 use butterpollo_media_policy::audio_defaults::Defaults;
@@ -164,6 +164,22 @@ pub(in crate::audio_route) struct Replacement {
 }
 
 impl Replacement {
+    /// A launch can interrupt the wait for hardware. Its snapshot filters
+    /// Steam IDs out, so keep the reason why a missing target needs repair.
+    pub(in crate::audio_route) fn for_stream(
+        pending: Option<&Journal>,
+        speakers: Vec<Speaker>,
+        all: &[Endpoint],
+    ) -> Self {
+        let repair = pending.is_some_and(|j| j.replacement.repair || j.only_host_defaults(all));
+        Self {
+            speakers,
+            repair,
+            migration: pending.is_some_and(|j| j.replacement.migration),
+            ..Default::default()
+        }
+    }
+
     /// Returns whether any role has to wait for an output. A failed
     /// enumeration is never evidence that a specific device is gone.
     pub(super) fn choose(
@@ -174,6 +190,9 @@ impl Replacement {
         backend: &dyn RestoreBackend,
         host_only: bool,
     ) -> bool {
+        if (self.repair || host_only) && (all.is_empty() || current.iter().all(Option::is_none)) {
+            return true;
+        }
         let mut outputs = None;
         let mut waiting = false;
         for (i, target) in targets.iter_mut().enumerate() {

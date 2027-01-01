@@ -155,7 +155,8 @@ impl Sockets {
         };
         rubylight_native::rebind(endpoint, rest.try_clone()?, Arc::new(hook))?;
         // A confirm can beat Quinn's first packet on a fast LAN. Retry
-        // promptly once, backing off to the initial handshake's interval.
+        // promptly, then keep the two sockets below the 32 replies per
+        // second limit while noticing a returning line within 100 ms.
         let mut retry = tokio::time::Instant::now();
         let mut delay = Duration::from_millis(25);
         let mut buf = [0; FIRST_DATAGRAM];
@@ -163,7 +164,7 @@ impl Sockets {
             tokio::select! {
                 _=tokio::time::sleep_until(retry)=> {
                     retry=tokio::time::Instant::now()+delay;
-                    delay=(delay*2).min(Duration::from_millis(150));
+                    delay=(delay*2).min(Duration::from_millis(100));
                     let pair = self.seal.lock().unwrap();
                     control.send(&rest,&pair.0)?;
                     if let (Some(check),Some((_,socket)))=(&video,&pictures) {

@@ -337,13 +337,69 @@ async fn native_stream_roam_after_outage() {
     }
 }
 
+impl Running {
+    fn upload(&self, size: u64) -> tokio::task::JoinHandle<()> {
+        let client = self.client.clone();
+        tokio::task::spawn_blocking(move || {
+            let reply = client
+                .upload_file(
+                    "a",
+                    &mut std::io::repeat(37),
+                    size,
+                    &mut |_, _| {},
+                    &TransferCancel::new(),
+                )
+                .unwrap();
+            assert_eq!(reply.size, size);
+        })
+    }
+}
+
+/// Same sized file as the unshaped GameStream comparison. The input driver
+/// announces focus before any key is pressed and needs host polls throughout.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn native_stream_roam_while_uploading() {
+    const SIZE: u64 = 16_000_000;
+    let fixture = Fixture::new();
+    let run = start(&fixture, SIZE, Output::default()).await;
+    let old = run.started.playback.play.answer().attachment;
+    let media = run.host.service.pipeline.clone().unwrap();
+    let mut poll = media.recorded_input(&fixture.host);
+    let (driver, send) = run.keyboard();
+    let worker = run.upload(SIZE);
+    send.send(true).unwrap();
+    driver.waker().unpark();
+    until("upload in progress", WAIT, || {
+        poll();
+        run.edges() == [true] && run.uploaded.load(Ordering::Acquire) > 0
+    })
+    .await;
+    assert!(run.uploaded.load(Ordering::Acquire) < SIZE as usize);
+    run.retain_last_callback();
+    run.signal(2);
+    run.moving(false).await;
+    send.send(false).unwrap();
+    driver.waker().unpark();
+    until("upload and key up", Duration::from_secs(30), || {
+        poll();
+        worker.is_finished() && run.edges().len() >= 2
+    })
+    .await;
+    worker.await.unwrap();
+    assert_eq!(run.edges(), [true, false]);
+    assert_eq!(run.uploaded.load(Ordering::Acquire), SIZE as usize);
+    assert_eq!(old, run.started.playback.play.answer().attachment);
+    run.gaps("file+held");
+    drop(driver);
+    run.stop().await;
+}
+
 /// Start with MTU 1500 on loopback. Shape traffic to and from .2 in a
 /// private namespace (20 Mbit/s each way, 30 ms each way, MTU 1280).
 /// Count bytes at the PC, independent of flow-control credit and buffering.
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 #[ignore = "isolated shaped loopback, run alone"]
 async fn native_stream_roam_with_upload() {
-    use std::io::Read;
     assert_eq!(std::env::var("RUBYLIGHT_LINE_MBPS").as_deref(), Ok("20"));
     const SIZE: u64 = 500_000_000;
     for upload in [false, true] {
@@ -354,25 +410,24 @@ async fn native_stream_roam_with_upload() {
         let media = run.host.service.pipeline.clone().unwrap();
         let mut poll = media.recorded_input(&fixture.host);
         let (driver, send) = run.keyboard();
-        let worker = upload.then(|| {
-            let client = run.client.clone();
-            tokio::task::spawn_blocking(move || {
-                let reply = client
-                    .upload_file(
-                        "a",
-                        &mut std::io::repeat(37).take(SIZE),
-                        SIZE,
-                        &mut |_, _| {},
-                        &TransferCancel::new(),
-                    )
-                    .unwrap();
-                assert_eq!(reply.size, SIZE);
-            })
-        });
+        let worker = upload.then(|| run.upload(SIZE));
         // Leave at least 8 seconds of data for the slow leg. Finish the
         // actual upload, including its response, before tearing down Play.
         if upload {
+            let mut at = Instant::now();
             until("fast upload", Duration::from_secs(120), || {
+                if at.elapsed() >= Duration::from_secs(5) {
+                    eprintln!("fast leg bytes={}", read());
+                    at = Instant::now();
+                }
+                // In the fixture this is the control worker, including
+                // acknowledgement of the input driver's initial focus.
+                poll();
+                assert!(
+                    !worker.as_ref().unwrap().is_finished(),
+                    "upload stopped before the change at {} bytes",
+                    read()
+                );
                 read() >= 470_000_000
             })
             .await;
@@ -425,6 +480,11 @@ async fn native_stream_roam_with_upload() {
             if !recovered {
                 run.signal(1);
             }
+            until("complete response", Duration::from_secs(90), || {
+                poll();
+                worker.is_finished()
+            })
+            .await;
             worker.await.unwrap();
             assert_eq!(read(), SIZE as usize);
             assert!(recovered, "did not reach 70% in three seconds");

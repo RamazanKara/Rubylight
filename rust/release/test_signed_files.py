@@ -288,6 +288,13 @@ class BeforeSigning(Case):
         files['expired'] = True
         self.assertEqual(self.github.call(*again)[0], 0)
 
+    def test_other_runs_are_read_through_the_paginated_guard(self):
+        with (patch.object(sf, 'api', side_effect=AssertionError('single page')),
+              patch.object(signing_logins, 'active', return_value=[]) as active):
+            sf.others()
+        self.assertEqual([call.args for call in active.call_args_list],
+                         [(repo or signing_logins.SIGNING_CHECK[0], workflow) for repo, workflow in sf.LOGINS])
+
     def test_no_login_beside_a_run_that_may_log_in_too(self):
         ended = {'id': 1, 'status': 'completed'}
         self.assertEqual(len(sf.LOGINS), 3)

@@ -581,7 +581,7 @@ fn resume_seat(
     game: Option<&remote::Game>,
     requested: u32,
     control: Option<Control>,
-) -> Result<Option<(u32, rubylight_native_api::session::GameTarget)>> {
+) -> Result<Option<(u32, u32)>> {
     let seat = held_coop_for(h, client, game);
     let previous = h.nucleus.last_coop(&client.uuid);
     // Resume and Running Game tiles carry a control id, not an app id.
@@ -593,8 +593,8 @@ fn resume_seat(
         {
             bail!(NOTHING_TO_RESUME);
         }
-    } else if let Some((_, target)) = &seat {
-        ensure!(target.app_id == requested, NOTHING_TO_RESUME);
+    } else if let Some((_, app_id)) = seat {
+        ensure!(app_id == requested, NOTHING_TO_RESUME);
     } else if previous == Some(requested)
         || (!names_game(h, requested, game)
             && h.apps
@@ -615,7 +615,7 @@ pub fn held_coop_for(
     h: &Shared,
     client: &Client,
     game: Option<&remote::Game>,
-) -> Option<(u32, rubylight_native_api::session::GameTarget)> {
+) -> Option<(u32, u32)> {
     let seat = h.nucleus.held_coop(client)?;
     if remote_owner(h, &client.uuid) != remote::Owner::None
         || crate::invites::invited(client).is_some()
@@ -785,10 +785,6 @@ pub fn launch_back_half(
     let role = launch.role;
     let app_id = launch.app_id;
     let id = launch.id.clone();
-    let opening = turn.as_mut().and_then(|turn| turn._started.opening.take());
-    if let Some(start) = &opening {
-        start.identify(&id);
-    }
     card_answers(h, role)?;
     // Refuse an incompatible pair before pausing or replacing the current game.
     if let Some(game) = app.as_ref()
@@ -852,23 +848,17 @@ pub fn launch_back_half(
             &mut launch.client,
             permission,
         )?;
-        let launch =
-            provider
-                .start(h, launch, game, size, &mut || drop(turn.take()))
-                .map_err(|error| match error
+        return provider
+            .start(h, launch, game, size, &mut || drop(turn.take()))
+            .inspect(|launch| h.nucleus.playing_elsewhere(&launch.client.uuid))
+            .map_err(|error| {
+                match error
                     .downcast_ref::<butterpollo_session::workstation::game::refusal::Refusal>()
                 {
                     Some(refusal) => LaunchRefusal::Unavailable(refusal.text()).into(),
                     None => error,
-                })?;
-        if let Some(start) = opening
-            && !start.publish(crate::quit::starts::Kind::Isolated, &id)
-        {
-            provider.quit_at(&launch.client.uuid, &id);
-            drop(h.sessions.lock().unwrap().pending.remove(&id));
-            bail!(crate::process::LAUNCH_STOPPED);
-        }
-        return Ok(launch);
+                }
+            });
     }
     // A stream of Nucleus Co-op's (a co-op or a background launch) streams a
     // game window of its own: it neither ends the other transport's streams
@@ -986,12 +976,7 @@ pub fn launch_back_half(
             launch.nucleus = Some(seat);
             // Every copy holds the slot: a failure here, the launch's expiry
             // or replacement, or the end of its stream gives it back.
-            launch.held = Some(std::sync::Arc::new(crate::nucleus::Held::new(
-                h,
-                seat,
-                &id,
-                opening.as_ref(),
-            )));
+            launch.held = Some(std::sync::Arc::new(crate::nucleus::Held::new(h, seat, &id)));
         }
         None => replace_launch_app(h, &launch, resume)?,
     }
@@ -1260,18 +1245,6 @@ pub fn launch_back_half(
         drop(canceled);
         return Err(LaunchRefusal::Conflict(crate::quick_suspend::switch::REFUSED).into());
     }
-    if let Some(start) = opening
-        && !start.complete(
-            h,
-            &launch,
-            prepared_app.as_ref().map(|app| app.generation.as_str()),
-        )
-    {
-        let canceled = h.sessions.lock().unwrap().pending.remove(&id);
-        drop(prepared_app);
-        drop(canceled);
-        bail!(crate::process::LAUNCH_STOPPED);
-    }
     if launch.nucleus.is_none() && !launch.is_guest_room() {
         retain_launch_app(h, &launch, prepared_app);
     }
@@ -1303,6 +1276,12 @@ pub fn launch_back_half(
     }
     // Without a turn the device's next launch, or an End, may have come since: the profile is theirs.
     let wanted = !stopped() && h.sessions.lock().unwrap().pending.contains_key(&id);
+    if wanted
+        && role == Role::Stream
+        && (launch.nucleus.is_none() || launch.background == Some(true))
+    {
+        h.nucleus.playing_elsewhere(&launch.client.uuid);
+    }
     if wanted && role == Role::Stream && launch.guest().is_none() {
         // Off the launch path: the profile's settings are written on a thread of their own.
         crate::radeon_profile::launched(

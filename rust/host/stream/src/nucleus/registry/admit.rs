@@ -136,22 +136,6 @@ impl Registry {
             })
     }
 
-    /// Tie the receipt to this seat while admission still owns the
-    /// registry lock. A simultaneous kick cannot recreate the old start.
-    fn track_seat(&self, instance: &dyn Instance, holder: &super::PlayerLaunch, slot: usize) {
-        use crate::quit::starts::Kind as StartKind;
-        let kind = if holder.background {
-            StartKind::Background(holder.session)
-        } else {
-            StartKind::Coop(holder.session)
-        };
-        if let Some(end) =
-            instance.session(|s| Some(s.slots.get(slot)?.seat.as_ref()?.ended_at.clone()))
-        {
-            self.starts.seated(&holder.client, &holder.id, kind, end);
-        }
-    }
-
     fn admit_game(&self, request: Admission) -> Result<Seat, Refusal> {
         let (session, slot) = self.admit_session(request.config, Source::Device(&request))?;
         Ok(Seat {
@@ -258,10 +242,10 @@ impl Registry {
                 let holder = entry.holders.get_mut(slot).ok_or_else(|| {
                     Refusal::unavailable(format!("the session has no slot {slot}"))
                 })?;
-                let launch = super::PlayerLaunch::new(id, request);
-                self.track_seat(entry.instance.as_ref(), &launch, slot);
-                *holder = Some(launch);
-
+                *holder = Some(super::PlayerLaunch::new(id, request));
+                if kind == Kind::Coop {
+                    entry.last_coop.insert(client.uuid.clone());
+                }
                 tracing::info!(session = id, ?kind, slot, client = %client.name, title = %app.name, "Co-op helper: a player joined");
                 Ok((id, Some(slot)))
             }
@@ -447,17 +431,18 @@ impl Registry {
                     .map_err(|error| refused(format!("{error:#}")))?
                     .into();
                 let mut holders = vec![None; players];
-                let mut state = self.lock();
-                if let Some(holder) = &first {
-                    self.track_seat(instance.as_ref(), holder, 0);
-                }
                 holders[0] = first;
-                state.sessions.insert(
+                self.lock().sessions.insert(
                     id,
                     Entry {
                         instance,
                         app_id: target.app_id(),
                         holders,
+                        last_coop: device
+                            .filter(|_| kind == Kind::Coop)
+                            .map(|r| r.client.uuid.clone())
+                            .into_iter()
+                            .collect(),
                         feedback: (0..players).map(|_| Vec::new()).collect(),
                         ended: None,
                         audio: instances,

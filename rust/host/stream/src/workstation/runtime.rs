@@ -550,7 +550,6 @@ trait Plane: Send + Sync {
     ) -> Reply;
     fn management(&self, h: &Shared, op: Management) -> Reply;
     fn browser(&self, h: &Shared, cmd: BrowserCommand) -> Reply;
-    fn cancel_visit(&self, h: &Shared, device: &str, visit: u64) -> bool;
     fn accept(&self, h: &Shared, client: Client, path: AccessPath, stream: listener::Stream);
     fn tick(&self, h: &Shared);
     /// Signs out the End that is under way.
@@ -1058,9 +1057,6 @@ impl WorkstationRuntime {
         self.auth_epoch.fetch_add(1, Ordering::AcqRel);
         self.changed.send_modify(|v| *v = v.wrapping_add(1))
     }
-    pub(crate) fn cancel_visit(&self, h: &Shared, device: &str, visit: u64) -> bool {
-        self.engine.cancel_visit(h, device, visit)
-    }
     pub(super) fn accept(
         &self,
         h: &Shared,
@@ -1092,7 +1088,6 @@ impl WorkstationRuntime {
 }
 
 struct Visit {
-    _lifetime: Arc<AtomicBool>,
     member: Attachment,
     client: Client,
     key: String,
@@ -1674,7 +1669,6 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                             (attempt, key)
                         };
                         let attempt = attempt.map_err(error)?;
-                        let opening = h.starts.work(&c.uuid);
                         drop(transition);
                         drop(admission);
                         let wait = || {
@@ -1693,9 +1687,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                         let answer = if let Some(mut pending) = prompt {
                             loop {
                                 let mut locked = self.live.lock().map_err(|_| Unavailable)?;
-                                if opening.cancelled()
-                                    || cancel.load(Ordering::Acquire)
-                                    || h.stop.load(Ordering::Acquire)
+                                if cancel.load(Ordering::Acquire) || h.stop.load(Ordering::Acquire)
                                 {
                                     let _ = locked.cancel_start(attempt);
                                     return Err(Denied);
@@ -1723,8 +1715,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                             ));
                         }
                         let current = || {
-                            !opening.cancelled()
-                                && !cancel.load(Ordering::Acquire)
+                            !cancel.load(Ordering::Acquire)
                                 && !h.stop.load(Ordering::Acquire)
                                 && !h.work_interrupted()
                         };
@@ -1840,18 +1831,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                         }
                         let result = ticket(h, &live, &member, id, &scope);
                         book.locked_out.1.remove(&member.device);
-                        let lifetime = Arc::default();
-                        if !opening.stream(
-                            crate::quit::starts::Kind::Work(visit),
-                            &visit.to_string(),
-                            &lifetime,
-                        ) {
-                            let _ = live.disconnect(&member.device);
-                            book.prune(h, &mut live);
-                            return Err(Denied);
-                        }
                         book.visits.push(Visit {
-                            _lifetime: lifetime,
                             member,
                             client: c.clone(),
                             key,
@@ -2191,33 +2171,6 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
             book.update(h);
         }
         book.prune(h, &mut live);
-    }
-    fn cancel_visit(&self, h: &Shared, device: &str, visit: u64) -> bool {
-        let Ok(mut live) = self.live.try_lock() else {
-            return false;
-        };
-        let Ok(mut book) = self.book.try_lock() else {
-            return false;
-        };
-        if let Some(v) = book
-            .visits
-            .iter()
-            .find(|v| v.visit == visit && v.client.uuid == device && !v.fenced)
-        {
-            // A newer attachment can have the same device key.
-            if !live
-                .workstation()
-                .is_some_and(|ws| ws.validate_attachment(&v.member).is_ok())
-            {
-                return true;
-            }
-            // Leave Work running. Cancel disconnects just this attachment.
-            if live.disconnect(&v.member.device).is_err() {
-                return false;
-            }
-            book.prune(h, &mut live);
-        }
-        true
     }
     fn accept(&self, h: &Shared, c: Client, path: AccessPath, stream: listener::Stream) {
         self.connect(h, c, path, stream)

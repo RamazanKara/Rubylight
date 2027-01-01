@@ -77,8 +77,6 @@ pub struct Seat {
     pub name: String,
     /// Since when the device's stream is gone; None while it streams.
     pub away_since: Option<Instant>,
-    /// The seat can expire while the other players keep playing.
-    pub ended_at: std::sync::Arc<std::sync::OnceLock<Instant>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -166,6 +164,7 @@ pub struct Session {
     kicked: BTreeSet<String>,
     ready_since: Option<Instant>,
     empty_since: Option<Instant>,
+    ended_at: Option<Instant>,
 }
 
 impl Session {
@@ -207,7 +206,6 @@ impl Session {
             device: device.into(),
             name: name.into(),
             away_since: None,
-            ended_at: Default::default(),
         });
         Ok(Self {
             id,
@@ -220,6 +218,7 @@ impl Session {
             kicked: BTreeSet::new(),
             ready_since: None,
             empty_since: None,
+            ended_at: None,
         })
     }
 
@@ -286,7 +285,6 @@ impl Session {
             device: device.into(),
             name: name.into(),
             away_since: None,
-            ended_at: Default::default(),
         });
         self.empty_since = None;
         Ok(Joined::Seated(slot))
@@ -346,14 +344,17 @@ impl Session {
         self.end_at(why, Instant::now())
     }
 
+    /// The first end, even when the registry observes it much later.
+    pub fn ended_at(&self) -> Option<Instant> {
+        self.ended_at
+    }
+
     fn end_at(&mut self, why: End, now: Instant) -> bool {
         if self.ended() {
             return false;
         }
         self.phase = Phase::Ended(why);
-        for seat in self.slots.iter().filter_map(|s| s.seat.as_ref()) {
-            let _ = seat.ended_at.set(now);
-        }
+        self.ended_at = Some(now);
         true
     }
 
@@ -395,7 +396,6 @@ impl Session {
                 .is_some_and(|since| now.duration_since(since) >= GRACE)
             {
                 let seat = slot.seat.take().unwrap();
-                let _ = seat.ended_at.set(now);
                 events.push(Event::Freed {
                     slot: index,
                     device: seat.device,

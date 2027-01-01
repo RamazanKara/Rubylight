@@ -63,20 +63,6 @@ pub(super) async fn cancel(
     // cancel. Bind the request before either the wait or authentication.
     let epoch = h.launch_epoch.load(Ordering::Acquire);
     let returns = h.quick_suspend.returns();
-    if let Some(ticket) = butterpollo_stream::quit::start_at_receipt(&h, &connection) {
-        return blocking(move || {
-            // Access may have changed while the request was queued.
-            let client = match authenticated(&h, &connection, 1 << 26) {
-                Ok(client) => client,
-                Err(e) => return xml(401, &[], Some(e.to_string())),
-            };
-            answer(
-                butterpollo_stream::quit::cancel_start(&h, &client.uuid, ticket),
-                None,
-            )
-        })
-        .await;
-    }
     let target = cancel_snapshot(&h, epoch, returns).await;
     blocking(move || cancel_app(h, connection, target)).await
 }

@@ -1,5 +1,5 @@
 //! `/serverinfo`: what the host says of itself to a paired and to an unpaired device, and the facts it caches for that.
-//! The stream crate chooses a device's held co-op game for Resume and Quit. This route only translates it.
+//! The stream crate chooses a device's held co-op game for Resume. This route only translates it.
 
 use super::*;
 
@@ -244,12 +244,14 @@ pub fn serverinfo_response(
             })
         })
         .map_or(0, |game| game.app.id);
-    let seat = client
-        .as_ref()
-        .filter(|_| current == 0)
-        .and_then(|client| butterpollo_stream::launch::held_coop_for(h, client, game.as_ref()))
-        .map(|(_, target)| target);
-    let current = seat.as_ref().map_or(current, |target| target.app_id);
+    let current = if current == 0 {
+        client
+            .as_ref()
+            .and_then(|client| butterpollo_stream::launch::held_coop_for(h, client, game.as_ref()))
+            .map_or(0, |(_, app_id)| app_id)
+    } else {
+        current
+    };
     let current_uuid = game
         .as_ref()
         .filter(|game| game.app.id == current && current != 0)
@@ -436,7 +438,6 @@ pub fn serverinfo_response(
                     current != 0 && current == game.app.id && same_device(&game.owner, &client.uuid)
                 })
                 .map(|game| game_target(h, game).to_string())
-                .or_else(|| seat.as_ref().map(ToString::to_string))
                 .unwrap_or_else(|| "none".into());
             fields.push(("GameQuitTarget", target));
         }
@@ -884,10 +885,7 @@ pub(crate) mod tests {
         f.host.nucleus.leave(seat, "grace-launch");
         let held = serverinfo_xml(&f.host, Some(&client)).await;
         assert!(held.contains(&format!("<currentgame>{}</currentgame>", coop.id())));
-        assert!(held.contains(&format!(
-            "<GameQuitTarget>{}.grace-launch.0</GameQuitTarget>",
-            coop.id()
-        )));
+        assert!(held.contains("<GameQuitTarget>none</GameQuitTarget>"));
         assert_eq!(other_before, serverinfo_xml(&f.host, Some(&other)).await);
         let open = async || {
             let info = serverinfo_xml(&f.host, None).await;

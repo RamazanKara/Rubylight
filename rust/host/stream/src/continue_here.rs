@@ -539,7 +539,6 @@ impl Host {
             displaced,
         });
         if let Some(app) = locked(&self.current_app).as_mut() {
-            self.starts.foreground(&app.owner, device, &app.generation);
             app.owner = device.to_owned();
         }
         let _ = self.device_guests.guest_live(self, 0);
@@ -626,8 +625,6 @@ impl Host {
             .as_mut()
             .filter(|app| app.generation == claim.generation && app.owner == claim.to)
         {
-            self.starts
-                .foreground(&app.owner, &claim.previous_owner, &app.generation);
             app.owner = claim.previous_owner.clone();
             app.display = claim.previous_display.clone();
             app.monitor = claim.previous_monitor.clone();
@@ -696,8 +693,6 @@ impl Host {
             .as_mut()
             .filter(|app| app.owner == late.previous_owner)
         {
-            self.starts
-                .foreground(&app.owner, &late.to, &app.generation);
             app.owner = late.to.clone();
             // As at the press, but for a device that streams it again since.
             app.streamed_by.retain(|device| {

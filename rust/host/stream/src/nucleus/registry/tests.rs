@@ -284,19 +284,17 @@ fn only_an_away_players_previous_stream_can_resume_until_its_deadline() {
     launch_only.perm = butterpollo_session::state::LAUNCH_APPS;
     let held = registry.held_coop(&launch_only).unwrap();
     assert_eq!(held.0, seat.session);
-    assert_eq!(held.1.generation, "a");
+    assert!(held.1 != 0);
     let mut revoked = client.clone();
     revoked.perm = 0;
     assert!(registry.held_coop(&revoked).is_none());
     let session = registry.instance(seat.session).unwrap();
-    let old = registry.player_launches().remove(0);
     session.session(|s| {
         s.slots[seat.slot].seat.as_mut().unwrap().away_since = Some(Instant::now() - coop::GRACE);
     });
     assert!(registry.held_coop(&client).is_none());
     assert!(registry.join(seat.session, &client).is_err());
     assert!(registry.player_launches().is_empty());
-    assert!(!registry.release_held_coop(&old));
     assert_eq!(session.session(|s| s.slot_of(&second.uuid)), Some(1));
 }
 
@@ -317,5 +315,4 @@ fn unpairing_forgets_the_devices_coop_game_immediately() {
     registry.leave(seat, "a");
     registry.release_device(&client.uuid);
     assert!(registry.last_coop(&client.uuid).is_none());
-    assert!(registry.starts.latest(&client.uuid).is_none());
 }

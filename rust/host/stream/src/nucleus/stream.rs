@@ -10,44 +10,19 @@ pub struct Held {
     host: Weak<Host>,
     seat: Seat,
     launch: String,
-    quit: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 impl Held {
-    pub(crate) fn new(
-        host: &Shared,
-        seat: Seat,
-        launch: &str,
-        opening: Option<&crate::quit::starts::Opening>,
-    ) -> Self {
+    pub fn new(host: &Shared, seat: Seat, launch: &str) -> Self {
         Self {
             host: Arc::downgrade(host),
             seat,
             launch: launch.into(),
-            quit: opening.map(|start| start.quit.clone()),
         }
     }
 }
 impl Drop for Held {
     fn drop(&mut self) {
         if let Some(h) = self.host.upgrade() {
-            // The helper may already have admitted us when Cancel signals
-            // the start. Do not retain an orphaned seat or private game.
-            if self
-                .quit
-                .as_ref()
-                .is_some_and(|quit| quit.load(std::sync::atomic::Ordering::Acquire))
-                && let Some(player) = h
-                    .nucleus
-                    .player_launches()
-                    .into_iter()
-                    .find(|p| p.session == self.seat.session && p.id == self.launch)
-            {
-                if player.background {
-                    h.nucleus.end(player.session);
-                } else {
-                    h.nucleus.release_coop(&player);
-                }
-            }
             h.nucleus.leave(self.seat, &self.launch);
         }
     }

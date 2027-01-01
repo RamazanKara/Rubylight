@@ -373,7 +373,6 @@ impl Host {
     pub fn end_app(&self, mut app: Option<crate::process::RunningApp>, why: AppStop<'_>) {
         let mut stopped = None;
         if let Some(app) = app.as_mut() {
-            self.starts.remove(&app.owner, &app.generation);
             if why == AppStop::Exited {
                 // Natural exit of a launcher/wrapper (e.g. MoonDeckStream.exe after --no-quit-after)
                 // must not kill externally launched games observed in `foreign` (issue #197).
@@ -916,7 +915,6 @@ impl Host {
             }
         });
         let webhooks = crate::webhooks::Webhooks::new(crate::webhooks::Policy::DEFAULT)?;
-        let nucleus = crate::nucleus::Registry::on_pc();
         let host = Arc::new_cyclic(|weak| Self {
             #[cfg(any(test, feature = "test-support"))]
             reconnect_fixture: std::sync::OnceLock::new(),
@@ -1002,7 +1000,7 @@ impl Host {
             current_app: Mutex::new(None),
             launch_transition: Mutex::new(()),
             launch_epoch: Default::default(),
-            starts: nucleus.starts.clone(),
+            launch_cancel: Mutex::new(None),
             power: Default::default(),
             bandwidth_probes: Default::default(),
             auto_rate: Default::default(),
@@ -1061,7 +1059,7 @@ impl Host {
             moves: crate::continue_here::Moves::default(),
             wake: Default::default(),
             webhooks,
-            nucleus,
+            nucleus: crate::nucleus::Registry::on_pc(),
             nvidia_component: Default::default(),
             #[cfg(windows)]
             gamepad_driver: Default::default(),

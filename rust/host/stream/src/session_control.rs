@@ -869,25 +869,19 @@ impl Host {
             .map(std::sync::Arc::new)
             .map_err(|error| tracing::warn!(%error, "this launch cannot be stopped early"))
             .ok();
-        let opening = Some(self.starts.begin(device, cancel.clone()));
+        *locked(&self.launch_cancel) = cancel.clone().map(|cancel| (device.to_owned(), cancel));
         // A launch that waited for the lock, or arrived, while the host was stopping: it is
         // named first, so the stop's own pass or this one stops it, and it starts no game.
         if self.stop.load(std::sync::atomic::Ordering::Acquire) {
             self.stop_launch_for_shutdown();
         }
-        LaunchStarted {
-            host: self,
-            cancel,
-            opening,
-        }
+        LaunchStarted { host: self, cancel }
     }
     /// What ends the running launch's preparation commands; none outside a launch.
     pub fn launch_cancellation(
         &self,
     ) -> Option<std::sync::Arc<butterpollo_win_io::process::CommandCancellation>> {
-        self.starts
-            .lock()
-            .preparing
+        locked(&self.launch_cancel)
             .as_ref()
             .map(|(_, cancel)| cancel.clone())
     }
@@ -937,7 +931,7 @@ impl Host {
                 return stopped || game;
             }
             if !stopped
-                && let Some((device, cancel)) = self.starts.lock().preparing.as_ref()
+                && let Some((device, cancel)) = locked(&self.launch_cancel).as_ref()
                 && target.is_none_or(|target| target.preparing(cancel))
                 && device_may(device.as_str())
             {
@@ -1168,14 +1162,12 @@ impl LaunchSession<'_> {
 }
 /// The running launch named by `Host::launch_started`, until it drops.
 pub struct LaunchStarted<'a> {
-    pub(crate) opening: Option<crate::quit::starts::Opening>,
     host: &'a Host,
     cancel: Option<std::sync::Arc<butterpollo_win_io::process::CommandCancellation>>,
 }
 impl Drop for LaunchStarted<'_> {
     fn drop(&mut self) {
-        let mut book = self.host.starts.lock();
-        let slot = &mut book.preparing;
+        let mut slot = locked(&self.host.launch_cancel);
         let ours = match (slot.as_ref(), self.cancel.as_ref()) {
             (Some((_, named)), Some(cancel)) => std::sync::Arc::ptr_eq(named, cancel),
             _ => false,

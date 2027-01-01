@@ -192,6 +192,117 @@ async fn native_requests_do_not_change_what_moonlight_sees() {
 }
 
 #[tokio::test]
+async fn stock_cancel_on_ordinary_desktop_launch_stops_guests_and_waits_for_transition() {
+    let s = Setup::new();
+    s.host().set_reconnect_fixture(Arc::new(
+        butterpollo_gamestream::reconnect_harness::Fixture::default(),
+    ));
+    let desktop = App::desktop();
+    let app_id = desktop.id();
+    *s.host().apps.write().unwrap() = vec![desktop];
+    let launched = send(
+        &s.f,
+        true,
+        &s.connection,
+        "GET",
+        &format!(
+            "/launch?appid={app_id}&rikey=00112233445566778899aabbccddeeff&rikeyid=-1&corever=1&mode=640x480x60"
+        ),
+        None,
+        vec![],
+    )
+    .await;
+    assert!(
+        launched.text().contains(r#"status_code="200""#),
+        "{}",
+        launched.text()
+    );
+    assert!(s.game_running());
+
+    // Owner, a watching guest, the owner's second screen, and a pending guest launch.
+    let owner_stream = s.f.session(s.client.clone(), Role::Stream);
+    let second_screen = s.f.session(s.client.clone().second_screen(), Role::Stream);
+    let _guest_conn = other_device(&s.f, VIEW_BIT | LIST, false);
+    let guest_client = s
+        .host()
+        .paired
+        .read()
+        .unwrap()
+        .clients
+        .iter()
+        .find(|c| c.uuid == "other-device")
+        .unwrap()
+        .clone();
+    let guest_stream = s.f.session(guest_client.clone(), Role::Stream);
+    let pending_guest = s.f.launch(guest_client, Role::Stream);
+    s.host()
+        .sessions
+        .lock()
+        .unwrap()
+        .pending
+        .insert(pending_guest.id.clone(), pending_guest);
+
+    // While another operation holds `launch_transition`, `/cancel` waits instead
+    // of answering 503 Busy, and performs no stop before the turn is free.
+    let host = s.host().clone();
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let _turn = host.launch_transition.lock().unwrap();
+        locked_tx.send(()).unwrap();
+        release_rx.recv().unwrap();
+    });
+    locked_rx.recv().unwrap();
+
+    let gamestream = s.f.gamestream.clone();
+    let connection = s.connection.clone();
+    let cancel = tokio::spawn(async move {
+        let response = nvhttp::router_with(gamestream, true, Some(native_api::router()))
+            .layer(Extension(connection))
+            .layer(Extension(butterpollo_stream::tls::ConnectionEnd::default()))
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/cancel")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let (parts, body) = response.into_parts();
+        Reply {
+            status: parts.status,
+            headers: parts.headers,
+            body: to_bytes(body, 1 << 20).await.unwrap().to_vec(),
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert!(
+        !cancel.is_finished(),
+        "/cancel must wait on launch_transition rather than answering early or 503 Busy"
+    );
+    assert!(!owner_stream.stopping());
+    assert!(!guest_stream.stopping());
+    assert!(!second_screen.stopping());
+    assert!(s.game_running());
+
+    release_tx.send(()).unwrap();
+    holder.join().unwrap();
+
+    let reply = cancel.await.unwrap();
+    assert_eq!(
+        (reply.status, reply.text().as_str()),
+        (StatusCode::OK, CANCEL)
+    );
+    assert!(owner_stream.stopping());
+    assert!(guest_stream.stopping());
+    assert!(second_screen.stopping());
+    assert!(s.host().sessions.lock().unwrap().pending.is_empty());
+    assert!(!s.game_running());
+    assert_eq!(s.state(), SessionState::Idle);
+}
+
+#[tokio::test]
 async fn stock_cancel_with_launch_permission_alone_ends_the_streams_and_the_game() {
     // No Host control and no List or View: `/cancel` stays as stock Moonlight knows it and needs Launch only.
     let s = Setup::with(LAUNCH);

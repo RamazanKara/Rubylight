@@ -3,6 +3,15 @@
 use super::super::*;
 use super::{Registry, stop};
 
+/// A Resume already in flight can arrive after the last seat, or even the game,
+/// disappears. Keep it bound to co-op for 30 s so it never takes over another
+/// device's desktop.
+fn remembers_game(session: &coop::Session, now: Instant) -> bool {
+    session
+        .ended_at()
+        .is_none_or(|end| now.saturating_duration_since(end) < Duration::from_secs(30))
+}
+
 impl super::Entry {
     fn release_seat(&mut self, slot: usize, device: &str) {
         // A held button can only be released while input still routes here.
@@ -37,17 +46,14 @@ impl Registry {
     /// Only this device's last co-op stream can return to this seat. An
     /// unplayed Join reservation is not a game to resume. Check the deadline
     /// here too: the next tick may not have freed the slot yet.
-    pub(crate) fn held_coop(
-        &self,
-        client: &Client,
-    ) -> Option<(u32, rubylight_native_api::session::GameTarget)> {
+    pub(crate) fn held_coop(&self, client: &Client) -> Option<(u32, u32)> {
         if !client.allows(butterpollo_session::state::LAUNCH_APPS) {
             return None;
         }
-        let last = self.starts.last_coop(&client.uuid)?;
-        self.lock().sessions.get(&last).and_then(|entry| {
+        self.lock().sessions.values().find_map(|entry| {
             entry.instance.session(|s| {
                 if s.kind != Kind::Coop
+                    || !entry.last_coop.contains(&client.uuid)
                     || s.ended()
                     || !s.allows_join(&client.uuid, client.allows_coop_join())
                 {
@@ -61,62 +67,9 @@ impl Registry {
                 {
                     return None;
                 }
-                // Home in Nightjar 8.3.1 accepts only a current-game target.
-                // Its generation here is the retained stream's unique id, never
-                // the foreground game's. Quit binds it to this player below.
-                Some((
-                    s.id,
-                    rubylight_native_api::session::GameTarget {
-                        app_id: entry.app_id,
-                        generation: launch.id.clone(),
-                        returns: 0,
-                        separate: false,
-                    },
-                ))
+                Some((s.id, entry.app_id))
             })
         })
-    }
-
-    /// Give up only the away player's seat. A newer launch, even in the
-    /// same seat, supersedes the confirmation of Quit.
-    pub(crate) fn release_held_coop(&self, player: &super::PlayerLaunch) -> bool {
-        self.release_coop_if(player, true)
-    }
-
-    /// Stock Cancel also releases an active seat. Stop only the holder
-    /// named in the receipt, even if a reconnect has taken the same slot.
-    pub(crate) fn release_coop(&self, player: &super::PlayerLaunch) {
-        self.release_coop_if(player, false);
-    }
-
-    fn release_coop_if(&self, player: &super::PlayerLaunch, away: bool) -> bool {
-        let mut state = self.lock();
-        let Some(entry) = state.sessions.get_mut(&player.session) else {
-            return false;
-        };
-        let Some(slot) = entry.instance.session(|s| {
-            let slot = s.slot_of(&player.client)?;
-            (!s.ended() && (!away || !s.rejoin_left(slot, Instant::now())?.is_zero()))
-                .then_some(slot)
-        }) else {
-            return false;
-        };
-        if !entry
-            .holders
-            .get(slot)
-            .and_then(Option::as_ref)
-            .is_some_and(|p| {
-                (!away || !p.held)
-                    && !p.background
-                    && p.id == player.id
-                    && p.client == player.client
-            })
-        {
-            return false;
-        }
-        entry.release_seat(slot, &player.client);
-        self.starts.finished(&player.client, &player.id);
-        true
     }
 
     /// `seat`'s player plays the game on the PC too, or only on the client:
@@ -157,7 +110,6 @@ impl Registry {
                 && holder.id == launch
             {
                 holder.held = false;
-                self.starts.left(&holder.client, launch);
                 let device = entry.instance.session(|s| {
                     s.slots
                         .get(seat.slot)
@@ -222,15 +174,27 @@ impl Registry {
     }
 
     pub(crate) fn last_coop(&self, device: &str) -> Option<u32> {
-        let session = self.starts.last_coop(device)?;
-        Some(self.lock().sessions.get(&session)?.app_id)
+        self.lock().sessions.values().find_map(|entry| {
+            (entry.last_coop.contains(device)
+                && entry
+                    .instance
+                    .session(|s| remembers_game(s, Instant::now())))
+            .then_some(entry.app_id)
+        })
+    }
+
+    pub(crate) fn playing_elsewhere(&self, device: &str) {
+        let device = butterpollo_session::state::device_uuid(device);
+        for entry in self.lock().sessions.values_mut() {
+            entry.last_coop.remove(device);
+        }
     }
 
     /// Release even a reservation made before launch. A renewed device may rejoin.
     pub(crate) fn release_device(&self, device: &str) {
         let mut state = self.lock();
-        self.starts.forget(device);
         for entry in state.sessions.values_mut() {
+            entry.last_coop.remove(device);
             if let Some(slot) = entry.instance.session(|s| s.slot_of(device)) {
                 entry.release_seat(slot, device);
             }
@@ -240,8 +204,8 @@ impl Registry {
     /// Unpair all has already cleared the roster. A reservation may have no stream.
     pub(crate) fn release_all_devices(&self) {
         let mut state = self.lock();
-        self.starts.clear();
         for entry in state.sessions.values_mut() {
+            entry.last_coop.clear();
             for player in entry.instance.session(|s| s.players()) {
                 if let Some(device) = player.device {
                     entry.release_seat(player.slot, &device);
@@ -267,8 +231,9 @@ impl Registry {
                 .input(device, super::stream::neutral_controller());
         }
         let device = entry.instance.session(|s| s.kick(slot))?;
-        if let Some(holder) = entry.holders.get_mut(slot).and_then(Option::take) {
-            self.starts.remove(&device, &holder.id);
+        entry.last_coop.remove(&device);
+        if let Some(holder) = entry.holders.get_mut(slot) {
+            *holder = None;
         }
         tracing::info!(
             session,
@@ -380,7 +345,12 @@ impl Registry {
         let now = Instant::now();
         let mut stopping = Vec::new();
         self.lock().sessions.retain(|_, entry| {
-            let ended = entry.instance.session(|s| s.ended());
+            let ended = entry.instance.session(|s| {
+                if !entry.last_coop.is_empty() && !remembers_game(s, now) {
+                    entry.last_coop.clear();
+                }
+                s.ended()
+            });
             if !ended {
                 return true;
             }

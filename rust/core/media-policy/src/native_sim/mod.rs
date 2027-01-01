@@ -4,19 +4,17 @@
 
 mod baseline;
 mod direct;
+mod paired;
 mod path;
 
-use super::{LATE_US, LinkCfg, Rng, StreamCfg};
-use crate::{
-    native_budget::Pictures,
-    stream_settings::{FEC_STATUS_FEATURE, Negotiated},
-};
+use super::{LATE_US, LinkCfg, StreamCfg};
+use crate::native_budget::Pictures;
 use path::{Pipe, Report};
-use rubylight_wire::{
-    fec_status::Status,
-    native_budget::Class::{self, *},
+use rubylight_wire::native_budget::{
+    Class::{self, *},
+    Grant,
 };
-use std::{collections::BTreeMap, time::Instant};
+use std::collections::BTreeMap;
 
 const END: u64 = 20_000_000;
 const CLEAN: u64 = 1_500_000;
@@ -26,6 +24,21 @@ const MOVE: u64 = 1_000_000;
 const DATAGRAM: u64 = 1_408; // after size discovery, as in abr_sim
 const WIRE: u64 = DATAGRAM + 66;
 const STEP: u64 = 100;
+const INTERVAL: u64 = 50_000;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sender {
+    Current,
+    Gf16,
+    Native,
+    Null,
+}
+
+impl Sender {
+    fn reference(self) -> bool {
+        matches!(self, Self::Current | Self::Gf16)
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Case {
@@ -108,18 +121,14 @@ impl Case {
         }
     }
 
-    fn period(self) -> u64 {
-        1_000_000 / u64::from(self.fps)
-    }
-
     fn changing(self) -> bool {
         matches!(self.stress, "swing" | "fall" | "cubic")
     }
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, PartialEq, Eq)]
 struct Quality {
-    rate: u64,
+    rates: Vec<u32>,
     shown: Vec<u64>,
     completed: Vec<u64>,
     hidden: u64,
@@ -127,7 +136,7 @@ struct Quality {
 
 impl Quality {
     fn add(&mut self, captured: u64, kbps: u32, delay: Option<u64>) {
-        self.rate += u64::from(kbps);
+        self.rates.push(kbps);
         if let Some(us) = delay {
             self.shown.push(us);
             self.completed.push(captured + us);
@@ -137,7 +146,7 @@ impl Quality {
     }
 
     fn mean(&self) -> u64 {
-        self.rate / (self.shown.len() as u64 + self.hidden).max(1)
+        self.rates.iter().map(|&r| u64::from(r)).sum::<u64>() / (self.rates.len() as u64).max(1)
     }
 
     fn hitches(&self) -> u64 {
@@ -169,45 +178,14 @@ struct Trace {
     drops: [u64; 2],
     initial_drops: u64,
     files: [(u64, u64); 2],
-    retries: u64,
+    healthy: Vec<[bool; 2]>,
+    gaps: [Vec<(u64, u64)>; 2],
     usb: u64,
-}
-
-struct Frame {
-    captured: u64,
-    first: u32,
-    track: u16,
-    kbps: u32,
-    status: Status,
-    recovery: bool,
-    wire: u64,
-    sent: u16,
-    done: Option<u64>,
-    gap: Vec<u64>,
-}
-
-impl Frame {
-    fn receive(&mut self, at: u64, data: bool) {
-        if self.done.is_some() {
-            return;
-        }
-        let s = &mut self.status;
-        if data {
-            s.received_data += 1;
-        } else {
-            s.received_parity += 1;
-        }
-        if s.received_data + s.received_parity == s.data {
-            self.done = Some(at);
-        }
-    }
 }
 
 enum Message {
     Probe,
     Report(Report),
-    Gap(Vec<u64>),
-    Status(usize),
     Ack { through: u64, arrived: u64 },
 }
 
@@ -229,27 +207,13 @@ impl Work {
     }
 }
 
-#[derive(Clone, Default)]
-struct Track {
-    repair: bool,
-    repaired: u32,
-    missing: Option<u32>,
-    debt: u64,
-}
-
 struct Run {
     case: Case,
-    mode: Negotiated,
-    policy: Pictures,
+    reference: bool,
     pipe: [Pipe; 2],
     ready: [Vec<Work>; 2],
     incoming: BTreeMap<u64, Vec<(usize, Message)>>,
-    frames: Vec<Frame>,
-    sending: usize,
-    retries: Vec<u64>,
     trace: Trace,
-    tracks: Vec<Track>,
-    newest: Option<(u64, u64)>,
 }
 
 impl Run {
@@ -271,20 +235,8 @@ impl Run {
                 match message {
                     Message::Report(r) => {
                         pipe.path = r.path;
-                        if side == 0 {
-                            self.policy.feedback(
-                                &mut pipe.send,
-                                now,
-                                r.path,
-                                &r.samples,
-                                r.stride,
-                                100 + 2 * r.samples.len(),
-                            );
-                        } else {
-                            pipe.send.feedback(now, r.path);
-                        }
+                        pipe.send.feedback(now, r.path);
                     }
-                    Message::Gap(missing) => self.retries.extend(missing),
                     Message::Probe => unreachable!("answered by the peer"),
                     Message::Ack { through, arrived } => {
                         pipe.ack(through);
@@ -292,181 +244,17 @@ impl Run {
                             pipe.send.bulk_delayed(now);
                         }
                     }
-                    Message::Status(i) => {
-                        let f = &self.frames[i];
-                        self.policy.status(now, &f.status);
-                        if f.done.is_none() {
-                            let track = &mut self.tracks[f.track as usize];
-                            track.repair |= self.policy.invalidated(
-                                now,
-                                f.first,
-                                f.status.frame,
-                                track.repaired,
-                            );
-                        }
-                    }
                 }
             }
         }
     }
 
-    fn admit(&mut self, now: u64) {
-        let Some((at, scale)) = self.newest else {
-            return;
-        };
-        let pending = &self.frames[self.sending..];
-        if !Pictures::admit(
-            pending.len() / self.tracks.len(),
-            pending.first().is_some_and(|f| f.captured == 0),
-        ) {
-            return;
-        }
-        self.newest = None;
-        let period = self.case.period();
-        let key = at == 0;
-        let share = self.policy.parity();
-        self.ready[0].push(Work::small(at, Metadata, 180));
-        let mut tracks: Vec<_> = (0..self.case.tracks).collect();
-        self.policy.order(&mut tracks);
-        for track in tracks {
-            let kbps = self.policy.kbps(track);
-            let budget = u64::from(kbps) * 125 * period / 1_000_000;
-            let mut size = budget * 90 / 100 * scale / 100;
-            let state = &mut self.tracks[track as usize];
-            let owing = &mut state.debt;
-            // Same initial keyframe, variation and rate-control debt as abr_sim.
-            let recovery = key || std::mem::take(&mut state.repair);
-            if recovery {
-                let large = size.max(budget) * if key { 300 } else { 150 } / 100;
-                *owing += large - size;
-                size = large;
-            } else {
-                let pay = (*owing).min(size / 2);
-                size -= pay;
-                *owing -= pay;
-            }
-            let shards = (size + 24).div_ceil(DATAGRAM - 56);
-            let wire = (size + 24).div_ceil(shards.max(4)).next_multiple_of(2) + 56 + 66;
-            let percentage = if recovery { share.max(20) } else { share };
-            let (data, parity) = Pictures::shards(shards as usize, percentage);
-            let (data, parity) = (data as u16, parity as u16);
-            let count = u32::from(data + parity);
-            assert!(count <= 4096);
-            let frame = self.policy.begin(
-                now,
-                at + period + LATE_US,
-                count,
-                count * wire as u32,
-                u32::from(data) * wire as u32,
-                key,
-            );
-            if recovery {
-                self.tracks[track as usize].repaired = frame;
-            }
-            let status = Status {
-                frame,
-                highest_received: 0,
-                next_contiguous: 0,
-                missing_before_highest: 0,
-                data,
-                parity,
-                received_data: 0,
-                received_parity: 0,
-                percentage: percentage as u8,
-                block: 0,
-                blocks: 1,
-            };
-            self.frames.push(Frame {
-                captured: at,
-                first: frame,
-                track,
-                kbps,
-                status,
-                recovery,
-                wire,
-                sent: 0,
-                done: None,
-                gap: Vec::new(),
-            });
-        }
-    }
-
-    fn head(&self) -> Option<(usize, Class)> {
-        let start = self.sending;
-        let end = (start + self.case.tracks as usize).min(self.frames.len());
-        Pictures::next_shard(
-            self.frames[start..end]
-                .iter()
-                .map(|f| (f.sent, f.status.data, f.status.parity)),
-        )
-        .map(|(offset, class)| (start + offset, class))
-    }
-
-    fn batch(&mut self, now: u64, class: Class, mut bytes: u64, packets: usize) {
-        let limit = self
-            .policy
-            .batch(&self.pipe[0].send, DATAGRAM as usize)
-            .min(packets);
-        for _ in 0..limit {
-            let Some((i, kind)) = self.head() else {
-                break;
-            };
-            let f = &mut self.frames[i];
-            if kind != class || bytes < f.wire {
-                break;
-            }
-            bytes -= f.wire;
-            let (sequence, arrival) =
-                self.pipe[0].offer(now, class, f.track, f.status.frame, f.wire);
-            let mut gaps = Vec::new();
-            if let Some(at) = arrival {
-                f.receive(at, class == Picture);
-                gaps = std::mem::take(&mut f.gap);
-            } else if class == Picture {
-                f.gap.push(sequence);
-            }
-            f.sent += 1;
-            let finished = f.sent == f.status.data + f.status.parity;
-            if finished {
-                let t = &mut self.tracks[f.track as usize];
-                if f.done.is_none() {
-                    f.first = *t.missing.get_or_insert(f.status.frame);
-                } else if f.recovery {
-                    t.missing = None;
-                }
-            }
-            let last = arrival.unwrap_or(now + self.case.rtt * 500);
-            let report_at = f.done.unwrap_or(last + self.case.period());
-            let repair = f.status.received_data < f.status.data;
-            if !gaps.is_empty() && repair {
-                self.report(0, last, Message::Gap(gaps), 140);
-            }
-            if finished {
-                if repair {
-                    self.report(0, report_at + 2_000, Message::Status(i), 140);
-                }
-                if self.head().is_none() {
-                    self.sending += self.case.tracks as usize;
-                    break;
-                }
-            }
-        }
-    }
-
-    fn dispatch(&mut self, side: usize, now: u64, next: u64, files: bool) -> bool {
-        let head = if side == 0 { self.head() } else { None };
+    fn dispatch(&mut self, side: usize, now: u64, next: u64, files: bool, picture: bool) -> bool {
         let pipe = &mut self.pipe[side];
         let pending = self.ready[side]
             .iter()
             .filter(|w| w.at <= now)
             .map(|w| w.class);
-        let video = if side != 0 {
-            None
-        } else if !self.retries.is_empty() {
-            Some(Resend)
-        } else {
-            head.map(|h| h.1)
-        };
         let files = files && now < self.case.end();
         let offer = if self.case.stress == "24m" {
             (now * 3).saturating_sub(pipe.file_bytes) / (WIRE - 100)
@@ -474,48 +262,30 @@ impl Run {
             u64::MAX
         };
         let usb = (files && (self.case.stress == "usb" || pipe.usb <= now / 10_000)).then_some(Usb);
-        let Some(grant) = pipe.send.grant(
-            now,
-            next,
-            pending
-                .chain(video)
-                .chain(usb)
-                .chain((files && offer > 0).then_some(File)),
-        ) else {
+        let heads = pending
+            .chain(picture.then_some(Picture))
+            .chain(usb)
+            .chain((files && offer > 0).then_some(File));
+        // Reference handoffs are direct, with no native grant or window.
+        let grant = if self.reference {
+            heads.min().map(|class| Grant {
+                class,
+                bytes: u64::MAX,
+                packets: usize::MAX,
+            })
+        } else {
+            pipe.send.grant(now, next, heads)
+        };
+        let Some(grant) = grant else {
+            assert!(!picture, "a ready picture may not be held");
             return false;
         };
         let class = grant.class;
-        let required = match class {
-            Picture | Parity => self.frames[head.unwrap().0].wire,
-            Resend => WIRE,
-            File => pipe.send.file_datagram(WIRE),
-            _ => 0,
-        };
-        if grant.bytes < required {
-            return false;
-        }
         match class {
+            Picture => return false,
             Usb | File => {
                 let count = if class == Usb { 1 } else { offer };
                 return self.pipe[side].bulk(now, grant, count);
-            }
-            Picture | Parity => self.batch(now, class, grant.bytes, grant.packets),
-            Resend => {
-                let p = &mut self.pipe[0];
-                for _ in 0..(grant.bytes / WIRE).min(grant.packets as u64) {
-                    let Some(seq) = self.retries.pop() else {
-                        break;
-                    };
-                    if let Some(s) = self.policy.resend(&p.send, now, seq) {
-                        self.trace.retries += 1;
-                        if let Some(at) = p
-                            .offer(now, Resend, s.track, s.picture, u64::from(s.bytes))
-                            .1
-                        {
-                            self.frames[s.picture as usize - 1].receive(at, true);
-                        }
-                    }
-                }
             }
             _ => {
                 let ix = self.ready[side]
@@ -524,14 +294,15 @@ impl Run {
                     .unwrap();
                 let size = self.ready[side][ix].bytes;
                 if size > grant.bytes
-                    || (class.quic()
+                    || (!self.reference
+                        && class.quic()
                         && self.ready[side][ix].message.is_none()
                         && !self.pipe[side].control(now, class, size))
                 {
                     return false;
                 }
                 let w = self.ready[side].remove(ix);
-                let arrival = self.pipe[side].offer(now, class, 0, 0, w.bytes).1;
+                let arrival = self.pipe[side].offer(now, class, w.bytes);
                 let sample = (now - w.at, arrival.map(|a| a - w.at));
                 match class {
                     Input => self.trace.input.push(sample),
@@ -564,17 +335,6 @@ impl Run {
                                 .entry(at)
                                 .or_default()
                                 .push((1 - side, w.message.unwrap()));
-                        } else if let Some(Message::Status(i)) = w.message
-                            && self.frames[i].done.is_none()
-                        {
-                            // Reference invalidations are reliable. A lost
-                            // request is tried again one round trip later.
-                            self.report(
-                                0,
-                                now + self.pipe[side].path.rtt_us.max(2_000),
-                                Message::Status(i),
-                                140,
-                            );
                         }
                     }
                     _ => {}
@@ -585,35 +345,24 @@ impl Run {
     }
 
     fn run(case: Case, directions: usize) -> Trace {
-        let stream = case.stream();
-        let mode = Negotiated {
-            width: stream.width,
-            height: stream.height,
-            fps: case.fps,
-            packet_size: 1392,
-            pyrowave_client_link_mbps: stream.port_mbps,
-            bitrate_kbps: stream.requested_kbps,
-            moonlight_features: FEC_STATUS_FEATURE,
-            ..Default::default()
-        };
-        let mut policy = Pictures::new(&mode, Instant::now());
-        for track in 0..case.tracks {
-            policy.weight(track, 1);
-        }
+        Self::simulate(case, directions, Sender::Native)
+    }
+
+    fn simulate(case: Case, directions: usize, sender: Sender) -> Trace {
+        let mut senders = direct::Senders::new(case, sender, directions);
         let mut run = Run {
             case,
-            mode,
-            policy,
+            reference: sender.reference(),
             pipe: [Pipe::new(case, false), Pipe::new(case, true)],
-            frames: Vec::new(),
-            sending: 0,
-            retries: Vec::new(),
             ready: Default::default(),
             incoming: BTreeMap::new(),
             trace: Trace::default(),
-            tracks: vec![Track::default(); case.tracks as usize],
-            newest: None,
         };
+        if run.pipe[0].send.ack_blocked() {
+            let up = &mut run.pipe[1];
+            up.path.return_blocked = true;
+            up.send.feedback(0, up.path);
+        }
         if case.stress == "air" {
             run.pipe[1].link = run.pipe[0].link.clone();
             for side in 0..2 {
@@ -623,46 +372,39 @@ impl Run {
                 p.send.feedback(0, p.path);
             }
         }
-        let mut content = Rng::new(case.seed() ^ 0x434F_4E54);
-        let (mut frame, mut next) = (0, 0);
-        run.trace
-            .tracks
-            .resize_with(case.tracks as usize, Quality::default);
+        let mut competing = 0;
         for now in (0..case.end() + DRAIN).step_by(STEP as usize) {
-            if now == case.end() {
-                run.trace.download = run.pipe[0].download.delivered_bytes;
-            }
             if now == MOVE && case.stress == "move" {
-                run.policy.reset(&mut run.pipe[0].send, now, &run.mode);
-                run.pipe[1].send.reset(now);
                 for p in &mut run.pipe {
+                    p.send.reset(now);
                     p.reset();
                 }
                 run.incoming.clear();
-                run.retries.clear();
                 for ready in &mut run.ready {
                     ready.retain(|w| w.message.is_none());
                 }
             }
             run.hear(now);
-            if now % 8_000 == 0 {
-                let pipe = &mut run.pipe[0];
-                run.policy
-                    .tick(&mut pipe.send, now, pipe.path, std::time::Duration::ZERO);
+            if now % INTERVAL == 0
+                && let Some(previous) = run.trace.healthy.last_mut()
+            {
+                // A free instant in an otherwise congested interval is
+                // insufficient. Check both the data and reverse ACK path.
+                let bytes = senders.competing_bytes();
+                if bytes != competing || run.pipe.iter().any(|p| p.missed) {
+                    *previous = [false; 2];
+                }
+                competing = bytes;
+                for pipe in &mut run.pipe {
+                    pipe.missed = false;
+                }
             }
-            run.admit(now);
             if now < case.end() {
-                if case.tracks > 0 && now >= next {
-                    if let Some((old, _)) = run.newest.replace((next, 80 + content.below(41)))
-                        && old >= START
-                    {
-                        for i in 0..case.tracks {
-                            run.trace.tracks[i as usize].add(old, run.policy.kbps(i), None);
-                        }
-                    }
-                    run.admit(now);
-                    frame += 1;
-                    next = frame * 1_000_000 / u64::from(case.fps);
+                if sender == Sender::Null && now % 1_000_000 == 0 {
+                    run.ready[0].push(Work::small(now, Answer, 100));
+                }
+                if now % INTERVAL == 0 {
+                    run.trace.healthy.push([false; 2]);
                 }
                 if case.tracks > 0 && now % 1_000 == 0 {
                     run.ready[1].push(Work::small(now + 31, Input, 180));
@@ -702,8 +444,10 @@ impl Run {
                     for side in 0..2 {
                         let peer = (case.stress == "air").then(|| run.pipe[1 - side].send.air(now));
                         if let Some((at, mut r)) = run.pipe[side].report(peer) {
-                            r.path.return_busy = run.pipe[1 - side].send.constrained();
-                            let bytes = 100 + 2 * r.samples.len() as u64;
+                            let back = &run.pipe[1 - side];
+                            r.path.return_busy = back.send.constrained();
+                            r.path.return_blocked = back.send.ack_blocked();
+                            let bytes = 100 + 2 * r.samples as u64;
                             run.report(side, at, Message::Report(r), bytes);
                         }
                     }
@@ -714,73 +458,50 @@ impl Run {
                     }
                 }
             }
-            // The same 10 us send call as abr_sim. Each producer competes
-            // again on release, even between two receiver-limited segments.
-            // A busy processor gives the sender three 100 us pieces per ms.
+            senders.drive(now, &mut run);
             if case.stress == "busy" && !direct::available(now) {
                 continue;
             }
-            let mut active = [true; 2];
-            for at in (now..now + STEP).step_by(10) {
-                for (side, active) in active.iter_mut().enumerate() {
-                    if !*active {
-                        continue;
+            for side in 0..2 {
+                let deadline = if side == 0 {
+                    senders.next
+                } else if run.pipe[side].path.measured_bps >= WIRE * 8_000 {
+                    now.saturating_sub(31).next_multiple_of(1_000) + 31
+                } else {
+                    u64::MAX
+                };
+                let free = side == 1 || senders.pending() == 0;
+                // Measure opportunities on each path independently of grants.
+                if sender == Sender::Native && now < case.end() && free {
+                    let p = &run.pipe[side];
+                    let healthy = run.trace.healthy.last_mut().unwrap();
+                    if !healthy[side]
+                        && !p.path.standing
+                        && !p.path.growing
+                        && !p.path.reader_stalled
+                        && !p.path.return_blocked
+                        && p.path.measured_bps != 0
+                        && (side == 1
+                            || deadline.saturating_sub(now)
+                                >= (WIRE * 8_000_000).div_ceil(p.path.measured_bps))
+                        && p.link.borrow().wait_us(now) == 0
+                    {
+                        healthy[side] = true;
                     }
-                    // On the return path the analogous deadline is the
-                    // next periodic input. A slower link still needs a gap
-                    // for a single packet even when that takes over 1 ms.
-                    let deadline = if side == 0 {
-                        next
-                    } else if run.pipe[side].path.measured_bps >= WIRE * 8_000 {
-                        at.saturating_sub(31).next_multiple_of(1_000) + 31
-                    } else {
-                        u64::MAX
-                    };
-                    if side == 0 && case.stress == "cubic" {
-                        run.pipe[side].cross_traffic(at);
-                    }
-                    *active = run.dispatch(side, at, deadline, directions > side);
                 }
-                if active == [false, false] {
-                    break;
-                }
+                let files = !run.reference && directions > side && free;
+                run.dispatch(side, now, deadline, files, false);
             }
         }
         let mut trace = run.trace;
-        trace.unsent = run.frames.len() - run.sending + usize::from(run.newest.is_some());
-        // Keep a slot for every capture and track, even when it was
-        // skipped before encoding or the track order rotated.
-        let index = |at: u64| {
-            ((at - START) * u64::from(case.fps)).div_ceil(1_000_000) as usize * case.tracks as usize
-        };
-        trace.pictures.resize(index(case.end()), None);
-        let mut hidden = vec![false; case.tracks as usize];
-        for f in run.frames {
-            let waiting = &mut hidden[f.track as usize];
-            if f.done.is_none() {
-                *waiting = true;
-            } else if f.recovery {
-                *waiting = false;
-            }
-            if f.captured < START {
-                continue;
-            }
-            let delay = f.done.filter(|_| !*waiting).map(|at| at - f.captured);
-            trace.tracks[f.track as usize].add(f.captured, f.kbps, delay);
-            trace.pictures[index(f.captured) + f.track as usize] = delay;
-            if f.track == 0 {
-                trace.end_kbps = u64::from(f.kbps) * u64::from(case.tracks);
-                if f.captured >= CLEAN && trace.end_kbps < u64::from(stream.requested_kbps) {
-                    trace.recovered_us = (f.captured + case.period() - CLEAN).min(END);
-                }
-            }
-        }
-        if case.stress == "recover" && trace.end_kbps != u64::from(stream.requested_kbps) {
-            trace.recovered_us = END + 1;
-        }
-        for (i, p) in run.pipe.iter().enumerate() {
+        senders.finish(case, &mut trace);
+        for (i, mut p) in run.pipe.into_iter().enumerate() {
             trace.files[i] = p.files(if i == 0 { trace.download } else { 0 });
-            trace.file_kbps[i] = p.file_bytes * 8_000 / case.end();
+            if !run.reference {
+                trace.file_kbps[i] = p.file_bytes * 8_000 / case.end();
+            }
+            p.record_gap(case.end());
+            trace.gaps[i] = p.gaps;
             trace.usb += p.usb;
             trace.initial_drops += p.initial_drops;
             for (d, n) in trace.drops.iter_mut().zip(p.drops) {

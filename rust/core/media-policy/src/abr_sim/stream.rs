@@ -272,7 +272,7 @@ impl Stream {
     pub(super) fn on(&mut self, now: u64, event: Event, link: &mut Link, agenda: &mut Agenda) {
         match event {
             Event::Capture => self.capture(now, agenda),
-            Event::Send => self.send(now, link, agenda),
+            Event::Send => self.send(now, link, agenda, |_, _, _, _, _| {}),
             Event::Tick => {
                 self.tick(now);
                 agenda.add(now + TICK_US, self.who, Event::Tick);
@@ -405,8 +405,22 @@ impl Stream {
         });
     }
 
-    /// The send thread: one batch, then the pacer's wait.
-    fn send(&mut self, now: u64, link: &mut Link, agenda: &mut Agenda) {
+    /// The native simulation may only spend a gap once every track has drained.
+    pub(super) fn pending(&self) -> usize {
+        self.waiting.len()
+            + usize::from(self.sending.is_some())
+            + usize::from(self.newest.is_some())
+    }
+
+    /// The send thread: one batch, then the pacer's wait. The observer accounts
+    /// packets in the native budget, without any control over their pace or fate.
+    pub(super) fn send(
+        &mut self,
+        now: u64,
+        link: &mut Link,
+        agenda: &mut Agenda,
+        mut observe: impl FnMut(u32, bool, u64, Fate, Option<u64>),
+    ) {
         if self.sending.is_none() {
             let Some(picture) = self.waiting.pop_front() else {
                 return;
@@ -457,10 +471,12 @@ impl Stream {
         let back_us = link.base_delay_us(now) + self.cfg.feedback_ms * 1_000;
         for i in s.next..s.next + batch {
             let bytes = wire_bytes() as u64;
-            let arrival_us = match link.offer(now, bytes) {
+            let fate = link.offer(now, bytes);
+            let arrival_us = match fate {
                 Fate::Arrived(us) => self.socket.read_us(us),
                 Fate::Lost | Fate::Refused => None,
             };
+            observe(s.picture.frame, i < data, bytes, fate, arrival_us);
             if let Some(second) = self.trace.offered.get_mut((now / 1_000_000) as usize) {
                 *second += bytes;
             }

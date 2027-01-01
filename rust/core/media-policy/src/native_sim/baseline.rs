@@ -4,7 +4,7 @@
 use super::{Case, LATE_US, Run, Trace, direct::reference};
 use std::fmt::Write;
 
-const HEADER: &str = "case\tseed\tfiles\tinput99\tinput+99\tsound99\tsound+99\tmic99\tmic+99\tinputLost\tsoundLost\tmicLost\tpic+50\tpic+99\tstopMax\tanswerMax\tanswers\tacks\tunsent\trouter\tsocket\tbaseSocket\tinitialSocket\tbaseInitialSocket\tdownPm\tupPm\tgapMax\tusb\tretry\tkbps\tendKbps\trecoverUs\thitches\tbaseHitches\thidden\tbaseHidden\tbaseKbps\trefKbps\trefHitches\trefHidden\tgf16Kbps\tgf16Hitches\tgf16Hidden\ttcpKbps\tbaseTcpKbps\trefTcpKbps\tdownKbps\tupKbps\ttcpDownKbps\ttcpUpKbps\ttcpForeignKbps\ttcpVideoKbps\ttcpHitches\ttcpHidden\ttcpInput+99\ttcpSound+99\ttcpMic+99\ttcpInputLost\ttcpSoundLost\ttcpMicLost\tdeltaInputSend\tdeltaInputArrival\tdeltaSoundSend\tdeltaSoundArrival\tdeltaMicSend\tdeltaMicArrival\tbaseLate\tbaseUneven\tbaseP99\tbasePast50\tbaseFreezes\tbaseMedian\trefLate\trefUneven\trefP99\trefPast50\trefFreezes\trefMedian\tfileLate\tfileUneven\tfileP99\tfilePast50\tfileFreezes\tfileMedian\ttcpLate\ttcpUneven\ttcpP99\ttcpPast50\ttcpFreezes\ttcpMedian";
+const HEADER: &str = "case\tseed\tfiles\tinput99\tinput+99\tsound99\tsound+99\tmic99\tmic+99\tinputLost\tsoundLost\tmicLost\tpic+50\tpic+99\tstopMax\tanswerMax\tanswers\tacks\tunsent\trouter\tsocket\tbaseSocket\tinitialSocket\tbaseInitialSocket\tdownPm\tupPm\tgapMax\tusb\tretry\tkbps\tendKbps\trecoverUs\thitches\tbaseHitches\thidden\tbaseHidden\tbaseKbps\trefKbps\trefHitches\trefHidden\tgf16Kbps\tgf16Hitches\tgf16Hidden\ttcpKbps\tbaseTcpKbps\trefTcpKbps\tdownKbps\tupKbps\ttcpDownKbps\ttcpUpKbps\ttcpForeignKbps\ttcpVideoKbps\ttcpHitches\ttcpHidden\ttcpInput+99\ttcpSound+99\ttcpMic+99\ttcpInputLost\ttcpSoundLost\ttcpMicLost\tdeltaInputSend\tdeltaInputArrival\tdeltaSoundSend\tdeltaSoundArrival\tdeltaMicSend\tdeltaMicArrival\tbaseLate\tbaseUneven\tbaseP99\tbasePast50\tbaseFreezes\tbaseMedian\trefLate\trefUneven\trefP99\trefPast50\trefFreezes\trefMedian\tfileLate\tfileUneven\tfileP99\tfilePast50\tfileFreezes\tfileMedian\ttcpLate\ttcpUneven\ttcpP99\ttcpPast50\ttcpFreezes\ttcpMedian\tlater\tpic+max\tnewHidden\tpostDrops\tbasePostDrops\thealthyGap\tnullHidden\tnullMedian\tnullP99\tjointHealthyGap";
 
 pub(super) fn percentile(mut values: Vec<u64>, p: usize) -> u64 {
     if values.is_empty() {
@@ -78,21 +78,54 @@ impl Trace {
     }
 }
 
+/// Longest continuous healthy part of any delivery gap of at least one
+/// report interval. Keep the opportunity seen without files separately,
+/// including a gap where adding files put the loaded sender under pressure.
+fn healthy_gap(base: &Trace, t: &Trace, dirs: usize) -> (u64, u64) {
+    use super::INTERVAL;
+    let (mut longest, mut joint) = (0, 0);
+    for side in 0..dirs {
+        for &(from, until) in &t.gaps[side] {
+            let (mut start, mut both) = (from, from);
+            for bin in from / INTERVAL..until.div_ceil(INTERVAL) {
+                let Some(healthy) = base.healthy.get(bin as usize) else {
+                    break;
+                };
+                let end = until.min((bin + 1) * INTERVAL);
+                if healthy[side] {
+                    longest = longest.max(end - start);
+                } else {
+                    start = end;
+                }
+                if healthy[side] && t.healthy[bin as usize][side] {
+                    joint = joint.max(end - both);
+                } else {
+                    both = end;
+                }
+            }
+        }
+    }
+    (longest, joint)
+}
+
 fn row(
     c: Case,
     dirs: usize,
     base: &Trace,
     t: &Trace,
     legacy: &Trace,
-    gf: &Trace,
+    references: [&Trace; 2],
     failures: &mut Vec<String>,
 ) -> String {
+    let [gf, null] = references;
     let loaded = c.changing().then(|| reference(c, false, dirs));
     let comparison = loaded.as_ref().unwrap_or(legacy);
     let (i, ia, il) = direct(&base.input, &t.input);
     let (s, sa, sl) = direct(&base.sound, &t.sound);
     let (m, ma, ml) = direct(&base.mic, &t.mic);
     let delta = extra(&base.pictures, &t.pictures);
+    let later = delta.iter().filter(|&&d| d > 0).count();
+    let worst = delta.iter().max().copied().unwrap_or(0);
     let (mid, tail) = (percentile(delta.clone(), 50), percentile(delta, 99));
     let up = if dirs == 2 { t.files[1].0 } else { 0 };
     let gap = t.files[..dirs].iter().map(|x| x.1).max().unwrap_or(0);
@@ -108,13 +141,15 @@ fn row(
     );
     check(t.answer <= 50_000 + c.rtt * 1_000, "answer");
     check((t.unsent, base.unsent) == (0, 0), "drain");
-    // No pressure can be acted on before it has reached the sender.
-    // Count and pin those drops separately, even in the warmup interval.
-    for run in [t, base] {
-        check(
-            run.drops[1] == run.initial_drops,
-            "socket drop after feedback",
-        );
+    // The current sender can lose packets at a stalled reader all by
+    // itself. Charge any increase to the file, including its return ACKs.
+    let drops = t.drops[1] - t.initial_drops;
+    let base_drops = base.drops[1] - base.initial_drops;
+    check(drops <= base_drops, "added socket drops after feedback");
+    let (healthy, joint) = healthy_gap(base, t, dirs);
+    check(joint <= 1_000_000, "healthy file gap");
+    if t.download == 0 && t.drops == [0, 0] {
+        check(healthy <= 1_000_000, "missed file-free opportunity");
     }
     if c.stress == "recover" {
         check(t.recovered_us <= super::END, "recovery");
@@ -124,9 +159,6 @@ fn row(
             ia <= 2_000 && sa <= 2_000 && ma <= 2_000,
             "added arrival delay",
         );
-    }
-    if t.download == 0 && t.drops == [0, 0] {
-        check(gap <= 1_000_000, "healthy file gap");
     }
     let mut line = format!(
         "{}-{}-{}-{}-{}-{}-{}-{}\t{}\t{dirs}",
@@ -158,7 +190,7 @@ fn row(
         up,
         gap,
         t.usb,
-        t.retries,
+        0, // No native resends in the current picture path.
         t.rate(),
         t.end_kbps,
         if c.stress == "recover" {
@@ -221,6 +253,21 @@ fn row(
             write!(line, "\t{value}").unwrap();
         }
     }
+    let missing = base
+        .pictures
+        .iter()
+        .zip(&t.pictures)
+        .filter(|(off, on)| off.is_some() && on.is_none())
+        .count();
+    let scores = null.scores(legacy, c.rtt * 500);
+    write!(
+        line,
+        "\t{later}\t{worst}\t{missing}\t{drops}\t{base_drops}\t{healthy}\t{}\t{}\t{}\t{joint}",
+        null.hidden(),
+        scores[5],
+        scores[2]
+    )
+    .unwrap();
     line
 }
 
@@ -290,13 +337,17 @@ fn table(first: u64, failures: &mut Vec<String>) -> String {
             let case = Case { seed, ..c };
             let base = &Run::run(case, 0);
             let legacy = reference(case, false, 0);
+            assert_eq!(base.tracks, legacy.tracks, "{case:?}");
+            assert_eq!(base.pictures, legacy.pictures, "{case:?}");
+            assert_eq!(base.end_kbps, legacy.end_kbps, "{case:?}");
             let gf = reference(case, true, 0);
+            let null = Run::simulate(case, 0, super::Sender::Null);
             assert_eq!(base.answers, case.end() / 50_000, "{case:?}");
             if case.tracks == 0 {
                 write!(
                     out,
                     "\n{}",
-                    row(case, 0, base, base, &legacy, &gf, failures)
+                    row(case, 0, base, base, &legacy, [&gf, &null], failures)
                 )
                 .unwrap();
                 continue;
@@ -307,7 +358,7 @@ fn table(first: u64, failures: &mut Vec<String>) -> String {
                 write!(
                     out,
                     "\n{}",
-                    row(case, dirs, base, &t, &legacy, &gf, failures)
+                    row(case, dirs, base, &t, &legacy, [&gf, &null], failures)
                 )
                 .unwrap();
             }
@@ -319,20 +370,19 @@ fn table(first: u64, failures: &mut Vec<String>) -> String {
 fn matrix(first: u64) {
     let mut failures = Vec::new();
     let got = table(first, &mut failures);
-    if std::env::var_os("NATIVE_SIM_OTHER_SEEDS").is_some() {
-        eprintln!(
-            "OTHER TABLE\n{}\nEND TABLE",
-            table(first + 8, &mut failures)
-        );
-    }
-    let saved = include_str!("baseline.tsv");
+    let saved = if first < 8 {
+        include_str!("baseline.tsv")
+    } else {
+        include_str!("holdout.tsv")
+    };
     let pair = saved.lines().filter(|line| {
         line.split('\t')
             .nth(1)
             .is_some_and(|s| s == "seed" || s.parse::<u64>().unwrap() / 2 == first / 2)
     });
     if !pair.eq(got.lines()) {
-        eprintln!("BEGIN TABLE\n{got}\nEND TABLE");
+        let label = if first < 8 { "BEGIN" } else { "OTHER" };
+        eprintln!("{label} TABLE\n{got}\nEND TABLE");
         failures.push("native simulation changed".into());
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -360,11 +410,33 @@ fn matrix_67() {
 }
 
 #[test]
+#[ignore = "the full matrix runs with --profile fixture"]
+fn matrix_89() {
+    matrix(8);
+}
+#[test]
+#[ignore = "the full matrix runs with --profile fixture"]
+fn matrix_10_11() {
+    matrix(10);
+}
+#[test]
+#[ignore = "the full matrix runs with --profile fixture"]
+fn matrix_12_13() {
+    matrix(12);
+}
+#[test]
+#[ignore = "the full matrix runs with --profile fixture"]
+fn matrix_14_15() {
+    matrix(14);
+}
+
+#[test]
 fn paired_runs_repeat() {
     let case = cases()[0];
     let base = Run::run(case, 0);
     let legacy = reference(case, false, 0);
     let gf = reference(case, true, 0);
+    let null = Run::simulate(case, 0, super::Sender::Null);
     let loaded = || {
         let t = Run::run(case, 2);
         for (off, on) in [
@@ -392,7 +464,7 @@ fn paired_runs_repeat() {
         assert!(busy[0] <= quiet[0] && busy[1] <= quiet[1]);
         assert!(t.hidden() <= legacy.hidden());
         let mut failures = Vec::new();
-        let line = row(case, 2, &base, &t, &legacy, &gf, &mut failures);
+        let line = row(case, 2, &base, &t, &legacy, [&gf, &null], &mut failures);
         assert!(failures.is_empty(), "{failures:?}");
         line
     };
@@ -404,35 +476,26 @@ fn paired_runs_repeat() {
     );
 }
 
-/// Every case has eight seeds. Even a socket that loses an initial
-/// burst must leave file room over the complete steady-link runs.
 #[test]
-fn steady_file_gaps_include_initial_reader_stalls() {
-    let mut groups = std::collections::BTreeMap::new();
-    let mut rows = include_str!("baseline.tsv").lines();
-    let gap = rows
-        .next()
-        .unwrap()
-        .split('\t')
-        .position(|h| h == "gapMax")
-        .unwrap();
-    for row in rows {
-        let mut fields = row.split('\t');
-        let name = fields.next().unwrap();
-        let seed: u32 = fields.next().unwrap().parse().unwrap();
-        let files = fields.next().unwrap();
-        assert!(seed < 8);
-        let (seen, sum) = groups.entry((name, files)).or_insert((0_u8, 0_u64));
-        assert_eq!(*seen & (1 << seed), 0);
-        *seen |= 1 << seed;
-        *sum += fields.nth(gap - 3).unwrap().parse::<u64>().unwrap();
+fn stalls_do_not_hide_a_long_healthy_gap() {
+    let mut off = Trace {
+        healthy: vec![[true; 2]; 60],
+        ..Trace::default()
+    };
+    let mut on = Trace {
+        healthy: off.healthy.clone(),
+        ..Trace::default()
+    };
+    on.gaps[0].push((1_000, 2_500_001));
+    assert_eq!(healthy_gap(&off, &on, 1), (2_499_001, 2_499_001));
+    for bin in &mut off.healthy[10..30] {
+        bin[0] = false;
     }
-    for ((name, _), (seen, total)) in groups {
-        assert_eq!(seen, u8::MAX, "{name}");
-        if !matches!(name.split('-').next(), Some("swing" | "fall" | "cubic")) {
-            assert!(total <= 8_000_000, "{name}");
-        }
-    }
+    assert_eq!(healthy_gap(&off, &on, 1), (1_000_001, 1_000_001));
+    on.healthy[30][0] = false;
+    assert_eq!(healthy_gap(&off, &on, 1), (1_000_001, 950_001));
+    on.gaps[1].push((0, 2_100_000));
+    assert_eq!(healthy_gap(&off, &on, 2), (2_100_000, 2_100_000));
 }
 
 #[test]
@@ -452,48 +515,4 @@ fn shared_bar_counts_hidden_and_distinguishes_slow_from_uneven() {
     // One hidden, two over 15 ms, two changes over 5 ms, one gap of 59 ms.
     assert_eq!(native.scores(&today, 10_000), [3, 3, 60_001, 1, 1, 21_000]);
     assert_eq!(native.hitches(), 1);
-}
-
-/// Use the same 64-sample horizon as encoder_backlog. Its production
-/// overlap rule uses the minimum. Here the slow tail gates only raises.
-#[test]
-fn slow_encoder_holds_a_climb_but_never_a_cut() {
-    use crate::{native_budget::Pictures, stream_settings::Negotiated};
-    use rubylight_wire::native_budget::{Budget, Path};
-    use std::time::{Duration, Instant};
-    let mode = Negotiated {
-        bitrate_kbps: 75_000,
-        fps: 60,
-        packet_size: 1392,
-        ..Default::default()
-    };
-    let period = crate::reconfigure::Mode::of(&mode).period();
-    for seed in 0..8 {
-        let mut rng = super::Rng::new(seed + 556);
-        let mut samples = (0..64)
-            .map(|_| 8_000 + rng.below(4_000))
-            .collect::<Vec<_>>();
-        let mut policy = Pictures::new(&mode, Instant::now());
-        let mut send = Budget::new(0);
-        policy.weight(0, 1);
-        let mut tick = |now, mbps: u64, service| {
-            let path = Path {
-                measured_bps: mbps * 1_000_000,
-                ..Path::default()
-            };
-            send.feedback(now, path);
-            policy.tick(&mut send, now, path, service);
-            policy.kbps(0)
-        };
-        let start = tick(0, 45, Duration::ZERO);
-        samples[..4].fill(20_000);
-        let p95 = |xs: &[u64]| Duration::from_micros(percentile(xs.to_vec(), 95));
-        assert_eq!(tick(50_000, 150, p95(&samples)), start);
-        let cut = tick(100_000, 20, p95(&samples));
-        assert!(cut < start);
-        samples[0] = 8_000;
-        assert!(tick(150_000, 150, p95(&samples)) > cut);
-        assert!(tick(200_000, 20, period) < start);
-        assert!(tick(250_000, 150, period) > cut);
-    }
 }

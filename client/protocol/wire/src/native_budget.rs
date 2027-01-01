@@ -42,13 +42,14 @@ pub struct Path {
     /// On shared air both endpoints advertise their non-file demand.
     pub peer: Option<Air>,
     pub rtt_us: u64,
-    pub variation_us: u64,
     pub growing: bool,
     pub standing: bool,
     /// A peak within the report, separate from a rise in the delay floor.
     pub burst: bool,
     /// A file would also need acknowledgements on a busy return path.
     pub return_busy: bool,
+    /// Even a bulk ACK would have to enter a standing queue or stalled socket.
+    pub return_blocked: bool,
     /// Peer has seen a stalled reader or a drop at its data socket on this path.
     pub reader_stalled: bool,
 }
@@ -106,7 +107,6 @@ const DRAIN_US: u64 = 16_000;
 // datagram, even a small ACK, can pin a whole page while the reader is away.
 #[derive(Default)]
 struct Socket {
-    kib: u32,
     packets: usize,
     sent: VecDeque<u64>,
 }
@@ -114,7 +114,6 @@ struct Socket {
 impl Socket {
     fn new(kib: u32) -> Self {
         Self {
-            kib,
             packets: if kib == 0 {
                 0
             } else {
@@ -143,13 +142,14 @@ impl Socket {
     }
 }
 
+#[derive(Default)]
 pub struct Budget {
     path: Path,
     report_us: Option<u64>,
-    due_us: u64,
-    pace_bps: u64,
-    safe_bps: u64,
-    sockets: [Socket; 2],
+    // Serialization debt only limits bulk. A picture comes with its own pacer.
+    busy_until: u64,
+    pictures: bool,
+    data: Socket,
     split: bool,
     since_us: u64,
     foreground: u64,
@@ -169,94 +169,54 @@ impl Budget {
     /// 2 Gbit/s for 500 ms). Sealing numbers belong exclusively to the sealer.
     pub fn new(slots: usize) -> Self {
         Self {
-            path: Path::default(),
-            report_us: None,
-            due_us: 0,
-            pace_bps: u64::MAX,
-            safe_bps: 5_000_000,
-            sockets: Default::default(),
-            split: false,
-            since_us: 0,
-            foreground: 0,
-            used_bps: 0,
-            room_bps: 0,
-            speeds: [(0, 0, 0); 3],
-            constrained: false,
-            bulk_due: 0,
-            usb_debt: 0,
-            answer_since: None,
             history: vec![None; slots].into_boxed_slice(),
-            highest: 0,
+            ..Self::default()
         }
     }
 
     /// The second socket, if present, isolates time-critical small datagrams
     /// from both pictures and files. Zero means no reported limit.
-    pub fn receiver(&mut self, data_kib: u32, control_kib: Option<u32>) {
-        self.split = control_kib.is_some();
-        self.sockets = [Socket::new(data_kib), Socket::new(control_kib.unwrap_or(0))];
-    }
-
-    pub fn data_kib(&self) -> u32 {
-        self.sockets[0].kib
-    }
-
-    fn socket(&self, class: Class) -> usize {
-        usize::from(self.split && (class < Class::Resend || class == Class::Answer))
+    pub fn receiver(&mut self, data_kib: u32, split: bool) {
+        self.split = split;
+        self.data = Socket::new(data_kib);
     }
 
     pub fn reset(&mut self, now_us: u64) {
-        self.safe_bps = self.pace();
-        self.path = Path::default();
-        self.report_us = None;
-        self.due_us = now_us;
-        self.since_us = now_us;
-        self.foreground = 0;
-        self.speeds.fill((0, 0, 0));
-        self.constrained = false;
-        self.used_bps = 0;
-        self.room_bps = 0;
-        self.bulk_due = now_us;
-        self.usb_debt = 0;
-        self.answer_since = None;
         self.history.fill(None);
-        for socket in &mut self.sockets {
-            socket.sent.clear();
-        }
-    }
-
-    pub fn set_pace(&mut self, bps: u64) {
-        self.pace_bps = bps.max(MIN_BPS);
-    }
-
-    pub fn pace(&self) -> u64 {
-        let bound = if self.path.measured_bps == 0 {
-            self.safe_bps
-        } else {
-            self.path.measured_bps
+        self.data.sent.clear();
+        *self = Self {
+            since_us: now_us,
+            pictures: self.pictures,
+            data: std::mem::take(&mut self.data),
+            split: self.split,
+            history: std::mem::take(&mut self.history),
+            highest: self.highest,
+            ..Self::default()
         };
-        bound.min(self.pace_bps).max(MIN_BPS)
     }
 
-    /// Sustained full-size data rate while leaving room for control traffic.
-    pub fn receiver_bps(&self, datagram: u64) -> u64 {
-        self.picture_bps(datagram, 0)
-    }
-
-    /// Probe only the target. Grants still reserve the control burst
-    /// and charge every actual datagram against the 16 ms window.
-    pub fn picture_bps(&self, datagram: u64, clean_reports: u8) -> u64 {
-        let n = self.sockets[0].packets as u64;
+    fn receiver_bps(&self) -> u64 {
+        let n = self.data.packets as u64;
         if n == 0 {
             return u64::MAX;
         }
         // On a shared socket account for small packets already in the
         // window as well as the eight slots kept clear for a control burst and ACKs.
         let reserve = if self.split { 0 } else { 20.min(n / 2) };
-        (n - reserve.saturating_sub(u64::from(clean_reports)))
-            .saturating_mul(datagram)
-            .saturating_mul(8_000_000)
-            / DRAIN_US
+        (n - reserve).saturating_mul(MTU).saturating_mul(8_000_000) / DRAIN_US
+    }
+
+    /// Advertise this to the opposite sender. On a shared socket an
+    /// upload ACK can displace a picture even before the first stall report.
+    pub fn ack_blocked(&self) -> bool {
+        // Fall back to the path speed only until a foreground sample arrives.
+        let bps = if self.used_bps == 0 {
+            self.path.measured_bps
+        } else {
+            self.used_bps
+        };
+        self.path.standing
+            || (!self.split && (self.path.reader_stalled || bps > self.receiver_bps()))
     }
 
     /// A delayed ACK can reveal a growing queue before the next media report.
@@ -298,12 +258,6 @@ impl Budget {
         let interval = self
             .report_us
             .map_or(REPORT_US, |last| now_us.saturating_sub(last));
-        if path.reader_stalled && !self.path.reader_stalled {
-            // Foreground demand before the receiver cap no longer applies.
-            self.used_bps = 0;
-            self.foreground = 0;
-            self.since_us = now_us;
-        }
         self.path = path;
         self.report_us = Some(now_us);
         let elapsed = now_us.saturating_sub(self.since_us);
@@ -341,11 +295,7 @@ impl Budget {
             .fold((u64::MAX, 0), |(lo, hi), &(_, a, b)| (lo.min(a), hi.max(b)));
         // A train of pictures can show a change beyond our 5% margin.
         // On sparse return traffic wait for a swing of more than half.
-        let margin = if self.pace_bps == u64::MAX {
-            high / 2
-        } else {
-            high / 20
-        };
+        let margin = if self.pictures { high / 20 } else { high / 2 };
         let was_constrained = self.constrained;
         self.constrained = path.standing || path.growing || path.burst || high - margin > low;
         if !self.drained(now_us) || path.peer.is_some_and(|p| p.queued) {
@@ -357,7 +307,7 @@ impl Budget {
             .min(path.peer.map_or(u64::MAX, |p| p.speed_bps));
         // A report may cover an old train and a new bottleneck together.
         // Leave headroom for packet rounding and for the next reports.
-        let recovered = speed.min(self.receiver_bps(MTU));
+        let recovered = speed.min(self.receiver_bps());
         let speed = (speed - speed / 20).min(recovered);
         let spare = speed
             .saturating_sub(self.used_bps)
@@ -392,21 +342,12 @@ impl Budget {
     fn drained(&self, now_us: u64) -> bool {
         self.report_us
             .is_some_and(|t| now_us.saturating_sub(t) < 3 * REPORT_US)
+            && !self.path.reader_stalled
+            && !self.path.return_blocked
             && !self.path.standing
             && !self.path.growing
             && (self.path.peer.is_none() || !self.path.burst)
             && self.path.measured_bps > 0
-    }
-
-    pub fn timely(&self, now_us: u64, deadline_us: u64, margin_us: u64) -> bool {
-        self.clear(now_us)
-            && self.path.rtt_us > 0
-            && self
-                .path
-                .rtt_us
-                .saturating_add(self.path.variation_us.saturating_mul(2))
-                .saturating_add(margin_us)
-                < deadline_us.saturating_sub(now_us.max(self.due_us))
     }
 
     /// On the primary connection, include both urgent and answer flight.
@@ -445,8 +386,10 @@ impl Budget {
         }
     }
 
-    /// Only present QUIC work allowed by its window. A queued picture wins
-    /// between batches too. Predict the next input or picture, whichever is due first.
+    /// Present QUIC work allowed by its window, and at most one already
+    /// paced picture batch per track. The controller's batch limit still
+    /// applies. Account each packet on release. Suppress bulk while a
+    /// picture is pending and supply the next capture or input deadline.
     pub fn grant(
         &mut self,
         now_us: u64,
@@ -476,37 +419,33 @@ impl Budget {
         if class == Class::Usb && file && self.usb_debt != 0 {
             class = Class::File;
         }
-        if class <= Class::Sound || overdue {
+        if !class.bulk() {
+            // The producer has bounded a due picture batch. Other heads
+            // get just one packet before we check for urgent work again.
+            let batch = matches!(class, Class::Picture | Class::Parity);
             return Some(Grant {
                 class,
-                bytes: 2 * MTU,
-                packets: 1,
+                bytes: if batch { u64::MAX } else { 2 * MTU },
+                packets: if batch { usize::MAX } else { 1 },
             });
         }
-        let ahead = self.due_us.saturating_sub(now_us);
-        let mut span = 1_000u64.saturating_sub(ahead);
-        let mut rate = self.pace();
-        let mut until = u64::MAX;
-        let packets = if class.bulk() || (self.path.reader_stalled && self.socket(class) == 0) {
-            self.sockets[0].room(now_us, if self.split { 0 } else { 8 })
-        } else {
-            usize::MAX
-        };
+        if !self.drained(now_us) || self.room_bps == 0 || self.bulk_due > now_us {
+            return None;
+        }
+        let packets = self.data.room(now_us, if self.split { 0 } else { 8 });
         if packets == 0 {
             return None;
         }
-        if class.bulk() {
-            if !self.drained(now_us) || self.room_bps == 0 || self.bulk_due > now_us {
-                return None;
-            }
-            rate = self.bulk_speed().min(self.receiver_bps(MTU)).max(MIN_BPS);
-            if next_foreground_us > now_us {
-                until = next_foreground_us.saturating_sub(now_us.max(self.due_us));
-            }
-            span = span.min(until);
-        }
+        let start = now_us.max(self.busy_until);
+        let until = if next_foreground_us > now_us {
+            next_foreground_us.saturating_sub(start)
+        } else {
+            u64::MAX
+        };
+        let span = 1_000u64.saturating_sub(start - now_us).min(until);
+        let rate = self.bulk_speed().min(self.receiver_bps()).max(MIN_BPS);
         let mut bytes = rate.saturating_mul(span) / 8_000_000;
-        if ahead == 0 {
+        if start == now_us {
             bytes = bytes.max(MTU.min(rate.saturating_mul(until) / 8_000_000));
         }
         if class == Class::Usb && file {
@@ -520,8 +459,10 @@ impl Budget {
     }
 
     fn charge(&mut self, now: u64, class: Class, bytes: u32) {
-        let socket = &mut self.sockets[self.socket(class)];
-        if socket.packets != 0 {
+        let socket = &mut self.data;
+        let picture = matches!(class, Class::Picture | Class::Parity | Class::Resend);
+        self.pictures |= picture;
+        if socket.packets != 0 && (!self.split || picture || class.bulk()) {
             // Foreground may run without a file grant for the entire session.
             // Only the newest bufferful can affect the next room calculation.
             if socket.sent.len() == socket.packets {
@@ -542,19 +483,17 @@ impl Budget {
             } else {
                 self.usb_debt = self.usb_debt.saturating_sub(u64::from(bytes));
             }
-            self.bulk_speed().min(self.receiver_bps(MTU)).max(MIN_BPS)
+            self.bulk_speed().min(self.receiver_bps()).max(MIN_BPS)
         } else {
             self.foreground = self.foreground.saturating_add(u64::from(bytes));
-            if self.pace_bps == u64::MAX && self.path.delivery_bps > 0 {
-                // In the upload direction there is no picture controller
-                // to adjust the wire clock after a change of serialization.
+            if self.path.delivery_bps > 0 {
                 self.path.delivery_bps.max(MIN_BPS)
             } else {
-                self.pace()
+                self.path.measured_bps.max(MIN_BPS)
             }
         };
-        self.due_us = self
-            .due_us
+        self.busy_until = self
+            .busy_until
             .max(now)
             .saturating_add(bits.div_ceil(rate))
             .min(now.saturating_add(MTU * 8_000_000 / MIN_BPS));
@@ -616,7 +555,6 @@ mod tests {
         Path {
             measured_bps: 80_000_000,
             rtt_us: 2_000,
-            variation_us: 500,
             ..Path::default()
         }
     }
@@ -637,12 +575,10 @@ mod tests {
                 class
             );
         }
-        let bytes = b.grant(0, 4_000, [Picture, File]).unwrap().bytes;
-        assert_eq!(bytes, 10_000);
-        b.media(0, 2, 1, Picture, bytes as u32, || Ok::<_, ()>(1))
+        b.media(0, 2, 1, Picture, 10_000, || Ok::<_, ()>(1))
             .unwrap();
-        assert!(b.grant(0, 4_000, [Picture, File]).is_none());
-        assert_eq!(b.grant(200, 4_000, [Picture]).unwrap().bytes, 2_000);
+        assert!(b.grant(0, 4_000, [File]).is_none());
+        assert_eq!(b.grant(0, 4_000, [Picture, File]).unwrap().class, Picture);
         assert_eq!(b.grant(999, 4_000, [Sound, File]).unwrap().class, Sound);
         assert_eq!(b.grant(1_000, 1_300, [File]).unwrap().bytes, 3_000);
     }
@@ -715,28 +651,17 @@ mod tests {
     }
 
     #[test]
-    fn unmeasured_paths_are_paced_and_a_bad_sample_cannot_run_up_seconds_of_debt() {
+    fn unmeasured_paths_and_bulk_debt_never_repace_a_due_picture() {
         let mut b = Budget::new(0);
-        assert!(b.grant(0, 0, [Picture]).is_some());
-        b.media(0, 0, 1, Picture, 1474, || Ok::<_, ()>(0)).unwrap();
-        assert!(b.grant(0, 0, [Picture]).is_none());
-        b.feedback(
-            0,
-            Path {
-                measured_bps: 1_000,
-                ..path()
-            },
-        );
-        for i in 1..11 {
-            b.media(0, 0, 0, Sound, 320, || Ok::<_, ()>(i)).unwrap();
+        for at in [0, 50_000] {
+            b.reset(at);
+            assert!(b.grant(at, 0, [File]).is_none());
+            b.media(at, 0, 1, Picture, 1474, || Ok::<_, ()>(at))
+                .unwrap();
+            assert_eq!(b.grant(at, 0, [File, Picture]).unwrap().class, Picture);
+            b.feedback(at, path());
+            assert!(b.grant(at + 12_000, 0, [File]).is_some());
         }
-        b.feedback(50_000, path());
-        assert!(b.grant(50_000, 0, [Picture]).is_some());
-        b.set_pace(30_000_000);
-        b.reset(50_000);
-        b.set_pace(100_000_000);
-        assert_eq!(b.pace(), 30_000_000);
-        assert!(b.grant(50_000, 0, [File]).is_none());
     }
 
     #[test]
@@ -744,7 +669,7 @@ mod tests {
         for split in [true, false] {
             let mut b = Budget::new(0);
             b.feedback(0, path());
-            b.receiver(256, split.then_some(256));
+            b.receiver(256, split);
             let grant = b.grant(0, 0, [File]).unwrap();
             assert_eq!(grant.packets, if split { 118 } else { 110 });
             for i in 0..grant.packets {
@@ -759,7 +684,7 @@ mod tests {
                     ..path()
                 },
             );
-            assert!(b.grant(14_000, 0, [Picture]).is_none());
+            assert!(b.grant(14_000, 0, [Picture]).is_some());
             assert!(b.grant(14_000, 0, [Sound]).is_some());
             assert!(b.grant(17_000, 0, [Picture]).is_some());
         }
@@ -801,10 +726,46 @@ mod tests {
         };
         b.feedback(0, busy);
         assert!(!b.constrained());
-        assert_eq!(b.pace(), path().measured_bps);
+        assert!(b.grant(0, 0, [Picture]).is_some());
         assert_eq!(b.window(0, File, Flight::default()).writable, super::MTU);
         b.feedback(50_000, path());
         assert!(b.window(50_000, File, Flight::default()).writable > super::MTU);
+    }
+
+    #[test]
+    fn upload_acks_need_room_in_a_shared_buffer() {
+        let mut b = Budget::default();
+        b.receiver(256, false);
+        b.feedback(0, path());
+        assert!(b.ack_blocked());
+        b.receiver(256, true);
+        assert!(!b.ack_blocked());
+        b.receiver(256, false);
+        b.media(0, 0, 1, Picture, 1_474, || Ok::<_, ()>(1)).unwrap();
+        b.feedback(50_000, path());
+        assert!(!b.ack_blocked());
+    }
+
+    #[test]
+    fn no_bulk_when_data_or_ack_would_enter_a_stalled_socket() {
+        for pressure in [
+            Path {
+                reader_stalled: true,
+                ..path()
+            },
+            Path {
+                return_blocked: true,
+                ..path()
+            },
+        ] {
+            let mut b = Budget::default();
+            b.feedback(0, pressure);
+            assert_eq!(b.window(0, File, Flight::default()).bytes, 0);
+            assert!(b.grant(0, 0, [File]).is_none());
+            assert_eq!(b.grant(0, 0, [File, Picture]).unwrap().class, Picture);
+            b.feedback(50_000, path());
+            assert!(b.grant(50_000, 0, [File]).is_some());
+        }
     }
 
     #[test]
@@ -818,7 +779,7 @@ mod tests {
         for n in 1..60 {
             b.feedback(n * 50_000, speed(80_000_000));
             assert!(b.room_bps <= 1_000_000);
-            assert_eq!(b.pace(), 80_000_000);
+            assert!(b.grant(n * 50_000, 0, [Picture]).is_some());
         }
         b.feedback(3_000_000, speed(80_000_000));
         assert!(b.room_bps > 1_000_000);
@@ -846,7 +807,7 @@ mod tests {
         assert!(b.window(50_000, File, Flight::default()).writable > initial);
         b.bulk_delayed(55_000);
         assert!(b.grant(55_000, 0, [File]).is_none());
-        assert_eq!(b.pace(), path().measured_bps);
+        assert!(b.grant(0, 0, [Picture]).is_some());
         b.feedback(
             100_000,
             Path {
@@ -859,7 +820,7 @@ mod tests {
             },
         );
         assert!(b.grant(100_000, 0, [File]).is_none());
-        assert_eq!(b.pace(), path().measured_bps);
+        assert!(b.grant(0, 0, [Picture]).is_some());
     }
 
     #[test]

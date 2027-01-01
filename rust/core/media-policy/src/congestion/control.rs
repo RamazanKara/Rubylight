@@ -472,27 +472,16 @@ impl Control {
     /// A report of the simulator (`abr_sim`), which knows the packets without a ledger.
     #[cfg(test)]
     pub(crate) fn on_packets(&mut self, now_us: u64, packets: &[PacketResult]) {
-        self.joined(
-            now_us,
-            Feedback {
-                packets,
-                stride: 1,
-                ..Feedback::default()
-            },
-            16 + packets.len() * 2,
-        );
-    }
-
-    /// Already matched by the native connection's 64-bit send history.
-    pub(crate) fn joined(&mut self, now_us: u64, feedback: Feedback<'_>, bytes: usize) {
+        let feedback = Feedback {
+            packets,
+            stride: 1,
+            late: 0,
+            skipped: 0,
+        };
         if let Some(cc) = self.cc.as_mut() {
-            cc.on_feedback(now_us, feedback, bytes);
+            cc.on_feedback(now_us, feedback, 16 + packets.len() * 2);
             self.feedback_seen = true;
         }
-    }
-
-    pub(crate) fn queue_stands(&self) -> bool {
-        self.cc.as_ref().is_some_and(Congestion::queue_stands)
     }
 
     /// [`Self::on_report`] for an already-decoded report; `payload_len` is the

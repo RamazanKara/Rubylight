@@ -356,7 +356,7 @@ impl Settings {
     /// nothing about one it does not read.
     pub fn reads_local(&self, id: &str) -> bool {
         #[cfg(target_os = "linux")]
-        if ["menu:", "lutris:", "bottles:"]
+        if ["menu:", "lutris:", "bottles:", "itch:"]
             .iter()
             .any(|prefix| id.starts_with(prefix))
         {
@@ -491,6 +491,9 @@ pub struct Game {
     /// ([`Source::keeps_play_history`]); `None` for one never played or not known.
     #[serde(skip)]
     pub last_played: Option<u64>,
+    /// Total time played in minutes, for a launcher that records it locally; `None` if unknown.
+    #[serde(skip)]
+    pub playtime_minutes: Option<u64>,
 }
 /// The title Playnite supplied survives a console rename. Only Epic's plugin
 /// can provide a title alias for an Epic manifest.
@@ -561,6 +564,7 @@ impl Game {
             working_dir: folder.into(),
             cover_url: None,
             last_played: None,
+            playtime_minutes: None,
         }
     }
     pub fn uuid(&self) -> String {

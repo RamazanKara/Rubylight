@@ -1,10 +1,27 @@
-//! Installed games exported to the XDG application menu.
+//! Installed games exported to the native XDG application menu (Flatpak exports live in
+//! `flatpak.rs`).
 use super::{bytes, catalogue};
 use butterpollo_session::library::{Game, Launch, Source};
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-/// The programs of the desktop's menu that are games, but for launchers and the games Steam
-/// and Heroic list themselves.
+/// Lower-cased names already catalogued by dedicated store modules so desktop entries do not
+/// duplicate them.
+pub(super) fn catalogued_names(games: &[Game]) -> HashSet<String> {
+    games
+        .iter()
+        .filter(|game| {
+            game.source == Source::Local
+                && ["lutris:", "bottles:", "itch:"]
+                    .iter()
+                    .any(|prefix| game.id.starts_with(prefix))
+        })
+        .map(|game| game.name.to_lowercase())
+        .collect()
+}
+
+/// The programs of the desktop's menu that are games, excluding launchers, Flatpak exports
+/// (handled by `flatpak.rs`) and games Steam, Heroic, Lutris, Bottles or itch.io list themselves.
 pub(super) fn discover(games: &mut Vec<Game>, errors: &mut Vec<String>) {
     let mut roots = vec![];
     let home = std::env::home_dir();
@@ -13,29 +30,24 @@ pub(super) fn discover(games: &mut Vec<Game>, errors: &mut Vec<String>) {
         .filter(|dir| dir.is_absolute())
         .or_else(|| home.map(|home| home.join(".local/share")))
     {
-        roots.push(data.clone());
-        roots.push(data.join("flatpak/exports/share"));
+        roots.push(data);
     }
     let system = std::env::var_os("XDG_DATA_DIRS").filter(|dirs| !dirs.is_empty());
     roots.extend(std::env::split_paths(
         &system.unwrap_or_else(|| "/usr/local/share:/usr/share".into()),
     ));
-    roots.extend([
-        PathBuf::from("/var/lib/flatpak/exports/share"),
-        PathBuf::from("/var/lib/snapd/desktop"),
-    ]);
-    let mut seen = std::collections::BTreeSet::new();
-    let mut scanned = std::collections::BTreeSet::new();
-    let catalogued: std::collections::HashSet<_> = games
+    roots.push(PathBuf::from("/var/lib/snapd/desktop"));
+    let flatpak_roots: HashSet<_> = super::flatpak::export_roots().into_iter().collect();
+    let mut seen: std::collections::BTreeSet<String> = games
         .iter()
-        .filter(|game| {
-            game.source == Source::Local
-                && (game.id.starts_with("lutris:") || game.id.starts_with("bottles:"))
-        })
-        .map(|game| game.name.to_lowercase())
+        .filter(|game| game.source == Source::Local)
+        .filter_map(|game| game.id.strip_prefix("menu:"))
+        .map(|id| format!("{id}.desktop"))
         .collect();
+    let mut scanned = std::collections::BTreeSet::new();
+    let catalogued = catalogued_names(games);
     for root in roots.into_iter().filter(|root| root.is_absolute()) {
-        if !scanned.insert(root.clone()) {
+        if flatpak_roots.contains(&root) || !scanned.insert(root.clone()) {
             continue;
         }
         for path in catalogue(&root.join("applications"), errors) {
@@ -63,18 +75,9 @@ pub(super) fn discover(games: &mut Vec<Game>, errors: &mut Vec<String>) {
         }
     }
 }
-fn menu_entry(path: &Path, text: &str) -> Option<Game> {
-    let id = path.file_stem()?.to_str()?;
-    if matches!(
-        id,
-        "com.valvesoftware.Steam"
-            | "com.heroicgameslauncher.hgl"
-            | "net.lutris.Lutris"
-            | "com.usebottles.bottles"
-    ) {
-        return None;
-    }
-    let mut entry = std::collections::BTreeMap::new();
+
+pub(super) fn parse_desktop_fields(text: &str) -> BTreeMap<&str, &str> {
+    let mut entry = BTreeMap::new();
     let mut inside = false;
     for line in text.lines().map(str::trim) {
         if line.starts_with('[') {
@@ -82,6 +85,21 @@ fn menu_entry(path: &Path, text: &str) -> Option<Game> {
         } else if inside && let Some((key, value)) = line.split_once('=') {
             entry.entry(key.trim()).or_insert(value.trim());
         }
+    }
+    entry
+}
+
+pub(super) fn menu_entry_with_fields(path: &Path, entry: &BTreeMap<&str, &str>) -> Option<Game> {
+    let id = path.file_stem()?.to_str()?;
+    if matches!(
+        id,
+        "com.valvesoftware.Steam"
+            | "com.heroicgameslauncher.hgl"
+            | "net.lutris.Lutris"
+            | "com.usebottles.bottles"
+            | "io.itch.itch"
+    ) {
+        return None;
     }
     let get = |key: &str| entry.get(key).copied().unwrap_or("");
     let categories: Vec<_> = get("Categories").split(';').collect();
@@ -125,6 +143,7 @@ fn menu_entry(path: &Path, text: &str) -> Option<Game> {
         "lutris",
         "heroic",
         "bottles",
+        "itch",
     ]
     .contains(&launcher.as_str())
         && arguments.is_empty()
@@ -154,6 +173,10 @@ fn menu_entry(path: &Path, text: &str) -> Option<Game> {
     let icon = PathBuf::from(get("Icon"));
     game.cover = (icon.is_absolute() && icon.is_file()).then_some(icon);
     (!game.name.is_empty()).then_some(game)
+}
+
+fn menu_entry(path: &Path, text: &str) -> Option<Game> {
+    menu_entry_with_fields(path, &parse_desktop_fields(text))
 }
 
 #[cfg(test)]

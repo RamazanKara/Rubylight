@@ -1,8 +1,12 @@
 //! Local launcher discovery. Scanning never starts a launcher or changes its files.
 //!
 //! Steam keeps its own records. Epic and GOG games are the ones Heroic installed. Folders of
-//! games and ROMs are scanned alongside Lutris, Bottles and the desktop's application menu.
+//! games and ROMs are scanned alongside Lutris, Bottles, itch.io, Flatpak exports and the
+//! desktop's application menu.
+mod flatpak;
+mod itch;
 mod launch;
+mod lutris;
 mod menu;
 mod stores;
 mod tracking;
@@ -335,7 +339,10 @@ pub fn discover(settings: &library::Settings) -> Discovery {
             }
             Source::Local => {
                 local(settings, games, errors);
+                lutris::discover(games, errors);
                 stores::discover(games, errors);
+                itch::discover(games, errors);
+                flatpak::discover(games, errors);
                 menu::discover(games, errors);
                 true
             }

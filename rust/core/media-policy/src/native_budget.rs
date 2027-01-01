@@ -62,6 +62,7 @@ pub struct Pictures {
     lost: [bool; PICTURES],
     expected: Option<u64>,
     datagram: u64,
+    port_bps: u64,
     retried: Box<[u64]>,
 }
 
@@ -92,6 +93,7 @@ impl Pictures {
             recent: [None; PICTURES],
             lost: [false; PICTURES],
             expected: None,
+            port_bps: u64::from(mode.pyrowave_client_link_mbps) * 1_000_000,
             datagram: mode.packet_size as u64 + 16 + network_pacing::overhead(false) as u64,
             retried: vec![u64::MAX; SHARDS].into_boxed_slice(),
         }
@@ -422,7 +424,23 @@ impl Pictures {
         ceiling = ceiling.min((four_parity / 1_000).clamp(1, u64::from(u32::MAX)) as u32);
         self.kbps = self.wire.encoder_kbps(capacity, ceiling, fec, self.period);
         let needed = self.wire.video_bps(self.kbps, fec, self.period);
-        let pace = pace_bps.unwrap_or(bound).min(bound);
+        // Use the ordinary wired route margin. Neither a fast port nor
+        // a packetized rate floor can override the measured path speed.
+        let port = self.port_bps;
+        let route = network_pacing::rate_bps_following_client(
+            0,
+            self.kbps,
+            port.max(1_000_000_000),
+            false,
+            needed,
+            port,
+            true,
+        );
+        // The usual wire estimate assumes a single block. Leave only
+        // as much margin as every track's four mandatory repairs allow.
+        let margin = four_parity.saturating_sub(u64::from(self.kbps) * 1_000);
+        let route = route.max(bound.saturating_sub(margin));
+        let pace = pace_bps.unwrap_or(bound).min(bound).min(route);
         send.set_pace(if path.reader_stalled {
             network_pacing::apply_recv_buf_pace_cap(pace, 0, send.data_kib(), self.kbps, needed)
         } else {
@@ -440,6 +458,29 @@ impl Pictures {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picture_pace_respects_both_the_port_and_the_path() {
+        let mode = Negotiated {
+            bitrate_kbps: 10_000,
+            packet_size: 1392,
+            fps: 60,
+            pyrowave_client_link_mbps: 100,
+            ..Default::default()
+        };
+        for (measured_bps, expected) in [(150_000_000, 80_000_000), (45_000_000, 45_000_000)] {
+            let mut p = Pictures::new(&mode, Instant::now());
+            let mut send = Budget::new(1);
+            let path = Path {
+                measured_bps,
+                delivery_bps: 1_000_000,
+                ..Path::default()
+            };
+            send.feedback(0, path);
+            p.tick(&mut send, 0, path);
+            assert_eq!(send.pace(), expected);
+        }
+    }
 
     #[test]
     fn only_a_loss_since_the_repair_needs_another() {

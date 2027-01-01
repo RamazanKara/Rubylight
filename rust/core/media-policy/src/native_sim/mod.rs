@@ -591,6 +591,7 @@ impl Run {
             height: stream.height,
             fps: case.fps,
             packet_size: 1392,
+            pyrowave_client_link_mbps: stream.port_mbps,
             bitrate_kbps: stream.requested_kbps,
             moonlight_features: FEC_STATUS_FEATURE,
             ..Default::default()

@@ -109,10 +109,16 @@ impl Rhythm {
 unsafe impl Send for Session {}
 
 impl Session {
-    pub fn open(plan: &Plan) -> Result<Self> {
-        let untried = if plan.hurries_most() { 3 } else { 0 };
+    /// `fast` as in [`Plan::hurried_fps`].
+    pub fn open(plan: &Plan, fast: bool) -> Result<Self> {
+        // Low-latency control shows a refusal from the second picture on.
+        let untried = if fast && plan.control == Control::Streaming {
+            2
+        } else {
+            0
+        };
         #[cfg(test)]
-        let plan = &super::tests::recovery::refusing(*plan);
+        let plan = &super::tests::recovery::refusing(*plan, untried > 0);
         let yes = CFBoolean::new(true);
         // SAFETY: These are constant strings of VideoToolbox.
         let (hardware, bounded) = unsafe {
@@ -171,7 +177,7 @@ impl Session {
         // SAFETY: The session is live.
         let status = unsafe { this.raw.prepare_to_encode_frames() };
         check(status, "the video encoder could not get ready")?;
-        this.keep_fast(plan);
+        this.keep_fast(plan, fast);
         Ok(this)
     }
 
@@ -251,8 +257,8 @@ impl Session {
 
     /// Expecting more than the stream's rate keeps the media engine fast. It counts for the speed
     /// only between preparing the session and its first picture. Later it does nothing.
-    fn keep_fast(&self, plan: &Plan) {
-        let Some(rate) = plan.hurried_fps() else {
+    fn keep_fast(&self, plan: &Plan, fast: bool) {
+        let Some(rate) = plan.hurried_fps(fast) else {
             return;
         };
         // SAFETY: The key is a constant string of VideoToolbox, for a number.

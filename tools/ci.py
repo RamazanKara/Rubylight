@@ -47,6 +47,7 @@ WORKFLOWS = {
     'www': 'www.yml',
     'windows-arm64': 'nightjar-windows-arm64.yml',
     'mirror': 'nightjar-mirror.yml',
+    'macos-host': 'macos-host.yml',
 }
 WORKFLOW_NAMES = {
     'host': 'Rubylight Windows',
@@ -59,9 +60,10 @@ WORKFLOW_NAMES = {
     'www': 'Website',
     'windows-arm64': 'Nightjar Windows ARM64',
     'mirror': 'Nightjar mirror',
+    'macos-host': 'macOS host',
 }
 # Keep --dispatch all's original scope. The mirror publishes to another repository.
-DISPATCH = [k for k in WORKFLOWS if k != 'mirror']
+DISPATCH = [k for k in WORKFLOWS if k not in ('mirror', 'macos-host')]
 DISPATCH_ALL = [k for k in DISPATCH if k not in ('www', 'windows-arm64')]
 # The Macs, and the quick job that must have compiled the commit before one is used.
 SCARCE = ('macos', 'ios')
@@ -237,6 +239,8 @@ def runs_for(branch, sha, dispatches=()):
     # manual runs for the latest verdict, including a failure after a green run.
     manual = MAC_WORKFLOWS.intersection(dispatches)
     return [r for r in data if r['headSha'] == sha and r.get('headBranch', branch) == branch
+            # A manual host release can check out a different commit via inputs.commit.
+            and (branch != 'main' or r['workflowName'] != WORKFLOW_NAMES['macos-host'] or r['event'] == 'push')
             and (r['workflowName'] not in manual or r['event'] == 'workflow_dispatch') and (
         r['event'] in ('push', 'workflow_dispatch') or
         # A non-push upstream run triggers a skipped mirror. It says nothing
@@ -431,6 +435,7 @@ CHECKS = {
     'webos': ('Package for LG TVs',),
     'www': ('Pages',),
     'mirror': ('mirror',),
+    'macos-host': ('package',),
     'windows-arm64': ('Compile',),
     'ios': ('iOS device on xcode-27', 'iOS simulator on xcode-27', 'Apple TV'),
     'macos': ('Desktop on macos-26', 'Universal DMG on macos-26'),

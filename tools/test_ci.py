@@ -95,11 +95,11 @@ class Filters(unittest.TestCase):
             branches, _ = ci.path_filter(ci.WORKFLOWS[key])
             self.assertEqual(branches[0], 'main', key)
             # Macs are scarce: a working branch gets its Mac runs by hand, once per batch.
-            self.assertEqual(ci.branch_matches(branches, 'wip/x'), key not in ('macos', 'ios', 'mirror'), key)
+            self.assertEqual(ci.branch_matches(branches, 'wip/x'), key not in ('macos', 'ios', 'mirror', 'macos-host'), key)
             self.assertFalse(ci.branch_matches(branches, 'RamazanKara/nj-redesign'), key)
         self.assertEqual(ci.expected('wip/x', ['docs/building.md', 'rust/RELEASE_NOTES.md', 'client/docs/settings.md']), ['www'])
-        self.assertEqual(ci.expected('main', ['client/docs/settings.md']), ['www', 'mirror'])
-        self.assertEqual(ci.expected('main', ['client/LICENSE.txt']), ['mirror'])
+        self.assertEqual(ci.expected('main', ['client/docs/settings.md']), ['www', 'mirror', 'macos-host'])
+        self.assertEqual(ci.expected('main', ['client/LICENSE.txt']), ['mirror', 'macos-host'])
         self.assertEqual(ci.expected('wip/x', ['client/LICENSE.txt']), [])
         self.assertEqual(ci.expected('wip/x', ['.github/workflows/nightjar-windows-arm64.yml']), ['tools', 'windows-arm64'])
         self.assertEqual(ci.expected('wip/x', ['rust/core/session/src/lib.rs']), ['host', 'tools'])
@@ -117,7 +117,7 @@ class Filters(unittest.TestCase):
         self.assertEqual(ci.expected('wip/x', ['AGENTS.md']), ['tools', 'www'])
         self.assertEqual(ci.expected('wip/x', ['client/AGENTS.md']), ['tools', 'www'])
         self.assertEqual(ci.expected('wip/x', ['.agents/skills/merge-pr/SKILL.md']), ['tools', 'www'])
-        self.assertEqual(ci.expected('main', ['client/protocol/android/src/lib.rs']), ['android', 'macos', 'ios', *common, 'mirror'])
+        self.assertEqual(ci.expected('main', ['client/protocol/android/src/lib.rs']), ['android', 'macos', 'ios', *common, 'mirror', 'macos-host'])
         self.assertEqual(ci.expected('feature/x', ['rust/core/session/src/lib.rs']), [])
 
     def test_main_keeps_its_triggers(self):

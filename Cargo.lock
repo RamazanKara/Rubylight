@@ -2666,6 +2666,7 @@ dependencies = [
  "if-addrs",
  "nightjar-engine",
  "nightjar-gamestream",
+ "nightjar-native",
  "nightjar-policy",
  "ring",
  "rubylight-native-api",
@@ -2721,6 +2722,18 @@ dependencies = [
  "serde_json",
  "socket2",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "nightjar-native"
+version = "0.1.0"
+dependencies = [
+ "nightjar-engine",
+ "rubylight-native",
+ "rubylight-wire",
+ "rustls",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -3810,10 +3823,12 @@ name = "rubylight-interop"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "axum",
  "butterpollo-crypto",
  "butterpollo-gamestream",
  "butterpollo-input-policy",
  "butterpollo-media-policy",
+ "butterpollo-native",
  "butterpollo-session",
  "butterpollo-stream",
  "butterpollo-web",

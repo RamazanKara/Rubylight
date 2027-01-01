@@ -9,6 +9,8 @@ publish = false
 
 [dev-dependencies]
 anyhow.workspace = true
+axum = "0.8"
+butterpollo-native = { path = "../../rust/host/native" }
 butterpollo-crypto = { path = "../../rust/core/crypto" }
 butterpollo-input-policy = { path = "../../rust/core/input-policy" }
 butterpollo-media-policy = { path = "../../rust/core/media-policy" }
@@ -17,7 +19,7 @@ butterpollo-gamestream = { path = "../../rust/host/gamestream", features = ["tes
 butterpollo-stream = { path = "../../rust/host/stream", features = ["test-support"] }
 butterpollo-web = { path = "../../rust/host/web", features = ["test-support"] }
 butterpollo-win-display = { path = "../../rust/windows/display" }
-nightjar-core = { path = "../../client/protocol/client" }
+nightjar-core = { path = "../../client/protocol/client", features = ["native-connection"] }
 nightjar-policy = { path = "../../client/protocol/policy" }
 rubylight-native-api = { path = "../../client/protocol/native-api" }
 rubylight-protocol = { path = "../../client/protocol/core" }

@@ -9,6 +9,7 @@ use std::{
 };
 
 mod catalog_gen;
+mod display_layouts;
 mod display_sizes;
 mod retired_gen;
 mod save;
@@ -16,6 +17,10 @@ mod settings30;
 mod swap_chain;
 mod types;
 pub use catalog_gen::{DEFAULT_VOICE_CHAT_APPS, HARDWARE_METRICS, RESTART_KEYS};
+pub use display_layouts::{
+    MAX_SAVED_DISPLAY_LAYOUTS, MAX_SAVED_LAYOUT_DISPLAYS, MAX_SAVED_LAYOUT_NAME_CHARS,
+    SAVED_DISPLAY_LAYOUTS_KEY, SavedDisplayLayout, SavedDisplaySlot, parse_saved_display_layouts,
+};
 pub use display_sizes::{DisplaySize, parse_display_sizes};
 pub use settings30::{DisplayAdjust, SETTINGS_30, TouchMode};
 pub use swap_chain::{DIRECT_CONVERSION, SwapChainChoice, VIRTUAL_DISPLAY_D3D12};
@@ -836,6 +841,22 @@ impl Config {
             Ok(folders) => folders,
             Err(error) => {
                 refused("shared_folders", value, &error);
+                Vec::new()
+            }
+        }
+    }
+    /// `saved_display_layouts`: named monitor arrangements saved in the
+    /// console. An unreadable value is reported and ignored so older or
+    /// hand-edited files stay readable.
+    pub fn saved_display_layouts(&self) -> Vec<SavedDisplayLayout> {
+        let value = self.get(SAVED_DISPLAY_LAYOUTS_KEY, "[]");
+        if value.trim().is_empty() {
+            return Vec::new();
+        }
+        match parse_saved_display_layouts(value) {
+            Ok(layouts) => layouts,
+            Err(error) => {
+                refused(SAVED_DISPLAY_LAYOUTS_KEY, value, &error);
                 Vec::new()
             }
         }

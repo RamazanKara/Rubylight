@@ -108,10 +108,13 @@ export function countChangedByTab(
   return counts;
 }
 
+/** Settings managed on another console page rather than the Settings form. */
+const MANAGED_ELSEWHERE: ReadonlySet<string> = new Set(['saved_display_layouts']);
+
 /** Stored or newly added keys the schema does not describe. */
 export function findUnknownKeys(config: Config, edits: Edits, byKey: ReadonlyMap<string, Setting>): string[] {
   return [...new Set([...Object.keys(config), ...Object.keys(edits)])]
-    .filter((key) => !byKey.has(key) && !NOT_SETTINGS.has(key) && !otherPlatform.has(key))
+    .filter((key) => !byKey.has(key) && !NOT_SETTINGS.has(key) && !otherPlatform.has(key) && !MANAGED_ELSEWHERE.has(key))
     .sort();
 }
 

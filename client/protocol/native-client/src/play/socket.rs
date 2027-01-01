@@ -153,6 +153,32 @@ impl Sockets {
         self.seal.lock().unwrap().0.stop();
         self.receive.lock().unwrap().stop();
     }
+
+    #[cfg(test)]
+    pub(in crate::play) fn for_test(udp: UdpSocket, remote: SocketAddr) -> Arc<Self> {
+        let (sealer, opener) = native_media::connection(
+            Zeroizing::new([9; 32]),
+            MediaSuite::Aes128Gcm,
+            StreamRole::Client,
+            remote,
+        );
+        let (tx, rx) = mpsc::sync_channel(8);
+        Arc::new(Self {
+            inputs: None,
+            voice: Default::default(),
+            motors: Default::default(),
+            pictures: Mutex::new(None),
+            route: Arc::new(super::roam::Route::default()),
+            location: StreamLocation::Local,
+            split: false,
+            buffer: None,
+            rest: Mutex::new(rx),
+            picture_wake: net::NextSocket::default(),
+            sound_wake: tx,
+            receive: Mutex::new(Receiver::new(opener)),
+            seal: Mutex::new((sealer, udp)),
+        })
+    }
 }
 
 pub(super) struct Open {

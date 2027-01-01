@@ -127,6 +127,14 @@ struct Dial {
 
 impl Dial {
     async fn connect(&self, plan: &Plan) -> Result<Open, Failure> {
+        let list = timeout(CONNECT, addresses(&self.peer))
+            .await
+            .map_err(|_| Failure::Offline)?
+            .map_err(Cause::dial)?;
+        self.connect_to(plan, list).await
+    }
+
+    async fn connect_to(&self, plan: &Plan, list: Vec<SocketAddr>) -> Result<Open, Failure> {
         let hello = offer(plan)?;
         let device = Identity {
             certificate: self.device.certificate.clone(),
@@ -139,7 +147,7 @@ impl Dial {
         )
         .map_err(|_| Failure::Invalid)?;
         timeout(CONNECT, async {
-            let mut list = addresses(&self.peer).await.map_err(Cause::dial)?.into_iter();
+            let mut list = list.into_iter();
             let mut tasks = tokio::task::JoinSet::<io::Result<Open>>::new();
             let mut next = tokio::time::Instant::now();
 

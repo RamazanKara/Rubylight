@@ -25,16 +25,74 @@ struct State {
     held: bool,
     until: Option<Instant>,
     target: Option<SocketAddr>,
-    approved: Option<SocketAddr>,
+    approved: [Option<SocketAddr>; 2],
+    recovering: bool,
 }
 
 impl State {
-    fn allowed(&self, local: SocketAddr, route: SocketAddr) -> bool {
+    fn approve(&mut self, route: SocketAddr) {
+        self.approved[usize::from(route.is_ipv6())] = Some(route);
+    }
+
+    fn is_approved(&self, route: SocketAddr) -> bool {
+        self.approved[usize::from(route.is_ipv6())]
+            .is_some_and(|approved| stays_on(approved, route))
+    }
+
+    fn allowed_at(&self, local: SocketAddr, route: SocketAddr, now: Instant) -> bool {
         !self.held
             && self.config.enabled
             && (stays_on(local, route)
                 || !self.config.platform_hints
-                || self.until.is_some_and(|until| Instant::now() < until))
+                || self.until.is_some_and(|until| now < until))
+    }
+
+    fn allowed(&self, local: SocketAddr, route: SocketAddr) -> bool {
+        self.allowed_at(local, route, Instant::now())
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum RecoveryTargets {
+    Dial(Vec<SocketAddr>),
+    Wait,
+    Stop,
+}
+
+fn select_recovery_targets(
+    local: SocketAddr,
+    candidates: &[SocketAddr],
+    mut route_of: impl FnMut(SocketAddr) -> io::Result<SocketAddr>,
+    state: &mut State,
+    now: Instant,
+) -> RecoveryTargets {
+    if state.held {
+        return RecoveryTargets::Stop;
+    }
+    let mut routed = false;
+    let mut allowed = Vec::new();
+    for &candidate in candidates {
+        let Ok(route) = route_of(candidate) else {
+            continue;
+        };
+        routed = true;
+        let same = stays_on(local, route);
+        let permitted = same
+            || state.config.enabled
+                && (state.is_approved(route) || state.allowed_at(local, route, now));
+        if permitted {
+            if !same {
+                state.approve(route);
+            }
+            allowed.push(candidate);
+        }
+    }
+    if !allowed.is_empty() {
+        RecoveryTargets::Dial(allowed)
+    } else if routed {
+        RecoveryTargets::Stop
+    } else {
+        RecoveryTargets::Wait
     }
 }
 
@@ -49,7 +107,7 @@ impl Play {
         let local = active.sockets.local();
         let watch = &self.live.roam;
         let mut state = watch.state.lock().unwrap();
-        state.approved = None;
+        state.approved = [None, None];
         state.held = hint.metered && !state.config.metered;
         if state.held || !state.config.enabled {
             state.target = None;
@@ -73,6 +131,9 @@ impl Play {
             state.target = Some(route);
             watch.changed.notify_one();
             return NetworkChange::Roamed;
+        }
+        if state.recovering || route.is_err() {
+            watch.changed.notify_one();
         }
         NetworkChange::CarriesOn
     }
@@ -196,21 +257,24 @@ impl Watch {
                 }
                 _ => continue,
             };
-            let allowed = {
+            let (allowed, held) = {
                 let mut state = self.state.lock().unwrap();
                 let allowed = !state.held && (requested.is_some() || state.allowed(local, target));
                 if allowed {
-                    state.approved = Some(target);
+                    state.approve(target);
                     if !stays_on(local, target) {
                         state.until = None;
                     }
                 }
-                allowed
+                (allowed, state.held)
             };
             if !allowed {
                 if now.saturating_sub(last.max(sockets.route.last_ack.load(Ordering::Acquire)))
                     >= 4_000_000
                 {
+                    if !held && stays_on(local, target) {
+                        return None;
+                    }
                     return Some(error::DISCONNECTED);
                 }
                 continue;
@@ -257,39 +321,312 @@ impl Watch {
         old: &Active,
         plan: &Plan,
     ) -> Result<Open, Failure> {
+        self.recover_with(dial, old, plan, net::local_address_toward)
+            .await
+    }
+
+    async fn recover_with(
+        &self,
+        dial: &Dial,
+        old: &Active,
+        plan: &Plan,
+        mut route_of: impl FnMut(SocketAddr) -> io::Result<SocketAddr>,
+    ) -> Result<Open, Failure> {
+        struct Recovering<'a>(&'a Mutex<State>);
+        impl Drop for Recovering<'_> {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().recovering = false;
+            }
+        }
+        self.state.lock().unwrap().recovering = true;
+        let _guard = Recovering(&self.state);
         let start = Instant::now();
         let local = old.sockets.local();
         let remote = old.connection.remote_address();
         while start.elapsed() < Duration::from_millis(nightjar_policy::recovery::WINDOW_MS) {
-            let route = net::local_address_toward(remote);
-            if let Ok(route) = route {
-                {
-                    let state = self.state.lock().unwrap();
-                    if state.held
-                        || !stays_on(local, route)
-                            && !state.allowed(local, route)
-                            && !state
-                                .approved
-                                .is_some_and(|approved| stays_on(approved, route))
-                    {
-                        return Err(Failure::Offline);
+            let mut candidates = tokio::select! {
+                biased;
+                _ = self.changed.notified() => continue,
+                resolved = timeout(CONNECT, addresses(&dial.peer)) => {
+                    resolved.ok().and_then(Result::ok).unwrap_or_default()
+                }
+            };
+            if !candidates.contains(&remote) {
+                candidates.push(remote);
+            }
+            let targets = {
+                let mut state = self.state.lock().unwrap();
+                select_recovery_targets(
+                    local,
+                    &candidates,
+                    &mut route_of,
+                    &mut state,
+                    Instant::now(),
+                )
+            };
+            match targets {
+                RecoveryTargets::Stop => return Err(Failure::Offline),
+                RecoveryTargets::Dial(targets) => {
+                    let dialed = tokio::select! {
+                        biased;
+                        _ = self.changed.notified() => continue,
+                        result = dial.connect_to(plan, targets) => result,
+                    };
+                    match dialed {
+                        Err(Failure::Offline) => {}
+                        result => return result,
                     }
                 }
-                let dialed = tokio::select! {
-                    biased;
-                    _=self.changed.notified()=>continue,
-                    result=dial.connect(plan)=>result,
-                };
-                match dialed {
-                    Err(Failure::Offline) => {}
-                    result => return result,
-                }
+                RecoveryTargets::Wait => {}
             }
             tokio::select! {
-                _=tokio::time::sleep(Duration::from_millis(500))=>{},
-                _=self.changed.notified()=>{},
+                _ = tokio::time::sleep(Duration::from_millis(500)) => {},
+                _ = self.changed.notified() => {},
             }
         }
         Err(Failure::Offline)
     }
+}
+
+#[tokio::test]
+async fn review_m3_android_platform_hints_keeps_60s_recovery() {
+    use nightjar_engine::http::{
+        HostClient,
+        identity::tests::{fixture, fixture_host},
+    };
+    use rubylight_native::{
+        server_config,
+        wire::{
+            self,
+            hello::{ClientHello, HostHello},
+            stream,
+        },
+    };
+    use rubylight_native_api::stream::{Answer, Attachment, Plan, Tracks};
+    use rustls::{RootCertStore, server::WebPkiClientVerifier};
+
+    fn make_server_cfg() -> rubylight_native::quinn::ServerConfig {
+        let host = fixture_host();
+        let client = fixture();
+        let mut roots = RootCertStore::empty();
+        roots.add(identity(&client).certificate).unwrap();
+        let verifier = WebPkiClientVerifier::builder_with_provider(
+            Arc::new(roots),
+            Arc::new(rustls::crypto::ring::default_provider()),
+        )
+        .build()
+        .unwrap();
+        server_config(identity(&host), verifier).unwrap()
+    }
+    let host = fixture_host();
+    let client = fixture();
+    let (server_udp, port) = loop {
+        let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = udp.local_addr().unwrap().port();
+        if port <= u16::MAX - 5 {
+            break (udp, port);
+        }
+    };
+    let remote = SocketAddr::from(([127, 0, 0, 1], port));
+    let server = endpoint(server_udp, Some(make_server_cfg()), Arc::new(())).unwrap();
+
+    // Establish an initial connection from 127.0.0.2 so local_address_toward(127.0.0.1)
+    // is a different local IP (127.0.0.1), triggering the !stays_on platform_hints path.
+    let old_udp = UdpSocket::bind("127.0.0.2:0").unwrap();
+    old_udp.set_nonblocking(true).unwrap();
+    let old_ep = endpoint(old_udp.try_clone().unwrap(), None, Arc::new(())).unwrap();
+    let client_cfg = client_config(
+        identity(&client),
+        Some(host.certificate_der()),
+        rubylight_wire::aead_media::current_target_prefers_chacha20(),
+    )
+    .unwrap();
+    let connecting = old_ep
+        .connect_with(client_cfg, remote, "127.0.0.1")
+        .unwrap();
+    let (old_conn_res, server_conn) = tokio::join!(connecting, async {
+        server.accept().await.unwrap().await.unwrap()
+    });
+    let old_conn = Connection::new(old_conn_res.unwrap()).unwrap();
+    drop(server_conn);
+    server.close(0u32.into(), b"");
+    server.wait_idle().await;
+    drop(server);
+
+    let sockets = Sockets::for_test(old_udp, remote);
+    let plan = Plan {
+        microphone: true,
+        ..Default::default()
+    };
+    let old = Active::new(
+        old_conn,
+        sockets,
+        Answer {
+            plan: plan.clone(),
+            attachment: Attachment {
+                run: [1; 16],
+                session: 1,
+                id: 1,
+                owner_revision: 1,
+            },
+            tracks: Tracks::default(),
+            ..Default::default()
+        },
+    );
+    let pc = HostClient::new("127.0.0.1", port + 5, Arc::new(client))
+        .unwrap()
+        .with_https_port(port);
+    pc.pin_server_certificate_der(Some(host.certificate_der().to_vec()));
+    let dial = Dial {
+        peer: Arc::new(pc.page_peer().unwrap()),
+        device: identity(pc.identity().unwrap()),
+    };
+
+    let watch = Watch::default();
+    {
+        let mut state = watch.state.lock().unwrap();
+        state.config = RoamingConfig {
+            enabled: true,
+            metered: false,
+            platform_hints: true,
+        };
+        state.until = Some(Instant::now() + Duration::from_secs(5));
+        state.approved = [None, None];
+    }
+
+    let reopen = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(5300)).await;
+        let udp = UdpSocket::bind(remote).unwrap();
+        let server = endpoint(udp, Some(make_server_cfg()), Arc::new(())).unwrap();
+        let conn = Connection::new(server.accept().await.unwrap().await.unwrap()).unwrap();
+        let mut urgent = conn.accept().await.unwrap();
+        assert_eq!(urgent.kind(), stream::URGENT);
+        let mut buf = vec![];
+        let hello = ClientHello::decode(urgent.read_record(&mut buf).await.unwrap()).unwrap();
+        buf.clear();
+        HostHello {
+            version: wire::VERSION,
+            cipher: hello.fastest,
+            run: [1; 16],
+            ..Default::default()
+        }
+        .encode_into(&mut buf);
+        urgent.write_record(&buf).await.unwrap();
+        conn.paired();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        drop(server);
+    });
+
+    let result = timeout(Duration::from_secs(12), watch.recover(&dial, &old, &plan))
+        .await
+        .unwrap();
+    reopen.abort();
+    assert!(
+        result.is_ok(),
+        "Android platform_hints recovery aborted past 5s window: {:?}",
+        result.err()
+    );
+}
+
+#[test]
+fn review_m3_recover_switches_ipv4_and_ipv6() {
+    let v4_old = SocketAddr::from(([192, 168, 1, 10], 5000));
+    let v4_new = SocketAddr::from(([10, 0, 0, 10], 0));
+    let v4_remote = SocketAddr::from(([192, 168, 1, 20], 47984));
+    let v6_old = SocketAddr::from(([0x2001, 0xdb8, 0, 0, 0, 0, 0, 10], 5000));
+    let v6_new = SocketAddr::from(([0x2001, 0xdb8, 0, 1, 0, 0, 0, 10], 0));
+    let v6_remote = SocketAddr::from(([0x2001, 0xdb8, 0, 0, 0, 0, 0, 20], 47984));
+    let candidates = [v4_remote, v6_remote];
+    let now = Instant::now();
+
+    // IPv4 -> IPv6-only with roaming on and platform_hints:
+    // IPv4 has no route, IPv6 is hinted within 5s and stays approved past 5s.
+    let mut state = State {
+        config: RoamingConfig {
+            enabled: true,
+            metered: false,
+            platform_hints: true,
+        },
+        until: Some(now + Duration::from_secs(5)),
+        ..Default::default()
+    };
+    let v6_only = |addr: SocketAddr| {
+        if addr.is_ipv6() {
+            Ok(v6_new)
+        } else {
+            Err(io::ErrorKind::NetworkUnreachable.into())
+        }
+    };
+    assert_eq!(
+        select_recovery_targets(v4_old, &candidates, v6_only, &mut state, now),
+        RecoveryTargets::Dial(vec![v6_remote])
+    );
+    assert_eq!(
+        select_recovery_targets(
+            v4_old,
+            &candidates,
+            v6_only,
+            &mut state,
+            now + Duration::from_secs(20),
+        ),
+        RecoveryTargets::Dial(vec![v6_remote])
+    );
+
+    // IPv6 -> IPv4-only with roaming on:
+    let mut state = State {
+        config: RoamingConfig {
+            enabled: true,
+            metered: false,
+            platform_hints: false,
+        },
+        ..Default::default()
+    };
+    let v4_only = |addr: SocketAddr| {
+        if addr.is_ipv4() {
+            Ok(v4_new)
+        } else {
+            Err(io::ErrorKind::NetworkUnreachable.into())
+        }
+    };
+    assert_eq!(
+        select_recovery_targets(v6_old, &candidates, v4_only, &mut state, now),
+        RecoveryTargets::Dial(vec![v4_remote])
+    );
+
+    // Roaming off on dual-stack keeps only the same-network IPv4 address.
+    let mut state = State {
+        config: RoamingConfig {
+            enabled: false,
+            metered: false,
+            platform_hints: false,
+        },
+        ..Default::default()
+    };
+    let dual_same_v4 = |addr: SocketAddr| {
+        Ok(if addr.is_ipv4() {
+            SocketAddr::new(v4_old.ip(), 0)
+        } else {
+            v6_new
+        })
+    };
+    assert_eq!(
+        select_recovery_targets(v4_old, &candidates, dual_same_v4, &mut state, now),
+        RecoveryTargets::Dial(vec![v4_remote])
+    );
+    // Roaming off on an IPv6-only network stops immediately.
+    assert_eq!(
+        select_recovery_targets(v4_old, &candidates, v6_only, &mut state, now),
+        RecoveryTargets::Stop
+    );
+    // No route on any family waits instead of stopping.
+    assert_eq!(
+        select_recovery_targets(
+            v4_old,
+            &candidates,
+            |_| Err(io::ErrorKind::NetworkUnreachable.into()),
+            &mut state,
+            now,
+        ),
+        RecoveryTargets::Wait
+    );
 }

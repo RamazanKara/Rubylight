@@ -51,9 +51,9 @@ async fn query(remote: IpAddr) -> Option<NetworkPath> {
                 .ok()??;
         return Some(embedded_path(kind));
     }
-    // Unit tests exercise routing/authentication without talking to a local VPN.
+    // Tests exercise routing/authentication without talking to a local VPN.
     // The status parser is separately covered with captured-shape JSON fixtures.
-    if cfg!(test) {
+    if cfg!(any(test, feature = "test-support")) {
         return None;
     }
     // Use the standard protected installation path rather than the service's

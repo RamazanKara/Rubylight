@@ -218,6 +218,7 @@ pub mod stall_watch;
 pub mod statistical_fec;
 pub mod stream_policy;
 pub mod stream_preset;
+pub mod stream_settings;
 pub mod stutter_report;
 pub mod timing_record;
 pub mod topology;

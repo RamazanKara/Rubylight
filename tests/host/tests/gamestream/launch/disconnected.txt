@@ -1,0 +1,8 @@
+200 OK
+content-type: application/xml; charset=utf-8
+content-length: 187
+
+<?xml version="1.0" encoding="utf-8"?>
+<root status_code="503" status_message="The host Windows session is disconnected or changing. Retry in a moment.">
+<gamesession>0</gamesession>
+</root>

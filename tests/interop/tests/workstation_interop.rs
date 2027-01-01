@@ -7,9 +7,9 @@ mod linux;
 
 use anyhow::Result;
 use api::{AttachmentTicket, SessionAction, SessionReply, WorkPhase};
+use butterpollo_gamestream::reconnect_harness::{Harness, until};
 use butterpollo_session::{native::VIEW, workstation as host};
 use butterpollo_stream::{
-    stream::reconnect_harness::{Harness, until},
     tls,
     workstation::{
         WorkstationRuntime,
@@ -3385,7 +3385,7 @@ enum Game {
     /// Moonlight on another paired device.
     OtherDevice(
         Arc<butterpollo_stream::state::Session>,
-        Box<butterpollo_stream::stream::reconnect_harness::Client>,
+        Box<butterpollo_gamestream::reconnect_harness::Client>,
     ),
 }
 

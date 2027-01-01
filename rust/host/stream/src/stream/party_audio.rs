@@ -13,7 +13,6 @@ use butterpollo_media_policy::audio_dsp::party::{MAX_SLOTS, PartyControls, Party
 use butterpollo_session::session::{Launch, Role};
 use butterpollo_win_io::audio_party_route::{self, CouchMirror, CouchMirrorRing};
 use rubylight_native_api::party_audio::HostOutputMode;
-use rubylight_protocol::party_audio;
 use std::{
     collections::{HashMap, VecDeque},
     net::UdpSocket,
@@ -100,14 +99,7 @@ pub(in crate::stream) enum PeerPartyAudio {
 
 impl PeerPartyAudio {
     pub(in crate::stream) fn from_launch<P, A>(launch: &Launch<P, A>) -> Self {
-        if launch.role == Role::Stream
-            && party_audio::requested(
-                launch
-                    .options
-                    .get(party_audio::LAUNCH_PARAMETER)
-                    .map(String::as_str),
-            )
-        {
+        if launch.role == Role::Stream && launch.options.extensions.party_audio {
             Self::NeedsWake
         } else {
             Self::Ignored
@@ -265,12 +257,7 @@ impl PartyHub {
         };
         let slot_id = (bus_index as u32) + 1;
         let is_owner = s.launch.guest().is_none();
-        let opted_in = party_audio::requested(
-            s.launch
-                .options
-                .get(party_audio::LAUNCH_PARAMETER)
-                .map(String::as_str),
-        );
+        let opted_in = s.launch.options.extensions.party_audio;
         let controls = Arc::new(PartyControls::new());
         controls.set_self_slot_id(slot_id);
         if is_owner

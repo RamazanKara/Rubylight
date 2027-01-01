@@ -130,7 +130,7 @@ fn closing_the_game_from_the_console_waits_for_a_launch_in_progress() {
         apps::close(
             &host,
             &json!({}),
-            butterpollo_stream::nvhttp::QuitTarget::capture(&host),
+            butterpollo_stream::quit::QuitTarget::capture(&host),
         )
         .unwrap();
     });

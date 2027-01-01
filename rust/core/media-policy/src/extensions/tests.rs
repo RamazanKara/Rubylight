@@ -94,7 +94,7 @@ fn everything_offered_gives_the_exact_fields_and_lines() {
             ("ControllerIdentityVersion", "1"),
             ("QuickSuspendVersion", "1"),
             ("StreamDvrVersion", "1"),
-            ("LaunchCurtainVersion", "1"),
+            ("LaunchCurtainVersion", "2"),
             ("NvidiaEnhancements", "3"),
             ("HdrDynamicControl", "1"),
             ("AwayWakeRelayVersion", "1"),
@@ -179,7 +179,7 @@ fn launch_curtain_is_a_serverinfo_element_and_a_describe_id_per_launch() {
     };
     assert_eq!(
         host.serverinfo_fields(),
-        [("LaunchCurtainVersion", "1".to_string())]
+        [("LaunchCurtainVersion", "2".to_string())]
     );
     assert_eq!(host.describe_lines(), "");
     let stream = Offered {
@@ -712,25 +712,19 @@ fn audio_codecs_and_layouts_not_offered_or_not_possible_are_refused() {
 
 #[test]
 fn fec_choice_reads_the_launch_parameter() {
-    let options = |value: Option<&str>| -> BTreeMap<String, String> {
-        value
-            .map(|value| ("rlFecPercentage".to_owned(), value.to_owned()))
-            .into_iter()
-            .collect()
-    };
-    assert_eq!(fec_choice(&options(None)).unwrap(), FecChoice::Host);
-    assert_eq!(fec_choice(&options(Some("host"))).unwrap(), FecChoice::Host);
-    assert_eq!(fec_choice(&options(Some("auto"))).unwrap(), FecChoice::Auto);
+    assert_eq!(LaunchFec::parse(None), LaunchFec::Absent);
     assert_eq!(
-        fec_choice(&options(Some("0"))).unwrap(),
-        FecChoice::Fixed(0)
+        LaunchFec::parse(Some("host")),
+        LaunchFec::Chosen(FecChoice::Host)
     );
-    assert_eq!(
-        fec_choice(&options(Some("255"))).unwrap(),
-        FecChoice::Fixed(255)
-    );
+    let fec_choice = |value| LaunchFec::parse(value).choice();
+    assert_eq!(fec_choice(None).unwrap(), FecChoice::Host);
+    assert_eq!(fec_choice(Some("host")).unwrap(), FecChoice::Host);
+    assert_eq!(fec_choice(Some("auto")).unwrap(), FecChoice::Auto);
+    assert_eq!(fec_choice(Some("0")).unwrap(), FecChoice::Fixed(0));
+    assert_eq!(fec_choice(Some("255")).unwrap(), FecChoice::Fixed(255));
     for bad in ["256", "-1", "+5", "05x", "", "Auto"] {
-        let error = fec_choice(&options(Some(bad))).unwrap_err();
+        let error = fec_choice(Some(bad)).unwrap_err();
         assert_eq!(error.to_string(), "invalid rlFecPercentage", "{bad}");
     }
 }
@@ -791,12 +785,6 @@ fn gamepad_override_is_a_serverinfo_element_only() {
 fn packed_hdr10_plus_is_offered_and_taken_only_where_it_can_run() {
     let on = butterpollo_config::config::Config::default();
     let off = butterpollo_config::config::Config::parse("hdr_dynamic_metadata = false\n").unwrap();
-    let launch = |value: Option<&str>| -> BTreeMap<String, String> {
-        value
-            .map(|value| ("rlHdrDynamic".to_owned(), value.to_owned()))
-            .into_iter()
-            .collect()
-    };
     for (config, hdr_dynamic, modes, measures, offered) in [
         (&on, None, 15, true, true),
         (&on, Some("1"), 2, true, true),
@@ -809,7 +797,7 @@ fn packed_hdr10_plus_is_offered_and_taken_only_where_it_can_run() {
         (&off, Some("1"), 15, true, false),
     ] {
         assert_eq!(
-            packed_hdr10_plus(config, &launch(hdr_dynamic), modes, measures),
+            packed_hdr10_plus(config, LaunchSwitch::parse(hdr_dynamic), modes, measures),
             offered,
             "{hdr_dynamic:?} {modes} {measures}"
         );
@@ -843,17 +831,11 @@ fn packed_hdr10_plus_is_offered_and_taken_only_where_it_can_run() {
 
 #[test]
 fn hdr_dynamic_launch_parameter_only_turns_the_metadata_off() {
-    let options = |value: Option<&str>| -> BTreeMap<String, String> {
-        value
-            .map(|value| ("rlHdrDynamic".to_owned(), value.to_owned()))
-            .into_iter()
-            .collect()
-    };
-    assert!(hdr_dynamic_choice(&options(None)).unwrap());
-    assert!(hdr_dynamic_choice(&options(Some("1"))).unwrap());
-    assert!(!hdr_dynamic_choice(&options(Some("0"))).unwrap());
+    assert!(hdr_dynamic_choice(LaunchSwitch::parse(None)).unwrap());
+    assert!(hdr_dynamic_choice(LaunchSwitch::parse(Some("1"))).unwrap());
+    assert!(!hdr_dynamic_choice(LaunchSwitch::parse(Some("0"))).unwrap());
     for bad in ["", "2", "00", "false"] {
-        let error = hdr_dynamic_choice(&options(Some(bad))).unwrap_err();
+        let error = hdr_dynamic_choice(LaunchSwitch::parse(Some(bad))).unwrap_err();
         assert_eq!(error.to_string(), "invalid rlHdrDynamic", "{bad}");
     }
     let host_off =
@@ -865,7 +847,7 @@ fn hdr_dynamic_launch_parameter_only_turns_the_metadata_off() {
         (host_off, None, false),
     ] {
         let mut config: butterpollo_config::config::Config = host;
-        apply_hdr_dynamic(&mut config, &options(value)).unwrap();
+        apply_hdr_dynamic(&mut config, LaunchSwitch::parse(value)).unwrap();
         assert_eq!(config.hdr_dynamic_metadata(), on, "{value:?}");
     }
 }

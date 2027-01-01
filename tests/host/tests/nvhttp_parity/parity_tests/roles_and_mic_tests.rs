@@ -6,9 +6,7 @@ fn microphone_only_does_not_make_the_device_the_remote_input_owner() {
     let f = Fixture::new();
     let client = f.client(u32::MAX);
     let mut launch = f.launch(client.clone(), Role::InputOnly);
-    launch
-        .options
-        .insert(butterpollo_session::mic::ONLY_OPTION.into(), "1".into());
+    launch.options.mic_only = true;
     assert!(launch.mic_only());
     let session = butterpollo_stream::state::Session::new(
         launch,

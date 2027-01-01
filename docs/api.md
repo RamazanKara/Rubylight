@@ -15,7 +15,7 @@ Paired clients use other routes, on the streaming HTTPS port (`HttpsPort` from `
 | `/api/network-path` | [Remote connection route](network-path.md): the requesting peer's current Tailscale route category (`NetworkPathVersion`). |
 | `/internet-play/v1` | [Play over the internet](internet-play.md): this device's rendezvous secret, the host's session, public endpoints, IPv6 addresses, forwarded ports and port numbers (`RustHostInternetPlayVersion`). |
 
-Moonlight pairing, app discovery and streaming use the GameStream endpoints in [nvhttp.rs](../rust/host/stream/src/nvhttp.rs).
+Moonlight pairing, app discovery and streaming use the GameStream endpoints in [nvhttp.rs](../rust/host/gamestream/src/nvhttp.rs).
 
 ## Authentication
 

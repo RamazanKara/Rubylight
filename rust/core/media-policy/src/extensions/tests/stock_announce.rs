@@ -1,7 +1,7 @@
 //! Whole ANNOUNCE bodies as stock clients send them to a Sunshine-family host,
 //! built the way moonlight-common-c's `SdpGenerator.c` builds them for one that
 //! reports 7.1.431 or later: Moonlight-qt, Android and iOS all use it, and
-//! Nightjar's port (`client/protocol/client/src/sdp.rs`) adds packed 4:4:4 and
+//! Nightjar's port (`client/protocol/gamestream/src/sdp.rs`) adds packed 4:4:4 and
 //! the microphone. Each goes through the host's ANNOUNCE path and is accepted
 //! whatever the host offers.
 use super::ALL_ON;

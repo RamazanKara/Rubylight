@@ -1,0 +1,8 @@
+200 OK
+content-type: application/xml; charset=utf-8
+content-length: 121
+
+<?xml version="1.0" encoding="utf-8"?>
+<root status_code="400" status_message="invalid uniqueid">
+<paired>0</paired>
+</root>

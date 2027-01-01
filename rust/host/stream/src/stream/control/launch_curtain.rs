@@ -49,7 +49,8 @@ pub(super) fn send(
         p.launch_curtain.revision = Some(revision);
         return;
     }
-    let Some(frame) = state.encode() else {
+    let progress = s.launch.options.extensions.launch_curtain_progress;
+    let Some(frame) = state.encode_for(progress) else {
         p.launch_curtain.revision = Some(revision);
         tracing::warn!("launch curtain state does not fit its frame");
         return;

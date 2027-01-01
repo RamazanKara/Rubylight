@@ -334,8 +334,10 @@ impl Play {
                         Ok((open, live)) => {
                             let _ = ready.send(Ok(live.clone()));
                             let reason = drive(dial, open, &live, pause, requests).await;
-                            live.current().sockets.stop();
+                            let latest = live.current();
+                            latest.sockets.stop();
                             let _ = live.termination.set(reason);
+                            latest.sockets.wake_readers();
                         }
                         Err(error) => {
                             let _ = ready.send(Err(error));
@@ -533,6 +535,7 @@ async fn drive(
             }
             *live.active.write().unwrap() =
                 Active::new(next.connection.clone(), next.sockets.clone(), answer);
+            old.sockets.wake_readers();
             Ok(next)
         };
         tokio::select! {

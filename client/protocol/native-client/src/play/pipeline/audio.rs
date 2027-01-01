@@ -14,7 +14,12 @@ pub(super) fn receive(
     stop: &AtomicBool,
 ) {
     let mut stats = Default::default();
-    while !stop.load(Ordering::Acquire) && live.termination.get().is_none() {
+    let running = || {
+        !stop.load(Ordering::Acquire)
+            && !shared.stopping.load(Ordering::Acquire)
+            && live.termination.get().is_none()
+    };
+    while running() {
         let active = live.current();
         let sockets = &active.sockets;
         let ring = sockets.rest.lock().unwrap();
@@ -27,10 +32,7 @@ pub(super) fn receive(
         );
         audio.stats = stats;
         let mut revision = super::super::sound_id(sound.track.epoch, sound.format);
-        while !stop.load(Ordering::Acquire)
-            && live.termination.get().is_none()
-            && Arc::ptr_eq(&active, &live.current())
-        {
+        while running() && Arc::ptr_eq(&active, &live.current()) {
             let id = active.audio_epoch_format.load(Ordering::Acquire);
             if id != revision {
                 revision = id;
@@ -54,6 +56,7 @@ pub(super) fn receive(
             };
             let mut play = play;
             match received {
+                Ok(d) if d.size == 0 => break,
                 Ok(mut d) if now.saturating_sub(d.at) <= 50_000 => {
                     let opened = sockets
                         .receive

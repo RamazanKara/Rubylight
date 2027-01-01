@@ -317,9 +317,160 @@ impl AudioRenderer for Output {
     }
 }
 
+fn send_samples(
+    socket: &UdpSocket,
+    seal: &native_media::Sealer,
+    pictures: SocketAddr,
+    sound: SocketAddr,
+) {
+    use wire::picture::{Description, KEYFRAME, PictureHead, PictureKind, Shard};
+    let mut data = vec![0; dg::HEADER_BYTES];
+    data.extend_from_slice(
+        &PartHead {
+            track: 4,
+            epoch: 1,
+            kind: kind::PICTURE,
+            flags: KEYFRAME,
+        }
+        .encode(),
+    );
+    data.extend_from_slice(
+        &Shard {
+            picture: 1,
+            data: 1,
+            blocks: 1,
+            ..Default::default()
+        }
+        .encode(),
+    );
+    let (head, len) = PictureHead {
+        captured_us: 15,
+        kind: PictureKind::Keyframe,
+        description: Some(Description {
+            codec: codec::H264,
+            bits: 8,
+            chroma: chroma::YUV420,
+            width: 1280,
+            height: 720,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+    .encode()
+    .unwrap();
+    data.extend_from_slice(&head[..len]);
+    data.extend_from_slice(&[42; 256]);
+    data.resize(data.len() + dg::TAG_BYTES, 0);
+    let dest = seal.candidate(pictures).unwrap();
+    seal.claim_for(&dest, 1).unwrap().seal(&mut data).unwrap();
+    socket.send_to(&data, pictures).unwrap();
+    let mut data = vec![0; dg::HEADER_BYTES];
+    data.extend_from_slice(
+        &PartHead {
+            track: 5,
+            epoch: 1,
+            kind: kind::SOUND,
+            flags: 0,
+        }
+        .encode(),
+    );
+    assert!(
+        dg::Sound {
+            position: 0,
+            captured_us: Some(17),
+            format: 1,
+            piece: 0,
+            pieces: 1,
+            packet: &[23; 80],
+            copies: [None; dg::MAX_SOUND_COPIES]
+        }
+        .encode_into(kind::SOUND, &mut data)
+    );
+    data.resize(data.len() + dg::TAG_BYTES, 0);
+    seal.seal(&mut data).unwrap();
+    socket.send_to(&data, sound).unwrap();
+}
+
+#[tokio::test]
+async fn silent_receivers_release_the_next_connection() {
+    use nightjar_engine::session::error;
+    struct Lost(mpsc::Sender<Instant>);
+    impl Listener for Lost {
+        fn connection_terminated(&self, code: i32) {
+            assert_eq!(code, error::DISCONNECTED);
+            self.0.try_send(Instant::now()).unwrap();
+        }
+    }
+
+    timeout(Duration::from_secs(12), async {
+        let mut times = Vec::new();
+        for phase in [0, 12, 25, 37] {
+            let (tx, mut incoming) = mpsc::channel(16);
+            let (server, pc, socket) = pair_with(Arc::new(Hook(tx)));
+            let player = tokio::task::spawn_blocking(move || Play::start(&pc, launch()));
+            let (conn, _urgent, seal, _, pictures) = paths(&server, &socket, &mut incoming).await;
+            let (s, q) = request(&conn).await;
+            s.answer(
+                q.method,
+                &Answer {
+                    status: 200,
+                    json: serde_json::to_vec(&answer(1)).unwrap(),
+                    body: vec![],
+                },
+            )
+            .await
+            .unwrap();
+            let play = player.await.unwrap().unwrap();
+            let (tx, mut lost) = mpsc::channel(1);
+            let session = Arc::new(Shared::new(Arc::new(Lost(tx)), false, false));
+            let (tx, mut rx) = mpsc::channel(2);
+            let started = play
+                .start_media(
+                    SessionConfig::default(),
+                    Box::new(Output(tx.clone())),
+                    Box::new(Output(tx)),
+                    session.clone(),
+                    Arc::new(AudioShared::default()),
+                )
+                .unwrap();
+            session.started();
+            let (next_server, next_pc) = pair();
+            let next_launch = launch();
+            send_samples(&socket, &seal, pictures, conn.remote_address());
+            rx.recv().await.unwrap();
+            rx.recv().await.unwrap();
+            // The PC is silent after the two packets. Report the lost link
+            // at different offsets in the 50 ms media polls.
+            if phase != 0 {
+                tokio::time::sleep(Duration::from_millis(phase)).await;
+            }
+            session.terminate(error::DISCONNECTED);
+            let at = lost.recv().await.unwrap();
+            drop(started);
+            // Time to the next start, excluding its own handshake. Stop the
+            // second attempt at hello, before dispatching another launch.
+            let next = tokio::task::spawn_blocking(move || {
+                (at.elapsed(), Play::start(&next_pc, next_launch))
+            });
+            let (_conn, _urgent) = hello_for(&next_server, [0; 16]).await;
+            let (elapsed, attempt) = next.await.unwrap();
+            assert!(matches!(attempt, Err(Failure::Invalid)));
+            eprintln!("after {phase} ms of silence, loss to next Play start {elapsed:?}");
+            times.push(elapsed);
+        }
+        // The slowest phase took about 101 ms with the sequential polls.
+        // Leave half that time for a loaded builder scheduling both joins.
+        assert!(
+            times.iter().all(|&t| t <= Duration::from_millis(50)),
+            "{times:?}"
+        );
+    })
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 async fn both_sockets_reach_direct_and_queued_renderers_and_end() {
-    use wire::picture::{Description, KEYFRAME, PictureHead, PictureKind, Shard};
     timeout(Duration::from_secs(8), async {
         for caps in [0, CAPABILITY_DIRECT_SUBMIT] {
             let (tx, mut incoming) = mpsc::channel(16);
@@ -354,71 +505,7 @@ async fn both_sockets_reach_direct_and_queued_renderers_and_end() {
                 )
                 .unwrap();
             session.started();
-            let mut data = vec![0; dg::HEADER_BYTES];
-            data.extend_from_slice(
-                &PartHead {
-                    track: 4,
-                    epoch: 1,
-                    kind: kind::PICTURE,
-                    flags: KEYFRAME,
-                }
-                .encode(),
-            );
-            data.extend_from_slice(
-                &Shard {
-                    picture: 1,
-                    data: 1,
-                    blocks: 1,
-                    ..Default::default()
-                }
-                .encode(),
-            );
-            let (head, len) = PictureHead {
-                captured_us: 15,
-                kind: PictureKind::Keyframe,
-                description: Some(Description {
-                    codec: codec::H264,
-                    bits: 8,
-                    chroma: chroma::YUV420,
-                    width: 1280,
-                    height: 720,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }
-            .encode()
-            .unwrap();
-            data.extend_from_slice(&head[..len]);
-            data.extend_from_slice(&[42; 256]);
-            data.resize(data.len() + dg::TAG_BYTES, 0);
-            let dest = seal.candidate(pictures).unwrap();
-            seal.claim_for(&dest, 1).unwrap().seal(&mut data).unwrap();
-            socket.send_to(&data, pictures).unwrap();
-            let mut data = vec![0; dg::HEADER_BYTES];
-            data.extend_from_slice(
-                &PartHead {
-                    track: 5,
-                    epoch: 1,
-                    kind: kind::SOUND,
-                    flags: 0,
-                }
-                .encode(),
-            );
-            assert!(
-                dg::Sound {
-                    position: 0,
-                    captured_us: Some(17),
-                    format: 1,
-                    piece: 0,
-                    pieces: 1,
-                    packet: &[23; 80],
-                    copies: [None; dg::MAX_SOUND_COPIES]
-                }
-                .encode_into(kind::SOUND, &mut data)
-            );
-            data.resize(data.len() + dg::TAG_BYTES, 0);
-            seal.seal(&mut data).unwrap();
-            socket.send_to(&data, conn.remote_address()).unwrap();
+            send_samples(&socket, &seal, pictures, conn.remote_address());
             let mut outputs = [rx.recv().await.unwrap(), rx.recv().await.unwrap()];
             outputs.sort_by_key(Vec::len);
             assert_eq!(outputs, [vec![23; 80], vec![42; 256]]);

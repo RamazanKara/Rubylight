@@ -399,6 +399,7 @@ fn native_stream_retry_only_current_missing_data_on_clear_path() {
         rate_bps: 1_000_000_000,
         period,
     };
+    let payload = frame.data;
     assert!(frames.send(&output, frame, || true).unwrap());
     let mut packet = [0; dg::FIRST_DATAGRAM];
     for _ in 0..24 {
@@ -413,11 +414,12 @@ fn native_stream_retry_only_current_missing_data_on_clear_path() {
         shards: 4,
     };
     output.model_path(true);
-    frames.resend(&output, track, &[range], || true);
+    frames.resend(&output, track, payload, &[range], || true);
     output.model_path(false);
     frames.resend(
         &output,
         track,
+        payload,
         &[
             Missing {
                 first: u8::MAX,
@@ -434,8 +436,14 @@ fn native_stream_retry_only_current_missing_data_on_clear_path() {
         ],
         || true,
     );
-    frames.resend(&output, Track { epoch: 4, ..track }, &[range], || true);
-    frames.resend(&output, track, &[range], || false);
+    frames.resend(
+        &output,
+        Track { epoch: 4, ..track },
+        payload,
+        &[range],
+        || true,
+    );
+    frames.resend(&output, track, payload, &[range], || false);
     client.set_nonblocking(true).unwrap();
     assert_eq!(
         client.recv(&mut packet).unwrap_err().kind(),
@@ -443,20 +451,22 @@ fn native_stream_retry_only_current_missing_data_on_clear_path() {
     );
     client.set_nonblocking(false).unwrap();
     output.model_path(false);
-    frames.resend(&output, track, &[range], || true);
+    frames.resend(&output, track, payload, &[range], || true);
     for expected in [12, 13] {
         assert_eq!(client.recv(&mut packet).unwrap(), packet.len());
         let opened = receiver.open(&mut packet).unwrap();
-        let (head, Part::Shard(shard, _)) = Part::decode(opened.part, Side::Host).unwrap() else {
+        let (head, Part::Shard(shard, bytes)) = Part::decode(opened.part, Side::Host).unwrap()
+        else {
             panic!()
         };
+        assert!(bytes.iter().all(|&b| b == 5));
         assert_eq!(
             (head.track, head.epoch, shard.picture, shard.index),
             (5, 3, 8, expected)
         );
     }
     // Twenty data shards permit at most two retries across all reports.
-    frames.resend(&output, track, &[range], || true);
+    frames.resend(&output, track, payload, &[range], || true);
     client.set_nonblocking(true).unwrap();
     assert_eq!(
         client.recv(&mut packet).unwrap_err().kind(),

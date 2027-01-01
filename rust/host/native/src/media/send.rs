@@ -436,17 +436,26 @@ impl Output {
         .map_err(|_| io::Error::from(io::ErrorKind::NotConnected))?;
         let destination = batch.destination();
         let wire = (stride + network_pacing::overhead(destination.is_ipv6())) as u32;
-        for packet in bytes.chunks_exact_mut(stride) {
-            let class = if class == Class::Picture && packet[dg::HEADER_BYTES] == kind::PARITY {
-                Class::Parity
-            } else {
-                class
-            };
+        let result = if matches!(class, Class::Picture | Class::Parity) {
+            let packets = bytes.chunks_exact_mut(stride).map(|packet| {
+                let kind = if packet[dg::HEADER_BYTES] == kind::PARITY {
+                    Class::Parity
+                } else {
+                    class
+                };
+                batch.seal(packet).map(|sequence| (kind, sequence))
+            });
             order
                 .budget
-                .media(now, track, picture, class, wire, || batch.seal(packet))
-                .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
-        }
+                .picture_batch(now, track, picture, wire, packets)
+        } else {
+            debug_assert_eq!(count, 1);
+            order
+                .budget
+                .media(now, track, picture, class, wire, || batch.seal(bytes))
+                .map(|_| ())
+        };
+        result.map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
         self.socket
             .send(destination, bytes, stride, &mut order.refused)?;
         #[cfg(test)]

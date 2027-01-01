@@ -632,13 +632,17 @@ impl Active {
         {
             // Never delay an in-progress picture to retry one it supersedes.
             drop(state);
-            video
-                .packets
-                .resend(&link.output, track, &report.missing, || {
-                    !session.stopping()
-                        && link.live()
-                        && self.state.lock().unwrap().sending(link, track)
-                });
+            let sink::Video {
+                recent, packets, ..
+            } = &mut *video;
+            let Some(payload) = recent.as_ref().and_then(|frame| frame.payload().ok()) else {
+                return;
+            };
+            packets.resend(&link.output, track, payload, &report.missing, || {
+                !session.stopping()
+                    && link.live()
+                    && self.state.lock().unwrap().sending(link, track)
+            });
         }
     }
 }

@@ -881,7 +881,7 @@ default = false
 category = "general"
 group = "Updates"
 label = "Beta releases"
-description = "Offers the daily beta releases too, for experienced players. New features and fixes arrive early, with a rough edge now and then."
+description = "Offers beta releases too, for experienced players. New features and fixes arrive early, with a rough edge now and then."
 control = { kind = "toggle" }
 
 [[setting]]

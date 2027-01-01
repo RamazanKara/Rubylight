@@ -41,6 +41,8 @@ struct Fake {
     /// What macOS shows whatever is applied, until a mode is picked.
     remembered: Cell<Option<Timing>>,
     picked: RefCell<Vec<Timing>>,
+    /// As macOS does with small ones: the size comes on, at one pixel a point, and it takes no other.
+    only_plain: Cell<Option<Size>>,
     /// A helper that hangs and takes long to end.
     pick_hangs: Cell<bool>,
     released: RefCell<Vec<u32>>,
@@ -72,6 +74,7 @@ impl Default for Fake {
             stuck: Cell::default(),
             remembered: Cell::default(),
             picked: RefCell::default(),
+            only_plain: Cell::default(),
             pick_hangs: Cell::default(),
             released: RefCell::default(),
         }
@@ -87,6 +90,11 @@ impl Drop for Hold {
 }
 
 impl Fake {
+    fn density(&self, mode: Timing, dense: bool) -> u32 {
+        let plain = self.only_plain.get() == Some((mode.0, mode.1));
+        density(mode, dense && !plain)
+    }
+
     fn unplug(&self, id: u32) {
         self.native.borrow_mut().retain(|d| d.id != id);
         self.modes.borrow_mut().remove(&id);
@@ -155,7 +163,7 @@ impl Platform for Fake {
             self.modes.borrow_mut().insert(*id, shown);
             self.dots
                 .borrow_mut()
-                .insert(*id, density(mode, look.dense));
+                .insert(*id, self.density(mode, look.dense));
             let dropped = self.drops_hdr.get() == Some(*id);
             self.hdr
                 .borrow_mut()
@@ -172,6 +180,10 @@ impl Platform for Fake {
             anyhow::bail!("fake helper hangs");
         }
         ensure!(!self.unlisted.get(), "fake lists no mode");
+        ensure!(
+            self.density(mode, dense) == density(mode, dense),
+            "fake takes no such density"
+        );
         ensure!(self.stuck.get() != Some(id), "stuck on the previous mode");
         ensure!(self.lost_apply.get() != Some(mode), "fake lists no mode");
         self.modes.borrow_mut().insert(id, mode);
@@ -729,6 +741,78 @@ fn a_dense_display_keeps_its_density_until_the_device_asks_for_another() {
         (again.id, owner.platform.dots(again.id)),
         (second.id, Some(1))
     );
+}
+
+#[test]
+fn a_size_macos_keeps_at_one_pixel_a_point_still_streams_and_is_asked_once() {
+    let mut owner = Owner::new(Fake::default());
+    let key = identity("phone");
+    let (small, turned, large) = (
+        (1920, 1080, 120_000),
+        (1080, 1920, 120_000),
+        (2560, 1440, 120_000),
+    );
+    owner.platform.only_plain.set(Some((1920, 1080)));
+    let options = VirtualOptions {
+        dense: true,
+        ..stream_options("phone")
+    };
+    let look = |owner: &Owner<Fake>, view: View| {
+        let look = owner.view()[&key].look;
+        let dots = owner.platform.dots(view.id);
+        assert_eq!(dots, Some(density(view.mode, look.dense)), "the truth");
+        (look.dense, look.hdr)
+    };
+    let first = owner.acquire(key, small, true, &options).unwrap().0;
+    assert_eq!(look(&owner, first), (false, true), "HDR stays");
+    assert_eq!(owner.platform.shown(first.id), Some(small));
+    assert_eq!(owner.platform.picked.borrow().len(), 1);
+    assert!(owner.platform.released.borrow().is_empty(), "the first one");
+    // Nothing waits for it again: a repair, the scale set once more, the device's next start, which
+    // gets the same display back, one macOS lost, and a display of its own.
+    let asked = owner.platform.now();
+    owner.repair_mode(key).unwrap();
+    owner.set_dense(key, true).unwrap();
+    owner.release(key, None);
+    let next = owner.acquire(key, small, true, &options).unwrap().0;
+    assert_eq!((next.id, look(&owner, next)), (first.id, (false, true)));
+    owner.platform.unplug(next.id);
+    let lost = owner.feed(key).unwrap();
+    assert!(lost.id != next.id && look(&owner, lost) == (false, true));
+    owner.release(key, None);
+    let other = owner.acquire(key, small, false, &options).unwrap().0;
+    assert!(other.id != lost.id && look(&owner, other) == (false, false));
+    assert!(owner.platform.now() - asked < OTHER_MODE);
+    assert_eq!(owner.platform.picked.borrow().len(), 1);
+    // Other sizes still get it, also on the way there and back.
+    owner.reshape(key, (large.0, large.1), false).unwrap();
+    owner.set_dense(key, true).unwrap();
+    assert!(look(&owner, owner.view()[&key]).0);
+    owner.reshape(key, (small.0, small.1), false).unwrap();
+    assert!(!look(&owner, owner.view()[&key]).0);
+    owner.reshape(key, (turned.0, turned.1), false).unwrap();
+    owner.set_dense(key, true).unwrap();
+    assert!(look(&owner, owner.view()[&key]).0);
+    assert!(owner.platform.now() - asked < OTHER_MODE);
+}
+
+#[test]
+fn a_wrong_size_or_rate_is_an_error_whatever_the_density() {
+    for remembered in [(1280, 720, 60_000), (1920, 1080, 60_000)] {
+        for dense in [false, true] {
+            let mut owner = Owner::new(Fake::default());
+            owner.platform.remembered.set(Some(remembered));
+            owner.platform.unlisted.set(true);
+            let options = VirtualOptions {
+                dense,
+                ..VirtualOptions::default()
+            };
+            let key = identity("phone");
+            let wanted = (1920, 1080, 120_000);
+            assert!(owner.acquire(key, wanted, false, &options).is_err());
+            assert!(owner.view().is_empty());
+        }
+    }
 }
 
 #[test]

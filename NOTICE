@@ -1,8 +1,9 @@
 2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
-formerly Butterpollo) shares the game stream's fold handling and keyboard with
-Work in Nightjar's client/app/src/main/java/com/limelight/ui/{AdaptiveLayout,
-StreamView}.java, based on Moonlight Android (Cameron Gutman and contributors,
-GPL-3.0) and Moonlight V+ (qiin2333 and contributors, PR #863, GPL-3.0).
+formerly Butterpollo) shares the game stream's fold handling, window sizing and
+keyboard with Work in Nightjar's client/app/src/main/java/com/limelight/
+{GameVideoOutput,ui/AdaptiveLayout,ui/StreamView}.java, based on Moonlight
+Android (Cameron Gutman and contributors, GPL-3.0) and Moonlight V+
+(qiin2333 and contributors, PR #863, GPL-3.0).
 
 2027-01-01 — RamazanKara's Rubylight (formerly Butterpollo,
 https://github.com/RamazanKara/Rubylight) added the Steam update status request to

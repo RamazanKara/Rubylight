@@ -1,6 +1,6 @@
 # Third-party code
 
-On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) shared the game stream's fold handling and keyboard with Work on Android, based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) (Cameron Gutman and contributors, GPL-3.0) and [Moonlight V+](https://github.com/qiin2333/moonlight-vplus/pull/863) (qiin2333 and contributors, GPL-3.0). See [NOTICE](../NOTICE) for the files.
+On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) shared the game stream's fold handling, window sizing and keyboard with Work on Android, based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) (Cameron Gutman and contributors, GPL-3.0) and [Moonlight V+](https://github.com/qiin2333/moonlight-vplus/pull/863) (qiin2333 and contributors, GPL-3.0). See [NOTICE](../NOTICE) for the files.
 
 On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) added the request for Steam update status to Nightjar. The existing HTTP launch code is based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors, GPL-3.0. [NOTICE](../NOTICE) lists the files.
 

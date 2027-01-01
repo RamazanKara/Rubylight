@@ -73,7 +73,7 @@ fn a_session_on_this_pc() -> Result<()> {
         steam_app,
         title: &handler.name,
         players,
-        owner: ("hw-queue", "hw-queue"),
+        owner: Some(("hw-queue", "hw-queue")),
         size: (1280, 720),
         instances: None,
     };

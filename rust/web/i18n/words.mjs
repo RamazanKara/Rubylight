@@ -3,6 +3,10 @@
 /** Written strings that look like words but are identifiers: everywhere (`true`) or in files whose path starts so. */
 export const NOT_TEXT = {
   Rubylight: true,
+  Cursor: ['components/settings/McpSetupCard.svelte'],
+  'VS Code': ['components/settings/McpSetupCard.svelte'],
+  'Claude Code': ['components/settings/McpSetupCard.svelte'],
+  Codex: ['components/settings/McpSetupCard.svelte'],
   // Pasted into Steam as it is.
   'RUBYLIGHT_LIMITER=1 %command%': true,
   // The page names of App.svelte's loader.
@@ -112,6 +116,8 @@ export const SMALL_WORDS = {
 
 /** One English text with several meanings: key, then sense, then the files it has that meaning in, or a file and the property. */
 export const AMBIGUOUS = {
+  // Here the copy button means another assistant, not a group of settings.
+  Other: { assistant: ['components/settings/McpSetupCard.svelte'] },
   // Everywhere else "Never" is a choice.
   Never: { notYet: ['components/maintenance/UpdatesPanel.svelte'] },
   // Titles of the commands that run when a device connects or disconnects; elsewhere they are buttons.

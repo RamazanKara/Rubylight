@@ -54,13 +54,57 @@ fn voice_chat_damaged_journal_never_routes_a_default_or_foreign_device() -> Resu
 }
 
 #[test]
+fn voice_chat_store_update_while_closed_keeps_the_restore_for_the_new_version() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let fake = Fake::default();
+    let old = r"c:\program files\windowsapps\example.chat_1.0.0.0_x64__abc123\chat.exe";
+    let new = r"c:\program files\windowsapps\example.chat_2.0.0.0_x64__abc123\chat.exe";
+    fake.running.borrow_mut().push((10, old.into()));
+    chat(&fake, &mut State::default(), &dir, 10)?;
+    exited(&fake);
+    fake.missing.set(true); // The old version's executable is gone.
+    let state = Mutex::new(State::default());
+    // An unavailable package registry and a still-registered family both wait.
+    assert!(voice::restore_pending(&fake, &state, dir.path()));
+    fake.registered.set(Some(true));
+    assert!(voice::restore_pending(&fake, &state, dir.path()));
+
+    // Windows carries the pin over to the new version of the same family.
+    fake.running.borrow_mut().push((11, new.into()));
+    fake.set(11, eCommunications, HEADSET)?;
+    assert!(!voice::restore_pending(&fake, &state, dir.path()));
+    assert_eq!(fake.device(new, eCommunications), "");
+    assert!(load(dir.path())?.apps.is_empty());
+    Ok(())
+}
+
+#[test]
+fn voice_chat_stops_waiting_for_a_removed_store_family() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let fake = Fake::default();
+    let exe = r"c:\program files\windowsapps\example.chat_1.0.0.0_x64__abc123\chat.exe";
+    fake.running.borrow_mut().push((10, exe.into()));
+    chat(&fake, &mut State::default(), &dir, 10)?;
+    exited(&fake);
+    fake.missing.set(true);
+    fake.registered.set(Some(false));
+    assert!(!voice::restore_pending(
+        &fake,
+        &Mutex::new(State::default()),
+        dir.path()
+    ));
+    assert!(load(dir.path())?.apps.is_empty());
+    Ok(())
+}
+
+#[test]
 fn voice_chat_does_not_watch_an_uninstalled_app() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let fake = Fake::default();
     started(&fake, 10);
     chat(&fake, &mut State::default(), &dir, 10)?;
     exited(&fake);
-    fake.uninstalled.set(true);
+    fake.missing.set(true);
     let state = Mutex::new(State::default());
     assert!(!voice::restore_pending(&fake, &state, dir.path()));
     assert!(!restore_with(&fake, &State::default(), dir.path())?);

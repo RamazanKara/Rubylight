@@ -335,26 +335,51 @@ fn forget(state: &mut State, exes: &[String]) {
 /// back when it ends).
 #[cfg(test)]
 fn restore_with(apps: &dyn Apps, state: &State, directory: &Path) -> Result<bool> {
-    let waiting = waiting(apps, state, &load(directory)?);
-    if waiting.is_empty() {
-        return Ok(false);
-    }
-    let running = apps.running(&waiting.iter().map(String::as_str).collect::<Vec<_>>())?;
-    restore_running(apps, state, directory, &running)
+    let scan = scan_apps(apps, waiting(apps, state, load(directory)?))?;
+    restore_running(apps, state, directory, &scan.running, &scan.removed)
 }
 
 /// The journalled programs no stream plays.
-fn waiting(apps: &dyn Apps, state: &State, journal: &Journal) -> Vec<String> {
+fn waiting(apps: &dyn Apps, state: &State, journal: Journal) -> Vec<App> {
     let owner = std::cell::LazyCell::new(|| apps.owner());
     journal
         .apps
-        .iter()
+        .into_iter()
         .filter(|app| idle(state, app) && (app.voice.is_none() || app.for_user(owner.as_deref())))
-        .map(|app| app.exe.clone())
         .collect()
 }
 fn idle(state: &State, app: &App) -> bool {
     !state.active.keys().any(|exe| same_program(&app.exe, exe))
+}
+
+#[derive(Default)]
+struct AppScan {
+    running: Vec<(u32, String)>,
+    removed: Vec<App>,
+}
+
+/// Both process enumeration and the Store package lookup can block. Do
+/// neither under the routes lock. Recheck the journal and idle state after.
+fn scan_apps(apps: &dyn Apps, waiting: Vec<App>) -> Result<AppScan> {
+    if waiting.is_empty() {
+        return Ok(AppScan::default());
+    }
+    let running = apps.running(
+        &waiting
+            .iter()
+            .map(|app| app.exe.as_str())
+            .collect::<Vec<_>>(),
+    )?;
+    let removed = waiting
+        .into_iter()
+        .filter(|app| {
+            app.voice.as_ref().is_some_and(|voice| {
+                !running.iter().any(|(_, exe)| same_program(&app.exe, exe))
+                    && apps.uninstalled(&app.exe, &voice.owner)
+            })
+        })
+        .collect();
+    Ok(AppScan { running, removed })
 }
 
 /// Restores while holding `state` only to change devices: the process
@@ -395,18 +420,15 @@ fn restore_unlocked_with_cache<'a>(
                         journal.apps.iter().map(|app| app.exe.clone()).collect(),
                     ));
                 }
-                waiting(apps, &state, &journal)
+                waiting(apps, &state, journal)
             }
             Err(error) => return (state, Err(error)),
         }
     };
-    let running = if waiting.is_empty() {
-        Ok(vec![])
-    } else {
-        apps.running(&waiting.iter().map(String::as_str).collect::<Vec<_>>())
-    };
+    let scan = scan_apps(apps, waiting);
     let state = state.lock().unwrap();
-    let result = running.and_then(|running| restore_running(apps, &state, directory, &running));
+    let result = scan
+        .and_then(|scan| restore_running(apps, &state, directory, &scan.running, &scan.removed));
     (state, result)
 }
 
@@ -424,6 +446,7 @@ fn restore_running(
     state: &State,
     directory: &Path,
     running: &[(u32, String)],
+    removed: &[App],
 ) -> Result<bool> {
     let mut journal = load(directory)?;
     let mut failed = None;
@@ -478,7 +501,7 @@ fn restore_running(
             }
         }
         let Some(result) = result else {
-            if app.voice.is_some() && apps.uninstalled(&app.exe) {
+            if removed.contains(app) {
                 done.push(app.clone());
             }
             continue;

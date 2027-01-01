@@ -29,6 +29,12 @@ mod unix_e2e {
     use tokio::sync::Mutex;
     use tokio_util::sync::CancellationToken;
 
+    /// The program under test. nextest says where it is when the tests run on another PC than the one that built them.
+    fn program() -> std::ffi::OsString {
+        std::env::var_os("NEXTEST_BIN_EXE_rubylight-mcp")
+            .unwrap_or_else(|| env!("CARGO_BIN_EXE_rubylight-mcp").into())
+    }
+
     const COMPUTER_USE_TOOLS: &[&str] = &[
         "agent_control",
         "clipboard_get",
@@ -72,6 +78,8 @@ mod unix_e2e {
         enforce_capture_rate_limit: bool,
         reject_webp_over_ipc: bool,
         use_preencoded_png: bool,
+        form_counter: Option<u16>,
+        ipc_count: u32,
         last_mouse: Option<(f64, f64)>,
         last_hotkey: Option<Vec<String>>,
         released_events: Vec<HeldRelease>,
@@ -103,6 +111,8 @@ mod unix_e2e {
                 enforce_capture_rate_limit: false,
                 reject_webp_over_ipc: false,
                 use_preencoded_png: false,
+                form_counter: None,
+                ipc_count: 0,
                 last_mouse: None,
                 last_hotkey: None,
                 released_events: Vec::new(),
@@ -177,6 +187,17 @@ mod unix_e2e {
                         rgba[i + 2] = 180;
                         rgba[i + 3] = 255;
                     }
+                }
+            }
+            // The same 16 high-to-low bars as tools/mcp_form.html.
+            if let Some(counter) = self.form_counter {
+                for bit in 0..16 {
+                    let i = (23 * 64 + 16 + 2 * bit) * 4;
+                    rgba[i..i + 3].fill(if counter & (1 << (15 - bit)) != 0 {
+                        255
+                    } else {
+                        0
+                    });
                 }
             }
             let hash = if self.blank_frame {
@@ -346,6 +367,7 @@ mod unix_e2e {
     async fn dispatch_op(state: &Arc<Mutex<BridgeState>>, req: McpIpcRequest) -> Value {
         let mut st = state.lock().await;
         let now = st.now_ms();
+        st.ipc_count += 1;
         let id = req.id;
 
         if matches!(req.op, McpOp::SessionStatus) {
@@ -459,6 +481,12 @@ mod unix_e2e {
                 ) {
                     return serde_json::to_value(McpIpcResponse::err(id, err.code, err.message))
                         .expect("serialize error response");
+                }
+                if let Some(n) = st.form_counter
+                    && st.last_mouse.take() == Some((16.0, 9.0))
+                    && text == format!("{:04}", n + 1)
+                {
+                    st.form_counter = Some(n + 1);
                 }
                 McpIpcResponse::ok(id, McpResult::Ack { detail: None })
             }
@@ -710,7 +738,7 @@ mod unix_e2e {
         }
 
         async fn spawn_args(extra_args: &[String], dev: bool) -> Self {
-            let mut cmd = Command::new(env!("CARGO_BIN_EXE_rubylight-mcp"));
+            let mut cmd = Command::new(program());
             cmd.args(extra_args)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -934,6 +962,165 @@ mod unix_e2e {
         let (status, _, body_str) =
             raw_http_exchange(addr, "POST", host, origin, auth, None, body).await;
         (status, body_str)
+    }
+
+    #[tokio::test]
+    async fn isolated_form_returns_the_typed_counter_and_stops_on_takeover() {
+        let bridge = MockBridge::start(AgentGuardConfig {
+            enabled: true,
+            ..Default::default()
+        })
+        .await;
+        {
+            let mut st = bridge.state.lock().await;
+            st.form_counter = Some(0);
+            st.enforce_capture_rate_limit = true;
+        }
+        let mut client = StdioClient::spawn(&bridge.socket_path, false).await;
+        client
+            .call_tool("agent_control", json!({"action":"request_control"}))
+            .await;
+        {
+            let mut st = bridge.state.lock().await;
+            let now = st.now_ms();
+            st.guard.approve_session(now).unwrap();
+        }
+        for n in 1..=2 {
+            let before = bridge.state.lock().await.ipc_count;
+            let start = Instant::now();
+            let click = client
+                .call_tool(
+                    "mouse_action",
+                    json!({"kind":"click","button":"left","x":16,"y":9}),
+                )
+                .await;
+            assert_eq!(text_json(&click)["stream"], json!({"x":32,"y":18}));
+            let clicked = start.elapsed();
+            let typed = client
+                .call_tool("keyboard_type", json!({"text":format!("{n:04}")}))
+                .await;
+            assert_eq!(text_json(&typed)["ok"], true);
+            let entered = start.elapsed();
+            let cap = client
+                .call_tool("screen_capture", json!({"format":"webp"}))
+                .await;
+            let returned = start.elapsed();
+            let content = cap["content"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["type"] == "image")
+                .unwrap();
+            let bytes = BASE64_STANDARD
+                .decode(content["data"].as_str().unwrap())
+                .unwrap();
+            let image = image::load_from_memory(&bytes).unwrap().to_rgb8();
+            let value = (0..16).fold(0, |v, bit| {
+                2 * v + i32::from(image.get_pixel(16 + bit * 2, 23)[0] > 127)
+            });
+            assert_eq!(value, n);
+            let ipc = bridge.state.lock().await.ipc_count - before;
+            assert!(ipc >= 4);
+            eprintln!(
+                "mock sample={n} calls=3 ipc={ipc} bytes={} click_us={} type_us={} capture_us={} total_us={}",
+                bytes.len(),
+                clicked.as_micros(),
+                (entered - clicked).as_micros(),
+                (returned - entered).as_micros(),
+                returned.as_micros()
+            );
+        }
+        {
+            let mut st = bridge.state.lock().await;
+            let now = st.now_ms();
+            st.guard.note_human_input(now);
+        }
+        for (tool, args) in [
+            ("keyboard_type", json!({"text":"0003"})),
+            ("screen_capture", json!({})),
+        ] {
+            let denied = client.call_tool(tool, args).await;
+            assert_eq!(denied["isError"], true);
+            assert!(
+                denied["content"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|c| c["type"] != "image")
+            );
+        }
+        assert_eq!(bridge.state.lock().await.form_counter, Some(2));
+        client.close().await;
+    }
+
+    #[tokio::test]
+    async fn assistant_checks_the_target_and_supervision_before_control_and_returns_no_hud() {
+        let config = AgentGuardConfig {
+            enabled: true,
+            ..AgentGuardConfig::default()
+        };
+        for (target, supervised, required, allowed) in [
+            ("nightjar", true, true, true),
+            ("host", true, true, false),
+            ("nightjar", false, true, false),
+            ("nightjar", true, false, false),
+        ] {
+            let bridge = MockBridge::start(config.clone()).await;
+            bridge.state.lock().await.bridge_info = Some(json!({
+                "target":target,
+                "capabilities": if !supervised { vec![] } else if required { vec!["supervised_assistant", "approval_required"] } else { vec!["supervised_assistant"] },
+            }));
+            let mut client = StdioClient::spawn_args(
+                &[
+                    "--assistant".into(),
+                    "--target".into(),
+                    "nightjar".into(),
+                    "--socket".into(),
+                    bridge.socket_path.to_string_lossy().into_owned(),
+                ],
+                false,
+            )
+            .await;
+            let tools = client.list_tools().await;
+            assert!(tools.iter().any(|name| name == "request_access"));
+            for name in [
+                "clipboard_get",
+                "clipboard_set",
+                "session_status",
+                "dev_logs",
+                "agent_control",
+            ] {
+                assert!(!tools.iter().any(|n| n == name));
+                let refused = client
+                    .request("tools/call", json!({"name":name, "arguments":{}}))
+                    .await;
+                assert!(refused.get("error").is_some() || refused["result"]["isError"] == true);
+            }
+            let request = client
+                .call_tool("request_control", json!({"reason":"Fill out a form."}))
+                .await;
+            if allowed {
+                assert_eq!(text_json(&request), json!({"state":"awaiting_approval"}));
+            } else {
+                assert_eq!(request["isError"], true);
+            }
+            assert_eq!(
+                client.call_tool("screen_capture", json!({})).await["isError"],
+                true
+            );
+            let state = bridge.state.lock().await;
+            assert_eq!(state.capture_count, 0);
+            assert_eq!(
+                state.guard.state(state.now_ms()),
+                if allowed {
+                    AgentState::AwaitingApproval
+                } else {
+                    AgentState::Idle
+                }
+            );
+            drop(state);
+            client.close().await;
+        }
     }
 
     #[tokio::test]
@@ -2127,7 +2314,7 @@ mod unix_e2e {
         )
         .unwrap();
 
-        let doc_ok = Command::new(env!("CARGO_BIN_EXE_rubylight-mcp"))
+        let doc_ok = Command::new(program())
             .args(["--doctor", "--target", "nightjar", "--manifest"])
             .arg(&manifest_path)
             .output()
@@ -2148,7 +2335,7 @@ mod unix_e2e {
 
         // Explicit --socket outside --manifest MUST fail closed at startup!
         let outside_sock = manifest_dir.path().join("outside.sock");
-        let doc_outside = Command::new(env!("CARGO_BIN_EXE_rubylight-mcp"))
+        let doc_outside = Command::new(program())
             .args(["--doctor", "--target", "nightjar", "--manifest"])
             .arg(&manifest_path)
             .arg("--socket")
@@ -2177,7 +2364,7 @@ mod unix_e2e {
             .unwrap(),
         )
         .unwrap();
-        let doc_mismatch = Command::new(env!("CARGO_BIN_EXE_rubylight-mcp"))
+        let doc_mismatch = Command::new(program())
             .args(["--doctor", "--target", "nightjar", "--manifest"])
             .arg(&bad_run_manifest)
             .output()
@@ -2206,7 +2393,7 @@ mod unix_e2e {
                 "endpoint": bridge.socket_path.to_string_lossy()
             }));
         }
-        let doc_no_run = Command::new(env!("CARGO_BIN_EXE_rubylight-mcp"))
+        let doc_no_run = Command::new(program())
             .args(["--doctor", "--target", "nightjar", "--manifest"])
             .arg(&manifest_path)
             .output()
@@ -2235,7 +2422,7 @@ mod unix_e2e {
         unverified_client.close().await;
 
         // --doctor pointing at a missing socket exits 2 cleanly
-        let doc_miss = Command::new(env!("CARGO_BIN_EXE_rubylight-mcp"))
+        let doc_miss = Command::new(program())
             .args(["--doctor", "--socket"])
             .arg(manifest_dir.path().join("missing.sock"))
             .output()

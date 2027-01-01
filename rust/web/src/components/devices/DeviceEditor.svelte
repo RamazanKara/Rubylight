@@ -8,6 +8,7 @@
   import { backgroundSwitchLocked } from '../../lib/background-start';
   import BackgroundGameHint from '../BackgroundGameHint.svelte';
   import Toggle from '../Toggle.svelte';
+  import AccessEnds from './AccessEnds.svelte';
   import AccessChoice from './AccessChoice.svelte';
   import CommandList from './CommandList.svelte';
   import DeviceCouchOverrides from './DeviceCouchOverrides.svelte';
@@ -348,6 +349,9 @@
 
   <section>
     <h3>Permissions</h3>
+    {#if client.access_editable !== false}
+      <AccessEnds bind:value={draft.access_duration} end={client.access_end} ended={client.access_ended} />
+    {/if}
     <AccessChoice legend="This device can" custom value={access} onchange={chooseAccess} />
     {#if windowsHost}
       <Toggle

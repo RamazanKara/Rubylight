@@ -14,12 +14,12 @@ on:
     # it itself. The host builds Nightjar's shared
     # protocol crates (core, wire, native-api, traverse, engine, gamestream, client, policy,
     # vendor/rusty_enet) from client/protocol by path, not desktop/android/ffi/cli.
-    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', '!client/protocol/vendor/egui_glow/**', 'tests/**', '!tests/**/*.md', 'packaging/linux/**', 'packaging/debian/**', 'packaging/dkms/**', 'kernel/rubylight-vdisplay/**', 'client/app/src/main/jni/pyrowave-renderer/prebuilt/include/**', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**', 'tools/wincheck*.py']
+    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', '!client/protocol/vendor/egui_glow/**', 'tests/**', '!tests/**/*.md', 'packaging/linux/**', 'packaging/debian/**', 'packaging/dkms/**', 'kernel/rubylight-vdisplay/**', 'client/app/src/main/jni/pyrowave-renderer/prebuilt/include/**', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**', '.github/actions/network-inputs/**', 'tools/wincheck*.py']
   # Only the Linux jobs, unless the maintainer asks for all with the label `full checks`, for the commit the pull
   # request is at then (docs/building.md, "What a pull request runs").
   pull_request:
     types: [opened, reopened, synchronize, labeled]
-    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', '!client/protocol/vendor/egui_glow/**', 'tests/**', '!tests/**/*.md', 'packaging/linux/**', 'packaging/debian/**', 'packaging/dkms/**', 'kernel/rubylight-vdisplay/**', 'client/app/src/main/jni/pyrowave-renderer/prebuilt/include/**', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**', 'tools/wincheck*.py']
+    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', '!client/protocol/vendor/egui_glow/**', 'tests/**', '!tests/**/*.md', 'packaging/linux/**', 'packaging/debian/**', 'packaging/dkms/**', 'kernel/rubylight-vdisplay/**', 'client/app/src/main/jni/pyrowave-renderer/prebuilt/include/**', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**', '.github/actions/network-inputs/**', 'tools/wincheck*.py']
   # Weekly, so that main's caches stay fresh when its pushes were tested before (gate below).
   schedule:
     - cron: '47 2 * * 1'
@@ -106,6 +106,7 @@ jobs:
               '.cargo/**',
               '.signpath/**',
               '.github/actions/setup-windows-rust/**',
+              '.github/actions/network-inputs/**',
               '.github/workflows/rust-windows.yml',
               '.github/workflows/driver-update.yml',
               # What else the driver update test covers (WATCHED in rust/release/driver_update.py).
@@ -377,7 +378,7 @@ jobs:
   # run in parallel. A signed release waits for tests and clippy before it asks
   # SignPath, and publish needs all four (checks and windows) and the check of the installed
   # package.
-  test:
+  test-build:
     needs: [tag, gate]
     if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes && !inputs.beta && (github.event_name != 'pull_request' || github.event.label.name == 'full checks') }}
     runs-on: windows-2022
@@ -438,25 +439,103 @@ jobs:
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
-          .\rust\build.ps1 -MsysRoot '${{ steps.msys.outputs.msys2-location }}' -FetchDependencies -Stage Test -TargetDirectory "$env:RUNNER_TEMP\butterpollo-rust-target"
+          .\rust\build.ps1 -MsysRoot '${{ steps.msys.outputs.msys2-location }}' -FetchDependencies -Stage Test -TestArchive "$env:RUNNER_TEMP\suite" -TargetDirectory "$env:RUNNER_TEMP\butterpollo-rust-target"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: host-test-archive
+          path: ${{ runner.temp }}/suite
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: host-test-report-list
+          path: ${{ runner.temp }}/list.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
       # Saved by main only, as rust-cache: a branch run must not use up the repository cache.
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         if: github.ref == 'refs/heads/main' && steps.sdk-cache.outputs.cache-hit != 'true'
         with: &sdk-save
           path: *sdk-paths
           key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
-      # Under 1 MB, so wip/** keeps them too: a branch with a new shader otherwise compiled them
-      # for 10 minutes in every job of every run. Kept after a failed test or a cancelled run,
-      # but only when every shader is there.
+      # Save complete shaders from the default branch, including after a later test failure.
       - name: Check for new compiled shaders
         id: new-shaders
-        if: ${{ always() && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && steps.shader-cache.outcome == 'success' && steps.shader-cache.outputs.cache-hit != 'true' }}
+        if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.shader-cache.outcome == 'success' && steps.shader-cache.outputs.cache-hit != 'true' }}
         run: python .github/actions/setup-windows-rust/cache_keys.py shaders-complete
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         if: ${{ always() && steps.new-shaders.outputs.complete == 'true' }}
         with:
           path: ~/AppData/Local/ButterpolloRust/shader-cache
           key: ${{ steps.shader-cache.outputs.cache-primary-key }}
+  test-run:
+    needs: test-build
+    if: ${{ !cancelled() && needs.test-build.result == 'success' && !inputs.beta }}
+    runs-on: windows-2022
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      RUST_TEST_THREADS: 8
+      NEXTEST_TEST_THREADS: 8
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: host-test-archive
+          path: ${{ runner.temp }}/suite
+      - name: Run the archived tests
+        shell: pwsh
+        run: |
+          $suite = "$env:RUNNER_TEMP\suite"
+          $env:PATH = "$suite;$env:PATH"
+          $report = 'shard-${{ matrix.shard }}.xml'
+          Copy-Item .config/nextest.toml "$suite\nextest.toml"
+          Add-Content "$suite\nextest.toml" "`n[profile.ci.junit]`npath = '$report'"
+          # nextest wants the folder to be there, and writes its report under the workspace.
+          New-Item -ItemType Directory "$suite\run" | Out-Null
+          & "$suite\cargo-nextest.exe" nextest run --archive-file "$suite\tests.tar.zst" --workspace-remap "$env:GITHUB_WORKSPACE" --extract-to "$suite\run" --partition hash:${{ matrix.shard }}/2 --config-file "$suite\nextest.toml" --profile ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item "target\nextest\ci\$report" "$suite\$report" -ErrorAction Stop
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: host-test-report-${{ matrix.shard }}
+          path: ${{ runner.temp }}/suite/shard-${{ matrix.shard }}.xml
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  # Keep the existing required job name for signing, checks and same-commit reuse.
+  test:
+    needs: [test-build, test-run]
+    if: ${{ !cancelled() && !inputs.beta && needs.test-build.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - run: test "${{ needs.test-build.result }}" = success && test "${{ needs.test-run.result }}" = success
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/setup-windows-rust
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: host-test-report-*
+          merge-multiple: true
+          path: reports
+      - run: python3 .github/actions/setup-windows-rust/check_shards.py reports
+
   # Clippy and the release tooling tests (web console runs in web-lint).
   lint:
     needs: [tag, gate]
@@ -598,14 +677,25 @@ jobs:
           sudo apt-get $apt -y --no-install-recommends build-dep ./packaging
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
         id: codecs
-        with: &linux-codecs
-          path: ${{ runner.temp }}/package-cache/codecs
+        with:
+          # A main package may later ship. Seed the checks without restoring compiled output.
+          lookup-only: &package-promotable ${{ github.ref == 'refs/heads/main' || github.ref_type == 'tag' || inputs.publish || inputs.beta != '' }}
+          path: &linux-codecs-path ${{ runner.temp }}/package-cache/codecs
           key: linux-codecs-${{ hashFiles('rust/tools/build_codecs_linux.sh', 'client/protocol/desktop-media/ffmpeg-deps-linux.sh') }}
       - name: Install Go for the private network SDKs
         uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
         with:
           go-version: '1.27.5'
           cache: false
+      - uses: ./.github/actions/network-inputs
+        if: &package-check ${{ !inputs.beta && !inputs.publish && github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        if: *package-check
+        with:
+          workspaces: '. -> ../../_temp/pool/1'
+          key: linux-package
+          lookup-only: *package-promotable
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check native network SDK tools
         if: env.RUBYLIGHT_NETWORK_SDKS == '1'
         run: |
@@ -658,7 +748,9 @@ jobs:
       # Saved by main only, as rust-cache: a branch run must not use up the repository cache.
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         if: github.ref == 'refs/heads/main' && steps.codecs.outputs.cache-hit != 'true'
-        with: *linux-codecs
+        with:
+          path: *linux-codecs-path
+          key: ${{ steps.codecs.outputs.cache-primary-key }}
   # The release build and package, and a release's signing.
   windows:
     needs: [tag, changes]
@@ -707,12 +799,15 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: rust/web/package-lock.json
-      # A signed release is built from this run's checkout and downloads,
-      # never from an earlier run's cache. Swatinem/rust-cache handles ~/.cargo/registry.
+      # A push to main can become a signed beta. Look up cache keys for seeding
+      # validation jobs without downloading compiled inputs into a promotable build.
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
         id: sdk-cache
         if: env.SIGNPATH_ENABLED != 'true'
-        with: *sdk-restore
+        with:
+          path: *sdk-paths
+          key: rust-sdk-v8-pyro-a32b05e0-patched-${{ hashFiles('rust/codec-patches/pyrowave/*.patch', 'rust/tools/build_pyrowave.sh', 'rust/tools/build_ffmpeg.sh') }}-ffmpeg-8.1.3
+          lookup-only: &promotable ${{ github.ref == 'refs/heads/main' || inputs.beta != '' || github.ref_type == 'tag' || inputs.publish }}
       - name: Compute shader cache key
         id: shader-cache-key
         if: env.SIGNPATH_ENABLED != 'true'
@@ -721,6 +816,7 @@ jobs:
         id: shader-cache
         if: env.SIGNPATH_ENABLED != 'true'
         with:
+          lookup-only: *promotable
           path: ~/AppData/Local/ButterpolloRust/shader-cache
           key: rust-shaders-v2-${{ steps.shader-cache-key.outputs.key }}
       # Compiled dependencies (not the workspace crates), keyed on Cargo.lock,
@@ -733,6 +829,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         if: env.SIGNPATH_ENABLED != 'true'
         with:
+          lookup-only: *promotable
           workspaces: |
             . -> ../../_temp/butterpollo-rust-target
             rust/drivers/rubylight-vdisplay -> target
@@ -745,6 +842,7 @@ jobs:
         id: iddcx-cache
         if: env.SIGNPATH_ENABLED != 'true'
         with:
+          lookup-only: *promotable
           path: &iddcx-path rust/drivers/rubylight-vdisplay/target/iddcx-1.11
           key: wdk-iddcx-${{ hashFiles('rust/drivers/rubylight-vdisplay/fetch-iddcx.ps1') }}
       # The release list the package takes the previous release's service from
@@ -960,12 +1058,10 @@ jobs:
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         if: env.SIGNPATH_ENABLED != 'true' && github.ref == 'refs/heads/main' && steps.sdk-cache.outputs.cache-hit != 'true'
         with: *sdk-save
-      # Under 1 MB, so wip/** keeps them too: a branch with a new shader otherwise compiled them
-      # for 10 minutes in every job of every run. Kept after a failed test or a cancelled run,
-      # but only when every shader is there.
+      # Seed validation builds from main only, after checking the whole set.
       - name: Check for new compiled shaders
         id: new-shaders
-        if: ${{ always() && env.SIGNPATH_ENABLED != 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && steps.shader-cache.outcome == 'success' && steps.shader-cache.outputs.cache-hit != 'true' }}
+        if: ${{ always() && env.SIGNPATH_ENABLED != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.shader-cache.outcome == 'success' && steps.shader-cache.outputs.cache-hit != 'true' }}
         run: python .github/actions/setup-windows-rust/cache_keys.py shaders-complete
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         if: ${{ always() && steps.new-shaders.outputs.complete == 'true' }}
@@ -1047,6 +1143,7 @@ jobs:
         id: nvidia-cache
         if: needs.tag.outputs.sign != 'true'
         with:
+          lookup-only: *package-promotable
           path: |
             ~/AppData/Local/ButterpolloRust/sdk/RTX_Video_SDK_v1.1.0.zip
             ~/.cargo/registry

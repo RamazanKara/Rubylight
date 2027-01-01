@@ -181,6 +181,7 @@ fn compare(client: &Client, query: &str) {
     assert_eq!(ext.running_game, on("rlRunningGame"));
     assert_eq!(ext.input_repeat, trimmed("rlInputRepeat"));
     assert_eq!(ext.clipboard_sync, on("rlClipboardSync"));
+    assert_eq!(ext.access_notice, on("rlAccessNotice"));
     assert_eq!(ext.guests_changed, on("rlGuestsChanged"));
     assert_eq!(ext.session_switch, on("rlSessionSwitch"));
     assert_eq!(ext.ltr_ack, trimmed("rlLtrAck"));
@@ -245,6 +246,13 @@ fn a_full_start_in_plain_values() {
         let Query(args) = Query::<Args>::try_from_uri(&uri).unwrap();
         request(&args)
     };
+    for (query, expected) in [
+        ("", false),
+        ("rlAccessNotice=1", true),
+        ("rlAccessNotice=2", false),
+    ] {
+        assert_eq!(read(query).extensions.access_notice, expected);
+    }
     let full = read(
         "appid=7&mode=1920x1080x59.940&gcmap=0&remoteControllersBitmap=3&psmap=2&rlGamepad=+VHF_DS5+&rlFecPercentage=auto&hostDisplay=Physical&rlDisplayScale=+125+&rlOtherScreen=1920x1080&rlHdrMinMillinits=1&rlHdrPeakNits=800&rlHdrMaxFallNits=400&rlRtxHdr=1&rlRtxVideo=0&rlRateChange=1&audioNightMode=+off+&audioHeadphoneSurround=on",
     );

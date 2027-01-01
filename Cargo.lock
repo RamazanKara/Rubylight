@@ -2638,6 +2638,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "nightjar-assistant"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.23.1",
+ "clap",
+ "getrandom 0.4.3",
+ "hex",
+ "http",
+ "http-body-util",
+ "image",
+ "libc",
+ "rmcp",
+ "rubylight-native-api",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "nightjar-core"
 version = "0.1.0"
 dependencies = [
@@ -4061,34 +4089,25 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "butterpollo-session",
- "clap",
  "embed-resource",
- "getrandom 0.4.3",
- "hex",
- "http",
- "http-body-util",
  "image",
- "libc",
- "rmcp",
+ "nightjar-assistant",
  "rubylight-native-api",
- "schemars",
- "serde",
  "serde_json",
- "sha2",
- "subtle",
  "tempfile",
  "tokio",
  "tokio-util",
- "tracing",
- "tracing-subscriber",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "rubylight-native-api"
 version = "1.1.0"
 dependencies = [
+ "base64 0.23.1",
+ "libc",
  "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

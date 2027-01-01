@@ -20,7 +20,8 @@ class NightjarEvidence(unittest.TestCase):
                         head_repository=dict(full_name=nj.REPO), status="completed", conclusion="success")
         self.jobs = [dict(name=name, run_id=45, run_attempt=2, head_sha=SHA, conclusion="success") for name in (
             "preflight", "desktop-windows (x86_64, windows-latest, rust)", "desktop-windows (arm64, windows-11-arm, rust)",
-            "desktop-linux (x86_64, ubuntu-22.04, ...)", "android", "webos", "sign-windows", "release")]
+            "desktop-linux (x86_64, ubuntu-22.04, ...)", "android", "webos (standard)", "webos (root)",
+            "tv-packages", "sign-windows", "release")]
         self.jobs[-1]["steps"] = [dict(name=f"{verb} release provenance", conclusion="success")
                                   for verb in ("Generate", "Upload")]
         names = ("release-provenance", "desktop-linux-x86_64", "windows-release", "android-release", "webos-release")
@@ -42,6 +43,14 @@ class NightjarEvidence(unittest.TestCase):
 
     def dry_run(self):
         return nj.inspect(HOST, TREE, "8.1.3", self.get)["checks"][1]["status"]
+
+    def test_both_tv_variants_and_the_combined_package_must_pass(self):
+        self.assertEqual(self.dry_run(), "passed")
+        for name in ("webos (standard)", "webos (root)", "tv-packages"):
+            job = next(item for item in self.jobs if item["name"] == name)
+            job["conclusion"] = "skipped"
+            self.assertEqual(self.dry_run(), "unverified", name)
+            job["conclusion"] = "success"
 
     def test_exact_tag_after_main_advanced_still_needs_provenance(self):
         self.tag, self.main = self.main, None

@@ -4,6 +4,7 @@ use butterpollo_session::tray::NoticeAction;
 #[cfg(test)]
 use butterpollo_session::tray::{Icon, TEST_GAME};
 use std::{
+    cell::RefCell,
     mem::size_of,
     path::PathBuf,
     sync::{Mutex, mpsc},
@@ -17,6 +18,10 @@ use windows::{
             LibraryLoader::{
                 GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
             },
+            RemoteDesktop::{
+                NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification,
+                WTSUnRegisterSessionNotification,
+            },
             Threading::GetCurrentThreadId,
         },
         UI::{Shell::*, WindowsAndMessaging::*},
@@ -25,6 +30,9 @@ use windows::{
 };
 
 mod icon;
+mod menu;
+pub use menu::run_menu;
+use menu::show_context_menu;
 mod notices;
 pub use butterpollo_session::tray::{Action, status};
 
@@ -49,6 +57,8 @@ use status::{Item, Status};
 const RETRY_TIMER: usize = 1;
 /// The running app changed; see [`show_app`].
 const APP_CHANGED: u32 = WM_APP + 2;
+/// Host shutdown asks the tray thread to end any open popup or prompt.
+const STOP_TRAY: u32 = WM_APP + 3;
 /// Keyboard activation of the tray icon (Enter/Space): the `NIN_SELECT`
 /// value with the `NINF_KEY` bit set. The `windows` crate (0.62) exports
 /// `NIN_SELECT` and `NINF_KEY` but not this combination (ShellAPI.h:
@@ -65,6 +75,7 @@ struct State {
     taskbar: u32,
     hide_controls: bool,
     added: AddLog,
+    popup: RefCell<menu::Popup>,
 }
 
 /// Best-effort Win32 dark popup menu opt-in on Windows 10 1809+ (`uxtheme.dll`
@@ -333,26 +344,40 @@ fn quit_question(installed: bool) -> String {
     format!("Quit Rubylight? Running streams will end.\n\nTo start it again, {start}.")
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Question {
+    None,
+    Skip,
+    Ask(String),
+}
+
+pub(super) fn destructive_question(action: Action) -> Question {
+    match action {
+        Action::StopSessions => {
+            Question::Ask("Stop all streams and restore the displays?".to_owned())
+        }
+        Action::QuitApp(game) => match app().quit_question(game) {
+            Some(text) => Question::Ask(text),
+            None => Question::Skip,
+        },
+        Action::Restart => Question::Ask("Restart Rubylight? Running streams will end.".to_owned()),
+        Action::Quit => Question::Ask(quit_question(crate::process::is_system())),
+        _ => Question::None,
+    }
+}
+
 /// Ask before a destructive tray action runs. The default button is No
 /// (and focused), so an accidental Enter says no. True for non-destructive actions.
 #[cfg(test)]
 fn confirm_destructive(action: Action) -> bool {
-    confirm_destructive_owned(None, action)
+    match destructive_question(action) {
+        Question::None => true,
+        Question::Skip => false,
+        Question::Ask(text) => confirm_owned(None, &text),
+    }
 }
 
-fn confirm_destructive_owned(owner: Option<HWND>, action: Action) -> bool {
-    let text: String = match action {
-        Action::StopSessions => "Stop all streams and restore the displays?".to_owned(),
-        Action::QuitApp(game) => {
-            let Some(text) = app().quit_question(game) else {
-                return false;
-            };
-            text
-        }
-        Action::Restart => "Restart Rubylight? Running streams will end.".to_owned(),
-        Action::Quit => quit_question(crate::process::is_system()),
-        _ => return true,
-    };
+fn confirm_owned(owner: Option<HWND>, text: &str) -> bool {
     let text: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
     // SAFETY: both strings are NUL-terminated and live through the modal call.
     let choice = unsafe {
@@ -364,108 +389,6 @@ fn confirm_destructive_owned(owner: Option<HWND>, action: Action) -> bool {
         )
     };
     choice == IDYES
-}
-
-/// Populate a Win32 popup menu (including checked entries and nested submenus),
-/// recording each enabled entry's [`Action`] at `command_id - 1`.
-unsafe fn populate_menu(menu: HMENU, items: &[Item], actions: &mut Vec<Action>) {
-    // SAFETY: Caller passes a live `HMENU` created by `CreatePopupMenu`; any child
-    // submenus attached via `MF_POPUP` are owned and freed by the parent `DestroyMenu`.
-    unsafe {
-        for item in items {
-            match item {
-                Item::Separator => {
-                    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-                }
-                Item::Header(label) => {
-                    let label: Vec<u16> = status::menu_label(label)
-                        .encode_utf16()
-                        .chain(Some(0))
-                        .collect();
-                    let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, PCWSTR(label.as_ptr()));
-                }
-                Item::Entry {
-                    action,
-                    label,
-                    enabled,
-                    checked,
-                } => {
-                    let mut flags = if *enabled {
-                        MF_STRING
-                    } else {
-                        MF_STRING | MF_GRAYED
-                    };
-                    if *checked {
-                        flags |= MF_CHECKED;
-                    }
-                    let id = if *enabled {
-                        actions.push(*action);
-                        actions.len()
-                    } else {
-                        0
-                    };
-                    let label: Vec<u16> = with_mnemonic(label, *action)
-                        .encode_utf16()
-                        .chain(Some(0))
-                        .collect();
-                    let _ = AppendMenuW(menu, flags, id, PCWSTR(label.as_ptr()));
-                }
-                Item::Submenu { label, items: sub } => {
-                    if let Ok(submenu) = CreatePopupMenu() {
-                        populate_menu(submenu, sub, actions);
-                        let label: Vec<u16> = status::menu_label(label)
-                            .encode_utf16()
-                            .chain(Some(0))
-                            .collect();
-                        if AppendMenuW(menu, MF_POPUP, submenu.0 as usize, PCWSTR(label.as_ptr()))
-                            .is_err()
-                        {
-                            let _ = DestroyMenu(submenu);
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Show the tray menu at `point` and send the chosen action, after its
-/// confirmation when destructive. `state` is the window's live State.
-unsafe fn show_context_menu(hwnd: HWND, state: *mut State, point: POINT) {
-    // SAFETY: the caller passes the tray window and its State.
-    unsafe {
-        enable_dark_menus(true);
-        let hide_controls = (*state).hide_controls;
-        if let Ok(menu) = CreatePopupMenu() {
-            let items = app().menu(hide_controls);
-            let mut actions = Vec::new();
-            populate_menu(menu, &items, &mut actions);
-            // These calls can re-enter `window`; keep only copied values
-            // and the raw state pointer across them.
-            let _ = SetForegroundWindow(hwnd);
-            let id = TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-                point.x,
-                point.y,
-                None,
-                hwnd,
-                None,
-            )
-            .0;
-            let action = usize::try_from(id)
-                .ok()
-                .and_then(|id| actions.get(id.checked_sub(1)?).copied());
-            if let Some(action) = action
-                && confirm_destructive_owned(Some(hwnd), action)
-            {
-                let s = &*state;
-                let _ = s.sender.send(action);
-            }
-            let _ = DestroyMenu(menu);
-            let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
-        }
-    }
 }
 
 /// The tray icon's screen centre via `Shell_NotifyIconGetRect`, used when the
@@ -547,6 +470,18 @@ unsafe extern "system" fn window(
                 let _ = Shell_NotifyIconW(NIM_MODIFY, &s.icon);
                 return LRESULT(0);
             }
+            if message == WM_TIMER && wparam.0 == menu::MENU_TIMER {
+                menu::poll(hwnd, state);
+                return LRESULT(0);
+            }
+            if message == WM_WTSSESSION_CHANGE && menu::ends_popup(wparam.0 as u32) {
+                menu::dismiss(hwnd, state, false);
+                return LRESULT(0);
+            }
+            if message == STOP_TRAY {
+                menu::dismiss(hwnd, state, true);
+                return LRESULT(0);
+            }
             let taskbar = (*state).taskbar;
             // Explorer announces a new taskbar (at sign-in, or after it
             // restarts); until the icon is in, retry every few seconds.
@@ -618,6 +553,7 @@ unsafe extern "system" fn window(
 }
 pub struct Tray {
     id: u32,
+    hwnd: isize,
     worker: Option<thread::JoinHandle<()>>,
 }
 impl Tray {
@@ -665,6 +601,7 @@ impl Tray {
                         taskbar: RegisterWindowMessageW(w!("TaskbarCreated")),
                         hide_controls,
                         added: AddLog::default(),
+                        popup: RefCell::new(menu::Popup::default()),
                     });
                     state.show();
                     let hwnd = CreateWindowExW(
@@ -700,8 +637,10 @@ impl Tray {
                     if add_icon(&mut state, false) == AddOutcome::Retry {
                         SetTimer(Some(hwnd), RETRY_TIMER, 3000, None);
                     }
+                    let session_registered =
+                        WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION).is_ok();
                     *SHOWN.lock().unwrap() = Some(hwnd.0 as isize);
-                    let _ = ready.send(Ok(GetCurrentThreadId()));
+                    let _ = ready.send(Ok((GetCurrentThreadId(), hwnd.0 as isize)));
                     let mut message = MSG::default();
                     loop {
                         let status = GetMessageW(&mut message, None, 0, 0).0;
@@ -710,6 +649,10 @@ impl Tray {
                         }
                         let _ = TranslateMessage(&message);
                         DispatchMessageW(&message);
+                    }
+                    menu::dismiss(hwnd, &mut *state, true);
+                    if session_registered {
+                        let _ = WTSUnRegisterSessionNotification(hwnd);
                     }
                     *SHOWN.lock().unwrap() = None;
                     let _ = Shell_NotifyIconW(NIM_DELETE, &state.icon);
@@ -724,13 +667,14 @@ impl Tray {
                 let _ = ready.send(Err(e.to_string()));
             }
         })?;
-        let id = started
+        let (id, hwnd) = started
             .recv_timeout(std::time::Duration::from_secs(10))
             .context("tray startup timed out")?
             .map_err(|e| anyhow::anyhow!(e))?;
         Ok((
             Self {
                 id,
+                hwnd,
                 worker: Some(worker),
             },
             receiver,
@@ -739,9 +683,15 @@ impl Tray {
 }
 impl Drop for Tray {
     fn drop(&mut self) {
-        // SAFETY: id identifies the worker's message queue; WM_QUIT carries no borrowed
-        // pointers, and the worker is joined before its owner finishes dropping.
+        // SAFETY: id identifies the worker's message queue; STOP_TRAY and WM_QUIT carry no
+        // borrowed pointers, and the worker is joined before its owner finishes dropping.
         unsafe {
+            let _ = PostMessageW(
+                Some(HWND(self.hwnd as *mut _)),
+                STOP_TRAY,
+                WPARAM(0),
+                LPARAM(0),
+            );
             let _ = PostThreadMessageW(self.id, WM_QUIT, WPARAM(0), LPARAM(0));
         }
         if let Some(worker) = self.worker.take() {
@@ -781,6 +731,29 @@ pub fn open_web(port: u16) -> Result<()> {
     open_web_page(port, PAGE_HOME)
 }
 
+pub(super) fn user_helper_target_with(
+    is_system: bool,
+    standard_token: impl FnOnce() -> Result<bool>,
+) -> Result<Option<crate::process::Target>> {
+    Ok(
+        (is_system || standard_token()?)
+            .then_some(crate::process::Target::User { elevated: false }),
+    )
+}
+
+pub(super) fn user_helper_target() -> Result<Option<crate::process::Target>> {
+    user_helper_target_with(crate::process::is_system(), || {
+        crate::process::standard_user_token().map(|token| token.is_some())
+    })
+}
+
+fn open_web_exe(exe: PathBuf) -> PathBuf {
+    exe.parent()
+        .map(|dir| dir.join("butterpollo.exe"))
+        .filter(|path| path.is_file())
+        .unwrap_or(exe)
+}
+
 /// Open a page of the console in the signed-in user's browser. `page` is one
 /// of the `PAGE_` paths.
 pub fn open_web_page(port: u16, page: &str) -> Result<()> {
@@ -790,16 +763,18 @@ pub fn open_web_page(port: u16, page: &str) -> Result<()> {
     ) {
         bail!("not a console page: {page}");
     }
-    if crate::process::is_system() {
-        return crate::process::Process::spawn_detached(
-            &std::env::current_exe()?,
+    if let Some(target) = user_helper_target()? {
+        let exe = open_web_exe(std::env::current_exe()?);
+        return crate::process::Process::spawn_detached_in(
+            &exe,
             &[
                 "--open-web".into(),
                 port.to_string().into(),
                 "--open-web-page".into(),
                 page.into(),
             ],
-            crate::process::Target::User { elevated: false },
+            exe.parent(),
+            target,
         );
     }
     let url: Vec<u16> = format!("{}\0", console_url(port, page))

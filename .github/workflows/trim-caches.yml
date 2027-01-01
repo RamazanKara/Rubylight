@@ -1,11 +1,11 @@
 name: Trim caches
 
 # Deletes caches that a newer one of main replaced or that a deleted branch left (.github/scripts/trim_caches.py),
-# so that GitHub's 10 GB limit doesn't drop the small ones that cost minutes. Only this workflow may delete
-# caches. It checks out main's own script and runs no build.
+# then trims cold Cargo caches to leave room for the small ones that cost minutes.
+# Only this workflow may delete caches. It checks out main's own script and runs no build.
 on:
   workflow_run:
-    workflows: [Rubylight Windows, Nightjar Android, Nightjar Windows, Nightjar macOS, Nightjar iOS, Nightjar webOS]
+    workflows: [Rubylight Windows, Nightjar Android, Nightjar Windows, Nightjar macOS, Nightjar iOS, Nightjar webOS, macOS host]
     types: [completed]
     branches: [main]
   delete:

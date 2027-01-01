@@ -134,8 +134,9 @@ pub(super) fn watch_starts(
                                     }) {
                                         continue;
                                     }
+                                    let started = [(pid, exe)];
                                     let result =
-                                        restore_running(apps, &guard, directory, &[(pid, exe)]);
+                                        restore_running(apps, &guard, directory, &started, &[]);
                                     (guard, result, false)
                                 }
                             }

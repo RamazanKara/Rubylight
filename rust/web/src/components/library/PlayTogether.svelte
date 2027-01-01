@@ -1,7 +1,7 @@
 <script lang="ts">
   import FailureText from '../FailureText.svelte';
   // The game page's co-op: choose Nucleus Co-op's folder, get the game's handler, then play together.
-  // States come from lib/coop-view.ts; this file only draws them and runs the two actions.
+  // States come from lib/coop-view.ts.
   import { onMount, untrack } from 'svelte';
   import Banner from '../Banner.svelte';
   import Button from '../Button.svelte';
@@ -11,6 +11,7 @@
   import Toggle from '../Toggle.svelte';
   import { api, type App, type CoopStatus } from '../../lib/api';
   import { AWAY_FROM_PC, COOP_LIMITS, OPEN_ON_PC, SPLIT_SCREEN_FIRST_RUN, helperForBackground, playTogether, pollsView, splitScreenApp } from '../../lib/coop-view';
+  import { navigate } from '../../lib/router.svelte';
   import { failed } from '../../lib/feedback.svelte';
   import { poll } from '../../lib/format';
   import { statusLoader } from '../maintenance/status-loader';
@@ -35,7 +36,8 @@
 
   let status = $state<CoopStatus | null>(untrack(() => initial));
   let loadError = $state('');
-  /** 'open' or 'close' while its request is out. */
+  let startError = $state('');
+  let mounted = false;
   let busy = $state('');
 
   const view = $derived(status ? playTogether(status, uuid) : null);
@@ -53,6 +55,20 @@
     },
   );
   const load = loader.load;
+
+  async function start() {
+    busy = 'start';
+    startError = '';
+    const game = uuid;
+    try {
+      const { session } = await api.coop.start(game);
+      if (mounted && uuid === game) navigate(`/#coop-${session}`);
+    } catch (error) {
+      if (uuid === game) startError = reason(error);
+    } finally {
+      busy = '';
+    }
+  }
 
   async function open() {
     busy = 'open';
@@ -79,11 +95,16 @@
   }
 
   onMount(() => {
+    mounted = true;
     if (!status) load();
     // Marked as a poll and paused while the tab is hidden, so a page left open lets the PC sleep.
-    return poll(() => {
+    const stop = poll(() => {
       if (view && pollsView(view, status?.opened) && !busy) return loader.tick();
     }, 3000);
+    return () => {
+      mounted = false;
+      stop();
+    };
   });
 </script>
 
@@ -93,12 +114,12 @@
 
 {#snippet splitScreenAction()}
   {#if split}
-    <div>
+    <div class="split">
       {#if view?.kind !== 'launcher'}<p class="lead">Playing on one TV?</p>{/if}
       <p class="muted note">Add a separate game that opens the co-op helper as administrator with Xbox One controllers. Choose the players and layout there.</p>
       <p class="muted note">{SPLIT_SCREEN_FIRST_RUN}</p>
       <Button icon="plus" disabled={draft.changed || busy !== ''} onclick={() => split && onsplit(split)}>Set up split screen</Button>
-      {#if draft.changed}<p class="muted note">Save or discard this game’s changes first.</p>{/if}
+      {#if draft.changed && view?.kind !== 'ready'}<p class="muted note">Save or discard this game’s changes first.</p>{/if}
     </div>
   {/if}
 {/snippet}
@@ -158,12 +179,23 @@
           <Banner tone="warn" title={helperForBackground(status) ? 'No co-op or background streams on this account' : 'Co-op unavailable on this account'}>{view.refusal}</Banner>
         {:else}
           <p class="lead"><strong>{view.players}</strong> {view.start}</p>
+          <div class="action">
+            <Button variant="primary" icon="play" busy={busy === 'start'} disabled={draft.changed || busy !== ''} onclick={start}>
+              {busy === 'start' ? 'Starting…' : 'Start co-op'}
+            </Button>
+            <p class="muted note">Once ready, the game closes after 2 minutes if nobody joins.</p>
+          </div>
+          {#if draft.changed}<p class="muted note">Save or discard this game’s changes first.</p>{/if}
+          {#if startError}
+            <Banner tone="warn" title="Can’t start co-op" live>{startError}</Banner>
+          {/if}
         {/if}
         <Toggle
           label="Show “{view.entry}” in the library"
           hint="Saves with the app."
           bind:checked={() => draft.flag('coop-entry'), (value) => draft.setFlag('coop-entry', value)}
         />
+        {#if !draft.flag('coop-entry')}<p class="muted note">Only Nightjar can join while this is hidden.</p>{/if}
         <p class="muted note">{COOP_LIMITS}</p>
         {#if view.runs}<p class="muted note">{view.runs}</p>{/if}
         {#if split && !view.refusal}
@@ -185,6 +217,11 @@
     display: grid;
     gap: var(--space-4);
     max-width: 68ch;
+  }
+  .split {
+    display: grid;
+    justify-items: start;
+    gap: var(--space-2);
   }
   .lead {
     margin: 0;

@@ -1,0 +1,1 @@
+- **Let a visitor play for four hours, a day or a week.** Choose **Access ends** when you pair a device or later under **Devices**. When time runs out, the stream ends and the device stays in the list. You can let it back in with one press. Your existing devices keep their access.

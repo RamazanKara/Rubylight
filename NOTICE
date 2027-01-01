@@ -1,3 +1,20 @@
+Material Design product sounds by Google, CC BY 4.0
+https://creativecommons.org/licenses/by/4.0/
+https://m2.material.io/design/sound/sound-resources.html
+Audio source: https://github.com/nana-4/materia-sound-theme/tree/master/material_product_sounds
+
+On 2027-01-01 RamazanKara's Rubylight (formerly Butterpollo,
+https://github.com/RamazanKara/Rubylight) adapted the following recordings for
+Nightjar, changing pitch, length, filters and loudness and adding short reflections.
+Files in client/design/sounds/ and their sources:
+  calm_focus_1.wav through calm_focus_4.wav  ui_tap-variant-01.ogg through ui_tap-variant-04.ogg
+  calm_confirm.wav  navigation_forward-selection-minimal.ogg
+  calm_back.wav     navigation_backward-selection-minimal.ogg
+  calm_toggle.wav   ui_unlock.ogg
+  calm_snap.wav     navigation_hover-tap.ogg
+  calm_reject.wav   navigation_unavailable-selection.ogg
+  calm_launch.wav   hero_simple-celebration-02.ogg
+
 2027-01-01 — RamazanKara's Rubylight (formerly Butterpollo,
 https://github.com/RamazanKara/Rubylight) added the Steam update status request to
 Nightjar's client/protocol/{gamestream/src/launch.rs,policy/src/http/capabilities.rs}.
@@ -790,7 +807,8 @@ NickMagic25 adapted src/render/metal/SDL_render_metal.m in SDL 3.4.20
 (https://github.com/libsdl-org/SDL, zlib, Copyright (C) 1997-2026 Sam Lantinga) on 2026-12-26.
 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight) integrated the HDR10
 presentation pass and changed SDR restoration and error handling on 2026-12-27 in
-client/protocol/vendor/sdl3-src/patches/tvos-pq-present.patch. The original notice remains
+client/protocol/vendor/sdl3-src/patches/tvos-pq-present.patch. On 2027-01-01 Rubylight added
+half-float HDR output for older Apple TV GPUs. The original notice remains
 in the source and in third-party/licenses/SDL-LICENSE.txt.
 
 SDL (Back on Apple TV in Nightjar)
@@ -1071,6 +1089,8 @@ checksum is the standard CRC-32, written independently. Its macOS Bluetooth HID 
 and the Universal macOS .dmg packaging script (client/protocol/desktop/package-macos-universal.py)
 draw on Moonlight V+ PC (https://github.com/qiin2333/moonlight-qt, GPL-3.0, PRs #250, #316,
 #326 and #334). Used here under GPL-3.0.
+2027-01-01 — Rubylight (https://github.com/RamazanKara/Rubylight, formerly Butterpollo)
+also signs Nightjar's local assistant helper in that universal packaging script.
 Its paired haptics for Macs (two blocks in report 0x32, added on 2026-12-31) are Rubylight's own
 code; nothing below was copied. That a Mac's link takes only about 45 reports a second, the
 measurements and the idea to put two blocks into the 142-byte report are Benja444's, whose patch is

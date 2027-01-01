@@ -70,7 +70,7 @@ pub fn snapshot(h: &Shared) -> Result<Value> {
         .unwrap()
         .clients
         .iter()
-        .map(|c| json!({"uuid":c.uuid,"name":c.name,"enabled":c.enabled}))
+        .map(|c| json!({"uuid":c.uuid,"name":c.name,"enabled":c.active()}))
         .collect();
     let runtime: serde_json::Map<_,_> = h.monitors.lock().unwrap().keys().map(|id|(id.clone(),json!({"lifecycle":"ready","ready":true,"retryable":false,"lease_held":true,"warning":"","plaintext_rtsp_warning":""}))).collect();
     Ok(

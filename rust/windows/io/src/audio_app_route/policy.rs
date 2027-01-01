@@ -76,7 +76,7 @@ pub(super) trait Apps {
     fn owner(&self) -> Option<String> {
         crate::process::user_sid()
     }
-    fn uninstalled(&self, exe: &str) -> bool {
+    fn executable_missing(&self, exe: &str) -> bool {
         // Access denied or a temporarily missing drive is not evidence that
         // the program was removed. Never probe a network share from a journal.
         let path = Path::new(exe);
@@ -84,6 +84,24 @@ pub(super) trait Apps {
             if matches!(prefix.kind(), std::path::Prefix::Disk(_)))
             && matches!(path.try_exists(), Ok(false))
             && path.ancestors().last().is_some_and(Path::exists)
+    }
+
+    fn package_registered(&self, owner: &str, family: &str) -> Result<bool> {
+        use windows::Management::Deployment::PackageManager;
+        let packages = PackageManager::new()?.FindPackagesByUserSecurityIdPackageFamilyName(
+            &HSTRING::from(owner),
+            &HSTRING::from(family),
+        )?;
+        Ok(packages.First()?.HasCurrent()?)
+    }
+
+    fn uninstalled(&self, exe: &str, owner: &str) -> bool {
+        // A Store update removes the old executable but keeps the family's
+        // per-user audio choice. Only a successful empty lookup rules it out.
+        self.executable_missing(exe)
+            && packaged(exe).is_none_or(|(family, _)| {
+                matches!(self.package_registered(owner, &family), Ok(false))
+            })
     }
 
     /// Pin the PID during recovery. Another user on the PC may have opened

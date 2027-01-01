@@ -1,4 +1,4 @@
-import { api, type PairingAccess, type PairingCode } from '../../lib/api';
+import { api, type AccessDuration, type PairingAccess, type PairingCode } from '../../lib/api';
 
 /** Serialize code creation on the host, coalescing changes to the latest access choice. */
 export class QrRequest {
@@ -8,6 +8,7 @@ export class QrRequest {
   busy = $state(false);
   error = $state('');
   private access?: PairingAccess;
+  private period?: AccessDuration;
   private generation = 0;
   private disposed = false;
 
@@ -23,9 +24,10 @@ export class QrRequest {
     this.disposed = true;
   }
 
-  async create(access?: PairingAccess) {
+  async create(access?: PairingAccess, period?: AccessDuration) {
     if (this.disposed) return;
     this.access = access;
+    this.period = period;
     this.generation++;
     this.codes = [];
     this.error = '';
@@ -35,7 +37,7 @@ export class QrRequest {
       const generation = this.generation;
       try {
         // The answer holds every address. Naming the chosen one would only be refused once the PC lost it.
-        const result = await api.clients.pairingQr('', this.access);
+        const result = await api.clients.pairingQr('', this.access, this.period);
         if (this.disposed || generation !== this.generation) continue;
         this.codes = result.codes;
         this.chosen = this.code?.address ?? '';

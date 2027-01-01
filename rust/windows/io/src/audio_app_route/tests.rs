@@ -24,7 +24,8 @@ struct Fake {
     listed: RefCell<Vec<bool>>,
     watch_listed: std::cell::Cell<bool>,
     other_user: std::cell::Cell<Option<u32>>,
-    uninstalled: std::cell::Cell<bool>,
+    missing: std::cell::Cell<bool>,
+    registered: std::cell::Cell<Option<bool>>,
     /// Processes that haven't opened their sound: Windows refuses both calls.
     silent: RefCell<std::collections::BTreeSet<u32>>,
 }
@@ -56,8 +57,14 @@ impl Apps for Fake {
     fn owner(&self) -> Option<String> {
         Some("owner".into())
     }
-    fn uninstalled(&self, _: &str) -> bool {
-        self.uninstalled.get()
+    fn executable_missing(&self, _: &str) -> bool {
+        self.missing.get()
+    }
+    fn package_registered(&self, owner: &str, family: &str) -> Result<bool> {
+        assert_eq!((owner, family), ("owner", "example.chat_abc123"));
+        self.registered
+            .get()
+            .context("package registry unavailable")
     }
     fn voice_process(
         &self,
@@ -233,7 +240,13 @@ fn a_restore_lists_the_processes_without_the_lock() -> Result<()> {
         SINK,
     )?;
     let state = LISTED.lock().unwrap();
-    assert!(!restore_running(&fake, &state, directory.path(), &running)?);
+    assert!(!restore_running(
+        &fake,
+        &state,
+        directory.path(),
+        &running,
+        &[]
+    )?);
     assert_eq!(fake.device(GAME, eConsole), SINK);
     Ok(())
 }

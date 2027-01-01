@@ -151,6 +151,9 @@ impl Config {
         let object = &object;
         let mut next = self.clone();
         for (key, value) in object {
+            if key.starts_with("mcp_") && key != "mcp_allow_requests" {
+                bail!("assistant safeguards cannot be changed here");
+            }
             if !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || key.is_empty() {
                 bail!("invalid configuration key");
             }

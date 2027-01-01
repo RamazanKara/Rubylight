@@ -243,7 +243,7 @@ mod tests {
     #[tokio::test]
     async fn pace_wait_returns_false_immediately_when_client_disconnects() {
         let (tx, rx) = mpsc::channel(1);
-        let mut recheck = Recheck::with(|| Ok(()));
+        let mut recheck = Recheck::with(|| Ok(None));
         let handle =
             tokio::spawn(async move { pace_wait(Duration::from_secs(5), &mut recheck, &tx).await });
         tokio::task::yield_now().await;

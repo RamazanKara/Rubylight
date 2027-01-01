@@ -30,8 +30,8 @@ def _git(cwd: pathlib.Path, *args: str) -> str:
     return res.stdout.strip()
 
 
-def _init_fixture_repo(dest: pathlib.Path) -> tuple[str, int]:
-    """Copy the minimal release files from ROOT into a temporary git repo."""
+def _init_fixture_repo(dest: pathlib.Path, source: pathlib.Path = ROOT) -> tuple[str, int]:
+    """Copy the minimal release files from a checkout into a temporary git repo."""
     files_to_copy = [
         "Cargo.toml",
         "Cargo.lock",
@@ -63,14 +63,14 @@ def _init_fixture_repo(dest: pathlib.Path) -> tuple[str, int]:
         "client/scripts/extract_release_notes.py",
     ]
     # Copy all rust/service files so service_inputs.digest matches inputs.txt cleanly.
-    for p in (ROOT / "rust/service").rglob("*"):
-        if p.is_file() and "target" not in p.relative_to(ROOT / "rust/service").parts[:-1]:
-            rel = p.relative_to(ROOT).as_posix()
+    for p in (source / "rust/service").rglob("*"):
+        if p.is_file() and "target" not in p.relative_to(source / "rust/service").parts[:-1]:
+            rel = p.relative_to(source).as_posix()
             if rel not in files_to_copy:
                 files_to_copy.append(rel)
 
     for rel in files_to_copy:
-        src = ROOT / rel
+        src = source / rel
         if not src.exists():
             continue
         dst = dest / rel
@@ -78,9 +78,9 @@ def _init_fixture_repo(dest: pathlib.Path) -> tuple[str, int]:
         shutil.copyfile(src, dst)
 
     # Copy workspace member Cargo.toml files needed by bump.py.
-    ws = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["members"]
+    ws = tomllib.loads((source / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["members"]
     for rel in ws:
-        src = ROOT / rel / "Cargo.toml"
+        src = source / rel / "Cargo.toml"
         dst = dest / rel / "Cargo.toml"
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, dst)
@@ -98,10 +98,16 @@ def _init_fixture_repo(dest: pathlib.Path) -> tuple[str, int]:
     )
     rn.write_text(rn_text, encoding="utf-8", newline="\n")
 
-    # Initialize git repo and create previous stable tag matching current Cargo.toml version.
+    # Stable fixtures still start at the last public release when main already carries the next beta.
     # Normalize the fixture's Nightjar versionName to match cur_ver so client-only hotfix releases
     # (where client/app/build.gradle is ahead of Cargo.toml) keep the synthetic baseline clean.
     cur_ver = release_prep.read_cargo_version(dest)
+    if "-beta." in cur_ver:
+        stable = re.search(r"\d+\.\d+\.\d+", rn_text.splitlines()[0])[0]
+        for name in ("Cargo.toml", "Cargo.lock", "rust/web/package.json", "rust/web/package-lock.json"):
+            path = dest / name
+            path.write_text(path.read_text(encoding="utf-8").replace(cur_ver, stable), encoding="utf-8", newline="\n")
+        cur_ver = stable
     gradle_ver, cur_code = release_prep.read_gradle_version(dest)
     if gradle_ver != cur_ver:
         gradle = dest / "client/app/build.gradle"
@@ -174,6 +180,28 @@ class ReleasePrepUnitTests(unittest.TestCase):
             message,
         )
         return _git(self.root, "rev-parse", "HEAD")
+
+    def test_numbered_main_can_be_released_as_stable(self):
+        beta = self.next_ver + "-beta.2"
+        subprocess.run([sys.executable, "rust/release/bump.py", beta, "--beta-number"],
+                       cwd=self.root, check=True, capture_output=True)
+        self.assertEqual(release_prep.read_cargo_version(self.root), beta)
+        self.assertEqual(release_prep.read_gradle_version(self.root), (beta, self.cur_code))
+        # Status and release tests must still start at the public stable tag on numbered main.
+        baseline = self.scratch / "baseline"
+        self.assertEqual(_init_fixture_repo(baseline, self.root), (self.cur_ver, self.cur_code))
+        self.assertEqual(_git(baseline, "tag"), f"v{self.cur_ver}")
+        self.assertEqual(release_prep.read_gradle_version(baseline), (self.cur_ver, self.cur_code))
+        _git(self.root, "commit", "-qam", f"beta-number: {beta}")
+        self._add_commit("rust/release/notes.d/fix.md", "- **Video.** Fix playback.\n", "Fix playback")
+        self._add_commit("client/notes.d/fix.md", "## en\n- Fix playback.\n", "Fix playback on Android")
+        result = release_prep.run_release_prep(root=self.root, version=self.next_ver, manifest_path=self.manifest,
+                                               no_gh=True, gate_runner=_ok_gates)
+        self.assertTrue(result["ok"], result["errors"])
+        self.assertEqual(release_prep.read_cargo_version(self.root), self.next_ver)
+        self.assertEqual(release_prep.read_gradle_version(self.root), (self.next_ver, self.cur_code + 1))
+        packet = json.loads((self.scratch / "review-packet.json").read_text(encoding="utf-8"))
+        self.assertEqual(packet["prev_tag"], f"v{self.cur_ver}")
 
     def test_idempotent_full_prep_and_rerun_after_fragments_consumed(self):
         self._add_commit(

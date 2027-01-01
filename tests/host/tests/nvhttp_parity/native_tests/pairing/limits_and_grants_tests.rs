@@ -229,7 +229,7 @@ async fn a_browser_devices_pin_is_checked_and_its_approver_named() {
     let finishing = {
         let id = id.clone();
         tokio::spawn(async move {
-            let (pin, name, access, approver) = entered.await.unwrap();
+            let (pin, name, access, approver, offer) = entered.await.unwrap();
             assert_eq!(access, None, "a browser device takes no access choice");
             clients(&host)
                 .finish_pairing(
@@ -237,7 +237,7 @@ async fn a_browser_devices_pin_is_checked_and_its_approver_named() {
                     &id,
                     &pin,
                     &name,
-                    approver.as_deref(),
+                    (approver.as_deref(), offer.and_then(|o| o.seconds)),
                     PEER.parse().unwrap(),
                 )
                 .map(drop)
@@ -257,14 +257,14 @@ async fn a_browser_devices_pin_is_checked_and_its_approver_named() {
     let finishing = {
         let id = id.clone();
         tokio::spawn(async move {
-            let (pin, name, _, approver) = entered.await.unwrap();
+            let (pin, name, _, approver, offer) = entered.await.unwrap();
             clients(&host)
                 .finish_pairing(
                     &host,
                     &id,
                     &pin,
                     &name,
-                    approver.as_deref(),
+                    (approver.as_deref(), offer.and_then(|o| o.seconds)),
                     PEER.parse().unwrap(),
                 )
                 .map(drop)

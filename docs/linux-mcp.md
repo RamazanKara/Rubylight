@@ -1,10 +1,8 @@
 # Linux host computer use
 
-Computer use is off by default. To allow it on your **ordinary signed-in desktop**, set
-`mcp_computer_use_enabled = true` and `mcp_spectator_virtual_display = false` in the host
-settings. Keep `mcp_require_session_approval = true` and approve each request in the host
-console. Linux cannot verify an isolated spectator display. Leaving that option on
-prevents control instead of exposing your desktop.
+Follow the [AI assistant guide](ai-troubleshooting.md#set-it-up). Linux cannot verify an isolated spectator display. If the console offers **Use my signed-in desktop**, read and confirm the separate question for this session. A saved requirement for an isolated display blocks desktop control.
+
+The access notice requires a native X11 session or a Wayland compositor with layer-shell support. During a single desktop stream, the notice appears on that desktop for both measurement access and control. The player may see it in the stream. Rubylight refuses access if it cannot identify that output, if only a window is streamed or if several streams are running. Changing the output ends access.
 
 Use an active, unlocked graphical login managed by logind. The host needs read access to
 the PC's physical keyboards, pointing devices and touch screens through evdev. Physical

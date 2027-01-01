@@ -1,5 +1,7 @@
 # Third-party code
 
+On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) adapted [Material Design product sounds by Google](https://m2.material.io/design/sound/sound-resources.html), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), for Nightjar. [NOTICE](../NOTICE) lists the recordings and changes.
+
 On 2027-01-01 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) added the request for Steam update status to Nightjar. The existing HTTP launch code is based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors, GPL-3.0. [NOTICE](../NOTICE) lists the files.
 
 On 2026-12-31 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) added the height channels of 7.1.4 to Nightjar's spatial sound on Apple devices, following [Moonlight V+ PC](https://github.com/qiin2333/moonlight-qt) ([pull request 351](https://github.com/qiin2333/moonlight-qt/pull/351), commit `5e602f6e`, sirius128, qiin2333 and contributors, GPL-3.0). See [NOTICE](../NOTICE) for the files.
@@ -230,7 +232,7 @@ Nightjar's table of USB devices (`client/protocol/policy/src/usb_devices/models.
 
 Nightjar's [Apple controller patch](../client/protocol/vendor/sdl3-src/patches/mfi-back-buttons.patch) changes `src/joystick/apple/SDL_mfijoystick.m` in [SDL 3.4.20](https://github.com/libsdl-org/SDL) (zlib, Copyright (C) 1997-2026 Sam Lantinga). NickMagic25 added mappings for back buttons and extra bumpers on 2026-12-26. The original notice remains in the source and in `third-party/licenses/SDL-LICENSE.txt`.
 
-Nightjar's [Apple TV HDR patch](../client/protocol/vendor/sdl3-src/patches/tvos-pq-present.patch) changes `src/render/metal/SDL_render_metal.m` in [SDL 3.4.20](https://github.com/libsdl-org/SDL) (zlib, Copyright (C) 1997-2026 Sam Lantinga). NickMagic25 added HDR10 presentation on 2026-12-26. [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) updated SDR restoration and error handling on 2026-12-27. The original notice remains in the source and in `third-party/licenses/SDL-LICENSE.txt`.
+Nightjar's [Apple TV HDR patch](../client/protocol/vendor/sdl3-src/patches/tvos-pq-present.patch) changes `src/render/metal/SDL_render_metal.m` in [SDL 3.4.20](https://github.com/libsdl-org/SDL) (zlib, Copyright (C) 1997-2026 Sam Lantinga). NickMagic25 added HDR10 presentation on 2026-12-26. [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) updated SDR restoration and error handling on 2026-12-27 and added half-float HDR output for older Apple TV GPUs on 2027-01-01. The original notice remains in the source and in `third-party/licenses/SDL-LICENSE.txt`.
 
 Nightjar's [Apple TV Back patch](../client/protocol/vendor/sdl3-src/patches/tvos-back-leaves.patch) changes `src/video/uikit/SDL_uikitview.m` in [SDL 3.4.20](https://github.com/libsdl-org/SDL) (zlib, Copyright (C) 1997-2026 Sam Lantinga). freender let Back go on to tvOS on 2026-12-27. On 2026-12-28, [RamazanKara’s Rubylight](https://github.com/RamazanKara/Rubylight) limited forwarding to remote Back and paired releases with presses. The original notice remains in the source and in `third-party/licenses/SDL-LICENSE.txt`.
 

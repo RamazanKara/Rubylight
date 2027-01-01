@@ -91,9 +91,9 @@ jobs:
     # The Windows/Linux client: Linux build and unit tests (SDL3 is built from source).
     # 24.04 for its glslang-tools 15.1.0, which rebuilds the PQ pass's SPIR-V byte for byte.
     runs-on: ubuntu-24.04
-    # All pull requests together get one runner for this and for desktop-lint, so that a release finds the others free.
+    # One runner per job across pull requests. Tests and lint can start together.
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'pull-request-desktop' || format('{0}-desktop', github.run_id) }}
+      group: ${{ github.event_name == 'pull_request' && 'pull-request-desktop-test' || format('{0}-desktop', github.run_id) }}
       queue: max
     timeout-minutes: 45
     env:
@@ -170,7 +170,7 @@ jobs:
     runs-on: ubuntu-24.04
     # As desktop.
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'pull-request-desktop' || format('{0}-desktop-lint', github.run_id) }}
+      group: ${{ github.event_name == 'pull_request' && 'pull-request-desktop-lint' || format('{0}-desktop-lint', github.run_id) }}
       queue: max
     timeout-minutes: 45
     env:
@@ -211,9 +211,9 @@ jobs:
     needs: gate
     if: needs.gate.outputs.green != 'true' && (github.event_name != 'pull_request' || github.event.label.name == 'full checks')
     runs-on: ubuntu-latest
-    # All pull requests together get one runner for this and for lint, as desktop.
+    # One build across pull requests, independent of lint.
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'pull-request-app' || format('{0}-build', github.run_id) }}
+      group: ${{ github.event_name == 'pull_request' && 'pull-request-app-build' || format('{0}-build', github.run_id) }}
       queue: max
     timeout-minutes: 60
     steps:
@@ -349,7 +349,7 @@ jobs:
     runs-on: ubuntu-latest
     # As build.
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'pull-request-app' || format('{0}-lint', github.run_id) }}
+      group: ${{ github.event_name == 'pull_request' && 'pull-request-app-lint' || format('{0}-lint', github.run_id) }}
       queue: max
     timeout-minutes: 45
     steps:
@@ -400,7 +400,7 @@ jobs:
     if: needs.gate.outputs.green != 'true'
     name: unit-tests (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
-    # All pull requests together get two runners for this, as desktop.
+    # All pull requests together get two runners for these four shards.
     concurrency:
       group: ${{ github.event_name == 'pull_request' && (matrix.shard < 3 && 'pull-request-tests-1' || 'pull-request-tests-2') || format('{0}-unit-tests-{1}', github.run_id, matrix.shard) }}
       queue: max

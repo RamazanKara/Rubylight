@@ -1342,7 +1342,8 @@ class PullRequestRunners(unittest.TestCase):
                 # The next one waits for its turn, and nothing but a pull request ever waits here.
                 self.assertEqual(job['concurrency']['queue'], 'max', f'{name} {job_name}')
                 self.assertRegex(_filled(job['concurrency']['group'], dict(self.PUSH, **values)), '^77-', f'{name} {job_name}')
-        self.assertEqual(lanes, {'pull-request-host', 'pull-request-desktop', 'pull-request-app', 'pull-request-tests-2',
+        self.assertEqual(lanes, {'pull-request-host', 'pull-request-desktop-test', 'pull-request-desktop-lint',
+                                 'pull-request-app-build', 'pull-request-app-lint', 'pull-request-tests-2',
                                  'pull-request-ios', 'pull-request-macos'})
 
     def test_a_pull_request_of_nightjars_mirror_takes_no_mac_and_builds_no_app(self):

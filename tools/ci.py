@@ -295,7 +295,7 @@ def wait_until_compiled(branch, sha, args, earlier=(), deadline=None, dispatches
             return f'No Mac started: {COMPILES[1]} did not pass on {sha[:9]} ({state}). Fix that first.', 1
         if state is None and (args.no_wait or waited >= args.settle):
             return (f'No Mac started: nothing has compiled {sha[:9]} on Linux yet. '
-                    f'Add {COMPILES[0]} to --dispatch, or use --anyway.'), 2
+                    f'Add {COMPILES[0]} to --dispatch.'), 2
         remaining = (deadline if deadline is not None else started + args.timeout) - now
         if args.no_wait or remaining <= 0:
             return f'No Mac started: {COMPILES[1]} is still running on {sha[:9]}.', 3
@@ -711,6 +711,9 @@ def watch(branch, args, wanted, locks):
         # The newest run per workflow (a re-run or a later dispatch replaces it).
         latest = latest_runs(found)
         state = {(n, r['status'], r['conclusion'], r['databaseId'], r.get('attempt', 1)) for n, r in latest.items()}
+        if branch == 'main' and not last and any(r['status'] != 'completed' and r['event'] == 'push'
+                                                 for r in latest.values()):
+            print('Main checks are running. Batch follow-up changes to avoid cancelling them.', file=sys.stderr)
         if state != last:
             for n, status, conclusion, run_id, attempt in sorted(state - last if args.resume else state):
                 if args.events:

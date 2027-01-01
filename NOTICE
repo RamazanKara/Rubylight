@@ -1849,3 +1849,14 @@ Copyright (c) 2026 unom - Enrico Bühler, MIT OR Apache-2.0 (used under MIT; ful
 third-party/licenses/punktfunk-LICENSE-MIT.txt). Changed by Rubylight, 2027-01-01: removed
 external crate dependencies, added default-on TV-stick multi-slice HEVC guard and temp-root
 Knobs testing.
+
+2027-01-01 — RamazanKara's Rubylight (formerly Butterpollo,
+https://github.com/RamazanKara/Rubylight) ported the raw evdev keyboard, mouse and remote
+input handler with EVIOCGRAB ownership into the standalone client/kodi/ crate (never linked
+into iOS, iPadOS or Apple TV targets): client/kodi/src/keys.rs.
+Ported from Punktfunk (https://github.com/punktfunk/punktfunk, upstream
+https://git.unom.io/unom/punktfunk), clients/kodi/src/keys.rs and evdev_to_vk in
+crates/core/punktfunk-core/src/input.rs. Copyright (c) 2026 unom - Enrico Bühler, MIT OR
+Apache-2.0 (used under MIT; full text in third-party/licenses/punktfunk-LICENSE-MIT.txt).
+Changed by Rubylight, 2027-01-01: removed external crate dependencies and added explicit
+EVIOCGRAB release on Drop, disconnect, panic unwind/hook, and termination signal stop flag.

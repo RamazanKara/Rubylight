@@ -1,4 +1,9 @@
 2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
+Butterpollo) added optional decoder progress reports in Nightjar's shared video queue and
+direct submission (client/protocol/engine/src/session/{video.rs,video/sink.rs}). The
+moonlight-common-c credits below (Cameron Gutman and contributors, GPL-3.0) apply.
+
+2027-01-01 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly
 Butterpollo) shared Nightjar's GF(2^8) code in client/protocol/engine/src/{fec.rs,fec/simd.rs},
 from gamestream/src/. The nanors (Joseph Calderon, MIT) and moonlight-common-c (Cameron
 Gutman and contributors, GPL-3.0) credits below still apply.

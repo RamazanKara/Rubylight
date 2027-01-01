@@ -531,8 +531,13 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
                         };
                         // A new session starts with a keyframe.
                         let rates = (rate, held);
-                        let answer =
-                            try_picture(&mut session, rates, encode, slower, plan::give_up_fast);
+                        let answer = try_picture(
+                            &mut session,
+                            rates,
+                            |session, kbps| session.opening_picture(&plan, cap, kbps, encode),
+                            slower,
+                            plan::give_up_fast,
+                        );
                         let failed = answer.is_err();
                         ticket.answer(answer);
                         anyhow::ensure!(!failed, "a picture could not be encoded");

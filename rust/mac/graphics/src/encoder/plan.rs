@@ -107,6 +107,18 @@ fn refuse<T>(reason: &str) -> Result<T> {
 }
 
 impl Plan {
+    /// From 0.05 bits per pixel at the reduced bitrate, QP 35 gave smaller
+    /// 10-bit HEVC keyframes than the former rate hint. Below that, or
+    /// with a tight packet budget, a sharper start can delay the next picture.
+    pub fn sharpen_start(&self, kbps: u32, cap: u64) -> bool {
+        let pixels = f64::from(self.width) * f64::from(self.height);
+        self.control == Control::Streaming
+            && self.ten_bit
+            && !self.yuv444
+            && f64::from(kbps) * 1000. >= pixels * self.fps() * 0.05
+            && cap as f64 * 8. >= pixels * 0.7
+    }
+
     pub(super) fn native_capture(self) -> Option<crate::capture::Yuv420> {
         // ScreenCaptureKit still attaches BT.709 primaries when asked for a
         // BT.601 matrix. The encoder would have to convert the colours again.
@@ -228,5 +240,32 @@ impl Plan {
             }
             Control::Bounded => Some(twice.min(MOST_EXPECTED / macroblocks)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sharper_start_needs_room_at_the_keyframes_own_bitrate() {
+        let stream = Negotiated {
+            codec: 1,
+            width: 3200,
+            height: 2080,
+            fps: 60,
+            sdr_10bit: true,
+            bitrate_kbps: 64_200,
+            ..Negotiated::default()
+        };
+        let mut plan = Plan::new(&stream, &Config::default()).unwrap();
+        assert!(plan.sharpen_start(20_949, 611_022));
+        assert!(!plan.sharpen_start(19_000, 611_022));
+        assert!(!plan.sharpen_start(20_949, 280_000));
+        plan.yuv444 = true;
+        assert!(!plan.sharpen_start(20_949, 611_022));
+        plan.yuv444 = false;
+        plan.ten_bit = false;
+        assert!(!plan.sharpen_start(20_949, 611_022));
     }
 }

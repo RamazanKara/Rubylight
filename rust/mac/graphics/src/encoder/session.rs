@@ -328,6 +328,38 @@ impl Session {
         Ok(())
     }
 
+    /// The high frame rate makes the first keyframe coarse. Limit its QP only
+    /// until the encoder answers. Setting it on every picture costs 4 ms at 3200x2080.
+    pub fn opening_picture(
+        &mut self,
+        plan: &Plan,
+        cap: Option<u64>,
+        kbps: u32,
+        encode: impl Fn(&mut Session, u32) -> Answer,
+    ) -> Answer {
+        let Some(cap) = cap.filter(|&cap| self.untried == 1 && plan.sharpen_start(kbps, cap))
+        else {
+            return encode(self, kbps);
+        };
+        // SAFETY: VideoToolbox takes an integer QP. Older encoders may refuse it.
+        let key = unsafe { objc2_video_toolbox::kVTCompressionPropertyKey_MaxAllowedFrameQP };
+        if self.set(key, &CFNumber::new_i32(35)).is_err() {
+            return encode(self, kbps);
+        }
+        let answer = encode(self, kbps)?;
+        if let Some(picture) = &answer
+            && picture.bytes.len() as u64 <= cap
+            && self.set(key, &CFNumber::new_i32(51)).is_ok()
+        {
+            return Ok(answer);
+        }
+        // The extra constraint can itself cause a drop. Retry without it
+        // before deciding that this Mac cannot take the high rate.
+        *self = Self::open(plan, true)?;
+        self.untried -= 1;
+        encode(self, kbps)
+    }
+
     /// Hands a picture over. `answer` is called on a thread of VideoToolbox; if the picture is
     /// lost it is dropped without a call. `repeat` tells of an unchanged picture sent again.
     pub fn encode(

@@ -203,6 +203,22 @@ fn request(s: &Status, action: Action) -> Request {
     }
 }
 
+fn denied(error: &crate::http::Error) -> bool {
+    use crate::http::Error;
+    matches!(
+        error,
+        Error::NotPaired
+            | Error::Status {
+                code: 401 | 403,
+                ..
+            }
+            | Error::Api {
+                status: 401 | 403,
+                ..
+            }
+    )
+}
+
 fn run<P>(
     host: Client<P>,
     caps: HostCapabilities,
@@ -232,8 +248,15 @@ fn run<P>(
     };
     let mut transfer = transfer::Transfer::default();
     let mut ending = false;
+    let stream = status.stream.clone();
+    let attachment = status.attachment;
     observe(&status);
     loop {
+        // Never follow a fresh discovery onto another stream after expiry.
+        if status.stream != stream || status.attachment != attachment {
+            *shared.lock().unwrap() = Ui::default();
+            return;
+        }
         transfer.observe(&status, &tap);
         if ending
             && !matches!(
@@ -323,6 +346,11 @@ fn run<P>(
             }
         };
         match response {
+            Err(e) if denied(&e) => {
+                *shared.lock().unwrap() = Ui::default();
+                events.store(0, Ordering::Release);
+                return;
+            }
             Ok(TimingReply::State(next)) => {
                 status = next;
                 observe(&status);
@@ -333,11 +361,18 @@ fn run<P>(
                 ui.saved = None;
                 drop(ui);
                 std::thread::sleep(Duration::from_secs(2));
-                if let Ok(TimingReply::State(next)) = host.timing_report(&caps, &discover) {
-                    status = next;
-                    observe(&status);
-                } else if ending {
-                    return;
+                match host.timing_report(&caps, &discover) {
+                    Ok(TimingReply::State(next)) => {
+                        status = next;
+                        observe(&status);
+                    }
+                    Err(e) if denied(&e) => {
+                        *shared.lock().unwrap() = Ui::default();
+                        events.store(0, Ordering::Release);
+                        return;
+                    }
+                    _ if ending => return,
+                    _ => {}
                 }
             }
         }

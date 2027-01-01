@@ -146,7 +146,17 @@ pub fn show(ui: &mut egui::Ui, v: View, export: Export) -> Option<Press> {
                 }
             }
             Phase::Failed => primary(ui, tr("Retry"), Press::Retry),
-            Phase::Waiting if v.host_only => primary(ui, tr("Save PC only"), Press::HostOnly),
+            Phase::Waiting => {
+                if v.failed && !v.saving {
+                    primary(ui,tr("Retry"),Press::Retry);
+                    if export!=Export::Pc && menu::button(ui,tr("Device only")).clicked(){
+                        pressed=Some(Press::Download);
+                    }
+                }
+                if v.host_only && !v.saving && menu::button(ui,tr("Save PC only")).clicked(){
+                    pressed=Some(Press::HostOnly);
+                }
+            }
             _ => {}
         }
         if !v.saving

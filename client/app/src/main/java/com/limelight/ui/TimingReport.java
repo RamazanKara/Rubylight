@@ -140,7 +140,12 @@ public final class TimingReport {
         Json.Obj view = Json.parseObject(raw);
         String phase = view.optString("phase");
         boolean local = view.optBoolean("local");
-        if (phase.isEmpty() && !local) return;
+        if (phase.isEmpty() && !local) {
+            group.removeAllViews();
+            previous = null;
+            clock = null;
+            return;
+        }
         boolean consent = !local && view.isNull("consent");
         boolean saving = view.optBoolean("saving");
         boolean failed = view.optBoolean("failed");
@@ -215,7 +220,11 @@ public final class TimingReport {
                 }
                 break;
             case "waiting":
-                if (solo) primary(group, R.string.timing_solo, R.drawable.ic_check, "host_only");
+                if (failed && !saving) {
+                    primary(group, R.string.timing_retry, R.drawable.ic_play, "retry");
+                    if (!tv) secondary(group, R.string.timing_device, R.drawable.ic_share, "download");
+                }
+                if (solo && !saving) secondary(group, R.string.timing_solo, R.drawable.ic_check, "host_only");
                 break;
             case "failed":
                 primary(group, R.string.timing_retry, R.drawable.ic_play, "retry");

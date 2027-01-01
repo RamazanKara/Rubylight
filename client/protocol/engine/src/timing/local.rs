@@ -70,7 +70,7 @@ pub(super) fn run(tap: Arc<Tap>, shared: &Mutex<Ui>, events: &AtomicU8, rx: Rece
     loop {
         let at = Instant::now();
         let until = stopped.unwrap_or(start) + deadline;
-        if state.phase == Some(Phase::Ready) && at >= until {
+        if stopped.is_some() && at >= until {
             report = None;
             stopped = None;
             state = View {
@@ -100,6 +100,7 @@ pub(super) fn run(tap: Arc<Tap>, shared: &Mutex<Ui>, events: &AtomicU8, rx: Rece
         match cmd {
             None | Some(Command::End) => return,
             Some(Command::Press(Press::Start)) if state.phase == Some(Phase::Idle) => {
+                state.failed = false;
                 start = Instant::now();
                 collector = Collector::start(tap.clone(), 0);
                 if collector.is_some() {

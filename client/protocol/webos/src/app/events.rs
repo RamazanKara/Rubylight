@@ -50,6 +50,17 @@ impl<'a> App<'a> {
             self.on_event(event);
         }
         self.finish_media_failure();
+        if let Some(event) = self.running.as_ref().and_then(|r| r.media.report.event()) {
+            use nightjar_core::timing::Event as Notice;
+            match event {
+                Notice::Consent => self.toast(tr("Include Nightjar timings?").to_owned()),
+                Notice::Recording => {
+                    self.toast(tr("Recording timings · Stop in Diagnostics or Help").to_owned())
+                }
+                Notice::Failed => self.toast(tr("Couldn’t prepare the report.").to_owned()),
+                Notice::Saved(_) => {}
+            }
+        }
         if self
             .overlay
             .toast
@@ -92,6 +103,20 @@ impl<'a> App<'a> {
             self.pads.keep_rumbling(self.sdl, Instant::now(), still);
             if self.overlay.telemetry.is_some() {
                 self.poll_clock_probe();
+            } else if let Some(running) = self.running.as_mut()
+                && running.media.report.tap.enabled()
+                && running
+                    .report_probe
+                    .is_none_or(|t| t.elapsed() >= Duration::from_millis(250))
+                && running
+                    .media
+                    .offers(rubylight_protocol::control::CLOCK_SYNC_MESSAGE_TYPE)
+            {
+                // A negotiated clock exchange needs no statistics subscription.
+                running.report_probe = Some(Instant::now());
+                let _ = running
+                    .session
+                    .send_clock_sync_probe(nightjar_core::session::now_us());
             }
             let previous = self.overlay.sample;
             self.update_stats();

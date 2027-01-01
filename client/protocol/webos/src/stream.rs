@@ -230,6 +230,7 @@ pub enum StartFailure {
 
 /// A running stream, owned by the UI thread.
 pub struct Running {
+    pub report_probe: Option<Instant>,
     pub session_id: u64,
     /// The PC's answer for this exact launch. A guest has no target on a supporting host.
     game_target: Option<GameTarget>,
@@ -1591,6 +1592,7 @@ fn connect(
         shared.report.connect(&client, info.capabilities.clone());
     }
     Ok(Running {
+        report_probe: None,
         session_id,
         game_target: launched.game_target,
         targeted_quit: launched.targeted_quit,

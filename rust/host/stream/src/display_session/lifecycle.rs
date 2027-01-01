@@ -570,6 +570,8 @@ impl Ready {
                 });
                 #[cfg(not(windows))]
                 let renewed = true;
+                #[cfg(target_os = "macos")]
+                prepared.take_other_displays();
                 let warm = renewed.then(|| prepared.try_warm_resume()).flatten();
                 resume_or_fallback(
                     warm,
@@ -587,6 +589,9 @@ impl Ready {
                         #[cfg(not(windows))]
                         let fed = prepared.display.as_mut().map_or(Ok(false), Guard::resume);
                         prepared.finish_feed_with(fed, false)?;
+                        // The display may have come back only now.
+                        #[cfg(target_os = "macos")]
+                        prepared.take_other_displays();
                         if prepared._arrangement.is_some() {
                             prepared.lay_out_again()?;
                             if let Some(display) = &prepared.display {
@@ -698,13 +703,15 @@ impl Ready {
         *self.framegen.lock().unwrap() = framegen;
         self.framegen_rate
             .store(stream.fps_millihz(), Ordering::Release);
-        prepared.machine.hold_layout_while_paused = holds_layout_while_paused(
-            config,
-            prepared
-                ._arrangement
-                .as_ref()
-                .is_some_and(display_arrangement::Lease::exclusive),
-        );
+        let exclusive = prepared
+            ._arrangement
+            .as_ref()
+            .is_some_and(display_arrangement::Lease::exclusive);
+        prepared.machine.hold_layout_while_paused = holds_layout_while_paused(config, exclusive);
+        #[cfg(target_os = "macos")]
+        {
+            prepared.pause = super::pause::Pause::new(config, exclusive);
+        }
         let applies = prepared.mode.3 && !prepared.joined;
         let Some(profile) = resumed_profile(
             applies,

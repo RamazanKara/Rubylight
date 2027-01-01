@@ -133,10 +133,37 @@ impl Prepared {
         self.display.is_some()
             || self._retained.is_some()
             || self.machine.recovery.pending
-            || (self._arrangement.is_some() && (active || self.machine.hold_layout_while_paused))
+            || (self._arrangement.is_some()
+                && (active || self.machine.hold_layout_while_paused || cfg!(target_os = "macos")))
+    }
+
+    /// Nobody in front of a Mac is left with black screens for a stream that is paused.
+    #[cfg(target_os = "macos")]
+    fn give_back_other_displays(&mut self, active: bool) {
+        if self.pause.over(active, std::time::Instant::now())
+            && self._arrangement.as_ref().is_some_and(|a| a.pause())
+        {
+            tracing::info!("the other displays are back while the stream is paused");
+        }
+    }
+
+    /// For a stream that returns.
+    #[cfg(target_os = "macos")]
+    pub(super) fn take_other_displays(&mut self) {
+        self.pause.over(true, std::time::Instant::now());
+        if let Some(arrangement) = &self._arrangement
+            && let Err(error) = arrangement.resume(&self.output)
+        {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "the stream is not on the only display again"
+            );
+        }
     }
 
     pub(super) fn feed(&mut self, active: bool) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        self.give_back_other_displays(active);
         self.follow_drops();
         if !active {
             self.display.as_mut().map_or(Ok(()), Guard::keep_alive)?;

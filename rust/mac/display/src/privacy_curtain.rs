@@ -60,6 +60,11 @@ impl Layout {
     fn covered(&self) -> u32 {
         self.dark + self.panels.len() as u32
     }
+
+    /// What the host saw, for the helper to compare.
+    fn numbers(&self) -> Vec<u32> {
+        [&[self.total, self.dark], &*self.panels].concat()
+    }
 }
 
 fn targets(captured: &[u32], displays: &[(u32, bool, bool)]) -> Result<Layout> {
@@ -164,8 +169,7 @@ impl CurtainHandle {
         // Check the same panel set in the helper before reporting coverage. Even
         // a host with no targets listens for a new screen until the stream ends.
         ids.push(0);
-        ids.push(layout.total);
-        ids.extend(&layout.panels);
+        ids.extend(layout.numbers());
         let helper = Helper::of_host(
             "--cover-mac-screens",
             &ids,
@@ -269,7 +273,7 @@ pub fn cover_screens(args: &[u32]) -> Result<()> {
     let captured = &args[..split];
     let local = screens(captured)?;
     ensure!(
-        args.get(split + 1) == Some(&local.total) && local.panels == args[split + 2..],
+        args[split + 1..] == local.numbers(),
         "Local display layout changed"
     );
     // SAFETY: All AppKit messages run on this process's main thread. The panels
@@ -379,6 +383,13 @@ fn captured_physical_screens_count_but_are_never_covered() {
         panels: vec![3],
     };
     assert_eq!(exclusive.covered(), 2);
+    // A black display that lights up before the panels are there is not covered.
+    let lit = Layout {
+        total: 2,
+        dark: 0,
+        panels: vec![3],
+    };
+    assert_ne!(exclusive.numbers(), lit.numbers());
     assert!(targets(&[5], &screens).is_err());
     assert!(targets(&[], &screens).is_err());
 }

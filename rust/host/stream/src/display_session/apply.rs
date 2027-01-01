@@ -754,13 +754,13 @@ impl Prepared {
         mode_report.publish(applied);
         let revision = retained.as_ref().map_or(0, |r| r.capture_target().1);
         let owns_display = display.is_some();
-        let hold_layout_while_paused = holds_layout_while_paused(
-            config,
-            layout
-                .arrangement
-                .as_ref()
-                .is_some_and(display_arrangement::Lease::exclusive),
-        );
+        let exclusive = layout
+            .arrangement
+            .as_ref()
+            .is_some_and(display_arrangement::Lease::exclusive);
+        let hold_layout_while_paused = holds_layout_while_paused(config, exclusive);
+        #[cfg(target_os = "macos")]
+        let pause = super::pause::Pause::new(config, exclusive);
         let recovery_dimensions = display
             .as_ref()
             .filter(|d| d.attached_existing())
@@ -775,6 +775,8 @@ impl Prepared {
             framegen,
             _arrangement: layout.arrangement,
             _activation: activation,
+            #[cfg(target_os = "macos")]
+            pause,
             _profile: None,
             _retained: retained,
             _vulkan: vulkan,

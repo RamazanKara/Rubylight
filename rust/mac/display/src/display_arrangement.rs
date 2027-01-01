@@ -8,7 +8,7 @@ pub use primary::{hold_main_display, part_from_display};
 use crate::display::{Monitor, Snapshot, Topology};
 use anyhow::Result;
 use butterpollo_media_policy::{display_policy::Arrangement, topology::Node};
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::BTreeSet, path::Path, sync::Mutex};
 
 /// Whether the active displays are the ones `applied` has on, each in its place.
 pub fn matches(nodes: &[Node], applied: &[Node]) -> bool {
@@ -40,17 +40,22 @@ pub fn has_active_lease() -> bool {
 }
 
 pub struct Lease {
-    primary: Option<Primary>,
+    asked: Arrangement,
+    /// None for a layout that leaves the main display alone, while another stream's display is the
+    /// main one, and while the stream is paused.
+    primary: Mutex<Option<Primary>>,
 }
 
 impl Lease {
+    /// Whether the stream asked to be on the only display, which it is not always. How long it may
+    /// keep its display goes by this.
     pub fn exclusive(&self) -> bool {
-        self.arrangement() == Arrangement::Exclusive
+        self.asked == Arrangement::Exclusive
     }
 
     /// What the stream's display is now: with two displays, the first stream's comes first.
     pub fn arrangement(&self) -> Arrangement {
-        match self.primary.as_ref().and_then(Primary::only) {
+        match crate::lock(&self.primary).as_ref().map(Primary::only) {
             Some(true) => Arrangement::Exclusive,
             Some(false) => Arrangement::Primary,
             None => Arrangement::Extended,
@@ -77,16 +82,39 @@ impl Lease {
         if arrangement != Arrangement::Exclusive {
             primary::part_from(output)?;
         }
-        let primary = (!arrangement.keeps_primary())
-            .then(|| Primary::acquire(output, arrangement == Arrangement::Exclusive))
-            .transpose()?;
-        Ok(Self { primary })
+        let primary = if arrangement.keeps_primary() {
+            None
+        } else {
+            Primary::acquire(output, arrangement == Arrangement::Exclusive)?
+        };
+        Ok(Self {
+            asked: arrangement,
+            primary: Mutex::new(primary),
+        })
     }
 
-    pub fn end(mut self, remains: impl Send + 'static) {
-        if let Some(primary) = self.primary.take() {
+    pub fn end(self, remains: impl Send + 'static) {
+        let primary = crate::lock(&self.primary).take();
+        if let Some(primary) = primary {
             primary.end(remains);
         }
+    }
+
+    /// Gives the other displays back while nobody watches the stream on the only one. Whether they
+    /// were away.
+    pub fn pause(&self) -> bool {
+        let held = crate::lock(&self.primary).take_if(|_| self.exclusive());
+        held.is_some()
+    }
+
+    /// The stream is back on `output`, and that is the only display again unless another stream's
+    /// display is the main one.
+    pub fn resume(&self, output: &str) -> Result<()> {
+        let mut primary = crate::lock(&self.primary);
+        if self.exclusive() && primary.is_none() {
+            *primary = Primary::acquire(output, true)?;
+        }
+        Ok(())
     }
 
     pub fn follow_wake(&self) -> Result<bool> {
@@ -102,7 +130,7 @@ impl Lease {
     }
 
     pub fn reapply(&self, _output: &str, _retained: &[String]) -> Result<()> {
-        if let Some(primary) = &self.primary {
+        if let Some(primary) = crate::lock(&self.primary).as_ref() {
             primary.reapply()?;
         }
         Ok(())

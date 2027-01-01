@@ -41,6 +41,25 @@ fn moved() -> Failure {
 }
 
 impl Book {
+    /// Use the service's existing maintenance tick, including for a parked
+    /// session. A disconnect never starts a second timeout.
+    pub(crate) fn expire(&self, shutdown: bool) {
+        self.sessions.lock().unwrap().retain(|_, entry| {
+            let Some(active) = entry.upgrade() else {
+                return false;
+            };
+            let mut state = active.state.lock().unwrap();
+            if !state.ending && (shutdown || state.expired(active.hold)) {
+                if !shutdown {
+                    // QUIC may still carry TrackEnded after a silent line.
+                    state.lost = state.last_received();
+                }
+                active.stop(&mut state);
+            }
+            !state.ending
+        });
+    }
+
     fn next_id(&self) -> Option<u32> {
         self.next
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
@@ -106,7 +125,7 @@ impl Book {
         });
         link.attach(&active, &answer, buffer)?;
         let mut table = self.sessions.lock().unwrap();
-        table.retain(|_, current| current.strong_count() > 0);
+        ensure!(!*service.stopping.borrow());
         table.insert(answer.attachment.session, Arc::downgrade(&active));
         Ok((active, answer))
     }
@@ -147,7 +166,8 @@ impl Book {
         if state.ending
             || state.answer.attachment != old
             || state.on(link)
-            || state.lost.is_some_and(|lost| lost.elapsed() >= active.hold)
+            || state.expired(active.hold)
+            || *service.stopping.borrow()
             || session.stopping()
         {
             return Err(stale());
@@ -222,6 +242,7 @@ impl Link {
         }
         // Never hold this lock while configuring the output: each send turn
         // checks the current session before sealing a batch.
+        self.window.received(Instant::now());
         *self.active.lock().unwrap() = Some(Arc::downgrade(active));
         Ok(())
     }
@@ -262,22 +283,11 @@ impl Link {
             active.stop(&mut state);
             return;
         }
-        let lost = Instant::now();
-        state.lost = Some(lost);
+        state.lost = Some(self.window.last_received());
         state.link = Weak::new();
-        let wait = active.hold;
-        drop(state);
-        let weak = Arc::downgrade(&active);
-        // No connection keys or promises to restart a game survive this timer.
-        tokio::spawn(async move {
-            tokio::time::sleep(wait).await;
-            if let Some(active) = weak.upgrade() {
-                let mut state = active.state.lock().unwrap();
-                if state.lost == Some(lost) {
-                    active.stop(&mut state);
-                }
-            }
-        });
+        if state.expired(active.hold) {
+            active.stop(&mut state);
+        }
     }
 
     pub fn action(&self, action: Urgent<'_>) -> Result<(), u16> {
@@ -367,6 +377,14 @@ struct State {
     sounding: bool,
 }
 impl State {
+    fn last_received(&self) -> Option<Instant> {
+        self.lost
+            .or_else(|| self.link.upgrade().map(|l| l.window.last_received()))
+    }
+    fn expired(&self, hold: Duration) -> bool {
+        self.last_received()
+            .is_none_or(|last| last.elapsed() >= hold)
+    }
     fn on(&self, link: &Link) -> bool {
         std::ptr::eq(self.link.as_ptr(), link)
     }

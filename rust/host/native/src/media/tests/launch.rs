@@ -537,3 +537,105 @@ async fn native_stream_only_microphone_starts_no_display_app_or_speakers() {
     peer.conn.close(stream::close::DONE);
     listener.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_stream_silence_uses_one_ping_timeout_without_waiting_for_quic_close() {
+    let f = Arc::new(Fixture::new());
+    f.client(u32::MAX);
+    f.host
+        .set_reconnect_fixture(Arc::new(reconnect_harness::Fixture::default()));
+    f.host
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("ping_timeout".into(), "1000".into());
+    let (app, listener) = desktop(&f);
+    let address = listener.endpoint.local_addr().unwrap();
+    // Stop driving the client runtime after startup. No END, close, ACK or
+    // feedback can get through, and the listener's runtime keeps running.
+    let device = f.clone();
+    let (runtime, peer) = tokio::task::spawn_blocking(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let peer = runtime.block_on(async {
+            let mut peer = Peer::new(&device, address).await;
+            peer.change(method::LAUNCH, 1, launch(app.id())).await;
+            peer.ready(1, true, false).await;
+            peer
+        });
+        (runtime, peer)
+    })
+    .await
+    .unwrap();
+    assert!(!f.host.sessions.lock().unwrap().idle());
+    until("one ping timeout", Duration::from_secs(3), || {
+        f.host.sessions.lock().unwrap().idle()
+    })
+    .await;
+    tokio::task::spawn_blocking(move || {
+        let mut peer = peer;
+        runtime.block_on(async {
+            let mut bytes = vec![];
+            let record = tokio::time::timeout(WAIT, peer.urgent.read_record(&mut bytes))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(matches!(
+                Urgent::decode(record),
+                Some(Urgent::TrackEnded {
+                    reason: reason::GONE,
+                    ..
+                })
+            ));
+        });
+    })
+    .await
+    .unwrap();
+    listener.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_stream_listener_shutdown_stops_even_a_parked_session() {
+    let f = Fixture::new();
+    f.client(u32::MAX);
+    f.host
+        .set_reconnect_fixture(Arc::new(reconnect_harness::Fixture::default()));
+    let (app, listener) = desktop(&f);
+    let peer = Peer::new(&f, listener.endpoint.local_addr().unwrap()).await;
+    peer.change(method::LAUNCH, 1, launch(app.id())).await;
+    peer.conn.close(stream::close::DONE);
+    until("parked", WAIT, || {
+        listener
+            .service
+            .hub
+            .as_ref()
+            .unwrap()
+            .routes
+            .lock()
+            .unwrap()
+            .ids
+            .is_empty()
+    })
+    .await;
+    let s = f
+        .host
+        .sessions
+        .lock()
+        .unwrap()
+        .active
+        .values()
+        .next()
+        .unwrap()
+        .clone();
+    assert!(!s.stopping());
+    let drain = listener.shutdown();
+    assert!(s.stopping());
+    until("parked session stopped", Duration::from_secs(3), || {
+        f.host.sessions.lock().unwrap().idle()
+    })
+    .await;
+    drain.await;
+}

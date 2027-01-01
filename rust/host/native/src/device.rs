@@ -127,6 +127,9 @@ impl Device {
                     Ok(record) => record,
                     Err(error) => return Err::<(), anyhow::Error>(error.into()),
                 };
+                if let Some(link) = &self.link {
+                    link.received_control();
+                }
                 let kind = record.kind;
                 if kind & record::ACTION == 0 {
                     continue;
@@ -319,6 +322,9 @@ impl Device {
                 },
             )
             .await?;
+        if let Some(link) = &self.link {
+            link.received_control();
+        }
         let method = request.method;
         if matches!(method, method::SUBSCRIBE | method::UNSUBSCRIBE) {
             if let Err(err) = commands.try_send((stream, request)) {

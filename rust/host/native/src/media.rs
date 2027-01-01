@@ -94,6 +94,7 @@ impl Hub {
         let (incoming, mut packets) = tokio::sync::mpsc::channel::<Incoming>(32);
         let link = Arc::new(Link {
             incoming,
+            window: window::Window::of(&device.connection).context("missing Play controller")?,
             connection: device.connection.clone(),
             host: Arc::downgrade(&device.service),
             certificate: leaf.as_ref().to_vec(),
@@ -108,7 +109,7 @@ impl Hub {
                 clock_at: None,
             }),
         });
-        link.output.bind(&link)?;
+        link.output.bind(&link);
         let mut routes = self.routes.lock().unwrap();
         ensure!(
             !routes.peers.contains_key(&peer) && ids.iter().all(|id| !routes.ids.contains_key(id))
@@ -229,6 +230,7 @@ struct Incoming {
 
 pub(crate) struct Link {
     incoming: tokio::sync::mpsc::Sender<Incoming>,
+    window: Arc<window::Window>,
     connection: Connection,
     host: Weak<crate::Service>,
     certificate: Vec<u8>,
@@ -243,6 +245,10 @@ pub(crate) struct Link {
 }
 
 impl Link {
+    pub(crate) fn received_control(&self) {
+        self.window.received(std::time::Instant::now());
+    }
+
     /// Check the live certificate entry without allocating a Client for each
     /// audio packet. An invitation can end between two submissions.
     fn viewer(&self) -> bool {
@@ -281,6 +287,8 @@ impl Link {
         if from != self.output.peer {
             return;
         }
+        self.window
+            .received(self.output.start + std::time::Duration::from_micros(received_us));
         match part {
             Part::Clock(mut clock) if head.flags & dg::CLOCK_ANSWER == 0 => {
                 if input.clock_at.is_some_and(|last| {

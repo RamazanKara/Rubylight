@@ -127,7 +127,7 @@ impl Sink for Active {
             reason::MOVED
         } else if failed {
             reason::ENCODER
-        } else if state.ending {
+        } else if state.ending && state.lost.is_none() {
             reason::ASKED
         } else {
             reason::GONE

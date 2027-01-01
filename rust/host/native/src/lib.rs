@@ -44,6 +44,7 @@ impl Listener {
     fn stop(&self) {
         self.endpoint.close(close::DONE.into(), b"");
         self.service.stopping.send_replace(true);
+        self.service.sessions.expire(true);
     }
 
     /// Tell clients and stop accepting immediately. Only the drain needs to be

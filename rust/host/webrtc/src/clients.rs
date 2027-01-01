@@ -315,7 +315,7 @@ impl Registry {
             .iter()
             .find(|c| c.console() == Some(username))
         {
-            return if client.enabled {
+            return if client.active() {
                 Ok(client.clone())
             } else {
                 Err(ErrorCode::ClientDisabled)
@@ -394,7 +394,7 @@ impl Registry {
         let client = paired
             .webrtc_client(client_id)
             .ok_or(ErrorCode::AuthenticationFailed)?;
-        if !client.enabled {
+        if !client.active() {
             return Err(ErrorCode::ClientDisabled);
         }
         Ok(client.clone())
@@ -451,7 +451,7 @@ impl Registry {
         request_id: &str,
         entered: &str,
         name: &str,
-        approver: Option<&str>,
+        approval: (Option<&str>, Option<u32>),
         address: IpAddr,
     ) -> Result<Credentials, ErrorCode> {
         butterpollo_win_io::tray::pairing_request_ended(request_id);
@@ -468,12 +468,12 @@ impl Registry {
         let default = butterpollo_session::state::LATER_DEVICE_PERMISSION;
         let capped = pairing_approvals::capped(
             &h.paired.read().unwrap(),
-            approver,
+            approval.0,
             default,
             Default::default(),
         );
         let approver = match capped {
-            Ok(granted) if granted.perm == default => granted.approver,
+            Ok(granted) if granted.perm == default => granted,
             refused => {
                 tracing::warn!(
                     client = name,
@@ -496,11 +496,14 @@ impl Registry {
         } else {
             name
         };
-        let client = Client::paired_over_webrtc(
+        let mut client = Client::paired_over_webrtc(
             name.to_owned(),
             &credentials.client_id,
             &credentials.secret,
         );
+        client.set_access_duration(approval.1);
+        client.extra.extend(approver.extra);
+        let approver = approver.approver;
         let uuid = client.uuid.clone();
         let surplus = h
             .paired
@@ -526,6 +529,7 @@ impl Registry {
             );
         }
         let mut paired = json!({"device": webhooks::device(&uuid, name), "transport": "webrtc"});
+        h.invites.notify_sweeper();
         if let Some(approver) = &approver {
             pairing_approvals::paired(h, request_id, approver, name, address);
             paired["approved_by"] = webhooks::device(&approver.uuid, &approver.name);

@@ -313,12 +313,9 @@ async fn only_a_resume_says_it_came_for_the_running_game() -> Result<()> {
     let launch = h
         .launch_with(0, false, None, &[(RESUMES_GAME, "1")])
         .await?;
-    assert_eq!(launch.options.get(RESUMES_GAME), None);
+    assert!(!launch.options.resumes_game);
     let resumed = h.launch(0, true).await?;
-    assert_eq!(
-        resumed.options.get(RESUMES_GAME).map(String::as_str),
-        Some("1")
-    );
+    assert!(resumed.options.resumes_game);
     Ok(())
 }
 
@@ -534,14 +531,14 @@ async fn assert_reconnect_reports_busy_on_teardown_timeout(
     assert!(
         response.contains(&format!(
             "status_message=\"{}\"",
-            butterpollo_stream::nvhttp::STILL_CLOSING
+            butterpollo_stream::launch::STILL_CLOSING
         )),
         "{response}"
     );
     // The words Nightjar's automatic recovery knows this refusal by, and tries again after.
     assert!(nightjar_policy::recovery::host_still_closing(
         503,
-        butterpollo_stream::nvhttp::STILL_CLOSING
+        butterpollo_stream::launch::STILL_CLOSING
     ));
     assert_eq!(
         xml(&response, if resume { "resume" } else { "gamesession" }),

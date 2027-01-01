@@ -183,7 +183,7 @@ A second desktop on the same PC, for your editor, terminal and folders, from a l
 
 Claude, Codex or Cursor can use the PC once you approve it. You see every action, moving your own mouse ends the session, and `Ctrl+Alt+Esc` locks the assistant out until you allow it again.
 
-[Set it up](docs/mcp-computer-use.md#set-it-up) · [Let an assistant find out why a stream stutters](docs/ai-troubleshooting.md) · [`.mcp.json`](.mcp.json)
+[Set up an AI assistant](docs/ai-troubleshooting.md#set-it-up) · [Screen control and taking over](docs/ai-troubleshooting.md#use-a-screen)
 
 ## Mac
 
@@ -276,7 +276,7 @@ Report problems in [GitHub issues](https://github.com/RamazanKara/Rubylight/issu
 
 ## Project status
 
-- **A new version comes out every week.** The [release notes](rust/RELEASE_NOTES.md) list every change. Beta releases come out every day for experienced players who want the newest features first and don’t mind a rough edge: turn on **Settings → This PC → Updates → Beta releases** in Rubylight, and **Settings → App → Beta releases** in Nightjar.
+- **A new version comes out every week.** The [release notes](rust/RELEASE_NOTES.md) list every change. Beta releases come out in between, for experienced players who want the newest features first and don’t mind a rough edge: turn on **Settings → This PC → Updates → Beta releases** in Rubylight, and **Settings → App → Beta releases** in Nightjar.
 - Rubylight was called **Butterpollo** until October 2026. The executable (`butterpollo.exe`), the profile folder (`%ProgramData%\Butterpollo`), and the `BUTTERPOLLO_*` environment variables keep that name, so existing installations and scripts continue to work.
 
 ## Credits and license

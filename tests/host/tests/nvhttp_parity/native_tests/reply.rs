@@ -1,7 +1,7 @@
 //! Shared HTTP reply assertion helper and secondary paired-device builder for `native_tests`.
 use super::{ApiSession, Client, Connection, Setup, unused_test_identity};
 use axum::http::{HeaderMap, StatusCode, header};
-pub(super) use butterpollo_stream::stream::reconnect_harness::HOST_VERSION;
+pub(super) use butterpollo_gamestream::reconnect_harness::HOST_VERSION;
 use serde_json::Value;
 
 pub(super) struct Reply {

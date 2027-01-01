@@ -273,7 +273,7 @@ test('ready: the players, how to start it, the library switch on by default, and
   const view = playTogether(fixtures.ready, 'portal');
   assert.equal(view.players, 'Up to 2 players.');
   assert.equal(view.entry, 'Portal 2 (Co-op)');
-  assert.match(view.start, /Start “Portal 2 \(Co-op\)” from Nightjar or Moonlight/);
+  assert.match(view.start, /This PC starts the game once for each player. Whoever joins first is player 1./);
   assert.equal(playTogether(status({}, { players: 1 }), 'portal').players, 'Up to 1 player.');
   const out = html(fixtures.ready);
   assert.match(out, /Show “Portal 2 \(Co-op\)” in the library/);
@@ -564,6 +564,49 @@ test('Home shows a card per running co-op game and background stream, never for 
   assert.deepEqual(home.liveCoop(status({ sessions })).map((session) => session.id), [7]);
   assert.deepEqual(home.homeSessions(null), []);
   assert.deepEqual(home.liveCoop(null), []);
+});
+
+test('a console start leaves every seat free, explains both ways to join and can be quit immediately', () => {
+  const empty = coopSession([seat(0, null, null), seat(1, null, null)]);
+  const waiting = card(empty);
+  assert.match(waiting, /0 of 2 players · 2 free slots/);
+  assert.equal(waiting.match(/Free slot/g)?.length, 2);
+  assert.match(waiting, /On each device, choose Join in Nightjar or open “Portal 2 \(Co-op\)” in Moonlight\./);
+  assert.match(waiting, /Quit game/);
+  assert.match(waiting, /Ready. Closes by itself if nobody joins within 2 minutes/);
+  const hidden = card({ ...empty, hidden: true, closes_in: 59 });
+  assert.match(hidden, /within 1 minute/);
+  assert.match(hidden, /On each device, choose Join in Nightjar\./);
+  assert.doesNotMatch(hidden, /Moonlight/);
+  assert.doesNotMatch(card(), /Closes by itself/);
+  assert.doesNotMatch(waiting, /Playing|Waiting to join|Remove/);
+  const starting = card({ ...empty, phase: 'starting' });
+  assert.match(starting, /Starting the game for 2 players…/);
+  assert.match(starting, /Quit game/);
+});
+
+test('Start co-op takes only the saved app ID and never selects or updates a device', async () => {
+  const out = html(fixtures.ready);
+  assert.match(out, /Start co-op/);
+  assert.match(out, /2 minutes/);
+  assert.doesNotMatch(out, /<select|Player 1/);
+  const props = { uuid: 'portal', initial: fixtures.ready, draft: new AppDraft({ name: 'Portal 2', uuid: 'portal', 'coop-entry': false }) };
+  assert.match(render(PlayTogether, { props }).body, /Start co-op/);
+  assert.match(render(PlayTogether, { props }).body, /Only Nightjar can join while this is hidden/);
+  assert.doesNotMatch(html(status({ elevates: false }, { reason: 'needs administrator rights' })), /Start co-op/);
+  const asked = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith('/api/csrf-token')) return Response.json({ csrf_token: 't' });
+    asked.push([String(url), init.method, JSON.parse(init.body)]);
+    return Response.json({ session: 7 });
+  };
+  try {
+    assert.equal((await api.coop.start('portal')).session, 7);
+    assert.deepEqual(asked, [['/api/coop/start', 'POST', { app: 'portal' }]]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
 
 test('a background stream’s card offers Quit game only: no Remove, no invites', async () => {
@@ -861,5 +904,37 @@ test('helper status cannot promise background delivery with the isolated default
     const ready = playTogether(status(chosen), 'portal');
     assert.equal(ready.kind, 'ready');
     assert.equal(ready.runs, null);
+  }
+});
+
+test('Home keeps starting status after Join and never offers a full game to a new player', () => {
+  const away = seat(0, 'fold', 'Fold7', true, 110);
+  const starting = card(coopSession([away, seat(1, null, null)], { phase: 'starting' }));
+  assert.match(starting, /Starting the game for 2 players…/);
+  assert.doesNotMatch(starting, /Ready\. Closes|Invite a player/);
+  assert.match(starting, /On each device, choose Join in Nightjar/);
+  const full = card(coopSession([away, seat(1, 'tv', 'TV', true, 115)], { closes_in: 115 }));
+  assert.doesNotMatch(full, /Ready\. Closes|On each device/);
+  const free = card(coopSession([away, seat(1, null, null)], { closes_in: 110 }));
+  assert.match(free, /Ready\. Closes by itself/);
+});
+
+test('one unsaved-change hint covers both Start co-op and split screen when hidden', () => {
+  const draft = new AppDraft({ name: 'Portal 2', uuid: 'portal' });
+  draft.setFlag('coop-entry', false);
+  const initial = status({ elevates: true }, { split_screen: { working_dir: 'C:\\Games', cmd: 'helper' } });
+  const result = render(PlayTogether, { props: { uuid: 'portal', initial, draft, onsplit: () => {} } }).body;
+  assert.match(result, /Set up split screen/);
+  assert.equal(result.split('Save or discard this game’s changes first.').length - 1, 1);
+});
+
+test('Home shows Access ended instead of offering a co-op slot to an expired device', () => {
+  for (const coop_join of [false, true]) {
+    const clients = [device('phone', 'Phone', PLAY, { access_ended: true, coop_join })];
+    const out = card(running, clients);
+    assert.match(out, /Phone/);
+    assert.match(out, /Access ended/);
+    assert.doesNotMatch(out, /Can join|Let Phone join/);
+    assert.equal(home.invitees(running, clients)[0].canJoin, false);
   }
 });

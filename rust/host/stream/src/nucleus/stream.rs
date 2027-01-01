@@ -233,6 +233,30 @@ impl Drop for Watch {
     }
 }
 
+/// Wakes the PC's screens while they are off and the stream needs them ([`DarkScreens`]), and has
+/// Windows go on with the picture of slot `slot`'s window then. If they don't come on, the stream
+/// says so. `pictures` is how many it got so far.
+fn keep_screens_on(
+    instance: &dyn Instance,
+    slot: usize,
+    screens: &mut DarkScreens,
+    pictures: u64,
+    warnings: &Warnings,
+    now: Instant,
+) {
+    match screens.look(instance.screens(), pictures, now) {
+        Some(Screens::Wake) => instance.wake_screens(),
+        Some(Screens::CameOn) => instance.still(slot),
+        None => {}
+    }
+    if screens.stay_off(now) {
+        warnings.set("coop_screens_off", SCREENS_OFF);
+    } else {
+        warnings.clear("coop_screens_off");
+    }
+}
+const SCREENS_OFF: &str = "The PC's screens are off and didn't turn on, so Windows draws no new picture of the game; turn a screen on at the PC";
+
 /// The stream of a co-op launch: its player's game window at the stream's
 /// size, once Nucleus Co-op shows it: within `start_wait` while it starts the
 /// games, within [`WINDOW_WAIT`] once the session runs, but never longer than
@@ -323,16 +347,32 @@ pub fn prepare(
         butterpollo_win_display::display::windows_build(),
         &launch.warnings,
     );
+    let (warnings, mut screens) = (launch.warnings.clone(), DarkScreens::default());
+    let mut window = first.clone();
     crate::display_session::Ready::window(
         h,
         stream,
         config,
         first,
-        Box::new(move |still| {
+        Box::new(move |still, pictures| {
             if still {
                 instance.still(seat.slot);
             }
-            instance.capture_target(seat.slot, &display)
+            keep_screens_on(
+                instance.as_ref(),
+                seat.slot,
+                &mut screens,
+                pictures,
+                &warnings,
+                Instant::now(),
+            );
+            let target = instance.capture_target(seat.slot, &display)?;
+            if target != window {
+                // What the one before gave says nothing about this one.
+                window.clone_from(&target);
+                screens = DarkScreens::default();
+            }
+            Ok(target)
         }),
         launch.warnings.clone(),
     )
@@ -614,6 +654,55 @@ mod tests {
         );
     }
 
+    #[test]
+    fn screens_that_are_off_are_woken_and_the_stream_says_when_they_stay_off() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let session = coop::Session::new(
+            1,
+            Kind::Background,
+            fake::GUID,
+            "Portal 2",
+            &[0],
+            ("A", "A"),
+        );
+        let pc = Arc::new(fake::Instance {
+            session: Mutex::new(session.unwrap()),
+            stopped: Default::default(),
+            sizes: Default::default(),
+            still: Default::default(),
+            screens: Default::default(),
+            woken: Default::default(),
+            inputs: Default::default(),
+            reports: Default::default(),
+        });
+        let (mut screens, warnings) = (DarkScreens::default(), Warnings::default());
+        let start = Instant::now();
+        let mut look = |ms, pictures| {
+            let now = start + Duration::from_millis(ms);
+            keep_screens_on(&pc, 0, &mut screens, pictures, &warnings, now);
+            (pc.woken.load(SeqCst), !warnings.snapshot().is_empty())
+        };
+        assert_eq!(look(0, 0), (0, false));
+        assert_eq!(look(900, 60), (0, false));
+        *pc.screens.lock().unwrap() = ScreensNow {
+            off: true,
+            went_off: 1,
+            locked: false,
+        };
+        assert_eq!(look(1000, 60), (0, false));
+        // Half a second from there, not from the last picture.
+        assert_eq!(look(1400, 60), (0, false));
+        assert_eq!(look(1500, 60), (1, false));
+        assert_eq!(look(1600, 60), (1, false));
+        assert_eq!(look(2500, 60), (2, false));
+        assert_eq!(look(9500, 60), (3, true));
+        assert!(pc.still.lock().unwrap().is_empty());
+        pc.screens.lock().unwrap().off = false;
+        assert_eq!(look(9600, 60), (3, false));
+        assert_eq!(look(9700, 60), (3, false));
+        assert_eq!(*pc.still.lock().unwrap(), [0], "drawn again, once");
+    }
+
     /// #516: the games start one after another. The first player's stream
     /// needs only their own window; the next one waits past the limit of a
     /// running session, then hears what is going on.
@@ -635,6 +724,8 @@ mod tests {
             stopped: Default::default(),
             sizes: Default::default(),
             still: Default::default(),
+            screens: Default::default(),
+            woken: Default::default(),
             inputs: Default::default(),
             reports: Default::default(),
         });

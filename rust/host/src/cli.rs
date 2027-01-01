@@ -70,10 +70,16 @@ pub struct Args {
     #[cfg(target_os = "macos")]
     #[arg(long, hide = true, exclusive = true)]
     allowed: bool,
-    /// Keeps this display the main one until standard input closes. The host runs it for a stream.
+    /// Keeps the first display the main one until standard input closes, and the others repeating it
+    /// in black. The host runs it for a stream.
     #[cfg(target_os = "macos")]
-    #[arg(long, hide = true, exclusive = true, value_name = "ID")]
-    hold_main_display: Option<u32>,
+    #[arg(long, hide = true, exclusive = true, num_args = 1.., value_name = "ID")]
+    hold_main_display: Option<Vec<u32>>,
+    /// Displays that still repeat the first one repeat it no longer, for good. Then come the main
+    /// one before the stream or 0, and pairs: a display, and the one it repeated before or 0.
+    #[cfg(target_os = "macos")]
+    #[arg(long, hide = true, exclusive = true, num_args = 2.., value_name = "ID")]
+    part_from_display: Option<Vec<u32>>,
     /// Switches a virtual display to this mode, in millihertz and pixels per point.
     #[cfg(target_os = "macos")]
     #[arg(long, hide = true, exclusive = true, num_args = 5, value_names = ["ID", "WIDTH", "HEIGHT", "MHZ", "DENSITY"])]
@@ -142,7 +148,7 @@ pub struct Args {
     /// Enable the local MCP bridge (disabled by default).
     #[arg(long)]
     pub enable_mcp_bridge: bool,
-    /// Allow MCP computer-use control actions without requiring `mcp_computer_use_enabled = true`.
+    /// Allow MCP computer-use control actions without requiring `mcp_allow_requests = true`.
     #[arg(long)]
     pub mcp_allow_control: bool,
     /// Enable the MCP developer diagnostics profile (`dev_*` operations; off by default).
@@ -202,8 +208,12 @@ pub fn run() -> Result<()> {
         std::process::exit(butterpollo_win_io::permission::answer());
     }
     #[cfg(target_os = "macos")]
-    if let Some(display) = args.hold_main_display {
-        return butterpollo_win_display::display_arrangement::hold_main_display(display);
+    if let Some(displays) = &args.hold_main_display {
+        return butterpollo_win_display::display_arrangement::hold_main_display(displays);
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(displays) = &args.part_from_display {
+        return butterpollo_win_display::display_arrangement::part_from_display(displays);
     }
     #[cfg(target_os = "macos")]
     if let Some(numbers) = &args.pick_display_mode {

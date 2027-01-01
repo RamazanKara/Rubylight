@@ -2,7 +2,7 @@
 
 use super::{Route, retain_app_audio, retains_app_audio};
 use crate::state::test_support::Fixture;
-use butterpollo_session::{multiclient::LAUNCH_OPTION, session::Role};
+use butterpollo_session::session::Role;
 
 #[test]
 fn guest_streams_never_retain_or_overwrite_host_app_audio_route() {
@@ -11,7 +11,7 @@ fn guest_streams_never_retain_or_overwrite_host_app_audio_route() {
     assert!(retains_app_audio(&owner));
 
     let mut guest = f.launch(f.client(u32::MAX), Role::Stream);
-    guest.options.insert(LAUNCH_OPTION.into(), "1".into());
+    guest.options.guest = Some(1);
     assert!(!retains_app_audio(&guest));
 
     let remote_monitor = f.launch(f.client(u32::MAX), Role::RemoteMonitor);

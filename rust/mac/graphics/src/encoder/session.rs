@@ -63,6 +63,9 @@ pub(super) struct Session {
     stamp: i64,
     /// How far apart pictures count in a fast stream under [`Control::Streaming`].
     rhythm: Option<Rhythm>,
+    /// Pictures until it is certain that macOS takes them at the rate it was told to expect.
+    pub untried: u32,
+    pub view: Option<butterpollo_media_policy::bitstream::ClientView>,
 }
 
 /// The times of pictures above 60 fps. The rate control counts bits by them, and macOS sets the media
@@ -107,7 +110,16 @@ impl Rhythm {
 unsafe impl Send for Session {}
 
 impl Session {
-    pub fn open(plan: &Plan) -> Result<Self> {
+    /// `fast` as in [`Plan::hurried_fps`].
+    pub fn open(plan: &Plan, fast: bool) -> Result<Self> {
+        // Low-latency control shows a refusal from the second picture on.
+        let untried = if fast && plan.control == Control::Streaming {
+            2
+        } else {
+            0
+        };
+        #[cfg(test)]
+        let plan = &super::tests::recovery::refusing(*plan, untried > 0);
         let yes = CFBoolean::new(true);
         // SAFETY: These are constant strings of VideoToolbox.
         let (hardware, bounded) = unsafe {
@@ -160,12 +172,14 @@ impl Session {
             stamp: -1,
             rhythm: (plan.control == Control::Streaming && plan.rate_millihz > 60_000)
                 .then(|| Rhythm::new(plan.fps())),
+            untried,
+            view: None,
         };
         this.configure(plan)?;
         // SAFETY: The session is live.
         let status = unsafe { this.raw.prepare_to_encode_frames() };
         check(status, "the video encoder could not get ready")?;
-        this.keep_fast(plan);
+        this.keep_fast(plan, fast);
         Ok(this)
     }
 
@@ -240,13 +254,18 @@ impl Session {
                 &CFNumber::new_i32(5),
             )?;
         }
+        if plan.can_repair() {
+            // SAFETY: VideoToolbox takes a boolean. Support is optional, even in low latency mode.
+            let key = unsafe { objc2_video_toolbox::kVTCompressionPropertyKey_EnableLTR };
+            self.view = self.set(key, yes).ok().map(|()| Default::default());
+        }
         self.set_kbps(plan.kbps)
     }
 
     /// Expecting more than the stream's rate keeps the media engine fast. It counts for the speed
     /// only between preparing the session and its first picture. Later it does nothing.
-    fn keep_fast(&self, plan: &Plan) {
-        let Some(rate) = plan.hurried_fps() else {
+    fn keep_fast(&self, plan: &Plan, fast: bool) {
+        let Some(rate) = plan.hurried_fps(fast) else {
             return;
         };
         // SAFETY: The key is a constant string of VideoToolbox, for a number.
@@ -316,12 +335,51 @@ impl Session {
         Ok(())
     }
 
+    /// The high frame rate makes the first keyframe coarse. Limit its QP only
+    /// until the encoder answers. Setting it on every picture costs 4 ms at 3200x2080.
+    pub fn opening_picture(
+        &mut self,
+        plan: &Plan,
+        cap: Option<u64>,
+        kbps: u32,
+        mut encode: impl FnMut(&mut Session, u32) -> Answer,
+    ) -> Answer {
+        let Some(cap) = cap.filter(|&cap| self.untried == 1 && plan.sharpen_start(kbps, cap))
+        else {
+            return encode(self, kbps);
+        };
+        // SAFETY: VideoToolbox takes an integer QP. Older encoders may refuse it.
+        let key = unsafe { objc2_video_toolbox::kVTCompressionPropertyKey_MaxAllowedFrameQP };
+        if self.set(key, &CFNumber::new_i32(35)).is_err() {
+            return encode(self, kbps);
+        }
+        match encode(self, kbps) {
+            Ok(Some(picture)) => {
+                if picture.bytes.len() as u64 <= cap
+                    && self.set(key, &CFNumber::new_i32(51)).is_ok()
+                {
+                    return Ok(Some(picture));
+                }
+                butterpollo_media_policy::frame_pool::give(picture.bytes);
+            }
+            Err(error) if error.is::<super::failure::Gone>() => return Err(error),
+            Err(error) => tracing::debug!(%error, "retrying without the opening QP limit"),
+            Ok(None) => {}
+        }
+        // A drop or refusal may be the QP limit alone. Retry without it
+        // before deciding that this Mac cannot take the high rate.
+        *self = Self::open(plan, true)?;
+        self.untried -= 1;
+        encode(self, kbps)
+    }
+
     /// Hands a picture over. `answer` is called on a thread of VideoToolbox; if the picture is
     /// lost it is dropped without a call. `repeat` tells of an unchanged picture sent again.
     pub fn encode(
         &mut self,
         picture: &CVPixelBuffer,
         keyframe: bool,
+        feedback: Option<super::references::Feedback>,
         repeat: bool,
         at: Instant,
         answer: impl Fn(Answer) + Send + Sync + 'static,
@@ -334,11 +392,31 @@ impl Session {
             None => step(self.control, gap),
         };
         self.last = at;
-        let options = keyframe.then(|| {
+        let options = if keyframe {
             // SAFETY: This is a constant string of VideoToolbox.
             let key = unsafe { kVTEncodeFrameOptionKey_ForceKeyFrame };
-            CFDictionary::<CFString, CFType>::from_slices(&[key], &[CFBoolean::new(true)])
-        });
+            Some(CFDictionary::<CFString, CFType>::from_slices(
+                &[key],
+                &[CFBoolean::new(true)],
+            ))
+        } else if let Some(ack) = feedback {
+            let tokens = CFArray::from_objects(&[&*CFNumber::new_i64(ack.token)]);
+            // SAFETY: The keys are constants. VideoToolbox takes an array of numbers and a boolean.
+            let keys = unsafe {
+                [
+                    objc2_video_toolbox::kVTEncodeFrameOptionKey_AcknowledgedLTRTokens,
+                    objc2_video_toolbox::kVTEncodeFrameOptionKey_ForceLTRRefresh,
+                ]
+            };
+            let values: [&CFType; 2] = [&tokens, CFBoolean::new(true)];
+            let count = if ack.first_lost.is_some() { 2 } else { 1 };
+            Some(CFDictionary::<CFString, CFType>::from_slices(
+                &keys[..count],
+                &values[..count],
+            ))
+        } else {
+            None
+        };
         let codec = self.codec;
         let answer = Arc::new(answer);
         let refused = answer.clone();

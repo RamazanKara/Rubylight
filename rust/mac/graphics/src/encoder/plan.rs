@@ -4,6 +4,7 @@ use super::{NotOnThisGpu, SizeTooLarge};
 use anyhow::Result;
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::{encoder_policy, rtsp::Negotiated};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Codec {
@@ -50,6 +51,25 @@ const BOUNDED_PIXELS_PER_SECOND: u64 = 300_000_000;
 /// short movements, rests and a film.
 const FAST_BOUNDED_PIXELS_PER_SECOND: u64 = 500_000_000;
 
+/// The pictures a second that [`Control::Streaming`] is told to expect. macOS gives the media engine
+/// its full speed for three seconds' worth of pictures at the expected rate, then only what the
+/// stream needs: with twice the stream's rate that was the seventh second, and a 10-bit picture of
+/// 3200x2080 took 29 ms instead of 10 from then on. At this rate it should be 180,000 pictures, 50
+/// minutes at 60 fps. The size of pictures and the level in the stream stay as they are.
+const KEEPS_FAST: f64 = 60_000.;
+/// Whether macOS takes pictures at that rate. Measured on an M5 with macOS 27 only. At 10,000
+/// low-latency control gives the first picture and leaves the others out, without an error.
+pub(super) static TAKES_FAST: AtomicBool = AtomicBool::new(true);
+
+/// For every encoder from now on, until the host starts again. Without the high rate the ordinary
+/// control expects twice the stream's, as it did before.
+pub(super) fn give_up_fast() {
+    if TAKES_FAST.swap(false, Ordering::Relaxed) {
+        tracing::warn!(
+            "macOS gives no picture at the rate that keeps the video encoder fast; it may slow down after six seconds of motion"
+        );
+    }
+}
 /// Low-latency control leaves the media engine fast from this size on.
 const STAYS_FAST: u32 = 1920 * 1080;
 /// The most macroblocks a second it is told to expect. Near the 2,073,600 of H.264's level 5.2 it
@@ -87,6 +107,23 @@ fn refuse<T>(reason: &str) -> Result<T> {
 }
 
 impl Plan {
+    pub fn can_repair(&self) -> bool {
+        self.codec == Codec::Hevc && self.control == Control::Bounded && self.references != 1
+    }
+
+    /// From 0.05 bits per pixel at the reduced bitrate, QP 35 gave smaller
+    /// 10-bit HEVC keyframes than the former rate hint. Below that, or
+    /// with a tight packet budget, a sharper start can delay the next picture.
+    pub fn sharpen_start(&self, kbps: u32, cap: u64) -> bool {
+        let pixels = f64::from(self.width) * f64::from(self.height);
+        self.control == Control::Streaming
+            && self.codec == Codec::Hevc
+            && self.ten_bit
+            && !self.yuv444
+            && f64::from(kbps) * 1000. >= pixels * self.fps() * 0.05
+            && cap as f64 * 8. >= pixels * 0.7
+    }
+
     pub(super) fn native_capture(self) -> Option<crate::capture::Yuv420> {
         // ScreenCaptureKit still attaches BT.709 primaries when asked for a
         // BT.601 matrix. The encoder would have to convert the colours again.
@@ -189,13 +226,15 @@ impl Plan {
                 > BOUNDED_PIXELS_PER_SECOND
     }
 
-    /// The rate to expect so that macOS does not slow the media engine down three seconds into the
-    /// stream. On an M6 a picture then took twice as long: 14 ms at 2560x1440, and at 1728x1080
-    /// too long for 120 fps. None where that does not happen, or would do harm.
-    pub fn hurried_fps(&self) -> Option<f64> {
+    /// The rate to expect so that macOS does not slow the media engine down soon after the stream
+    /// starts. On an M6 a picture then took twice as long: 14 ms at 2560x1440, and at 1728x1080
+    /// too long for 120 fps. None where that does not happen, or would do harm. `fast` allows the
+    /// ordinary control [`KEEPS_FAST`].
+    pub fn hurried_fps(&self, fast: bool) -> Option<f64> {
         let twice = self.fps() * 2.;
         let macroblocks = f64::from(self.width.div_ceil(16) * self.height.div_ceil(16));
         match self.control {
+            Control::Streaming if fast => Some(KEEPS_FAST),
             Control::Streaming => Some(twice),
             Control::Bounded if self.width * self.height >= STAYS_FAST => None,
             // Here it raises the level named in the stream.
@@ -206,5 +245,64 @@ impl Plan {
             }
             Control::Bounded => Some(twice.min(MOST_EXPECTED / macroblocks)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_low_latency_hevc_with_room_for_references_can_repair() {
+        let hevc = || Negotiated {
+            codec: 1,
+            ..Default::default()
+        };
+        let can = |stream| Plan::new(&stream, &Config::default()).unwrap().can_repair();
+        assert!(can(hevc()));
+        assert!(!can(Negotiated::default()));
+        assert!(!can(Negotiated { codec: 2, ..hevc() }));
+        assert!(!can(Negotiated {
+            references: 1,
+            ..hevc()
+        }));
+        assert!(!can(Negotiated {
+            yuv444: true,
+            ..hevc()
+        }));
+        assert!(!can(Negotiated {
+            hdr: true,
+            ..hevc()
+        }));
+        assert!(!can(Negotiated {
+            sdr_10bit: true,
+            ..hevc()
+        }));
+        assert!(!can(Negotiated { fps: 120, ..hevc() }));
+    }
+
+    #[test]
+    fn a_sharper_start_needs_room_at_the_keyframes_own_bitrate() {
+        let stream = Negotiated {
+            codec: 1,
+            width: 3200,
+            height: 2080,
+            fps: 60,
+            sdr_10bit: true,
+            bitrate_kbps: 64_200,
+            ..Negotiated::default()
+        };
+        let mut plan = Plan::new(&stream, &Config::default()).unwrap();
+        assert!(plan.sharpen_start(20_949, 611_022));
+        assert!(!plan.sharpen_start(19_000, 611_022));
+        assert!(!plan.sharpen_start(20_949, 280_000));
+        plan.yuv444 = true;
+        assert!(!plan.sharpen_start(20_949, 611_022));
+        plan.yuv444 = false;
+        plan.codec = Codec::Av1;
+        assert!(!plan.sharpen_start(20_949, 611_022));
+        plan.codec = Codec::Hevc;
+        plan.ten_bit = false;
+        assert!(!plan.sharpen_start(20_949, 611_022));
     }
 }

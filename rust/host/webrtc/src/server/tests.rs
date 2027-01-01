@@ -287,7 +287,7 @@ async fn pairing_with_an_ephemeral_key_seals_the_secret_over_plain_ws() {
     assert!(state.pairing.is_some(), "{out:?}");
     assert!(out.is_empty(), "{out:?}");
     let nonce = state.challenge.nonce().unwrap().to_owned();
-    let outcome = Outcome::Entered(Ok(("4321".into(), "TV".into(), None, None)));
+    let outcome = Outcome::Entered(Ok(("4321".into(), "TV".into(), None, None, None)));
     state.finish_pairing(outcome, &mut out).await;
     assert!(state.client.is_some(), "{out:?}");
     let paired = out
@@ -886,6 +886,26 @@ async fn a_proof_signs_in_a_paired_device() {
     assert!(matches!(out.first(), Some(ServerMessage::Authenticated)));
 }
 
+#[test]
+fn access_ends_for_a_paired_browser_before_cleanup() {
+    use butterpollo_session::state::{Client, access};
+    let f = Fixture::new();
+    let clients = crate::WebRtcRuntime::for_host(&f.host).clients;
+    let id = "ab".repeat(16);
+    let mut device = Client::paired_over_webrtc("TV".into(), &id, &"cd".repeat(32));
+    device.set_access_duration(Some(access::FOUR_HOURS));
+    let end = device.access_end().unwrap();
+    f.host
+        .paired
+        .write()
+        .unwrap()
+        .add_webrtc(&f.host.paired_path, device, 32)
+        .unwrap();
+    assert!(clients.verify(&f.host, &id).is_ok());
+    f.host.paired.write().unwrap().clients[0].checkpoint_access(end);
+    assert!(clients.verify(&f.host, &id).is_err());
+}
+
 async fn ws_upgrade_and_read_first_frame(addr: SocketAddr) -> (tokio::net::TcpStream, Vec<u8>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -1120,7 +1140,7 @@ fn only_a_launcher_receives_the_running_games_quit_target() {
         list.iter()
             .all(|app| app.running == app.quit_target.is_some())
     );
-    let capture = || butterpollo_stream::nvhttp::QuitTarget::capture_for(h, Some(ticket));
+    let capture = || butterpollo_stream::quit::QuitTarget::capture_for(h, Some(ticket));
     let original = capture().unwrap();
     assert!(original.matches(h));
     *h.current_app.lock().unwrap() = Some(launch());

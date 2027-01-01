@@ -349,8 +349,8 @@ impl Host {
     }
 
     /// A device has asked since the last PyroWave check.
-    #[cfg(test)]
-    pub(crate) fn pyrowave_asked(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn pyrowave_asked(&self) -> bool {
         self.pyrowave_gate.was_asked()
     }
 

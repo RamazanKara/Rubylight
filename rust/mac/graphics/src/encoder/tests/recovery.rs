@@ -1,6 +1,7 @@
 //! Events, keyframes on request, and sessions that end.
 use super::{decode::Decoder, pictures::*, *};
 use crate::capture::GpuImage;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 fn key_units(codec: u8) -> &'static [u8] {
     // Parameter sets before an instantaneous refresh, which a client can start from.
@@ -80,7 +81,7 @@ fn a_session_that_macos_ends_is_an_error_and_a_new_encoder_goes_on() {
         };
         let image = upload(&bars(width, height));
         let plan = Plan::new(&config, &Config::default()).unwrap();
-        let session = session::Session::open(&plan).unwrap();
+        let session = session::Session::open(&plan, true).unwrap();
         let handle = session.handle();
         let mut encoder = start(plan, session, &image.gpu, false).unwrap();
         assert_eq!(encode(&mut encoder, &image, false).len(), 1);
@@ -100,6 +101,10 @@ fn a_session_that_macos_ends_is_an_error_and_a_new_encoder_goes_on() {
             "{error:#}"
         );
         assert_eq!(encoder.backlog(), 0);
+        assert!(
+            encoder.worker.ends(),
+            "queued pictures go to a session that is gone"
+        );
         // It stays refused, and is not taken for a lost graphics device.
         assert!(encoder.encode_gpu(&image, false, 0).is_err());
         assert!(encoder.device_removed().is_none());
@@ -270,6 +275,168 @@ fn hevc_rollover_prefers_repeats_and_restarts_the_sequence() {
             let next = encode(&mut encoder, &image, false);
             assert!(!next[0].idr);
             decoder.decode(1, false, &next[0].bytes);
+        }
+    }
+}
+
+/// The next session that is told the high rate is a [`refusing`] one.
+static REFUSES: AtomicBool = AtomicBool::new(false);
+
+/// `plan`, or if it is `told` the high rate and a test asks for it, one that macOS refuses.
+pub fn refusing(plan: Plan, told: bool) -> Plan {
+    if told && REFUSES.swap(false, Ordering::Relaxed) {
+        refused(plan)
+    } else {
+        plan
+    }
+}
+
+/// Low-latency control gives the first picture at such a rate and leaves the later ones out.
+fn refused(plan: Plan) -> Plan {
+    Plan {
+        control: Control::Bounded,
+        rate_millihz: 10_000_000,
+        ..plan
+    }
+}
+
+/// An encoder whose first session refuses the high rate. None on a Mac without the faster mode that
+/// low-latency control needs for it, such as GitHub's.
+fn refusing_encoder(config: &Negotiated, image: &GpuImage) -> Option<Encoder> {
+    let plan = Plan::new(config, &Config::default()).unwrap();
+    if let Err(error) = session::Session::open(&refused(plan), false) {
+        println!("left out: {error:#}");
+        return None;
+    }
+    REFUSES.store(true, Ordering::Relaxed);
+    Some(Encoder::new_gpu(config, image).unwrap())
+}
+
+#[test]
+fn a_mac_that_gives_no_picture_at_the_high_rate_goes_on_at_the_former_one() {
+    let _alone = alone();
+    let config = Negotiated {
+        fps: 120,
+        bitrate_kbps: 50_000,
+        ..stream(1, 2560, 1440)
+    };
+    let images = size::there_and_back(2560, 1440);
+    let Some(mut encoder) = refusing_encoder(&config, &images[0]) else {
+        return;
+    };
+    let out = size::paced(&mut encoder, &images, 120, 90, |_| false);
+    let remembered = !plan::TAKES_FAST.swap(true, Ordering::Relaxed);
+    assert_eq!(out.len(), 90, "no picture is lost");
+    let keyframes: Vec<usize> = (0..90).filter(|&at| out[at].idr).collect();
+    assert_eq!(
+        keyframes,
+        [0, 1],
+        "the second session starts with the second picture"
+    );
+    assert!(remembered, "the next encoder is told the high rate again");
+    let mut decoder = Decoder::default();
+    for made in &out {
+        decoder.decode(1, false, &made.bytes);
+    }
+}
+
+#[test]
+fn hevc_repairs_a_gap_from_a_picture_the_decoder_received() {
+    use butterpollo_media_policy::ltr::AckedRefs;
+
+    let _alone = alone();
+    let config = Negotiated {
+        bitrate_kbps: 40_000,
+        ..stream(1, 1280, 720)
+    };
+    let plan = Plan::new(&config, &Config::default()).unwrap();
+    // Some Macs lack the faster mode or the optional reference support.
+    if session::Session::open(&refused(plan), false).is_err() {
+        return;
+    }
+    let images = size::there_and_back(1280, 720);
+    let mut encoder = Encoder::new_gpu(&config, &images[0]).unwrap();
+    if !encoder.supports_invalidation() {
+        return;
+    }
+    let mut acks = AckedRefs::default();
+    let mut complete = Decoder::default();
+    let mut impaired = Decoder::default();
+    encoder.set_next_frame(101);
+    let mut last_mark = None;
+    for n in 101..=180 {
+        encoder.acknowledge_references(&acks.for_repair(Instant::now()));
+        let idr = match n {
+            105 | 161 => {
+                acks.on_loss(Instant::now());
+                let repair = encoder.invalidate_ref_frames(n - 3, n - 1);
+                assert_eq!(repair, n == 161);
+                !repair
+            }
+            _ => false,
+        };
+        let out = encode(
+            &mut encoder,
+            &images[(n as usize - 101) % images.len()],
+            idr,
+        );
+        let frame = &out[0];
+        let expected = complete.decode(1, false, &frame.bytes);
+        if matches!(n, 102..=104 | 158..=160) {
+            continue;
+        }
+        let actual = impaired.decode(1, false, &frame.bytes);
+        if acks.extra_flags(frame.ltr_marked, Instant::now()) != 0 {
+            if let Some(last) = last_mark {
+                assert!(n >= last + 10);
+            }
+            last_mark = Some(n);
+            acks.on_ack(n as u32);
+        }
+        if n == 105 {
+            assert!(frame.idr);
+        }
+        if n == 161 {
+            assert!(frame.after_invalidation);
+            assert!(!frame.idr);
+        }
+        assert!(
+            actual.luma == expected.luma && actual.chroma == expected.chroma,
+            "wire picture {n}"
+        );
+    }
+}
+
+#[test]
+fn an_opening_qp_error_retries_at_the_same_rate_unless_the_session_ended() {
+    let _alone = alone();
+    let config = Negotiated {
+        sdr_10bit: true,
+        bitrate_kbps: 64_200,
+        ..stream(1, 3200, 2080)
+    };
+    let plan = Plan::new(&config, &Config::default()).unwrap();
+    if session::Session::open(&refused(plan), false).is_err() {
+        return;
+    }
+    for gone in [false, true] {
+        let mut session = session::Session::open(&plan, true).unwrap();
+        session.untried -= 1;
+        let mut calls = 0;
+        let result = session.opening_picture(&plan, Some(611_022), 20_949, |session, _| {
+            assert_eq!(session.untried, 1);
+            calls += 1;
+            if calls == 1 {
+                failure::check(if gone { -12903 } else { -12902 }, "opening picture")?;
+            }
+            Ok(None)
+        });
+        if gone {
+            assert!(result.err().unwrap().is::<failure::Gone>());
+            assert_eq!(calls, 1);
+        } else {
+            assert!(result.is_ok());
+            assert_eq!(calls, 2);
         }
     }
 }

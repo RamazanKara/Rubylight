@@ -50,6 +50,11 @@ class ColourTests(unittest.TestCase):
                     found = patch_colours(self.picture(PATCHES, depth, full, tag, weights), (0, 0, 1, 1))
                     self.assertLess(furthest(found, PATCHES), 2)
 
+    def test_white_at_100_nits_in_pq_is_white(self):
+        pq = [tuple(v * 255 for v in (.508, .508, .508))]
+        found = patch_colours(self.picture(pq * 8, 10, True, 9, (.2627, .0593)), (0, 0, 1, 1), pq=True)
+        self.assertLess(furthest(found, [(255, 255, 255)] * 8), 2)
+
     def test_a_wrong_tag_shows(self):
         found = patch_colours(self.picture(PATCHES, 10, False, 9), (0, 0, 1, 1))
         self.assertGreater(furthest(found, PATCHES), 6)

@@ -628,12 +628,34 @@ fn a_window_without_new_pictures_is_made_layered_where_it_stands() {
     assert_eq!(desktop.layered, [2], "once");
     assert_eq!(desktop.windows[0].rect, parked);
     assert_eq!(desktop.placed.len(), 1, "never moved for it");
+    // Its pictures stopped once more, as with the PC's screens: layered anew, once.
+    keeper.still(0);
+    for _ in 0..3 {
+        keeper.pass(&mut desktop, &job, &wide).unwrap();
+    }
+    assert_eq!(desktop.layered, [2, 2]);
+    // On a locked PC the list is the lock screen's. Once the window is back it is told, once.
+    let windows = std::mem::take(&mut desktop.windows);
+    keeper.pass(&mut desktop, &job, &wide).unwrap();
+    keeper.still(0);
+    keeper.pass(&mut desktop, &job, &wide).unwrap();
+    desktop.windows = windows;
+    for _ in 0..3 {
+        keeper.pass(&mut desktop, &job, &wide).unwrap();
+    }
+    assert_eq!(desktop.layered, [2, 2, 2]);
+    // So is one that is told only after that.
+    desktop.layered.pop();
+    keeper.still(0);
+    keeper.pass(&mut desktop, &job, &wide).unwrap();
+    assert_eq!(desktop.layered, [2, 2, 2]);
+    desktop.layered.pop();
     // A game that sets its own style loses it: again, but not at every pass for ever.
     for _ in 0..TRIES + 2 * BACKOFF {
         desktop.windows[0].layered = false;
         keeper.pass(&mut desktop, &job, &wide).unwrap();
     }
-    assert_eq!(desktop.layered.len() as u32, 1 + TRIES + 2);
+    assert_eq!(desktop.layered.len() as u32, 2 + TRIES + 2);
     // Once it keeps it, every loss counts anew.
     desktop.windows[0].layered = true;
     keeper.pass(&mut desktop, &job, &wide).unwrap();
@@ -736,5 +758,35 @@ fn assigning_one_restarted_instance_preserves_surviving_siblings_processes() {
     assert_eq!(
         keeper.processes(),
         BTreeMap::from([(20, 110), (31, 121), (32, 122)])
+    );
+}
+
+#[test]
+fn coop_a_new_player_size_retries_a_stuck_window_once_per_change() {
+    let mut keeper = keeper(1);
+    let mut desktop = one_game();
+    let job = BTreeSet::from([20]);
+    let parked = window::parking(SCREEN, 0, SIZES[0]).unwrap();
+    desktop.windows = vec![window(
+        2,
+        20,
+        Rect {
+            width: 1940,
+            ..parked
+        },
+    )];
+    for _ in 0..TRIES + 3 {
+        keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    }
+    assert_eq!(desktop.placed.len(), TRIES as usize);
+    desktop.placed.clear();
+    desktop.obey = true;
+    let size = (1280, 800);
+    for _ in 0..3 {
+        keeper.pass(&mut desktop, &job, &[size]).unwrap();
+    }
+    assert_eq!(
+        desktop.placed,
+        [(2, window::parking(SCREEN, 0, size).unwrap())]
     );
 }

@@ -1,0 +1,8 @@
+200 OK
+content-type: application/xml; charset=utf-8
+content-length: 223
+
+<?xml version="1.0" encoding="utf-8"?>
+<root status_code="503" status_message="Remote Monitor is off on this PC. Turn on Remote Monitor app entry in the Rubylight console, under Settings.">
+<gamesession>0</gamesession>
+</root>

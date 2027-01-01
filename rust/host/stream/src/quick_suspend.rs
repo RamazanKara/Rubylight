@@ -115,6 +115,7 @@ impl Tracker {
 /// disconnected (`dd_paused_virtual_display_timeout_secs`; 0 = indefinitely). Displays stay as they
 /// are until then: changing them under a game whose threads are suspended can cost it its swap
 /// chain or its Direct3D device when it resumes.
+/// A Mac's other displays come back all the same (`display_session/pause.rs`).
 pub(crate) fn paused_display_timeout(
     config: &butterpollo_config::config::Config,
 ) -> Option<std::time::Duration> {
@@ -327,7 +328,7 @@ fn permitted_for_owner(who: Who<'_>, owner: Option<&str>) -> Result<String, Reas
     if butterpollo_session::native::host_control(client) {
         return Ok(client.name.clone());
     }
-    let owns = owner.is_some_and(|owner| crate::nvhttp::same_device(owner, &client.uuid));
+    let owns = owner.is_some_and(|owner| crate::device_access::same_device(owner, &client.uuid));
     if owns && client.allows(butterpollo_session::native::LAUNCH) {
         Ok(client.name.clone())
     } else {

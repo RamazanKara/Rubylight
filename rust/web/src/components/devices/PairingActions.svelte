@@ -3,10 +3,11 @@
 </script>
 
 <script lang="ts">
+  import AccessEnds from './AccessEnds.svelte';
   import FailureText from '../FailureText.svelte';
   import { onMount, tick } from 'svelte';
   import Button from '../Button.svelte';
-  import { api, watchSession, type PairingAccess, type PendingPairing } from '../../lib/api';
+  import { api, watchSession, type AccessDuration, type PairingAccess, type PendingPairing } from '../../lib/api';
   import { errorMessage } from '../../lib/errors';
   import { failed, notify } from '../../lib/feedback.svelte';
   import { pairingSource } from '../../lib/format';
@@ -21,6 +22,7 @@
   } = $props();
 
   const uid = $props.id();
+  let period = $state<AccessDuration>('never');
   let pin = $state('');
   let busy = $state<'pair' | 'decline' | null>(null);
   let rejected = $state(false);
@@ -72,7 +74,7 @@
         if (answer?.status !== true) throw new Error('The host didn’t confirm the decision. Try again.');
       } else {
         // A WebRTC device keeps its own default permissions.
-        await api.clients.pin(pin, target.uniqueid, target.name, target.webrtc ? undefined : access, target.request_id);
+        await api.clients.pin(pin, target.uniqueid, target.name, target.webrtc ? undefined : access, target.request_id, period);
       }
       if (!current() || !waiting()) return;
       resolved = true;
@@ -118,6 +120,7 @@
   onfocusout={(event) => { if (event.relatedTarget) position = -1; }}
   onsubmit={(event) => { event.preventDefault(); void decide('pair'); }}
 >
+  <div class="period"><AccessEnds bind:value={period} /></div>
   <input
     bind:this={input}
     class="input pin num"
@@ -162,6 +165,7 @@
     min-width: 0;
     border-radius: var(--radius);
   }
+  .period { flex: 1 0 100%; min-width: 0; }
   .actions {
     display: flex;
     flex: 1 1 max-content;

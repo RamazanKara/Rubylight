@@ -3,6 +3,7 @@ import urllib.error, urllib.request, zipfile
 import xml.etree.ElementTree as ET
 from unittest import mock
 import signed_files
+import yaml
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -30,6 +31,9 @@ class ReleaseVersions(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
         self.version = re.search(r'(?m)^version = "([^"]+)"', (self.root / 'Cargo.toml').read_text(encoding='utf-8'))[1]
+
+        # Main can already have a beta number while the public notes still name the last release.
+        self.published = re.search(r'(?m)^## New in (\S+)', (self.root / 'rust/RELEASE_NOTES.md').read_text(encoding='utf-8'))[1]
 
     def run_tool(self, name, *args):
         return subprocess.run([sys.executable, str(self.root / 'rust/release' / name), *args],
@@ -111,7 +115,7 @@ class ReleaseVersions(unittest.TestCase):
         for crate in ('butterpollo', 'butterpollo-crypto', 'butterpollo-config',
                       'butterpollo-media-policy', 'butterpollo-input-policy', 'butterpollo-session',
                       'butterpollo-win-abi', 'butterpollo-win-graphics', 'butterpollo-win-display',
-                      'butterpollo-win-io', 'butterpollo-stream', 'butterpollo-webrtc',
+                      'butterpollo-win-io', 'butterpollo-stream', 'butterpollo-gamestream', 'butterpollo-webrtc',
                       'butterpollo-web', 'butterpollo-probes', 'butterpollo-setup',
                       'butterpollo-vulkan-layer'):
             self.assertEqual(versions.get(crate), new, crate)
@@ -160,7 +164,7 @@ class ReleaseVersions(unittest.TestCase):
         notes = self.root / 'rust/RELEASE_NOTES.md'
         history = notes.read_text(encoding='utf-8')
         history = re.sub(r'(?ms)^## Unreleased\n.*?(?=^## )', '', history)
-        heading = f'## New in {self.version}'
+        heading = f'## New in {self.published}'
         pending = '- Bundled USB audio and haptics for Steam Deck and DualSense.'
         original = history.replace(heading, f'## Unreleased\n\n{pending}\n\n{heading}', 1)
         extra = self.root / 'extra.md'
@@ -186,8 +190,8 @@ class ReleaseVersions(unittest.TestCase):
     def test_bump_assembles_the_note_fragments_after_the_pending_notes(self):
         notes = self.root / 'rust/RELEASE_NOTES.md'
         history = re.sub(r'(?ms)^## Unreleased\n.*?(?=^## )', '', notes.read_text(encoding='utf-8'))
-        notes.write_text(history.replace(f'## New in {self.version}',
-                                         f'## Unreleased\n\n- Pending.\n\n## New in {self.version}', 1),
+        notes.write_text(history.replace(f'## New in {self.published}',
+                                         f'## Unreleased\n\n- Pending.\n\n## New in {self.published}', 1),
                          encoding='utf-8')
         fragments = self.root / 'rust/release/notes.d'
         (fragments / 'b-usb.md').write_text('# USB\n<!-- host side -->\n- USB forwarding.\n  Experimental.\n',
@@ -238,8 +242,8 @@ class ReleaseVersions(unittest.TestCase):
         fragment = self.root / 'rust/release/notes.d/roaming.md'
         for existing in ('', '- Already here.'):
             with self.subTest(existing=existing):
-                start = history.replace(f'## New in {self.version}',
-                                        f'## Unreleased\n\n{existing}\n\n## New in {self.version}', 1) \
+                start = history.replace(f'## New in {self.published}',
+                                        f'## Unreleased\n\n{existing}\n\n## New in {self.published}', 1) \
                     if existing else history
                 notes.write_text(start, encoding='utf-8')
                 fragment.write_text('- Roaming.\n', encoding='utf-8')
@@ -248,7 +252,7 @@ class ReleaseVersions(unittest.TestCase):
                 updated = notes.read_text(encoding='utf-8')
                 pending = updated.split('## Unreleased\n', 1)[1].split('\n## ', 1)[0]
                 self.assertEqual(pending.strip(), (existing + '\n' if existing else '') + '- Roaming.')
-                self.assertLess(updated.index('## Unreleased'), updated.index(f'## New in {self.version}'))
+                self.assertLess(updated.index('## Unreleased'), updated.index(f'## New in {self.published}'))
                 self.assertFalse(fragment.exists())
         result = self.run_tool('fragments.py')
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -896,11 +900,22 @@ class Signing(unittest.TestCase):
         self.assertIn("on:\n  workflow_dispatch:\n    inputs:\n      keep:\n", check)
         self.assertIn('type: boolean\n        default: false\n', check)
         self.assertNotIn('gh release', check)
-        self.assertNotIn('contents: write', check)
+        policy = yaml.safe_load(check)
+        self.assertEqual(policy['permissions'], {'contents': 'read', 'actions': 'read'})
+        for job in policy['jobs'].values():
+            self.assertNotIn('permissions', job)
+        self.assertNotIn('PRETRIAGE', str(policy['jobs']['sign']))
+        self.assertNotIn('contents: write', check.split('  sign:\n', 1)[1])
+        turn = policy['jobs']['turn']
+        self.assertEqual(turn['if'], "github.ref == 'refs/heads/main'")
+        self.assertNotIn('environment', turn)
+        app = turn['steps'][1]['with']
+        self.assertEqual((app['repositories'], app['permission-contents']), ('nightjar', 'write'))
+        self.assertEqual([k for k in app if k.startswith('permission-')], ['permission-contents'])
         # Everything that can refuse comes before the login, and right before it the looks at Nightjar's runs and at failed logins.
         order = ['signed_files.py before-signing @asked\n', 'is released already',
                  'run: python rust/release/signed_files.py others\n      # A beta',
-                 "run: python client/scripts/signing_logins.py @(if ($env:KEEP -ne 'true') { '--run', $env:GITHUB_RUN_ID })\n"
+                 "run: python client/scripts/signing_logins.py --turn @(if ($env:KEEP -ne 'true') { '--run', $env:GITHUB_RUN_ID })\n"
                  '      - name: Log in to SimplySign\n']
         self.assertEqual(sorted(order, key=check.index), order)
         self.assertIn("if ($env:KEEP -eq 'true') { '--keep' }", check)
@@ -930,11 +945,11 @@ class Signing(unittest.TestCase):
         # The same from Nightjar's side: its own logins wait in line, none pushes another out, and Rubylight's stops them.
         signing = re.search(r'(?ms)^  sign-windows:\n(.*?)(?=^  \S)', nightjar)[1]
         self.assertIn('    concurrency:\n      group: simplysign-login\n      cancel-in-progress: false\n      queue: max\n', signing)
-        self.assertRegex(signing, r"signing-check\.yml/runs(?s:.*)if \(\$LASTEXITCODE\) \{ throw(?s:.*)if \(\$busy\) \{ throw .*\n"
+        self.assertRegex(signing, r"run: python scripts/signing_logins.py --legacy-host\n"
                                   r"      - name: The beta can still be published\n        if: github.ref_type == 'tag' && contains\(github.ref_name, '-beta.'\)\n        env:\n"
                                   r"          GH_TOKEN: .*\n        run: python scripts/beta_ready.py \$env:GITHUB_REF_NAME \$env:GITHUB_SHA\n"
                                   r"      - name: No failed login that nobody cleared\n        if: \$\{\{ env.SIGN == 'true' \}\}\n        env:\n"
-                                  r"          GH_TOKEN: .*\n        run: python scripts/signing_logins.py\n      - name: Log in to SimplySign\n")
+                                  r"          GH_TOKEN: .*\n        run: python scripts/signing_logins.py --turn\n      - name: Log in to SimplySign\n")
         for text in (login, self.workflow, check, nightjar):
             self.assertNotRegex(text, r'\$?Attempts\b')
         # Both call it without a parameter: another time server or another installer is for the tests only.
@@ -943,6 +958,12 @@ class Signing(unittest.TestCase):
         self.assertLess(login.index("$PSBoundParameters.ContainsKey('TimeServer') -and $MsiSha256 -match"), login.index('Invoke-WebRequest $TimeServer'))
         self.assertLess(login.index("'(account)'"), login.index("'(number)'"))
         self.assertNotIn('Write-Host $env:CERTUM_TOTP_SECRET', login)
+
+    def test_failed_login_recovery_can_discard_a_numbered_build(self):
+        check = (ROOT / '.github/workflows/signing-check.yml').read_text(encoding='utf-8')
+        guard = r"if (($env:BETA_RUN -or $env:KEEP -eq 'true') -and ([bool]$env:BETA_RUN -ne ($version -match '-beta\.\d+$'))) {"
+        self.assertIn(guard + '\n            throw ', check)
+        self.assertLess(check.index(guard), check.index('Log in to SimplySign'))
 
     def test_the_certum_login_is_tried_on_a_stand_in(self):
         # The stand-in takes SimplySign's place on a runner of its own: no secrets there, nor in the job of the checks.

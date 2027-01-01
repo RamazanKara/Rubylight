@@ -70,7 +70,7 @@ pub fn snapshot(h: &Shared) -> Result<Value> {
         .unwrap()
         .clients
         .iter()
-        .map(|c| json!({"uuid":c.uuid,"name":c.name,"enabled":c.enabled}))
+        .map(|c| json!({"uuid":c.uuid,"name":c.name,"enabled":c.active()}))
         .collect();
     let runtime: serde_json::Map<_,_> = h.monitors.lock().unwrap().keys().map(|id|(id.clone(),json!({"lifecycle":"ready","ready":true,"retryable":false,"lease_held":true,"warning":"","plaintext_rtsp_warning":""}))).collect();
     Ok(
@@ -322,6 +322,8 @@ pub fn activate(
         dense: false,
         #[cfg(target_os = "macos")]
         relaunch_client: None,
+        #[cfg(target_os = "macos")]
+        device: None,
         skip_hotplug_settle: false,
         #[cfg(windows)]
         swap_chain: crate::win_bridge::swap_chain_options(&device_config),

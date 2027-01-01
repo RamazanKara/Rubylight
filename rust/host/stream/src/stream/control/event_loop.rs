@@ -780,12 +780,8 @@ fn poll_peer(
     // The devices its client brought before the launch are this stream's now. Every peer comes by
     // here, whether its session was up when it connected or came after that.
     if !std::mem::replace(&mut p.usb_joined, true) && h.device_guests.usb_allowed(&s) {
-        let start = s
-            .launch
-            .options
-            .get(rubylight_native_api::usb::START_OPTION);
-        h.usb
-            .join(&s.launch.client.uuid, &p.id, start.map(String::as_str));
+        let start = s.launch.options.usb_start.as_deref();
+        h.usb.join(&s.launch.client.uuid, &p.id, start);
     }
     if p.session.is_none() {
         p.session = Some(s.clone());
@@ -819,6 +815,9 @@ fn poll_peer(
         }
         tell_client_stopping(h, host, peer_id, p, &s);
         return false;
+    }
+    if poll_feedback {
+        super::access::send(host, peer_id, p, &s, false);
     }
     // Tag control UDP traffic for voice priority (DSCP 56 / WMM VO) when the client
     // requested QoS, matching audio so input ACKs and pings stay ahead of video bursts.
@@ -1491,13 +1490,13 @@ mod direct_input_tests {
     #[test]
     fn numbered_input_is_applied_once_and_confirmed() {
         use rubylight_protocol::input_repeat::{
-            INPUT_REPEAT_MESSAGE_TYPE, LAUNCH_PARAMETER, Sender, decode_confirmed,
+            INPUT_REPEAT_MESSAGE_TYPE, Sender, decode_confirmed,
         };
         let fixture = crate::state::test_support::Fixture::new();
         for asked in [true, false] {
             let mut launch = fixture.launch(fixture.client(u32::MAX), Role::Stream);
             if asked {
-                launch.options.insert(LAUNCH_PARAMETER.into(), "1".into());
+                launch.options.extensions.input_repeat = true;
             }
             // The first control encryption, whose nonce names no direction, so the host's own
             // ciphers open what the host sealed.
@@ -1596,7 +1595,7 @@ mod direct_input_tests {
     /// plain one. Its own last packet unplugs it, also when only a repeat brings that.
     #[test]
     fn an_older_packet_of_one_controller_never_unplugs_another() {
-        use rubylight_protocol::input_repeat::{LAUNCH_PARAMETER, Sender};
+        use rubylight_protocol::input_repeat::Sender;
         const PADS: u8 = 0x10;
         let fixture = crate::state::test_support::Fixture::new();
         let state = |id: u8, active: u8, x: i8| {
@@ -1620,7 +1619,7 @@ mod direct_input_tests {
         for numbered in [true, false] {
             let mut launch = fixture.launch(fixture.client(u32::MAX), Role::Stream);
             if numbered {
-                launch.options.insert(LAUNCH_PARAMETER.into(), "1".into());
+                launch.options.extensions.input_repeat = true;
             }
             let session = Session::new(launch, Default::default());
             let mut p = ControlPeer::new(

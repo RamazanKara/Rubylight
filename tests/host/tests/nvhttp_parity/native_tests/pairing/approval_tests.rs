@@ -144,11 +144,16 @@ async fn a_save_that_fails_logs_why_and_moonlight_hears_only_that_it_failed() {
     assert!(
         waiting
             .sender
-            .send(("1234".into(), "TV".into(), None, None))
+            .send(("1234".into(), "TV".into(), None, None, None))
             .is_ok()
     );
     until("the handshake to start", || {
-        f.host.pairings.lock().unwrap().sessions.contains_key(&id)
+        f.gamestream
+            .pairings
+            .lock()
+            .unwrap()
+            .sessions
+            .contains_key(&id)
     })
     .await;
     let refused = finish_pairing(&f, &client, "TV", "1234").await.unwrap_err();
@@ -169,14 +174,19 @@ async fn a_step_a_device_fails_on_purpose_still_counts() {
     let (client, id) = asking(&f, "TV").await;
     let (reply, _) = tokio::join!(approve(&f, &approver, &id, "1234"), async {
         until("the handshake to start", || {
-            f.host.pairings.lock().unwrap().sessions.contains_key(&id)
+            f.gamestream
+                .pairings
+                .lock()
+                .unwrap()
+                .sessions
+                .contains_key(&id)
         })
         .await;
         // The secret before any challenge: out of order.
         let mut request = device_request(&client, "TV", None);
         request.remove("phrase");
         request.insert("clientpairingsecret".into(), "00".repeat(272));
-        let _ = do_pair(f.host.clone(), &request, PEER.parse().unwrap()).await;
+        let _ = do_pair(f.gamestream.clone(), &request, PEER.parse().unwrap()).await;
     });
     reply.assert_error(422, "wrong_pin");
     assert_eq!(f.host.approvals.lock().unwrap().wrong_pins_at(PEER), 1);
@@ -198,11 +208,16 @@ async fn a_pairing_from_the_console_clears_the_address_count() {
     assert!(
         waiting
             .sender
-            .send(("1234".into(), "TV".into(), None, None))
+            .send(("1234".into(), "TV".into(), None, None, None))
             .is_ok()
     );
     until("the handshake to start", || {
-        f.host.pairings.lock().unwrap().sessions.contains_key(&id)
+        f.gamestream
+            .pairings
+            .lock()
+            .unwrap()
+            .sessions
+            .contains_key(&id)
     })
     .await;
     finish_pairing(&f, &client, "TV", "1234").await.unwrap();
@@ -215,9 +230,10 @@ async fn a_pairing_from_the_console_clears_the_address_count() {
     let (request, _) = webrtc
         .clients
         .begin_pairing(&f.host, "1234", "Browser", peer);
-    let finished = webrtc
-        .clients
-        .finish_pairing(&f.host, &request, "1234", "Browser", None, peer);
+    let finished =
+        webrtc
+            .clients
+            .finish_pairing(&f.host, &request, "1234", "Browser", (None, None), peer);
     assert!(finished.is_ok());
     assert_eq!(f.host.approvals.lock().unwrap().wrong_pins_at(PEER), 0);
 }
@@ -249,7 +265,12 @@ async fn host_control_lost_during_the_handshake_refuses_the_new_device() {
     let (client, id) = asking(&f, "TV").await;
     let (reply, finished) = tokio::join!(approve(&f, &approver, &id, "1234"), async {
         until("the handshake to start", || {
-            f.host.pairings.lock().unwrap().sessions.contains_key(&id)
+            f.gamestream
+                .pairings
+                .lock()
+                .unwrap()
+                .sessions
+                .contains_key(&id)
         })
         .await;
         f.host
@@ -281,7 +302,7 @@ async fn a_browser_devices_approver_losing_the_grant_is_no_strike_either() {
     let finishing = {
         let id = id.clone();
         tokio::spawn(async move {
-            let (pin, name, _, approver) = entered.await.unwrap();
+            let (pin, name, _, approver, offer) = entered.await.unwrap();
             host.paired
                 .write()
                 .unwrap()
@@ -297,7 +318,7 @@ async fn a_browser_devices_approver_losing_the_grant_is_no_strike_either() {
                     &id,
                     &pin,
                     &name,
-                    approver.as_deref(),
+                    (approver.as_deref(), offer.and_then(|o| o.seconds)),
                     PEER.parse().unwrap(),
                 )
                 .map(drop)
@@ -374,7 +395,12 @@ async fn moonlights_unpair_neither_counts_nor_drops_an_approval() {
     };
     let (reply, _) = tokio::join!(approve(&f, &approver, &id, "1111"), async {
         until("the handshake to start", || {
-            f.host.pairings.lock().unwrap().sessions.contains_key(&id)
+            f.gamestream
+                .pairings
+                .lock()
+                .unwrap()
+                .sessions
+                .contains_key(&id)
         })
         .await;
         // Without a certificate it proves nothing, however often it comes.
@@ -415,7 +441,12 @@ async fn moonlights_real_wrong_pin_counts_once_when_the_wait_ends() {
     };
     let (reply, _) = tokio::join!(approve(&f, &approver, &id, "1111"), async {
         until("the handshake to start", || {
-            f.host.pairings.lock().unwrap().sessions.contains_key(&id)
+            f.gamestream
+                .pairings
+                .lock()
+                .unwrap()
+                .sessions
+                .contains_key(&id)
         })
         .await;
         send(

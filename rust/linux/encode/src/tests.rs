@@ -370,6 +370,26 @@ fn the_bitrate_changes_while_encoding() {
     }
 }
 #[test]
+fn a_vaapi_encoder_opens_with_the_rate_control_and_lowest_quantizer_of_its_options() {
+    unsafe extern "C" {
+        fn rl_test_vaapi_options(options: *const c_char, rate_control: *mut i32) -> i32;
+    }
+    let open = |options: &str| {
+        let options = CString::new(options).unwrap();
+        let mut rate_control = 0;
+        // SAFETY: the fixture owns its context, opens no device and keeps no pointer.
+        let quantizer = unsafe { rl_test_vaapi_options(options.as_ptr(), &mut rate_control) };
+        (quantizer, rate_control)
+    };
+    let (constant, variable) = (2, 3);
+    assert_eq!(open("rc_mode=CBR:qmin=18"), (18, constant));
+    // FFmpeg's own: no limit
+    assert_eq!(open("rc_mode=CBR"), (-1, constant));
+    assert_eq!(open("rc_mode=VBR"), (-1, variable));
+    assert!(open("rc_mode=CBR:qmin_=18").0 < -1, "an unknown option");
+}
+
+#[test]
 fn a_new_bitrate_keeps_only_a_vaapi_encoder_open_that_takes_one() {
     unsafe extern "C" {
         fn rl_test_vaapi_bitrate(patched: i32, live: i32) -> i32;

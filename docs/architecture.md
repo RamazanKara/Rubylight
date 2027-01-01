@@ -58,7 +58,9 @@ without it streams the Mac's own screen. One thread owns them all. macOS removes
 screen output is awake. The owner holds a sleep assertion for at most ten seconds while
 waiting to start removal and reacquires it on wake. It waits up to 1.5 seconds after release
 for the display to disappear. From 3840 pixels in
-width a virtual display is at double density, because macOS halves it otherwise. macOS can bring a
+width a virtual display is at double density, because macOS halves it otherwise. It has HDR when its
+own stream asks for it: a transfer function of 1 (PQ) in its mode, checked with the window server
+afterwards. macOS can bring a
 display it remembers back at an earlier size. A helper process (`--pick-display-mode`) then picks
 the wanted one, for the reason below.
 
@@ -73,6 +75,27 @@ that changes the arrangement never again sees displays come and go, so a helper 
 (`--hold-main-display`) does it, and macOS undoes it when the helper ends with the stream or the
 host. When it can't, the stream goes on without.
 
+With the exclusive layout the helper also makes the other displays mirror the stream's, with a black
+gamma table. One desktop is left, and nobody in the room sees it. Switching a display off takes a
+private call that macOS does not undo when the process dies. macOS drops the mirroring and the gamma
+table together when a display leaves or the screens sleep, and a display that arrives starts as its
+own screen, or mirrors already. The host looks four times a second and starts a new helper. A display
+that comes back a fourth time without ten quiet seconds in between stays on. When macOS gives a
+display its colour profile it drops only the gamma table: the helper looks 50 times a second and sets
+it again.
+
+Only a stream that somebody watches may keep the others black. A paused one gives them back after the
+restore delay (`display_session/pause.rs`), however long it keeps its own display, unless the user
+chose to keep monitors off while paused. Only a stream's start or return takes them, and only when no
+other stream's display is the main one.
+
+macOS also remembers the mirroring for a set of displays when one arrives meanwhile, and would bring
+it back with that set. So at the stream's end, and before a virtual display is used in another layout,
+a short helper (`--part-from-display`) ends what is left of it for good. It first looks again which
+displays still mirror the stream's. The main display from before the stream is the main one again, and
+mirroring the user set up between real displays stays. Streams that share a display share its layout:
+an exclusive one that joins, or returns to, one with the other displays on leaves them on.
+
 ScreenCaptureKit uses a serial output and keeps the newest complete IOSurface. On Apple
 silicon from macOS 15, HDR sessions on physical displays request canonical HDR with
 10-bit 4:4:4 samples, BT.2020 and PQ. The capture session owns this setting. Virtual
@@ -82,17 +105,32 @@ of one capture may borrow up to three surfaces in total. Further submissions and
 menus use private copies. If native capture fails, the worker stays on BGRA across
 reopens. It checks the current viewer sizes when the display mode is checked.
 Other SDR formats and scaling use BGRA capture and VideoToolbox conversion.
+At native size, HDR 4:2:0 uses Metal to average six samples in linear light around the left
+column. VideoToolbox supplies the luma range conversion and handles the whole picture while
+the shader compiles or if Metal is unavailable.
 HEVC keyframes carry static mastering data. An encoder must return a picture before the
 host publishes its profile. AV1 needs a complete sequence header in the bitstream.
 
-The bounded rate controller processes one picture at a time. High pixel rates, low
-bitrates above 60 Hz and advanced HEVC profiles use two pictures in flight. HEVC at 4K and up
-to 60 fps uses the bounded one in the media engine's faster mode, if macOS has it. The host asks
-VideoToolbox for a one-second HEVC rate limit after a pause. A driver may still
-overshoot when motion resumes. Above 60 fps the two-picture controller therefore gets no
-time for a rest (`session.rs`, `Rhythm`), so it saves up no bits for the first pictures
-that move. Recovery requests a keyframe. The browser throughput
-estimate uses short 1440p encodes while idle and caches the result by chip and macOS build.
+The bounded rate controller processes one picture at a time. High pixel rates, low bitrates above
+60 Hz and advanced HEVC profiles use two pictures in flight. HEVC at 4K and up to 60 fps uses the
+bounded one in the media engine's faster mode, if macOS has it. The host asks VideoToolbox for a
+one-second HEVC rate limit after a pause. A driver may still overshoot when motion resumes. Above
+60 fps the two-picture controller therefore gets no time for a rest (`session.rs`, `Rhythm`), so
+it saves up no bits for the first pictures that move. Up to 60 fps it gets a keyframe's bitrate
+while pictures stay small, and until the pace has caught up (`worker.rs`, `Hold`). It is told to
+expect far more pictures than the stream has, because macOS slows the media engine down after
+three seconds' worth of them (`plan.rs`, `KEEPS_FAST`).
+
+The Mac advertises repair when the probe and launch mode allow bounded 8-bit HEVC. The client
+picks its codec later, so the encoder checks the actual session too. Only a confirmed picture
+before the gap can anchor a repair. The host checks the HEVC slice references against the
+client's history before marking a repair. A first loss, a single reference, an old confirmation
+or an unsupported session still calls for a keyframe. High-rate
+H.264 can omit the decoder buffer limits even with reordering disabled. For its single-reference
+SPS the host signals zero reorder delay and one buffered picture.
+
+The browser throughput estimate uses short 1440p encodes while idle and caches the result by
+chip and macOS build.
 
 One host uses a profile at a time (`host.lock`). Switching to another user of the Mac ends the
 streams, removes their controllers and stops their input; a locked screen does not.
@@ -100,7 +138,8 @@ streams, removes their controllers and stops their input; a locked screen does n
 A virtual stream can cover the other screens with black AppKit panels. The helper owns every
 window. A click dismisses them and EOF on the parent pipe exits even if AppKit stops responding.
 The host counts all physical displays, including captured and mirrored screens, but covers only
-active, independent screens outside the stream. A click dismisses the curtain. A monitor change
+active, independent screens outside the stream. A screen the exclusive layout turned black counts
+as covered. A click dismisses the curtain. A monitor change
 or helper exit resets coverage and triggers a retry. The curtain leaves display preferences alone.
 
 The shared clipboard protocol enforces the paired device permissions and transfer limits.
@@ -346,7 +385,7 @@ Full-resolution chroma gives each pixel its own colour samples. Use [Nightjar](h
 
 ## Session, audio and input
 
-Pairing, app discovery and launch requests enter through the [Moonlight HTTP endpoints](../rust/host/stream/src/nvhttp.rs). An authorized launch lets the [RTSP server](../rust/host/stream/src/rtsp_server.rs) negotiate stream settings; the [stream host](../rust/host/stream/src/stream.rs) then manages display preparation, capture, encoding and media workers. The browser console has a separate [administration API](api.md). Paired clients that want more than Moonlight offers use the [native API](native-api.md) on the same HTTPS port: library, session state, and, with the device's host control permission, session actions and the graphics driver's settings (Radeon or NVIDIA).
+Pairing, app discovery and launch requests enter through the [Moonlight HTTP endpoints](../rust/host/gamestream/src/nvhttp.rs), a frozen crate nothing shared may depend on (`tools/arch_check.py`), which only translate: [one launch](../rust/host/stream/src/launch.rs) serves every kind of device. After an authorized launch the [RTSP server](../rust/host/gamestream/src/rtsp_server.rs) passes the device's stream settings to [the negotiation](../rust/host/stream/src/launch/negotiate.rs); the [stream host](../rust/host/stream/src/stream.rs) then manages display preparation, capture, encoding and media workers. The browser console has a separate [administration API](api.md). Paired clients that want more than Moonlight offers use the [native API](native-api.md) on the same HTTPS port: library, session state, and, with the device's host control permission, session actions and the graphics driver's settings (Radeon or NVIDIA).
 
 The host retries failed standard profiles after 5, 10 and 20 seconds while idle. If no standard codec works, retries continue at up to one minute apart. When only HEVC Main10 works, DESCRIBE carries `a=x-rl-hevc-main10:1` instead of the legacy HEVC offer. Nightjar also requires Main10 in ServerCodecModeSupport and in its decoder offer.
 
@@ -392,7 +431,7 @@ Each of these sits beside the paths above; none replaces one.
 - **Roaming.** A device whose address changes proves the new one with the stream key before the host moves control, video and audio there ([`roaming`](../rust/core/session/src/roaming.rs), [host side](../rust/host/stream/src/stream/roaming.rs)); the new path's pacing and bitrate are learned from scratch.
 - **Background games.** The [host selector](../rust/core/session/src/nucleus/mode.rs) defaults to Workstation. The [game adapter](../rust/host/stream/src/workstation/games/adapter.rs) opens a Windows session for that one game, apart from any Work session, and starts the game only after its picture, sound and controller are proven private to that session. Its stream uses neither the display preparation, console capture, PC audio nor desktop input of other streams. It is installed only if the saved setup turns it on and the host can make a controller that one Windows session alone can read. That takes [Rubylight's gamepad driver](../rust/windows/io/src/input/private_pad.rs). Without it the default refuses the launch. The PC owner can [select the helper](configuration.md#background-streaming) for supported games.
 - **Nucleus Co-op.** Co-op and background streams using the helper run each player's copy of the game as a Nucleus Co-op instance ([`nucleus`](../rust/core/session/src/nucleus.rs), [host](../rust/host/stream/src/nucleus.rs)). The host captures that instance's window alone with WGC, plays only that instance's sound, and routes each device's controllers to its own instance; keyboard, mouse and clipboard stay with the PC user.
-- **Clipboard, files and folders.** Clipboard sync ([`clipboard_sync.rs`](../rust/host/stream/src/stream/clipboard_sync.rs)), file transfer and shared folders ([`files.rs`](../rust/windows/io/src/files.rs), [`shared_folder.rs`](../rust/windows/io/src/shared_folder.rs)) run on the streaming HTTPS port and the control channel, each behind its own per-device permission. The [clipboard HTTP bodies](../rust/host/stream/src/nvhttp/clipboard_route/transfer.rs) share the upload and download speed limit with file transfers and shared folders. File ranges stream in slices of up to 64 KiB. Slow copies use the stream overlay below privacy warnings and menus. Files are read and written as the signed-in Windows user.
+- **Clipboard, files and folders.** Clipboard sync ([`clipboard_sync.rs`](../rust/host/stream/src/stream/clipboard_sync.rs)), file transfer and shared folders ([`files.rs`](../rust/windows/io/src/files.rs), [`shared_folder.rs`](../rust/windows/io/src/shared_folder.rs)) run on the streaming HTTPS port and the control channel, each behind its own per-device permission. The [clipboard HTTP bodies](../rust/host/stream/src/paired_https/clipboard/transfer.rs) share the upload and download speed limit with file transfers and shared folders. File ranges stream in slices of up to 64 KiB. Slow copies use the stream overlay below privacy warnings and menus. Files are read and written as the signed-in Windows user.
 - **Play in a browser.** A TV or PC browser can play over WebRTC on its own ports, and a stream from the console's **Stream** page can invite up to four browser guests ([`webrtc`](../rust/host/webrtc/src), [policy](../rust/core/session/src/webrtc)); see [Play in a TV browser](webrtc.md) and [Browser guests](browser-guests.md).
 - **USB forwarding.** The device serves a USB device over USB/IP inside a TLS tunnel on the stream's HTTPS port; the host relays the tunnel to usbip-win2 on 127.0.0.1 ([`usb_forward`](../rust/host/stream/src/usb_forward.rs)), so no USB/IP port is open to the network. The relay reads each device's own descriptors and ends the attachment of a network adapter the owner did not allow; a locked PC holds new requests. A client that launches with devices attaches them before `/launch` ([`ahead`](../rust/host/stream/src/usb_forward/ahead.rs)); its stream takes them over, and without one they go back after 30 seconds. [`usb_setup`](../rust/host/stream/src/usb_setup.rs) is the one press that installs the driver and turns USB devices on, from the console or a paired device, and [`state/usb.rs`](../rust/core/session/src/state/usb.rs) decides which device may use them.
 

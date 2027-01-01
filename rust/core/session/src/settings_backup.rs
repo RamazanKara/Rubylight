@@ -154,6 +154,7 @@ fn device_identity_key(key: &str) -> bool {
             | "cert"
             | "uuid"
             | BINDING_KEY
+            | crate::state::access::WINDOW
             | "perm"
             | "enabled"
             | "webrtc"

@@ -109,34 +109,27 @@ class Nightjar(unittest.TestCase):
         self.assertNotIn("doesn't have", self.summary)
         self.assertIn(f'publishes v9.8.1-beta.1 from {main}', self.summary)
 
-    def test_without_the_hosts_commit_it_takes_the_newest_below_it_that_nightjar_has(self):
+    def test_without_the_exact_tree_even_a_newer_checked_change_is_not_substituted(self):
         first = self.commit('First', {'app/src/App.java': 'x'})
         self.call('9.8.1-beta.1')
         self.app.append(release('v9.8.1-beta.1'))
-        # The mirror didn't bring this one over: Nightjar's checks failed there, or still go.
-        def only_here(text):
-            (self.work / 'app/src/App.java').write_text(text, encoding='utf-8', newline='\n')
-            self.git('commit', '-qam', f'Only here: {text}')
-            return self.git('rev-parse', 'HEAD')
-        red = only_here('red')
-        # Nothing new below it.
-        self.assertIn("the app didn't change since v9.8.1-beta.1", self.call('9.8.1-beta.2', main=red))
-        self.assertIn(f"nightjar doesn't have {red} yet", self.summary)
-        # Something new, which players get today.
-        self.git('reset', '-q', '--hard', first)
-        second = self.commit('Second', {'app/src/App.java': 'y'})
-        red = only_here('red')
-        self.assertIn('### New since 9.8.1-beta.1\n\n- Second\n', self.call('9.8.1-beta.2', main=red))
-        self.assertEqual(self.git('rev-parse', 'v9.8.1-beta.2^', folder=self.origin), second)
-        self.assertIn(f"doesn't have {red} yet, or Nightjar's checks failed there. The newest one it has is {second}, there {second}", self.summary)
-        self.assertIn(f'publishes v9.8.1-beta.2 from {second}', self.summary)
-        # Never one from before the last beta, although it has other files than that.
-        self.app.append(release('v9.8.1-beta.2'))
-        self.assertIn("the app didn't change since v9.8.1-beta.2", self.call('9.8.1-beta.3', main=first))
-        self.assertEqual((self.sent, self.tags()), ([], ['v9.8.0', 'v9.8.1-beta.1', 'v9.8.1-beta.2']))
-        # A mirror that stands still is no quiet day.
-        self.git('checkout', '-q', '--orphan', 'other')
-        self.assertIn('does nightjar-mirror.yml still run?', self.call('9.8.1-beta.3', main=only_here('other'), code=1))
+        self.commit('Second', {'app/src/App.java': 'y'})
+        (self.work / 'app/src/App.java').write_text('unmirrored', encoding='utf-8')
+        self.git('commit', '-qam', 'Still waiting for the checks')
+        self.assertIn('exact client tree', self.call('9.8.1-beta.2', code=1))
+        self.assertEqual((self.sent, self.tags()), ([], ['v9.8.0', 'v9.8.1-beta.1']))
+        self.assertIn("the app didn't change since v9.8.1-beta.1", self.call('9.8.1-beta.2', main=first))
+
+    def test_prepared_beta_pins_one_run_and_adds_only_notes(self):
+        version = '9.8.1-beta.2'
+        main = self.commit('Second', {'app/src/App.java': 'y', 'app/build.gradle': GRADLE.format(version)})
+        pinned = dict(run=42, commit=main, files={})
+        with patch.object(nightjar_beta.beta_packages, 'wait', return_value=pinned) as wait:
+            self.call(version, '--reuse')
+            wait.assert_called_once_with(main)
+        self.assertEqual(self.git('diff', '--name-only', main, f'v{version}', folder=self.origin), 'RELEASE_NOTES.md')
+        self.assertEqual(self.git('log', '-1', '--format=%s', f'v{version}', folder=self.origin),
+                         nightjar_beta.beta_packages.subject(version, pinned))
 
     def test_there_is_none_from_a_commit_whose_release_yml_knows_no_betas(self):
         # nightjar's newest commit until the mirror brings the daily beta's own files over.

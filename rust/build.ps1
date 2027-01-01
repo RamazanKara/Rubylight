@@ -26,6 +26,8 @@ param(
     # Also build installed_driver_probe.exe, which rust/release/driver_update.py runs
     # beside the package. It is never part of the package.
     [switch]$DriverProbe,
+    # CI runs the archived workspace tests on separate Windows workers.
+    [string]$TestArchive,
     [switch]$SkipTests,
     [switch]$Package,
     # CI runs the stages in parallel jobs: Test (tests), Lint (clippy) and
@@ -297,16 +299,32 @@ try {
         $testsFailed = $false
         $useNextest = ($env:RUBYLIGHT_NO_NEXTEST -ne '1') -and (Get-Command cargo-nextest -ErrorAction SilentlyContinue)
         $nextestConfig = Join-Path $repo '.config\nextest.toml'
+        if ($TestArchive -and !$useNextest) { throw 'Test archives require cargo-nextest' }
         if ($useNextest) {
             $nextestCommon = @()
             if (Test-Path -LiteralPath $nextestConfig) {
                 $nextestCommon = @('--config-file', $nextestConfig, '--profile', 'ci')
             }
-            $nextestArgs = @('nextest', 'run') + $nextestCommon + @('--workspace', '--locked')
-            & cargo $toolchain @nextestArgs
-            # 100: everything was built and a test failed. The short suites below still report then.
-            $testsFailed = $LASTEXITCODE -eq 100
-            if (!$testsFailed) { Assert-NativeExit 'Rust tests' }
+            if ($TestArchive) {
+                New-Item -ItemType Directory -Path $TestArchive -Force | Out-Null
+                $archive = Join-Path $TestArchive 'tests.tar.zst'
+                & cargo $toolchain nextest archive @nextestCommon --workspace --locked --archive-file $archive --zstd-level 1
+                Assert-NativeExit 'Archive Rust tests'
+                & cargo $toolchain nextest list @nextestCommon --archive-file $archive --message-format json > "$TestArchive\..\list.json"
+                Assert-NativeExit 'List archived tests'
+                # Use the same nextest and runtime DLLs on both shards, even on a cold SDK cache.
+                Copy-Item (Get-Command cargo-nextest).Source -Destination $TestArchive
+                foreach ($dll in 'libopus-0.dll', 'libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll') {
+                    Copy-Item "$MsysRoot\ucrt64\bin\$dll" -Destination $TestArchive
+                }
+                Copy-Item "$PyrowaveRoot\bin\libpyrowave-shared-1.dll" -Destination $TestArchive
+            } else {
+                $nextestArgs = @('nextest', 'run') + $nextestCommon + @('--workspace', '--locked')
+                & cargo $toolchain @nextestArgs
+                # 100: everything was built and a test failed. The short suites below still report then.
+                $testsFailed = $LASTEXITCODE -eq 100
+                if (!$testsFailed) { Assert-NativeExit 'Rust tests' }
+            }
             & cargo $toolchain test --workspace --doc --locked
             Assert-NativeExit 'Rust doctests'
             $serviceNextestArgs = @('nextest', 'run') + $nextestCommon + @('--manifest-path', $serviceManifest, '--locked')
@@ -347,7 +365,7 @@ try {
         '--bin', 'butterpollo-video-packet-performance',
         '--bin', 'rubylight-mcp',
         '--locked')
-    if ($DriverProbe) { $buildArgs += '--bin', 'installed_driver_probe' }
+    if ($DriverProbe -and $DebugBuild) { $buildArgs += '--bin', 'installed_driver_probe' }
     $profile = 'debug'
     if (!$DebugBuild) { $buildArgs += '--release'; $profile = 'release' }
     if ($ValidationBuild) {
@@ -364,6 +382,13 @@ try {
     & cargo $toolchain @buildArgs
     Assert-NativeExit 'Rust host build'
     $output = Join-Path $TargetDirectory $profile
+    if ($DriverProbe -and !$DebugBuild) {
+        # The driver update test consumes this separate artifact. Leave every
+        # executable copied into the distribution on the release profile.
+        & cargo $toolchain build --locked --profile fixture -p butterpollo-probes --bin installed_driver_probe
+        Assert-NativeExit 'Installed driver probe'
+        Copy-Item -LiteralPath "$TargetDirectory\fixture\installed_driver_probe.exe" -Destination $output
+    }
     # The service's own script makes the same file from the same inputs, in a
     # clean environment and its own target folder, debug packages included.
     & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'rust\service\build.ps1') -TargetDirectory (Join-Path $TargetDirectory 'service')

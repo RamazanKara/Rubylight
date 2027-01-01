@@ -915,6 +915,7 @@ impl Host {
             identity,
             console,
             paired: RwLock::new(paired),
+            access_cleanup: Mutex::new(()),
             keyframe_loss_epochs: Default::default(),
             audio_memory: Default::default(),
             credentials: RwLock::new(credentials),
@@ -929,8 +930,7 @@ impl Host {
             sessions: Mutex::new(sessions),
             controller_sessions: Default::default(),
             hardware_metrics: Mutex::new(None),
-            pairings: Mutex::new(Pairings::default()),
-            pake_sessions: Mutex::new(crate::nvhttp::pake::PakeStore::default()),
+            pake_sessions: Mutex::new(crate::pairing::pake::PakeStore::default()),
             pins: Mutex::new(BTreeMap::new()),
             approvals: Default::default(),
             webrtc_clients_epoch: Arc::new(tokio::sync::watch::channel(0).0),
@@ -952,6 +952,7 @@ impl Host {
             nvidia_enhancements: std::sync::atomic::AtomicU8::new(0),
             vdisplay_hardware_cursor: std::sync::atomic::AtomicBool::new(false),
             vdisplay_second_size: std::sync::atomic::AtomicBool::new(false),
+            offers_gf16: std::sync::atomic::AtomicBool::new(false),
             nvidia_enhancement_errors: Mutex::new(Vec::new()),
             packed_publish: Mutex::new(()),
             packed_probe_pending: std::sync::atomic::AtomicU8::new(0),
@@ -1020,7 +1021,6 @@ impl Host {
             ),
             assets,
             metadata: Mutex::new(None),
-            serverinfo_cache: Mutex::new(Default::default()),
             client_agents: Mutex::new(BTreeMap::new()),
             last_failures: Mutex::new(BTreeMap::new()),
             probed_encoder: Mutex::new(""),
@@ -1631,16 +1631,16 @@ mod drop_outside_lock_tests {
             "stop_app must take audio out of app_audio before dropping"
         );
 
-        let launch = include_str!("../nvhttp/launch.rs").replace("\r\n", "\n");
+        let launch = include_str!("../launch.rs").replace("\r\n", "\n");
         assert!(
             !launch.contains("let _ = h.app_display.lock().unwrap().remove("),
-            "nvhttp/launch.rs must bind and drop removed app_display outside the lock"
+            "launch.rs must bind and drop removed app_display outside the lock"
         );
 
-        let launch_steps = include_str!("../nvhttp/launch_steps.rs").replace("\r\n", "\n");
+        let launch_steps = include_str!("../launch/steps.rs").replace("\r\n", "\n");
         assert!(
             !launch_steps.contains("*h.app_audio.lock().unwrap() = Some("),
-            "nvhttp/launch_steps.rs must replace app_audio and drop previous outside the lock"
+            "launch/steps.rs must replace app_audio and drop previous outside the lock"
         );
         let retain = &launch_steps[launch_steps.find("fn retain_display(").unwrap()..];
         let retain = &retain[..retain.find("\n}\n").unwrap()];
@@ -1648,7 +1648,7 @@ mod drop_outside_lock_tests {
             retain.contains("let previous = h\n        .app_display")
                 && retain.contains("drop(previous);")
                 && launch_steps.matches(".insert(launch.client.uuid").count() == 1,
-            "nvhttp/launch_steps.rs must bind app_display.insert return value and drop outside the lock"
+            "launch/steps.rs must bind app_display.insert return value and drop outside the lock"
         );
 
         let setup = include_str!("../stream/video/setup.rs").replace("\r\n", "\n");
@@ -1665,7 +1665,7 @@ mod drop_outside_lock_tests {
         );
 
         // #217: displays must drop strictly before audio in stop_app, reap_paused_display,
-        // runtime::release_displays, and nvhttp/launch_steps.rs (AppStop::Replaced).
+        // runtime::release_displays, and launch/steps.rs (AppStop::Replaced).
         assert!(
             stop_app.contains("drop_displays_then_audio("),
             "stop_app must drop displays before audio via drop_displays_then_audio"
@@ -1681,7 +1681,7 @@ mod drop_outside_lock_tests {
         assert!(
             !launch_steps.contains("drop((audio, displays))")
                 && launch_steps.contains("drop_displays_then_audio("),
-            "nvhttp/launch_steps.rs must drop displays before audio via drop_displays_then_audio"
+            "launch/steps.rs must drop displays before audio via drop_displays_then_audio"
         );
         let reap = &lifecycle[lifecycle.find("pub fn reap_paused_display(").unwrap()
             ..lifecycle.find("fn reap_idle_audio(").unwrap()];

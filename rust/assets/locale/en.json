@@ -1512,7 +1512,10 @@
     "curtain_warning": "Privacy curtain incomplete. The PC screen may be visible.",
     "curtain_unknown": "Coverage unconfirmed",
     "curtain_dismiss": "Dismiss curtain",
-    "curtain_end": "End the stream to dismiss the curtain."
+    "curtain_end": "End the stream to dismiss the curtain.",
+    "assistant_control": "Controlling screen",
+    "assistant_measurements": "Reading measurements",
+    "assistant_end": "End"
   },
   "support": {
     "bundle_desc": "The support bundle includes host logs and diagnostics for troubleshooting, with addresses, user and device names and game titles replaced by marks.",

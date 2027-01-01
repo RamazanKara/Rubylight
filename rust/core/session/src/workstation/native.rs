@@ -1433,6 +1433,7 @@ mod tests {
             desktop_presentation: true,
             window_end: true,
             match_screen: true,
+            browser_code_expiry: true,
         };
         let projected = status_with_capabilities(&controller, &active(), &[], caps);
         assert_eq!(projected.capabilities, caps);

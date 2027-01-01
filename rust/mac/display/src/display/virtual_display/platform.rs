@@ -5,7 +5,7 @@
 
 use super::{
     Timing, UNAVAILABLE,
-    owner::{Platform, VENDOR},
+    owner::{Look, Platform, VENDOR},
     pick,
 };
 use crate::{awake, cg};
@@ -26,11 +26,11 @@ pub(super) const MAX_PIXELS: u32 = 8192;
 /// Pixels per point. macOS starts a display this wide at half its size, so it gets the same pixels
 /// at double density, as on a 4K screen. Choosing the full size afterwards is no way out: such a
 /// display stays connected when it is released, and the next one never comes on. A smaller one is
-/// `dense` when the device or the console asks for it and half its size, upright or not, still
-/// holds a desktop of 640 by 360 points.
+/// `dense` when the device or the console asks for it and macOS takes it there, upright or not. It
+/// lists that mode for every size, but refused to change to it at 1560x1080 and 1920x1040.
 pub(in crate::display) fn density((width, height, _): Timing, dense: bool) -> u32 {
     let halves = width.is_multiple_of(2) && height.is_multiple_of(2);
-    let room = width.max(height) >= 1280 && width.min(height) >= 720;
+    let room = width.max(height) >= 1600 && width.min(height) >= 1050;
     if (dense && room || width >= 3840) && halves {
         2
     } else {
@@ -97,6 +97,21 @@ pub(super) fn available() -> bool {
     Classes::get().is_some()
 }
 
+/// PQ. macOS takes no other value of a mode's transfer function for HDR.
+const PQ: u32 = 1;
+
+/// Whether a virtual display can have HDR here, and its HDR be captured.
+pub(super) fn offers_hdr() -> bool {
+    let has = |class: &AnyClass, selector| class.instance_method(selector).is_some();
+    crate::hdr_capture_available()
+        && Classes::get().is_some_and(|classes| {
+            has(
+                classes.mode,
+                sel!(initWithWidth:height:refreshRate:transferFunction:),
+            ) && has(classes.settings, sel!(setIsReference:))
+        })
+}
+
 pub(in crate::display) struct Mac;
 
 impl Platform for Mac {
@@ -158,18 +173,34 @@ impl Platform for Mac {
         })
     }
 
-    fn apply(&self, display: &Self::Display, mode: Timing, dense: bool) -> Result<()> {
-        let density = density(mode, dense);
+    fn offers_hdr(&self) -> bool {
+        offers_hdr()
+    }
+
+    fn has_hdr(&self, id: u32) -> Option<bool> {
+        cg::hdr_enabled(id)
+    }
+
+    fn beyond_white(&self, id: u32) -> Option<bool> {
+        crate::display::headroom::shows_hdr(id)
+    }
+
+    fn apply(&self, display: &Self::Display, mode: Timing, look: Look) -> Result<()> {
+        let density = density(mode, look.dense);
         let (width, height, mhz) = mode;
         let classes = Classes::get().context(UNAVAILABLE)?;
         autoreleasepool(|_| {
-            // SAFETY: Classes::get checked these selectors and display is the retained object
-            // from create(). The mode and array remain alive through applySettings:.
+            // SAFETY: Classes::get checked these selectors, offers_hdr the two for HDR, and display
+            // is the retained object from create(). The mode and array remain alive through applySettings:.
             unsafe {
                 let mode: Allocated<AnyObject> = msg_send![classes.mode, alloc];
-                let mode: Option<Retained<AnyObject>> = msg_send![
-                    mode, initWithWidth: width / density, height: height / density, refreshRate: f64::from(mhz) / 1000.0
-                ];
+                let (width, height) = (width / density, height / density);
+                let hertz = f64::from(mhz) / 1000.0;
+                let mode: Option<Retained<AnyObject>> = if look.hdr {
+                    msg_send![mode, initWithWidth: width, height: height, refreshRate: hertz, transferFunction: PQ]
+                } else {
+                    msg_send![mode, initWithWidth: width, height: height, refreshRate: hertz]
+                };
                 let modes = NSArray::from_retained_slice(&[
                     mode.context("macOS refused the virtual display mode")?
                 ]);
@@ -178,6 +209,10 @@ impl Platform for Mac {
                     settings.context("macOS could not allocate virtual display settings")?;
                 let _: () = msg_send![&*settings, setModes: &*modes];
                 let _: () = msg_send![&*settings, setHiDPI: density - 1];
+                if look.hdr {
+                    // Programs may go to ten times white, 1000 nits in the capture, instead of five.
+                    let _: () = msg_send![&*settings, setIsReference: true];
+                }
                 let applied: Bool = msg_send![&**display, applySettings: &*settings];
                 ensure!(
                     applied.as_bool(),

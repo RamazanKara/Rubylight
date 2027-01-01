@@ -56,11 +56,9 @@ fn dolby_vision_is_wanted_for_hevc_streams_that_picked_it() {
 /// HDR10+; without either, nothing is wanted, so no statistics pass runs.
 #[test]
 fn a_stream_without_hdr10_plus_measures_only_for_dolby_vision() {
-    let options = [("rlHdrDynamic".to_owned(), "0".to_owned())]
-        .into_iter()
-        .collect();
+    let choice = butterpollo_media_policy::extensions::LaunchSwitch::Off;
     let mut stream = butterpollo_config::config::Config::default();
-    butterpollo_media_policy::extensions::apply_hdr_dynamic(&mut stream, &options).unwrap();
+    butterpollo_media_policy::extensions::apply_hdr_dynamic(&mut stream, choice).unwrap();
     let config = |hdr_format| butterpollo_media_policy::rtsp::Negotiated {
         codec: 1,
         hdr: true,

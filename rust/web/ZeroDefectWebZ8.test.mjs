@@ -497,10 +497,11 @@ test('Console pages and components guard stale polls, HTTP clipboard fallback, h
   assert.match(workstations, /document\.addEventListener\('visibilitychange', onVisibility\)/);
   assert.match(workstations, /let agentActionSeq = 0;[\s\S]*?if \(unmounted \|\| seq !== agentActionSeq\) return;/);
 
-  const mcpCard = readSrc('components/settings/McpSetupCard.svelte');
-  assert.match(mcpCard, /let reqSeq = 0;/);
-  assert.match(mcpCard, /disabled=\{takeoverBusy \|\| !canTakeOver\}/);
-  assert.match(mcpCard, /onDestroy\(\(\) => \{\s*alive = false;\s*\}\)/);
+  const mcpCard = readSrc('components/settings/AssistantCard.svelte');
+  assert.match(mcpCard, /const run = \+\+latest;[\s\S]*?await api\.assistant\.status\(\);\s*if \(!alive \|\| document\.hidden \|\| run !== latest\) return;/);
+  assert.match(mcpCard, /if \(alive && !document\.hidden && run === latest\) loadError/);
+  assert.match(mcpCard, /\{:else if agent\?\.active\}[\s\S]*?disabled=\{!!busy\} onclick=\{\(\) => void supervise\('takeover_agent'\)\}/);
+  assert.match(mcpCard, /return \(\) => \{\s*alive = false;\s*stop\?\.\(\);\s*document\.removeEventListener\('visibilitychange', visibility\)/);
 
   const importPage = readSrc('pages/LibraryImport.svelte');
   assert.match(importPage, /const selectedSet = \$derived\(new Set\(selected\)\)/);

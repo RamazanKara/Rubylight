@@ -208,7 +208,7 @@ fn eligible_relay_ids(h: &Host) -> HashSet<String> {
         .unwrap_or_else(PoisonError::into_inner)
         .clients
         .iter()
-        .filter(|client| client.enabled && client.allows_host_control())
+        .filter(|client| client.active() && client.allows_host_control())
         .map(|client| device_id(&client.cert))
         .collect()
 }

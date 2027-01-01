@@ -483,21 +483,14 @@ mod tests {
         assert!(default_guard.require_session_approval);
         assert!(default_guard.prefer_spectator_virtual_display);
 
-        let custom = saved(json!({
-            "mcp_computer_use_enabled": true,
-            "mcp_require_session_approval": false,
-            "mcp_panic_hotkey": "Ctrl+Shift+F12",
-            "mcp_human_takeover_cooldown_ms": 12000,
-            "mcp_max_actions_per_sec": 25,
-            "mcp_spectator_virtual_display": false,
-        }))
+        let custom = Config::parse("mcp_allow_requests = true\nmcp_local_shortcut = Ctrl+Shift+F12\nmcp_local_cooldown = 12000\nmcp_local_rate = 25\nmcp_local_target = desktop")
         .unwrap()
         .mcp_guard_config();
         assert!(custom.enabled);
-        assert!(!custom.require_session_approval);
+        assert!(custom.require_session_approval);
         assert_eq!(custom.panic_hotkey, "Ctrl+Shift+F12");
         assert_eq!(custom.human_takeover_cooldown_ms, 12000);
-        assert_eq!(custom.max_actions_per_sec, 25);
+        assert_eq!(custom.max_actions_per_sec, 10);
         assert!(!custom.prefer_spectator_virtual_display);
     }
 }

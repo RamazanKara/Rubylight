@@ -2,6 +2,9 @@
 //! properties set before Init, and the checks of what Init applied.
 use super::*;
 
+#[path = "../../../../../client/protocol/windows/amf_runtime.rs"]
+mod amf_runtime;
+
 /// A missing codec is conclusive at component creation or initialization.
 /// Device, runtime and property failures can be transient.
 pub(super) fn check_encoder(result: AMF_RESULT) -> Result<()> {
@@ -312,6 +315,9 @@ impl Encoder {
         unsafe {
             let library = crate::telemetry::system_library("amfrt64.dll")
                 .context("AMD AMF runtime unavailable")?;
+            let (library, queried) =
+                amf_runtime::inspect(library.into(), |line| tracing::info!("{line}"));
+            let library = libloading::Library::from(library);
             let init: libloading::Symbol<
                 unsafe extern "C" fn(u64, *mut *mut AMFFactory) -> AMF_RESULT,
             > = library.get(b"AMFInit\0")?;
@@ -326,12 +332,6 @@ impl Encoder {
                 // versions, and retry with the runtime's own when it is an
                 // older release of the same major version, as on a Radeon
                 // driver branch that predates this SDK.
-                let mut runtime = 0u64;
-                let queried = library
-                    .get::<unsafe extern "C" fn(*mut u64) -> AMF_RESULT>(b"AMFQueryVersion\0")
-                    .ok()
-                    .filter(|query| query(&mut runtime) == AMF_RESULT_AMF_OK)
-                    .map(|_| runtime);
                 let described = queried
                     .map(butterpollo_media_policy::codec_support::amf_version_text)
                     .unwrap_or_else(|| "unknown".into());

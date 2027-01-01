@@ -328,7 +328,7 @@ fn install_devices(h: &Shared, service: &HostService) {
     for client in paired
         .clients
         .iter()
-        .filter(|client| client.enabled && (all || crate::invites::invited_live(client)))
+        .filter(|client| client.active() && (all || crate::invites::invited_live(client)))
     {
         let Some(secret) = client.extra.get(SECRET_FIELD).and_then(parse_secret) else {
             continue;
@@ -374,7 +374,7 @@ pub fn refresh(h: &Shared) {
 
 /// Whether a paired device's internet play is on: everyone's while the setting is on, else that
 /// of a device paired from an invite until its time ends.
-pub(crate) fn enabled_for(config: &Config, client: &butterpollo_session::state::Client) -> bool {
+pub fn enabled_for(config: &Config, client: &butterpollo_session::state::Client) -> bool {
     enabled(config) || crate::invites::invited_live(client)
 }
 

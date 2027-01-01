@@ -89,6 +89,21 @@ impl Description {
     }
 }
 
+/// Whether the window server drives the display in HDR. None where this macOS doesn't say.
+pub(crate) fn hdr_enabled(display: CGDirectDisplayID) -> Option<bool> {
+    static ENABLED: OnceLock<Option<unsafe extern "C" fn(CGDirectDisplayID) -> u8>> =
+        OnceLock::new();
+    let enabled = (*ENABLED.get_or_init(|| {
+        let found = find(c"SLSDisplayIsHDRModeEnabled")?;
+        // SAFETY: the function takes a display id and returns a byte.
+        Some(unsafe {
+            transmute::<*mut libc::c_void, unsafe extern "C" fn(CGDirectDisplayID) -> u8>(found)
+        })
+    }))?;
+    // SAFETY: a read-only query; an unknown id answers no.
+    Some(unsafe { enabled(display) } != 0)
+}
+
 pub(crate) fn current_mode(display: CGDirectDisplayID, builtin: bool) -> Option<RawMode> {
     from_window_server(display)
         .map(|mode| RawMode {

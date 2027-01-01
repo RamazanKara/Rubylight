@@ -1063,7 +1063,7 @@
 
     {#if linuxHost && !status.provisioning && !status.provisionable && !activeSession}
       {#if !activeAgent}<p class="muted">No pending request or active agent.</p>{/if}
-      <Button href="/settings/advanced?setting=mcp_computer_use_enabled" icon="settings">MCP settings</Button>
+      <Button href="/settings/assistant" icon="settings">AI assistant</Button>
     {:else}
     {#if status.access.emergency && !stale}
       <Banner tone="warn" title={status.access.emergency === 'disconnecting' ? 'Disconnecting everyone from Work' : 'Work disconnected at this PC'}>

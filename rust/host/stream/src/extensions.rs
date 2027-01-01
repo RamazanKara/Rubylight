@@ -19,6 +19,7 @@ pub fn offered(h: &Shared, config: &Config) -> Offered {
             bandwidth_probe: bandwidth_probe(h, config),
             pake_pairing: config.boolean("enable_pairing", true),
             stream_dvr: true,
+            access_notice: true,
             guests_changed: true,
             quick_suspend: quick_suspend(config),
             text_input: text_input(h, config),
@@ -92,18 +93,19 @@ fn any_stream_offered(h: &Shared, config: &Config, dolby: u8, launch: &Launch) -
     let backend = *h.probed_encoder.lock().unwrap();
     let offered = Offered {
         max_video_packet: max_video_packet(launch.peer),
-        rate_change: rate_change(&launch.options),
+        rate_change: rate_change(launch.options.rate_change),
         clipboard_sync: clipboard_sync(config, launch),
         launch_curtain_stream: launch_curtain_stream(config, launch),
         packed_hdr10_plus: butterpollo_media_policy::extensions::packed_hdr10_plus(
             config,
-            &launch.options,
+            launch.options.hdr_dynamic,
             h.packed_modes.load(std::sync::atomic::Ordering::Acquire),
             butterpollo_media_policy::encoder_policy::writes_dolby_vision(backend),
         ),
         party_audio_stream: party_audio_stream(launch),
         motion_cover_stream: motion_cover_stream(launch),
         input_repeat_stream: input_repeat_stream(launch),
+        access_notice_stream: access_notice_stream(launch),
         guests_changed_stream: guests_changed_stream(launch),
         running_game_stream: running_game_stream(config, launch),
         screen_change_stream: crate::display_session::launch_offers_screens(h, launch, config),
@@ -151,35 +153,35 @@ fn only_the_games_own(offered: Offered) -> Offered {
 /// Couch Party Audio control channel (`0x554C`): offered in DESCRIBE only when the client opts in
 /// with `rlPartyAudio=1` on a Stream launch so stock Moonlight clients never see `0x554C`.
 pub fn party_audio_stream(launch: &Launch) -> bool {
-    use rubylight_protocol::party_audio::{LAUNCH_PARAMETER, requested};
-    requested(launch.options.get(LAUNCH_PARAMETER).map(String::as_str))
+    launch.options.extensions.party_audio
         && launch.role == butterpollo_session::session::Role::Stream
 }
 
 /// Motion cover (`0x5559`): for a launch that asked with `rlMotionCover=1`, so that no other client
 /// sees the id.
 pub fn motion_cover_stream(launch: &Launch) -> bool {
-    use rubylight_protocol::motion_cover::{LAUNCH_PARAMETER, requested};
-    requested(launch.options.get(LAUNCH_PARAMETER).map(String::as_str))
+    launch.options.extensions.motion_cover
         && launch.role == butterpollo_session::session::Role::Stream
+}
+
+/// This device's own deadline also applies to a background stream.
+pub fn access_notice_stream(launch: &Launch) -> bool {
+    launch.role == butterpollo_session::session::Role::Stream
+        && launch.options.extensions.access_notice
 }
 
 /// Only a full, interactive stream that negotiated the notification can receive it.
 pub fn guests_changed_stream(launch: &Launch) -> bool {
     !launch.isolated
         && launch.role == butterpollo_session::session::Role::Stream
-        && launch
-            .options
-            .get(rubylight_protocol::guests_changed::LAUNCH_PARAMETER)
-            .is_some_and(|v| v == "1")
+        && launch.options.extensions.guests_changed
 }
 
 /// The running Steam game (`0x555D`): for a launch that asked with `rlRunningGame=1`, on the
 /// stream of the device that plays at the PC. A guest, a co-op player, a background stream and a
 /// game in a session of its own hear nothing of what runs on the PC beside them.
 pub fn running_game_stream(config: &Config, launch: &Launch) -> bool {
-    use rubylight_protocol::running_game::{LAUNCH_PARAMETER, requested};
-    requested(launch.options.get(LAUNCH_PARAMETER).map(String::as_str))
+    launch.options.extensions.running_game
         && launch.role == butterpollo_session::session::Role::Stream
         && launch.guest().is_none()
         && launch.background != Some(true)
@@ -188,8 +190,7 @@ pub fn running_game_stream(config: &Config, launch: &Launch) -> bool {
 
 /// Numbered input (`0x5554`): for a launch that asked with `rlInputRepeat=1`.
 pub fn input_repeat_stream(launch: &Launch) -> bool {
-    use rubylight_protocol::input_repeat::{LAUNCH_PARAMETER, requested};
-    requested(launch.options.get(LAUNCH_PARAMETER).map(String::as_str))
+    launch.options.extensions.input_repeat
 }
 
 /// Video: the largest video packet this stream's path carries (`MaxVideoPacket`'s
@@ -233,8 +234,7 @@ fn max_video_packet(peer: std::net::IpAddr) -> u16 {
 /// clipboard, on a stream that is not playing in the background, as the
 /// `/actions/clipboard` routes require. Never in serverinfo.
 fn clipboard_sync(config: &Config, launch: &Launch) -> bool {
-    use rubylight_protocol::clipboard_sync::{LAUNCH_PARAMETER, requested};
-    requested(launch.options.get(LAUNCH_PARAMETER).map(String::as_str))
+    launch.options.extensions.clipboard_sync
         && crate::stream::clipboard_sync::allowed(config, launch).any()
 }
 
@@ -242,9 +242,8 @@ fn clipboard_sync(config: &Config, launch: &Launch) -> bool {
 /// `launch_curtain` is on, on the stream of the device that starts the game (a guest's or a
 /// co-op player's joins a game already up, and a background stream shows no PC screen).
 pub fn launch_curtain_stream(config: &Config, launch: &Launch) -> bool {
-    use rubylight_protocol::launch_curtain::{LAUNCH_PARAMETER, requested};
     config.launch_curtain()
-        && requested(launch.options.get(LAUNCH_PARAMETER).map(String::as_str))
+        && launch.options.extensions.launch_curtain
         && launch.role == butterpollo_session::session::Role::Stream
         && launch.guest().is_none()
         && launch.nucleus.is_none()
@@ -302,7 +301,7 @@ fn offer(h: &Shared, config: &Config, dolby: u8) -> Offered {
         away_wake_relay: crate::wake_relay::offered(config),
         party_audio: true,
         party_audio_stream: false,
-        fec_gf16: true,
+        fec_gf16: h.offers_gf16.load(std::sync::atomic::Ordering::Acquire),
         // The capture paths guarantee 48 kHz. Keep 24-bit samples and the
         // existing format attribute, which also advertises packet redundancy.
         hires_pcm: Some(rubylight_protocol::audio_ext::PcmFormat {
@@ -314,7 +313,9 @@ fn offer(h: &Shared, config: &Config, dolby: u8) -> Offered {
         ltr_ack: true,
         input_repeat: true,
         input_repeat_stream: false,
+        access_notice: true,
         guests_changed: true,
+        access_notice_stream: false,
         guests_changed_stream: false,
         running_game_stream: false,
         hdr_calibration: true,
@@ -346,11 +347,16 @@ fn session_ciphers(config: &Config) -> u8 {
 const ENCODER_WRITES_HLG: bool = true;
 
 /// The PC's probe, narrowed by the device and, during a launch, the game.
-pub(crate) fn offered_codecs(h: &Shared, config: &Config) -> u32 {
+pub fn offered_codecs(h: &Shared, config: &Config) -> u32 {
     butterpollo_media_policy::codec_support::allowed(
         h.codecs.load(std::sync::atomic::Ordering::Acquire),
         config,
     )
+}
+
+/// Any of `codecs` is a 10-bit one.
+pub fn supports_hdr(codecs: u32) -> bool {
+    codecs & (0x200 | 0x20000 | 0x2000000 | 0x4000000) != 0
 }
 
 /// HDR (A): the `rubylight_protocol::hdr` formats this host can encode now:
@@ -494,10 +500,7 @@ fn virtual_display_active(
         let mode =
             crate::display_session::virtual_display_mode(config, &launch.client, app, windows_11);
         let client_display = crate::display_session::client_display(launch);
-        let client_virtual = launch
-            .options
-            .get("virtualDisplay")
-            .map(|value| value != "0");
+        let client_virtual = launch.options.display.virtual_display;
         return butterpollo_media_policy::display_policy::VirtualDisplayRequest {
             client_requested: client_virtual == Some(true)
                 || matches!(
@@ -528,7 +531,7 @@ fn virtual_display_active(
 }
 
 /// Before an app or a launch override is known, what this PC would give this device.
-pub(crate) fn default_virtual_display(
+pub fn default_virtual_display(
     config: &Config,
     windows_11: bool,
     client: Option<&butterpollo_session::state::Client>,
@@ -605,9 +608,9 @@ fn pipeline_rates(_h: &Shared, _config: &Config) -> bool {
 /// Network (B): mid-stream bitrate and rate changes (0x553C), for a stream whose client
 /// asked with `rlRateChange=1`, which /launch and /resume checked. Serverinfo has no
 /// element: a stock client's serverinfo and DESCRIBE stay as they were.
-fn rate_change(options: &std::collections::BTreeMap<String, String>) -> bool {
+fn rate_change(choice: butterpollo_media_policy::extensions::LaunchSwitch) -> bool {
     matches!(
-        butterpollo_media_policy::rate_change::launch_choice(options),
+        butterpollo_media_policy::rate_change::launch_choice(choice),
         Ok(true)
     )
 }
@@ -740,9 +743,9 @@ mod tests {
             f.client(u32::MAX),
             butterpollo_session::session::Role::Stream,
         );
-        for option in ["rlPartyAudio", "rlMotionCover", "rlClipboardSync"] {
-            launch.options.insert(option.into(), "1".into());
-        }
+        launch.options.extensions.party_audio = true;
+        launch.options.extensions.motion_cover = true;
+        launch.options.extensions.clipboard_sync = true;
         let listed = offered(&f.host, &config);
         let dolby = audio_ext::CODEC_AC3 | audio_ext::CODEC_EAC3;
         assert_ne!(offer(&f.host, &config, dolby).hdr_formats & hdr::HLG, 0);
@@ -873,7 +876,7 @@ mod tests {
 
         // Client requested virtual display via `virtualDisplay=1` overrides disabled host config.
         let mut req_vdd = f.launch(f.client(u32::MAX), Role::Stream);
-        req_vdd.options.insert("virtualDisplay".into(), "1".into());
+        req_vdd.options.display.virtual_display = Some(true);
         assert!(cursor_shape_with(
             &disabled,
             true,
@@ -884,9 +887,8 @@ mod tests {
 
         // Client requested physical display via `hostDisplay=physical` disables cursor offer.
         let mut req_phys = f.launch(f.client(u32::MAX), Role::Stream);
-        req_phys
-            .options
-            .insert(HostDisplay::PARAMETER.into(), "physical".into());
+        req_phys.options.display.host =
+            Some(HostDisplay::parse("physical").ok_or_else(|| "physical".to_owned()));
         assert!(!cursor_shape_with(
             &enabled,
             true,

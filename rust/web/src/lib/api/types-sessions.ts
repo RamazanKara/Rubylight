@@ -397,6 +397,11 @@ export interface CoopSession {
   phase: CoopPhase;
   end: CoopEnd | null;
   players: CoopPlayer[];
+  /** A hidden library entry can be launched only after Join in Nightjar. */
+  hidden?: boolean;
+  /** Seconds until the host closes the game if nobody joins or returns. */
+  closes_in?: number | null;
+  started_on_pc?: boolean;
   /** Devices removed from this session: they can't rejoin it (older hosts leave it out). */
   kicked?: string[];
 }

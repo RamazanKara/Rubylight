@@ -15,7 +15,7 @@ Paired clients use other routes, on the streaming HTTPS port (`HttpsPort` from `
 | `/api/network-path` | [Remote connection route](network-path.md): the requesting peer's current Tailscale route category (`NetworkPathVersion`). |
 | `/internet-play/v1` | [Play over the internet](internet-play.md): this device's rendezvous secret, the host's session, public endpoints, IPv6 addresses, forwarded ports and port numbers (`RustHostInternetPlayVersion`). |
 
-Moonlight pairing, app discovery and streaming use the GameStream endpoints in [nvhttp.rs](../rust/host/stream/src/nvhttp.rs).
+Moonlight pairing, app discovery and streaming use the GameStream endpoints in [nvhttp.rs](../rust/host/gamestream/src/nvhttp.rs).
 
 ## Authentication
 
@@ -150,7 +150,7 @@ These routes back console pages. They take Basic or web-session authentication l
 | Stream in the console ([WebRTC](webrtc.md#stream-in-the-console)) | `GET /api/webrtc/signal` (WebSocket, web session only) | |
 | Opening the clips folder ([Stream DVR](configuration.md#stream-dvr-and-clips)) | | `POST /api/dvr/open-folder` |
 | Graphics card check (**Help**; console sign-in only) | `GET /api/graphics-check` | `POST /api/graphics-check` |
-| AI troubleshooting ([guide](ai-troubleshooting.md)) | `GET /api/assistant` | `POST /api/assistant` |
+| AI assistant ([guide](ai-troubleshooting.md)) | `GET /api/assistant` | `POST /api/assistant` |
 | Saved shared folders | `POST /api/config/folder-status` | |
 | Account and file picker | `GET /api/browse` | `POST /api/password` |
 
@@ -164,7 +164,7 @@ These routes back console pages. They take Basic or web-session authentication l
 - **Stream DVR and clips.** `GET /api/dvr` is the native API's `DvrStatus` ([Stream DVR](native-api.md#stream-dvr-streamdvr)) plus `enabled` (the `dvr_enabled` setting) and `clips_dir` (the resolved clips folder). `GET /api/dvr/clips` lists the saved clips newest first as a `ClipList` (`clips`, `next_cursor`, `quota_used_bytes`, `quota_limit_bytes`); pass `next_cursor` back as `cursor` for the next page. `POST /api/dvr/clip` with `{}` or `{"duration_secs": 60}` saves the replay buffer and answers `{"status": true, "clip": ClipSummary}` once the file is written; `POST /api/dvr/record` with `{"action": "start"}` or `{"action": "stop"}` answers `{"status": true, "dvr": DvrStatus, "clip": ClipSummary or null}`. Both refuse with `409` and `{"status": false, "error", "reason"}`, where `reason` is a `DvrReason` (`disabled`, `pyrowave`, `no_keyframe_yet`, `busy`, `disk_full`, `quota_exceeded`, `audio_codec_unsupported`, `io_error`, `not_streaming`). `DELETE /api/dvr/clips/{id}` deletes one clip (`404` for an unknown id); `GET /api/dvr/clips/{id}/video` serves it as `video/mp4` with range requests for the console's player, `/download` as an attachment. `POST /api/dvr/open-folder` opens the clips folder on the PC's desktop.
 
 - **Graphics card check.** `GET /api/graphics-check` answers `check` with `running`, `done` and `total` streams, the one tried `now`, and the finished `report` as text. `POST` takes `{"action": "start"}` (`400` with the reason while a stream runs, the encoders are still being probed, or none was found), `"stop"`, or `"forget"`, which drops the report. The report stays in memory until then or until Rubylight ends.
-- **AI troubleshooting.** `GET /api/assistant` returns `enabled`, the request that waits (`pending`), the access in force (`grant`, with its `rights`), the last calls (`activity`), `proposals` and which device each mark stands for (`devices`). `POST` takes one click: `{"action": "allow" | "deny" | "apply" | "decline" | "undo", "id": "..."}`, `{"action": "right", "id": "...", "right": "log" | "suggest", "on": true}` for the access with that id, or `{"action": "end"}`, and answers the new state. `allow`, `apply` and turning a right on are refused while an AI agent controls the PC's mouse and for ten seconds after its last action. `/api/session/status` has `assistantWaiting: true` while something waits, and `assistantAccess: true` while an assistant has access.
+- **AI assistant.** Only a signed-in console can use this route. `GET /api/assistant` returns the saved switch (`requests`), local installation options (`setup` on this computer), control status (`agent`), `enabled`, the request that waits (`pending`), the access in force (`grant`, with its `rights`), the last calls (`activity`), `proposals` and which device each mark stands for (`devices`). `POST` takes one click: `{"action": "allow" | "deny" | "apply" | "decline" | "undo", "id": "..."}`, `{"action": "right", "id": "...", "right": "log" | "suggest", "on": true}` for the access with that id, or `{"action": "end"}`, and answers the new state. Use `{"action":"requests","on":true}` to save the switch, `{"action":"acknowledge"}` to dismiss the migration notice and `{"action":"restore_shortcut"}` to restore the default stop shortcut. `{"action":"signed_in","id":"..."}` approves one request for the signed-in desktop when that option is available. `allow`, `apply`, `undo` and turning a right on are refused while an AI agent controls the PC's mouse and for ten seconds after control ends. `/api/session/status` has `assistantWaiting: true` while something waits, and `assistantAccess: true` while an assistant has access.
 
 ## Errors
 

@@ -347,8 +347,13 @@ test("warnings a player can act on are found, a driver's own words are not", () 
     assert.ok(said.some((key) => key.startsWith(start)), start);
   }
   assert.deepEqual(said.filter((key) => /\b(PyroWave|RTSP|WGC|FEC)\b.*\b(fell back|failed)\b/.test(key)), []);
-  const play = languageFile('de', [], 'play');
-  assert.ok(Object.hasOwn(play.texts, textId('The launch was stopped before the game started.')), 'why a launch in the browser was refused');
+  for (const page of ['play', 'guest']) {
+    const { texts, host } = languageFile('de', [], page);
+    for (const key of ['The launch was stopped before the game started.', 'Another app is running; switch to this one or stop the host session first', 'This stream cannot move here.']) {
+      assert.ok(Object.hasOwn(texts, textId(key)), `${page}: why a launch in the browser was refused: ${key}`);
+    }
+    assert.ok(host.some(([key]) => key.startsWith('Vertical sync could not be forced on')), `${page}: a warning of the launch`);
+  }
 });
 
 test('warnings name settings as the console does today', () => {

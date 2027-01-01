@@ -273,7 +273,7 @@ pub fn idle_or_busy(h: &Shared) -> Result<MutexGuard<'_, ()>, Busy> {
     }
 }
 /// A co-op game can stay open for reconnect after the last stream ends.
-pub(crate) fn open_coop(h: &Shared) -> Option<u32> {
+pub fn open_coop(h: &crate::state::Host) -> Option<u32> {
     h.nucleus
         .sessions()
         .into_iter()
@@ -359,6 +359,15 @@ fn reply(answer: &power_action::Response, body: Body) -> Response {
         body,
     )
         .into_response()
+}
+
+/// Sleep PC, for the HTTPS port.
+pub fn routes() -> axum::Router<Shared> {
+    use axum::routing::{any, get};
+    axum::Router::new()
+        .route("/power-actions/v1", get(capabilities))
+        // Every method reaches the sleep route, which refuses all but POST in its own format.
+        .route("/power-actions/v1/sleep", any(sleep))
 }
 
 pub async fn capabilities(

@@ -109,10 +109,7 @@ async fn monitor_switch_applies_override_updates_followers_and_enforces_guardrai
         .unwrap()
         .clone();
     let mut guest_launch = s.f.launch(guest_client.clone(), Role::Stream);
-    guest_launch.options.insert(
-        butterpollo_session::multiclient::LAUNCH_OPTION.into(),
-        "1".into(),
-    );
+    guest_launch.options.guest = Some(1);
     let guest = Session::new(guest_launch.clone(), Default::default());
     *guest.output.write().unwrap() = r"\\.\DISPLAY1".into();
     s.host()

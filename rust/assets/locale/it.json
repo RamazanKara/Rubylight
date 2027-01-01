@@ -1463,7 +1463,10 @@
     "curtain_warning": "Copertura incompleta. Lo schermo del PC potrebbe essere visibile.",
     "curtain_unknown": "Copertura non confermata",
     "curtain_dismiss": "Rimuovi la tendina",
-    "curtain_end": "Termina lo streaming per rimuovere la tendina."
+    "curtain_end": "Termina lo streaming per rimuovere la tendina.",
+    "assistant_control": "Controlla lo schermo",
+    "assistant_measurements": "Legge le misurazioni",
+    "assistant_end": "Termina"
   },
   "support": {
     "bundle_desc": "Il pacchetto di supporto contiene i log e la diagnostica dell’host per la risoluzione dei problemi, con indirizzi, nomi di utenti e dispositivi e titoli dei giochi sostituiti da segnaposto.",

@@ -15,6 +15,7 @@ use anyhow::{Context, Result};
 use butterpollo_config::config::Config;
 use butterpollo_input_policy::input::Input;
 use butterpollo_input_policy::input_policy::Policy;
+use butterpollo_media_policy::cold_launch::{DarkScreens, Screens, ScreensNow};
 use butterpollo_session::nucleus::coop::{self, Admit, End, Kind, Phase, Refused};
 use butterpollo_session::nucleus::elevation::{self, Account, Need, Run, Script};
 use butterpollo_session::nucleus::generic::{self, Setup};
@@ -219,6 +220,9 @@ pub trait Instance: Send + Sync {
     fn resize(&self, slot: usize, size: (u32, u32)) -> Result<()>;
     /// Slot `slot`'s stream gets no new pictures of its window.
     fn still(&self, slot: usize);
+    fn screens(&self) -> ScreensNow;
+    /// Wake them as an ordinary stream does, without moving the pointer.
+    fn wake_screens(&self);
     /// A device's input, for its slot's pad.
     fn input(&self, device: &str, event: Input) -> Result<(), Dropped>;
     /// Feedback for each slot's player since the last call.
@@ -392,7 +396,7 @@ pub use apps::{
     names_executable, starts_exe, starts_launcher,
 };
 pub(crate) use registry::PlayerLaunch;
-pub use registry::Registry;
+pub use registry::{Registry, start_on_pc};
 pub use stream::{Held, Player, Watch, audio, end_streams, isolate, prepare, resize};
 
 pub(crate) use apps::command;

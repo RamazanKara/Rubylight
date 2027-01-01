@@ -17,6 +17,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             // The Webhooks page manages them, and their secrets never come back.
             if let Some(values) = v.as_object_mut() {
                 values.remove("webhooks");
+                values.retain(|key, _| !key.starts_with("mcp_local_"));
                 // The SteamGridDB key never comes back either: a saved one shows as the mask.
                 values.remove(sgdb::KEY_SETTING);
                 if butterpollo_stream::steamgriddb::has_key(h) {
@@ -583,7 +584,7 @@ fn metadata(
         status["permission"] = json!(allowed.missing());
         status
     };
-    // A Mac can capture HDR on a physical screen from macOS 15, but it
+    // A Mac can capture HDR from macOS 15, but it
     // also needs an encoder that actually produced a Main10 picture.
     #[cfg(target_os = "macos")]
     let hdr = codecs & 0x200 != 0 && butterpollo_win_graphics::capture::hdr_capture_available();

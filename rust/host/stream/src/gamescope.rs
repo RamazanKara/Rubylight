@@ -168,7 +168,7 @@ impl Request {
             && !old.is_guest_room()
             && old.app_id == launch.app_id
             && old.transport == launch.transport
-            && !crate::nvhttp::same_device(&old.client.uuid, &launch.client.uuid)
+            && !crate::device_access::same_device(&old.client.uuid, &launch.client.uuid)
             && reservation(old).is_some_and(|other| game.same(other)))
     }
 }
@@ -204,7 +204,7 @@ pub(crate) fn requested(
         let admitted = if launch.guest().is_some() {
             resume && launch.transport == Transport::GameStream
         } else {
-            crate::nvhttp::same_device(&app.owner, &launch.client.uuid)
+            crate::device_access::same_device(&app.owner, &launch.client.uuid)
         };
         ensure!(admitted, "This Gamescope display belongs to another device");
         let game = app

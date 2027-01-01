@@ -7,18 +7,20 @@
   import { onDestroy, onMount, untrack, type Snippet } from 'svelte';
   import Button from '../Button.svelte';
   import CopyButton from '../CopyButton.svelte';
-  import type { PairingAccess } from '../../lib/api';
+  import type { AccessDuration, PairingAccess } from '../../lib/api';
   import { loopback } from '../../lib/guests';
   import { QrRequest } from './qr-request.svelte';
   import { SAMPLE_QR } from './sample-qr';
 
   let {
     access,
+    period = 'never',
     first = false,
     lock,
     lockNote = '',
   }: {
     access?: PairingAccess;
+    period?: AccessDuration;
     /** No device is paired: the host gives the next one Everything, but only by a code made since. */
     first?: boolean;
     /** Pairing can't happen yet: a sample code shows behind this (the one-click way to allow it), and no code is made. */
@@ -50,7 +52,7 @@
 
   onDestroy(() => request.dispose());
   async function create() {
-    await request.create(access);
+    await request.create(access, period);
     now = Date.now();
   }
   onMount(() => {
@@ -73,6 +75,7 @@
   $effect(() => {
     if (!inView || !pageShown || lock) return;
     void access;
+    void period;
     void first;
     untrack(() => {
       if (!expired) void create();

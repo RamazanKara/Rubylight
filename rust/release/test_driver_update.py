@@ -684,6 +684,22 @@ class Workflows(unittest.TestCase):
         self.assertIn('gh release download v${{ matrix.old }} ', runs)
         self.assertIn('--old old/rubylight-setup-${{ matrix.old }}.exe', runs)
 
+    def test_parallel_download_and_checked_wheels_before_running_any_installer(self):
+        steps = workflow(WORKFLOW)['jobs']['test']['steps']
+        self.assertEqual(steps[0]['with']['sparse-checkout'], 'rust/release')
+        [download] = [step['run'] for step in steps if 'GH_TOKEN' in step.get('env', {})]
+        self.assertLess(download.index('Start-ThreadJob'), download.index('gh run download'))
+        self.assertGreater(download.index('Receive-Job'), download.rindex('gh run download'))
+        self.assertIn('-Wait -AutoRemoveJob -ErrorAction Stop', download)
+        [save] = [s for s in steps if s.get('uses', '').startswith('actions/cache/save@')]
+        install = steps[steps.index(save) - 1]['run']
+        self.assertIn("github.ref == 'refs/heads/main'", save['if'])
+        self.assertIn('--no-index --find-links $wheels --require-hashes', install)
+        self.assertIn('import requests, cryptography.x509', install)
+        for line in (ROOT / 'rust/release/driver-update-wheels.txt').read_text().splitlines():
+            if not line.startswith('#'):
+                self.assertRegex(line, r'^[a-z0-9_]+==[0-9.]+(?: --hash=sha256:[a-f0-9]{64})+$')
+
     def test_the_workflow_lists_xinput_as_not_tested_and_the_release_proves_it(self):
         steps = [step['run'] for step in workflow(WORKFLOW)['jobs']['test']['steps'] if 'driver_update.py' in step.get('run', '')]
         self.assertEqual([step.split()[2] for step in steps], ['update', 'fresh'])
@@ -722,7 +738,11 @@ class Workflows(unittest.TestCase):
         self.assertIn("-DriverProbe:($env:SIGNPATH_ENABLED -ne 'true')", build['run'])
         script = (ROOT / 'rust/build.ps1').read_text(encoding='utf-8')
         self.assertEqual(re.findall(r'.*installed_driver_probe\'.*', script),
-                         ["    if ($DriverProbe) { $buildArgs += '--bin', 'installed_driver_probe' }"])
+                         ["    if ($DriverProbe -and $DebugBuild) { $buildArgs += '--bin', 'installed_driver_probe' }"])
+        self.assertIn('if ($DriverProbe -and !$DebugBuild) {', script)
+        self.assertIn('--profile fixture -p butterpollo-probes --bin installed_driver_probe', script)
+        self.assertIn(r'Copy-Item -LiteralPath "$TargetDirectory\fixture\installed_driver_probe.exe" -Destination $output', script)
+        self.assertNotIn('installed_driver_probe', script[script.index('$distribution = Join-Path'):])
 
 
 if __name__ == '__main__':

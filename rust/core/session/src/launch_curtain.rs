@@ -14,8 +14,8 @@ use rubylight_native_api::{
     session::{LauncherKind, LauncherNotice},
 };
 use rubylight_protocol::launch_curtain::{
-    CurtainState, MAX_LAUNCHER_BYTES, MAX_REASON_BYTES, MAX_TITLE_BYTES, Phase, PromptKind, clip,
-    flags,
+    CurtainState, Download, MAX_LAUNCHER_BYTES, MAX_REASON_BYTES, MAX_TITLE_BYTES, Phase,
+    PromptKind, clip, flags,
 };
 use std::time::Duration;
 
@@ -95,6 +95,8 @@ pub struct Look {
     pub small_foreground: bool,
     /// A launcher's prompt in place of the game (`launcher_prompt::Watch`).
     pub launcher: Option<LauncherNotice>,
+    /// Last manifest sample for this launch, if Steam still has work to do.
+    pub download: Option<Download>,
     /// Whether Windows shows its secure desktop (a UAC prompt).
     pub secure_desktop: bool,
     /// Now, for when a prompt was first seen.
@@ -223,6 +225,12 @@ impl Curtain {
             next.phase = Phase::WaitingWindow;
         } else {
             next.phase = Phase::StartingApp;
+        }
+        // Never hide a sign-in, permission request or the game itself behind a download.
+        if next.phase == Phase::StartingApp
+            || (next.prompt == PromptKind::Update && next.launcher == "steam")
+        {
+            next.download = look.download;
         }
         if next.phase.lifts() {
             next.flags &= !flags::DISMISSIBLE;

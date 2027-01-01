@@ -142,6 +142,32 @@ impl Grant {
         }
     }
 
+    /// Only removals count. Requiring a local answer removes unattended
+    /// access. Spell out the intersection so new rights need a decision here.
+    pub fn strictly_narrows(self, saved: Self) -> bool {
+        let retained = Self {
+            view: self.view && saved.view,
+            control: self.control && saved.control,
+            whole_desktop: self.whole_desktop && saved.whole_desktop,
+            wan: self.wan && saved.wan,
+            terminal: self.terminal && saved.terminal,
+            clipboard_read: self.clipboard_read && saved.clipboard_read,
+            clipboard_write: self.clipboard_write && saved.clipboard_write,
+            files_read: self.files_read && saved.files_read,
+            files_write: self.files_write && saved.files_write,
+            playback: self.playback && saved.playback,
+            microphone: self.microphone && saved.microphone,
+            webcam: self.webcam && saved.webcam,
+            printer: self.printer && saved.printer,
+            usb: self.usb && saved.usb,
+            tablet: self.tablet && saved.tablet,
+            security_key: self.security_key && saved.security_key,
+            notifications: self.notifications && saved.notifications,
+            require_approval: self.require_approval || saved.require_approval,
+        };
+        self != saved && self == retained
+    }
+
     pub fn has_dependencies_met(&self) -> bool {
         let requires_control = self.whole_desktop
             || self.terminal
@@ -1140,6 +1166,36 @@ mod tests {
     fn device_id_of(store: &AccessStore, client: &Client) -> String {
         let snapshot = store.snapshot(std::slice::from_ref(client)).unwrap();
         snapshot.devices[0].id.clone()
+    }
+
+    #[test]
+    fn whole_desktop_restrictions_cannot_trade_one_permission_for_another() {
+        let all = Grant {
+            whole_desktop: true,
+            ..Default::default()
+        };
+        let mut fields = json!(all);
+        for (name, value) in fields.as_object_mut().unwrap() {
+            *value = json!(name != "require_approval");
+        }
+        let full: Grant = serde_json::from_value(fields.clone()).unwrap();
+        assert!(!full.strictly_narrows(full));
+        for name in fields.as_object().unwrap().keys() {
+            let mut fewer = fields.clone();
+            fewer[name] = json!(name == "require_approval");
+            let restricted: Grant = serde_json::from_value(fewer).unwrap();
+            assert!(restricted.strictly_narrows(full), "{name}");
+            assert!(!full.strictly_narrows(restricted), "{name}");
+            let mixed = if name == "wan" {
+                Grant {
+                    terminal: false,
+                    ..full
+                }
+            } else {
+                Grant { wan: false, ..full }
+            };
+            assert!(!mixed.strictly_narrows(restricted), "{name}");
+        }
     }
 
     fn grant_update(revision: u64, id: &str, grant: Grant) -> Update {

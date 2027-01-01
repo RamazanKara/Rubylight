@@ -5050,6 +5050,7 @@
 "The NVIDIA components were not downloaded": "未能下載 NVIDIA 元件",
 "The NVIDIA components were not removed": "未能移除 NVIDIA 元件",
 "The NVIDIA graphics card or driver does not offer it.": "NVIDIA 顯示卡或驅動程式不提供此功能。",
+"The PC declined. Wait 60 seconds before asking again.": "電腦端已拒絕要求。請等待 60 秒後再試。",
 "The PC can no longer keep both games open.": "電腦已無法同時保持兩個遊戲開啟。",
 "The PC can't read Steam's list of accounts. Start Steam on the PC once.": "電腦無法讀取 Steam 的帳戶清單。請在電腦上啟動 Steam 一次。",
 "The PC could not change Steam's account. The host log on the PC says why.": "電腦無法變更 Steam 帳戶。原因請查看電腦上的主機記錄檔。",

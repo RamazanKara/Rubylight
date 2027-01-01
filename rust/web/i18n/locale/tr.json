@@ -5050,6 +5050,7 @@
 "The NVIDIA components were not downloaded": "NVIDIA bileşenleri indirilemedi",
 "The NVIDIA components were not removed": "NVIDIA bileşenleri kaldırılamadı",
 "The NVIDIA graphics card or driver does not offer it.": "NVIDIA ekran kartı veya sürücüsü bunu sunmuyor.",
+"The PC declined. Wait 60 seconds before asking again.": "İstek bilgisayarda reddedildi. Tekrar istemeden önce 60 saniye bekleyin.",
 "The PC can no longer keep both games open.": "Bilgisayar artık iki oyunu birden açık tutamıyor.",
 "The PC can't read Steam's list of accounts. Start Steam on the PC once.": "Bilgisayar Steam’in hesap listesini okuyamıyor. Bilgisayarda Steam’i bir kez başlatın.",
 "The PC could not change Steam's account. The host log on the PC says why.": "Bilgisayar Steam hesabını değiştiremedi. Nedeni bilgisayardaki günlükte yazar.",

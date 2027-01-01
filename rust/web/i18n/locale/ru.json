@@ -5050,6 +5050,7 @@
 "The NVIDIA components were not downloaded": "Компоненты NVIDIA не скачаны",
 "The NVIDIA components were not removed": "Компоненты NVIDIA не удалены",
 "The NVIDIA graphics card or driver does not offer it.": "Видеокарта или драйвер NVIDIA не поддерживает это.",
+"The PC declined. Wait 60 seconds before asking again.": "Запрос отклонён на ПК. Подождите 60 секунд, прежде чем отправить его снова.",
 "The PC can no longer keep both games open.": "ПК больше не может держать обе игры открытыми.",
 "The PC can't read Steam's list of accounts. Start Steam on the PC once.": "ПК не может прочитать список аккаунтов Steam. Запустите Steam один раз на ПК.",
 "The PC could not change Steam's account. The host log on the PC says why.": "ПК не смог сменить аккаунт Steam. Причина указана в журнале хоста на ПК.",

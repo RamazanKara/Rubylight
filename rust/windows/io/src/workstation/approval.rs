@@ -114,14 +114,40 @@ pub(crate) fn try_local_approval() -> Option<Turn<'static>> {
     CONSOLE.reserve()
 }
 
+// Publishing and clearing the handle use the same lock as posting, so
+// WM_DESTROY cannot retire it halfway through a wake. Injectors take this
+// lock only on the first attempt to cancel an open question.
+static LIVE_WINDOW: Mutex<Option<isize>> = Mutex::new(None);
+
+pub(crate) fn set_live_window(hwnd: Option<HWND>) {
+    *LIVE_WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = hwnd.map(|h| h.0 as isize);
+}
+
+fn wake_dialog() {
+    let live = LIVE_WINDOW.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(raw) = *live {
+        let hwnd = HWND(raw as *mut _);
+        // SAFETY: The guard keeps the target alive. Both messages carry
+        // no data and are asynchronous, including during a modal move.
+        unsafe {
+            let _ = PostMessageW(Some(hwnd), WM_CANCELMODE, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(Some(hwnd), WM_APP, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
 pub(crate) fn stream_input() -> Turn<'static> {
     loop {
         if let Some(turn) = CONSOLE.enter() {
             return turn;
         }
-        let _ = CONSOLE
+        if CONSOLE
             .0
-            .compare_exchange(-1, -2, Ordering::AcqRel, Ordering::Relaxed);
+            .compare_exchange(-1, -2, Ordering::AcqRel, Ordering::Relaxed)
+            .is_ok()
+        {
+            wake_dialog();
+        }
         std::thread::sleep(Duration::from_millis(1));
     }
 }
@@ -169,9 +195,6 @@ pub fn show(request: ApprovalRequest) -> std::io::Result<()> {
         .spawn(move || {
             let _question = question;
             let _popup = popup_turn();
-            let Some(_window) = CONSOLE.reserve() else {
-                return;
-            };
             if !request.current() || request.cooling_down() {
                 return;
             }
@@ -180,6 +203,9 @@ pub fn show(request: ApprovalRequest) -> std::io::Result<()> {
             };
             // SAFETY: None selects the current process module; no ownership transfer.
             let Ok(module) = (unsafe { GetModuleHandleW(None) }) else {
+                return;
+            };
+            let Some(_window) = CONSOLE.reserve() else {
                 return;
             };
             DIALOG.with(|slot| {
@@ -219,16 +245,22 @@ pub fn show(request: ApprovalRequest) -> std::io::Result<()> {
 
 impl Dialog {
     fn current(&self) -> bool {
-        self.request.current()
+        CONSOLE.0.load(Ordering::Acquire) == -1
+            && self.request.current()
             && self.console.recheck().is_ok()
             && CONSOLE.0.load(Ordering::Acquire) == -1
     }
 
     fn initialize(&self, hwnd: HWND) -> bool {
-        if self.window.get().is_some() || !self.current() {
+        if self.window.get().is_some() {
             return false;
         }
         self.window.set(Some(hwnd));
+        set_live_window(Some(hwnd));
+        // A stream may already have cancelled us before the handle existed.
+        if !self.current() {
+            return false;
+        }
         // SAFETY: hwnd is our live top-level dialog, on the creating thread.
         unsafe {
             if WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION).is_err() {
@@ -268,6 +300,7 @@ impl Dialog {
             return 0;
         }
         match message {
+            WM_APP if !self.current() => deny(hwnd),
             WM_TIMER if w.0 == TICK => {
                 // SAFETY: Both windows belong to the live modal dialog.
                 let visible = unsafe { IsWindowVisible(hwnd) }.as_bool();
@@ -313,6 +346,7 @@ impl Dialog {
             }
             WM_WTSSESSION_CHANGE | WM_DISPLAYCHANGE | WM_DPICHANGED => deny(hwnd),
             WM_DESTROY => {
+                set_live_window(None);
                 // SAFETY: Stop only our own timer and successful registration.
                 unsafe {
                     let _ = KillTimer(Some(hwnd), TICK);

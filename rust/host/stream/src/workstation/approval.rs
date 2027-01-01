@@ -7,10 +7,10 @@ use butterpollo_session::workstation::provider::{
 };
 use std::sync::{Arc, atomic::Ordering};
 
-#[cfg(windows)]
-use butterpollo_session::workstation::access::{AccessError, Snapshot};
+use butterpollo_session::workstation::access::{AccessError, Grant, Snapshot};
+use butterpollo_session::workstation::provider::approval::recently_declined;
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests;
 
 /// One uninterrupted local turn, even if an assistant obtained and gave
@@ -65,16 +65,22 @@ pub fn prompt<P: WorkstationProvider>(
     Ok(Some(pending))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum DesktopConsent {
+    Allowed,
+    CoolingDown,
+}
+
 /// Called before either console writer takes its management or pairing lock.
 /// An ordinary stream starting even briefly invalidates this exact question.
 /// The writer still checks the same journal revision and certificate-derived ID.
-#[cfg(windows)]
 pub fn confirm_desktop(
     host: &Shared,
     revision: u64,
     id: &str,
+    grant: Grant,
     caller: std::sync::Weak<()>,
-) -> Result<(), AccessError> {
+) -> Result<DesktopConsent, AccessError> {
     let local = local_turn(host);
     let pairs = || host.paired.try_read().map_err(|_| AccessError::Unavailable);
     let paired = pairs()?.watch_pairing();
@@ -83,20 +89,24 @@ pub fn confirm_desktop(
     ask_desktop(
         revision,
         id,
+        grant,
         || host.work_access.snapshot(&pairs()?.clients),
         move || caller.strong_count() != 0 && paired() && access() && local(&h),
+        #[cfg(windows)]
         |request| butterpollo_win_io::workstation::approval::show(request).is_ok(),
+        #[cfg(not(windows))]
+        |_| false,
     )
 }
 
-#[cfg(windows)]
 fn ask_desktop(
     revision: u64,
     id: &str,
+    grant: Grant,
     read: impl Fn() -> Result<Snapshot, AccessError>,
     current: impl Fn() -> bool + Send + Sync + 'static,
     show: impl FnOnce(butterpollo_session::workstation::provider::approval::ApprovalRequest) -> bool,
-) -> Result<(), AccessError> {
+) -> Result<DesktopConsent, AccessError> {
     let question = || {
         let snapshot = read()?;
         if snapshot.revision != revision {
@@ -112,13 +122,21 @@ fn ask_desktop(
             .devices
             .iter()
             .any(|d| d.id != id && d.name.to_lowercase() == label);
-        Ok((device.name.clone(), duplicate))
+        Ok((device.name.clone(), duplicate, device.grant))
     };
-    let (name, duplicate) = question()?;
+    let (name, duplicate, saved) = question()?;
+    // The writer repeats the revision check under its journal lock. A
+    // denial can delay another request, never taking permissions away.
+    if grant.strictly_narrows(saved) {
+        return Ok(DesktopConsent::Allowed);
+    }
+    if recently_declined(id) {
+        return Ok(DesktopConsent::CoolingDown);
+    }
     let allowed = butterpollo_session::workstation::provider::approval::confirm_desktop(
         &name, id, duplicate, current, show,
     );
-    (allowed && question()? == (name, duplicate))
-        .then_some(())
+    (allowed && question()? == (name, duplicate, saved))
+        .then_some(DesktopConsent::Allowed)
         .ok_or(AccessError::Invalid)
 }

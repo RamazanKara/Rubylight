@@ -5050,6 +5050,7 @@
 "The NVIDIA components were not downloaded": "NVIDIA 구성 요소를 다운로드하지 못했습니다",
 "The NVIDIA components were not removed": "NVIDIA 구성 요소를 제거하지 못했습니다",
 "The NVIDIA graphics card or driver does not offer it.": "NVIDIA 그래픽 카드나 드라이버가 지원하지 않습니다.",
+"The PC declined. Wait 60 seconds before asking again.": "PC에서 요청을 거절했습니다. 60초 후에 다시 요청하세요.",
 "The PC can no longer keep both games open.": "PC가 더 이상 두 게임을 동시에 열어 둘 수 없습니다.",
 "The PC can't read Steam's list of accounts. Start Steam on the PC once.": "PC에서 Steam의 계정 목록을 읽을 수 없습니다. PC에서 Steam을 한 번 실행하세요.",
 "The PC could not change Steam's account. The host log on the PC says why.": "PC에서 Steam 계정을 바꿀 수 없습니다. 이유는 PC의 호스트 로그에 있습니다.",

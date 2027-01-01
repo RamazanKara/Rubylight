@@ -25,11 +25,18 @@ fn desktop_permission_rechecks_revision_before_asking_and_before_accepting() {
         activity: vec![],
         emergency: None,
     };
+    let requested = Grant {
+        view: true,
+        control: true,
+        whole_desktop: true,
+        ..Default::default()
+    };
     let original = snapshot.clone();
     assert_eq!(
         ask_desktop(
             4,
             &device.id,
+            requested,
             move || Ok(original.clone()),
             || true,
             |_| panic!("stale revision reached the user")
@@ -43,6 +50,7 @@ fn desktop_permission_rechecks_revision_before_asking_and_before_accepting() {
         let decision = ask_desktop(
             5,
             &device.id,
+            requested,
             || {
                 reads.set(reads.get() + 1);
                 Ok(read.lock().unwrap().clone())
@@ -70,6 +78,9 @@ fn desktop_permission_rechecks_revision_before_asking_and_before_accepting() {
             },
         );
         assert_eq!(reads.get(), 2);
-        assert_eq!(decision.is_ok(), change == "unchanged");
+        assert_eq!(
+            decision == Ok(DesktopConsent::Allowed),
+            change == "unchanged"
+        );
     }
 }

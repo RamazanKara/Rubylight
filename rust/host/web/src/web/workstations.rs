@@ -9,13 +9,13 @@ use axum::{
 use butterpollo_session::nucleus::mode::{self, Mode};
 use butterpollo_session::workstation::access::{AccessChange, AccessError, Grant, Update};
 use butterpollo_session::workstation::game::refusal::End;
-use butterpollo_session::workstation::provider::approval::recently_declined;
 use butterpollo_session::workstation::setup::{
     MAX_POLICY_BYTES, PresentationMode, SetupRepairAction, SetupRepairKind, WorkstationProvisioning,
 };
 use butterpollo_session::workstation::store_app::Refusal;
 #[cfg(windows)]
 use butterpollo_session::workstation::store_app::Unsupported;
+use butterpollo_stream::workstation::approval::{DesktopConsent, confirm_desktop};
 use butterpollo_stream::workstation::services::{self, StartupBlocker};
 use butterpollo_stream::{state::Shared, workstation::runtime::Management};
 #[cfg(windows)]
@@ -992,42 +992,21 @@ async fn check_grant(h: &Shared, revision: u64, id: &str, grant: Grant) -> Resul
     if !grant.whole_desktop {
         return Ok(());
     }
-    if recently_declined(id) {
-        return Err(error(
-            StatusCode::TOO_MANY_REQUESTS,
-            rubylight_native_api::workstation_refusals::APPROVAL_COOLDOWN,
-        ));
-    }
     // A disconnected console drops its end even while the modal task is blocked.
     let caller = std::sync::Arc::new(());
     let pending = std::sync::Arc::downgrade(&caller);
     let (h, id) = (h.clone(), id.to_owned());
-    match tokio::task::spawn_blocking(move || desktop_consent(&h, revision, &id, pending)).await {
-        Ok(Ok(())) => Ok(()),
+    match tokio::task::spawn_blocking(move || confirm_desktop(&h, revision, &id, grant, pending))
+        .await
+    {
+        Ok(Ok(DesktopConsent::Allowed)) => Ok(()),
+        Ok(Ok(DesktopConsent::CoolingDown)) => Err(error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "The PC declined. Wait 60 seconds before asking again.",
+        )),
         Ok(Err(AccessError::Invalid)) => Err(error(StatusCode::FORBIDDEN, "Work access denied.")),
         Ok(Err(reason)) => Err(refused(reason)),
         Err(_) => Err(refused(AccessError::Unavailable)),
-    }
-}
-
-fn desktop_consent(
-    host: &Shared,
-    revision: u64,
-    id: &str,
-    caller: std::sync::Weak<()>,
-) -> Result<(), AccessError> {
-    #[cfg(windows)]
-    {
-        butterpollo_stream::workstation::approval::confirm_desktop(host, revision, id, caller)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (caller, id);
-        let paired = host.paired.read().map_err(|_| AccessError::Unavailable)?;
-        if revision != host.work_access.snapshot(&paired.clients)?.revision {
-            return Err(AccessError::Conflict);
-        }
-        Err(AccessError::Invalid)
     }
 }
 

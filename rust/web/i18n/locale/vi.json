@@ -5050,6 +5050,7 @@
 "The NVIDIA components were not downloaded": "Không tải được các thành phần NVIDIA xuống",
 "The NVIDIA components were not removed": "Không gỡ được các thành phần NVIDIA",
 "The NVIDIA graphics card or driver does not offer it.": "Card đồ họa hoặc trình điều khiển NVIDIA không có tính năng này.",
+"The PC declined. Wait 60 seconds before asking again.": "Yêu cầu đã bị từ chối trên PC. Hãy đợi 60 giây rồi gửi lại yêu cầu.",
 "The PC can no longer keep both games open.": "PC không còn đủ khả năng mở cả hai trò chơi cùng lúc.",
 "The PC can't read Steam's list of accounts. Start Steam on the PC once.": "PC không đọc được danh sách tài khoản của Steam. Hãy mở Steam một lần trên PC.",
 "The PC could not change Steam's account. The host log on the PC says why.": "PC không đổi được tài khoản Steam. Lý do nằm trong nhật ký của PC.",

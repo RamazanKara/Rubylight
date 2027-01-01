@@ -5050,6 +5050,7 @@
 "The NVIDIA components were not downloaded": "Nie pobrano składników NVIDIA",
 "The NVIDIA components were not removed": "Nie usunięto składników NVIDIA",
 "The NVIDIA graphics card or driver does not offer it.": "Karta graficzna lub sterownik NVIDIA tego nie oferuje.",
+"The PC declined. Wait 60 seconds before asking again.": "Prośba została odrzucona na komputerze. Odczekaj 60 sekund, zanim zapytasz ponownie.",
 "The PC can no longer keep both games open.": "Komputer nie może już obsługiwać obu otwartych gier.",
 "The PC can't read Steam's list of accounts. Start Steam on the PC once.": "Komputer nie może odczytać listy kont Steam. Uruchom raz Steam na komputerze.",
 "The PC could not change Steam's account. The host log on the PC says why.": "Komputer nie mógł zmienić konta Steam. Przyczyna jest w dzienniku hosta na komputerze.",

@@ -355,6 +355,16 @@ test('no percent sign stands alone at the start of a line', () => {
   }
 });
 
+test('a refused desktop approval tells the owner how long to wait', () => {
+  const error = 'The PC declined. Wait 60 seconds before asking again.';
+  try {
+    i18n.useLanguage('de', languageFile('de', [], 'console'));
+    assert.match(i18n.hostWords({ error }).error, /60 Sekunden/);
+  } finally {
+    inEnglish();
+  }
+});
+
 test('private network validation and errors translate while provider details stay intact', () => {
   try {
     i18n.useLanguage('de', languageFile('de', [], 'console'));

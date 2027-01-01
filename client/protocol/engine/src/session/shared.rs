@@ -87,11 +87,11 @@ enum StartGate {
 impl Shared {
     pub fn new(
         listener: Arc<dyn Listener>,
-            timing: Default::default(),
         network_priority: bool,
         decode_priority: bool,
     ) -> Self {
         Self {
+            timing: Default::default(),
             packet_trial: Mutex::new(None),
             listener,
             stopping: Arc::new(AtomicBool::new(false)),

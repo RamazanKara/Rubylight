@@ -241,7 +241,28 @@ pub(super) struct Receiver {
     motors: super::motors::Motors,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct Focus {
+    lease: Option<(u16, u16)>,
+    rights: u32,
+}
+
 impl Receiver {
+    pub(super) fn focus(&self) -> Focus {
+        Focus {
+            lease: self.log.resumable_focus(),
+            rights: self.rights,
+        }
+    }
+    pub(super) fn returning(focus: Focus) -> Self {
+        Self {
+            log: InputReceiver::returning(focus.lease),
+            // The first pass must revoke even the saved lease on a loss
+            // of rights. Desk::submit still checks every individual event.
+            rights: focus.rights,
+            ..Default::default()
+        }
+    }
     fn release(&mut self, desk: &mut InputDesk<'_>, revoke: bool, link: Option<&Link>) {
         if revoke
             && let Some(lease) = self.log.unfocus()

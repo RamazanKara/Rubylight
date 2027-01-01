@@ -11,6 +11,8 @@ mod motors;
 pub use input::Driver;
 mod pipeline;
 mod rate;
+mod roam;
+pub use roam::Route;
 mod setup;
 mod socket;
 use super::{CONNECT, addresses, greet, identity, route};
@@ -69,7 +71,7 @@ fn offer(plan: &Plan) -> Result<ClientHello, Failure> {
             role: role::MICROPHONE,
             ciphers,
             fastest,
-            kinds: vec![kind::CLOCK, kind::FEEDBACK],
+            kinds: vec![kind::CLOCK, kind::FEEDBACK, kind::PATH],
             ..Default::default()
         });
     }
@@ -336,6 +338,7 @@ struct Live {
     pub active: RwLock<Arc<Active>>,
     termination: OnceLock<i32>,
     input: input::Signal,
+    roam: roam::Watch,
     shared: OnceLock<std::sync::Weak<nightjar_engine::session::Shared>>,
     rate_change: bool,
     clipboard: bool,
@@ -398,6 +401,7 @@ impl Play {
                             )),
                             termination: OnceLock::new(),
                             input: Default::default(),
+                            roam: Default::default(),
                             shared: Default::default(),
                             clipboard: launch.options.clipboard_sync,
                             rate_change: launch.options.rate_change == Some(true),
@@ -527,7 +531,7 @@ async fn drive(
     loop {
         let files = super::file::register(
             dial.peer.clone(),
-            true,
+            Some(open.sockets.route.clone()),
             &open.endpoint,
             &open.connection,
             open.hello.run,
@@ -617,6 +621,7 @@ async fn drive(
                     }
                 }
             };
+        let paused = pause.clone();
         let command = async {
             if *pause.borrow() {
                 pause.mark_changed();
@@ -656,6 +661,7 @@ async fn drive(
             result = desktop::serve(live), if open.sockets.inputs.is_some() => result.map_or_else(ended, |_| Some(error::GRACEFUL)),
             error = open.connection.closed() => Cause::connection(&error).termination(),
             result = listen => result.map_or_else(ended, Some),
+            result = live.roam.monitor(live, &open.endpoint, &open.connection, &open.sockets, paused) => result,
         };
         drop(files);
         open.sockets.stop();
@@ -666,12 +672,17 @@ async fn drive(
             let _ = timeout(Duration::from_millis(25), open.endpoint.wait_idle()).await;
             return Exit::Peer(reason);
         }
+        // Before dispatch we still know the owner. Once RESUME may have
+        // reached the host, only its validated reply can identify a target
+        // for the single END worker.
+        let dispatched = std::cell::Cell::new(false);
         let reconnect = async {
             let plan = old.snapshot().plan;
-            let next = dial.connect(&plan).await?;
+            let next = live.roam.recover(&dial, &old, &plan).await?;
             if next.hello.run != attachment.run {
                 return Err(Failure::Stale);
             }
+            dispatched.set(true);
             let bytes = change(
                 &next.connection,
                 method::RESUME,
@@ -690,16 +701,20 @@ async fn drive(
         };
         tokio::pin!(reconnect);
         tokio::select! {
-            next = &mut reconnect => match next {
-                Ok(next) => open=next,
-                Err(failure) => return Exit::Peer(failure.termination()),
-            },
+            biased;
             _ = &mut stop => {
+                if !dispatched.get() {
+                    return goodbye::end(open.endpoint, open.connection, attachment, (reader, writer));
+                }
                 if let Ok(Ok(next)) = timeout(RETURN_ON_STOP,&mut reconnect).await {
                     return goodbye::end(next.endpoint, next.connection, live.current().answer.attachment, next.urgent);
                 }
                 return Exit::Peer(error::GRACEFUL);
             }
+            next = &mut reconnect => match next {
+                Ok(next) => open=next,
+                Err(failure) => return Exit::Peer(failure.termination()),
+            },
         }
     }
 }

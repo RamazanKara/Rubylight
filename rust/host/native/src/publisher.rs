@@ -96,7 +96,7 @@ impl Publisher {
         let entry = self.cache.lock().unwrap().entry(key).or_default().clone();
         let mut saved = entry.lock().await;
         let before = grant(device).map_err(|_| reason::NO_RIGHT)?;
-        let address = (device.peer.local.ip(), device.peer.peer.ip());
+        let address = (device.peer.local.ip(), device.peer().peer.ip());
         let current = self.updates.borrow().clone();
         let generation = current.revisions[id as usize];
         if let Some(old) = &*saved
@@ -112,7 +112,7 @@ impl Publisher {
             path.to_owned()
         };
         let req = Request::get(target)
-            .extension(device.peer.clone())
+            .extension(device.peer())
             .extension(ConnectionEnd::default())
             .extension(current.displays)
             .body(Body::empty())

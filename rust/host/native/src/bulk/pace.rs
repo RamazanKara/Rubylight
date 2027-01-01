@@ -13,12 +13,14 @@ struct Pull {
 
 pub(super) struct Pace {
     window: Option<Arc<Window>>,
+    peer: std::net::SocketAddr,
     sender: Option<mpsc::Sender<Pull>>,
 }
 
 impl Pace {
     pub fn new(device: &Device) -> Self {
         Self {
+            peer: device.connection.remote_address(),
             window: Window::of(&device.connection),
             sender: None,
         }
@@ -39,6 +41,14 @@ impl Pace {
         let Some(hub) = &device.service.hub else {
             return Ok(limit);
         };
+        let peer = device.connection.remote_address();
+        if self.peer != peer {
+            // Quinn retains its controller on a port-only rebind but can
+            // replace it on a new IP. Refresh both pieces together.
+            self.peer = peer;
+            self.window = Window::of(&device.connection);
+            self.sender = None;
+        }
         if self.sender.is_none() {
             let certificate = device.peer.certificate.as_ref().ok_or(close::REVOKED)?;
             if hub.player(certificate).is_none() {
@@ -49,7 +59,6 @@ impl Pace {
             }
             let window = self.window.clone().ok_or(close::CANCELLED)?;
             let hub = hub.clone();
-            let peer = device.connection.remote_address();
             let certificate = certificate.clone();
             // The producer can have exactly one pull outstanding. Dropping
             // the task releases both a blocked receiver and a waiting turn.

@@ -266,6 +266,8 @@ struct Sealing {
     /// The newest id that was given out.
     issued: u64,
     destination: SocketAddr,
+    // A validated second socket is a destination, no longer a probe.
+    pictures: Option<Pending>,
     open: [Option<Pending>; CANDIDATES],
 }
 
@@ -291,6 +293,7 @@ impl Sealer {
                 name: direction.name(0),
                 issued: 0,
                 destination,
+                pictures: None,
                 open: Default::default(),
                 direction,
             }),
@@ -314,16 +317,38 @@ impl Sealer {
     /// For one more address to try, or for a socket that moves before the connection's other one.
     /// If [`CANDIDATES`] ids were given out since the current one, that moves on to a fresh one too.
     pub fn candidate(&self, destination: SocketAddr) -> Result<Candidate, SealError> {
+        self.issue(destination, 1)
+    }
+
+    /// The other socket may arrive later. If an earlier attempt delivered
+    /// only one probe, roll the current paths now, never halfway through
+    /// issuing the new pair.
+    pub fn first_of_pair(&self, destination: SocketAddr) -> Result<Candidate, SealError> {
+        self.issue(destination, 2)
+    }
+
+    fn issue(&self, destination: SocketAddr, needed: u64) -> Result<Candidate, SealError> {
         let mut state = self.state();
         if state.key.is_none() {
             return Err(SealError::Stopped);
         }
-        let hop = state.issued.saturating_sub(state.counter) == CANDIDATES as u64;
+        let current = state
+            .pictures
+            .as_ref()
+            .map_or(state.counter, |p| state.counter.max(p.counter));
+        let hop = state.issued.saturating_sub(current) + needed > CANDIDATES as u64;
+        let split = state.pictures.is_some();
         let counter = state
             .issued
-            .checked_add(if hop { 2 } else { 1 })
+            .checked_add(if hop { 2 + u64::from(split) } else { 1 })
             .ok_or(SealError::Stopped)?;
         if hop {
+            if split {
+                let name = state.direction.name(counter - 2);
+                let pictures = state.pictures.as_mut().unwrap();
+                pictures.counter = counter - 2;
+                pictures.name = name;
+            }
             state.counter = counter - 1;
             state.name = state.direction.name(state.counter);
         }
@@ -357,9 +382,43 @@ impl Sealer {
     /// [`Self::claim`] for what goes to that address.
     pub fn claim_for(&self, candidate: &Candidate, count: u16) -> Result<Batch, SealError> {
         let mut state = self.state();
-        let pending = state.open(candidate)?;
+        let pending = match state.pictures.as_ref() {
+            Some(p) if Arc::ptr_eq(&p.handle, &candidate.0) => p,
+            _ => state.open(candidate)?,
+        };
         let (name, destination) = (pending.name.clone(), pending.destination);
         state.claim(count, name, destination)
+    }
+
+    /// Keep a proven picture destination available to claim_for while the
+    /// next two addresses are under test. Replace it only after confirmation.
+    pub fn commit_pictures(&self, candidate: &Candidate) -> Result<(), SealError> {
+        let mut state = self.state();
+        state.pin(candidate)
+    }
+
+    /// The two proofs belong together. A superseded picture candidate
+    /// must never switch Rest on its own.
+    pub fn commit_pair(
+        &self,
+        rest: Candidate,
+        pictures: Option<&Candidate>,
+    ) -> Result<(), SealError> {
+        let mut state = self.state();
+        let pending = state.open(&rest)?;
+        let (counter, name, destination) =
+            (pending.counter, pending.name.clone(), pending.destination);
+        if let Some(pictures) = pictures {
+            if Arc::ptr_eq(&pictures.0, &rest.0) {
+                return Err(SealError::Ended);
+            }
+            state.pin(pictures)?;
+        }
+        state.close(&rest);
+        state.counter = counter;
+        state.name = name;
+        state.destination = destination;
+        Ok(())
     }
 
     /// Seals one packet and returns its number and destination together.
@@ -371,15 +430,7 @@ impl Sealer {
 
     /// Switches the current id and address together. Batches already claimed keep both.
     pub fn commit(&self, candidate: Candidate) -> Result<(), SealError> {
-        let mut state = self.state();
-        let pending = state.open(&candidate)?;
-        let (counter, name, destination) =
-            (pending.counter, pending.name.clone(), pending.destination);
-        state.close(&candidate);
-        state.counter = counter;
-        state.name = name;
-        state.destination = destination;
-        Ok(())
+        self.commit_pair(candidate, None)
     }
 
     /// Gives out no more numbers and wipes the secret. Packets of batches that were claimed before
@@ -391,10 +442,25 @@ impl Sealer {
         state.key = None;
         state.name = Name::default();
         state.open = Default::default();
+        state.pictures = None;
     }
 }
 
 impl Sealing {
+    fn pin(&mut self, candidate: &Candidate) -> Result<(), SealError> {
+        self.open(candidate)?;
+        let slot = self
+            .open
+            .iter_mut()
+            .find(|p| {
+                p.as_ref()
+                    .is_some_and(|p| Arc::ptr_eq(&p.handle, &candidate.0))
+            })
+            .ok_or(SealError::Ended)?;
+        self.pictures = slot.take();
+        Ok(())
+    }
+
     fn open(&self, candidate: &Candidate) -> Result<&Pending, SealError> {
         if self.key.is_none() {
             return Err(SealError::Stopped);
@@ -566,6 +632,8 @@ pub struct Opened<'a> {
     pub moved: bool,
     /// Number of ids behind the newest proven one when this packet opened.
     pub behind: usize,
+    /// The authenticated position in this direction's connection id sequence.
+    pub counter: u64,
     pub part: &'a mut [u8],
 }
 
@@ -661,6 +729,7 @@ impl Opener {
         Ok(Opened {
             sequence,
             behind: (self.names.len() - 1 - IDS_AHEAD).saturating_sub(at),
+            counter: self.counter + at as u64 + IDS_AHEAD as u64 + 1 - self.names.len() as u64,
             moved: self.advance(at),
             part,
         })

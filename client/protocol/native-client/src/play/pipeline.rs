@@ -94,6 +94,7 @@ impl Play {
         session: Arc<Shared>,
         audio_shared: Arc<AudioShared>,
     ) -> Result<Started, StartError> {
+        self.roaming(config.roaming);
         let active = self.live.current();
         let _ = self.live.shared.set(Arc::downgrade(&session));
         let listener = &session.listener;
@@ -108,6 +109,7 @@ impl Play {
                 .host_control_messages
                 .push(rubylight_protocol::clipboard_sync::CLIPBOARD_SYNC_MESSAGE_TYPE);
         }
+        outcome.host_roaming = true;
         outcome.host_pen_touch = true;
         outcome.host_pen_barrel_roll = true;
         if self.live.rate_change {
@@ -340,19 +342,47 @@ fn receive(
             video.counters.decoded_picture.store(0, Ordering::Release);
         }
         previous_socket = Arc::downgrade(sockets);
-        let pictures = sockets
+        let mut pictures = sockets
             .pictures
-            .as_ref()
+            .lock()
+            .unwrap()
+            .take()
             .ok_or(std::io::ErrorKind::InvalidData)?;
-        let mut batch = BatchReceiver::new(pictures, MAX_DATAGRAM, config.receive_coalescing);
+        let mut batch = BatchReceiver::new(&pictures, MAX_DATAGRAM, config.receive_coalescing);
         while !shared.stopping.load(Ordering::Acquire)
             && live.termination.get().is_none()
             && Arc::ptr_eq(&active, &live.current())
         {
             let count =
-                sockets
+                match sockets
                     .picture_wake
-                    .receive(&mut batch, pictures, Duration::from_millis(50))?;
+                    .receive(&mut batch, &pictures, Duration::from_millis(50))
+                {
+                    Ok(n) => n,
+                    Err(_) => {
+                        // The old interface can disappear ahead of the OS callback.
+                        // The control task owns the reconnect decision.
+                        if let Some(next) = sockets
+                            .picture_wake
+                            .wait(Duration::from_millis(50), &shared.stopping)
+                        {
+                            pictures = next;
+                            batch = BatchReceiver::new(
+                                &pictures,
+                                MAX_DATAGRAM,
+                                config.receive_coalescing,
+                            );
+                        }
+                        continue;
+                    }
+                };
+            if count == 0
+                && let Some(next) = sockets.picture_wake.take()
+            {
+                pictures = next;
+                batch = BatchReceiver::new(&pictures, MAX_DATAGRAM, config.receive_coalescing);
+                continue;
+            }
             if count == 0
                 && (shared.stopping.load(Ordering::Acquire)
                     || live.termination.get().is_some()

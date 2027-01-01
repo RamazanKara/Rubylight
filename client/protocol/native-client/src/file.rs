@@ -1,5 +1,6 @@
 //! The page or player lends its pinned endpoint. The worker keeps all local
 //! I/O and callbacks. Only QUIC and bounded handoffs run on the socket thread.
+use crate::play::Route;
 use nightjar_engine::http::{
     Error,
     page::{
@@ -35,6 +36,7 @@ struct Pool {
     name: String,
     run: [u8; 16],
     child: Mutex<Option<Child>>,
+    route: Option<Arc<Route>>,
 }
 struct Files {
     pool: Arc<Pool>,
@@ -44,7 +46,7 @@ struct Files {
 
 pub(super) fn register(
     peer: Arc<Peer>,
-    play: bool,
+    route: Option<Arc<Route>>,
     endpoint: &Endpoint,
     parent: &Connection,
     run: [u8; 16],
@@ -52,7 +54,9 @@ pub(super) fn register(
     let name = transport::tls_server_name(&peer.host, parent.remote_address())
         .to_str()
         .into_owned();
+    let play = route.is_some();
     let pool = Arc::new(Pool {
+        route,
         endpoint: endpoint.clone(),
         parent: parent.clone(),
         name,
@@ -111,6 +115,7 @@ async fn exchange(
     tx: &mpsc::Sender<Event>,
     mut spare: buffers::Receiver<Vec<u8>>,
 ) -> io::Result<()> {
+    let mut checking = pool.route.as_ref().map(|r| r.checking.subscribe());
     let conn = timeout(super::CONNECT, pool.get()).await??;
     let mut stream = conn.file(&route).await?;
     let send = |event| tx.send(event).map_err(|_| io::ErrorKind::Interrupted);
@@ -128,6 +133,14 @@ async fn exchange(
                     let (reply, data) = oneshot::channel();
                     send(Event::Read(want, upload, reply))?;
                     upload = data.await.map_err(|_| io::ErrorKind::Interrupted)?;
+                    if let Some(checking) = &mut checking {
+                        tokio::select! {
+                            _ = pool.parent.closed() => return Err(io::ErrorKind::Interrupted.into()),
+                            ready = checking.wait_for(|busy| !*busy) => {
+                                ready.map_err(|_| io::ErrorKind::Interrupted)?;
+                            }
+                        }
+                    }
                     stream.write(&upload[..want]).await?;
                     left -= want as u64;
                     sent += want as u64;

@@ -11,6 +11,8 @@ test-support = []
 
 [dependencies]
 nightjar-engine = { path = "../engine" }
+nightjar-policy = { path = "../policy" }
+quinn-proto = { version = "0.11.19", default-features = false }
 rubylight-protocol = { path = "../core" }
 rubylight-native-api = { path = "../native-api" }
 rubylight-native = { path = "../native" }

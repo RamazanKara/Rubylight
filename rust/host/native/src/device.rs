@@ -55,17 +55,36 @@ impl Device {
         let client = paired.client_by_certificate(self.peer.certificate.as_deref()?)?;
         (!invites::invited_expired(client)).then(|| read(client))
     }
+    fn playing(&self) -> bool {
+        self.link.as_ref().is_some_and(|l| l.current().is_some())
+    }
+    pub(super) fn peer(&self) -> tls::Connection {
+        let mut peer = self.peer.clone();
+        if self.playing() {
+            // Access checks concern the request's own authenticated QUIC
+            // path, including a file child while media proof is pending.
+            peer.peer = butterpollo_stream::network::udp_peer(self.connection.remote_address());
+        }
+        peer
+    }
     pub fn authorized(&self) -> bool {
         self.id.is_some()
             && self.current(|c| Some(&c.uuid) == self.id.as_ref()) == Some(true)
-            && self.peer.peer
-                == butterpollo_stream::network::udp_peer(self.connection.remote_address())
+            && (self.playing()
+                || self.peer.peer
+                    == butterpollo_stream::network::udp_peer(self.connection.remote_address()))
     }
 
     async fn invalidated(&self) -> u32 {
         let mut tick = interval(Duration::from_millis(200));
         loop {
             tick.tick().await;
+            if self.playing() {
+                if !self.viewer() {
+                    return close::REVOKED;
+                }
+                continue;
+            }
             if let Some(code) = invalidation(
                 self.peer.peer,
                 butterpollo_stream::network::udp_peer(self.connection.remote_address()),
@@ -125,7 +144,7 @@ impl Device {
 
     pub fn viewer(&self) -> bool {
         self.authorized()
-            && butterpollo_stream::device_access::status_client(&self.service.h, &self.peer)
+            && butterpollo_stream::device_access::status_client(&self.service.h, &self.peer())
                 .is_ok_and(|client| client.perm & butterpollo_stream::device_access::VIEW != 0)
     }
 
@@ -198,13 +217,19 @@ impl Device {
         let (urgent, media, binding) = tokio::select! {
             hello=timeout(Duration::from_secs(10),self.hello(tx.clone()))=>hello??,
             _=evicted(&mut exit)=>return Ok(()),
+            code=self.invalidated()=>{self.connection.close(code);return Ok(())},
         };
-        if let bulk::Binding::Child(link) = binding {
-            return bulk::serve(self, urgent, link).await;
-        }
         let mut caller = self.clone();
+        if let bulk::Binding::Child(link) = binding {
+            caller.link = link.clone();
+            return tokio::select! {
+                code=caller.invalidated()=>{self.connection.close(code);Ok(())},
+                result=bulk::serve(&caller, urgent, link)=>result,
+            };
+        }
         caller.link = media.as_ref().map(|guard| guard.link.clone());
         tokio::select! {
+            code=caller.invalidated()=>{self.connection.close(code);Ok(())},
             result=caller.control(urgent, tx, rx)=>result,
             result=caller.requests(exit,expires)=>result,
         }
@@ -365,6 +390,7 @@ impl Device {
             return Ok(());
         }
         let mut caller = self.clone();
+        caller.peer = self.peer();
         caller.peer.second_screen = match method {
             method::ROUTE => {
                 let meta = rubylight_native::wire::route::RouteRequest::decode(&request.json)
@@ -504,7 +530,6 @@ pub(super) async fn serve(service: Arc<Service>, local: SocketAddr, connection: 
     let code = tokio::select! {
         biased;
         _=device.connection.closed()=>return,
-        code=device.invalidated()=>code,
         _=device.run()=>invalidation(
             device.peer.peer,butterpollo_stream::network::udp_peer(device.connection.remote_address()),
             device.id.is_none() || device.authorized(),

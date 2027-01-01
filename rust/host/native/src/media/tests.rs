@@ -235,6 +235,13 @@ fn native_stream_picture_batches_stay_on_the_proven_port_until_confirmation() {
     );
     assert!(out.path(peer(&socket()), probe).is_err());
     batches(&pictures);
+    let (fresh, _) = keys(StreamRole::Host, peer(&control));
+    let out = Output::new(Socket::new(socket()).unwrap(), peer(&control), fresh);
+    let replies = (0..100)
+        .filter(|_| out.path(peer(&pictures), probe).is_ok())
+        .count();
+    assert!(replies > 0 && replies <= 32);
+    assert_eq!(out.peer(), peer(&control));
 }
 
 #[tokio::test]
@@ -333,7 +340,9 @@ async fn native_stream_picture_socket_requires_sealed_challenge_on_paired_connec
     };
     let probe = seal(dg::Step::Probe, [3; 16]);
     pictures.send_to(&probe, address).await.unwrap();
-    let challenge = get(receive(vec![0; 1200]).await);
+    let bytes = receive(vec![0; 1200]).await;
+    assert_eq!(bytes.len(), probe.len());
+    let challenge = get(bytes);
     assert_eq!(challenge.step, dg::Step::Challenge);
     let silent = || async {
         let mut packet = [0; dg::FIRST_DATAGRAM];
@@ -345,6 +354,18 @@ async fn native_stream_picture_socket_requires_sealed_challenge_on_paired_connec
     };
     pictures.send_to(&probe, address).await.unwrap();
     silent().await;
+    let third = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    for step in [dg::Step::Probe, dg::Step::Confirm] {
+        third
+            .send_to(&seal(step, challenge.token), address)
+            .await
+            .unwrap();
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(80), third.recv(&mut [0; 1200]))
+            .await
+            .is_err()
+    );
     let mut wrong = challenge.token;
     wrong[0] ^= 1;
     pictures

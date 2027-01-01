@@ -192,22 +192,30 @@ impl Write for Checksum {
 }
 
 pub(crate) fn generated(size: u64) -> Router<Shared> {
+    counted(size, Arc::default())
+}
+
+pub(crate) fn counted(size: u64, received: Arc<std::sync::atomic::AtomicUsize>) -> Router<Shared> {
     Router::new()
         .route(
             "/api/native/v1/files",
-            post(move |mut body: Body| async move {
-                let mut sum = Checksum::default();
-                let mut bytes = 0;
-                while let Some(frame) = poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
-                    let data = frame.unwrap().into_data().unwrap();
-                    sum.write_all(&data).unwrap();
-                    bytes += data.len() as u64;
+            post(move |mut body: Body| {
+                let received = received.clone();
+                async move {
+                    let mut sum = Checksum::default();
+                    let mut bytes = 0;
+                    while let Some(frame) = poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
+                        let data = frame.unwrap().into_data().unwrap();
+                        sum.write_all(&data).unwrap();
+                        bytes += data.len() as u64;
+                        received.store(bytes as usize, std::sync::atomic::Ordering::Release);
+                    }
+                    assert_eq!(bytes, size);
+                    (
+                        StatusCode::CREATED,
+                        axum::Json(json!({"name":hex::encode(sum.0.finalize()),"size":bytes})),
+                    )
                 }
-                assert_eq!(bytes, size);
-                (
-                    StatusCode::CREATED,
-                    axum::Json(json!({"name":hex::encode(sum.0.finalize()),"size":bytes})),
-                )
             }),
         )
         .route(

@@ -968,3 +968,51 @@ fn late_probes_do_not_displace_live_paths() {
         }
     }
 }
+
+#[test]
+fn split_media_survives_two_candidates_failing_repeatedly() {
+    let (seal, mut open) = host();
+    let mut pictures = seal.candidate(address(1)).unwrap();
+    seal.commit_pictures(&pictures).unwrap();
+    let mut seen = std::collections::HashMap::new();
+    for port in (2..62).step_by(2) {
+        let first = seal.candidate(address(port)).unwrap();
+        let other = seal.candidate(address(port + 1)).unwrap();
+        for candidate in [None, Some(&pictures), Some(&first), Some(&other)] {
+            let mut batch = match candidate {
+                Some(c) => seal.claim_for(c, 1),
+                None => seal.claim(1),
+            }
+            .unwrap();
+            let mut bytes = packet(7, 60);
+            batch.seal(&mut bytes).unwrap();
+            let peer = batch.destination();
+            assert_eq!(peer, *seen.entry(id_of(&bytes)).or_insert(peer));
+            open.open(&mut bytes).unwrap();
+        }
+        if port % 10 == 0 {
+            seal.commit(first).unwrap();
+            seal.commit_pictures(&other).unwrap();
+            assert_eq!(seal.claim_for(&pictures, 1).err(), Some(SealError::Ended));
+            pictures = other;
+        }
+    }
+}
+
+#[test]
+fn an_unanswered_single_probe_leaves_room_for_the_next_pair() {
+    let (seal, _) = host();
+    let pictures = seal.candidate(address(1)).unwrap();
+    seal.commit_pictures(&pictures).unwrap();
+    let unanswered = seal.first_of_pair(address(2)).unwrap();
+    let rest = seal.first_of_pair(address(3)).unwrap();
+    let next = seal.candidate(address(4)).unwrap();
+    assert_eq!(seal.claim_for(&unanswered, 1).err(), Some(SealError::Ended));
+    assert_eq!(
+        seal.claim_for(&pictures, 1).unwrap().destination(),
+        address(1)
+    );
+    seal.commit_pair(rest, Some(&next)).unwrap();
+    assert_eq!(seal.claim(1).unwrap().destination(), address(3));
+    assert_eq!(seal.claim_for(&next, 1).unwrap().destination(), address(4));
+}

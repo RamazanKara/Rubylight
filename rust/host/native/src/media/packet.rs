@@ -187,7 +187,7 @@ impl Pictures {
             0
         };
         let (data, all) = self.prepare(&frame, flags)?;
-        let ipv6 = out.peer.is_ipv6();
+        let ipv6 = out.peer().is_ipv6();
         let rate = out.pace(frame.rate_bps).max(1_000_000);
         let limit = network_pacing::startup_batch_payload_limit_for_period(
             frame.number,

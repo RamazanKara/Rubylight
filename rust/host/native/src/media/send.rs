@@ -1,6 +1,7 @@
 //! One turn per batch, one packet for sound or metadata. Producers keep
 //! their own buffers, including while waiting for the pacer outside the lock.
 pub(super) mod files;
+mod path;
 use super::feedback::Reports;
 use anyhow::{Result, ensure};
 use butterpollo_media_policy::network_pacing;
@@ -106,13 +107,6 @@ fn fallback(
     Ok(disable)
 }
 
-struct Pictures {
-    peer: SocketAddr,
-    token: [u8; 16],
-    candidate: Candidate,
-    confirmed: bool,
-}
-
 struct Order {
     #[cfg(test)]
     batches: [usize; 2],
@@ -120,7 +114,8 @@ struct Order {
     refused: Option<(SocketAddr, Instant)>,
     link: Option<std::sync::Weak<super::Link>>,
     budget: Budget,
-    pictures: Option<Pictures>,
+    paths: path::Paths,
+    settings: Option<(u32, Duration)>,
     reports: Reports,
     files: files::Rate,
     stopped: bool,
@@ -149,7 +144,7 @@ const CLASSES: [Class; 7] = [
 ];
 
 pub(super) struct Output {
-    pub peer: SocketAddr,
+    peer: std::sync::RwLock<SocketAddr>,
     pub start: Instant,
     socket: Arc<Socket>,
     sealer: Sealer,
@@ -163,7 +158,7 @@ impl Output {
     pub fn new(socket: Arc<Socket>, peer: SocketAddr, sealer: Sealer) -> Self {
         Self {
             socket,
-            peer,
+            peer: peer.into(),
             start: Instant::now(),
             sealer,
             order: Mutex::new(Order {
@@ -173,7 +168,8 @@ impl Output {
                 refused: None,
                 link: None,
                 budget: Budget::default(),
-                pictures: None,
+                paths: Default::default(),
+                settings: None,
                 reports: Reports::default(),
                 files: Default::default(),
                 stopped: false,
@@ -189,7 +185,7 @@ impl Output {
     pub fn bind(&self, link: &Arc<super::Link>) {
         let mut order = self.order.lock().unwrap();
         order.link = Some(Arc::downgrade(link));
-        order.window = Some(link.window.clone());
+        order.window = Some(link.window.read().unwrap().clone());
     }
 
     pub fn end_stream(&self) {
@@ -209,12 +205,10 @@ impl Output {
         let mut budget = Budget::new(slots as usize);
         let reports = Reports::new(rate_kbps, period);
         let mut order = self.order.lock().unwrap();
-        budget.receiver(
-            buffer_kib,
-            order.pictures.as_ref().is_some_and(|p| p.confirmed),
-        );
+        budget.receiver(buffer_kib, order.paths.pictures.is_some());
         order.budget = budget;
         order.reports = reports;
+        order.settings = Some((rate_kbps, period));
         order.files = Default::default();
         order.playing = true;
         order.refresh(self.now());
@@ -322,7 +316,7 @@ impl Output {
         socket.try_send(tx)?;
         let len = tx.contents.len();
         let n = len.div_ceil(tx.segment_size.unwrap_or(len).max(1));
-        let bytes = len + n * network_pacing::overhead(self.peer.is_ipv6());
+        let bytes = len + n * network_pacing::overhead(tx.destination.is_ipv6());
         self.note_quic(bytes);
         Ok(())
     }
@@ -332,62 +326,6 @@ impl Output {
         if let Ok(mut order) = self.order.try_lock() {
             self.charge_quic(&mut order);
         }
-    }
-
-    /// A second receive socket is bound to the proven peer's IP. Only a
-    /// sealed echo of our challenge can redirect picture batches to its port.
-    pub fn path(&self, from: SocketAddr, path: dg::Path) -> Result<()> {
-        ensure!(
-            path.class == dg::Class::Pictures && self.peer.ip() == from.ip() && from != self.peer
-        );
-        self.turn(Class::Feedback, |order, now| {
-            ensure!(!order.stopped);
-            match path.step {
-                Step::Probe => {
-                    if order.pictures.as_ref().is_none_or(|p| p.peer != from) {
-                        ensure!(!order.pictures.as_ref().is_some_and(|p| p.confirmed));
-                        let candidate = self
-                            .sealer
-                            .candidate(from)
-                            .map_err(|_| io::Error::from(io::ErrorKind::NotConnected))?;
-                        order.pictures = Some(Pictures {
-                            peer: from,
-                            candidate,
-                            token: rand::random(),
-                            confirmed: false,
-                        });
-                    }
-                }
-                Step::Confirm => {
-                    let p = order
-                        .pictures
-                        .as_mut()
-                        .ok_or(io::Error::from(io::ErrorKind::NotConnected))?;
-                    ensure!(p.peer == from && p.token == path.token);
-                    p.confirmed = true;
-                }
-                _ => anyhow::bail!("unexpected path step"),
-            }
-            let p = order.pictures.as_ref().unwrap();
-            let answer = dg::Path {
-                step: if path.step == Step::Probe {
-                    Step::Challenge
-                } else {
-                    Step::Moved
-                },
-                token: p.token,
-                ..path
-            };
-            let mut packet = [0; dg::MIN_DATAGRAM + dg::PATH_BYTES];
-            let head = PartHead {
-                kind: kind::PATH,
-                ..Default::default()
-            };
-            let at = dg::HEADER_BYTES + dg::PART_HEAD_BYTES;
-            packet[dg::HEADER_BYTES..at].copy_from_slice(&head.encode());
-            packet[at..at + dg::PATH_BYTES].copy_from_slice(&answer.encode());
-            self.seal_send(order, now, Class::Feedback, 0, 0, &mut packet, true)
-        })
     }
 
     pub fn send(&self, class: Class, track: u16, picture: u32, bytes: &mut [u8]) -> Result<()> {
@@ -427,11 +365,8 @@ impl Output {
         }
         let stride = bytes.len().min(MTU);
         let count = (bytes.len() / stride) as u16;
-        let mut batch = match &order.pictures {
-            // A challenge is the sole reply to an unconfirmed candidate.
-            Some(p) if video && (p.confirmed || class == Class::Feedback) => {
-                self.sealer.claim_for(&p.candidate, count)
-            }
+        let mut batch = match &order.paths.pictures {
+            Some(p) if video => self.sealer.claim_for(p, count),
             _ => self.sealer.claim(count),
         }
         .map_err(|_| io::Error::from(io::ErrorKind::NotConnected))?;
@@ -461,7 +396,7 @@ impl Output {
             .send(destination, bytes, stride, &mut order.refused)?;
         #[cfg(test)]
         {
-            order.batches[usize::from(destination != self.peer)] += 1;
+            order.batches[usize::from(destination != self.peer())] += 1;
         }
         Ok(())
     }

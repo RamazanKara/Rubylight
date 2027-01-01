@@ -109,7 +109,12 @@ impl Play {
                 let active = live.current();
                 let sockets = &active.sockets;
                 let Some(inputs) = &sockets.inputs else { break };
-                if inputs.closed.load(Ordering::Acquire) {
+                // No input can leave on a silent path. In particular do
+                // not exhaust the input retry rounds while PATH is still
+                // checking or RESUME is waiting for a line.
+                if inputs.closed.load(Ordering::Acquire)
+                    || sockets.route.silent.load(Ordering::Acquire)
+                {
                     thread::park();
                     continue;
                 }

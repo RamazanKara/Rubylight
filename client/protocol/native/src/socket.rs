@@ -51,6 +51,14 @@ pub fn endpoint(
     )
 }
 
+/// Keep the same discriminator on every new socket, including Quinn's
+/// previous socket during the drain after a rebind.
+pub fn rebind(endpoint: &Endpoint, socket: UdpSocket, packets: Arc<dyn Packets>) -> io::Result<()> {
+    socket.set_nonblocking(true)?;
+    let inner = TokioRuntime.wrap_udp_socket(socket)?;
+    endpoint.rebind_abstract(Arc::new(Socket { inner, packets }))
+}
+
 fn filter(packets: &dyn Packets, bytes: &mut [u8], meta: &mut RecvMeta) {
     let mut kept = 0;
     for start in (0..meta.len).step_by(meta.stride.max(1)) {

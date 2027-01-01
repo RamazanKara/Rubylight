@@ -1022,6 +1022,8 @@ def render_config_doc(cat, existing):
         is_debug = sec['heading'] == '#### Debug switches'
         for key in sec['keys']:
             s = by_key[key]
+            if s.get('pending') and s.get('doc_hidden'):
+                continue
             if is_debug:
                 orig_c = origin_cat.get(key, s['category'])
                 col_setting = f'{TAB_LABELS[_topic_tab(orig_c)]} › {s["group"]}: {s["label"]}'

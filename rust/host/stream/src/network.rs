@@ -62,9 +62,15 @@ pub fn tunnelled(peer: SocketAddr) -> bool {
 
 /// The client a media datagram came from, by the address its launch has. Answers go to `from`.
 pub(crate) fn media_client(from: SocketAddr) -> IpAddr {
-    rubylight_traverse::host::media_peer(from)
-        .ip()
-        .to_canonical()
+    udp_peer(from).ip()
+}
+
+/// Use the UDP bridge's source reservation. TCP pairing has a separate namespace
+/// and accepting one of its reservations here would acknowledge an unrelated socket.
+pub fn udp_peer(from: SocketAddr) -> SocketAddr {
+    let mut peer = rubylight_traverse::host::media_peer(from);
+    peer.set_ip(peer.ip().to_canonical());
+    peer
 }
 
 /// Whether any tunnelled peer uses `ip`, whatever its port (shared-address mode).

@@ -85,6 +85,8 @@ fn decode_all(bytes: &[u8]) {
 struct Ignores;
 
 impl Pc for Ignores {
+    fn lost(&mut self, _: u16) {}
+
     fn focus(&mut self, _: u16, surface: u16, _: u8, _: Option<Place>) -> bool {
         surface.is_multiple_of(2)
     }
@@ -106,8 +108,11 @@ fn claims_take_no_memory() {
     ] {
         for seed in seeds(file) {
             // Large numbers in every place, one, two and four bytes wide.
-            for width in [0, 1, 2, 4] {
-                for at in 0..=seed.len() - width.min(seed.len()) {
+            for width in [0, 1, 2, 4]
+                .into_iter()
+                .filter(|&width| width <= seed.len())
+            {
+                for at in 0..=seed.len() - width {
                     for value in [0xFF, 0x7F, 0x0F] {
                         let mut bytes = seed.clone();
                         bytes[at..at + width].fill(value);

@@ -90,6 +90,7 @@ pub struct Fixture {
     /// DESCRIBE and ANNOUNCE's FFmpeg probe panics.
     pub ffmpeg_probe_panics: AtomicBool,
     /// Ordered/unordered active display names exposed to monitor-switch integration tests.
+    pub display_enumerations: AtomicUsize,
     pub monitor_displays: Mutex<Vec<String>>,
     /// The displays a launch can name, and for each launch of the fixture the one it streams
     /// because it did.

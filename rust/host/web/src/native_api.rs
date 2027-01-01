@@ -13,6 +13,7 @@ pub mod coop;
 mod core_routes;
 mod curtain;
 mod displays;
+pub use displays::DisplayInventory;
 mod doctor;
 pub mod dvr;
 pub mod files;

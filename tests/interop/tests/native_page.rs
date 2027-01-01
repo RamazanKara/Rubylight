@@ -365,6 +365,12 @@ async fn real_host_page() {
             .values
             .insert("sunshine_name".into(), "Changed".into());
     }
+    h.fixture
+        .host
+        .page_changed(rubylight_protocol::native::record::resource::SESSION);
+    h.fixture
+        .host
+        .page_changed(rubylight_protocol::native::record::resource::DISPLAYS);
     until(|| {
         let Some(info) = transport.status(&pc.page_peer().unwrap()) else {
             return false;
@@ -479,4 +485,35 @@ async fn real_host_page() {
     let (https, native) = h.log.take();
     assert!(!https.iter().any(|path| path == PROFILE));
     assert_eq!(native.iter().filter(|path| *path == PROFILE).count(), 1);
+}
+
+#[tokio::test]
+async fn every_native_page_method_reaches_a_registered_host_handler() {
+    use axum::{body::Body, http::StatusCode};
+    use tower::ServiceExt;
+    let f = Fixture::new();
+    // An unpaired caller cannot trigger clipboard, power or application effects.
+    // It must reach the handler's own admission check rather than a router fallback.
+    let routes = native_api::router().merge(nvhttp::native_page_routes(f.gamestream.clone()));
+    let router = paired_https::router(f.host.clone(), routes);
+    for route in rubylight_native::routes::ROUTES {
+        let path = route.path.replace("{id}", "test").replace("{app_id}", "1");
+        let request = Request::builder()
+            .method(route.method)
+            .uri(format!("{path}?type=text"))
+            .extension(f.connection(true))
+            .extension(tls::ConnectionEnd::default())
+            .body(Body::empty())
+            .unwrap();
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert!(
+            !matches!(
+                response.status(),
+                StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED
+            ),
+            "{} {path} returned {}",
+            route.method,
+            response.status()
+        );
+    }
 }

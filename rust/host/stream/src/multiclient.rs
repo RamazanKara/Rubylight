@@ -490,7 +490,7 @@ impl Expired {
 impl DeviceGuests {
     /// Session guest changes, plus invitations and changes of pointer owner which
     /// are kept outside the guest list.
-    pub(crate) fn revision(&self) -> (u64, u64) {
+    pub fn revision(&self) -> (u64, u64) {
         (
             self.version.load(Ordering::Acquire),
             self.changes.load(Ordering::Acquire),

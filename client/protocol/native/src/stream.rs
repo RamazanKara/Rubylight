@@ -143,7 +143,7 @@ impl Request {
         if self.method != method::ROUTE {
             return Ok(0);
         }
-        let route = RouteRequest::decode(&self.json).ok_or_else(invalid)?;
+        let route = RouteRequest::decode(&self.json).map_err(|_| invalid())?;
         checked_length(route.bytes, max_body)
     }
 }
@@ -374,6 +374,11 @@ impl Stream {
     }
 
     pub async fn answer(mut self, method: u16, answer: &Answer) -> io::Result<()> {
+        self.send_answer(method, answer).await
+    }
+
+    /// Retain the stream for a reset if permission changes before the peer acknowledges FIN.
+    pub async fn send_answer(&mut self, method: u16, answer: &Answer) -> io::Result<()> {
         if self.kind != stream::REQUEST || !(100..=599).contains(&answer.status) {
             return Err(invalid());
         }
@@ -447,12 +452,6 @@ mod tests {
         );
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tests::{connect, pair};
 
     #[tokio::test]
     async fn denied_methods_do_not_wait_for_json_and_records_grow_only_as_received() {

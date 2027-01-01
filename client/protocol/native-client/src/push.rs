@@ -234,7 +234,7 @@ async fn fetch(conn: &Connection, target: String, resource: u16, port: u16) -> O
     let limit = rubylight_native::routes::lookup("GET", &get.target)?.reply_limit;
     let request = Request {
         method: method::ROUTE,
-        json: get.encode()?.into_bytes(),
+        json: get.encode().ok()?.into_bytes(),
         ..Default::default()
     };
     let limit = if resource == HOST {

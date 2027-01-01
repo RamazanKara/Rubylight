@@ -32,10 +32,15 @@ use vectors::seeds;
 
 /// Lets every second surface have the focus. What counts whole has it, with its lease.
 #[derive(Default)]
-struct Evens(Option<u16>);
+struct Evens(Option<u16>, Option<u16>);
 
 impl Pc for Evens {
+    fn lost(&mut self, _: u16) {
+        *self = Self::default();
+    }
+
     fn focus(&mut self, lease: u16, surface: u16, _: u8, _: Option<Place>) -> bool {
+        self.1 = None;
         self.0 = surface.is_multiple_of(2).then_some(lease);
         self.0.is_some()
     }
@@ -77,7 +82,7 @@ fn part_again(head: PartHead, part: &Part<'_>) -> Vec<u8> {
             out.extend_from_slice(bytes);
             shard.kind() == head.kind
         }
-        Part::Sound(sound) => sound.encode_into(&mut out),
+        Part::Sound(sound) => sound.encode_into(head.kind, &mut out),
         Part::Input(input) => {
             out.extend_from_slice(&input.number.to_le_bytes());
             out.extend_from_slice(input.body);
@@ -186,13 +191,13 @@ proptest! {
 
     #[test]
     fn native_routes(bytes in message(select(seeds(ROUTES)))) {
-        if let Some(request) = RouteRequest::decode(&bytes) {
+        if let Ok(request) = RouteRequest::decode(&bytes) {
             prop_assert!(request.target.starts_with('/') && !request.target.starts_with("//"));
             let known = |(name, _): &(_, _)| route::REQUEST_HEADERS.contains(name);
             prop_assert!(request.headers.iter().all(known));
             // Another writer's JSON may just fit without what ours always names.
-            if let Some(json) = request.encode() {
-                same!(request, RouteRequest::decode(json.as_bytes()));
+            if let Ok(json) = request.encode() {
+                same!(request, RouteRequest::decode(json.as_bytes()).ok());
             }
         }
         if let Some(answer) = RouteAnswer::decode(&bytes) {
@@ -224,11 +229,11 @@ proptest! {
             let (round, before) = receiver.applied();
             match step {
                 0 if at.index(2) == 0 => {
-                    prop_assert_eq!(receiver.unfocus(), pc.0.take());
+                    prop_assert_eq!(receiver.unfocus(), pc.0.take().or(pc.1.take()));
                 }
                 0 => {
                     receiver.release();
-                    pc.0 = None;
+                    pc.1 = pc.0.take();
                 }
                 1 => {
                     let long = Long {
@@ -248,7 +253,7 @@ proptest! {
                         prop_assert!(applied == before || applied == part.number);
                         // The other end hears any confirmation.
                         let mut sender = InputSender::default();
-                        let _ = sender.confirmed(part.number as u16, part.number, &mut Vec::new());
+                        let _ = sender.confirmed(0, part.number as u16, part.number, &mut Vec::new());
                     }
                 }
             }

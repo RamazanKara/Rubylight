@@ -24,6 +24,13 @@ use windows::{
     core::{PCSTR, PCWSTR, w},
 };
 
+// WM_DISPLAYCHANGE is delivered to the existing top-level window on its own thread.
+static DISPLAY_CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn display_changes() -> u64 {
+    DISPLAY_CHANGES.load(std::sync::atomic::Ordering::Acquire)
+}
+
 mod icon;
 mod notices;
 pub use butterpollo_session::tray::{Action, status};
@@ -539,6 +546,9 @@ unsafe extern "system" fn window(
             }
             // A display or DPI change redraws the badges at the new DPI size.
             if message == WM_DPICHANGED || message == WM_DISPLAYCHANGE {
+                if message == WM_DISPLAYCHANGE {
+                    DISPLAY_CHANGES.fetch_add(1, std::sync::atomic::Ordering::Release);
+                }
                 let dpi = (message == WM_DPICHANGED)
                     .then_some((wparam.0 & 0xffff) as u32)
                     .filter(|&d| d > 0);

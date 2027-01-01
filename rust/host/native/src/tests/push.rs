@@ -125,7 +125,7 @@ async fn one_change_is_pushed_and_confirmed_on_resubscribe_then_unsubscribe_stop
             let n = source.load(Ordering::Acquire);
             async move {
                 if n == 2 {
-                    " ".repeat(record::MAX_STATE + 1)
+                    " ".repeat((1 << 20) + 1)
                 } else {
                     n.to_string()
                 }
@@ -146,6 +146,7 @@ async fn one_change_is_pushed_and_confirmed_on_resubscribe_then_unsubscribe_stop
             subscribe(&c, method::SUBSCRIBE, &ids).await;
         }
         value.store(n, Ordering::Release);
+        f.host.page_changed(resource::SESSION);
         let State::Changed {
             flags,
             revision: actual,
@@ -206,6 +207,7 @@ async fn no_queued_projection_survives_loss_of_a_right() {
         receive(&mut state, &mut data).await,
         State::Changed { revision: 1, .. }
     ));
+    f.host.page_changed(resource::GUESTS);
     timeout(Duration::from_secs(3), began.notified())
         .await
         .unwrap();
@@ -223,4 +225,102 @@ async fn no_queued_projection_survives_loss_of_a_right() {
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn ten_devices_share_one_enumeration_until_a_display_notification() {
+    use butterpollo_stream::stream::reconnect_harness;
+    let f = role_fixture("owner");
+    let probe = Arc::new(reconnect_harness::Fixture::default());
+    *probe.monitor_displays.lock().unwrap() = vec!["display-one".into()];
+    f.host.set_reconnect_fixture(probe.clone());
+    let (h, first) = setup(&f);
+    let mut clients = vec![first];
+    for index in 1..10 {
+        let identity = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+        let mut client = f.host.paired.read().unwrap().clients[0].clone();
+        client.uuid = format!("page-{index}");
+        client.cert = identity.cert.pem();
+        f.host.paired.write().unwrap().clients.push(client);
+        let mut endpoint = endpoint(udp(), None, Arc::new(())).unwrap();
+        endpoint.set_default_client_config(
+            client_config(
+                Identity {
+                    certificate: identity.cert.der().clone(),
+                    key: identity.signing_key.serialize_der().try_into().unwrap(),
+                },
+                Some(&f.host.identity.der),
+                false,
+            )
+            .unwrap(),
+        );
+        clients.push(endpoint);
+    }
+    let mut connections = Vec::new();
+    for client in &clients {
+        let (c, urgent, _) = connect(h.endpoint.local_addr().unwrap(), client).await;
+        let ids = [resource::DISPLAYS];
+        assert_eq!(subscribe(&c, method::SUBSCRIBE, &ids).await.accepted, ids);
+        let mut state = state(&c).await;
+        assert!(matches!(
+            receive(&mut state, &mut vec![]).await,
+            State::Changed { revision: 1, .. }
+        ));
+        connections.push((c, urgent, state));
+        assert_eq!(probe.display_enumerations.load(Ordering::Acquire), 1);
+    }
+    let quiet = std::time::Instant::now();
+    for (_, _, state) in &mut connections {
+        assert_eq!(receive(state, &mut vec![]).await, State::Heartbeat);
+    }
+    assert!(quiet.elapsed() >= Duration::from_secs(1));
+    assert_eq!(probe.display_enumerations.load(Ordering::Acquire), 1);
+    probe
+        .monitor_displays
+        .lock()
+        .unwrap()
+        .push("display-two".into());
+    f.host.page_changed(resource::DISPLAYS);
+    for (_, _, state) in &mut connections {
+        assert!(matches!(
+            receive(state, &mut vec![]).await,
+            State::Changed { revision: 2, .. }
+        ));
+    }
+    assert_eq!(probe.display_enumerations.load(Ordering::Acquire), 2);
+}
+
+#[tokio::test]
+async fn second_screen_uses_its_own_projection_and_cache() {
+    let f = role_fixture("owner");
+    let route = Router::new().route(
+        path(resource::SESSION).unwrap(),
+        get(
+            |axum::Extension(peer): axum::Extension<tls::Connection>| async move {
+                if peer.second_screen {
+                    "second"
+                } else {
+                    "primary"
+                }
+            },
+        ),
+    );
+    let (h, client) = setup_with(&f, route);
+    for second in [false, true, false] {
+        let (c, _urgent, _) = connect(h.endpoint.local_addr().unwrap(), &client).await;
+        let reply = call(
+            &c,
+            method::SUBSCRIBE,
+            json!({"resources":[resource::SESSION], "second_screen":second}),
+        )
+        .await;
+        assert_eq!(reply.status, 200);
+        let mut state = state(&c).await;
+        let mut data = vec![];
+        let State::Changed { json, revision, .. } = receive(&mut state, &mut data).await else {
+            panic!()
+        };
+        assert_eq!(revision, 1);
+        assert_eq!(json, if second { "second" } else { "primary" }.as_bytes());
+    }
 }

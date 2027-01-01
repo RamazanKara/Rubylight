@@ -270,7 +270,7 @@ fn exchange(
     let outgoing = Request {
         method: method::ROUTE,
         operation: operation(call.method)?,
-        json: route.encode()?.into_bytes(),
+        json: route.encode().ok()?.into_bytes(),
         body: call.body.map_or_else(Vec::new, |b| b.bytes.to_vec()),
     };
     let id = outgoing.operation;

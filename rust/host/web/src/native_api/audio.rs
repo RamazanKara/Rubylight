@@ -106,6 +106,7 @@ fn write_settings(h: &Shared, connection: &Connection, body: &[u8]) -> Reply {
             None => failure,
         }
     })?;
+    h.page_changed(rubylight_protocol::native::record::resource::AUDIO);
     tracing::info!(
         client = %client.name,
         changes = ?write.changes,

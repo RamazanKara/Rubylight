@@ -311,13 +311,16 @@ async fn unanswered_initials_trigger_retry_and_leave_room_for_a_proven_address()
         .map(|_| silent.connect(address, "localhost").unwrap())
         .collect();
     timeout(Duration::from_secs(5), async {
-        while h.handshakes.available_permits() > HANDSHAKES / 2 {
+        while h.handshakes.available_permits() > HANDSHAKES - admission::UNPROVEN {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         let (_next, _urgent, next) = connect(address, &client).await;
         assert_eq!(hello.run, next.run);
         assert_eq!(call(&live, method::IDENTIFY, json!({})).await.status, 200);
-        assert_eq!(h.handshakes.available_permits(), HANDSHAKES / 2);
+        assert_eq!(
+            h.handshakes.available_permits(),
+            HANDSHAKES - admission::UNPROVEN
+        );
     })
     .await
     .unwrap();
@@ -390,4 +393,26 @@ async fn refusal_after_the_unknown_device_deadline_is_delivered() {
     );
     let (c, _urgent, _) = connect(host.endpoint.local_addr().unwrap(), &client).await;
     assert_eq!(call(&c, method::PAIR_APPROVAL, json!({})).await.status, 403);
+}
+
+fn second_device(f: &Fixture) -> Endpoint {
+    let cert = include_str!("../../../core/crypto/testdata/moonlight-tv-client.pem");
+    let private = include_str!("../../../core/crypto/testdata/moonlight-tv-client.key");
+    let mut second = f.host.paired.read().unwrap().clients[0].clone();
+    second.uuid = "other-device".into();
+    second.cert = cert.into();
+    f.host.paired.write().unwrap().clients.push(second);
+    let identity = Identity {
+        certificate: butterpollo_crypto::crypto::certificate_der(cert)
+            .unwrap()
+            .into(),
+        key: rustls_pemfile::private_key(&mut private.as_bytes())
+            .unwrap()
+            .unwrap(),
+    };
+    let mut endpoint = endpoint(udp(), None, Arc::new(())).unwrap();
+    endpoint.set_default_client_config(
+        client_config(identity, Some(&f.host.identity.der), false).unwrap(),
+    );
+    endpoint
 }

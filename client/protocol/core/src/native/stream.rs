@@ -70,6 +70,12 @@ pub mod close {
     pub const TIME: u32 = 8;
     /// A connection id is taken already; connect again.
     pub const AGAIN: u32 = 9;
+    /// Two successive input rounds failed to make progress for a second each.
+    pub const INPUT_STALLED: u32 = 10;
+    /// Arrange a file transfer on the bulk connection for this target.
+    pub const USE_FILE: u32 = 11;
+    /// ROUTE cannot carry a Range condition.
+    pub const RANGE: u32 = 12;
 }
 
 /// A stream's first bytes.

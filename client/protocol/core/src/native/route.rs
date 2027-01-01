@@ -12,8 +12,17 @@
 //!
 //! `type` is the content type and is absent without one. Of other headers only [`REQUEST_HEADERS`]
 //! and [`HEADERS`] go along, and the key is absent from a request without any. A reader skips keys
-//! and headers it doesn't know, and refuses one it knows twice.
+//! and headers it doesn't know, and refuses one it knows twice. The target is the complete
+//! HTTPS path and query, including `/api/native/v1` for the native API.
+//!
+//! Range is explicitly refused ([`close::RANGE`]). A request for
+//! `/api/native/v1/dvr/clips/{id}/content` always gets [`close::USE_FILE`] instead. Arrange a
+//! [file](super::stream::FILE) on the bulk connection with the same device rights. The transfer
+//! request gives the offset and length in bytes, the answer gives the total size (all u64).
+//! For a range starting at or past EOF answer 416 with that size and no file. Otherwise the file
+//! head names the offset and actual length, clipped at EOF.
 
+use super::stream::close;
 use crate::clipboard_sync::offers::{Parser, json_escape};
 use alloc::format;
 use alloc::string::String;
@@ -135,12 +144,23 @@ fn headers_json(headers: &Headers) -> String {
     format!("\"headers\":{{{}}}", headers.join(","))
 }
 
-fn read_headers(json: &mut Parser<'_>, known: &[&'static str]) -> Option<Headers> {
+fn read_headers(
+    json: &mut Parser<'_>,
+    known: &[&'static str],
+    mut range: Option<&mut bool>,
+) -> Option<Headers> {
     let mut all = Vec::new();
     object(json, |key, json| {
         match known.iter().find(|name| **name == key) {
             Some(name) => all.push((*name, json.parse_string()?)),
-            None => json.skip_value()?,
+            None => {
+                if key.eq_ignore_ascii_case("range")
+                    && let Some(found) = &mut range
+                {
+                    **found = true;
+                }
+                json.skip_value()?;
+            }
         }
         Some(())
     })?;
@@ -152,20 +172,36 @@ fn bounded(json: String) -> Option<String> {
 }
 
 impl RouteRequest {
-    fn valid(&self) -> bool {
-        (1..=MAX_VERB).contains(&self.verb.len())
+    fn check(&self, range: bool) -> Result<(), u32> {
+        let path = self.target.split('?').next().unwrap_or_default();
+        if path
+            .strip_prefix("/api/native/v1/dvr/clips/")
+            .and_then(|path| path.strip_suffix("/content"))
+            .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+        {
+            return Err(close::USE_FILE);
+        }
+        if range
+            || self
+                .headers
+                .iter()
+                .any(|(key, _)| key.eq_ignore_ascii_case("range"))
+        {
+            return Err(close::RANGE);
+        }
+        ((1..=MAX_VERB).contains(&self.verb.len())
             && self.verb.bytes().all(|b| b.is_ascii_uppercase())
             && target_ok(&self.target)
             && self.kind.as_deref().is_none_or(value_ok)
             && self.bytes <= MAX_BYTES
-            && headers_ok(&self.headers, &REQUEST_HEADERS)
+            && headers_ok(&self.headers, &REQUEST_HEADERS))
+        .then_some(())
+        .ok_or(close::FORMAT)
     }
 
-    /// `None` for what [`Self::decode`] refuses.
-    pub fn encode(&self) -> Option<String> {
-        if !self.valid() {
-            return None;
-        }
+    /// Returns the same stream close code as [`Self::decode`] on refusal.
+    pub fn encode(&self) -> Result<String, u32> {
+        self.check(false)?;
         let headers = match self.headers.is_empty() {
             true => String::new(),
             false => format!(",{}", headers_json(&self.headers)),
@@ -177,9 +213,12 @@ impl RouteRequest {
             kind_json(self.kind.as_ref()),
             self.bytes
         ))
+        .ok_or(close::LIMIT)
     }
 
-    pub fn decode(json: &[u8]) -> Option<Self> {
+    /// Reads the request or gives the stream close code for the caller to send.
+    pub fn decode(json: &[u8]) -> Result<Self, u32> {
+        let mut range = false;
         let (mut verb, mut target, mut kind, mut bytes) = (None, None, None, None);
         let mut headers = None;
         whole(json, |key, json| match key {
@@ -187,17 +226,22 @@ impl RouteRequest {
             "target" => once(&mut target, json.parse_string()),
             "type" => once(&mut kind, json.parse_string()),
             "bytes" => once(&mut bytes, json.parse_u64()),
-            "headers" => once(&mut headers, read_headers(json, &REQUEST_HEADERS)),
+            "headers" => once(
+                &mut headers,
+                read_headers(json, &REQUEST_HEADERS, Some(&mut range)),
+            ),
             _ => json.skip_value(),
-        })?;
+        })
+        .ok_or(close::FORMAT)?;
         let request = Self {
-            verb: verb?,
-            target: target?,
+            verb: verb.ok_or(close::FORMAT)?,
+            target: target.ok_or(close::FORMAT)?,
             kind,
-            bytes: bytes?,
+            bytes: bytes.ok_or(close::FORMAT)?,
             headers: headers.unwrap_or_default(),
         };
-        request.valid().then_some(request)
+        request.check(range)?;
+        Ok(request)
     }
 }
 
@@ -226,7 +270,7 @@ impl RouteAnswer {
         whole(json, |key, json| match key {
             "type" => once(&mut kind, json.parse_string()),
             "bytes" => once(&mut bytes, json.parse_u64()),
-            "headers" => once(&mut headers, read_headers(json, &HEADERS)),
+            "headers" => once(&mut headers, read_headers(json, &HEADERS, None)),
             _ => json.skip_value(),
         })?;
         let answer = Self {
@@ -247,11 +291,17 @@ mod tests {
         RouteRequest::decode(
             format!("{{\"verb\":\"GET\",\"target\":\"{target}\",\"bytes\":0}}").as_bytes(),
         )
+        .ok()
     }
 
     #[test]
     fn a_target_stays_on_this_pc() {
-        for good in ["/", "/api/v1/library?all=1&q=%C3%A4", "/api//x", "/a:b@c"] {
+        for good in [
+            "/",
+            "/api/native/v1/library?all=1&q=%C3%A4",
+            "/api//x",
+            "/a:b@c",
+        ] {
             assert_eq!(target(good).unwrap().target, good);
         }
         for bad in [
@@ -276,7 +326,7 @@ mod tests {
 
     #[test]
     fn requests_are_read_with_room_to_grow() {
-        let read = |json: &str| RouteRequest::decode(json.as_bytes());
+        let read = |json: &str| RouteRequest::decode(json.as_bytes()).ok();
         let wanted = RouteRequest {
             verb: "PUT".to_owned(),
             target: "/a".to_owned(),
@@ -284,7 +334,7 @@ mod tests {
             ..Default::default()
         };
         let json = "{\"verb\":\"PUT\",\"target\":\"/a\",\"bytes\":33554432}";
-        assert_eq!(wanted.encode().as_deref(), Some(json));
+        assert_eq!(wanted.encode().as_deref(), Ok(json));
         for same in [
             json,
             " { \"bytes\" : 33554432 , \"new\":[{\"a\":null}], \"target\":\"\\/a\",\"verb\":\"P\\u0055T\" } ",
@@ -333,7 +383,7 @@ mod tests {
                 headers: Vec::from([bad]),
                 ..Default::default()
             };
-            assert_eq!(request.encode(), None);
+            assert_eq!(request.encode(), Err(close::FORMAT));
         }
     }
 

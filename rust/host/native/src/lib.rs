@@ -6,10 +6,13 @@ mod operations;
 mod pairing;
 mod play;
 pub use play::start_play;
+mod publisher;
 mod push;
 mod route;
 
-use admission::{HANDSHAKES, Limits};
+#[cfg(test)]
+use admission::HANDSHAKES;
+use admission::Limits;
 use anyhow::{Context, Result};
 use axum::Router;
 use butterpollo_stream::{network, state::Shared, tls};
@@ -25,30 +28,67 @@ use std::{
     thread,
     time::Duration,
 };
-use tokio::{runtime::Handle, time::timeout};
+use tokio::{runtime::Handle, sync::watch, time::timeout};
 
 pub struct Listener {
     endpoint: Endpoint,
+    service: Arc<Service>,
     #[cfg(test)]
     handshakes: Arc<tokio::sync::Semaphore>,
     accept: Option<thread::JoinHandle<()>>,
 }
 
+impl Listener {
+    fn stop(&self) {
+        self.service.stopping.send_replace(true);
+        self.endpoint.close(close::DONE.into(), b"");
+    }
+
+    /// Withdraw the advertised port even if a peer stopped reading its last reply.
+    pub async fn shutdown(mut self) {
+        self.stop();
+        let accept = self.accept.take();
+        let drain = async {
+            if let Some(thread) = accept {
+                let _ = tokio::task::spawn_blocking(move || thread.join()).await;
+            }
+            self.service.stopping.closed().await;
+            self.endpoint.wait_idle().await;
+        };
+        let _ = timeout(Duration::from_secs(2), drain).await;
+    }
+}
+
 impl Drop for Listener {
     fn drop(&mut self) {
-        self.endpoint.close(close::DONE.into(), b"");
-        if let Some(thread) = self.accept.take() {
-            let _ = thread.join();
-        }
+        self.stop();
+    }
+}
+
+impl Service {
+    // Includes operations which may outlive the connection that started them.
+    fn spawn<T: Send + 'static>(
+        &self,
+        work: impl Future<Output = T> + Send + 'static,
+    ) -> tokio::task::JoinHandle<Option<T>> {
+        let mut stop = self.stopping.subscribe();
+        tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                _=stop.wait_for(|stopping| *stopping)=>None,
+                result=work=>Some(result),
+            }
+        })
     }
 }
 
 struct Service {
+    stopping: watch::Sender<bool>,
     h: Shared,
     router: Router,
     limits: Limits,
     operations: operations::Operations,
-    versions: push::Versions,
+    publisher: publisher::Publisher,
     run: [u8; 16],
 }
 
@@ -92,15 +132,17 @@ fn listen_on(
     let endpoint = endpoint(socket, Some(config), packets)?;
     let address = endpoint.local_addr()?;
     let service = Arc::new(Service {
+        stopping: watch::channel(false).0,
         router,
         h,
         limits: Limits::default(),
         operations: Default::default(),
-        versions: Default::default(),
+        publisher: Default::default(),
         run: rand::random(),
     });
     #[cfg(test)]
     let handshakes = service.limits.handshakes.clone();
+    let owner = service.clone();
     let runtime = Handle::current();
     let listener = endpoint.clone();
     // Initial acceptance (including the first TLS flight) is synchronous in Quinn.
@@ -121,7 +163,9 @@ fn listen_on(
     started
         .recv()
         .context("the native accept thread stopped during startup")?;
+    owner.spawn(publisher::maintain(owner.clone()));
     Ok(Listener {
+        service: owner,
         endpoint,
         #[cfg(test)]
         handshakes,
@@ -129,18 +173,51 @@ fn listen_on(
     })
 }
 
-fn accept_one(service: &Arc<Service>, mut local: SocketAddr, incoming: Incoming) {
-    let peer = incoming.remote_address();
-    if let Some(ip) = incoming.local_ip() {
-        local.set_ip(ip)
+fn canonical(mut address: SocketAddr) -> SocketAddr {
+    address.set_ip(address.ip().to_canonical());
+    address
+}
+
+fn local_address(
+    mut bound: SocketAddr,
+    destination: Option<std::net::IpAddr>,
+    peer: SocketAddr,
+) -> std::io::Result<SocketAddr> {
+    if let Some(ip) = destination {
+        bound.set_ip(ip);
     }
+    if bound.ip().is_unspecified() {
+        // A UDP connect asks the OS for the route without sending any packet.
+        let probe = UdpSocket::bind(if peer.is_ipv4() {
+            "0.0.0.0:0"
+        } else {
+            "[::]:0"
+        })?;
+        probe.connect(peer)?;
+        bound.set_ip(probe.local_addr()?.ip());
+    }
+    Ok(canonical(bound))
+}
+
+fn accept_one(service: &Arc<Service>, bound: SocketAddr, incoming: Incoming) {
+    let source = canonical(incoming.remote_address());
+    let peer = network::udp_peer(source);
+    let Ok(local) = local_address(bound, incoming.local_ip(), source) else {
+        incoming.ignore();
+        return;
+    };
+    let group = service.limits.group(peer.ip());
     let pool = &service.limits.handshakes;
     if !incoming.remote_address_validated()
-        && (pool.available_permits() <= HANDSHAKES / 2 || !network::peer_at_home(peer, local))
+        && (service.limits.needs_retry(&group) || !network::peer_at_home(peer, local))
     {
         let _ = incoming.retry();
         return;
     }
+    let Ok(group_permit) = group.try_acquire_owned() else {
+        incoming.ignore();
+        return;
+    };
     let Ok(permit) = pool.clone().try_acquire_owned() else {
         incoming.ignore();
         return;
@@ -148,14 +225,14 @@ fn accept_one(service: &Arc<Service>, mut local: SocketAddr, incoming: Incoming)
     let Ok(connecting) = incoming.accept() else {
         return;
     };
-    let service = service.clone();
-    tokio::spawn(async move {
+    let owner = service.clone();
+    service.spawn(async move {
         let result = timeout(Duration::from_secs(10), connecting).await;
-        drop(permit);
+        drop((permit, group_permit));
         if let Ok(Ok(connection)) = result
             && let Ok(connection) = Connection::new(connection)
         {
-            device::serve(service, local, connection).await;
+            device::serve(owner, local, connection).await;
         }
     });
 }

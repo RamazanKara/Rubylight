@@ -269,12 +269,16 @@ test('/work hides Fallback to HEVC and refreshes live stream softly via keyframe
   assert.doesNotMatch(workSrc, /handleFallbackHevc|onfallbackhevc/);
   assert.doesNotMatch(workSrc, /canFallbackHevc/);
 
-  // Retry stream uses live keyframe request and never replays a spent grant via attachWorkstation.
+  // Retry stream uses live keyframe request; without a live stream the visit signs in again, and a
+  // visit that has ended asks for a new code. It never replays a spent grant via attachWorkstation.
   const retryBody = workSrc.slice(workSrc.indexOf('function handleRetryStream()'), workSrc.indexOf('function handleResetDisplay()'));
   assert.match(retryBody, /stream\?\.isSignallingLive\(\)/);
   assert.match(retryBody, /stream\.requestKeyframe\(\)/);
   assert.doesNotMatch(retryBody, /attachWorkstation/);
-  assert.match(retryBody, /Re-authorize/);
+  assert.match(retryBody, /return;\s+\}\s+retryVisit\(\);/);
+  const visitBody = workSrc.slice(workSrc.indexOf('async function retryVisit()'), workSrc.indexOf('function handleRetryStream()'));
+  assert.match(visitBody, /if \(retryBlocked\) return;/);
+  assert.match(visitBody, /if \(!saved\) \{\s+returning = null;\s+phase = 'auth';/);
 
   // WorkStream.requestKeyframe sends {"type":"request-keyframe"} over open control channel without closing.
   const sent = [];

@@ -2,9 +2,12 @@
 //! Dispatch is a one-way boundary. Only an unanswered connection attempt can
 //! authorize the caller's automatic Moonlight fallback.
 
+mod pipeline;
+mod setup;
 mod socket;
 use super::{CONNECT, addresses, greet, identity, retryable, route};
 use nightjar_engine::http::{Client, page::Peer, transport};
+pub use pipeline::{Playback, Source, Started};
 use rubylight_native::{
     Connection, Identity, Request, Stream, client_config, endpoint,
     quinn::Endpoint,
@@ -20,6 +23,7 @@ use rubylight_native::{
 use rubylight_native_api::stream::{
     Answer, Attachment, Launch, MAX_REQUEST, Plan, PlanRequest, Refusal,
 };
+pub use setup::video_format;
 use socket::{Open, Sockets};
 use std::{
     io,
@@ -111,7 +115,7 @@ impl Dial {
             let mut list = addresses(&self.peer).await.map_err(|_| Failure::Offline)?.into_iter();
             let mut tasks = tokio::task::JoinSet::<io::Result<Open>>::new();
             let mut next = tokio::time::Instant::now();
-            let mut failure = Failure::Offline;
+
             loop {
                 tokio::select! {
                     result = tasks.join_next(), if !tasks.is_empty() => {
@@ -119,7 +123,7 @@ impl Dial {
                             Ok(open) => return Ok(open),
                             Err(err) => {
                                 if matches!(err.kind(),io::ErrorKind::InvalidData | io::ErrorKind::PermissionDenied) {
-                                    failure = Failure::Invalid;
+                                    return Err(Failure::Invalid);
                                 }
                                 next = tokio::time::Instant::now();
                             }
@@ -130,7 +134,7 @@ impl Dial {
                         tasks.spawn(async move { socket::open(&peer, addr, config, hello).await });
                         next = tokio::time::Instant::now() + transport::HAPPY_EYEBALLS_DELAY;
                     }
-                    else => return Err(failure),
+                    else => return Err(Failure::Offline),
                 }
             }
         }).await.map_err(|_| Failure::Offline)?
@@ -225,6 +229,7 @@ struct Active {
     pub connection: Connection,
     pub video_epoch: AtomicU16,
     pub audio_epoch_format: AtomicU32,
+    audio_report: Mutex<Option<wire::feedback::TrackState>>,
 }
 
 impl Active {
@@ -233,6 +238,7 @@ impl Active {
         let audio = answer.tracks.sounds[0];
         Arc::new(Self {
             video_epoch: AtomicU16::new(video.track.epoch),
+            audio_report: Mutex::new(None),
             audio_epoch_format: AtomicU32::new(sound_id(audio.track.epoch, audio.format)),
             answer,
             sockets,
@@ -334,6 +340,9 @@ impl Play {
     }
     pub fn remote_address(&self) -> SocketAddr {
         self.live.current().connection.remote_address()
+    }
+    pub fn rtt(&self) -> Duration {
+        self.live.current().connection.rtt()
     }
     pub fn pause(&self, paused: bool) {
         self.paused.send_replace(paused);

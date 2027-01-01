@@ -2019,6 +2019,7 @@ dependencies = [
  "nightjar-engine",
  "rubylight-native",
  "rubylight-native-api",
+ "rubylight-protocol",
  "rubylight-wire",
  "rustls",
  "rustls-pki-types",

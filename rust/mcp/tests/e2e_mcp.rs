@@ -29,6 +29,12 @@ mod unix_e2e {
     use tokio::sync::Mutex;
     use tokio_util::sync::CancellationToken;
 
+    /// The program under test. nextest says where it is when the tests run on another PC than the one that built them.
+    fn program() -> std::ffi::OsString {
+        std::env::var_os("NEXTEST_BIN_EXE_rubylight-mcp")
+            .unwrap_or_else(|| env!("CARGO_BIN_EXE_rubylight-mcp").into())
+    }
+
     const COMPUTER_USE_TOOLS: &[&str] = &[
         "agent_control",
         "clipboard_get",
@@ -710,7 +716,7 @@ mod unix_e2e {
         }
 
         async fn spawn_args(extra_args: &[String], dev: bool) -> Self {
-            let mut cmd = Command::new(env!("CARGO_BIN_EXE_rubylight-mcp"));
+            let mut cmd = Command::new(program());
             cmd.args(extra_args)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -2127,7 +2133,7 @@ mod unix_e2e {
         )
         .unwrap();
 
-        let doc_ok = Command::new(env!("CARGO_BIN_EXE_rubylight-mcp"))
+        let doc_ok = Command::new(program())
             .args(["--doctor", "--target", "nightjar", "--manifest"])
             .arg(&manifest_path)
             .output()
@@ -2148,7 +2154,7 @@ mod unix_e2e {
 
         // Explicit --socket outside --manifest MUST fail closed at startup!
         let outside_sock = manifest_dir.path().join("outside.sock");
-        let doc_outside = Command::new(env!("CARGO_BIN_EXE_rubylight-mcp"))
+        let doc_outside = Command::new(program())
             .args(["--doctor", "--target", "nightjar", "--manifest"])
             .arg(&manifest_path)
             .arg("--socket")
@@ -2177,7 +2183,7 @@ mod unix_e2e {
             .unwrap(),
         )
         .unwrap();
-        let doc_mismatch = Command::new(env!("CARGO_BIN_EXE_rubylight-mcp"))
+        let doc_mismatch = Command::new(program())
             .args(["--doctor", "--target", "nightjar", "--manifest"])
             .arg(&bad_run_manifest)
             .output()
@@ -2206,7 +2212,7 @@ mod unix_e2e {
                 "endpoint": bridge.socket_path.to_string_lossy()
             }));
         }
-        let doc_no_run = Command::new(env!("CARGO_BIN_EXE_rubylight-mcp"))
+        let doc_no_run = Command::new(program())
             .args(["--doctor", "--target", "nightjar", "--manifest"])
             .arg(&manifest_path)
             .output()
@@ -2235,7 +2241,7 @@ mod unix_e2e {
         unverified_client.close().await;
 
         // --doctor pointing at a missing socket exits 2 cleanly
-        let doc_miss = Command::new(env!("CARGO_BIN_EXE_rubylight-mcp"))
+        let doc_miss = Command::new(program())
             .args(["--doctor", "--socket"])
             .arg(manifest_dir.path().join("missing.sock"))
             .output()

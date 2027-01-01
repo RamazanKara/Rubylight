@@ -1,6 +1,6 @@
 # A signed beta of Rubylight, vX.Y.Z-beta.N, for players who turned on Beta releases. Only a maintainer starts it: gh workflow run
-# beta.yml --ref main. Nothing starts it by itself. It takes main's newest
-# green commit, builds its packages again under the beta's own version, has them signed and tested like a full
+# beta.yml --ref main. Nothing starts it by itself. It pins the dispatched green main commit,
+# selects its packages (or rebuilds on request), has them signed and tested like a full
 # release's, and publishes them as a pre-release. rust/release/beta.py decides and explains, rust/release/README.md
 # ("Beta releases") has the rest. There is none without changes to the host or while a release is under way.
 # Nightjar gets one with the same number from the same commit, unless the app didn't change: its tag starts Nightjar's own
@@ -10,6 +10,10 @@ name: Beta release
 on:
   workflow_dispatch:
     inputs:
+      rebuild:
+        description: Rebuild both apps from this same cut instead of promoting the prepared packages
+        type: boolean
+        default: false
       rehearse:
         description: Build, sign and test one without its Mac image, also without changes, then publish nothing and delete the signed files
         type: boolean
@@ -28,6 +32,7 @@ jobs:
       actions: write # deletes the signed files a stopped beta left
     outputs:
       go: ${{ steps.plan.outputs.go }}
+      reuse: ${{ steps.plan.outputs.reuse }}
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
       commit: ${{ steps.plan.outputs.commit }}
@@ -35,6 +40,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       REHEARSE: ${{ inputs.rehearse }}
+      REBUILD: ${{ inputs.rebuild }}
+      NVIDIA: ${{ vars.PUBLISH_NVIDIA_BUILD }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
@@ -44,7 +51,7 @@ jobs:
       - name: Remove the betas a full release replaced
         run: python3 rust/release/beta.py prune $([ "$REHEARSE" != true ] || echo --dry-run)
       - id: plan
-        run: python3 rust/release/beta.py plan --notes body.md $([ "$REHEARSE" != true ] || echo --rehearse)
+        run: python3 rust/release/beta.py plan --notes body.md --cut "$GITHUB_SHA" $([ "$REBUILD" != true ] || echo --rebuild) $([ "$REHEARSE" != true ] || echo --rehearse)
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: steps.plan.outputs.go == 'true'
         with:
@@ -52,13 +59,13 @@ jobs:
           path: body.md
           if-no-files-found: error
           retention-days: 7
-  # Only starts Nightjar's: its own release.yml builds, signs and publishes it. The host's beta waits for that login below.
+  # Only starts Nightjar's: its own release.yml builds, signs and publishes it. Both queue only when ready to sign.
   # The plan has a tag also without a change to the host.
   nightjar:
     needs: plan
     if: needs.plan.outputs.tag != ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 50
     permissions:
       contents: read
     steps:
@@ -83,21 +90,45 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
           TAG: ${{ needs.plan.outputs.tag }}
           COMMIT: ${{ needs.plan.outputs.main }}
+          REUSE: ${{ needs.plan.outputs.reuse }}
           REHEARSE: ${{ inputs.rehearse }}
         run: |
           git clone --quiet --filter=blob:none --no-checkout https://github.com/RamazanKara/nightjar.git "$RUNNER_TEMP/nightjar"
           python3 rust/release/nightjar_beta.py --clone "$RUNNER_TEMP/nightjar" --commit "$COMMIT" --tag "$TAG" \
-            $([ "$REHEARSE" != true ] || echo --rehearse)
+            $([ "$REUSE" != true ] || echo --reuse) $([ "$REHEARSE" != true ] || echo --rehearse)
   # The Windows, Linux and NVIDIA packages, and the installed one on a clean Windows.
   build:
     needs: plan
-    if: needs.plan.outputs.go == 'true'
+    if: needs.plan.outputs.go == 'true' && needs.plan.outputs.reuse != 'true'
     permissions: # The most its jobs ask for. Each of those a beta runs has less.
       contents: write
       actions: read
     uses: ./.github/workflows/rust-windows.yml
     with:
       beta: ${{ needs.plan.outputs.commit }}
+  reuse:
+    needs: plan
+    if: needs.plan.outputs.go == 'true' && needs.plan.outputs.reuse == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+          sparse-checkout: rust/release
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          NVIDIA: ${{ vars.PUBLISH_NVIDIA_BUILD }}
+        run: python3 rust/release/signed_files.py source "$GITHUB_SHA"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: beta-source
+          path: source.json
+          if-no-files-found: error
+          retention-days: 7
   # Macs are scarce: its image is made meanwhile and follows the beta (mac below). A rehearsal has none.
   mac-build:
     needs: plan
@@ -121,9 +152,8 @@ jobs:
         run: python3 rust/release/beta.py start macos-host.yml release=true "commit=$COMMIT"
   # Holds no signing secret: the Signing check does that, and logs in once.
   sign:
-    # nightjar for the order only: one of the two failing doesn't stop the other.
-    needs: [plan, nightjar, build]
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    needs: [plan, build, reuse]
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.reuse.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     permissions:
@@ -140,7 +170,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-      - name: Wait until nobody else logs in
+      - name: Check for older runs outside the signing queue
         id: quiet
         run: python3 rust/release/beta.py quiet "$TAG" "$COMMIT"
       - id: start
@@ -149,7 +179,7 @@ jobs:
       - if: steps.quiet.outputs.go == 'true'
         env:
           RUN: ${{ steps.start.outputs.run }}
-        run: python3 rust/release/beta.py wait "$RUN" --minutes 90
+        run: python3 rust/release/beta.py wait "$RUN" --minutes 120
   test:
     needs: [plan, sign]
     if: ${{ !cancelled() && needs.sign.result == 'success' && needs.sign.outputs.go == 'true' }}
@@ -208,7 +238,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   publish:
-    needs: [plan, build, take]
+    needs: [plan, build, reuse, take]
     if: ${{ !cancelled() && needs.take.result == 'success' && !inputs.rehearse }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -233,7 +263,7 @@ jobs:
           gh run download "$GITHUB_RUN_ID" -n rubylight-signed -D out
           test -f "out/rubylight-setup-$VERSION.exe" && test -f "out/rubylight-$VERSION-windows-x64.zip"
           (cd out && sha256sum --strict -c SHA256SUMS)
-          gh run download "$GITHUB_RUN_ID" -n rubylight-linux-x86_64 -D linux
+          python3 rust/release/signed_files.py fetch "$GITHUB_RUN_ID" rubylight-linux-x86_64 linux
           test -s linux/rubylight-decky.zip
           for format in deb rpm pkg.tar.zst; do test -f "linux/rubylight-$VERSION-linux-x86_64.$format"; done
           test -s linux/rubylight-vdisplay-dkms_*_all.deb
@@ -248,7 +278,7 @@ jobs:
           mv linux/* out/
           # A host downloads the component from the release of its own version.
           if [ "$NVIDIA" = true ]; then
-            gh run download "$GITHUB_RUN_ID" -n butterpollo-rust-windows-x64-nvidia -D nvidia
+            python3 rust/release/signed_files.py fetch "$GITHUB_RUN_ID" butterpollo-rust-windows-x64-nvidia nvidia
             test -f "nvidia/rubylight-nvidia-component-$VERSION.zip"
             (cd nvidia && sha256sum * > SHA256SUMS-nvidia)
             mv nvidia/* out/
@@ -261,7 +291,7 @@ jobs:
           echo "::notice::published $GITHUB_SERVER_URL/$GH_REPO/releases/tag/$TAG"
   # A beta that wasn't published leaves no tag, no draft and no signed files: any account could download those.
   clean:
-    needs: [plan, build, mac-build, sign, test, take, publish]
+    needs: [plan, build, reuse, mac-build, sign, test, take, publish]
     if: ${{ always() && needs.plan.outputs.go == 'true' && needs.publish.result != 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 70

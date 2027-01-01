@@ -1,5 +1,27 @@
 name: macOS host
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'rust/**'
+      - 'Cargo.*'
+      - 'rust-toolchain.toml'
+      - '.cargo/**'
+      - 'clippy.toml'
+      - 'client/protocol/Cargo.*'
+      - 'client/protocol/client/**'
+      - 'client/protocol/core/**'
+      - 'client/protocol/native-api/**'
+      - 'client/protocol/policy/**'
+      - 'client/protocol/traverse/**'
+      - 'client/protocol/vendor/rusty_enet/**'
+      - 'client/protocol/wire/**'
+      - 'client/protocol/desktop/*.py'
+      - 'packaging/macos/**'
+      - 'tools/*.py'
+      - '.github/workflows/macos-host.yml'
+      - '.github/actions/**'
+      - '!**/*.md'
   # Only when the maintainer asks with the label `full checks`, for the commit the pull request is at then
   # (docs/building.md, "What a pull request runs"). A later push runs nothing here and stops what still runs.
   pull_request:
@@ -24,7 +46,7 @@ permissions:
   contents: read
 # A run by hand, such as a release's or a beta's, is never cancelled and never waits.
 concurrency:
-  group: macos-host-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}${{ github.event.action == 'labeled' && github.event.label.name != 'full checks' && github.run_id || '' }}
+  group: macos-host-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'full checks' && github.run_id || '' }}
   cancel-in-progress: true
 jobs:
   package:
@@ -50,6 +72,26 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: 24
+          package-manager-cache: false
+      # No compiled cache reaches the runner that signs. Only a successful main check saves one.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        if: ${{ !inputs.release }}
+        with:
+          workspaces: '. -> target'
+          key: macos-host-v1
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - id: npm
+        if: ${{ !inputs.release }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.npm/_cacache
+          key: macos-host-npm-${{ hashFiles('rust/web/package-lock.json') }}
+      - id: opus
+        if: ${{ !inputs.release }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/opus
+          key: macos-host-opus-${{ runner.arch }}-${{ hashFiles('packaging/macos/opus.sh') }}
       # The signing identity is for main's code only: nothing but the version may differ.
       - name: Take the beta's version commit
         if: inputs.commit
@@ -68,8 +110,10 @@ jobs:
           brew list opus > /dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet opus
           python3 packaging/macos/release.py check
       - name: Build Apple silicon host
+        env:
+          VALIDATION: ${{ !inputs.release && '--validation' || '' }}
         run: |
-          python3 packaging/macos/release.py build --prefix "$RUNNER_TEMP/opus"
+          python3 packaging/macos/release.py build --checked --prefix "$RUNNER_TEMP/opus" $VALIDATION
           echo "VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')" >> "$GITHUB_ENV"
       - name: Package test build
         if: ${{ !inputs.release }}
@@ -94,6 +138,24 @@ jobs:
       - name: Verify the release certificate and contents
         if: inputs.release
         run: python3 packaging/macos/release.py verify
+      - name: Check cache contents
+        if: ${{ !inputs.release && github.ref == 'refs/heads/main' }}
+        run: |
+          test -s target/release/butterpollo
+          find target/release/deps -name '*.rlib' -size +0 -print | grep . >/dev/null
+          test -s "$RUNNER_TEMP/opus/lib/libopus.0.dylib"
+          test -s "$RUNNER_TEMP/opus/COPYING"
+          find "$HOME/.npm/_cacache/content-v2" -type f -size +0 -print | grep . >/dev/null
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: ${{ !inputs.release && github.ref == 'refs/heads/main' && steps.npm.outputs.cache-hit != 'true' }}
+        with:
+          path: ~/.npm/_cacache
+          key: ${{ steps.npm.outputs.cache-primary-key }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: ${{ !inputs.release && github.ref == 'refs/heads/main' && steps.opus.outputs.cache-hit != 'true' }}
+        with:
+          path: ${{ runner.temp }}/opus
+          key: ${{ steps.opus.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: rubylight-macos-${{ inputs.release && 'signed' || 'test' }}-${{ inputs.commit || github.sha }}

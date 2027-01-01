@@ -22,6 +22,7 @@ import fragments
 
 parser = argparse.ArgumentParser()
 parser.add_argument('version')
+parser.add_argument('--beta-number', action='store_true', help='only number the next beta on main, without changing release notes')
 parser.add_argument('--notes', type=pathlib.Path)
 args = parser.parse_args()
 root = pathlib.Path(__file__).resolve().parents[2]
@@ -63,6 +64,28 @@ lock_text, count = re.subn(r'(?m)^(name = "(?:%s)"\nversion = )"%s"$' % ('|'.joi
 assert count == len(members), f'updated {count} of {len(members)} workspace crates in Cargo.lock'
 writes.append((lock, lock_text))
 
+for name in ('package.json', 'package-lock.json'):
+    path = root / 'rust/web' / name
+    pkg = re.sub(r'("version": )"[^"]+"', lambda m: f'{m[1]}"{new}"',
+                 path.read_text(encoding='utf-8'), count=2 if name == 'package-lock.json' else 1)
+    writes.append((path, pkg))
+
+if args.beta_number:
+    if not re.fullmatch(r'\d+\.\d+\.\d+-beta\.[1-9]\d*', new):
+        parser.error('--beta-number expects a beta version')
+    gradle = root / 'client/app/build.gradle'
+    text, changed = re.subn(r'(?m)^(\s*versionName ")[^"]+("$)', rf'\g<1>{new}\g<2>', gradle.read_text(encoding='utf-8'))
+    assert changed == 1
+    for path, content in [*writes, (gradle, text)]:
+        path.write_text(content, encoding='utf-8', newline='')
+    print(f'Prepared {new}. Commit as "beta-number: {new}" after reviewing the diff.')
+    sys.exit(0)
+
+# During a beta cycle the public notes and links still name the last published release.
+if '-beta.' in old:
+    header = (root / 'rust/RELEASE_NOTES.md').read_text(encoding='utf-8').splitlines()[0]
+    old = re.search(VERSION, header)[0]
+
 short = re.compile(r'(?<![\w.])%s(?![\w])' % re.escape(label(old)))
 # Only the short labels that name the release to download: a sentence about
 # what an older release measured or changed keeps its version.
@@ -79,12 +102,6 @@ for name in ('README.md', 'docs/README.md', 'docs/getting-started.md', 'rust/REA
         doc = re.sub(rf'{package}-{VERSION}-windows-x64\.zip', f'rubylight-{new}-windows-x64.zip', doc)
     doc = doc.replace(f'The workspace version is **{old}**', f'The workspace version is **{new}**')
     writes.append((path, current.sub(label(new), doc)))
-
-for name in ('package.json', 'package-lock.json'):
-    path = root / 'rust/web' / name
-    pkg = re.sub(r'("version": )"[^"]+"', lambda m: f'{m[1]}"{new}"',
-                 path.read_text(encoding='utf-8'), count=2 if name == 'package-lock.json' else 1)
-    writes.append((path, pkg))
 
 notes = root / 'rust/RELEASE_NOTES.md'
 lines = fragments.merge(notes.read_text(encoding='utf-8').split('\n'), bullets)

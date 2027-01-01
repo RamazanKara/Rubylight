@@ -599,7 +599,10 @@ async fn a_device_paired_on_its_own_keeps_its_rights_when_it_opens_an_invite() {
     )
     .await
     .unwrap();
-    finish_pairing(&f, &identity, "Own", &pin).await.unwrap();
+    let refused = finish_pairing(&f, &identity, "Own", &pin)
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("already paired"), "{refused}");
     let own = saved(&f, "Own").unwrap();
     assert_eq!(own.perm, ALL | ALL_INPUT);
     assert!(invited_guest(&own).is_none());

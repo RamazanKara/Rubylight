@@ -422,6 +422,7 @@ fn failed_format_acquire_locks_active_and_restore_reads_journal_under_journal_fi
         steam_endpoint("{steam}"),
     ];
     let backend = FakeRestoreBackend {
+        outputs: None,
         playback: Mutex::new(std::array::from_fn(|_| Some("{steam}".into()))),
         capture: Mutex::new([Some("{steam-mic}".into()), None, None]),
         unplugged: Mutex::new(Vec::new()),

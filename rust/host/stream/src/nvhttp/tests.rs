@@ -534,6 +534,39 @@ async fn the_desktop_is_named_apart_from_a_game() {
     );
     assert!(!reply(Role::Stream).await.contains(FIELD));
 }
+/// A co-op player's device hears that only its controllers reach the game, and no other does.
+#[tokio::test]
+async fn a_co_op_stream_says_that_it_takes_only_controllers() {
+    use crate::state::test_support::Fixture;
+    use butterpollo_session::session::{Role, Seat};
+    let f = Fixture::new();
+    for nucleus in [
+        None,
+        Some(Seat {
+            session: 1,
+            slot: 0,
+        }),
+    ] {
+        let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
+        launch.nucleus = nucleus;
+        let started = super::launch_steps::started(
+            &f.host,
+            &launch,
+            None,
+            "gamesession",
+            "rtsp://h:1".into(),
+        );
+        let response =
+            super::launch_response(Ok(started), launch.app_id, "gamesession", false, false);
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let said = String::from_utf8(body.to_vec())
+            .unwrap()
+            .contains("<ControllersOnly>1</ControllersOnly>");
+        assert_eq!(said, nucleus.is_some());
+    }
+}
 #[test]
 fn a_client_that_sends_the_confirmation_replaces_only_on_that_request() {
     use crate::state::test_support::Fixture;

@@ -507,7 +507,7 @@ fn start_steam(
         steam_app,
         title: "Game",
         players,
-        owner: ("phone", "Phone"),
+        owner: Some(("phone", "Phone")),
         size: (1280, 720),
         instances: None,
     };

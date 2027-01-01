@@ -3,6 +3,82 @@
 use super::super::*;
 use super::{Entry, Registry, stop};
 
+/// A console request has no device, launch id or controller. Resolve its
+/// saved entry against the same fresh catalog used for admission.
+enum Source<'a> {
+    Device(&'a Admission<'a>),
+    Console { host: &'a Shared, uuid: &'a str },
+}
+
+/// Start the copies without creating a stream, taking a seat or preparing
+/// the PC's displays. The console follows startup on Home like any launch.
+pub fn start_on_pc(h: &Shared, uuid: &str) -> Result<u32, Refusal> {
+    let _turn = h
+        .launch_transition
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if h.stop.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(Refusal::unavailable(
+            "The host is stopping. Try again after it restarts.",
+        ));
+    }
+    if crate::updater::installing(h) {
+        return Err(Refusal::busy("Rubylight is installing an update"));
+    }
+    crate::nvhttp::launch_steps::card_answers(h, butterpollo_session::session::Role::Stream)
+        .map_err(|error| Refusal::unavailable(format!("{error:#}")))?;
+    crate::nvhttp::check_streaming_session(h, "coop_start")
+        .map_err(|error| Refusal::unavailable(format!("{error:#}")))?;
+    let config = h
+        .config
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    h.nucleus
+        .admit_session(&config, Source::Console { host: h, uuid })
+        .map(|(session, _)| session)
+}
+
+fn console_entry(host: &Shared, uuid: &str, catalog: &Catalog) -> Result<CoopApp, Refusal> {
+    let apps = host
+        .apps
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let entry = apps::available(catalog, &apps)
+        .into_iter()
+        .find(|coop| {
+            coop.app.extra.get("uuid").and_then(Value::as_str) == Some(uuid)
+                && starts_exe(&coop.app)
+                && !starts_launcher(&coop.app)
+        })
+        .ok_or_else(|| {
+            Refusal::not_found(
+                "This co-op entry is unavailable. Check the game’s handler and save the game.",
+            )
+        })?;
+    if crate::process::split_games::check_app(&entry.app)
+        .map_err(|error| Refusal::unavailable(format!("{error:#}")))?
+        .is_some()
+    {
+        return Err(Refusal::busy(
+            "Two games on one TV needs the whole display. Turn off background streaming and single-window capture for this pair.",
+        ));
+    }
+    if host
+        .current_app
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|app| app.id == entry.app.id())
+    {
+        return Err(Refusal::busy(
+            "This game is already running on the PC. Quit it on Home before starting co-op.",
+        ));
+    }
+    Ok(entry)
+}
+
 impl Registry {
     /// Admit a launch: start a session of its game, or seat the device in
     /// the running one. The launch then holds its slot until
@@ -58,23 +134,42 @@ impl Registry {
     }
 
     fn admit_game(&self, request: Admission) -> Result<Seat, Refusal> {
+        let (session, slot) = self.admit_session(request.config, Source::Device(&request))?;
+        Ok(Seat {
+            session,
+            slot: slot.expect("a device always takes a seat"),
+        })
+    }
+
+    fn admit_session(
+        &self,
+        config: &Config,
+        source: Source<'_>,
+    ) -> Result<(u32, Option<usize>), Refusal> {
         let pc = self.pc();
         if let Some(why) = pc.unavailable() {
             return Err(Refusal::unavailable(why));
         }
-        let kind = request.game.kind();
         let _one = self.admit.lock().unwrap_or_else(PoisonError::into_inner);
-        let configured = configured(request.config);
+        let configured = configured(config);
         let folder = self.folder(pc.as_ref(), &configured)?;
         let catalog = self.catalog(&folder, true).map_err(|error| {
             Refusal::unavailable(format!(
                 "The co-op helper's handlers and games did not load: {error}"
             ))
         })?;
-        let app = request.game.app();
-        let client = request.client;
+        let entry;
+        let (target, device) = match source {
+            Source::Device(request) => (request.game, Some(request)),
+            Source::Console { host, uuid } => {
+                entry = console_entry(host, uuid, &catalog)?;
+                (Game::Coop(&entry), None)
+            }
+        };
+        let kind = target.kind();
+        let app = target.app();
         stop(self.reap());
-        let (found, returning) = if kind == Kind::Background {
+        let (found, returning) = if let (Game::Background(_), Some(request)) = (target, device) {
             // A hub handler only for the game the user added at exactly this
             // path: a file-name match is another game's (Portal's hl2.exe is
             // not Half-Life 2). Any other one-player game streams in the
@@ -82,7 +177,7 @@ impl Registry {
             // session's game: no Steam read or folder scan again.
             match executable(app).and_then(|exe| catalog.added(exe)) {
                 Some(found) => (Some(Chosen::Hub(found)), None),
-                None => match self.returning(request.game.app_id(), &client.uuid) {
+                None => match self.returning(target.app_id(), &request.client.uuid) {
                     Some(game) => (None, Some(game)),
                     None => (Some(own_handler(pc.as_ref(), &catalog, app)?), None),
                 },
@@ -102,19 +197,41 @@ impl Registry {
                 .sessions
                 .values()
                 .find_map(|entry| entry.instance.session(|s| (!s.ended()).then(|| s.clone())));
-            coop::admit(current.as_ref(), &game, kind, &client.uuid)
+            coop::admit(
+                current.as_ref(),
+                &game,
+                kind,
+                device.map(|r| r.client.uuid.as_str()),
+            )
         };
+        let joined = match target {
+            Game::Coop(coop) => coop.joined_session,
+            _ => None,
+        };
+        // A launch racing Quit or a new session cannot turn an old Join
+        // into a fresh start or a seat in the replacement game.
+        let missing = || Refusal::not_found(crate::nvhttp::APPLICATION_NOT_FOUND);
+        if joined.is_some_and(|id| decision != Admit::Join(id)) {
+            return Err(missing());
+        }
         match decision {
             Admit::Busy(text) => Err(Refusal::busy(text)),
             Admit::Join(id) => {
+                let request = device.expect("only devices can join a session");
+                let client = request.client;
                 let mut state = self.lock();
                 let entry = state.sessions.get_mut(&id).ok_or_else(|| {
                     Refusal::busy(format!("The {} session ended: launch it again", app.name))
                 })?;
                 let slot = entry
                     .instance
-                    .session(|s| s.join(&client.uuid, &client.name, client.allows_coop_join()))
-                    .map_err(|refused| Refusal::busy(refused.to_string()))?
+                    .session(|s| {
+                        if joined.is_some() && (s.ended() || s.slot_of(&client.uuid).is_none()) {
+                            return Err(missing());
+                        }
+                        s.join(&client.uuid, &client.name, client.allows_coop_join())
+                            .map_err(|refused| Refusal::busy(refused.to_string()))
+                    })?
                     .slot();
                 // The pad stays plugged while the seat is empty. Leave its old
                 // rumble behind, keeping the other players' reports.
@@ -122,9 +239,9 @@ impl Registry {
                 let holder = entry.holders.get_mut(slot).ok_or_else(|| {
                     Refusal::unavailable(format!("the session has no slot {slot}"))
                 })?;
-                *holder = Some(super::PlayerLaunch::new(id, &request));
+                *holder = Some(super::PlayerLaunch::new(id, request));
                 tracing::info!(session = id, ?kind, slot, client = %client.name, title = %app.name, "Co-op helper: a player joined");
-                Ok(Seat { session: id, slot })
+                Ok((id, Some(slot)))
             }
             Admit::Start => {
                 // The session returned to ended meanwhile.
@@ -136,7 +253,12 @@ impl Registry {
                 };
                 // A stream that ended parks its controller in the first
                 // XInput slot, and the game would read that one (#56).
-                (request.release_parked)().map_err(|error| {
+                match source {
+                    Source::Device(request) => (request.release_parked)(),
+                    Source::Console { host, .. } => crate::nvhttp::release_parked_pads(
+                        host, &crate::controller_sessions::under_way(host),
+                    ),
+                }.map_err(|error| {
                     Refusal::unavailable(format!(
                         "The co-op helper could not unplug the controllers of streams that ended: {error:#}"
                     ))
@@ -149,14 +271,38 @@ impl Registry {
                 let players = match (kind, &found) {
                     (Kind::Coop, Chosen::Hub(found)) => coop::players(
                         found.handler.max_players,
-                        request.config.nucleus_coop_players(),
+                        config.nucleus_coop_players(),
                         free,
                     ),
                     _ => coop::players(1, 1, free),
                 }
-                .map_err(Refusal::unavailable)?;
-                let policy = Policy::resolve(request.config)
+                .map_err(|why| match source {
+                    Source::Console { .. } if free == 0 => Refusal::unavailable(
+                        "All controller slots are in use. Disconnect a controller and try again.",
+                    ),
+                    _ => Refusal::unavailable(why),
+                })?;
+                let policy = Policy::resolve(config)
                     .map_err(|error| Refusal::unavailable(format!("{error:#}")))?;
+                let (size, warnings, instances) = match source {
+                    Source::Device(r) => (r.size, r.warnings.clone(), r.instances.clone()),
+                    Source::Console { host, .. } => {
+                        // Same fallback as a launch without a mode. Each stream
+                        // resizes its own window in nucleus::prepare. Route all
+                        // instances off the PC until a player asks otherwise.
+                        let size = crate::nvhttp::launch::launch_size(&Default::default(), config)
+                            .map_err(|error| {
+                                Refusal::unavailable(format!(
+                                    "Check the fallback display mode in Settings. {error:#}"
+                                ))
+                            })?;
+                        (
+                            size,
+                            Arc::default(),
+                            crate::stream::instance_routes(host, config, false),
+                        )
+                    }
+                };
                 let own = match &found {
                     Chosen::Own(setup) => Some(setup),
                     Chosen::Hub(_) => None,
@@ -210,11 +356,11 @@ impl Registry {
                 }
                 match kept.as_slice() {
                     [] => {}
-                    [file] => request.warnings.set(
+                    [file] => warnings.set(
                         HANDLER_NOT_REMOVED,
                         format!("Rubylight's co-op handler {file} was not fully removed: {why}"),
                     ),
-                    files => request.warnings.set(
+                    files => warnings.set(
                         HANDLER_NOT_REMOVED,
                         format!(
                             "Rubylight's co-op handlers {} were not fully removed: {why}",
@@ -237,7 +383,7 @@ impl Registry {
                                     &folder,
                                     copy.as_deref(),
                                     &Setup {
-                                        size: Some(request.size),
+                                        size: Some(size),
                                         direct_input,
                                         ..setup.clone()
                                     },
@@ -267,36 +413,32 @@ impl Registry {
                     steam_app,
                     title: &app.name,
                     players,
-                    owner: (&client.uuid, &client.name),
-                    size: request.size,
-                    instances: request
-                        .instances
+                    owner: device.map(|r| (r.client.uuid.as_str(), r.client.name.as_str())),
+                    size,
+                    instances: instances
                         .clone()
                         .map(|routes| routes as butterpollo_win_io::nucleus::session::Instances),
                 };
-                let first = super::PlayerLaunch::new(id, &request);
+                let first = device.map(|r| super::PlayerLaunch::new(id, r));
                 let instance: Arc<dyn Instance> = pc
-                    .start(&start, policy, request.warnings)
+                    .start(&start, policy, warnings)
                     .map_err(|error| refused(format!("{error:#}")))?
                     .into();
                 let mut holders = vec![None; players];
-                holders[0] = Some(first);
+                holders[0] = first;
                 self.lock().sessions.insert(
                     id,
                     Entry {
                         instance,
-                        app_id: request.game.app_id(),
+                        app_id: target.app_id(),
                         holders,
                         feedback: (0..players).map(|_| Vec::new()).collect(),
                         ended: None,
-                        audio: request.instances.clone(),
+                        audio: instances,
                     },
                 );
-                tracing::info!(session = id, ?kind, players, game = %handler.guid, own = handler.own, ?run, client = %client.name, title = %app.name, "Co-op helper: session started");
-                Ok(Seat {
-                    session: id,
-                    slot: 0,
-                })
+                tracing::info!(session = id, ?kind, players, game = %handler.guid, own = handler.own, ?run, client = %device.map_or("console", |r| r.client.name.as_str()), title = %app.name, "Co-op helper: session started");
+                Ok((id, device.map(|_| 0)))
             }
         }
     }

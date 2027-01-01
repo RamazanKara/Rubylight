@@ -60,7 +60,7 @@ pub fn entry_name(name: &str) -> String {
 
 /// Whether the app lists its co-op entry ([`ENTRY_KEY`], on by default),
 /// read as every app switch is and as the console's game page reads it.
-fn entry_shown(app: &App) -> bool {
+pub fn entry_shown(app: &App) -> bool {
     crate::process::app_bool(app, ENTRY_KEY, true)
 }
 
@@ -74,6 +74,9 @@ pub struct CoopApp {
     /// The app whose game it starts.
     pub app: App,
     pub handler: Handler,
+    /// A hidden entry resolves only for a device already seated by Join.
+    /// The launch must return to this session, never start another one.
+    pub joined_session: Option<u32>,
 }
 impl CoopApp {
     pub fn id(&self) -> u32 {
@@ -85,7 +88,7 @@ impl CoopApp {
 pub(super) enum Listing {
     Listed(Box<CoopApp>),
     /// Its app hides it ([`ENTRY_KEY`]).
-    Hidden(Handler),
+    Hidden(Box<CoopApp>),
     /// An app or an earlier entry already has its id.
     Taken,
     Missing(Missing),
@@ -104,9 +107,6 @@ pub(super) fn listings(catalog: &Catalog, apps: &[App]) -> Vec<Listing> {
                 Ok(found) => found,
                 Err(missing) => return Listing::Missing(missing),
             };
-            if !entry_shown(app) {
-                return Listing::Hidden(found.handler);
-            }
             let entry = App {
                 name: entry_name(&app.name),
                 cmd: String::new(),
@@ -116,14 +116,44 @@ pub(super) fn listings(catalog: &Catalog, apps: &[App]) -> Vec<Listing> {
                 aliases: Vec::new(),
                 extra: BTreeMap::new(),
             };
-            if !taken.insert(entry.id()) {
-                return Listing::Taken;
-            }
-            Listing::Listed(Box::new(CoopApp {
+            let coop = Box::new(CoopApp {
                 entry,
                 app: app.clone(),
                 handler: found.handler,
-            }))
+                joined_session: None,
+            });
+            if !entry_shown(app) {
+                Listing::Hidden(coop)
+            } else if taken.insert(coop.id()) {
+                Listing::Listed(coop)
+            } else {
+                Listing::Taken
+            }
+        })
+        .collect()
+}
+
+/// A hidden game still starts on the PC. Its id must be unambiguous
+/// for Nightjar's launch after Join, including aliases and visible entries.
+pub(super) fn available(catalog: &Catalog, apps: &[App]) -> Vec<CoopApp> {
+    let choices = listings(catalog, apps);
+    let mut ids = BTreeMap::<u32, usize>::new();
+    for app in apps {
+        for id in std::iter::once(app.id()).chain(app.aliases.iter().copied()) {
+            *ids.entry(id).or_default() += 1;
+        }
+    }
+    for choice in &choices {
+        if let Listing::Listed(coop) | Listing::Hidden(coop) = choice {
+            *ids.entry(coop.id()).or_default() += 1;
+        }
+    }
+    choices
+        .into_iter()
+        .filter_map(|choice| match choice {
+            Listing::Listed(coop) => Some(*coop),
+            Listing::Hidden(coop) if ids[&coop.id()] == 1 => Some(*coop),
+            _ => None,
         })
         .collect()
 }

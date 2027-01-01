@@ -1131,7 +1131,7 @@ fn launch_back_half(
 }
 /// The width and height a launch asks for (`mode`, else `fallback_mode`),
 /// even like the stream's and validated against the same bounds as `prepare_launch_display`.
-fn launch_size(args: &Args, config: &Config) -> Result<(u32, u32)> {
+pub(crate) fn launch_size(args: &Args, config: &Config) -> Result<(u32, u32)> {
     let mode = args
         .get("mode")
         .map(String::as_str)

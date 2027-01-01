@@ -162,7 +162,7 @@ pub const CARD_HUNG: &str = "The PC's graphics driver isn't responding. Wait unt
 /// ends or prepares anything. The open query of a stream that was on it says so; its answer, or one
 /// on a new device, lets the next launch through. Linux already knows the card
 /// from the settings. Other hosts learn it later, with the display.
-pub(super) fn card_answers(h: &Shared, role: Role) -> Result<()> {
+pub(crate) fn card_answers(h: &Shared, role: Role) -> Result<()> {
     check_card(h, role, || {
         #[cfg(target_os = "linux")]
         {
@@ -356,7 +356,7 @@ pub fn resolve_launch_app(
     let coop = if role == Role::Stream && app.is_none() && !resume {
         let apps = h.apps.read().unwrap().clone();
         let configured = crate::nucleus::configured(&h.config.read().unwrap());
-        h.nucleus.resolve(&apps, &configured, app_id)
+        h.nucleus.resolve_launch(&apps, &configured, app_id, client)
     } else {
         None
     };

@@ -3,7 +3,8 @@
 //! Nucleus Co-op stands (the folder chosen, or why it can't run from it, and
 //! the release page the console links to), each app's co-op status and every
 //! session the host has; `GET /api/coop/sessions` the sessions alone, which
-//! Home polls. Rubylight downloads nothing: the user unpacks the
+//! Home polls. `POST /api/coop/start` starts the saved app's copies on this
+//! PC with all slots free. Rubylight downloads nothing: the user unpacks the
 //! release and `POST /api/coop/folder` checks the folder they chose and keeps
 //! it as `nucleus_path`. `POST /api/coop/open` opens Nucleus Co-op's
 //! window on the PC for adding a handler; `POST /api/coop/close` closes that
@@ -53,6 +54,28 @@ pub(super) async fn handle(h: &Shared, method: &Method, path: &str, data: &Value
             let path = path.trim().to_string();
             match tokio::task::spawn_blocking(move || choose(&h, &path)).await {
                 Ok(Ok(install)) => Json(install).into_response(),
+                Ok(Err(refusal)) => refused(&refusal),
+                Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+            }
+        }
+        ("POST", "/api/coop/start") => {
+            let Some(uuid) = data
+                .get("app")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+            else {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    "Choose a saved game to start co-op.",
+                );
+            };
+            let uuid = uuid.to_owned();
+            match tokio::task::spawn_blocking(move || {
+                butterpollo_stream::nucleus::start_on_pc(&h, &uuid)
+            })
+            .await
+            {
+                Ok(Ok(session)) => Json(json!({"session": session})).into_response(),
                 Ok(Err(refusal)) => refused(&refusal),
                 Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
             }
@@ -394,6 +417,10 @@ fn session_list(h: &Shared) -> Vec<Value> {
                 ),
             };
             let now = std::time::Instant::now();
+            let hidden = session.kind == butterpollo_session::nucleus::coop::Kind::Coop
+                && !h.apps.read().unwrap().iter().any(|app| {
+                    app.name == session.title && butterpollo_stream::nucleus::entry_shown(app)
+                });
             let players: Vec<Value> = session
                 .players()
                 .into_iter()
@@ -420,6 +447,9 @@ fn session_list(h: &Shared) -> Vec<Value> {
                 "phase": phase,
                 "end": end,
                 "players": players,
+                "hidden": hidden,
+                "started_on_pc": session.started_on_pc(),
+                "closes_in": session.empty_left(now).map(|d| d.as_millis().div_ceil(1000) as u64),
                 // Removed devices: they can't rejoin, so the console invites none of them.
                 "kicked": session.kicked().collect::<Vec<_>>(),
             })

@@ -208,7 +208,7 @@ fn a_session_from_the_users_own_copy_writes_and_runs_there() {
         steam_app: None,
         title: "Game",
         players: 1,
-        owner: ("phone", "Phone"),
+        owner: Some(("phone", "Phone")),
         size: (1280, 720),
         instances: None,
     };

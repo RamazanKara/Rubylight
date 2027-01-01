@@ -57,9 +57,9 @@ pub struct Start<'a> {
     /// The game as the stream names it.
     pub title: &'a str,
     pub players: usize,
-    /// The first player's device id and name.
-    pub owner: (&'a str, &'a str),
-    /// The first player's stream size.
+    /// The first device, or no player yet for a console start.
+    pub owner: Option<(&'a str, &'a str)>,
+    /// Initial window size until each player requests their own.
     pub size: (u32, u32),
     /// Told the instances as the session finds them.
     pub instances: Option<Instances>,

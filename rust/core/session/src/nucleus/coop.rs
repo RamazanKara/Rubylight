@@ -158,23 +158,24 @@ pub struct Session {
     /// Nucleus' GUID of the game.
     pub game: String,
     pub title: String,
-    owner: String,
+    owner: Option<String>,
     pub slots: Vec<Slot>,
     pub phase: Phase,
     kicked: BTreeSet<String>,
+    ready_since: Option<Instant>,
     empty_since: Option<Instant>,
 }
 
 impl Session {
-    /// A session whose first player, `owner`, takes the first slot. `pads` are the
-    /// slots' XInput indices in slot order.
-    pub fn new(
+    /// A device starts in the first slot. A console start leaves every slot
+    /// free and gives no device the owner's exception to join permissions.
+    pub fn new<'a>(
         id: u32,
         kind: Kind,
         game: &str,
         title: &str,
         pads: &[u8],
-        owner: (&str, &str),
+        owner: impl Into<Option<(&'a str, &'a str)>>,
     ) -> Result<Self, String> {
         if pads.is_empty() || pads.len() > MAX_PLAYERS {
             return Err(format!(
@@ -182,7 +183,8 @@ impl Session {
                 pads.len()
             ));
         }
-        if kind == Kind::Background && pads.len() != 1 {
+        let owner = owner.into();
+        if kind == Kind::Background && (pads.len() != 1 || owner.is_none()) {
             return Err("a background stream has one player".into());
         }
         let unique: BTreeSet<_> = pads.iter().collect();
@@ -199,9 +201,9 @@ impl Session {
                 seat: None,
             })
             .collect();
-        slots[0].seat = Some(Seat {
-            device: owner.0.into(),
-            name: owner.1.into(),
+        slots[0].seat = owner.map(|(device, name)| Seat {
+            device: device.into(),
+            name: name.into(),
             away_since: None,
         });
         Ok(Self {
@@ -209,10 +211,11 @@ impl Session {
             kind,
             game: game.into(),
             title: title.into(),
-            owner: owner.0.into(),
+            owner: owner.map(|(device, _)| device.to_owned()),
             slots,
             phase: Phase::Starting,
             kicked: BTreeSet::new(),
+            ready_since: None,
             empty_since: None,
         })
     }
@@ -234,7 +237,7 @@ impl Session {
     /// its title.
     pub fn join(&mut self, device: &str, name: &str, permitted: bool) -> Result<Joined, Refused> {
         let seated = self.slot_of(device);
-        if !permitted && device != self.owner {
+        if !permitted && self.owner.as_deref() != Some(device) {
             return Err(Refused::NotPermitted);
         }
         let title = self.title.clone();
@@ -335,6 +338,17 @@ impl Session {
         Some(GRACE.saturating_sub(now.saturating_duration_since(since)))
     }
 
+    /// Console launches have no owner and never grant owner privileges.
+    pub fn started_on_pc(&self) -> bool {
+        self.owner.is_none()
+    }
+
+    /// Time left on the session's own grace period when nobody is playing.
+    pub fn empty_left(&self, now: Instant) -> Option<Duration> {
+        self.empty_since
+            .map(|since| GRACE.saturating_sub(now.saturating_duration_since(since)))
+    }
+
     /// Free slots of devices away too long; end a session left empty.
     pub fn tick(&mut self, now: Instant) -> Vec<Event> {
         let mut events = Vec::new();
@@ -361,6 +375,18 @@ impl Session {
                 });
             }
         }
+        // Join reserves a seat while the helper is still starting. That
+        // reservation can expire, but the game gets its own full grace
+        // period from the first running tick, even if everybody left early.
+        let since = if self.started_on_pc() {
+            if self.phase != Phase::Running {
+                return events;
+            }
+            let ready = *self.ready_since.get_or_insert(now);
+            last_left.unwrap_or(now).max(ready)
+        } else {
+            last_left.unwrap_or(now)
+        };
         let streaming = self.slots.iter().any(|s| {
             s.seat
                 .as_ref()
@@ -369,7 +395,7 @@ impl Session {
         if streaming {
             self.empty_since = None;
         } else {
-            let empty_since = *self.empty_since.get_or_insert(last_left.unwrap_or(now));
+            let empty_since = *self.empty_since.get_or_insert(since);
             if now.duration_since(empty_since) >= GRACE && self.end(End::Empty) {
                 events.push(Event::Ended(End::Empty));
             }
@@ -421,15 +447,22 @@ pub enum Admit {
 
 /// `device` is the launching device: the owner of a background stream
 /// returns to it, nobody else does.
-pub fn admit(current: Option<&Session>, game: &str, kind: Kind, device: &str) -> Admit {
+pub fn admit<'a>(
+    current: Option<&Session>,
+    game: &str,
+    kind: Kind,
+    device: impl Into<Option<&'a str>>,
+) -> Admit {
     let Some(session) = current.filter(|s| !s.ended()) else {
         return Admit::Start;
     };
-    let returns = match (kind, session.kind) {
-        (Kind::Coop, Kind::Coop) => true,
-        (Kind::Background, Kind::Background) => session.slot_of(device).is_some(),
-        _ => false,
-    };
+    let returns = device
+        .into()
+        .is_some_and(|device| match (kind, session.kind) {
+            (Kind::Coop, Kind::Coop) => true,
+            (Kind::Background, Kind::Background) => session.slot_of(device).is_some(),
+            _ => false,
+        });
     if returns && session.game == game {
         return Admit::Join(session.id);
     }

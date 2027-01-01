@@ -702,7 +702,7 @@
 {/if}
 {#if coopEnded?.end && coopEnded.id !== coopDismissed}
   <Banner tone={endedTone(coopEnded.end)} title={endedTitle(coopEnded)} live ondismiss={() => (coopDismissed = coopEnded.id)}>
-    {endText(coopEnded.end)}
+    {endText(coopEnded.end, coopEnded.started_on_pc)}
   </Banner>
 {/if}
 {#each coopGames as coopGame (coopGame.id)}

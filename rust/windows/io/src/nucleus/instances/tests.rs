@@ -760,3 +760,33 @@ fn assigning_one_restarted_instance_preserves_surviving_siblings_processes() {
         BTreeMap::from([(20, 110), (31, 121), (32, 122)])
     );
 }
+
+#[test]
+fn coop_a_new_player_size_retries_a_stuck_window_once_per_change() {
+    let mut keeper = keeper(1);
+    let mut desktop = one_game();
+    let job = BTreeSet::from([20]);
+    let parked = window::parking(SCREEN, 0, SIZES[0]).unwrap();
+    desktop.windows = vec![window(
+        2,
+        20,
+        Rect {
+            width: 1940,
+            ..parked
+        },
+    )];
+    for _ in 0..TRIES + 3 {
+        keeper.pass(&mut desktop, &job, &SIZES).unwrap();
+    }
+    assert_eq!(desktop.placed.len(), TRIES as usize);
+    desktop.placed.clear();
+    desktop.obey = true;
+    let size = (1280, 800);
+    for _ in 0..3 {
+        keeper.pass(&mut desktop, &job, &[size]).unwrap();
+    }
+    assert_eq!(
+        desktop.placed,
+        [(2, window::parking(SCREEN, 0, size).unwrap())]
+    );
+}

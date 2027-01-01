@@ -645,6 +645,8 @@ export const api = {
     sessions: () => get<CoopSessions>('/api/coop/sessions'),
     /** Checks the folder Nucleus Co-op was unpacked into and keeps it; refused with the reason. Empty forgets it. */
     folder: (path: string) => post<CoopInstall>('/api/coop/folder', { path }),
+    /** Start the copies on the host. Players join separately from their devices. */
+    start: (app: string) => post<{ session: number }>('/api/coop/start', { app }, ACTION_TIMEOUT_MS),
     /** Opens Nucleus Co-op's window on the PC's screen, for adding a handler. */
     open: () => post<Record<string, never>>('/api/coop/open', {}, ACTION_TIMEOUT_MS),
     /** Closes the window `open` opened; `closed` is false when it was already gone. Never another Nucleus Co-op. */

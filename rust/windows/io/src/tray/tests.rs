@@ -91,6 +91,30 @@ fn the_pairing_pages_lead_to_the_devices_page() {
 }
 
 #[test]
+fn open_web_uses_player_rights_when_host_is_elevated_above_shell() {
+    assert!(matches!(
+        user_helper_target_with(true, || unreachable!()).unwrap(),
+        Some(crate::process::Target::User { elevated: false })
+    ));
+    assert!(matches!(
+        user_helper_target_with(false, || Ok(true)).unwrap(),
+        Some(crate::process::Target::User { elevated: false })
+    ));
+    assert!(
+        user_helper_target_with(false, || Ok(false))
+            .unwrap()
+            .is_none()
+    );
+    assert!(user_helper_target_with(false, || Err(anyhow::anyhow!("no shell"))).is_err());
+    let tmp = tempfile::tempdir().unwrap();
+    let start = tmp.path().join("Start Rubylight.exe");
+    let host = tmp.path().join("butterpollo.exe");
+    std::fs::write(&start, b"").unwrap();
+    std::fs::write(&host, b"").unwrap();
+    assert_eq!(open_web_exe(start), host);
+}
+
+#[test]
 fn launch_error_says_what_happened_and_what_to_do_with_a_signed_exit_code() {
     assert_eq!(
         launch_error_notice("Game", 1),

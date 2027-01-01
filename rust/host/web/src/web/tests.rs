@@ -960,14 +960,16 @@ async fn api_tokens_cannot_enroll_devices() {
     .unwrap();
     f.host.aliases.lock().unwrap()["root"]["api_tokens"] = json!([token]);
     let bearer = format!("Bearer {secret}");
-    for path in [
-        "/api/pin",
-        "/api/otp",
-        "/api/pairing/qr",
-        "/api/pin/timed",
-        "/api/otp/timed",
-        "/api/pairing/qr/timed",
-        "/api/clients/update/timed",
+    // No token can be made for the timed ones, so there it counts as no sign-in at all.
+    let (refused, unknown) = (StatusCode::FORBIDDEN, StatusCode::UNAUTHORIZED);
+    for (path, status) in [
+        ("/api/pin", refused),
+        ("/api/otp", refused),
+        ("/api/pairing/qr", refused),
+        ("/api/pin/timed", unknown),
+        ("/api/otp/timed", unknown),
+        ("/api/pairing/qr/timed", unknown),
+        ("/api/clients/update/timed", unknown),
     ] {
         let response = console_request(
             &f,
@@ -977,7 +979,7 @@ async fn api_tokens_cannot_enroll_devices() {
             Some(json!({})),
         )
         .await;
-        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(response.status(), status, "{path}");
     }
     // The catalogue still lists the scopes, flagged session-only for the console.
     assert!(tokens::SESSION_ONLY.contains(&"/api/pin"));

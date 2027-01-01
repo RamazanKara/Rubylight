@@ -225,6 +225,11 @@ async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Respons
             return error(StatusCode::UNAUTHORIZED, "console session required");
         }
     }
+    // Running game copies on the PC requires a console session. Never
+    // accept a scoped API token or fall back to Basic credentials here.
+    if path == "/api/coop/start" && (api_token || access(request.headers()).is_none()) {
+        return error(StatusCode::UNAUTHORIZED, "console session required");
+    }
     // Work grants are private console state. Automation scopes must never
     // confer workstation administration, even through a future wildcard.
     if api_token && path.starts_with(workstations::PATH) {

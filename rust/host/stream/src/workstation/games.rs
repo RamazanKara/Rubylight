@@ -3,8 +3,8 @@
 //! routing may own the launch. A workspace catalog alone is insufficient.
 
 pub mod adapter;
-#[cfg(test)]
-pub(crate) mod fake;
+#[cfg(any(test, feature = "test-support"))]
+pub mod fake;
 #[cfg(test)]
 mod start_tests;
 pub(super) mod windows;

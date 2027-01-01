@@ -257,7 +257,7 @@ async fn serverinfo_from(f: &Fixture, connection: &Connection, agent: Option<&st
     if let Some(agent) = agent {
         request = request.header(header::USER_AGENT, agent);
     }
-    let response = router(f.host.clone(), true)
+    let response = router(f.gamestream.clone(), true)
         .layer(Extension(connection.clone()))
         .oneshot(request.body(Body::empty()).unwrap())
         .await

@@ -413,7 +413,7 @@ impl Limits {
     };
 }
 /// The listeners' `Keep-Alive` header: how long an idle connection waits for its next request.
-pub(crate) fn keep_alive() -> String {
+pub fn keep_alive() -> String {
     format!("timeout={}", Limits::LISTENER.header.as_secs())
 }
 pub async fn serve(

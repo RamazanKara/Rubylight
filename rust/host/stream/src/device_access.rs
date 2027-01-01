@@ -204,3 +204,31 @@ pub fn release_all_devices(h: &Shared) {
     crate::stream::clipboard_blobs::CLIPBOARD_BLOBS.release_all();
     crate::internet_play::refresh(h);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::test_support::Fixture;
+
+    /// Unpairing every device at once: no stream and nothing any of them held stays.
+    #[test]
+    fn unpairing_all_devices_ends_and_releases_each_of_them() {
+        use crate::stream::clipboard_blobs::CLIPBOARD_BLOBS as store;
+        let f = Fixture::new();
+        let h = &f.host;
+        let mut streams = Vec::new();
+        let devices = ["first of all", "second of all", "second of all#screen2"];
+        for uuid in devices {
+            let mut client = f.client(u32::MAX);
+            client.uuid = uuid.into();
+            streams.push(f.session(client, Role::Stream));
+            store.insert_blob(uuid, "image/png", vec![1], 10).unwrap();
+        }
+        // Streams end first; what is held goes with the second step.
+        end_all_devices(h);
+        assert!(streams.iter().all(|stream| stream.stopping()));
+        assert!(devices.iter().all(|uuid| store.blob_count(uuid) == 1));
+        release_all_devices(h);
+        assert!(devices.iter().all(|uuid| store.blob_count(uuid) == 0));
+    }
+}

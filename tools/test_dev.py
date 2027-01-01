@@ -77,7 +77,7 @@ class Plan(unittest.TestCase):
         self.assertTrue({
             'butterpollo-config', 'butterpollo-media-policy', 'butterpollo-input-policy',
             'butterpollo-session', 'butterpollo-win-display', 'butterpollo-win-graphics',
-            'butterpollo-win-io', 'butterpollo-stream', 'butterpollo-webrtc',
+            'butterpollo-win-io', 'butterpollo-stream', 'butterpollo-gamestream', 'butterpollo-webrtc',
             'butterpollo-web', 'butterpollo',
         } <= crates, crates)
         self.assertNotIn('butterpollo-crypto', crates)
@@ -91,6 +91,7 @@ class Plan(unittest.TestCase):
             planned['host'].items,
             [
                 'butterpollo',
+                'butterpollo-gamestream',
                 'butterpollo-host-tests',
                 'butterpollo-probes',
                 'butterpollo-stream',
@@ -2032,7 +2033,7 @@ class LinuxTier0(unittest.TestCase):
                      'rust/host/stream/src/workstation/local.rs',
                      'rust/host/stream/src/workstation/games.rs',
                      'rust/host/stream/src/runtime.rs',
-                     'rust/host/stream/src/nvhttp/launch.rs',
+                     'rust/host/gamestream/src/nvhttp/launch.rs',
                      'rust/host/stream/src/launch.rs',
                      'rust/host/stream/src/launch/steps.rs',
                      'rust/core/session/src/nucleus/mode.rs',
@@ -2178,7 +2179,7 @@ class LinuxTier0(unittest.TestCase):
         planned, _ = checks('rust/core/config/src/lib.rs', platform='linux')
         self.assertEqual(
             planned['host'].items,
-            ['butterpollo', 'butterpollo-config', 'butterpollo-input-policy', 'butterpollo-media-policy',
+            ['butterpollo', 'butterpollo-config', 'butterpollo-gamestream', 'butterpollo-input-policy', 'butterpollo-media-policy',
              'butterpollo-session', 'butterpollo-stream', 'butterpollo-web', 'butterpollo-webrtc',
              'rubylight-linux-display', 'rubylight-linux-graphics', 'rubylight-linux-io',
              'rubylight-mac-display', 'rubylight-mac-graphics', 'rubylight-mac-io', 'rubylight-mcp',
@@ -2198,7 +2199,7 @@ class LinuxTier0(unittest.TestCase):
         self.assertEqual(planned['host'].items, ['butterpollo-config'])
         self.assertEqual(
             planned['host'].check_only,
-            ['butterpollo', 'butterpollo-input-policy', 'butterpollo-media-policy', 'butterpollo-session',
+            ['butterpollo', 'butterpollo-gamestream', 'butterpollo-input-policy', 'butterpollo-media-policy', 'butterpollo-session',
              'butterpollo-stream', 'butterpollo-web', 'butterpollo-webrtc',
              'rubylight-linux-display', 'rubylight-linux-graphics', 'rubylight-linux-io',
              'rubylight-mac-display', 'rubylight-mac-graphics', 'rubylight-mac-io', 'rubylight-mcp',

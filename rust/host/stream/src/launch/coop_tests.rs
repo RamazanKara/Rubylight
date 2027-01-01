@@ -235,6 +235,29 @@ fn a_co_op_launch_keeps_its_turn_until_it_only_waits() {
     assert!(launch.join().unwrap().is_err() && first_launch.join().unwrap().is_err());
 }
 
+/// A device whose protocol adds nothing to the launch.
+struct AnyDevice;
+impl DeviceProtocol for AnyDevice {
+    type Ticket = ();
+    type Started = ();
+    type Reply = WebRtcLaunchError;
+    fn stream_key(&self) -> Result<([u8; 16], u32)> {
+        Ok(([0; 16], 1))
+    }
+    fn prepare(&self, _: &Shared, _: &Launch) -> Result<()> {
+        Ok(())
+    }
+    fn started(&self, _: &Shared, _: &Launch, _: Option<Control>, (): ()) {}
+    fn reply(&self, outcome: DeviceOutcome<()>) -> WebRtcLaunchError {
+        match outcome {
+            DeviceOutcome::Stream {
+                result: Err(error), ..
+            } => WebRtcLaunchError::Failed(error.to_string()),
+            _ => panic!("the co-op launch did not fail"),
+        }
+    }
+}
+
 /// The device presses Continue here while its co-op launch still waits, and that launch then
 /// fails: the press is not that launch's to end. One without a stream ends by itself.
 #[test]
@@ -284,17 +307,12 @@ fn a_co_op_launch_that_fails_leaves_a_newer_continue_here_alone() {
                 };
                 return launch_webrtc(&host, request).map(drop).unwrap_err();
             }
-            let args = Args::from(
-                [
-                    ("appid", app_id.to_string().as_str()),
-                    ("mode", "1280x720x60"),
-                    ("rikey", "00112233445566778899aabbccddeeff"),
-                    ("rikeyid", "1"),
-                ]
-                .map(|(name, value)| (name.to_owned(), value.to_owned())),
-            );
-            let response = super::start(host, connection, args, false);
-            WebRtcLaunchError::Failed(response.status().to_string())
+            let request = LaunchRequest {
+                app_id,
+                mode: Some("1280x720x60".into()),
+                ..Default::default()
+            };
+            start_stream(host, connection, request, false, None, AnyDevice)
         });
         until("the launch does not wait", || {
             let id = h.sessions.lock().unwrap().pending.keys().next().cloned();

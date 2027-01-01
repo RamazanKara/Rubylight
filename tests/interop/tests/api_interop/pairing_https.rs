@@ -15,7 +15,7 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
 // ---------------------------------------------------------------------------------------
-// Pairing and HTTPS against a host built from butterpollo-core's pairing (rust/host/src/nvhttp/pairing.rs).
+// Pairing and HTTPS against a host built from butterpollo-core's pairing (rust/host/gamestream/src/nvhttp/pairing.rs).
 
 fn hex(data: &[u8]) -> String {
     data.iter().map(|b| format!("{b:02x}")).collect()

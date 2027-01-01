@@ -140,6 +140,6 @@ See also [Privacy](privacy.md#your-own-devices).
 - **Endpoints:** the routes and types are in [Native API: Session](native-api.md#session), under Guests from other devices. The console's equivalents are under `/api/session-guests`.
 - **Code:**
   - The join policy, the guest list and the keyboard-and-mouse holder are pure state machines in `rust/core/src/multiclient.rs`, tested in `rust/core/src/multiclient/tests.rs`.
-  - The host side is in `rust/host/src/multiclient.rs`, with its join gate in `nvhttp.rs` and input gating in `stream/control.rs`.
+  - The host side is in `rust/host/src/multiclient.rs`, with its join gate in `launch.rs` and input gating in `stream/control.rs`.
   - The PC's local input watcher is in `rust/windows/io/src/local_input.rs`.
   - The launch option `rlGuest` marks a guest's launch. The host sets it and removes it from every client request.

@@ -6,12 +6,10 @@
 
 use anyhow::Result;
 use butterpollo_crypto::crypto;
+use butterpollo_gamestream::reconnect_harness::{Harness, until};
 use butterpollo_media_policy::extensions::FecChoice;
 use butterpollo_session::state::Client as PairedClient;
-use butterpollo_stream::{
-    state::{Launch, Session},
-    stream::reconnect_harness::{Harness, until},
-};
+use butterpollo_stream::state::{Launch, Session};
 use nightjar_core::{
     control::ControlEvent,
     http::{ClientIdentity, HostClient, LaunchRequest},

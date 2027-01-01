@@ -6,6 +6,7 @@ Checks tracked non-foreign, non-generated source files for:
    - raw-config-read: raw Config reads in rust/host/stream/src/stream(.rs|/**) outside stream/config.rs.
    - rubylight-family-gating: Family::Rubylight / Family.RUBYLIGHT / isRubylight() feature gating in client/.
    - unannotated-cfg-unix: cfg(...unix...) in client/protocol/{client,desktop,desktop-*}/ without OS-intent // comment.
+3. moonlight-crate (no baseline): only the host binary and the test crates use butterpollo-gamestream.
 
 The three rule-lint baselines are pinned, not counted: each entry is the
 sorted list of SHA-256 prefixes (16 hex) of the whitespace-normalized
@@ -50,6 +51,15 @@ CFG_UNIX_SCOPE = (
     'client/protocol/desktop-media/',
     'client/protocol/desktop-usb/',
 )
+
+# Moonlight's front end (rust/host/gamestream) is a leaf: a native protocol must do without it.
+MOONLIGHT_CRATE = 'butterpollo-gamestream'
+MOONLIGHT_CRATE_DIR = 'rust/host/gamestream'
+MOONLIGHT_CRATE_USERS = frozenset({'rust/host/Cargo.toml', 'tests/host/Cargo.toml', 'tests/interop/Cargo.toml'})
+MOONLIGHT_FREE_SCOPE = ('rust/host/stream/', 'rust/host/web/', 'rust/host/webrtc/', 'rust/core/')
+MOONLIGHT_WORD = re.compile(r'\b(?:nvhttp|rtsp_server|butterpollo_gamestream)\b')
+MOONLIGHT_FILE = re.compile(
+    r'(?:\bpath\s*=|\binclude(?:_str|_bytes)?!\s*\()\s*r?"[^"\n]*(?:\bgamestream/src/|\bnvhttp\b|\brtsp_server\b)')
 
 TYPE_RE = re.compile(
     r'^[ \t]*(?:@\w+(?:\([^)]*\))?[ \t]+)*'
@@ -964,6 +974,51 @@ def _unpinned_lines(hits, hashes, allowed):
     return excess
 
 
+def _cargo_dependencies(manifest):
+    """Every (name, specification) of a manifest: plain, dev, build, workspace and per target."""
+    tables = [manifest, manifest.get('workspace', {}), *manifest.get('target', {}).values()]
+    for table in tables:
+        for kind in ('dependencies', 'dev-dependencies', 'build-dependencies'):
+            yield from table.get(kind, {}).items()
+
+
+def find_moonlight_crate_uses(root, sources):
+    """Violations of the rule that nothing shared depends on Moonlight's front end."""
+    violations = []
+    crate_dir = (root / MOONLIGHT_CRATE_DIR).resolve()
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_WALK_DIRS)
+        if 'Cargo.toml' not in filenames:
+            continue
+        path = pathlib.Path(dirpath, 'Cargo.toml')
+        rel = path.relative_to(root).as_posix()
+        if rel in MOONLIGHT_CRATE_USERS:
+            continue
+        text = path.read_text(encoding='utf-8')
+        for name, spec in _cargo_dependencies(tomllib.loads(text)):
+            spec = spec if isinstance(spec, dict) else {}
+            by_path = 'path' in spec and (path.parent / spec['path']).resolve() == crate_dir
+            if by_path or MOONLIGHT_CRATE in (name, spec.get('package')):
+                line = next((n for n, row in enumerate(text.splitlines(), 1) if name in row), 1)
+                violations.append((
+                    rel, line, 'moonlight-crate',
+                    f'only the host binary and the test crates may depend on {MOONLIGHT_CRATE}',
+                ))
+    for rel in sources:
+        if not (rel.startswith(MOONLIGHT_FREE_SCOPE) and rel.endswith('.rs')):
+            continue
+        text = (root / rel).read_text(encoding='utf-8', errors='replace')
+        code = strip_rust_comments_and_strings(text)
+        hits = [code.count('\n', 0, m.start()) + 1 for m in MOONLIGHT_WORD.finditer(code)]
+        hits += [text.count('\n', 0, m.start()) + 1 for m in MOONLIGHT_FILE.finditer(text)]
+        for line in sorted(set(hits)):
+            violations.append((
+                rel, line, 'moonlight-crate',
+                f'shared host code must not name {MOONLIGHT_CRATE} or its modules',
+            ))
+    return violations
+
+
 def compute_baselines(root):
     """Compute exact arch_baselines payload from the current tree."""
     files = discover_files(root)
@@ -1073,8 +1128,10 @@ def check_repo(root):
     family_allow.update(family_cfg.get('legacy', {}))
     cfg_unix_allow = baselines.get('unannotated_cfg_unix', {})
 
-    violations = list(nightjar_protocol_dependencies(root))
-    for rel in discover_files(root):
+    sources = discover_files(root)
+    violations = find_moonlight_crate_uses(root, sources)
+    violations += nightjar_protocol_dependencies(root)
+    for rel in sources:
         text = (root / rel).read_text(encoding='utf-8', errors='replace')
 
         # 1. Module headers

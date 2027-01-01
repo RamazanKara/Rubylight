@@ -8,6 +8,7 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use butterpollo_crypto::crypto::Identity;
+use butterpollo_gamestream::nvhttp::{self, serverinfo_response, test_support::Fixture};
 use butterpollo_session::native::Scan;
 use butterpollo_session::session::Role;
 use butterpollo_session::state::{App, Client};
@@ -15,9 +16,8 @@ use butterpollo_stream::{
     device_access::{VIEW, authenticated},
     display_session::test_support::retained_display,
     library,
-    nvhttp::{self, serverinfo_response},
     session_actions::Failure,
-    state::{Session, Shared, test_support::Fixture},
+    state::{Session, Shared},
     tls::Connection,
 };
 use butterpollo_web::native_api::{self, ApiFailure};
@@ -103,7 +103,7 @@ const LAUNCH: u32 = 1 << 26;
 const ALL: u32 = LIST | VIEW_BIT | LAUNCH;
 const PREFIX: &str = "/api/native/v1";
 
-fn router(h: Shared, https: bool) -> axum::Router {
+fn router(h: impl Into<nvhttp::GamestreamState>, https: bool) -> axum::Router {
     nvhttp::router_with(h, https, https.then(native_api::router))
 }
 async fn send(
@@ -119,7 +119,7 @@ async fn send(
     if let Some(content_type) = content_type {
         request = request.header(header::CONTENT_TYPE, content_type);
     }
-    let response = nvhttp::router_with(f.host.clone(), https, https.then(native_api::router))
+    let response = nvhttp::router_with(f.gamestream.clone(), https, https.then(native_api::router))
         .layer(Extension(connection.clone()))
         .layer(Extension(butterpollo_stream::tls::ConnectionEnd::default()))
         .oneshot(request.body(Body::from(body.into())).unwrap())

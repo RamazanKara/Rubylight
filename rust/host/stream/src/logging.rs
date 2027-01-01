@@ -23,7 +23,7 @@ static DEV_LOG_RING: Mutex<Option<VecDeque<DevLogEntry>>> = Mutex::new(None);
 fn directives(level: &str) -> &str {
     match level {
         "debug" => {
-            "info,butterpollo=debug,butterpollo_stream=debug,butterpollo_webrtc=debug,butterpollo_web=debug,butterpollo_crypto=debug,butterpollo_config=debug,butterpollo_media_policy=debug,butterpollo_input_policy=debug,butterpollo_session=debug,butterpollo_win_abi=debug,butterpollo_win_graphics=debug,butterpollo_win_display=debug,butterpollo_win_io=debug,rubylight_transport=debug,rubylight_linux=debug"
+            "info,butterpollo=debug,butterpollo_gamestream=debug,butterpollo_stream=debug,butterpollo_webrtc=debug,butterpollo_web=debug,butterpollo_crypto=debug,butterpollo_config=debug,butterpollo_media_policy=debug,butterpollo_input_policy=debug,butterpollo_session=debug,butterpollo_win_abi=debug,butterpollo_win_graphics=debug,butterpollo_win_display=debug,butterpollo_win_io=debug,rubylight_transport=debug,rubylight_linux=debug"
         }
         level => level,
     }
@@ -237,7 +237,7 @@ mod tests {
     fn debug_stays_on_the_hosts_own_crates() {
         assert_eq!(super::directives("info"), "info");
         assert_eq!(super::directives("trace"), "trace");
-        assert!(super::directives("debug").starts_with("info,butterpollo=debug,butterpollo_stream=debug,butterpollo_webrtc=debug,butterpollo_web=debug"));
+        assert!(super::directives("debug").starts_with("info,butterpollo=debug,butterpollo_gamestream=debug,butterpollo_stream=debug,butterpollo_webrtc=debug,butterpollo_web=debug"));
     }
 
     #[test]

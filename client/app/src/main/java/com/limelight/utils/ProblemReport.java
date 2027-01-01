@@ -417,7 +417,9 @@ public final class ProblemReport {
         if (!directory.isDirectory() && !directory.mkdirs()) {
             throw new IOException("Cannot create report directory");
         }
+        String road = com.limelight.nvstream.jni.NightjarJni.connectionRoad();
         String text = header()
+                + (road == null ? "" : "PC connection = " + road + "\n")
                 + RecentStreams.section()
                 + engineSection()
                 + streamDiagnosticsSection()

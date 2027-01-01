@@ -127,7 +127,9 @@ impl<P> crate::http::Client<P> {
         let body = body.map(Body::json);
         // The guest list is read-only. Reuse its authenticated connection only for
         // this GET, with the same pin and advertised idle limit as serverinfo.
-        let response = if path.ends_with("/session/guests")
+        let response = if let Some(result) = self.page_request(method, &request, headers, body) {
+            result?
+        } else if path.ends_with("/session/guests")
             && headers.is_empty()
             && body.is_none()
             && let Some(tls) = &request.tls
@@ -135,7 +137,8 @@ impl<P> crate::http::Client<P> {
                 request.host,
                 request.port,
                 &self.server_certificate_der().unwrap_or_default(),
-            ) {
+            )
+        {
             self.guest_connection
                 .get_or_init(Box::default)
                 .get(&request, tls, &self.cancel, transport::After::Keep(idle))?

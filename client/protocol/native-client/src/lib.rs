@@ -1,0 +1,240 @@
+//! One paired PC page per app. Its worker owns the socket, including during the handshake.
+//! Repeated UI frames do not restart a failed or expired connection. Returning to the page does.
+
+mod push;
+mod route;
+use nightjar_engine::http::{Client, ClientIdentity, page::Peer};
+use route::{Link, Live};
+use rubylight_native::{
+    Connection, Identity, Stream, client_config, endpoint,
+    quinn::{ConnectionError, Endpoint},
+    wire::{
+        self,
+        hello::{ClientHello, HostHello, cipher, role},
+        record::{self, Urgent},
+        stream::{self, close},
+    },
+};
+use std::{
+    io,
+    net::{SocketAddr, UdpSocket},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{runtime::Builder, sync::oneshot, time::timeout};
+
+const CONNECT: Duration = Duration::from_secs(2);
+const PAGE_LIMIT: Duration = Duration::from_secs(5 * 60);
+
+async fn address(target: &Peer) -> io::Result<SocketAddr> {
+    let port = target
+        .base
+        .checked_sub(5)
+        .filter(|n| *n != 0)
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    let mut addr = tokio::net::lookup_host((target.host.name.as_str(), port))
+        .await?
+        .next()
+        .ok_or(io::ErrorKind::AddrNotAvailable)?;
+    if let SocketAddr::V6(v6) = &mut addr {
+        v6.set_scope_id(target.host.scope_id);
+    }
+    Ok(addr)
+}
+
+fn identity(id: &ClientIdentity) -> Identity {
+    Identity {
+        certificate: id.certificate_der().to_vec().into(),
+        key: rustls::pki_types::PrivatePkcs8KeyDer::from(id.private_key_pkcs8().to_vec()).into(),
+    }
+}
+
+struct Page {
+    target: Arc<Peer>,
+    link: Arc<Link>,
+    // Dropping the sender also cancels DNS, connect and the hello.
+    _stop: oneshot::Sender<()>,
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        self.link.close();
+    }
+}
+
+#[derive(Default)]
+pub struct Pages(Mutex<Option<Page>>);
+
+impl Pages {
+    pub const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    pub fn hide(&self) {
+        self.0.lock().unwrap().take();
+    }
+
+    pub fn show<P>(&self, pc: &Client<P>) {
+        let mut page = self.0.lock().unwrap();
+        let peer = pc.page_peer();
+        if page
+            .as_ref()
+            .is_some_and(|p| Some(&*p.target) == peer.as_ref())
+        {
+            return;
+        }
+        page.take();
+        let (Some(target), Some(device)) = (peer, pc.identity()) else {
+            return;
+        };
+        let target = Arc::new(target);
+        let remote = target.clone();
+        let link = Arc::new(Link::default());
+        let worker = link.clone();
+        let device = identity(device);
+        let (stop, closed) = oneshot::channel();
+        if std::thread::Builder::new()
+            .name("host-page".into())
+            .spawn(move || {
+                if let Ok(runtime) = Builder::new_current_thread().enable_all().build() {
+                    runtime.block_on(run(remote, device, closed, &worker));
+                    runtime.shutdown_background();
+                }
+                worker.close();
+            })
+            .is_ok()
+        {
+            *page = Some(Page {
+                target,
+                link,
+                _stop: stop,
+            });
+        }
+    }
+}
+
+async fn run(target: Arc<Peer>, device: Identity, mut closed: oneshot::Receiver<()>, link: &Link) {
+    let until = tokio::time::Instant::now() + PAGE_LIMIT;
+    let mut previous: Option<([u8; 16], push::Revisions)> = None;
+    loop {
+        let (endpoint, connection, mut urgent, run) = tokio::select! {
+            _ = &mut closed => return,
+            _ = tokio::time::sleep_until(until) => return,
+            result = timeout(CONNECT, handshake(&target, &device)) => match result {
+                Ok(Ok(ready)) => ready,
+                _ => return,
+            }
+        };
+        let push = Arc::new(push::Push::default());
+        // Carry only the revision numbers across a reconnect to the same PC run.
+        // Even an equal revision needs a fresh body under the current permissions.
+        let revisions = previous
+            .as_ref()
+            .filter(|(id, _)| *id == run)
+            .map(|(_, revisions)| revisions.clone())
+            .unwrap_or_default();
+        let listener = tokio::spawn(push.clone().listen(
+            connection.clone(),
+            target.clone(),
+            revisions.clone(),
+        ));
+        link.ready(Arc::new(Live {
+            push,
+            connection: connection.clone(),
+            runtime: tokio::runtime::Handle::current(),
+            run,
+        }));
+        let retry = tokio::select! {
+            biased;
+            _ = &mut closed => false,
+            _ = tokio::time::sleep_until(until) => false,
+            error = connection.closed() => match error {
+                ConnectionError::ApplicationClosed(e) => e.error_code == close::AGAIN.into(),
+                _ => true,
+            },
+            _ = control(&mut urgent) => false,
+        };
+        listener.abort();
+        // One new handshake on loss or AGAIN. Do not reconnect to a revoked device or
+        // keep waking a PC that has gone away.
+        if retry && previous.is_none() && link.reconnect() {
+            previous = Some((run, revisions));
+            continue;
+        }
+        link.close();
+        connection.close(close::DONE);
+        let _ = timeout(Duration::from_millis(500), endpoint.wait_idle()).await;
+        return;
+    }
+}
+
+async fn handshake(
+    target: &Peer,
+    device: &Identity,
+) -> io::Result<(Endpoint, Connection, Stream, [u8; 16])> {
+    let device = Identity {
+        certificate: device.certificate.clone(),
+        key: device.key.clone_key(),
+    };
+    let addr = address(target).await?;
+    let socket = if addr.ip().is_loopback() {
+        UdpSocket::bind((addr.ip(), 0))?
+    } else {
+        UdpSocket::bind(if addr.is_ipv4() {
+            "0.0.0.0:0"
+        } else {
+            "[::]:0"
+        })?
+    };
+    let endpoint = endpoint(socket, None, Arc::new(()))?;
+    let chacha = rubylight_wire::aead_media::current_target_prefers_chacha20();
+    let config = client_config(device, Some(&target.pin), chacha)?;
+    let pending = endpoint
+        .connect_with(config, addr, &target.host.name)
+        .map_err(io::Error::other)?;
+    let connection = Connection::new(pending.await?)?;
+    let mut urgent = connection.open(stream::URGENT).await?;
+    let hello = ClientHello {
+        version: wire::VERSION,
+        role: role::PLAY,
+        ciphers: cipher::AES_128_GCM | cipher::CHACHA20_POLY1305,
+        fastest: if chacha {
+            cipher::CHACHA20_POLY1305
+        } else {
+            cipher::AES_128_GCM
+        },
+        ..Default::default()
+    };
+    let mut buf = Vec::new();
+    if !hello.encode_into(&mut buf) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    urgent.write_record(&buf).await?;
+    let reply = HostHello::decode(urgent.read_record(&mut buf).await?)
+        .filter(|reply| reply.version == wire::VERSION && reply.run != [0; 16])
+        .ok_or(io::ErrorKind::InvalidData)?;
+    connection.paired();
+    Ok((endpoint, connection, urgent, reply.run))
+}
+
+async fn control(stream: &mut Stream) -> io::Result<()> {
+    let mut buf = Vec::new();
+    loop {
+        let incoming = stream.read_record(&mut buf).await?;
+        if incoming.kind == record::kind::REVOKE {
+            return Ok(());
+        }
+        if incoming.kind & record::ACTION != 0 {
+            let refusal = Urgent::Refused {
+                kind: incoming.kind,
+                reason: record::reason::UNKNOWN,
+            };
+            let mut out = Vec::new();
+            refusal.encode_into(&mut out);
+            stream.write_record(&out).await?;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

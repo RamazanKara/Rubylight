@@ -5,6 +5,7 @@ pub use nightjar_gamestream::{audio, control, crypto, fec, fec_gf16, input, roam
 
 pub mod connect;
 pub mod console;
+pub mod host_page;
 pub mod hosts;
 pub mod http;
 pub mod internet;

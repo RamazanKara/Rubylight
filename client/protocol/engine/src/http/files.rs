@@ -179,7 +179,7 @@ impl<P> crate::http::Client<P> {
     pub fn list_files(&self) -> Result<FileList, FileError> {
         let (path, target) = self.files_target(LIST_PATH, None);
         let request = self.files_request(&target, MAX_LIST_BYTES, READ_TIMEOUT)?;
-        decode(transport::get(&request, &self.cancel)?, &path, 200)
+        decode(self.paired_request("GET", &request, &[], None)?, &path, 200)
     }
 
     /// Uploads exactly `length` bytes of `file` as `name`, reporting progress at 0, at most

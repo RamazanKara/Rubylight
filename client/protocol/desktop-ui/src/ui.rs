@@ -411,6 +411,8 @@ pub struct Launcher {
     pub taps_kept: bool,
     /// SDL runs on a Wayland desktop, for HDR brightness follows the desktop's note.
     pub wayland: bool,
+    /// Present only on the current PC page of builds supporting the native connection.
+    pub connection: Option<(u64, &'static str)>,
     /// The details page's remote access check.
     pub remote: crate::host_page::RemoteAccess,
     /// The details page's shared folder browser.
@@ -661,6 +663,7 @@ impl Launcher {
             clicked: false,
             taps_kept: false,
             wayland: false,
+            connection: None,
             remote: Default::default(),
             folders: Default::default(),
             dvr_clips: Default::default(),

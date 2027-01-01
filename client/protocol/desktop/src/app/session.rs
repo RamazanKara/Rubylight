@@ -645,6 +645,7 @@ impl App {
         // Keep a saved look guarded until the stream's controls are prepared.
         self.gui.set_over_video(true);
         self.launcher.finish_plugins();
+        nightjar_core::host_page::hide();
         self.streaming = Some((streaming, TimerResolution::begin()));
         self.start_second_screen(&settings);
         self.split_began();

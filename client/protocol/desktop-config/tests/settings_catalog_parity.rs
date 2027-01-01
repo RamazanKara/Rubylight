@@ -18,7 +18,8 @@ fn desktop_default_serializes_every_catalog_field_except_skipped_and_retired() {
         .collect();
 
     // `packet_size` and `no_usb_devices` are #[serde(skip)].
-    let skipped = BTreeSet::from(["packet_size", "no_usb_devices"]);
+    // The automatic connection preference is also omitted from an unchanged file.
+    let skipped = BTreeSet::from(["packet_size", "no_usb_devices", "connection_mode"]);
     let expected: BTreeSet<&str> = DESKTOP_SETTING_KEYS
         .iter()
         .copied()
@@ -30,6 +31,30 @@ fn desktop_default_serializes_every_catalog_field_except_skipped_and_retired() {
     assert!(!DESKTOP_OVERRIDE_KEYS.is_empty());
     for key in DESKTOP_OVERRIDE_KEYS {
         assert!(expected.contains(key), "override key {key} missing from serialized Settings");
+    }
+}
+
+#[test]
+fn native_connection_setting_is_global_and_keeps_old_files_unchanged() {
+    use nightjar_policy::connection::Mode;
+    assert!(DESKTOP_SETTING_KEYS.contains(&"connection_mode"));
+    assert!(!DESKTOP_OVERRIDE_KEYS.contains(&"connection_mode"));
+    let old: Settings = serde_json::from_str("{}").unwrap();
+    assert_eq!(old.connection_mode, Mode::Automatic);
+    assert!(
+        serde_json::to_value(old)
+            .unwrap()
+            .get("connection_mode")
+            .is_none()
+    );
+    for (name, mode) in [("native", Mode::Native), ("moonlight", Mode::Moonlight)] {
+        let json = serde_json::json!({"connection_mode":name});
+        let saved: Settings = serde_json::from_value(json).unwrap();
+        assert_eq!(saved.connection_mode, mode);
+        assert_eq!(
+            serde_json::to_value(saved).unwrap()["connection_mode"],
+            name
+        );
     }
 }
 

@@ -102,6 +102,9 @@ pub const REPORT: &str = "nightjar-problem.txt";
 /// PC's name or address learned after its line was written. A missing log is left out.
 pub fn write_report(dir: &Path, header: &str) -> io::Result<PathBuf> {
     let mut text = String::from(header);
+    if let Some(road) = nightjar_core::host_page::road() {
+        text.push_str(&format!("\nPC connection = {road}\n"));
+    }
     for (title, name) in [("This run's log", CURRENT), ("The run before's log", PREV)] {
         match std::fs::read(dir.join(name)) {
             Ok(bytes) => {

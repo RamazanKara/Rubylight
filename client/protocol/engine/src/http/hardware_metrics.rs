@@ -229,18 +229,25 @@ impl<P> crate::http::Client<P> {
     ) -> Result<transport::Response, Error> {
         let (port, tls) = self.pinned()?;
         let target = self.url_target(path, None);
-        transport::probe(
-            &Request {
-                host: &self.host,
-                port,
-                target: &target,
-                tls: Some(tls),
-                timeouts: Timeouts {
-                    connect: SHORT_CONNECT_TIMEOUT.min(deadline),
-                    read: Some(READ_TIMEOUT),
-                },
-                body_limit: limit,
+        let mut request = Request {
+            host: &self.host,
+            port,
+            target: &target,
+            tls: Some(tls),
+            timeouts: Timeouts {
+                connect: SHORT_CONNECT_TIMEOUT.min(deadline),
+                read: Some(deadline),
             },
+            body_limit: limit,
+        };
+        if let Some(result) = self.page_request("GET", &request, &[], None) {
+            let response = result?;
+            check_head(path, response.status, &response.headers, json)?;
+            return Ok(response);
+        }
+        request.timeouts.read = Some(READ_TIMEOUT);
+        transport::probe(
+            &request,
             &self.cancel,
             deadline,
             &mut |status, headers, _| check_head(path, status, headers, json),

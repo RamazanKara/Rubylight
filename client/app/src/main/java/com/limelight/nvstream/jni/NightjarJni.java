@@ -66,6 +66,13 @@ public final class NightjarJni {
         return LOADER.isAvailable(LOAD_LIBRARY);
     }
 
+    /** Absent in player builds and before opening a PC page. */
+    public static String connectionRoad() {
+        return isAvailable() ? nativeConnectionRoad() : null;
+    }
+
+    private static native String nativeConnectionRoad();
+
     /** Why {@link #isAvailable()} is false, or null while it is true. */
     public static String loadFailure() {
         Throwable forced = unavailableForTest;

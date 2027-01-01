@@ -244,7 +244,7 @@ impl<P> crate::http::Client<P> {
             },
             body_limit: MAX_XML_RESPONSE_BYTES,
         };
-        transport::send(&request, &self.cancel, body)
+        self.paired_send(&request, body)
     }
 
     /// The host's sleep offer for this client. `token` is set only when sleep is supported,

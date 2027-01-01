@@ -220,6 +220,27 @@ impl<'a> App<'a> {
             self.connecting.is_some(),
             self.running.is_some(),
         );
+        if nightjar_core::host_page::ENABLED {
+            if !paused
+                && let Screen::Apps(id) | Screen::HostDetails(id) = self.launcher.screen
+                && let Some(host) = self.model.get(id)
+                && host.reach == nightjar_desktop_ui::hosts_model::Reach::Online
+                && let Some(info) = &host.info
+                && let Some(uuid) = self.uuid_of(id)
+                && let Ok(pc) = self.hosts.client(&uuid)
+            {
+                nightjar_core::host_page::visible(
+                    &pc,
+                    &info.capabilities,
+                    host.native.capabilities.as_ref(),
+                    self.launcher.settings.connection_mode,
+                );
+                self.launcher.connection = nightjar_core::host_page::road().map(|road| (id, road));
+            } else {
+                self.launcher.connection = None;
+                nightjar_core::host_page::hide();
+            }
+        }
         if paused != self.polling_paused {
             self.polling_paused = paused;
             self.hosts.set_polling_paused(paused);

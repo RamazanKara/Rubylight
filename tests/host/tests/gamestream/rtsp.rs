@@ -3,7 +3,7 @@
 use super::{Harness, Launch, WAIT, address, crypto, sealed_rtsp, snapshot::check};
 use anyhow::Result;
 use nightjar_core::{
-    rtsp::{Handshake, HandshakeParams},
+    rtsp::{Handshake, HandshakeParams, MicrophoneState},
     sdp::{ENCFLG_ALL, SCM_H264, StreamConfig},
 };
 use std::fmt::Write;
@@ -94,11 +94,70 @@ async fn start(encrypted: bool, current: bool) -> Result<(Harness, Launch)> {
 
 async fn finish(h: Harness, l: Launch, mut trace: String, name: &str) -> Result<()> {
     let session = h.h.sessions.lock().unwrap().active[&l.id].clone();
-    writeln!(
-        trace,
-        "--- settings at PLAY ---\n{}",
-        serde_json::to_string_pretty(&session.config)?
-    )?;
+    // Explicit projection. New host-only fields, Serde names and declaration order
+    // are not part of this contract. The labels stay stable if Rust fields move.
+    writeln!(trace, "--- settings at PLAY ---")?;
+    macro_rules! settings {
+        ($($field:ident),* $(,)?) => {
+            $(writeln!(trace, "{} = {}", stringify!($field), serde_json::to_string(&session.config.$field)?)?;)*
+        };
+    }
+    settings!(
+        width,
+        height,
+        display_width,
+        display_height,
+        fps,
+        rate_millihz,
+        bitrate_kbps,
+        configured_bitrate_kbps,
+        launch_fec,
+        csc_mode,
+        codec,
+        hdr,
+        sdr_10bit,
+        yuv444,
+        chroma_packing,
+        slices,
+        references,
+        intra_refresh,
+        whole_frames,
+        vrr_low_latency,
+        pyrowave_records,
+        pyrowave_client_link_mbps,
+        client_wireless,
+        client_recv_buf_kib,
+        screen_rate_millihz,
+        pyrowave_client_pace_mbps,
+        pyrowave_row_order,
+        packet_size,
+        min_fec,
+        audio_channels,
+        audio_packet_ms,
+        audio_quality,
+        encryption,
+        reliable_control,
+        moonlight_features,
+        video_qos,
+        audio_qos,
+        mic,
+        mic_single_pkcs7,
+        hdr_format,
+        dolby_vision_full_range,
+        packed_hdr10_plus,
+        audio_codec,
+        ss_audio_codec_accept,
+        audio_unchunked,
+        capture_timing,
+        sdr_tone_map,
+        fec_gf16,
+        audio_pcm_rate_hz,
+        audio_pcm_bits,
+        audio_redundancy,
+        cipher_choice,
+        audio_aead,
+        wifi_keepawake_ms,
+    );
     session.stop();
     drop(session);
     drop(l);
@@ -202,13 +261,18 @@ async fn current(encrypted: bool) -> Result<()> {
     let out = client.finish()?;
     writeln!(
         trace,
-        "--- client ---\nsession {} video {} audio {} control {} mic {} {:?}\ncodec {} encryption {} cipher {} gf16 {}\ncontrol messages {:x?}",
+        "--- client ---\nsession {} video {} audio {} control {} mic {} {}\ncodec {} encryption {} cipher {} gf16 {}\ncontrol messages {:x?}",
         out.session_id,
         out.video_port,
         out.audio_port,
         out.control_port,
         out.mic_port,
-        out.microphone,
+        match out.microphone {
+            MicrophoneState::Off => "off",
+            MicrophoneState::On => "on",
+            MicrophoneState::Unavailable => "unavailable",
+            MicrophoneState::NotOffered => "not offered",
+        },
         out.negotiated_video_format,
         out.encryption_enabled,
         out.cipher_choice,
